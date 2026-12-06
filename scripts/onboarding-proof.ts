@@ -14,6 +14,10 @@
  *      artboard, the createProjectFromAnalysis payload (mocked Convex, stubbed localStorage), the
  *      analyze-repo response (previewUrl, appRoots) with a stubbed GitHub, and the progress view's
  *      abort, sign-in, focus and reduced-motion invariants
+ *  10. Re-sync: mergeResync (captures replaced in place, new paths appended in the row, hand-added
+ *      references, artboards and token edits kept), one undoable step in the editor, resyncProject
+ *      against a stubbed analyze route (stored rootPath, Convex canvas save, double-click guard, abort),
+ *      and the chip and Settings wiring
  *
  * Run: npm run proof:onboarding
  */
@@ -58,6 +62,10 @@ import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route"
 import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
 import { generateKeyPairSync } from "node:crypto";
+import { mergeResync, resyncActions, resyncProject } from "../lib/repo/resync-project";
+import { canvasReducer, createInitialReducerState } from "../lib/canvas/canvas-reducer";
+import type { ArtboardItem, UnifiedCanvasState } from "../lib/canvas/unified-canvas-state";
+import type { DesignVariableStore } from "../lib/canvas/design-variables";
 
 assert.deepEqual(parseRepoQuery("https://github.com/litterthanlit/studio-os.git"), { kind: "url", fullName: "litterthanlit/studio-os" });
 assert.deepEqual(parseRepoQuery("  Studio  "), { kind: "search", term: "studio" });
@@ -973,6 +981,271 @@ async function proveCaptureLimits() {
   console.log("capture limits: deadline clamp and wiring, local downscale and cap, onboarding quota keeps the canvas, general save over quota keeps the last canvas, fit on open passed");
 }
 
+// Re-sync: the merge is pure; the editor applies it as one undoable step; resyncProject reruns
+// analyze (stored rootPath) and saves through the onboarding path.
+function resyncFixture() {
+  const baseline = fixtureAnalysis.variableStore;
+  const oldCaptures = buildCaptureReferences(
+    [
+      { path: "/", imageUrl: "https://cdn.convex.cloud/old-home.jpg", storageId: "st_old_1", contentHash: "old1old1old1", width: 1440, height: 900 },
+      { path: "/pricing", imageUrl: "https://cdn.convex.cloud/old-pricing.jpg", storageId: "st_old_2", contentHash: "old2old2old2", width: 1440, height: 900 },
+    ],
+    "https://acme.vercel.app",
+  );
+  // The designer moved /pricing and annotated it; that stays.
+  const moved = { ...oldCaptures[1]!, x: 640, y: 900, annotation: "keep this layout", extracted: { colors: ["#000"], fonts: [], tags: [] } };
+  const handAdded: ReferenceItem = {
+    id: "ref-hand-1", kind: "reference", x: 100, y: 1400, width: 200, height: 150, zIndex: 9, locked: false,
+    imageUrl: "https://example.com/mood.jpg", title: "Mood", source: "url", sourceUrl: "https://example.com/pricing", weight: "primary",
+  };
+  const artboard = {
+    id: "artboard-1", kind: "artboard", x: 1600, y: 100, width: 1440, height: 900, zIndex: 3, locked: false,
+    siteId: "site-1", breakpoint: "desktop", name: "Home", pageTree: { id: "root", type: "frame", name: "Home", children: [] },
+  } as unknown as ArtboardItem;
+  const canvas = createEmptyCanvas();
+  canvas.items = [oldCaptures[0]!, moved, handAdded, artboard];
+  const edited = (store: DesignVariableStore, id: string, mode: string, value: string | number): DesignVariableStore => ({
+    ...store,
+    variables: store.variables.map((v) => (v.id === id ? { ...v, values: { ...v.values, [mode]: value } } : v)),
+  });
+  // The designer edited the primary color and added a token of their own.
+  canvas.variables = {
+    ...edited(baseline, "color-primary", "light", "#FF0000"),
+    variables: [
+      ...edited(baseline, "color-primary", "light", "#FF0000").variables,
+      { id: "brand-glow", name: "Brand Glow", cssVar: "--brand-glow", type: "color", scope: "color", values: { light: "#00FF00", dark: "#00FF00" } },
+    ],
+  };
+  // The repo changed its background and primary, and gained a token.
+  const next = edited(edited(baseline, "color-background", "light", "#FAFAFA"), "color-primary", "light", "#222222");
+  next.variables = [
+    ...next.variables,
+    { id: "color-ring", name: "Ring", cssVar: "--color-ring", type: "color", scope: "color", values: { light: "#4B57DB", dark: "#4B57DB" } },
+  ];
+  const newCaptures = buildCaptureReferences(
+    [
+      { path: "/", imageUrl: "https://cdn.convex.cloud/new-home.jpg", storageId: "st_new_1", contentHash: "new1new1new1", width: 1440, height: 900 },
+      { path: "/pricing", imageUrl: "https://cdn.convex.cloud/new-pricing.jpg", storageId: "st_new_2", contentHash: "new2new2new2", width: 1440, height: 900 },
+      { path: "/about", imageUrl: "https://cdn.convex.cloud/new-about.jpg", storageId: "st_new_3", contentHash: "new3new3new3", width: 1440, height: 900 },
+    ],
+    "https://acme-next.vercel.app",
+  );
+  return { canvas, baseline, next, oldCaptures, moved, handAdded, artboard, newCaptures };
+}
+
+async function proveResync() {
+  const fx = resyncFixture();
+  const frozen = JSON.stringify(fx.canvas);
+  const merged = mergeResync(fx.canvas, { variableStore: fx.next, baseline: fx.baseline, captured: fx.newCaptures });
+  assert.equal(JSON.stringify(fx.canvas), frozen, "mergeResync is pure: the input canvas is unchanged");
+  const byId = new Map(merged.items.map((item) => [item.id, item]));
+
+  // 1. A path that already has a capture: replaced in place (same id, same position, new image).
+  const home = byId.get(fx.oldCaptures[0]!.id) as ReferenceItem;
+  assert.ok(home, "the / capture keeps its id");
+  assert.deepEqual([home.x, home.y, home.width, home.height], [fx.oldCaptures[0]!.x, fx.oldCaptures[0]!.y, fx.oldCaptures[0]!.width, fx.oldCaptures[0]!.height], "same position and size");
+  assert.equal(home.imageUrl, "https://cdn.convex.cloud/new-home.jpg", "new image");
+  assert.equal(home.storageId, "st_new_1");
+  assert.equal(home.sourceUrl, "https://acme-next.vercel.app/", "the new deployment's URL");
+  const pricing = byId.get(fx.moved.id) as ReferenceItem;
+  assert.deepEqual([pricing.x, pricing.y, pricing.annotation], [640, 900, "keep this layout"], "a capture the designer moved and annotated stays where they put it");
+  assert.equal(pricing.imageUrl, "https://cdn.convex.cloud/new-pricing.jpg");
+  assert.equal(pricing.extracted, undefined, "facts read from the old image are dropped with it");
+  assert.equal(merged.items.indexOf(home), 0, "replaced in place in the item order");
+
+  // 2. A new path: appended in the capture row, after the rightmost capture, with a fresh id.
+  const captureIds = new Set([fx.oldCaptures[0]!.id, fx.moved.id]);
+  const added = merged.items.filter((item) => item.kind === "reference" && !captureIds.has(item.id) && item.id !== fx.handAdded.id) as ReferenceItem[];
+  assert.equal(added.length, 1, "one new capture");
+  assert.equal(added[0]!.title, "/about");
+  assert.equal(merged.items.at(-1), added[0], "appended after the existing items");
+  assert.equal(added[0]!.y, fx.moved.y, "in the row of the rightmost capture");
+  assert.ok(added[0]!.x >= fx.moved.x + fx.moved.width, "right of the rightmost capture, no overlap");
+  assert.equal(new Set(merged.items.map((i) => i.id)).size, merged.items.length, "ids stay unique");
+
+  // 3. Hand-added references and artboards are the very same objects.
+  assert.equal(byId.get(fx.handAdded.id), fx.handAdded, "a hand-added reference is never touched, even one with a matching URL path");
+  assert.equal(byId.get(fx.artboard.id), fx.artboard, "artboards are never touched");
+  assert.equal(merged.items.length, 5);
+
+  // 4. Variables come from the new analysis; a token the designer edited keeps their value.
+  const vars = new Map(merged.variables!.variables.map((v) => [v.id, v]));
+  assert.equal(vars.get("color-background")!.values.light, "#FAFAFA", "an untouched token takes the repo's new value");
+  assert.equal(vars.get("color-primary")!.values.light, "#FF0000", "the designer's edit wins over the repo");
+  assert.equal(vars.get("color-primary")!.values.dark, fx.next.variables.find((v) => v.id === "color-primary")!.values.dark, "per mode: an unedited mode of an edited token still updates");
+  assert.ok(vars.has("color-ring"), "a token new in the repo is added");
+  assert.equal(vars.get("brand-glow")!.values.light, "#00FF00", "a token the designer added stays");
+  assert.equal(merged.variables!.activeModeId, fx.canvas.variables!.activeModeId, "the active mode stays");
+  // A token the designer deleted is not brought back.
+  const withoutBorder = { ...fx.canvas, variables: { ...fx.canvas.variables!, variables: fx.canvas.variables!.variables.filter((v) => v.id !== "color-border") } };
+  assert.ok(!mergeResync(withoutBorder, { variableStore: fx.next, baseline: fx.baseline, captured: [] }).variables!.variables.some((v) => v.id === "color-border"), "a deleted token stays deleted");
+  // No baseline (another browser): every existing value is kept; new tokens are still added.
+  const unknown = mergeResync(fx.canvas, { variableStore: fx.next, baseline: null, captured: [] });
+  const unknownVars = new Map(unknown.variables!.variables.map((v) => [v.id, v]));
+  assert.equal(unknownVars.get("color-primary")!.values.light, "#FF0000");
+  assert.equal(unknownVars.get("color-background")!.values.light, fx.baseline.variables.find((v) => v.id === "color-background")!.values.light, "no baseline: the designer's values win");
+  assert.ok(unknownVars.has("color-ring"));
+  // No captures this time (no deployed site, capture failed): captures already on the canvas stay.
+  const none = mergeResync(fx.canvas, { variableStore: fx.next, baseline: fx.baseline, captured: [] });
+  assert.equal(none.items.length, fx.canvas.items.length);
+  assert.ok(none.items.every((item, i) => item === fx.canvas.items[i]), "no captures: items untouched");
+  // First captures on a canvas that has none: a row left of everything already there.
+  const fresh = { ...fx.canvas, items: [fx.handAdded, fx.artboard] };
+  const first = mergeResync(fresh, { variableStore: fx.next, baseline: fx.baseline, captured: fx.newCaptures });
+  const firstRow = first.items.slice(2) as ReferenceItem[];
+  assert.equal(firstRow.length, 3);
+  assert.ok(firstRow.every((r) => r.y === firstRow[0]!.y), "one row");
+  assert.ok(firstRow.every((r) => r.x + r.width < fx.handAdded.x), "left of every existing item");
+
+  // 5. In the editor: one PUSH_HISTORY, then the changes; one undo restores items and variables.
+  const actions = resyncActions(fx.canvas, merged);
+  assert.equal(actions[0]!.type, "PUSH_HISTORY", "history first, so Re-sync is undoable");
+  assert.equal(actions.filter((a) => a.type === "PUSH_HISTORY").length, 1, "one undo step");
+  let editor = createInitialReducerState(fx.canvas);
+  for (const action of actions) editor = canvasReducer(editor, action);
+  assert.deepEqual(JSON.parse(JSON.stringify(editor.items)), JSON.parse(JSON.stringify(merged.items)), "the reducer reaches the merged items");
+  assert.deepEqual(editor.variables, merged.variables, "and the merged variables");
+  editor = canvasReducer(editor, { type: "UNDO" });
+  assert.deepEqual(JSON.parse(JSON.stringify(editor.items)), JSON.parse(JSON.stringify(fx.canvas.items)), "one undo restores the items");
+  assert.deepEqual(editor.variables, fx.canvas.variables, "and the variables");
+  assert.deepEqual(resyncActions(fx.canvas, fx.canvas), [], "nothing changed: no history entry");
+
+  await proveResyncProject(fx);
+
+  // 6. Wiring: the chip and Settings.
+  const chipSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/RepoSyncChip.tsx"), "utf8");
+  const railSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/MiniRail.tsx"), "utf8");
+  const hookSrc = readFileSync(path.join(ROOT, "components/github/useRepoResync.ts"), "utf8");
+  assert.match(railSrc, /<RepoSyncChip\b/, "the canvas rail shows the repo chip");
+  assert.match(chipSrc, /Re-syncing…/);
+  assert.match(chipSrc, /aria-live="polite"/, "chip status changes are announced politely");
+  assert.match(chipSrc, /aria-label=\{`Re-sync \$\{/, "the chip button names what it does");
+  assert.match(chipSrc, /motion-reduce:animate-none/);
+  assert.match(chipSrc, /resyncActions\(/, "the editor applies the merge as one undoable step");
+  assert.match(settingsSrc, /useRepoResync\(/, "Settings uses the same re-sync hook");
+  assert.match(settingsSrc, /Re-sync/);
+  assert.match(settingsSrc, /aria-live="polite"/);
+  assert.match(hookSrc, /abort\(\)/, "the hook aborts on unmount");
+  assert.match(hookSrc, /syncedLabel/);
+  for (const file of ["app/canvas-v1/components/RepoSyncChip.tsx", "app/(dashboard)/settings/GitHubConnectionSection.tsx"]) {
+    const src = readFileSync(path.join(ROOT, file), "utf8");
+    assert.ok(!/#A0A0A0/i.test(src), `${file}: no #A0A0A0`);
+    assert.ok(!/rounded-(lg|xl|md|sm)\b/.test(src), `${file}: radius only 2/4/6px`);
+  }
+  console.log("re-sync: captures replaced in place, new paths appended in the row, hand-added references, artboards and token edits kept, one undo step, chip and Settings wiring passed");
+}
+
+async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
+  const store = new Map<string, string>();
+  const localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, String(v)),
+    removeItem: (k: string) => void store.delete(k),
+    key: (i: number) => [...store.keys()][i] ?? null,
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+  };
+  const g = globalThis as unknown as { window?: unknown; localStorage?: unknown };
+  const hadWindow = "window" in g;
+  g.window = { localStorage, dispatchEvent: () => true, addEventListener: () => {}, removeEventListener: () => {}, setTimeout, clearTimeout };
+  g.localStorage = localStorage;
+  const realFetch = globalThis.fetch;
+  const bodies: Array<Record<string, unknown>> = [];
+  let release: () => void = () => {};
+  let gate: Promise<void> = Promise.resolve();
+  const nextAnalysis = { ...fixtureAnalysis, variableStore: fx.next, linkedRepo: { ...fixtureAnalysis.linkedRepo, lastSyncedRef: "def5678" } };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/projects/analyze-repo") {
+      bodies.push(JSON.parse(String(init?.body)));
+      await gate;
+      if (init?.signal?.aborted) throw new DOMException("aborted", "AbortError");
+      return new Response(JSON.stringify({ analysis: nextAnalysis, appRoots: [], previewUrl: null }), { status: 200 });
+    }
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+  try {
+    // Local only: the project was created from the analysis (baseline kept), then edited.
+    const { projectId } = await createProjectFromAnalysis(fixtureAnalysis, { convex: null });
+    const local = loadSavedUnifiedCanvas(projectId)!;
+    saveUnifiedCanvas(projectId, { ...local, items: fx.canvas.items, variables: fx.canvas.variables });
+    const project = { id: projectId, linkedRepo: { ...fixtureAnalysis.linkedRepo, installationId: 42, githubRepoId: 7, rootPath: undefined } };
+
+    // Two clicks while the first is running: one analyze request.
+    gate = new Promise((resolve) => (release = resolve));
+    const a = resyncProject(project, { convex: null });
+    const b = resyncProject(project, { convex: null });
+    release();
+    await Promise.all([a, b]);
+    assert.equal(bodies.length, 1, "a second Re-sync of the same project joins the one running");
+    assert.deepEqual(bodies[0], { mode: "github", installationId: 42, fullName: "acme/design-app", githubRepoId: 7, branch: "main", rootPath: "" }, "same repo, branch and root (\"\" for the repo root)");
+    const saved = loadSavedUnifiedCanvas(projectId)!;
+    const vars = new Map(saved.variables!.variables.map((v) => [v.id, v]));
+    assert.equal(vars.get("color-background")!.values.light, "#FAFAFA", "saved: the repo's new value");
+    assert.equal(vars.get("color-primary")!.values.light, "#FF0000", "saved: the designer's edit kept (baseline from create)");
+    assert.ok(saved.items.some((i) => i.id === fx.artboard.id), "artboard kept");
+    const { getProjectById } = await import("../lib/project-store");
+    assert.equal(getProjectById(projectId)!.linkedRepo!.lastSyncedRef, "def5678", "the link records the new ref");
+    assert.ok((getProjectById(projectId)!.linkedRepo!.lastAnalyzedAt ?? 0) > Date.now() - 5_000, "and when it synced");
+
+    // A stored subfolder root is sent again.
+    await resyncProject({ ...project, linkedRepo: { ...project.linkedRepo, rootPath: "apps/web" } }, { convex: null });
+    assert.equal(bodies.at(-1)!.rootPath, "apps/web");
+
+    // Aborted (the chip unmounted): nothing is saved.
+    const before = JSON.stringify(loadSavedUnifiedCanvas(projectId));
+    gate = new Promise((resolve) => (release = resolve));
+    const controller = new AbortController();
+    const aborted = resyncProject(project, { convex: null, signal: controller.signal });
+    controller.abort();
+    release();
+    await aborted;
+    assert.equal(JSON.stringify(loadSavedUnifiedCanvas(projectId)), before, "an aborted re-sync saves nothing");
+    gate = Promise.resolve();
+
+    // Signed in: the canvas document is merged and saved with the revision it was read at, and the
+    // bootstrap goes through the same mutation as onboarding.
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const { getFunctionName } = await import("convex/server");
+    const doc = { revision: 7, state: JSON.stringify({ ...fx.canvas }), lastSavedAt: 1, updatedAt: 1 };
+    const convex = {
+      query: async (ref: unknown, args: Record<string, unknown>) => {
+        calls.push({ name: getFunctionName(ref as never), args });
+        return doc;
+      },
+      mutation: async (ref: unknown, args: Record<string, unknown>) => {
+        calls.push({ name: getFunctionName(ref as never), args });
+        return { id: "doc_1", revision: 8, unchanged: false };
+      },
+    };
+    await resyncProject({ ...project, convexProjectId: "proj_convex_9" }, { convex: convex as never });
+    const names = calls.map((c) => c.name);
+    assert.deepEqual(names, ["projects:loadCanvas", "projects:saveCanvas", "githubRepos:saveProjectRepoBootstrap"]);
+    assert.equal(calls[1]!.args.expectedRevision, 7, "saved against the revision it was read at");
+    const savedRemote = JSON.parse(String(calls[1]!.args.state)) as UnifiedCanvasState;
+    assert.ok(savedRemote.items.some((i) => i.id === fx.artboard.id));
+    assert.equal((calls[2]!.args.analysis as { ref: string }).ref, "def5678");
+
+    // In the editor: the merge is handed to the canvas instead of saved to storage.
+    let applied = 0;
+    await resyncProject(project, { convex: null, applyCanvas: (merge) => {
+      applied += 1;
+      assert.ok(merge(fx.canvas).items.some((i) => i.id === fx.artboard.id));
+    } });
+    assert.equal(applied, 1, "the editor applies the merge once");
+
+    // Errors use onboarding's copy.
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: "nope" }), { status: 401 })) as typeof fetch;
+    await assert.rejects(resyncProject(project, { convex: null }), (err: Error) => err.message === analyzeRepoError(401, { publicRepo: false, githubConnected: true, githubConfigured: true })!.message);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (!hadWindow) delete g.window;
+    delete g.localStorage;
+  }
+}
+
 // The progress view: polite announcements, reduced-motion spinner, design rules.
 function proveProgressView() {
   const viewSrc = readFileSync(path.join(ROOT, "components/new-project/RepoSetupProgress.tsx"), "utf8");
@@ -1003,6 +1276,7 @@ proveDeployedSite()
   .then(proveAnalyzeResponse)
   .then(proveInstalledPreview)
   .then(proveCaptureLimits)
+  .then(proveResync)
   .then(proveProgressView)
   .then(
   () => console.log("onboarding proof: all checks passed"),

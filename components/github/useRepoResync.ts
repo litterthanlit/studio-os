@@ -1,0 +1,91 @@
+"use client";
+
+import * as React from "react";
+import { useConvex, useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { setupErrorFrom, type SetupError } from "@/components/new-project/useRepoSetup";
+import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
+import { resyncProject, type ResyncOptions, type ResyncProjectRef } from "@/lib/repo/resync-project";
+
+export type ResyncStatus =
+  | { status: "syncing" }
+  | { status: "synced"; at: number }
+  | { status: "error"; error: SetupError };
+
+/** "synced just now", "synced 3 min ago", "synced 2 h ago", "synced 4 d ago"; null when never. */
+export function syncedLabel(syncedAt: number | undefined, now: number): string | null {
+  if (!syncedAt) return null;
+  const minutes = Math.floor(Math.max(0, now - syncedAt) / 60_000);
+  if (minutes < 1) return "synced just now";
+  if (minutes < 60) return `synced ${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `synced ${hours} h ago`;
+  return `synced ${Math.floor(hours / 24)} d ago`;
+}
+
+/**
+ * Re-sync for one or more linked projects: per-project status, one run per project at a time
+ * (a double click is ignored), and every run aborted when the component unmounts.
+ */
+export function useRepoResync(github?: ResyncOptions["github"]) {
+  const convex = useConvex();
+  const convexReady = isConvexConfigured();
+  const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
+  const [statuses, setStatuses] = React.useState<Record<string, ResyncStatus>>({});
+  const controllers = React.useRef(new Map<string, AbortController>());
+  const [now, setNow] = React.useState(() => Date.now());
+
+  React.useEffect(() => {
+    const running = controllers.current;
+    return () => {
+      for (const controller of running.values()) controller.abort();
+      running.clear();
+    };
+  }, []);
+
+  // Keeps "synced N min ago" current.
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const resync = React.useCallback(
+    async (project: ResyncProjectRef, applyCanvas?: ResyncOptions["applyCanvas"]) => {
+      if (controllers.current.has(project.id)) return;
+      const controller = new AbortController();
+      controllers.current.set(project.id, controller);
+      const set = (status: ResyncStatus) => setStatuses((all) => ({ ...all, [project.id]: status }));
+      set({ status: "syncing" });
+      try {
+        // Signed out of Studio OS: say so instead of a 401 from the analyze route.
+        if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
+        await resyncProject(project, {
+          convex: convexReady && currentUser ? convex : null,
+          signal: controller.signal,
+          github,
+          applyCanvas,
+        });
+        if (controller.signal.aborted) return;
+        const at = Date.now();
+        setNow(at);
+        set({ status: "synced", at });
+      } catch (error) {
+        if (!controller.signal.aborted) set({ status: "error", error: setupErrorFrom(error) });
+      } finally {
+        if (controllers.current.get(project.id) === controller) controllers.current.delete(project.id);
+      }
+    },
+    [convex, convexReady, currentUser, github],
+  );
+
+  const dismiss = React.useCallback((projectId: string) => {
+    setStatuses((all) => {
+      const rest = { ...all };
+      delete rest[projectId];
+      return rest;
+    });
+  }, []);
+
+  return { statuses, resync, dismiss, now };
+}

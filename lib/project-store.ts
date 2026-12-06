@@ -1,6 +1,7 @@
 "use client";
 
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
+import type { DesignVariableStore } from "@/lib/canvas/design-variables";
 import type { ImageAnalysis } from "@/lib/canvas/analyze-images";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { AgentDesignHarnessState } from "@/types/agent-design-harness";
@@ -75,6 +76,8 @@ export type ProjectCanvasState = {
   composeDocument?: ComposeDocument | null;
   generatedSite?: StoredGeneratedSite | null;
   agentHarness?: AgentDesignHarnessState;
+  /** The variables the repo analysis produced at the last create or Re-sync (the merge base for token edits). */
+  repoVariables?: DesignVariableStore | null;
 };
 
 export type ProjectState = {

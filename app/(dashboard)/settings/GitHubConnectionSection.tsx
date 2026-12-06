@@ -6,6 +6,8 @@ import { Check, GitBranch, Lock, RefreshCw, Unlink } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
+import { syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
+import { useStudioProjects } from "@/hooks/use-studio-projects";
 
 function GitHubMark({ className }: { className?: string }) {
   return (
@@ -136,6 +138,14 @@ export function GitHubConnectionSection() {
     setError(null);
     void fetchStatus();
   }, "/settings");
+
+  const { projects } = useStudioProjects();
+  const linkedProjects = projects.filter((project) => project.linkedRepo?.source === "github");
+  const resyncGithub = React.useMemo(
+    () => ({ connected: Boolean(status?.connected), configured: Boolean(status?.configured) }),
+    [status?.connected, status?.configured],
+  );
+  const { statuses: resyncStatuses, resync, now } = useRepoResync(resyncGithub);
 
   const connected = Boolean(status?.connected);
   React.useEffect(() => {
@@ -289,6 +299,60 @@ export function GitHubConnectionSection() {
         <p className="text-[12px] text-text-secondary">
           {repoCount >= 100 ? "100+" : repoCount} {repoCount === 1 ? "repository" : "repositories"} available to Studio OS.
         </p>
+      ) : null}
+
+      {linkedProjects.length > 0 ? (
+        <div className="space-y-2">
+          <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-text-muted">
+            Linked projects
+          </div>
+          <ul className="divide-y divide-border rounded-[6px] border border-border">
+            {linkedProjects.map((project) => {
+              const repo = project.linkedRepo!;
+              const state = resyncStatuses[project.id];
+              const syncing = state?.status === "syncing";
+              const syncedAt = Math.max(repo.lastAnalyzedAt ?? 0, state?.status === "synced" ? state.at : 0) || undefined;
+              return (
+                <li key={project.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] text-text-primary">{project.name}</div>
+                    <div className="truncate font-mono text-[11px] text-text-secondary">
+                      {repo.fullName}
+                      {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""}
+                      {repo.rootPath ? ` · ${repo.rootPath}` : ""}
+                      {" · "}
+                      <span role="status" aria-live="polite">
+                        {syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet")}
+                      </span>
+                    </div>
+                    {state?.status === "error" ? (
+                      <p role="alert" className="mt-1 text-[12px] text-red-500">
+                        {state.error.message}
+                      </p>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void resync({ id: project.id, convexProjectId: project.convexProjectId, linkedRepo: repo })
+                    }
+                    disabled={syncing}
+                    aria-label={`Re-sync ${project.name} from ${repo.fullName}`}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-border px-2.5 py-1.5 text-[12px] text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      size={12}
+                      strokeWidth={1.6}
+                      aria-hidden="true"
+                      className={syncing ? "animate-spin motion-reduce:animate-none" : ""}
+                    />
+                    <span>{syncing ? "Re-syncing…" : "Re-sync"}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       ) : null}
 
       {notice ? (

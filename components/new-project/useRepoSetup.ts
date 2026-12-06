@@ -4,7 +4,7 @@ import * as React from "react";
 import type { ConvexReactClient } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { RepoPickTarget } from "@/components/new-project/RepoPicker";
+import type { InstalledRepo, RepoPickTarget } from "@/components/new-project/RepoPicker";
 import { dataUrlToBlob, uploadCanvasImage, type CanvasAssetTransport } from "@/lib/canvas/reference-upload";
 import type { ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
@@ -26,6 +26,10 @@ import {
 } from "@/lib/repo/setup-steps";
 
 export type SetupTarget = RepoPickTarget | { kind: "folder"; payload: FolderPayload; rootPath: string };
+/** What analyze needs from a target; Re-sync builds one from the project's stored repo link. */
+export type AnalyzeTarget =
+  | { kind: "installed"; repo: Pick<InstalledRepo, "installationId" | "fullName" | "id"> & { defaultBranch?: string } }
+  | Exclude<SetupTarget, { kind: "installed" }>;
 export type SetupError = { message: string; action: "connect_github" | "adjust_access" | "retry" | null };
 export type SetupPhase = "choose" | "progress" | "error";
 /** `analysis` is null when the repo holds several apps and no root was chosen yet. */
@@ -40,8 +44,8 @@ export const LOCAL_CAPTURE_MAX_SIDE = 640;
 export const LOCAL_CAPTURE_QUALITY = 0.7;
 export const LOCAL_CAPTURE_BUDGET = 600_000;
 
-async function analyzeTarget(
-  target: SetupTarget,
+export async function analyzeTarget(
+  target: AnalyzeTarget,
   rootPath: string | undefined,
   signal: AbortSignal,
   convexReady: boolean,
@@ -114,13 +118,22 @@ async function analyzeTarget(
   });
 }
 
+/** The copy for a failed setup or re-sync: sign-in, the coded analyze errors, or a generic retry. */
+export function setupErrorFrom(err: unknown): SetupError {
+  const message = err instanceof Error ? err.message : "";
+  const action = (err as { action?: SetupError["action"] } | null)?.action ?? null;
+  return message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED") || message === SIGN_IN_MESSAGE
+    ? { message: SIGN_IN_MESSAGE, action: null }
+    : { message: message || repoInputError("unknown").message, action };
+}
+
 /**
  * Screenshots the deployed pages. The server is asked to reply by CAPTURE_SERVER_DEADLINE_MS with
  * the pages it has taken (the rest come back as `timeout`); CAPTURE_WAIT_MS is only a backstop.
  * Null when capture is skipped: disabled or busy (503), rate limited (429), any other failure, or
  * no answer by the backstop. Never throws.
  */
-async function requestCapture(baseUrl: string, paths: string[], signal: AbortSignal): Promise<CapturedPage[] | null> {
+export async function requestCapture(baseUrl: string, paths: string[], signal: AbortSignal): Promise<CapturedPage[] | null> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   const timer = window.setTimeout(stop, CAPTURE_WAIT_MS);
@@ -148,7 +161,7 @@ async function requestCapture(baseUrl: string, paths: string[], signal: AbortSig
  * only (no transport), each becomes a 640 px data URL at quality 0.7, and pages past
  * LOCAL_CAPTURE_BUDGET characters are dropped, so localStorage keeps room for the canvas.
  */
-async function uploadCaptures(
+export async function uploadCaptures(
   pages: CapturedPage[],
   baseUrl: string,
   convex: ConvexReactClient | null,
@@ -295,13 +308,7 @@ export function useRepoSetup({
       finish(projectId);
     } catch (err) {
       if (signal.aborted) return;
-      const message = err instanceof Error ? err.message : "";
-      const action = (err as { action?: SetupError["action"] }).action ?? null;
-      setError(
-        message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED") || message === SIGN_IN_MESSAGE
-          ? { message: SIGN_IN_MESSAGE, action: null }
-          : { message: message || repoInputError("unknown").message, action },
-      );
+      setError(setupErrorFrom(err));
     }
   }
 

@@ -61,25 +61,7 @@ export async function createProjectFromAnalysis(
       linkedRepo: analysis.linkedRepo,
       linkedRepoKey: analysis.linkedRepo.repoKey,
     });
-    await convex.mutation(api.githubRepos.saveProjectRepoBootstrap, {
-      projectId: convexProjectId,
-      linkedRepo: analysis.linkedRepo,
-      analysis: {
-        analyzerVersion: analysis.analyzerVersion,
-        ref: analysis.linkedRepo.lastSyncedRef || "upload",
-        framework: analysis.framework,
-        tailwindVersion: analysis.tailwindVersion,
-        fonts: analysis.fonts,
-        routes: analysis.routes,
-        components: analysis.components,
-        extractedCssVars: analysis.extractedCssVars,
-        designTokens: analysis.designTokens,
-        variableStore: analysis.variableStore,
-        dtcg: analysis.dtcg,
-        tasteProfile: analysis.tasteProfile,
-        summary: { uiLibraries: analysis.uiLibraries, stats: analysis.stats },
-      },
-    });
+    await saveRepoBootstrap(convex, convexProjectId, analysis);
     saveProject({ ...project, convexProjectId });
   } else {
     saveProject(project);
@@ -93,6 +75,8 @@ export async function createProjectFromAnalysis(
     canvas: {
       designTokens: analysis.designTokens,
       tasteProfile: analysis.tasteProfile as unknown as TasteProfile,
+      // What the repo said, so a later Re-sync can tell the designer's token edits from the repo's.
+      repoVariables: analysis.variableStore,
     },
   });
 
@@ -119,4 +103,35 @@ export async function createProjectFromAnalysis(
 
   window.dispatchEvent(new Event("projects-updated"));
   return { projectId: id };
+}
+
+/**
+ * Stores the analysis on the Convex project: the repo link, a fresh repo snapshot, the default token
+ * set and the derived taste layer (and a starter canvas when there is none). Onboarding and Re-sync
+ * both save through this.
+ */
+export async function saveRepoBootstrap(
+  convex: ConvexReactClient,
+  convexProjectId: Id<"projects">,
+  analysis: RepoAnalysisResult,
+): Promise<void> {
+  await convex.mutation(api.githubRepos.saveProjectRepoBootstrap, {
+    projectId: convexProjectId,
+    linkedRepo: analysis.linkedRepo,
+    analysis: {
+      analyzerVersion: analysis.analyzerVersion,
+      ref: analysis.linkedRepo.lastSyncedRef || "upload",
+      framework: analysis.framework,
+      tailwindVersion: analysis.tailwindVersion,
+      fonts: analysis.fonts,
+      routes: analysis.routes,
+      components: analysis.components,
+      extractedCssVars: analysis.extractedCssVars,
+      designTokens: analysis.designTokens,
+      variableStore: analysis.variableStore,
+      dtcg: analysis.dtcg,
+      tasteProfile: analysis.tasteProfile,
+      summary: { uiLibraries: analysis.uiLibraries, stats: analysis.stats },
+    },
+  });
 }

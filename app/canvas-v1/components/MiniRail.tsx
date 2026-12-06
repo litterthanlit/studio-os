@@ -28,6 +28,7 @@ import {
 import { STUDIO_INSPECTOR_ROOT_PROPS } from "../hooks/canvas-keyboard-scope";
 import { AgentConnectPanel } from "./AgentConnectPanel";
 import { ExportPopover } from "./ExportPopover";
+import { RepoSyncChip } from "./RepoSyncChip";
 
 function LogoMark({ size = 16 }: { size?: number }) {
   const h = Math.round(size / 1.53);
@@ -345,6 +346,15 @@ export function MiniRail({
     return remoteMatch?.name?.trim() || "Untitled";
   }, [localProjectName, projectId, projects]);
 
+  // A project linked to a GitHub repo shows its chip; the embed (no agent connect) does not.
+  const linkedProject = React.useMemo(() => {
+    if (!projectId || hideAgentConnect) return null;
+    const match = projects.find((p) => p.id === projectId || p.convexProjectId === projectId);
+    const linkedRepo = match?.linkedRepo;
+    if (!match || linkedRepo?.source !== "github") return null;
+    return { id: match.id, convexProjectId: match.convexProjectId, linkedRepo };
+  }, [hideAgentConnect, projectId, projects]);
+
   React.useEffect(() => {
     if (!agentOpen) return;
 
@@ -484,6 +494,8 @@ export function MiniRail({
           >
             {projectName}
           </span>
+
+          {linkedProject ? <RepoSyncChip project={linkedProject} /> : null}
 
           <div
             className="mx-1 -my-1.5 hidden w-px shrink-0 self-stretch bg-[var(--dock-border)] sm:block"

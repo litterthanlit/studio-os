@@ -744,7 +744,7 @@ function topLevelCustomProperties(css: string, selectors: string[]): Map<string,
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
     if (ch === "{") {
-      if (depth === 0) bodyStart = selectors.includes(src.slice(headerStart, i).trim()) ? i + 1 : -1;
+      if (depth === 0) bodyStart = src.slice(headerStart, i).split(",").some((part) => selectors.includes(part.trim())) ? i + 1 : -1;
       depth++;
     } else if (ch === "}") {
       depth--;
@@ -846,12 +846,13 @@ function contrastRatio(a: string, b: string): number {
 
 function testDarkTextContrast() {
   const css = readRel("app/globals.css");
-  const dark = topLevelCustomProperties(css, ['[data-theme="dark"]', '.editor-shell[data-editor-theme="dark"]']);
+  const dark = topLevelCustomProperties(css, ['[data-theme="dark"]', 'html[data-theme="dark"] .app-shell', '.editor-shell[data-editor-theme="dark"]']);
   const hex = (name: string) => (dark.get(name) ?? []).filter((v) => /^#[0-9a-f]{6}$/i.test(v.trim()));
   const backgrounds = [...dark.keys()]
     .filter((name) => /^--(bg-|surface|card-bg|topbar-bg|sidebar-bg|inspector-(bg|surface|control-bg)|canvas-workspace$)/.test(name))
     .flatMap(hex);
   assert.ok(backgrounds.length >= 10, `expected dark backgrounds in globals.css, got ${backgrounds.length}`);
+  assert.ok(backgrounds.includes("#161619"), "dark contrast check must cover the shared workspace block used by the dashboard shell");
   for (const name of ["--text-muted", "--text-tertiary", "--section-label", "--warning", "--error", "--success", "--accent-text"]) {
     for (const fg of hex(name)) {
       for (const bg of backgrounds) {

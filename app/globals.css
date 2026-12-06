@@ -211,7 +211,6 @@
   --halftone-warm: rgba(245, 245, 240, 0.92);
   --shell-gradient: linear-gradient(180deg, #fafaf8 0%, #f7f3ea 100%);
   --shell-glow: radial-gradient(circle at top left, rgba(209, 228, 252, 0.52), transparent 34%);
-  --shell-grid: radial-gradient(circle, rgba(17, 17, 17, 0.06) 0.8px, transparent 0.9px);
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
@@ -303,7 +302,6 @@ html[data-theme="light"] {
   --halftone-warm: rgba(245, 245, 240, 0.92);
   --shell-gradient: linear-gradient(180deg, #fafaf8 0%, #f7f3ea 100%);
   --shell-glow: radial-gradient(circle at top left, rgba(209, 228, 252, 0.52), transparent 34%);
-  --shell-grid: radial-gradient(circle, rgba(17, 17, 17, 0.06) 0.8px, transparent 0.9px);
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
@@ -390,7 +388,6 @@ html[data-theme="light"] {
   --halftone-warm: rgba(12, 12, 20, 0.95);
   --shell-gradient: linear-gradient(180deg, #0C0C14 0%, #08080c 100%);
   --shell-glow: radial-gradient(circle at top left, rgba(75, 87, 219, 0.12), transparent 36%);
-  --shell-grid: radial-gradient(circle, rgba(255, 255, 255, 0.22) 0.8px, transparent 0.9px);
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.45);
@@ -436,10 +433,16 @@ html[data-theme="light"] {
   }
 }
 
-body:has(.editor-shell)::after {
+body:has(.editor-shell)::after,
+body:has(.app-shell)::after {
   display: none;
 }
 
+/*
+ * One workspace palette. The dashboard shell reads the editor's theme blocks and follows
+ * html[data-theme]; it has no palette of its own.
+ */
+html[data-theme="dark"] .app-shell,
 .editor-shell,
 .editor-shell[data-editor-theme="dark"] {
   isolation: isolate;
@@ -515,6 +518,7 @@ body:has(.editor-shell)::after {
   --surface-overlay-shadow: 0 2px 4px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.6);
 }
 
+html:not([data-theme="dark"]) .app-shell,
 .editor-shell[data-editor-theme="light"] {
   color-scheme: light;
   --accent: #4B57DB;
@@ -857,20 +861,11 @@ body::after {
 
 @layer utilities {
   .app-shell {
-    background: var(--shell-glow), var(--shell-gradient);
+    background-color: var(--canvas-workspace);
+    background-image: radial-gradient(var(--canvas-workspace-dot) 1px, transparent 1px);
+    background-size: 18px 18px;
     position: relative;
     overflow: hidden;
-  }
-
-  .app-shell::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    z-index: 0;
-  background-image: var(--shell-grid);
-    background-size: 3.5px 3.5px;
-    background-position: 0 0;
   }
 
   .editorial-frame {

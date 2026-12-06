@@ -839,19 +839,6 @@ body::after {
     background-position: 0 0;
   }
 
-  .surface-panel {
-    position: relative;
-    overflow: hidden;
-    border: 1px solid var(--border-primary);
-    background: rgba(255, 255, 255, 0.92);
-    box-shadow: 0 16px 40px rgba(17, 17, 17, 0.04);
-    backdrop-filter: blur(16px);
-  }
-
-  .surface-panel-muted {
-    background: rgba(250, 250, 248, 0.92);
-  }
-
   .editorial-frame {
     border: 1px solid var(--border-primary);
     background:

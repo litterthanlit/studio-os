@@ -73,14 +73,13 @@ function LogoMark({ size = 16 }: { size?: number }) {
  * screens so the dialog stays inside the viewport.
  */
 const RAIL_POPOVER_CLASS =
-  "absolute right-0 top-full z-50 mt-[10px] max-h-[calc(100dvh-74px)] w-[268px] max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain rounded-[10px] border border-[var(--dock-border)] bg-[var(--inspector-bg)] text-[12px] max-[374px]:max-h-[calc(100dvh-120px)] sm:mt-4";
+  "absolute right-0 top-full z-50 mt-[10px] max-h-[calc(100dvh-74px)] w-[268px] max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain surface-float rounded-panel text-[12px] max-[374px]:max-h-[calc(100dvh-120px)] sm:mt-4";
 /**
  * The dialog itself takes focus on open (so Escape and Tab start inside it). That focus is
  * programmatic, so the container draws no ring; the controls inside keep theirs. Inline because
  * the editor's global `:focus-visible` outline is unlayered and beats a utility class.
  */
 const RAIL_POPOVER_STYLE: React.CSSProperties = {
-  boxShadow: "var(--island-shadow)",
   outline: "none",
 };
 
@@ -466,8 +465,7 @@ export function MiniRail({
       {/* Left Floating Pill: Mark + Project + Rail toggles + Insert */}
       <div className="pointer-events-none flex flex-1 items-center justify-start sm:min-w-0">
         <div
-          className="pointer-events-auto flex h-11 max-w-full items-center gap-1 rounded-[10px] border border-[var(--dock-border)] bg-[var(--dock-bg)] p-1.5"
-          style={{ boxShadow: "var(--dock-shadow)" }}
+          className="pointer-events-auto flex h-11 max-w-full items-center gap-1 surface-float rounded-panel p-1.5"
         >
           {hideHomeLink ? (
             <span
@@ -525,8 +523,7 @@ export function MiniRail({
       {/* Right Floating Pill: Breakpoint (when artboards exist) + Zoom + Connect agent + Export + Theme + Shortcuts. Top-center stays empty. */}
       <div className="pointer-events-none flex flex-1 shrink-0 items-center justify-end">
         <div
-          className="pointer-events-auto relative flex h-11 items-center gap-1 rounded-[10px] border border-[var(--dock-border)] bg-[var(--dock-bg)] p-1.5"
-          style={{ boxShadow: "var(--dock-shadow)" }}
+          className="pointer-events-auto relative flex h-11 items-center gap-1 surface-float rounded-panel p-1.5"
         >
           {hasArtboards && onBreakpointChange && (
             <>
@@ -621,8 +618,7 @@ export function MiniRail({
                 role="menu"
                 aria-label="Zoom options"
                 data-studio-context-menu-open="true"
-                className="absolute right-0 top-full z-50 mt-2 w-[184px] rounded-[10px] border border-[var(--dock-border)] bg-[var(--card-bg)] p-1.5"
-                style={{ boxShadow: "var(--island-shadow)" }}
+                className="absolute right-0 top-full z-50 mt-2 w-[184px] surface-overlay rounded-dialog p-1.5"
               >
                 <ZoomMenuItem
                   label="Zoom in"

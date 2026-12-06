@@ -61,7 +61,7 @@ export function EditorShortcutsModal({ open, onClose }: EditorShortcutsModalProp
     >
       <div
         className={cn(
-          "max-h-[85vh] w-full max-w-md overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--card-bg)] shadow-lg"
+          "max-h-[85vh] w-full max-w-md overflow-hidden surface-overlay rounded-dialog"
         )}
         onClick={(e) => e.stopPropagation()}
       >

@@ -149,9 +149,8 @@ export function SlashCommandPalette({
         top: pos.top,
         left: pos.left,
         zIndex: 50,
-        boxShadow: "var(--float-shadow)",
       }}
-      className="min-w-[232px] max-w-[280px] overflow-hidden rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)]"
+      className="min-w-[232px] max-w-[280px] overflow-hidden surface-overlay rounded-dialog"
     >
       {/* Search input */}
       <input

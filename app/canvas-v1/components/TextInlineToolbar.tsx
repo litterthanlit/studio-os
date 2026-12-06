@@ -191,9 +191,8 @@ export function TextInlineToolbar({
         top: pos.top,
         left: pos.left,
         zIndex: 50,
-        boxShadow: "var(--float-shadow)",
       }}
-      className="flex h-8 items-center gap-0.5 rounded-[6px] border border-[var(--border-control)] bg-[var(--topbar-bg)] px-1"
+      className="flex h-8 items-center gap-0.5 surface-float rounded-panel px-1"
       onMouseDown={(e) => e.stopPropagation()}
     >
       {/* Bold toggle */}

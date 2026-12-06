@@ -112,8 +112,7 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
       }}
     >
       <div
-        className="flex max-h-full w-full max-w-[480px] flex-col overflow-hidden rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)]"
-        style={{ boxShadow: "var(--float-shadow)" }}
+        className="flex max-h-full w-full max-w-[480px] flex-col overflow-hidden surface-overlay rounded-dialog"
       >
         {/* Content */}
         <div className="min-h-0 overflow-y-auto overscroll-contain px-7 pt-7 pb-5">

@@ -123,8 +123,7 @@ export function VerificationStrip(props: VerificationStripProps) {
       // Lives inside the counter-scaled pill row, so it needs no scale of its own.
       <div className="absolute right-0 bottom-full z-30 mb-1.5">
         <div
-          className="w-[340px] overflow-hidden rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] text-[var(--text-secondary)]"
-          style={{ boxShadow: "var(--island-shadow, var(--float-shadow))" }}
+          className="w-[340px] overflow-hidden surface-float rounded-panel text-[var(--text-secondary)]"
         >
           {/* Popover header */}
           <div className="flex h-9 items-center gap-2 border-b border-[var(--border-subtle)] px-2.5">

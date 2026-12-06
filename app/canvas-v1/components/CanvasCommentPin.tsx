@@ -164,8 +164,7 @@ export const CanvasCommentPin = React.memo(function CanvasCommentPin({
               onOpenChange(false);
             }
           }}
-          className="absolute top-0 left-9 z-50 w-[276px] rounded-[10px] border border-[var(--dock-border)] bg-[var(--dock-bg)] p-3 text-[12px] text-[var(--text-primary)]"
-          style={{ boxShadow: "var(--dock-shadow)" }}
+          className="absolute top-0 left-9 z-50 w-[276px] surface-float rounded-panel p-3 text-[12px] text-[var(--text-primary)]"
         >
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="font-mono text-[11px] text-[var(--text-muted)]">

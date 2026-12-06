@@ -275,8 +275,8 @@ export function EditorLeftPanel({
 
   return (
     <aside
-      className="editor-left-panel absolute top-[68px] left-3 bottom-3 z-20 flex flex-col overflow-hidden rounded-[10px] border border-[var(--dock-border)] bg-[var(--sidebar-bg)]"
-      style={{ width: panelWidth, boxShadow: "var(--island-shadow)" }}
+      className="editor-left-panel absolute top-[68px] left-3 bottom-3 z-20 flex flex-col overflow-hidden surface-float rounded-panel"
+      style={{ width: panelWidth }}
     >
       <input
         ref={fileInputRef}

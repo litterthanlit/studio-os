@@ -243,7 +243,7 @@ function InstanceContextMenu({
   return (
     <div
       ref={menuRef}
-      className="fixed z-[9999] min-w-[180px] rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] py-1 shadow-lg"
+      className="fixed z-[9999] min-w-[180px] surface-overlay rounded-dialog py-1"
       style={{ left: position.x, top: position.y }}
     >
       <div className="px-3 py-1 font-mono text-[10.5px] uppercase tracking-wider text-[var(--text-muted)]">

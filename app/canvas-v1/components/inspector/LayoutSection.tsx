@@ -570,7 +570,7 @@ function TemplatesPopover({
           aria-label="Grid templates"
           tabIndex={-1}
           data-grid-templates
-          className="absolute right-0 top-[30px] z-20 w-[208px] rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--card-bg)] p-1.5 shadow-[var(--shadow-sm)]"
+          className="absolute right-0 top-[30px] z-20 w-[208px] surface-float rounded-panel p-1.5"
         >
           <GridTemplatePicker value={value} onChange={onChange} onCommit={onCommit} />
         </div>

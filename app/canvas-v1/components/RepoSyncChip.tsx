@@ -67,8 +67,7 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
       {status?.status === "error" ? (
         <div
           role="alert"
-          className="absolute left-0 top-full z-50 mt-2 flex w-[280px] items-start gap-2 rounded-[6px] border border-[var(--dock-border)] bg-[var(--inspector-bg)] p-2.5 text-[12px] text-[var(--text-primary)]"
-          style={{ boxShadow: "var(--island-shadow)" }}
+          className="absolute left-0 top-full z-50 mt-2 flex w-[280px] items-start gap-2 surface-float rounded-panel p-2.5 text-[12px] text-[var(--text-primary)]"
         >
           <span className="min-w-0 flex-1">{status.error.message}</span>
           <button

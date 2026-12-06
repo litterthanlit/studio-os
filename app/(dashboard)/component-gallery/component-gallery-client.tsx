@@ -73,7 +73,7 @@ function GalleryLightbox({
         aria-modal="true"
         aria-labelledby="gallery-lightbox-title"
         className={cn(
-          "relative z-10 flex w-full max-w-[min(1120px,calc(100vw-24px))] max-h-[min(92vh,880px)] flex-col overflow-hidden rounded-[6px] border border-[var(--border-control,var(--border-primary))] bg-[var(--card-bg)] shadow-[var(--shadow-lg)]"
+          "relative z-10 flex w-full max-w-[min(1120px,calc(100vw-24px))] max-h-[min(92vh,880px)] flex-col overflow-hidden surface-overlay rounded-dialog"
         )}
         onClick={(e) => e.stopPropagation()}
       >

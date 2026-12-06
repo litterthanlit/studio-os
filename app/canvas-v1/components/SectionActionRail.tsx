@@ -47,8 +47,7 @@ export function SectionActionRail({
 
   return (
     <div
-      className="absolute left-3 top-3 z-30 flex items-center gap-0.5 rounded-[6px] border border-[var(--border-control)] bg-[var(--topbar-bg)] p-1"
-      style={{ boxShadow: "var(--float-shadow)" }}
+      className="absolute left-3 top-3 z-30 flex items-center gap-0.5 surface-float rounded-panel p-1"
       onMouseDown={stop}
       onClick={stop}
     >

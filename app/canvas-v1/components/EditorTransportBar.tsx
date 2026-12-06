@@ -135,8 +135,7 @@ export function EditorTransportBar({
 
   return (
     <div
-      className="absolute bottom-3 left-1/2 z-30 flex h-11 -translate-x-1/2 items-center gap-0.5 rounded-[6px] border border-[var(--dock-border)] bg-[var(--dock-bg)] px-1"
-      style={{ boxShadow: "var(--dock-shadow)" }}
+      className="absolute bottom-3 left-1/2 z-30 flex h-11 -translate-x-1/2 items-center gap-0.5 surface-float rounded-panel px-1"
       role="toolbar"
       aria-label="Canvas tools"
     >

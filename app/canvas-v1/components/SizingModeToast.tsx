@@ -28,7 +28,7 @@ export function SizingModeToast({ axes, onDismiss }: SizingModeToastProps) {
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed bottom-[68px] left-1/2 z-[9999] -translate-x-1/2 whitespace-nowrap rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)] shadow-[var(--island-shadow,var(--float-shadow))] transition-opacity duration-200"
+      className="pointer-events-none fixed bottom-[68px] left-1/2 z-[9999] -translate-x-1/2 whitespace-nowrap surface-float rounded-panel px-3 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)] transition-opacity duration-200"
     >
       {label} converted to Fixed · ⌘Z to undo
     </div>

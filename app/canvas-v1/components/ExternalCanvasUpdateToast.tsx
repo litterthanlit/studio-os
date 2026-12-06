@@ -28,7 +28,7 @@ export function ExternalCanvasUpdateToast({
       {visible ? (
         <div
           data-external-canvas-toast="true"
-          className="pointer-events-auto flex w-max max-w-[min(560px,calc(100vw-32px))] items-center gap-2.5 rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] px-3 py-1.5 text-[11.5px] leading-[1.4] text-[var(--text-primary)] shadow-[var(--island-shadow,var(--float-shadow))]"
+          className="pointer-events-auto flex w-max max-w-[min(560px,calc(100vw-32px))] items-center gap-2.5 surface-float rounded-panel px-3 py-1.5 text-[11.5px] leading-[1.4] text-[var(--text-primary)]"
         >
           <span className="min-w-0 font-medium">{message}</span>
           <button

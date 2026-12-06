@@ -80,7 +80,7 @@ export function DialogContent({ className, ...props }: DialogContentProps) {
       role="dialog"
       aria-modal="true"
       className={cn(
-        "w-full max-w-[640px] rounded-[6px] border border-border bg-card-bg px-4 py-3 text-text-primary md:px-6 md:py-4",
+        "w-full max-w-[640px] surface-overlay rounded-dialog px-4 py-3 text-text-primary md:px-6 md:py-4",
         className
       )}
       onClick={(e) => e.stopPropagation()}

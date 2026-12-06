@@ -177,8 +177,8 @@ export function DesignNodeContextMenu({
       ref={menuRef}
       role="menu"
       data-studio-context-menu-open="true"
-      className="fixed z-[9999] min-w-[204px] rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] p-1"
-      style={{ left: position.x, top: position.y, boxShadow: "var(--float-shadow)" }}
+      className="fixed z-[9999] min-w-[204px] surface-overlay rounded-dialog p-1"
+      style={{ left: position.x, top: position.y }}
     >
       {/* Type label */}
       <div className="max-w-[220px] truncate px-2 py-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">

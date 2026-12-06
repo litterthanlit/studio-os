@@ -175,9 +175,8 @@ export function TokenBindPopover({
               left: position?.left ?? VIEWPORT_PADDING,
               width: POPOVER_WIDTH,
               maxHeight: `calc(100vh - ${VIEWPORT_PADDING * 2}px)`,
-              boxShadow: "var(--float-shadow)",
             }}
-            className="z-[100] overflow-y-auto rounded-[6px] border border-[var(--border-control,var(--inspector-control-border))] bg-[var(--card-bg)] p-2 text-[var(--text-primary)]"
+            className="z-[100] overflow-y-auto surface-float rounded-panel p-2 text-[var(--text-primary)]"
             onMouseDown={(event) => event.stopPropagation()}
           >
             <div className="mb-1.5 flex items-center justify-between gap-2 px-1">

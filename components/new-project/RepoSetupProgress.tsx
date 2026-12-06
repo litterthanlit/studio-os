@@ -21,16 +21,16 @@ import { cn } from "@/lib/utils";
 // The agent panel is only loaded when the designer opens it.
 const AgentConnectPanel = dynamic(
   () => import("@/app/canvas-v1/components/AgentConnectPanel").then((m) => m.AgentConnectPanel),
-  { ssr: false, loading: () => <p className="text-[13px] text-[#6B6B6B]">Loading…</p> },
+  { ssr: false, loading: () => <p className="text-[13px] text-text-muted">Loading…</p> },
 );
 
-const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC] focus-visible:ring-offset-1";
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-light focus-visible:ring-offset-1";
 const PRIMARY_BUTTON = cn(
-  "inline-flex h-9 items-center gap-2 rounded-[4px] bg-[#4B57DB] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#3D49C7] disabled:cursor-not-allowed disabled:opacity-50",
+  "inline-flex h-9 items-center gap-2 rounded-[4px] bg-accent px-4 text-[13px] font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50",
   FOCUS,
 );
-const LINK_BUTTON = cn("self-start rounded-[2px] text-[13px] font-medium text-[#4B57DB] hover:text-[#3D49C7]", FOCUS);
-const CARD = "rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-white";
+const LINK_BUTTON = cn("self-start rounded-[2px] text-[13px] font-medium text-accent hover:text-accent-hover", FOCUS);
+const CARD = "rounded-[6px] border-[0.5px] border-border-subtle bg-surface";
 
 const STATUS_NAMES: Record<SetupStepStatus, string> = { done: "Done", active: "In progress", todo: "Not started", skipped: "Skipped" };
 
@@ -39,30 +39,30 @@ function StepIcon({ status }: { status: SetupStepStatus }) {
   if (status === "done") {
     return (
       <svg {...common}>
-        <circle cx="10" cy="10" r="9" fill="#1A1A1A" />
-        <path d="M6 10.2l2.6 2.6L14 7.5" fill="none" stroke="#FFFFFF" strokeWidth="1.6" />
+        <circle cx="10" cy="10" r="9" fill="var(--text-primary)" />
+        <path d="M6 10.2l2.6 2.6L14 7.5" fill="none" stroke="var(--bg-primary)" strokeWidth="1.6" />
       </svg>
     );
   }
   if (status === "active") {
     return (
       <svg {...common} className="shrink-0 animate-spin [animation-duration:1.2s] motion-reduce:animate-none">
-        <circle cx="10" cy="10" r="8.5" fill="none" stroke="#D1E4FC" strokeWidth="1.5" />
-        <path d="M10 1.5a8.5 8.5 0 018.5 8.5" fill="none" stroke="#4B57DB" strokeWidth="1.5" />
+        <circle cx="10" cy="10" r="8.5" fill="none" stroke="var(--accent-light)" strokeWidth="1.5" />
+        <path d="M10 1.5a8.5 8.5 0 018.5 8.5" fill="none" stroke="var(--accent)" strokeWidth="1.5" />
       </svg>
     );
   }
   if (status === "skipped") {
     return (
       <svg {...common}>
-        <circle cx="10" cy="10" r="8.5" fill="none" stroke="#E5E5E0" strokeWidth="1.5" />
-        <path d="M6.5 10h7" stroke="#6B6B6B" strokeWidth="1.5" />
+        <circle cx="10" cy="10" r="8.5" fill="none" stroke="var(--border)" strokeWidth="1.5" />
+        <path d="M6.5 10h7" stroke="var(--text-muted)" strokeWidth="1.5" />
       </svg>
     );
   }
   return (
     <svg {...common}>
-      <circle cx="10" cy="10" r="8.5" fill="none" stroke="#6B6B6B" strokeWidth="1" strokeDasharray="2.5 2.5" />
+      <circle cx="10" cy="10" r="8.5" fill="none" stroke="var(--text-muted)" strokeWidth="1" strokeDasharray="2.5 2.5" />
     </svg>
   );
 }
@@ -75,7 +75,7 @@ function PageTile({ page }: { page: SetupPage }) {
     <li className="flex min-w-0 flex-col gap-1.5">
       <div
         className={cn(
-          "h-[118px] overflow-hidden rounded-[4px] border-[0.5px] border-[#EFEFEC] bg-white",
+          "h-[118px] overflow-hidden rounded-[4px] border-[0.5px] border-border-subtle bg-surface",
           page.status === "pending" && "opacity-50",
           (page.status === "failed" || page.status === "skipped") && "opacity-40",
         )}
@@ -85,15 +85,15 @@ function PageTile({ page }: { page: SetupPage }) {
           <img src={page.imageUrl} alt={`Screenshot of ${page.path}`} className="h-full w-full object-cover object-top" />
         ) : (
           <div className="flex h-full flex-col gap-1.5 p-2.5" aria-hidden="true">
-            <div className="h-1.5 w-2/5 rounded-[2px] bg-[#E5E5E0]" />
-            <div className="h-4 w-3/4 rounded-[2px] bg-[#EFEFEC]" />
-            <div className="h-1.5 w-5/6 rounded-[2px] bg-[#F5F5F0]" />
-            <div className="h-1.5 w-3/5 rounded-[2px] bg-[#F5F5F0]" />
+            <div className="h-1.5 w-2/5 rounded-[2px] bg-border" />
+            <div className="h-4 w-3/4 rounded-[2px] bg-border-subtle" />
+            <div className="h-1.5 w-5/6 rounded-[2px] bg-surface-hover" />
+            <div className="h-1.5 w-3/5 rounded-[2px] bg-surface-hover" />
           </div>
         )}
       </div>
-      <span className="truncate text-[12px] text-[#6B6B6B]">
-        <span className="font-mono text-[#1A1A1A]">{page.path}</span> ·{" "}
+      <span className="truncate text-[12px] text-text-muted">
+        <span className="font-mono text-text-primary">{page.path}</span> ·{" "}
         {page.status === "failed" && page.reason ? FAILURE[page.reason] : PAGE_STATE[page.status]}
       </span>
     </li>
@@ -174,20 +174,20 @@ export function RepoSetupProgress({
     return (
       <div className="mt-3 flex max-w-[560px] flex-col gap-5">
         <div className="flex flex-col gap-2.5">
-          <span className="mono-kicker truncate text-[#6B6B6B]">{kicker}</span>
+          <span className="mono-kicker truncate text-text-muted">{kicker}</span>
           {heading}
-          <p className="text-[14px] text-[#6B6B6B]">This repo holds more than one app. Pick the one you want to design.</p>
+          <p className="text-[14px] text-text-muted">This repo holds more than one app. Pick the one you want to design.</p>
         </div>
         <ul className={cn(CARD, "flex flex-col overflow-hidden")}>
           {(state.appRoots ?? []).map((root) => (
-            <li key={root || "."} className="border-b-[0.5px] border-[#EFEFEC] last:border-b-0">
+            <li key={root || "."} className="border-b-[0.5px] border-border-subtle last:border-b-0">
               <button
                 type="button"
                 onClick={() => onChooseRoot(root)}
-                className={cn("flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[#F5F5F0]", FOCUS)}
+                className={cn("flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover", FOCUS)}
               >
                 <span className="truncate font-mono text-[13px]">{root || "Repository root"}</span>
-                <span className="shrink-0 text-[13px] font-medium text-[#4B57DB]">Start</span>
+                <span className="shrink-0 text-[13px] font-medium text-accent">Start</span>
               </button>
             </li>
           ))}
@@ -201,11 +201,11 @@ export function RepoSetupProgress({
     <div className="mt-3 grid grid-cols-1 gap-10 md:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
       <div className="flex min-w-0 flex-col gap-6">
         <div className="flex flex-col gap-2.5">
-          <span className="mono-kicker truncate text-[#6B6B6B]">{kicker}</span>
+          <span className="mono-kicker truncate text-text-muted">{kicker}</span>
           {heading}
           {phase === "progress" ? (
             <>
-              <p className="text-[14px] text-[#6B6B6B]">
+              <p className="text-[14px] text-text-muted">
                 {readyProjectId
                   ? "Your canvas is ready."
                   : secondsLeft !== null
@@ -218,10 +218,10 @@ export function RepoSetupProgress({
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(setupProgress(state) * 100)}
-                className="mt-1.5 h-[3px] overflow-hidden rounded-[2px] bg-[#EFEFEC]"
+                className="mt-1.5 h-[3px] overflow-hidden rounded-[2px] bg-border-subtle"
               >
                 <div
-                  className="h-full rounded-[2px] bg-[#4B57DB] transition-[width] duration-300 motion-reduce:transition-none"
+                  className="h-full rounded-[2px] bg-accent transition-[width] duration-300 motion-reduce:transition-none"
                   style={{ width: `${Math.max(4, Math.round(setupProgress(state) * 100))}%` }}
                 />
               </div>
@@ -238,8 +238,8 @@ export function RepoSetupProgress({
             return (
               <li key={id} className="flex items-center gap-3 text-[14px]">
                 <StepIcon status={step.status} />
-                <span className={cn("flex-1", step.status === "todo" && "text-[#6B6B6B]")}>{step.label ?? stepLabel(id)}</span>
-                {step.count ? <span className="font-mono text-[12px] text-[#6B6B6B]">{step.count}</span> : null}
+                <span className={cn("flex-1", step.status === "todo" && "text-text-muted")}>{step.label ?? stepLabel(id)}</span>
+                {step.count ? <span className="font-mono text-[12px] text-text-muted">{step.count}</span> : null}
               </li>
             );
           })}
@@ -247,10 +247,10 @@ export function RepoSetupProgress({
 
         {error ? (
           <div className="flex flex-col items-start gap-3">
-            <p role="alert" className="text-[13px] leading-relaxed text-[#1A1A1A]">
+            <p role="alert" className="text-[13px] leading-relaxed text-text-primary">
               {error.message}{" "}
               {signInRequired ? (
-                <a href="/auth/login?next=/home" className={cn("text-[#4B57DB] hover:text-[#3D49C7]", FOCUS)}>
+                <a href="/auth/login?next=/home" className={cn("text-accent hover:text-accent-hover", FOCUS)}>
                   Sign in
                 </a>
               ) : null}
@@ -265,12 +265,12 @@ export function RepoSetupProgress({
               </button>
             ) : null}
             {connectError ? (
-              <p role="alert" className="text-[13px] text-[#1A1A1A]">
+              <p role="alert" className="text-[13px] text-text-primary">
                 {connectError}
               </p>
             ) : null}
             {notice ? (
-              <p role="status" className="text-[13px] text-[#6B6B6B]">
+              <p role="status" className="text-[13px] text-text-muted">
                 {notice}
               </p>
             ) : null}
@@ -282,7 +282,7 @@ export function RepoSetupProgress({
         ) : (
           <div className={cn(CARD, "flex flex-col gap-2.5 p-4")}>
             <span className="text-[14px] font-medium">While you wait, connect Claude</span>
-            <span className="text-[13px] leading-normal text-[#6B6B6B]">
+            <span className="text-[13px] leading-normal text-text-muted">
               Your agent finds this project from the repo. No config file.
               {connectOpen ? " The canvas waits while this is open." : null}
             </span>
@@ -310,7 +310,7 @@ export function RepoSetupProgress({
             <AnalysisPreview analysis={analysis} />
             <div className="flex items-baseline justify-between gap-3">
               <span className="text-[14px] font-medium">Your pages</span>
-              <span className="truncate text-[12px] text-[#6B6B6B]">
+              <span className="truncate text-[12px] text-text-muted">
                 {state.previewUrl ? `Captured from ${hostOf(state.previewUrl)}` : "No deployed site found"}
               </span>
             </div>
@@ -321,13 +321,13 @@ export function RepoSetupProgress({
                 ))}
               </ul>
             ) : (
-              <p className="text-[13px] text-[#6B6B6B]">
+              <p className="text-[13px] text-text-muted">
                 {state.previewUrl ? "No static pages to capture." : "The canvas opens with your tokens and components."}
               </p>
             )}
           </>
         ) : phase === "progress" ? (
-          <p className="text-[13px] text-[#6B6B6B]">Your stack, colors, fonts and pages appear here as they’re found.</p>
+          <p className="text-[13px] text-text-muted">Your stack, colors, fonts and pages appear here as they’re found.</p>
         ) : null}
       </div>
     </div>

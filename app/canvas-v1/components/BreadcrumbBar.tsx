@@ -45,8 +45,7 @@ export function BreadcrumbBar({
   return (
     <div className="absolute bottom-12 left-1/2 z-30 -translate-x-1/2">
       <div
-        className="flex items-center gap-1 rounded-[4px] border border-[var(--border-control)] bg-[var(--topbar-bg)] px-2.5 py-1 text-[11px]"
-        style={{ boxShadow: "var(--float-shadow)" }}
+        className="flex items-center gap-1 surface-float rounded-panel px-2.5 py-1 text-[11px]"
       >
         {/* Breakpoint label as the root segment */}
         <span className="select-none font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">

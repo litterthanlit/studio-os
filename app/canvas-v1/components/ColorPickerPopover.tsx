@@ -882,9 +882,8 @@ export function ColorPickerPopover({
             left: position?.left ?? VIEWPORT_PADDING,
             width: POPOVER_WIDTH,
             maxHeight: `calc(100vh - ${VIEWPORT_PADDING * 2}px)`,
-            boxShadow: "var(--float-shadow, var(--shadow-lg))",
           }}
-          className="z-[100] overflow-y-auto overflow-x-hidden rounded-[6px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--card-bg)] p-3 text-[var(--text-primary)]"
+          className="z-[100] overflow-y-auto overflow-x-hidden surface-float rounded-panel p-3 text-[var(--text-primary)]"
           onMouseDown={(e) => e.stopPropagation()}
         >
           {/* ── 0. Paint Mode Tabs (Solid | Gradient [| Shader]) ───────── */}

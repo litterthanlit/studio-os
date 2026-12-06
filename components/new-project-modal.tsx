@@ -173,6 +173,14 @@ function NewProjectModalInner({
   const [rootPath, setRootPath] = React.useState("");
   const [readingFolder, setReadingFolder] = React.useState(false);
   const [folderError, setFolderError] = React.useState<string | null>(null);
+  const folderReadGenRef = React.useRef(0);
+
+  React.useEffect(
+    () => () => {
+      folderReadGenRef.current += 1;
+    },
+    [],
+  );
 
   React.useEffect(() => {
     const el = folderInputRef.current;
@@ -183,9 +191,11 @@ function NewProjectModalInner({
 
   const github = useGithubConnect(() => setView("pick"));
 
-  // Aborted on close, on Back and when a new setup starts, so a dismissed pick never creates a project.
+  // Aborted on close, on Back and when a new setup starts, so a dismissed pick or folder read never creates a project.
   function cancelSetup() {
     setup.cancel();
+    folderReadGenRef.current += 1;
+    setReadingFolder(false);
     setConnectOpen(false);
   }
 
@@ -208,16 +218,19 @@ function NewProjectModalInner({
   async function handleFolderFilesChange(event: React.ChangeEvent<HTMLInputElement>) {
     const fileList = event.target.files;
     if (!fileList || fileList.length === 0) return;
+    const gen = ++folderReadGenRef.current;
     setReadingFolder(true);
     setFolderError(null);
     const normalizedRoot = normalizeRootPath(rootPath);
     try {
       const payload = await readFolderSelection(fileList, normalizedRoot);
+      if (folderReadGenRef.current !== gen) return;
       startSetup({ kind: "folder", payload, rootPath: normalizedRoot });
     } catch (err) {
+      if (folderReadGenRef.current !== gen) return;
       setFolderError(err instanceof Error ? err.message : "Could not read selected folder.");
     } finally {
-      setReadingFolder(false);
+      if (folderReadGenRef.current === gen) setReadingFolder(false);
       event.target.value = "";
     }
   }

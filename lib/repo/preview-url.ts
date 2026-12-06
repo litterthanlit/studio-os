@@ -13,15 +13,118 @@ export type GithubDeploymentWithStatus = {
   environmentUrl: string | null;
 };
 
+/** Present when a repo holds multiple apps so deployments for a sibling app are not captured. */
+export type MonorepoPreviewScope = {
+  rootPath: string;
+  appRoots: string[];
+};
+
+function normalizeRoot(raw: string): string {
+  return raw.trim().replace(/^\/+|\/+$/g, "");
+}
+
+function appSlugFromRoot(rootPath: string): string {
+  const norm = normalizeRoot(rootPath);
+  if (!norm) return "";
+  const parts = norm.split("/").filter(Boolean);
+  return (parts[parts.length - 1] ?? "").toLowerCase();
+}
+
+function tokenizeIdentifier(value: string): string[] {
+  return value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+function textMatchesSlug(text: string, slug: string): boolean {
+  if (!slug) return false;
+  const slugTokens = tokenizeIdentifier(slug);
+  if (slugTokens.length === 0) return false;
+  const tokens = tokenizeIdentifier(text);
+  for (let i = 0; i <= tokens.length - slugTokens.length; i++) {
+    let ok = true;
+    for (let j = 0; j < slugTokens.length; j++) {
+      if (tokens[i + j] !== slugTokens[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+function urlHostText(url: string | null): string {
+  if (!url) return "";
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+}
+
+function deploymentMonorepoMatch(
+  deployment: GithubDeploymentWithStatus,
+  scope: MonorepoPreviewScope | undefined,
+): "target" | "neutral" | "sibling" {
+  if (!scope || scope.appRoots.length <= 1) return "target";
+  const chosenRoot = normalizeRoot(scope.rootPath);
+  const targetSlug = appSlugFromRoot(chosenRoot);
+  const siblingSlugs = scope.appRoots
+    .map(appSlugFromRoot)
+    .filter((slug) => slug.length > 0 && slug !== targetSlug);
+
+  // Strip the leading "Production" / "Preview" prefix so we inspect the project-specific suffix.
+  const envSuffix = deployment.environment
+    .trim()
+    .replace(/^(?:production|preview)\s*(?:[–—-]\s*)?/i, "");
+  const host = urlHostText(deployment.environmentUrl);
+  const matchesSibling = siblingSlugs.some(
+    (sib) => textMatchesSlug(envSuffix, sib) || textMatchesSlug(host, sib),
+  );
+  if (matchesSibling) return "sibling";
+  if (!targetSlug) return envSuffix.length === 0 ? "target" : "neutral";
+  if (textMatchesSlug(envSuffix, targetSlug) || textMatchesSlug(host, targetSlug)) return "target";
+  return "neutral";
+}
+
 /** "Production", or Vercel's "Production – <project>" style names. */
 function matchesEnvironment(name: string, environment: string): boolean {
   const lower = name.trim().toLowerCase();
   return lower === environment || lower.startsWith(`${environment} `) || lower.startsWith(`${environment}–`) || lower.startsWith(`${environment}-`);
 }
 
-function newestSuccess(deployments: GithubDeploymentWithStatus[], environment: string): GithubDeploymentWithStatus[] {
-  return deployments
+function newestSuccess(
+  deployments: GithubDeploymentWithStatus[],
+  environment: string,
+  scope?: MonorepoPreviewScope,
+): GithubDeploymentWithStatus[] {
+  const isMonorepo = Boolean(scope && scope.appRoots.length > 1);
+  const matching = deployments
     .filter((d) => matchesEnvironment(d.environment, environment) && d.state === "success" && d.environmentUrl)
+    .map((d) => ({ d, match: deploymentMonorepoMatch(d, scope) }))
+    .filter((entry) => entry.match !== "sibling");
+
+  // Prefer deployments that explicitly match the chosen app over unscoped deployments.
+  // If any deployment in the repo is scoped to a sibling app, never guess an unscoped deployment for a subfolder app.
+  const hasSiblingDeployment =
+    isMonorepo &&
+    deployments.some(
+      (d) =>
+        (matchesEnvironment(d.environment, "production") || matchesEnvironment(d.environment, "preview")) &&
+        deploymentMonorepoMatch(d, scope) === "sibling",
+    );
+  const targetOnly = matching.filter((entry) => entry.match === "target");
+  const usable =
+    targetOnly.length > 0
+      ? targetOnly
+      : isMonorepo && normalizeRoot(scope!.rootPath) && hasSiblingDeployment
+        ? []
+        : matching;
+
+  return usable
+    .map((entry) => entry.d)
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
 
@@ -30,12 +133,34 @@ export async function pickPreviewUrl(
   deployments: GithubDeploymentWithStatus[],
   homepage: string | null,
   lookup?: AddressLookup,
+  scope?: MonorepoPreviewScope,
 ): Promise<string | null> {
   const candidates = [
-    ...newestSuccess(deployments, "production"),
-    ...newestSuccess(deployments, "preview"),
+    ...newestSuccess(deployments, "production", scope),
+    ...newestSuccess(deployments, "preview", scope),
   ].map((d) => d.environmentUrl as string);
-  if (homepage) candidates.push(homepage);
+  if (homepage) {
+    const isSubfolderInMonorepo = Boolean(scope && scope.appRoots.length > 1 && normalizeRoot(scope.rootPath));
+    const hasSiblingDeployment =
+      isSubfolderInMonorepo &&
+      deployments.some(
+        (d) =>
+          (matchesEnvironment(d.environment, "production") || matchesEnvironment(d.environment, "preview")) &&
+          deploymentMonorepoMatch(d, scope) === "sibling",
+      );
+    const siblingSlugs = isSubfolderInMonorepo
+      ? scope!.appRoots
+          .map(appSlugFromRoot)
+          .filter((slug) => slug.length > 0 && slug !== appSlugFromRoot(scope!.rootPath))
+      : [];
+    const homepageHost = urlHostText(homepage);
+    const homepageMatchesSibling = siblingSlugs.some((sib) => textMatchesSlug(homepageHost, sib));
+    const homepageMatchesTarget =
+      isSubfolderInMonorepo && textMatchesSlug(homepageHost, appSlugFromRoot(scope!.rootPath));
+    if (!isSubfolderInMonorepo || homepageMatchesTarget || (!homepageMatchesSibling && !hasSiblingDeployment)) {
+      candidates.push(homepage);
+    }
+  }
   for (const url of candidates) {
     if (await isPublicHttpsUrl(url, lookup)) return url;
   }
@@ -53,6 +178,7 @@ export async function fetchRepoPreviewUrl(input: {
   fullName: string;
   token: string | null;
   homepage?: string | null;
+  scope?: MonorepoPreviewScope;
   fetchImpl?: typeof fetch;
   lookup?: AddressLookup;
 }): Promise<string | null> {
@@ -103,6 +229,16 @@ export async function fetchRepoPreviewUrl(input: {
       };
     };
     const listed = raw.filter((dep) => Number.isInteger(dep.id));
+    const hasScopedListing = Boolean(
+      input.scope &&
+        input.scope.appRoots.length > 1 &&
+        listed.some(
+          (dep) =>
+            (dep.environment ?? "")
+              .trim()
+              .replace(/^(?:production|preview)\s*(?:[–—-]\s*)?/i, "").length > 0,
+        ),
+    );
     let deployments: GithubDeploymentWithStatus[];
     if (frugal) {
       // GitHub lists deployments newest first.
@@ -110,11 +246,14 @@ export async function fetchRepoPreviewUrl(input: {
       for (const dep of listed) {
         const d = await withStatus(dep);
         deployments.push(d);
-        // Stop only at a Production success whose URL is usable; otherwise older ones still count.
+        const match = deploymentMonorepoMatch(d, input.scope);
+        const acceptable = hasScopedListing ? match === "target" : match !== "sibling";
+        // Stop only at a Production success matching the chosen app whose URL is usable; otherwise older ones still count.
         if (
           d.state === "success" &&
           d.environmentUrl &&
           matchesEnvironment(d.environment, "production") &&
+          acceptable &&
           (await isPublicHttpsUrl(d.environmentUrl, input.lookup))
         ) {
           break;
@@ -123,7 +262,7 @@ export async function fetchRepoPreviewUrl(input: {
     } else {
       deployments = await Promise.all(listed.map(withStatus));
     }
-    return await pickPreviewUrl(deployments, homepage, input.lookup);
+    return await pickPreviewUrl(deployments, homepage, input.lookup, input.scope);
   } catch {
     return null;
   }

@@ -18,6 +18,8 @@ export function capturablePaths(routes: RepoRouteSummary[], limit: number = MAX_
   for (const route of routes) {
     if (paths.length >= limit) break;
     if (route.path.includes("[")) continue;
+    const fileSegments = (route.filePath ?? "").split("/").filter(Boolean);
+    if (fileSegments.some((segment) => segment.startsWith("@") || INTERCEPTING_SEGMENT.test(segment))) continue;
     const raw = route.path.split("/").filter(Boolean);
     if (raw.some((segment) => segment.startsWith("@") || INTERCEPTING_SEGMENT.test(segment))) continue;
     const segments = raw.filter((segment) => !/^\(.*\)$/.test(segment));

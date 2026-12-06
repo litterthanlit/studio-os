@@ -22,6 +22,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { v2Report, type V2CaseResult, type V2Outcome } from "../lib/benchmark/v2-stats";
+import { summarizeJudgeCalibration, type JudgeCalibrationSummary } from "../lib/verify/agreement";
 import { openPreview, signInWithPassword, type QaSession } from "./qa/session";
 import { createProject, dropReferences, generateFromPrompt } from "./qa/editor";
 
@@ -46,7 +47,8 @@ const wanted = flag("cases")?.split(",");
 const cases = wanted ? allCases.filter((entry) => wanted.includes(entry.id)) : allCases;
 // Groups this run's pairs in the labeling queue; the judge route adds its own nonce per pair.
 const runId = new Date().toISOString().slice(0, 19).replace(/:/g, "");
-const outDir = path.resolve("benchmark-results", `v2-${new Date().toISOString().slice(0, 10)}${dryRun ? "-dry-run" : ""}`);
+const outDir = path.resolve(flag("out") ?? path.join("benchmark-results", `v2-${new Date().toISOString().slice(0, 10)}${dryRun ? "-dry-run" : ""}`));
+const agreementPath = flag("agreement") ?? "docs/proofs/judge-agreement.json";
 
 async function runCase(session: QaSession, entry: V2Case): Promise<CaseRecord> {
   const started = Date.now();
@@ -167,13 +169,30 @@ function designNodeResults(records: CaseRecord[]): V2CaseResult[] {
   );
 }
 
+function loadJudgeCalibration(targetPath: string): JudgeCalibrationSummary {
+  const resolved = path.resolve(targetPath);
+  if (!existsSync(resolved)) {
+    return summarizeJudgeCalibration(null, targetPath);
+  }
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(resolved, "utf8"));
+    return summarizeJudgeCalibration(parsed, targetPath);
+  } catch {
+    return summarizeJudgeCalibration(null, targetPath);
+  }
+}
+
 function writeReport(records: CaseRecord[]) {
   const scored = records.filter((record) => !record.error);
   const report = v2Report(scored);
   const dnResults = designNodeResults(records);
   const designNodeReport = dnResults.length > 0 ? v2Report(dnResults) : null;
+  const judgeCalibration = loadJudgeCalibration(agreementPath);
   const pct = (value: number) => `${Math.round(value * 100)}%`;
-  writeFileSync(path.join(outDir, "report.json"), `${JSON.stringify({ set: SET, generatedAt: new Date().toISOString(), dryRun, report, designNodeReport, cases: records }, null, 2)}\n`);
+  writeFileSync(
+    path.join(outDir, "report.json"),
+    `${JSON.stringify({ set: SET, generatedAt: new Date().toISOString(), dryRun, report, designNodeReport, judgeCalibration, cases: records }, null, 2)}\n`,
+  );
   const lines = [
     `# Benchmark v2${dryRun ? " (dry run, synthetic verdicts)" : ""}`,
     "",
@@ -205,11 +224,11 @@ function writeReport(records: CaseRecord[]) {
           "",
         ]
       : []),
-    "Judge–human agreement is not yet established (lib/verify/agreement.ts); read these numbers next to the agreement report once pairs are labelled.",
+    judgeCalibration.markdown,
   ];
   writeFileSync(path.join(outDir, "report.md"), `${lines.join("\n")}\n`);
   console.log(lines.slice(0, 4).join("\n"));
-  return { ...report, designNodeReport };
+  return { ...report, designNodeReport, judgeCalibration };
 }
 
 type AdminLogin = { email: string; password: string };
@@ -235,7 +254,9 @@ async function main() {
     const report = writeReport(syntheticResults());
     if (report.overall.n !== cases.length) throw new Error("dry run lost cases");
     const written = readFileSync(path.join(outDir, "report.md"), "utf8");
+    const writtenJson = JSON.parse(readFileSync(path.join(outDir, "report.json"), "utf8")) as { judgeCalibration?: { status?: string } };
     if (!written.includes("## Harness vs raw DesignNode") || !/vs raw DesignNode: \d+%/.test(written)) throw new Error("dry run lost the raw-DesignNode pairing");
+    if (!written.includes("Judge calibration:") || !writtenJson.judgeCalibration?.status) throw new Error("dry run lost judge calibration status");
     console.log(`benchmark v2 dry run passed (${outDir})`);
     return;
   }

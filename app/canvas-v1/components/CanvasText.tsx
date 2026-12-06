@@ -156,6 +156,7 @@ export const CanvasText = React.memo(function CanvasText({ item, zoom, isDraggin
 
   const handleDiscardTextEdit = React.useCallback(() => {
     dispatch({ type: "REMOVE_ITEM", itemId: item.id });
+    dispatch({ type: "DROP_NOOP_HISTORY" });
   }, [dispatch, item.id]);
 
   const wrapperStyle = React.useMemo<React.CSSProperties>(

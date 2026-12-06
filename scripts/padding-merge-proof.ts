@@ -10,8 +10,9 @@
  *    desktop values over the override's sides; a node with no padding override starts from its
  *    base padding, so the resolved (rendered) tree keeps every untouched side.
  * 4. Non-padding keys still replace, and a patch with no `padding` leaves padding alone.
- * 5. The inspector's updatePaddingPatch sends buildPaddingStylePatch(patch) and does not spread
- *    the primary node's padding into the payload (source check; the component is client-only).
+ * 5. The inspector's updatePaddingPatch builds basePatch = buildPaddingStylePatch(patch) and every
+ *    style write sends basePatch (bare, or through withAutoDetachedBindings(basePatch, ...)); it
+ *    never spreads the primary node's padding into the payload (source check; client-only component).
  *
  * Run: npm run proof:padding-merge
  */
@@ -138,12 +139,15 @@ function testInspectorUsesPayloadHelper() {
   const start = src.indexOf("function updatePaddingPatch(");
   assert.ok(start >= 0, "updatePaddingPatch exists in DesignNodeInspector.tsx");
   const body = src.slice(start, src.indexOf("\n  }\n", start));
-  assert.match(body, /buildPaddingStylePatch\(patch\)/, "updatePaddingPatch uses buildPaddingStylePatch(patch)");
-  assert.match(
-    body,
-    /batchUpdate\.updateStyle\((?:buildPaddingStylePatch\(patch\)|basePatch|withAutoDetachedBindings\(basePatch)/,
-    "updatePaddingPatch sends the buildPaddingStylePatch payload",
-  );
+  assert.match(body, /const basePatch = buildPaddingStylePatch\(patch\);/, "updatePaddingPatch builds basePatch with buildPaddingStylePatch(patch)");
+  // Every write goes out as basePatch, bare or wrapped by withAutoDetachedBindings(basePatch, ...).
+  const writes = [...body.matchAll(/(?:batchUpdate\.updateStyle|writeNodeStyle)\(/g)];
+  assert.ok(writes.length > 0, "updatePaddingPatch writes styles");
+  for (const write of writes) {
+    const args = body.slice(write.index + write[0].length);
+    const payload = /^(?:node,\s*)?(?:basePatch\b|withAutoDetachedBindings\(basePatch,)/;
+    assert.match(args, payload, `every ${write[0]}...) in updatePaddingPatch sends basePatch`);
+  }
   assert.doesNotMatch(body, /style\.padding/, "updatePaddingPatch does not spread the primary node's padding");
   console.log("[proof] 5. the inspector sends buildPaddingStylePatch(patch), not the primary node's padding");
 }

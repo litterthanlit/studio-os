@@ -5,6 +5,10 @@
  * Run: npm run proof:benchmark-v2
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { extractHtmlDocument, stripScripts } from "../lib/benchmark/raw-html";
 import { pairIdForPairing, parseJudgeInput, type JudgeInput, prepareCallerTree, CALLER_TREE_MAX_BYTES } from "../lib/benchmark/judge-input";
 import {
@@ -17,7 +21,6 @@ import {
   type BenchmarkAdminClient,
 } from "../lib/benchmark/route-gate";
 import { v2Report, winRate, type V2CaseResult } from "../lib/benchmark/v2-stats";
-import { readFileSync } from "node:fs";
 import { HARNESS_ONLY_SECTIONS, parseRawDesignNodeAnswer, parseRawMode, rawDesignNodePrompt } from "../lib/benchmark/raw-designnode";
 import { walkDesignTree, type DesignNode } from "../lib/canvas/design-node";
 import { validateAndNormalizeDesignTree } from "../lib/canvas/design-tree-validator";
@@ -495,9 +498,89 @@ function hostileTreeCases() {
   console.log("[proof] 10. hostile rawTree and harnessedTree: script node dropped, url()/expression()/javascript: styles removed, javascript: hrefs not rendered (validation alone keeps the url(): negative control)");
 }
 
+function reportCalibrationCases() {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "studio-os-bmv2-cal-"));
+  try {
+    const tsxBin = path.resolve("node_modules/.bin/tsx");
+    const runDry = (outSubdir: string, agreeFile: string) => {
+      const outPath = path.join(tmpDir, outSubdir);
+      execFileSync(
+        tsxBin,
+        ["scripts/benchmark-v2.ts", "--dry-run", "--out", outPath, "--agreement", agreeFile],
+        { cwd: process.cwd(), stdio: "pipe", timeout: 60_000 },
+      );
+      return {
+        md: readFileSync(path.join(outPath, "report.md"), "utf8"),
+        json: JSON.parse(readFileSync(path.join(outPath, "report.json"), "utf8")) as {
+          judgeCalibration?: { status?: string; compared?: number; gate?: { passed?: boolean; failures?: string[] } };
+        },
+      };
+    };
+
+    const missing = runDry("out-missing", path.join(tmpDir, "missing-agreement.json"));
+    assert.equal(missing.json.judgeCalibration?.status, "uncalibrated");
+    assert.ok(missing.md.includes("Judge calibration: **UNESTABLISHED**"), "missing agreement marks report UNESTABLISHED");
+
+    const passingFile = path.join(tmpDir, "passing.json");
+    writeFileSync(
+      passingFile,
+      JSON.stringify({
+        generatedAt: "2026-12-05T00:00:00.000Z",
+        set: "benchmark-v2",
+        compared: 32,
+        agreement: 0.81,
+        kappa: 0.62,
+        decisiveAgreement: 0.84,
+        byCategory: {
+          editorial: { compared: 16, agreement: 0.85 },
+          dashboard: { compared: 16, agreement: 0.77 },
+        },
+      }),
+    );
+    const passing = runDry("out-passing", passingFile);
+    assert.equal(passing.json.judgeCalibration?.status, "passed");
+    assert.ok(passing.md.includes("Judge calibration: **PASS**"), "passing agreement marks report PASS");
+    assert.ok(
+      passing.md.includes("32 pairs") &&
+        passing.md.includes("81.0%") &&
+        passing.md.includes("84.0%") &&
+        passing.md.includes("kappa 0.62"),
+      "passing report embeds measured agreement stats",
+    );
+
+    const failingFile = path.join(tmpDir, "failing.json");
+    writeFileSync(
+      failingFile,
+      JSON.stringify({
+        generatedAt: "2026-12-05T00:00:00.000Z",
+        set: "benchmark-v2",
+        compared: 12,
+        agreement: 0.5,
+        kappa: 0.2,
+        decisiveAgreement: 0.55,
+        byCategory: {
+          editorial: { compared: 12, agreement: 0.5 },
+        },
+        gate: { passed: true, failures: [] },
+      }),
+    );
+    const failing = runDry("out-failing", failingFile);
+    assert.equal(failing.json.judgeCalibration?.status, "failed", "gate is recomputed from metrics even if JSON gate.passed was tampered");
+    assert.equal(failing.json.judgeCalibration?.gate?.passed, false);
+    assert.ok((failing.json.judgeCalibration?.gate?.failures?.length ?? 0) >= 4);
+    assert.ok(failing.md.includes("Judge calibration: **FAIL**"), "failing agreement marks report FAIL");
+    assert.ok(failing.md.includes("compared pairs 12 < 30"), "failing report lists gate failure details");
+
+    console.log("[proof] 11. benchmark-v2 report writer reads judge agreement metrics and recomputes gate (unestablished / pass / fail)");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 rawArmCases();
 hostileTreeCases();
 judgeInputCases();
+reportCalibrationCases();
 adminCases().then(
   () => console.log("benchmark-v2 proof passed"),
   (error) => {

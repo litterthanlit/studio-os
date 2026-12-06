@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+/* Tailwind auto-detects sources across the whole repo. Keep it out of non-UI folders:
+   test/proof scripts hold literal class-like strings (e.g. `border-[var(--...)]`)
+   that compile to invalid CSS and break `next dev`. Paths are relative to this file. */
+@source not "../scripts";
+@source not "../docs";
+@source not "../plans";
+
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* Search bar ring pulse — 2 iterations then stops */

@@ -556,10 +556,10 @@ html:not([data-theme="dark"]) .app-shell,
   --inspector-shadow: none;
   --text-primary: #161618;
   --text-secondary: #585860;
-  --text-tertiary: #6E6E68;
-  --text-muted: #6E6E68;
+  --text-tertiary: #62625C;
+  --text-muted: #62625C;
   --text-placeholder: #A0A09A;
-  --section-label: #6E6E68;
+  --section-label: #62625C;
   --bg-primary: #F1F1ED;
   --bg-secondary: #FAFAFA;
   --bg-tertiary: #F3F3EF;

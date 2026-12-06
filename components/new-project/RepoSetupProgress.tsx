@@ -163,6 +163,7 @@ export function RepoSetupProgress({
   back: React.ReactNode;
 }) {
   const ticking = phase === "progress" && estimateSecondsLeft(state, 0, captureWaitMs) !== null;
+  const connectToggleRef = React.useRef<HTMLButtonElement>(null);
   const now = useNow(ticking);
   const secondsLeft = estimateSecondsLeft(state, Math.max(0, now - stepStartedAt), captureWaitMs);
   const active = activeStepLabel(state);
@@ -287,6 +288,7 @@ export function RepoSetupProgress({
               {connectOpen ? " The canvas waits while this is open." : null}
             </span>
             <button
+              ref={connectToggleRef}
               type="button"
               aria-expanded={connectOpen}
               aria-controls="setup-connect-sheet"
@@ -303,7 +305,13 @@ export function RepoSetupProgress({
       <div className="flex min-w-0 flex-col gap-5">
         {connectOpen ? (
           <section id="setup-connect-sheet" aria-label="Connect an agent" className={cn(CARD, "flex flex-col gap-3 p-4")}>
-            <AgentConnectPanel />
+            <AgentConnectPanel
+              projectId={readyProjectId ?? undefined}
+              onClose={() => {
+                onToggleConnect();
+                connectToggleRef.current?.focus({ preventScroll: true });
+              }}
+            />
           </section>
         ) : analysis ? (
           <>

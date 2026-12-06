@@ -852,7 +852,7 @@ function testDarkTextContrast() {
     .filter((name) => /^--(bg-|surface|card-bg|topbar-bg|sidebar-bg|inspector-(bg|surface|control-bg)|canvas-workspace$)/.test(name))
     .flatMap(hex);
   assert.ok(backgrounds.length >= 10, `expected dark backgrounds in globals.css, got ${backgrounds.length}`);
-  for (const name of ["--text-muted", "--text-tertiary", "--section-label", "--warning", "--error", "--success"]) {
+  for (const name of ["--text-muted", "--text-tertiary", "--section-label", "--warning", "--error", "--success", "--accent-text"]) {
     for (const fg of hex(name)) {
       for (const bg of backgrounds) {
         const ratio = contrastRatio(fg.trim(), bg.trim());
@@ -860,6 +860,24 @@ function testDarkTextContrast() {
       }
     }
   }
+
+  // Light editor inside a dark dashboard must declare its own light surface tokens so dialogs never inherit dark fills.
+  const lightEditor = topLevelCustomProperties(css, ['.editor-shell[data-editor-theme="light"]']);
+  const lightOverlayBg = (lightEditor.get("--surface-overlay-bg") ?? []).at(-1)?.trim();
+  const lightTextPrimary = (lightEditor.get("--text-primary") ?? []).at(-1)?.trim();
+  assert.ok(lightOverlayBg && /^#[0-9a-f]{6}$/i.test(lightOverlayBg), "light editor must declare --surface-overlay-bg");
+  assert.ok((lightEditor.get("--surface-float-bg") ?? []).length > 0, "light editor must declare --surface-float-bg");
+  assert.ok(lightTextPrimary && /^#[0-9a-f]{6}$/i.test(lightTextPrimary), "light editor must declare --text-primary");
+  const lightOverlayRatio = contrastRatio(lightTextPrimary, lightOverlayBg);
+  assert.ok(
+    lightOverlayRatio >= 4.5,
+    `light editor --text-primary ${lightTextPrimary} on --surface-overlay-bg ${lightOverlayBg} is ${lightOverlayRatio.toFixed(2)}:1; requires >= 4.5:1`,
+  );
+
+  // Onboarding text links must use text-accent-text (not low-contrast dark-mode text-accent).
+  const repoPickerSrc = readRel("components/new-project/RepoPicker.tsx");
+  assert.ok(repoPickerSrc.includes("text-accent-text"), "RepoPicker uses text-accent-text for dark-safe contrast");
+  assert.ok(!repoPickerSrc.includes("text-accent-hover"), "RepoPicker avoids dark-failing text-accent-hover");
 }
 
 function main() {

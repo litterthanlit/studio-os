@@ -217,7 +217,7 @@ export function RepoPicker({
     listBody = (
       <EmptyArea>
         <span>Sign in to open your repos.</span>
-        <a href="/auth/login?next=/home" className={cn("font-medium text-accent hover:text-accent-hover", FOCUS_RING)}>
+        <a href="/auth/login?next=/home" className={cn("font-medium text-accent-text hover:underline", FOCUS_RING)}>
           Sign in
         </a>
       </EmptyArea>
@@ -330,7 +330,7 @@ export function RepoPicker({
                     setAccountMenuOpen(false);
                     void connectGithub();
                   }}
-                  className={cn("px-3 py-2 text-left text-[13px] text-accent hover:bg-surface-hover", FOCUS_RING)}
+                  className={cn("px-3 py-2 text-left text-[13px] text-accent-text hover:bg-surface-hover", FOCUS_RING)}
                 >
                   Add a GitHub account
                 </button>
@@ -409,7 +409,7 @@ export function RepoPicker({
                         </>
                       ) : null}
                       {flagged ? (
-                        <span className="shrink-0 rounded-[2px] border border-border-active bg-surface px-1.5 py-0.5 text-[12px] text-accent-hover">
+                        <span className="shrink-0 rounded-[2px] border border-border-active bg-surface px-1.5 py-0.5 text-[12px] text-accent-text">
                           Looks like your app
                         </span>
                       ) : null}
@@ -456,7 +456,7 @@ export function RepoPicker({
               type="button"
               onClick={() => void connectGithub()}
               disabled={connecting}
-              className={cn(footerLink, "text-accent hover:text-accent-hover disabled:opacity-60")}
+              className={cn(footerLink, "text-accent-text hover:underline disabled:opacity-60")}
             >
               Adjust GitHub access →
             </button>

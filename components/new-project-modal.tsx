@@ -117,7 +117,7 @@ function SyncErrorBanner({ message, onDismiss }: { message: string; onDismiss: (
 
 function BackLink({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className={cn("self-start rounded-[2px] text-[13px] text-accent hover:text-accent-hover", FOCUS)}>
+    <button type="button" onClick={onClick} className={cn("self-start rounded-[2px] text-[13px] text-accent-text hover:underline", FOCUS)}>
       ← Back to repos
     </button>
   );
@@ -439,7 +439,7 @@ function NewProjectModalInner({
                   <p role="alert" className="text-[13px] text-text-primary">
                     {formError}{" "}
                     {formError.includes("Sign in") ? (
-                      <a href="/auth/login?next=/home" className="text-accent hover:text-accent-hover">
+                      <a href="/auth/login?next=/home" className="text-accent-text hover:underline">
                         Sign in
                       </a>
                     ) : null}

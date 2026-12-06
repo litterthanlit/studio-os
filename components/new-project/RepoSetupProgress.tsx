@@ -29,7 +29,7 @@ const PRIMARY_BUTTON = cn(
   "inline-flex h-9 items-center gap-2 rounded-[4px] bg-accent px-4 text-[13px] font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50",
   FOCUS,
 );
-const LINK_BUTTON = cn("self-start rounded-[2px] text-[13px] font-medium text-accent hover:text-accent-hover", FOCUS);
+const LINK_BUTTON = cn("self-start rounded-[2px] text-[13px] font-medium text-accent-text hover:underline", FOCUS);
 const CARD = "rounded-[6px] border-[0.5px] border-border-subtle bg-surface";
 
 const STATUS_NAMES: Record<SetupStepStatus, string> = { done: "Done", active: "In progress", todo: "Not started", skipped: "Skipped" };
@@ -188,7 +188,7 @@ export function RepoSetupProgress({
                 className={cn("flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover", FOCUS)}
               >
                 <span className="truncate font-mono text-[13px]">{root || "Repository root"}</span>
-                <span className="shrink-0 text-[13px] font-medium text-accent">Start</span>
+                <span className="shrink-0 text-[13px] font-medium text-accent-text">Start</span>
               </button>
             </li>
           ))}
@@ -251,7 +251,7 @@ export function RepoSetupProgress({
             <p role="alert" className="text-[13px] leading-relaxed text-text-primary">
               {error.message}{" "}
               {signInRequired ? (
-                <a href="/auth/login?next=/home" className={cn("text-accent hover:text-accent-hover", FOCUS)}>
+                <a href="/auth/login?next=/home" className={cn("text-accent-text hover:underline", FOCUS)}>
                   Sign in
                 </a>
               ) : null}

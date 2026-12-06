@@ -1161,6 +1161,7 @@ export function UnifiedCanvasView({
       const worldWidth = payload.width;
       const worldHeight = payload.height;
       suppressNextCanvasClick();
+      dispatch({ type: "PUSH_HISTORY", description: "Added frame" });
       dispatch({
         type: "ADD_FRAME",
         x: Math.round(worldX),
@@ -1181,6 +1182,7 @@ export function UnifiedCanvasView({
       const worldWidth = payload.width;
       const worldHeight = payload.height;
       suppressNextCanvasClick();
+      dispatch({ type: "PUSH_HISTORY", description: "Added text" });
       dispatch({
         type: "ADD_TEXT",
         x: Math.round(worldX),

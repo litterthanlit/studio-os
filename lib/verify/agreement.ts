@@ -97,3 +97,104 @@ export function meetsJudgeAgreementThreshold(
   }
   return { passed: failures.length === 0, failures };
 }
+
+export type StoredJudgeAgreement = AgreementReport & {
+  generatedAt?: string;
+  set?: string;
+  threshold?: JudgeAgreementThreshold;
+  gate?: JudgeAgreementGate;
+};
+
+export type JudgeCalibrationSummary =
+  | {
+      status: "uncalibrated";
+      sourcePath: string;
+      threshold: JudgeAgreementThreshold;
+      markdown: string;
+    }
+  | {
+      status: "passed" | "failed";
+      sourcePath: string;
+      generatedAt?: string;
+      set?: string;
+      compared: number;
+      agreement: number;
+      kappa: number;
+      decisiveAgreement: number;
+      byCategory: AgreementReport["byCategory"];
+      threshold: JudgeAgreementThreshold;
+      gate: JudgeAgreementGate;
+      markdown: string;
+    };
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+export function summarizeJudgeCalibration(
+  raw: unknown,
+  sourcePath = "docs/proofs/judge-agreement.json",
+  threshold: JudgeAgreementThreshold = JUDGE_AGREEMENT_THRESHOLD,
+): JudgeCalibrationSummary {
+  const unestablished = (): JudgeCalibrationSummary => ({
+    status: "uncalibrated",
+    sourcePath,
+    threshold,
+    markdown: `Judge calibration: **UNESTABLISHED** — no valid agreement report at \`${sourcePath}\`. Run \`npm run judge:agreement\` (requires >=${threshold.minPairs} pairs, >=${(threshold.minDecisiveAgreement * 100).toFixed(0)}% decisive agreement, kappa >=${threshold.minKappa}, >=${(threshold.minCategoryAgreement * 100).toFixed(0)}% per category) before treating win rates as calibrated.`,
+  });
+
+  if (!isPlainRecord(raw)) return unestablished();
+  const { compared, agreement, kappa, decisiveAgreement, byCategory } = raw;
+  if (
+    !isFiniteNumber(compared) ||
+    !isFiniteNumber(agreement) ||
+    !isFiniteNumber(kappa) ||
+    !isFiniteNumber(decisiveAgreement) ||
+    !isPlainRecord(byCategory)
+  ) {
+    return unestablished();
+  }
+
+  const parsedCategories: AgreementReport["byCategory"] = {};
+  for (const [category, entry] of Object.entries(byCategory)) {
+    if (!isPlainRecord(entry) || !isFiniteNumber(entry.compared) || !isFiniteNumber(entry.agreement)) {
+      return unestablished();
+    }
+    parsedCategories[category] = { compared: entry.compared, agreement: entry.agreement };
+  }
+
+  const report: AgreementReport = {
+    compared,
+    agreement,
+    kappa,
+    decisiveAgreement,
+    byCategory: parsedCategories,
+    disagreements: Array.isArray(raw.disagreements) ? (raw.disagreements as AgreementReport["disagreements"]) : [],
+  };
+  const gate = meetsJudgeAgreementThreshold(report, threshold);
+  const generatedAt = typeof raw.generatedAt === "string" ? raw.generatedAt : undefined;
+  const set = typeof raw.set === "string" ? raw.set : undefined;
+  const markdown = gate.passed
+    ? `Judge calibration: **PASS** (${compared} pairs, ${(agreement * 100).toFixed(1)}% agreement, ${(decisiveAgreement * 100).toFixed(1)}% decisive, kappa ${kappa}; source: \`${sourcePath}\`).`
+    : `Judge calibration: **FAIL** — treat win rates as uncalibrated (${compared} pairs, ${(agreement * 100).toFixed(1)}% agreement, ${(decisiveAgreement * 100).toFixed(1)}% decisive, kappa ${kappa}; failures: ${gate.failures.join("; ")}; source: \`${sourcePath}\`).`;
+
+  return {
+    status: gate.passed ? "passed" : "failed",
+    sourcePath,
+    ...(generatedAt ? { generatedAt } : {}),
+    ...(set ? { set } : {}),
+    compared,
+    agreement,
+    kappa,
+    decisiveAgreement,
+    byCategory: parsedCategories,
+    threshold,
+    gate,
+    markdown,
+  };
+}
+

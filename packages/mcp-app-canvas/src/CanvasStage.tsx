@@ -29,6 +29,7 @@ export type LiveFrameSpec = {
 };
 
 export type LiveFrameNavigateTarget = {
+  projectId: string;
   seq: number;
   itemId?: string | null;
   nodeId?: string | null;
@@ -64,7 +65,7 @@ export type CanvasStageProps = {
   onCommitComment: (input: CommentCommitInput) => Promise<void>;
   onExitOverlayMode: () => void;
   onLiveFrameReady?: () => void;
-  onLiveFrameFallback?: (reason: "timeout" | "invalid-url") => void;
+  onLiveFrameFallback?: (reason: "timeout" | "invalid-url" | "auth-error") => void;
   onLiveFrameSelectionChange?: (selection: {
     activeItemId: string | null;
     selectedNodeId: string | null;
@@ -335,6 +336,7 @@ export function CanvasStage({
   const [readyFrameUrl, setReadyFrameUrl] = useState<string | null>(null);
   const liveIframeRef = useRef<HTMLIFrameElement | null>(null);
   const liveReadyReceivedRef = useRef<boolean>(false);
+  const lastDispatchedNavSeqRef = useRef<number>(0);
   const liveThemeRef = useRef<"light" | "dark" | undefined>(liveFrameTheme);
   const liveCallbacksRef = useRef({
     onLiveFrameReady,
@@ -389,6 +391,7 @@ export function CanvasStage({
 
   useEffect(() => {
     liveReadyReceivedRef.current = false;
+    lastDispatchedNavSeqRef.current = 0;
     if (!liveFrame) {
       return;
     }
@@ -398,6 +401,7 @@ export function CanvasStage({
     }
 
     let settled = false;
+    let ticketSentAfterReady = false;
     const timeoutId = window.setTimeout(() => {
       if (settled) return;
       settled = true;
@@ -414,13 +418,31 @@ export function CanvasStage({
 
       if (record.type === "studio-os:embed-ready") {
         liveReadyReceivedRef.current = true;
+        // Hand over the single-use ticket once; keep the fallback timer active until
+        // the child confirms sign-in succeeded and the canvas mounted (`canvas-ready`).
+        if (!ticketSentAfterReady) {
+          ticketSentAfterReady = true;
+          postEmbedInitToLiveFrame();
+        }
+        return;
+      }
+
+      if (record.type === "studio-os:canvas-ready") {
         if (!settled) {
           settled = true;
           window.clearTimeout(timeoutId);
           setReadyFrameUrl(liveFrame.embedUrl);
           liveCallbacksRef.current.onLiveFrameReady?.();
         }
-        postEmbedInitToLiveFrame();
+        return;
+      }
+
+      if (record.type === "studio-os:embed-error") {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timeoutId);
+          liveCallbacksRef.current.onLiveFrameFallback?.("auth-error");
+        }
         return;
       }
 
@@ -483,8 +505,10 @@ export function CanvasStage({
 
   useEffect(() => {
     if (!isLiveFrameReady || !liveEmbedOrigin || !liveFrameNavigate) return;
+    if (liveFrameNavigate.seq === lastDispatchedNavSeqRef.current) return;
     const frameWindow = liveIframeRef.current?.contentWindow;
     if (!frameWindow) return;
+    lastDispatchedNavSeqRef.current = liveFrameNavigate.seq;
     const payload: Record<string, unknown> = { type: "studio-os:navigate" };
     if (liveFrameNavigate.itemId) payload.itemId = liveFrameNavigate.itemId;
     if (liveFrameNavigate.nodeId) payload.nodeId = liveFrameNavigate.nodeId;

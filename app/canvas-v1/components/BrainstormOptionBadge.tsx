@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useNotifyEmbedOptionPicked } from "@/lib/embed/embed-bridge-context";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { findActiveBrainstormOptionForItem } from "@/lib/canvas/agent-direction";
 import type { AgentDirection, BrainstormOption } from "@/lib/canvas/unified-canvas-state";
@@ -63,6 +64,7 @@ export const BrainstormOptionBadge = React.memo(function BrainstormOptionBadge({
   onSketchOver,
 }: BrainstormOptionBadgeProps) {
   const dispatch = useCanvasDispatch();
+  const notifyEmbedOptionPicked = useNotifyEmbedOptionPicked();
   const zoom = useCanvasSelector((s) => s.viewport.zoom);
   const invZoom = 1 / Math.max(zoom, 0.25);
 
@@ -82,8 +84,14 @@ export const BrainstormOptionBadge = React.memo(function BrainstormOptionBadge({
         optionId: option.id,
         ...(optionMessageId ? { optionMessageId } : {}),
       });
+      notifyEmbedOptionPicked?.({
+        directionId: direction.id,
+        optionId: option.id,
+        ...(option.label ? { label: option.label } : {}),
+        ...(option.title ? { title: option.title } : {}),
+      });
     },
-    [direction.id, dispatch, option.id, optionMessageId],
+    [direction.id, dispatch, notifyEmbedOptionPicked, option.id, option.label, option.title, optionMessageId],
   );
 
   const handleSketchOver = React.useCallback(

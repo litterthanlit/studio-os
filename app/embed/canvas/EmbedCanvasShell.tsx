@@ -251,6 +251,35 @@ function EmbedCanvasShellInner({
         effectiveAuthStatus !== "error" &&
         (isAuthenticated || devAuthBypass)));
 
+  const canvasReadyPostedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!canMountCanvas || !initReceived) {
+      canvasReadyPostedRef.current = false;
+      return;
+    }
+    if (canvasReadyPostedRef.current) return;
+    canvasReadyPostedRef.current = true;
+    postToEmbedHost(
+      { type: "studio-os:canvas-ready", projectId },
+      parentOrigin ?? inferEmbedParentOrigin() ?? "*",
+    );
+  }, [canMountCanvas, initReceived, parentOrigin, projectId]);
+
+  const lastReportedErrorRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (signedOutByHost || effectiveAuthStatus !== "error") {
+      lastReportedErrorRef.current = null;
+      return;
+    }
+    const errText = effectiveAuthError ?? "Embed session unavailable";
+    if (lastReportedErrorRef.current === errText) return;
+    lastReportedErrorRef.current = errText;
+    postToEmbedHost(
+      { type: "studio-os:embed-error", error: errText },
+      parentOrigin ?? inferEmbedParentOrigin() ?? "*",
+    );
+  }, [effectiveAuthError, effectiveAuthStatus, parentOrigin, signedOutByHost]);
+
   if (canMountCanvas) {
     return (
       <UnifiedCanvasPage

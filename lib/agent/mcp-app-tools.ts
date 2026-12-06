@@ -761,6 +761,7 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
           ticket: string | null;
           expiresAt: number | null;
           embedUrl: string;
+          projectSlug?: string;
           devBypass?: boolean;
         }>(context, "/api/embed/session", {
           projectId,
@@ -769,10 +770,23 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
           ...(args.nodeId ? { nodeId: args.nodeId } : {}),
           ...(args.directionId ? { directionId: args.directionId } : {}),
         });
+        let embedUrl = session.embedUrl;
+        if (session.projectSlug && embedUrl) {
+          try {
+            const parsed = new URL(embedUrl);
+            if (parsed.pathname === "/embed/canvas") {
+              parsed.searchParams.set("project", session.projectSlug);
+              embedUrl = parsed.toString();
+            }
+          } catch {
+            // Keep original embedUrl if parsing fails
+          }
+        }
         return {
           ticket: session.ticket,
           expiresAt: session.expiresAt,
-          embedUrl: session.embedUrl,
+          embedUrl,
+          ...(session.projectSlug ? { projectSlug: session.projectSlug } : {}),
           ...(session.devBypass ? { devBypass: true } : {}),
         };
       }),

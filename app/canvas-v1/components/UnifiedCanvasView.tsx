@@ -93,6 +93,10 @@ import { takeFitOnOpen } from "@/lib/canvas/fit-on-open";
 import { useDataUrlAssetMigration, withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 import type { HandlePosition } from "../hooks/useResize";
 import { postToEmbedHost, type CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
+import {
+  EmbedLocalOptionPickContext,
+  type LocalEmbedOptionPick,
+} from "@/lib/embed/embed-bridge-context";
 
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
@@ -486,41 +490,24 @@ export function UnifiedCanvasView({
     );
   }, [embedConfig, state.selection]);
 
-  const lastPickedOptionsRef = React.useRef<Map<string, string | null> | null>(null);
-  React.useEffect(() => {
-    if (!embedConfig || !isHydrated) {
-      lastPickedOptionsRef.current = null;
-      return;
-    }
-    const directions = state.agentDirections ?? [];
-    const prev = lastPickedOptionsRef.current;
-    const next = new Map<string, string | null>();
-    for (const dir of directions) {
-      next.set(dir.id, dir.pickedOptionId ?? null);
-    }
-    if (prev === null) {
-      lastPickedOptionsRef.current = next;
-      return;
-    }
-    for (const dir of directions) {
-      const pickedId = dir.pickedOptionId ?? null;
-      if (!pickedId) continue;
-      if (prev.has(dir.id) && prev.get(dir.id) !== pickedId) {
-        const pickedOpt = getLatestBrainstormOptions(dir).find((o) => o.id === pickedId);
-        postToEmbedHost(
-          {
-            type: "studio-os:option-picked",
-            directionId: dir.id,
-            optionId: pickedId,
-            ...(pickedOpt?.label ? { label: pickedOpt.label } : {}),
-            ...(pickedOpt?.title ? { title: pickedOpt.title } : {}),
-          },
-          embedConfig.parentOrigin ?? undefined,
-        );
-      }
-    }
-    lastPickedOptionsRef.current = next;
-  }, [embedConfig, isHydrated, state.agentDirections]);
+  const notifyLocalEmbedOptionPicked = React.useMemo(
+    () =>
+      embedConfig
+        ? (pick: LocalEmbedOptionPick) => {
+            postToEmbedHost(
+              {
+                type: "studio-os:option-picked",
+                directionId: pick.directionId,
+                optionId: pick.optionId,
+                ...(pick.label ? { label: pick.label } : {}),
+                ...(pick.title ? { title: pick.title } : {}),
+              },
+              embedConfig.parentOrigin ?? undefined,
+            );
+          }
+        : null,
+    [embedConfig],
+  );
   const [agentMenuOpen, setAgentMenuOpen] = React.useState(false);
   const [exportMenu, setExportMenu] = React.useState<{ trigger?: HTMLButtonElement } | null>(null);
   const [showComponentGallery, setShowComponentGallery] = React.useState(false);
@@ -2029,6 +2016,7 @@ export function UnifiedCanvasView({
       : null;
 
   return (
+    <EmbedLocalOptionPickContext.Provider value={notifyLocalEmbedOptionPicked}>
     <CanvasAssetUploadContext.Provider value={imageUploader}>
     <div
       ref={shellRef}
@@ -2746,5 +2734,6 @@ export function UnifiedCanvasView({
 
     </div>
     </CanvasAssetUploadContext.Provider>
+    </EmbedLocalOptionPickContext.Provider>
   );
 }

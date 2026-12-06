@@ -29,6 +29,14 @@ export type EmbedChildToHostMessage =
       type: "studio-os:embed-ready";
       projectId?: string;
     }
+  | {
+      type: "studio-os:canvas-ready";
+      projectId?: string;
+    }
+  | {
+      type: "studio-os:embed-error";
+      error?: string;
+    }
   | ({
       type: "studio-os:selection-changed";
     } & EmbedSelectionSnapshot)

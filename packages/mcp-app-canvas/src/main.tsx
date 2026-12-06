@@ -141,8 +141,9 @@ function deriveFullEditorUrl(
   if (canvasUrl) return canvasUrl;
   if (liveFrame && projectId) {
     try {
-      const origin = new URL(liveFrame.embedUrl).origin;
-      return `${origin}/canvas?project=${encodeURIComponent(projectId)}`;
+      const parsed = new URL(liveFrame.embedUrl);
+      const projectParam = parsed.searchParams.get("project") || projectId;
+      return `${parsed.origin}/canvas?project=${encodeURIComponent(projectParam)}`;
     } catch {
       return null;
     }
@@ -244,19 +245,22 @@ function StudioCanvasApp() {
       setLocalSketches([]);
       setPickedOptionIds({});
       setStatus(null);
-      if (
-        normalized.projectId &&
-        normalized.projectId === liveProjectIdRef.current &&
-        (normalized.selection.itemId ||
+      if (normalized.projectId && normalized.projectId === liveProjectIdRef.current) {
+        if (
+          normalized.selection.itemId ||
           normalized.selection.nodeId ||
-          normalized.activeDirectionId)
-      ) {
-        setLiveFrameNavigate((prev) => ({
-          seq: (prev?.seq ?? 0) + 1,
-          itemId: normalized.selection.itemId,
-          nodeId: normalized.selection.nodeId,
-          directionId: normalized.activeDirectionId,
-        }));
+          normalized.activeDirectionId
+        ) {
+          setLiveFrameNavigate((prev) => ({
+            projectId: normalized.projectId!,
+            seq: (prev?.seq ?? 0) + 1,
+            itemId: normalized.selection.itemId,
+            nodeId: normalized.selection.nodeId,
+            directionId: normalized.activeDirectionId,
+          }));
+        }
+      } else {
+        setLiveFrameNavigate(null);
       }
       if (!didInitialFitRef.current && normalized.items.length > 0) {
         didInitialFitRef.current = true;
@@ -585,6 +589,7 @@ function StudioCanvasApp() {
         liveRequestSeqRef.current += 1;
         setLiveFrameState(null);
         setLiveReadyProjectId(null);
+        setLiveFrameNavigate(null);
         setPayload(next);
         setSelection(next.selection);
         setLocalComments([]);
@@ -664,12 +669,14 @@ function StudioCanvasApp() {
       setSelection({ itemId: activeItemId, nodeId: selectedNodeId });
       const app = appRef.current;
       const projectId = payload.projectId;
-      if (!app || !projectId || !activeItemId) return;
+      if (!app || !projectId) return;
       if (!app.getHostCapabilities()?.updateModelContext) return;
       try {
-        const contextText = selectedNodeId
-          ? `Selected node ${selectedNodeId} inside ${activeItemId} on Studio OS canvas (project ${projectId}).`
-          : `Selected item ${activeItemId} on Studio OS canvas (project ${projectId}).`;
+        const contextText = !activeItemId
+          ? `Selection cleared on Studio OS canvas (project ${projectId}).`
+          : selectedNodeId
+            ? `Selected node ${selectedNodeId} inside ${activeItemId} on Studio OS canvas (project ${projectId}).`
+            : `Selected item ${activeItemId} on Studio OS canvas (project ${projectId}).`;
         await app.updateModelContext({
           content: [{ type: "text", text: contextText }],
         });
@@ -736,7 +743,13 @@ function StudioCanvasApp() {
         stageRef={stageRef}
         liveFrame={liveFrame}
         liveFrameTheme={hostTheme}
-        liveFrameNavigate={liveFrameNavigate}
+        liveFrameNavigate={
+          liveFrameNavigate &&
+          payload.projectId &&
+          liveFrameNavigate.projectId === payload.projectId
+            ? liveFrameNavigate
+            : null
+        }
         isSubmittingAnnotation={isSubmittingAnnotation}
         pickingOptionId={pickingOptionId}
         onPanZoomChange={(nextPan, nextZoom) => {

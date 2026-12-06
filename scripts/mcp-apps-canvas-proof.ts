@@ -167,6 +167,14 @@ async function testStreamableHttpResourcesAndToolMetadata() {
     "built MCP App bundle must include Open full editor ↗",
   );
   assert.ok(
+    html.includes("studio-os:canvas-ready") && html.includes("studio-os:embed-error"),
+    "built MCP App bundle must wait for canvas-ready and handle embed-error",
+  );
+  assert.ok(
+    html.includes("Selection cleared on Studio OS canvas"),
+    "built MCP App bundle must emit explicit model context reset on deselection",
+  );
+  assert.ok(
     !html.includes("?ticket=") && !STUDIO_CANVAS_APP_HTML.includes("?ticket="),
     "built MCP App bundle must NEVER put ?ticket= in an iframe src",
   );
@@ -433,8 +441,9 @@ async function testMockServerCompatAndToolDispatch() {
       if (path === "/api/embed/session") {
         assert.equal(body.hostKind, "mcp-app", "app_create_embed_ticket must pass hostKind: mcp-app");
         const proj = String(body.projectId ?? "");
+        const slug = proj === "proj-canvas-1" ? "studio-flagship" : proj;
         const embedUrl = new URL("/embed/canvas", "https://studio-os.io");
-        embedUrl.searchParams.set("project", proj);
+        embedUrl.searchParams.set("project", slug);
         embedUrl.searchParams.set("host", "mcp-app");
         if (typeof body.itemId === "string") embedUrl.searchParams.set("item", body.itemId);
         return new Response(
@@ -442,6 +451,7 @@ async function testMockServerCompatAndToolDispatch() {
             ticket: "sos_et_proof_ticket_123",
             expiresAt: Date.now() + 60_000,
             projectId: proj,
+            projectSlug: slug,
             embedUrl: embedUrl.toString(),
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -511,12 +521,14 @@ async function testMockServerCompatAndToolDispatch() {
     ticket?: string;
     expiresAt?: number;
     embedUrl?: string;
+    projectSlug?: string;
   };
   assert.equal(parsedTicket.ticket, "sos_et_proof_ticket_123");
   assert.equal(typeof parsedTicket.expiresAt, "number");
+  assert.equal(parsedTicket.projectSlug, "studio-flagship");
   assert.equal(
     parsedTicket.embedUrl,
-    "https://studio-os.io/embed/canvas?project=proj-canvas-1&host=mcp-app&item=ab-hero",
+    "https://studio-os.io/embed/canvas?project=studio-flagship&host=mcp-app&item=ab-hero",
   );
   assert.ok(!parsedTicket.embedUrl?.includes("?ticket="));
   assert.ok(!parsedTicket.embedUrl?.includes("sos_et_"));
@@ -1104,17 +1116,20 @@ async function testCanvasStageLiveFrameHandshakeAndFallback() {
   };
 
   try {
-    // 1. Happy path: load -> postMessage to exact origin, embed-ready -> marks ready & forwards option-picked
+    // 1. Happy path: load -> postMessage to exact origin; embed-ready alone does NOT
+    // cancel fallback timer until canvas-ready confirms sign-in succeeded; duplicate
+    // embed-ready does NOT resend the single-use ticket.
     let readyCount = 0;
     let fallbackCount = 0;
     const pickedEvents: Array<{ directionId: string; optionId: string; label?: string; title?: string }> = [];
+    const selectionEvents: Array<{ activeItemId: string | null; selectedNodeId: string | null }> = [];
 
     await act(async () => {
       root.render(
         React.createElement(CanvasStage, {
           ...baseProps,
           liveFrame: {
-            embedUrl: "https://studio-os.io/embed/canvas?project=proj-1&host=mcp-app",
+            embedUrl: "https://studio-os.io/embed/canvas?project=studio-flagship&host=mcp-app",
             ticket: "sos_et_live_test_1",
           },
           liveFrameTheme: "dark",
@@ -1123,6 +1138,9 @@ async function testCanvasStageLiveFrameHandshakeAndFallback() {
           },
           onLiveFrameFallback: () => {
             fallbackCount += 1;
+          },
+          onLiveFrameSelectionChange: (sel) => {
+            selectionEvents.push(sel);
           },
           onLiveFrameOptionPicked: (pick) => {
             pickedEvents.push(pick);
@@ -1135,7 +1153,7 @@ async function testCanvasStageLiveFrameHandshakeAndFallback() {
     assert.ok(iframe, "CanvasStage must render <iframe class='sos-live-frame'> when liveFrame is set");
     assert.equal(
       iframe.getAttribute("src"),
-      "https://studio-os.io/embed/canvas?project=proj-1&host=mcp-app",
+      "https://studio-os.io/embed/canvas?project=studio-flagship&host=mcp-app",
     );
     assert.ok(!iframe.getAttribute("src")?.includes("ticket="), "iframe src must never include ticket");
     assert.equal(iframe.getAttribute("data-ready"), "false");
@@ -1164,31 +1182,82 @@ async function testCanvasStageLiveFrameHandshakeAndFallback() {
       hostKind: "mcp-app",
     });
 
-    // Rogue origin message must be ignored
+    // Rogue origin messages must be ignored
     await act(async () => {
       happyWindow.dispatchEvent(
         new happyWindow.MessageEvent("message", {
           origin: "https://evil.example",
           source: mockFrameWindow as unknown as typeof happyWindow,
-          data: { type: "studio-os:embed-ready", projectId: "proj-1" },
+          data: { type: "studio-os:canvas-ready", projectId: "studio-flagship" },
         }),
       );
     });
-    assert.equal(readyCount, 0, "rogue origin embed-ready must be ignored");
+    assert.equal(readyCount, 0, "rogue origin canvas-ready must be ignored");
 
-    // Legitimate embed-ready marks iframe ready and clears 5s fallback timer
+    // embed-ready sends ticket once after mount, but keeps fallback active & data-ready="false"
     await act(async () => {
       happyWindow.dispatchEvent(
         new happyWindow.MessageEvent("message", {
           origin: "https://studio-os.io",
           source: mockFrameWindow as unknown as typeof happyWindow,
-          data: { type: "studio-os:embed-ready", projectId: "proj-1" },
+          data: { type: "studio-os:embed-ready", projectId: "studio-flagship" },
         }),
       );
     });
-    assert.equal(readyCount, 1, "valid embed-ready marks frame ready");
+    assert.equal(readyCount, 0, "embed-ready alone must NOT mark canvas ready before sign-in completes");
+    assert.equal(iframe.getAttribute("data-ready"), "false");
+    assert.equal(postedMessages.length, 2, "embed-ready posts ticket once after mount");
+    const activeTimerAfterEmbedReady = scheduledTimers.find((t) => t.delay === 5000 && !t.cleared);
+    assert.ok(activeTimerAfterEmbedReady, "5000ms fallback timer must remain active after embed-ready");
+
+    // A second embed-ready (e.g. Retry handshake) must NOT resend the spent single-use ticket
+    await act(async () => {
+      happyWindow.dispatchEvent(
+        new happyWindow.MessageEvent("message", {
+          origin: "https://studio-os.io",
+          source: mockFrameWindow as unknown as typeof happyWindow,
+          data: { type: "studio-os:embed-ready", projectId: "studio-flagship" },
+        }),
+      );
+    });
+    assert.equal(postedMessages.length, 2, "duplicate embed-ready must NOT resend spent ticket");
+
+    // Legitimate canvas-ready marks iframe ready and clears 5s fallback timer
+    await act(async () => {
+      happyWindow.dispatchEvent(
+        new happyWindow.MessageEvent("message", {
+          origin: "https://studio-os.io",
+          source: mockFrameWindow as unknown as typeof happyWindow,
+          data: { type: "studio-os:canvas-ready", projectId: "studio-flagship" },
+        }),
+      );
+    });
+    assert.equal(readyCount, 1, "valid canvas-ready marks frame ready");
     assert.equal(iframe.getAttribute("data-ready"), "true");
     assert.equal(fallbackCount, 0);
+    assert.equal(activeTimerAfterEmbedReady.cleared, true, "canvas-ready clears 5s fallback timer");
+
+    // Selection change + explicit empty selection (deselect) both forward to host callback
+    await act(async () => {
+      happyWindow.dispatchEvent(
+        new happyWindow.MessageEvent("message", {
+          origin: "https://studio-os.io",
+          source: mockFrameWindow as unknown as typeof happyWindow,
+          data: { type: "studio-os:selection-changed", activeItemId: "ab-1", selectedNodeId: "node-1" },
+        }),
+      );
+      happyWindow.dispatchEvent(
+        new happyWindow.MessageEvent("message", {
+          origin: "https://studio-os.io",
+          source: mockFrameWindow as unknown as typeof happyWindow,
+          data: { type: "studio-os:selection-changed", activeItemId: null, selectedNodeId: null },
+        }),
+      );
+    });
+    assert.deepEqual(selectionEvents, [
+      { activeItemId: "ab-1", selectedNodeId: "node-1" },
+      { activeItemId: null, selectedNodeId: null },
+    ]);
 
     // Brainstorm pick posted from live iframe reaches host callback
     await act(async () => {
@@ -1210,7 +1279,50 @@ async function testCanvasStageLiveFrameHandshakeAndFallback() {
       { directionId: "dir-1", optionId: "opt-a", label: "Option A", title: "Editorial" },
     ]);
 
-    // 2. Fallback path: when embed-ready never arrives within 5000ms, fallback fires and wireframe stays rendered
+    // 2. Auth-error fallback path: rejected ticket emits embed-error and immediately falls back
+    scheduledTimers.length = 0;
+    const authFallbackReasons: string[] = [];
+    await act(async () => {
+      root.render(
+        React.createElement(CanvasStage, {
+          ...baseProps,
+          liveFrame: {
+            embedUrl: "https://studio-os.io/embed/canvas?project=rejected-proj&host=mcp-app",
+            ticket: "sos_et_rejected_1",
+          },
+          onLiveFrameFallback: (reason) => {
+            authFallbackReasons.push(reason);
+          },
+        }),
+      );
+    });
+    const rejectedIframe = container.querySelector("iframe.sos-live-frame") as unknown as HTMLIFrameElement | null;
+    assert.ok(rejectedIframe);
+    const rejectedMockWin = { postMessage: () => {} };
+    Object.defineProperty(rejectedIframe, "contentWindow", {
+      value: rejectedMockWin,
+      configurable: true,
+    });
+    await act(async () => {
+      happyWindow.dispatchEvent(
+        new happyWindow.MessageEvent("message", {
+          origin: "https://studio-os.io",
+          source: rejectedMockWin as unknown as typeof happyWindow,
+          data: { type: "studio-os:embed-ready", projectId: "rejected-proj" },
+        }),
+      );
+      happyWindow.dispatchEvent(
+        new happyWindow.MessageEvent("message", {
+          origin: "https://studio-os.io",
+          source: rejectedMockWin as unknown as typeof happyWindow,
+          data: { type: "studio-os:embed-error", error: "Embed session ticket was rejected or expired." },
+        }),
+      );
+    });
+    assert.equal(rejectedIframe.getAttribute("data-ready"), "false");
+    assert.deepEqual(authFallbackReasons, ["auth-error"]);
+
+    // 3. Timeout fallback path: when canvas-ready never arrives within 5000ms, fallback fires and wireframe stays rendered
     scheduledTimers.length = 0;
     const fallbackReasons: string[] = [];
     await act(async () => {

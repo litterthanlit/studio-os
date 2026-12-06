@@ -25,7 +25,10 @@ export const mintTicket = mutation({
     hostKind: embedHostKind,
     ttlMs: v.optional(v.number()),
   },
-  returns: v.object({ expiresAt: v.number() }),
+  returns: v.object({
+    expiresAt: v.number(),
+    projectSlug: v.optional(v.string()),
+  }),
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret);
 
@@ -75,7 +78,15 @@ export const mintTicket = mutation({
       },
     });
 
-    return { expiresAt };
+    const projectSlug =
+      typeof project.slug === "string" && project.slug.trim().length > 0
+        ? project.slug.trim()
+        : undefined;
+
+    return {
+      expiresAt,
+      ...(projectSlug ? { projectSlug } : {}),
+    };
   },
 });
 

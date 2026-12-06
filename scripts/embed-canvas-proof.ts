@@ -300,6 +300,8 @@ async function main() {
     assert.doesNotMatch(shellSrc, /params\.get\(["']ticket["']\)/);
     assert.match(shellSrc, /signIn\("embed-ticket",\s*\{\s*ticket\s*\}\)/);
     assert.match(shellSrc, /studio-os:embed-ready/);
+    assert.match(shellSrc, /studio-os:canvas-ready/);
+    assert.match(shellSrc, /studio-os:embed-error/);
     assert.match(shellSrc, /studio-os:sign-out/);
     assert.match(shellSrc, /studio-os:signed-out/);
     assert.match(shellSrc, /Signed out of Studio OS/);
@@ -314,7 +316,7 @@ async function main() {
     assert.ok(layoutSrc.includes("NewProjectModalProvider"));
   });
 
-  await check("4. UnifiedCanvasPage & UnifiedCanvasView embedConfig wiring", () => {
+  await check("4. UnifiedCanvasPage & UnifiedCanvasView embedConfig wiring", async () => {
     const clientSrc = readSource("app/canvas-v1/canvas-client.tsx");
     assert.match(clientSrc, /export function UnifiedCanvasPage/);
     assert.doesNotMatch(clientSrc, /export function CanvasPage/);
@@ -328,10 +330,30 @@ async function main() {
     assert.match(viewSrc, /EMBED_COMPACT_LEFT_THRESHOLD = 1100/);
     assert.match(viewSrc, /EMBED_COMPACT_RIGHT_THRESHOLD = 860/);
     assert.match(viewSrc, /studio-os:selection-changed/);
+    assert.match(viewSrc, /EmbedLocalOptionPickContext/);
     assert.match(viewSrc, /hideHomeLink=\{embedConfig\?\.hideHomeLink\}/);
     assert.match(viewSrc, /hideAgentConnect=\{embedConfig\?\.hideAgentConnect\}/);
     assert.match(viewSrc, /handleEmbedIdeChords/);
     assert.doesNotMatch(viewSrc, /stopImmediatePropagation/);
+
+    // Verify per-instance isolated memory auth storage for /embed routes
+    const providerMod = await import("../app/convex-provider");
+    assert.equal(providerMod.isEmbedAuthRoute("/embed"), true);
+    assert.equal(providerMod.isEmbedAuthRoute("/embed/canvas"), true);
+    assert.equal(providerMod.isEmbedAuthRoute("/canvas"), false);
+    assert.equal(providerMod.isEmbedAuthRoute("/embedded"), false);
+    const storeA = providerMod.createMemoryTokenStorage();
+    const storeB = providerMod.createMemoryTokenStorage();
+    storeA.setItem("__convexAuthJWT", "token-project-a");
+    storeB.setItem("__convexAuthJWT", "token-project-b");
+    assert.equal(storeA.getItem("__convexAuthJWT"), "token-project-a");
+    assert.equal(storeB.getItem("__convexAuthJWT"), "token-project-b");
+    storeA.removeItem("__convexAuthJWT");
+    assert.equal(storeA.getItem("__convexAuthJWT"), null);
+    assert.equal(storeB.getItem("__convexAuthJWT"), "token-project-b");
+    const providerSrc = readSource("app/convex-provider.tsx");
+    assert.match(providerSrc, /storage=\{isEmbed \? embedIsolation\.storage : undefined\}/);
+    assert.match(providerSrc, /storageNamespace=\{isEmbed \? embedIsolation\.storageNamespace : undefined\}/);
   });
 
   await check("5. MiniRail hideHomeLink & hideAgentConnect DOM proof under happy-dom", async () => {

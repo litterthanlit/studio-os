@@ -1087,14 +1087,6 @@ const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
  * - Save exportArtifact.code only if already present
  * - Sync reference items back to legacy reference list for project cards/counts
  */
-/** The canvas without reference items whose image is a data URL (not yet uploaded to storage). */
-export function withoutInlineReferenceImages(state: UnifiedCanvasState): UnifiedCanvasState {
-  return {
-    ...state,
-    items: state.items.filter((item) => item.kind !== "reference" || !item.imageUrl.startsWith("data:")),
-  };
-}
-
 export function saveUnifiedCanvas(
   projectId: string,
   state: UnifiedCanvasState,
@@ -1123,16 +1115,7 @@ export function saveUnifiedCanvas(
         JSON.stringify(fallback)
       );
     } catch {
-      // Still over quota: keep the canvas (variables, artboards, the other references) and drop
-      // only references whose image is inline data, the bulk a local-only canvas can hold.
-      try {
-        window.localStorage.setItem(
-          `${CANVAS_V3_PREFIX}${projectId}`,
-          JSON.stringify(withoutInlineReferenceImages({ ...toSave, exportArtifact: null }))
-        );
-      } catch {
-        // Nothing more we can do
-      }
+      // Nothing more we can do
     }
   }
 

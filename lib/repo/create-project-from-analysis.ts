@@ -101,10 +101,20 @@ export async function createProjectFromAnalysis(
       typeof opts.references === "function" ? await opts.references(convexProjectId) : (opts.references ?? []);
     const canvas = createEmptyCanvas();
     canvas.variables = analysis.variableStore;
-    canvas.items = [...canvas.items, ...references];
+    const baseItems = canvas.items;
+    canvas.items = [...baseItems, ...references];
     saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+    let kept = references;
+    if (!loadSavedUnifiedCanvas(id) && references.length > 0) {
+      // Over the localStorage quota (local-only captures are data URLs): this is a brand-new
+      // canvas, so save it again without the inline capture images rather than lose it and its
+      // variables. Only here; saveUnifiedCanvas itself never drops content.
+      kept = references.filter((ref) => !ref.imageUrl.startsWith("data:"));
+      canvas.items = [...baseItems, ...kept];
+      saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+    }
     // First open frames the references (zoom at most 1) instead of the default viewport.
-    if (references.length > 0) markFitOnOpen(id);
+    if (kept.length > 0 && loadSavedUnifiedCanvas(id)) markFitOnOpen(id);
   }
 
   window.dispatchEvent(new Event("projects-updated"));

@@ -47,7 +47,7 @@ export async function pickPreviewUrl(
  * permission) gives null. `homepage`, when given, is the repo record's homepage the caller already
  * read, so the repo is not fetched again. Without a token (the shared 60/h unauthenticated budget)
  * the lookup is frugal: the 5 newest deployments, statuses one at a time, stopping at the first
- * successful Production deploy.
+ * successful Production deploy whose URL is public https.
  */
 export async function fetchRepoPreviewUrl(input: {
   fullName: string;
@@ -110,7 +110,15 @@ export async function fetchRepoPreviewUrl(input: {
       for (const dep of listed) {
         const d = await withStatus(dep);
         deployments.push(d);
-        if (d.state === "success" && d.environmentUrl && matchesEnvironment(d.environment, "production")) break;
+        // Stop only at a Production success whose URL is usable; otherwise older ones still count.
+        if (
+          d.state === "success" &&
+          d.environmentUrl &&
+          matchesEnvironment(d.environment, "production") &&
+          (await isPublicHttpsUrl(d.environmentUrl, input.lookup))
+        ) {
+          break;
+        }
       }
     } else {
       deployments = await Promise.all(listed.map(withStatus));

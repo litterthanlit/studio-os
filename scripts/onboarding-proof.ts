@@ -53,7 +53,7 @@ import {
   type SetupStepId,
 } from "../lib/repo/setup-steps";
 import { createProjectFromAnalysis } from "../lib/repo/create-project-from-analysis";
-import { getArtboardStartX, loadSavedUnifiedCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
+import { createEmptyCanvas, getArtboardStartX, loadSavedUnifiedCanvas, saveUnifiedCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
 import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route";
 import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
@@ -314,6 +314,26 @@ async function proveDeployedSite() {
   for (const status of [403, 404, 500]) {
     assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: "tok", fetchImpl: makeFetch(status), lookup: publicDns }), null, `${status} gives null`);
   }
+
+  // Tokenless lookup: a Production success whose URL fails the public-https check does not end
+  // the walk; the next (older) Production success is read and used, and the walk stops there.
+  const statusCalls: string[] = [];
+  const unusableFirst: typeof fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    if (/\/deployments\?per_page=\d+$/.test(url)) return json([
+      { id: 3, environment: "Production", created_at: "2026-12-05T00:00:00Z" },
+      { id: 2, environment: "Production", created_at: "2026-12-04T00:00:00Z" },
+      { id: 1, environment: "Production", created_at: "2026-12-03T00:00:00Z" },
+    ]);
+    if (url.includes("/statuses")) statusCalls.push(url);
+    if (url.includes("/deployments/3/statuses")) return json([{ state: "success", environment_url: "http://insecure.example" }]);
+    if (url.includes("/deployments/2/statuses")) return json([{ state: "success", environment_url: "https://two.com" }]);
+    if (url.includes("/deployments/1/statuses")) return json([{ state: "success", environment_url: "https://one.com" }]);
+    return json({ homepage: "https://home.com" });
+  }) as typeof fetch;
+  assert.equal(await fetchRepoPreviewUrl({ fullName: "a/b", token: null, fetchImpl: unusableFirst, lookup: publicDns }), "https://two.com", "an unusable newest Production deploy is skipped for the next one");
+  assert.equal(statusCalls.length, 2, "and the walk stops at the first usable Production success");
 }
 
 // Capture pages: which paths, login walls, and the route's input checks (offline).
@@ -925,13 +945,32 @@ async function proveCaptureLimits() {
     assert.equal(takeFitOnOpen(projectId), false, "once");
     const plain = await createProjectFromAnalysis(fixtureAnalysis, { convex: null });
     assert.equal(takeFitOnOpen(plain.projectId), false, "no references: no fit");
+
+    // Only the onboarding create drops inline images: a general save over quota fails and leaves
+    // the last good canvas exactly as it was (an autosave never deletes uploaded references).
+    const existing = createEmptyCanvas();
+    existing.variables = fixtureAnalysis.variableStore;
+    existing.items = [...existing.items, { ...refs[1]!, id: "ref-existing", title: "existing" } as ReferenceItem];
+    saveUnifiedCanvas("quota-general", existing, { touchSyncMeta: false });
+    const before = localStorage.getItem("studio-os:canvas-v3:quota-general");
+    assert.ok(before && loadSavedUnifiedCanvas("quota-general"), "the general canvas saves under quota");
+    const grown = { ...existing, items: [...existing.items, { ...refs[0]!, id: "ref-big" } as ReferenceItem] };
+    saveUnifiedCanvas("quota-general", grown, { touchSyncMeta: false });
+    assert.equal(localStorage.getItem("studio-os:canvas-v3:quota-general"), before, "over quota: the existing canvas is unchanged");
+    assert.deepEqual(
+      loadSavedUnifiedCanvas("quota-general")!.items.filter((i) => i.kind === "reference").map((r) => (r as ReferenceItem).title),
+      ["existing"],
+      "its references are all still there",
+    );
+    const stateSrc = readFileSync(path.join(ROOT, "lib/canvas/unified-canvas-state.ts"), "utf8");
+    assert.ok(!stateSrc.includes("withoutInlineReferenceImages"), "saveUnifiedCanvas has no reference-dropping fallback");
   } finally {
     if (!hadWindow) delete g.window;
     delete g.localStorage;
   }
   const viewSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/UnifiedCanvasView.tsx"), "utf8");
   assert.match(viewSrc, /!takeFitOnOpen\(projectId\)\) return;[\s\S]{0,200}zoomToFit\(\);/, "UnifiedCanvasView fits once when the flag is set");
-  console.log("capture limits: deadline clamp and wiring, local downscale and cap, quota keeps the canvas, fit on open passed");
+  console.log("capture limits: deadline clamp and wiring, local downscale and cap, onboarding quota keeps the canvas, general save over quota keeps the last canvas, fit on open passed");
 }
 
 // The progress view: polite announcements, reduced-motion spinner, design rules.

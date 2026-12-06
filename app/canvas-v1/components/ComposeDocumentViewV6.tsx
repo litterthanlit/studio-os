@@ -170,7 +170,7 @@ function V6InsertionBar({
           setPickerAnchorRect(e.currentTarget.getBoundingClientRect());
           setPickerOpen(true);
         }}
-        className={`relative z-10 flex h-5 w-5 items-center justify-center rounded-full bg-white transition-all duration-100 ${hovered ? "border border-[#4B57DB] text-[#4B57DB]" : "border border-[#E5E5E0] text-[#A0A0A0] hover:border-[#4B57DB] hover:text-[#4B57DB]"}`}
+        className={`relative z-10 flex h-5 w-5 items-center justify-center rounded-full bg-white transition-all duration-100 ${hovered ? "border border-[#4B57DB] text-[#4B57DB]" : "border border-[#E5E5E0] text-text-muted hover:border-[#4B57DB] hover:text-[#4B57DB]"}`}
         style={{ opacity: hovered || pickerOpen ? 1 : 0, transform: hovered || pickerOpen ? "scale(1)" : "scale(0.8)" }}
       >
         <Plus size={12} />

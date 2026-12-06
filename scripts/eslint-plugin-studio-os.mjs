@@ -346,48 +346,97 @@ const noActiveArtboardId = {
   },
 };
 
+// Mirrors designTokens.radius in lib/design/tokens.ts; proof:repo-invariants fails if they drift.
+export const TOKEN_RADII_PX = [2, 4, 6, 10, 12];
+
+const TOKEN_HINT = "(lib/design/tokens.ts)";
+const CLASS_START = String.raw`(?:^|[\s"'\`])`;
+const CLASS_END = String.raw`(?=$|[\s"'\`;,])`;
 const BANNED_RADIUS_RE = /(?:^|[\s"'`:!])rounded-(?:lg|xl)(?=$|[\s"'`;,])/;
 const BANNED_BACKDROP_BLUR_RE = /(?:^|[\s"'`:!])backdrop-blur(?:-[a-z0-9\[\]-]+)?(?=$|[\s"'`;,])/;
+const PLACEHOLDER_GREY_RE = new RegExp(String.raw`${CLASS_START}([^\s"'\`]*:)?!?text-\[#a0a0a0\]${CLASS_END}`, "gi");
+const ARBITRARY_RADIUS_RE = new RegExp(
+  String.raw`${CLASS_START}(?:[^\s"'\`]*:)?!?rounded(?:-(?:[trblse]|tl|tr|br|bl|ss|se|es|ee))?-\[(\d+(?:\.\d+)?)px\]${CLASS_END}`,
+  "g",
+);
+
+function inRadiusDirs(rel) {
+  return rel.startsWith("app/canvas-v1/") || rel.startsWith("app/(dashboard)/") || rel.startsWith("components/navigation/");
+}
+
+function classStringVisitors(checkText) {
+  return {
+    Literal(node) {
+      if (typeof node.value === "string") checkText(node, node.value);
+    },
+    TemplateElement(node) {
+      if (typeof node.value?.raw === "string") checkText(node, node.value.raw);
+    },
+  };
+}
 
 const noBannedEditorClasses = {
   meta: {
     type: "problem",
     docs: {
-      description: "Disallow rounded-lg/rounded-xl and canvas-v1 backdrop-blur classes",
+      description:
+        "Point class names at design tokens: no rounded-lg/xl in editor chrome, no raw backdrop-blur in canvas-v1, no text-[#A0A0A0] for body text",
     },
     schema: [],
   },
   create(context) {
     const rel = repoRelPath(context);
-    const inEditorDir = rel.startsWith("app/canvas-v1/");
-    const inRadiusDirs =
-      inEditorDir || rel.startsWith("app/(dashboard)/") || rel.startsWith("components/navigation/");
-    if (!inRadiusDirs) return {};
+    const checkRadius = inRadiusDirs(rel);
+    const checkBlur = rel.startsWith("app/canvas-v1/");
+    const checkGrey = rel.startsWith("app/") || rel.startsWith("components/");
+    if (!checkRadius && !checkBlur && !checkGrey) return {};
 
-    const checkText = (node, text) => {
-      if (typeof text !== "string") return;
-      if (BANNED_RADIUS_RE.test(text)) {
+    return classStringVisitors((node, text) => {
+      if (checkRadius && BANNED_RADIUS_RE.test(text)) {
         context.report({
           node,
-          message: "Use crisp 2px/4px/6px radii instead of `rounded-lg` or `rounded-xl` in editor/dashboard/nav chrome.",
+          message: `Use rounded-sm (2px), rounded-md (4px) or rounded-[6px] for controls, rounded-panel for panels, rounded-dialog for dialogs ${TOKEN_HINT}. Not rounded-lg or rounded-xl.`,
         });
       }
-      if (inEditorDir && BANNED_BACKDROP_BLUR_RE.test(text)) {
+      if (checkBlur && BANNED_BACKDROP_BLUR_RE.test(text)) {
         context.report({
           node,
-          message: "Avoid `backdrop-blur*` in `app/canvas-v1` chrome; use solid surface tokens.",
+          message: `Use the surface-float material instead of raw backdrop-blur* in app/canvas-v1 ${TOKEN_HINT}.`,
         });
       }
-    };
+      if (checkGrey) {
+        for (const match of text.matchAll(PLACEHOLDER_GREY_RE)) {
+          if (/(?:^|:)placeholder:$/.test(match[1] ?? "")) continue;
+          context.report({
+            node,
+            message: `Use text-text-muted (#6B6B6B); #A0A0A0 is for placeholders and text 24px or larger only ${TOKEN_HINT}.`,
+          });
+          break;
+        }
+      }
+    });
+  },
+};
 
-    return {
-      Literal(node) {
-        if (typeof node.value === "string") checkText(node, node.value);
-      },
-      TemplateElement(node) {
-        if (typeof node.value?.raw === "string") checkText(node, node.value.raw);
-      },
-    };
+const noOffScaleRadius = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description: "Arbitrary rounded-[Npx] radii must be on the token scale (2, 4, 6, 10, 12)",
+    },
+    schema: [],
+  },
+  create(context) {
+    if (!inRadiusDirs(repoRelPath(context))) return {};
+    return classStringVisitors((node, text) => {
+      for (const match of text.matchAll(ARBITRARY_RADIUS_RE)) {
+        if (TOKEN_RADII_PX.includes(Number(match[1]))) continue;
+        context.report({
+          node,
+          message: `rounded-[${match[1]}px] is off the radius scale. Use rounded-sm (2px), rounded-md (4px), rounded-[6px], rounded-panel (10px) or rounded-dialog (12px) ${TOKEN_HINT}.`,
+        });
+      }
+    });
   },
 };
 
@@ -649,6 +698,7 @@ const plugin = {
   rules: {
     "no-active-artboard-id": noActiveArtboardId,
     "no-banned-editor-classes": noBannedEditorClasses,
+    "no-off-scale-radius": noOffScaleRadius,
     "no-direct-pagetree-access": noDirectPagetreeAccess,
     "push-history-before-mutation": pushHistoryBeforeMutation,
     "no-raw-req-json-in-agent-api": noRawReqJsonInAgentApi,

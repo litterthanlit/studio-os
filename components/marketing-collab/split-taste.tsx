@@ -61,7 +61,7 @@ export function SplitTaste() {
 
           {/* Extracted taste card */}
           <div className="bg-white/70 border border-[#4B57DB]/15 rounded-[6px] p-4 backdrop-blur-sm">
-            <div className="font-mono text-[8px] uppercase tracking-[1px] text-[#A0A0A0] mb-3">Taste profile</div>
+            <div className="font-mono text-[8px] uppercase tracking-[1px] text-text-muted mb-3">Taste profile</div>
             {/* Color palette */}
             <div className="mb-3">
               <div className="text-[10px] text-[#6B6B6B] mb-1.5">Color palette</div>
@@ -78,7 +78,7 @@ export function SplitTaste() {
                 <span className="font-['Noto_Serif'] text-[18px] text-[#0C0C14] leading-none">Aa</span>
                 <div>
                   <div className="font-mono text-[9px] text-[#4B57DB]">Editorial serif</div>
-                  <div className="font-mono text-[8px] text-[#A0A0A0]">Display — 48–72px</div>
+                  <div className="font-mono text-[8px] text-text-muted">Display — 48–72px</div>
                 </div>
               </div>
             </div>
@@ -91,7 +91,7 @@ export function SplitTaste() {
                 { label: 'Fidelity', value: 'Close', accent: true },
               ].map(m => (
                 <div key={m.label} className="flex flex-col">
-                  <span className="text-[9px] text-[#A0A0A0]">{m.label}</span>
+                  <span className="text-[9px] text-text-muted">{m.label}</span>
                   <span className={`font-mono text-[9px] ${m.accent ? 'text-[#4B57DB]' : 'text-[#1A1A1A]'}`}>{m.value}</span>
                 </div>
               ))}

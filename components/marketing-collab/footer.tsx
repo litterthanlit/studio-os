@@ -15,7 +15,7 @@ export function Footer() {
         </div>
         {/* Col 2 */}
         <div className="flex flex-col gap-2 p-4 md:p-8 font-sans text-[13px] text-[#6B6B6B]">
-          <div className="font-mono text-[9px] uppercase tracking-[1px] text-[#A0A0A0] mb-2">Links</div>
+          <div className="font-mono text-[9px] uppercase tracking-[1px] text-text-muted mb-2">Links</div>
           <a href="#features" className="hover:text-[#4B57DB] transition-colors">Features</a>
           <a href="#output" className="hover:text-[#4B57DB] transition-colors">Gallery</a>
           <a href="#export" className="hover:text-[#4B57DB] transition-colors">Export</a>
@@ -23,7 +23,7 @@ export function Footer() {
         </div>
         {/* Col 3 */}
         <div className="flex flex-col justify-between p-4 md:p-8">
-          <div className="font-mono text-[10px] text-[#A0A0A0] leading-relaxed">
+          <div className="font-mono text-[10px] text-text-muted leading-relaxed">
             © 2026 Studio OS.<br />All rights reserved.
           </div>
           <div className="font-['Noto_Serif'] text-[22px] text-[#0C0C14] mt-8 text-right">

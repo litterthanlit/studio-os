@@ -93,7 +93,7 @@ export function AppSidebar({ stage, onStageChange, availability }: AppSidebarPro
                 strokeWidth={1}
                 className={cn(
                   "shrink-0 transition-colors duration-150",
-                  isActive ? "text-[#4B57DB]" : "text-[#A0A0A0]"
+                  isActive ? "text-[#4B57DB]" : "text-text-muted"
                 )}
               />
               <motion.span
@@ -123,7 +123,7 @@ export function AppSidebar({ stage, onStageChange, availability }: AppSidebarPro
           <IconSettings
             size={18}
             strokeWidth={1}
-            className="shrink-0 text-[#A0A0A0] transition-colors duration-150"
+            className="shrink-0 text-text-muted transition-colors duration-150"
           />
           <motion.span
             animate={{ opacity: expanded ? 1 : 0 }}

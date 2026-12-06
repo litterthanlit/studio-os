@@ -9,7 +9,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { Linter } from "eslint";
 import ts from "typescript";
-import studioOsPlugin from "./eslint-plugin-studio-os.mjs";
+import studioOsPlugin, { TOKEN_RADII_PX } from "./eslint-plugin-studio-os.mjs";
+import { designTokens } from "../lib/design/tokens";
 import { TYPOGRAPHY_STYLE_FIELDS } from "../lib/canvas/design-node";
 import {
   JUDGE_AGREEMENT_THRESHOLD,
@@ -354,17 +355,46 @@ function testEslintPluginRules() {
   assert.ok(verify("no-active-artboard-id", "app/foo.tsx", "const x = state.activeArtboardId;").length > 0);
   assert.equal(verify("no-active-artboard-id", "app/foo.tsx", "const x = state.activeItemId;").length, 0);
 
-  // 2. no-banned-editor-classes
-  assert.ok(
-    verify("no-banned-editor-classes", "app/canvas-v1/Panel.jsx", 'export const P = () => <div className="rounded-xl p-2" />;').length > 0,
-  );
-  assert.ok(
-    verify("no-banned-editor-classes", "app/canvas-v1/Panel.jsx", 'export const P = () => <div className="backdrop-blur-md" />;').length > 0,
-  );
+  // 2. no-banned-editor-classes and no-off-scale-radius. Matching on the message proves the
+  // rule itself fired: an unregistered rule also yields a (definition-not-found) message.
+  const messages = (ruleName: string, filename: string, code: string) =>
+    verify(ruleName, filename, code)
+      .filter((m) => m.ruleId === `studio-os/${ruleName}`)
+      .map((m) => m.message);
+  const jsx = (className: string) => `export const P = () => <div className="${className}" />;`;
+  const radiusMessages = messages("no-banned-editor-classes", "app/canvas-v1/Panel.jsx", jsx("rounded-xl p-2"));
+  assert.equal(radiusMessages.length, 1, "rounded-xl is flagged in canvas-v1");
+  assert.match(radiusMessages[0], /rounded-panel/, "radius message names rounded-panel");
+  assert.match(radiusMessages[0], /rounded-dialog/, "radius message names rounded-dialog");
+  assert.match(radiusMessages[0], /lib\/design\/tokens\.ts/, "radius message points at the tokens source");
+  const blurMessages = messages("no-banned-editor-classes", "app/canvas-v1/Panel.jsx", jsx("backdrop-blur-md"));
+  assert.equal(blurMessages.length, 1, "raw backdrop-blur is flagged in canvas-v1");
+  assert.match(blurMessages[0], /surface-float/, "blur message points at surface-float");
+  assert.equal(verify("no-banned-editor-classes", "app/canvas-v1/Panel.jsx", jsx("rounded-[4px] p-2")).length, 0);
+  assert.equal(verify("no-banned-editor-classes", "app/canvas-v1/Panel.jsx", jsx("rounded-panel surface-float")).length, 0);
+
+  for (const className of ["text-[#A0A0A0]", "text-[#a0a0a0] mb-2", "hover:text-[#A0A0A0]"]) {
+    const grey = messages("no-banned-editor-classes", "components/marketing-claude/Footer.tsx", jsx(className));
+    assert.equal(grey.length, 1, `${className} is flagged in components/`);
+    assert.match(grey[0], /text-text-muted/, "grey message names text-text-muted");
+  }
+  assert.equal(messages("no-banned-editor-classes", "app/page.tsx", jsx("text-[#A0A0A0]")).length, 1, "grey is flagged in app/");
   assert.equal(
-    verify("no-banned-editor-classes", "app/canvas-v1/Panel.jsx", 'export const P = () => <div className="rounded-[4px] p-2" />;').length,
+    verify("no-banned-editor-classes", "components/Form.tsx", jsx("placeholder:text-[#A0A0A0] text-text-muted")).length,
     0,
+    "placeholder:text-[#A0A0A0] stays allowed",
   );
+  assert.equal(verify("no-banned-editor-classes", "lib/x.tsx", jsx("text-[#A0A0A0]")).length, 0, "lib/ is out of scope");
+
+  for (const className of ["rounded-[3px]", "rounded-[8px] p-2", "rounded-bl-[3px]", "hover:rounded-[14px]"]) {
+    const offScale = messages("no-off-scale-radius", "app/(dashboard)/Card.tsx", jsx(className));
+    assert.equal(offScale.length, 1, `${className} is flagged as off-scale`);
+    assert.match(offScale[0], /rounded-panel/, "off-scale message names the radius tokens");
+  }
+  for (const px of TOKEN_RADII_PX) {
+    assert.equal(verify("no-off-scale-radius", "app/(dashboard)/Card.tsx", jsx(`rounded-[${px}px]`)).length, 0, `${px}px is on scale`);
+  }
+  assert.equal(verify("no-off-scale-radius", "components/marketing/Card.tsx", jsx("rounded-[3px]")).length, 0);
 
   // 3. no-direct-pagetree-access
   assert.ok(verify("no-direct-pagetree-access", "app/canvas-v1/NewComp.jsx", "const t = item.pageTree;").length > 0);
@@ -704,6 +734,73 @@ function testCursorPluginBundle() {
   }
 }
 
+/** Top-level `selector { --name: value; }` declarations; nested blocks such as @media are skipped. */
+function topLevelCustomProperties(css: string, selectors: string[]): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  const src = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  let depth = 0;
+  let headerStart = 0;
+  let bodyStart = -1;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "{") {
+      if (depth === 0) bodyStart = selectors.includes(src.slice(headerStart, i).trim()) ? i + 1 : -1;
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        if (bodyStart >= 0) {
+          for (const m of src.slice(bodyStart, i).matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
+            found.set(m[1], [...(found.get(m[1]) ?? []), m[2].trim()]);
+          }
+        }
+        headerStart = i + 1;
+      }
+    } else if (ch === ";" && depth === 0) {
+      headerStart = i + 1;
+    }
+  }
+  return found;
+}
+
+function cssVarTokens(node: unknown, path = "designTokens"): { path: string; cssVar: string; value: string }[] {
+  if (typeof node !== "object" || node === null) return [];
+  const token = node as { cssVar?: unknown; value?: unknown };
+  if (typeof token.cssVar === "string" && typeof token.value === "string") {
+    return [{ path, cssVar: token.cssVar, value: token.value }];
+  }
+  return Object.entries(node).flatMap(([key, child]) => cssVarTokens(child, `${path}.${key}`));
+}
+
+function testDesignTokensMatchCss() {
+  const normalize = (value: string) => value.replace(/\s+/g, "").toLowerCase();
+  const declared = topLevelCustomProperties(readRel("app/globals.css"), [
+    ":root",
+    'html[data-theme="light"]',
+    "@theme inline",
+  ]);
+  const tokens = cssVarTokens(designTokens);
+  assert.ok(tokens.length >= 20, `expected the token registry to expose CSS-backed tokens, got ${tokens.length}`);
+  for (const { path, cssVar, value } of tokens) {
+    const values = declared.get(cssVar) ?? [];
+    assert.ok(values.length > 0, `${path} (${cssVar}) is not declared in app/globals.css light theme blocks`);
+    for (const cssValue of values) {
+      assert.equal(
+        normalize(cssValue),
+        normalize(value),
+        `${path} is ${value} in lib/design/tokens.ts but ${cssVar} is ${cssValue} in app/globals.css`,
+      );
+    }
+  }
+
+  const radiiPx = Object.values(designTokens.radius).map((token) => Number.parseFloat(token.value));
+  assert.deepEqual(
+    [...TOKEN_RADII_PX],
+    radiiPx,
+    "TOKEN_RADII_PX in scripts/eslint-plugin-studio-os.mjs must mirror designTokens.radius",
+  );
+}
+
 function main() {
   testNextConfigInvariants();
   testCssFontAndSurfaceBans();
@@ -716,7 +813,8 @@ function main() {
   testInspectorCssAndTextBlockParity();
   testNoDanglingDeletedDocLinks();
   testCursorPluginBundle();
-  console.log("proof:repo-invariants passed (11/11)");
+  testDesignTokensMatchCss();
+  console.log("proof:repo-invariants passed (12/12)");
 }
 
 main();

@@ -7,6 +7,8 @@ Verification:
 
 `extensions/` holds shipped MCP plugins for external agents, not Studio OS architecture docs.
 
+UI work follows `DESIGN.md` (tokens in `lib/design/tokens.ts`).
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know

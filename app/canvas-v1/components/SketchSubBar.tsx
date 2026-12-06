@@ -120,7 +120,7 @@ export function SketchSubBar({
               )}
             >
               <span
-                className="block size-3.5 rounded-[3px] border border-black/15 dark:border-white/20"
+                className="block size-3.5 rounded-[2px] border border-black/15 dark:border-white/20"
                 style={{ backgroundColor: resolvedColor }}
               />
             </button>

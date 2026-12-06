@@ -246,7 +246,7 @@ export function CanvasRulersOverlay({
                 />
                 {isDragging && (
                   <span
-                    className="pointer-events-none absolute rounded-[3px] bg-[#06B6D4] px-1.5 py-[1px] font-mono text-[10px] leading-none tabular-nums text-[#04181D]"
+                    className="pointer-events-none absolute rounded-[2px] bg-[#06B6D4] px-1.5 py-[1px] font-mono text-[10px] leading-none tabular-nums text-[#04181D]"
                     style={
                       g.axis === "h"
                         ? { left: "50%", top: 8, transform: "translateX(-50%)" }

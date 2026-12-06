@@ -121,7 +121,7 @@ export const BrainstormOptionBadge = React.memo(function BrainstormOptionBadge({
       >
         <span
           className={cn(
-            "shrink-0 rounded-[3px] px-1.5 py-[2px] font-mono text-[9.5px] font-medium leading-none",
+            "shrink-0 rounded-[2px] px-1.5 py-[2px] font-mono text-[9.5px] font-medium leading-none",
             isPicked
               ? "bg-[#4B57DB] text-white"
               : "bg-[var(--accent-subtle)] text-[var(--accent-text)]",

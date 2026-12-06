@@ -146,7 +146,7 @@ export function AltSpacingOverlay({
           }}
         />
         <div
-          className="whitespace-nowrap rounded-[3px] bg-[#E11D48] px-1 py-[2px] font-mono text-[10px] leading-none tabular-nums text-white"
+          className="whitespace-nowrap rounded-[2px] bg-[#E11D48] px-1 py-[2px] font-mono text-[10px] leading-none tabular-nums text-white"
           style={{
             position: "absolute",
             left: (x1 + x2) / 2,
@@ -203,7 +203,7 @@ export function AltSpacingOverlay({
           }}
         />
         <div
-          className="whitespace-nowrap rounded-[3px] bg-[#E11D48] px-1 py-[2px] font-mono text-[10px] leading-none tabular-nums text-white"
+          className="whitespace-nowrap rounded-[2px] bg-[#E11D48] px-1 py-[2px] font-mono text-[10px] leading-none tabular-nums text-white"
           style={{
             position: "absolute",
             left: x,

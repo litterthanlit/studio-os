@@ -60,7 +60,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 
 /** Surgical accent selection — tinted surface + crisp 2px left bar (no solid blue slabs) */
 const LAYER_ROW_SELECTED =
-  "relative bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium before:absolute before:left-0 before:top-[5px] before:bottom-[5px] before:w-[2px] before:rounded-[1px] before:bg-[var(--accent)]";
+  "relative bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium before:absolute before:left-0 before:top-[5px] before:bottom-[5px] before:w-[2px] before:rounded-[2px] before:bg-[var(--accent)]";
 
 /** Active artboard / breakpoint row — matches precision tree surgical highlight */
 const LAYER_ROW_ARTBOARD_SELECTED = LAYER_ROW_SELECTED;
@@ -423,7 +423,7 @@ function DesignTreeNode({
             data-layer-toggle="true"
             onClick={(e) => { e.stopPropagation(); onToggleExpanded(node.id); }}
             className={cn(
-              "-ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] transition-colors",
+              "-ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] transition-colors",
               isPrimary
                 ? "text-[var(--accent-text)] hover:bg-[var(--accent)]/15"
                 : "text-[var(--text-muted)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
@@ -571,7 +571,7 @@ function TreeNode({
             data-layer-toggle="true"
             onClick={(e) => { e.stopPropagation(); setExpanded(!expanded); }}
             className={cn(
-              "-ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] transition-colors",
+              "-ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] transition-colors",
               isSelected
                 ? "text-[var(--accent-text)] hover:bg-[var(--accent)]/15"
                 : "text-[var(--text-muted)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
@@ -1322,7 +1322,7 @@ export function LayersPanelV3({
               title="Desktop"
               onClick={() => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "desktop" })}
               className={cn(
-                "flex cursor-pointer items-center justify-center rounded-[3px] transition-colors",
+                "flex cursor-pointer items-center justify-center rounded-[4px] transition-colors",
                 activeBreakpoint === "desktop"
                   ? "bg-[var(--card-bg)] text-[var(--text-primary)] shadow-xs"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -1335,7 +1335,7 @@ export function LayersPanelV3({
               title="Mobile"
               onClick={() => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "mobile" })}
               className={cn(
-                "flex cursor-pointer items-center justify-center rounded-[3px] transition-colors",
+                "flex cursor-pointer items-center justify-center rounded-[4px] transition-colors",
                 activeBreakpoint === "mobile"
                   ? "bg-[var(--card-bg)] text-[var(--text-primary)] shadow-xs"
                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -1708,7 +1708,7 @@ export function LayersPanelV3({
                           patch: { visible: !isVisible },
                         });
                       }}
-                      className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-[var(--text-muted)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
+                      className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
                     >
                       {isVisible ? (
                         <Eye size={12} strokeWidth={1.5} />

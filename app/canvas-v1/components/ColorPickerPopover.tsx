@@ -1309,7 +1309,7 @@ export function ColorPickerPopover({
                 >
                   <div
                     aria-hidden
-                    className="pointer-events-none absolute inset-0 rounded-[3px]"
+                    className="pointer-events-none absolute inset-0 rounded-[4px]"
                     style={{ backgroundImage: rampBackground }}
                   />
                   {activeStops.map((stop, idx) => {
@@ -1456,7 +1456,7 @@ export function ColorPickerPopover({
                         onClick={() => handleSelectStop(idx)}
                         aria-label={`Select stop ${idx + 1}`}
                         title={`Stop ${idx + 1} (${stop.position}%)`}
-                        className={`relative h-4 w-4 shrink-0 cursor-pointer overflow-hidden rounded-[3px] border transition-transform ${
+                        className={`relative h-4 w-4 shrink-0 cursor-pointer overflow-hidden rounded-[4px] border transition-transform ${
                           isSelected
                             ? "border-[var(--accent)] ring-1 ring-[var(--accent)]"
                             : "border-[var(--inspector-control-border,var(--border))] opacity-80 hover:opacity-100"

@@ -200,7 +200,7 @@ export const CanvasReference = React.memo(function CanvasReference({
 
         {/* Style ref badge — moved to top-left to avoid overlap with weight toggle */}
         {(item.isStyleRef || isAutoWeighted) && (
-          <div className="absolute top-2 left-2 rounded-[3px] bg-[#4B57DB] px-1.5 py-0.5 font-mono text-[8.5px] uppercase tracking-[0.06em] text-white">
+          <div className="absolute top-2 left-2 rounded-[2px] bg-[#4B57DB] px-1.5 py-0.5 font-mono text-[8.5px] uppercase tracking-[0.06em] text-white">
             {item.isStyleRef ? "Style" : "AI"}
           </div>
         )}
@@ -210,7 +210,7 @@ export const CanvasReference = React.memo(function CanvasReference({
           type="button"
           onClick={handleWeightToggle}
           className={cn(
-            "absolute flex h-5 w-5 cursor-pointer items-center justify-center rounded-[3px] border border-white/15 transition-opacity",
+            "absolute flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] border border-white/15 transition-opacity",
             currentWeight === "default" ? "opacity-0 group-hover:opacity-100" : "opacity-100"
           )}
           style={{
@@ -271,7 +271,7 @@ export const CanvasReference = React.memo(function CanvasReference({
                   setXrayOpen((prev) => !prev);
                 }}
                 className={cn(
-                  "cursor-pointer rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-[#4B57DB]",
+                  "cursor-pointer rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-[#4B57DB]",
                   xrayOpen
                     ? "border-[#4B57DB] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                     : "border-[var(--border-control)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:border-[#4B57DB]/60 hover:text-[var(--text-primary)]"
@@ -295,7 +295,7 @@ export const CanvasReference = React.memo(function CanvasReference({
                       setLassoRole(lassoRole === role ? null : role);
                     }}
                     className={
-                      "cursor-pointer rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px] uppercase outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#D1E4FC] " +
+                      "cursor-pointer rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] uppercase outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#D1E4FC] " +
                       (lassoRole === role
                         ? "border-[#4B57DB] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                         : "border-[var(--border-control)] bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:border-[#4B57DB]/60 hover:text-[var(--text-primary)]")
@@ -310,7 +310,7 @@ export const CanvasReference = React.memo(function CanvasReference({
                   {(item.regions ?? []).map((region, index) => (
                     <li
                       key={index}
-                      className="flex items-center gap-1 rounded-[3px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--text-secondary)]"
+                      className="flex items-center gap-1 rounded-[2px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] px-1.5 py-0.5 font-mono text-[10px] uppercase text-[var(--text-secondary)]"
                     >
                       {`${region.role} ${index + 1}`}
                       <button

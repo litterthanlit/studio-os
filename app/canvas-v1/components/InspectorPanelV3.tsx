@@ -201,7 +201,7 @@ function InspectorSelectionSummary({
                   setIsEditing(false);
                 }
               }}
-              className="h-5 w-full min-w-0 rounded-[3px] border border-[var(--accent)] bg-[var(--inspector-control-bg)] px-1 text-[12px] font-medium leading-tight text-[var(--text-primary)] outline-none"
+              className="h-5 w-full min-w-0 rounded-[4px] border border-[var(--accent)] bg-[var(--inspector-control-bg)] px-1 text-[12px] font-medium leading-tight text-[var(--text-primary)] outline-none"
             />
           ) : onRename ? (
             <button

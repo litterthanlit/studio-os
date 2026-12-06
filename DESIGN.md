@@ -74,7 +74,7 @@ Both durations become 0ms under `prefers-reduced-motion`.
 
 ## Still banned
 
-- Ad-hoc radii. Use the scale above. Lint warns on `rounded-[Npx]` off the scale in editor, dashboard and navigation code.
+- Ad-hoc radii. Use the scale above. Lint rejects `rounded-[Npx]` off the scale in editor, dashboard and navigation code.
 - Blur outside `surface-float`. Lint rejects raw `backdrop-blur*` in `app/canvas-v1`.
 - A second brand color. `#4B57DB` is the only accent.
 - Orange.

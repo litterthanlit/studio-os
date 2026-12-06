@@ -330,7 +330,7 @@ export const CanvasCode = React.memo(function CanvasCode({
               <div
                 role="group"
                 aria-label="Canvas code view mode"
-                className="flex items-center rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] p-[1px]"
+                className="flex items-center rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] p-[1px]"
               >
                 {(["preview", "code"] as const).map((tab) => {
                   const active = mode === tab;

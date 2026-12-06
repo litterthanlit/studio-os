@@ -23,7 +23,7 @@ export function DimensionPill({
   return (
     <div
       data-dimension-pill="true"
-      className="pointer-events-none select-none whitespace-nowrap rounded-[3px] bg-[#4B57DB] px-1.5 py-[3px] font-mono text-[10px] font-medium leading-none tabular-nums text-[#FFFFFF]"
+      className="pointer-events-none select-none whitespace-nowrap rounded-[2px] bg-[#4B57DB] px-1.5 py-[3px] font-mono text-[10px] font-medium leading-none tabular-nums text-[#FFFFFF]"
       style={{
         position: "absolute",
         left: "50%",

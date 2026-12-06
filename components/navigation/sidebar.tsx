@@ -150,7 +150,7 @@ function NavItem({
           {badge !== undefined && badge > 0 ? (
             <span
               className={cn(
-                "rounded-[3px] px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums",
+                "rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums",
                 active
                   ? "bg-accent/10 text-accent"
                   : "bg-surface-hover text-text-muted"

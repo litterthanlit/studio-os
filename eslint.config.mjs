@@ -59,8 +59,7 @@ const eslintConfig = defineConfig([
       "studio-os": studioOsPlugin,
     },
     rules: {
-      // Warn: about 80 legacy off-scale radii remain; they move to tokens file by file.
-      "studio-os/no-off-scale-radius": "warn",
+      "studio-os/no-off-scale-radius": "error",
     },
   },
   {

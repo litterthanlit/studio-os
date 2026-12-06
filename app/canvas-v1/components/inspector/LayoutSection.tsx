@@ -176,8 +176,8 @@ function AlignmentCellGlyph({
         className
       )}
     >
-      <span className={cn("h-[3px] rounded-[1px] bg-current", topWidth)} />
-      <span className={cn("h-[3px] rounded-[1px] bg-current", bottomWidth)} />
+      <span className={cn("h-[3px] rounded-[2px] bg-current", topWidth)} />
+      <span className={cn("h-[3px] rounded-[2px] bg-current", bottomWidth)} />
     </span>
   );
 }

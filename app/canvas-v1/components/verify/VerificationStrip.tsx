@@ -281,7 +281,7 @@ export function VerificationStrip(props: VerificationStripProps) {
                   ? "0 issues: contrast, overflow, spacing, tokens and a11y checks pass — click to inspect"
                   : `${totalIssues} ${totalIssues === 1 ? "issue" : "issues"} found — click to inspect`
               }
-              className="inline-flex h-5 cursor-pointer items-center rounded-[3px] border border-[color-mix(in_srgb,var(--pill-status)_30%,transparent)] bg-[color-mix(in_srgb,var(--pill-status)_12%,transparent)] px-1.5 font-mono text-[9.5px] leading-none tabular-nums text-[var(--pill-status)] transition-colors hover:bg-[color-mix(in_srgb,var(--pill-status)_20%,transparent)]"
+              className="inline-flex h-5 cursor-pointer items-center rounded-[4px] border border-[color-mix(in_srgb,var(--pill-status)_30%,transparent)] bg-[color-mix(in_srgb,var(--pill-status)_12%,transparent)] px-1.5 font-mono text-[9.5px] leading-none tabular-nums text-[var(--pill-status)] transition-colors hover:bg-[color-mix(in_srgb,var(--pill-status)_20%,transparent)]"
               style={{ "--pill-status": pillColor } as React.CSSProperties}
             >
               {`${totalIssues} ${totalIssues === 1 ? "issue" : "issues"}`}
@@ -290,7 +290,7 @@ export function VerificationStrip(props: VerificationStripProps) {
               type="button"
               onClick={runScan}
               title="Rescan contrast, overflow, spacing, tokens, and a11y"
-              className="inline-flex h-5 cursor-pointer items-center rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 font-mono text-[9.5px] leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+              className="inline-flex h-5 cursor-pointer items-center rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 font-mono text-[9.5px] leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
             >
               Scan
             </button>
@@ -300,7 +300,7 @@ export function VerificationStrip(props: VerificationStripProps) {
             type="button"
             onClick={runScan}
             title="Scan contrast, overflow, spacing, tokens, and a11y"
-            className="inline-flex h-5 cursor-pointer items-center rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 font-mono text-[9.5px] leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
+            className="inline-flex h-5 cursor-pointer items-center rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 font-mono text-[9.5px] leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
           >
             Scan
           </button>

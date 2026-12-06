@@ -374,7 +374,7 @@ export function ShaderEditor({
                     setOpenSlot(nextSlot);
                     setAnchorEl(nextSlot === null ? null : event.currentTarget);
                   }}
-                  className="relative flex h-[16px] w-[16px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-[3px] border border-[var(--inspector-control-border)] disabled:cursor-not-allowed"
+                  className="relative flex h-[16px] w-[16px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-[4px] border border-[var(--inspector-control-border)] disabled:cursor-not-allowed"
                 >
                   <span
                     aria-hidden

@@ -524,7 +524,7 @@ export function BrainstormPanel({
               <span className="truncate font-medium">{thread.prompt}</span>
               <span
                 className={cn(
-                  "shrink-0 rounded-[3px] px-1 py-[1px] font-mono text-[9px] leading-none",
+                  "shrink-0 rounded-[2px] px-1 py-[1px] font-mono text-[9px] leading-none",
                   meta.className,
                 )}
               >
@@ -680,7 +680,7 @@ export function BrainstormPanel({
                     You
                   </span>
                   {activeDirection.targetName && (
-                    <span className="max-w-[160px] truncate rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 py-[1px] font-mono text-[9.5px] text-[var(--text-secondary)]">
+                    <span className="max-w-[160px] truncate rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 py-[1px] font-mono text-[9.5px] text-[var(--text-secondary)]">
                       {activeDirection.targetName}
                     </span>
                   )}
@@ -788,7 +788,7 @@ export function BrainstormPanel({
                               <div className="flex min-w-0 items-center gap-1.5">
                                 <span
                                   className={cn(
-                                    "shrink-0 rounded-[3px] px-1.5 py-[2px] font-mono text-[9.5px] font-medium leading-none",
+                                    "shrink-0 rounded-[2px] px-1.5 py-[2px] font-mono text-[9.5px] font-medium leading-none",
                                     isPicked
                                       ? "bg-[#4B57DB] text-white"
                                       : "bg-[var(--accent-subtle)] text-[var(--accent-text)]",
@@ -879,7 +879,7 @@ export function BrainstormPanel({
                           type="button"
                           disabled={!itemIdsSet.has(art.itemId)}
                           onClick={() => onFocusItems?.([art.itemId])}
-                          className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-secondary)] transition-colors hover:border-[#4B57DB] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+                          className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-secondary)] transition-colors hover:border-[#4B57DB] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           <ExternalLink size={9.5} strokeWidth={1.6} aria-hidden="true" />
                           <span className="max-w-[160px] truncate">

@@ -48,7 +48,9 @@ function cloneVariables(
     variables: store.variables.map((v) => ({
       ...v,
       values: { ...v.values },
+      ...(v.repoValues ? { repoValues: { ...v.repoValues } } : {}),
     })),
+    ...(store.repoVariableIds ? { repoVariableIds: [...store.repoVariableIds] } : {}),
   };
 }
 

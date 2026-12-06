@@ -872,8 +872,9 @@ async function main() {
       settingsSource.includes("useGithubConnect") && pickerSource.includes("useGithubConnect") && !settingsSource.includes("addEventListener") && !pickerSource.includes("addEventListener"),
       "GitHubConnectionSection.tsx must connect through the origin-checked useGithubConnect hook",
     );
-    // The modal's setup flow (analyze, capture, create) lives in useRepoSetup.
-    const setupSource = readRepoFile("components/new-project/useRepoSetup.ts");
+    // The modal's setup flow lives in useRepoSetup; its requests (analyze, capture) in lib/repo/setup-requests.
+    const setupSource =
+      readRepoFile("components/new-project/useRepoSetup.ts") + readRepoFile("lib/repo/setup-requests.ts");
     const progressSource = readRepoFile("components/new-project/RepoSetupProgress.tsx");
     assert.ok(
       /mode:\s*["']github-public["']/.test(setupSource) && modalSource.includes("useRepoSetup("),

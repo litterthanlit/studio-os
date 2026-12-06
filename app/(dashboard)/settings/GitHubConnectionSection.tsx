@@ -145,7 +145,7 @@ export function GitHubConnectionSection() {
     () => ({ connected: Boolean(status?.connected), configured: Boolean(status?.configured) }),
     [status?.connected, status?.configured],
   );
-  const { statuses: resyncStatuses, resync, now } = useRepoResync(resyncGithub);
+  const { statuses: resyncStatuses, resync, now, ready: resyncReady } = useRepoResync(resyncGithub);
 
   const connected = Boolean(status?.connected);
   React.useEffect(() => {
@@ -303,7 +303,7 @@ export function GitHubConnectionSection() {
 
       {linkedProjects.length > 0 ? (
         <div className="space-y-2">
-          <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-text-muted">
+          <div className="mono-kicker text-text-secondary">
             Linked projects
           </div>
           <ul className="divide-y divide-border rounded-[6px] border border-border">
@@ -321,10 +321,16 @@ export function GitHubConnectionSection() {
                       {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""}
                       {repo.rootPath ? ` · ${repo.rootPath}` : ""}
                       {" · "}
-                      <span role="status" aria-live="polite">
-                        {syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet")}
-                      </span>
+                      {syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet")}
                     </div>
+                    {/* Only real changes are announced, never the ticking "synced N min ago". */}
+                    <span className="sr-only" role="status" aria-live="polite">
+                      {syncing
+                        ? `Re-syncing ${project.name}…`
+                        : state?.status === "synced"
+                          ? `${project.name} synced just now`
+                          : ""}
+                    </span>
                     {state?.status === "error" ? (
                       <p role="alert" className="mt-1 text-[12px] text-red-500">
                         {state.error.message}
@@ -333,12 +339,14 @@ export function GitHubConnectionSection() {
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
-                      void resync({ id: project.id, convexProjectId: project.convexProjectId, linkedRepo: repo })
-                    }
-                    disabled={syncing}
-                    aria-label={`Re-sync ${project.name} from ${repo.fullName}`}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-border px-2.5 py-1.5 text-[12px] text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
+                    onClick={() => {
+                      if (syncing || !resyncReady) return;
+                      void resync({ id: project.id, convexProjectId: project.convexProjectId, linkedRepo: repo });
+                    }}
+                    // aria-disabled, not disabled: a disabled button drops keyboard focus to the page.
+                    aria-disabled={syncing || !resyncReady}
+                    aria-label={`${syncing ? "Re-syncing" : "Re-sync"} ${project.name} from ${repo.fullName}`}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-border px-2.5 py-1.5 text-[12px] text-text-secondary transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-text-primary aria-disabled:opacity-50"
                   >
                     <RefreshCw
                       size={12}

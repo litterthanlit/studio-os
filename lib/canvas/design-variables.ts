@@ -32,12 +32,19 @@ export type DesignVariable = {
   type: DesignVariableType;
   scope: DesignVariableScope;
   values: Record<string, string | number>;
+  /**
+   * What the linked repo said for this token at the last create or Re-sync, per mode. A value still
+   * equal to it is not a designer edit, so the next Re-sync may update it. Absent: designer-owned.
+   */
+  repoValues?: Record<string, string | number>;
 };
 
 export type DesignVariableStore = {
   modes: DesignVariableMode[];
   activeModeId: string;
   variables: DesignVariable[];
+  /** Ids the linked repo supplied at the last create or Re-sync: one missing here was deleted by the designer. */
+  repoVariableIds?: string[];
 };
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -664,27 +671,9 @@ export function sanitizeDesignVariableStore(raw: unknown): DesignVariableStore |
     const cssVar = typeof v.cssVar === "string" ? v.cssVar.trim() : "";
     if (!SAFE_CSS_VAR_REGEX.test(cssVar) || seenCssVars.has(cssVar)) continue;
 
-    if (!v.values || typeof v.values !== "object" || Array.isArray(v.values)) continue;
-    const rawValues = v.values as Record<string, unknown>;
-    const cleanValues: Record<string, string | number> = {};
-    let valueCount = 0;
-
-    for (const [modeKey, rawVal] of Object.entries(rawValues)) {
-      const normalizedModeKey = modeKey.trim().toLowerCase();
-      if (!seenModeIds.has(normalizedModeKey)) continue;
-
-      if (type === "number") {
-        if (typeof rawVal !== "number" || !Number.isFinite(rawVal)) continue;
-        cleanValues[normalizedModeKey] = clampNumberValue(rawVal);
-        valueCount++;
-      } else {
-        if (!isSafeColorString(rawVal)) continue;
-        cleanValues[normalizedModeKey] = rawVal.trim();
-        valueCount++;
-      }
-    }
-
-    if (valueCount === 0) continue;
+    const cleanValues = sanitizeVariableValues(v.values, type, seenModeIds);
+    if (!cleanValues) continue;
+    const repoValues = sanitizeVariableValues(v.repoValues, type, seenModeIds);
 
     seenVarIds.add(id);
     seenCssVars.add(cssVar);
@@ -695,14 +684,50 @@ export function sanitizeDesignVariableStore(raw: unknown): DesignVariableStore |
       type,
       scope,
       values: cleanValues,
+      ...(repoValues ? { repoValues } : {}),
     });
   }
+
+  const repoVariableIds = Array.isArray(record.repoVariableIds)
+    ? Array.from(
+        new Set(
+          record.repoVariableIds.filter(
+            (id): id is string => typeof id === "string" && SAFE_VAR_ID_REGEX.test(id),
+          ),
+        ),
+      ).slice(0, MAX_DESIGN_VARIABLES * 2)
+    : undefined;
 
   return {
     modes,
     activeModeId,
     variables,
+    ...(repoVariableIds ? { repoVariableIds } : {}),
   };
+}
+
+/** Per-mode values for a known mode, validated for the variable's type; undefined when none survive. */
+function sanitizeVariableValues(
+  raw: unknown,
+  type: DesignVariableType,
+  modeIds: Set<string>,
+): Record<string, string | number> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const clean: Record<string, string | number> = {};
+  let count = 0;
+  for (const [modeKey, rawVal] of Object.entries(raw as Record<string, unknown>)) {
+    const normalizedModeKey = modeKey.trim().toLowerCase();
+    if (!modeIds.has(normalizedModeKey)) continue;
+    if (type === "number") {
+      if (typeof rawVal !== "number" || !Number.isFinite(rawVal)) continue;
+      clean[normalizedModeKey] = clampNumberValue(rawVal);
+    } else {
+      if (!isSafeColorString(rawVal)) continue;
+      clean[normalizedModeKey] = rawVal.trim();
+    }
+    count++;
+  }
+  return count > 0 ? clean : undefined;
 }
 
 // ─── Tree Inspection ─────────────────────────────────────────────────────────

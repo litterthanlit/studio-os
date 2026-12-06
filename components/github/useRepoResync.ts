@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useConvex, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { setupErrorFrom, type SetupError } from "@/components/new-project/useRepoSetup";
+import { setupErrorFrom, type SetupError } from "@/lib/repo/setup-requests";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 import { resyncProject, type ResyncOptions, type ResyncProjectRef } from "@/lib/repo/resync-project";
@@ -32,6 +32,7 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
   const convex = useConvex();
   const convexReady = isConvexConfigured();
   const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
+  const ready = !convexReady || currentUser !== undefined;
   const [statuses, setStatuses] = React.useState<Record<string, ResyncStatus>>({});
   const controllers = React.useRef(new Map<string, AbortController>());
   const [now, setNow] = React.useState(() => Date.now());
@@ -52,7 +53,8 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
 
   const resync = React.useCallback(
     async (project: ResyncProjectRef, applyCanvas?: ResyncOptions["applyCanvas"]) => {
-      if (controllers.current.has(project.id)) return;
+      // Still finding out who is signed in: wait (the buttons say so), rather than guess local only.
+      if (!ready || controllers.current.has(project.id)) return;
       const controller = new AbortController();
       controllers.current.set(project.id, controller);
       const set = (status: ResyncStatus) => setStatuses((all) => ({ ...all, [project.id]: status }));
@@ -60,13 +62,23 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
       try {
         // Signed out of Studio OS: say so instead of a 401 from the analyze route.
         if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
-        await resyncProject(project, {
-          convex: convexReady && currentUser ? convex : null,
+        // As in onboarding: Convex whenever it is configured; its mutations reject a signed-out caller.
+        const outcome = await resyncProject(project, {
+          convex: convexReady ? convex : null,
           signal: controller.signal,
           github,
           applyCanvas,
         });
         if (controller.signal.aborted) return;
+        // Joined a run that someone else aborted: nothing was saved, so say nothing changed.
+        if (outcome !== "applied") {
+          setStatuses((all) => {
+            const rest = { ...all };
+            delete rest[project.id];
+            return rest;
+          });
+          return;
+        }
         const at = Date.now();
         setNow(at);
         set({ status: "synced", at });
@@ -76,7 +88,7 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
         if (controllers.current.get(project.id) === controller) controllers.current.delete(project.id);
       }
     },
-    [convex, convexReady, currentUser, github],
+    [convex, convexReady, currentUser, github, ready],
   );
 
   const dismiss = React.useCallback((projectId: string) => {
@@ -87,5 +99,5 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
     });
   }, []);
 
-  return { statuses, resync, dismiss, now };
+  return { statuses, resync, dismiss, now, ready };
 }

@@ -17,7 +17,7 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
   React.useEffect(() => {
     stateRef.current = state;
   }, [state]);
-  const { statuses, resync, dismiss, now } = useRepoResync();
+  const { statuses, resync, dismiss, now, ready } = useRepoResync();
   const status = statuses[project.id];
   const repo = project.linkedRepo;
   const syncing = status?.status === "syncing";
@@ -27,24 +27,31 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
       const current = stateRef.current;
       // The reducer ignores item changes while a component master is open; the history entry would be empty.
       if (current.masterEditSession) throw new Error("Finish editing the component, then re-sync.");
-      for (const action of resyncActions(current, merge(current))) dispatch(action);
+      const next = merge(current);
+      for (const action of resyncActions(current, next)) dispatch(action);
+      return next;
     },
     [dispatch],
   );
 
   const syncedAt = Math.max(repo.lastAnalyzedAt ?? 0, status?.status === "synced" ? status.at : 0) || undefined;
   const label = syncing ? "Re-syncing…" : (syncedLabel(syncedAt, now) ?? "not synced yet");
+  const visible = `${repo.fullName}${repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""} · ${label}`;
+  // aria-disabled, not disabled: a disabled button drops keyboard focus to the page.
+  const unavailable = syncing || !isHydrated || !ready;
   const announcement = syncing ? `Re-syncing ${repo.fullName}…` : status?.status === "synced" ? `${repo.fullName} synced just now` : "";
 
   return (
     <div className="relative hidden min-w-0 md:block">
       <button
         type="button"
-        onClick={() => void resync(project, applyCanvas)}
-        disabled={syncing || !isHydrated}
-        aria-label={`Re-sync ${repo.fullName}${syncing ? "" : `, ${label}`}`}
+        onClick={() => {
+          if (!unavailable) void resync(project, applyCanvas);
+        }}
+        aria-disabled={unavailable}
+        aria-label={`Re-sync ${visible}`}
         title="Re-read the repo and retake the page captures"
-        className="flex h-8 min-w-0 max-w-[280px] cursor-pointer items-center gap-1.5 rounded-[6px] px-2 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60 disabled:cursor-default disabled:hover:bg-transparent"
+        className="flex h-8 min-w-0 max-w-[280px] cursor-pointer items-center gap-1.5 rounded-[6px] px-2 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60 aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
       >
         <RefreshCw
           size={11}
@@ -52,10 +59,7 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
           aria-hidden="true"
           className={syncing ? "shrink-0 animate-spin motion-reduce:animate-none" : "shrink-0"}
         />
-        <span className="truncate">
-          {repo.fullName}
-          {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""} · {label}
-        </span>
+        <span className="truncate">{visible}</span>
       </button>
       <span className="sr-only" role="status" aria-live="polite">
         {announcement}

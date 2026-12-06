@@ -5,11 +5,13 @@
 import type { ConvexReactClient } from "convex/react";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { CanvasAction } from "@/lib/canvas/canvas-reducer";
+import { getNodeTree, withUpdatedTree } from "@/lib/canvas/canvas-item-conversion";
 import type { DesignVariableStore } from "@/lib/canvas/design-variables";
 import {
   createEmptyCanvas,
   loadSavedUnifiedCanvas,
   saveUnifiedCanvas,
+  type ArtboardItem,
   type CanvasItem,
   type ReferenceItem,
   type UnifiedCanvasState,
@@ -23,7 +25,8 @@ import { findInstalledRepo, repoInputError } from "@/lib/repo/repo-picker";
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { mergeRepoVariables } from "@/lib/repo/repo-variables";
 import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
-import { analyzeTarget, requestCapture, uploadCaptures, type AnalyzeTarget } from "@/lib/repo/setup-requests";
+import { analyzeTarget, requestCapture, uploadCapturesAndArtboards, type AnalyzeTarget } from "@/lib/repo/setup-requests";
+import { CAPTURE_ARTBOARD_ID_PREFIX } from "@/lib/repo/setup-steps";
 
 /** Ids `buildCaptureReferences` gives page captures; references the designer added never have it. */
 const CAPTURE_ID_PREFIX = "ref-capture-";
@@ -36,6 +39,8 @@ export type ResyncInput = {
   variableStore: DesignVariableStore;
   /** One reference per page captured this time (`buildCaptureReferences`). */
   captured: ReferenceItem[];
+  /** Editable page artboards captured this time (`buildCaptureArtboards`). */
+  artboards?: ArtboardItem[];
   /**
    * The deployed site's base path (`captureBasePath`), `/repo/` for `https://u.github.io/repo`.
    * Captures match on their path under it, so `/repo/about` replaces an older capture of `/about`.
@@ -45,6 +50,16 @@ export type ResyncInput = {
 
 export function isCaptureReference(item: CanvasItem): item is ReferenceItem {
   return item.kind === "reference" && item.id.startsWith(CAPTURE_ID_PREFIX);
+}
+
+export function isCaptureArtboard(item: CanvasItem): item is ArtboardItem {
+  return item.kind === "artboard" && item.id.startsWith(CAPTURE_ARTBOARD_ID_PREFIX);
+}
+
+function normalizeRouteKey(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "/") return "/";
+  return trimmed.replace(/\/+$/, "");
 }
 
 /**
@@ -79,25 +94,45 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
     const path = capturePath(ref, input.basePath);
     if (path && !capturedByPath.has(path)) capturedByPath.set(path, ref);
   }
+  const artboardsByPath = new Map<string, ArtboardItem>();
+  for (const ab of input.artboards ?? []) {
+    const key = normalizeRouteKey(ab.name);
+    if (!artboardsByPath.has(key)) artboardsByPath.set(key, ab);
+  }
+  const replacedArtboards = new Set<string>();
+
   const replaced = new Set<string>();
   const items: CanvasItem[] = canvas.items.map((item) => {
-    if (!isCaptureReference(item)) return item;
-    const path = capturePath(item, input.basePath);
-    const next = path ? capturedByPath.get(path) : undefined;
-    if (!path || !next || replaced.has(path)) return item;
-    replaced.add(path);
-    // The same image again: nothing to replace, so no update and no history entry.
-    if (next.contentHash && next.contentHash === item.contentHash) return item;
-    return {
-      ...item,
-      imageUrl: next.imageUrl,
-      sourceUrl: next.sourceUrl,
-      storageId: next.storageId,
-      contentHash: next.contentHash,
-      extracted: undefined,
-      compositionAnalysis: undefined,
-      perception: undefined,
-    };
+    if (isCaptureReference(item)) {
+      const path = capturePath(item, input.basePath);
+      const next = path ? capturedByPath.get(path) : undefined;
+      if (!path || !next || replaced.has(path)) return item;
+      replaced.add(path);
+      // The same image again: nothing to replace, so no update and no history entry.
+      if (next.contentHash && next.contentHash === item.contentHash) return item;
+      return {
+        ...item,
+        imageUrl: next.imageUrl,
+        sourceUrl: next.sourceUrl,
+        storageId: next.storageId,
+        contentHash: next.contentHash,
+        extracted: undefined,
+        compositionAnalysis: undefined,
+        perception: undefined,
+      };
+    }
+    if (isCaptureArtboard(item)) {
+      const key = normalizeRouteKey(item.name);
+      const next = artboardsByPath.get(key);
+      if (!next || replacedArtboards.has(key)) return item;
+      replacedArtboards.add(key);
+      const nextTree = getNodeTree(next);
+      if (!nextTree) return item;
+      const prevTree = getNodeTree(item);
+      if (prevTree && JSON.stringify(prevTree) === JSON.stringify(nextTree)) return item;
+      return withUpdatedTree(item, nextTree);
+    }
+    return item;
   });
 
   const fresh = [...capturedByPath.entries()].filter(([path]) => !replaced.has(path)).map(([, ref]) => ref);
@@ -127,6 +162,23 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
       ids.add(id);
       items.push({ ...ref, id, x, y, zIndex: ++zIndex });
       x += ref.width + ROW_GAP;
+    }
+  }
+
+  const freshArtboards = [...artboardsByPath.entries()]
+    .filter(([key]) => !replacedArtboards.has(key))
+    .map(([, ab]) => ab);
+  if (freshArtboards.length > 0) {
+    const ids = new Set(items.map((item) => item.id));
+    let zIndex = items.reduce((max, item) => Math.max(max, item.zIndex ?? 0), 0);
+    let x = items.length > 0 ? Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER : freshArtboards[0]!.x;
+    const y = freshArtboards[0]!.y;
+    for (const ab of freshArtboards) {
+      let id = ab.id;
+      for (let n = 2; ids.has(id); n++) id = `${ab.id}-${n}`;
+      ids.add(id);
+      items.push({ ...ab, id, x, y, zIndex: ++zIndex });
+      x += ab.width + ROW_BUFFER;
     }
   }
 
@@ -273,16 +325,17 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
       captured = (await requestCapture(result.previewUrl, paths, signal)) ?? [];
       if (signal.aborted) return "aborted";
     }
-    const references =
+    const { references, artboards } =
       result.previewUrl && captured.some((page) => page.ok)
-        ? await uploadCaptures(captured, result.previewUrl, convex, convexProjectId, signal)
-        : [];
+        ? await uploadCapturesAndArtboards(captured, result.previewUrl, convex, convexProjectId, signal)
+        : { references: [], artboards: [] };
     if (signal.aborted) return "aborted";
 
     const merge = (canvas: UnifiedCanvasState) =>
       mergeResync(canvas, {
         variableStore: analysis.variableStore,
         captured: references,
+        artboards,
         basePath: result.previewUrl ? captureBasePath(result.previewUrl) : null,
       });
     // From here on nothing is aborted: the canvas, then the repo snapshot, then the link.

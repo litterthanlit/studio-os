@@ -238,7 +238,7 @@ export function RepoSetupProgress({
             return (
               <li key={id} className="flex items-center gap-3 text-[14px]">
                 <StepIcon status={step.status} />
-                <span className={cn("flex-1", step.status === "todo" && "text-[#6B6B6B]")}>{stepLabel(id)}</span>
+                <span className={cn("flex-1", step.status === "todo" && "text-[#6B6B6B]")}>{step.label ?? stepLabel(id)}</span>
                 {step.count ? <span className="font-mono text-[12px] text-[#6B6B6B]">{step.count}</span> : null}
               </li>
             );

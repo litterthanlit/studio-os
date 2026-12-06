@@ -12,7 +12,7 @@ import {
   analyzeTarget,
   requestCapture,
   setupErrorFrom,
-  uploadCaptures,
+  uploadCapturesAndArtboards,
   type SetupError,
 } from "@/lib/repo/setup-requests";
 import {
@@ -122,8 +122,8 @@ export function useRepoSetup({
       if (signal.aborted) return;
       const { projectId } = await createProjectFromAnalysis(analysis, {
         convex: db,
-        references: previewUrl && captured.some((p) => p.ok)
-          ? (convexProjectId) => uploadCaptures(captured, previewUrl, db, convexProjectId, signal)
+        capturedItems: previewUrl && captured.some((p) => p.ok)
+          ? (convexProjectId) => uploadCapturesAndArtboards(captured, previewUrl, db, convexProjectId, signal)
           : undefined,
       });
       if (signal.aborted) return;

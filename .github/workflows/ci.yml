@@ -123,6 +123,7 @@ jobs:
             proof:html-import \
             proof:impl-review \
             proof:inspector-taste \
-            proof:mcp-surgical-connect; do
+            proof:mcp-surgical-connect \
+            proof:onboarding; do
             run_no_skip "$proof"
           done

@@ -4,7 +4,13 @@
 
 import type { DesignVariableStore } from "@/lib/canvas/design-variables";
 import { isSafeVariableColor } from "@/lib/canvas/design-variables";
-import { getMoodboardReferenceSize, type ReferenceItem } from "@/lib/canvas/unified-canvas-state";
+import { withUpdatedTree } from "@/lib/canvas/canvas-item-conversion";
+import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
+import {
+  getMoodboardReferenceSize,
+  type ArtboardItem,
+  type ReferenceItem,
+} from "@/lib/canvas/unified-canvas-state";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { capturablePaths, capturePageUrl } from "@/lib/repo/capture-paths";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
@@ -21,7 +27,7 @@ export type SetupPage = {
 };
 
 export type SetupState = {
-  steps: Record<SetupStepId, { status: SetupStepStatus; count?: string }>;
+  steps: Record<SetupStepId, { status: SetupStepStatus; count?: string; label?: string }>;
   /** Set when the repo holds more than one app: the designer picks one before anything is read. */
   appRoots: string[] | null;
   previewUrl: string | null;
@@ -100,11 +106,18 @@ export function applyPreviewUrl(state: SetupState, previewUrl: string | null): S
 export function applyCapture(state: SetupState, pages: CapturedPage[], total: number): SetupState {
   const byPath = new Map(pages.map((page) => [page.path, page]));
   const captured = pages.filter((page) => page.ok).length;
+  const designed = pages.filter((page) => page.ok && Boolean(page.tree)).length;
+  const captureStep =
+    total <= 0
+      ? { status: "skipped" as const }
+      : designed > 0
+        ? { status: "done" as const, label: "Turning pages into designs", count: `${designed} of ${total}` }
+        : { status: captured > 0 ? ("done" as const) : ("skipped" as const), count: `${captured} of ${total}` };
   return {
     ...state,
     steps: {
       ...state.steps,
-      capture: total > 0 ? { status: captured > 0 ? "done" : "skipped", count: `${captured} of ${total}` } : { status: "skipped" },
+      capture: captureStep,
     },
     pages: state.pages.map((page): SetupPage => {
       const result = byPath.get(page.path);
@@ -137,7 +150,8 @@ export function applyCreating(state: SetupState): SetupState {
 
 export function activeStepLabel(state: SetupState): string | null {
   const active = SETUP_STEP_IDS.find((id) => state.steps[id].status === "active");
-  return active ? stepLabel(active) : null;
+  if (!active) return null;
+  return state.steps[active].label ?? stepLabel(active);
 }
 
 /** Share of steps finished (done or skipped), 0 to 1. */
@@ -225,4 +239,102 @@ export function buildCaptureReferences(uploads: UploadedCapture[], baseUrl: stri
     x += size.width + ROW_GAP;
     return item;
   });
+}
+
+/** Prefix for editable artboards created from deployed page captures. */
+export const CAPTURE_ARTBOARD_ID_PREFIX = "artboard-capture-";
+const PAIR_GAP = 48;
+const PAIR_STRIDE_GAP = 160;
+const DEFAULT_ARTBOARD_HEIGHT = 900;
+/** Total serialized JSON cap across all page artboards added during onboarding so Convex docs stay well under 1 MB. */
+export const MAX_CANVAS_CAPTURE_TREES_BYTES = 600_000;
+
+function routeSlug(path: string): string {
+  const cleaned = path.replace(/^\/+|\/+$/g, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
+  return (cleaned || "root").slice(0, 32);
+}
+
+/**
+ * Turns captured pages that carry a validated `DesignNode` tree into desktop `ArtboardItem`s
+ * (1440 px wide, named by route, tree written through `withUpdatedTree`) and positions each
+ * page's screenshot reference directly to the left of its artboard.
+ */
+export function buildCaptureArtboards(
+  captured: CapturedPage[],
+  references: ReferenceItem[],
+): { references: ReferenceItem[]; artboards: ArtboardItem[] } {
+  const treeByPath = new Map<string, NonNullable<Extract<CapturedPage, { ok: true }>["tree"]>>();
+  for (const page of captured) {
+    if (page.ok && page.tree && !treeByPath.has(page.path)) {
+      treeByPath.set(page.path, page.tree);
+    }
+  }
+  if (treeByPath.size === 0) return { references, artboards: [] };
+
+  const artboards: ArtboardItem[] = [];
+  const nextRefs: ReferenceItem[] = [];
+  const usedIds = new Set<string>();
+  const refByPath = new Map(references.map((ref) => [ref.title ?? "", ref]));
+  const handledRefIds = new Set<string>();
+
+  let x = ROW_X;
+  let zIndex = references.length;
+  let totalTreeBytes = 0;
+
+  const makeArtboard = (path: string, tree: NonNullable<Extract<CapturedPage, { ok: true }>["tree"]>, ax: number): ArtboardItem | null => {
+    const bytes = JSON.stringify(tree).length;
+    if (totalTreeBytes + bytes > MAX_CANVAS_CAPTURE_TREES_BYTES) return null;
+    totalTreeBytes += bytes;
+    const baseId = `${CAPTURE_ARTBOARD_ID_PREFIX}${routeSlug(path)}`;
+    let id = baseId;
+    for (let n = 2; usedIds.has(id); n++) id = `${baseId}-${n}`;
+    usedIds.add(id);
+    const height =
+      typeof tree.style?.height === "number" && Number.isFinite(tree.style.height) && tree.style.height >= DEFAULT_ARTBOARD_HEIGHT
+        ? Math.min(Math.round(tree.style.height), 4000)
+        : DEFAULT_ARTBOARD_HEIGHT;
+    const shell = {
+      id,
+      kind: "artboard" as const,
+      siteId: "repo-pages",
+      breakpoint: "desktop" as const,
+      name: path,
+      x: ax,
+      y: ROW_Y,
+      width: BREAKPOINT_WIDTHS.desktop,
+      height,
+      zIndex: ++zIndex,
+      locked: false,
+      screenPurpose: "Captured from deployed page",
+    } as ArtboardItem;
+    return withUpdatedTree(shell, tree) as ArtboardItem;
+  };
+
+  for (const ref of references) {
+    handledRefIds.add(ref.id);
+    const path = ref.title ?? "";
+    const tree = treeByPath.get(path);
+    const positionedRef: ReferenceItem = { ...ref, x, y: ROW_Y };
+    nextRefs.push(positionedRef);
+    const artboard = tree ? makeArtboard(path, tree, x + positionedRef.width + PAIR_GAP) : null;
+    if (artboard) {
+      artboards.push(artboard);
+      x += positionedRef.width + PAIR_GAP + artboard.width + PAIR_STRIDE_GAP;
+    } else {
+      x += positionedRef.width + ROW_GAP;
+    }
+  }
+
+  // Also create artboards for any captured page with a tree whose screenshot upload was skipped.
+  for (const [path, tree] of treeByPath.entries()) {
+    const matchedRef = refByPath.get(path);
+    if (matchedRef && handledRefIds.has(matchedRef.id)) continue;
+    const artboard = makeArtboard(path, tree, x);
+    if (artboard) {
+      artboards.push(artboard);
+      x += artboard.width + PAIR_STRIDE_GAP;
+    }
+  }
+
+  return { references: nextRefs, artboards };
 }

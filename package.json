@@ -190,6 +190,7 @@
   "overrides": {
     "convex": {
       "ws": "8.21.0"
-    }
+    },
+    "cross-spawn": "7.1.1"
   }
 }

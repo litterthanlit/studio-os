@@ -30,7 +30,21 @@ The manifest sets `redirect_url` to `<origin>/api/auth/github/manifest-callback`
 
 ## Create the App by hand
 
-Create a GitHub App with repository permissions `Contents: Read-only` and `Metadata: Read-only`, no webhook events, and the callback URL `<origin>/api/auth/github/callback`. Enable "Request user authorization (OAuth) during installation". Generate a client secret and a private key, then set the five variables.
+Create a GitHub App with repository permissions `Contents: Read-only`, `Metadata: Read-only` and `Deployments: Read-only`, no webhook events, and the callback URL `<origin>/api/auth/github/callback`. Enable "Request user authorization (OAuth) during installation". Generate a client secret and a private key, then set the five variables.
+
+## Upgrade an App that already exists
+
+New Project looks up a private repo's deployed site through its GitHub deployments, which needs `Deployments: Read-only`. The manifest asks for it, but an App registered before this build does not gain it by itself.
+
+1. On GitHub, open Settings → Developer settings → GitHub Apps → your App → Permissions & events.
+2. Under Repository permissions, set Deployments to Read-only, then save.
+3. Each installation owner must accept the new permission. GitHub emails them a request, which they can also review under Settings → Applications → Installed GitHub Apps → Configure.
+
+Until an installation accepts, its repos fall back to the repo's homepage URL, which is usually empty. Those projects then open with "No deployed site found" and no page captures. Nothing fails, so check this step after you deploy.
+
+## Page capture
+
+New Project and Re-sync screenshot the deployed site with Chromium. On Vercel, `@sparticuz/chromium-min` downloads its browser pack on a cold start. Set `CHROMIUM_PACK_URL` to a copy close to the deployment to save several seconds of the capture budget. Set `STUDIO_OS_DISABLE_SCREENSHOT=true` to turn capture off; projects are still created, without page captures.
 
 ## Remove tokens from the old OAuth mode
 

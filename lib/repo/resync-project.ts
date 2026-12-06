@@ -16,7 +16,7 @@ import {
 } from "@/lib/canvas/unified-canvas-state";
 import { getProjectById, saveProject } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
-import { capturablePaths } from "@/lib/repo/capture-paths";
+import { captureBasePath, capturablePaths } from "@/lib/repo/capture-paths";
 import { saveRepoBootstrap } from "@/lib/repo/create-project-from-analysis";
 import { mergeIntoRemoteCanvas } from "@/lib/repo/remote-canvas";
 import { repoInputError } from "@/lib/repo/repo-picker";
@@ -35,14 +35,23 @@ export type ResyncInput = {
   variableStore: DesignVariableStore;
   /** One reference per page captured this time (`buildCaptureReferences`). */
   captured: ReferenceItem[];
+  /**
+   * The deployed site's base path (`captureBasePath`), `/repo/` for `https://u.github.io/repo`.
+   * Captures match on their path under it, so `/repo/about` replaces an older capture of `/about`.
+   */
+  basePath?: string | null;
 };
 
 export function isCaptureReference(item: CanvasItem): item is ReferenceItem {
   return item.kind === "reference" && item.id.startsWith(CAPTURE_ID_PREFIX);
 }
 
-/** The page a capture shows: its URL's path, so a new deployment domain still matches. */
-function capturePath(ref: ReferenceItem): string | null {
+/**
+ * The page a capture shows: its URL's path under the site's base path, so a new deployment domain
+ * still matches. A path outside the base path (a capture taken before base paths were honored) is
+ * compared as it is.
+ */
+function capturePath(ref: ReferenceItem, basePath: string | null | undefined): string | null {
   let path = ref.title ?? null;
   if (ref.sourceUrl) {
     try {
@@ -50,6 +59,9 @@ function capturePath(ref: ReferenceItem): string | null {
     } catch {
       // keep the title
     }
+  }
+  if (path && basePath && basePath !== "/" && (path.startsWith(basePath) || `${path}/` === basePath)) {
+    path = `/${path.slice(basePath.length)}`;
   }
   return path && path.length > 1 ? path.replace(/\/+$/, "") : path;
 }
@@ -63,13 +75,13 @@ function capturePath(ref: ReferenceItem): string | null {
 export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): UnifiedCanvasState {
   const capturedByPath = new Map<string, ReferenceItem>();
   for (const ref of input.captured) {
-    const path = capturePath(ref);
+    const path = capturePath(ref, input.basePath);
     if (path && !capturedByPath.has(path)) capturedByPath.set(path, ref);
   }
   const replaced = new Set<string>();
   const items: CanvasItem[] = canvas.items.map((item) => {
     if (!isCaptureReference(item)) return item;
-    const path = capturePath(item);
+    const path = capturePath(item, input.basePath);
     const next = path ? capturedByPath.get(path) : undefined;
     if (!path || !next || replaced.has(path)) return item;
     replaced.add(path);
@@ -214,7 +226,11 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
     if (signal.aborted) return "aborted";
 
     const merge = (canvas: UnifiedCanvasState) =>
-      mergeResync(canvas, { variableStore: analysis.variableStore, captured: references });
+      mergeResync(canvas, {
+        variableStore: analysis.variableStore,
+        captured: references,
+        basePath: result.previewUrl ? captureBasePath(result.previewUrl) : null,
+      });
     // From here on nothing is aborted: the canvas, then the repo snapshot, then the link.
     const saved = opts.applyCanvas
       ? opts.applyCanvas(merge)

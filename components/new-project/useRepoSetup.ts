@@ -26,14 +26,7 @@ import {
   type SetupState,
 } from "@/lib/repo/setup-steps";
 
-export {
-  CAPTURE_SERVER_DEADLINE_MS,
-  CAPTURE_WAIT_MS,
-  LOCAL_CAPTURE_BUDGET,
-  LOCAL_CAPTURE_MAX_SIDE,
-  LOCAL_CAPTURE_QUALITY,
-  type SetupError,
-} from "@/lib/repo/setup-requests";
+export { CAPTURE_WAIT_MS, type SetupError } from "@/lib/repo/setup-requests";
 export type SetupTarget = RepoPickTarget | { kind: "folder"; payload: FolderPayload; rootPath: string };
 export type SetupPhase = "choose" | "progress" | "error";
 

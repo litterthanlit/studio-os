@@ -31,8 +31,13 @@ import {
   parseRepoQuery,
   rankReposForPicker,
   repoInputError,
+  RESYNC_SIGN_IN_MESSAGE,
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
+import { captureBasePath, capturePageUrl } from "../lib/repo/capture-paths";
+import { setupErrorFrom } from "../lib/repo/setup-requests";
+import { uploadPreparedImage } from "../lib/canvas/reference-upload";
+import { mergeRepoVariables } from "../lib/repo/repo-variables";
 import { fetchRepoPreviewUrl, pickPreviewUrl } from "../lib/repo/preview-url";
 import type { CapturedPage } from "../lib/repo/capture-pages";
 import { budgetDecision, CAPTURE_RESPONSE_BUDGET, capturablePaths, captureDeadlineMs, capturePages, claimCaptureSlot, isLoginWall, MAX_CAPTURES_PER_INSTANCE } from "../lib/repo/capture-pages";
@@ -1451,6 +1456,152 @@ function proveProgressView() {
   console.log("progress view: aria-live, reduced motion, design rules, 25 s cap, uploads passed");
 }
 
+// The final fix wave: a deployed site under a path, Re-sync's copy, token baselines per repo mode,
+// aborted uploads, and Settings running one Re-sync at a time.
+async function proveFinalWave() {
+  // A site under a path (GitHub Pages project site, a basePath): pages resolve under it.
+  const pages = "https://u.github.io/repo";
+  assert.equal(captureBasePath(pages), "/repo/");
+  assert.equal(captureBasePath("https://acme.vercel.app"), "/");
+  for (const base of [pages, `${pages}/`, `${pages}?ref=x#top`]) {
+    assert.equal(capturePageUrl(base, "/"), "https://u.github.io/repo/", `${base}: / is the site's home`);
+    assert.equal(capturePageUrl(base, "/about"), "https://u.github.io/repo/about", `${base}: /about is under the base path`);
+    assert.equal(capturePageUrl(base, "/docs/intro?tab=1"), "https://u.github.io/repo/docs/intro?tab=1");
+  }
+  for (const bad of ["/../x", "/%2e%2e/x", "/about/../../x", "//evil.com/x", "/\\evil.com", "about", "/a\u0000b", 7]) {
+    assert.equal(capturePageUrl(pages, bad), null, `refused: ${JSON.stringify(bad)}`);
+  }
+  // A site at the root: unchanged behaviour.
+  assert.equal(capturePageUrl("https://acme.vercel.app", "/"), "https://acme.vercel.app/");
+  assert.equal(capturePageUrl("https://acme.vercel.app", "/about"), "https://acme.vercel.app/about");
+  assert.equal(capturePageUrl("https://acme.vercel.app/", "/pricing"), "https://acme.vercel.app/pricing");
+  assert.equal(capturePageUrl("https://acme.vercel.app", "//evil.com"), null);
+  assert.equal(capturePageUrl("not a url", "/"), null);
+  // The capture server and the references use the same resolution.
+  const capturePagesSrc = readFileSync(path.join(ROOT, "lib/repo/capture-pages.ts"), "utf8");
+  assert.match(capturePagesSrc, /const url = capturePageUrl\(input\.baseUrl, path\);/, "capturePages loads each path under the base path");
+  assert.match(readFileSync(path.join(ROOT, "app/api/projects/capture-pages/route.ts"), "utf8"), /isPublicHttpsUrl\(baseUrl\)[\s\S]*capturePageUrl\(baseUrl, path\)/, "the route keeps the public-https check, then checks each path");
+  const pageRefs = buildCaptureReferences(
+    [
+      { path: "/", imageUrl: "https://cdn.convex.cloud/h.jpg", storageId: "st_h", contentHash: "hhhhhhhhhhhh", width: 1440, height: 900 },
+      { path: "/about", imageUrl: "https://cdn.convex.cloud/a.jpg", storageId: "st_a", contentHash: "aaaaaaaaaaaa", width: 1440, height: 900 },
+    ],
+    pages,
+  );
+  assert.deepEqual(pageRefs.map((r) => r.sourceUrl), ["https://u.github.io/repo/", "https://u.github.io/repo/about"], "references point at the site under its base path");
+  assert.deepEqual(pageRefs.map((r) => r.title), ["/", "/about"]);
+  const rootRefs = buildCaptureReferences([{ path: "/about", imageUrl: "https://cdn/x.jpg", width: 1440, height: 900 }], "https://acme.vercel.app");
+  assert.equal(rootRefs[0]!.sourceUrl, "https://acme.vercel.app/about");
+
+  // Re-sync matches captures on their path under the base path. A capture of the wrong site taken
+  // before base paths were honored (https://u.github.io/about) is replaced in place.
+  const fx = resyncFixture();
+  const stale = { ...pageRefs[1]!, id: "ref-capture-2-stale", sourceUrl: "https://u.github.io/about", contentHash: "stalestale" };
+  const canvas = { ...fx.canvas, items: [pageRefs[0]!, stale] };
+  const newRefs = buildCaptureReferences(
+    [
+      { path: "/", imageUrl: "https://cdn.convex.cloud/h2.jpg", storageId: "st_h2", contentHash: "h2h2h2h2h2h2", width: 1440, height: 900 },
+      { path: "/about", imageUrl: "https://cdn.convex.cloud/a2.jpg", storageId: "st_a2", contentHash: "a2a2a2a2a2a2", width: 1440, height: 900 },
+    ],
+    pages,
+  );
+  const based = mergeResync(canvas, { variableStore: fx.next, captured: newRefs, basePath: captureBasePath(pages) });
+  assert.equal(based.items.length, 2, "both pages matched: nothing appended");
+  assert.deepEqual(
+    based.items.map((item) => [item.id, (item as ReferenceItem).sourceUrl, (item as ReferenceItem).imageUrl]),
+    [
+      [pageRefs[0]!.id, "https://u.github.io/repo/", "https://cdn.convex.cloud/h2.jpg"],
+      ["ref-capture-2-stale", "https://u.github.io/repo/about", "https://cdn.convex.cloud/a2.jpg"],
+    ],
+    "replaced in place, now on the right site",
+  );
+  // A root site still matches across deployment domains.
+  const rootMerged = mergeResync(fx.canvas, { variableStore: fx.next, captured: fx.newCaptures, basePath: "/" });
+  assert.equal(rootMerged.items.filter((item) => item.kind === "reference").length, fx.canvas.items.filter((item) => item.kind === "reference").length + 1);
+  const resyncSrc = readFileSync(path.join(ROOT, "lib/repo/resync-project.ts"), "utf8");
+  assert.match(resyncSrc, /basePath: result\.previewUrl \? captureBasePath\(result\.previewUrl\) : null/, "resyncProject passes the site's base path");
+
+  // Copy: the rate limit resets hourly; a 403 (not the user's installation, or suspended) is
+  // friendly; Re-sync has its own sign-in copy; onboarding's is unchanged.
+  const limited = repoInputError("rate_limited");
+  assert.match(limited.message, /hour/);
+  assert.doesNotMatch(limited.message, /minute/);
+  const forbidden = analyzeRepoError(403, { publicRepo: false, githubConnected: true, githubConfigured: true });
+  assert.equal(forbidden?.action, "adjust_access");
+  assert.doesNotMatch(forbidden!.message, /installation (not found|is suspended)/, "no raw server text");
+  assert.equal(SIGN_IN_MESSAGE, "Sign in to create a project that agents can connect to.");
+  assert.deepEqual(setupErrorFrom(new Error(SIGN_IN_MESSAGE)), { message: SIGN_IN_MESSAGE, action: null }, "onboarding keeps its copy");
+  for (const raw of [RESYNC_SIGN_IN_MESSAGE, SIGN_IN_MESSAGE, "[CONVEX M(x)] UNAUTHENTICATED"]) {
+    assert.deepEqual(setupErrorFrom(new Error(raw), RESYNC_SIGN_IN_MESSAGE), { message: RESYNC_SIGN_IN_MESSAGE, action: null }, `Re-sync sign-in copy for ${raw}`);
+  }
+  const hookSrc = readFileSync(path.join(ROOT, "components/github/useRepoResync.ts"), "utf8");
+  assert.ok(!/\bSIGN_IN_MESSAGE\b/.test(hookSrc), "Re-sync never shows onboarding's sign-in copy");
+  assert.match(hookSrc, /setupErrorFrom\(error, RESYNC_SIGN_IN_MESSAGE\)/);
+
+  // A token new in the repo gets a baseline only for the modes the repo has: a canvas mode the repo
+  // lacks gets a stand-in value, which is not what the repo said.
+  const withHc = withRepoBaseline(fx.baseline);
+  const current = { ...withHc, modes: [...withHc.modes, { id: "hc", name: "High contrast" }] };
+  const ring = fx.next.variables.find((v) => v.id === "color-ring")!;
+  const once = mergeRepoVariables(current, fx.next);
+  const added = once.variables.find((v) => v.id === "color-ring")!;
+  assert.deepEqual(Object.keys(added.values).sort(), ["dark", "hc", "light"], "every canvas mode gets a value");
+  assert.deepEqual(added.repoValues, ring.values, "the baseline is the repo's own modes only");
+  const twice = mergeRepoVariables(once, fx.next);
+  assert.equal(twice.variables.find((v) => v.id === "color-ring"), added, "the same repo again changes nothing");
+
+  // Uploads stop when the signal aborts: the running POST gets the signal and nothing is registered.
+  const realFetch = globalThis.fetch;
+  let posted: AbortSignal | undefined;
+  let registered = 0;
+  globalThis.fetch = ((_: RequestInfo | URL, init?: RequestInit) => {
+    posted = init?.signal ?? undefined;
+    return new Promise<Response>((_resolve, reject) =>
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true }),
+    );
+  }) as typeof fetch;
+  try {
+    const controller = new AbortController();
+    const prepared = { blob: new Blob(["x"], { type: "image/jpeg" }), contentType: "image/jpeg", width: 1, height: 1, contentHash: "h" };
+    const upload = uploadPreparedImage(
+      prepared,
+      {
+        generateUploadUrl: async () => "https://upload.example/u",
+        register: async (args) => {
+          registered += 1;
+          return { url: "https://cdn/x", storageId: args.storageId, contentHash: args.contentHash };
+        },
+      },
+      controller.signal,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(posted, controller.signal, "the upload POST carries the signal");
+    controller.abort();
+    await assert.rejects(upload, /abort/i);
+    assert.equal(registered, 0, "an aborted upload is not registered");
+    await assert.rejects(uploadPreparedImage(prepared, { generateUploadUrl: async () => "u", register: async () => ({ url: "", storageId: "s" as never, contentHash: "" }) }, controller.signal), /abort/i, "an upload after the abort never starts");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  const requestsSrc = readFileSync(path.join(ROOT, "lib/repo/setup-requests.ts"), "utf8");
+  assert.match(requestsSrc, /uploadCanvasImage\(blob, transport, \{ signal \}\)/, "uploadCaptures passes its signal to each upload");
+
+  // Settings runs Re-syncs one at a time (capture takes one per user; a second would get no pages).
+  assert.match(hookSrc, /const previous = queue\.current;[\s\S]*await previous;\s*if \(controller\.signal\.aborted\) return;[\s\S]*finally \{\s*done\(\);/, "each run waits for the one before it and always releases the next");
+
+  // Dead re-exports are gone; CAPTURE_WAIT_MS and SetupError stay for the modal and the progress view.
+  const setupHookSrc = readFileSync(path.join(ROOT, "components/new-project/useRepoSetup.ts"), "utf8");
+  assert.match(setupHookSrc, /export \{ CAPTURE_WAIT_MS, type SetupError \} from "@\/lib\/repo\/setup-requests";/);
+  assert.ok(!/LOCAL_CAPTURE_|CAPTURE_SERVER_DEADLINE_MS/.test(setupHookSrc));
+
+  // Deploy docs: the Deployments permission, and the upgrade step for an App that already exists.
+  const docs = readFileSync(path.join(ROOT, "docs/deploy/github.md"), "utf8");
+  assert.match(docs, /`Contents: Read-only`, `Metadata: Read-only` and `Deployments: Read-only`/);
+  assert.match(docs, /## Upgrade an App that already exists[\s\S]*Each installation owner must accept/);
+  assert.match(docs, /STUDIO_OS_DISABLE_SCREENSHOT=true/);
+  console.log("final wave: base-path captures and references, Re-sync matching under the base path, hourly rate-limit copy, 403 and Re-sync sign-in copy, repo-mode baselines, aborted uploads, one Re-sync at a time, deploy docs passed");
+}
+
 proveDeployedSite()
   .then(proveCapturePages)
   .then(proveSetupProgress)
@@ -1459,6 +1610,7 @@ proveDeployedSite()
   .then(proveInstalledPreview)
   .then(proveCaptureLimits)
   .then(proveResync)
+  .then(proveFinalWave)
   .then(proveProgressView)
   .then(
   () => console.log("onboarding proof: all checks passed"),

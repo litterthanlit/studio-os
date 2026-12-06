@@ -5,7 +5,7 @@ import { useConvex, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { setupErrorFrom, type SetupError } from "@/lib/repo/setup-requests";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
-import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
+import { RESYNC_SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 import { resyncProject, type ResyncOptions, type ResyncProjectRef } from "@/lib/repo/resync-project";
 
 export type ResyncStatus =
@@ -25,8 +25,9 @@ export function syncedLabel(syncedAt: number | undefined, now: number): string |
 }
 
 /**
- * Re-sync for one or more linked projects: per-project status, one run per project at a time
- * (a double click is ignored), and every run aborted when the component unmounts.
+ * Re-sync for one or more linked projects: per-project status, one run per project (a double click
+ * is ignored), and every run aborted when the component unmounts. Runs go one at a time: the
+ * capture server takes one capture per user, so a second run alongside would get no new pages.
  */
 export function useRepoResync(github?: ResyncOptions["github"]) {
   const convex = useConvex();
@@ -35,6 +36,8 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
   const ready = !convexReady || currentUser !== undefined;
   const [statuses, setStatuses] = React.useState<Record<string, ResyncStatus>>({});
   const controllers = React.useRef(new Map<string, AbortController>());
+  /** Settles when the run started last has finished; the next run waits for it. */
+  const queue = React.useRef<Promise<void>>(Promise.resolve());
   const [now, setNow] = React.useState(() => Date.now());
 
   React.useEffect(() => {
@@ -59,9 +62,14 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
       controllers.current.set(project.id, controller);
       const set = (status: ResyncStatus) => setStatuses((all) => ({ ...all, [project.id]: status }));
       set({ status: "syncing" });
+      const previous = queue.current;
+      let done = () => {};
+      queue.current = new Promise<void>((resolve) => (done = resolve));
       try {
+        await previous;
+        if (controller.signal.aborted) return;
         // Signed out of Studio OS: say so instead of a 401 from the analyze route.
-        if (convexReady && currentUser === null) throw new Error(SIGN_IN_MESSAGE);
+        if (convexReady && currentUser === null) throw new Error(RESYNC_SIGN_IN_MESSAGE);
         // As in onboarding: Convex whenever it is configured; its mutations reject a signed-out caller.
         const outcome = await resyncProject(project, {
           convex: convexReady ? convex : null,
@@ -83,8 +91,9 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
         setNow(at);
         set({ status: "synced", at });
       } catch (error) {
-        if (!controller.signal.aborted) set({ status: "error", error: setupErrorFrom(error) });
+        if (!controller.signal.aborted) set({ status: "error", error: setupErrorFrom(error, RESYNC_SIGN_IN_MESSAGE) });
       } finally {
+        done();
         if (controllers.current.get(project.id) === controller) controllers.current.delete(project.id);
       }
     },

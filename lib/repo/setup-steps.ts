@@ -6,7 +6,7 @@ import type { DesignVariableStore } from "@/lib/canvas/design-variables";
 import { isSafeVariableColor } from "@/lib/canvas/design-variables";
 import { getMoodboardReferenceSize, type ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
-import { capturablePaths } from "@/lib/repo/capture-paths";
+import { capturablePaths, capturePageUrl } from "@/lib/repo/capture-paths";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 
 export type SetupStepId = "read" | "tokens" | "pages" | "components" | "capture" | "taste";
@@ -198,7 +198,13 @@ const ROW_GAP = 20;
  */
 export function buildCaptureReferences(uploads: UploadedCapture[], baseUrl: string): ReferenceItem[] {
   let x = ROW_X;
-  return uploads.map((upload, index) => {
+  // The page's URL under the site's base path (`https://u.github.io/repo/about`); a path that
+  // would leave it was never captured, so it gets no reference.
+  const onSite = uploads.flatMap((upload) => {
+    const sourceUrl = capturePageUrl(baseUrl, upload.path);
+    return sourceUrl ? [{ upload, sourceUrl }] : [];
+  });
+  return onSite.map(({ upload, sourceUrl }, index) => {
     const size = getMoodboardReferenceSize(upload.width, upload.height, "default");
     const item: ReferenceItem = {
       id: `ref-capture-${index + 1}-${(upload.contentHash ?? upload.path).replace(/[^a-z0-9]/gi, "").slice(0, 12)}`,
@@ -212,7 +218,7 @@ export function buildCaptureReferences(uploads: UploadedCapture[], baseUrl: stri
       imageUrl: upload.imageUrl,
       title: upload.path,
       source: "url",
-      sourceUrl: new URL(upload.path, baseUrl).href,
+      sourceUrl,
       weight: "default",
       ...(upload.storageId ? { storageId: upload.storageId, contentHash: upload.contentHash } : {}),
     };

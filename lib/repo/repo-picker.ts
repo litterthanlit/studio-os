@@ -80,10 +80,19 @@ export function listAppRoots(treePaths: string[]): string[] {
     .sort();
 }
 
-export type RepoInputErrorCode = "sign_in_required" | "not_found_signed_out" | "not_found" | "rate_limited" | "too_large" | "unknown";
+export type RepoInputErrorCode =
+  | "sign_in_required"
+  | "not_found_signed_out"
+  | "not_found"
+  | "no_access"
+  | "rate_limited"
+  | "too_large"
+  | "unknown";
 
 /** Shown when a Studio OS session is missing; the UI pairs it with a Sign in link, never with Try again. */
 export const SIGN_IN_MESSAGE = "Sign in to create a project that agents can connect to.";
+/** Re-sync's sign-in copy: the project already exists. */
+export const RESYNC_SIGN_IN_MESSAGE = "Sign in to re-sync this project.";
 
 export function repoInputError(code: RepoInputErrorCode): {
   message: string;
@@ -96,8 +105,14 @@ export function repoInputError(code: RepoInputErrorCode): {
       return { message: "We couldn't find that repo. Connect GitHub to open private repos.", action: "connect_github" };
     case "not_found":
       return { message: "We couldn't find that repo. If it's private, make sure Studio OS has access to it on GitHub.", action: "adjust_access" };
+    case "no_access":
+      return {
+        message: "Studio OS can't read that repo through your GitHub connection. Check that the GitHub App still has access to it.",
+        action: "adjust_access",
+      };
     case "rate_limited":
-      return { message: "GitHub is rate limiting us. Wait a minute and try again.", action: "retry" };
+      // GitHub's limit resets hourly; for public repos it is shared by everyone on the server.
+      return { message: "GitHub's rate limit is used up. It resets within an hour, so try again later.", action: "retry" };
     case "too_large":
       return { message: "That repo is too large to read. Pick a smaller repo or a subfolder.", action: null };
     default:
@@ -109,7 +124,7 @@ export function repoInputError(code: RepoInputErrorCode): {
  * Maps a failed analyze-repo response to picker copy. A 401 means the Studio OS session is
  * missing: sign-in copy, no retry. A 404 on a pasted public URL only suggests connecting GitHub
  * when the deployment has the GitHub App and the user has not connected it; otherwise it is a
- * plain not-found. Returns null for statuses without dedicated copy, so the caller shows the server message.
+ * plain not-found. A 403 means the installation is not the user's or is suspended. Returns null for statuses without dedicated copy, so the caller shows the server message.
  */
 export function analyzeRepoError(
   status: number,
@@ -120,6 +135,7 @@ export function analyzeRepoError(
     const suggestConnect = opts.publicRepo && opts.githubConfigured && !opts.githubConnected;
     return repoInputError(suggestConnect ? "not_found_signed_out" : "not_found");
   }
+  if (status === 403) return repoInputError("no_access");
   if (status === 429) return repoInputError("rate_limited");
   return null;
 }

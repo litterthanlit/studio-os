@@ -4,9 +4,9 @@
 import type { Browser } from "puppeteer-core";
 import type { PublicTransport } from "@/lib/render/public-fetch";
 import type { AddressLookup } from "@/lib/security/public-address";
-import { MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
+import { capturePageUrl, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
 
-export { capturablePaths, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
+export { capturablePaths, capturePageUrl, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
 
 const VIEWPORT = { width: 1440, height: 900 } as const;
 /** One page: the load event and network idle together, at most. */
@@ -114,23 +114,6 @@ export function claimCaptureSlot(caller: string):
       running.delete(caller);
     },
   };
-}
-
-/**
- * The absolute URL of `path` on `baseUrl`'s origin, or null when `path` is not a plain
- * site path: it must start with one `/`, have no backslash or control character, and stay on
- * the same origin (`//host` and `/\host` would leave it).
- */
-export function capturePageUrl(baseUrl: string, path: unknown): string | null {
-  if (typeof path !== "string" || !path.startsWith("/") || path.length > 2048) return null;
-  if (path.startsWith("//") || /[\\\u0000-\u001f\u007f]/.test(path)) return null;
-  try {
-    const base = new URL(baseUrl);
-    const url = new URL(path, base.origin);
-    return url.origin === base.origin ? url.href : null;
-  } catch {
-    return null;
-  }
 }
 
 function isTimeoutError(error: unknown): boolean {

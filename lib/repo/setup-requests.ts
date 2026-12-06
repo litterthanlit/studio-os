@@ -105,13 +105,16 @@ export async function analyzeTarget(
   });
 }
 
-/** The copy for a failed setup or re-sync: sign-in, the coded analyze errors, or a generic retry. */
-export function setupErrorFrom(err: unknown): SetupError {
+/**
+ * The copy for a failed setup or re-sync: sign-in, the coded analyze errors, or a generic retry.
+ * `signInMessage` is the sign-in copy for this flow (Re-sync passes its own).
+ */
+export function setupErrorFrom(err: unknown, signInMessage: string = SIGN_IN_MESSAGE): SetupError {
   const message = err instanceof Error ? err.message : "";
   const action = (err as { action?: SetupError["action"] } | null)?.action ?? null;
-  return message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED") || message === SIGN_IN_MESSAGE
-    ? { message: SIGN_IN_MESSAGE, action: null }
-    : { message: message || repoInputError("unknown").message, action };
+  const signedOut =
+    message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED") || message === SIGN_IN_MESSAGE || message === signInMessage;
+  return signedOut ? { message: signInMessage, action: null } : { message: message || repoInputError("unknown").message, action };
 }
 
 /**
@@ -146,7 +149,8 @@ export async function requestCapture(baseUrl: string, paths: string[], signal: A
 /**
  * Stores each captured JPEG in the project's file storage; a failed upload drops that page. Local
  * only (no transport), each becomes a 640 px data URL at quality 0.7, and pages past
- * LOCAL_CAPTURE_BUDGET characters are dropped, so localStorage keeps room for the canvas.
+ * LOCAL_CAPTURE_BUDGET characters are dropped, so localStorage keeps room for the canvas. An abort
+ * stops the uploads that are running (their pages are dropped) and starts no more.
  */
 export async function uploadCaptures(
   pages: CapturedPage[],
@@ -166,11 +170,11 @@ export async function uploadCaptures(
     try {
       const blob = dataUrlToBlob(`data:image/jpeg;base64,${page.jpegBase64}`);
       const asset = transport
-        ? await uploadCanvasImage(blob, transport)
+        ? await uploadCanvasImage(blob, transport, { signal })
         : await uploadCanvasImage(blob, null, { maxSide: LOCAL_CAPTURE_MAX_SIDE, quality: LOCAL_CAPTURE_QUALITY });
       return { path: page.path, ...asset };
     } catch (error) {
-      console.warn("[onboarding] capture upload skipped:", page.path, error);
+      if (!signal.aborted) console.warn("[onboarding] capture upload skipped:", page.path, error);
       return null;
     }
   };

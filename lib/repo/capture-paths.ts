@@ -27,3 +27,36 @@ export function capturablePaths(routes: RepoRouteSummary[], limit: number = MAX_
   }
   return paths;
 }
+
+/**
+ * The path a deployed site lives under, ending in `/`: `/repo/` for `https://u.github.io/repo`
+ * (GitHub Pages, a `basePath`), `/` for a site at the root. Null for a URL that does not parse.
+ */
+export function captureBasePath(baseUrl: string): string | null {
+  try {
+    const { pathname } = new URL(baseUrl);
+    return pathname.endsWith("/") ? pathname : `${pathname}/`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The absolute URL of the app route `path` on the site at `baseUrl`, resolved under the site's base
+ * path, or null when `path` is not a plain site path: it must start with one `/`, have no backslash
+ * or control character, and the result must stay on the same origin and under the base path (so
+ * `//host`, `/\host` and `/../x` are refused).
+ */
+export function capturePageUrl(baseUrl: string, path: unknown): string | null {
+  if (typeof path !== "string" || !path.startsWith("/") || path.length > 2048) return null;
+  if (path.startsWith("//") || /[\\\u0000-\u001f\u007f]/.test(path)) return null;
+  const basePath = captureBasePath(baseUrl);
+  if (!basePath) return null;
+  try {
+    const base = new URL(baseUrl);
+    const url = new URL(path.slice(1), new URL(basePath, base.origin));
+    return url.origin === base.origin && url.pathname.startsWith(basePath) ? url.href : null;
+  } catch {
+    return null;
+  }
+}

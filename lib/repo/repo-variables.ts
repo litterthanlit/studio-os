@@ -79,7 +79,9 @@ export function mergeRepoVariables(current: DesignVariableStore | undefined, nex
     if (have.has(repo.id) || have.has(repo.name.toLowerCase()) || have.has(repo.cssVar) || wasInRepo.has(repo.id)) continue;
     const values = forModes(repo.values, repo.values[next.activeModeId] ?? Object.values(repo.values)[0]);
     if (Object.keys(values).length === 0) continue;
-    variables.push({ ...repo, values, repoValues: { ...values } });
+    // The baseline is what the repo said, so only its own modes: a canvas mode the repo lacks
+    // got a stand-in value, and the next Re-sync must not take that for a designer edit.
+    variables.push({ ...repo, values, repoValues: forModes(repo.values) });
   }
   return { ...current, variables, repoVariableIds: next.variables.map((variable) => variable.id) };
 }

@@ -303,7 +303,7 @@ export function RepoSetupProgress({
       <div className="flex min-w-0 flex-col gap-5">
         {connectOpen ? (
           <section id="setup-connect-sheet" aria-label="Connect an agent" className={cn(CARD, "flex flex-col gap-3 p-4")}>
-            <AgentConnectPanel />
+            <AgentConnectPanel onClose={onToggleConnect} />
           </section>
         ) : analysis ? (
           <>

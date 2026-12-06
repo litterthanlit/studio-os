@@ -25,6 +25,11 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
+  connectInstructions,
+  type AgentClientId,
+  type OtherAgentId,
+} from "@/lib/agent/connect-instructions";
+import {
   analyzeRepoError,
   findInstalledRepo,
   listAppRoots,
@@ -2119,6 +2124,86 @@ async function proveLivePageDesign() {
   console.log("live page -> DesignNode: Chromium extraction (svg, input, absolute badge, 30 cards, validator) and strict import_html limits passed");
 }
 
+function proveConnectInstructions() {
+  const mcpUrl = "https://studio-os.io/api/mcp";
+  const tokenLeak = /sos_|STUDIO_OS_API_TOKEN|Bearer/;
+  const clients: AgentClientId[] = ["claude-code", "claude-app", "cursor", "codex", "other"];
+  const others: OtherAgentId[] = ["antigravity", "gemini", "generic"];
+
+  for (const client of clients) {
+    if (client === "other") {
+      for (const other of others) {
+        const res = connectInstructions(client, mcpUrl, other);
+        assert.ok(res.snippet.includes(mcpUrl), `other/${other} includes mcpUrl`);
+        assert.doesNotMatch(res.snippet, tokenLeak, `other/${other} has no token`);
+      }
+      continue;
+    }
+    const res = connectInstructions(client, mcpUrl);
+    assert.ok(res.snippet.includes(mcpUrl), `${client} includes mcpUrl`);
+    assert.doesNotMatch(res.snippet, tokenLeak, `${client} has no token`);
+  }
+
+  const claudeCode = connectInstructions("claude-code", mcpUrl);
+  assert.ok(claudeCode.snippet.startsWith("claude mcp add"), "claude-code starts with claude mcp add");
+
+  const claudeApp = connectInstructions("claude-app", mcpUrl);
+  assert.equal(claudeApp.step1, "Settings › Connectors › Add custom connector, paste");
+  assert.equal(claudeApp.snippet, mcpUrl);
+
+  const cursor = connectInstructions("cursor", mcpUrl);
+  assert.ok(cursor.deepLink?.startsWith("cursor://"), "cursor has cursor:// deepLink");
+
+  // Task 12: official SVG marks under public/agents/ and token-free AgentConnectPanel
+  const logosSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/AgentClientLogos.tsx"), "utf8");
+  assert.doesNotMatch(logosSrc, /<path\s+d=/, "AgentClientLogos.tsx has no hand-drawn <path d=");
+  for (const file of ["claude.svg", "cursor.svg", "codex.svg", "antigravity.svg", "gemini.svg"]) {
+    assert.ok(logosSrc.includes(`/agents/${file}`), `AgentClientLogos references /agents/${file}`);
+    const svgPath = path.join(ROOT, "public/agents", file);
+    assert.ok(existsSync(svgPath), `public/agents/${file} exists`);
+    const svgText = readFileSync(svgPath, "utf8");
+    assert.ok(
+      svgText.startsWith("<!-- source: https://"),
+      `public/agents/${file} starts with <!-- source: https:// comment`,
+    );
+  }
+  assert.ok(logosSrc.includes("var(--text-muted)"), "disconnected logos render in var(--text-muted)");
+  assert.ok(
+    logosSrc.includes("duration-150") && logosSrc.includes("motion-reduce:transition-none"),
+    "logos transition over 150ms, off under prefers-reduced-motion",
+  );
+
+  const panelSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/AgentConnectPanel.tsx"), "utf8");
+  assert.ok(panelSrc.includes("connectInstructions"), "AgentConnectPanel imports connectInstructions");
+  for (const forbidden of [
+    "buildClaudeCodeAddCommand",
+    "buildCursorMcpAddCommand",
+    "buildCodexAddCommand",
+    "TokenAddCommand",
+    "api.agentTokens.create",
+  ]) {
+    assert.ok(!panelSrc.includes(forbidden), `AgentConnectPanel must not reference ${forbidden}`);
+  }
+  assert.ok(panelSrc.includes("One link for every agent."), "heading matches mockup");
+  assert.ok(
+    panelSrc.includes("Press Allow when Studio OS opens. No token to paste."),
+    "step 2 matches mockup",
+  );
+  assert.ok(panelSrc.includes("Waiting for your agent…") && panelSrc.includes("Connected"), "footer status copy matches spec");
+  assert.ok(panelSrc.includes("grid-cols-5"), "5-column client selector");
+
+  const settingsSrc = readFileSync(
+    path.join(ROOT, "app/(dashboard)/settings/AgentConnectionsSection.tsx"),
+    "utf8",
+  );
+  assert.ok(settingsSrc.includes("Use a token instead"), "Settings puts PATs under Use a token instead disclosure");
+
+  const designMd = readFileSync(path.join(ROOT, "DESIGN.md"), "utf8");
+  assert.ok(designMd.includes("public/agents/"), "DESIGN.md records the official agent marks exception");
+
+  console.log("connect instructions & panel (Tasks 11-12): all 5 clients, official SVGs, and token-free panel verified");
+}
+
 proveDeployedSite()
   .then(proveCapturePages)
   .then(proveSetupProgress)
@@ -2131,6 +2216,7 @@ proveDeployedSite()
   .then(proveProgressView)
   .then(proveCodexAuditFixes)
   .then(proveLivePageDesign)
+  .then(proveConnectInstructions)
   .then(
   () => console.log("onboarding proof: all checks passed"),
   (error) => {

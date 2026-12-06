@@ -255,6 +255,11 @@ export function buildCursorMcpAddCommand(mcpUrl: string, token?: string | null):
   return `node -e ${shellSingleQuote(script)}`;
 }
 
+/** Registers Studio OS with Gemini CLI via Streamable HTTP OAuth (zero token). */
+export function buildGeminiCliOAuthAddCommand(mcpUrl: string): string {
+  return `gemini mcp add --transport http studio-os ${shellSingleQuote(mcpUrl)}`;
+}
+
 /**
  * One terminal command that safely merges Studio OS into ~/.gemini/settings.json
  * without clobbering theme, selectedAuthType, or other mcpServers.
@@ -312,6 +317,11 @@ export const CLAUDE_CONNECTOR_HINT =
 
 export const CLAUDE_CODE_VERIFY_HINT =
   "Paste it in any terminal, then start claude and run /mcp: studio-os should show connected. Ask Claude to “read my Studio OS selection” to try it.";
+
+/** Registers Studio OS with Codex via Streamable HTTP OAuth (zero token). */
+export function buildCodexOAuthAddCommand(mcpUrl: string): string {
+  return `codex mcp add studio-os --url ${shellSingleQuote(mcpUrl)}`;
+}
 
 export function buildCodexMcpConfig(mcpUrl: string, token?: string | null) {
   if (token) {

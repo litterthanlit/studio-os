@@ -765,11 +765,12 @@ export function MiniRail({
                   data-studio-context-menu-open="true"
                   {...STUDIO_INSPECTOR_ROOT_PROPS}
                   className={RAIL_POPOVER_CLASS}
-                  style={RAIL_POPOVER_STYLE}
+                  style={{ ...RAIL_POPOVER_STYLE, width: "min(460px, calc(100dvw - 1rem))" }}
                 >
                   <AgentConnectPanel
                     projectId={projectId}
                     agentActive={Boolean(agentPresence)}
+                    onClose={() => setAgentOpen(false)}
                   />
                 </div>
               )}

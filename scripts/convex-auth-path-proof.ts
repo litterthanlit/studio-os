@@ -101,11 +101,10 @@ function testAgentUiTruth() {
   assert.match(settings, /Generate a token to copy Claude and Codex snippets/);
 
   const panel = read("app/canvas-v1/components/AgentConnectPanel.tsx");
-  assert.match(panel, /Connect Cursor/);
-  assert.match(panel, /Sign in to connect Cursor/);
-  assert.match(panel, /CURSOR_CONNECT_TOKEN_NAME/);
-  assert.match(panel, /buildCursorOAuthAddCommand/);
-  assert.match(panel, /api\.agentTokens\.create/);
+  assert.match(panel, /One link for every agent\./);
+  assert.match(panel, /connectInstructions/);
+  assert.match(panel, /Open in Cursor/);
+  assert.doesNotMatch(panel, /api\.agentTokens\.create/);
   assert.doesNotMatch(panel, /CURSOR_PLUGIN_SOURCE_PATH/);
   assert.doesNotMatch(panel, /Open Settings to generate a token/);
   assert.doesNotMatch(panel, /this project id/);

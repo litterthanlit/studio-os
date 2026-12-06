@@ -76,7 +76,7 @@ Both durations become 0ms under `prefers-reduced-motion`.
 
 - Ad-hoc radii. Use the scale above. Lint warns on `rounded-[Npx]` off the scale in editor, dashboard and navigation code.
 - Blur outside `surface-float`. Lint rejects raw `backdrop-blur*` in `app/canvas-v1`.
-- A second brand color. `#4B57DB` is the only accent.
+- A second brand color. `#4B57DB` is the only accent. Exception: official third-party agent marks saved under `public/agents/` (`AgentClientLogos.tsx`) render in `var(--text-muted)` while disconnected and transition to their official brand colors when connected (150ms, off under `prefers-reduced-motion`).
 - Orange.
 - Text under 4.5:1 contrast. Lint rejects `text-[#A0A0A0]` in `app/` and `components/`.
 

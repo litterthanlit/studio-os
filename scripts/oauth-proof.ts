@@ -557,9 +557,12 @@ async function consentCases() {
   assert.equal(safeRedirectPath(rawPath), rawPath);
 
   const panelSrc = readFileSync("app/canvas-v1/components/AgentConnectPanel.tsx", "utf8");
-  assert.match(panelSrc, /buildClaudeCodeOAuthAddCommand\(mcpUrl\)/);
-  assert.match(panelSrc, /Use a token instead/);
+  assert.match(panelSrc, /connectInstructions/);
+  assert.doesNotMatch(panelSrc, /api\.agentTokens\.create/, "editor panel has no personal access token creation");
+  const instructionsSrc = readFileSync("lib/agent/connect-instructions.ts", "utf8");
+  assert.match(instructionsSrc, /buildClaudeCodeOAuthAddCommand\(mcpUrl\)/);
   const settingsSrc = readFileSync("app/(dashboard)/settings/AgentConnectionsSection.tsx", "utf8");
+  assert.match(settingsSrc, /Use a token instead/);
   assert.match(settingsSrc, /api\.oauth\.listMyGrants/);
   assert.match(settingsSrc, /api\.oauth\.revokeGrant/);
 

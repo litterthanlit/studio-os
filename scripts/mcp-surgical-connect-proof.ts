@@ -461,15 +461,16 @@ async function testZeroCheckoutConnectAndChrome() {
     "AgentConnectPanel uses role=\"radiogroup\" for the 5-client selector",
   );
   assert.ok(
-    connectPanel.includes("buildCursorOAuthDeepLink") && connectPanel.includes("Open in Cursor"),
-    "AgentConnectPanel wires 1-click Open in Cursor deep link",
+    connectPanel.includes("connectInstructions") && connectPanel.includes("Open in Cursor"),
+    "AgentConnectPanel delegates OAuth instructions to connectInstructions and wires 1-click Open in Cursor deep link",
   );
+  const connectInstructionsSrc = readRepoFile("lib/agent/connect-instructions.ts");
   assert.ok(
-    connectPanel.includes("buildAntigravityCliAddCommand") && connectPanel.includes("buildAntigravityOAuthAddCommand"),
-    "AgentConnectPanel uses clean agy CLI command with config merger fallback",
+    connectInstructionsSrc.includes("buildCursorOAuthDeepLink") &&
+      connectInstructionsSrc.includes("buildAntigravityCliAddCommand"),
+    "connect-instructions.ts delegates to official Cursor deep link and clean agy CLI builders",
   );
-  assert.ok(connectPanel.includes("CURSOR_MCP_CONFIG_PATH") || connectPanel.includes(CURSOR_MCP_CONFIG_PATH), "AgentConnectPanel renders ~/.cursor/mcp.json");
-  assert.ok(connectPanel.includes('"Antigravity"'), "AgentConnectPanel uses full Antigravity label");
+  assert.ok(connectInstructionsSrc.includes('"Antigravity"'), "connect-instructions.ts uses full Antigravity label");
   assert.ok(!connectPanel.includes('tabLabel: "AG"') && !connectPanel.includes('label: "AG"'), "AgentConnectPanel no longer abbreviates Antigravity as AG");
   assert.ok(connectPanel.includes("overflow-x-auto") && connectPanel.includes("whitespace-pre"), "CopyRow <pre> scrolls horizontally without mid-word breaks");
   assert.ok(!connectPanel.includes("whitespace-pre-wrap") && !connectPanel.includes("break-all"), "AgentConnectPanel has zero word-breaking <pre> classes");

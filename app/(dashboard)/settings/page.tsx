@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
+import { Database, GitBranch, Terminal, User } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { IconChevronDown } from "@/app/canvas-v1/components/EditorIcons";
 import {
@@ -15,33 +17,128 @@ import { AgentConnectionsSection } from "./AgentConnectionsSection";
 import { GitHubConnectionSection } from "./GitHubConnectionSection";
 import { SettingsAccountAuth } from "./SettingsAccountAuth";
 
+type SettingsSectionId = "general" | "github" | "agents" | "data";
+
+const SETTINGS_NAV: ReadonlyArray<{
+  id: SettingsSectionId;
+  label: string;
+  icon: React.ElementType;
+}> = [
+  { id: "general", label: "General", icon: User },
+  { id: "github", label: "GitHub", icon: GitBranch },
+  { id: "agents", label: "Agents & IDE", icon: Terminal },
+  { id: "data", label: "Data & About", icon: Database },
+];
+
 // ─── Primitives ───────────────────────────────────────────────────────────────
 
-function FieldLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <label className="mb-1.5 block text-[12px] font-medium text-text-secondary">
-      {children}
-    </label>
-  );
-}
-
-function FieldHint({ children }: { children: React.ReactNode }) {
-  return <p className="mt-1 text-[11px] text-text-muted">{children}</p>;
-}
-
 function SectionGroup({
-  label,
+  title,
+  description,
   children,
 }: {
-  label: string;
+  title: string;
+  description?: string;
   children: React.ReactNode;
 }) {
   return (
-    <div>
-      <span className="mono-kicker mb-3 block">{label}</span>
-      <div className="rounded-[6px] border border-border bg-card-bg p-6 space-y-5">
+    <section className="space-y-3">
+      <div>
+        <h2 className="text-[13.5px] font-medium text-text-primary">{title}</h2>
+        {description ? (
+          <p className="mt-0.5 text-[12px] text-text-muted">{description}</p>
+        ) : null}
+      </div>
+      <div className="overflow-hidden rounded-[6px] border border-border bg-card-bg divide-y divide-border">
         {children}
       </div>
+    </section>
+  );
+}
+
+function ThemePreviewCards({
+  value,
+  onChange,
+  options,
+}: {
+  value: EditorThemePreference | null;
+  onChange: (v: EditorThemePreference) => void;
+  options: readonly EditorThemePreference[];
+}) {
+  return (
+    <div className="grid grid-cols-3 gap-2.5">
+      {options.map((opt) => {
+        const active = value === opt;
+        const label = opt.charAt(0).toUpperCase() + opt.slice(1);
+        return (
+          <button
+            key={opt}
+            type="button"
+            onClick={() => onChange(opt)}
+            aria-pressed={active}
+            className={cn(
+              "group flex flex-col overflow-hidden rounded-[6px] border text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35",
+              active
+                ? "border-accent ring-1 ring-accent/30 bg-bg-input"
+                : "border-border bg-bg-input hover:border-border-hover"
+            )}
+          >
+            {/* Schematic mini-app chrome thumbnail */}
+            <div className="relative h-14 w-full overflow-hidden border-b border-border/70">
+              {opt === "light" ? (
+                <div className="flex h-full w-full bg-[#FAFAF8] p-1.5 gap-1.5">
+                  <div className="w-4 rounded-[2px] bg-[#EFEFEC]" />
+                  <div className="flex-1 rounded-[2px] border border-[#EAEAE4] bg-[#FFFFFF] p-1.5 space-y-1">
+                    <div className="h-1.5 w-8 rounded-[1px] bg-[#4B57DB]" />
+                    <div className="h-1 w-11 rounded-[1px] bg-[#D8D8D2]" />
+                    <div className="h-1 w-7 rounded-[1px] bg-[#EAEAE4]" />
+                  </div>
+                </div>
+              ) : opt === "dark" ? (
+                <div className="flex h-full w-full bg-[#111118] p-1.5 gap-1.5">
+                  <div className="w-4 rounded-[2px] bg-[#1F1F25]" />
+                  <div className="flex-1 rounded-[2px] border border-[#2A2A35] bg-[#1A1A22] p-1.5 space-y-1">
+                    <div className="h-1.5 w-8 rounded-[1px] bg-[#4B57DB]" />
+                    <div className="h-1 w-11 rounded-[1px] bg-[#3A3A48]" />
+                    <div className="h-1 w-7 rounded-[1px] bg-[#2C2C38]" />
+                  </div>
+                </div>
+              ) : (
+                <div className="grid h-full w-full grid-cols-2">
+                  <div className="flex bg-[#FAFAF8] p-1.5">
+                    <div className="w-full rounded-[2px] border border-[#EAEAE4] bg-[#FFFFFF] p-1 space-y-1">
+                      <div className="h-1.5 w-5 rounded-[1px] bg-[#4B57DB]" />
+                      <div className="h-1 w-7 rounded-[1px] bg-[#D8D8D2]" />
+                    </div>
+                  </div>
+                  <div className="flex bg-[#111118] p-1.5">
+                    <div className="w-full rounded-[2px] border border-[#2A2A35] bg-[#1A1A22] p-1 space-y-1">
+                      <div className="h-1.5 w-5 rounded-[1px] bg-[#4B57DB]" />
+                      <div className="h-1 w-7 rounded-[1px] bg-[#3A3A48]" />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-between px-2.5 py-2">
+              <span
+                className={cn(
+                  "text-[12px]",
+                  active ? "font-medium text-accent" : "text-text-secondary"
+                )}
+              >
+                {label}
+              </span>
+              <span
+                className={cn(
+                  "size-2 rounded-full transition-colors",
+                  active ? "bg-accent" : "bg-border"
+                )}
+              />
+            </div>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -56,7 +153,7 @@ function SegmentedThemeControl({
   options: readonly string[];
 }) {
   return (
-    <div className="inline-flex mt-2 rounded-[6px] border border-border bg-card-bg p-0.5">
+    <div className="inline-flex rounded-[4px] border border-border bg-bg-input p-0.5">
       {options.map((opt) => {
         const active = value === opt;
         return (
@@ -66,10 +163,10 @@ function SegmentedThemeControl({
             onClick={() => onChange(opt)}
             aria-pressed={active}
             className={cn(
-              "rounded-[4px] px-4 py-2 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30",
+              "rounded-[3px] px-3 py-1.5 text-[12px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30",
               active
-                ? "bg-button-primary-bg text-button-primary-text"
-                : "bg-transparent text-text-secondary hover:bg-surface-hover"
+                ? "bg-accent font-medium text-white"
+                : "bg-transparent text-text-secondary hover:bg-surface-hover hover:text-text-primary"
             )}
           >
             {opt.charAt(0).toUpperCase() + opt.slice(1)}
@@ -83,8 +180,22 @@ function SegmentedThemeControl({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function SettingsPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <SettingsContent />
+    </React.Suspense>
+  );
+}
+
+function SettingsContent() {
   const { theme, setTheme } = useTheme();
   const profile = useUserDisplayProfile();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const activeTab = searchParams.has("github")
+    ? "github"
+    : SETTINGS_NAV.find(({ id }) => id === tabParam)?.id ?? "general";
+  const [visitedTabs, setVisitedTabs] = React.useState({ github: false, agents: false });
   const [mounted, setMounted] = React.useState(false);
   const [name, setName] = React.useState("");
   const [nameDirty, setNameDirty] = React.useState(false);
@@ -95,6 +206,11 @@ export default function SettingsPage() {
   const [savedNotice, setSavedNotice] = React.useState<"" | "name">("");
   const didInitDisclosureRef = React.useRef(false);
 
+  // Keep the GitHub popup listener and a newly generated agent token across section changes.
+  if ((activeTab === "github" || activeTab === "agents") && !visitedTabs[activeTab]) {
+    setVisitedTabs({ ...visitedTabs, [activeTab]: true });
+  }
+
   React.useEffect(() => {
     setEditorChromeTheme(readEditorThemePreference());
     try {
@@ -103,6 +219,7 @@ export default function SettingsPage() {
     } catch {
       setHasStoredEditorTheme(false);
     }
+
     setMounted(true);
   }, []);
 
@@ -159,6 +276,18 @@ export default function SettingsPage() {
     }
   }, [mounted, activeTheme, hasStoredEditorTheme, editorChromeTheme]);
 
+  function selectTab(nextTab: SettingsSectionId) {
+    if (nextTab === activeTab) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("github");
+    if (nextTab === "general") {
+      url.searchParams.delete("tab");
+    } else {
+      url.searchParams.set("tab", nextTab);
+    }
+    window.history.pushState(null, "", url);
+  }
+
   function saveName() {
     const trimmed = name.trim();
     writeStoredProfile({ name: trimmed });
@@ -194,144 +323,265 @@ export default function SettingsPage() {
   const themeOptions = ["light", "dark", "system"] as const;
 
   return (
-    <div className="relative z-10 mx-auto max-w-[600px] animate-in fade-in slide-in-from-bottom-2 pt-16 pb-20 duration-300 ease-out text-text-primary">
+    <div className="@container relative z-10 mx-auto max-w-[960px] pt-12 pb-20 text-text-primary">
       {/* ── Header ── */}
-      <div className="mb-10">
-        <h1 className="font-serif text-[32px] font-normal tracking-[-0.02em] text-text-primary leading-[1.1]">
+      <div className="mb-8 border-b border-border pb-6">
+        <h1 className="font-serif text-[30px] font-normal leading-[1.1] tracking-[-0.02em] text-text-primary">
           Settings
         </h1>
+        <p className="mt-1.5 text-[13px] text-text-secondary">
+          Workspace preferences, repository access, and connected coding agents.
+        </p>
       </div>
 
-      <div className="space-y-12">
-        {/* ── Account ── */}
-        <SectionGroup label="Account">
-          <SettingsAccountAuth />
-          <div>
-            <FieldLabel>Name</FieldLabel>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={name}
-                placeholder="Your name"
-                onChange={(e) => { setName(e.target.value); setNameDirty(true); }}
-                onKeyDown={(e) => { if (e.key === "Enter") saveName(); }}
-                className="w-56 border border-border rounded-[2px] bg-bg-input px-3 py-2 text-[13px] text-text-primary placeholder:text-text-muted outline-none transition-colors focus:border-border-hover focus:ring-2 focus:ring-accent-light/50"
-              />
-              {nameDirty && (
-                <button
-                  type="button"
-                  onClick={saveName}
-                  className="rounded-[4px] bg-button-primary-bg px-3 py-2 text-[12px] font-medium text-button-primary-text transition-colors hover:bg-accent-hover"
-                >
-                  Save
-                </button>
-              )}
-              {savedNotice === "name" && (
-                <span className="text-[11px] font-mono text-emerald-600">Saved</span>
-              )}
-            </div>
-          </div>
-        </SectionGroup>
-
-        {/* ── Appearance ── */}
-        <SectionGroup label="Appearance">
-          <div>
-            <FieldLabel>Theme</FieldLabel>
-            <FieldHint>Applies across the dashboard and canvas editor chrome.</FieldHint>
-            <SegmentedThemeControl value={activeTheme} onChange={handleTheme} options={themeOptions} />
-          </div>
-          <div className="pt-1">
-            <button
-              type="button"
-              aria-expanded={showEditorChrome}
-              onClick={() => setShowEditorChrome((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 text-[12px] text-text-muted transition-colors duration-150 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 rounded-[4px]"
-            >
-              <span>Customize editor chrome separately</span>
-              <IconChevronDown
-                size={12}
-                strokeWidth={1.1}
-                className={cn("transition-transform duration-150", showEditorChrome && "rotate-180")}
-              />
-            </button>
-            {showEditorChrome && (
-              <div className="mt-3 border-t border-border/60 pt-4">
-                <FieldLabel>Editor chrome</FieldLabel>
-                <FieldHint>
-                  Fullscreen canvas: panel chrome and workspace follow light or dark; frames stay a light
-                  “paper” surface. Syncs with the rail theme control.
-                </FieldHint>
-                <SegmentedThemeControl
-                  value={mounted ? editorChromeTheme : null}
-                  onChange={handleEditorChromeTheme}
-                  options={themeOptions}
-                />
-              </div>
-            )}
-          </div>
-        </SectionGroup>
-
-        {/* ── Connections ── */}
-        <SectionGroup label="Connections">
-          <div className="border-b border-border pb-6">
-            <div className="mb-3 text-[13px] text-text-primary">GitHub</div>
-            <GitHubConnectionSection />
-          </div>
-          <div>
-            <div className="mb-3 text-[13px] text-text-primary">Agents</div>
-            <AgentConnectionsSection />
-          </div>
-        </SectionGroup>
-
-        {/* ── Data ── */}
-        <SectionGroup label="Data">
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="text-[13px] text-text-primary">Clear local cache</div>
-              <FieldHint>
-                Clears local browser drafts and preferences. Cloud-synced projects stay safe in your account.
-              </FieldHint>
-            </div>
-            {clearConfirm ? (
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setClearConfirm(false)}
-                  className="rounded-[4px] border border-border px-3 py-1.5 text-[12px] text-text-secondary transition-colors duration-150 hover:border-border-hover hover:text-text-primary"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearCache}
-                  className="rounded-[4px] bg-red-600 px-3 py-1.5 text-[12px] font-medium text-white transition-colors duration-150 hover:bg-red-700"
-                >
-                  Confirm clear
-                </button>
-              </div>
-            ) : (
+      {/* ── 2-Column Workspace ── */}
+      <div className="grid grid-cols-1 gap-8 @min-[720px]:grid-cols-[196px_minmax(0,1fr)] @min-[720px]:gap-12">
+        {/* Sticky Left Nav / Mobile Strip */}
+        <nav
+          aria-label="Settings sections"
+          className="flex gap-1 overflow-x-auto pb-1 @min-[720px]:sticky @min-[720px]:top-10 @min-[720px]:flex-col @min-[720px]:self-start @min-[720px]:overflow-visible @min-[720px]:pb-0"
+        >
+          {SETTINGS_NAV.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => setClearConfirm(true)}
-                className="shrink-0 rounded-[4px] border border-border px-3 py-1.5 text-[12px] text-red-500 transition-colors duration-150 hover:border-red-500/40 hover:bg-red-500/5 hover:text-red-600"
+                onClick={() => selectTab(item.id)}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "group relative flex shrink-0 items-center gap-2.5 rounded-[4px] px-3 py-2 text-[13px] transition-colors duration-150",
+                  active
+                    ? "bg-accent-light/35 font-medium text-accent"
+                    : "text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                )}
               >
-                Clear cache
+                {active ? (
+                  <span
+                    aria-hidden="true"
+                    className="hidden @min-[720px]:block absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent"
+                  />
+                ) : null}
+                <Icon
+                  size={14}
+                  strokeWidth={1.6}
+                  className={cn(
+                    "shrink-0 transition-colors",
+                    active ? "text-accent" : "text-text-muted group-hover:text-text-secondary"
+                  )}
+                />
+                <span className="whitespace-nowrap">{item.label}</span>
               </button>
-            )}
-          </div>
-        </SectionGroup>
+            );
+          })}
+        </nav>
 
-        {/* ── About ── */}
-        <SectionGroup label="About">
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] text-text-primary">Version</span>
-            <span className="font-mono text-[12px] text-text-muted">0.1.0</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] text-text-primary">Studio OS</span>
-            <span className="text-[12px] text-text-muted">Built for designers who think in systems.</span>
-          </div>
-        </SectionGroup>
+        {/* Right Content Column */}
+        <div className="@container min-w-0 space-y-8">
+          {activeTab === "general" ? (
+            <>
+              <SectionGroup
+                title="Account"
+                description="Your session identity and how your name appears in the workspace."
+              >
+                <div className="px-5 py-4">
+                  <SettingsAccountAuth />
+                </div>
+                <div className="flex flex-col gap-3 px-5 py-4 @min-[460px]:flex-row @min-[460px]:items-center @min-[460px]:justify-between @min-[460px]:gap-6">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="settings-display-name"
+                      className="block text-[13px] font-medium text-text-primary"
+                    >
+                      Display name
+                    </label>
+                    <p className="mt-0.5 text-[11.5px] text-text-muted">
+                      Shown on your home greeting and sidebar profile.
+                    </p>
+                  </div>
+                  <div className="flex min-w-0 items-center gap-2 @min-[460px]:shrink-0">
+                    <input
+                      id="settings-display-name"
+                      type="text"
+                      value={name}
+                      placeholder="Your name"
+                      onChange={(e) => {
+                        setName(e.target.value);
+                        setNameDirty(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") saveName();
+                      }}
+                      className="w-52 min-w-0 rounded-[4px] border border-border bg-bg-input px-3 py-1.5 text-[13px] text-text-primary placeholder:text-text-muted outline-none transition-colors focus:border-border-hover focus:ring-2 focus:ring-accent-light/40"
+                    />
+                    {nameDirty ? (
+                      <button
+                        type="button"
+                        onClick={saveName}
+                        className="rounded-[4px] bg-accent px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover"
+                      >
+                        Save
+                      </button>
+                    ) : null}
+                    {savedNotice === "name" ? (
+                      <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                        Saved
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </SectionGroup>
+
+              <SectionGroup
+                title="Appearance"
+                description="Choose how Studio OS looks across the dashboard and canvas chrome."
+              >
+                <div className="space-y-3 px-5 py-4">
+                  <div>
+                    <div className="text-[13px] font-medium text-text-primary">Interface theme</div>
+                    <p className="mt-0.5 text-[11.5px] text-text-muted">
+                      Applies across the dashboard and canvas editor chrome.
+                    </p>
+                  </div>
+                  <ThemePreviewCards
+                    value={activeTheme}
+                    onChange={handleTheme}
+                    options={themeOptions}
+                  />
+                </div>
+
+                <div className="px-5 py-3.5">
+                  <button
+                    type="button"
+                    aria-expanded={showEditorChrome}
+                    onClick={() => setShowEditorChrome((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 rounded-[4px] text-[12px] text-text-muted transition-colors duration-150 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+                  >
+                    <span>Customize editor chrome separately</span>
+                    <IconChevronDown
+                      size={12}
+                      strokeWidth={1.1}
+                      className={cn(
+                        "transition-transform duration-150",
+                        showEditorChrome && "rotate-180"
+                      )}
+                    />
+                  </button>
+
+                  {showEditorChrome ? (
+                    <div className="mt-3 flex flex-col gap-3 border-t border-border/60 pt-3.5 @min-[460px]:flex-row @min-[460px]:items-center @min-[460px]:justify-between">
+                      <div className="min-w-0">
+                        <div className="text-[12.5px] font-medium text-text-primary">
+                          Editor chrome
+                        </div>
+                        <p className="mt-0.5 text-[11.5px] text-text-muted">
+                          Panel chrome and workspace follow light or dark; artboards stay crisp
+                          paper. Syncs with the rail control.
+                        </p>
+                      </div>
+                      <div className="shrink-0">
+                        <SegmentedThemeControl
+                          value={mounted ? editorChromeTheme : null}
+                          onChange={handleEditorChromeTheme}
+                          options={themeOptions}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </SectionGroup>
+            </>
+          ) : null}
+
+          {visitedTabs.github ? (
+            <section hidden={activeTab !== "github"} className="space-y-3">
+              <div>
+                <h2 className="text-[13.5px] font-medium text-text-primary">GitHub</h2>
+                <p className="mt-0.5 text-[12px] text-text-muted">
+                  Connect repositories to import tokens, fonts, routes, and component catalogs.
+                </p>
+              </div>
+              <div className="rounded-[6px] border border-border bg-card-bg p-5">
+                <GitHubConnectionSection />
+              </div>
+            </section>
+          ) : null}
+
+          {visitedTabs.agents ? (
+            <section hidden={activeTab !== "agents"} className="space-y-3">
+              <div>
+                <h2 className="text-[13.5px] font-medium text-text-primary">Agents &amp; IDE</h2>
+                <p className="mt-0.5 text-[12px] text-text-muted">
+                  Connect coding agents over MCP OAuth or personal access tokens, and open the canvas in your IDE.
+                </p>
+              </div>
+              <AgentConnectionsSection />
+            </section>
+          ) : null}
+
+          {activeTab === "data" ? (
+            <>
+              <SectionGroup
+                title="Storage"
+                description="Manage local browser state cached on this device."
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13px] font-medium text-text-primary">
+                      Clear local cache
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] text-text-muted">
+                      Clears local browser drafts and preferences. Cloud-synced projects stay safe
+                      in your account.
+                    </p>
+                  </div>
+                  {clearConfirm ? (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setClearConfirm(false)}
+                        className="rounded-[4px] border border-border px-3 py-1.5 text-[12px] text-text-secondary transition-colors duration-150 hover:border-border-hover hover:text-text-primary"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearCache}
+                        className="rounded-[4px] bg-red-600 px-3 py-1.5 text-[12px] font-medium text-white transition-colors duration-150 hover:bg-red-700"
+                      >
+                        Confirm clear
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setClearConfirm(true)}
+                      className="shrink-0 rounded-[4px] border border-border px-3 py-1.5 text-[12px] text-red-500 transition-colors duration-150 hover:border-red-500/40 hover:bg-red-500/5 hover:text-red-600"
+                    >
+                      Clear cache
+                    </button>
+                  )}
+                </div>
+              </SectionGroup>
+
+              <SectionGroup title="About">
+                <div className="flex items-center justify-between px-5 py-3.5">
+                  <span className="text-[13px] text-text-primary">Version</span>
+                  <span className="font-mono text-[12px] tabular-nums text-text-muted">
+                    0.1.0
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-4 px-5 py-3.5">
+                  <span className="text-[13px] text-text-primary">Studio OS</span>
+                  <span className="text-[12px] text-text-muted">
+                    Built for designers who think in systems.
+                  </span>
+                </div>
+              </SectionGroup>
+            </>
+          ) : null}
+        </div>
       </div>
     </div>
   );

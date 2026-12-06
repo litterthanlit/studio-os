@@ -34,7 +34,7 @@ The Tailwind names `rounded-sm`, `rounded-md` and `rounded-lg` keep their older 
 | `status.brand` | `--accent` | `text-accent`, `bg-accent` | `#4B57DB` | Actions and selection. |
 | `status.success` | `--success` | `text-success` | `#1F7A4D` | Completed, saved, passing. |
 | `status.warning` | `--warning` | `text-warning` | `#9A5B00` | Needs attention, not broken. |
-| `status.error` | `--error` | `text-error` | `#B3261E` | Failed or invalid. |
+| `status.error` | `--error` | `text-error` | `#B3261E` (dark `#F4A7A2`) | Failed, invalid or destructive. `--destructive` aliases it, so there is one red. |
 
 Always pair a status color with an icon or a word. Color alone does not carry meaning.
 

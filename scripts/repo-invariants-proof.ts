@@ -763,11 +763,14 @@ function topLevelCustomProperties(css: string, selectors: string[]): Map<string,
   return found;
 }
 
-function cssVarTokens(node: unknown, path = "designTokens"): { path: string; cssVar: string; value: string }[] {
+function cssVarTokens(
+  node: unknown,
+  path = "designTokens",
+): { path: string; cssVar: string; value: string; dark?: string }[] {
   if (typeof node !== "object" || node === null) return [];
-  const token = node as { cssVar?: unknown; value?: unknown };
+  const token = node as { cssVar?: unknown; value?: unknown; dark?: unknown };
   if (typeof token.cssVar === "string" && typeof token.value === "string") {
-    return [{ path, cssVar: token.cssVar, value: token.value }];
+    return [{ path, cssVar: token.cssVar, value: token.value, dark: typeof token.dark === "string" ? token.dark : undefined }];
   }
   return Object.entries(node).flatMap(([key, child]) => cssVarTokens(child, `${path}.${key}`));
 }
@@ -791,6 +794,33 @@ function testDesignTokensMatchCss() {
         `${path} is ${value} in lib/design/tokens.ts but ${cssVar} is ${cssValue} in app/globals.css`,
       );
     }
+  }
+
+  const darkDeclared = topLevelCustomProperties(readRel("app/globals.css"), ['[data-theme="dark"]']);
+  const darkTokens = tokens.filter((token) => token.dark !== undefined);
+  assert.ok(darkTokens.length >= 1, "expected dark token values in lib/design/tokens.ts");
+  for (const { path, cssVar, dark } of darkTokens) {
+    const values = darkDeclared.get(cssVar) ?? [];
+    assert.ok(values.length > 0, `${path} (${cssVar}) has a dark value but is not declared in the dark theme block`);
+    for (const cssValue of values) {
+      assert.equal(
+        normalize(cssValue),
+        normalize(dark ?? ""),
+        `${path} is ${dark} in dark in lib/design/tokens.ts but ${cssVar} is ${cssValue} in the dark theme block`,
+      );
+    }
+  }
+
+  for (const [label, selectors] of [
+    ["light", [":root", 'html[data-theme="light"]']],
+    ["dark", ['[data-theme="dark"]']],
+  ] as const) {
+    const blocks = topLevelCustomProperties(readRel("app/globals.css"), [...selectors]);
+    assert.deepEqual(
+      blocks.get("--destructive"),
+      blocks.get("--error")?.map(() => "var(--error)"),
+      `--destructive must alias --error in every ${label} block that declares --error`,
+    );
   }
 
   const radiiPx = Object.values(designTokens.radius).map((token) => Number.parseFloat(token.value));

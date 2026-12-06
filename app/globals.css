@@ -222,7 +222,8 @@
   --success: #1F7A4D;
   --warning: #9A5B00;
   --error: #B3261E;
-  --destructive: #EF4444;
+  /* One red: destructive aliases error. */
+  --destructive: var(--error);
 
   /* Surfaces (lib/design/tokens.ts). Blur is allowed only in the float material. */
   --surface-float-bg: rgba(255, 255, 255, 0.72);
@@ -312,7 +313,8 @@ html[data-theme="light"] {
   --success: #1F7A4D;
   --warning: #9A5B00;
   --error: #B3261E;
-  --destructive: #EF4444;
+  /* One red: destructive aliases error. */
+  --destructive: var(--error);
 
   --canvas-workspace: #FAFAF8;
   --canvas-workspace-dot: rgba(0, 0, 0, 0.045);
@@ -386,7 +388,8 @@ html[data-theme="light"] {
   --shadow-glow: 0 0 0 1px var(--accent), 0 0 10px rgba(75, 87, 219, 0.3);
 
   --success: #22C55E;
-  --destructive: #F87171;
+  --error: #F4A7A2;
+  --destructive: var(--error);
 
   /* Dark workspace — void behind frames (artboards stay light inside) */
   --canvas-workspace: #10101a;

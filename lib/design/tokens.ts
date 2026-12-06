@@ -3,6 +3,7 @@
  *
  * A token with `cssVar` is mirrored in app/globals.css (`:root`, `html[data-theme="light"]`
  * and `@theme inline`); `npm run proof:repo-invariants` fails when the two disagree.
+ * A `dark` value is mirrored in the `[data-theme="dark"]` block and checked the same way.
  * Tokens without `cssVar` have no CSS variable yet and are applied through `utility`.
  */
 
@@ -27,7 +28,8 @@ export const designTokens = {
     brand: { value: "#4B57DB", cssVar: "--accent", utility: "text-accent" },
     success: { value: "#1F7A4D", cssVar: "--success", utility: "text-success" },
     warning: { value: "#9A5B00", cssVar: "--warning", utility: "text-warning" },
-    error: { value: "#B3261E", cssVar: "--error", utility: "text-error" },
+    // One red: `--destructive` aliases `--error`. `dark` is the value in `[data-theme="dark"]`.
+    error: { value: "#B3261E", dark: "#F4A7A2", cssVar: "--error", utility: "text-error" },
   },
   surface: {
     flat: {

@@ -9,6 +9,7 @@ import {
 
 export const CLAUDE_PANEL_EXCLUDED_TOOLS: readonly string[] = [
   "list_projects",
+  "app_create_embed_ticket",
   "app_pick_brainstorm_option",
   "app_add_canvas_annotation",
 ] as const;

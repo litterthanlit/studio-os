@@ -23,6 +23,26 @@ import type {
   ToolMode,
 } from "./types";
 
+export type LiveFrameSpec = {
+  embedUrl: string;
+  ticket: string;
+};
+
+export type LiveFrameNavigateTarget = {
+  projectId: string;
+  seq: number;
+  itemId?: string | null;
+  nodeId?: string | null;
+  directionId?: string | null;
+};
+
+export type LiveFrameOptionPick = {
+  directionId: string;
+  optionId: string;
+  label?: string;
+  title?: string;
+};
+
 export type CanvasStageProps = {
   items: readonly CanvasItemModel[];
   comments: readonly CanvasCommentPin[];
@@ -32,6 +52,9 @@ export type CanvasStageProps = {
   pan: { x: number; y: number };
   zoom: number;
   stageRef: React.RefObject<HTMLDivElement | null>;
+  liveFrame?: LiveFrameSpec | null;
+  liveFrameTheme?: "light" | "dark";
+  liveFrameNavigate?: LiveFrameNavigateTarget | null;
   isSubmittingAnnotation: boolean;
   pickingOptionId: string | null;
   onPanZoomChange: (nextPan: { x: number; y: number }, nextZoom: number) => void;
@@ -41,10 +64,37 @@ export type CanvasStageProps = {
   onCommitSketch: (input: SketchCommitInput) => Promise<void>;
   onCommitComment: (input: CommentCommitInput) => Promise<void>;
   onExitOverlayMode: () => void;
+  onLiveFrameReady?: () => void;
+  onLiveFrameFallback?: (reason: "timeout" | "invalid-url" | "auth-error") => void;
+  onLiveFrameSelectionChange?: (selection: {
+    activeItemId: string | null;
+    selectedNodeId: string | null;
+  }) => void;
+  onLiveFrameOptionPicked?: (pick: LiveFrameOptionPick) => void;
+  onLiveFrameOpenExternal?: (url: string) => void;
 };
 
 const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 3;
+const LIVE_FRAME_READY_TIMEOUT_MS = 5000;
+
+function parseSafeEmbedOrigin(embedUrl: string): string | null {
+  try {
+    const parsed = new URL(embedUrl);
+    if (
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== "/embed/canvas" ||
+      parsed.searchParams.has("ticket")
+    ) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 
 function clampZoom(z: number): number {
   return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
@@ -263,6 +313,9 @@ export function CanvasStage({
   pan,
   zoom,
   stageRef,
+  liveFrame = null,
+  liveFrameTheme,
+  liveFrameNavigate = null,
   isSubmittingAnnotation,
   pickingOptionId,
   onPanZoomChange,
@@ -272,9 +325,198 @@ export function CanvasStage({
   onCommitSketch,
   onCommitComment,
   onExitOverlayMode,
+  onLiveFrameReady,
+  onLiveFrameFallback,
+  onLiveFrameSelectionChange,
+  onLiveFrameOptionPicked,
+  onLiveFrameOpenExternal,
 }: CanvasStageProps) {
   const [isPanning, setIsPanning] = useState(false);
   const [openCommentId, setOpenCommentId] = useState<string | null>(null);
+  const [readyFrameUrl, setReadyFrameUrl] = useState<string | null>(null);
+  const liveIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const liveReadyReceivedRef = useRef<boolean>(false);
+  const lastDispatchedNavSeqRef = useRef<number>(0);
+  const liveThemeRef = useRef<"light" | "dark" | undefined>(liveFrameTheme);
+  const liveCallbacksRef = useRef({
+    onLiveFrameReady,
+    onLiveFrameFallback,
+    onLiveFrameSelectionChange,
+    onLiveFrameOptionPicked,
+    onLiveFrameOpenExternal,
+  });
+
+  useEffect(() => {
+    liveThemeRef.current = liveFrameTheme;
+  }, [liveFrameTheme]);
+
+  useEffect(() => {
+    liveCallbacksRef.current = {
+      onLiveFrameReady,
+      onLiveFrameFallback,
+      onLiveFrameSelectionChange,
+      onLiveFrameOptionPicked,
+      onLiveFrameOpenExternal,
+    };
+  }, [
+    onLiveFrameFallback,
+    onLiveFrameOpenExternal,
+    onLiveFrameOptionPicked,
+    onLiveFrameReady,
+    onLiveFrameSelectionChange,
+  ]);
+
+  const liveEmbedOrigin = useMemo(
+    () => (liveFrame ? parseSafeEmbedOrigin(liveFrame.embedUrl) : null),
+    [liveFrame],
+  );
+  const isLiveFrameReady = Boolean(
+    liveFrame && liveEmbedOrigin && readyFrameUrl === liveFrame.embedUrl,
+  );
+
+  const postEmbedInitToLiveFrame = useCallback(() => {
+    if (!liveFrame || !liveEmbedOrigin) return;
+    const frameWindow = liveIframeRef.current?.contentWindow;
+    if (!frameWindow) return;
+    frameWindow.postMessage(
+      {
+        type: "studio-os:embed-init",
+        ...(liveFrame.ticket ? { ticket: liveFrame.ticket } : {}),
+        ...(liveThemeRef.current ? { theme: liveThemeRef.current } : {}),
+        hostKind: "mcp-app",
+      },
+      liveEmbedOrigin,
+    );
+  }, [liveEmbedOrigin, liveFrame]);
+
+  useEffect(() => {
+    liveReadyReceivedRef.current = false;
+    lastDispatchedNavSeqRef.current = 0;
+    if (!liveFrame) {
+      return;
+    }
+    if (!liveEmbedOrigin) {
+      liveCallbacksRef.current.onLiveFrameFallback?.("invalid-url");
+      return;
+    }
+
+    let settled = false;
+    let ticketSentAfterReady = false;
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      liveCallbacksRef.current.onLiveFrameFallback?.("timeout");
+    }, LIVE_FRAME_READY_TIMEOUT_MS);
+
+    const handleMessage = (event: MessageEvent) => {
+      const frameWindow = liveIframeRef.current?.contentWindow;
+      if (!frameWindow || event.source !== frameWindow) return;
+      if (event.origin !== liveEmbedOrigin) return;
+      const data = event.data;
+      if (!data || typeof data !== "object" || Array.isArray(data)) return;
+      const record = data as Record<string, unknown>;
+
+      if (record.type === "studio-os:embed-ready") {
+        liveReadyReceivedRef.current = true;
+        // Hand over the single-use ticket once; keep the fallback timer active until
+        // the child confirms sign-in succeeded and the canvas mounted (`canvas-ready`).
+        if (!ticketSentAfterReady) {
+          ticketSentAfterReady = true;
+          postEmbedInitToLiveFrame();
+        }
+        return;
+      }
+
+      if (record.type === "studio-os:canvas-ready") {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timeoutId);
+          setReadyFrameUrl(liveFrame.embedUrl);
+          liveCallbacksRef.current.onLiveFrameReady?.();
+        }
+        return;
+      }
+
+      if (record.type === "studio-os:embed-error") {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timeoutId);
+          liveCallbacksRef.current.onLiveFrameFallback?.("auth-error");
+        }
+        return;
+      }
+
+      if (record.type === "studio-os:selection-changed") {
+        const activeItemId =
+          typeof record.activeItemId === "string" ? record.activeItemId : null;
+        const selectedNodeId =
+          typeof record.selectedNodeId === "string" ? record.selectedNodeId : null;
+        liveCallbacksRef.current.onLiveFrameSelectionChange?.({
+          activeItemId,
+          selectedNodeId,
+        });
+        return;
+      }
+
+      if (record.type === "studio-os:option-picked") {
+        if (typeof record.directionId === "string" && typeof record.optionId === "string") {
+          liveCallbacksRef.current.onLiveFrameOptionPicked?.({
+            directionId: record.directionId,
+            optionId: record.optionId,
+            ...(typeof record.label === "string" ? { label: record.label } : {}),
+            ...(typeof record.title === "string" ? { title: record.title } : {}),
+          });
+        }
+        return;
+      }
+
+      if (record.type === "studio-os:open-external" && typeof record.url === "string") {
+        try {
+          const parsed = new URL(record.url);
+          if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+            liveCallbacksRef.current.onLiveFrameOpenExternal?.(parsed.toString());
+          }
+        } catch {
+          // Ignore malformed external URLs
+        }
+      }
+    };
+
+    window.addEventListener("message", handleMessage);
+    return () => {
+      settled = true;
+      window.clearTimeout(timeoutId);
+      window.removeEventListener("message", handleMessage);
+    };
+  }, [liveEmbedOrigin, liveFrame, postEmbedInitToLiveFrame]);
+
+  useEffect(() => {
+    if (!isLiveFrameReady || !liveEmbedOrigin || !liveFrameTheme) return;
+    const frameWindow = liveIframeRef.current?.contentWindow;
+    if (!frameWindow) return;
+    frameWindow.postMessage(
+      {
+        type: "studio-os:theme-change",
+        theme: liveFrameTheme,
+      },
+      liveEmbedOrigin,
+    );
+  }, [isLiveFrameReady, liveEmbedOrigin, liveFrameTheme]);
+
+  useEffect(() => {
+    if (!isLiveFrameReady || !liveEmbedOrigin || !liveFrameNavigate) return;
+    if (liveFrameNavigate.seq === lastDispatchedNavSeqRef.current) return;
+    const frameWindow = liveIframeRef.current?.contentWindow;
+    if (!frameWindow) return;
+    lastDispatchedNavSeqRef.current = liveFrameNavigate.seq;
+    const payload: Record<string, unknown> = { type: "studio-os:navigate" };
+    if (liveFrameNavigate.itemId) payload.itemId = liveFrameNavigate.itemId;
+    if (liveFrameNavigate.nodeId) payload.nodeId = liveFrameNavigate.nodeId;
+    if (liveFrameNavigate.directionId) payload.directionId = liveFrameNavigate.directionId;
+    if (Object.keys(payload).length > 1) {
+      frameWindow.postMessage(payload, liveEmbedOrigin);
+    }
+  }, [isLiveFrameReady, liveEmbedOrigin, liveFrameNavigate]);
   const panOriginRef = useRef<{
     pointerId: number;
     startX: number;
@@ -672,7 +914,7 @@ export function CanvasStage({
         onExitMode={onExitOverlayMode}
       />
 
-      {hasContent && (
+      {hasContent && !isLiveFrameReady && (
         <div
           className="sos-hud-bottom-right"
           onPointerDown={(e) => e.stopPropagation()}
@@ -704,6 +946,23 @@ export function CanvasStage({
             Fit
           </button>
         </div>
+      )}
+
+      {liveFrame && liveEmbedOrigin && (
+        <iframe
+          key={liveFrame.embedUrl}
+          ref={liveIframeRef}
+          className="sos-live-frame"
+          data-ready={isLiveFrameReady ? "true" : "false"}
+          src={liveFrame.embedUrl}
+          title="Studio OS live canvas"
+          allow="clipboard-read; clipboard-write"
+          onLoad={() => {
+            if (!liveReadyReceivedRef.current) {
+              postEmbedInitToLiveFrame();
+            }
+          }}
+        />
       )}
     </div>
   );

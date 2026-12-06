@@ -5,7 +5,12 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps/app-with-deps";
-import { CanvasStage } from "./CanvasStage";
+import {
+  CanvasStage,
+  type LiveFrameNavigateTarget,
+  type LiveFrameOptionPick,
+  type LiveFrameSpec,
+} from "./CanvasStage";
 import type { CommentCommitInput, SketchCommitInput } from "./RedlineOverlay";
 import { Toolbar } from "./Toolbar";
 import {
@@ -63,16 +68,124 @@ function computeFitViewport(
   return { pan: { x: panX, y: panY }, zoom };
 }
 
+function parseEmbedTicketResult(raw: unknown): LiveFrameSpec | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const res = raw as Record<string, unknown>;
+  if (res.isError === true) return null;
+
+  let record: Record<string, unknown> | null = null;
+  if (
+    res.structuredContent &&
+    typeof res.structuredContent === "object" &&
+    !Array.isArray(res.structuredContent)
+  ) {
+    record = res.structuredContent as Record<string, unknown>;
+  } else if (Array.isArray(res.content)) {
+    for (const block of res.content) {
+      if (
+        block &&
+        typeof block === "object" &&
+        !Array.isArray(block) &&
+        (block as Record<string, unknown>).type === "text" &&
+        typeof (block as Record<string, unknown>).text === "string"
+      ) {
+        try {
+          const parsed: unknown = JSON.parse((block as Record<string, unknown>).text as string);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            record = parsed as Record<string, unknown>;
+            break;
+          }
+        } catch {
+          // Ignore non-JSON text blocks
+        }
+      }
+    }
+  }
+
+  if (!record) return null;
+  const embedUrl = typeof record.embedUrl === "string" ? record.embedUrl.trim() : "";
+  if (!embedUrl) return null;
+
+  try {
+    const parsed = new URL(embedUrl);
+    if (
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== "/embed/canvas" ||
+      parsed.searchParams.has("ticket")
+    ) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  const rawTicket = typeof record.ticket === "string" ? record.ticket.trim() : "";
+  const devBypass = record.devBypass === true;
+  if (!rawTicket && !devBypass) {
+    return null;
+  }
+
+  return {
+    embedUrl,
+    ticket: rawTicket,
+  };
+}
+
+function deriveFullEditorUrl(
+  canvasUrl: string | null,
+  liveFrame: LiveFrameSpec | null,
+  projectId: string | null,
+): string | null {
+  if (canvasUrl) return canvasUrl;
+  if (liveFrame && projectId) {
+    try {
+      const parsed = new URL(liveFrame.embedUrl);
+      const projectParam = parsed.searchParams.get("project") || projectId;
+      return `${parsed.origin}/canvas?project=${encodeURIComponent(projectParam)}`;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 function StudioCanvasApp() {
   const appRef = useRef<App | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const didInitialFitRef = useRef(false);
+  const liveProjectIdRef = useRef<string | null>(null);
+  const liveRequestSeqRef = useRef(0);
 
   const [payload, setPayload] = useState<NormalizedCanvasPayload>(EMPTY_PAYLOAD);
   const [selection, setSelection] = useState<SelectionState>({ itemId: null, nodeId: null });
   const [localComments, setLocalComments] = useState<CanvasCommentPin[]>([]);
   const [localSketches, setLocalSketches] = useState<CanvasSketchLayer[]>([]);
   const [pickedOptionIds, setPickedOptionIds] = useState<Record<string, string>>({});
+
+  const [hostConnected, setHostConnected] = useState<boolean>(false);
+  const [hostTheme, setHostTheme] = useState<"light" | "dark">(() =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light",
+  );
+  const [liveFrameState, setLiveFrameState] = useState<{
+    projectId: string;
+    frame: LiveFrameSpec;
+  } | null>(null);
+  const [liveReadyProjectId, setLiveReadyProjectId] = useState<string | null>(null);
+  const [liveFrameNavigate, setLiveFrameNavigate] = useState<LiveFrameNavigateTarget | null>(null);
+
+  const liveFrame =
+    liveFrameState && payload.projectId && liveFrameState.projectId === payload.projectId
+      ? liveFrameState.frame
+      : null;
+  const isLiveFrameReady = Boolean(
+    liveFrame && payload.projectId && liveReadyProjectId === payload.projectId,
+  );
 
   const [mode, setMode] = useState<ToolMode>("select");
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 32, y: 40 });
@@ -101,6 +214,7 @@ function StudioCanvasApp() {
       if (!ctx) return;
       if (ctx.theme) {
         applyDocumentTheme(ctx.theme);
+        setHostTheme(ctx.theme === "dark" ? "dark" : "light");
       }
       if (ctx.styles?.variables) {
         applyHostStyleVariables(ctx.styles.variables);
@@ -131,6 +245,23 @@ function StudioCanvasApp() {
       setLocalSketches([]);
       setPickedOptionIds({});
       setStatus(null);
+      if (normalized.projectId && normalized.projectId === liveProjectIdRef.current) {
+        if (
+          normalized.selection.itemId ||
+          normalized.selection.nodeId ||
+          normalized.activeDirectionId
+        ) {
+          setLiveFrameNavigate((prev) => ({
+            projectId: normalized.projectId!,
+            seq: (prev?.seq ?? 0) + 1,
+            itemId: normalized.selection.itemId,
+            nodeId: normalized.selection.nodeId,
+            directionId: normalized.activeDirectionId,
+          }));
+        }
+      } else {
+        setLiveFrameNavigate(null);
+      }
       if (!didInitialFitRef.current && normalized.items.length > 0) {
         didInitialFitRef.current = true;
         requestAnimationFrame(() => fitPayloadInView(normalized));
@@ -154,6 +285,7 @@ function StudioCanvasApp() {
       .then(() => {
         if (!active) return;
         applyHostCtx(app.getHostContext());
+        setHostConnected(true);
       })
       .catch(() => {
         // Standalone browser preview or non-MCP parent: keep responsive with system theme
@@ -164,6 +296,59 @@ function StudioCanvasApp() {
       void app.close().catch(() => undefined);
     };
   }, [fitPayloadInView]);
+
+  useEffect(() => {
+    const projectId = payload.projectId;
+    if (!projectId) {
+      liveProjectIdRef.current = null;
+      liveRequestSeqRef.current += 1;
+      return;
+    }
+    if (!hostConnected) return;
+    if (liveProjectIdRef.current === projectId) return;
+
+    const app = appRef.current;
+    if (!app || app.getHostCapabilities()?.serverTools === undefined) {
+      liveProjectIdRef.current = projectId;
+      return;
+    }
+
+    const requestSeq = ++liveRequestSeqRef.current;
+    liveProjectIdRef.current = projectId;
+
+    const args: Record<string, unknown> = { projectId };
+    if (payload.selection.itemId) args.itemId = payload.selection.itemId;
+    if (payload.selection.nodeId) args.nodeId = payload.selection.nodeId;
+    if (payload.activeDirectionId) args.directionId = payload.activeDirectionId;
+
+    void app
+      .callServerTool({
+        name: "app_create_embed_ticket",
+        arguments: args,
+      })
+      .then((res) => {
+        if (requestSeq !== liveRequestSeqRef.current) return;
+        const parsed = parseEmbedTicketResult(res);
+        if (!parsed) {
+          setLiveFrameState(null);
+          setLiveReadyProjectId(null);
+          return;
+        }
+        setLiveReadyProjectId(null);
+        setLiveFrameState({ projectId, frame: parsed });
+      })
+      .catch(() => {
+        if (requestSeq !== liveRequestSeqRef.current) return;
+        setLiveFrameState(null);
+        setLiveReadyProjectId(null);
+      });
+  }, [
+    hostConnected,
+    payload.activeDirectionId,
+    payload.projectId,
+    payload.selection.itemId,
+    payload.selection.nodeId,
+  ]);
 
   const effectiveItems = useMemo(() => {
     if (Object.keys(pickedOptionIds).length === 0) return payload.items;
@@ -400,6 +585,11 @@ function StudioCanvasApp() {
           normalized.projects.length > 0
             ? normalized
             : { ...normalized, projects: payload.projects };
+        liveProjectIdRef.current = null;
+        liveRequestSeqRef.current += 1;
+        setLiveFrameState(null);
+        setLiveReadyProjectId(null);
+        setLiveFrameNavigate(null);
         setPayload(next);
         setSelection(next.selection);
         setLocalComments([]);
@@ -429,19 +619,95 @@ function StudioCanvasApp() {
     }
   }, [isFullscreen]);
 
-  const handleOpenFullEditor = useCallback(async () => {
-    if (!payload.canvasUrl) return;
+  const fullEditorUrl = useMemo(
+    () => deriveFullEditorUrl(payload.canvasUrl, liveFrame, payload.projectId),
+    [liveFrame, payload.canvasUrl, payload.projectId],
+  );
+
+  const openExternalUrl = useCallback(async (url: string) => {
     const app = appRef.current;
-    if (!app) return;
-    try {
-      const result = await app.openLink({ url: payload.canvasUrl });
-      if (result.isError) {
-        setStatus({ text: "Host blocked opening external editor link", tone: "error" });
+    if (app && app.getHostCapabilities()) {
+      try {
+        const result = await app.openLink({ url });
+        if (result.isError) {
+          setStatus({ text: "Host blocked opening external editor link", tone: "error" });
+        }
+        return;
+      } catch {
+        setStatus({ text: "Could not open external editor link", tone: "error" });
+        return;
       }
-    } catch {
-      setStatus({ text: "Could not open external editor link", tone: "error" });
     }
-  }, [payload.canvasUrl]);
+    if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  }, []);
+
+  const handleOpenFullEditor = useCallback(async () => {
+    if (!fullEditorUrl) return;
+    await openExternalUrl(fullEditorUrl);
+  }, [fullEditorUrl, openExternalUrl]);
+
+  const handleLiveFrameReady = useCallback(() => {
+    setLiveReadyProjectId(payload.projectId);
+    setStatus(null);
+  }, [payload.projectId]);
+
+  const handleLiveFrameFallback = useCallback(() => {
+    setLiveFrameState(null);
+    setLiveReadyProjectId(null);
+  }, []);
+
+  const handleLiveFrameSelectionChange = useCallback(
+    async ({
+      activeItemId,
+      selectedNodeId,
+    }: {
+      activeItemId: string | null;
+      selectedNodeId: string | null;
+    }) => {
+      setSelection({ itemId: activeItemId, nodeId: selectedNodeId });
+      const app = appRef.current;
+      const projectId = payload.projectId;
+      if (!app || !projectId) return;
+      if (!app.getHostCapabilities()?.updateModelContext) return;
+      try {
+        const contextText = !activeItemId
+          ? `Selection cleared on Studio OS canvas (project ${projectId}).`
+          : selectedNodeId
+            ? `Selected node ${selectedNodeId} inside ${activeItemId} on Studio OS canvas (project ${projectId}).`
+            : `Selected item ${activeItemId} on Studio OS canvas (project ${projectId}).`;
+        await app.updateModelContext({
+          content: [{ type: "text", text: contextText }],
+        });
+      } catch {
+        // Ignore if host rejects model context updates
+      }
+    },
+    [payload.projectId],
+  );
+
+  const handleLiveFrameOptionPicked = useCallback(async (pick: LiveFrameOptionPick) => {
+    const app = appRef.current;
+    if (!app || !app.getHostCapabilities()?.message) return;
+    const summary =
+      pick.label && pick.title
+        ? `${pick.label} (${pick.title})`
+        : pick.title || pick.label || pick.optionId;
+    try {
+      await app.sendMessage({
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: `I picked brainstorm option ${summary} for direction ${pick.directionId}.`,
+          },
+        ],
+      });
+    } catch {
+      // Ignore if message capability is unavailable
+    }
+  }, []);
 
   return (
     <div
@@ -453,11 +719,12 @@ function StudioCanvasApp() {
         projects={payload.projects}
         currentProjectId={payload.projectId}
         isSwitchingProject={isSwitchingProject}
+        isLiveCanvasActive={isLiveFrameReady}
         zoom={zoom}
         mode={mode}
         isFullscreen={isFullscreen}
         canToggleFullscreen={canToggleFullscreen}
-        canvasUrl={payload.canvasUrl}
+        canvasUrl={fullEditorUrl}
         onSelectProject={(nextId) => void handleSelectProject(nextId)}
         onModeChange={setMode}
         onFitView={() => fitPayloadInView(payload)}
@@ -474,6 +741,15 @@ function StudioCanvasApp() {
         pan={pan}
         zoom={zoom}
         stageRef={stageRef}
+        liveFrame={liveFrame}
+        liveFrameTheme={hostTheme}
+        liveFrameNavigate={
+          liveFrameNavigate &&
+          payload.projectId &&
+          liveFrameNavigate.projectId === payload.projectId
+            ? liveFrameNavigate
+            : null
+        }
         isSubmittingAnnotation={isSubmittingAnnotation}
         pickingOptionId={pickingOptionId}
         onPanZoomChange={(nextPan, nextZoom) => {
@@ -486,6 +762,11 @@ function StudioCanvasApp() {
         onCommitSketch={handleCommitSketch}
         onCommitComment={handleCommitComment}
         onExitOverlayMode={() => setMode("select")}
+        onLiveFrameReady={handleLiveFrameReady}
+        onLiveFrameFallback={handleLiveFrameFallback}
+        onLiveFrameSelectionChange={(sel) => void handleLiveFrameSelectionChange(sel)}
+        onLiveFrameOptionPicked={(pick) => void handleLiveFrameOptionPicked(pick)}
+        onLiveFrameOpenExternal={(url) => void openExternalUrl(url)}
       />
 
       {status && (

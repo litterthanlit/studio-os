@@ -23,6 +23,7 @@ type JsonRecord = Record<string, unknown>;
 export type McpAppToolHelpers<TContext> = {
   callStudioApi: <T>(context: TContext, path: string, body: unknown) => Promise<T>;
   resolveProjectId: (context: TContext, projectId?: string | null) => string;
+  resourceOrigin?: string;
   withContext: <T>(
     extra: { authInfo?: AuthInfo },
     fn: (context: TContext) => Promise<T>,
@@ -57,15 +58,37 @@ export const STUDIO_CANVAS_OPEN_UI_META = {
   },
 } as const;
 
-export const STUDIO_CANVAS_RESOURCE_META = {
-  ui: {
-    csp: {
-      connectDomains: [] as string[],
-      resourceDomains: [] as string[],
+function normalizeFrameOrigin(origin: string): string | null {
+  const trimmed = origin.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function studioCanvasResourceMeta(origin: string) {
+  const normalizedOrigin = normalizeFrameOrigin(origin);
+  return {
+    ui: {
+      csp: {
+        connectDomains: [] as string[],
+        resourceDomains: [] as string[],
+        frameDomains: normalizedOrigin ? [normalizedOrigin] : ([] as string[]),
+      },
+      prefersBorder: true,
     },
-    prefersBorder: true,
-  },
-} as const;
+  };
+}
 
 const OPEN_DIRECTION_STATUSES = new Set([
   "pending",
@@ -686,7 +709,8 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
   server: McpServer,
   helpers: McpAppToolHelpers<TContext>,
 ): void {
-  const { callStudioApi, resolveProjectId, withContext } = helpers;
+  const { callStudioApi, resolveProjectId, withContext, resourceOrigin } = helpers;
+  const resourceMeta = studioCanvasResourceMeta(resourceOrigin ?? "https://studio-os.io");
 
   // Mock McpServer objects in older proof scripts only implement `registerTool`.
   if (typeof server.registerResource === "function") {
@@ -698,7 +722,7 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
         description:
           "Interactive Studio OS canvas UI for visual brainstorming, DesignNode inspection, and redline annotations.",
         mimeType: STUDIO_CANVAS_APP_MIME_TYPE,
-        _meta: STUDIO_CANVAS_RESOURCE_META,
+        _meta: resourceMeta,
       },
       async () => ({
         contents: [
@@ -706,12 +730,67 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
             uri: STUDIO_CANVAS_APP_URI,
             mimeType: STUDIO_CANVAS_APP_MIME_TYPE,
             text: STUDIO_CANVAS_APP_HTML,
-            _meta: STUDIO_CANVAS_RESOURCE_META,
+            _meta: resourceMeta,
           },
         ],
       }),
     );
   }
+
+  server.registerTool(
+    "app_create_embed_ticket",
+    {
+      description:
+        "App-only tool invoked by the Studio OS Canvas MCP App to mint a short-lived, single-use embed session ticket for /embed/canvas.",
+      inputSchema: {
+        projectId: z.string().min(1),
+        itemId: z.string().optional(),
+        nodeId: z.string().optional(),
+        directionId: z.string().optional(),
+      },
+      _meta: {
+        ui: {
+          visibility: ["app"],
+        },
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, async (context) => {
+        const projectId = resolveProjectId(context, args.projectId);
+        const session = await callStudioApi<{
+          ticket: string | null;
+          expiresAt: number | null;
+          embedUrl: string;
+          projectSlug?: string;
+          devBypass?: boolean;
+        }>(context, "/api/embed/session", {
+          projectId,
+          hostKind: "mcp-app",
+          ...(args.itemId ? { itemId: args.itemId } : {}),
+          ...(args.nodeId ? { nodeId: args.nodeId } : {}),
+          ...(args.directionId ? { directionId: args.directionId } : {}),
+        });
+        let embedUrl = session.embedUrl;
+        if (session.projectSlug && embedUrl) {
+          try {
+            const parsed = new URL(embedUrl);
+            if (parsed.pathname === "/embed/canvas") {
+              parsed.searchParams.set("project", session.projectSlug);
+              embedUrl = parsed.toString();
+            }
+          } catch {
+            // Keep original embedUrl if parsing fails
+          }
+        }
+        return {
+          ticket: session.ticket,
+          expiresAt: session.expiresAt,
+          embedUrl,
+          ...(session.projectSlug ? { projectSlug: session.projectSlug } : {}),
+          ...(session.devBypass ? { devBypass: true } : {}),
+        };
+      }),
+  );
 
   server.registerTool(
     "app_pick_brainstorm_option",

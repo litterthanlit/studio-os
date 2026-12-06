@@ -5,6 +5,7 @@ export type ToolbarProps = {
   projects?: CanvasProjectSummary[];
   currentProjectId?: string | null;
   isSwitchingProject?: boolean;
+  isLiveCanvasActive?: boolean;
   zoom: number;
   mode: ToolMode;
   isFullscreen: boolean;
@@ -80,25 +81,12 @@ function FullscreenIcon({ active }: { active: boolean }) {
   );
 }
 
-function ExternalIcon() {
-  return (
-    <svg width="11" height="11" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-      <path
-        d="M8.5 2.5H11.5V5.5M11.3 2.7L6.2 7.8M6.5 3.5H3.5C2.95 3.5 2.5 3.95 2.5 4.5V10.5C2.5 11.05 2.95 11.5 3.5 11.5H9.5C10.05 11.5 10.5 11.05 10.5 10.5V7.5"
-        stroke="currentColor"
-        strokeWidth="1.35"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 export function Toolbar({
   projectName,
   projects = [],
   currentProjectId = null,
   isSwitchingProject = false,
+  isLiveCanvasActive = false,
   zoom,
   mode,
   isFullscreen,
@@ -149,55 +137,63 @@ export function Toolbar({
             {projectName}
           </span>
         )}
-        <span className="sos-sep" aria-hidden="true">
-          ·
-        </span>
-        <button
-          type="button"
-          className="sos-zoom-btn"
-          onClick={onFitView}
-          title="Fit all items in view"
-          aria-label={`Zoom ${zoomPercent}, click to fit canvas`}
-        >
-          {zoomPercent}
-        </button>
+        {!isLiveCanvasActive && (
+          <>
+            <span className="sos-sep" aria-hidden="true">
+              ·
+            </span>
+            <button
+              type="button"
+              className="sos-zoom-btn"
+              onClick={onFitView}
+              title="Fit all items in view"
+              aria-label={`Zoom ${zoomPercent}, click to fit canvas`}
+            >
+              {zoomPercent}
+            </button>
+          </>
+        )}
       </div>
 
       <div className="sos-toolbar-group">
-        <div className="sos-segmented" role="group" aria-label="Canvas tool mode">
-          <button
-            type="button"
-            className="sos-seg-btn"
-            data-active={mode === "select" ? "true" : "false"}
-            aria-pressed={mode === "select"}
-            onClick={() => onModeChange("select")}
-          >
-            <SelectIcon />
-            <span>Select</span>
-          </button>
-          <button
-            type="button"
-            className="sos-seg-btn"
-            data-active={mode === "comment" ? "true" : "false"}
-            aria-pressed={mode === "comment"}
-            onClick={() => onModeChange("comment")}
-          >
-            <CommentIcon />
-            <span>Comment</span>
-          </button>
-          <button
-            type="button"
-            className="sos-seg-btn"
-            data-active={mode === "sketch" ? "true" : "false"}
-            aria-pressed={mode === "sketch"}
-            onClick={() => onModeChange("sketch")}
-          >
-            <SketchIcon />
-            <span>Sketch</span>
-          </button>
-        </div>
+        {!isLiveCanvasActive && (
+          <>
+            <div className="sos-segmented" role="group" aria-label="Canvas tool mode">
+              <button
+                type="button"
+                className="sos-seg-btn"
+                data-active={mode === "select" ? "true" : "false"}
+                aria-pressed={mode === "select"}
+                onClick={() => onModeChange("select")}
+              >
+                <SelectIcon />
+                <span>Select</span>
+              </button>
+              <button
+                type="button"
+                className="sos-seg-btn"
+                data-active={mode === "comment" ? "true" : "false"}
+                aria-pressed={mode === "comment"}
+                onClick={() => onModeChange("comment")}
+              >
+                <CommentIcon />
+                <span>Comment</span>
+              </button>
+              <button
+                type="button"
+                className="sos-seg-btn"
+                data-active={mode === "sketch" ? "true" : "false"}
+                aria-pressed={mode === "sketch"}
+                onClick={() => onModeChange("sketch")}
+              >
+                <SketchIcon />
+                <span>Sketch</span>
+              </button>
+            </div>
 
-        <span className="sos-vbar" aria-hidden="true" />
+            <span className="sos-vbar" aria-hidden="true" />
+          </>
+        )}
 
         {canToggleFullscreen && (
           <button
@@ -219,8 +215,7 @@ export function Toolbar({
           onClick={onOpenFullEditor}
           title={canvasUrl ? "Open full editor in browser" : "Editor URL unavailable"}
         >
-          <span>Open full editor</span>
-          <ExternalIcon />
+          <span>Open full editor ↗</span>
         </button>
       </div>
     </header>

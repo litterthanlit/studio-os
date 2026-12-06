@@ -77,16 +77,15 @@ export async function POST(req: NextRequest) {
   }
 
   const origin = canonicalOriginFromRequest(req);
-  const embedUrl = buildEmbedCanvasUrl(origin, {
-    projectId,
-    hostKind,
-    itemId,
-    nodeId,
-    directionId,
-  });
-
   const userId = auth.actingUserId ?? auth.userId;
   if (auth.devBypass && !userId) {
+    const embedUrl = buildEmbedCanvasUrl(origin, {
+      projectId,
+      hostKind,
+      itemId,
+      nodeId,
+      directionId,
+    });
     return NextResponse.json(
       {
         ticket: null,
@@ -108,7 +107,7 @@ export async function POST(req: NextRequest) {
   try {
     const ticket = generateEmbedTicket();
     const ticketHash = await hashEmbedTicket(ticket);
-    const { expiresAt } = await client.mutation(api.embedSessions.mintTicket, {
+    const { expiresAt, projectSlug } = await client.mutation(api.embedSessions.mintTicket, {
       serviceSecret,
       userId: userId as Id<"users">,
       projectId: auth.projectId!,
@@ -116,11 +115,26 @@ export async function POST(req: NextRequest) {
       hostKind,
     });
 
+    // The canvas editor resolves `?project=` via `api.projects.getBySlug`.
+    // Keep the Convex projectId for ticket authorization, and put the canonical slug in
+    // the MCP App iframe URL so `/embed/canvas` loads the authorized project instead of
+    // an empty slug lookup.
+    const embedUrlProject =
+      hostKind === "mcp-app" && projectSlug ? projectSlug : projectId;
+    const embedUrl = buildEmbedCanvasUrl(origin, {
+      projectId: embedUrlProject,
+      hostKind,
+      itemId,
+      nodeId,
+      directionId,
+    });
+
     return NextResponse.json(
       {
         ticket,
         expiresAt,
         projectId,
+        ...(projectSlug ? { projectSlug } : {}),
         embedUrl,
       },
       { headers: { "Cache-Control": "no-store" } },

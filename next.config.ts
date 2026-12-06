@@ -64,7 +64,9 @@ const nextConfig: NextConfig = {
       "https://*.cursor.sh",
       "https://*.antigravity.google",
       "https://claude.ai",
+      "https://*.claudemcpcontent.com",
       "https://chatgpt.com",
+      "https://*.web-sandbox.oaiusercontent.com",
       ...(isProd ? [] : ["http://localhost:*", "http://127.0.0.1:*"]),
     ].join(" ");
 

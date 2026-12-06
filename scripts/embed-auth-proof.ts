@@ -497,6 +497,29 @@ async function testSessionApiRoute() {
   assert.ok(oauthBody.ticket.startsWith("sos_et_"));
   assert.ok(!oauthBody.embedUrl.includes(oauthBody.ticket));
 
+  // MCP App embed session authorizes via Convex projectId but puts canonical slug in embedUrl
+  const mcpAppRes = await POST(
+    sessionRequest(
+      { projectId: alice.projectId, hostKind: "mcp-app", itemId: "ab-pricing" },
+      { Authorization: `Bearer ${oauthToken}` },
+    ),
+  );
+  assert.equal(mcpAppRes.status, 200);
+  const mcpAppBody = await mcpAppRes.json();
+  assert.equal(mcpAppBody.projectId, alice.projectId);
+  assert.equal(mcpAppBody.projectSlug, "alice-project");
+  assert.ok(mcpAppBody.ticket.startsWith("sos_et_"));
+  assert.ok(!mcpAppBody.embedUrl.includes(mcpAppBody.ticket));
+  const parsedMcpEmbedUrl = new URL(mcpAppBody.embedUrl);
+  assert.equal(parsedMcpEmbedUrl.pathname, "/embed/canvas");
+  assert.equal(
+    parsedMcpEmbedUrl.searchParams.get("project"),
+    "alice-project",
+    "mcp-app embedUrl must use canonical project slug for getBySlug",
+  );
+  assert.equal(parsedMcpEmbedUrl.searchParams.get("host"), "mcp-app");
+  assert.equal(parsedMcpEmbedUrl.searchParams.get("item"), "ab-pricing");
+
   // Rate limit 429 response
   forceRateLimited = true;
   try {

@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useNotifyEmbedOptionPicked } from "@/lib/embed/embed-bridge-context";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import {
   canQueueAgentDirection,
@@ -175,6 +176,7 @@ export function BrainstormPanel({
   onClose,
 }: BrainstormPanelProps) {
   const { state, dispatch, agentPresence } = useCanvas();
+  const notifyEmbedOptionPicked = useNotifyEmbedOptionPicked();
   const { convexProjectId } = useProjectDesignState(projectId);
   const { items, selection } = state;
   const agentDirections = React.useMemo(
@@ -439,8 +441,26 @@ export function BrainstormPanel({
         optionId,
         ...(optionMessageId ? { optionMessageId } : {}),
       });
+      if (notifyEmbedOptionPicked) {
+        const dir = agentDirections.find((d) => d.id === directionId);
+        const msgOpts =
+          optionMessageId && dir?.messages
+            ? dir.messages.find((m) => m.id === optionMessageId)?.options
+            : undefined;
+        const pickedOpt =
+          msgOpts?.find((o) => o.id === optionId) ??
+          dir?.messages
+            ?.flatMap((m) => m.options ?? [])
+            .find((o) => o.id === optionId);
+        notifyEmbedOptionPicked({
+          directionId,
+          optionId,
+          ...(pickedOpt?.label ? { label: pickedOpt.label } : {}),
+          ...(pickedOpt?.title ? { title: pickedOpt.title } : {}),
+        });
+      }
     },
-    [dispatch],
+    [agentDirections, dispatch, notifyEmbedOptionPicked],
   );
 
   const handleCleanupUnpicked = React.useCallback(() => {

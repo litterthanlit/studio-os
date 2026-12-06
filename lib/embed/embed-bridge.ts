@@ -29,9 +29,24 @@ export type EmbedChildToHostMessage =
       type: "studio-os:embed-ready";
       projectId?: string;
     }
+  | {
+      type: "studio-os:canvas-ready";
+      projectId?: string;
+    }
+  | {
+      type: "studio-os:embed-error";
+      error?: string;
+    }
   | ({
       type: "studio-os:selection-changed";
     } & EmbedSelectionSnapshot)
+  | {
+      type: "studio-os:option-picked";
+      directionId: string;
+      optionId: string;
+      label?: string;
+      title?: string;
+    }
   | {
       type: "studio-os:open-external";
       url: string;
@@ -75,6 +90,8 @@ const ALLOWED_HTTPS_SUBDOMAIN_PARENTS = [
   "vscode-cdn.net",
   "cursor.sh",
   "antigravity.google",
+  "claudemcpcontent.com",
+  "web-sandbox.oaiusercontent.com",
 ] as const;
 
 const VSCODE_WEBVIEW_HOST_RE = /^[A-Za-z0-9._-]+$/;

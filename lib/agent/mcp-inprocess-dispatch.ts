@@ -4,6 +4,7 @@ export type StudioOsMcpDispatchInit = {
   method: string;
   headers: Record<string, string>;
   body?: string;
+  signal?: AbortSignal;
 };
 
 export type StudioOsMcpDispatch = (
@@ -61,10 +62,16 @@ export async function dispatchStudioAgentRoute(
     }
   }
 
+  const effectiveSignal = init.signal ?? sourceRequest?.signal;
+  if (effectiveSignal?.aborted) {
+    return NextResponse.json({ error: "Request cancelled" }, { status: 499 });
+  }
+
   const method = init.method.toUpperCase();
   const nextReq = new NextRequest(targetUrl, {
     method,
     headers,
+    ...(effectiveSignal ? { signal: effectiveSignal } : {}),
     ...(method !== "GET" && method !== "HEAD" && init.body !== undefined ? { body: init.body } : {}),
   });
 

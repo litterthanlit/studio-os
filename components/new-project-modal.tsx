@@ -154,7 +154,7 @@ function NewProjectModalInner({
     openCanvas: (projectId) => {
       if (!convexReady) onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
-      router.push(`/canvas?project=${encodeURIComponent(projectId)}`);
+      router.push(`/canvas?project=${encodeURIComponent(projectId)}&welcome=1`);
     },
   });
   // The setup view's phases (Which app?, progress, error) each move focus to the heading.

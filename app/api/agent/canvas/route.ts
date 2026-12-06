@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { writeCanvasWithRebase } from "@/lib/agent/canvas-write-rebase";
+import { isCanvasWriteAborted, writeCanvasWithRebase } from "@/lib/agent/canvas-write-rebase";
 import { resolveAgentDesignState } from "@/lib/agent/agent-design-state";
 import {
   agentConvexAuthFromResult,
@@ -254,6 +254,7 @@ export async function POST(req: NextRequest) {
           save: (payload) => agentSaveCanvas(convexAuth, { projectId: auth.projectId!, ...payload }),
           buildOperations: () => operations,
           pinnedRevision: typeof expectedRevision === "number" ? expectedRevision : undefined,
+          signal: req.signal,
         }),
         resolveProjectSlug(convexAuth, auth.projectId!),
       ]);
@@ -329,6 +330,9 @@ export async function POST(req: NextRequest) {
         ...(isSurgicalOnly ? {} : { summary: buildCanvasSummary(write.state) }),
       });
     } catch (error) {
+      if (isCanvasWriteAborted(error)) {
+        return NextResponse.json({ error: "Request cancelled" }, { status: 499 });
+      }
       const message = error instanceof Error ? error.message : "Failed to write canvas";
       const status = message.includes("CANVAS_REVISION_CONFLICT") ? 409 : 502;
       return NextResponse.json({ error: message }, { status });
@@ -364,6 +368,7 @@ export async function POST(req: NextRequest) {
           save: (payload) => agentSaveCanvas(convexAuth, { projectId: auth.projectId!, ...payload }),
           buildOperations: () => [op],
           pinnedRevision: typeof expectedRevision === "number" ? expectedRevision : undefined,
+          signal: req.signal,
         }),
         resolveProjectSlug(convexAuth, auth.projectId!),
       ]);
@@ -401,6 +406,9 @@ export async function POST(req: NextRequest) {
         canvasUrl,
       });
     } catch (error) {
+      if (isCanvasWriteAborted(error)) {
+        return NextResponse.json({ error: "Request cancelled" }, { status: 499 });
+      }
       const message = error instanceof Error ? error.message : "Failed to present visual options";
       const status = message.includes("CANVAS_REVISION_CONFLICT") ? 409 : 502;
       return NextResponse.json({ error: message }, { status });

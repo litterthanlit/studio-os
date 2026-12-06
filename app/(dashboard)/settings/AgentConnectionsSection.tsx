@@ -27,6 +27,7 @@ import {
   buildClaudeCodeOAuthAddCommand,
   buildCodexAddCommand,
   buildCodexMcpConfig,
+  buildCodexOAuthAddCommand,
   buildCursorMcpAddCommand,
   buildCursorMcpConfig,
   buildCursorOAuthAddCommand,
@@ -35,6 +36,7 @@ import {
   formatJsonSnippet,
 } from "@/lib/agent/mcp-config-snippets";
 import { AgentClientLogo, type AgentLogoId } from "@/app/canvas-v1/components/AgentClientLogos";
+import { summarizeAgentConnections } from "@/lib/agent/agent-connection-summary";
 import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
 import { cn } from "@/lib/utils";
 
@@ -56,11 +58,13 @@ function CopyBlock({
   hint,
   value,
   clientId,
+  connected,
 }: {
   label: string;
   hint: string;
   value: string;
   clientId?: AgentLogoId;
+  connected?: boolean;
 }) {
   const [copied, setCopied] = React.useState(false);
 
@@ -70,7 +74,7 @@ function CopyBlock({
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-text-primary">
             {clientId ? (
-              <AgentClientLogo clientId={clientId} size={13} className="shrink-0 text-text-primary" />
+              <AgentClientLogo clientId={clientId} size={13} connected={connected} className="shrink-0" />
             ) : null}
             <span className="truncate">{label}</span>
           </div>
@@ -161,6 +165,7 @@ export function AgentConnectionsSection() {
   const [activeClient, setActiveClient] = React.useState<ClientTab>("claude");
   const [showCursorManual, setShowCursorManual] = React.useState(false);
   const [showAntigravityAlt, setShowAntigravityAlt] = React.useState(false);
+  const [showTokenDisclosure, setShowTokenDisclosure] = React.useState(false);
   const [showTokenSnippets, setShowTokenSnippets] = React.useState(false);
   const [showIdeCard, setShowIdeCard] = React.useState(true);
 
@@ -183,6 +188,7 @@ export function AgentConnectionsSection() {
   const snippetToken = plaintext;
 
   const claudeOAuthCommand = buildClaudeCodeOAuthAddCommand(mcpUrl);
+  const codexOAuthCommand = buildCodexOAuthAddCommand(mcpUrl);
   const antigravityCliCommand = buildAntigravityCliAddCommand(mcpUrl);
   const antigravityOAuthCommand = buildAntigravityOAuthAddCommand(mcpUrl);
   const antigravityOAuthSnippet = formatJsonSnippet(buildAntigravityOAuthMcpConfig(mcpUrl));
@@ -201,6 +207,42 @@ export function AgentConnectionsSection() {
   const claudeSnippet = snippetToken ? formatJsonSnippet(buildClaudeCodeMcpConfig(mcpUrl, snippetToken)) : "";
   const codexAddCommand = snippetToken ? buildCodexAddCommand(mcpUrl, snippetToken) : "";
   const codexSnippet = snippetToken ? buildCodexMcpConfig(mcpUrl, snippetToken) : "";
+
+  // Include all active OAuth grants (account-wide and project-scoped) and only personal tokens
+  // that have actually been used by a client, so generating an unused token never lights up a logo.
+  const connectionSummary = React.useMemo(
+    () =>
+      currentUser
+        ? summarizeAgentConnections({
+            grants,
+            tokens: (tokens ?? []).filter(
+              (token: { lastUsedAt?: number }) => typeof token.lastUsedAt === "number",
+            ),
+            includeProjectScoped: true,
+            nowMs,
+          })
+        : null,
+    [currentUser, grants, tokens, nowMs],
+  );
+  const connectedNames = React.useMemo(
+    () => connectionSummary?.names ?? [],
+    [connectionSummary],
+  );
+  const isClientConnected = React.useCallback(
+    (id: ClientTab): boolean => {
+      switch (id) {
+        case "claude":
+          return connectedNames.some((n) => /claude/i.test(n));
+        case "cursor":
+          return connectedNames.some((n) => /cursor/i.test(n));
+        case "antigravity":
+          return connectedNames.some((n) => /antigravity/i.test(n));
+        case "codex":
+          return connectedNames.some((n) => /codex|openai/i.test(n));
+      }
+    },
+    [connectedNames],
+  );
 
   const ideProjectId =
     projectId || (projects?.length === 1 ? projects[0]._id : "") || "<projectId>";
@@ -295,9 +337,9 @@ export function AgentConnectionsSection() {
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4">
           <div className="min-w-0">
             <div className="text-[13.5px] font-medium text-text-primary">Quick connect</div>
-            <p className="mt-0.5 text-[12px] text-text-muted">
-              Claude Code, Cursor, and Antigravity connect with browser OAuth (no token required). Codex uses a personal access token.
-            </p>
+              <p className="mt-0.5 text-[12px] text-text-muted">
+                One link for every agent. Sign in through your browser with OAuth — no personal access token required.
+              </p>
           </div>
           <span className="shrink-0 rounded-[4px] border border-border bg-bg-input px-2 py-0.5 font-mono text-[10.5px] text-text-muted">
             {mcpUrl}
@@ -330,7 +372,7 @@ export function AgentConnectionsSection() {
                     : "border-transparent text-text-muted hover:text-text-primary"
                 )}
               >
-                <AgentClientLogo clientId={tab.id} size={13} className="shrink-0" />
+                <AgentClientLogo clientId={tab.id} size={13} connected={isClientConnected(tab.id)} className="shrink-0" />
                 <span>{tab.label}</span>
               </button>
             );
@@ -342,6 +384,7 @@ export function AgentConnectionsSection() {
           <ClientTabPanel tabsId={tabsId} client="claude" activeClient={activeClient}>
             <CopyBlock
               clientId="claude"
+              connected={isClientConnected("claude")}
               label="Claude Code — browser sign-in"
               hint={CLAUDE_CODE_OAUTH_HINT}
               value={claudeOAuthCommand}
@@ -353,7 +396,7 @@ export function AgentConnectionsSection() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-text-primary">
-                    <AgentClientLogo clientId="cursor" size={14} className="shrink-0" />
+                    <AgentClientLogo clientId="cursor" size={14} connected={isClientConnected("cursor")} className="shrink-0" />
                     <span>Cursor — 1-click install</span>
                   </div>
                   <p className="mt-0.5 text-[11.5px] text-text-muted">
@@ -444,26 +487,24 @@ export function AgentConnectionsSection() {
           </ClientTabPanel>
 
           <ClientTabPanel tabsId={tabsId} client="codex" activeClient={activeClient}>
-            {snippetToken ? (
-              <div className="space-y-4">
+            <div className="space-y-4">
+              <CopyBlock
+                clientId="codex"
+                connected={isClientConnected("codex")}
+                label="Codex — browser sign-in"
+                hint="Run in terminal, then press Allow when Studio OS opens in your browser."
+                value={codexOAuthCommand}
+              />
+              {snippetToken ? (
                 <CopyBlock
                   clientId="codex"
-                  label="Codex — one-command setup"
-                  hint={`Updates [mcp_servers.studio-os] in ${CODEX_CONFIG_PATH} without overwriting existing TOML tables.`}
-                  value={codexAddCommand}
-                />
-                <CopyBlock
-                  clientId="codex"
+                  connected={isClientConnected("codex")}
                   label={`Codex — ${CODEX_CONFIG_PATH}`}
                   hint="Append or update [mcp_servers.studio-os] in ~/.codex/config.toml."
                   value={codexSnippet}
                 />
-              </div>
-            ) : (
-              <div className="rounded-[4px] border border-border bg-bg-secondary/40 px-3.5 py-3 text-[12px] text-text-secondary">
-                Codex requires a personal access token. Generate a token below to copy the ready-to-paste Codex setup command and config.
-              </div>
-            )}
+              ) : null}
+            </div>
           </ClientTabPanel>
 
           {snippetToken ? (
@@ -557,144 +598,6 @@ export function AgentConnectionsSection() {
           </div>
         ) : (
           <>
-            {/* Personal token creator */}
-            <div className="space-y-3 px-5 py-4">
-              <div className="flex items-center gap-2">
-                <KeyRound size={14} strokeWidth={1.6} className="shrink-0 text-accent" />
-                <div>
-                  <div className="text-[13px] font-medium text-text-primary">
-                    Personal access tokens
-                  </div>
-                  <p className="text-[11.5px] text-text-muted">
-                    Tokens are shown once and expire after 90 days. Binding to a project skips{" "}
-                    <code className="font-mono text-[10.5px]">projectId</code> on tool calls.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  placeholder="Token name"
-                  aria-label="Token name"
-                  className="min-w-[150px] flex-1 rounded-[4px] border border-border bg-bg-input px-3 py-1.5 text-[12.5px] text-text-primary outline-none transition-colors focus:border-border-hover focus:ring-2 focus:ring-accent-light/40"
-                />
-                <select
-                  value={projectId}
-                  onChange={(event) => setProjectId(event.target.value)}
-                  aria-label="Project scope"
-                  className="min-w-[170px] rounded-[4px] border border-border bg-bg-input px-3 py-1.5 text-[12.5px] text-text-primary outline-none transition-colors focus:border-border-hover focus:ring-2 focus:ring-accent-light/40"
-                >
-                  <option value="">All projects</option>
-                  {(projects ?? []).map((project: { _id: string; name: string; slug: string }) => (
-                    <option key={project._id} value={project._id}>
-                      {project.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => void handleCreate()}
-                  disabled={busy}
-                  className="shrink-0 rounded-[4px] bg-accent px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
-                >
-                  {busy ? "Generating…" : "Generate token"}
-                </button>
-              </div>
-
-              {error ? <p className="text-[12px] text-red-500">{error}</p> : null}
-
-              {plaintext ? (
-                <div className="space-y-2 rounded-[4px] border border-accent/40 bg-accent-subtle/40 p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12px] font-medium text-text-primary">
-                      New token — copy now (shown once)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await copyText(plaintext);
-                          setTokenCopied(true);
-                          window.setTimeout(() => setTokenCopied(false), 1400);
-                        } catch {
-                          setTokenCopied(false);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-[4px] border border-border bg-bg-input px-2 py-1 text-[11px] font-medium text-text-primary transition-colors hover:border-border-hover"
-                    >
-                      {tokenCopied ? <Check size={11} className="text-emerald-500" /> : <Copy size={11} />}
-                      <span>{tokenCopied ? "Copied" : "Copy"}</span>
-                    </button>
-                  </div>
-                  <pre className="overflow-x-auto rounded-[4px] border border-border bg-bg-input p-2.5 font-mono text-[11px] text-text-primary whitespace-pre">
-                    {plaintext}
-                  </pre>
-                  <p className="text-[11px] text-text-muted">
-                    Optional environment variable:{" "}
-                    <code className="font-mono text-[10.5px]">{STUDIO_OS_API_TOKEN_ENV}</code>
-                  </p>
-                </div>
-              ) : null}
-            </div>
-
-            {/* Active tokens list */}
-            <div className="px-5 py-4 space-y-2.5">
-              <div className="mono-kicker">Active tokens</div>
-              {(tokens ?? []).length === 0 ? (
-                <p className="text-[12px] text-text-muted">No personal tokens generated yet.</p>
-              ) : (
-                <ul className="divide-y divide-border rounded-[4px] border border-border bg-bg-input">
-                  {(tokens ?? []).map(
-                    (token: {
-                      _id: Id<"agentTokens">;
-                      name: string;
-                      prefix: string;
-                      projectId?: string;
-                      createdAt: number;
-                      lastUsedAt?: number;
-                      expiresAt?: number;
-                    }) => {
-                      const bound = (projects ?? []).find(
-                        (project: { _id: string }) => project._id === token.projectId
-                      );
-                      const expiryText =
-                        token.expiresAt == null
-                          ? " · No expiry"
-                          : token.expiresAt > nowMs
-                            ? ` · Expires ${new Date(token.expiresAt).toLocaleDateString()}`
-                            : ` · Expired ${new Date(token.expiresAt).toLocaleDateString()}`;
-                      return (
-                        <li
-                          key={token._id}
-                          className="flex items-center justify-between gap-3 px-3 py-2.5"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-[12.5px] font-medium text-text-primary">
-                              {token.name}
-                            </div>
-                            <div className="mt-0.5 font-mono text-[11px] text-text-muted">
-                              {token.prefix}…{bound ? ` · ${bound.name}` : " · all projects"}
-                              {expiryText}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleRevoke(token._id)}
-                            className="shrink-0 rounded-[4px] border border-border px-2.5 py-1 text-[11.5px] text-red-500 transition-colors hover:border-red-500/40 hover:bg-red-500/5 hover:text-red-600"
-                          >
-                            Revoke
-                          </button>
-                        </li>
-                      );
-                    }
-                  )}
-                </ul>
-              )}
-            </div>
-
             {/* Signed-in OAuth agents */}
             <div className="px-5 py-4 space-y-2.5">
               <div className="mono-kicker">Signed-in agents</div>
@@ -745,6 +648,165 @@ export function AgentConnectionsSection() {
                   )}
                 </ul>
               )}
+            </div>
+
+            {/* Personal access tokens under "Use a token instead" disclosure */}
+            <div className="px-5 py-4 space-y-3">
+              <button
+                type="button"
+                onClick={() => setShowTokenDisclosure((prev) => !prev)}
+                aria-expanded={showTokenDisclosure}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 text-left"
+              >
+                <div className="flex items-center gap-2">
+                  <KeyRound size={14} strokeWidth={1.6} className="shrink-0 text-accent" />
+                  <div>
+                    <div className="text-[13px] font-medium text-text-primary">
+                      Use a token instead
+                    </div>
+                    <p className="text-[11.5px] text-text-muted">
+                      Personal access tokens for headless or CI environments{(tokens ?? []).length > 0 ? ` · ${(tokens ?? []).length} active` : ""}.
+                    </p>
+                  </div>
+                </div>
+                <ChevronDown
+                  size={14}
+                  className={cn(
+                    "shrink-0 text-text-muted transition-transform duration-150",
+                    showTokenDisclosure && "rotate-180",
+                  )}
+                />
+              </button>
+
+              {showTokenDisclosure ? (
+                <div className="space-y-4 border-t border-border pt-3">
+                  <p className="text-[11.5px] text-text-muted">
+                    Tokens are shown once and expire after 90 days. Binding to a project skips{" "}
+                    <code className="font-mono text-[10.5px]">projectId</code> on tool calls.
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(event) => setName(event.target.value)}
+                      placeholder="Token name"
+                      aria-label="Token name"
+                      className="min-w-[150px] flex-1 rounded-[4px] border border-border bg-bg-input px-3 py-1.5 text-[12.5px] text-text-primary outline-none transition-colors focus:border-border-hover focus:ring-2 focus:ring-accent-light/40"
+                    />
+                    <select
+                      value={projectId}
+                      onChange={(event) => setProjectId(event.target.value)}
+                      aria-label="Project scope"
+                      className="min-w-[170px] rounded-[4px] border border-border bg-bg-input px-3 py-1.5 text-[12.5px] text-text-primary outline-none transition-colors focus:border-border-hover focus:ring-2 focus:ring-accent-light/40"
+                    >
+                      <option value="">All projects</option>
+                      {(projects ?? []).map((project: { _id: string; name: string; slug: string }) => (
+                        <option key={project._id} value={project._id}>
+                          {project.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void handleCreate()}
+                      disabled={busy}
+                      className="shrink-0 rounded-[4px] bg-accent px-3 py-1.5 text-[12px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+                    >
+                      {busy ? "Generating…" : "Generate token"}
+                    </button>
+                  </div>
+
+                  {error ? <p className="text-[12px] text-red-500">{error}</p> : null}
+
+                  {plaintext ? (
+                    <div className="space-y-2 rounded-[4px] border border-accent/40 bg-accent-subtle/40 p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12px] font-medium text-text-primary">
+                          New token — copy now (shown once)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await copyText(plaintext);
+                              setTokenCopied(true);
+                              window.setTimeout(() => setTokenCopied(false), 1400);
+                            } catch {
+                              setTokenCopied(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-[4px] border border-border bg-bg-input px-2 py-1 text-[11px] font-medium text-text-primary transition-colors hover:border-border-hover"
+                        >
+                          {tokenCopied ? <Check size={11} className="text-emerald-500" /> : <Copy size={11} />}
+                          <span>{tokenCopied ? "Copied" : "Copy"}</span>
+                        </button>
+                      </div>
+                      <pre className="overflow-x-auto rounded-[4px] border border-border bg-bg-input p-2.5 font-mono text-[11px] text-text-primary whitespace-pre">
+                        {plaintext}
+                      </pre>
+                      <p className="text-[11px] text-text-muted">
+                        Optional environment variable:{" "}
+                        <code className="font-mono text-[10.5px]">{STUDIO_OS_API_TOKEN_ENV}</code>
+                      </p>
+                    </div>
+                  ) : null}
+
+                  <div className="space-y-2.5">
+                    <div className="mono-kicker">Active tokens</div>
+                    {(tokens ?? []).length === 0 ? (
+                      <p className="text-[12px] text-text-muted">No personal tokens generated yet.</p>
+                    ) : (
+                      <ul className="divide-y divide-border rounded-[4px] border border-border bg-bg-input">
+                        {(tokens ?? []).map(
+                          (token: {
+                            _id: Id<"agentTokens">;
+                            name: string;
+                            prefix: string;
+                            projectId?: string;
+                            createdAt: number;
+                            lastUsedAt?: number;
+                            expiresAt?: number;
+                          }) => {
+                            const bound = (projects ?? []).find(
+                              (project: { _id: string }) => project._id === token.projectId
+                            );
+                            const expiryText =
+                              token.expiresAt == null
+                                ? " · No expiry"
+                                : token.expiresAt > nowMs
+                                  ? ` · Expires ${new Date(token.expiresAt).toLocaleDateString()}`
+                                  : ` · Expired ${new Date(token.expiresAt).toLocaleDateString()}`;
+                            return (
+                              <li
+                                key={token._id}
+                                className="flex items-center justify-between gap-3 px-3 py-2.5"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-[12.5px] font-medium text-text-primary">
+                                    {token.name}
+                                  </div>
+                                  <div className="mt-0.5 font-mono text-[11px] text-text-muted">
+                                    {token.prefix}…{bound ? ` · ${bound.name}` : " · all projects"}
+                                    {expiryText}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRevoke(token._id)}
+                                  className="shrink-0 rounded-[4px] border border-border px-2.5 py-1 text-[11.5px] text-red-500 transition-colors hover:border-red-500/40 hover:bg-red-500/5 hover:text-red-600"
+                                >
+                                  Revoke
+                                </button>
+                              </li>
+                            );
+                          }
+                        )}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              ) : null}
             </div>
           </>
         )}

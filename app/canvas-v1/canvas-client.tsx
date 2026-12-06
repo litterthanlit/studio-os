@@ -10,12 +10,14 @@ export function UnifiedCanvasPage({
   initialFocusItemId,
   initialFocusNodeId,
   initialFocusDirectionId,
+  initialOpenClaude,
   embedConfig,
 }: {
   projectId: string;
   initialFocusItemId?: string | null;
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
+  initialOpenClaude?: boolean;
   embedConfig?: CanvasEmbedConfig;
 }) {
   return (
@@ -27,6 +29,7 @@ export function UnifiedCanvasPage({
           initialFocusItemId={initialFocusItemId}
           initialFocusNodeId={initialFocusNodeId}
           initialFocusDirectionId={initialFocusDirectionId}
+          initialOpenClaude={initialOpenClaude}
           embedConfig={embedConfig}
         />
       </div>

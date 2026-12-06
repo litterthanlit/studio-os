@@ -315,7 +315,7 @@ export function GradientEditor({
         >
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 rounded-[3px]"
+            className="pointer-events-none absolute inset-0 rounded-[4px]"
             style={{ backgroundImage: previewCSS }}
           />
           {stops.map((stop, idx) => (

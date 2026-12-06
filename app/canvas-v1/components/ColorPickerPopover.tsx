@@ -882,9 +882,8 @@ export function ColorPickerPopover({
             left: position?.left ?? VIEWPORT_PADDING,
             width: POPOVER_WIDTH,
             maxHeight: `calc(100vh - ${VIEWPORT_PADDING * 2}px)`,
-            boxShadow: "var(--float-shadow, var(--shadow-lg))",
           }}
-          className="z-[100] overflow-y-auto overflow-x-hidden rounded-[6px] border border-[var(--inspector-control-border,var(--border))] bg-[var(--card-bg)] p-3 text-[var(--text-primary)]"
+          className="z-[100] overflow-y-auto overflow-x-hidden surface-float rounded-panel p-3 text-[var(--text-primary)]"
           onMouseDown={(e) => e.stopPropagation()}
         >
           {/* ── 0. Paint Mode Tabs (Solid | Gradient [| Shader]) ───────── */}
@@ -1310,7 +1309,7 @@ export function ColorPickerPopover({
                 >
                   <div
                     aria-hidden
-                    className="pointer-events-none absolute inset-0 rounded-[3px]"
+                    className="pointer-events-none absolute inset-0 rounded-[4px]"
                     style={{ backgroundImage: rampBackground }}
                   />
                   {activeStops.map((stop, idx) => {
@@ -1457,7 +1456,7 @@ export function ColorPickerPopover({
                         onClick={() => handleSelectStop(idx)}
                         aria-label={`Select stop ${idx + 1}`}
                         title={`Stop ${idx + 1} (${stop.position}%)`}
-                        className={`relative h-4 w-4 shrink-0 cursor-pointer overflow-hidden rounded-[3px] border transition-transform ${
+                        className={`relative h-4 w-4 shrink-0 cursor-pointer overflow-hidden rounded-[4px] border transition-transform ${
                           isSelected
                             ? "border-[var(--accent)] ring-1 ring-[var(--accent)]"
                             : "border-[var(--inspector-control-border,var(--border))] opacity-80 hover:opacity-100"

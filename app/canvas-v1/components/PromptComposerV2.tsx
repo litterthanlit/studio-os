@@ -1517,7 +1517,7 @@ export function PromptComposerV2({
           dispatch({ type: "SET_PROMPT", value: "Tighten spacing" });
           textareaRef.current?.focus();
         }}
-        className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+        className="h-[22px] cursor-pointer rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
       >
         Tighten spacing
       </button>
@@ -1528,7 +1528,7 @@ export function PromptComposerV2({
           dispatch({ type: "SET_PROMPT", value: "More editorial" });
           textareaRef.current?.focus();
         }}
-        className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+        className="h-[22px] cursor-pointer rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
       >
         More editorial
       </button>
@@ -1543,7 +1543,7 @@ export function PromptComposerV2({
             textareaRef.current?.focus();
           }
         }}
-        className="h-[22px] cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+        className="h-[22px] cursor-pointer rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
       >
         Restyle
       </button>
@@ -1640,7 +1640,7 @@ export function PromptComposerV2({
                 onClick={onClose}
                 title="Close Direction (Esc)"
                 aria-label="Close Direction"
-                className="flex h-[22px] cursor-pointer items-center rounded-[3px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                className="flex h-[22px] cursor-pointer items-center rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
               >
                 Esc
               </button>
@@ -1753,7 +1753,7 @@ export function PromptComposerV2({
                       dispatch({ type: "SET_PROMPT", value: mode.prompt });
                       textareaRef.current?.focus();
                     }}
-                    className="h-5 cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                    className="h-5 cursor-pointer rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
                   >
                     {mode.label}
                   </button>
@@ -1885,7 +1885,7 @@ export function PromptComposerV2({
                       dispatch({ type: "SET_PROMPT", value: mode.prompt });
                       textareaRef.current?.focus();
                     }}
-                    className="h-5 cursor-pointer rounded-[3px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 text-[10px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] disabled:opacity-40"
+                    className="h-5 cursor-pointer rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 text-[10px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] disabled:opacity-40"
                   >
                     {mode.label}
                   </button>
@@ -1921,7 +1921,7 @@ export function PromptComposerV2({
                 )}
                 {unresolvedComments.length > 0 && (
                   <span
-                    className="inline-flex shrink-0 items-center gap-1 rounded-[5px] bg-[var(--accent-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-text)]"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-[4px] bg-[var(--accent-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent-text)]"
                     title="Unresolved canvas comments are included in the Direction prompt"
                   >
                     {unresolvedComments.length} comment{unresolvedComments.length === 1 ? "" : "s"}

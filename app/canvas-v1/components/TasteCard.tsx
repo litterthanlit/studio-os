@@ -159,7 +159,7 @@ export function TasteCard({
           {colors.slice(0, 6).map((color, i) => (
             <div
               key={i}
-              className="h-3.5 w-3.5 shrink-0 rounded-[3px] border border-[var(--inspector-border)]"
+              className="h-3.5 w-3.5 shrink-0 rounded-[2px] border border-[var(--inspector-border)]"
               style={{ backgroundColor: color }}
               title={color}
             />

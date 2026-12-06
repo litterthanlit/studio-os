@@ -635,8 +635,8 @@ export function HomeClient() {
                                 style={boxStyle}
                                 className="absolute flex flex-col justify-center gap-[2px] rounded-[2px] px-[3%]"
                               >
-                                <div className="h-[2px] w-4/5 rounded-[1px] bg-text-muted/45" />
-                                <div className="h-[2px] w-1/2 rounded-[1px] bg-text-muted/25" />
+                                <div className="h-[2px] w-4/5 rounded-[2px] bg-text-muted/45" />
+                                <div className="h-[2px] w-1/2 rounded-[2px] bg-text-muted/25" />
                               </div>
                             );
                           }
@@ -645,33 +645,33 @@ export function HomeClient() {
                             <div
                               key={rect.id}
                               style={boxStyle}
-                              className={`absolute overflow-hidden rounded-[3px] border border-border shadow-[0_1px_2px_rgba(0,0,0,0.06)] ${
+                              className={`absolute overflow-hidden rounded-[4px] border border-border shadow-[0_1px_2px_rgba(0,0,0,0.06)] ${
                                 rect.fill ? "" : "bg-card-bg"
                               }`}
                             >
                               {rect.kind === "artboard" || rect.hasChildren ? (
                                 <div className="flex h-full w-full flex-col gap-[8%] p-[9%]">
                                   <div
-                                    className="h-[10%] min-h-[2px] w-2/5 rounded-[1px]"
+                                    className="h-[10%] min-h-[2px] w-2/5 rounded-[2px]"
                                     style={{
                                       backgroundColor: "rgba(128, 128, 128, 0.24)",
                                     }}
                                   />
                                   <div
-                                    className="h-[18%] min-h-[3px] w-full rounded-[1px]"
+                                    className="h-[18%] min-h-[3px] w-full rounded-[2px]"
                                     style={{
                                       backgroundColor: "rgba(128, 128, 128, 0.14)",
                                     }}
                                   />
                                   <div className="grid flex-1 grid-cols-2 gap-[8%]">
                                     <div
-                                      className="rounded-[1px]"
+                                      className="rounded-[2px]"
                                       style={{
                                         backgroundColor: "rgba(128, 128, 128, 0.12)",
                                       }}
                                     />
                                     <div
-                                      className="rounded-[1px]"
+                                      className="rounded-[2px]"
                                       style={{
                                         backgroundColor: "rgba(128, 128, 128, 0.12)",
                                       }}

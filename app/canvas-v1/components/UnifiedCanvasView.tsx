@@ -2586,10 +2586,9 @@ export function UnifiedCanvasView({
         aria-label="Direction & Taste Prompt"
         aria-hidden={!promptDrawerOpen}
         className={cn(
-          "absolute bottom-[70px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[10px] border border-[var(--dock-border)] bg-[var(--dock-bg)] transition-colors focus-within:border-[var(--accent)]",
+          "absolute bottom-[70px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden surface-float rounded-panel transition-colors focus-within:border-[var(--accent)]",
           !promptDrawerOpen && "hidden"
         )}
-        style={{ boxShadow: "var(--dock-shadow)" }}
         onKeyDown={handlePromptDrawerKeyDown}
       >
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -2623,10 +2622,9 @@ export function UnifiedCanvasView({
           aria-live="polite"
           data-brainstorm-arrival-banner="true"
           className={cn(
-            "pointer-events-auto absolute left-1/2 z-40 flex w-max max-w-[min(520px,calc(100%-24px))] -translate-x-1/2 items-center gap-2.5 rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] px-3 py-1.5 text-[11.5px] leading-[1.4] text-[var(--text-primary)]",
+            "pointer-events-auto absolute left-1/2 z-40 flex w-max max-w-[min(520px,calc(100%-24px))] -translate-x-1/2 items-center gap-2.5 surface-float rounded-panel px-3 py-1.5 text-[11.5px] leading-[1.4] text-[var(--text-primary)]",
             activeTool === "sketch" ? "bottom-[114px]" : "bottom-[70px]",
           )}
-          style={{ boxShadow: "var(--island-shadow, var(--float-shadow))" }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#4B57DB]" aria-hidden="true" />
@@ -2655,7 +2653,7 @@ export function UnifiedCanvasView({
             type="button"
             onClick={() => setLiveOptionsBanner(null)}
             aria-label="Dismiss visual options notification"
-            className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
+            className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
           >
             <X size={13} strokeWidth={1.5} />
           </button>

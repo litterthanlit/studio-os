@@ -52,8 +52,7 @@ export function SketchSubBar({
       data-sketch-subbar="true"
       role="toolbar"
       aria-label="Sketch options"
-      className="absolute bottom-[70px] left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-1.5 rounded-[8px] border border-[var(--dock-border)] bg-[var(--dock-bg)] px-1.5"
-      style={{ boxShadow: "var(--dock-shadow)" }}
+      className="absolute bottom-[70px] left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-1.5 surface-float rounded-panel px-1.5"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
@@ -121,7 +120,7 @@ export function SketchSubBar({
               )}
             >
               <span
-                className="block size-3.5 rounded-[3px] border border-black/15 dark:border-white/20"
+                className="block size-3.5 rounded-[2px] border border-black/15 dark:border-white/20"
                 style={{ backgroundColor: resolvedColor }}
               />
             </button>

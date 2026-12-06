@@ -176,6 +176,7 @@
 
   --accent: #4B57DB;
   --accent-hover: #3D49C7;
+  --accent-text: #4B57DB;
   --accent-light: #D1E4FC;
   --accent-subtle: #EDF1FE;
   --accent-rgb: 75, 87, 219;
@@ -189,7 +190,7 @@
   --card-bg: #FFFFFF;
   --card-border: #E5E5E0;
 
-  --section-label: #A0A0A0;
+  --section-label: #6B6B6B;
   --section-dot: #A0A0A0;
 
   --ascii-color: rgba(75, 87, 219, 0.03);
@@ -222,7 +223,8 @@
   --success: #1F7A4D;
   --warning: #9A5B00;
   --error: #B3261E;
-  --destructive: #EF4444;
+  /* One red: destructive aliases error. */
+  --destructive: var(--error);
 
   /* Surfaces (lib/design/tokens.ts). Blur is allowed only in the float material. */
   --surface-float-bg: rgba(255, 255, 255, 0.72);
@@ -266,6 +268,7 @@ html[data-theme="light"] {
 
   --accent: #4B57DB;
   --accent-hover: #3D49C7;
+  --accent-text: #4B57DB;
   --accent-light: #D1E4FC;
   --accent-subtle: #EDF1FE;
   --accent-rgb: 75, 87, 219;
@@ -279,7 +282,7 @@ html[data-theme="light"] {
   --card-bg: #FFFFFF;
   --card-border: #E5E5E0;
 
-  --section-label: #A0A0A0;
+  --section-label: #6B6B6B;
   --section-dot: #A0A0A0;
 
   --ascii-color: rgba(75, 87, 219, 0.03);
@@ -312,7 +315,16 @@ html[data-theme="light"] {
   --success: #1F7A4D;
   --warning: #9A5B00;
   --error: #B3261E;
-  --destructive: #EF4444;
+  /* One red: destructive aliases error. */
+  --destructive: var(--error);
+
+  --surface-float-bg: rgba(255, 255, 255, 0.72);
+  --surface-float-backdrop: blur(16px) saturate(1.4);
+  --surface-float-border: 1px solid rgba(0, 0, 0, 0.07);
+  --surface-float-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.08);
+  --surface-overlay-bg: #FFFFFF;
+  --surface-overlay-border: 1px solid rgba(0, 0, 0, 0.07);
+  --surface-overlay-shadow: 0 2px 4px rgba(0, 0, 0, 0.04), 0 16px 40px rgba(0, 0, 0, 0.12);
 
   --canvas-workspace: #FAFAF8;
   --canvas-workspace-dot: rgba(0, 0, 0, 0.045);
@@ -331,7 +343,7 @@ html[data-theme="light"] {
   --text-primary: #F5F5F5;
   --text-secondary: #C8C8C8;
   --text-tertiary: #B8B8B8;
-  --text-muted: #8A8A8A;
+  --text-muted: #9A9A9A;
   --text-placeholder: #6B6B6B;
 
   --border: #2A2A2A;
@@ -343,6 +355,7 @@ html[data-theme="light"] {
 
   --accent: #4B57DB;
   --accent-hover: #5B67EB;
+  --accent-text: #ACB5FF;
   --accent-light: rgba(75, 87, 219, 0.35);
   --accent-subtle: rgba(75, 87, 219, 0.18);
   --accent-rgb: 75, 87, 219;
@@ -356,7 +369,7 @@ html[data-theme="light"] {
   --card-bg: #1C1C1C;
   --card-border: #2A2A2A;
 
-  --section-label: #8A8A8A;
+  --section-label: #9A9A9A;
   --section-dot: #8A8A8A;
 
   --ascii-color: rgba(75, 87, 219, 0.06);
@@ -386,7 +399,18 @@ html[data-theme="light"] {
   --shadow-glow: 0 0 0 1px var(--accent), 0 0 10px rgba(75, 87, 219, 0.3);
 
   --success: #22C55E;
-  --destructive: #F87171;
+  --warning: #E9B84F;
+  --error: #F4A7A2;
+  --destructive: var(--error);
+
+  /* Surfaces: float is translucent, overlay is solid. */
+  --surface-float-bg: rgba(28, 28, 32, 0.72);
+  --surface-float-backdrop: blur(16px) saturate(1.4);
+  --surface-float-border: 1px solid rgba(255, 255, 255, 0.08);
+  --surface-float-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.4);
+  --surface-overlay-bg: #1C1C1F;
+  --surface-overlay-border: 1px solid rgba(255, 255, 255, 0.08);
+  --surface-overlay-shadow: 0 2px 4px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.6);
 
   /* Dark workspace — void behind frames (artboards stay light inside) */
   --canvas-workspace: #10101a;
@@ -456,10 +480,10 @@ body:has(.editor-shell)::after {
   --inspector-shadow: none;
   --text-primary: #F0F0F2;
   --text-secondary: #B4B4C0;
-  --text-tertiary: #9393A0;
-  --text-muted: #9393A0;
+  --text-tertiary: #9E9EAB;
+  --text-muted: #9E9EAB;
   --text-placeholder: #5E5E6A;
-  --section-label: #9393A0;
+  --section-label: #9E9EAB;
   --bg-primary: #121215;
   --bg-secondary: #18181C;
   --bg-tertiary: #1E1E24;
@@ -478,6 +502,17 @@ body:has(.editor-shell)::after {
   --dock-shadow: 0 14px 34px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.09);
   --float-shadow: 0 14px 36px rgba(0, 0, 0, 0.50), 0 2px 6px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --artboard-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 24px 64px rgba(0, 0, 0, 0.58);
+  --success: #22C55E;
+  --warning: #E9B84F;
+  --error: #F4A7A2;
+  --destructive: var(--error);
+  --surface-float-bg: rgba(28, 28, 32, 0.72);
+  --surface-float-backdrop: blur(16px) saturate(1.4);
+  --surface-float-border: 1px solid rgba(255, 255, 255, 0.08);
+  --surface-float-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.4);
+  --surface-overlay-bg: #1C1C1F;
+  --surface-overlay-border: 1px solid rgba(255, 255, 255, 0.08);
+  --surface-overlay-shadow: 0 2px 4px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.6);
 }
 
 .editor-shell[data-editor-theme="light"] {
@@ -539,6 +574,17 @@ body:has(.editor-shell)::after {
   --dock-shadow: 0 10px 28px rgba(0, 0, 0, 0.09), 0 2px 5px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --float-shadow: 0 10px 28px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --artboard-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 20px 50px rgba(0, 0, 0, 0.08);
+  --success: #1F7A4D;
+  --warning: #9A5B00;
+  --error: #B3261E;
+  --destructive: var(--error);
+  --surface-float-bg: rgba(255, 255, 255, 0.72);
+  --surface-float-backdrop: blur(16px) saturate(1.4);
+  --surface-float-border: 1px solid rgba(0, 0, 0, 0.07);
+  --surface-float-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.08);
+  --surface-overlay-bg: #FFFFFF;
+  --surface-overlay-border: 1px solid rgba(0, 0, 0, 0.07);
+  --surface-overlay-shadow: 0 2px 4px rgba(0, 0, 0, 0.04), 0 16px 40px rgba(0, 0, 0, 0.12);
 }
 
 .editor-shell .editor-shell-canvas {
@@ -671,6 +717,7 @@ body:has(.editor-shell)::after {
 
   --color-accent:        var(--accent);
   --color-accent-hover:  var(--accent-hover);
+  --color-accent-text:   var(--accent-text);
   --color-accent-light:  var(--accent-light);
   --color-accent-subtle: var(--accent-subtle);
 
@@ -826,19 +873,6 @@ body::after {
     background-position: 0 0;
   }
 
-  .surface-panel {
-    position: relative;
-    overflow: hidden;
-    border: 1px solid var(--border-primary);
-    background: rgba(255, 255, 255, 0.92);
-    box-shadow: 0 16px 40px rgba(17, 17, 17, 0.04);
-    backdrop-filter: blur(16px);
-  }
-
-  .surface-panel-muted {
-    background: rgba(250, 250, 248, 0.92);
-  }
-
   .editorial-frame {
     border: 1px solid var(--border-primary);
     background:
@@ -864,7 +898,7 @@ body::after {
 
   .mono-kicker {
     font-family: var(--font-geist-mono);
-    font-size: 10px;
+    font-size: 11px;
     letter-spacing: 0.18em;
     text-transform: uppercase;
     color: var(--text-muted);

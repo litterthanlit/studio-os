@@ -275,8 +275,7 @@ export function InlineRichTextToolbar({
     >
       {/* Primary formatting bar */}
       <div
-        className="h-9 px-1.5 flex items-center gap-0.5 rounded-[8px] border border-[var(--dock-border)] bg-[var(--dock-bg)]"
-        style={{ boxShadow: "var(--pill-shadow)" }}
+        className="h-9 px-1.5 flex items-center gap-0.5 surface-float rounded-panel"
       >
         {MARK_BUTTONS.map(({ key, label, title, Icon }) => {
           const active = activeMarks[key];
@@ -369,8 +368,7 @@ export function InlineRichTextToolbar({
       {/* Color swatch & custom hex sub-popover */}
       {effectiveSubPopover === "color" && (
         <div
-          className="mt-1.5 flex flex-col gap-2 rounded-[8px] border border-[var(--dock-border)] bg-[var(--dock-bg)] p-2"
-          style={{ boxShadow: "var(--pill-shadow)" }}
+          className="mt-1.5 flex flex-col gap-2 surface-float rounded-panel p-2"
         >
           <div className="flex items-center gap-1.5">
             {COLOR_SWATCHES.map(({ hex, label }) => {
@@ -455,8 +453,7 @@ export function InlineRichTextToolbar({
       {/* Inline link URL sub-popover */}
       {effectiveSubPopover === "link" && (
         <div
-          className="mt-1.5 flex flex-col gap-1 rounded-[8px] border border-[var(--dock-border)] bg-[var(--dock-bg)] p-2"
-          style={{ boxShadow: "var(--pill-shadow)" }}
+          className="mt-1.5 flex flex-col gap-1 surface-float rounded-panel p-2"
         >
           <div className="flex items-center gap-1.5">
             <input

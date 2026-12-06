@@ -763,11 +763,14 @@ function topLevelCustomProperties(css: string, selectors: string[]): Map<string,
   return found;
 }
 
-function cssVarTokens(node: unknown, path = "designTokens"): { path: string; cssVar: string; value: string }[] {
+function cssVarTokens(
+  node: unknown,
+  path = "designTokens",
+): { path: string; cssVar: string; value: string; dark?: string }[] {
   if (typeof node !== "object" || node === null) return [];
-  const token = node as { cssVar?: unknown; value?: unknown };
+  const token = node as { cssVar?: unknown; value?: unknown; dark?: unknown };
   if (typeof token.cssVar === "string" && typeof token.value === "string") {
-    return [{ path, cssVar: token.cssVar, value: token.value }];
+    return [{ path, cssVar: token.cssVar, value: token.value, dark: typeof token.dark === "string" ? token.dark : undefined }];
   }
   return Object.entries(node).flatMap(([key, child]) => cssVarTokens(child, `${path}.${key}`));
 }
@@ -793,12 +796,88 @@ function testDesignTokensMatchCss() {
     }
   }
 
+  const darkDeclared = topLevelCustomProperties(readRel("app/globals.css"), ['[data-theme="dark"]']);
+  const darkTokens = tokens.filter((token) => token.dark !== undefined);
+  assert.ok(darkTokens.length >= 1, "expected dark token values in lib/design/tokens.ts");
+  for (const { path, cssVar, dark } of darkTokens) {
+    const values = darkDeclared.get(cssVar) ?? [];
+    assert.ok(values.length > 0, `${path} (${cssVar}) has a dark value but is not declared in the dark theme block`);
+    for (const cssValue of values) {
+      assert.equal(
+        normalize(cssValue),
+        normalize(dark ?? ""),
+        `${path} is ${dark} in dark in lib/design/tokens.ts but ${cssVar} is ${cssValue} in the dark theme block`,
+      );
+    }
+  }
+
+  for (const [label, selectors] of [
+    ["light", [":root", 'html[data-theme="light"]']],
+    ["dark", ['[data-theme="dark"]']],
+  ] as const) {
+    const blocks = topLevelCustomProperties(readRel("app/globals.css"), [...selectors]);
+    assert.deepEqual(
+      blocks.get("--destructive"),
+      blocks.get("--error")?.map(() => "var(--error)"),
+      `--destructive must alias --error in every ${label} block that declares --error`,
+    );
+  }
+
   const radiiPx = Object.values(designTokens.radius).map((token) => Number.parseFloat(token.value));
   assert.deepEqual(
     [...TOKEN_RADII_PX],
     radiiPx,
     "TOKEN_RADII_PX in scripts/eslint-plugin-studio-os.mjs must mirror designTokens.radius",
   );
+}
+
+function relativeLuminance(hex: string): number {
+  const channels = [1, 3, 5].map((i) => {
+    const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function testDarkTextContrast() {
+  const css = readRel("app/globals.css");
+  const dark = topLevelCustomProperties(css, ['[data-theme="dark"]', '.editor-shell[data-editor-theme="dark"]']);
+  const hex = (name: string) => (dark.get(name) ?? []).filter((v) => /^#[0-9a-f]{6}$/i.test(v.trim()));
+  const backgrounds = [...dark.keys()]
+    .filter((name) => /^--(bg-|surface|card-bg|topbar-bg|sidebar-bg|inspector-(bg|surface|control-bg)|canvas-workspace$)/.test(name))
+    .flatMap(hex);
+  assert.ok(backgrounds.length >= 10, `expected dark backgrounds in globals.css, got ${backgrounds.length}`);
+  for (const name of ["--text-muted", "--text-tertiary", "--section-label", "--warning", "--error", "--success", "--accent-text"]) {
+    for (const fg of hex(name)) {
+      for (const bg of backgrounds) {
+        const ratio = contrastRatio(fg.trim(), bg.trim());
+        assert.ok(ratio >= 4.5, `dark ${name} ${fg} is ${ratio.toFixed(2)}:1 on ${bg}; DESIGN.md requires 4.5:1`);
+      }
+    }
+  }
+
+  // Light editor inside a dark dashboard must declare its own light surface tokens so dialogs never inherit dark fills.
+  const lightEditor = topLevelCustomProperties(css, ['.editor-shell[data-editor-theme="light"]']);
+  const lightOverlayBg = (lightEditor.get("--surface-overlay-bg") ?? []).at(-1)?.trim();
+  const lightTextPrimary = (lightEditor.get("--text-primary") ?? []).at(-1)?.trim();
+  assert.ok(lightOverlayBg && /^#[0-9a-f]{6}$/i.test(lightOverlayBg), "light editor must declare --surface-overlay-bg");
+  assert.ok((lightEditor.get("--surface-float-bg") ?? []).length > 0, "light editor must declare --surface-float-bg");
+  assert.ok(lightTextPrimary && /^#[0-9a-f]{6}$/i.test(lightTextPrimary), "light editor must declare --text-primary");
+  const lightOverlayRatio = contrastRatio(lightTextPrimary, lightOverlayBg);
+  assert.ok(
+    lightOverlayRatio >= 4.5,
+    `light editor --text-primary ${lightTextPrimary} on --surface-overlay-bg ${lightOverlayBg} is ${lightOverlayRatio.toFixed(2)}:1; requires >= 4.5:1`,
+  );
+
+  // Onboarding text links must use text-accent-text (not low-contrast dark-mode text-accent).
+  const repoPickerSrc = readRel("components/new-project/RepoPicker.tsx");
+  assert.ok(repoPickerSrc.includes("text-accent-text"), "RepoPicker uses text-accent-text for dark-safe contrast");
+  assert.ok(!repoPickerSrc.includes("text-accent-hover"), "RepoPicker avoids dark-failing text-accent-hover");
 }
 
 function main() {
@@ -814,7 +893,8 @@ function main() {
   testNoDanglingDeletedDocLinks();
   testCursorPluginBundle();
   testDesignTokensMatchCss();
-  console.log("proof:repo-invariants passed (12/12)");
+  testDarkTextContrast();
+  console.log("proof:repo-invariants passed (13/13)");
 }
 
 main();

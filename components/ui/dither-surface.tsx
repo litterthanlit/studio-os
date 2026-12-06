@@ -11,7 +11,6 @@ type DitherSurfaceProps = React.HTMLAttributes<HTMLDivElement> & {
   patternVariant?: PatternVariant;
   patternTone?: PatternTone;
   patternDensity?: PatternDensity;
-  muted?: boolean;
 };
 
 export const DitherSurface = React.forwardRef<HTMLDivElement, DitherSurfaceProps>(
@@ -21,7 +20,6 @@ export const DitherSurface = React.forwardRef<HTMLDivElement, DitherSurfaceProps
       patternVariant = "grid",
       patternTone = "blue",
       patternDensity = "md",
-      muted = false,
       ...props
     },
     ref
@@ -29,8 +27,7 @@ export const DitherSurface = React.forwardRef<HTMLDivElement, DitherSurfaceProps
     <div
       ref={ref}
       className={cn(
-        "surface-panel surface-panel-dither",
-        muted && "surface-panel-muted",
+        "surface-float relative overflow-hidden",
         `pattern-${patternVariant}`,
         `tone-${patternTone}`,
         `density-${patternDensity}`,

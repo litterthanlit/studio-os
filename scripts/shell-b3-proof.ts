@@ -829,9 +829,8 @@ function proof5SourceRouteAndDeadCodeHygiene() {
 
   const dialogSrc = readSource("components/ui/dialog.tsx");
   assert.match(dialogSrc, /event\.key\s*===\s*["']Escape["']/);
-  assert.match(dialogSrc, /rounded-\[6px\]/);
-  assert.match(dialogSrc, /border-border/);
-  assert.match(dialogSrc, /bg-card-bg/);
+  assert.match(dialogSrc, /surface-overlay/);
+  assert.match(dialogSrc, /rounded-dialog/);
   assert.match(dialogSrc, /text-text-primary/);
   assert.match(dialogSrc, /text-text-secondary/);
   assert.doesNotMatch(dialogSrc, /\brounded-md\b/);

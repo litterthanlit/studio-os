@@ -198,7 +198,7 @@ export function FontPicker({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 10 }}
             transition={springs.snappy}
-            className="fixed inset-4 md:inset-auto md:left-1/2 md:top-1/2 md:-translate-x-1/2 md:-translate-y-1/2 z-50 md:w-[900px] md:max-h-[85vh] bg-[var(--bg-secondary)] border border-[var(--border-primary)] shadow-[var(--shadow-lg)] flex flex-col"
+            className="fixed inset-4 md:inset-auto md:left-1/2 md:top-1/2 md:-translate-x-1/2 md:-translate-y-1/2 z-50 md:w-[900px] md:max-h-[85vh] surface-overlay overflow-hidden flex flex-col"
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-[var(--border-primary)] px-6 py-4">

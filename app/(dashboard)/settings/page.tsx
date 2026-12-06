@@ -89,32 +89,32 @@ function ThemePreviewCards({
                 <div className="flex h-full w-full bg-[#FAFAF8] p-1.5 gap-1.5">
                   <div className="w-4 rounded-[2px] bg-[#EFEFEC]" />
                   <div className="flex-1 rounded-[2px] border border-[#EAEAE4] bg-[#FFFFFF] p-1.5 space-y-1">
-                    <div className="h-1.5 w-8 rounded-[1px] bg-[#4B57DB]" />
-                    <div className="h-1 w-11 rounded-[1px] bg-[#D8D8D2]" />
-                    <div className="h-1 w-7 rounded-[1px] bg-[#EAEAE4]" />
+                    <div className="h-1.5 w-8 rounded-[2px] bg-[#4B57DB]" />
+                    <div className="h-1 w-11 rounded-[2px] bg-[#D8D8D2]" />
+                    <div className="h-1 w-7 rounded-[2px] bg-[#EAEAE4]" />
                   </div>
                 </div>
               ) : opt === "dark" ? (
                 <div className="flex h-full w-full bg-[#111118] p-1.5 gap-1.5">
                   <div className="w-4 rounded-[2px] bg-[#1F1F25]" />
                   <div className="flex-1 rounded-[2px] border border-[#2A2A35] bg-[#1A1A22] p-1.5 space-y-1">
-                    <div className="h-1.5 w-8 rounded-[1px] bg-[#4B57DB]" />
-                    <div className="h-1 w-11 rounded-[1px] bg-[#3A3A48]" />
-                    <div className="h-1 w-7 rounded-[1px] bg-[#2C2C38]" />
+                    <div className="h-1.5 w-8 rounded-[2px] bg-[#4B57DB]" />
+                    <div className="h-1 w-11 rounded-[2px] bg-[#3A3A48]" />
+                    <div className="h-1 w-7 rounded-[2px] bg-[#2C2C38]" />
                   </div>
                 </div>
               ) : (
                 <div className="grid h-full w-full grid-cols-2">
                   <div className="flex bg-[#FAFAF8] p-1.5">
                     <div className="w-full rounded-[2px] border border-[#EAEAE4] bg-[#FFFFFF] p-1 space-y-1">
-                      <div className="h-1.5 w-5 rounded-[1px] bg-[#4B57DB]" />
-                      <div className="h-1 w-7 rounded-[1px] bg-[#D8D8D2]" />
+                      <div className="h-1.5 w-5 rounded-[2px] bg-[#4B57DB]" />
+                      <div className="h-1 w-7 rounded-[2px] bg-[#D8D8D2]" />
                     </div>
                   </div>
                   <div className="flex bg-[#111118] p-1.5">
                     <div className="w-full rounded-[2px] border border-[#2A2A35] bg-[#1A1A22] p-1 space-y-1">
-                      <div className="h-1.5 w-5 rounded-[1px] bg-[#4B57DB]" />
-                      <div className="h-1 w-7 rounded-[1px] bg-[#3A3A48]" />
+                      <div className="h-1.5 w-5 rounded-[2px] bg-[#4B57DB]" />
+                      <div className="h-1 w-7 rounded-[2px] bg-[#3A3A48]" />
                     </div>
                   </div>
                 </div>
@@ -163,7 +163,7 @@ function SegmentedThemeControl({
             onClick={() => onChange(opt)}
             aria-pressed={active}
             className={cn(
-              "rounded-[3px] px-3 py-1.5 text-[12px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30",
+              "rounded-[4px] px-3 py-1.5 text-[12px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30",
               active
                 ? "bg-accent font-medium text-white"
                 : "bg-transparent text-text-secondary hover:bg-surface-hover hover:text-text-primary"

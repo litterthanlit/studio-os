@@ -23,7 +23,7 @@ export function MeasurementLabel({ value, x, y, visible, label }: MeasurementLab
 
   return (
     <div
-      className="pointer-events-none fixed z-[10000] whitespace-nowrap rounded-[3px] bg-[#4B57DB] font-mono text-[10px] font-medium tabular-nums leading-none text-white select-none"
+      className="pointer-events-none fixed z-[10000] whitespace-nowrap rounded-[2px] bg-[#4B57DB] font-mono text-[10px] font-medium tabular-nums leading-none text-white select-none"
       style={{
         left: x + offsetX,
         top: y + offsetY,

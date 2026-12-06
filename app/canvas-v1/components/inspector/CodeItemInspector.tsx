@@ -201,7 +201,7 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
                     });
                   }}
                   className={cn(
-                    "cursor-pointer rounded-[3px] text-[11px] font-medium capitalize transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+                    "cursor-pointer rounded-[4px] text-[11px] font-medium capitalize transition-colors disabled:cursor-not-allowed disabled:opacity-40",
                     active
                       ? "bg-[var(--card-bg)] text-[var(--text-primary)]"
                       : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"

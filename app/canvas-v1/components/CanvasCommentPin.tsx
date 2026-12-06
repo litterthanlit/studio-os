@@ -138,7 +138,7 @@ export const CanvasCommentPin = React.memo(function CanvasCommentPin({
           onOpenChange(!isOpen);
         }}
         className={cn(
-          "flex size-7 cursor-pointer items-center justify-center rounded-t-full rounded-br-full rounded-bl-[3px] border text-[11px] font-semibold shadow-[0_6px_16px_rgba(0,0,0,0.36)] transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]",
+          "flex size-7 cursor-pointer items-center justify-center rounded-t-full rounded-br-full rounded-bl-[4px] border text-[11px] font-semibold shadow-[0_6px_16px_rgba(0,0,0,0.36)] transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]",
           item.resolved
             ? "border-white/30 bg-[#10B981] text-white"
             : isSelected || isOpen
@@ -164,8 +164,7 @@ export const CanvasCommentPin = React.memo(function CanvasCommentPin({
               onOpenChange(false);
             }
           }}
-          className="absolute top-0 left-9 z-50 w-[276px] rounded-[10px] border border-[var(--dock-border)] bg-[var(--dock-bg)] p-3 text-[12px] text-[var(--text-primary)]"
-          style={{ boxShadow: "var(--dock-shadow)" }}
+          className="absolute top-0 left-9 z-50 w-[276px] surface-float rounded-panel p-3 text-[12px] text-[var(--text-primary)]"
         >
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="font-mono text-[11px] text-[var(--text-muted)]">
@@ -179,7 +178,7 @@ export const CanvasCommentPin = React.memo(function CanvasCommentPin({
                   aria-label={item.resolved ? "Reopen comment" : "Resolve comment"}
                   onClick={handleToggleResolve}
                   className={cn(
-                    "flex size-6 cursor-pointer items-center justify-center rounded-[5px] transition-colors",
+                    "flex size-6 cursor-pointer items-center justify-center rounded-[4px] transition-colors",
                     item.resolved
                       ? "bg-[#10B981]/15 text-[#10B981]"
                       : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]",
@@ -193,7 +192,7 @@ export const CanvasCommentPin = React.memo(function CanvasCommentPin({
                 title="Delete comment"
                 aria-label="Delete comment"
                 onClick={handleDelete}
-                className="flex size-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[#EF4444]"
+                className="flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[#EF4444]"
               >
                 <Trash2 size={13} />
               </button>
@@ -207,7 +206,7 @@ export const CanvasCommentPin = React.memo(function CanvasCommentPin({
                   }
                   onOpenChange(false);
                 }}
-                className="flex size-6 cursor-pointer items-center justify-center rounded-[5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                className="flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
               >
                 <X size={13} />
               </button>

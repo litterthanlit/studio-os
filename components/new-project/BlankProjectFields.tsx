@@ -3,10 +3,10 @@
 import { ColorPicker } from "@/components/color-picker";
 import { cn } from "@/lib/utils";
 
-const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC] focus-visible:ring-offset-1";
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-light focus-visible:ring-offset-1";
 const INPUT =
-  "w-full rounded-[2px] border border-[#E5E5E0] bg-white px-3 py-2.5 text-[14px] text-[#1A1A1A] outline-none placeholder:text-[#6B6B6B] focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40";
-const LABEL = "mono-kicker text-[#6B6B6B]";
+  "w-full rounded-[2px] border border-border bg-surface px-3 py-2.5 text-[14px] text-text-primary outline-none placeholder:text-text-muted focus:border-border-active focus:ring-2 focus:ring-accent-light/40";
+const LABEL = "mono-kicker text-text-muted";
 
 /** Name, brief and accent fields of the blank-project form. The modal owns state and creation. */
 export function BlankProjectFields({
@@ -69,13 +69,13 @@ export function BlankProjectFields({
                 "h-6 w-6 rounded-[4px] transition-[box-shadow,opacity] duration-150",
                 FOCUS,
                 color.toUpperCase() === c.toUpperCase()
-                  ? "ring-2 ring-[#4B57DB] ring-offset-2"
+                  ? "ring-2 ring-accent ring-offset-2"
                   : "opacity-60 hover:opacity-100",
               )}
               style={{ backgroundColor: c }}
             />
           ))}
-          <div className="h-4 w-px bg-[#E5E5E0]" />
+          <div className="h-4 w-px bg-border" />
           <ColorPicker value={color} onChange={onColor} />
         </div>
       </div>

@@ -389,7 +389,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
                     exit={{ opacity: 0, y: 12 }}
                     transition={{ type: "spring", stiffness: 420, damping: 32, duration: 0.2 }}
                     onClick={(e) => e.stopPropagation()}
-                    className="w-full max-w-[600px] overflow-hidden rounded-[6px] border border-border bg-card-bg transition-colors duration-200"
+                    className="w-full max-w-[600px] overflow-hidden surface-overlay rounded-dialog transition-colors duration-200"
                     style={{
                       boxShadow:
                         "0 24px 64px rgba(0,0,0,0.28), 0 6px 20px rgba(0,0,0,0.14)",

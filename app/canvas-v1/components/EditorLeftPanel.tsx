@@ -119,10 +119,10 @@ function SourcesTab({
                     type="button"
                     onClick={() => dispatch({ type: "SELECT_ITEM", itemId: refItem.id })}
                     aria-current={selected || undefined}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[3px] bg-transparent p-0 text-left focus-visible:outline-none"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[4px] bg-transparent p-0 text-left focus-visible:outline-none"
                   >
                   {/* 28px swatch/thumb */}
-                  <div className="size-7 shrink-0 overflow-hidden rounded-[3px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)]">
+                  <div className="size-7 shrink-0 overflow-hidden rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={refItem.imageUrl}
@@ -156,7 +156,7 @@ function SourcesTab({
                       aria-pressed={isPrimary}
                       onClick={() => toggleWeight(refItem, "primary")}
                       className={cn(
-                        "flex size-[22px] cursor-pointer items-center justify-center rounded-[3px] transition-colors",
+                        "flex size-[22px] cursor-pointer items-center justify-center rounded-[4px] transition-colors",
                         isPrimary
                           ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                           : "text-[var(--text-muted)] opacity-55 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
@@ -175,7 +175,7 @@ function SourcesTab({
                       aria-pressed={isMuted}
                       onClick={() => toggleWeight(refItem, "muted")}
                       className={cn(
-                        "flex size-[22px] cursor-pointer items-center justify-center rounded-[3px] transition-colors",
+                        "flex size-[22px] cursor-pointer items-center justify-center rounded-[4px] transition-colors",
                         isMuted
                           ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
                           : "text-[var(--text-muted)] opacity-55 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
@@ -275,8 +275,8 @@ export function EditorLeftPanel({
 
   return (
     <aside
-      className="editor-left-panel absolute top-[68px] left-3 bottom-3 z-20 flex flex-col overflow-hidden rounded-[10px] border border-[var(--dock-border)] bg-[var(--sidebar-bg)]"
-      style={{ width: panelWidth, boxShadow: "var(--island-shadow)" }}
+      className="editor-left-panel absolute top-[68px] left-3 bottom-3 z-20 flex flex-col overflow-hidden surface-float rounded-panel"
+      style={{ width: panelWidth }}
     >
       <input
         ref={fileInputRef}

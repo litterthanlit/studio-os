@@ -424,7 +424,7 @@ export function ColorPickerPanel({
         left: position.left,
         zIndex: 9999,
       }}
-      className="w-[248px] space-y-3 rounded-[6px] border border-border bg-card-bg p-4 shadow-2xl"
+      className="w-[248px] space-y-3 surface-float rounded-panel p-4"
       role="dialog"
       aria-label="Color picker"
     >

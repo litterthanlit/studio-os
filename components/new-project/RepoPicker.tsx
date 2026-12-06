@@ -25,7 +25,7 @@ type GitHubStatus = {
 };
 
 const FOCUS_RING =
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC] focus-visible:ring-offset-1";
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-light focus-visible:ring-offset-1";
 
 function GitHubMark({ className }: { className?: string }) {
   return (
@@ -217,7 +217,7 @@ export function RepoPicker({
     listBody = (
       <EmptyArea>
         <span>Sign in to open your repos.</span>
-        <a href="/auth/login?next=/home" className={cn("font-medium text-[#4B57DB] hover:text-[#3D49C7]", FOCUS_RING)}>
+        <a href="/auth/login?next=/home" className={cn("font-medium text-accent-text hover:underline", FOCUS_RING)}>
           Sign in
         </a>
       </EmptyArea>
@@ -225,7 +225,7 @@ export function RepoPicker({
   } else if (userPending || (!status && !statusFailed) || (connected && reposLoading && repos.length === 0)) {
     listBody = (
       <EmptyArea>
-        <Loader2 size={16} strokeWidth={1.5} className="animate-spin text-[#4B57DB]" aria-hidden="true" />
+        <Loader2 size={16} strokeWidth={1.5} className="animate-spin text-accent" aria-hidden="true" />
         <span>Loading your repos…</span>
       </EmptyArea>
     );
@@ -237,7 +237,7 @@ export function RepoPicker({
           onClick={() => void connectGithub()}
           disabled={connecting}
           className={cn(
-            "inline-flex h-10 items-center gap-2 rounded-[4px] bg-[#4B57DB] px-4 text-[14px] font-medium text-white transition-colors hover:bg-[#3D49C7] disabled:opacity-60",
+            "inline-flex h-10 items-center gap-2 rounded-[4px] bg-accent px-4 text-[14px] font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-60",
             FOCUS_RING,
           )}
         >
@@ -248,7 +248,7 @@ export function RepoPicker({
           )}
           {connecting ? "Connecting to GitHub…" : "Continue with GitHub (read-only)"}
         </button>
-        <p className="max-w-[420px] text-[13px] leading-relaxed text-[#6B6B6B]">
+        <p className="max-w-[420px] text-[13px] leading-relaxed text-text-muted">
           Read-only: Studio OS never writes to your repository.
         </p>
       </div>
@@ -271,8 +271,8 @@ export function RepoPicker({
   }
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-white p-4">
-      <div className="mb-2 flex h-12 items-stretch rounded-[4px] border border-[#E5E5E0] bg-white transition-[border-color,box-shadow] focus-within:border-[#D1E4FC] focus-within:ring-2 focus-within:ring-[#D1E4FC]/40">
+    <div className="flex flex-col gap-1.5 rounded-[6px] border-[0.5px] border-border-subtle bg-surface p-4">
+      <div className="mb-2 flex h-12 items-stretch rounded-[4px] border border-border bg-surface transition-[border-color,box-shadow] focus-within:border-border-active focus-within:ring-2 focus-within:ring-accent-light/40">
         {connected && accounts.length > 0 ? (
           <div
             className="relative flex"
@@ -290,21 +290,21 @@ export function RepoPicker({
               aria-expanded={accountMenuOpen}
               onClick={() => setAccountMenuOpen((v) => !v)}
               className={cn(
-                "flex h-full items-center gap-2 rounded-l-[4px] border-r border-[#EFEFEC] px-3.5 text-[14px] font-medium text-[#1A1A1A] hover:bg-[#FAFAF8]",
+                "flex h-full items-center gap-2 rounded-l-[4px] border-r border-border-subtle px-3.5 text-[14px] font-medium text-text-primary hover:bg-surface-hover",
                 FOCUS_RING,
               )}
             >
-              <span aria-hidden="true" className="flex h-[22px] w-[22px] items-center justify-center rounded-[4px] bg-[#1A1A1A] text-[11px] text-white">
+              <span aria-hidden="true" className="flex h-[22px] w-[22px] items-center justify-center rounded-[4px] bg-text-primary text-[11px] text-bg-primary">
                 {accountLabel.charAt(0).toUpperCase()}
               </span>
               <span className="max-w-[160px] truncate">{accountLabel}</span>
-              <ChevronDown size={16} strokeWidth={1.5} className="text-[#6B6B6B]" aria-hidden="true" />
+              <ChevronDown size={16} strokeWidth={1.5} className="text-text-muted" aria-hidden="true" />
             </button>
             {accountMenuOpen ? (
               <div
                 role="menu"
                 aria-label="GitHub accounts"
-                className="absolute left-0 top-[calc(100%+6px)] z-10 flex min-w-[220px] flex-col rounded-[4px] border border-[#E5E5E0] bg-white py-1 shadow-[0_2px_8px_rgba(0,0,0,0.06)]"
+                className="absolute left-0 top-[calc(100%+6px)] z-10 flex min-w-[220px] flex-col surface-overlay rounded-dialog py-1"
               >
                 {(accounts.length > 1 ? [null, ...accounts] : accounts).map((login) => (
                   <button
@@ -317,12 +317,12 @@ export function RepoPicker({
                       setAccountMenuOpen(false);
                       inputRef.current?.focus();
                     }}
-                    className={cn("px-3 py-2 text-left text-[13px] text-[#1A1A1A] hover:bg-[#F5F5F0]", FOCUS_RING)}
+                    className={cn("px-3 py-2 text-left text-[13px] text-text-primary hover:bg-surface-hover", FOCUS_RING)}
                   >
                     {login ?? "All accounts"}
                   </button>
                 ))}
-                <div className="my-1 border-t-[0.5px] border-[#EFEFEC]" />
+                <div className="my-1 border-t-[0.5px] border-border-subtle" />
                 <button
                   type="button"
                   role="menuitem"
@@ -330,7 +330,7 @@ export function RepoPicker({
                     setAccountMenuOpen(false);
                     void connectGithub();
                   }}
-                  className={cn("px-3 py-2 text-left text-[13px] text-[#4B57DB] hover:bg-[#F5F5F0]", FOCUS_RING)}
+                  className={cn("px-3 py-2 text-left text-[13px] text-accent-text hover:bg-surface-hover", FOCUS_RING)}
                 >
                   Add a GitHub account
                 </button>
@@ -339,7 +339,7 @@ export function RepoPicker({
           </div>
         ) : null}
         <label htmlFor="repo-picker-query" className="flex flex-1 cursor-text items-center gap-2 px-3.5">
-          <Search size={16} strokeWidth={1.5} className="shrink-0 text-[#6B6B6B]" aria-hidden="true" />
+          <Search size={16} strokeWidth={1.5} className="shrink-0 text-text-muted" aria-hidden="true" />
           <span className="sr-only">Search your repos, or paste any GitHub URL</span>
           <input
             ref={inputRef}
@@ -356,10 +356,10 @@ export function RepoPicker({
             }}
             onKeyDown={onInputKeyDown}
             placeholder="Search your repos, or paste any GitHub URL"
-            className="min-w-0 flex-1 bg-transparent text-[14px] text-[#1A1A1A] outline-none placeholder:text-[#6B6B6B]"
+            className="min-w-0 flex-1 bg-transparent text-[14px] text-text-primary outline-none placeholder:text-text-muted"
           />
         </label>
-        <span aria-hidden="true" className="flex items-center px-3.5 font-mono text-[11px] text-[#6B6B6B]">
+        <span aria-hidden="true" className="flex items-center px-3.5 font-mono text-[11px] text-text-muted">
           ↵
         </span>
       </div>
@@ -385,8 +385,8 @@ export function RepoPicker({
                   className={cn(
                     "group flex w-full items-center gap-3.5 rounded-[4px] border p-2.5 text-left transition-colors",
                     flagged
-                      ? "border-[#D1E4FC] bg-[#EDF1FE]"
-                      : "border-transparent hover:border-[#E5E5E0] hover:bg-[#FAFAF8] focus-visible:border-[#E5E5E0] focus-visible:bg-[#FAFAF8]",
+                      ? "border-border-active bg-accent-subtle"
+                      : "border-transparent hover:border-border hover:bg-surface-hover focus-visible:border-border focus-visible:bg-surface-hover",
                     FOCUS_RING,
                   )}
                 >
@@ -394,27 +394,27 @@ export function RepoPicker({
                     aria-hidden="true"
                     className={cn(
                       "flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] border text-[12px] font-semibold",
-                      flagged ? "border-[#E5E5E0] bg-white text-[#1A1A1A]" : "border-[#EFEFEC] bg-[#F5F5F0] text-[#6B6B6B]",
+                      flagged ? "border-border bg-surface text-text-primary" : "border-border-subtle bg-surface-hover text-text-muted",
                     )}
                   >
                     {(row.kind === "public" ? row.fullName.split("/")[1] ?? "" : row.repo.name).charAt(0).toUpperCase()}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
                     <span className="flex min-w-0 items-center gap-2">
-                      <span className="truncate text-[15px] font-medium text-[#1A1A1A]">{name}</span>
+                      <span className="truncate text-[15px] font-medium text-text-primary">{name}</span>
                       {row.kind === "installed" && row.repo.private ? (
                         <>
-                          <Lock size={14} strokeWidth={1.5} className="shrink-0 text-[#6B6B6B]" aria-hidden="true" />
+                          <Lock size={14} strokeWidth={1.5} className="shrink-0 text-text-muted" aria-hidden="true" />
                           <span className="sr-only">Private</span>
                         </>
                       ) : null}
                       {flagged ? (
-                        <span className="shrink-0 rounded-[2px] border border-[#D1E4FC] bg-white px-1.5 py-0.5 text-[12px] text-[#3D49C7]">
+                        <span className="shrink-0 rounded-[2px] border border-border-active bg-surface px-1.5 py-0.5 text-[12px] text-accent-text">
                           Looks like your app
                         </span>
                       ) : null}
                     </span>
-                    <span className="truncate text-[13px] text-[#6B6B6B]">
+                    <span className="truncate text-[13px] text-text-muted">
                       {row.kind === "public" ? "Public repo from URL" : row.repo.meta}
                     </span>
                   </span>
@@ -423,8 +423,8 @@ export function RepoPicker({
                     className={cn(
                       "flex h-9 shrink-0 items-center rounded-[4px] px-4 text-[13px] font-medium transition-colors",
                       flagged || row.kind === "public"
-                        ? "bg-[#4B57DB] text-white group-hover:bg-[#3D49C7]"
-                        : "border border-[#E5E5E0] bg-white text-[#1A1A1A] group-hover:border-[#4B57DB]",
+                        ? "bg-accent text-white group-hover:bg-accent-hover"
+                        : "border border-border bg-surface text-text-primary group-hover:border-accent",
                     )}
                   >
                     {flagged ? "Start designing" : "Start"}
@@ -437,18 +437,18 @@ export function RepoPicker({
       )}
 
       {connectError ? (
-        <p role="alert" className="px-2.5 text-[13px] text-[#1A1A1A]">
+        <p role="alert" className="px-2.5 text-[13px] text-text-primary">
           {connectError}
         </p>
       ) : null}
 
       {notice ? (
-        <p role="status" className="px-2.5 text-[13px] text-[#6B6B6B]">
+        <p role="status" className="px-2.5 text-[13px] text-text-muted">
           {notice}
         </p>
       ) : null}
 
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t-[0.5px] border-[#EFEFEC] px-2.5 pb-0.5 pt-3.5 text-[13px] text-[#6B6B6B]">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t-[0.5px] border-border-subtle px-2.5 pb-0.5 pt-3.5 text-[13px] text-text-muted">
         {status?.configured ? (
           <span>
             Missing a repo?{" "}
@@ -456,7 +456,7 @@ export function RepoPicker({
               type="button"
               onClick={() => void connectGithub()}
               disabled={connecting}
-              className={cn(footerLink, "text-[#4B57DB] hover:text-[#3D49C7] disabled:opacity-60")}
+              className={cn(footerLink, "text-accent-text hover:underline disabled:opacity-60")}
             >
               Adjust GitHub access →
             </button>
@@ -465,11 +465,11 @@ export function RepoPicker({
           <span />
         )}
         <span>
-          <button type="button" onClick={onStartBlank} className={cn(footerLink, "text-[#6B6B6B] hover:text-[#1A1A1A]")}>
+          <button type="button" onClick={onStartBlank} className={cn(footerLink, "text-text-muted hover:text-text-primary")}>
             Start blank
           </button>
           {" · "}
-          <button type="button" onClick={onUploadFolder} className={cn(footerLink, "text-[#6B6B6B] hover:text-[#1A1A1A]")}>
+          <button type="button" onClick={onUploadFolder} className={cn(footerLink, "text-text-muted hover:text-text-primary")}>
             Upload a folder
           </button>
         </span>
@@ -480,7 +480,7 @@ export function RepoPicker({
 
 function EmptyArea({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-center gap-2 px-4 py-10 text-[13px] text-[#6B6B6B]" role="status">
+    <div className="flex items-center justify-center gap-2 px-4 py-10 text-[13px] text-text-muted" role="status">
       {children}
     </div>
   );

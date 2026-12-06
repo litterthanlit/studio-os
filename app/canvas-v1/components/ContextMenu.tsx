@@ -139,9 +139,8 @@ export function ContextMenu({
         left: clampedPosition.x,
         top: clampedPosition.y,
         zIndex: 50,
-        boxShadow: "var(--float-shadow)",
       }}
-      className="min-w-[192px] max-w-[240px] rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] p-1"
+      className="min-w-[192px] max-w-[240px] surface-overlay rounded-dialog p-1"
     >
       {textNode ? (
         <button

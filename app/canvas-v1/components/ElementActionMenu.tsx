@@ -112,9 +112,8 @@ export function ElementActionMenu({
         top: pos.top,
         left: pos.left,
         zIndex: 50,
-        boxShadow: "var(--float-shadow)",
       }}
-      className="min-w-[172px] max-w-[220px] rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] p-1"
+      className="min-w-[172px] max-w-[220px] surface-overlay rounded-dialog p-1"
     >
       {isMediaNode && (
         <button type="button" role="menuitem" className={rowClass} onClick={onReplaceImage}>

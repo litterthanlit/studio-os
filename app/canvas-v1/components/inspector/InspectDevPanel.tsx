@@ -89,7 +89,7 @@ function CopyButton({ label, text }: { label: string; text: string }) {
     <button
       type="button"
       onClick={() => void handleCopy()}
-      className="flex h-6 cursor-pointer items-center gap-1 rounded-[5px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
+      className="flex h-6 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
     >
       {copied ? <Check size={11} className="text-[#10B981]" /> : <Copy size={11} />}
       <span>{copied ? "Copied" : label}</span>
@@ -187,7 +187,7 @@ export function InspectDevPanel({
         <button
           type="button"
           onClick={onExit}
-          className="flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/15"
+          className="flex h-6 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent)]/15"
         >
           <X size={11} />
           <span>Exit</span>
@@ -207,7 +207,7 @@ export function InspectDevPanel({
               <div className="mb-1">{padding.top}</div>
               <div className="flex items-center justify-between gap-1.5">
                 <span className="w-6">{padding.left}</span>
-                <div className="flex-1 rounded-[5px] border border-[var(--accent)]/45 bg-[var(--accent-subtle)] px-2 py-2 font-medium text-[var(--text-primary)]">
+                <div className="flex-1 rounded-[4px] border border-[var(--accent)]/45 bg-[var(--accent-subtle)] px-2 py-2 font-medium text-[var(--text-primary)]">
                   {Math.round(resolvedWidth)} × {Math.round(resolvedHeight)}
                 </div>
                 <span className="w-6">{padding.right}</span>
@@ -227,7 +227,7 @@ export function InspectDevPanel({
                     type="button"
                     title="Click to copy value"
                     onClick={() => void navigator.clipboard?.writeText(chip.value)}
-                    className="flex h-6 cursor-pointer items-center gap-1.5 rounded-[5px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 font-mono text-[10.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
+                    className="flex h-6 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 font-mono text-[10.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
                   >
                     {chip.swatch && (
                       <span

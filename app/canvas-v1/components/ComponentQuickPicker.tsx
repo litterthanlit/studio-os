@@ -130,8 +130,8 @@ export function ComponentQuickPicker({
     <div
       ref={menuRef}
       role="menu"
-      className="fixed z-[9999] w-[248px] rounded-[6px] border border-[var(--border-control)] bg-[var(--card-bg)] p-1"
-      style={{ left, top, boxShadow: "var(--float-shadow)" }}
+      className="fixed z-[9999] w-[248px] surface-overlay rounded-dialog p-1"
+      style={{ left, top }}
     >
       {/* Built-in Templates */}
       <div className="px-2 py-1">

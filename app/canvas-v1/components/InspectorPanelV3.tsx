@@ -201,7 +201,7 @@ function InspectorSelectionSummary({
                   setIsEditing(false);
                 }
               }}
-              className="h-5 w-full min-w-0 rounded-[3px] border border-[var(--accent)] bg-[var(--inspector-control-bg)] px-1 text-[12px] font-medium leading-tight text-[var(--text-primary)] outline-none"
+              className="h-5 w-full min-w-0 rounded-[4px] border border-[var(--accent)] bg-[var(--inspector-control-bg)] px-1 text-[12px] font-medium leading-tight text-[var(--text-primary)] outline-none"
             />
           ) : onRename ? (
             <button
@@ -1119,8 +1119,8 @@ export function InspectorPanelV3({
     <aside
       ref={containerRef}
       {...STUDIO_INSPECTOR_ROOT_PROPS}
-      className="editor-inspector absolute top-[68px] right-3 z-20 flex max-h-[calc(100%-80px)] flex-col overflow-hidden rounded-[10px] border border-[var(--dock-border)] bg-[var(--inspector-bg)]"
-      style={{ width: panelWidth, boxShadow: "var(--island-shadow)" }}
+      className="editor-inspector absolute top-[68px] right-3 z-20 flex max-h-[calc(100%-80px)] flex-col overflow-hidden surface-float rounded-panel"
+      style={{ width: panelWidth }}
     >
       {/* Left-edge resize handle */}
       <div

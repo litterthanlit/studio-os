@@ -30,12 +30,12 @@ export type NewProjectSource = "blank" | "github" | "folder";
 type View = "pick" | "setup" | "blank" | "folder";
 type OpenOptions = { hintRepoKey?: string | null };
 
-const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC] focus-visible:ring-offset-1";
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-light focus-visible:ring-offset-1";
 const INPUT =
-  "w-full rounded-[2px] border border-[#E5E5E0] bg-white px-3 py-2.5 text-[14px] text-[#1A1A1A] outline-none placeholder:text-[#6B6B6B] focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40";
-const LABEL = "mono-kicker text-[#6B6B6B]";
+  "w-full rounded-[2px] border border-border bg-surface px-3 py-2.5 text-[14px] text-text-primary outline-none placeholder:text-text-muted focus:border-border-active focus:ring-2 focus:ring-accent-light/40";
+const LABEL = "mono-kicker text-text-muted";
 const PRIMARY_BUTTON = cn(
-  "inline-flex h-9 items-center gap-2 rounded-[4px] bg-[#4B57DB] px-4 text-[13px] font-medium text-white transition-colors hover:bg-[#3D49C7] disabled:cursor-not-allowed disabled:opacity-50",
+  "inline-flex h-9 items-center gap-2 rounded-[4px] bg-accent px-4 text-[13px] font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50",
   FOCUS,
 );
 
@@ -117,7 +117,7 @@ function SyncErrorBanner({ message, onDismiss }: { message: string; onDismiss: (
 
 function BackLink({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className={cn("self-start rounded-[2px] text-[13px] text-[#4B57DB] hover:text-[#3D49C7]", FOCUS)}>
+    <button type="button" onClick={onClick} className={cn("self-start rounded-[2px] text-[13px] text-accent-text hover:underline", FOCUS)}>
       ← Back to repos
     </button>
   );
@@ -344,19 +344,19 @@ function NewProjectModalInner({
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 16 }}
           transition={{ type: "spring", stiffness: 400, damping: 30, duration: 0.25 }}
-          className={cn("max-h-[92vh] w-full overflow-y-auto", view === "setup" && setup.phase !== "choose" ? "max-w-[1120px]" : "max-w-[784px]", "rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-[#FAFAF8] px-8 pb-8 pt-7 text-[#1A1A1A]")}
+          className={cn("max-h-[92vh] w-full overflow-y-auto", view === "setup" && setup.phase !== "choose" ? "max-w-[1120px]" : "max-w-[784px]", "surface-overlay rounded-dialog px-8 pb-8 pt-7 text-text-primary")}
           role="dialog"
           aria-modal="true"
           aria-labelledby="new-project-title"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between">
-            <span className="mono-kicker text-[#6B6B6B]">New project</span>
+            <span className="mono-kicker text-text-muted">New project</span>
             <button
               type="button"
               onClick={close}
               aria-label="Close"
-              className={cn("rounded-[4px] p-1 text-[#6B6B6B] transition-colors hover:text-[#1A1A1A]", FOCUS)}
+              className={cn("rounded-[4px] p-1 text-text-muted transition-colors hover:text-text-primary", FOCUS)}
             >
               <X className="h-4 w-4" />
             </button>
@@ -368,7 +368,7 @@ function NewProjectModalInner({
                 <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[44px] font-normal leading-[1.05] tracking-[-0.5px]">
                   Start from your repo.
                 </h2>
-                <p className="text-[15px] leading-normal text-[#6B6B6B]">
+                <p className="text-[15px] leading-normal text-text-muted">
                   Pick it and you’re in. We read your tokens, fonts, pages and components, then open the canvas.
                   Read-only: Studio OS never writes to your repository.
                 </p>
@@ -425,7 +425,7 @@ function NewProjectModalInner({
               <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
                 Start blank.
               </h2>
-              <div className="flex flex-col gap-5 rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-white p-5">
+              <div className="flex flex-col gap-5 rounded-[6px] border-[0.5px] border-border-subtle bg-surface p-5">
                 <BlankProjectFields
                   name={name}
                   brief={brief}
@@ -436,10 +436,10 @@ function NewProjectModalInner({
                   onColor={setColor}
                 />
                 {formError ? (
-                  <p role="alert" className="text-[13px] text-[#1A1A1A]">
+                  <p role="alert" className="text-[13px] text-text-primary">
                     {formError}{" "}
                     {formError.includes("Sign in") ? (
-                      <a href="/auth/login?next=/home" className="text-[#4B57DB] hover:text-[#3D49C7]">
+                      <a href="/auth/login?next=/home" className="text-accent-text hover:underline">
                         Sign in
                       </a>
                     ) : null}
@@ -465,9 +465,9 @@ function NewProjectModalInner({
               <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
                 Upload a folder.
               </h2>
-              <div className="flex flex-col gap-4 rounded-[6px] border-[0.5px] border-[#EFEFEC] bg-white p-5">
-                <div className="flex items-center gap-2 text-[13px] text-[#6B6B6B]">
-                  <Lock size={16} strokeWidth={1.5} className="shrink-0 text-[#4B57DB]" aria-hidden="true" />
+              <div className="flex flex-col gap-4 rounded-[6px] border-[0.5px] border-border-subtle bg-surface p-5">
+                <div className="flex items-center gap-2 text-[13px] text-text-muted">
+                  <Lock size={16} strokeWidth={1.5} className="shrink-0 text-accent" aria-hidden="true" />
                   <span>
                     Filtered locally before reading. <code className="font-mono text-[12px]">node_modules</code>,{" "}
                     <code className="font-mono text-[12px]">.git</code> and <code className="font-mono text-[12px]">.env</code> secrets
@@ -502,23 +502,23 @@ function NewProjectModalInner({
                   onClick={() => folderInputRef.current?.click()}
                   disabled={readingFolder}
                   className={cn(
-                    "group flex w-full flex-col items-center justify-center gap-2 rounded-[4px] border border-dashed border-[#E5E5E0] px-4 py-7 text-center transition-colors hover:border-[#4B57DB] disabled:opacity-60",
+                    "group flex w-full flex-col items-center justify-center gap-2 rounded-[4px] border border-dashed border-border px-4 py-7 text-center transition-colors hover:border-accent disabled:opacity-60",
                     FOCUS,
                   )}
                 >
                   {readingFolder ? (
-                    <Loader2 size={16} strokeWidth={1.5} className="animate-spin text-[#4B57DB]" aria-hidden="true" />
+                    <Loader2 size={16} strokeWidth={1.5} className="animate-spin text-accent" aria-hidden="true" />
                   ) : (
-                    <FolderUp size={16} strokeWidth={1.5} className="text-[#6B6B6B] group-hover:text-[#4B57DB]" aria-hidden="true" />
+                    <FolderUp size={16} strokeWidth={1.5} className="text-text-muted group-hover:text-accent" aria-hidden="true" />
                   )}
                   <span className="text-[14px] font-medium">{readingFolder ? "Filtering folder…" : "Choose a project folder"}</span>
-                  <span className="text-[13px] text-[#6B6B6B]">
+                  <span className="text-[13px] text-text-muted">
                     Up to {REPO_MAX_FILES} config, CSS, layout and component files (max {Math.round(REPO_MAX_FILE_BYTES / 1024)} KiB
                     each)
                   </span>
                 </button>
                 {folderError ? (
-                  <p role="alert" className="text-[13px] text-[#1A1A1A]">
+                  <p role="alert" className="text-[13px] text-text-primary">
                     {folderError}
                   </p>
                 ) : null}

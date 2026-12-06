@@ -12,6 +12,7 @@ export default async function Page({
   searchParams: Promise<{
     project?: string;
     step?: string;
+    welcome?: string | string[];
     item?: string | string[];
     node?: string | string[];
     direction?: string | string[];
@@ -23,6 +24,8 @@ export default async function Page({
   }
 
   const query = new URLSearchParams();
+  const rawWelcome = Array.isArray(params.welcome) ? params.welcome[0] : params.welcome;
+  const initialOpenClaude = rawWelcome === "1";
   const rawItem = Array.isArray(params.item) ? params.item[0] : params.item;
   const rawNode = Array.isArray(params.node) ? params.node[0] : params.node;
   const rawDirection = Array.isArray(params.direction) ? params.direction[0] : params.direction;
@@ -38,6 +41,7 @@ export default async function Page({
   // V3: If URL has legacy `step` param, redirect once to clean URL without it (preserving deep link)
   if (params.step) {
     const cleanParams = new URLSearchParams({ project: params.project });
+    if (initialOpenClaude) cleanParams.set("welcome", "1");
     if (initialFocusItemId) cleanParams.set("item", initialFocusItemId);
     if (initialFocusItemId && initialFocusNodeId) cleanParams.set("node", initialFocusNodeId);
     if (initialFocusDirectionId) cleanParams.set("direction", initialFocusDirectionId);
@@ -50,6 +54,7 @@ export default async function Page({
       initialFocusItemId={initialFocusItemId}
       initialFocusNodeId={initialFocusNodeId}
       initialFocusDirectionId={initialFocusDirectionId}
+      initialOpenClaude={initialOpenClaude}
     />
   );
 }

@@ -68,6 +68,8 @@ import { decideSignedInCanvasSource, reconcileCanvasSources } from "../lib/canva
 import { loadCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
 import { CANVAS_CHANGED_MESSAGE } from "../lib/repo/remote-canvas";
 import { canvasReducer, createInitialReducerState } from "../lib/canvas/canvas-reducer";
+import { mergeDesignVariables } from "../lib/canvas/canvas-merge";
+import { createHistoryStack, pushHistory, rebaseHistoryStack } from "../lib/canvas/history";
 import type { ArtboardItem, UnifiedCanvasState } from "../lib/canvas/unified-canvas-state";
 import type { DesignVariableStore } from "../lib/canvas/design-variables";
 
@@ -1127,13 +1129,55 @@ async function proveResync() {
   // A token the designer deleted is not brought back.
   const withoutBorder = { ...fx.canvas, variables: { ...fx.canvas.variables!, variables: fx.canvas.variables!.variables.filter((v) => v.id !== "color-border") } };
   assert.ok(!mergeResync(withoutBorder, { variableStore: fx.next, captured: [] }).variables!.variables.some((v) => v.id === "color-border"), "a deleted token stays deleted");
-  // Tokens with no repo baseline (from before baselines): every existing value is kept; new tokens are still added.
-  const legacy = { ...fx.canvas, variables: edited(fx.baseline, "color-primary", "light", "#FF0000") };
+  // Linked before baselines existed: no repoValues, no repoVariableIds. Edited values are kept;
+  // tokens that already match the repo adopt it as their baseline; nothing is added (a missing token
+  // may be one the designer deleted), but the repo's ids are recorded for next time.
+  const legacyStore = edited(fx.baseline, "color-primary", "light", "#FF0000");
+  const legacy = { ...fx.canvas, variables: { ...legacyStore, variables: legacyStore.variables.filter((v) => v.id !== "color-border") } };
   const unknown = mergeResync(legacy, { variableStore: fx.next, captured: [] });
   const unknownVars = new Map(unknown.variables!.variables.map((v) => [v.id, v]));
   assert.equal(unknownVars.get("color-primary")!.values.light, "#FF0000");
+  assert.equal(unknownVars.get("color-primary")!.repoValues, undefined, "an edited token gets no baseline");
   assert.equal(unknownVars.get("color-background")!.values.light, fx.baseline.variables.find((v) => v.id === "color-background")!.values.light, "no baseline: the designer's values win");
-  assert.ok(unknownVars.has("color-ring"));
+  assert.deepEqual(unknownVars.get("color-text")!.repoValues, unknownVars.get("color-text")!.values, "a token that matches the repo adopts it as its baseline");
+  assert.ok(!unknownVars.has("color-border"), "no repoVariableIds: a deleted token is not brought back");
+  assert.ok(!unknownVars.has("color-ring"), "no repoVariableIds: nothing is added the first time");
+  assert.deepEqual(unknown.variables!.repoVariableIds, fx.next.variables.map((v) => v.id), "the repo's ids are recorded");
+  // The next Re-sync of that legacy project: adopted tokens update, deleted ones stay gone, new ones arrive.
+  const legacyNext = {
+    ...fx.next,
+    variables: [
+      ...fx.next.variables.map((v) => (v.id === "color-text" ? { ...v, values: { ...v.values, light: "#0A0A0A" } } : v)),
+      { id: "color-halo", name: "Halo", cssVar: "--color-halo", type: "color" as const, scope: "color" as const, values: { light: "#4B57DB", dark: "#4B57DB" } },
+    ],
+  };
+  const legacyLater = new Map(mergeResync(unknown, { variableStore: legacyNext, captured: [] }).variables!.variables.map((v) => [v.id, v]));
+  assert.equal(legacyLater.get("color-text")!.values.light, "#0A0A0A", "an adopted token takes the repo's next value");
+  assert.ok(!legacyLater.has("color-border") && legacyLater.has("color-halo"), "deleted stays gone; a token new since then is added");
+
+  // The canvas three-way merge (a newer remote revision while the editor has unsaved variable
+  // changes, and the history rebase) keeps the baseline: both sides changed color-primary.
+  const base3 = withRepoBaseline(fx.baseline);
+  const local3 = edited(base3, "color-primary", "dark", "#123456");
+  const remote3 = mergeResync({ ...fx.canvas, variables: base3 }, { variableStore: fx.next, captured: [] }).variables!;
+  const remotePrimary = remote3.variables.find((v) => v.id === "color-primary")!;
+  const checkBaseline = (store: DesignVariableStore, label: string) => {
+    const primary = store.variables.find((v) => v.id === "color-primary")!;
+    assert.equal(primary.values.light, "#222222", `${label}: the remote's re-synced value`);
+    assert.equal(primary.values.dark, "#123456", `${label}: the designer's unsaved edit`);
+    assert.deepEqual(primary.repoValues, remotePrimary.repoValues, `${label}: repoValues survive`);
+    assert.deepEqual(store.repoVariableIds, remote3.repoVariableIds, `${label}: repoVariableIds survive (remote changed them)`);
+  };
+  checkBaseline(mergeDesignVariables(base3, local3, remote3).variables!, "remote merge");
+  const localIds = { ...local3, repoVariableIds: [...base3.repoVariableIds!, "color-extra"] };
+  assert.ok(
+    mergeDesignVariables(base3, localIds, edited(base3, "color-text", "light", "#000000")).variables!.repoVariableIds!.includes("color-extra"),
+    "only the local side changed repoVariableIds: local's are kept",
+  );
+  let stack = pushHistory(createHistoryStack(10), "edit", [], fx.canvas.selection, [], undefined, local3);
+  stack = rebaseHistoryStack(stack, { baseItems: [], remoteItems: [], baseComponents: [], remoteComponents: [], baseVariables: base3, remoteVariables: remote3 });
+  checkBaseline(stack.entries[0]!.variablesBefore!, "history rebase");
+
   // The baseline travels with the canvas: a later Re-sync (in this or any browser) picks up the next repo change.
   const next2 = { ...fx.next, variables: fx.next.variables.map((v) => (v.id === "color-background" ? { ...v, values: { ...v.values, light: "#F0F0F0" } } : v)) };
   const later = new Map(mergeResync(merged, { variableStore: next2, captured: [] }).variables!.variables.map((v) => [v.id, v]));

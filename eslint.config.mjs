@@ -41,6 +41,15 @@ const eslintConfig = defineConfig([
     },
   },
   {
+    files: ["app/**/*.{ts,tsx,js,jsx}", "components/**/*.{ts,tsx,js,jsx}"],
+    plugins: {
+      "studio-os": studioOsPlugin,
+    },
+    rules: {
+      "studio-os/no-banned-editor-classes": "error",
+    },
+  },
+  {
     files: [
       "app/canvas-v1/**/*.{ts,tsx,js,jsx}",
       "app/(dashboard)/**/*.{ts,tsx,js,jsx}",
@@ -50,7 +59,8 @@ const eslintConfig = defineConfig([
       "studio-os": studioOsPlugin,
     },
     rules: {
-      "studio-os/no-banned-editor-classes": "error",
+      // Warn: about 80 legacy off-scale radii remain; they move to tokens file by file.
+      "studio-os/no-off-scale-radius": "warn",
     },
   },
   {

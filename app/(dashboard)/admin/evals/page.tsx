@@ -66,7 +66,7 @@ export default function AdminEvalsPage() {
           </p>
         </div>
         {queue ? (
-          <p className="font-mono text-[11px] uppercase tracking-[1px] text-[#A0A0A0]" aria-live="polite">
+          <p className="font-mono text-[11px] uppercase tracking-[1px] text-text-muted" aria-live="polite">
             {queue.labelled} / {queue.total} labelled
           </p>
         ) : null}
@@ -94,7 +94,7 @@ export default function AdminEvalsPage() {
           <div className="grid gap-4 md:grid-cols-2">
             {shown.map((entry, index) => (
               <figure key={entry.side} className="overflow-hidden rounded-[6px] border border-[#EFEFEC] bg-white">
-                <figcaption className="border-b border-[#EFEFEC] px-3 py-2 font-mono text-[10px] uppercase tracking-[1px] text-[#A0A0A0]">
+                <figcaption className="border-b border-[#EFEFEC] px-3 py-2 font-mono text-[10px] uppercase tracking-[1px] text-text-muted">
                   Design {index + 1}
                 </figcaption>
                 <div className="max-h-[640px] overflow-y-auto">

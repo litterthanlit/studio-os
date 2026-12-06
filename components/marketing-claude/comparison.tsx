@@ -24,7 +24,7 @@ export function Comparison() {
         >
           <div className="flex items-center gap-2 px-4 py-3 border-b border-[#EFEFEC]/50">
             <div className="w-[5px] h-[5px] rounded-full bg-[#A0A0A0]" />
-            <span className="font-mono text-[10px] uppercase tracking-[1px] text-[#A0A0A0]">
+            <span className="font-mono text-[10px] uppercase tracking-[1px] text-text-muted">
               Any AI tool
             </span>
           </div>
@@ -130,7 +130,7 @@ function TasteCard({ title, desc }: { title: string; desc: string }) {
     <div className="bg-[#FAFAF8] border border-[#EFEFEC]/50 rounded-[3px] px-2 py-2.5">
       <div className="w-3.5 h-0.5 bg-[#4B57DB] rounded-[1px] mb-2" />
       <h4 className="text-[8px] font-medium mb-[3px]">{title}</h4>
-      <p className="text-[6px] text-[#A0A0A0] leading-[1.5]">{desc}</p>
+      <p className="text-[6px] text-text-muted leading-[1.5]">{desc}</p>
     </div>
   );
 }

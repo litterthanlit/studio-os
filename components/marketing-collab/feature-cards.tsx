@@ -55,7 +55,7 @@ export function FeatureCards() {
             <div className="flex-grow flex items-end justify-center relative pt-8 z-0">
               {/* Taste profile display */}
               <div className="bg-white border border-[#4B57DB]/15 shadow-lg shadow-[#4B57DB]/5 rounded-[6px] p-5 w-[85%]">
-                <div className="font-mono text-[9px] uppercase tracking-[1.5px] text-[#A0A0A0] mb-3">Extracted taste</div>
+                <div className="font-mono text-[9px] uppercase tracking-[1.5px] text-text-muted mb-3">Extracted taste</div>
                 <div className="flex gap-2 mb-4">
                   {['#0C0F1D','#1B2654','#4B57DB','#D1E4FC','#FAFAF8'].map(c => (
                     <div key={c} className="w-6 h-6 rounded-[3px] border border-black/10 flex-shrink-0 shadow-sm" style={{ background: c }} />

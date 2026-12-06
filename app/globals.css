@@ -148,6 +148,9 @@
   --radius-lg: 6px;
   --radius-xl: 8px;
   --radius-2xl: 10px;
+  /* Semantic radii (lib/design/tokens.ts). Panels and dialogs use these, not the scale above. */
+  --radius-panel: 10px;
+  --radius-dialog: 12px;
 
   /* ── Studio OS Light Theme ── */
   --bg-primary: #FAFAF8;
@@ -158,10 +161,10 @@
   --surface: #FFFFFF;
   --surface-hover: #F5F5F0;
 
-  --text-primary: #1A1A1A;
-  --text-secondary: #6B6B6B;
+  --text-primary: #111111;
+  --text-secondary: #4A4A4A;
   --text-tertiary: #6B6B6B;
-  --text-muted: #A0A0A0;
+  --text-muted: #6B6B6B;
   --text-placeholder: #A0A0A0;
 
   --border: #E5E5E0;
@@ -215,8 +218,24 @@
   --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.06), 0 4px 6px -4px rgba(0, 0, 0, 0.04);
   --shadow-glow: 0 0 0 1px var(--accent), 0 0 8px rgba(75, 87, 219, 0.15);
 
-  --success: #22C55E;
+  /* Status: always paired with an icon or a word. */
+  --success: #1F7A4D;
+  --warning: #9A5B00;
+  --error: #B3261E;
   --destructive: #EF4444;
+
+  /* Surfaces (lib/design/tokens.ts). Blur is allowed only in the float material. */
+  --surface-float-bg: rgba(255, 255, 255, 0.72);
+  --surface-float-backdrop: blur(16px) saturate(1.4);
+  --surface-float-border: 1px solid rgba(0, 0, 0, 0.07);
+  --surface-float-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.08);
+  --surface-overlay-bg: #FFFFFF;
+  --surface-overlay-border: 1px solid rgba(0, 0, 0, 0.07);
+  --surface-overlay-shadow: 0 2px 4px rgba(0, 0, 0, 0.04), 0 16px 40px rgba(0, 0, 0, 0.12);
+
+  /* Motion: hover and press use fast; panels and menus use base with ease-out. */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
 
   /* Editor infinite canvas — workspace behind artboards */
   --canvas-workspace: #FAFAF8;
@@ -232,10 +251,10 @@ html[data-theme="light"] {
   --surface: #FFFFFF;
   --surface-hover: #F5F5F0;
 
-  --text-primary: #1A1A1A;
-  --text-secondary: #6B6B6B;
+  --text-primary: #111111;
+  --text-secondary: #4A4A4A;
   --text-tertiary: #6B6B6B;
-  --text-muted: #A0A0A0;
+  --text-muted: #6B6B6B;
   --text-placeholder: #A0A0A0;
 
   --border: #E5E5E0;
@@ -289,7 +308,10 @@ html[data-theme="light"] {
   --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.06), 0 4px 6px -4px rgba(0, 0, 0, 0.04);
   --shadow-glow: 0 0 0 1px var(--accent), 0 0 8px rgba(75, 87, 219, 0.15);
 
-  --success: #22C55E;
+  /* Status: always paired with an icon or a word. */
+  --success: #1F7A4D;
+  --warning: #9A5B00;
+  --error: #B3261E;
   --destructive: #EF4444;
 
   --canvas-workspace: #FAFAF8;
@@ -627,6 +649,8 @@ body:has(.editor-shell)::after {
   --radius-lg: 6px;
   --radius-xl: 8px;
   --radius-2xl: 10px;
+  --radius-panel: 10px;
+  --radius-dialog: 12px;
 
   /* Theme-aware semantic colors */
   --color-bg-primary:    var(--bg-primary);
@@ -657,6 +681,8 @@ body:has(.editor-shell)::after {
   --color-border-active: var(--border-active);
 
   --color-success:     var(--success);
+  --color-warning:     var(--warning);
+  --color-error:       var(--error);
   --color-destructive: var(--destructive);
 
   --color-sidebar-bg:     var(--sidebar-bg);
@@ -687,6 +713,31 @@ body:has(.editor-shell)::after {
   --color-gray-700: #333333;
   --color-gray-800: #222222;
   --color-gray-900: #111111;
+}
+
+/* ─── Surface Materials (lib/design/tokens.ts) ───────────────────────────────── */
+
+@utility surface-float {
+  background: var(--surface-float-bg);
+  border: var(--surface-float-border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--surface-float-shadow);
+  -webkit-backdrop-filter: var(--surface-float-backdrop);
+  backdrop-filter: var(--surface-float-backdrop);
+}
+
+@utility surface-overlay {
+  background: var(--surface-overlay-bg);
+  border: var(--surface-overlay-border);
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--surface-overlay-shadow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+  }
 }
 
 /* ─── Base Styles ───────────────────────────────────────────────────────────── */

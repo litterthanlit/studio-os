@@ -37,7 +37,7 @@ export function SectionDragHandle({
         dragging ? "cursor-grabbing" : "cursor-grab"
       )}
     >
-      <GripVertical size={14} className="text-[#A0A0A0]" />
+      <GripVertical size={14} className="text-text-muted" />
     </button>
   );
 }

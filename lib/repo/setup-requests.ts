@@ -6,12 +6,12 @@ import type { ConvexReactClient } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { dataUrlToBlob, uploadCanvasImage, type CanvasAssetTransport } from "@/lib/canvas/reference-upload";
-import type { ReferenceItem } from "@/lib/canvas/unified-canvas-state";
+import type { ArtboardItem, ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import type { FolderPayload } from "@/lib/repo/read-folder-selection";
 import { SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
-import { buildCaptureReferences, type UploadedCapture } from "@/lib/repo/setup-steps";
+import { buildCaptureArtboards, buildCaptureReferences, type UploadedCapture } from "@/lib/repo/setup-steps";
 
 /** What analyze needs from a target; Re-sync builds one from the project's stored repo link. */
 export type AnalyzeTarget =
@@ -132,7 +132,7 @@ export async function requestCapture(baseUrl: string, paths: string[], signal: A
     const res = await fetch("/api/projects/capture-pages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl, paths, deadlineMs: CAPTURE_SERVER_DEADLINE_MS }),
+      body: JSON.stringify({ baseUrl, paths, mode: "image+design", deadlineMs: CAPTURE_SERVER_DEADLINE_MS }),
       signal: controller.signal,
     });
     if (!res.ok) return null;
@@ -197,4 +197,19 @@ export async function uploadCaptures(
     uploads.filter((u): u is UploadedCapture => u !== null),
     baseUrl,
   );
+}
+
+/**
+ * Uploads captured screenshots and builds both the positioned screenshot references and any
+ * editable page artboards derived from the captured pages.
+ */
+export async function uploadCapturesAndArtboards(
+  pages: CapturedPage[],
+  baseUrl: string,
+  convex: ConvexReactClient | null,
+  projectId: Id<"projects"> | null,
+  signal: AbortSignal,
+): Promise<{ references: ReferenceItem[]; artboards: ArtboardItem[] }> {
+  const references = await uploadCaptures(pages, baseUrl, convex, projectId, signal);
+  return buildCaptureArtboards(pages, references);
 }

@@ -1,12 +1,16 @@
 // lib/repo/capture-pages.ts
 // Server-only: screenshots a repo's deployed pages so they land on the canvas as references.
 
-import type { Browser } from "puppeteer-core";
+import type { Browser, Page } from "puppeteer-core";
+import type { DesignNode } from "@/lib/canvas/design-node";
+import type { LivePageResult } from "@/lib/import/live-page";
 import type { PublicTransport } from "@/lib/render/public-fetch";
 import type { AddressLookup } from "@/lib/security/public-address";
 import { capturePageUrl, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
 
 export { capturablePaths, capturePageUrl, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
+
+export type CaptureMode = "image" | "image+design";
 
 const VIEWPORT = { width: 1440, height: 900 } as const;
 /** One page: the load event and network idle together, at most. */
@@ -34,7 +38,7 @@ const JPEG_RETAKE_QUALITY = 60;
 export const MAX_CAPTURES_PER_INSTANCE = 2;
 
 export type CapturedPage =
-  | { path: string; ok: true; jpegBase64: string; width: 1440; height: 900 }
+  | { path: string; ok: true; jpegBase64: string; width: 1440; height: 900; tree?: DesignNode; losses?: number }
   | { path: string; ok: false; reason: "login_wall" | "http_error" | "timeout" };
 
 const LOGIN_PATH = /login|signin|sign-in|sso/i;
@@ -135,6 +139,9 @@ async function capturePage(
   options: {
     lookup?: AddressLookup;
     transport?: PublicTransport;
+    mode: CaptureMode;
+    extractDesign?: (page: Page) => Promise<LivePageResult>;
+    remainingBudget: () => number;
     fit: (length: number, quality: number) => "keep" | "retake" | "drop";
   },
 ): Promise<CapturedPage> {
@@ -142,8 +149,11 @@ async function capturePage(
   // Opening the tab counts against the page's deadline too.
   const opened = browser.newPage();
   opened.catch(() => undefined);
+  // Once the JPEG succeeds, a slow or timing-out design extraction falls back to this screenshot instead of losing it.
+  let completedScreenshot: Extract<CapturedPage, { ok: true }> | null = null;
   const work = (async (): Promise<CapturedPage> => {
     const page = await opened;
+    page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
     await lockDownPage(page, "public-site", { lookup: options.lookup, transport: options.transport });
     await page.setViewport({ ...VIEWPORT, deviceScaleFactor: 1 });
     const started = Date.now();
@@ -167,24 +177,47 @@ async function capturePage(
     }
     if (status >= 400) return { path, ok: false, reason: "http_error" };
     let quality = JPEG_QUALITY;
+    let jpegBase64 = "";
     for (;;) {
-      const jpegBase64 = await page.screenshot({ type: "jpeg", quality, encoding: "base64" });
+      jpegBase64 = await page.screenshot({ type: "jpeg", quality, encoding: "base64" });
       const decision = options.fit(jpegBase64.length, quality);
-      if (decision === "keep") return { path, ok: true, jpegBase64, ...VIEWPORT };
+      if (decision === "keep") break;
       // No room left in the response: reported as an http_error, the brief's union has no other reason.
       if (decision === "drop") return { path, ok: false, reason: "http_error" };
       quality = JPEG_RETAKE_QUALITY;
     }
+    const baseResult: Extract<CapturedPage, { ok: true }> = { path, ok: true, jpegBase64, ...VIEWPORT };
+    completedScreenshot = baseResult;
+    if (options.mode === "image+design") {
+      try {
+        const runExtract =
+          options.extractDesign ??
+          (async (p: Page) => {
+            const { capturePageAsDesign } = await import("@/lib/import/live-page");
+            return capturePageAsDesign(p);
+          });
+        const designed = await runExtract(page);
+        if (designed.ok) {
+          const treeChars = JSON.stringify(designed.tree).length;
+          if (jpegBase64.length + treeChars <= options.remainingBudget()) {
+            return { ...baseResult, tree: designed.tree, losses: designed.losses.length };
+          }
+        }
+      } catch {
+        // Non-fatal: the page keeps its screenshot reference even when design extraction fails.
+      }
+    }
+    return baseResult;
   })();
   work.catch(() => undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<CapturedPage>((resolve) => {
-    timer = setTimeout(() => resolve({ path, ok: false, reason: "timeout" }), budgetMs);
+    timer = setTimeout(() => resolve(completedScreenshot ?? { path, ok: false, reason: "timeout" }), budgetMs);
   });
   try {
     return await Promise.race([work, deadline]);
   } catch {
-    return { path, ok: false, reason: "http_error" };
+    return completedScreenshot ?? { path, ok: false, reason: "http_error" };
   } finally {
     clearTimeout(timer);
     void opened.then((page) => page.close()).catch(() => undefined);
@@ -210,6 +243,8 @@ async function capturePage(
 export async function capturePages(input: {
   baseUrl: string;
   paths: string[];
+  mode?: CaptureMode;
+  extractDesign?: (page: Page) => Promise<LivePageResult>;
   lookup?: AddressLookup;
   transport?: PublicTransport;
   budget?: number;
@@ -218,6 +253,8 @@ export async function capturePages(input: {
 }): Promise<CapturedPage[]> {
   const deadline = Date.now() + (input.deadlineMs ?? CAPTURE_DEADLINE_MS);
   const paths = input.paths.slice(0, MAX_CAPTURE_PATHS);
+  const mode: CaptureMode = input.mode ?? "image+design";
+  const totalBudget = input.budget ?? CAPTURE_RESPONSE_BUDGET;
   if (input.signal?.aborted) return paths.map((path) => ({ path, ok: false, reason: "timeout" }));
   const { launchRenderBrowser } = await import("@/lib/render/browser");
   const browser = await launchRenderBrowser();
@@ -236,9 +273,14 @@ export async function capturePages(input: {
         const page = await capturePage(browser, path, url, Math.min(PAGE_DEADLINE_MS, left), {
           lookup: input.lookup,
           transport: input.transport,
-          fit: (length, quality) => budgetDecision({ length, quality, used, pagesLeft, budget: input.budget }),
+          mode,
+          extractDesign: input.extractDesign,
+          remainingBudget: () => Math.max(0, totalBudget - used),
+          fit: (length, quality) => budgetDecision({ length, quality, used, pagesLeft, budget: totalBudget }),
         });
-        if (page.ok) used += page.jpegBase64.length;
+        if (page.ok) {
+          used += page.jpegBase64.length + (page.tree ? JSON.stringify(page.tree).length : 0);
+        }
         pages.push(input.signal?.aborted && !page.ok ? { path, ok: false, reason: "timeout" } : page);
       }
     }

@@ -75,6 +75,14 @@ export const INVALID_ROOT_SELECTOR = "invalid rootSelector";
 /** Transpilers may wrap named functions in a `__name` helper: give the page a no-op one first. */
 const NAME_SHIM = "globalThis.__name = globalThis.__name || ((fn) => fn); undefined";
 
+/** Optional limits & live-page primitive flags passed into `extractDesignTree`. */
+export type ExtractLimits = {
+  maxElements?: number;
+  maxDepth?: number;
+  /** Convert inline `<svg>` to `svg` nodes and `<input>`/`<textarea>`/`<select>` to `input` nodes, and keep absolute children on any parent. */
+  convertLivePrimitives?: boolean;
+};
+
 /**
  * Runs `fn(selector)` in the page. The selector travels as an evaluate argument, so a caller's
  * string never becomes code in the render page.
@@ -82,6 +90,24 @@ const NAME_SHIM = "globalThis.__name = globalThis.__name || ((fn) => fn); undefi
 export async function evaluateAtRoot<T>(page: Page, fn: (selector: string) => T, selector: string): Promise<T> {
   await page.evaluate(NAME_SHIM);
   return (await page.evaluate(fn as (selector: string) => unknown, selector)) as T;
+}
+
+/**
+ * Runs `fn(selector, limits)` in the page. Both arguments travel as evaluate parameters, so caller
+ * values never become code in the render page.
+ */
+export async function evaluateAtRootWithLimits<T>(
+  page: Page,
+  fn: (selector: string, limits?: ExtractLimits) => T,
+  selector: string,
+  limits?: ExtractLimits,
+): Promise<T> {
+  await page.evaluate(NAME_SHIM);
+  return (await page.evaluate(
+    fn as (selector: string, limits?: ExtractLimits) => unknown,
+    selector,
+    limits,
+  )) as T;
 }
 
 /** The root's page box, or an error when the selector is invalid or matches nothing. Runs in the page. */
@@ -98,7 +124,7 @@ export function measureRootInPage(rootSelector: string): { error: string } | { x
 }
 
 /** The converter. Runs in the page; see the file comment. */
-export function extractDesignTree(rootSelector: string): ExtractResult {
+export function extractDesignTree(rootSelector: string, limits?: ExtractLimits): ExtractResult {
   let root: Element | null = null;
   try {
     root = document.querySelector(rootSelector);
@@ -108,8 +134,9 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
   if (!root) return { error: "invalid rootSelector" };
 
   // ── Limits ──
-  const MAX_ELEMENTS = 1500;
-  const MAX_DEPTH = 40;
+  const MAX_ELEMENTS = typeof limits?.maxElements === "number" && limits.maxElements > 0 ? limits.maxElements : 1500;
+  const MAX_DEPTH = typeof limits?.maxDepth === "number" && limits.maxDepth > 0 ? limits.maxDepth : 40;
+  const convertLivePrimitives = Boolean(limits?.convertLivePrimitives);
   const MAX_TEXT = 5000;
   const all = root.querySelectorAll("*");
   if (all.length > MAX_ELEMENTS) return { error: `too many elements under the root (${all.length} > ${MAX_ELEMENTS})` };
@@ -522,6 +549,51 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
     const s = getComputedStyle(el);
     const box = rect(el);
 
+    if (convertLivePrimitives && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) {
+      const tag = el.tagName;
+      const rawType = tag === "INPUT" ? ((el as HTMLInputElement).type || "text").toLowerCase() : tag.toLowerCase();
+      if (tag === "INPUT" && rawType === "hidden") return null;
+      const INPUT_TYPE_MAP: Record<string, string> = {
+        text: "text",
+        email: "email",
+        password: "password",
+        search: "search",
+        number: "number",
+        tel: "text",
+        url: "text",
+        textarea: "textarea",
+        select: "select",
+        checkbox: "checkbox",
+        radio: "radio",
+      };
+      const inputType = INPUT_TYPE_MAP[rawType] ?? "text";
+      const style: any = typography(el, s);
+      const compensate = visual(el, s, style);
+      const padding = addPadding(paddingOf(s), compensate);
+      if (hasPadding(padding)) style.padding = padding;
+      style.width = num(box.w);
+      style.height = num(box.h);
+      ownSize(el, s, style, box, "w");
+      ownSize(el, s, style, box, "h");
+      const content: any = { inputType };
+      const placeholder = el.getAttribute("placeholder") || el.getAttribute("aria-label") || "";
+      if (placeholder) content.placeholder = placeholder.slice(0, 200);
+      if (tag === "SELECT") {
+        const sel = el as HTMLSelectElement;
+        const selected = sel.selectedOptions?.[0]?.textContent?.trim() || sel.value || "";
+        if (selected) content.value = selected.slice(0, 200);
+      } else if (inputType === "checkbox" || inputType === "radio") {
+        content.checked = Boolean((el as HTMLInputElement).checked);
+      } else if (inputType !== "password") {
+        const val = ((el as HTMLInputElement | HTMLTextAreaElement).value || "").trim();
+        if (val) content.value = val.slice(0, 500);
+      }
+      const id = nid("input");
+      elementOf.set(id, el);
+      expectedPadding.set(id, padding);
+      const name = (placeholder || el.getAttribute("name") || inputType).slice(0, 24);
+      return { node: { id, type: "input", name, style, content }, box };
+    }
     if (UNSUPPORTED.has(el.tagName)) {
       const [kind, rule] = UNSUPPORTED_KIND[el.tagName] ?? ["element", 9];
       drop(kind, `${el.tagName.toLowerCase()} element is not converted: ${describe(el)}`, el, rule);
@@ -545,8 +617,65 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
       return { node: { id, type: "divider", name: "Divider", style, content: {} }, box };
     }
     if (el.tagName === "svg" || el.tagName === "SVG") {
-      drop("svg", `inline svg: ${describe(el)}`, el, 9);
-      return null;
+      if (!convertLivePrimitives) {
+        drop("svg", `inline svg: ${describe(el)}`, el, 9);
+        return null;
+      }
+      if (box.w <= 0 || box.h <= 0) return null;
+      const viewBox = el.getAttribute("viewBox") || `0 0 ${Math.max(1, Math.round(box.w))} ${Math.max(1, Math.round(box.h))}`;
+      const style: any = { width: num(box.w), height: num(box.h), foreground: s.color };
+      visual(el, s, style);
+      // Inline computed CSS paint attributes onto SVG primitives so class-styled SVGs do not turn blank after sanitization.
+      const clone = el.cloneNode(true) as Element;
+      const SVG_SHAPE_SELECTOR = "path,circle,rect,line,polyline,polygon,ellipse";
+      const origShapes = Array.from(el.querySelectorAll(SVG_SHAPE_SELECTOR));
+      const cloneShapes = Array.from(clone.querySelectorAll(SVG_SHAPE_SELECTOR));
+      for (let i = 0; i < origShapes.length && i < cloneShapes.length; i++) {
+        const origShape = origShapes[i]!;
+        const cloneShape = cloneShapes[i]!;
+        const ps = getComputedStyle(origShape);
+        if (!cloneShape.hasAttribute("fill") && ps.fill) {
+          cloneShape.setAttribute("fill", ps.fill === "none" || transparent(ps.fill) ? "none" : ps.fill);
+        }
+        if (!cloneShape.hasAttribute("stroke") && ps.stroke && ps.stroke !== "none" && !transparent(ps.stroke)) {
+          cloneShape.setAttribute("stroke", ps.stroke);
+          if (!cloneShape.hasAttribute("stroke-width") && num(ps.strokeWidth) > 0) {
+            cloneShape.setAttribute("stroke-width", String(num(ps.strokeWidth)));
+          }
+          if (!cloneShape.hasAttribute("stroke-linecap") && ps.strokeLinecap && ps.strokeLinecap !== "butt") {
+            cloneShape.setAttribute("stroke-linecap", ps.strokeLinecap);
+          }
+          if (!cloneShape.hasAttribute("stroke-linejoin") && ps.strokeLinejoin && ps.strokeLinejoin !== "miter") {
+            cloneShape.setAttribute("stroke-linejoin", ps.strokeLinejoin);
+          }
+        }
+        if (!cloneShape.hasAttribute("opacity") && ps.opacity && ps.opacity !== "1") {
+          cloneShape.setAttribute("opacity", ps.opacity);
+        }
+        if (!cloneShape.hasAttribute("fill-opacity") && ps.fillOpacity && ps.fillOpacity !== "1") {
+          cloneShape.setAttribute("fill-opacity", ps.fillOpacity);
+        }
+        if (!cloneShape.hasAttribute("stroke-opacity") && ps.strokeOpacity && ps.strokeOpacity !== "1") {
+          cloneShape.setAttribute("stroke-opacity", ps.strokeOpacity);
+        }
+        if (!cloneShape.hasAttribute("fill-rule") && ps.fillRule && ps.fillRule !== "nonzero") {
+          cloneShape.setAttribute("fill-rule", ps.fillRule);
+        }
+      }
+      const id = nid("svg");
+      elementOf.set(id, el);
+      expectedPadding.set(id, paddingOf(s));
+      const labelText = el.getAttribute("aria-label") || el.querySelector("title")?.textContent?.trim() || "SVG";
+      return {
+        node: {
+          id,
+          type: "svg",
+          name: labelText.slice(0, 24) || "SVG",
+          style,
+          content: { svgViewBox: viewBox, svgMarkup: clone.outerHTML.slice(0, 32_000) },
+        },
+        box,
+      };
     }
     if (isTextLeaf(el)) {
       const node = textNode(el, s);
@@ -788,12 +917,12 @@ export function extractDesignTree(rootSelector: string): ExtractResult {
       }
     }
 
-    // Absolutely placed children: only as the last child of a parent with no gap; else lost.
+    // Absolutely placed children: strict mode requires last child of a gap-free parent; live-page mode keeps any absolute child.
     for (const child of absolute) {
       const cs = getComputedStyle(child);
       const lastChild = domKids[domKids.length - 1] === child;
       const gapFree = (style.gap == null || style.gap === 0) && style.display !== "grid" && !style.justifyContent;
-      if (cs.position === "fixed" || !lastChild || !gapFree) {
+      if (cs.position === "fixed" || (!convertLivePrimitives && (!lastChild || !gapFree))) {
         drop("position", `${cs.position === "fixed" ? "fixed" : "absolutely positioned"} element: ${describe(child)}`, child, 8);
         continue;
       }

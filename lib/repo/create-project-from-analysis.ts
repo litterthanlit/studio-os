@@ -11,12 +11,14 @@ import {
   createEmptyCanvas,
   loadSavedUnifiedCanvas,
   saveUnifiedCanvas,
+  type ArtboardItem,
   type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
 import { markFitOnOpen } from "@/lib/canvas/fit-on-open";
 import type { DesignVariableStore } from "@/lib/canvas/design-variables";
 import { mergeIntoRemoteCanvas } from "./remote-canvas";
 import { withRepoBaseline } from "./repo-variables";
+import { MAX_MERGED_CANVAS_BYTES, utf8ByteLength } from "./setup-steps";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { RepoAnalysisResult } from "./repo-types";
 
@@ -36,6 +38,8 @@ export async function createProjectFromAnalysis(
   opts: {
     name?: string;
     references?: ReferenceItem[] | ((convexProjectId: Id<"projects"> | null) => Promise<ReferenceItem[]>);
+    artboards?: ArtboardItem[];
+    capturedItems?: (convexProjectId: Id<"projects"> | null) => Promise<{ references: ReferenceItem[]; artboards: ArtboardItem[] }>;
     convex?: ConvexReactClient | null;
   } = {},
 ): Promise<{ projectId: string }> {
@@ -82,39 +86,60 @@ export async function createProjectFromAnalysis(
   });
 
   if (!loadSavedUnifiedCanvas(id)) {
-    const references =
-      typeof opts.references === "function" ? await opts.references(convexProjectId) : (opts.references ?? []);
+    const resolved = opts.capturedItems
+      ? await opts.capturedItems(convexProjectId)
+      : {
+          references:
+            typeof opts.references === "function" ? await opts.references(convexProjectId) : (opts.references ?? []),
+          artboards: opts.artboards ?? [],
+        };
+    const { references, artboards } = resolved;
+    const addedItems = [...references, ...artboards];
     const canvas = createEmptyCanvas();
     // Each token remembers what the repo said, so a later Re-sync can tell the designer's edits apart.
     const variables = withRepoBaseline(analysis.variableStore);
     canvas.variables = variables;
     const baseItems = canvas.items;
-    canvas.items = [...baseItems, ...references];
+    canvas.items = [...baseItems, ...addedItems];
     saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
-    let kept = references;
-    if (!loadSavedUnifiedCanvas(id) && references.length > 0) {
-      // Over the localStorage quota (local-only captures are data URLs): this is a brand-new
-      // canvas, so save it again without the inline capture images rather than lose it and its
-      // variables. Only here; saveUnifiedCanvas itself never drops content.
-      kept = references.filter((ref) => !ref.imageUrl.startsWith("data:"));
+    let kept = addedItems;
+    if (!loadSavedUnifiedCanvas(id) && addedItems.length > 0) {
+      // Over the localStorage quota (local-only captures are data URLs): drop inline capture
+      // images first so editable artboards and variables still land, then drop artboards only if
+      // still over quota. Only here; saveUnifiedCanvas itself never drops content.
+      const withoutInlineData = [...references.filter((ref) => !ref.imageUrl.startsWith("data:")), ...artboards];
+      kept = withoutInlineData;
       canvas.items = [...baseItems, ...kept];
       saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+      if (!loadSavedUnifiedCanvas(id) && artboards.length > 0) {
+        kept = references.filter((ref) => !ref.imageUrl.startsWith("data:"));
+        canvas.items = [...baseItems, ...kept];
+        saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+      }
     }
     let fit = kept.length > 0 && loadSavedUnifiedCanvas(id) !== null;
     if (convex && convexProjectId) {
-      // Signed in, the Convex document is the canvas: the bootstrap seeded it without references,
-      // and the editor adopts it on open. Put the captures (and the token baseline) there too.
+      // Signed in, the Convex document is the canvas: the bootstrap seeded it without captures,
+      // and the editor adopts it on open. Put the captures, artboards and token baseline there too.
       try {
         await mergeIntoRemoteCanvas(convex, convexProjectId, (remote) => {
           const have = new Set(remote.items.map((item) => item.id));
-          return { ...remote, items: [...remote.items, ...references.filter((ref) => !have.has(ref.id))], variables };
+          const mergedItems = [...remote.items, ...references.filter((item) => !have.has(item.id))];
+          for (const ab of artboards) {
+            if (have.has(ab.id)) continue;
+            const trial = [...mergedItems, ab];
+            if (utf8ByteLength(JSON.stringify({ ...remote, items: trial, variables })) <= MAX_MERGED_CANVAS_BYTES) {
+              mergedItems.push(ab);
+            }
+          }
+          return { ...remote, items: mergedItems, variables };
         });
-        fit = references.length > 0;
+        fit = addedItems.length > 0;
       } catch (error) {
         console.warn("[onboarding] could not add the captures to the canvas document:", error);
       }
     }
-    // First open frames the references (zoom at most 1) instead of the default viewport.
+    // First open frames the references and artboards (zoom at most 1) instead of the default viewport.
     if (fit) markFitOnOpen(id);
   }
 

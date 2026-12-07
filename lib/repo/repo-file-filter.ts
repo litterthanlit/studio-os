@@ -208,6 +208,29 @@ function pathPriority(cleanPath: string, normRoot: string): [number, number, str
   return [3, rel.split("/").length, cleanPath];
 }
 
+const SIBLING_APP_MARKER_REGEX = /^(?:next\.config\.[^/]+|vite\.config\.[^/]+|astro\.config\.[^/]+|index\.html)$/;
+
+function findSiblingAppRoots(cleanPaths: string[], normRoot: string): string[] {
+  const dirs = new Map<string, { pkg: boolean; marker: boolean }>();
+  for (const p of cleanPaths) {
+    if (isBlockedSecretPath(p)) continue;
+    const slash = p.lastIndexOf("/");
+    if (slash === -1) continue;
+    const dir = p.slice(0, slash);
+    if (normRoot && (dir === normRoot || dir.startsWith(`${normRoot}/`))) continue;
+    const file = p.slice(slash + 1);
+    const entry = dirs.get(dir) ?? { pkg: false, marker: false };
+    if (file === "package.json") entry.pkg = true;
+    if (SIBLING_APP_MARKER_REGEX.test(file)) entry.marker = true;
+    dirs.set(dir, entry);
+  }
+  const siblings: string[] = [];
+  for (const [dir, flags] of dirs.entries()) {
+    if (flags.pkg && flags.marker) siblings.push(dir);
+  }
+  return siblings;
+}
+
 /**
  * Filters and prioritizes candidate repository paths against the allowlist and `maxFiles` cap.
  */
@@ -220,12 +243,24 @@ export function filterAllowlistedPaths(
   const limit = Number.isFinite(maxFiles) ? Math.max(0, Math.floor(maxFiles)) : REPO_MAX_FILES;
 
   const seen = new Set<string>();
-  const matched: string[] = [];
-
+  const cleanPaths: string[] = [];
   for (const raw of paths) {
     const clean = sanitizeRelativeRepoPath(raw);
     if (!clean || seen.has(clean)) continue;
     seen.add(clean);
+    cleanPaths.push(clean);
+  }
+
+  const siblingAppRoots = findSiblingAppRoots(cleanPaths, normRoot);
+  const matched: string[] = [];
+
+  for (const clean of cleanPaths) {
+    if (
+      (!normRoot || !clean.startsWith(`${normRoot}/`)) &&
+      siblingAppRoots.some((sib) => clean.startsWith(`${sib}/`))
+    ) {
+      continue;
+    }
     if (isAllowlistedRepoPath(clean, normRoot)) {
       matched.push(clean);
     }

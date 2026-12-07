@@ -8,8 +8,8 @@ import { buildAgentDesignBrief } from "@/lib/agent/agent-design-brief";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasSummary } from "@/lib/agent/canvas-agent-ops";
 import {
-  agentListProjects,
   agentLoadCanvas,
+  agentLoadLinkedRepoFallback,
   agentLoadRepoSnapshot,
   rememberRevision,
 } from "@/lib/agent/convex-agent-client";
@@ -88,13 +88,12 @@ export async function POST(req: NextRequest) {
 
     let linkedRepoFallback: { fullName?: string | null; rootPath?: string | null; lastSyncedRef?: string | null } | null = null;
     if (!repoSnapshot) {
-      const projects = await agentListProjects(convexAuth);
-      const match = projects.find((p) => p._id === auth.projectId || p.slug === projectId);
-      if (match?.linkedRepo) {
+      const fallbackRepo = await agentLoadLinkedRepoFallback(convexAuth, auth.projectId!, projectId);
+      if (fallbackRepo) {
         linkedRepoFallback = {
-          fullName: match.linkedRepo.fullName,
-          rootPath: match.linkedRepo.rootPath ?? null,
-          lastSyncedRef: match.linkedRepo.lastSyncedRef ?? null,
+          fullName: fallbackRepo.fullName,
+          rootPath: fallbackRepo.rootPath ?? null,
+          lastSyncedRef: fallbackRepo.lastSyncedRef ?? null,
         };
       }
     }

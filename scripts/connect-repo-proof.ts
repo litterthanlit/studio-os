@@ -23,6 +23,9 @@ import os from "node:os";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { NextRequest } from "next/server";
+import { POST as agentDesignBriefPOST } from "../app/api/agent/design-brief/route";
+import { POST as agentRepoFilePOST } from "../app/api/agent/repo-file/route";
+import { POST as agentRepoIndexPOST } from "../app/api/agent/repo-index/route";
 import { GET as githubCallbackGET } from "../app/api/auth/github/callback/route";
 import { GITHUB_OAUTH_STATE_COOKIE } from "../app/api/auth/github/install/route";
 import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
@@ -1444,28 +1447,57 @@ async function main() {
     const dispatchSrc = readRepoFile("lib/agent/mcp-inprocess-dispatch.ts");
     assert.ok(dispatchSrc.includes('"/api/agent/repo-index"') && dispatchSrc.includes('"/api/agent/repo-file"'));
 
-    // 6. fetchGitHubRepoFileContentsWithToken reads synced files and blocks secrets/traversal/binary
+    // 6. fetchGitHubRepoFileContentsWithToken uses Git Trees + Blobs and blocks secrets/traversal/binary/symlinks
     const origFetch = globalThis.fetch;
+    const fetchedBlobShas: string[] = [];
+    const trees: Record<string, Array<{ path: string; mode: string; type: string; sha: string; size?: number }>> = {
+      e160f0c: [
+        { path: "gallery", mode: "040000", type: "tree", sha: "tree-gallery" },
+      ],
+      "tree-gallery": [
+        { path: "src", mode: "040000", type: "tree", sha: "tree-src" },
+      ],
+      "tree-src": [
+        { path: "components", mode: "040000", type: "tree", sha: "tree-components" },
+        { path: "bin.dat", mode: "100644", type: "blob", sha: "blob-bin", size: 8 },
+        { path: "safe-link.tsx", mode: "120000", type: "blob", sha: "blob-symlink-env", size: 11 },
+        { path: "linked-dir", mode: "120000", type: "blob", sha: "blob-symlink-dir", size: 10 },
+      ],
+      "tree-components": [
+        { path: "prompt-box.tsx", mode: "100644", type: "blob", sha: "blob-prompt-box", size: 46 },
+      ],
+    };
+    const blobs: Record<string, { content: string; size: number }> = {
+      "blob-prompt-box": { content: "export function PromptBox() { return <form />; }", size: 46 },
+      "blob-bin": { content: "abc\0def", size: 7 },
+      "blob-symlink-env": { content: "../../../.env", size: 13 },
+    };
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes("/contents/gallery/src/components/prompt-box.tsx?ref=e160f0c")) {
+      if (url.includes("/contents/")) {
+        throw new Error("fetchGitHubRepoFileContentsWithToken must not use GitHub Contents API (follows symlinks)");
+      }
+      const treeMatch = url.match(/\/git\/trees\/([^?]+)$/);
+      if (treeMatch) {
+        const key = decodeURIComponent(treeMatch[1]!);
+        const entries = trees[key];
+        if (!entries) return new Response("Not found", { status: 404 });
         return new Response(
-          JSON.stringify({
-            type: "file",
-            size: 42,
-            encoding: "base64",
-            content: Buffer.from("export function PromptBox() { return <form />; }").toString("base64"),
-          }),
+          JSON.stringify({ sha: key, tree: entries }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (url.includes("/contents/gallery/src/bin.dat?ref=e160f0c")) {
+      const blobMatch = url.match(/\/git\/blobs\/([^?]+)$/);
+      if (blobMatch) {
+        const sha = decodeURIComponent(blobMatch[1]!);
+        fetchedBlobShas.push(sha);
+        const item = blobs[sha];
+        if (!item) return new Response("Not found", { status: 404 });
         return new Response(
           JSON.stringify({
-            type: "file",
-            size: 8,
+            size: item.size,
             encoding: "base64",
-            content: Buffer.from("abc\0def").toString("base64"),
+            content: Buffer.from(item.content).toString("base64"),
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
@@ -1482,6 +1514,8 @@ async function main() {
           ".env",
           "../secret.ts",
           "gallery/src/bin.dat",
+          "gallery/src/safe-link.tsx",
+          "gallery/src/linked-dir/config.ts",
         ],
       });
       assert.equal(readRes.ref, "e160f0c");
@@ -1489,9 +1523,159 @@ async function main() {
       assert.match(readRes.files[1]?.error ?? "", /blocked|invalid/i);
       assert.match(readRes.files[2]?.error ?? "", /blocked|invalid/i);
       assert.match(readRes.files[3]?.error ?? "", /binary/i);
+      assert.match(readRes.files[4]?.error ?? "", /symlink/i, "leaf symlink to blocked target is rejected");
+      assert.match(readRes.files[5]?.error ?? "", /symlink/i, "ancestor directory symlink is rejected");
+      assert.ok(!fetchedBlobShas.includes("blob-symlink-env"), "symlink blob is never fetched");
+      assert.ok(!fetchedBlobShas.includes("blob-symlink-dir"), "directory symlink blob is never fetched");
     } finally {
       globalThis.fetch = origFetch;
     }
+
+    // 7. Service-authenticated design-brief / repo-index / repo-file without a repo snapshot never 502 on agentListProjects
+    const envKeys = ["CONVEX_INTERNAL_API_SECRET", "NEXT_PUBLIC_CONVEX_URL"] as const;
+    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    process.env.CONVEX_INTERNAL_API_SECRET = "proof-service-secret";
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-convex-service.example.test";
+    const serviceConvexCalls: string[] = [];
+    const origFetch2 = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("https://proof-convex-service.example.test/api/")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string };
+        const fnPath = body.path ?? "";
+        serviceConvexCalls.push(fnPath);
+        if (fnPath === "projects:listMine" || fnPath === "projects:listMineForUserAgent") {
+          throw new Error("service-secret auth must never call agentListProjects");
+        }
+        if (fnPath === "providerSecurity:consumeServerRoute") {
+          return new Response(
+            JSON.stringify({ status: "success", value: { allowed: true, retryAfterMs: 0, remaining: 119 } }),
+            { status: 200 },
+          );
+        }
+        if (fnPath === "projects:assertProjectAccessForAgent") {
+          return new Response(JSON.stringify({ status: "success", value: { ok: true } }), { status: 200 });
+        }
+        if (fnPath === "projects:loadCanvasForAgent") {
+          return new Response(JSON.stringify({ status: "success", value: null }), { status: 200 });
+        }
+        if (fnPath === "designMemory:listPreferencesForAgent") {
+          return new Response(JSON.stringify({ status: "success", value: [] }), { status: 200 });
+        }
+        if (
+          fnPath === "designMemory:getSnapshotForAgent" ||
+          fnPath === "designState:getForAgent" ||
+          fnPath === "githubRepos:getProjectRepoSnapshotForAgent"
+        ) {
+          return new Response(JSON.stringify({ status: "success", value: null }), { status: 200 });
+        }
+        return new Response(`Unexpected Convex fnPath: ${fnPath}`, { status: 404 });
+      }
+      return new Response("Not found", { status: 404 });
+    }) as typeof fetch;
+    try {
+      const makeServiceReq = (routePath: string, payload: Record<string, unknown>) =>
+        new NextRequest(`https://studio-os.io${routePath}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-studio-os-service-secret": "proof-service-secret",
+          },
+          body: JSON.stringify(payload),
+        });
+
+      const briefRes = await agentDesignBriefPOST(
+        makeServiceReq("/api/agent/design-brief", { projectId: "proj_no_repo" }),
+      );
+      assert.equal(briefRes.status, 200, "service-auth design-brief without repo snapshot returns 200 (not 502)");
+      const briefJson = (await briefRes.json()) as { brief?: { repoContext?: unknown } };
+      assert.ok(briefJson.brief, "design brief payload returned");
+      assert.equal(briefJson.brief?.repoContext, undefined, "no repoContext when unlinked");
+
+      const indexRes = await agentRepoIndexPOST(
+        makeServiceReq("/api/agent/repo-index", { projectId: "proj_no_repo" }),
+      );
+      assert.equal(indexRes.status, 200, "service-auth repo-index without snapshot returns 200");
+      const indexJson = (await indexRes.json()) as { linkedRepo?: unknown };
+      assert.equal(indexJson.linkedRepo, null);
+
+      const fileRes = await agentRepoFilePOST(
+        makeServiceReq("/api/agent/repo-file", { projectId: "proj_no_repo", path: "README.md" }),
+      );
+      assert.equal(fileRes.status, 404, "service-auth repo-file without linked repo returns 404 (not 502)");
+      assert.ok(
+        !serviceConvexCalls.includes("projects:listMine") && !serviceConvexCalls.includes("projects:listMineForUserAgent"),
+        "service-secret fallback skips project listing",
+      );
+    } finally {
+      globalThis.fetch = origFetch2;
+      for (const key of envKeys) {
+        if (savedEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedEnv[key];
+      }
+    }
+
+    // 8. Two-app monorepo: sibling app's tokens.css cannot overwrite selected app's palette, while shared defaults apply
+    const twoAppPaths = [
+      "apps/web/package.json",
+      "apps/web/next.config.ts",
+      "apps/web/src/app/globals.css",
+      "apps/docs/package.json",
+      "apps/docs/next.config.ts",
+      "apps/docs/src/styles/tokens.css",
+      "packages/tokens/tokens.css",
+    ];
+    const webFiltered = filterAllowlistedPaths(twoAppPaths, "apps/web", 40);
+    assert.ok(webFiltered.selected.includes("apps/web/src/app/globals.css"), "selected app CSS is allowlisted");
+    assert.ok(webFiltered.selected.includes("packages/tokens/tokens.css"), "shared non-app tokens.css is allowlisted");
+    assert.ok(!webFiltered.selected.includes("apps/docs/src/styles/tokens.css"), "sibling app tokens.css is excluded");
+
+    const twoAppAnalysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/two-app",
+      rootPath: "apps/web",
+      files: [
+        { path: "apps/web/package.json", content: JSON.stringify({ name: "web", dependencies: { next: "15.0.0", react: "19.0.0" } }) },
+        { path: "apps/web/src/app/globals.css", content: ":root { --accent: #1155ff; }" },
+        // Even if a sibling or shared tokens.css is processed AFTER the selected app's CSS, app-local wins
+        { path: "apps/docs/src/styles/tokens.css", content: ":root { --color-accent: #ff00aa; --accent: #ff00aa; --background: #050505; }" },
+      ],
+      allPaths: twoAppPaths,
+    });
+    assert.equal(twoAppAnalysis.designTokens.colors.accent, "#1155FF", "selected app's accent beats sibling tokens.css");
+    assert.equal(twoAppAnalysis.extractedCssVars.light["--accent"], "#1155ff", "selected app CSS var takes precedence over external");
+    assert.equal(twoAppAnalysis.designTokens.colors.background, "#050505", "external tokens still act as defaults for unset tokens");
+
+    // 9. Numbered routes in Next.js Pages Router and Astro are preserved verbatim (only custom gallery strips ^\d+-)
+    const nextPagesAnalysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/next-pages",
+      files: [{ path: "package.json", content: JSON.stringify({ dependencies: { next: "15.0.0", react: "19.0.0" } }) }],
+      allPaths: ["package.json", "pages/2026-report.tsx", "pages/report.tsx"],
+    });
+    assert.deepEqual(
+      nextPagesAnalysis.routes.map((r) => [r.path, r.filePath]),
+      [
+        ["/2026-report", "pages/2026-report.tsx"],
+        ["/report", "pages/report.tsx"],
+      ],
+      "Next.js numbered route pages/2026-report.tsx does not collapse into pages/report.tsx",
+    );
+
+    const astroAnalysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/astro-site",
+      files: [{ path: "package.json", content: JSON.stringify({ dependencies: { astro: "5.0.0" } }) }],
+      allPaths: ["package.json", "src/pages/2026-report.astro", "src/pages/report.astro"],
+    });
+    assert.deepEqual(
+      astroAnalysis.routes.map((r) => [r.path, r.filePath]),
+      [
+        ["/2026-report", "src/pages/2026-report.astro"],
+        ["/report", "src/pages/report.astro"],
+      ],
+      "Astro numbered route src/pages/2026-report.astro is preserved verbatim",
+    );
   });
 
   const failed = results.filter((r) => !r.ok);

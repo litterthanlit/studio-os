@@ -68,7 +68,9 @@ export function buildRepoUnindexedWarning(
   if (routeCount > 0 || componentCount > 0) return null;
   const rootHint = linkedRepo.rootPath
     ? ` (rootPath: "${linkedRepo.rootPath}")`
-    : " (no rootPath set — if the web app lives in a subfolder like gallery/ or apps/web/, re-sync to detect it)";
+    : linkedRepo.rootPath === ""
+      ? ' (rootPath: "" — repo root)'
+      : " (no rootPath set — if the web app lives in a subfolder like gallery/ or apps/web/, re-sync to detect it)";
   return `Linked repository ${linkedRepo.fullName} currently has 0 routes and 0 components indexed${rootHint}. Re-sync the project in Studio OS so components, routes, and design tokens are indexed; do not assume the repository is empty.`;
 }
 

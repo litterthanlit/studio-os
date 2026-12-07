@@ -10,7 +10,7 @@ import {
   resolveReadOnlyRepoTokenForProject,
 } from "@/lib/agent/agent-repo-context";
 import {
-  agentListProjects,
+  agentLoadLinkedRepoFallback,
   agentLoadRepoSnapshot,
 } from "@/lib/agent/convex-agent-client";
 import { fetchGitHubRepoTreeWithToken } from "@/lib/repo/github-app";
@@ -77,12 +77,9 @@ export async function POST(req: NextRequest) {
 
   try {
     const snapshot = await agentLoadRepoSnapshot(convexAuth, auth.projectId!);
-    let linkedRepoFallback = snapshot?.linkedRepo ?? null;
-    if (!linkedRepoFallback) {
-      const projects = await agentListProjects(convexAuth);
-      const match = projects.find((p) => p._id === auth.projectId || p.slug === projectId);
-      linkedRepoFallback = match?.linkedRepo ?? null;
-    }
+    const linkedRepoFallback =
+      snapshot?.linkedRepo ??
+      (await agentLoadLinkedRepoFallback(convexAuth, auth.projectId!, projectId));
 
     const linkedRepo = snapshot?.linkedRepo ?? linkedRepoFallback;
     let treePaths: string[] | null = null;

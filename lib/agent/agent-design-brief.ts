@@ -308,9 +308,11 @@ function buildCompactRepoContext(
     null;
 
   const rootPath =
-    (raw && typeof raw.linkedRepo?.rootPath === "string" && raw.linkedRepo.rootPath.trim()) ||
-    (typeof linkedRepoFallback?.rootPath === "string" && linkedRepoFallback.rootPath.trim()) ||
-    null;
+    raw && typeof raw.linkedRepo?.rootPath === "string"
+      ? raw.linkedRepo.rootPath.trim()
+      : typeof linkedRepoFallback?.rootPath === "string"
+        ? linkedRepoFallback.rootPath.trim()
+        : null;
 
   const lastSyncedRef =
     (raw && typeof raw.linkedRepo?.lastSyncedRef === "string" && raw.linkedRepo.lastSyncedRef.trim()) ||
@@ -378,7 +380,7 @@ function buildCompactRepoContext(
   ).slice(0, 12);
 
   const warning = buildRepoUnindexedWarning(
-    fullName ? { fullName, ...(rootPath ? { rootPath } : {}) } : null,
+    fullName ? { fullName, ...(rootPath !== null ? { rootPath } : {}) } : null,
     allRoutes.length,
     allComponents.length,
   );

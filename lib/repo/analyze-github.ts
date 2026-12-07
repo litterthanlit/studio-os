@@ -78,7 +78,8 @@ export async function analyzeGithubRepo(input: {
   const appRoots = listAppRoots(fetched.allPaths);
   if (fetched.stoppedAfterTree) return { appRoots, analysis: null, previewUrl: null };
 
-  const effectiveRootPath = fetched.resolvedRootPath || undefined;
+  const effectiveRootPath =
+    fetched.resolvedRootPath || (rootPath === "" ? "" : undefined);
   const analysis = analyzeRepoFiles({
     source: "github",
     fullName,

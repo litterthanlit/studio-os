@@ -7,7 +7,7 @@ import {
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { resolveReadOnlyRepoTokenForProject } from "@/lib/agent/agent-repo-context";
 import {
-  agentListProjects,
+  agentLoadLinkedRepoFallback,
   agentLoadRepoSnapshot,
 } from "@/lib/agent/convex-agent-client";
 import { fetchGitHubRepoFileContentsWithToken } from "@/lib/repo/github-app";
@@ -78,12 +78,9 @@ export async function POST(req: NextRequest) {
 
   try {
     const snapshot = await agentLoadRepoSnapshot(convexAuth, auth.projectId!);
-    let linkedRepo = snapshot?.linkedRepo ?? null;
-    if (!linkedRepo) {
-      const projects = await agentListProjects(convexAuth);
-      const match = projects.find((p) => p._id === auth.projectId || p.slug === projectId);
-      linkedRepo = match?.linkedRepo ?? null;
-    }
+    const linkedRepo =
+      snapshot?.linkedRepo ??
+      (await agentLoadLinkedRepoFallback(convexAuth, auth.projectId!, projectId));
 
     if (!linkedRepo || linkedRepo.source !== "github" || !linkedRepo.fullName) {
       return NextResponse.json(

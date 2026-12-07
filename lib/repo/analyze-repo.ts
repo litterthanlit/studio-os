@@ -789,7 +789,11 @@ function extractFontsFromCssFontVar(value: string, fontMap: Map<string, RepoFont
 
 // ─── Route Extraction ────────────────────────────────────────────────────────
 
-function extractRoutesFromPaths(paths: string[], normRoot: string): RepoRouteSummary[] {
+function extractRoutesFromPaths(
+  paths: string[],
+  normRoot: string,
+  framework: RepoFramework = "unknown",
+): RepoRouteSummary[] {
   const byRoute = new Map<string, RepoRouteSummary>();
   let fallbackIndexHtml: string | null = null;
 
@@ -820,19 +824,29 @@ function extractRoutesFromPaths(paths: string[], normRoot: string): RepoRouteSum
     }
 
     // Pages Router / Vite / Astro / custom gallery pages:
-    //   pages/**/*.{tsx,jsx,mdx,astro}, src/<feature>/pages/**/*.{tsx,jsx,mdx,astro}, routes/**/*.{tsx,jsx,mdx}
+    //   pages/**/*.{tsx,jsx,mdx,astro}, routes/**/*.{tsx,jsx,mdx} (keep numbered segments verbatim)
+    //   src/<feature>/pages/**/*.{tsx,jsx,mdx} (custom gallery convention: strip ordering prefixes like 00-flat -> /flat)
     const pagesMatch = rel.match(
-      /^(?:src\/)?(?:(?:[a-z0-9_-]+\/)?pages|routes)\/(.+)\.(?:tsx|jsx|mdx|astro)$/i,
+      /^(?:src\/)?(?:(?:([a-z0-9_-]+)\/)?pages|routes)\/(.+)\.(?:tsx|jsx|mdx|astro)$/i,
     );
     if (pagesMatch) {
       if (/\.(?:test|spec|stories)\.(?:tsx|jsx|mdx|astro)$/i.test(rel)) continue;
-      const inner = pagesMatch[1]!;
+      const featurePrefix = pagesMatch[1];
+      const inner = pagesMatch[2]!;
       const segs = inner.split("/").filter(Boolean);
       const last = segs[segs.length - 1] ?? "";
       if (segs[0] === "api" || last.startsWith("_")) continue;
       if (last === "index") segs.pop();
-      const cleanedSegs = segs.map((seg) => seg.replace(/^\d+-/, "") || seg);
-      const routePath = "/" + cleanedSegs.join("/");
+      const isCustomGalleryConvention =
+        Boolean(featurePrefix) &&
+        !/\.astro$/i.test(rel) &&
+        framework !== "nextjs-app" &&
+        framework !== "nextjs-pages" &&
+        framework !== "astro";
+      const routeSegs = isCustomGalleryConvention
+        ? segs.map((seg) => seg.replace(/^\d+-/, "") || seg)
+        : segs;
+      const routePath = "/" + routeSegs.join("/");
       if (!byRoute.has(routePath)) {
         byRoute.set(routePath, { path: routePath, filePath: clean, kind: "page" });
       }
@@ -1276,75 +1290,133 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
   const framework = detectFramework(deps, sanitizedAllPaths, normRoot);
   const uiLibraries = detectUiLibraries(deps, Boolean(componentsJson));
 
-  // Extract CSS variables, Tailwind config, and fonts
-  const lightVars: Record<string, string> = {};
-  const darkVars: Record<string, string> = {};
+  // Extract CSS variables, Tailwind config, and fonts.
+  // External token stylesheets (e.g. shared `tokens.css` outside `normRoot` or a sibling app)
+  // are applied strictly as defaults so app-local declarations always take precedence.
+  const siblingAppRoots: string[] = (() => {
+    const dirs = new Map<string, { pkg: boolean; marker: boolean }>();
+    for (const p of sanitizedAllPaths) {
+      const slash = p.lastIndexOf("/");
+      if (slash === -1) continue;
+      const dir = p.slice(0, slash);
+      if (normRoot && (dir === normRoot || dir.startsWith(`${normRoot}/`))) continue;
+      const file = p.slice(slash + 1);
+      const entry = dirs.get(dir) ?? { pkg: false, marker: false };
+      if (file === "package.json") entry.pkg = true;
+      if (/^(?:next\.config\.[^/]+|vite\.config\.[^/]+|astro\.config\.[^/]+|index\.html)$/.test(file)) {
+        entry.marker = true;
+      }
+      dirs.set(dir, entry);
+    }
+    const siblings: string[] = [];
+    for (const [dir, flags] of dirs.entries()) {
+      if (flags.pkg && flags.marker) siblings.push(dir);
+    }
+    return siblings;
+  })();
+
+  const isAppLocalPath = (cleanPath: string): boolean => {
+    if (normRoot) return cleanPath.startsWith(`${normRoot}/`);
+    return !siblingAppRoots.some((sib) => cleanPath.startsWith(`${sib}/`));
+  };
+
+  const localFiles = safeFiles.filter((file) => isAppLocalPath(file.cleanPath));
+  const externalFiles = safeFiles.filter((file) => !isAppLocalPath(file.cleanPath));
+
+  const localLightVars: Record<string, string> = {};
+  const localDarkVars: Record<string, string> = {};
+  const externalLightVars: Record<string, string> = {};
+  const externalDarkVars: Record<string, string> = {};
+  const localRadii: Record<string, string> = {};
+  const externalRadii: Record<string, string> = {};
   const fontMap = new Map<string, RepoFontSummary>();
-  const extractedRadii: Record<string, string> = {};
   let hasTailwindV4Css = false;
   let hasDarkMode = false;
   let hasTailwindConfigFile = sanitizedAllPaths.some((p) =>
-    /(?:^|\/)tailwind\.config\.(?:js|ts|mjs|cjs)$/.test(p),
+    isAppLocalPath(p) && /(?:^|\/)tailwind\.config\.(?:js|ts|mjs|cjs)$/.test(p),
   );
 
-  for (const file of safeFiles) {
-    extractFontsFromText(file.content, file.cleanPath, fontMap);
+  const ingestFiles = (
+    group: Array<{ cleanPath: string; content: string }>,
+    targetLight: Record<string, string>,
+    targetDark: Record<string, string>,
+    targetRadii: Record<string, string>,
+    isLocal: boolean,
+  ): void => {
+    for (const file of group) {
+      extractFontsFromText(file.content, file.cleanPath, fontMap);
 
-    const rel = toScopedRel(file.cleanPath, normRoot);
-    if (/^tailwind\.config\.(?:js|ts|mjs|cjs)$/.test(rel)) {
-      hasTailwindConfigFile = true;
-      const tw = parseTailwindV3Config(file.content);
-      if (tw.hasDarkMode) hasDarkMode = true;
-      for (const [varName, val] of Object.entries(tw.colors)) {
-        if (!(varName in lightVars)) lightVars[varName] = val;
+      const rel = toScopedRel(file.cleanPath, normRoot);
+      if (/^tailwind\.config\.(?:js|ts|mjs|cjs)$/.test(rel)) {
+        if (isLocal) hasTailwindConfigFile = true;
+        const tw = parseTailwindV3Config(file.content);
+        if (tw.hasDarkMode) hasDarkMode = true;
+        for (const [varName, val] of Object.entries(tw.colors)) {
+          if (!(varName in targetLight)) targetLight[varName] = val;
+        }
+        for (const ff of tw.fontFamilies) {
+          addFont(fontMap, ff.family, "tailwind-config");
+        }
+        for (const [rk, rv] of Object.entries(tw.radii)) {
+          if (!(rk in targetRadii)) targetRadii[rk] = rv;
+        }
+        continue;
       }
-      for (const ff of tw.fontFamilies) {
-        addFont(fontMap, ff.family, "tailwind-config");
-      }
-      for (const [rk, rv] of Object.entries(tw.radii)) {
-        if (!(rk in extractedRadii)) extractedRadii[rk] = rv;
-      }
-      continue;
-    }
 
-    if (file.cleanPath.endsWith(".css")) {
-      const parsed = parseCssVarBlocks(file.content);
-      if (parsed.hasTailwindV4Directive) hasTailwindV4Css = true;
-      if (parsed.hasCustomDarkVariant) hasDarkMode = true;
+      if (file.cleanPath.endsWith(".css")) {
+        const parsed = parseCssVarBlocks(file.content);
+        if (parsed.hasTailwindV4Directive && (isLocal || !deps.tailwindcss)) {
+          hasTailwindV4Css = true;
+        }
+        if (parsed.hasCustomDarkVariant) hasDarkMode = true;
 
-      for (const block of parsed.blocks) {
-        if (block.target === "dark") hasDarkMode = true;
-        for (const decl of block.declarations) {
-          const lowerVar = decl.name.toLowerCase();
-          if (!isSafeCssVarName(lowerVar)) continue;
-          if (hasSecretValue(decl.value)) continue;
+        for (const block of parsed.blocks) {
+          if (block.target === "dark") hasDarkMode = true;
+          for (const decl of block.declarations) {
+            const lowerVar = decl.name.toLowerCase();
+            if (!isSafeCssVarName(lowerVar)) continue;
+            if (hasSecretValue(decl.value)) continue;
 
-          if (lowerVar.startsWith("--font-")) {
-            extractFontsFromCssFontVar(decl.value, fontMap);
-            continue;
-          }
-          if (lowerVar === "--radius" || lowerVar.startsWith("--radius-")) {
-            const radKey = lowerVar === "--radius" ? "md" : lowerVar.slice("--radius-".length);
-            if (!hasSecretValue(decl.value) && isSafeVariableColor(decl.value)) {
-              extractedRadii[radKey] = decl.value;
+            if (lowerVar.startsWith("--font-")) {
+              extractFontsFromCssFontVar(decl.value, fontMap);
+              continue;
             }
-          }
+            if (lowerVar === "--radius" || lowerVar.startsWith("--radius-")) {
+              const radKey = lowerVar === "--radius" ? "md" : lowerVar.slice("--radius-".length);
+              if (!hasSecretValue(decl.value) && isSafeVariableColor(decl.value)) {
+                targetRadii[radKey] = decl.value;
+              }
+            }
 
-          const normalizedVal = normalizeCssColorValue(decl.value);
-          if (!normalizedVal) continue;
+            const normalizedVal = normalizeCssColorValue(decl.value);
+            if (!normalizedVal) continue;
 
-          if (block.target === "dark") {
-            darkVars[lowerVar] = normalizedVal;
-          } else {
-            lightVars[lowerVar] = normalizedVal;
+            if (block.target === "dark") {
+              targetDark[lowerVar] = normalizedVal;
+            } else {
+              targetLight[lowerVar] = normalizedVal;
+            }
           }
         }
       }
     }
-  }
+  };
 
+  // Ingest app-local files first so app-local fonts lead `fontMap`, while merging CSS vars
+  // and radii with external tokens as defaults overridden by app-local declarations.
+  ingestFiles(localFiles, localLightVars, localDarkVars, localRadii, true);
+  ingestFiles(externalFiles, externalLightVars, externalDarkVars, externalRadii, false);
+
+  const lightVars: Record<string, string> = { ...externalLightVars, ...localLightVars };
+  const darkVars: Record<string, string> = { ...externalDarkVars, ...localDarkVars };
+  const extractedRadii: Record<string, string> = { ...externalRadii, ...localRadii };
+
+  resolveCssVarReferences(externalLightVars);
+  resolveCssVarReferences(externalDarkVars, externalLightVars);
   resolveCssVarReferences(lightVars);
   resolveCssVarReferences(darkVars, lightVars);
+  resolveCssVarReferences(localLightVars, lightVars);
+  resolveCssVarReferences(localDarkVars, { ...lightVars, ...darkVars });
 
   // Prune unresolved `var(--...)` from extractedCssVars if still unresolved, and drop unsafe entries
   const cleanCssVarMap = (rawMap: Record<string, string>): Record<string, string> => {
@@ -1357,23 +1429,32 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     return out;
   };
 
+  const finalLocalLightVars = cleanCssVarMap(localLightVars);
+  const finalLocalDarkVars = cleanCssVarMap(localDarkVars);
   const finalLightVars = cleanCssVarMap(lightVars);
   const finalDarkVars = cleanCssVarMap(darkVars);
   if (Object.keys(finalDarkVars).length > 0) hasDarkMode = true;
 
   const tailwindVersion = detectTailwindVersion(deps, hasTailwindV4Css, hasTailwindConfigFile);
   const fonts = Array.from(fontMap.values());
-  const routes = extractRoutesFromPaths(sanitizedAllPaths, normRoot);
+  const routes = extractRoutesFromPaths(sanitizedAllPaths, normRoot, framework);
   const components = extractComponentsFromFiles(safeFiles, normRoot, aliases, sanitizedAllPaths);
 
-  // Synthesize DesignSystemTokens
-  const background = pickFirstColor(
-    finalLightVars,
+  const pickLightColor = (candidates: string[], fallback: string): string => {
+    const localMatch = pickFirstColor(finalLocalLightVars, candidates, "");
+    return localMatch || pickFirstColor(finalLightVars, candidates, fallback);
+  };
+  const pickDarkColor = (candidates: string[], fallback: string): string => {
+    const localMatch = pickFirstColor(finalLocalDarkVars, candidates, "");
+    return localMatch || pickFirstColor(finalDarkVars, candidates, fallback);
+  };
+
+  // Synthesize DesignSystemTokens (app-local tokens take precedence over external defaults)
+  const background = pickLightColor(
     ["--color-background", "--background", "--bg", "--color-bg", "--canvas", "--flat-canvas", "--well"],
     "#FAFAF8",
   );
-  const surface = pickFirstColor(
-    finalLightVars,
+  const surface = pickLightColor(
     [
       "--color-surface",
       "--surface",
@@ -1389,13 +1470,11 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     ],
     "#FFFFFF",
   );
-  const text = pickFirstColor(
-    finalLightVars,
+  const text = pickLightColor(
     ["--color-foreground", "--foreground", "--fg", "--flat-fg", "--color-text", "--text"],
     isDarkHex(background) ? "#F4F4F6" : "#111111",
   );
-  const textMuted = pickFirstColor(
-    finalLightVars,
+  const textMuted = pickLightColor(
     [
       "--color-muted-foreground",
       "--muted-foreground",
@@ -1407,18 +1486,15 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     ],
     isDarkHex(background) ? "#9A9AA6" : "#6B6B6B",
   );
-  const primary = pickFirstColor(
-    finalLightVars,
+  const primary = pickLightColor(
     ["--color-primary", "--primary", "--color-brand", "--brand", "--fg", "--flat-fg"],
     "#111111",
   );
-  const secondary = pickFirstColor(
-    finalLightVars,
+  const secondary = pickLightColor(
     ["--color-secondary", "--secondary", "--color-muted", "--muted", "--surface-2", "--surface-3", "--well"],
     "#2A2A2A",
   );
-  const accent = pickFirstColor(
-    finalLightVars,
+  const accent = pickLightColor(
     [
       "--color-accent",
       "--accent",
@@ -1433,18 +1509,17 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     ],
     "#4B57DB",
   );
-  const border = pickFirstColor(
-    finalLightVars,
+  const border = pickLightColor(
     ["--color-border", "--border", "--line", "--line-strong", "--flat-line", "--color-input", "--input"],
     isDarkHex(background) ? "#2E2E38" : "#E5E5E0",
   );
 
   const primaryFont = fonts.find((f) => !/mono/i.test(f.family))?.family ?? fonts[0]?.family ?? "Geist Sans";
-  const baseRadiusMd = parseRadiusToPxString(extractedRadii.md ?? finalLightVars["--radius"], "6px");
+  const baseRadiusMd = parseRadiusToPxString(extractedRadii.md ?? finalLocalLightVars["--radius"] ?? finalLightVars["--radius"], "6px");
   const baseMdNum = parseInt(baseRadiusMd, 10) || 6;
-  const radiusSm = parseRadiusToPxString(extractedRadii.sm ?? finalLightVars["--radius-sm"], `${Math.max(2, Math.round(baseMdNum * 0.65))}px`);
-  const radiusLg = parseRadiusToPxString(extractedRadii.lg ?? finalLightVars["--radius-lg"], `${Math.min(24, Math.round(baseMdNum * 1.5))}px`);
-  const radiusXl = parseRadiusToPxString(extractedRadii.xl ?? finalLightVars["--radius-xl"], `${Math.min(32, Math.round(baseMdNum * 2))}px`);
+  const radiusSm = parseRadiusToPxString(extractedRadii.sm ?? finalLocalLightVars["--radius-sm"] ?? finalLightVars["--radius-sm"], `${Math.max(2, Math.round(baseMdNum * 0.65))}px`);
+  const radiusLg = parseRadiusToPxString(extractedRadii.lg ?? finalLocalLightVars["--radius-lg"] ?? finalLightVars["--radius-lg"], `${Math.min(24, Math.round(baseMdNum * 1.5))}px`);
+  const radiusXl = parseRadiusToPxString(extractedRadii.xl ?? finalLocalLightVars["--radius-xl"] ?? finalLightVars["--radius-xl"], `${Math.min(32, Math.round(baseMdNum * 2))}px`);
 
   const designTokens: DesignSystemTokens = {
     colors: {
@@ -1588,44 +1663,36 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
   // Build Light + Dark DesignVariableStore
   const seededStore = createDefaultVariableStore(designTokens, tasteProfile);
   const darkOverrides: Record<string, string> = {
-    "color-background": pickFirstColor(
-      finalDarkVars,
-      ["--color-background", "--background", "--bg", "--color-bg"],
+    "color-background": pickDarkColor(
+      ["--color-background", "--background", "--bg", "--color-bg", "--canvas", "--flat-canvas", "--well"],
       "#111114",
     ),
-    "color-surface": pickFirstColor(
-      finalDarkVars,
-      ["--color-surface", "--surface", "--color-card", "--card", "--popover", "--color-muted"],
+    "color-surface": pickDarkColor(
+      ["--color-surface", "--surface", "--surface-1", "--color-card", "--card", "--popover", "--color-muted"],
       "#1B1B20",
     ),
-    "color-text": pickFirstColor(
-      finalDarkVars,
-      ["--color-foreground", "--foreground", "--color-text", "--text"],
+    "color-text": pickDarkColor(
+      ["--color-foreground", "--foreground", "--fg", "--color-text", "--text"],
       "#F4F4F6",
     ),
-    "color-text-muted": pickFirstColor(
-      finalDarkVars,
-      ["--color-muted-foreground", "--muted-foreground", "--color-text-muted", "--text-muted"],
+    "color-text-muted": pickDarkColor(
+      ["--color-muted-foreground", "--muted-foreground", "--fg-muted", "--color-text-muted", "--text-muted"],
       "#9A9AA6",
     ),
-    "color-accent": pickFirstColor(
-      finalDarkVars,
+    "color-accent": pickDarkColor(
       ["--color-accent", "--accent", "--color-brand", "--color-ring", "--ring"],
       accent,
     ),
-    "color-primary": pickFirstColor(
-      finalDarkVars,
+    "color-primary": pickDarkColor(
       ["--color-primary", "--primary", "--color-brand", "--brand"],
       "#FFFFFF",
     ),
-    "color-secondary": pickFirstColor(
-      finalDarkVars,
+    "color-secondary": pickDarkColor(
       ["--color-secondary", "--secondary", "--color-muted", "--muted"],
       "#26262E",
     ),
-    "color-border": pickFirstColor(
-      finalDarkVars,
-      ["--color-border", "--border", "--color-input", "--input"],
+    "color-border": pickDarkColor(
+      ["--color-border", "--border", "--line", "--color-input", "--input"],
       "#2E2E38",
     ),
   };
@@ -1646,9 +1713,14 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
   const seenIds = new Set(variables.map((v) => v.id));
   const seenCssVars = new Set(variables.map((v) => v.cssVar));
 
-  // Append extra extracted color tokens up to MAX_DESIGN_VARIABLES
+  // Append extra extracted color tokens up to MAX_DESIGN_VARIABLES (app-local tokens first)
   const allColorVarNames = Array.from(
-    new Set([...Object.keys(finalLightVars), ...Object.keys(finalDarkVars)]),
+    new Set([
+      ...Object.keys(finalLocalLightVars),
+      ...Object.keys(finalLocalDarkVars),
+      ...Object.keys(finalLightVars),
+      ...Object.keys(finalDarkVars),
+    ]),
   );
   for (const rawVarName of allColorVarNames) {
     if (variables.length >= MAX_DESIGN_VARIABLES) break;
@@ -1712,7 +1784,11 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     ...(input.githubRepoId !== undefined ? { githubRepoId: input.githubRepoId } : {}),
     ...(input.installationId !== undefined ? { installationId: input.installationId } : {}),
     ...(input.defaultBranch ? { defaultBranch: input.defaultBranch } : {}),
-    ...(normRoot ? { rootPath: normRoot } : {}),
+    ...(normRoot
+      ? { rootPath: normRoot }
+      : input.rootPath === ""
+        ? { rootPath: "" }
+        : {}),
     ...(normalizeRepoKey(input.fullName) ? { repoKey: normalizeRepoKey(input.fullName)! } : {}),
     ...(input.ref || input.defaultBranch ? { lastSyncedRef: input.ref ?? input.defaultBranch } : {}),
     lastAnalyzedAt: Date.now(),

@@ -3,7 +3,10 @@
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuthActions } from "@convex-dev/auth/react";
+import { useQuery } from "convex/react";
 import { motion, AnimatePresence } from "framer-motion";
+import { api } from "@/convex/_generated/api";
+import type { ConfiguredAuthProviders } from "@/convex/authPolicy";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn, safeRedirectPath } from "@/lib/utils";
 
@@ -14,7 +17,7 @@ function isPreviewHost(hostname: string): boolean {
 }
 
 type State = "idle" | "loading" | "sent" | "error";
-type GoogleState = "idle" | "loading" | "error";
+type OAuthState = "idle" | "loading" | "error";
 type PasswordFlow = "signIn" | "signUp";
 
 export default function LoginPage() {
@@ -41,6 +44,57 @@ function LoginUnconfigured() {
   );
 }
 
+function GitHubButton({
+  next,
+  onError,
+}: {
+  next: string;
+  onError: (message: string) => void;
+}) {
+  const { signIn } = useAuthActions();
+  const [state, setState] = React.useState<OAuthState>("idle");
+
+  async function handleGitHub() {
+    if (state === "loading") return;
+    setState("loading");
+    try {
+      await signIn("github", { redirectTo: next });
+    } catch (error) {
+      setState("error");
+      onError(
+        describeAuthError(
+          error,
+          "GitHub sign-in isn’t configured for this deployment yet.",
+        ),
+      );
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void handleGitHub()}
+      disabled={state === "loading"}
+      className={cn(
+        "flex w-full cursor-pointer items-center justify-center gap-3 rounded-[4px] border py-2.5 text-sm font-medium transition-[opacity,background-color] duration-200 ease-out",
+        "border-border-subtle bg-transparent text-text-secondary hover:bg-card-bg hover:text-text-primary disabled:opacity-50"
+      )}
+    >
+      {state === "loading" ? (
+        <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+          <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
+        </svg>
+      )}
+      {state === "loading" ? "Redirecting to GitHub…" : "Continue with GitHub"}
+    </button>
+  );
+}
+
 function GoogleButton({
   next,
   onError,
@@ -49,7 +103,7 @@ function GoogleButton({
   onError: (message: string) => void;
 }) {
   const { signIn } = useAuthActions();
-  const [state, setState] = React.useState<GoogleState>("idle");
+  const [state, setState] = React.useState<OAuthState>("idle");
 
   async function handleGoogle() {
     if (state === "loading") return;
@@ -59,9 +113,10 @@ function GoogleButton({
     } catch (error) {
       setState("error");
       onError(
-        error instanceof Error
-          ? error.message
-          : "Google sign-in isn’t configured for this deployment yet.",
+        describeAuthError(
+          error,
+          "Google sign-in isn’t configured for this deployment yet.",
+        ),
       );
     }
   }
@@ -72,17 +127,17 @@ function GoogleButton({
       onClick={() => void handleGoogle()}
       disabled={state === "loading"}
       className={cn(
-        "flex w-full items-center justify-center gap-3 rounded-[4px] border py-2.5 text-sm font-medium transition-[opacity,background-color] duration-200 ease-out",
+        "flex w-full cursor-pointer items-center justify-center gap-3 rounded-[4px] border py-2.5 text-sm font-medium transition-[opacity,background-color] duration-200 ease-out",
         "border-border-subtle bg-transparent text-text-secondary hover:bg-card-bg hover:text-text-primary disabled:opacity-50"
       )}
     >
       {state === "loading" ? (
-        <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+        <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
         </svg>
       ) : (
-        <svg viewBox="0 0 24 24" className="h-4 w-4" xmlns="http://www.w3.org/2000/svg">
+        <svg viewBox="0 0 24 24" className="h-4 w-4" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
           <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
           <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
@@ -104,7 +159,10 @@ function describeAuthError(error: unknown, fallback: string) {
     return "An account with this email already exists. Sign in instead.";
   }
   if (lower.includes("resend") || lower.includes("auth_resend") || lower.includes("email provider")) {
-    return "Magic link email isn’t configured. Use a password, Google, or set AUTH_RESEND_KEY.";
+    return "Magic link email isn’t configured. Use a password or set AUTH_RESEND_KEY.";
+  }
+  if (lower.includes("github")) {
+    return "GitHub sign-in isn’t configured. Set AUTH_GITHUB_ID and AUTH_GITHUB_SECRET in Convex.";
   }
   if (lower.includes("google") || lower.includes("oauth")) {
     return "Google sign-in isn’t configured. Set AUTH_GOOGLE_ID and AUTH_GOOGLE_SECRET in Convex.";
@@ -112,14 +170,76 @@ function describeAuthError(error: unknown, fallback: string) {
   return message || fallback;
 }
 
+function buildLoginSubtitle(providers: {
+  github: boolean;
+  google: boolean;
+  resend: boolean;
+}): string {
+  const parts: string[] = [];
+  if (providers.github) parts.push("GitHub");
+  if (providers.google) parts.push("Google");
+  if (providers.resend) parts.push("magic link");
+  parts.push("email and password");
+  if (parts.length === 1) {
+    return "Sign in with your email and password.";
+  }
+  const last = parts.pop()!;
+  const joined = `${parts.join(", ")}, or ${last}`;
+  return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.`;
+}
+
+class AuthProviderDiscoveryBoundary extends React.Component<
+  { onError: () => void; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch() {
+    this.props.onError();
+  }
+
+  render() {
+    return this.state.hasError ? null : this.props.children;
+  }
+}
+
+function AuthProviderDiscovery({
+  onChange,
+}: {
+  onChange: (providers: ConfiguredAuthProviders) => void;
+}) {
+  const providers = useQuery(api.users.authProviders, {});
+  React.useEffect(() => {
+    if (providers) onChange(providers);
+  }, [onChange, providers]);
+  return null;
+}
+
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = safeRedirectPath(searchParams.get("next"));
   const { signIn } = useAuthActions();
+  const [availableProviders, setAvailableProviders] =
+    React.useState<ConfiguredAuthProviders | null>(null);
+  const [providerDiscoveryFailed, setProviderDiscoveryFailed] = React.useState(false);
+  const handleProviderDiscoveryError = React.useCallback(() => {
+    setProviderDiscoveryFailed(true);
+  }, []);
+  const showGitHub = !providerDiscoveryFailed && availableProviders?.github === true;
+  const showGoogle = !providerDiscoveryFailed && availableProviders?.google === true;
+  const hasOAuthProvider = showGitHub || showGoogle;
+  const resendEnabled = availableProviders?.resend !== false;
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
-  const [showPassword, setShowPassword] = React.useState(false);
+  const [showPasswordOverride, setShowPasswordOverride] = React.useState(false);
+  // Keep password sign-in immediately usable whenever magic links are unavailable
+  // or provider discovery failed (e.g. frontend deployed ahead of Convex).
+  const showPassword = !resendEnabled || providerDiscoveryFailed || showPasswordOverride;
   const [state, setState] = React.useState<State>("idle");
   const [errorMsg, setErrorMsg] = React.useState("");
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -131,8 +251,10 @@ function LoginContent() {
     if (isPreviewHost(window.location.hostname)) setIsDev(true);
   }, []);
   // The Convex deployment registers the Anonymous provider only when ENABLE_ANON_DEV_AUTH is
-  // "true"; this public mirror of that flag keeps the guest button hidden where it would fail.
-  const anonAuthEnabled = process.env.NEXT_PUBLIC_ENABLE_ANON_DEV_AUTH === "true";
+  // "true"; require both the local mirror flag and live Convex confirmation when loaded.
+  const anonAuthEnabled =
+    process.env.NEXT_PUBLIC_ENABLE_ANON_DEV_AUTH === "true" &&
+    (availableProviders?.anonymous ?? true);
 
   React.useEffect(() => {
     inputRef.current?.focus();
@@ -153,7 +275,12 @@ function LoginContent() {
   }
 
   async function handlePassword(flow: PasswordFlow) {
-    if (!email.trim() || !password || state === "loading") return;
+    if (!email.trim() || state === "loading") return;
+    if (password.length < 8) {
+      setState("error");
+      setErrorMsg("Password must be at least 8 characters.");
+      return;
+    }
     setState("loading");
     setErrorMsg("");
     try {
@@ -199,6 +326,9 @@ function LoginContent() {
 
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center bg-bg-primary px-6">
+      <AuthProviderDiscoveryBoundary onError={handleProviderDiscoveryError}>
+        <AuthProviderDiscovery onChange={setAvailableProviders} />
+      </AuthProviderDiscoveryBoundary>
       <div
         className="pointer-events-none fixed inset-0"
         style={{
@@ -284,19 +414,56 @@ function LoginContent() {
                   Sign in to<br />Studio OS
                 </h1>
                 <p className="text-[13px] text-text-tertiary">
-                  Magic link, Google, or a password. Local password works without email.
+                  {buildLoginSubtitle({
+                    github: showGitHub,
+                    google: showGoogle,
+                    resend: resendEnabled,
+                  })}
                 </p>
               </div>
 
-              <GoogleButton next={next} onError={(message) => { setState("error"); setErrorMsg(message); }} />
+              {hasOAuthProvider ? (
+                <>
+                  <div className="space-y-2.5">
+                    {showGitHub ? (
+                      <GitHubButton
+                        next={next}
+                        onError={(message) => {
+                          setState("error");
+                          setErrorMsg(message);
+                        }}
+                      />
+                    ) : null}
+                    {showGoogle ? (
+                      <GoogleButton
+                        next={next}
+                        onError={(message) => {
+                          setState("error");
+                          setErrorMsg(message);
+                        }}
+                      />
+                    ) : null}
+                  </div>
 
-              <div className="relative flex items-center gap-3">
-                <div className="h-px flex-1 bg-border-subtle" />
-                <span className="text-[11px] text-text-muted">or continue with email</span>
-                <div className="h-px flex-1 bg-border-subtle" />
-              </div>
+                  <div className="relative flex items-center gap-3">
+                    <div className="h-px flex-1 bg-border-subtle" />
+                    <span className="text-[11px] text-text-muted">or continue with email</span>
+                    <div className="h-px flex-1 bg-border-subtle" />
+                  </div>
+                </>
+              ) : null}
 
-              <form onSubmit={handleMagicLink} className="space-y-4">
+              <form
+                onSubmit={(e) => {
+                  if (!resendEnabled) {
+                    e.preventDefault();
+                    void handlePassword("signIn");
+                    return;
+                  }
+                  void handleMagicLink(e);
+                }}
+                className="space-y-4"
+              >
                 <input
                   ref={inputRef}
                   type="email"
@@ -326,8 +493,8 @@ function LoginContent() {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setShowPassword(true)}
-                    className="text-[12px] text-text-muted transition-colors hover:text-text-secondary"
+                    onClick={() => setShowPasswordOverride(true)}
+                    className="cursor-pointer text-[12px] text-text-muted transition-colors hover:text-text-secondary"
                   >
                     Use a password instead
                   </button>
@@ -346,34 +513,44 @@ function LoginContent() {
                   )}
                 </AnimatePresence>
 
-                <button
-                  type="submit"
-                  disabled={!email.trim() || state === "loading"}
-                  className={cn(
-                    "w-full rounded-[4px] py-2.5 text-sm font-medium transition-[opacity,background-color] duration-200 ease-out",
-                    email.trim() && state !== "loading"
-                      ? "bg-accent text-white hover:opacity-90"
-                      : "cursor-not-allowed bg-accent/15 text-white/25"
-                  )}
-                >
-                  {state === "loading" ? "Sending…" : "Send magic link"}
-                </button>
+                {resendEnabled ? (
+                  <button
+                    type="submit"
+                    disabled={!email.trim() || state === "loading"}
+                    className={cn(
+                      "w-full rounded-[4px] py-2.5 text-sm font-medium transition-[opacity,background-color] duration-200 ease-out",
+                      email.trim() && state !== "loading"
+                        ? "cursor-pointer bg-accent text-white hover:opacity-90"
+                        : "cursor-not-allowed bg-accent/15 text-white/25"
+                    )}
+                  >
+                    {state === "loading" ? "Sending…" : "Send magic link"}
+                  </button>
+                ) : null}
 
                 {showPassword ? (
                   <div className="flex gap-2">
                     <button
-                      type="button"
-                      onClick={() => void handlePassword("signIn")}
+                      type={resendEnabled ? "button" : "submit"}
+                      onClick={resendEnabled ? () => void handlePassword("signIn") : undefined}
                       disabled={!email.trim() || password.length < 8 || state === "loading"}
-                      className="flex-1 rounded-[4px] border border-border-subtle py-2 text-[12px] font-medium text-text-secondary transition-colors hover:border-border-hover hover:text-text-primary disabled:opacity-50"
+                      className={cn(
+                        "flex-1 rounded-[4px] py-2 text-[12px] font-medium transition-[opacity,color,background-color,border-color] disabled:opacity-50",
+                        resendEnabled
+                          ? "cursor-pointer border border-border-subtle text-text-secondary hover:border-border-hover hover:text-text-primary"
+                          : "cursor-pointer bg-accent py-2.5 text-sm text-white hover:opacity-90"
+                      )}
                     >
-                      Sign in
+                      {state === "loading" && !resendEnabled ? "Signing in…" : "Sign in"}
                     </button>
                     <button
                       type="button"
                       onClick={() => void handlePassword("signUp")}
                       disabled={!email.trim() || password.length < 8 || state === "loading"}
-                      className="flex-1 rounded-[4px] border border-border-subtle py-2 text-[12px] font-medium text-text-secondary transition-colors hover:border-border-hover hover:text-text-primary disabled:opacity-50"
+                      className={cn(
+                        "flex-1 cursor-pointer rounded-[4px] border border-border-subtle text-text-secondary transition-colors hover:border-border-hover hover:text-text-primary disabled:opacity-50",
+                        resendEnabled ? "py-2 text-[12px] font-medium" : "py-2.5 text-sm font-medium"
+                      )}
                     >
                       Create account
                     </button>

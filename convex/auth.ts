@@ -23,7 +23,13 @@ import {
   syncStudioUserRecord,
   writeAuditLog,
 } from "./authHelpers";
-import { resolveAuthRedirect } from "./authPolicy";
+import {
+  createVerifiedGitHubProvider,
+  getConfiguredAuthProviders,
+  resolveAuthRedirect,
+  resolveOAuthCredentials,
+  resolveResendApiKey,
+} from "./authPolicy";
 
 export {
   adminEmails,
@@ -51,16 +57,35 @@ function authFromAddress() {
   );
 }
 
+const configuredProviders = getConfiguredAuthProviders();
+const googleCredentials = resolveOAuthCredentials(
+  process.env.AUTH_GOOGLE_ID,
+  process.env.AUTH_GOOGLE_SECRET,
+);
+const githubCredentials = resolveOAuthCredentials(
+  process.env.AUTH_GITHUB_ID,
+  process.env.AUTH_GITHUB_SECRET,
+);
+const resendApiKey = resolveResendApiKey();
+
 export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
   providers: [
     Password,
     Resend({
       from: authFromAddress(),
-      ...(process.env.AUTH_RESEND_KEY || process.env.RESEND_API_KEY
-        ? { apiKey: process.env.AUTH_RESEND_KEY ?? process.env.RESEND_API_KEY }
-        : {}),
+      ...(resendApiKey ? { apiKey: resendApiKey } : {}),
     }),
-    Google,
+    ...(configuredProviders.google && googleCredentials
+      ? [
+          Google({
+            clientId: googleCredentials.clientId,
+            clientSecret: googleCredentials.clientSecret,
+          }),
+        ]
+      : []),
+    ...(configuredProviders.github && githubCredentials
+      ? [createVerifiedGitHubProvider(githubCredentials)]
+      : []),
     ConvexCredentials({
       id: "embed-ticket",
       authorize: async (credentials, ctx) => {

@@ -259,6 +259,40 @@ export type InitialReconcileResolution =
       rebase: null;
     };
 
+const NON_EDIT_CANVAS_ACTIONS = new Set<CanvasAction["type"]>([
+  "LOAD_STATE",
+  "APPLY_REMOTE_STATE",
+  "SELECT_ITEM",
+  "SELECT_NODE",
+  "DESELECT_ALL",
+  "ESCAPE",
+  "TOGGLE_NODE_SELECTION",
+  "SET_SELECTED_NODES",
+  "CLEAR_MULTI_SELECTION",
+  "SET_VIEWPORT",
+  "PUSH_HISTORY",
+  "DROP_NOOP_HISTORY",
+  "TOGGLE_PROMPT_PANEL",
+  "SET_SPLIT_RATIO",
+  "SET_PROMPT_STATUS",
+  "START_AI_PREVIEW",
+  "RESTORE_AI_PREVIEW",
+  "ENTER_MASTER_EDIT",
+  "CANCEL_MASTER_EDIT",
+  "SET_GENERATED_SNAPSHOT",
+  "SET_PENDING_TASTE_EDITS",
+  "RECORD_DESIGN_SIGNAL",
+  "CLEAR_DESIGN_SIGNALS",
+  "SET_VARIANT_PREVIEW",
+  "SET_ACTIVE_VARIANT",
+  "SET_INTERACTION_STATE",
+]);
+
+/** Returns true only for actions that represent a genuine user edit to persisted canvas state. */
+export function isCanvasUserEditAction(action: CanvasAction): boolean {
+  return !NON_EDIT_CANVAS_ACTIONS.has(action.type);
+}
+
 /**
  * Pure initial reconciliation decision between the live in-memory canvas state
  * (`liveLocalState`, which may include edits made between mount and `remoteDoc`
@@ -270,8 +304,15 @@ export function resolveInitialReconcile(args: {
   initialLocalState: UnifiedCanvasState;
   localMeta: CanvasSyncMetadata | null;
   remoteDoc: RemoteCanvasDocument | null;
+  hasPreReconcileUserEdit?: boolean;
 }): InitialReconcileResolution {
-  const { liveLocalState, initialLocalState, localMeta, remoteDoc } = args;
+  const {
+    liveLocalState,
+    initialLocalState,
+    localMeta,
+    remoteDoc,
+    hasPreReconcileUserEdit,
+  } = args;
   const result = reconcileCanvasSources({
     localState: liveLocalState,
     localMeta,
@@ -281,7 +322,10 @@ export function resolveInitialReconcile(args: {
   const synced = syncedBaseFromRemote(remoteDoc);
   const liveLocalHash = hashCanvasPersistState(liveLocalState);
   const initialLocalHash = hashCanvasPersistState(initialLocalState);
-  const hasPreReconcileEdits = liveLocalHash !== initialLocalHash;
+  const hasPreReconcileEdits =
+    hasPreReconcileUserEdit !== undefined
+      ? hasPreReconcileUserEdit && liveLocalHash !== initialLocalHash
+      : liveLocalHash !== initialLocalHash;
 
   if (result.shouldReplaceLocal) {
     const remoteState = result.state;
@@ -357,9 +401,35 @@ export function resolveInitialReconcile(args: {
     };
   }
 
-  const localDiffersFromRemote =
-    synced.syncedHash != null && liveLocalHash !== synced.syncedHash;
-  if (hasPreReconcileEdits || localDiffersFromRemote) {
+  if (hasPreReconcileEdits) {
+    if (synced.syncedState && synced.syncedHash != null && initialLocalHash !== synced.syncedHash) {
+      const merged = mergeCanvasStates({
+        base: initialLocalState,
+        local: liveLocalState,
+        remote: synced.syncedState,
+      });
+      const nextState = keepLocalViewState(merged.state, liveLocalState);
+      const needsSave = hashCanvasPersistState(nextState) !== synced.syncedHash;
+      return {
+        action: "replace-local",
+        nextState,
+        meta: result.meta,
+        appliedRevision: initial.appliedRevision,
+        syncedState: synced.syncedState,
+        syncedHash: synced.syncedHash,
+        needsSave,
+        conflicts: merged.conflicts,
+        rebase: {
+          baseItems: initialLocalState.items,
+          remoteItems: synced.syncedState.items,
+          baseComponents: initialLocalState.components,
+          remoteComponents: synced.syncedState.components,
+          baseVariables: initialLocalState.variables,
+          remoteVariables: synced.syncedState.variables,
+        },
+      };
+    }
+
     return {
       action: "keep-local-dirty",
       nextState: result.state,
@@ -368,6 +438,27 @@ export function resolveInitialReconcile(args: {
       syncedState: synced.syncedState,
       syncedHash: synced.syncedHash,
       needsSave: true,
+      conflicts: [],
+      rebase: null,
+    };
+  }
+
+  if (
+    synced.syncedState != null &&
+    synced.syncedHash != null &&
+    liveLocalHash !== synced.syncedHash
+  ) {
+    // Metadata says already synced with no unsynced draft and no pre-reconcile user edit,
+    // yet browser cache drifted from Convex (e.g. a failed localStorage write). Adopt the
+    // authoritative remote copy cleanly and do NOT queue an upload.
+    return {
+      action: "replace-local",
+      nextState: keepLocalViewState(synced.syncedState, liveLocalState),
+      meta: result.meta,
+      appliedRevision: initial.appliedRevision,
+      syncedState: synced.syncedState,
+      syncedHash: synced.syncedHash,
+      needsSave: false,
       conflicts: [],
       rebase: null,
     };
@@ -427,6 +518,7 @@ export function CanvasProvider({
   const [initialReconciledProjectId, setInitialReconciledProjectId] = useState<string | null>(null);
   const [remoteApplySeq, setRemoteApplySeq] = useState(0);
   const hasInitialReconciledRef = useRef(false);
+  const hasPreReconcileUserEditRef = useRef(false);
   const initialLocalStateRef = useRef<UnifiedCanvasState | null>(null);
   const initialLocalHashRef = useRef<string | null>(null);
   const appliedRemoteRevisionRef = useRef<number | null>(null);
@@ -518,6 +610,7 @@ export function CanvasProvider({
     hasHydratedRef.current = false;
     hydratedProjectRef.current = null;
     hasInitialReconciledRef.current = false;
+    hasPreReconcileUserEditRef.current = false;
     setInitialReconciledProjectId(null);
     appliedRemoteRevisionRef.current = null;
     convexRevisionRef.current = null;
@@ -803,6 +896,7 @@ export function CanvasProvider({
       initialLocalState,
       localMeta,
       remoteDoc: remote,
+      hasPreReconcileUserEdit: hasPreReconcileUserEditRef.current,
     });
 
     hasInitialReconciledRef.current = true;
@@ -1242,6 +1336,13 @@ export function CanvasProvider({
   }, [applyNewerRemote]);
 
   const dispatchGuarded = useCallback((action: CanvasAction) => {
+    if (
+      hasHydratedRef.current &&
+      !hasInitialReconciledRef.current &&
+      isCanvasUserEditAction(action)
+    ) {
+      hasPreReconcileUserEditRef.current = true;
+    }
     if (action.type === "UNDO" || action.type === "REDO") {
       if (
         shouldBlockLocalPersistForNewerRemote({

@@ -8,7 +8,7 @@ import {
   exchangeGithubUserCode,
   getGithubAppConfig,
   getGithubAuthMode,
-  listUserInstallations,
+  listAllUserInstallations,
   signGithubOAuthState,
   verifyGithubOAuthState,
 } from "@/lib/repo/github-app";
@@ -78,27 +78,34 @@ async function persistGithubInstallations(
   serviceSecret: string,
   userId: Id<"users">,
   installations: ValidatedGithubInstallation[],
+  options: { pruneStale: boolean },
 ): Promise<void> {
-  try {
-    await client.mutation(api.githubRepos.syncInstallationsForServer, {
-      serviceSecret,
-      userId,
-      installations: installations.map((inst) => ({
-        installationId: inst.installationId,
-        accountLogin: inst.accountLogin,
-        accountType: inst.accountType,
-        repositorySelection: inst.repositorySelection,
-        permissionsSnapshot: inst.readOnlyPerms,
-        ...(inst.suspendedAt !== undefined ? { suspendedAt: inst.suspendedAt } : {}),
-      })),
-    });
-    return;
-  } catch (err) {
-    if (!isMissingConvexFunctionError(err)) {
-      throw err;
+  if (options.pruneStale) {
+    try {
+      await client.mutation(api.githubRepos.syncInstallationsForServer, {
+        serviceSecret,
+        userId,
+        installations: installations.map((inst) => ({
+          installationId: inst.installationId,
+          accountLogin: inst.accountLogin,
+          accountType: inst.accountType,
+          repositorySelection: inst.repositorySelection,
+          permissionsSnapshot: inst.readOnlyPerms,
+          ...(inst.suspendedAt !== undefined ? { suspendedAt: inst.suspendedAt } : {}),
+        })),
+      });
+      return;
+    } catch (err) {
+      if (!isMissingConvexFunctionError(err)) {
+        throw err;
+      }
+      console.warn(
+        "[github-callback] syncInstallationsForServer not deployed yet; falling back to upsertInstallationForServer",
+      );
     }
+  } else {
     console.warn(
-      "[github-callback] syncInstallationsForServer not deployed yet; falling back to upsertInstallationForServer",
+      "[github-callback] installation pagination did not complete; upserting without pruning stale rows",
     );
   }
 
@@ -242,7 +249,7 @@ export async function GET(req: NextRequest) {
     // If GitHub returned from installation/update without an OAuth `code`, sync
     // installations using the user's already-stored GitHub OAuth token when available.
     if (setupAction === "install" || setupAction === "update") {
-      let installations: Awaited<ReturnType<typeof listUserInstallations>> | null = null;
+      let listed: Awaited<ReturnType<typeof listAllUserInstallations>> | null = null;
       try {
         const storedToken = await client.action(api.providerTokens.getAccessTokenForServer, {
           serviceSecret,
@@ -250,7 +257,7 @@ export async function GET(req: NextRequest) {
           provider: "github",
         });
         if (storedToken) {
-          installations = await listUserInstallations(storedToken);
+          listed = await listAllUserInstallations(storedToken);
         }
       } catch (err) {
         console.warn(
@@ -259,9 +266,9 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      if (installations !== null) {
+      if (listed !== null) {
         try {
-          const validatedInstallations = installations.map((inst) => ({
+          const validatedInstallations = listed.installations.map((inst) => ({
             ...inst,
             readOnlyPerms: assertReadOnlyGithubPermissions(inst.permissions),
           }));
@@ -274,6 +281,7 @@ export async function GET(req: NextRequest) {
               serviceSecret,
               verified.userId as Id<"users">,
               validatedInstallations,
+              { pruneStale: listed.complete },
             );
             if (validatedInstallations.length > 0) {
               return respondWithStatus(origin, verified.returnTo, "connected", isPopup);
@@ -311,7 +319,7 @@ export async function GET(req: NextRequest) {
     const callbackUrl = `${origin}/api/auth/github/callback`;
 
     const oauth = await exchangeGithubUserCode(code, callbackUrl);
-    const installations = await listUserInstallations(oauth.accessToken);
+    const { installations, complete } = await listAllUserInstallations(oauth.accessToken);
 
     const validatedInstallations = installations.map((inst) => ({
       ...inst,
@@ -323,6 +331,7 @@ export async function GET(req: NextRequest) {
       serviceSecret,
       verified.userId as Id<"users">,
       validatedInstallations,
+      { pruneStale: complete },
     );
 
     try {

@@ -47,6 +47,7 @@ type AnalyzeRepoBody = AnalyzeGithubBody | AnalyzePublicGithubBody | AnalyzeFold
 function mapGithubFetchErrorStatus(message: string): number {
   if (message.startsWith("INVALID_")) return 400;
   if (message.startsWith("GITHUB_RATE_LIMITED") || message.includes(":429")) return 429;
+  if (message.includes(":403")) return 403;
   if (message.includes(":404")) return 404;
   return 502;
 }

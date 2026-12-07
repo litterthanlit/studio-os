@@ -79,13 +79,26 @@ function indentCssBlock(css: string): string {
     .join("\n");
 }
 
-/** Stable hash of a sanitized variable store's CSS declarations (changes on active mode or value edits). */
+/** Stable hash of a sanitized variable store (includes variable IDs, CSS vars, types, scopes, values, modes, and activeModeId). */
 export function designVariablesHash(variableStore?: DesignVariableStore | null): string | null {
   const clean = normalizeVariableStore(variableStore);
-  if (!clean) return null;
-  const css = buildVariableCssBlocks(clean).trim();
-  if (!css) return null;
-  return createHash("sha1").update(css).digest("hex").slice(0, 12);
+  if (!clean || clean.variables.length === 0) return null;
+  const canonical = {
+    activeModeId: clean.activeModeId,
+    modes: clean.modes.map((mode) => ({ id: mode.id, name: mode.name })),
+    variables: clean.variables.map((variable) => ({
+      id: variable.id,
+      cssVar: variable.cssVar,
+      type: variable.type,
+      scope: variable.scope,
+      values: Object.fromEntries(
+        Object.keys(variable.values)
+          .sort()
+          .map((modeId) => [modeId, variable.values[modeId]]),
+      ),
+    })),
+  };
+  return createHash("sha1").update(JSON.stringify(canonical)).digest("hex").slice(0, 12);
 }
 
 /** The page the renderer loads: design font links, base font, `data-node-id` on every node. */

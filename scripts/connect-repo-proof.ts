@@ -15,6 +15,7 @@
  *  13. Convex syncInstallationsForServer stale pruning & ConvexError codes (FakeConvex)
  *  14. /api/integrations/github/repos per-installation failure isolation & warnings
  *  15. Nested Vite/worlds/tokens.css indexing, vercel.json root inference, and MCP get_repo_index / get_repo_file tools
+ *  16. /user/installations multi-page pagination & no-prune guard when pagination hits cap
  *
  * Run: npm run proof:connect-repo
  */
@@ -46,7 +47,10 @@ import {
   fetchGitHubRepoFilesWithToken,
   getGithubAuthMode,
   isGithubAppConfigured,
+  listAllUserInstallations,
   listInstallationRepos,
+  listUserInstallations,
+  MAX_INSTALLATION_PAGES,
   parseNextGithubLinkUrl,
   parsePublicGithubRepo,
   signGithubOAuthState,
@@ -2067,6 +2071,206 @@ async function main() {
       ],
       "Astro numbered route src/pages/2026-report.astro is preserved verbatim",
     );
+  });
+
+  await check("16. /user/installations multi-page pagination & callback no-prune guard on incomplete pagination", async () => {
+    const makeRawInst = (id: number) => ({
+      id,
+      account: { login: `org-${id}`, type: "Organization" },
+      repository_selection: "all",
+      permissions: { contents: "read", metadata: "read" },
+      suspended_at: null,
+    });
+
+    const envKeys = [
+      "GITHUB_APP_ID",
+      "GITHUB_APP_PRIVATE_KEY",
+      "GITHUB_APP_SLUG",
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "CONVEX_INTERNAL_API_SECRET",
+      "NEXT_PUBLIC_CONVEX_URL",
+    ] as const;
+    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    process.env.GITHUB_APP_ID = "123456";
+    process.env.GITHUB_APP_PRIVATE_KEY = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+    process.env.GITHUB_APP_SLUG = "studio-os-app";
+    process.env.GITHUB_CLIENT_ID = "app-client-id";
+    process.env.GITHUB_CLIENT_SECRET = "app-client-secret";
+    process.env.CONVEX_INTERNAL_API_SECRET = "proof-inst-page-secret";
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-convex-pages.example.test";
+
+    const originalFetch = globalThis.fetch;
+    const originalWarn = console.warn;
+    try {
+      console.warn = () => {};
+
+      // 1. Multi-page pagination (2 pages: 100 + 2 items) combines all 102 installations and marks complete: true
+      const fetchedUrls: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        fetchedUrls.push(url);
+        if (url === "https://api.github.com/user/installations?per_page=100") {
+          return new Response(
+            JSON.stringify({
+              installations: Array.from({ length: 100 }, (_, i) => makeRawInst(i + 1)),
+            }),
+            {
+              status: 200,
+              headers: {
+                "Content-Type": "application/json",
+                Link: '<https://api.github.com/user/installations?per_page=100&page=2>; rel="next"',
+              },
+            },
+          );
+        }
+        if (url === "https://api.github.com/user/installations?per_page=100&page=2") {
+          return new Response(
+            JSON.stringify({
+              installations: [makeRawInst(101), makeRawInst(102)],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const paged = await listAllUserInstallations("ghu_test_multi");
+      assert.equal(paged.complete, true, "2-page pagination reaching short final page is complete");
+      assert.equal(paged.installations.length, 102, "combines installations across all pages");
+      assert.equal(paged.installations[0]?.installationId, 1);
+      assert.equal(paged.installations[101]?.installationId, 102);
+      assert.equal(fetchedUrls.length, 2);
+
+      // Backwards-compatible listUserInstallations also returns all 102
+      const compat = await listUserInstallations("ghu_test_multi");
+      assert.equal(compat.length, 102);
+
+      // 2. Foreign-host Link header is rejected and marks complete: false so caller will not prune
+      let foreignCalled = false;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (!url.startsWith("https://api.github.com/")) {
+          foreignCalled = true;
+          return new Response("evil", { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({
+            installations: [makeRawInst(1), makeRawInst(2)],
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              Link: '<https://evil.example/user/installations?page=2>; rel="next"',
+            },
+          },
+        );
+      }) as typeof fetch;
+
+      const foreignRes = await listAllUserInstallations("ghu_test_foreign", { perPage: 2 });
+      assert.equal(foreignCalled, false, "foreign-host next link is never fetched");
+      assert.equal(foreignRes.complete, false, "rejected rel=next marks pagination incomplete");
+
+      // 3. Page cap hit with remaining rel="next": returns complete: false
+      let capFetches = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        capFetches += 1;
+        const pageNum = Number(new URL(url).searchParams.get("page") ?? "1");
+        return new Response(
+          JSON.stringify({
+            installations: [makeRawInst(pageNum * 10 + 1), makeRawInst(pageNum * 10 + 2)],
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              Link: `<https://api.github.com/user/installations?per_page=2&page=${pageNum + 1}>; rel="next"`,
+            },
+          },
+        );
+      }) as typeof fetch;
+
+      const capped = await listAllUserInstallations("ghu_test_cap", { perPage: 2, maxPages: 3 });
+      assert.equal(capFetches, 3, "stops at maxPages");
+      assert.equal(capped.complete, false, "hitting maxPages with remaining rel=next marks complete: false");
+      assert.equal(capped.installations.length, 6);
+
+      // 4. Callback with incomplete pagination (hits MAX_INSTALLATION_PAGES with remaining rel="next")
+      //    must NOT call syncInstallationsForServer (no pruning!), and instead upserts via upsertInstallationForServer.
+      const convexCalls: Array<{ path: string; args?: Record<string, unknown> }> = [];
+      let callbackPageCalls = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "https://github.com/login/oauth/access_token") {
+          return new Response(JSON.stringify({ access_token: "ghu_cb_capped", scope: "" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.startsWith("https://api.github.com/user/installations")) {
+          callbackPageCalls += 1;
+          const pageNum = Number(new URL(url).searchParams.get("page") ?? "1");
+          // Return 100 items on every page plus rel="next" so callback hits MAX_INSTALLATION_PAGES with complete === false
+          return new Response(
+            JSON.stringify({
+              installations: Array.from({ length: 100 }, (_, i) => makeRawInst((pageNum - 1) * 100 + i + 1)),
+            }),
+            {
+              status: 200,
+              headers: {
+                "Content-Type": "application/json",
+                Link: `<https://api.github.com/user/installations?per_page=100&page=${pageNum + 1}>; rel="next"`,
+              },
+            },
+          );
+        }
+        if (url.startsWith("https://proof-convex-pages.example.test/api/")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string; args?: Record<string, unknown> };
+          convexCalls.push({ path: body.path ?? "unknown", args: body.args });
+          return new Response(JSON.stringify({ status: "success", value: { ok: true } }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const cbState = signGithubOAuthState({ userId: "user_many_orgs", returnTo: "/home", popup: true });
+      const cbReq = new NextRequest(
+        `https://studio-os.io/api/auth/github/callback?code=oauth_many&state=${encodeURIComponent(cbState)}`,
+        {
+          headers: {
+            host: "studio-os.io",
+            "x-forwarded-proto": "https",
+            cookie: `${GITHUB_OAUTH_STATE_COOKIE}=${cbState}`,
+          },
+        },
+      );
+      const cbRes = await githubCallbackGET(cbReq);
+      assert.equal(cbRes.status, 200);
+      assert.ok((await cbRes.text()).includes('"status":"connected"'));
+      assert.equal(callbackPageCalls, MAX_INSTALLATION_PAGES, "callback fetches up to MAX_INSTALLATION_PAGES");
+      assert.equal(
+        convexCalls.some((c) => c.path === "githubRepos:syncInstallationsForServer"),
+        false,
+        "callback MUST NOT prune via syncInstallationsForServer when pagination is incomplete",
+      );
+      assert.equal(
+        convexCalls.filter((c) => c.path === "githubRepos:upsertInstallationForServer").length,
+        MAX_INSTALLATION_PAGES * 100,
+        "callback falls back to upsertInstallationForServer for all fetched installations without pruning",
+      );
+    } finally {
+      console.warn = originalWarn;
+      globalThis.fetch = originalFetch;
+      for (const key of envKeys) {
+        if (savedEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedEnv[key];
+      }
+    }
   });
 
   const failed = results.filter((r) => !r.ok);

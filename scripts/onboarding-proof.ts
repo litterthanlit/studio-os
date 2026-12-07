@@ -1013,6 +1013,32 @@ async function proveAnalyzeResponse() {
     assert.ok(distAnalysis, "repo with checked-in dist/ still analyzes root files");
     assert.equal(distAnalysis!.linkedRepo.rootPath, undefined, "dist/ is never saved as linkedRepo.rootPath");
     assert.equal(distAnalysis!.stats.scannedFileCount, 1, "root style.css is read instead of 0 files under blocked dist/");
+
+    // 7. Upstream GitHub 403 (non-rate-limited) maps to HTTP 403 so Re-sync can run installation recovery,
+    //    while rate-limited GitHub 403s (x-ratelimit-remaining: 0) still map to HTTP 429.
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: "Resource not accessible by integration" }), {
+        status: 403,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
+    const forbiddenRes = await post({ mode: "github-public", repo: "acme/forbidden-repo" });
+    assert.equal(
+      forbiddenRes.status,
+      403,
+      `upstream non-rate-limit GitHub 403 must map to HTTP 403 (got ${forbiddenRes.status})`,
+    );
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ message: "API rate limit exceeded" }), {
+        status: 403,
+        headers: { "content-type": "application/json", "x-ratelimit-remaining": "0" },
+      })) as typeof fetch;
+    const rateLimitedRes = await post({ mode: "github-public", repo: "acme/rate-limited-repo" });
+    assert.equal(
+      rateLimitedRes.status,
+      429,
+      `rate-limited GitHub 403 must still map to HTTP 429 (got ${rateLimitedRes.status})`,
+    );
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1724,6 +1750,68 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
       resyncProject(staleProject, { convex: null, github: { connected: false, configured: true } }),
       (err: Error & { action?: string }) => err.action === "connect_github",
       "disconnected user whose private repo 403s is prompted to connect GitHub",
+    );
+
+    // Installed Re-sync 404 -> no replacement installation found -> public fallback succeeds & clears stale installationId.
+    const publicFallback404Bodies: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/projects/analyze-repo") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        publicFallback404Bodies.push(body);
+        if (body.mode === "github") {
+          return new Response(JSON.stringify({ error: "Not Found" }), { status: 404 });
+        }
+        if (body.mode === "github-public" && body.repo === "acme/design-app") {
+          return new Response(JSON.stringify({ analysis: publicAnalysis, appRoots: [], previewUrl: null }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+      }
+      if (url === "/api/integrations/github/repos") {
+        return new Response(JSON.stringify({ repos: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    healConvexCalls.length = 0;
+    assert.equal(
+      await resyncProject(staleProject, { convex: healConvex as never, github: { connected: true, configured: true } }),
+      "applied",
+      "Re-sync falls back to public mode when installed Re-sync 404s and no replacement installation exists",
+    );
+    assert.deepEqual(
+      publicFallback404Bodies.map((b) => b.mode),
+      ["github", "github-public"],
+      "retried in github-public mode after installed 404 and empty installation match",
+    );
+    const public404Bootstrap = healConvexCalls.find((c) => c.name === "githubRepos:saveProjectRepoBootstrap");
+    assert.equal(
+      (public404Bootstrap?.args.linkedRepo as { installationId?: number } | undefined)?.installationId,
+      undefined,
+      "stale installationId cleared on Convex bootstrap save after 404 public fallback",
+    );
+    assert.equal(
+      getProjectById(projectId)!.linkedRepo!.installationId,
+      undefined,
+      "stale installationId cleared locally after 404 public fallback",
+    );
+
+    // Installed Re-sync 404 -> no replacement installation -> private/deleted repo also 404s in public mode -> surfaces friendly not_found error.
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/projects/analyze-repo") {
+        return new Response(JSON.stringify({ error: "Not Found" }), { status: 404 });
+      }
+      if (url === "/api/integrations/github/repos") {
+        return new Response(JSON.stringify({ repos: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    await assert.rejects(
+      resyncProject(staleProject, { convex: null, github: { connected: true, configured: true } }),
+      (err: Error & { action?: string }) =>
+        err.message === repoInputError("not_found").message && err.action === "adjust_access",
+      "unrecoverable 404 after failed public fallback preserves friendly not_found copy",
     );
   } finally {
     globalThis.fetch = realFetch;

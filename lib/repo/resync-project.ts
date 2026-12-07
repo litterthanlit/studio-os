@@ -469,7 +469,7 @@ async function analyzeResyncTargetWithRecovery(
     const hasNewInstallation =
       refreshedTarget.kind === "installed" &&
       refreshedTarget.repo.installationId !== initialTarget.repo.installationId;
-    const canTryPublicFallback = forbidden && refreshedTarget.kind === "public";
+    const canTryPublicFallback = refreshedTarget.kind === "public";
 
     if (!hasNewInstallation && !canTryPublicFallback) {
       throw initialError;

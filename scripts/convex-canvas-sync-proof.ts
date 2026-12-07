@@ -27,6 +27,7 @@ import {
   computeCanvasSaveRetryDelayMs,
   extractCanvasSaveErrorCode,
   isCanvasRevisionConflictError,
+  isCanvasUserEditAction,
   isPermanentCanvasSaveError,
   resolveInitialReconcile,
 } from "../lib/canvas/canvas-context";
@@ -571,6 +572,134 @@ function testPreReconcileEditsPreservedAndFlushed() {
   );
 }
 
+function testStaleCacheWithSyncedMetaDoesNotOverwriteRemote() {
+  // Exact Codex P1 scenario: browser localStorage cache differs from Convex (e.g. failed
+  // localStorage write), metadata says already synced at the same revision, ZERO user edits.
+  const staleCacheState = {
+    ...createEmptyCanvas(),
+    items: [makeNote("n1", 0, 0, "stale-browser-cache")],
+  };
+  const authoritativeRemoteState = {
+    ...createEmptyCanvas(),
+    items: [makeNote("n1", 200, 100, "authoritative-convex-copy")],
+  };
+  const syncedMeta = { revision: 4, savedAt: 5_000, source: "remote" as const };
+  const sameRevRemote = makeRemoteDoc(4, 5_000, authoritativeRemoteState);
+
+  const resolved = resolveInitialReconcile({
+    liveLocalState: staleCacheState,
+    initialLocalState: staleCacheState,
+    localMeta: syncedMeta,
+    remoteDoc: sameRevRemote,
+    hasPreReconcileUserEdit: false,
+  });
+  assert.equal(resolved.action, "replace-local", "drifted cache with synced meta must adopt remote");
+  assert.equal(resolved.needsSave, false, "must NOT queue an upload over Convex with zero user edits");
+  assert.equal(resolved.appliedRevision, 4);
+  assert.equal(resolved.rebase, null);
+  assert.equal(
+    hashCanvasPersistState(resolved.nextState),
+    hashCanvasPersistState(authoritativeRemoteState),
+    "adopted state must match Convex, not stale localStorage cache",
+  );
+  assert.equal(
+    (resolved.nextState.items.find((i) => i.id === "n1") as NoteItem | undefined)?.text,
+    "authoritative-convex-copy",
+  );
+
+  // Even without explicit flag (defaulting to hash diff), zero edits still adopts remote without upload.
+  const resolvedDefaultFlag = resolveInitialReconcile({
+    liveLocalState: staleCacheState,
+    initialLocalState: staleCacheState,
+    localMeta: syncedMeta,
+    remoteDoc: sameRevRemote,
+  });
+  assert.equal(resolvedDefaultFlag.action, "replace-local");
+  assert.equal(resolvedDefaultFlag.needsSave, false);
+  assert.equal(
+    hashCanvasPersistState(resolvedDefaultFlag.nextState),
+    hashCanvasPersistState(authoritativeRemoteState),
+  );
+
+  // Explicit hasPreReconcileUserEdit: false also prevents non-user drift from queuing an upload.
+  const nonUserDrift = {
+    ...staleCacheState,
+    items: [makeNote("n1", 10, 10, "non-user-drift")],
+  };
+  const resolvedNonUser = resolveInitialReconcile({
+    liveLocalState: nonUserDrift,
+    initialLocalState: staleCacheState,
+    localMeta: syncedMeta,
+    remoteDoc: sameRevRemote,
+    hasPreReconcileUserEdit: false,
+  });
+  assert.equal(resolvedNonUser.action, "replace-local");
+  assert.equal(resolvedNonUser.needsSave, false);
+  assert.equal(
+    hashCanvasPersistState(resolvedNonUser.nextState),
+    hashCanvasPersistState(authoritativeRemoteState),
+  );
+
+  // Real pre-reconcile user edit on top of a drifted cache merges cleanly so neither server
+  // copy nor the user's pre-reconcile edit is lost.
+  const driftedInitial = {
+    ...createEmptyCanvas(),
+    items: [makeNote("n1", 0, 0, "stale-n1"), makeNote("n2", 0, 0, "shared-n2")],
+  };
+  const userEditedBeforeReconcile = {
+    ...driftedInitial,
+    items: [makeNote("n1", 0, 0, "stale-n1"), makeNote("n2", 50, 60, "user-pre-reconcile-n2")],
+  };
+  const remoteWithUpdatedN1 = {
+    ...driftedInitial,
+    items: [makeNote("n1", 0, 0, "server-n1"), makeNote("n2", 0, 0, "shared-n2")],
+  };
+  const mergedDrifted = resolveInitialReconcile({
+    liveLocalState: userEditedBeforeReconcile,
+    initialLocalState: driftedInitial,
+    localMeta: syncedMeta,
+    remoteDoc: makeRemoteDoc(4, 5_000, remoteWithUpdatedN1),
+    hasPreReconcileUserEdit: true,
+  });
+  assert.equal(mergedDrifted.action, "replace-local");
+  assert.equal(mergedDrifted.needsSave, true);
+  assert.equal(
+    (mergedDrifted.nextState.items.find((i) => i.id === "n1") as NoteItem | undefined)?.text,
+    "server-n1",
+    "stale cache item must NOT overwrite server item",
+  );
+  assert.equal(
+    (mergedDrifted.nextState.items.find((i) => i.id === "n2") as NoteItem | undefined)?.text,
+    "user-pre-reconcile-n2",
+    "genuine pre-reconcile user edit must survive",
+  );
+
+  // Genuine unsynced draft (localMeta.savedAt > remoteTimestamp) still pushes local.
+  const unsyncedDraft = resolveInitialReconcile({
+    liveLocalState: staleCacheState,
+    initialLocalState: staleCacheState,
+    localMeta: { revision: 4, savedAt: 9_000, source: "local" },
+    remoteDoc: sameRevRemote,
+    hasPreReconcileUserEdit: false,
+  });
+  assert.equal(unsyncedDraft.action, "push-on-load");
+  assert.equal(unsyncedDraft.needsSave, true);
+
+  // Action classification + provider wiring contracts.
+  assert.equal(isCanvasUserEditAction({ type: "SELECT_ITEM", itemId: "n1" }), false);
+  assert.equal(isCanvasUserEditAction({ type: "SET_VIEWPORT", pan: { x: 0, y: 0 }, zoom: 1 }), false);
+  assert.equal(isCanvasUserEditAction({ type: "LOAD_STATE", state: staleCacheState }), false);
+  assert.equal(isCanvasUserEditAction({ type: "APPLY_REMOTE_STATE", state: staleCacheState }), false);
+  assert.equal(isCanvasUserEditAction({ type: "MOVE_ITEM", itemId: "n1", x: 10, y: 20 }), true);
+  assert.equal(isCanvasUserEditAction({ type: "REMOVE_ITEM", itemId: "n1" }), true);
+
+  const context = read("lib/canvas/canvas-context.tsx");
+  assert.match(context, /hasPreReconcileUserEditRef\s*=\s*useRef\(false\)/);
+  assert.match(context, /hasPreReconcileUserEditRef\.current\s*=\s*false/);
+  assert.match(context, /isCanvasUserEditAction\(action\)/);
+  assert.match(context, /hasPreReconcileUserEdit:\s*hasPreReconcileUserEditRef\.current/);
+}
+
 function main() {
   testStripCanvasForPersistence();
   testRemoteWinsWhenNewer();
@@ -587,7 +716,8 @@ function main() {
   testStructuredConvexErrorDetection();
   testBoundedRetryBackoffAndCleanupContracts();
   testPreReconcileEditsPreservedAndFlushed();
-  console.log("proof:convex-canvas-sync passed (15/15)");
+  testStaleCacheWithSyncedMetaDoesNotOverwriteRemote();
+  console.log("proof:convex-canvas-sync passed (16/16)");
 }
 
 main();

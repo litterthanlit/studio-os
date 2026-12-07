@@ -16,7 +16,7 @@ import path from "node:path";
 import sharp from "sharp";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { buildCanvasUrl, parseCanvasDeepLink } from "../lib/agent/canvas-url";
-import { executeAgentCritiqueDesign } from "../lib/agent/agent-critique";
+import { computeArtboardCritiqueHash, executeAgentCritiqueDesign } from "../lib/agent/agent-critique";
 import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { sanitizeTreeStyles } from "../lib/canvas/design-tree-validator";
@@ -347,6 +347,63 @@ async function testRenderDocumentDesignVariablesAndDarkMode() {
     lightVarsHash,
     darkVarsHash,
     "switching activeModeId Light -> Dark must change render cache key hash",
+  );
+
+  // 4b. Codex P2 regression: replacing a variable with the same cssVar + value + mode under a new ID
+  //     changes node binding resolution and MUST produce a different render cache hash.
+  const storeVar1: DesignVariableStore = {
+    modes: [
+      { id: "light", name: "Light" },
+      { id: "dark", name: "Dark" },
+    ],
+    activeModeId: "light",
+    variables: [
+      {
+        id: "var_1",
+        name: "Background",
+        cssVar: "--bg",
+        type: "color",
+        scope: "color",
+        values: { light: "#FFFFFF", dark: "#111114" },
+      },
+    ],
+  };
+  const storeVar2: DesignVariableStore = {
+    ...storeVar1,
+    variables: [
+      {
+        ...storeVar1.variables[0]!,
+        id: "var_2",
+      },
+    ],
+  };
+  const hashVar1 = designVariablesHash(storeVar1);
+  const hashVar2 = designVariablesHash(storeVar2);
+  assert.ok(hashVar1 && hashVar2, "both stores produce non-null hashes");
+  assert.notEqual(
+    hashVar1,
+    hashVar2,
+    "stores with identical cssVar/value/mode but different variable IDs must produce different render cache hashes",
+  );
+  const idBoundNode: DesignNode = {
+    id: "id-bound-root",
+    type: "frame",
+    name: "Root",
+    style: { width: 800, background: "#000000", tokenBindings: { background: "var_1" } },
+    children: [],
+  };
+  assert.ok(
+    buildRenderDocument(idBoundNode, { variableStore: storeVar1 }).includes("var(--bg, #FFFFFF)"),
+    "binding to var_1 resolves when store defines var_1",
+  );
+  assert.ok(
+    !buildRenderDocument(idBoundNode, { variableStore: storeVar2 }).includes("var(--bg"),
+    "binding to var_1 does not resolve when store only defines var_2",
+  );
+  assert.notEqual(
+    computeArtboardCritiqueHash(idBoundNode, 800, storeVar1),
+    computeArtboardCritiqueHash(idBoundNode, 800, storeVar2),
+    "critique artboardHash must also change when variable IDs change",
   );
 
   // 5. executeAgentCritiqueDesign forwards variableStore to render and differentiates artboardHash

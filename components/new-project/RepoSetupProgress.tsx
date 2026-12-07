@@ -125,7 +125,6 @@ function useNow(on: boolean): number {
  */
 export function RepoSetupProgress({
   heading,
-  kicker,
   phase,
   state,
   analysis,
@@ -144,7 +143,6 @@ export function RepoSetupProgress({
   back,
 }: {
   heading: React.ReactNode;
-  kicker: string;
   phase: SetupPhase;
   state: SetupState;
   analysis: RepoAnalysisResult | null;
@@ -175,7 +173,6 @@ export function RepoSetupProgress({
     return (
       <div className="mt-3 flex max-w-[560px] flex-col gap-5">
         <div className="flex flex-col gap-2.5">
-          <span className="mono-kicker truncate text-text-muted">{kicker}</span>
           {heading}
           <p className="text-[14px] text-text-muted">This repo holds more than one app. Pick the one you want to design.</p>
         </div>
@@ -202,7 +199,6 @@ export function RepoSetupProgress({
     <div className="mt-3 grid grid-cols-1 gap-10 md:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
       <div className="flex min-w-0 flex-col gap-6">
         <div className="flex flex-col gap-2.5">
-          <span className="mono-kicker truncate text-text-muted">{kicker}</span>
           {heading}
           {phase === "progress" ? (
             <>

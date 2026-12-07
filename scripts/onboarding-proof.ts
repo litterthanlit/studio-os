@@ -171,7 +171,7 @@ const ROOT = path.resolve(__dirname, "..");
 const modalSrc = readFileSync(path.join(ROOT, "components/new-project-modal.tsx"), "utf8");
 assert.ok(!modalSrc.includes('role="tablist"'), "new-project-modal.tsx has no source tablist");
 assert.ok(!modalSrc.includes('"From GitHub"'), "new-project-modal.tsx has no \"From GitHub\" tab label");
-assert.ok(modalSrc.includes("Start from your repo."), "new-project-modal.tsx shows \"Start from your repo.\"");
+assert.ok(modalSrc.includes("Start a project"), "new-project-modal.tsx shows \"Start a project\"");
 // Closing or going back during setup aborts it: the analyze and capture fetches get the signal, and
 // an aborted run stops before creating the project and before opening the canvas. The flow lives in
 // useRepoSetup; the modal's close and Back cancel it.

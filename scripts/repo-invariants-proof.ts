@@ -881,6 +881,33 @@ function testDarkTextContrast() {
   assert.ok(!repoPickerSrc.includes("text-accent-hover"), "RepoPicker avoids dark-failing text-accent-hover");
 }
 
+function testShellTextContrast() {
+  const { shell, status } = designTokens;
+  const themes = [
+    { label: "light", pick: (t: { value: string }) => t.value, accent: status.brand.value },
+    { label: "dark", pick: (t: { value: string; dark: string }) => t.dark, accent: "#ACB5FF" },
+  ] as const;
+  for (const { label, pick, accent } of themes) {
+    const surfaces = [shell.page, shell.surface, shell.input, shell.hover].map((token) => pick(token as never));
+    for (const [name, fg] of [
+      ["text", pick(shell.text as never)],
+      ["textSecondary", pick(shell.textSecondary as never)],
+      ["accent text", accent],
+    ] as const) {
+      for (const bg of surfaces) {
+        const ratio = contrastRatio(fg, bg);
+        assert.ok(ratio >= 4.5, `${label} shell ${name} ${fg} is ${ratio.toFixed(2)}:1 on ${bg}; DESIGN.md requires 4.5:1`);
+      }
+    }
+  }
+  const darkAccent = (topLevelCustomProperties(readRel("app/globals.css"), ['[data-theme="dark"]']).get("--accent-text") ?? []).at(-1);
+  assert.equal(darkAccent?.trim().toUpperCase(), "#ACB5FF", "shell contrast check assumes the dark --accent-text");
+  assert.ok(
+    contrastRatio(shell.textDisabled.value, shell.surface.value) < 4.5,
+    "textDisabled is for inactive items only; if it passes 4.5:1, fold it into textSecondary",
+  );
+}
+
 function main() {
   testNextConfigInvariants();
   testCssFontAndSurfaceBans();
@@ -895,7 +922,8 @@ function main() {
   testCursorPluginBundle();
   testDesignTokensMatchCss();
   testDarkTextContrast();
-  console.log("proof:repo-invariants passed (13/13)");
+  testShellTextContrast();
+  console.log("proof:repo-invariants passed (14/14)");
 }
 
 main();

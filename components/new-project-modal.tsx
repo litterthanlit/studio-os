@@ -11,6 +11,7 @@ import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
+import { LogoMark } from "@/components/navigation/logo-mark";
 import { RepoPicker } from "@/components/new-project/RepoPicker";
 import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
@@ -30,14 +31,11 @@ export type NewProjectSource = "blank" | "github" | "folder";
 type View = "pick" | "setup" | "blank" | "folder";
 type OpenOptions = { hintRepoKey?: string | null };
 
-const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-light focus-visible:ring-offset-1";
-const INPUT =
-  "w-full rounded-[2px] border border-border bg-surface px-3 py-2.5 text-[14px] text-text-primary outline-none placeholder:text-text-muted focus:border-border-active focus:ring-2 focus:ring-accent-light/40";
-const LABEL = "mono-kicker text-text-muted";
-const PRIMARY_BUTTON = cn(
-  "inline-flex h-9 items-center gap-2 rounded-[4px] bg-accent px-4 text-[13px] font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50",
-  FOCUS,
-);
+const FOCUS = "shell-focus";
+const INPUT = "shell-field w-full px-3.5 py-3 text-[14px] outline-none placeholder:text-shell-secondary";
+const LABEL = "text-[13px] font-medium text-shell-text";
+const TITLE = "outline-none text-[22px] font-medium leading-tight text-shell-text";
+const PRIMARY_BUTTON = "shell-button-primary inline-flex h-11 items-center justify-center gap-2 px-5 text-[14px]";
 
 // ─── Context ──────────────────────────────────────────────────────────────────
 
@@ -117,7 +115,11 @@ function SyncErrorBanner({ message, onDismiss }: { message: string; onDismiss: (
 
 function BackLink({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className={cn("self-start rounded-[2px] text-[13px] text-accent-text hover:underline", FOCUS)}>
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn("flex min-h-11 items-center self-start rounded-panel px-1 text-[13px] text-shell-secondary hover:text-shell-text", FOCUS)}
+    >
       ← Back to repos
     </button>
   );
@@ -315,63 +317,57 @@ function NewProjectModalInner({
   const setupLabel =
     target?.kind === "installed" ? target.repo.fullName : target?.kind === "public" ? target.fullName : target?.payload.folderName ?? "";
   const branch = target?.kind === "installed" ? target.repo.defaultBranch : setup.analysis?.linkedRepo.defaultBranch;
-  const setupKicker = [setupLabel, branch, setup.rootPath].filter(Boolean).join(" · ");
   const setupError = setup.error;
 
-  return (
-    <>
-      <motion.div
-        key="new-project-overlay"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.2, ease: "easeOut" }}
-        className="fixed inset-0 z-40 bg-black/40"
-        onClick={close}
-      />
-      <motion.div
-        key="new-project-wrapper"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.2, ease: "easeOut" }}
-        className="fixed inset-0 z-50 flex items-center justify-center px-4"
-        onClick={close}
-      >
-        <motion.div
-          ref={modalRef}
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 16 }}
-          transition={{ type: "spring", stiffness: 400, damping: 30, duration: 0.25 }}
-          className={cn("max-h-[92vh] w-full overflow-y-auto", view === "setup" && setup.phase !== "choose" ? "max-w-[1120px]" : "max-w-[784px]", "surface-overlay rounded-dialog px-8 pb-8 pt-7 text-text-primary")}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="new-project-title"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-center justify-between">
-            <span className="mono-kicker text-text-muted">New project</span>
-            <button
-              type="button"
-              onClick={close}
-              aria-label="Close"
-              className={cn("rounded-[4px] p-1 text-text-muted transition-colors hover:text-text-primary", FOCUS)}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+  const wide = view === "setup" && setup.phase !== "choose";
+  // A click on the page behind the card closes the dialog; a click inside it never does.
+  const closeOnBackdrop = (e: React.MouseEvent) => {
+    if (e.target === e.currentTarget) close();
+  };
 
+  return (
+    <motion.div
+      key="new-project-wrapper"
+      ref={modalRef}
+      data-surface="shell"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2, ease: "easeOut" }}
+      className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-shell-page text-shell-text"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="new-project-title"
+      onClick={closeOnBackdrop}
+    >
+      <header className="flex h-14 shrink-0 items-center justify-between px-4 sm:h-16 sm:px-8" onClick={closeOnBackdrop}>
+        <span className="flex items-center gap-2.5">
+          <LogoMark size={26} />
+          <span className="text-[14px] font-medium">Studio OS</span>
+        </span>
+        <button
+          type="button"
+          onClick={close}
+          className={cn("flex h-11 items-center rounded-panel bg-shell-input px-4 text-[13px] text-shell-text transition-opacity hover:opacity-80 sm:h-9", FOCUS)}
+        >
+          Exit
+        </button>
+      </header>
+
+      <div className="flex flex-1 flex-col items-center justify-center gap-6 px-4 pb-10 pt-2 sm:pb-16" onClick={closeOnBackdrop}>
+        <div
+          className={cn(
+            "w-full rounded-sheet bg-shell-surface shadow-shell-panel",
+            wide ? "max-w-[1080px] overflow-hidden" : "max-w-[520px] p-6 sm:p-10",
+          )}
+        >
           {view === "pick" ? (
-            <div className="mt-3 flex flex-col gap-7">
-              <div className="flex flex-col gap-2.5">
-                <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[44px] font-normal leading-[1.05] tracking-[-0.5px]">
-                  Start from your repo.
+            <div className="flex flex-col gap-6">
+              <div className="flex flex-col gap-1.5">
+                <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
+                  Start a project
                 </h2>
-                <p className="text-[15px] leading-normal text-text-muted">
-                  Pick it and you’re in. We read your tokens, fonts, pages and components, then open the canvas.
-                  Read-only: Studio OS never writes to your repository.
-                </p>
+                <p className="text-[14px] text-shell-secondary">Pick a repo and we’ll read its design for you.</p>
               </div>
               <RepoPicker
                 hintRepoKey={hintRepoKey}
@@ -385,11 +381,10 @@ function NewProjectModalInner({
           {view === "setup" ? (
             <RepoSetupProgress
               heading={
-                <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[40px] font-normal leading-[1.05] tracking-[-0.5px]">
+                <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
                   {setupError ? "That didn’t work." : setup.phase === "choose" ? "Which app?" : `Reading ${setupLabel.split("/").pop()}`}
                 </h2>
               }
-              kicker={setupKicker}
               phase={setup.phase}
               state={setup.state}
               analysis={setup.analysis}
@@ -421,11 +416,11 @@ function NewProjectModalInner({
           ) : null}
 
           {view === "blank" ? (
-            <div className="mt-3 flex flex-col gap-5">
-              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
-                Start blank.
+            <div className="flex flex-col gap-6">
+              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
+                Start blank
               </h2>
-              <div className="flex flex-col gap-5 rounded-[6px] border-[0.5px] border-border-subtle bg-surface p-5">
+              <div className="flex flex-col gap-5">
                 <BlankProjectFields
                   name={name}
                   brief={brief}
@@ -461,11 +456,11 @@ function NewProjectModalInner({
           ) : null}
 
           {view === "folder" ? (
-            <div className="mt-3 flex flex-col gap-5">
-              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className="outline-none font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.5px]">
-                Upload a folder.
+            <div className="flex flex-col gap-6">
+              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
+                Upload a folder
               </h2>
-              <div className="flex flex-col gap-4 rounded-[6px] border-[0.5px] border-border-subtle bg-surface p-5">
+              <div className="flex flex-col gap-4">
                 <div className="flex items-center gap-2 text-[13px] text-text-muted">
                   <Lock size={16} strokeWidth={1.5} className="shrink-0 text-accent" aria-hidden="true" />
                   <span>
@@ -502,7 +497,7 @@ function NewProjectModalInner({
                   onClick={() => folderInputRef.current?.click()}
                   disabled={readingFolder}
                   className={cn(
-                    "group flex w-full flex-col items-center justify-center gap-2 rounded-[4px] border border-dashed border-border px-4 py-7 text-center transition-colors hover:border-accent disabled:opacity-60",
+                    "group flex w-full flex-col items-center justify-center gap-2 rounded-card border border-dashed border-shell-disabled px-4 py-7 text-center transition-colors hover:border-accent disabled:opacity-60",
                     FOCUS,
                   )}
                 >
@@ -526,8 +521,11 @@ function NewProjectModalInner({
               <BackLink onClick={() => setView("pick")} />
             </div>
           ) : null}
-        </motion.div>
-      </motion.div>
-    </>
+        </div>
+        {view === "pick" ? (
+          <p className="text-center text-[13px] text-shell-secondary">Read-only access. Studio OS never writes to your repo.</p>
+        ) : null}
+      </div>
+    </motion.div>
   );
 }

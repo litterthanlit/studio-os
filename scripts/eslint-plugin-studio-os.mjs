@@ -353,7 +353,7 @@ const noActiveArtboardId = {
 };
 
 // Mirrors designTokens.radius in lib/design/tokens.ts; proof:repo-invariants fails if they drift.
-export const TOKEN_RADII_PX = [2, 4, 6, 10, 12];
+export const TOKEN_RADII_PX = [2, 4, 6, 10, 12, 16, 20];
 
 const TOKEN_HINT = "(lib/design/tokens.ts)";
 const CLASS_START = String.raw`(?:^|[\s"'\`])`;

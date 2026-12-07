@@ -23,6 +23,29 @@ export const designTokens = {
     md: { value: "6px", cssVar: "--radius-lg", utility: "rounded-[6px]" },
     panel: { value: "10px", cssVar: "--radius-panel", utility: "rounded-panel" },
     dialog: { value: "12px", cssVar: "--radius-dialog", utility: "rounded-dialog" },
+    // Shell surfaces (dashboard pages and the New Project dialog). Shell inputs reuse `panel` (10px).
+    card: { value: "16px", cssVar: "--radius-card", utility: "rounded-card" },
+    sheet: { value: "20px", cssVar: "--radius-sheet", utility: "rounded-sheet" },
+  },
+  // The shell look: dashboard pages and the New Project dialog. The editor keeps the gray dotted
+  // workspace. Declared on `:root` and `[data-theme="dark"]`, so portaled dialogs read them too.
+  shell: {
+    page: { value: "#F7F7F5", dark: "#111113", cssVar: "--shell-page", utility: "bg-shell-page" },
+    surface: { value: "#FFFFFF", dark: "#1A1A1D", cssVar: "--shell-surface", utility: "bg-shell-surface" },
+    input: { value: "#F4F4F5", dark: "#232327", cssVar: "--shell-input", utility: "bg-shell-input" },
+    hover: { value: "#F4F4F5", dark: "#232327", cssVar: "--shell-hover", utility: "bg-shell-hover" },
+    text: { value: "#18181B", dark: "#F4F4F5", cssVar: "--shell-text", utility: "text-shell-text" },
+    // 4.8:1 on the filled input. Meets 4.5:1 on every shell surface in both themes.
+    textSecondary: { value: "#6B6B75", dark: "#A1A1AA", cssVar: "--shell-text-secondary", utility: "text-shell-secondary" },
+    // Inactive items only (a step not reached yet). Below 4.5:1, so never body copy.
+    textDisabled: { value: "#A1A1AA", dark: "#71717A", cssVar: "--shell-text-disabled", utility: "text-shell-disabled" },
+    hairline: { value: "#F0F0EE", dark: "#2A2A2E", cssVar: "--shell-hairline", utility: "border-shell-hairline" },
+    shadow: {
+      value: "0 1px 2px rgba(0, 0, 0, 0.03), 0 12px 40px rgba(0, 0, 0, 0.05)",
+      dark: "0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 40px rgba(0, 0, 0, 0.4)",
+      cssVar: "--shell-shadow-panel",
+      utility: "shadow-shell-panel",
+    },
   },
   status: {
     brand: { value: "#4B57DB", cssVar: "--accent", utility: "text-accent" },

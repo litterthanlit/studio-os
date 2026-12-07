@@ -51,9 +51,10 @@ function clearStateCookie(res: NextResponse, origin: string): void {
   });
 }
 
-function isMissingEncryptionKeyError(err: unknown): boolean {
-  const message = err instanceof Error ? err.message : String(err ?? "");
-  return message.includes("PROVIDER_TOKEN_ENCRYPTION_KEY");
+function parseExpectedInstallationId(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 function setStateCookie(res: NextResponse, origin: string, state: string): void {
@@ -145,6 +146,7 @@ export async function GET(req: NextRequest) {
   const cookieState = req.cookies.get(GITHUB_OAUTH_STATE_COOKIE)?.value ?? "";
   const code = searchParams.get("code") ?? "";
   const setupAction = searchParams.get("setup_action") ?? "";
+  const expectedInstallationId = parseExpectedInstallationId(searchParams.get("installation_id") ?? "");
   const oauthError = searchParams.get("error") ?? "";
 
   const authMode = getGithubAuthMode();
@@ -216,10 +218,20 @@ export async function GET(req: NextRequest) {
               suspendedAt: inst.suspendedAt,
             });
           }
-          if (validatedInstallations.length > 0) {
-            return respondWithStatus(origin, verified.returnTo, "connected", isPopup);
+          const sawExpectedInstallation =
+            expectedInstallationId === null ||
+            validatedInstallations.some((inst) => inst.installationId === expectedInstallationId);
+          if (sawExpectedInstallation) {
+            if (validatedInstallations.length > 0) {
+              return respondWithStatus(origin, verified.returnTo, "connected", isPopup);
+            }
+            return respondWithStatus(origin, verified.returnTo, "cancelled", isPopup);
           }
-          return respondWithStatus(origin, verified.returnTo, "cancelled", isPopup);
+          // Stored token could not see the newly installed/updated installation_id;
+          // fall through to a fresh OAuth authorize step so the user's token refreshes.
+          console.warn(
+            "[github-callback] stored token did not include installation_id; retrying OAuth",
+          );
         } catch (err) {
           console.error("[github-callback] post-install sync failed:", err instanceof Error ? err.message : err);
           return respondWithStatus(origin, verified.returnTo, "error", isPopup);
@@ -267,7 +279,7 @@ export async function GET(req: NextRequest) {
     }
 
     try {
-      await client.action(api.providerTokens.storeTokensForServer, {
+      const tokenResult = await client.action(api.providerTokens.storeTokensForServer, {
         serviceSecret,
         userId: verified.userId as Id<"users">,
         provider: "github",
@@ -280,16 +292,21 @@ export async function GET(req: NextRequest) {
           installationIds: validatedInstallations.map((i) => i.installationId),
         },
       });
-    } catch (tokenErr) {
-      if (isMissingEncryptionKeyError(tokenErr)) {
+      if (tokenResult?.skippedReason === "encryption_key_missing") {
         // GitHub App repo access uses installation tokens minted from GITHUB_APP_PRIVATE_KEY,
         // so missing PROVIDER_TOKEN_ENCRYPTION_KEY on Convex should not block connecting.
         console.warn(
           "[github-callback] PROVIDER_TOKEN_ENCRYPTION_KEY is not configured on Convex; skipping encrypted user-token storage",
         );
-      } else {
-        throw tokenErr;
       }
+    } catch (tokenErr) {
+      // Production Convex redacts ordinary Error messages to "Server Error" (e.g. before
+      // Convex is redeployed with the typed skippedReason result). User-token persistence
+      // is optional for GitHub App access, so warn and continue the connect/install flow.
+      console.warn(
+        "[github-callback] optional encrypted user-token storage failed; continuing GitHub App flow:",
+        tokenErr instanceof Error ? tokenErr.message : tokenErr,
+      );
     }
 
     // First-time user completed OAuth but has not installed the GitHub App on any

@@ -1054,15 +1054,24 @@ async function main() {
     assert.ok(decodedAttempt);
     assert.equal(decodedAttempt.installAttempted, true);
 
-    // Static invariants on install & callback routes
+    // Static invariants on install, callback & Convex providerTokens
     const installSource = readRepoFile("app/api/auth/github/install/route.ts");
     const callbackSource = readRepoFile("app/api/auth/github/callback/route.ts");
+    const providerTokensSource = readRepoFile("convex/providerTokens.ts");
     assert.ok(installSource.includes('action: "auto" | "install" | "oauth" = "auto"'), "install route defaults action to auto");
     assert.ok(installSource.includes("listUserGithubInstallationsFromConvex"), "install route checks existing installations in auto mode");
     assert.ok(!/[?&]scope=/.test(callbackSource), "callback route must never request an OAuth scope");
     assert.ok(
       callbackSource.indexOf("upsertInstallationForServer") < callbackSource.indexOf("storeTokensForServer"),
       "callback route upserts installations before storing optional encrypted user tokens",
+    );
+    assert.ok(
+      providerTokensSource.includes('skippedReason: "encryption_key_missing"'),
+      "providerTokens.storeTokensForServer returns typed skippedReason when encryption key is absent",
+    );
+    assert.ok(
+      providerTokensSource.includes("if (!hasEncryptionKey()) return null;"),
+      "providerTokens.getAccessTokenForServer returns null when encryption key is absent",
     );
 
     // Runtime callback tests with mocked GitHub + Convex fetch
@@ -1112,12 +1121,12 @@ async function main() {
       console.warn = () => {};
       console.error = () => {};
 
-      // Case A: Already-installed user completes OAuth; PROVIDER_TOKEN_ENCRYPTION_KEY is unset on Convex -> still connects!
+      // Case A: Already-installed user completes OAuth; Convex returns typed skippedReason OR redacted prod "Server Error" -> still connects!
       const convexCallOrder: string[] = [];
       let githubInstallationsResponse: unknown[] = [sampleInstallation];
-      let storeTokenMode: "ok" | "missing-key" = "missing-key";
+      let storeTokenMode: "ok" | "typed-missing-key" | "redacted-server-error" = "typed-missing-key";
       let storedAccessToken: string | null = null;
-      let getTokenMode: "value" | "missing-key" = "value";
+      let getTokenMode: "value" | "redacted-server-error" = "value";
 
       globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
@@ -1134,19 +1143,25 @@ async function main() {
             return jsonRes({ status: "success", value: { ok: true } });
           }
           if (body.path === "providerTokens:storeTokensForServer") {
-            if (storeTokenMode === "missing-key") {
+            if (storeTokenMode === "typed-missing-key") {
+              return jsonRes({
+                status: "success",
+                value: { ok: false, skippedReason: "encryption_key_missing" },
+              });
+            }
+            if (storeTokenMode === "redacted-server-error") {
               return jsonRes({
                 status: "error",
-                errorMessage: "Uncaught Error: PROVIDER_TOKEN_ENCRYPTION_KEY is not configured",
+                errorMessage: "Server Error",
               });
             }
             return jsonRes({ status: "success", value: { ok: true } });
           }
           if (body.path === "providerTokens:getAccessTokenForServer") {
-            if (getTokenMode === "missing-key") {
+            if (getTokenMode === "redacted-server-error") {
               return jsonRes({
                 status: "error",
-                errorMessage: "Uncaught Error: PROVIDER_TOKEN_ENCRYPTION_KEY is not configured",
+                errorMessage: "Server Error",
               });
             }
             return jsonRes({ status: "success", value: storedAccessToken });
@@ -1161,17 +1176,27 @@ async function main() {
       );
       assert.equal(resA.status, 200);
       const htmlA = await resA.text();
-      assert.ok(htmlA.includes('"status":"connected"'), "missing encryption key must not block connecting an existing installation");
+      assert.ok(htmlA.includes('"status":"connected"'), "typed skippedReason must not block connecting an existing installation");
       assert.deepEqual(
         convexCallOrder,
         ["githubRepos:upsertInstallationForServer", "providerTokens:storeTokensForServer"],
         "installations are upserted before storing encrypted user tokens",
       );
 
-      // Case B: First-time user completes OAuth with 0 installations -> chained redirect to /apps/<slug>/installations/new with installAttempted cookie
+      // Case A2 (Codex P1 repro): Production Convex redacts Error to "Server Error" -> still connects existing AND chains first-time user to install screen
+      storeTokenMode = "redacted-server-error";
+      const resA2 = await githubCallbackGET(
+        buildCallbackReq(`code=oauth_code_1b&state=${encodeURIComponent(stateA)}`, stateA),
+      );
+      assert.equal(resA2.status, 200);
+      assert.ok(
+        (await resA2.text()).includes('"status":"connected"'),
+        "redacted production Convex Server Error on storeTokensForServer must not block connecting",
+      );
+
+      // Case B: First-time user completes OAuth with 0 installations (even under redacted Server Error) -> chained redirect to /apps/<slug>/installations/new with installAttempted cookie
       convexCallOrder.length = 0;
       githubInstallationsResponse = [];
-      storeTokenMode = "ok";
       const stateB = signGithubOAuthState({ userId: "user_new", returnTo: "/home", popup: true });
       const resB = await githubCallbackGET(
         buildCallbackReq(`code=oauth_code_2&state=${encodeURIComponent(stateB)}`, stateB),
@@ -1189,6 +1214,7 @@ async function main() {
       assert.ok(setCookieB.includes(`${GITHUB_OAUTH_STATE_COOKIE}=${nextStateB}`), "chained redirect refreshes state cookie");
 
       // Case C: Returning after install attempt with still 0 installations -> cancelled (no redirect loop)
+      storeTokenMode = "ok";
       const resC = await githubCallbackGET(
         buildCallbackReq(`code=oauth_code_3&state=${encodeURIComponent(nextStateB)}`, nextStateB),
       );
@@ -1196,7 +1222,7 @@ async function main() {
       const htmlC = await resC.text();
       assert.ok(htmlC.includes('"status":"cancelled"'), "second 0-installation callback returns cancelled instead of looping");
 
-      // Case D: !code & setup_action=update with stored token syncs installations directly
+      // Case D: !code & setup_action=update with stored token syncs installations directly when installation_id matches
       githubInstallationsResponse = [sampleInstallation];
       getTokenMode = "value";
       storedAccessToken = "ghu_stored_token";
@@ -1205,7 +1231,24 @@ async function main() {
         buildCallbackReq(`setup_action=update&installation_id=190086586&state=${encodeURIComponent(stateD)}`, stateD),
       );
       assert.equal(resD.status, 200);
-      assert.ok((await resD.text()).includes('"status":"connected"'), "post-update sync connects using stored token");
+      assert.ok((await resD.text()).includes('"status":"connected"'), "post-update sync connects using stored token when installation_id is present");
+
+      // Case D2 (Codex P2 repro): !code & setup_action=install for a new org installation_id NOT visible to stored token -> retries OAuth instead of falsely reporting connected
+      const resD2 = await githubCallbackGET(
+        buildCallbackReq(`setup_action=install&installation_id=999999999&state=${encodeURIComponent(stateD)}`, stateD),
+      );
+      assert.equal(resD2.status, 307);
+      const locationD2 = resD2.headers.get("location") ?? "";
+      assert.ok(
+        locationD2.startsWith("https://github.com/login/oauth/authorize?"),
+        `expected OAuth retry when installation_id is omitted from stored token list, got: ${locationD2}`,
+      );
+      assert.ok(!/[?&]scope=/.test(locationD2), "OAuth retry redirect must not include scope=");
+      const nextStateD2 = new URL(locationD2).searchParams.get("state") ?? "";
+      const decodedNextD2 = verifyGithubOAuthState(nextStateD2);
+      assert.ok(decodedNextD2 && decodedNextD2.installAttempted === true, "OAuth retry state marks installAttempted: true");
+      const setCookieD2 = resD2.headers.get("set-cookie") ?? "";
+      assert.ok(setCookieD2.includes(`${GITHUB_OAUTH_STATE_COOKIE}=${nextStateD2}`), "OAuth retry refreshes state cookie");
 
       // Case E: !code & setup_action=update with write permission fails closed with error (never silently bounces)
       githubInstallationsResponse = [
@@ -1217,8 +1260,8 @@ async function main() {
       assert.equal(resE.status, 200);
       assert.ok((await resE.text()).includes('"status":"error"'), "write permission on post-install sync fails closed");
 
-      // Case F: !code & setup_action=install when encryption key is unset -> falls back cleanly to OAuth with installAttempted: true
-      getTokenMode = "missing-key";
+      // Case F: !code & setup_action=install when encryption key is unset (or redacted Server Error) -> falls back cleanly to OAuth with installAttempted: true
+      getTokenMode = "redacted-server-error";
       const stateF = signGithubOAuthState({ userId: "user_1", returnTo: "/home", popup: true });
       const resF = await githubCallbackGET(
         buildCallbackReq(`setup_action=install&installation_id=190086586&state=${encodeURIComponent(stateF)}`, stateF),

@@ -132,6 +132,8 @@ assert.equal(urlHint.filter((r) => r.looksLikeYourApp).length, 1);
 
 assert.deepEqual(listAppRoots(["package.json", "next.config.ts", "apps/web/package.json", "apps/web/next.config.mjs", "apps/docs/package.json", "apps/docs/vite.config.ts", "packages/ui/package.json"]), ["", "apps/docs", "apps/web"]);
 assert.deepEqual(listAppRoots(["package.json", "src/index.ts"]), [""]);
+assert.deepEqual(listAppRoots(["index.html", "examples/demo/package.json", "examples/demo/index.html"]), ["", "examples/demo"], "root HTML site counts as a candidate alongside nested demo");
+assert.deepEqual(listAppRoots(["dist/package.json", "dist/index.html", "build/package.json", "build/index.html", "node_modules/pkg/package.json", "node_modules/pkg/index.html"]), [], "blocked build/vendor directories never qualify as app roots");
 
 assert.equal(repoInputError("not_found_signed_out").action, "connect_github");
 assert.match(repoInputError("not_found_signed_out").message, /Connect GitHub to open private repos/);
@@ -962,6 +964,50 @@ async function proveAnalyzeResponse() {
     assert.equal(nestedAnalysis!.linkedRepo.rootPath, "gallery", "linkedRepo remembers the auto-detected subfolder");
     assert.ok(nestedAnalysis!.stats.scannedFileCount >= 3, `reads files inside gallery/ (got ${nestedAnalysis!.stats.scannedFileCount})`);
     assert.ok(nestedAnalysis!.routes.some((r) => r.path === "/"), "discovers Vite index.html route inside gallery/");
+
+    // 5. Codex P2 repro: root index.html (no root package.json) + nested examples/demo -> prompts user to choose instead of silently importing demo.
+    const rootHtmlTree = ["index.html", "style.css", "examples/demo/package.json", "examples/demo/index.html"];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+      if (url === "https://api.github.com/repos/acme/root-html-demo") return json({ default_branch: "main", homepage: null });
+      if (url.includes("/git/trees/")) return json({ sha: "rhd123", tree: rootHtmlTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 80 })) });
+      return json({ message: "not found" }, 404);
+    }) as typeof fetch;
+    const rootHtmlRes = await post({ mode: "github-public", repo: "acme/root-html-demo" });
+    assert.equal(rootHtmlRes.status, 200);
+    assert.equal(rootHtmlRes.data.analysis, null, "root HTML site + nested demo asks the user to choose");
+    assert.deepEqual(rootHtmlRes.data.appRoots, ["", "examples/demo"]);
+
+    // 6. Codex P2 repro: checked-in dist/ with package.json + index.html is excluded so auto-detect never selects an unreadable dir.
+    const distTree = ["style.css", "dist/package.json", "dist/index.html"];
+    const distContents: Record<string, string> = {
+      "style.css": ":root { --accent: #4b57db; }",
+      "dist/package.json": JSON.stringify({ name: "built-output" }),
+      "dist/index.html": "<!doctype html><html></html>",
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+      if (url === "https://api.github.com/repos/acme/with-dist") return json({ default_branch: "main", homepage: null });
+      if (url.includes("/git/trees/")) return json({ sha: "dist123", tree: distTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 80 })) });
+      if (url.includes("/git/blobs/")) {
+        const p = decodeURIComponent(url.split("/git/blobs/")[1]!).replace(/^sha-/, "");
+        return json({ content: Buffer.from(distContents[p] ?? "").toString("base64"), encoding: "base64" });
+      }
+      if (url.includes("/deployments")) return json([]);
+      return json({ message: "not found" }, 404);
+    }) as typeof fetch;
+    const distRes = await post({ mode: "github-public", repo: "acme/with-dist" });
+    assert.equal(distRes.status, 200);
+    assert.deepEqual(distRes.data.appRoots, [], "dist/ is never reported as an app root");
+    const distAnalysis = distRes.data.analysis as {
+      linkedRepo: { rootPath?: string };
+      stats: { scannedFileCount: number };
+    } | null;
+    assert.ok(distAnalysis, "repo with checked-in dist/ still analyzes root files");
+    assert.equal(distAnalysis!.linkedRepo.rootPath, undefined, "dist/ is never saved as linkedRepo.rootPath");
+    assert.equal(distAnalysis!.stats.scannedFileCount, 1, "root style.css is read instead of 0 files under blocked dist/");
   } finally {
     globalThis.fetch = realFetch;
   }

@@ -1,5 +1,6 @@
 import type { GithubRepoSummary } from "./github-app";
 import { parsePublicGithubRepo } from "./github-app";
+import { isBlockedSecretPath, sanitizeRelativeRepoPath } from "./repo-file-filter";
 import { normalizeRepoKey } from "./repo-types";
 
 export type RepoQuery = { kind: "url"; fullName: string } | { kind: "search"; term: string };
@@ -65,7 +66,9 @@ const ROOT_MARKER = /^(next\.config\.[^/]+|vite\.config\.[^/]+|astro\.config\.[^
 
 export function listAppRoots(treePaths: string[]): string[] {
   const dirs = new Map<string, { pkg: boolean; marker: boolean }>();
-  for (const p of treePaths) {
+  for (const raw of treePaths) {
+    const p = sanitizeRelativeRepoPath(raw);
+    if (!p || isBlockedSecretPath(p)) continue;
     const slash = p.lastIndexOf("/");
     const dir = slash === -1 ? "" : p.slice(0, slash);
     const file = slash === -1 ? p : p.slice(slash + 1);
@@ -75,7 +78,7 @@ export function listAppRoots(treePaths: string[]): string[] {
     dirs.set(dir, entry);
   }
   return [...dirs.entries()]
-    .filter(([dir, e]) => e.pkg && (e.marker || dir === ""))
+    .filter(([dir, e]) => (dir === "" ? e.pkg || e.marker : e.pkg && e.marker))
     .map(([dir]) => dir)
     .sort();
 }

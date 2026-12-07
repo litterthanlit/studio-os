@@ -12,7 +12,10 @@ import { scoreDesignBenchmarkFidelity } from "@/lib/canvas/design-taste-evaluato
 import { createVisualReviewFromBenchmarkScore } from "@/lib/agent/visual-review-from-score";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import type { TasteProfile } from "@/types/taste-profile";
-import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
+import {
+  agentRateLimitSubject,
+  consumeAgentDailyCritiqueCaps,
+} from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { hasModelKeyFor, modelFor } from "@/lib/ai/model-router";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
@@ -29,6 +32,12 @@ import { keepAliveJson } from "@/lib/http/keep-alive-json";
  * and taste, the legacy benchmark score is included too.
  */
 export const maxDuration = 120;
+
+/**
+ * At most one implementation review in flight per caller on this server instance.
+ * Callers without a rate-limit subject share the "anonymous" slot.
+ */
+const inFlight = new Map<string, boolean>();
 export async function POST(req: NextRequest) {
   const preAuth = await authorizeAgentRequest(req);
   if (!preAuth.ok) {
@@ -79,6 +88,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
+  const dailySubject = agentRateLimitSubject(preAuth);
+  const slot = dailySubject ?? "anonymous";
+  if (inFlight.get(slot)) {
+    return NextResponse.json(
+      { error: "An implementation review is already running for this caller; wait for it to finish" },
+      { status: 429 },
+    );
+  }
+  inFlight.set(slot, true);
+  let released = false;
+  const releaseSlot = () => {
+    if (!released) {
+      released = true;
+      inFlight.delete(slot);
+    }
+  };
+  let streamOwnsSlot = false;
+
   try {
     const doc = await agentLoadCanvas(agentConvexAuthFromResult(auth), auth.projectId!);
     const canvasState = doc?.state
@@ -96,57 +123,81 @@ export async function POST(req: NextRequest) {
     const sizeError = await screenshotSizeError(screenshotDataUrl, width);
     if (sizeError) return NextResponse.json({ error: sizeError }, { status: 400 });
 
+    if (dailySubject) {
+      const daily = await consumeAgentDailyCritiqueCaps(dailySubject);
+      if (!daily.allowed) {
+        return NextResponse.json(
+          {
+            error:
+              daily.scope === "user"
+                ? "Daily visual critique limit reached for this account"
+                : "Studio OS is at its daily visual critique capacity",
+          },
+          { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
+        );
+      }
+    }
+
     // Rendering plus the judge outlasts some proxies' idle limits: stream keep-alive bytes.
     return keepAliveJson(async () => {
-      const implementationReview = await reviewImplementation({
-        approvedTree: approvedTree as DesignNode,
-        screenshot: screenshotDataUrl,
-        viewportWidth: width,
-        expectedArtboardHash,
-        references: referenceUrls.slice(0, 4).map((url, index) => ({ url, label: `Reference ${index + 1}` })),
-        generatorModel: modelFor("generate"),
-        judge: hasModelKeyFor("pairwiseJudge") ? undefined : null,
-      });
+      streamOwnsSlot = true;
+      try {
+        const implementationReview = await reviewImplementation({
+          approvedTree: approvedTree as DesignNode,
+          screenshot: screenshotDataUrl,
+          viewportWidth: width,
+          expectedArtboardHash,
+          references: referenceUrls.slice(0, 4).map((url, index) => ({ url, label: `Reference ${index + 1}` })),
+          generatorModel: modelFor("generate"),
+          judge: hasModelKeyFor("pairwiseJudge") ? undefined : null,
+        });
 
-      // Legacy taste score: only when the project has references and a taste profile.
-      const design = referenceUrls.length > 0 && hasModelKeyFor("judgeRealtime")
-        ? await resolveAgentDesignState({ auth: agentConvexAuthFromResult(auth), projectId: auth.projectId!, tasteProfile })
-        : null;
-      const resolvedTaste = design?.tasteProfile ?? null;
-      let legacy: Record<string, unknown> = {};
-      if (resolvedTaste) {
-        const contract = buildDesignContract({
+        // Legacy taste score: only when the project has references and a taste profile.
+        const design = referenceUrls.length > 0 && hasModelKeyFor("judgeRealtime")
+          ? await resolveAgentDesignState({ auth: agentConvexAuthFromResult(auth), projectId: auth.projectId!, tasteProfile })
+          : null;
+        const resolvedTaste = design?.tasteProfile ?? null;
+        let legacy: Record<string, unknown> = {};
+        if (resolvedTaste) {
+          const contract = buildDesignContract({
+            projectId,
+            projectName: projectName ?? projectId,
+            state: canvasState,
+            tasteProfile: resolvedTaste,
+          });
+          const benchmarkScore = await scoreDesignBenchmarkFidelity(referenceUrls, screenshotDataUrl, resolvedTaste);
+          const result = createVisualReviewFromBenchmarkScore({
+            contract,
+            screenId: artboardId,
+            sourceScreenshot: screenshotDataUrl,
+            comparedAgainstArtboard: artboardId,
+            score: benchmarkScore,
+          });
+          legacy = {
+            benchmarkScore,
+            visualReview: result.review,
+            observedIssues: result.observedIssues,
+            recommendedAgentPrompt: result.review.recommendedAgentPrompt,
+          };
+        }
+
+        return {
+          mode: "approved-artboard",
           projectId,
-          projectName: projectName ?? projectId,
-          state: canvasState,
-          tasteProfile: resolvedTaste,
-        });
-        const benchmarkScore = await scoreDesignBenchmarkFidelity(referenceUrls, screenshotDataUrl, resolvedTaste);
-        const result = createVisualReviewFromBenchmarkScore({
-          contract,
-          screenId: artboardId,
-          sourceScreenshot: screenshotDataUrl,
-          comparedAgainstArtboard: artboardId,
-          score: benchmarkScore,
-        });
-        legacy = {
-          benchmarkScore,
-          visualReview: result.review,
-          observedIssues: result.observedIssues,
-          recommendedAgentPrompt: result.review.recommendedAgentPrompt,
+          artboardId,
+          implementationReview,
+          ...legacy,
         };
+      } finally {
+        releaseSlot();
       }
-
-      return {
-        mode: "approved-artboard",
-        projectId,
-        artboardId,
-        implementationReview,
-        ...legacy,
-      };
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Visual review failed";
     return NextResponse.json({ error: message }, { status: 502 });
+  } finally {
+    if (!streamOwnsSlot) {
+      releaseSlot();
+    }
   }
 }

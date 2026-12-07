@@ -11,7 +11,10 @@ import { guardRequest } from "../lib/security/api-guard";
 import {
   agentDailyCaps,
   agentRateLimitSubject,
+  claudePanelDailyCaps,
   consumeAgentDailyCaps,
+  consumeAgentDailyCritiqueCaps,
+  consumeClaudePanelDailyCaps,
 } from "../lib/agent/agent-rate-limit";
 import type { consumeServerRouteLimit } from "../lib/convex/server";
 
@@ -147,6 +150,65 @@ async function main() {
     }
   }
   console.log("[proof] 8. STUDIO_OS_AGENT_DAILY_GENERATIONS overrides only with a positive integer");
+
+  // 8b. Claude panel daily caps (user, global, env override)
+  {
+    const fake = fakeLimiter();
+    const result = await consumeClaudePanelDailyCaps("user:abc", fake.limiter);
+    assert.deepEqual(result, { allowed: true });
+    assert.equal(fake.calls.length, 2);
+    assert.equal(fake.calls[0].namespace, "claude-panel-day");
+    assert.equal(fake.calls[0].subjectKey, "user:abc");
+    assert.equal(fake.calls[0].limit, 60);
+    assert.equal(fake.calls[1].namespace, "claude-panel-day-global");
+    assert.equal(fake.calls[1].subjectKey, "global");
+    assert.equal(fake.calls[1].limit, 600);
+    for (const call of fake.calls) {
+      assert.equal(call.windowMs, DAY_MS);
+      assert.equal(call.costUnits, 0);
+    }
+
+    const userBlocked = fakeLimiter(() => ({ allowed: false, retryAfterMs: 2500 }));
+    assert.deepEqual(await consumeClaudePanelDailyCaps("user:abc", userBlocked.limiter), {
+      allowed: false,
+      retryAfterSeconds: 3,
+      scope: "user",
+    });
+    assert.equal(userBlocked.calls.length, 1);
+
+    const globalBlocked = fakeLimiter((call) =>
+      call === 2 ? { allowed: false, retryAfterMs: 30_000 } : { allowed: true },
+    );
+    assert.deepEqual(await consumeClaudePanelDailyCaps("user:abc", globalBlocked.limiter), {
+      allowed: false,
+      retryAfterSeconds: 30,
+      scope: "global",
+    });
+
+    const prevUser = process.env.STUDIO_OS_CLAUDE_PANEL_DAILY_TURNS;
+    const prevGlobal = process.env.STUDIO_OS_GLOBAL_CLAUDE_PANEL_DAILY_TURNS;
+    try {
+      process.env.STUDIO_OS_CLAUDE_PANEL_DAILY_TURNS = "12";
+      process.env.STUDIO_OS_GLOBAL_CLAUDE_PANEL_DAILY_TURNS = "120";
+      assert.deepEqual(claudePanelDailyCaps(), { perUser: 12, global: 120 });
+      process.env.STUDIO_OS_CLAUDE_PANEL_DAILY_TURNS = "0";
+      process.env.STUDIO_OS_GLOBAL_CLAUDE_PANEL_DAILY_TURNS = "nope";
+      assert.deepEqual(claudePanelDailyCaps(), { perUser: 60, global: 600 });
+    } finally {
+      if (prevUser === undefined) delete process.env.STUDIO_OS_CLAUDE_PANEL_DAILY_TURNS;
+      else process.env.STUDIO_OS_CLAUDE_PANEL_DAILY_TURNS = prevUser;
+      if (prevGlobal === undefined) delete process.env.STUDIO_OS_GLOBAL_CLAUDE_PANEL_DAILY_TURNS;
+      else process.env.STUDIO_OS_GLOBAL_CLAUDE_PANEL_DAILY_TURNS = prevGlobal;
+    }
+
+    const critiqueFake = fakeLimiter();
+    assert.deepEqual(await consumeAgentDailyCritiqueCaps("user:abc", critiqueFake.limiter), {
+      allowed: true,
+    });
+    assert.equal(critiqueFake.calls[0].namespace, "agent-critique-day");
+    assert.equal(critiqueFake.calls[1].namespace, "agent-critique-day-global");
+  }
+  console.log("[proof] 8b. claude-panel and critique daily caps enforce user + global limits and env overrides");
 
   // 9. Wiring: every agent route authenticates before the guard and counts by subject
   const routes = [

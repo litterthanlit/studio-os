@@ -236,15 +236,67 @@ const checks: Array<[string, () => void]> = [
     },
   ],
   [
-    "agent generation and critique routes consume the daily caps",
+    "agent generation, critique, visual review, and claude-panel routes consume daily caps",
     () => {
       for (const route of ["generate-screen", "generate-screen-set", "request-design"]) {
         assert.match(source(`app/api/agent/${route}/route.ts`), /await consumeAgentDailyCaps\(/, route);
       }
+      for (const route of ["critique-design", "review-implementation", "visual-review"]) {
+        assert.match(
+          source(`app/api/agent/${route}/route.ts`),
+          /await consumeAgentDailyCritiqueCaps\(/,
+          route,
+        );
+      }
+      const reviewImpl = source("app/api/agent/review-implementation/route.ts");
+      const dailyAt = reviewImpl.indexOf("await consumeAgentDailyCritiqueCaps(");
+      const keepAliveAt = reviewImpl.indexOf("keepAliveJson(");
+      assert.ok(
+        dailyAt > 0 && keepAliveAt > dailyAt,
+        "review-implementation checks daily caps before keepAliveJson starts HTTP 200 streaming",
+      );
+
+      const claudePanel = source("app/api/claude-panel/route.ts");
+      assert.match(claudePanel, /await consumeClaudePanelDailyCaps\(/, "claude-panel");
+      const panelDailyAt = claudePanel.indexOf("await consumeClaudePanelDailyCaps(");
+      const panelStreamAt = claudePanel.indexOf("new ReadableStream");
+      assert.ok(
+        panelDailyAt > 0 && panelStreamAt > panelDailyAt,
+        "claude-panel checks daily caps before opening the SSE stream",
+      );
+    },
+  ],
+  [
+    "expensive agent and claude-panel routes enforce per-caller inFlight concurrency locks",
+    () => {
+      const routes = [
+        "app/api/claude-panel/route.ts",
+        "app/api/agent/review-implementation/route.ts",
+        "app/api/agent/visual-review/route.ts",
+        "app/api/agent/critique-design/route.ts",
+        "app/api/agent/render/route.ts",
+        "app/api/agent/check-taste/route.ts",
+        "app/api/agent/import-html/route.ts",
+      ];
+      for (const file of routes) {
+        const src = source(file);
+        assert.match(src, /\bconst inFlight = new (Map|Set)</, `${file}: module-level inFlight lock`);
+        assert.match(src, /\binFlight\.(get|has)\(/, `${file}: checks inFlight before running`);
+        assert.match(src, /\binFlight\.(set|add)\(/, `${file}: marks caller inFlight`);
+        assert.match(src, /\binFlight\.delete\(/, `${file}: clears inFlight slot`);
+        assert.match(src, /\bfinally\s*\{/, `${file}: releases inFlight in finally`);
+        assert.match(src, /status:\s*429/, `${file}: returns 429 on concurrent inFlight collision`);
+      }
+      const claudePanel = source("app/api/claude-panel/route.ts");
+      assert.ok(
+        claudePanel.indexOf("inFlight.get(") < claudePanel.indexOf("await consumeClaudePanelDailyCaps("),
+        "claude-panel checks inFlight before consuming daily caps",
+      );
+      const reviewImpl = source("app/api/agent/review-implementation/route.ts");
       assert.match(
-        source("app/api/agent/critique-design/route.ts"),
-        /await consumeAgentDailyCritiqueCaps\(/,
-        "critique-design",
+        reviewImpl,
+        /keepAliveJson\(async \(\) => \{[\s\S]*finally\s*\{[\s\S]*releaseSlot\(\)/,
+        "review-implementation releases inFlight inside keepAliveJson finally",
       );
     },
   ],

@@ -741,6 +741,7 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   branch?: string;
   rootPath?: string;
   stopAfterTree?: (allPaths: string[]) => boolean;
+  resolveRootPath?: (allPaths: string[]) => string | undefined;
 }): Promise<{
   files: RepoFileInput[];
   allPaths: string[];
@@ -748,6 +749,7 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   defaultBranch: string;
   homepage: string | null;
   stoppedAfterTree: boolean;
+  resolvedRootPath: string;
 }> {
   const { owner, repo } = validateGithubFullName(input.fullName);
   const normRoot = normalizeRootPath(input.rootPath);
@@ -808,10 +810,23 @@ export async function fetchGitHubRepoFilesWithToken(input: {
 
   const resolvedRef = treeData.sha || targetRef;
   if (input.stopAfterTree?.(allPaths)) {
-    return { files: [], allPaths, resolvedRef, defaultBranch, homepage, stoppedAfterTree: true };
+    return {
+      files: [],
+      allPaths,
+      resolvedRef,
+      defaultBranch,
+      homepage,
+      stoppedAfterTree: true,
+      resolvedRootPath: normRoot,
+    };
   }
 
-  const { selected } = filterAllowlistedPaths(allPaths, normRoot, REPO_MAX_FILES);
+  const effectiveRoot =
+    input.rootPath === undefined && input.resolveRootPath
+      ? normalizeRootPath(input.resolveRootPath(allPaths))
+      : normRoot;
+
+  const { selected } = filterAllowlistedPaths(allPaths, effectiveRoot, REPO_MAX_FILES);
   const files: RepoFileInput[] = [];
   let totalBytes = 0;
   let failedBlobCount = 0;
@@ -870,7 +885,15 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     throw new Error("GITHUB_FILES_FETCH_INCOMPLETE:502");
   }
 
-  return { files, allPaths, resolvedRef, defaultBranch, homepage, stoppedAfterTree: false };
+  return {
+    files,
+    allPaths,
+    resolvedRef,
+    defaultBranch,
+    homepage,
+    stoppedAfterTree: false,
+    resolvedRootPath: effectiveRoot,
+  };
 }
 
 export type StoredGithubInstallation = {

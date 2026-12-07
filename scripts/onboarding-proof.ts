@@ -713,14 +713,30 @@ async function proveProjectPayload() {
   try {
     const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
     const { getFunctionName } = await import("convex/server");
+    const { convexToJson } = await import("convex/values");
+    const { sanitizeConvexValue, serializeDtcgForConvex } = await import("../lib/convex/sanitize-value");
+    // Verify Convex wire sanitizer preserves safe objects by reference, strips reserved "$" / non-ASCII keys without renaming safe siblings, and round-trips W3C DTCG JSON.
+    const cleanObj = { primary: "#111", nested: [{ ok: true }] };
+    assert.equal(sanitizeConvexValue(cleanObj), cleanObj, "already-safe objects preserve identity");
+    const dirtyObj = sanitizeConvexValue({ $type: "color", _type: "keep-me", "café": "#fff" } as Record<string, unknown>);
+    assert.equal(dirtyObj._type, "keep-me", "safe sibling key is never renamed by a dirty key");
+    assert.equal(dirtyObj._type_2, "color", "colliding dirty key is deduplicated cleanly");
+    assert.equal(dirtyObj.caf_, "#fff", "non-ASCII key is normalized to printable ASCII");
+    convexToJson(dirtyObj as never);
+    const dtcgStr = serializeDtcgForConvex(fixtureAnalysis.dtcg);
+    assert.equal(typeof dtcgStr, "string", "DTCG payload is serialized as a JSON string for Convex");
+    assert.equal((JSON.parse(dtcgStr!) as { color: Record<string, { $type: string }> }).color.accent?.$type, "color");
+
     // The bootstrap seeds a starter canvas document (revision 1, no references), as convex/githubRepos does.
     let remoteDoc: { revision: number; state: string; lastSavedAt: number; updatedAt: number } | null = null;
     const convex = {
       query: async (ref: unknown, args: Record<string, unknown>) => {
+        convexToJson(args as never);
         calls.push({ name: getFunctionName(ref as never), args });
         return remoteDoc;
       },
       mutation: async (ref: unknown, args: Record<string, unknown>) => {
+        convexToJson(args as never);
         const name = getFunctionName(ref as never);
         calls.push({ name, args });
         if (name === "projects:upsertBySlug") return "proj_convex_1";
@@ -903,7 +919,53 @@ async function proveAnalyzeResponse() {
   } finally {
     gh.restore();
   }
-  console.log("analyze-repo: roots only before the choice (2 calls), frugal lookup after the files, homepage reused");
+
+  // 4. Single nested app root (e.g. gallery/ with no root package.json): auto-resolved without asking, reads files inside gallery/.
+  const realFetch = globalThis.fetch;
+  const nestedTree = [
+    "README.md",
+    "gallery/package.json",
+    "gallery/index.html",
+    "gallery/vite.config.ts",
+    "gallery/src/index.css",
+    "gallery/src/App.tsx",
+  ];
+  const nestedContents: Record<string, string> = {
+    "gallery/package.json": JSON.stringify({ name: "litt-gallery", dependencies: { react: "19.0.0", vite: "6.0.0" } }),
+    "gallery/index.html": "<!doctype html><html><body><div id='root'></div></body></html>",
+    "gallery/vite.config.ts": "export default {};",
+    "gallery/src/index.css": ":root { --background: #fafafa; --accent: #4b57db; }",
+    "gallery/src/App.tsx": "export function App() { return <main>Gallery</main>; }",
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+    if (url === "https://api.github.com/repos/acme/nested") return json({ default_branch: "main", homepage: null });
+    if (url.includes("/git/trees/")) return json({ sha: "nest123", tree: nestedTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 120 })) });
+    if (url.includes("/git/blobs/")) {
+      const p = decodeURIComponent(url.split("/git/blobs/")[1]!).replace(/^sha-/, "");
+      return json({ content: Buffer.from(nestedContents[p] ?? "").toString("base64"), encoding: "base64" });
+    }
+    if (url.includes("/deployments")) return json([]);
+    return json({ message: "not found" }, 404);
+  }) as typeof fetch;
+  try {
+    const { status, data } = await post({ mode: "github-public", repo: "acme/nested" });
+    assert.equal(status, 200, `nested app 200 (got ${status}: ${data.error ?? ""})`);
+    assert.deepEqual(data.appRoots, ["gallery"]);
+    const nestedAnalysis = data.analysis as {
+      linkedRepo: { rootPath?: string };
+      stats: { scannedFileCount: number };
+      routes: Array<{ path: string }>;
+    } | null;
+    assert.ok(nestedAnalysis, "single nested app is analyzed immediately without asking");
+    assert.equal(nestedAnalysis!.linkedRepo.rootPath, "gallery", "linkedRepo remembers the auto-detected subfolder");
+    assert.ok(nestedAnalysis!.stats.scannedFileCount >= 3, `reads files inside gallery/ (got ${nestedAnalysis!.stats.scannedFileCount})`);
+    assert.ok(nestedAnalysis!.routes.some((r) => r.path === "/"), "discovers Vite index.html route inside gallery/");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  console.log("analyze-repo: roots only before the choice (2 calls), frugal lookup after the files, homepage reused, single nested app auto-detected");
 }
 
 // Installed repos: files with a contents token, the deployed-site lookup with a second token minted

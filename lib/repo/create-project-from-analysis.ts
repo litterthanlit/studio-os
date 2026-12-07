@@ -16,6 +16,7 @@ import {
 } from "@/lib/canvas/unified-canvas-state";
 import { markFitOnOpen } from "@/lib/canvas/fit-on-open";
 import type { DesignVariableStore } from "@/lib/canvas/design-variables";
+import { sanitizeConvexValue, serializeDtcgForConvex } from "@/lib/convex/sanitize-value";
 import { mergeIntoRemoteCanvas } from "./remote-canvas";
 import { withRepoBaseline } from "./repo-variables";
 import { MAX_MERGED_CANVAS_BYTES, utf8ByteLength } from "./setup-steps";
@@ -170,12 +171,12 @@ export async function saveRepoBootstrap(
       fonts: analysis.fonts,
       routes: analysis.routes,
       components: analysis.components,
-      extractedCssVars: analysis.extractedCssVars,
-      designTokens: analysis.designTokens,
-      variableStore,
-      dtcg: analysis.dtcg,
-      tasteProfile: analysis.tasteProfile,
-      summary: { uiLibraries: analysis.uiLibraries, stats: analysis.stats },
+      extractedCssVars: sanitizeConvexValue(analysis.extractedCssVars),
+      designTokens: sanitizeConvexValue(analysis.designTokens),
+      variableStore: sanitizeConvexValue(variableStore),
+      dtcg: serializeDtcgForConvex(analysis.dtcg) ?? "{}",
+      tasteProfile: sanitizeConvexValue(analysis.tasteProfile),
+      summary: sanitizeConvexValue({ uiLibraries: analysis.uiLibraries, stats: analysis.stats }),
     },
   });
 }

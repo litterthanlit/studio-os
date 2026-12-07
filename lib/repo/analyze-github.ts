@@ -59,17 +59,25 @@ export async function analyzeGithubRepo(input: {
     branch,
     rootPath,
     stopAfterTree: (paths) => rootPath === undefined && listAppRoots(paths).length > 1,
+    resolveRootPath:
+      rootPath === undefined
+        ? (paths) => {
+            const roots = listAppRoots(paths);
+            return roots.length === 1 && roots[0] ? roots[0] : undefined;
+          }
+        : undefined,
   });
   const appRoots = listAppRoots(fetched.allPaths);
   if (fetched.stoppedAfterTree) return { appRoots, analysis: null, previewUrl: null };
 
+  const effectiveRootPath = fetched.resolvedRootPath || undefined;
   const analysis = analyzeRepoFiles({
     source: "github",
     fullName,
     githubRepoId: installation?.githubRepoId,
     installationId: installation?.installationId,
     defaultBranch: fetched.defaultBranch,
-    rootPath,
+    rootPath: effectiveRootPath,
     ref: fetched.resolvedRef,
     files: fetched.files,
     allPaths: fetched.allPaths,

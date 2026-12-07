@@ -253,7 +253,7 @@ function testHomeSidebarNotFake() {
 
   const sidebar = read("components/navigation/sidebar.tsx");
   assert.doesNotMatch(sidebar, /acme-rebrand/);
-  assert.match(sidebar, /useStudioProjects/);
+  assert.doesNotMatch(read("components/navigation/shell-top-bar.tsx"), /acme-rebrand/);
 
   const hook = read("hooks/use-studio-projects.ts");
   assert.match(hook, /api\.projects\.listMine/);

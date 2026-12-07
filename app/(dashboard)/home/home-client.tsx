@@ -12,10 +12,9 @@ import {
   IconSearch,
 } from "@/app/canvas-v1/components/EditorIcons";
 import { useNewProjectModal } from "@/components/new-project-modal";
-import { useUserDisplayProfile } from "@/lib/profile-store";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import {
-  relativeProjectTime,
+  describeProjectAge,
   type StudioProjectListItem,
 } from "@/lib/studio-projects";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
@@ -270,17 +269,9 @@ function buildCanvasPreviewRects(items: CanvasItem[]): PreviewCanvasRect[] {
   });
 }
 
-function getGreeting() {
-  const h = new Date().getHours();
-  if (h < 12) return "Good morning";
-  if (h < 18) return "Good afternoon";
-  return "Good evening";
-}
-
 export function HomeClient() {
   const router = useRouter();
   const { openModal } = useNewProjectModal();
-  const profile = useUserDisplayProfile();
   const { projects, signedIn, loading } = useStudioProjects();
   const convexReady = isConvexConfigured();
   const deleteProjectMutation = useMutation(api.projects.deleteProject);
@@ -319,12 +310,6 @@ export function HomeClient() {
       window.removeEventListener("storage", bumpMeta);
     };
   }, []);
-
-  const hasDisplayName = Boolean(
-    profile.storedName.trim() ||
-      profile.user?.name?.trim() ||
-      profile.user?.email?.split("@")[0]?.trim(),
-  );
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const filteredProjects = React.useMemo(() => {
@@ -411,103 +396,97 @@ export function HomeClient() {
     }
   }
 
+  const countLine = trimmedQuery
+    ? `${filteredProjects.length} of ${projects.length} ${projects.length === 1 ? "project" : "projects"}.`
+    : projects.length > 0
+      ? `${projects.length} ${projects.length === 1 ? "project" : "projects"}. Pick one up where you left off.`
+      : "Nothing here yet.";
+
   return (
     <>
-      <div className="relative z-10 mx-auto max-w-[960px] pt-16 pb-16">
+      <div className="relative z-10 mx-auto max-w-[1120px] pb-16 pt-4 sm:pt-8">
         {/* ── Header ── */}
-        <div className="mb-6">
-          <h1 className="font-serif text-[32px] font-normal leading-[1.1] tracking-[-0.02em] text-text-primary">
-            {hasDisplayName ? `${getGreeting()}, ${profile.name}` : getGreeting()}
-          </h1>
-        </div>
+        <div className="mb-8 flex flex-col gap-4 sm:mb-10 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">Projects</h1>
+            <p className="mt-1 text-[14px] text-shell-secondary" aria-live="polite">
+              {countLine}
+            </p>
+          </div>
 
-        {/* ── Toolbar: search, count, actions ── */}
-        {projects.length > 0 ? (
-          <div className="surface-float rounded-panel mb-8 flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 p-1">
-            <div className="flex h-8 min-w-[200px] flex-1 items-center gap-2 rounded-[4px] px-2 transition-colors duration-(--duration-fast) focus-within:ring-1 focus-within:ring-accent/50">
-              <IconSearch
-                size={14}
-                strokeWidth={1.1}
-                className="shrink-0 text-text-muted"
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    if (filteredProjects[0]) {
-                      router.push(
-                        `/canvas?project=${encodeURIComponent(filteredProjects[0].id)}`,
-                      );
+          {projects.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="shell-field flex h-11 min-w-0 flex-1 items-center gap-2 px-3 sm:h-10 sm:w-[220px] sm:flex-none">
+                <IconSearch size={14} strokeWidth={1.3} className="shrink-0 text-shell-secondary" />
+                <span className="sr-only">Search projects</span>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (filteredProjects[0]) {
+                        router.push(
+                          `/canvas?project=${encodeURIComponent(filteredProjects[0].id)}`,
+                        );
+                      }
                     }
-                  }
-                }}
-                placeholder="Search projects..."
-                className="min-w-0 flex-1 bg-transparent text-[13px] text-text-primary outline-none placeholder:text-text-muted"
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  aria-label="Clear search"
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[2px] text-text-muted transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] hover:text-text-primary"
-                >
-                  <X size={13} strokeWidth={1.5} />
-                </button>
-              ) : null}
-            </div>
-            <span className="hidden h-5 w-px bg-[var(--border-subtle)] sm:block" aria-hidden="true" />
-            <span className="shrink-0 px-1 font-mono text-[11px] tabular-nums text-text-muted">
-              {trimmedQuery
-                ? `${filteredProjects.length} of ${projects.length}`
-                : projects.length}{" "}
-              {projects.length === 1 ? "project" : "projects"}
-            </span>
-            <span className="hidden h-5 w-px bg-[var(--border-subtle)] sm:block" aria-hidden="true" />
-            <div className="flex shrink-0 items-center gap-1">
+                  }}
+                  placeholder="Search projects"
+                  className="min-w-0 flex-1 bg-transparent text-[14px] text-shell-text outline-none placeholder:text-shell-secondary"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Clear search"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-shell-secondary transition-colors duration-(--duration-fast) hover:text-shell-text shell-focus"
+                  >
+                    <X size={13} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+              </label>
               <button
                 type="button"
                 onClick={openStarterCanvas}
-                className="flex h-8 items-center rounded-[4px] px-3 text-[12px] font-medium text-text-secondary transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
+                className="flex h-11 items-center rounded-panel px-3 text-[14px] text-shell-secondary transition-colors duration-(--duration-fast) hover:bg-shell-hover hover:text-shell-text shell-focus sm:h-10"
               >
-                Starter Canvas
+                Starter canvas
               </button>
               <button
                 type="button"
                 onClick={() => openModal("github")}
-                className="flex h-8 items-center gap-1.5 rounded-[4px] bg-accent px-3 text-[12px] font-medium text-white transition-colors duration-(--duration-fast) hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--canvas-workspace)]"
+                className="shell-button-primary flex h-11 items-center gap-1.5 px-4 text-[14px] sm:h-10"
               >
-                <IconPlus size={14} strokeWidth={1.1} />
-                New Project
+                <IconPlus size={14} strokeWidth={1.4} />
+                New project
               </button>
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
 
         {/* ── Workspace Content ── */}
         {loading && projects.length === 0 ? (
-          <div className="grid grid-cols-1 gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2].map((slot) => (
-              <div key={slot} className="flex flex-col gap-2">
-                <div className="space-y-2">
-                  <div className="h-3.5 w-2/3 rounded-[2px] bg-surface-hover motion-safe:animate-pulse" />
-                  <div className="h-2.5 w-1/3 rounded-[2px] bg-surface-hover motion-safe:animate-pulse" />
+              <div key={slot} className="rounded-card bg-shell-surface p-2 shadow-shell-panel motion-safe:animate-pulse">
+                <div className="aspect-[2/1] w-full rounded-dialog bg-shell-page" />
+                <div className="space-y-2 px-2 pb-2 pt-3.5">
+                  <div className="h-3.5 w-2/3 rounded-[4px] bg-shell-hover" />
+                  <div className="h-3 w-1/3 rounded-[4px] bg-shell-hover" />
                 </div>
-                <div className={`aspect-[16/10] w-full rounded-[2px] motion-safe:animate-pulse ${ARTBOARD}`} />
               </div>
             ))}
             <span className="sr-only">Loading projects…</span>
           </div>
         ) : projects.length === 0 ? (
-          <div className="py-4 sm:py-8">
+          <div className="py-2 sm:py-6">
             <div className="max-w-[520px]">
-              <p className="mono-kicker">Start here</p>
-              <h2 className="mt-3 font-serif text-[32px] leading-[1.1] text-text-primary sm:text-[40px]">
+              <h2 className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">
                 Begin with a repo or reference.
               </h2>
-              <p className="mt-3 max-w-[460px] text-[14px] leading-relaxed text-text-muted">
+              <p className="mt-2 max-w-[460px] text-[14px] leading-relaxed text-shell-secondary">
                 {convexReady && !signedIn
                   ? "Sign in to sync projects across sessions, connect a repository, or explore the starter canvas."
                   : "Import tokens from a repository, start collecting references, or explore the starter canvas."}
@@ -515,36 +494,36 @@ export function HomeClient() {
               <button
                 type="button"
                 onClick={() => openModal("github")}
-                className="surface-float rounded-panel group mt-6 flex w-full max-w-[440px] items-center gap-3.5 p-3 text-left outline outline-1 outline-transparent transition-colors duration-(--duration-fast) hover:outline-accent focus-visible:outline-accent focus-visible:ring-2 focus-visible:ring-accent/40"
+                className="group mt-6 flex w-full max-w-[440px] items-center gap-3.5 rounded-card bg-shell-surface p-3 text-left shadow-shell-panel transition-colors duration-(--duration-fast) shell-focus"
               >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[4px] border border-border bg-surface-hover text-text-primary">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-panel bg-shell-input text-shell-text">
                   <GitHubMark className="h-4 w-4" />
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="text-[14px] font-medium text-text-primary">Start from a repo</span>
-                  <span className="text-[13px] text-text-secondary">
+                  <span className="text-[14px] font-medium text-shell-text">Start from a repo</span>
+                  <span className="text-[13px] text-shell-secondary">
                     Pick a GitHub repo and land on the canvas with its tokens.
                   </span>
                 </span>
                 <ChevronRight
                   size={16}
                   strokeWidth={1.5}
-                  className="shrink-0 text-text-secondary transition-colors duration-(--duration-fast) group-hover:text-accent-text"
+                  className="shrink-0 text-shell-secondary transition-colors duration-(--duration-fast) group-hover:text-shell-text"
                   aria-hidden="true"
                 />
               </button>
-              <div className="mt-3 flex flex-wrap items-center gap-2.5">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={openStarterCanvas}
-                  className="surface-float flex h-8 items-center px-3 text-[12px] font-medium text-text-secondary transition-colors duration-(--duration-fast) hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
+                  className="flex h-11 items-center rounded-panel px-3 text-[14px] text-shell-secondary transition-colors duration-(--duration-fast) hover:bg-shell-hover hover:text-shell-text shell-focus sm:h-10"
                 >
-                  Open Starter Canvas
+                  Open starter canvas
                 </button>
                 {convexReady && !signedIn ? (
                   <a
                     href="/auth/login?next=/home"
-                    className="surface-float flex h-8 items-center px-3 text-[12px] font-medium text-text-secondary transition-colors duration-(--duration-fast) hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
+                    className="flex h-11 items-center rounded-panel px-3 text-[14px] text-shell-secondary transition-colors duration-(--duration-fast) hover:bg-shell-hover hover:text-shell-text shell-focus sm:h-10"
                   >
                     Sign in
                   </a>
@@ -554,20 +533,20 @@ export function HomeClient() {
             <StarterCanvasPreview onOpen={openStarterCanvas} />
           </div>
         ) : filteredProjects.length === 0 ? (
-          <div className="surface-float rounded-panel px-5 py-8 text-center">
-            <p className="text-[13px] text-text-muted">
+          <div className="rounded-card bg-shell-surface px-5 py-10 text-center shadow-shell-panel">
+            <p className="text-[14px] text-shell-secondary">
               No projects match &ldquo;{searchQuery}&rdquo;.
             </p>
             <button
               type="button"
               onClick={() => setSearchQuery("")}
-              className="mt-2 text-[12px] text-accent-text transition-opacity duration-(--duration-fast) hover:opacity-75"
+              className="mt-2 rounded-[4px] px-1 text-[13px] text-accent-text transition-opacity duration-(--duration-fast) hover:opacity-75 shell-focus"
             >
               Clear search
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3" aria-label="Projects">
             {filteredProjects.map((project) => {
               const targetHref = `/canvas?project=${encodeURIComponent(project.id)}`;
               const meta = projectMetaById.get(project.id);
@@ -577,42 +556,27 @@ export function HomeClient() {
               const frameCount = meta?.frameCount ?? 0;
               const previewRects = meta?.previewRects ?? [];
               const initial = project.name.trim().charAt(0).toUpperCase() || "P";
+              const metaParts = [
+                `Created ${describeProjectAge(project.createdAt)}`,
+                ...(screenCount > 0
+                  ? [`${screenCount} ${screenCount === 1 ? "page" : "pages"}`]
+                  : frameCount > 0
+                    ? [`${frameCount} ${frameCount === 1 ? "frame" : "frames"}`]
+                    : []),
+                ...(refCount > 0 ? [`${refCount} ${refCount === 1 ? "reference" : "references"}`] : []),
+                ...(!project.convexProjectId && convexReady && signedIn ? ["Local"] : []),
+              ];
 
               return (
-                <div
+                <li
                   key={project.convexProjectId ?? project.id}
-                  className="group/card flex min-w-0 flex-col gap-2"
+                  className="group/card min-w-0 rounded-card bg-shell-surface p-2 shadow-shell-panel transition-shadow duration-(--duration-fast) focus-within:shadow-[0_0_0_3px_rgba(var(--accent-rgb),0.28)]"
                 >
-                  <Link
-                    href={targetHref}
-                    className="block min-w-0 rounded-[2px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
-                  >
-                    <div className="truncate text-[13px] font-medium leading-tight text-text-secondary">
-                      {project.name}
-                    </div>
-                    <div className="mt-1 truncate font-mono text-[11px] leading-tight text-text-muted">
-                      {relativeProjectTime(project.createdAt)}
-                      {screenCount > 0
-                        ? ` · ${screenCount} screen${screenCount === 1 ? "" : "s"}`
-                        : frameCount > 0
-                          ? ` · ${frameCount} frame${frameCount === 1 ? "" : "s"}`
-                          : ""}
-                      {refCount > 0
-                        ? ` · ${refCount} ref${refCount === 1 ? "" : "s"}`
-                        : ""}
-                      {!project.convexProjectId && convexReady && signedIn
-                        ? " · Local"
-                        : ""}
-                    </div>
-                  </Link>
-
-                  <div
-                    className={`relative aspect-[16/10] w-full rounded-[2px] outline outline-1 outline-transparent transition-[outline-color] duration-(--duration-fast) group-hover/card:outline-accent group-focus-within/card:outline-accent ${ARTBOARD}`}
-                  >
+                  <div className="relative aspect-[2/1] w-full overflow-hidden rounded-dialog bg-shell-page">
                     <Link
                       href={targetHref}
                       aria-label={`Open ${project.name}`}
-                      className="block h-full w-full overflow-hidden rounded-[2px] focus-visible:outline-none"
+                      className="block h-full w-full overflow-hidden focus-visible:outline-none"
                     >
                       {coverImage ? (
                         /* eslint-disable-next-line @next/next/no-img-element */
@@ -672,7 +636,7 @@ export function HomeClient() {
                           <div
                             key={rect.id}
                             style={boxStyle}
-                            className={`absolute overflow-hidden rounded-[4px] border border-border shadow-[0_1px_2px_rgba(0,0,0,0.06)] ${
+                            className={`absolute overflow-hidden rounded-[4px] shadow-[0_1px_2px_rgba(0,0,0,0.08)] ${
                               rect.fill ? "" : "bg-card-bg"
                             }`}
                           >
@@ -712,12 +676,12 @@ export function HomeClient() {
                     </div>
                       ) : (
                         <div className="flex h-full w-full items-center justify-center">
-                          <div className="flex items-center gap-2 rounded-[4px] border border-border bg-surface-hover px-3 py-1.5">
+                          <div className="flex items-center gap-2 rounded-panel bg-shell-surface px-3 py-1.5">
                             <span
                               className="h-2 w-2 shrink-0 rounded-full"
                               style={{ backgroundColor: project.color || "#4B57DB" }}
                             />
-                            <span className="font-mono text-[12px] font-medium text-text-secondary select-none">
+                            <span className="text-[13px] font-medium text-shell-secondary select-none">
                               {initial}
                             </span>
                           </div>
@@ -726,8 +690,8 @@ export function HomeClient() {
                     </Link>
 
                     {project.linkedRepo?.fullName ? (
-                      <span className="pointer-events-none absolute bottom-2 left-2 inline-flex max-w-[calc(100%-16px)] items-center gap-1 rounded-[4px] border border-border bg-bg-input px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
-                        <GitBranch size={10} strokeWidth={1.6} className="shrink-0 text-accent-text" />
+                      <span className="pointer-events-none absolute bottom-2 left-2 inline-flex max-w-[calc(100%-16px)] items-center gap-1 rounded-[6px] bg-shell-surface px-2 py-1 text-[12px] text-shell-secondary">
+                        <GitBranch size={11} strokeWidth={1.6} className="shrink-0 text-accent-text" />
                         <span className="truncate">{project.linkedRepo.fullName}</span>
                       </span>
                     ) : null}
@@ -739,15 +703,27 @@ export function HomeClient() {
                         setProjectPendingDelete(project);
                       }}
                       aria-label={`Delete ${project.name}`}
-                      className="surface-float absolute top-2 right-2 flex h-7 w-7 items-center justify-center text-text-muted opacity-0 transition-[opacity,color,background-color] duration-(--duration-fast) hover:bg-error/10 hover:text-error focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent group-hover/card:opacity-100 group-focus-within/card:opacity-100 [@media(hover:none)]:opacity-100"
+                      className="surface-float absolute right-2 top-2 flex h-11 w-11 items-center justify-center text-shell-secondary opacity-0 transition-[opacity,color,background-color] duration-(--duration-fast) hover:bg-error/10 hover:text-error shell-focus focus-visible:opacity-100 group-hover/card:opacity-100 group-focus-within/card:opacity-100 sm:h-8 sm:w-8 [@media(hover:none)]:opacity-100"
                     >
                       <Trash2 size={14} strokeWidth={1.5} />
                     </button>
                   </div>
-                </div>
+
+                  <Link
+                    href={targetHref}
+                    className="mt-1 block min-w-0 rounded-panel px-2 pb-2 pt-3 focus-visible:outline-none"
+                  >
+                    <div className="truncate text-[14px] font-medium leading-tight text-shell-text">
+                      {project.name}
+                    </div>
+                    <div className="mt-1 truncate text-[13px] leading-tight text-shell-secondary">
+                      {metaParts.join(" · ")}
+                    </div>
+                  </Link>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
       </div>
 
@@ -761,7 +737,7 @@ export function HomeClient() {
           }
         }}
       >
-        <DialogContent className="max-w-[520px]">
+        <DialogContent data-surface="shell" className="max-w-[520px]">
           <DialogHeader>
             <DialogTitle>Delete project?</DialogTitle>
             <DialogDescription>

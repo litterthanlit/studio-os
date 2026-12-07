@@ -11,77 +11,9 @@ import {
   ChevronsRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import {
-  IconFolder,
-  IconSearch,
-  IconSettings,
-} from "@/app/canvas-v1/components/EditorIcons";
+import { IconSettings } from "@/app/canvas-v1/components/EditorIcons";
+import { LogoMark } from "@/components/navigation/logo-mark";
 import { useCanvasStage } from "@/lib/canvas-stage-context";
-import { useUserDisplayProfile } from "@/lib/profile-store";
-import { useStudioProjects } from "@/hooks/use-studio-projects";
-
-// ─── V2 Logo Mark — Vertical-slat folder ─────────────────────────────────────
-
-function LogoMark({ size = 28 }: { size?: number }) {
-  // 3.0 logo: stacked horizontal bars with folder tab
-  // Aspect ratio of viewBox: 127:83 ≈ 1.53:1
-  const h = Math.round(size / 1.53);
-  return (
-    <svg
-      width={size}
-      height={h}
-      viewBox="0 0 127 83"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      className="shrink-0"
-      overflow="visible"
-    >
-      {/* Shadow layer (offset right+up) */}
-      <g transform="translate(4.075 2)">
-        <rect x="0" y="66" width="119.189" height="13" rx="2" fill="rgba(75, 87, 219, 0.67)" />
-        <rect x="0" y="49" width="119.189" height="13" rx="2" fill="rgba(75, 87, 219, 0.67)" />
-        <rect x="0" y="32" width="119.189" height="13" rx="2" fill="rgba(75, 87, 219, 0.67)" />
-        <rect x="0" y="15" width="119.189" height="13" rx="2" fill="rgba(75, 87, 219, 0.67)" />
-        <rect x="0" y="0" width="57" height="11" rx="2" fill="rgba(75, 87, 219, 0.67)" />
-      </g>
-      {/* Mid layer (offset further right) */}
-      <g transform="translate(7.811 0)">
-        <rect x="0" y="65" width="119.189" height="13" rx="2" fill="rgba(36, 48, 173, 0.3)" />
-        <rect x="0" y="48" width="119.189" height="13" rx="2" fill="rgba(36, 48, 173, 0.3)" />
-        <rect x="0" y="31" width="119.189" height="13" rx="2" fill="rgba(36, 48, 173, 0.3)" />
-        <rect x="0" y="14" width="119.189" height="13" rx="2" fill="rgba(36, 48, 173, 0.3)" />
-        <rect x="0" y="0" width="57" height="11" rx="2" fill="rgba(36, 48, 173, 0.3)" />
-      </g>
-      {/* Front layer (primary) */}
-      <g transform="translate(0 4)">
-        <rect x="0" y="66" width="119.189" height="13" rx="2" fill="rgb(75, 87, 219)" />
-        <rect x="0" y="49" width="119.189" height="13" rx="2" fill="rgb(75, 87, 219)" />
-        <rect x="0" y="32" width="119.189" height="13" rx="2" fill="rgb(75, 87, 219)" />
-        <rect x="0" y="15" width="119.189" height="13" rx="2" fill="rgb(75, 87, 219)" />
-        <rect x="0" y="0" width="57" height="11" rx="2" fill="rgb(75, 87, 219)" />
-      </g>
-    </svg>
-  );
-}
-
-// ─── User Avatar ──────────────────────────────────────────────────────────────
-
-function UserAvatar({ size = 24, initials = "D" }: { size?: number; initials?: string }) {
-  return (
-    <div
-      className="flex shrink-0 items-center justify-center rounded-full bg-[#D1E4FC] font-medium text-accent select-none"
-      style={{
-        width: size,
-        height: size,
-        fontSize: size * 0.38,
-        letterSpacing: "0.02em",
-      }}
-    >
-      {initials}
-    </div>
-  );
-}
 
 // ─── Nav Item ─────────────────────────────────────────────────────────────────
 
@@ -194,187 +126,6 @@ function NavItem({
     >
       {content}
     </button>
-  );
-}
-
-// ─── Dashboard Sidebar Content ────────────────────────────────────────────────
-
-function DashboardSidebarContent({
-  expanded,
-  onCmdK,
-  onToggle,
-}: {
-  expanded: boolean;
-  onCmdK?: () => void;
-  onToggle?: () => void;
-}) {
-  const pathname = usePathname();
-  const railPx = expanded ? "px-3" : "px-1.5";
-  const profile = useUserDisplayProfile();
-  const { projects } = useStudioProjects();
-  const projectsActive =
-    pathname === "/home" ||
-    pathname.startsWith("/home/") ||
-    pathname === "/projects" ||
-    pathname.startsWith("/projects/");
-
-  return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {/* ── Logo area ── */}
-      <div
-        className={cn(
-          "flex h-[52px] shrink-0 items-center border-b border-border-subtle",
-          expanded ? "justify-between px-3" : "justify-center px-0"
-        )}
-      >
-        <Link
-          href="/home"
-          aria-label="Studio OS Home"
-          className="flex shrink-0 items-center gap-2.5"
-        >
-          <LogoMark size={expanded ? 32 : 24} />
-          <AnimatePresence initial={false}>
-            {expanded ? (
-              <motion.span
-                key="wordmark"
-                initial={{ opacity: 0, width: 0 }}
-                animate={{ opacity: 1, width: "auto" }}
-                exit={{ opacity: 0, width: 0 }}
-                transition={{ duration: 0.15 }}
-                className="studio-os-wordmark overflow-hidden whitespace-nowrap text-[15px] text-text-primary"
-              >
-                studio OS
-              </motion.span>
-            ) : null}
-          </AnimatePresence>
-        </Link>
-
-        {/* Collapse toggle (expanded only) */}
-        <AnimatePresence initial={false}>
-          {expanded && onToggle ? (
-            <motion.button
-              key="collapse-btn"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.1 }}
-              type="button"
-              onClick={onToggle}
-              title="Collapse sidebar"
-              className="flex h-6 w-6 items-center justify-center rounded-[4px] text-text-muted transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
-            >
-              <ChevronsLeft size={14} strokeWidth={1.5} />
-            </motion.button>
-          ) : null}
-        </AnimatePresence>
-      </div>
-
-      {/* Expand toggle (collapsed only) */}
-      {!expanded && onToggle ? (
-        <div className="flex justify-center pt-2 pb-1">
-          <button
-            type="button"
-            onClick={onToggle}
-            title="Expand sidebar"
-            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-text-muted transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
-          >
-            <ChevronsRight size={14} strokeWidth={1.5} />
-          </button>
-        </div>
-      ) : null}
-
-      {/* ── Main nav ── */}
-      <div className={cn("mt-2 flex flex-col gap-0.5", railPx)}>
-        <NavItem
-          icon={IconFolder}
-          label="Projects"
-          active={projectsActive}
-          expanded={expanded}
-          href="/home"
-          badge={projects.length}
-        />
-      </div>
-
-      {/* Spacer */}
-      <div className="flex-1" />
-
-      {/* ── Bottom: Search + Settings + Avatar ── */}
-      <div
-        className={cn(
-          "flex flex-col gap-0.5 border-t border-border-subtle pt-2 pb-3",
-          railPx
-        )}
-      >
-        {/* Search / Cmd+K */}
-        <button
-          type="button"
-          onClick={onCmdK}
-          title={!expanded ? "Search (⌘K)" : undefined}
-          className={cn(
-            "group flex h-7 w-full items-center rounded-[4px] text-text-secondary transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50",
-            expanded ? "px-2 gap-1.5" : "justify-center px-0"
-          )}
-        >
-          <IconSearch
-            size={15}
-            strokeWidth={1.1}
-            className="shrink-0 text-text-muted transition-colors duration-(--duration-fast) group-hover:text-text-primary"
-          />
-          <AnimatePresence initial={false}>
-            {expanded ? (
-              <motion.span
-                key="search-label"
-                initial={{ opacity: 0, width: 0 }}
-                animate={{ opacity: 1, width: "auto" }}
-                exit={{ opacity: 0, width: 0 }}
-                transition={{ duration: 0.15 }}
-                className="flex min-w-0 flex-1 items-center justify-between overflow-hidden whitespace-nowrap text-[12px] leading-none text-inherit"
-              >
-                Search
-                <kbd className="ml-2 rounded-[2px] border border-border bg-[var(--inspector-control-bg)] px-1 py-0.5 font-mono text-[10px] text-text-muted">
-                  ⌘K
-                </kbd>
-              </motion.span>
-            ) : null}
-          </AnimatePresence>
-        </button>
-
-        {/* Settings */}
-        <NavItem
-          icon={IconSettings}
-          label="Settings"
-          active={pathname === "/settings" || pathname.startsWith("/settings/")}
-          expanded={expanded}
-          href="/settings"
-        />
-
-        {/* User row */}
-        <Link
-          href="/settings"
-          title={!expanded ? profile.name : undefined}
-          className={cn(
-            "flex h-9 items-center rounded-[4px] transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50",
-            expanded ? "gap-1.5 px-2" : "justify-center px-0"
-          )}
-        >
-          <UserAvatar size={24} initials={profile.initials} />
-          <AnimatePresence initial={false}>
-            {expanded ? (
-              <motion.span
-                key="user-label"
-                initial={{ opacity: 0, width: 0 }}
-                animate={{ opacity: 1, width: "auto" }}
-                exit={{ opacity: 0, width: 0 }}
-                transition={{ duration: 0.15 }}
-                className="min-w-0 truncate whitespace-nowrap text-[12px] font-medium leading-tight text-text-primary"
-              >
-                {profile.name}
-              </motion.span>
-            ) : null}
-          </AnimatePresence>
-        </Link>
-      </div>
-    </div>
   );
 }
 
@@ -518,26 +269,9 @@ export function Sidebar() {
   const pathname = usePathname();
   const reduceMotion = useReducedMotion();
 
-  const isCanvasRoute =
-    pathname === "/canvas" ||
-    pathname.startsWith("/canvas/") ||
-    pathname === "/canvas-v1" ||
-    pathname.startsWith("/canvas-v1/");
-
   React.useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
-
-  function fireCmdK() {
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "k",
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      })
-    );
-  }
 
   const toggleDesktop = React.useCallback(() => {
     setDesktopExpanded((prev) => !prev);
@@ -554,18 +288,10 @@ export function Sidebar() {
         animate={{ width: desktopExpanded ? EXPANDED_WIDTH : COLLAPSED_WIDTH }}
         transition={{ duration: reduceMotion ? 0 : 0.2, ease: "easeOut" }}
       >
-        {isCanvasRoute ? (
-          <CanvasSidebarContent
-            expanded={desktopExpanded}
-            onToggle={toggleDesktop}
-          />
-        ) : (
-          <DashboardSidebarContent
-            expanded={desktopExpanded}
-            onCmdK={fireCmdK}
-            onToggle={toggleDesktop}
-          />
-        )}
+        <CanvasSidebarContent
+          expanded={desktopExpanded}
+          onToggle={toggleDesktop}
+        />
       </motion.aside>
 
       {/* ── Mobile hamburger trigger ── */}
@@ -618,17 +344,7 @@ export function Sidebar() {
         )}
         style={{ width: EXPANDED_WIDTH }}
       >
-        {isCanvasRoute ? (
-          <CanvasSidebarContent expanded />
-        ) : (
-          <DashboardSidebarContent
-            expanded
-            onCmdK={() => {
-              setMobileOpen(false);
-              fireCmdK();
-            }}
-          />
-        )}
+        <CanvasSidebarContent expanded />
       </aside>
     </>
   );

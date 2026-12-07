@@ -151,6 +151,7 @@ function V6InsertionBar({
 
   return (
     <div
+      data-editor-overlay="true"
       className="relative flex items-center justify-center"
       style={{ height: 8 }}
       onMouseEnter={() => setHovered(true)}
@@ -1597,6 +1598,7 @@ function EditableButtonLabel({
 function BreakoutBadge() {
   return (
     <div
+      data-breakout-badge="true"
       style={{
         position: "absolute",
         top: -18,
@@ -1697,6 +1699,25 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
         };
       })()
     : rawSelectionStyle;
+  const hasSelectionChrome =
+    !isEditing &&
+    !suppressRootOutline &&
+    !hasAuthoredOutlinePreview &&
+    (selLevel !== "none" || Boolean(isLiveHit));
+  const selectionNodeAttrs: {
+    "data-node-selected"?: "true";
+    "data-selection-shadow"?: string;
+  } = hasSelectionChrome
+    ? {
+        "data-node-selected": "true",
+        ...(rawSelectionStyle.boxShadow
+          ? {
+              "data-selection-shadow":
+                typeof cssStyle.boxShadow === "string" ? cssStyle.boxShadow : "none",
+            }
+          : {}),
+      }
+    : {};
   const isAbsolute = node.style.position === "absolute";
   const showBreakoutBadge = interactive && isAbsolute && (isSelected || isHovered);
 
@@ -1831,6 +1852,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           data-node-id={node.id}
           data-node-type={node.type}
           data-state-preview-active={statePreviewAttr}
+          {...selectionNodeAttrs}
           style={frameStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -1872,6 +1894,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           data-node-id={node.id}
           data-node-type={node.type}
           data-state-preview-active={statePreviewAttr}
+          {...selectionNodeAttrs}
           style={textStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -1932,6 +1955,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           data-node-id={node.id}
           data-node-type={node.type}
           data-state-preview-active={statePreviewAttr}
+          {...selectionNodeAttrs}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -1970,6 +1994,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           data-node-id={node.id}
           data-node-type={node.type}
           data-state-preview-active={statePreviewAttr}
+          {...selectionNodeAttrs}
           style={btnStyle}
           onClick={interactive ? (e) => {
             e.preventDefault(); e.stopPropagation();
@@ -2024,6 +2049,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           data-node-id={node.id}
           data-node-type={node.type}
           data-state-preview-active={statePreviewAttr}
+          {...selectionNodeAttrs}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -2056,6 +2082,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           data-node-id={node.id}
           data-node-type={node.type}
           data-state-preview-active={statePreviewAttr}
+          {...selectionNodeAttrs}
           role={node.content?.label ? "img" : undefined}
           aria-label={node.content?.label || undefined}
           aria-hidden={node.content?.label ? undefined : true}
@@ -2106,6 +2133,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
             data-node-id={node.id}
             data-node-type={node.type}
             data-state-preview-active={statePreviewAttr}
+          {...selectionNodeAttrs}
             role="switch"
             aria-checked={checked}
             style={wrapperStyle}
@@ -2140,6 +2168,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           data-node-id={node.id}
           data-node-type={node.type}
           data-state-preview-active={statePreviewAttr}
+          {...selectionNodeAttrs}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -2213,6 +2242,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           data-node-id={node.id}
           data-node-type={node.type}
           data-state-preview-active={statePreviewAttr}
+          {...selectionNodeAttrs}
           style={wrapperStyle}
           onClick={interactive ? (e) => {
             e.stopPropagation();
@@ -2396,6 +2426,7 @@ function ResizeOverlay({
 
   return (
     <div
+      data-editor-overlay="true"
       style={{
         position: "absolute",
         top: nodeRect.top,
@@ -3713,6 +3744,7 @@ export function ComposeDocumentViewV6({
         {/* ── Rubber-band marquee overlay ── */}
         {interactive && rubberBand.marqueeRect && (
           <div
+            data-editor-overlay="true"
             style={{
               position: "absolute",
               left: rubberBand.marqueeRect.x,
@@ -3729,6 +3761,7 @@ export function ComposeDocumentViewV6({
         )}
         {interactive && canvasTool === "frame" && frameDraw.drawRect && (
           <div
+            data-editor-overlay="true"
             style={{
               position: "absolute",
               left: frameDraw.drawRect.x,
@@ -3752,6 +3785,7 @@ export function ComposeDocumentViewV6({
         )}
         {interactive && canvasTool === "text" && textPlace.drawRect && (
           <div
+            data-editor-overlay="true"
             style={{
               position: "absolute",
               left: textPlace.drawRect.x,
@@ -3792,19 +3826,22 @@ export function ComposeDocumentViewV6({
       <SizingModeToast axes={sizingToast} onDismiss={handleToastDismiss} />
       {/* ── Selection label ── */}
       {interactive && selectedNodeInfo && selLabelPos && (
-        <div style={{
-          position: "absolute",
-          top: selLabelPos.top,
-          left: selLabelPos.left,
-          height: 16,
-          display: "flex",
-          alignItems: "flex-end",
-          paddingBottom: 4,
-          transform: `scale(${1 / Math.max(zoom, 0.25)})`,
-          transformOrigin: "bottom left",
-          zIndex: 10001,
-          pointerEvents: "none",
-        }}>
+        <div
+          data-editor-overlay="true"
+          style={{
+            position: "absolute",
+            top: selLabelPos.top,
+            left: selLabelPos.left,
+            height: 16,
+            display: "flex",
+            alignItems: "flex-end",
+            paddingBottom: 4,
+            transform: `scale(${1 / Math.max(zoom, 0.25)})`,
+            transformOrigin: "bottom left",
+            zIndex: 10001,
+            pointerEvents: "none",
+          }}
+        >
           <span style={{
             fontSize: 10,
             lineHeight: 1,
@@ -3821,13 +3858,16 @@ export function ComposeDocumentViewV6({
       )}
       {/* ── Parent boundary on drill-in ── */}
       {interactive && parentBounds && !editingNodeId && (
-        <div style={{
-          position: "absolute",
-          top: parentBounds.top, left: parentBounds.left,
-          width: parentBounds.width, height: parentBounds.height,
-          border: `${1 / Math.max(zoom, 0.1)}px dashed #E5E5E0`,
-          pointerEvents: "none", zIndex: 9998,
-        }} />
+        <div
+          data-editor-overlay="true"
+          style={{
+            position: "absolute",
+            top: parentBounds.top, left: parentBounds.left,
+            width: parentBounds.width, height: parentBounds.height,
+            border: `${1 / Math.max(zoom, 0.1)}px dashed #E5E5E0`,
+            pointerEvents: "none", zIndex: 9998,
+          }}
+        />
       )}
       {/* ── Track 4: Nested hover preview — skip when target is already selected (no duplicate chrome) ── */}
       {interactive &&
@@ -3848,6 +3888,7 @@ export function ComposeDocumentViewV6({
       {/* ── Track 4: Cycle indicator ── */}
       {interactive && cycleInfo && cycleInfo.totalHits > 1 && (
         <div
+          data-editor-overlay="true"
           style={{
             position: "fixed",
             left: hoverPosition?.x ?? 0,

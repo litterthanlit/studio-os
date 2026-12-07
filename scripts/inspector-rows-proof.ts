@@ -318,10 +318,14 @@ async function main() {
 
   const positionFields = () =>
     all(section("Position"), isFieldControl).map((el) => el.getAttribute("aria-label") ?? reactProps(el)["aria-label"]);
-  // A Breakout (absolute) node keeps X/Y and gains Z.
-  assert.deepEqual(positionFields(), ["X", "Y", "Rotation", "Z-index"], "breakout frame: Position shows X, Y, rotation and Z");
-  // number: X Y rot Z W H opacity radius TL TR BR BL; select: W/H menus, ratio, blend, overflow, clip; text: min W, min H, max W
-  const frameCount = checkGlyphs("frame", ["Position", "Size", "Appearance"], { number: 12, select: 4, text: 3 });
+  // A Breakout (absolute) node keeps X/Y and gains Z and Constraints.
+  assert.deepEqual(
+    positionFields(),
+    ["X", "Y", "Rotation", "Z-index", "Horizontal constraint", "Vertical constraint"],
+    "breakout frame: Position shows X, Y, rotation, Z and constraints",
+  );
+  // number: X Y rot Z W H opacity radius TL TR BR BL; select: H/V constraints, W/H menus, ratio, blend, overflow, clip; text: min W, min H, max W, max H
+  const frameCount = checkGlyphs("frame", ["Position", "Size", "Appearance"], { number: 12, select: 6, text: 4 });
   await show("desk", "title");
   // A Flow node has no X/Y to edit: Position shows rotation and the Flow/Breakout toggle only.
   assert.deepEqual(positionFields(), ["Rotation"], "flow text: Position hides X and Y, keeps rotation");
@@ -486,9 +490,28 @@ async function main() {
       controls.every((c) => reactProps(c).disabled === true)
     );
   };
-  for (const label of ["X", "Y", "Z-index", "Width", "Height"]) {
+  for (const label of ["X", "Y", "Z-index", "Horizontal constraint", "Vertical constraint", "Width", "Height"]) {
     assert.ok(isDisabled(label), `instance: "${label}" is disabled and titled "Controlled by master component"`);
   }
+  const pinBox = first(section("Position"), byAttr("data-constraints-pinbox"));
+  assert.equal(pinBox?.getAttribute("data-disabled"), "true", "instance: Constraints pin box is marked disabled");
+  const pinButtons = all(pinBox!, (el) => el.tagName === "BUTTON");
+  assert.ok(
+    pinButtons.length === 5 &&
+      pinButtons.every(
+        (btn) =>
+          reactProps(btn).disabled === true &&
+          btn.getAttribute("title") === "Controlled by master component",
+      ),
+    "instance: Constraints pin buttons are disabled and titled \"Controlled by master component\"",
+  );
+  const instSizePlus = first(
+    section("Size"),
+    (el) => el.tagName === "BUTTON" && /min, max and ratio/i.test(el.getAttribute("aria-label") ?? ""),
+  );
+  assert.ok(instSizePlus, "instance: Size has a min/max toggle");
+  await fire(instSizePlus, "onClick");
+  assert.ok(isDisabled("Max height"), `instance: "Max height" is disabled and titled "Controlled by master component"`);
   const modeSeg = first(container, byAttr("data-inspector-segmented", "Position mode"));
   assert.equal(modeSeg?.getAttribute("data-disabled"), "true", "instance: Flow/Breakout is marked disabled");
   const modeButtons = all(modeSeg!, (el) => el.tagName === "BUTTON");

@@ -164,8 +164,9 @@ export function childWrapperStyle(parent: DesignNode, child: DesignNode, overCov
     style.flexGrow = grow;
     style.display = "flex";
     style.flexDirection = direction;
-    // A width cap on the child must cap the wrapper too, or the wrapper keeps space the child cannot use.
+    // A width/height cap on the child must cap the wrapper too, or the wrapper keeps space the child cannot use.
     if (direction === "row" && typeof child.style.maxWidth === "number") style.maxWidth = child.style.maxWidth;
+    if (direction === "column" && typeof child.style.maxHeight === "number") style.maxHeight = child.style.maxHeight;
   }
   return style;
 }

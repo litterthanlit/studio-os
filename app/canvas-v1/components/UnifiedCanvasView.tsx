@@ -2165,6 +2165,7 @@ export function UnifiedCanvasView({
           transition: isDiscreteZoom ? "transform 150ms ease-out" : undefined,
         }}
         data-canvas-surface="true"
+        data-canvas-zoom={viewport.zoom}
       >
         {moodboardBounds && (
           <div

@@ -14,9 +14,11 @@ import {
   buildTailwindTokensJs,
   buildTokensCss,
 } from "@/lib/canvas/design-tokens-export";
-import { isDesignNodeTree } from "@/lib/canvas/compose";
 import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
-import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
+import {
+  canvasItemToDesignNode,
+  getNodeTree,
+} from "@/lib/canvas/canvas-item-conversion";
 import type {
   ArtboardItem,
   CanvasItem,
@@ -28,6 +30,17 @@ import { resolveTree } from "@/lib/canvas/component-resolver";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import { runExportPreflight } from "@/lib/canvas/export-preflight";
 import { buildExportZipBlob } from "@/lib/canvas/build-export-zip";
+import {
+  buildAssetFilename,
+  canExportRawSvg,
+  copyBlobToClipboard,
+  downloadBlob,
+  exportElementAsRaster,
+  findExportTargetElement,
+  serializeNodeToStandaloneSvg,
+  type AssetExportFormat,
+  type AssetExportScale,
+} from "@/lib/canvas/asset-export";
 
 type ExportPopoverProps = {
   projectId?: string;
@@ -48,6 +61,10 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
   const { tasteProfile, designTokens } = useProjectDesignState(open ? projectId : undefined);
 
   const [scope, setScope] = React.useState<"screen" | "selection">("screen");
+  const [assetFormat, setAssetFormat] = React.useState<AssetExportFormat>("png");
+  const [assetScale, setAssetScale] = React.useState<AssetExportScale>(2);
+  const [assetExporting, setAssetExporting] = React.useState(false);
+  const [assetCopying, setAssetCopying] = React.useState(false);
   const [copiedKey, setCopiedKey] = React.useState<string | null>(null);
   const [liveMessage, setLiveMessage] = React.useState("");
   const [errorState, setErrorState] = React.useState<{
@@ -133,6 +150,8 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
 
   const artboards = React.useMemo(() => items.filter(isArtboard), [items]);
 
+  const activeBreakpoint = state.activeBreakpoint ?? "desktop";
+
   const activeArtboard: ArtboardItem | null = React.useMemo(() => {
     if (singleSelected?.kind === "artboard") return singleSelected;
     if (singleSelected?.kind === "frame" || singleSelected?.kind === "text") {
@@ -148,14 +167,14 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
         zIndex: item.zIndex,
         locked: item.locked,
         siteId: item.id,
-        breakpoint: "desktop" as const,
+        breakpoint: activeBreakpoint,
         name: item.name,
         pageTree: designNode,
         compiledCode: null,
       };
     }
     return null;
-  }, [singleSelected]);
+  }, [singleSelected, activeBreakpoint]);
 
   const pairedDesktopArtboard = React.useMemo(() => {
     if (!activeArtboard) {
@@ -194,10 +213,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
     [currentSourceId],
   );
 
-  const rawTree =
-    sourceArtboard && isDesignNodeTree(sourceArtboard.pageTree)
-      ? (sourceArtboard.pageTree as DesignNode)
-      : null;
+  const rawTree = sourceArtboard ? getNodeTree(sourceArtboard) : null;
 
   const sourceIsMobile = sourceArtboard?.breakpoint === "mobile";
   const resolvedTree = React.useMemo(() => {
@@ -237,8 +253,14 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
   const copyTargetKey = `export:${JSON.stringify([currentSourceId, exportRoot?.id])}`;
   const tsxCopyKey = `${copyTargetKey}:tsx`;
   const htmlCopyKey = `${copyTargetKey}:html`;
+  const assetDownloadKey = `${copyTargetKey}:asset-download`;
+  const assetCopyKey = `${copyTargetKey}:asset-copy`;
   const showCopyAnnouncement =
-    !copiedKey?.startsWith("export:") || copiedKey === tsxCopyKey || copiedKey === htmlCopyKey;
+    !copiedKey?.startsWith("export:") ||
+    copiedKey === tsxCopyKey ||
+    copiedKey === htmlCopyKey ||
+    copiedKey === assetDownloadKey ||
+    copiedKey === assetCopyKey;
 
   const safeName = React.useMemo(() => {
     const componentName =
@@ -247,6 +269,33 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
       ? componentName
       : `Studio${componentName}`;
   }, [sourceArtboard?.name]);
+
+  const sourceCanvasItem = React.useMemo(
+    () =>
+      sourceArtboard
+        ? (items.find((item) => item.id === sourceArtboard.id) ?? null)
+        : null,
+    [items, sourceArtboard],
+  );
+  const assetTargetNode = exportRoot;
+  const assetTargetItem = effectiveScope === "selection" ? null : sourceCanvasItem;
+  const assetTargetItemId = sourceArtboard?.id ?? null;
+  const assetTargetNodeId =
+    effectiveScope === "selection" && selectedSubNode ? selectedSubNode.id : null;
+  const assetTargetName =
+    (effectiveScope === "selection" && selectedSubNode
+      ? selectedSubNode.name
+      : sourceArtboard?.name) || safeName;
+  const canExportSvg = React.useMemo(
+    () => canExportRawSvg(assetTargetNode, assetTargetItem),
+    [assetTargetNode, assetTargetItem],
+  );
+  const effectiveAssetFormat: AssetExportFormat =
+    assetFormat === "svg" && !canExportSvg ? "png" : assetFormat;
+
+  if (assetFormat === "svg" && !canExportSvg) {
+    setAssetFormat("png");
+  }
 
   const preflight = React.useMemo(
     () => runExportPreflight(exportRoot),
@@ -362,6 +411,133 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
       setZipLoading(false);
     }
   }, [exportRoot, safeName, designTokens, tasteProfile, variableStore, setErrorMessage]);
+
+  const handleDownloadAsset = React.useCallback(async () => {
+    if (!assetTargetNode || assetExporting || assetCopying) return;
+    setErrorMessage(null);
+    setAssetExporting(true);
+    try {
+      if (effectiveAssetFormat === "svg") {
+        const svg = serializeNodeToStandaloneSvg(assetTargetNode, assetTargetItem, variableStore);
+        if (!svg) {
+          setErrorMessage("Could not serialize standalone SVG for this selection.");
+          return;
+        }
+        const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+        const filename = buildAssetFilename(assetTargetName, "svg", 1);
+        downloadBlob(blob, filename);
+        setCopiedFeedback(assetDownloadKey, `Downloaded ${filename}`);
+        return;
+      }
+
+      if (!assetTargetItemId) {
+        setErrorMessage("Could not locate selected element on the canvas.");
+        return;
+      }
+      const el = findExportTargetElement(assetTargetItemId, assetTargetNodeId);
+      if (!el) {
+        setErrorMessage("Selected element is not mounted on the canvas.");
+        return;
+      }
+      const result = await exportElementAsRaster(el, {
+        format: effectiveAssetFormat,
+        scale: assetScale,
+      });
+      const resolvedFormat: AssetExportFormat =
+        result.mimeType === "image/webp" ? "webp" : "png";
+      const filename = buildAssetFilename(
+        assetTargetName,
+        resolvedFormat,
+        assetScale,
+      );
+      downloadBlob(result.blob, filename);
+      setCopiedFeedback(
+        assetDownloadKey,
+        `Downloaded ${filename} (${result.width}×${result.height})`,
+      );
+    } catch {
+      setErrorMessage("Could not export asset.");
+    } finally {
+      setAssetExporting(false);
+    }
+  }, [
+    assetCopying,
+    assetDownloadKey,
+    assetExporting,
+    assetScale,
+    assetTargetItem,
+    assetTargetItemId,
+    assetTargetName,
+    assetTargetNode,
+    assetTargetNodeId,
+    effectiveAssetFormat,
+    setCopiedFeedback,
+    setErrorMessage,
+    variableStore,
+  ]);
+
+  const handleCopyAsset = React.useCallback(async () => {
+    if (!assetTargetNode || assetExporting || assetCopying) return;
+    setErrorMessage(null);
+    setAssetCopying(true);
+    try {
+      if (effectiveAssetFormat === "svg") {
+        const svg = serializeNodeToStandaloneSvg(assetTargetNode, assetTargetItem, variableStore);
+        if (!svg) {
+          setErrorMessage("Could not serialize standalone SVG for this selection.");
+          return;
+        }
+        const blob = new Blob([svg], { type: "image/svg+xml" });
+        const copied = await copyBlobToClipboard(blob);
+        if (!copied) {
+          setErrorMessage("Clipboard unavailable — use Download SVG.");
+          return;
+        }
+        setCopiedFeedback(assetCopyKey, "Copied SVG to clipboard");
+        return;
+      }
+
+      if (!assetTargetItemId) {
+        setErrorMessage("Could not locate selected element on the canvas.");
+        return;
+      }
+      const el = findExportTargetElement(assetTargetItemId, assetTargetNodeId);
+      if (!el) {
+        setErrorMessage("Selected element is not mounted on the canvas.");
+        return;
+      }
+      const result = await exportElementAsRaster(el, {
+        format: "png",
+        scale: assetScale,
+      });
+      const copied = await copyBlobToClipboard(result.blob);
+      if (!copied) {
+        setErrorMessage("Clipboard unavailable — use Download instead.");
+        return;
+      }
+      setCopiedFeedback(
+        assetCopyKey,
+        `Copied PNG @${assetScale}x (${result.width}×${result.height}) to clipboard`,
+      );
+    } catch {
+      setErrorMessage("Could not copy asset to clipboard.");
+    } finally {
+      setAssetCopying(false);
+    }
+  }, [
+    assetCopyKey,
+    assetCopying,
+    assetExporting,
+    assetScale,
+    assetTargetItem,
+    assetTargetItemId,
+    assetTargetNode,
+    assetTargetNodeId,
+    effectiveAssetFormat,
+    setCopiedFeedback,
+    setErrorMessage,
+    variableStore,
+  ]);
 
   const handlePublish = React.useCallback(async () => {
     if (publishLoading) return;
@@ -537,6 +713,107 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
           ))}
         </ul>
       )}
+
+      <div className="space-y-2 border-t border-[var(--inspector-border)] pt-2.5">
+        <span className="mono-kicker block text-[10px] tracking-[0.08em] text-[var(--text-muted)]">
+          Asset
+        </span>
+
+        <div
+          role="group"
+          aria-label="Asset format"
+          className="grid h-7 w-full grid-cols-3 items-center gap-[2px] rounded-[6px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px]"
+        >
+          {(
+            [
+              { value: "png", label: "PNG", disabled: false, title: "Export PNG image" },
+              { value: "webp", label: "WebP", disabled: false, title: "Export WebP image" },
+              {
+                value: "svg",
+                label: "SVG",
+                disabled: !canExportSvg,
+                title: canExportSvg
+                  ? "Export standalone SVG"
+                  : "Select a vector or icon to export raw SVG",
+              },
+            ] as const
+          ).map((opt) => {
+            const active = effectiveAssetFormat === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                disabled={opt.disabled}
+                title={opt.title}
+                aria-pressed={active}
+                onClick={() => {
+                  clearCopiedFeedback();
+                  setAssetFormat(opt.value);
+                }}
+                className={
+                  active
+                    ? "flex h-[22px] min-w-0 cursor-pointer items-center justify-center truncate rounded-[4px] bg-[var(--seg-active-bg,var(--inspector-surface-hover))] px-1.5 text-[11px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-xs)] transition-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                    : opt.disabled
+                      ? "flex h-[22px] min-w-0 cursor-not-allowed items-center justify-center truncate rounded-[4px] px-1.5 text-[11px] font-medium text-[var(--text-muted)] opacity-45 transition-none"
+                      : "flex h-[22px] min-w-0 cursor-pointer items-center justify-center truncate rounded-[4px] px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-none hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                }
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {(effectiveAssetFormat === "png" || effectiveAssetFormat === "webp") && (
+          <InspectorSegmentedControl
+            ariaLabel="Asset scale"
+            value={String(assetScale) as "1" | "2" | "3"}
+            buttonClassName="transition-none"
+            options={[
+              { value: "1", label: "1x" },
+              { value: "2", label: "2x" },
+              { value: "3", label: "3x" },
+            ]}
+            onChange={(v) => {
+              clearCopiedFeedback();
+              setAssetScale(Number(v) as AssetExportScale);
+            }}
+          />
+        )}
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleDownloadAsset()}
+            disabled={assetExporting || assetCopying}
+            className="flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center truncate rounded-[4px] bg-[var(--button-primary-bg)] px-2 text-[11px] font-medium text-[var(--button-primary-text)] hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-50"
+          >
+            {assetExporting
+              ? "Exporting..."
+              : effectiveAssetFormat === "svg"
+                ? "Download SVG"
+                : effectiveAssetFormat === "webp"
+                  ? `Download WebP @${assetScale}x`
+                  : `Download PNG @${assetScale}x`}
+          </button>
+
+          <button
+            type="button"
+            aria-label="Copy asset"
+            onClick={() => void handleCopyAsset()}
+            disabled={assetExporting || assetCopying}
+            className="flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--inspector-surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-50"
+          >
+            {assetCopying
+              ? "Copying..."
+              : copiedKey === assetCopyKey
+                ? "Copied"
+                : effectiveAssetFormat === "svg"
+                  ? "Copy SVG"
+                  : "Copy PNG"}
+          </button>
+        </div>
+      </div>
 
       <div className="space-y-2 border-t border-[var(--inspector-border)] pt-2.5">
         <button

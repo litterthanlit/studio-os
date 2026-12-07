@@ -1,4 +1,3 @@
-import GitHub from "@auth/core/providers/github";
 import Google from "@auth/core/providers/google";
 import Resend from "@auth/core/providers/resend";
 import { Anonymous } from "@convex-dev/auth/providers/Anonymous";
@@ -24,7 +23,13 @@ import {
   syncStudioUserRecord,
   writeAuditLog,
 } from "./authHelpers";
-import { getConfiguredAuthProviders, resolveAuthRedirect } from "./authPolicy";
+import {
+  createVerifiedGitHubProvider,
+  getConfiguredAuthProviders,
+  resolveAuthRedirect,
+  resolveOAuthCredentials,
+  resolveResendApiKey,
+} from "./authPolicy";
 
 export {
   adminEmails,
@@ -53,31 +58,33 @@ function authFromAddress() {
 }
 
 const configuredProviders = getConfiguredAuthProviders();
+const googleCredentials = resolveOAuthCredentials(
+  process.env.AUTH_GOOGLE_ID,
+  process.env.AUTH_GOOGLE_SECRET,
+);
+const githubCredentials = resolveOAuthCredentials(
+  process.env.AUTH_GITHUB_ID,
+  process.env.AUTH_GITHUB_SECRET,
+);
+const resendApiKey = resolveResendApiKey();
 
 export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
   providers: [
     Password,
     Resend({
       from: authFromAddress(),
-      ...(process.env.AUTH_RESEND_KEY || process.env.RESEND_API_KEY
-        ? { apiKey: process.env.AUTH_RESEND_KEY ?? process.env.RESEND_API_KEY }
-        : {}),
+      ...(resendApiKey ? { apiKey: resendApiKey } : {}),
     }),
-    ...(configuredProviders.google
+    ...(configuredProviders.google && googleCredentials
       ? [
           Google({
-            clientId: process.env.AUTH_GOOGLE_ID!.trim(),
-            clientSecret: process.env.AUTH_GOOGLE_SECRET!.trim(),
+            clientId: googleCredentials.clientId,
+            clientSecret: googleCredentials.clientSecret,
           }),
         ]
       : []),
-    ...(configuredProviders.github
-      ? [
-          GitHub({
-            clientId: process.env.AUTH_GITHUB_ID!.trim(),
-            clientSecret: process.env.AUTH_GITHUB_SECRET!.trim(),
-          }),
-        ]
+    ...(configuredProviders.github && githubCredentials
+      ? [createVerifiedGitHubProvider(githubCredentials)]
       : []),
     ConvexCredentials({
       id: "embed-ticket",

@@ -10,7 +10,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isConvexConfigured, getPublicConvexUrl } from "../lib/convex/is-configured";
 import { mergeStudioProjects } from "../lib/studio-projects";
-import { getConfiguredAuthProviders } from "../convex/authPolicy";
+import {
+  buildVerifiedGitHubAuthProfile,
+  createVerifiedGitHubProvider,
+  getConfiguredAuthProviders,
+  resolveOAuthCredentials,
+  resolveResendApiKey,
+  selectVerifiedGitHubEmail,
+} from "../convex/authPolicy";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -49,7 +56,12 @@ function testAuthWiring() {
   assert.match(auth, /GitHub/);
   assert.match(auth, /configuredProviders\.google/);
   assert.match(auth, /configuredProviders\.github/);
+  assert.match(auth, /createVerifiedGitHubProvider/);
+  assert.match(auth, /resolveResendApiKey\(\)/);
+  assert.doesNotMatch(auth, /process\.env\.AUTH_RESEND_KEY\s*\?\?\s*process\.env\.RESEND_API_KEY/);
   assert.doesNotMatch(auth, /^\s*Google,\s*$/m, "Google must not be registered unconditionally");
+  const authPolicySrc = read("convex/authPolicy.ts");
+  assert.match(authPolicySrc, /allowDangerousEmailAccountLinking:\s*false/);
   assert.match(auth, /Anonymous/);
   assert.match(auth, /afterUserCreatedOrUpdated/);
   assert.match(auth, /storeCurrent|syncStudioUserRecord/);
@@ -85,6 +97,84 @@ function testAuthWiring() {
     }).google,
     true,
   );
+  // Blank AUTH_RESEND_KEY must fall through to trimmed RESEND_API_KEY consistently
+  assert.equal(
+    resolveResendApiKey({ AUTH_RESEND_KEY: "   ", RESEND_API_KEY: " re_fallback_key " }),
+    "re_fallback_key",
+  );
+  assert.equal(resolveResendApiKey({ AUTH_RESEND_KEY: "   ", RESEND_API_KEY: "   " }), null);
+  assert.equal(
+    getConfiguredAuthProviders({ AUTH_RESEND_KEY: "   ", RESEND_API_KEY: " re_fallback_key " }).resend,
+    true,
+  );
+  assert.deepEqual(resolveOAuthCredentials(" id ", " secret "), {
+    clientId: "id",
+    clientSecret: "secret",
+  });
+  assert.equal(resolveOAuthCredentials(" id ", "   "), null);
+
+  // GitHub email verification rules: never trust unverified /user.email or unverified /user/emails
+  assert.equal(
+    selectVerifiedGitHubEmail(
+      [{ email: "admin@studio-os.io", primary: true, verified: false }],
+      "admin@studio-os.io",
+    ),
+    null,
+  );
+  assert.equal(
+    selectVerifiedGitHubEmail(
+      [
+        { email: "unverified@example.com", primary: true, verified: false },
+        { email: "verified@example.com", primary: false, verified: true },
+      ],
+      "unverified@example.com",
+    ),
+    "verified@example.com",
+  );
+  assert.equal(
+    selectVerifiedGitHubEmail(
+      [
+        { email: "secondary@example.com", primary: false, verified: true },
+        { email: "primary@example.com", primary: true, verified: true },
+      ],
+      "secondary@example.com",
+    ),
+    "primary@example.com",
+  );
+  assert.deepEqual(
+    buildVerifiedGitHubAuthProfile({
+      id: 42,
+      login: "mallory",
+      email: "admin@studio-os.io",
+      emailVerified: false,
+    }),
+    { id: "42", name: "mallory", emailVerified: false },
+  );
+  assert.deepEqual(
+    buildVerifiedGitHubAuthProfile({
+      id: 42,
+      login: "mallory",
+      email: "admin@studio-os.io",
+    }),
+    { id: "42", name: "mallory", emailVerified: false },
+  );
+  assert.deepEqual(
+    buildVerifiedGitHubAuthProfile({
+      id: 7,
+      name: "Alice",
+      login: "alice",
+      avatar_url: "https://avatars.githubusercontent.com/u/7",
+      email: "alice@example.com",
+      emailVerified: true,
+    }),
+    {
+      id: "7",
+      name: "Alice",
+      image: "https://avatars.githubusercontent.com/u/7",
+      email: "alice@example.com",
+      emailVerified: true,
+    },
+  );
 
   const usersSrc = read("convex/users.ts");
   assert.match(usersSrc, /export const authProviders = query\(/);
@@ -109,6 +199,8 @@ function testAuthWiring() {
   const login = read("app/auth/login/page.tsx");
   assert.doesNotMatch(login, /Convex auth provider is not configured for this deployment yet/);
   assert.match(login, /api\.users\.authProviders/);
+  assert.match(login, /AuthProviderDiscoveryBoundary/);
+  assert.match(login, /providerDiscoveryFailed/);
   assert.match(login, /signIn\("resend"/);
   assert.match(login, /signIn\("password"/);
   assert.match(login, /signIn\("google"/);
@@ -216,15 +308,113 @@ function testOnboardingAwaitsConvex() {
   assert.equal(existsSync(join(root, "app/onboarding/onboarding-client.tsx")), false);
 }
 
-function main() {
+async function testVerifiedGitHubProviderRuntime() {
+  const { materializeProvider } = (await import(
+    "../node_modules/@convex-dev/auth/dist/server/provider_utils.js"
+  )) as unknown as {
+    materializeProvider: (provider: unknown) => {
+      allowDangerousEmailAccountLinking?: boolean;
+      userinfo: {
+        url: string;
+        request: (ctx: { tokens: { access_token: string }; provider: unknown }) => Promise<Record<string, unknown>>;
+      };
+      profile: (profile: Record<string, unknown>) => Record<string, unknown>;
+    };
+  };
+
+  const materialized = materializeProvider(
+    createVerifiedGitHubProvider({ clientId: "gh-id", clientSecret: "gh-secret" }),
+  );
+  assert.equal(materialized.allowDangerousEmailAccountLinking, false);
+
+  const origFetch = globalThis.fetch;
+  try {
+    // 1. Unverified public email + unverified /user/emails -> email omitted, emailVerified: false
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/user/emails")) {
+        return new Response(
+          JSON.stringify([{ email: "admin@studio-os.io", primary: true, verified: false }]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ id: 99, login: "mallory", email: "admin@studio-os.io" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const unverifiedRaw = await materialized.userinfo.request({
+      tokens: { access_token: "gho_test" },
+      provider: materialized,
+    });
+    const unverifiedProfile = materialized.profile(unverifiedRaw);
+    assert.equal(unverifiedProfile.email, undefined);
+    assert.equal(unverifiedProfile.emailVerified, false);
+
+    // 2. /user/emails HTTP 500 -> fail closed (never trust /user.email)
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/user/emails")) {
+        return new Response("error", { status: 500 });
+      }
+      return new Response(
+        JSON.stringify({ id: 99, login: "mallory", email: "admin@studio-os.io" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const failedEmailsRaw = await materialized.userinfo.request({
+      tokens: { access_token: "gho_test" },
+      provider: materialized,
+    });
+    const failedEmailsProfile = materialized.profile(failedEmailsRaw);
+    assert.equal(failedEmailsProfile.email, undefined);
+    assert.equal(failedEmailsProfile.emailVerified, false);
+
+    // 3. Verified email from /user/emails -> email included with emailVerified: true
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/user/emails")) {
+        return new Response(
+          JSON.stringify([
+            { email: "unverified@example.com", primary: false, verified: false },
+            { email: "alice@example.com", primary: true, verified: true },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ id: 7, name: "Alice", login: "alice", email: null }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const verifiedRaw = await materialized.userinfo.request({
+      tokens: { access_token: "gho_test" },
+      provider: materialized,
+    });
+    const verifiedProfile = materialized.profile(verifiedRaw);
+    assert.equal(verifiedProfile.email, "alice@example.com");
+    assert.equal(verifiedProfile.emailVerified, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+async function main() {
   testConfiguredUrl();
   testAuthWiring();
+  await testVerifiedGitHubProviderRuntime();
   testProjectCreateAwaitsConvex();
   testAgentUiTruth();
   testHomeSidebarNotFake();
   testMergeProjects();
   testOnboardingAwaitsConvex();
-  console.log("proof:convex-auth-path passed (7/7)");
+  console.log("proof:convex-auth-path passed (8/8)");
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

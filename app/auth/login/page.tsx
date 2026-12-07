@@ -6,6 +6,7 @@ import { useAuthActions } from "@convex-dev/auth/react";
 import { useQuery } from "convex/react";
 import { motion, AnimatePresence } from "framer-motion";
 import { api } from "@/convex/_generated/api";
+import type { ConfiguredAuthProviders } from "@/convex/authPolicy";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn, safeRedirectPath } from "@/lib/utils";
 
@@ -187,20 +188,58 @@ function buildLoginSubtitle(providers: {
   return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}.`;
 }
 
+class AuthProviderDiscoveryBoundary extends React.Component<
+  { onError: () => void; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch() {
+    this.props.onError();
+  }
+
+  render() {
+    return this.state.hasError ? null : this.props.children;
+  }
+}
+
+function AuthProviderDiscovery({
+  onChange,
+}: {
+  onChange: (providers: ConfiguredAuthProviders) => void;
+}) {
+  const providers = useQuery(api.users.authProviders, {});
+  React.useEffect(() => {
+    if (providers) onChange(providers);
+  }, [onChange, providers]);
+  return null;
+}
+
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = safeRedirectPath(searchParams.get("next"));
   const { signIn } = useAuthActions();
-  const availableProviders = useQuery(api.users.authProviders, {});
-  const showGitHub = availableProviders?.github === true;
-  const showGoogle = availableProviders?.google === true;
+  const [availableProviders, setAvailableProviders] =
+    React.useState<ConfiguredAuthProviders | null>(null);
+  const [providerDiscoveryFailed, setProviderDiscoveryFailed] = React.useState(false);
+  const handleProviderDiscoveryError = React.useCallback(() => {
+    setProviderDiscoveryFailed(true);
+  }, []);
+  const showGitHub = !providerDiscoveryFailed && availableProviders?.github === true;
+  const showGoogle = !providerDiscoveryFailed && availableProviders?.google === true;
   const hasOAuthProvider = showGitHub || showGoogle;
   const resendEnabled = availableProviders?.resend !== false;
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [showPasswordOverride, setShowPasswordOverride] = React.useState(false);
-  const showPassword = !resendEnabled || showPasswordOverride;
+  // Keep password sign-in immediately usable whenever magic links are unavailable
+  // or provider discovery failed (e.g. frontend deployed ahead of Convex).
+  const showPassword = !resendEnabled || providerDiscoveryFailed || showPasswordOverride;
   const [state, setState] = React.useState<State>("idle");
   const [errorMsg, setErrorMsg] = React.useState("");
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -287,6 +326,9 @@ function LoginContent() {
 
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center bg-bg-primary px-6">
+      <AuthProviderDiscoveryBoundary onError={handleProviderDiscoveryError}>
+        <AuthProviderDiscovery onChange={setAvailableProviders} />
+      </AuthProviderDiscoveryBoundary>
       <div
         className="pointer-events-none fixed inset-0"
         style={{

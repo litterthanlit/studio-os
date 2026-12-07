@@ -60,6 +60,7 @@ import type {
   TextItem,
 } from "@/lib/canvas/unified-canvas-state";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
+import { getCanvasItemDisplayBounds } from "@/lib/canvas/multi-select-helpers";
 import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
 import { STUDIO_INSPECTOR_ROOT_PROPS } from "../hooks/canvas-keyboard-scope";
 import type { PageNode } from "@/lib/canvas/compose";
@@ -683,7 +684,8 @@ function getCanvasItemDisplayName(item: CanvasItem): string {
 }
 
 function MultiItemSelectionList({ items }: { items: CanvasItem[] }) {
-  const { dispatch } = useCanvas();
+  const { state, dispatch } = useCanvas();
+  const activeBreakpoint = state.activeBreakpoint ?? "desktop";
 
   return (
     <div className="space-y-2 p-3">
@@ -702,6 +704,7 @@ function MultiItemSelectionList({ items }: { items: CanvasItem[] }) {
         {items.map((item) => {
           const Icon = getSelectionSummaryIcon(item.kind, undefined, item);
           const name = getCanvasItemDisplayName(item);
+          const bounds = getCanvasItemDisplayBounds(item, activeBreakpoint);
           return (
             <li key={item.id}>
               <button
@@ -722,7 +725,7 @@ function MultiItemSelectionList({ items }: { items: CanvasItem[] }) {
                 <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
                   {item.locked
                     ? "Locked"
-                    : `${Math.round(item.width)} × ${Math.round(item.height)}`}
+                    : `${Math.round(bounds.width)} × ${Math.round(bounds.height)}`}
                 </span>
               </button>
             </li>

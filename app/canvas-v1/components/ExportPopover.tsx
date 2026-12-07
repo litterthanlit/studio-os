@@ -27,7 +27,7 @@ import type {
 } from "@/lib/canvas/unified-canvas-state";
 import { findDesignNodeById, type DesignNode } from "@/lib/canvas/design-node";
 import { resolveTree } from "@/lib/canvas/component-resolver";
-import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
+import { artboardBreakpoint, resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import { runExportPreflight } from "@/lib/canvas/export-preflight";
 import { buildExportZipBlob } from "@/lib/canvas/build-export-zip";
 import {
@@ -277,7 +277,13 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
         : null,
     [items, sourceArtboard],
   );
-  const assetTargetNode = exportRoot;
+  const assetDisplayBreakpoint = artboardBreakpoint(sourceArtboard, activeBreakpoint);
+  const assetTargetNode = React.useMemo(() => {
+    if (!exportRoot) return null;
+    return assetDisplayBreakpoint !== "desktop"
+      ? resolveBreakpointTree(exportRoot, assetDisplayBreakpoint)
+      : exportRoot;
+  }, [exportRoot, assetDisplayBreakpoint]);
   const assetTargetItem = effectiveScope === "selection" ? null : sourceCanvasItem;
   const assetTargetItemId = sourceArtboard?.id ?? null;
   const assetTargetNodeId =
@@ -418,7 +424,12 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
     setAssetExporting(true);
     try {
       if (effectiveAssetFormat === "svg") {
-        const svg = serializeNodeToStandaloneSvg(assetTargetNode, assetTargetItem, variableStore);
+        const svg = serializeNodeToStandaloneSvg(
+          assetTargetNode,
+          assetTargetItem,
+          variableStore,
+          assetDisplayBreakpoint,
+        );
         if (!svg) {
           setErrorMessage("Could not serialize standalone SVG for this selection.");
           return;
@@ -462,6 +473,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
     }
   }, [
     assetCopying,
+    assetDisplayBreakpoint,
     assetDownloadKey,
     assetExporting,
     assetScale,
@@ -482,7 +494,12 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
     setAssetCopying(true);
     try {
       if (effectiveAssetFormat === "svg") {
-        const svg = serializeNodeToStandaloneSvg(assetTargetNode, assetTargetItem, variableStore);
+        const svg = serializeNodeToStandaloneSvg(
+          assetTargetNode,
+          assetTargetItem,
+          variableStore,
+          assetDisplayBreakpoint,
+        );
         if (!svg) {
           setErrorMessage("Could not serialize standalone SVG for this selection.");
           return;
@@ -527,6 +544,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
   }, [
     assetCopyKey,
     assetCopying,
+    assetDisplayBreakpoint,
     assetExporting,
     assetScale,
     assetTargetItem,

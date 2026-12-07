@@ -67,6 +67,7 @@ import {
 import {
   buildAssetFilename,
   canExportRawSvg,
+  computeTransformedExportBox,
   serializeNodeToStandaloneSvg,
 } from "../lib/canvas/asset-export";
 import {
@@ -107,7 +108,9 @@ import {
   computeRectDistribution,
   computeSwapPositions,
   computeTidyUp,
+  getCanvasItemDisplayBounds,
   getCommonSelectionGap,
+  resolveNodeLayoutRects,
   type LayoutRect,
 } from "../lib/canvas/multi-select-helpers";
 import { childWrapperStyle } from "../lib/canvas/node-content-style";
@@ -1833,10 +1836,348 @@ async function main() {
     summary.push("5. Repo & design-system hygiene gate (4 UI surfaces verified clean)");
   }
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 6. PR #137 P2 Review Findings Regressions (6/6 pinned)
+  // ═══════════════════════════════════════════════════════════════════════════
+  {
+    // 6.1 [P2] Raster export transformed AABB math (90°, 45°, 180°, scale)
+    const rot90 = computeTransformedExportBox(
+      100,
+      40,
+      { a: 0, b: 1, c: -1, d: 0, e: 0, f: 0 },
+      50,
+      20,
+    );
+    assert.deepEqual(
+      rot90,
+      { width: 40, height: 100, offsetX: -30, offsetY: 30 },
+      "90° rotation of 100×40 around center produces exact 40×100 box with (-30, 30) offset",
+    );
+
+    const cos45 = Math.cos(Math.PI / 4);
+    const sin45 = Math.sin(Math.PI / 4);
+    const rot45 = computeTransformedExportBox(
+      100,
+      40,
+      { a: cos45, b: sin45, c: -sin45, d: cos45, e: 0, f: 0 },
+      50,
+      20,
+    );
+    assert.equal(rot45.width, 99, "45° rotation of 100×40 expands width to ceil(70√2) = 99");
+    assert.equal(rot45.height, 99, "45° rotation of 100×40 expands height to ceil(70√2) = 99");
+    // Verify all 4 transformed corners land within [0, rot45.width] × [0, rot45.height]
+    for (const [cx, cy] of [
+      [0, 0],
+      [100, 0],
+      [100, 40],
+      [0, 40],
+    ] as const) {
+      const tx = 50 + cos45 * (cx - 50) - sin45 * (cy - 20) + rot45.offsetX;
+      const ty = 20 + sin45 * (cx - 50) + cos45 * (cy - 20) + rot45.offsetY;
+      assert.ok(
+        tx >= -1e-6 && tx <= rot45.width + 1e-6 && ty >= -1e-6 && ty <= rot45.height + 1e-6,
+        `45° rotated corner (${cx},${cy}) maps inside output box (${tx.toFixed(2)}, ${ty.toFixed(2)})`,
+      );
+    }
+
+    const rot180 = computeTransformedExportBox(
+      100,
+      40,
+      { a: -1, b: 0, c: 0, d: -1, e: 0, f: 0 },
+      50,
+      20,
+    );
+    assert.deepEqual(
+      rot180,
+      { width: 100, height: 40, offsetX: 0, offsetY: 0 },
+      "180° rotation preserves 100×40 box with zero offset",
+    );
+
+    const scaled2x = computeTransformedExportBox(
+      100,
+      40,
+      { a: 2, b: 0, c: 0, d: 2, e: 0, f: 0 },
+      50,
+      20,
+    );
+    assert.deepEqual(
+      scaled2x,
+      { width: 200, height: 80, offsetX: 50, offsetY: 20 },
+      "2x center scale expands box to 200×80 with (+50, +20) offset",
+    );
+
+    // 6.2 [P2] Hug / Fill layers use measuredSizes (no overlap on TIDY_UP_NODES + gap)
+    const hugFillAb = makeArtboard(
+      "ab-hug-fill",
+      "desktop",
+      [
+        {
+          id: "hf-n1",
+          type: "frame",
+          name: "HugLayer",
+          style: { position: "absolute", x: 20, y: 30, width: "hug", height: "hug" },
+          children: [],
+        },
+        {
+          id: "hf-n2",
+          type: "frame",
+          name: "FillLayer",
+          style: { position: "absolute", x: 50, y: 30, width: "fill", height: 40 },
+          children: [],
+        },
+      ],
+      { siteId: "site-hf", width: 800, height: 600 },
+    );
+    const hfInit = createInitialReducerState({
+      ...createEmptyCanvas(),
+      items: [hugFillAb],
+    });
+    const measuredSizes = {
+      "hf-n1": { width: 140, height: 40 },
+      "hf-n2": { width: 100, height: 40 },
+    };
+    const hfAfterTidy = canvasReducer(hfInit, {
+      type: "TIDY_UP_NODES",
+      itemId: "ab-hug-fill",
+      nodeIds: ["hf-n1", "hf-n2"],
+      gap: 16,
+      measuredSizes,
+    });
+    const n1After = getNode(hfAfterTidy, "ab-hug-fill", "hf-n1");
+    const n2After = getNode(hfAfterTidy, "ab-hug-fill", "hf-n2");
+    assert.equal(n1After.style.x, 20, "hug layer keeps anchor x=20");
+    assert.equal(
+      n2After.style.x,
+      20 + 140 + 16,
+      "TIDY_UP_NODES with measuredSizes places fill layer at n1.x + 140 + 16 = 176 (zero overlap)",
+    );
+    const resolvedHfRects = resolveNodeLayoutRects(
+      ["hf-n1", "hf-n2"],
+      getNodeTree(getItem(hfAfterTidy, "ab-hug-fill"))!,
+      "desktop",
+      measuredSizes,
+    );
+    assert.equal(
+      getCommonSelectionGap(resolvedHfRects),
+      16,
+      "getCommonSelectionGap reads exact 16px gap for Hug/Fill layers using measuredSizes",
+    );
+
+    // 6.3 [P2] Nested pins propagate recursively when a parent stretches
+    const nestedPinAb = makeArtboard(
+      "ab-nested-pins",
+      "desktop",
+      [
+        {
+          id: "gp-frame",
+          type: "frame",
+          name: "Grandparent",
+          style: { width: 100, height: 100 },
+          children: [
+            {
+              id: "p-stretch",
+              type: "frame",
+              name: "StretchedParent",
+              style: {
+                position: "absolute",
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+                constraints: { horizontal: "left-right", vertical: "top" },
+              },
+              children: [
+                {
+                  id: "gc-right-pin",
+                  type: "frame",
+                  name: "RightPinnedGrandchild",
+                  style: {
+                    position: "absolute",
+                    x: 70,
+                    y: 10,
+                    width: 20,
+                    height: 20,
+                    constraints: { horizontal: "right", vertical: "top" },
+                  },
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      { siteId: "site-nested-pins", width: 800, height: 600 },
+    );
+    let nestedState = createInitialReducerState({
+      ...createEmptyCanvas(),
+      items: [nestedPinAb],
+    });
+    nestedState = canvasReducer(nestedState, {
+      type: "UPDATE_NODE_STYLE",
+      itemId: "ab-nested-pins",
+      nodeId: "gp-frame",
+      style: { width: 200 },
+    });
+    assert.equal(
+      getNode(nestedState, "ab-nested-pins", "p-stretch").style.width,
+      200,
+      "direct child with left-right stretches from 100 to 200",
+    );
+    assert.equal(
+      getNode(nestedState, "ab-nested-pins", "gc-right-pin").style.x,
+      170,
+      "right-pinned grandchild updates x from 70 -> 170 (preserving 10px right inset)",
+    );
+
+    // 6.4 [P2] ALIGN_ITEMS right aligns visible 390px Mobile right edges
+    const mobileAlignInit = createInitialReducerState({
+      ...createEmptyCanvas(),
+      activeBreakpoint: "mobile",
+      items: [
+        makeArtboard("ab-mob-a", "desktop", [], {
+          siteId: "site-mob-a",
+          width: 1440,
+          height: 900,
+          x: 100,
+          y: 0,
+        }),
+        makeArtboard("ab-mob-b", "desktop", [], {
+          siteId: "site-mob-b",
+          width: 1200,
+          height: 900,
+          x: 600,
+          y: 1000,
+        }),
+      ],
+    });
+    const boundsBeforeA = getCanvasItemDisplayBounds(getItem(mobileAlignInit, "ab-mob-a"), "mobile");
+    const boundsBeforeB = getCanvasItemDisplayBounds(getItem(mobileAlignInit, "ab-mob-b"), "mobile");
+    assert.equal(boundsBeforeA.width, 390, "desktop artboard A renders at 390px in mobile view");
+    assert.equal(boundsBeforeB.width, 390, "desktop artboard B renders at 390px in mobile view");
+
+    const mobileAligned = canvasReducer(mobileAlignInit, {
+      type: "ALIGN_ITEMS",
+      itemIds: ["ab-mob-a", "ab-mob-b"],
+      direction: "right",
+    });
+    const mobA = getItem(mobileAligned, "ab-mob-a");
+    const mobB = getItem(mobileAligned, "ab-mob-b");
+    const mobRightA = mobA.x + getCanvasItemDisplayBounds(mobA, "mobile").width;
+    const mobRightB = mobB.x + getCanvasItemDisplayBounds(mobB, "mobile").width;
+    assert.equal(
+      mobRightA,
+      mobRightB,
+      "ALIGN_ITEMS right in mobile view aligns visible 390px right edges to exact same x (0px apart)",
+    );
+    assert.equal(mobA.x, 600, "artboard A moves to x=600 to match artboard B's mobile right edge");
+
+    // 6.5 [P2] Raw SVG export respects mobile responsiveOverrides (size + foreground)
+    const responsiveIcon: DesignNode = {
+      id: "resp-icon",
+      type: "icon",
+      name: "ResponsiveSparkles",
+      style: { width: 24, height: 24, foreground: "#111111" },
+      responsiveOverrides: {
+        mobile: { width: 48, height: 48, foreground: "#FF0000" },
+      },
+      content: { iconName: "sparkles" },
+    };
+    const desktopIconSvg = serializeNodeToStandaloneSvg(responsiveIcon, null, null, "desktop");
+    const mobileIconSvg = serializeNodeToStandaloneSvg(responsiveIcon, null, null, "mobile");
+    assert.ok(desktopIconSvg, "desktop icon serializes to SVG");
+    assert.ok(
+      desktopIconSvg.includes('width="24"') &&
+        desktopIconSvg.includes('height="24"') &&
+        desktopIconSvg.includes('stroke="#111111"'),
+      "desktop SVG export uses 24px #111111",
+    );
+    assert.ok(mobileIconSvg, "mobile icon serializes to SVG");
+    assert.ok(
+      mobileIconSvg.includes('width="48"') &&
+        mobileIconSvg.includes('height="48"') &&
+        mobileIconSvg.includes('stroke="#FF0000"'),
+      "mobile SVG export uses responsiveOverrides.mobile 48px #FF0000",
+    );
+
+    const fontSizeResponsiveIcon: DesignNode = {
+      id: "resp-fs-icon",
+      type: "icon",
+      name: "FontSizedIcon",
+      style: { fontSize: 24, foreground: "#111111" },
+      responsiveOverrides: {
+        mobile: { fontSize: 48, foreground: "#FF0000" },
+      },
+      content: { iconName: "sparkles" },
+    };
+    const mobileFsIconSvg = serializeNodeToStandaloneSvg(
+      fontSizeResponsiveIcon,
+      null,
+      null,
+      "mobile",
+    );
+    assert.ok(
+      mobileFsIconSvg &&
+        mobileFsIconSvg.includes('width="48"') &&
+        mobileFsIconSvg.includes('height="48"') &&
+        mobileFsIconSvg.includes('stroke="#FF0000"'),
+      "mobile SVG export respects fontSize-driven icon sizing overrides",
+    );
+
+    // 6.6 [P2] childWrapperStyle treats numeric and string maxHeight/maxWidth caps identically (and omits "none")
+    const flexColParent: DesignNode = {
+      id: "p2-col",
+      type: "frame",
+      name: "Col600",
+      style: { display: "flex", flexDirection: "column", height: 600 },
+      children: [],
+    };
+    const flexRowParent: DesignNode = {
+      id: "p2-row",
+      type: "frame",
+      name: "Row600",
+      style: { display: "flex", flexDirection: "row", width: 600 },
+      children: [],
+    };
+    const numMaxH = childWrapperStyle(
+      flexColParent,
+      { id: "c1", type: "frame", name: "C1", style: { flexGrow: 1, maxHeight: 100 }, children: [] },
+      false,
+    );
+    const strMaxH = childWrapperStyle(
+      flexColParent,
+      { id: "c2", type: "frame", name: "C2", style: { flexGrow: 1, maxHeight: "100px" }, children: [] },
+      false,
+    );
+    const noneMaxH = childWrapperStyle(
+      flexColParent,
+      { id: "c3", type: "frame", name: "C3", style: { flexGrow: 1, maxHeight: "none" }, children: [] },
+      false,
+    );
+    const strMaxW = childWrapperStyle(
+      flexRowParent,
+      { id: "c4", type: "frame", name: "C4", style: { flexGrow: 1, maxWidth: "400px" }, children: [] },
+      false,
+    );
+    const pctMaxW = childWrapperStyle(
+      flexRowParent,
+      { id: "c5", type: "frame", name: "C5", style: { flexGrow: 1, maxWidth: "70%" }, children: [] },
+      false,
+    );
+    assert.equal(numMaxH.maxHeight, 100, "numeric maxHeight: 100 forwarded to flex-column wrapper");
+    assert.equal(strMaxH.maxHeight, "100px", 'string maxHeight: "100px" forwarded identically to flex-column wrapper');
+    assert.equal("maxHeight" in noneMaxH, false, 'maxHeight: "none" omitted from flex-column wrapper');
+    assert.equal(strMaxW.maxWidth, "400px", 'string maxWidth: "400px" forwarded to flex-row wrapper');
+    assert.equal("maxWidth" in pctMaxW, false, 'percentage maxWidth: "70%" omitted from flex-row wrapper');
+
+    summary.push(
+      "6. PR #137 P2 review regressions (rotated raster AABB, Hug/Fill measuredSizes gap, recursive nested pins, mobile ALIGN_ITEMS right, mobile SVG export, string maxHeight flex wrapper)",
+    );
+  }
+
   for (const line of summary) {
     console.log(`  PASS  ${line}`);
   }
-  console.log(`layout-precision-export proof passed (${summary.length}/5 sections).`);
+  console.log(`layout-precision-export proof passed (${summary.length}/6 sections).`);
 }
 
 main().catch((err) => {

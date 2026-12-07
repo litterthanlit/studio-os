@@ -30,19 +30,80 @@ import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import {
   allAbsolute,
   allSameParent,
+  getCanvasItemDisplayBounds,
   getCommonSelectionGap,
   normalizeSelection,
+  resolveNodeLayoutRects,
 } from "@/lib/canvas/multi-select-helpers";
 import type {
   AlignDirection,
   DistributeAxis,
   LayoutRect,
+  MeasuredNodeSizes,
 } from "@/lib/canvas/multi-select-helpers";
 import { resolveEffectiveStyle } from "@/lib/canvas/breakpoint-override";
 import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import type { ArtboardItem, FrameItem } from "@/lib/canvas/unified-canvas-state";
+
+function escapeSelectorAttr(value: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(value);
+  }
+  return value.replace(/["\\]/g, "\\$&");
+}
+
+function measureRenderedNodeSizes(
+  itemId: string,
+  nodeIds: string[],
+  fallbackZoom: number,
+): MeasuredNodeSizes {
+  if (typeof document === "undefined" || nodeIds.length === 0) return {};
+  const escapedItemId = escapeSelectorAttr(itemId);
+  const measured: MeasuredNodeSizes = {};
+  const safeFallbackZoom = Number.isFinite(fallbackZoom) && fallbackZoom > 0 ? fallbackZoom : 1;
+
+  for (const nodeId of nodeIds) {
+    const escapedNodeId = escapeSelectorAttr(nodeId);
+    const el = document.querySelector<HTMLElement>(
+      `[data-canvas-item-id="${escapedItemId}"] [data-node-id="${escapedNodeId}"]`,
+    );
+    if (!el) continue;
+
+    let width = el.offsetWidth;
+    let height = el.offsetHeight;
+    if (width <= 0 || height <= 0) {
+      const rect = el.getBoundingClientRect();
+      const zoomHost = el.closest<HTMLElement>("[data-canvas-zoom]");
+      const hostZoom = zoomHost ? Number(zoomHost.getAttribute("data-canvas-zoom")) : NaN;
+      const zoom = Number.isFinite(hostZoom) && hostZoom > 0 ? hostZoom : safeFallbackZoom;
+      if (width <= 0 && rect.width > 0) width = rect.width / zoom;
+      if (height <= 0 && rect.height > 0) height = rect.height / zoom;
+    }
+
+    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+      measured[nodeId] = { width, height };
+    }
+  }
+
+  return measured;
+}
+
+function measuredSizesEqual(a: MeasuredNodeSizes, b: MeasuredNodeSizes): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    const va = a[key];
+    const vb = b[key];
+    if (!va || !vb) return false;
+    if (Math.abs(va.width - vb.width) > 0.25 || Math.abs(va.height - vb.height) > 0.25) {
+      return false;
+    }
+  }
+  return true;
+}
 
 // ─── Action Button Primitives ────────────────────────────────────────────────
 
@@ -224,33 +285,62 @@ export function MultiSelectActionBar() {
     isAbsoluteNodes &&
     sameParent !== null;
 
+  const [measuredNodeSizes, setMeasuredNodeSizes] = React.useState<MeasuredNodeSizes>({});
+  const viewportZoom = state.viewport?.zoom ?? 1;
+
+  React.useEffect(() => {
+    if (!isMultiNodeMode || !activeNodeContainer) return;
+    const itemId = activeNodeContainer.id;
+    const rafId =
+      typeof requestAnimationFrame === "function"
+        ? requestAnimationFrame(() => {
+            const next = measureRenderedNodeSizes(itemId, normalizedNodeIds, viewportZoom);
+            setMeasuredNodeSizes((prev) => (measuredSizesEqual(prev, next) ? prev : next));
+          })
+        : null;
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [isMultiNodeMode, activeNodeContainer, normalizedNodeIds, tree, breakpoint, viewportZoom]);
+
+  const readCurrentMeasuredSizes = React.useCallback((): MeasuredNodeSizes | undefined => {
+    if (!activeNodeContainer || normalizedNodeIds.length === 0) return undefined;
+    const live = measureRenderedNodeSizes(
+      activeNodeContainer.id,
+      normalizedNodeIds,
+      viewportZoom,
+    );
+    const resolved = Object.keys(live).length > 0 ? live : measuredNodeSizes;
+    return Object.keys(resolved).length > 0 ? resolved : undefined;
+  }, [activeNodeContainer, normalizedNodeIds, viewportZoom, measuredNodeSizes]);
+
   // ── Common Selection Gap ─────────────────────────────────────────────
   const selectionRects = React.useMemo((): LayoutRect[] => {
     if (!showSpacing) return [];
-    if (isMultiNodeMode && tree) {
-      const rects: LayoutRect[] = [];
-      for (const id of normalizedNodeIds) {
-        const node = findDesignNodeById(tree, id);
-        if (!node) continue;
-        const eff = resolveEffectiveStyle(node, breakpoint);
-        rects.push({
-          id,
-          x: eff.x ?? 0,
-          y: eff.y ?? 0,
-          width: typeof eff.width === "number" ? eff.width : 0,
-          height: typeof eff.height === "number" ? eff.height : 0,
-        });
-      }
-      return rects;
+    if (isMultiNodeMode && tree && activeNodeContainer) {
+      const containerBounds = getCanvasItemDisplayBounds(activeNodeContainer, breakpoint);
+      return resolveNodeLayoutRects(
+        normalizedNodeIds,
+        tree,
+        breakpoint,
+        measuredNodeSizes,
+        { width: containerBounds.width, height: containerBounds.height },
+      );
     }
-    return unlockedItems.map((item) => ({
-      id: item.id,
-      x: item.x,
-      y: item.y,
-      width: item.width,
-      height: item.height,
-    }));
-  }, [showSpacing, isMultiNodeMode, tree, normalizedNodeIds, breakpoint, unlockedItems]);
+    return unlockedItems.map((item) => getCanvasItemDisplayBounds(item, activeBreakpoint));
+  }, [
+    showSpacing,
+    isMultiNodeMode,
+    tree,
+    activeNodeContainer,
+    normalizedNodeIds,
+    breakpoint,
+    measuredNodeSizes,
+    unlockedItems,
+    activeBreakpoint,
+  ]);
 
   const commonGap = React.useMemo(
     () => (selectionRects.length >= 2 ? getCommonSelectionGap(selectionRects) : null),
@@ -266,37 +356,65 @@ export function MultiSelectActionBar() {
   const handleAlign = React.useCallback(
     (direction: AlignDirection) => {
       if (isMultiNodeMode && activeNodeContainer) {
-        dispatch({ type: "ALIGN_NODES", itemId: activeNodeContainer.id, direction });
+        const measuredSizes = readCurrentMeasuredSizes();
+        dispatch({
+          type: "ALIGN_NODES",
+          itemId: activeNodeContainer.id,
+          direction,
+          ...(measuredSizes ? { measuredSizes } : {}),
+        });
         return;
       }
       if (isMultiItemMode && unlockedItemIds.length >= 2) {
         dispatch({ type: "ALIGN_ITEMS", itemIds: unlockedItemIds, direction });
       }
     },
-    [dispatch, isMultiNodeMode, activeNodeContainer, isMultiItemMode, unlockedItemIds]
+    [
+      dispatch,
+      isMultiNodeMode,
+      activeNodeContainer,
+      readCurrentMeasuredSizes,
+      isMultiItemMode,
+      unlockedItemIds,
+    ]
   );
 
   const handleDistribute = React.useCallback(
     (axis: DistributeAxis) => {
       if (isMultiNodeMode && activeNodeContainer) {
-        dispatch({ type: "DISTRIBUTE_NODES", itemId: activeNodeContainer.id, axis });
+        const measuredSizes = readCurrentMeasuredSizes();
+        dispatch({
+          type: "DISTRIBUTE_NODES",
+          itemId: activeNodeContainer.id,
+          axis,
+          ...(measuredSizes ? { measuredSizes } : {}),
+        });
         return;
       }
       if (isMultiItemMode && unlockedItemIds.length >= 3) {
         dispatch({ type: "DISTRIBUTE_ITEMS", itemIds: unlockedItemIds, axis });
       }
     },
-    [dispatch, isMultiNodeMode, activeNodeContainer, isMultiItemMode, unlockedItemIds]
+    [
+      dispatch,
+      isMultiNodeMode,
+      activeNodeContainer,
+      readCurrentMeasuredSizes,
+      isMultiItemMode,
+      unlockedItemIds,
+    ]
   );
 
   const handleTidyUp = React.useCallback(
     (gap?: number) => {
       if (isMultiNodeMode && activeNodeContainer) {
+        const measuredSizes = readCurrentMeasuredSizes();
         dispatch({
           type: "TIDY_UP_NODES",
           itemId: activeNodeContainer.id,
           nodeIds: normalizedNodeIds,
           ...(gap !== undefined ? { gap } : {}),
+          ...(measuredSizes ? { measuredSizes } : {}),
         });
         return;
       }
@@ -313,6 +431,7 @@ export function MultiSelectActionBar() {
       isMultiNodeMode,
       activeNodeContainer,
       normalizedNodeIds,
+      readCurrentMeasuredSizes,
       isMultiItemMode,
       unlockedItemIds,
     ]
@@ -320,10 +439,12 @@ export function MultiSelectActionBar() {
 
   const handleSwap = React.useCallback(() => {
     if (isMultiNodeMode && activeNodeContainer && normalizedNodeIds.length === 2) {
+      const measuredSizes = readCurrentMeasuredSizes();
       dispatch({
         type: "SWAP_NODES",
         itemId: activeNodeContainer.id,
         nodeIds: [normalizedNodeIds[0]!, normalizedNodeIds[1]!],
+        ...(measuredSizes ? { measuredSizes } : {}),
       });
       return;
     }
@@ -338,6 +459,7 @@ export function MultiSelectActionBar() {
     isMultiNodeMode,
     activeNodeContainer,
     normalizedNodeIds,
+    readCurrentMeasuredSizes,
     isMultiItemMode,
     unlockedItemIds,
   ]);

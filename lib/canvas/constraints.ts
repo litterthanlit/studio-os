@@ -207,26 +207,42 @@ export function applyConstraintsToDirectChildren(
     if (Object.keys(patch).length === 0) return child;
     changed = true;
 
-    if (breakpoint === "desktop") {
-      return {
-        ...child,
-        style: {
-          ...child.style,
-          ...patch,
+    let updatedChild: DesignNode =
+      breakpoint === "desktop"
+        ? {
+            ...child,
+            style: {
+              ...child.style,
+              ...patch,
+            },
+          }
+        : {
+            ...child,
+            responsiveOverrides: {
+              ...child.responsiveOverrides,
+              [breakpoint]: {
+                ...(child.responsiveOverrides?.[breakpoint] ?? {}),
+                ...patch,
+              },
+            },
+          };
+
+    if (patch.width !== undefined || patch.height !== undefined) {
+      updatedChild = applyConstraintsToDirectChildren(
+        updatedChild,
+        {
+          width: patch.width !== undefined ? curW : undefined,
+          height: patch.height !== undefined ? curH : undefined,
         },
-      };
+        {
+          width: patch.width !== undefined ? nextRect.width : undefined,
+          height: patch.height !== undefined ? nextRect.height : undefined,
+        },
+        breakpoint,
+      );
     }
 
-    return {
-      ...child,
-      responsiveOverrides: {
-        ...child.responsiveOverrides,
-        [breakpoint]: {
-          ...(child.responsiveOverrides?.[breakpoint] ?? {}),
-          ...patch,
-        },
-      },
-    };
+    return updatedChild;
   });
 
   if (!changed) return parent;

@@ -6,8 +6,12 @@
  * and findDesignNodeParent from design-node.ts for tree traversal.
  */
 
-import type { DesignNode } from "./design-node";
+import type { Breakpoint, DesignNode } from "./design-node";
 import { findDesignNodeById, findDesignNodeParent } from "./design-node";
+import { resolveEffectiveStyle } from "./breakpoint-override";
+import { artboardDisplayDimensions } from "./responsive-tree";
+import { getNodeTree } from "./canvas-item-conversion";
+import type { CanvasItem } from "./unified-canvas-state";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -25,6 +29,8 @@ export type LayoutRect = {
   width: number;
   height: number;
 };
+
+export type MeasuredNodeSizes = Record<string, { width: number; height: number }>;
 
 export type AlignDirection =
   | "left"
@@ -669,4 +675,197 @@ export function computeDistribution(
   }
 
   return result;
+}
+
+// ─── Display Bounds & Measured Node Layout Rects ────────────────────────────
+
+/**
+ * Returns the rendered canvas bounds for a `CanvasItem` at `breakpoint`, matching
+ * the canvas renderer (`artboardDisplayDimensions` for artboards, breakpoint-resolved
+ * style width/height for frames/text, and stored dimensions otherwise).
+ */
+export function getCanvasItemDisplayBounds(
+  item: CanvasItem,
+  breakpoint?: Breakpoint,
+): LayoutRect {
+  if (item.kind === "artboard") {
+    const dims = artboardDisplayDimensions(item, breakpoint);
+    return {
+      id: item.id,
+      x: item.x,
+      y: item.y,
+      width: dims.width,
+      height: dims.height,
+    };
+  }
+
+  if (item.kind === "frame" || item.kind === "text") {
+    const bp: Breakpoint = breakpoint ?? "desktop";
+    const tree = getNodeTree(item);
+    const eff = tree ? resolveEffectiveStyle(tree, bp) : null;
+    const width =
+      typeof eff?.width === "number" && Number.isFinite(eff.width) && eff.width > 0
+        ? eff.width
+        : item.width;
+    const height =
+      typeof eff?.height === "number" && Number.isFinite(eff.height) && eff.height > 0
+        ? eff.height
+        : item.height;
+    return {
+      id: item.id,
+      x: item.x,
+      y: item.y,
+      width,
+      height,
+    };
+  }
+
+  return {
+    id: item.id,
+    x: item.x,
+    y: item.y,
+    width: item.width,
+    height: item.height,
+  };
+}
+
+function positiveFinite(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function resolveNodeAxisSize(
+  node: DesignNode,
+  axis: "width" | "height",
+  tree: DesignNode,
+  breakpoint: Breakpoint,
+  measuredSizes?: MeasuredNodeSizes,
+  containerSize?: { width: number; height: number },
+  depth = 0,
+): number {
+  const eff = resolveEffectiveStyle(node, breakpoint);
+  const raw = axis === "width" ? eff.width : eff.height;
+
+  // 1. Explicit positive finite numeric style dimension at this breakpoint
+  const direct = positiveFinite(raw);
+  if (direct !== null) return direct;
+
+  // 2. Measured rendered DOM size (handles "hug", "fill", auto-sized text, etc.)
+  const measured = positiveFinite(measuredSizes?.[node.id]?.[axis]);
+  if (measured !== null) return measured;
+
+  // 3. "fill" resolves against parent's available inner dimension (minus padding)
+  if (raw === "fill" && depth < 8) {
+    const parent = findDesignNodeParent(tree, node.id);
+    if (parent) {
+      const parentDim = resolveNodeAxisSize(
+        parent,
+        axis,
+        tree,
+        breakpoint,
+        measuredSizes,
+        containerSize,
+        depth + 1,
+      );
+      if (parentDim > 0) {
+        const parentEff = resolveEffectiveStyle(parent, breakpoint);
+        const pad = parentEff.padding;
+        const padSum =
+          axis === "width"
+            ? (positiveFinite(pad?.left) ?? 0) + (positiveFinite(pad?.right) ?? 0)
+            : (positiveFinite(pad?.top) ?? 0) + (positiveFinite(pad?.bottom) ?? 0);
+        const avail = Math.max(0, parentDim - padSum);
+        if (avail > 0) return avail;
+      }
+    } else if (node.id === tree.id && containerSize) {
+      const rootDim = positiveFinite(containerSize[axis]);
+      if (rootDim !== null) return rootDim;
+    }
+  }
+
+  // 4. Clean fallbacks: root container display size, child bounds, or base numeric style
+  if (node.id === tree.id && containerSize) {
+    const rootDim = positiveFinite(containerSize[axis]);
+    if (rootDim !== null) return rootDim;
+  }
+
+  if (node.children && node.children.length > 0 && depth < 4) {
+    const pad = eff.padding;
+    const padSum =
+      axis === "width"
+        ? (positiveFinite(pad?.left) ?? 0) + (positiveFinite(pad?.right) ?? 0)
+        : (positiveFinite(pad?.top) ?? 0) + (positiveFinite(pad?.bottom) ?? 0);
+    const isRow = eff.flexDirection === "row";
+    const gap = positiveFinite(eff.gap) ?? 0;
+    let maxChild = 0;
+    let sumChild = 0;
+    let flowCount = 0;
+
+    for (const child of node.children) {
+      const cEff = resolveEffectiveStyle(child, breakpoint);
+      const cDim = resolveNodeAxisSize(
+        child,
+        axis,
+        tree,
+        breakpoint,
+        measuredSizes,
+        containerSize,
+        depth + 1,
+      );
+      if (cDim <= 0) continue;
+      if (cEff.position === "absolute") {
+        const cPos =
+          axis === "width"
+            ? (typeof cEff.x === "number" && Number.isFinite(cEff.x) ? cEff.x : 0)
+            : (typeof cEff.y === "number" && Number.isFinite(cEff.y) ? cEff.y : 0);
+        maxChild = Math.max(maxChild, cPos + cDim);
+      } else {
+        maxChild = Math.max(maxChild, cDim);
+        sumChild += cDim;
+        flowCount += 1;
+      }
+    }
+
+    const stacksAlongAxis = (axis === "width" && isRow) || (axis === "height" && !isRow);
+    const flowExtent =
+      flowCount > 0
+        ? stacksAlongAxis
+          ? sumChild + gap * Math.max(0, flowCount - 1)
+          : maxChild
+        : 0;
+    const contentExtent = Math.max(maxChild, flowExtent);
+    if (contentExtent > 0) return contentExtent + padSum;
+  }
+
+  const baseFallback = positiveFinite(axis === "width" ? node.style.width : node.style.height);
+  if (baseFallback !== null) return baseFallback;
+
+  return 0;
+}
+
+/**
+ * Resolves `LayoutRect`s for a list of DesignNode IDs at `breakpoint`, consulting
+ * explicit numeric styles, DOM `measuredSizes`, parent inner dimensions for `"fill"`,
+ * and container/child fallbacks so `"hug"` and `"fill"` nodes do not collapse to `0`.
+ */
+export function resolveNodeLayoutRects(
+  nodeIds: string[],
+  tree: DesignNode,
+  breakpoint: Breakpoint,
+  measuredSizes?: MeasuredNodeSizes,
+  containerSize?: { width: number; height: number },
+): LayoutRect[] {
+  const rects: LayoutRect[] = [];
+  for (const id of nodeIds) {
+    const node = findDesignNodeById(tree, id);
+    if (!node) continue;
+    const eff = resolveEffectiveStyle(node, breakpoint);
+    rects.push({
+      id,
+      x: typeof eff.x === "number" && Number.isFinite(eff.x) ? eff.x : 0,
+      y: typeof eff.y === "number" && Number.isFinite(eff.y) ? eff.y : 0,
+      width: resolveNodeAxisSize(node, "width", tree, breakpoint, measuredSizes, containerSize),
+      height: resolveNodeAxisSize(node, "height", tree, breakpoint, measuredSizes, containerSize),
+    });
+  }
+  return rects;
 }

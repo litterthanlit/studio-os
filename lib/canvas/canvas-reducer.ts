@@ -123,11 +123,14 @@ import {
   computeRectDistribution,
   computeTidyUp,
   computeSwapPositions,
+  getCanvasItemDisplayBounds,
+  resolveNodeLayoutRects,
   findLCA,
   getNodeDepth,
   type AlignDirection,
   type DistributeAxis,
   type LayoutRect,
+  type MeasuredNodeSizes,
 } from "./multi-select-helpers";
 import { getNodeTree, withUpdatedTree, canvasItemToDesignNode, designNodeToCanvasItem } from "./canvas-item-conversion";
 
@@ -208,10 +211,10 @@ export type CanvasAction =
   | { type: "TOGGLE_NODE_SELECTION"; itemId: string; nodeId: string }
   | { type: "SET_SELECTED_NODES"; itemId: string; nodeIds: string[] }
   | { type: "CLEAR_MULTI_SELECTION" }
-  | { type: "ALIGN_NODES"; itemId: string; direction: AlignDirection }
-  | { type: "DISTRIBUTE_NODES"; itemId: string; axis: DistributeAxis }
-  | { type: "TIDY_UP_NODES"; itemId: string; nodeIds: string[]; gap?: number }
-  | { type: "SWAP_NODES"; itemId: string; nodeIds: [string, string] }
+  | { type: "ALIGN_NODES"; itemId: string; direction: AlignDirection; measuredSizes?: MeasuredNodeSizes }
+  | { type: "DISTRIBUTE_NODES"; itemId: string; axis: DistributeAxis; measuredSizes?: MeasuredNodeSizes }
+  | { type: "TIDY_UP_NODES"; itemId: string; nodeIds: string[]; gap?: number; measuredSizes?: MeasuredNodeSizes }
+  | { type: "SWAP_NODES"; itemId: string; nodeIds: [string, string]; measuredSizes?: MeasuredNodeSizes }
   | { type: "ALIGN_ITEMS"; itemIds: string[]; direction: AlignDirection }
   | { type: "DISTRIBUTE_ITEMS"; itemIds: string[]; axis: DistributeAxis }
   | { type: "TIDY_UP_ITEMS"; itemIds: string[]; gap?: number }
@@ -813,21 +816,19 @@ function getNodeLayoutRects(
   nodeIds: string[],
   tree: DesignNode,
   breakpoint: Breakpoint,
+  measuredSizes?: MeasuredNodeSizes,
+  targetItem?: ArtboardItem | FrameItem,
 ): LayoutRect[] {
-  const rects: LayoutRect[] = [];
-  for (const id of nodeIds) {
-    const node = findDesignNodeById(tree, id);
-    if (!node) continue;
-    const eff = resolveEffectiveStyle(node, breakpoint);
-    rects.push({
-      id,
-      x: typeof eff.x === "number" && Number.isFinite(eff.x) ? eff.x : 0,
-      y: typeof eff.y === "number" && Number.isFinite(eff.y) ? eff.y : 0,
-      width: typeof eff.width === "number" && Number.isFinite(eff.width) ? eff.width : 0,
-      height: typeof eff.height === "number" && Number.isFinite(eff.height) ? eff.height : 0,
-    });
-  }
-  return rects;
+  const containerSize = targetItem
+    ? getCanvasItemDisplayBounds(targetItem, breakpoint)
+    : undefined;
+  return resolveNodeLayoutRects(
+    nodeIds,
+    tree,
+    breakpoint,
+    measuredSizes,
+    containerSize ? { width: containerSize.width, height: containerSize.height } : undefined,
+  );
 }
 
 function hasPositionChanges(
@@ -2995,7 +2996,7 @@ function canvasReducerInner(
       if (normalized.length < 2) return state;
       if (!allAbsoluteAtBreakpoint(normalized, tree, breakpoint)) return state;
 
-      const rects = getNodeLayoutRects(normalized, tree, breakpoint);
+      const rects = getNodeLayoutRects(normalized, tree, breakpoint, action.measuredSizes, targetItem);
       const positions = computeRectAlignment(rects, action.direction);
       if (positions.size === 0 || !hasPositionChanges(rects, positions)) return state;
 
@@ -3030,7 +3031,13 @@ function canvasReducerInner(
       if (distNormalized.length < 3) return state;
       if (!allAbsoluteAtBreakpoint(distNormalized, distTree, breakpoint)) return state;
 
-      const distRects = getNodeLayoutRects(distNormalized, distTree, breakpoint);
+      const distRects = getNodeLayoutRects(
+        distNormalized,
+        distTree,
+        breakpoint,
+        action.measuredSizes,
+        targetItem,
+      );
       const distPositions = computeRectDistribution(distRects, action.axis);
       if (distPositions.size === 0 || !hasPositionChanges(distRects, distPositions)) return state;
 
@@ -3066,7 +3073,7 @@ function canvasReducerInner(
       if (!allAbsoluteAtBreakpoint(normalized, tree, breakpoint)) return state;
       if (!allSameParent(normalized, tree)) return state;
 
-      const rects = getNodeLayoutRects(normalized, tree, breakpoint);
+      const rects = getNodeLayoutRects(normalized, tree, breakpoint, action.measuredSizes, targetItem);
       const { updates } = computeTidyUp(rects, action.gap);
       if (updates.size === 0 || !hasPositionChanges(rects, updates)) return state;
 
@@ -3114,7 +3121,13 @@ function canvasReducerInner(
       if (!bothAbsolute && !bothFlow) return state;
 
       if (bothAbsolute) {
-        const rects = getNodeLayoutRects([nodeAId, nodeBId], tree, breakpoint);
+        const rects = getNodeLayoutRects(
+          [nodeAId, nodeBId],
+          tree,
+          breakpoint,
+          action.measuredSizes,
+          targetItem,
+        );
         if (rects.length !== 2) return state;
         const swapUpdates = computeSwapPositions(rects[0]!, rects[1]!);
         if (!hasPositionChanges(rects, swapUpdates)) return state;
@@ -3163,13 +3176,10 @@ function canvasReducerInner(
       const targets = state.items.filter((item) => requested.has(item.id) && !item.locked);
       if (targets.length < 2) return state;
 
-      const rects: LayoutRect[] = targets.map((item) => ({
-        id: item.id,
-        x: item.x,
-        y: item.y,
-        width: item.width,
-        height: item.height,
-      }));
+      const activeBreakpoint = getActiveBreakpoint(state);
+      const rects: LayoutRect[] = targets.map((item) =>
+        getCanvasItemDisplayBounds(item, activeBreakpoint),
+      );
       const updates = computeRectAlignment(rects, action.direction);
       if (updates.size === 0 || !hasPositionChanges(rects, updates)) return state;
 
@@ -3196,13 +3206,10 @@ function canvasReducerInner(
       const targets = state.items.filter((item) => requested.has(item.id) && !item.locked);
       if (targets.length < 3) return state;
 
-      const rects: LayoutRect[] = targets.map((item) => ({
-        id: item.id,
-        x: item.x,
-        y: item.y,
-        width: item.width,
-        height: item.height,
-      }));
+      const activeBreakpoint = getActiveBreakpoint(state);
+      const rects: LayoutRect[] = targets.map((item) =>
+        getCanvasItemDisplayBounds(item, activeBreakpoint),
+      );
       const updates = computeRectDistribution(rects, action.axis);
       if (updates.size === 0 || !hasPositionChanges(rects, updates)) return state;
 
@@ -3229,13 +3236,10 @@ function canvasReducerInner(
       const targets = state.items.filter((item) => requested.has(item.id) && !item.locked);
       if (targets.length < 2) return state;
 
-      const rects: LayoutRect[] = targets.map((item) => ({
-        id: item.id,
-        x: item.x,
-        y: item.y,
-        width: item.width,
-        height: item.height,
-      }));
+      const activeBreakpoint = getActiveBreakpoint(state);
+      const rects: LayoutRect[] = targets.map((item) =>
+        getCanvasItemDisplayBounds(item, activeBreakpoint),
+      );
       const { updates } = computeTidyUp(rects, action.gap);
       if (updates.size === 0 || !hasPositionChanges(rects, updates)) return state;
 
@@ -3261,20 +3265,9 @@ function canvasReducerInner(
       const itemB = state.items.find((item) => item.id === idB && !item.locked);
       if (!itemA || !itemB) return state;
 
-      const rectA: LayoutRect = {
-        id: itemA.id,
-        x: itemA.x,
-        y: itemA.y,
-        width: itemA.width,
-        height: itemA.height,
-      };
-      const rectB: LayoutRect = {
-        id: itemB.id,
-        x: itemB.x,
-        y: itemB.y,
-        width: itemB.width,
-        height: itemB.height,
-      };
+      const activeBreakpoint = getActiveBreakpoint(state);
+      const rectA: LayoutRect = getCanvasItemDisplayBounds(itemA, activeBreakpoint);
+      const rectB: LayoutRect = getCanvasItemDisplayBounds(itemB, activeBreakpoint);
       const swapUpdates = computeSwapPositions(rectA, rectB);
       if (!hasPositionChanges([rectA, rectB], swapUpdates)) return state;
 

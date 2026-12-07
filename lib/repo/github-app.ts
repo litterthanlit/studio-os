@@ -38,6 +38,7 @@ export type GithubOAuthStatePayload = {
   returnTo: string;
   exp: number;
   popup?: boolean;
+  installAttempted?: boolean;
 };
 
 export type GithubInstallationSummary = {
@@ -248,6 +249,7 @@ export function signGithubOAuthState(
     userId: string;
     returnTo?: string | null;
     popup?: boolean;
+    installAttempted?: boolean;
     nonce?: string;
     ttlMs?: number;
     nowMs?: number;
@@ -262,6 +264,7 @@ export function signGithubOAuthState(
     returnTo: safeRedirectPath(input.returnTo, "/home"),
     exp: nowMs + ttlMs,
     ...(input.popup ? { popup: true } : {}),
+    ...(input.installAttempted ? { installAttempted: true } : {}),
   };
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
   const key = resolveStateSecret(secret);
@@ -339,6 +342,7 @@ export function verifyGithubOAuthState(
     returnTo: safeRedirectPath(record.returnTo, "/home"),
     exp: record.exp,
     ...(typeof record.popup === "boolean" ? { popup: record.popup } : {}),
+    ...(typeof record.installAttempted === "boolean" ? { installAttempted: record.installAttempted } : {}),
   };
 }
 

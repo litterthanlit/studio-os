@@ -6,8 +6,10 @@ import { getConvexClient } from "@/lib/convex/server";
 import {
   assertReadOnlyGithubPermissions,
   exchangeGithubUserCode,
+  getGithubAppConfig,
   getGithubAuthMode,
   listUserInstallations,
+  signGithubOAuthState,
   verifyGithubOAuthState,
 } from "@/lib/repo/github-app";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
@@ -46,6 +48,22 @@ function clearStateCookie(res: NextResponse, origin: string): void {
     secure: origin.startsWith("https://"),
     path: "/api/auth/github",
     maxAge: 0,
+  });
+}
+
+function parseExpectedInstallationId(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function setStateCookie(res: NextResponse, origin: string, state: string): void {
+  res.cookies.set(GITHUB_OAUTH_STATE_COOKIE, state, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: origin.startsWith("https://"),
+    path: "/api/auth/github",
+    maxAge: 600,
   });
 }
 
@@ -128,6 +146,7 @@ export async function GET(req: NextRequest) {
   const cookieState = req.cookies.get(GITHUB_OAUTH_STATE_COOKIE)?.value ?? "";
   const code = searchParams.get("code") ?? "";
   const setupAction = searchParams.get("setup_action") ?? "";
+  const expectedInstallationId = parseExpectedInstallationId(searchParams.get("installation_id") ?? "");
   const oauthError = searchParams.get("error") ?? "";
 
   const authMode = getGithubAuthMode();
@@ -150,16 +169,88 @@ export async function GET(req: NextRequest) {
     return respondWithStatus(origin, verified.returnTo, "cancelled", isPopup);
   }
 
+  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+  const client = getConvexClient();
+  const config = getGithubAppConfig();
+  if (!serviceSecret || !client || !config) {
+    return respondWithStatus(origin, verified.returnTo, "error", isPopup);
+  }
+
   if (!code) {
     if (setupAction === "request") {
       return respondWithStatus(origin, verified.returnTo, "pending", isPopup);
     }
-    return respondWithStatus(origin, verified.returnTo, "error", isPopup);
-  }
+    // If GitHub returned from installation/update without an OAuth `code`, sync
+    // installations using the user's already-stored GitHub OAuth token when available.
+    if (setupAction === "install" || setupAction === "update") {
+      let installations: Awaited<ReturnType<typeof listUserInstallations>> | null = null;
+      try {
+        const storedToken = await client.action(api.providerTokens.getAccessTokenForServer, {
+          serviceSecret,
+          userId: verified.userId as Id<"users">,
+          provider: "github",
+        });
+        if (storedToken) {
+          installations = await listUserInstallations(storedToken);
+        }
+      } catch (err) {
+        console.warn(
+          "[github-callback] stored-token installation lookup unavailable, falling back to OAuth:",
+          err instanceof Error ? err.message : err,
+        );
+      }
 
-  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
-  const client = getConvexClient();
-  if (!serviceSecret || !client) {
+      if (installations !== null) {
+        try {
+          const validatedInstallations = installations.map((inst) => ({
+            ...inst,
+            readOnlyPerms: assertReadOnlyGithubPermissions(inst.permissions),
+          }));
+          for (const inst of validatedInstallations) {
+            await client.mutation(api.githubRepos.upsertInstallationForServer, {
+              serviceSecret,
+              userId: verified.userId as Id<"users">,
+              installationId: inst.installationId,
+              accountLogin: inst.accountLogin,
+              accountType: inst.accountType,
+              repositorySelection: inst.repositorySelection,
+              permissionsSnapshot: inst.readOnlyPerms,
+              suspendedAt: inst.suspendedAt,
+            });
+          }
+          const sawExpectedInstallation =
+            expectedInstallationId === null ||
+            validatedInstallations.some((inst) => inst.installationId === expectedInstallationId);
+          if (sawExpectedInstallation) {
+            if (validatedInstallations.length > 0) {
+              return respondWithStatus(origin, verified.returnTo, "connected", isPopup);
+            }
+            return respondWithStatus(origin, verified.returnTo, "cancelled", isPopup);
+          }
+          // Stored token could not see the newly installed/updated installation_id;
+          // fall through to a fresh OAuth authorize step so the user's token refreshes.
+          console.warn(
+            "[github-callback] stored token did not include installation_id; retrying OAuth",
+          );
+        } catch (err) {
+          console.error("[github-callback] post-install sync failed:", err instanceof Error ? err.message : err);
+          return respondWithStatus(origin, verified.returnTo, "error", isPopup);
+        }
+      }
+
+      // Fall back to a fresh OAuth authorize step so the user connects without an error.
+      const nextState = signGithubOAuthState({
+        userId: verified.userId,
+        returnTo: verified.returnTo,
+        popup: isPopup,
+        installAttempted: true,
+      });
+      const callbackUri = `${origin}/api/auth/github/callback`;
+      const oauthUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(config.clientId)}&redirect_uri=${encodeURIComponent(callbackUri)}&state=${encodeURIComponent(nextState)}`;
+      const redirectRes = NextResponse.redirect(oauthUrl);
+      setStateCookie(redirectRes, origin, nextState);
+      return redirectRes;
+    }
     return respondWithStatus(origin, verified.returnTo, "error", isPopup);
   }
 
@@ -174,20 +265,6 @@ export async function GET(req: NextRequest) {
       readOnlyPerms: assertReadOnlyGithubPermissions(inst.permissions),
     }));
 
-    await client.action(api.providerTokens.storeTokensForServer, {
-      serviceSecret,
-      userId: verified.userId as Id<"users">,
-      provider: "github",
-      accessToken: oauth.accessToken,
-      refreshToken: oauth.refreshToken,
-      scopes: oauth.scopes,
-      expiresAt: oauth.expiresAt,
-      metadata: {
-        mode: "app",
-        installationIds: validatedInstallations.map((i) => i.installationId),
-      },
-    });
-
     for (const inst of validatedInstallations) {
       await client.mutation(api.githubRepos.upsertInstallationForServer, {
         serviceSecret,
@@ -201,8 +278,58 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    try {
+      const tokenResult = await client.action(api.providerTokens.storeTokensForServer, {
+        serviceSecret,
+        userId: verified.userId as Id<"users">,
+        provider: "github",
+        accessToken: oauth.accessToken,
+        refreshToken: oauth.refreshToken,
+        scopes: oauth.scopes,
+        expiresAt: oauth.expiresAt,
+        metadata: {
+          mode: "app",
+          installationIds: validatedInstallations.map((i) => i.installationId),
+        },
+      });
+      if (tokenResult?.skippedReason === "encryption_key_missing") {
+        // GitHub App repo access uses installation tokens minted from GITHUB_APP_PRIVATE_KEY,
+        // so missing PROVIDER_TOKEN_ENCRYPTION_KEY on Convex should not block connecting.
+        console.warn(
+          "[github-callback] PROVIDER_TOKEN_ENCRYPTION_KEY is not configured on Convex; skipping encrypted user-token storage",
+        );
+      }
+    } catch (tokenErr) {
+      // Production Convex redacts ordinary Error messages to "Server Error" (e.g. before
+      // Convex is redeployed with the typed skippedReason result). User-token persistence
+      // is optional for GitHub App access, so warn and continue the connect/install flow.
+      console.warn(
+        "[github-callback] optional encrypted user-token storage failed; continuing GitHub App flow:",
+        tokenErr instanceof Error ? tokenErr.message : tokenErr,
+      );
+    }
+
+    // First-time user completed OAuth but has not installed the GitHub App on any
+    // account yet: forward straight to the App installation screen in the same popup.
+    if (validatedInstallations.length === 0) {
+      if (verified.installAttempted || setupAction === "install") {
+        return respondWithStatus(origin, verified.returnTo, "cancelled", isPopup);
+      }
+      const nextState = signGithubOAuthState({
+        userId: verified.userId,
+        returnTo: verified.returnTo,
+        popup: isPopup,
+        installAttempted: true,
+      });
+      const installUrl = `https://github.com/apps/${encodeURIComponent(config.appSlug)}/installations/new?state=${encodeURIComponent(nextState)}`;
+      const redirectRes = NextResponse.redirect(installUrl);
+      setStateCookie(redirectRes, origin, nextState);
+      return redirectRes;
+    }
+
     return respondWithStatus(origin, verified.returnTo, "connected", isPopup);
-  } catch {
+  } catch (err) {
+    console.error("[github-callback] OAuth exchange failed:", err instanceof Error ? err.message : err);
     return respondWithStatus(origin, verified.returnTo, "error", isPopup);
   }
 }

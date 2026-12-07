@@ -128,9 +128,18 @@ export const storeTokensForServer = action({
     expiresAt: v.optional(v.number()),
     metadata: v.optional(v.any()),
   },
-  returns: v.object({ ok: v.boolean() }),
-  handler: async (ctx, args): Promise<{ ok: boolean }> => {
+  returns: v.object({
+    ok: v.boolean(),
+    skippedReason: v.optional(v.literal("encryption_key_missing")),
+  }),
+  handler: async (
+    ctx,
+    args
+  ): Promise<{ ok: boolean; skippedReason?: "encryption_key_missing" }> => {
     assertServiceSecret(args.serviceSecret);
+    if ((args.accessToken || args.refreshToken) && !hasEncryptionKey()) {
+      return { ok: false, skippedReason: "encryption_key_missing" };
+    }
     const encryptedAccessToken = args.accessToken ? await encrypt(args.accessToken) : undefined;
     const encryptedRefreshToken = args.refreshToken ? await encrypt(args.refreshToken) : undefined;
     await ctx.runMutation(internal.providerTokens.upsertEncryptedByUserId, {
@@ -184,6 +193,38 @@ export const upsertEncryptedByUserId = internalMutation({
       ...patch,
       createdAt: time,
     });
+  },
+});
+
+export const getEncryptedByUserId = internalQuery({
+  args: {
+    userId: v.id("users"),
+    provider,
+  },
+  handler: async (ctx, args) => {
+    return await ctx.db
+      .query("integrations")
+      .withIndex("by_user_provider", (q: any) => q.eq("userId", args.userId).eq("provider", args.provider))
+      .unique();
+  },
+});
+
+export const getAccessTokenForServer = action({
+  args: {
+    serviceSecret: v.string(),
+    userId: v.id("users"),
+    provider,
+  },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, args): Promise<string | null> => {
+    assertServiceSecret(args.serviceSecret);
+    if (!hasEncryptionKey()) return null;
+    const row = await ctx.runQuery(internal.providerTokens.getEncryptedByUserId, {
+      userId: args.userId,
+      provider: args.provider,
+    });
+    if (!row?.encryptedAccessToken) return null;
+    return await decrypt(row.encryptedAccessToken);
   },
 });
 
@@ -252,8 +293,12 @@ async function decrypt(value: string) {
   return new TextDecoder().decode(decrypted);
 }
 
+function hasEncryptionKey(): boolean {
+  return Boolean(process.env.PROVIDER_TOKEN_ENCRYPTION_KEY?.trim());
+}
+
 async function encryptionKey() {
-  const raw = process.env.PROVIDER_TOKEN_ENCRYPTION_KEY;
+  const raw = process.env.PROVIDER_TOKEN_ENCRYPTION_KEY?.trim();
   if (!raw) throw new Error("PROVIDER_TOKEN_ENCRYPTION_KEY is not configured");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
   return await crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);

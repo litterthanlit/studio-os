@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   getGithubAppConfig,
   getGithubAuthMode,
+  listUserGithubInstallationsFromConvex,
   resolveConvexUserId,
   signGithubOAuthState,
 } from "@/lib/repo/github-app";
@@ -46,7 +47,7 @@ export async function POST(req: NextRequest) {
   }
 
   let returnTo = "/home";
-  let action: "install" | "oauth" = "install";
+  let action: "auto" | "install" | "oauth" = "auto";
   let popup = false;
   try {
     const raw = await req.text();
@@ -59,8 +60,8 @@ export async function POST(req: NextRequest) {
       if (typeof parsed.returnTo === "string") {
         returnTo = safeRedirectPath(parsed.returnTo, "/home");
       }
-      if (parsed.action === "oauth") {
-        action = "oauth";
+      if (parsed.action === "oauth" || parsed.action === "install") {
+        action = parsed.action;
       }
       if (typeof parsed.popup === "boolean") {
         popup = parsed.popup;
@@ -70,17 +71,34 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
+  let resolvedAction: "install" | "oauth";
+  if (action === "auto") {
+    // Start unconnected users on GitHub App OAuth so returning users who already
+    // installed the App on GitHub connect in 1 click (never stuck on GitHub's
+    // "updated installation" settings page). Users who already have installations
+    // in Studio OS go straight to the installation picker to adjust repo access.
+    try {
+      const existing = await listUserGithubInstallationsFromConvex(req, userId);
+      resolvedAction = existing.length > 0 ? "install" : "oauth";
+    } catch {
+      resolvedAction = "oauth";
+    }
+  } else {
+    resolvedAction = action;
+  }
+
   const origin = canonicalOriginFromRequest(req);
   const state = signGithubOAuthState({
     userId,
     returnTo,
     popup,
+    ...(resolvedAction === "install" ? { installAttempted: true } : {}),
   });
 
   const callbackUri = `${origin}/api/auth/github/callback`;
   const config = getGithubAppConfig()!;
   const authorizeUrl =
-    action === "oauth"
+    resolvedAction === "oauth"
       ? `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(config.clientId)}&redirect_uri=${encodeURIComponent(callbackUri)}&state=${encodeURIComponent(state)}`
       : `https://github.com/apps/${encodeURIComponent(config.appSlug)}/installations/new?state=${encodeURIComponent(state)}`;
 

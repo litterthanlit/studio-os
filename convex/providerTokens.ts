@@ -187,6 +187,37 @@ export const upsertEncryptedByUserId = internalMutation({
   },
 });
 
+export const getEncryptedByUserId = internalQuery({
+  args: {
+    userId: v.id("users"),
+    provider,
+  },
+  handler: async (ctx, args) => {
+    return await ctx.db
+      .query("integrations")
+      .withIndex("by_user_provider", (q: any) => q.eq("userId", args.userId).eq("provider", args.provider))
+      .unique();
+  },
+});
+
+export const getAccessTokenForServer = action({
+  args: {
+    serviceSecret: v.string(),
+    userId: v.id("users"),
+    provider,
+  },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, args): Promise<string | null> => {
+    assertServiceSecret(args.serviceSecret);
+    const row = await ctx.runQuery(internal.providerTokens.getEncryptedByUserId, {
+      userId: args.userId,
+      provider: args.provider,
+    });
+    if (!row?.encryptedAccessToken) return null;
+    return await decrypt(row.encryptedAccessToken);
+  },
+});
+
 export const deleteTokensForServer = mutation({
   args: {
     serviceSecret: v.string(),

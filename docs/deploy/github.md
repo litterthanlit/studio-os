@@ -16,6 +16,10 @@ Set all five. If any is missing, `getGithubAppConfig` returns null and private r
 | `GITHUB_CLIENT_ID` | App client ID |
 | `GITHUB_CLIENT_SECRET` | App client secret |
 
+Optionally, set `PROVIDER_TOKEN_ENCRYPTION_KEY` in your Convex deployment (`npx convex env set PROVIDER_TOKEN_ENCRYPTION_KEY "$(openssl rand -hex 32)" --prod`) to also persist encrypted GitHub user OAuth tokens. Repo listing and analysis use short-lived installation tokens minted from `GITHUB_APP_PRIVATE_KEY`, so connecting GitHub still works if `PROVIDER_TOKEN_ENCRYPTION_KEY` is unset.
+
+Unconnected designers start on GitHub App OAuth (without requesting extra scopes) so anyone who already installed the App connects in one click; first-time users with zero installations are forwarded straight to the App install screen in the same popup.
+
 ## Create the App with the manifest flow
 
 The manifest flow registers the App with the right permissions and callback URLs in one step.

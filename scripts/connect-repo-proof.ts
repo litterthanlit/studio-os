@@ -11,6 +11,7 @@
  *   9. GitHub auth mode (github-app / none), manifest builder, popup state, & strict public repo parser
  *  10. Popup postMessage origin isolation & Studio OS UI invariants (zero rounded-lg/xl, zero emojis, github-public wiring)
  *  11. listInstallationRepos pagination (mocked fetch): Link rel="next", short-page stop, foreign-host Link, page cap
+ *  12. 1-click OAuth-first connect flow, callback install chaining, loop prevention & PROVIDER_TOKEN_ENCRYPTION_KEY resilience
  *
  * Run: npm run proof:connect-repo
  */
@@ -20,6 +21,9 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { NextRequest } from "next/server";
+import { GET as githubCallbackGET } from "../app/api/auth/github/callback/route";
+import { GITHUB_OAUTH_STATE_COOKIE } from "../app/api/auth/github/install/route";
 import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
 import { resolveRepoMatchedProjectId } from "../lib/agent/convex-agent-client";
 import { MCP_TOOL_COUNTS, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
@@ -1026,6 +1030,212 @@ async function main() {
       assert.equal(listCalls.length, 5, "listing stops after MAX_REPO_PAGES requests");
       assert.deepEqual(capped.map((r) => r.id), [1, 2, 3, 4, 5]);
     } finally {
+      globalThis.fetch = originalFetch;
+      for (const key of envKeys) {
+        if (savedEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedEnv[key];
+      }
+    }
+  });
+
+  await check("12. 1-click OAuth-first connect flow, install chaining, loop prevention & missing encryption key resilience", async () => {
+    // State round-trip preserves installAttempted
+    const stateSecret = "proof-connect-flow-secret";
+    const t0 = 1_700_000_000_000;
+    const stateWithAttempt = signGithubOAuthState(
+      { userId: "u_flow", returnTo: "/settings", popup: true, installAttempted: true, nowMs: t0 },
+      stateSecret,
+    );
+    const decodedAttempt = verifyGithubOAuthState(stateWithAttempt, {
+      expectedUserId: "u_flow",
+      nowMs: t0 + 1_000,
+      secret: stateSecret,
+    });
+    assert.ok(decodedAttempt);
+    assert.equal(decodedAttempt.installAttempted, true);
+
+    // Static invariants on install & callback routes
+    const installSource = readRepoFile("app/api/auth/github/install/route.ts");
+    const callbackSource = readRepoFile("app/api/auth/github/callback/route.ts");
+    assert.ok(installSource.includes('action: "auto" | "install" | "oauth" = "auto"'), "install route defaults action to auto");
+    assert.ok(installSource.includes("listUserGithubInstallationsFromConvex"), "install route checks existing installations in auto mode");
+    assert.ok(!/[?&]scope=/.test(callbackSource), "callback route must never request an OAuth scope");
+    assert.ok(
+      callbackSource.indexOf("upsertInstallationForServer") < callbackSource.indexOf("storeTokensForServer"),
+      "callback route upserts installations before storing optional encrypted user tokens",
+    );
+
+    // Runtime callback tests with mocked GitHub + Convex fetch
+    const envKeys = [
+      "GITHUB_APP_ID",
+      "GITHUB_APP_PRIVATE_KEY",
+      "GITHUB_APP_SLUG",
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "CONVEX_INTERNAL_API_SECRET",
+      "NEXT_PUBLIC_CONVEX_URL",
+    ] as const;
+    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    process.env.GITHUB_APP_ID = "123456";
+    process.env.GITHUB_APP_PRIVATE_KEY = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+    process.env.GITHUB_APP_SLUG = "studio-os-app";
+    process.env.GITHUB_CLIENT_ID = "app-client-id";
+    process.env.GITHUB_CLIENT_SECRET = "app-client-secret";
+    process.env.CONVEX_INTERNAL_API_SECRET = "proof-convex-secret";
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-convex.example.test";
+
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+    const sampleInstallation = {
+      id: 190086586,
+      account: { login: "litterthanlit", type: "User" },
+      repository_selection: "all",
+      permissions: { contents: "read", metadata: "read", deployments: "read" },
+      suspended_at: null,
+    };
+
+    const buildCallbackReq = (query: string, cookieState: string) =>
+      new NextRequest(`https://studio-os.io/api/auth/github/callback?${query}`, {
+        headers: {
+          host: "studio-os.io",
+          "x-forwarded-proto": "https",
+          cookie: `${GITHUB_OAUTH_STATE_COOKIE}=${cookieState}`,
+        },
+      });
+
+    const originalFetch = globalThis.fetch;
+    const originalWarn = console.warn;
+    const originalError = console.error;
+    try {
+      console.warn = () => {};
+      console.error = () => {};
+
+      // Case A: Already-installed user completes OAuth; PROVIDER_TOKEN_ENCRYPTION_KEY is unset on Convex -> still connects!
+      const convexCallOrder: string[] = [];
+      let githubInstallationsResponse: unknown[] = [sampleInstallation];
+      let storeTokenMode: "ok" | "missing-key" = "missing-key";
+      let storedAccessToken: string | null = null;
+      let getTokenMode: "value" | "missing-key" = "value";
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "https://github.com/login/oauth/access_token") {
+          return jsonRes({ access_token: "ghu_proof_token", scope: "", token_type: "bearer" });
+        }
+        if (url.startsWith("https://api.github.com/user/installations")) {
+          return jsonRes({ installations: githubInstallationsResponse });
+        }
+        if (url.startsWith("https://proof-convex.example.test/api/")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string };
+          convexCallOrder.push(body.path ?? "unknown");
+          if (body.path === "githubRepos:upsertInstallationForServer") {
+            return jsonRes({ status: "success", value: { ok: true } });
+          }
+          if (body.path === "providerTokens:storeTokensForServer") {
+            if (storeTokenMode === "missing-key") {
+              return jsonRes({
+                status: "error",
+                errorMessage: "Uncaught Error: PROVIDER_TOKEN_ENCRYPTION_KEY is not configured",
+              });
+            }
+            return jsonRes({ status: "success", value: { ok: true } });
+          }
+          if (body.path === "providerTokens:getAccessTokenForServer") {
+            if (getTokenMode === "missing-key") {
+              return jsonRes({
+                status: "error",
+                errorMessage: "Uncaught Error: PROVIDER_TOKEN_ENCRYPTION_KEY is not configured",
+              });
+            }
+            return jsonRes({ status: "success", value: storedAccessToken });
+          }
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const stateA = signGithubOAuthState({ userId: "user_1", returnTo: "/home", popup: true });
+      const resA = await githubCallbackGET(
+        buildCallbackReq(`code=oauth_code_1&state=${encodeURIComponent(stateA)}`, stateA),
+      );
+      assert.equal(resA.status, 200);
+      const htmlA = await resA.text();
+      assert.ok(htmlA.includes('"status":"connected"'), "missing encryption key must not block connecting an existing installation");
+      assert.deepEqual(
+        convexCallOrder,
+        ["githubRepos:upsertInstallationForServer", "providerTokens:storeTokensForServer"],
+        "installations are upserted before storing encrypted user tokens",
+      );
+
+      // Case B: First-time user completes OAuth with 0 installations -> chained redirect to /apps/<slug>/installations/new with installAttempted cookie
+      convexCallOrder.length = 0;
+      githubInstallationsResponse = [];
+      storeTokenMode = "ok";
+      const stateB = signGithubOAuthState({ userId: "user_new", returnTo: "/home", popup: true });
+      const resB = await githubCallbackGET(
+        buildCallbackReq(`code=oauth_code_2&state=${encodeURIComponent(stateB)}`, stateB),
+      );
+      assert.equal(resB.status, 307);
+      const locationB = resB.headers.get("location") ?? "";
+      assert.ok(
+        locationB.startsWith("https://github.com/apps/studio-os-app/installations/new?state="),
+        `expected install redirect, got: ${locationB}`,
+      );
+      const nextStateB = new URL(locationB).searchParams.get("state") ?? "";
+      const decodedNextB = verifyGithubOAuthState(nextStateB);
+      assert.ok(decodedNextB && decodedNextB.installAttempted === true, "chained install state marks installAttempted: true");
+      const setCookieB = resB.headers.get("set-cookie") ?? "";
+      assert.ok(setCookieB.includes(`${GITHUB_OAUTH_STATE_COOKIE}=${nextStateB}`), "chained redirect refreshes state cookie");
+
+      // Case C: Returning after install attempt with still 0 installations -> cancelled (no redirect loop)
+      const resC = await githubCallbackGET(
+        buildCallbackReq(`code=oauth_code_3&state=${encodeURIComponent(nextStateB)}`, nextStateB),
+      );
+      assert.equal(resC.status, 200);
+      const htmlC = await resC.text();
+      assert.ok(htmlC.includes('"status":"cancelled"'), "second 0-installation callback returns cancelled instead of looping");
+
+      // Case D: !code & setup_action=update with stored token syncs installations directly
+      githubInstallationsResponse = [sampleInstallation];
+      getTokenMode = "value";
+      storedAccessToken = "ghu_stored_token";
+      const stateD = signGithubOAuthState({ userId: "user_1", returnTo: "/settings", popup: true, installAttempted: true });
+      const resD = await githubCallbackGET(
+        buildCallbackReq(`setup_action=update&installation_id=190086586&state=${encodeURIComponent(stateD)}`, stateD),
+      );
+      assert.equal(resD.status, 200);
+      assert.ok((await resD.text()).includes('"status":"connected"'), "post-update sync connects using stored token");
+
+      // Case E: !code & setup_action=update with write permission fails closed with error (never silently bounces)
+      githubInstallationsResponse = [
+        { ...sampleInstallation, permissions: { contents: "write", metadata: "read" } },
+      ];
+      const resE = await githubCallbackGET(
+        buildCallbackReq(`setup_action=update&installation_id=190086586&state=${encodeURIComponent(stateD)}`, stateD),
+      );
+      assert.equal(resE.status, 200);
+      assert.ok((await resE.text()).includes('"status":"error"'), "write permission on post-install sync fails closed");
+
+      // Case F: !code & setup_action=install when encryption key is unset -> falls back cleanly to OAuth with installAttempted: true
+      getTokenMode = "missing-key";
+      const stateF = signGithubOAuthState({ userId: "user_1", returnTo: "/home", popup: true });
+      const resF = await githubCallbackGET(
+        buildCallbackReq(`setup_action=install&installation_id=190086586&state=${encodeURIComponent(stateF)}`, stateF),
+      );
+      assert.equal(resF.status, 307);
+      const locationF = resF.headers.get("location") ?? "";
+      assert.ok(
+        locationF.startsWith("https://github.com/login/oauth/authorize?"),
+        `expected OAuth fallback redirect, got: ${locationF}`,
+      );
+      assert.ok(!/[?&]scope=/.test(locationF), "OAuth fallback redirect must not include scope=");
+      const nextStateF = new URL(locationF).searchParams.get("state") ?? "";
+      const decodedNextF = verifyGithubOAuthState(nextStateF);
+      assert.ok(decodedNextF && decodedNextF.installAttempted === true, "OAuth fallback state marks installAttempted: true");
+    } finally {
+      console.warn = originalWarn;
+      console.error = originalError;
       globalThis.fetch = originalFetch;
       for (const key of envKeys) {
         if (savedEnv[key] === undefined) delete process.env[key];

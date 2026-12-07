@@ -132,6 +132,8 @@ assert.equal(urlHint.filter((r) => r.looksLikeYourApp).length, 1);
 
 assert.deepEqual(listAppRoots(["package.json", "next.config.ts", "apps/web/package.json", "apps/web/next.config.mjs", "apps/docs/package.json", "apps/docs/vite.config.ts", "packages/ui/package.json"]), ["", "apps/docs", "apps/web"]);
 assert.deepEqual(listAppRoots(["package.json", "src/index.ts"]), [""]);
+assert.deepEqual(listAppRoots(["index.html", "examples/demo/package.json", "examples/demo/index.html"]), ["", "examples/demo"], "root HTML site counts as a candidate alongside nested demo");
+assert.deepEqual(listAppRoots(["dist/package.json", "dist/index.html", "build/package.json", "build/index.html", "node_modules/pkg/package.json", "node_modules/pkg/index.html"]), [], "blocked build/vendor directories never qualify as app roots");
 
 assert.equal(repoInputError("not_found_signed_out").action, "connect_github");
 assert.match(repoInputError("not_found_signed_out").message, /Connect GitHub to open private repos/);
@@ -713,14 +715,30 @@ async function proveProjectPayload() {
   try {
     const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
     const { getFunctionName } = await import("convex/server");
+    const { convexToJson } = await import("convex/values");
+    const { sanitizeConvexValue, serializeDtcgForConvex } = await import("../lib/convex/sanitize-value");
+    // Verify Convex wire sanitizer preserves safe objects by reference, strips reserved "$" / non-ASCII keys without renaming safe siblings, and round-trips W3C DTCG JSON.
+    const cleanObj = { primary: "#111", nested: [{ ok: true }] };
+    assert.equal(sanitizeConvexValue(cleanObj), cleanObj, "already-safe objects preserve identity");
+    const dirtyObj = sanitizeConvexValue({ $type: "color", _type: "keep-me", "café": "#fff" } as Record<string, unknown>);
+    assert.equal(dirtyObj._type, "keep-me", "safe sibling key is never renamed by a dirty key");
+    assert.equal(dirtyObj._type_2, "color", "colliding dirty key is deduplicated cleanly");
+    assert.equal(dirtyObj.caf_, "#fff", "non-ASCII key is normalized to printable ASCII");
+    convexToJson(dirtyObj as never);
+    const dtcgStr = serializeDtcgForConvex(fixtureAnalysis.dtcg);
+    assert.equal(typeof dtcgStr, "string", "DTCG payload is serialized as a JSON string for Convex");
+    assert.equal((JSON.parse(dtcgStr!) as { color: Record<string, { $type: string }> }).color.accent?.$type, "color");
+
     // The bootstrap seeds a starter canvas document (revision 1, no references), as convex/githubRepos does.
     let remoteDoc: { revision: number; state: string; lastSavedAt: number; updatedAt: number } | null = null;
     const convex = {
       query: async (ref: unknown, args: Record<string, unknown>) => {
+        convexToJson(args as never);
         calls.push({ name: getFunctionName(ref as never), args });
         return remoteDoc;
       },
       mutation: async (ref: unknown, args: Record<string, unknown>) => {
+        convexToJson(args as never);
         const name = getFunctionName(ref as never);
         calls.push({ name, args });
         if (name === "projects:upsertBySlug") return "proj_convex_1";
@@ -903,7 +921,97 @@ async function proveAnalyzeResponse() {
   } finally {
     gh.restore();
   }
-  console.log("analyze-repo: roots only before the choice (2 calls), frugal lookup after the files, homepage reused");
+
+  // 4. Single nested app root (e.g. gallery/ with no root package.json): auto-resolved without asking, reads files inside gallery/.
+  const realFetch = globalThis.fetch;
+  const nestedTree = [
+    "README.md",
+    "gallery/package.json",
+    "gallery/index.html",
+    "gallery/vite.config.ts",
+    "gallery/src/index.css",
+    "gallery/src/App.tsx",
+  ];
+  const nestedContents: Record<string, string> = {
+    "gallery/package.json": JSON.stringify({ name: "litt-gallery", dependencies: { react: "19.0.0", vite: "6.0.0" } }),
+    "gallery/index.html": "<!doctype html><html><body><div id='root'></div></body></html>",
+    "gallery/vite.config.ts": "export default {};",
+    "gallery/src/index.css": ":root { --background: #fafafa; --accent: #4b57db; }",
+    "gallery/src/App.tsx": "export function App() { return <main>Gallery</main>; }",
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+    if (url === "https://api.github.com/repos/acme/nested") return json({ default_branch: "main", homepage: null });
+    if (url.includes("/git/trees/")) return json({ sha: "nest123", tree: nestedTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 120 })) });
+    if (url.includes("/git/blobs/")) {
+      const p = decodeURIComponent(url.split("/git/blobs/")[1]!).replace(/^sha-/, "");
+      return json({ content: Buffer.from(nestedContents[p] ?? "").toString("base64"), encoding: "base64" });
+    }
+    if (url.includes("/deployments")) return json([]);
+    return json({ message: "not found" }, 404);
+  }) as typeof fetch;
+  try {
+    const { status, data } = await post({ mode: "github-public", repo: "acme/nested" });
+    assert.equal(status, 200, `nested app 200 (got ${status}: ${data.error ?? ""})`);
+    assert.deepEqual(data.appRoots, ["gallery"]);
+    const nestedAnalysis = data.analysis as {
+      linkedRepo: { rootPath?: string };
+      stats: { scannedFileCount: number };
+      routes: Array<{ path: string }>;
+    } | null;
+    assert.ok(nestedAnalysis, "single nested app is analyzed immediately without asking");
+    assert.equal(nestedAnalysis!.linkedRepo.rootPath, "gallery", "linkedRepo remembers the auto-detected subfolder");
+    assert.ok(nestedAnalysis!.stats.scannedFileCount >= 3, `reads files inside gallery/ (got ${nestedAnalysis!.stats.scannedFileCount})`);
+    assert.ok(nestedAnalysis!.routes.some((r) => r.path === "/"), "discovers Vite index.html route inside gallery/");
+
+    // 5. Codex P2 repro: root index.html (no root package.json) + nested examples/demo -> prompts user to choose instead of silently importing demo.
+    const rootHtmlTree = ["index.html", "style.css", "examples/demo/package.json", "examples/demo/index.html"];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+      if (url === "https://api.github.com/repos/acme/root-html-demo") return json({ default_branch: "main", homepage: null });
+      if (url.includes("/git/trees/")) return json({ sha: "rhd123", tree: rootHtmlTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 80 })) });
+      return json({ message: "not found" }, 404);
+    }) as typeof fetch;
+    const rootHtmlRes = await post({ mode: "github-public", repo: "acme/root-html-demo" });
+    assert.equal(rootHtmlRes.status, 200);
+    assert.equal(rootHtmlRes.data.analysis, null, "root HTML site + nested demo asks the user to choose");
+    assert.deepEqual(rootHtmlRes.data.appRoots, ["", "examples/demo"]);
+
+    // 6. Codex P2 repro: checked-in dist/ with package.json + index.html is excluded so auto-detect never selects an unreadable dir.
+    const distTree = ["style.css", "dist/package.json", "dist/index.html"];
+    const distContents: Record<string, string> = {
+      "style.css": ":root { --accent: #4b57db; }",
+      "dist/package.json": JSON.stringify({ name: "built-output" }),
+      "dist/index.html": "<!doctype html><html></html>",
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+      if (url === "https://api.github.com/repos/acme/with-dist") return json({ default_branch: "main", homepage: null });
+      if (url.includes("/git/trees/")) return json({ sha: "dist123", tree: distTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 80 })) });
+      if (url.includes("/git/blobs/")) {
+        const p = decodeURIComponent(url.split("/git/blobs/")[1]!).replace(/^sha-/, "");
+        return json({ content: Buffer.from(distContents[p] ?? "").toString("base64"), encoding: "base64" });
+      }
+      if (url.includes("/deployments")) return json([]);
+      return json({ message: "not found" }, 404);
+    }) as typeof fetch;
+    const distRes = await post({ mode: "github-public", repo: "acme/with-dist" });
+    assert.equal(distRes.status, 200);
+    assert.deepEqual(distRes.data.appRoots, [], "dist/ is never reported as an app root");
+    const distAnalysis = distRes.data.analysis as {
+      linkedRepo: { rootPath?: string };
+      stats: { scannedFileCount: number };
+    } | null;
+    assert.ok(distAnalysis, "repo with checked-in dist/ still analyzes root files");
+    assert.equal(distAnalysis!.linkedRepo.rootPath, undefined, "dist/ is never saved as linkedRepo.rootPath");
+    assert.equal(distAnalysis!.stats.scannedFileCount, 1, "root style.css is read instead of 0 files under blocked dist/");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  console.log("analyze-repo: roots only before the choice (2 calls), frugal lookup after the files, homepage reused, single nested app auto-detected");
 }
 
 // Installed repos: files with a contents token, the deployed-site lookup with a second token minted

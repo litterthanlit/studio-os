@@ -8,6 +8,7 @@
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { createAgentConvexClient, type AgentConvexAuth } from "@/lib/agent/convex-agent-client";
+import { sanitizeConvexValue, serializeDtcgForConvex } from "@/lib/convex/sanitize-value";
 import type { DesignBrief, DesignMemorySnapshot, Preference, Provenance, TasteLayerKind } from "./types";
 
 type Variant = "owner" | "agent" | "userAgent";
@@ -72,7 +73,14 @@ export function createDesignMemoryClient(auth: AgentConvexAuth): DesignMemoryCli
     getSnapshot: (projectId) => call(auth, "query", "getSnapshot", { projectId: pid(projectId) }),
     saveBrief: (projectId, brief) => call(auth, "mutation", "saveBrief", { projectId: pid(projectId), brief }),
     saveTasteLayer: (projectId, layer) => call(auth, "mutation", "saveTasteLayer", { projectId: pid(projectId), ...layer }),
-    saveTokenSet: (projectId, set) => call(auth, "mutation", "saveTokenSet", { projectId: pid(projectId), ...set }),
+    saveTokenSet: (projectId, set) =>
+      call(auth, "mutation", "saveTokenSet", {
+        projectId: pid(projectId),
+        ...(set.name !== undefined ? { name: set.name } : {}),
+        tokens: sanitizeConvexValue(set.tokens),
+        ...(set.dtcg !== undefined ? { dtcg: serializeDtcgForConvex(set.dtcg) } : {}),
+        ...(set.modes !== undefined ? { modes: sanitizeConvexValue(set.modes) } : {}),
+      }),
     getReferenceAnalysis: (projectId, key) => call(auth, "query", "getReferenceAnalysis", { projectId: pid(projectId), ...key }),
     saveReferenceAnalysis: (projectId, analysis) =>
       call(auth, "mutation", "saveReferenceAnalysis", { projectId: pid(projectId), ...analysis }),

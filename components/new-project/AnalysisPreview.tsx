@@ -2,8 +2,8 @@ import type { RepoAnalysisResult, RepoFramework } from "@/lib/repo/repo-types";
 import { isSafeVariableColor } from "@/lib/canvas/design-variables";
 import { storeSwatches } from "@/lib/repo/setup-steps";
 
-const KICKER = "mono-kicker text-text-muted";
-const CARD = "flex flex-col rounded-[6px] border-[0.5px] border-border-subtle bg-surface p-3.5";
+const KICKER = "text-[13px] font-medium text-shell-text";
+const CARD = "flex flex-col rounded-panel bg-shell-input p-3.5";
 
 const FRAMEWORK_LABELS: Record<RepoFramework, string> = {
   "nextjs-app": "Next.js App",
@@ -19,7 +19,7 @@ function SwatchRow({ label, colors }: { label: string; colors: string[] }) {
   return (
     <div className="flex gap-1" role="img" aria-label={`${label} colors: ${colors.join(", ")}`}>
       {colors.map((value) => (
-        <span key={value} title={value} className="h-7 flex-1 rounded-[2px] border border-border" style={{ backgroundColor: value }} />
+        <span key={value} title={value} className="h-7 flex-1 rounded-[4px] border border-shell-hairline" style={{ backgroundColor: value }} />
       ))}
     </div>
   );
@@ -46,25 +46,25 @@ export function AnalysisPreview({ analysis }: { analysis: RepoAnalysisResult }) 
     <>
       <ul className="flex flex-wrap gap-1.5" aria-label="Stack">
         {chips.map((chip) => (
-          <li key={chip} className="rounded-[4px] border border-border bg-surface px-2 py-1 text-[12px] font-medium">
+          <li key={chip} className="rounded-[6px] bg-shell-input px-2 py-1 text-[12px] font-medium text-shell-text">
             {chip}
           </li>
         ))}
       </ul>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className={`${CARD} gap-2.5`}>
-          <span className={KICKER}>{swatches.dark.length > 0 ? "Colors · light / dark" : "Colors"}</span>
+          <span className={KICKER}>{swatches.dark.length > 0 ? "Colors, light and dark" : "Colors"}</span>
           <SwatchRow label="Light" colors={light} />
           <SwatchRow label="Dark" colors={swatches.dark} />
         </div>
         <div className={`${CARD} gap-2`}>
-          <span className={KICKER}>Type</span>
+          <span className={KICKER}>Typography</span>
           {fonts.length > 0 ? (
             fonts.map((font, i) => (
               <span key={font.family} className={i === 0 ? "text-[16px] font-medium" : "text-[14px]"}>
                 {font.family}
                 {font.weights.length > 0 ? (
-                  <span className="font-mono text-[12px] font-normal text-text-muted"> · {font.weights.slice(0, 4).join(" ")}</span>
+                  <span className="text-[13px] font-normal text-shell-secondary"> · {font.weights.slice(0, 4).join(" ")}</span>
                 ) : null}
               </span>
             ))

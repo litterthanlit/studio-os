@@ -354,7 +354,7 @@ function NewProjectModalInner({
         </button>
       </header>
 
-      <div className="flex flex-1 flex-col items-center justify-center gap-6 px-4 pb-10 pt-2 sm:pb-16" onClick={closeOnBackdrop}>
+      <div className={cn("flex flex-1 flex-col items-center justify-center gap-6 px-4 pt-2", wide ? "pb-6 md:pb-28" : "pb-10 sm:pb-16")} onClick={closeOnBackdrop}>
         <div
           className={cn(
             "w-full rounded-sheet bg-shell-surface shadow-shell-panel",
@@ -385,6 +385,9 @@ function NewProjectModalInner({
                   {setupError ? "That didn’t work." : setup.phase === "choose" ? "Which app?" : `Reading ${setupLabel.split("/").pop()}`}
                 </h2>
               }
+              repoLabel={setupLabel}
+              repoHost={target?.kind === "folder" ? null : "github.com/"}
+              onCancel={backToRepos}
               phase={setup.phase}
               state={setup.state}
               analysis={setup.analysis}

@@ -26,6 +26,12 @@ import type { ColorPickerTokenOption } from "../ColorPickerPopover";
 import { TokenBindPopover, type NumericTokenOption } from "./TokenBindPopover";
 import { formatPaint, isEmptyPaint, parsePaint, withAlpha } from "./layer-paint";
 import { LayoutSection } from "./LayoutSection";
+import { ConstraintsControl } from "./ConstraintsControl";
+import {
+  DEFAULT_NODE_CONSTRAINTS,
+  isDefaultConstraints,
+  type NodeConstraints,
+} from "@/lib/canvas/constraints";
 import { changedOnly } from "@/lib/canvas/alignment-grid";
 import {
   FORBIDDEN_FIELD_TITLE,
@@ -956,6 +962,18 @@ export function DesignNodeInspector({
       x: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).x),
       y: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).y),
       zIndex: compareProperty(nodes, (n) => resolveEffectiveStyle(n, breakpoint).zIndex),
+      constraints: compareProperty(
+        nodes,
+        (n) => resolveEffectiveStyle(n, breakpoint).constraints ?? DEFAULT_NODE_CONSTRAINTS
+      ),
+      constraintsHorizontal: compareProperty(
+        nodes,
+        (n) => (resolveEffectiveStyle(n, breakpoint).constraints ?? DEFAULT_NODE_CONSTRAINTS).horizontal
+      ),
+      constraintsVertical: compareProperty(
+        nodes,
+        (n) => (resolveEffectiveStyle(n, breakpoint).constraints ?? DEFAULT_NODE_CONSTRAINTS).vertical
+      ),
     };
   }, [nodes, isMultiSelect, breakpoint, editingState]);
 
@@ -1019,6 +1037,8 @@ export function DesignNodeInspector({
 
   const isForbiddenField = (field: string) =>
     isInsideInstance && !ALLOWED_STYLE_FIELDS.has(field);
+  const instanceFieldReason = (field: string) =>
+    isForbiddenField(field) ? FORBIDDEN_FIELD_TITLE : undefined;
 
   // The master node an instance child's override sits on.
   const instanceMasterStyle = React.useMemo<DesignNodeStyle | null>(() => {
@@ -2522,7 +2542,7 @@ export function DesignNodeInspector({
       );
     } else {
       applyImmediate(
-        { position: "relative", x: undefined, y: undefined, zIndex: undefined },
+        { position: "relative", x: undefined, y: undefined, zIndex: undefined, constraints: undefined },
         "Switched to flow"
       );
     }
@@ -2603,6 +2623,7 @@ export function DesignNodeInspector({
     effectiveStyle.minWidth != null ||
     effectiveStyle.minHeight != null ||
     effectiveStyle.maxWidth != null ||
+    effectiveStyle.maxHeight != null ||
     effectiveStyle.aspectRatio != null;
   const showSizeExtras = sizeExtrasOpen || sizeExtrasSet;
 
@@ -4112,20 +4133,73 @@ export function DesignNodeInspector({
             )}
 
             {!isCanvasRoot && isBreakout && (
-              <div className="grid grid-cols-3 gap-1.5">
-                <InspectorGlyphNumberField
-                  leading="Z"
-                  label="Z-index"
-                  value={effectiveStyle.zIndex ?? 1}
-                  placeholder="1"
-                  min={0}
-                  hasOverride={hasOverride("zIndex")}
-                  onResetOverride={() => resetOverride("zIndex")}
-                  disabled={isForbiddenField("zIndex")}
-                  onChange={(e) => updateStyle({ zIndex: Number(e.target.value) || undefined })}
-                  onBlur={() => history.flush()}
+              <>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <InspectorGlyphNumberField
+                    leading="Z"
+                    label="Z-index"
+                    value={effectiveStyle.zIndex ?? 1}
+                    placeholder="1"
+                    min={0}
+                    hasOverride={hasOverride("zIndex")}
+                    onResetOverride={() => resetOverride("zIndex")}
+                    disabled={isForbiddenField("zIndex")}
+                    onChange={(e) => updateStyle({ zIndex: Number(e.target.value) || undefined })}
+                    onBlur={() => history.flush()}
+                  />
+                </div>
+                <ConstraintsControl
+                  value={effectiveStyle.constraints ?? DEFAULT_NODE_CONSTRAINTS}
+                  mixed={isMultiSelect && comparisons?.constraints?.status === "mixed"}
+                  mixedHorizontal={isMultiSelect && comparisons?.constraintsHorizontal?.status === "mixed"}
+                  mixedVertical={isMultiSelect && comparisons?.constraintsVertical?.status === "mixed"}
+                  disabled={isForbiddenField("constraints")}
+                  disabledReason={instanceFieldReason("constraints")}
+                  hasOverride={hasOverride("constraints")}
+                  onResetOverride={() => resetOverride("constraints")}
+                  onChange={(partial) => {
+                    if (!isMultiSelect) {
+                      const cur = effectiveStyle.constraints ?? DEFAULT_NODE_CONSTRAINTS;
+                      const next: NodeConstraints = {
+                        horizontal: partial.horizontal ?? cur.horizontal,
+                        vertical: partial.vertical ?? cur.vertical,
+                      };
+                      applyImmediate(
+                        { constraints: isDefaultConstraints(next) ? undefined : next },
+                        "Changed constraints"
+                      );
+                      return;
+                    }
+                    const writes = nodes
+                      .map((node) => {
+                        const cur =
+                          resolveEffectiveStyle(node, breakpoint).constraints ??
+                          DEFAULT_NODE_CONSTRAINTS;
+                        const next: NodeConstraints = {
+                          horizontal: partial.horizontal ?? cur.horizontal,
+                          vertical: partial.vertical ?? cur.vertical,
+                        };
+                        if (next.horizontal === cur.horizontal && next.vertical === cur.vertical) {
+                          return null;
+                        }
+                        const rawPatch: Partial<DesignNodeStyle> = {
+                          constraints: isDefaultConstraints(next) ? undefined : next,
+                        };
+                        const allowed = allowedPatch(rawPatch);
+                        if (!allowed || !writeChanges(allowed, node)) return null;
+                        return { node, patch: allowed };
+                      })
+                      .filter(
+                        (w): w is { node: DesignNode; patch: Partial<DesignNodeStyle> } =>
+                          w !== null
+                      );
+                    if (writes.length === 0) return;
+                    history.flush();
+                    dispatch({ type: "PUSH_HISTORY", description: "Changed constraints" });
+                    for (const { node, patch } of writes) writeNodeStyle(node, patch);
+                  }}
                 />
-              </div>
+              </>
             )}
           </div>
         </InspectorDrawerSection>
@@ -4244,22 +4318,28 @@ export function DesignNodeInspector({
                 </div>
                 <InspectorSubLabel>Max</InspectorSubLabel>
                 <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5">
-                  <InspectorGlyphTextField
-                    leading="W"
-                    label="Max width"
-                    value={effectiveStyle.maxWidth != null ? String(effectiveStyle.maxWidth) : ""}
-                    placeholder="none"
-                    hasOverride={hasOverride("maxWidth")}
-                    onResetOverride={() => resetOverride("maxWidth")}
-                    onChange={(e) => updateStyle({ maxWidth: parseSizeLimit(e.target.value) })}
-                    onBlur={(e) => {
-                      const v = e.target.value;
-                      applyImmediate(
-                        { maxWidth: parseSizeLimit(v) },
-                        v === "" ? "Remove max width" : `Set max width ${v}`
-                      );
-                    }}
-                  />
+                  {(["maxWidth", "maxHeight"] as const).map((prop) => (
+                    <InspectorGlyphTextField
+                      key={prop}
+                      leading={prop === "maxWidth" ? "W" : "H"}
+                      label={prop === "maxWidth" ? "Max width" : "Max height"}
+                      value={effectiveStyle[prop] != null ? String(effectiveStyle[prop]) : ""}
+                      placeholder="none"
+                      disabled={isForbiddenField(prop)}
+                      disabledReason={instanceFieldReason(prop)}
+                      hasOverride={hasOverride(prop)}
+                      onResetOverride={() => resetOverride(prop)}
+                      onChange={(e) => updateStyle({ [prop]: parseSizeLimit(e.target.value) })}
+                      onBlur={(e) => {
+                        const v = e.target.value;
+                        const noun = prop === "maxWidth" ? "max width" : "max height";
+                        applyImmediate(
+                          { [prop]: parseSizeLimit(v) },
+                          v === "" ? `Remove ${noun}` : `Set ${noun} ${v}`
+                        );
+                      }}
+                    />
+                  ))}
                 </div>
                 <InspectorSubLabel>Aspect ratio</InspectorSubLabel>
                 <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_24px] gap-1.5">

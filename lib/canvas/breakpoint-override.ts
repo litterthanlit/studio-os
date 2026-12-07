@@ -92,6 +92,8 @@ export const OVERRIDE_CLEARED_VALUE: { [K in keyof DesignNodeStyle]?: DesignNode
   minWidth: 0,
   minHeight: 0,
   maxWidth: "none",
+  maxHeight: "none",
+  constraints: { horizontal: "left", vertical: "top" },
   aspectRatio: "auto",
   // The model's zIndex is a number: 0 is the closest to "auto" (same paint order in flow).
   zIndex: 0,

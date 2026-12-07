@@ -240,6 +240,7 @@ export function designStyleToCSS(
   if (style.maxWidth != null) {
     css.maxWidth = typeof style.maxWidth === "number" ? style.maxWidth : style.maxWidth;
   }
+  if (style.maxHeight != null) css.maxHeight = style.maxHeight;
   if (style.minWidth != null) {
     css.minWidth = typeof style.minWidth === "number" ? style.minWidth : style.minWidth;
   }

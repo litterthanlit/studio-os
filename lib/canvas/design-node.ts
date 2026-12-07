@@ -19,6 +19,12 @@ import {
   type InteractionStyleOverride,
 } from "./interaction-states";
 
+import type {
+  HorizontalConstraint,
+  VerticalConstraint,
+  NodeConstraints,
+} from "./constraints";
+
 export type { BindableStyleKey, TokenBindings, ShaderColorSlot, ShaderFillValue, ShaderPresetId };
 export type {
   EditorInteractionState,
@@ -26,6 +32,7 @@ export type {
   InteractionStatesMap,
   InteractionStyleOverride,
 };
+export type { HorizontalConstraint, VerticalConstraint, NodeConstraints };
 
 export type { TextSpan } from "./rich-text";
 
@@ -300,6 +307,7 @@ export type DesignNodeStyle = {
   y?: number;           // top offset — only when absolute
   width?: number | "hug" | "fill";
   height?: number | "hug" | "fill";
+  constraints?: NodeConstraints;
   zIndex?: number;
   overflow?: "visible" | "hidden";
   transform?: TransformValue;
@@ -371,6 +379,7 @@ export type DesignNodeStyle = {
   effects?: EffectEntry[];   // Ordered Figma-like effects stack
   objectFit?: "cover" | "contain" | "fill";
   maxWidth?: number | string; // number=px, string=CSS value
+  maxHeight?: number | string;
   minWidth?: number | string;
   minHeight?: number | string;
   blendMode?: "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten" | "color-dodge" | "color-burn" | "hard-light" | "soft-light" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity";
@@ -466,6 +475,7 @@ export function cloneDesignNodeWithIdMap(
       style: {
         ...n.style,
         padding: n.style.padding ? { ...n.style.padding } : undefined,
+        ...(n.style.constraints ? { constraints: { ...n.style.constraints } } : {}),
         ...(n.style.gradient ? { gradient: cloneGradientValue(n.style.gradient) } : {}),
         ...(n.style.textGradient ? { textGradient: cloneGradientValue(n.style.textGradient) } : {}),
         ...(n.style.shader !== undefined ? { shader: cloneShaderFillValue(n.style.shader) } : {}),
@@ -490,6 +500,7 @@ export function cloneDesignNodeWithIdMap(
               style
                 ? {
                     ...style,
+                    ...(style.constraints ? { constraints: { ...style.constraints } } : {}),
                     ...(style.gradient ? { gradient: cloneGradientValue(style.gradient) } : {}),
                     ...(style.textGradient
                       ? { textGradient: cloneGradientValue(style.textGradient) }

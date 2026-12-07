@@ -497,6 +497,15 @@ function cssToTailwindAndInline(
   if (typeof inline.maxWidth === "number") {
     emit("maxWidth", spacingClass("max-w", inline.maxWidth, responsivePrefix));
     delete inline.maxWidth;
+  } else if (inline.maxWidth === "none") {
+    take("maxWidth", "max-w-none");
+  }
+
+  if (typeof inline.maxHeight === "number") {
+    emit("maxHeight", spacingClass("max-h", inline.maxHeight, responsivePrefix));
+    delete inline.maxHeight;
+  } else if (inline.maxHeight === "none") {
+    take("maxHeight", "max-h-none");
   }
 
   if (typeof inline.zIndex === "number" && inline.zIndex >= 0 && inline.zIndex <= 50) {

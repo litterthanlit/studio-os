@@ -141,6 +141,21 @@ export function withoutBorder(style: CSSProperties): CSSProperties {
   return rest;
 }
 
+const NON_CAP_MAX_KEYWORDS = new Set(["none", "auto", "initial", "inherit", "unset", "revert"]);
+
+/**
+ * True when a `maxWidth`/`maxHeight` value defines an active, non-percentage cap
+ * that can be mirrored onto a growing child's flex wrapper without squaring percentages.
+ */
+function hasActiveMaxLimit(v: number | string | undefined): v is number | string {
+  if (typeof v === "number") return Number.isFinite(v) && v >= 0;
+  if (typeof v === "string") {
+    const lower = v.trim().toLowerCase();
+    return lower.length > 0 && !NON_CAP_MAX_KEYWORDS.has(lower) && !lower.includes("%");
+  }
+  return false;
+}
+
 /**
  * Style of the wrapper element every child of a frame sits in. The wrapper, not the child, is
  * the flex item of the parent. A child that should grow needs a wrapper that grows, and the
@@ -164,8 +179,13 @@ export function childWrapperStyle(parent: DesignNode, child: DesignNode, overCov
     style.flexGrow = grow;
     style.display = "flex";
     style.flexDirection = direction;
-    // A width cap on the child must cap the wrapper too, or the wrapper keeps space the child cannot use.
-    if (direction === "row" && typeof child.style.maxWidth === "number") style.maxWidth = child.style.maxWidth;
+    // A width/height cap on the child must cap the wrapper too, or the wrapper keeps space the child cannot use.
+    if (direction === "row" && hasActiveMaxLimit(child.style.maxWidth)) {
+      style.maxWidth = typeof child.style.maxWidth === "string" ? child.style.maxWidth.trim() : child.style.maxWidth;
+    }
+    if (direction === "column" && hasActiveMaxLimit(child.style.maxHeight)) {
+      style.maxHeight = typeof child.style.maxHeight === "string" ? child.style.maxHeight.trim() : child.style.maxHeight;
+    }
   }
   return style;
 }

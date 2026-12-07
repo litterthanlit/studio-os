@@ -145,6 +145,7 @@ const COMMON_STYLE_PROPERTIES: StylePropertyKey[] = [
   "height",
   "zIndex",
   "overflow",
+  "constraints",
 
   // Layout
   "display",
@@ -192,6 +193,7 @@ const COMMON_STYLE_PROPERTIES: StylePropertyKey[] = [
   "blur",
   "objectFit",
   "maxWidth",
+  "maxHeight",
   "minWidth",
   "minHeight",
 ];

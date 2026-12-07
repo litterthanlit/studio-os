@@ -20,6 +20,7 @@ import {
   sanitizeInteractionStates,
   type InteractionStatesMap,
 } from "./interaction-states";
+import { sanitizeNodeConstraints } from "./constraints";
 
 const VALID_TYPES: Set<string> = new Set([
   "frame",
@@ -738,6 +739,33 @@ function normalizeStyle(
     }
   }
 
+  for (const dimKey of ["maxWidth", "maxHeight"] as const) {
+    if (dimKey in style && style[dimKey] !== undefined) {
+      const val = style[dimKey];
+      if (typeof val === "number") {
+        if (!Number.isFinite(val) || val < 0) delete style[dimKey];
+      } else if (typeof val === "string") {
+        const trimmed = val.trim();
+        if (!trimmed || UNSAFE_CSS_VALUE.test(trimmed)) {
+          delete style[dimKey];
+        } else {
+          style[dimKey] = trimmed;
+        }
+      } else {
+        delete style[dimKey];
+      }
+    }
+  }
+
+  if ("constraints" in style && style.constraints !== undefined) {
+    const cleanConstraints = sanitizeNodeConstraints(style.constraints);
+    if (cleanConstraints) {
+      style.constraints = cleanConstraints;
+    } else {
+      delete style.constraints;
+    }
+  }
+
   sanitizeMotionFields(style, options?.isOverride);
   return style;
 }
@@ -1059,13 +1087,39 @@ export function sanitizeUserStyle(
       key === "gradient" ||
       key === "textGradient" ||
       key === "shader" ||
-      key === "states"
+      key === "states" ||
+      key === "constraints"
     ) {
       continue;
     }
     if (typeof value === "string" && /(?:url\(|expression\(|javascript:)/i.test(value)) {
       console.warn(`[VALIDATOR] Sanitized XSS attempt in ${key}`);
       delete (sanitized as Record<string, unknown>)[key];
+    }
+  }
+  for (const dimKey of ["maxWidth", "maxHeight"] as const) {
+    if (dimKey in sanitized && sanitized[dimKey] !== undefined) {
+      const val = sanitized[dimKey];
+      if (typeof val === "number") {
+        if (!Number.isFinite(val) || val < 0) delete sanitized[dimKey];
+      } else if (typeof val === "string") {
+        const trimmed = val.trim();
+        if (!trimmed || UNSAFE_CSS_VALUE.test(trimmed)) {
+          delete sanitized[dimKey];
+        } else {
+          sanitized[dimKey] = trimmed;
+        }
+      } else {
+        delete sanitized[dimKey];
+      }
+    }
+  }
+  if ("constraints" in sanitized && sanitized.constraints !== undefined) {
+    const cleanConstraints = sanitizeNodeConstraints(sanitized.constraints);
+    if (cleanConstraints) {
+      sanitized.constraints = cleanConstraints;
+    } else {
+      delete sanitized.constraints;
     }
   }
   if ("padding" in sanitized && sanitized.padding !== undefined) {

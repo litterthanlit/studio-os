@@ -60,6 +60,7 @@ import type {
   TextItem,
 } from "@/lib/canvas/unified-canvas-state";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
+import { getCanvasItemDisplayBounds } from "@/lib/canvas/multi-select-helpers";
 import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
 import { STUDIO_INSPECTOR_ROOT_PROPS } from "../hooks/canvas-keyboard-scope";
 import type { PageNode } from "@/lib/canvas/compose";
@@ -676,6 +677,66 @@ function ArtboardInspector({
 }
 
 
+function getCanvasItemDisplayName(item: CanvasItem): string {
+  if ("name" in item && item.name) return item.name;
+  if (item.kind === "reference" && item.title) return item.title;
+  return formatNodeType(item.kind);
+}
+
+function MultiItemSelectionList({ items }: { items: CanvasItem[] }) {
+  const { state, dispatch } = useCanvas();
+  const activeBreakpoint = state.activeBreakpoint ?? "desktop";
+
+  return (
+    <div className="space-y-2 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="mono-kicker text-[10.5px] tracking-[0.1em] text-[var(--text-muted)]">
+          Selected items
+        </span>
+        <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
+          {items.length}
+        </span>
+      </div>
+      <ul
+        aria-label="Selected canvas items"
+        className="max-h-56 space-y-1 overflow-y-auto"
+      >
+        {items.map((item) => {
+          const Icon = getSelectionSummaryIcon(item.kind, undefined, item);
+          const name = getCanvasItemDisplayName(item);
+          const bounds = getCanvasItemDisplayBounds(item, activeBreakpoint);
+          return (
+            <li key={item.id}>
+              <button
+                type="button"
+                onClick={() => dispatch({ type: "SELECT_ITEM", itemId: item.id })}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5 text-left transition-colors hover:border-[var(--inspector-control-border)] hover:bg-[var(--inspector-surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <Icon
+                    size={12}
+                    strokeWidth={1.3}
+                    className="shrink-0 text-[var(--text-muted)]"
+                  />
+                  <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
+                    {name}
+                  </span>
+                </span>
+                <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                  {item.locked
+                    ? "Locked"
+                    : `${Math.round(bounds.width)} × ${Math.round(bounds.height)}`}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function formatNodeType(type: string): string {
@@ -739,18 +800,30 @@ export function InspectorPanelV3({
     return dedupeDocumentColors(colors);
   }, [items, projectTokens]);
 
-  const selectedItems = items.filter((item) =>
-    selection.selectedItemIds.includes(item.id)
+  const selectedItems = React.useMemo(
+    () => items.filter((item) => selection.selectedItemIds.includes(item.id)),
+    [items, selection.selectedItemIds]
   );
   const singleSelected: CanvasItem | null =
     selectedItems.length === 1 ? selectedItems[0] : null;
+  const activeNodeItem: CanvasItem | null = React.useMemo(() => {
+    if (singleSelected) return singleSelected;
+    if (
+      selectedItems.length === 0 &&
+      selection.selectedNodeIds.length > 0 &&
+      selection.activeItemId
+    ) {
+      return items.find((item) => item.id === selection.activeItemId) ?? null;
+    }
+    return null;
+  }, [singleSelected, selectedItems.length, selection.selectedNodeIds.length, selection.activeItemId, items]);
 
   // For canvas-level frame/text items, synthesize a minimal ArtboardItem so
   // DesignNodeInspector can handle them without any changes to that component.
   const activeArtboard: ArtboardItem | null = React.useMemo(() => {
-    if (singleSelected?.kind === "artboard") return singleSelected as ArtboardItem;
-    if (singleSelected?.kind === "frame" || singleSelected?.kind === "text") {
-      const item = singleSelected as FrameItem | TextItem;
+    if (activeNodeItem?.kind === "artboard") return activeNodeItem as ArtboardItem;
+    if (activeNodeItem?.kind === "frame" || activeNodeItem?.kind === "text") {
+      const item = activeNodeItem as FrameItem | TextItem;
       const designNode = canvasItemToDesignNode(item);
       return {
         id: item.id,
@@ -769,7 +842,7 @@ export function InspectorPanelV3({
       } as ArtboardItem;
     }
     return null;
-  }, [singleSelected]);
+  }, [activeNodeItem]);
 
   const isV6Tree = activeArtboard ? isDesignNodeTree(activeArtboard.pageTree) : false;
 
@@ -988,6 +1061,16 @@ export function InspectorPanelV3({
       };
     }
 
+    if (selectedItems.length > 1) {
+      return {
+        title: `${selectedItems.length} items`,
+        meta: "CANVAS SELECTION",
+        icon: IconGrid4,
+        canRefine: false,
+        onRename: undefined,
+      };
+    }
+
     return null;
   }, [
     activeArtboard,
@@ -996,6 +1079,7 @@ export function InspectorPanelV3({
     isBlankCanvasFrame,
     isCanvasRootItem,
     selectedDesignNodes,
+    selectedItems.length,
     selectedNode,
     singleSelected,
   ]);
@@ -1072,6 +1156,13 @@ export function InspectorPanelV3({
   } else if (singleSelected?.kind === "artboard") {
     inspectorContent = (
       <ArtboardInspector item={singleSelected} />
+    );
+  } else if (selectedItems.length > 1) {
+    inspectorContent = (
+      <>
+        <MultiSelectActionBar />
+        <MultiItemSelectionList items={selectedItems} />
+      </>
     );
   } else {
     inspectorContent = (

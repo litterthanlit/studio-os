@@ -623,6 +623,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
         {/* Template fallback badge */}
         {isTemplateFallback && !isGenerating && (
           <div
+            data-editor-overlay="true"
             className="absolute top-0 left-0 z-10 px-1.5 py-0.5"
             style={templateBadgeStyle}
           >

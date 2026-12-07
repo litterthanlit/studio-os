@@ -1549,6 +1549,155 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
     // Errors use onboarding's copy.
     globalThis.fetch = (async () => new Response(JSON.stringify({ error: "nope" }), { status: 401 })) as typeof fetch;
     await assert.rejects(resyncProject(project, { convex: null }), (err: Error) => err.message === analyzeRepoError(401, { publicRepo: false, githubConnected: true, githubConfigured: true })!.message);
+
+    // Stale installationId 403 self-healing: re-lookup via /api/integrations/github/repos, retry with new installationId, and persist in Convex + localStorage.
+    const healBodies: Array<Record<string, unknown>> = [];
+    let repoLookupCalls = 0;
+    const healedAnalysis = {
+      ...nextAnalysis,
+      linkedRepo: { ...nextAnalysis.linkedRepo, installationId: 99, githubRepoId: 777, lastSyncedRef: "healed99" },
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/projects/analyze-repo") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        healBodies.push(body);
+        if (body.mode === "github" && body.installationId === 42) {
+          return new Response(JSON.stringify({ error: "GitHub installation not found for current user" }), { status: 403 });
+        }
+        if (body.mode === "github" && body.installationId === 99) {
+          return new Response(JSON.stringify({ analysis: healedAnalysis, appRoots: [], previewUrl: null }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+      }
+      if (url === "/api/integrations/github/repos") {
+        repoLookupCalls += 1;
+        return new Response(
+          JSON.stringify({
+            repos: [
+              { id: 777, installationId: 99, fullName: "acme/design-app", name: "design-app", owner: "acme", private: true, defaultBranch: "main" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    const healConvexCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const healConvex = {
+      query: async (ref: unknown, args: Record<string, unknown>) => {
+        healConvexCalls.push({ name: getFunctionName(ref as never), args });
+        return { revision: 3, state: JSON.stringify({ ...fx.canvas }), lastSavedAt: 1, updatedAt: 1 };
+      },
+      mutation: async (ref: unknown, args: Record<string, unknown>) => {
+        const name = getFunctionName(ref as never);
+        healConvexCalls.push({ name, args });
+        return name === "projects:saveCanvas" ? { id: "doc_h", revision: 4, unchanged: false } : { ok: true };
+      },
+    };
+    const staleProject = {
+      id: projectId,
+      convexProjectId: "proj_convex_heal",
+      linkedRepo: { ...fixtureAnalysis.linkedRepo, installationId: 42, githubRepoId: 7 },
+    };
+    assert.equal(
+      await resyncProject(staleProject, { convex: healConvex as never, github: { connected: true, configured: true } }),
+      "applied",
+      "Re-sync self-heals when stored installationId 403s and a fresh installationId exists",
+    );
+    assert.equal(repoLookupCalls, 1, "re-looked up current installations after 403");
+    assert.equal(healBodies.length, 2, "retried analyze-repo once with refreshed installationId");
+    assert.equal(healBodies[0]!.installationId, 42);
+    assert.equal(healBodies[1]!.installationId, 99);
+    const bootstrapCall = healConvexCalls.find((c) => c.name === "githubRepos:saveProjectRepoBootstrap");
+    assert.equal(
+      (bootstrapCall?.args.linkedRepo as { installationId?: number } | undefined)?.installationId,
+      99,
+      "refreshed installationId is persisted on Convex bootstrap save",
+    );
+    assert.equal(
+      getProjectById(projectId)!.linkedRepo!.installationId,
+      99,
+      "refreshed installationId is persisted locally",
+    );
+
+    // Stale installationId 403 -> unmatched in current installations -> public fallback succeeds & clears stale installationId.
+    const publicFallbackBodies: Array<Record<string, unknown>> = [];
+    const publicAnalysis = {
+      ...nextAnalysis,
+      linkedRepo: { ...fixtureAnalysis.linkedRepo, lastSyncedRef: "pub123" },
+    };
+    delete publicAnalysis.linkedRepo.installationId;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/projects/analyze-repo") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        publicFallbackBodies.push(body);
+        if (body.mode === "github") {
+          return new Response(JSON.stringify({ error: "GitHub installation not found for current user" }), { status: 403 });
+        }
+        if (body.mode === "github-public" && body.repo === "acme/design-app") {
+          return new Response(JSON.stringify({ analysis: publicAnalysis, appRoots: [], previewUrl: null }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+      }
+      if (url === "/api/integrations/github/repos") {
+        return new Response(JSON.stringify({ repos: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    healConvexCalls.length = 0;
+    assert.equal(
+      await resyncProject(staleProject, { convex: healConvex as never, github: { connected: true, configured: true } }),
+      "applied",
+      "Re-sync falls back to public mode when stored installationId 403s and repo is public",
+    );
+    assert.deepEqual(
+      publicFallbackBodies.map((b) => b.mode),
+      ["github", "github-public"],
+      "retried in github-public mode after 403 and empty installation match",
+    );
+    const publicBootstrap = healConvexCalls.find((c) => c.name === "githubRepos:saveProjectRepoBootstrap");
+    assert.equal(
+      (publicBootstrap?.args.linkedRepo as { installationId?: number } | undefined)?.installationId,
+      undefined,
+      "stale installationId cleared on Convex bootstrap save after public fallback",
+    );
+    assert.equal(
+      getProjectById(projectId)!.linkedRepo!.installationId,
+      undefined,
+      "stale installationId cleared locally after public fallback",
+    );
+
+    // Stale installationId 403 -> unmatched -> private repo 404s in public mode -> surfaces friendly no_access / adjust_access copy when connected.
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/projects/analyze-repo") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        if (body.mode === "github") {
+          return new Response(JSON.stringify({ error: "GitHub installation not found for current user" }), { status: 403 });
+        }
+        return new Response(JSON.stringify({ error: "Not found" }), { status: 404 });
+      }
+      if (url === "/api/integrations/github/repos") {
+        return new Response(JSON.stringify({ repos: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      resyncProject(staleProject, { convex: null, github: { connected: true, configured: true } }),
+      (err: Error & { action?: string }) =>
+        err.message === repoInputError("no_access").message && err.action === "adjust_access",
+      "unrecoverable private repo 403 preserves friendly adjust_access copy",
+    );
+    await assert.rejects(
+      resyncProject(staleProject, { convex: null, github: { connected: false, configured: true } }),
+      (err: Error & { action?: string }) => err.action === "connect_github",
+      "disconnected user whose private repo 403s is prompted to connect GitHub",
+    );
   } finally {
     globalThis.fetch = realFetch;
     if (!hadWindow) delete g.window;
@@ -1778,6 +1927,35 @@ async function proveCodexAuditFixes() {
   );
   assert.equal(skippedCalls, 0, "when GitHub is known disconnected, skip installation lookup");
   assert.equal(resolvedSignedOut.kind, "public");
+
+  // 1b. ignoreStoredInstallationId forces fresh lookup even when linkedRepo carries a stale installationId.
+  const refreshedTarget = await resolveResyncTarget(
+    {
+      source: "github",
+      fullName: "acme/private-app",
+      repoKey: "github.com/acme/private-app",
+      installationId: 11,
+      defaultBranch: "main",
+    },
+    {
+      signal: new AbortController().signal,
+      github: { connected: true, configured: true },
+      ignoreStoredInstallationId: true,
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            repos: [
+              { id: 99, installationId: 88, fullName: "acme/private-app", name: "private-app", owner: "acme", private: true, defaultBranch: "main" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as typeof fetch,
+    },
+  );
+  assert.equal(refreshedTarget.kind, "installed");
+  if (refreshedTarget.kind === "installed") {
+    assert.equal(refreshedTarget.repo.installationId, 88, "ignoreStoredInstallationId resolves to the refreshed installationId");
+  }
 
   // 2. [P2] Monorepo imports pick the chosen app's deployment, never a sibling app's newer deployment.
   const monorepoDeploys = [

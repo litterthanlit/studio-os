@@ -316,10 +316,53 @@ export function resyncProject(project: ResyncProjectRef, opts: ResyncOptions): P
   return run;
 }
 
+const NO_ACCESS_ERROR_MESSAGE = repoInputError("no_access").message;
+const NOT_FOUND_ERROR_MESSAGE = repoInputError("not_found").message;
+
+function isForbiddenAnalyzeError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const status = (err as { status?: unknown }).status;
+  if (status === 403) return true;
+  return err.message === NO_ACCESS_ERROR_MESSAGE;
+}
+
+function isNotFoundAnalyzeError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const status = (err as { status?: unknown }).status;
+  if (status === 404) return true;
+  return err.message === NOT_FOUND_ERROR_MESSAGE;
+}
+
+function withResolvedLinkedRepo(
+  analysis: RepoAnalysisResult,
+  target: AnalyzeTarget,
+): RepoAnalysisResult {
+  if (target.kind === "installed") {
+    return {
+      ...analysis,
+      linkedRepo: {
+        ...analysis.linkedRepo,
+        installationId: target.repo.installationId,
+        ...(target.repo.id > 0 ? { githubRepoId: target.repo.id } : {}),
+      },
+    };
+  }
+  if (target.kind === "public") {
+    const nextLinkedRepo: LinkedRepoInfo = { ...analysis.linkedRepo };
+    delete nextLinkedRepo.installationId;
+    return {
+      ...analysis,
+      linkedRepo: nextLinkedRepo,
+    };
+  }
+  return analysis;
+}
+
 /**
  * Builds the analyze target for Re-sync. Projects originally linked through the deleted OAuth mode
  * lack an `installationId`; when GitHub App access is available (or unknown), resolve the repo
  * against the user's current installations before falling back to unauthenticated public access.
+ * Pass `ignoreStoredInstallationId: true` when recovering from a stale/revoked `installationId`.
  */
 export async function resolveResyncTarget(
   repo: LinkedRepoInfo,
@@ -327,9 +370,10 @@ export async function resolveResyncTarget(
     signal: AbortSignal;
     github?: ResyncOptions["github"];
     fetchImpl?: typeof fetch;
+    ignoreStoredInstallationId?: boolean;
   },
 ): Promise<AnalyzeTarget> {
-  if (repo.installationId) {
+  if (repo.installationId && !opts.ignoreStoredInstallationId) {
     return {
       kind: "installed",
       repo: {
@@ -378,6 +422,80 @@ export async function resolveResyncTarget(
   };
 }
 
+async function analyzeResyncTargetWithRecovery(
+  repo: LinkedRepoInfo,
+  opts: {
+    signal: AbortSignal;
+    github?: ResyncOptions["github"];
+    convexReady: boolean;
+  },
+): Promise<{
+  target: AnalyzeTarget;
+  result: Awaited<ReturnType<typeof analyzeTarget>>;
+}> {
+  const initialTarget = await resolveResyncTarget(repo, {
+    signal: opts.signal,
+    github: opts.github,
+  });
+  if (opts.signal.aborted) {
+    throw new DOMException("aborted", "AbortError");
+  }
+
+  try {
+    // "" is the repo root, so the server analyzes it instead of asking Which app? again.
+    const result = await analyzeTarget(initialTarget, repo.rootPath ?? "", opts.signal, opts.convexReady);
+    return { target: initialTarget, result };
+  } catch (initialError) {
+    if (opts.signal.aborted || initialTarget.kind !== "installed") {
+      throw initialError;
+    }
+
+    const forbidden = isForbiddenAnalyzeError(initialError);
+    const notFound = !forbidden && isNotFoundAnalyzeError(initialError);
+    if (!forbidden && !notFound) {
+      throw initialError;
+    }
+
+    const refreshedTarget = await resolveResyncTarget(repo, {
+      signal: opts.signal,
+      github: opts.github,
+      ignoreStoredInstallationId: true,
+    });
+    if (opts.signal.aborted) {
+      throw new DOMException("aborted", "AbortError");
+    }
+
+    const hasNewInstallation =
+      refreshedTarget.kind === "installed" &&
+      refreshedTarget.repo.installationId !== initialTarget.repo.installationId;
+    const canTryPublicFallback = forbidden && refreshedTarget.kind === "public";
+
+    if (!hasNewInstallation && !canTryPublicFallback) {
+      throw initialError;
+    }
+
+    try {
+      const result = await analyzeTarget(refreshedTarget, repo.rootPath ?? "", opts.signal, opts.convexReady);
+      return { target: refreshedTarget, result };
+    } catch (retryError) {
+      if (opts.signal.aborted) throw retryError;
+      if (
+        refreshedTarget.kind === "public" &&
+        opts.github?.connected !== false
+      ) {
+        throw initialError;
+      }
+      if (
+        refreshedTarget.kind === "public" &&
+        (retryError as { action?: unknown } | null)?.action !== "connect_github"
+      ) {
+        throw initialError;
+      }
+      throw retryError;
+    }
+  }
+}
+
 async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promise<ResyncOutcome> {
   const repo = project.linkedRepo;
   if (!repo || repo.source !== "github") throw new Error("This project is not linked to a GitHub repo.");
@@ -385,13 +503,14 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
   const convex = opts.convex;
   const convexProjectId = convex && project.convexProjectId ? (project.convexProjectId as Id<"projects">) : null;
   try {
-    const target = await resolveResyncTarget(repo, { signal, github: opts.github });
+    const { target, result } = await analyzeResyncTargetWithRecovery(repo, {
+      signal,
+      github: opts.github,
+      convexReady: Boolean(convex),
+    });
     if (signal.aborted) return "aborted";
-    // "" is the repo root, so the server analyzes it instead of asking Which app? again.
-    const result = await analyzeTarget(target, repo.rootPath ?? "", signal, Boolean(convex));
-    if (signal.aborted) return "aborted";
-    const analysis = result.analysis;
-    if (!analysis) throw new Error(repoInputError("unknown").message);
+    if (!result.analysis) throw new Error(repoInputError("unknown").message);
+    const analysis = withResolvedLinkedRepo(result.analysis, target);
 
     let captured: CapturedPage[] = [];
     const paths = capturablePaths(analysis.routes);
@@ -421,7 +540,7 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
     if (convex && convexProjectId) {
       await saveRepoBootstrap(convex, convexProjectId, analysis, saved.variables ?? analysis.variableStore);
     }
-    recordSync(project.id, repo, analysis);
+    recordSync(project.id, repo, analysis, target);
     return "applied";
   } catch (error) {
     if (signal.aborted) return "aborted";
@@ -440,8 +559,18 @@ function saveLocalCanvas(projectId: string, merge: (canvas: UnifiedCanvasState) 
 }
 
 /** The link records the new ref and when it synced. */
-function recordSync(projectId: string, repo: LinkedRepoInfo, analysis: RepoAnalysisResult): void {
+function recordSync(
+  projectId: string,
+  repo: LinkedRepoInfo,
+  analysis: RepoAnalysisResult,
+  target: AnalyzeTarget,
+): void {
   const linkedRepo: LinkedRepoInfo = { ...repo, ...analysis.linkedRepo, lastAnalyzedAt: Date.now() };
+  if (target.kind === "public") {
+    delete linkedRepo.installationId;
+  } else if (target.kind === "installed") {
+    linkedRepo.installationId = target.repo.installationId;
+  }
   const local = getProjectById(projectId);
   if (local) saveProject({ ...local, linkedRepo, linkedRepoKey: linkedRepo.repoKey ?? local.linkedRepoKey });
   window.dispatchEvent(new Event("projects-updated"));

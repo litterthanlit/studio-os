@@ -8,6 +8,7 @@ import {
   requireUser,
   syncStudioUserRecord,
 } from "./authHelpers";
+import { getConfiguredAuthProviders } from "./authPolicy";
 
 export const storeCurrent = mutation({
   args: {},
@@ -52,6 +53,20 @@ export const current = query({
   args: {},
   handler: async (ctx) => {
     return await getCurrentUser(ctx);
+  },
+});
+
+export const authProviders = query({
+  args: {},
+  returns: v.object({
+    google: v.boolean(),
+    github: v.boolean(),
+    resend: v.boolean(),
+    password: v.boolean(),
+    anonymous: v.boolean(),
+  }),
+  handler: async () => {
+    return getConfiguredAuthProviders();
   },
 });
 

@@ -8,6 +8,34 @@ export function isVerifiedAllowlistedAdmin(
   return Boolean(email && allowlist.has(email));
 }
 
+export type ConfiguredAuthProviders = {
+  google: boolean;
+  github: boolean;
+  resend: boolean;
+  password: boolean;
+  anonymous: boolean;
+};
+
+function hasNonEmptyEnv(value: string | undefined): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+/**
+ * Single source of truth for which Convex Auth providers have their required
+ * credentials configured in the current deployment environment.
+ */
+export function getConfiguredAuthProviders(
+  env: Record<string, string | undefined> = process.env,
+): ConfiguredAuthProviders {
+  return {
+    google: hasNonEmptyEnv(env.AUTH_GOOGLE_ID) && hasNonEmptyEnv(env.AUTH_GOOGLE_SECRET),
+    github: hasNonEmptyEnv(env.AUTH_GITHUB_ID) && hasNonEmptyEnv(env.AUTH_GITHUB_SECRET),
+    resend: hasNonEmptyEnv(env.AUTH_RESEND_KEY) || hasNonEmptyEnv(env.RESEND_API_KEY),
+    password: true,
+    anonymous: env.ENABLE_ANON_DEV_AUTH === "true",
+  };
+}
+
 /**
  * Where to send the browser after sign-in. Relative paths are joined to the
  * site. Absolute URLs are accepted only when their origin equals the site's.

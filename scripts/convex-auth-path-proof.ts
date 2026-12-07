@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isConvexConfigured, getPublicConvexUrl } from "../lib/convex/is-configured";
 import { mergeStudioProjects } from "../lib/studio-projects";
+import { getConfiguredAuthProviders } from "../convex/authPolicy";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -45,9 +46,48 @@ function testAuthWiring() {
   assert.match(auth, /Password/);
   assert.match(auth, /Resend/);
   assert.match(auth, /Google/);
+  assert.match(auth, /GitHub/);
+  assert.match(auth, /configuredProviders\.google/);
+  assert.match(auth, /configuredProviders\.github/);
+  assert.doesNotMatch(auth, /^\s*Google,\s*$/m, "Google must not be registered unconditionally");
   assert.match(auth, /Anonymous/);
   assert.match(auth, /afterUserCreatedOrUpdated/);
   assert.match(auth, /storeCurrent|syncStudioUserRecord/);
+
+  assert.deepEqual(getConfiguredAuthProviders({}), {
+    google: false,
+    github: false,
+    resend: false,
+    password: true,
+    anonymous: false,
+  });
+  assert.deepEqual(
+    getConfiguredAuthProviders({
+      AUTH_GOOGLE_ID: "id-only",
+      AUTH_GOOGLE_SECRET: "   ",
+      AUTH_GITHUB_ID: "gh-id",
+      AUTH_GITHUB_SECRET: "gh-secret",
+      AUTH_RESEND_KEY: "re_123",
+      ENABLE_ANON_DEV_AUTH: "true",
+    }),
+    {
+      google: false,
+      github: true,
+      resend: true,
+      password: true,
+      anonymous: true,
+    },
+  );
+  assert.equal(
+    getConfiguredAuthProviders({
+      AUTH_GOOGLE_ID: "g-id",
+      AUTH_GOOGLE_SECRET: "g-secret",
+    }).google,
+    true,
+  );
+
+  const usersSrc = read("convex/users.ts");
+  assert.match(usersSrc, /export const authProviders = query\(/);
 
   const http = read("convex/http.ts");
   assert.match(http, /auth\.addHttpRoutes\(http\)/);
@@ -68,9 +108,11 @@ function testAuthWiring() {
 
   const login = read("app/auth/login/page.tsx");
   assert.doesNotMatch(login, /Convex auth provider is not configured for this deployment yet/);
+  assert.match(login, /api\.users\.authProviders/);
   assert.match(login, /signIn\("resend"/);
   assert.match(login, /signIn\("password"/);
   assert.match(login, /signIn\("google"/);
+  assert.match(login, /signIn\("github"/);
 }
 
 function testProjectCreateAwaitsConvex() {

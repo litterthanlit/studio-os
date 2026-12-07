@@ -1,3 +1,4 @@
+import GitHub from "@auth/core/providers/github";
 import Google from "@auth/core/providers/google";
 import Resend from "@auth/core/providers/resend";
 import { Anonymous } from "@convex-dev/auth/providers/Anonymous";
@@ -23,7 +24,7 @@ import {
   syncStudioUserRecord,
   writeAuditLog,
 } from "./authHelpers";
-import { resolveAuthRedirect } from "./authPolicy";
+import { getConfiguredAuthProviders, resolveAuthRedirect } from "./authPolicy";
 
 export {
   adminEmails,
@@ -51,6 +52,8 @@ function authFromAddress() {
   );
 }
 
+const configuredProviders = getConfiguredAuthProviders();
+
 export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
   providers: [
     Password,
@@ -60,7 +63,22 @@ export const { auth, signIn, signOut, store, isAuthenticated } = convexAuth({
         ? { apiKey: process.env.AUTH_RESEND_KEY ?? process.env.RESEND_API_KEY }
         : {}),
     }),
-    Google,
+    ...(configuredProviders.google
+      ? [
+          Google({
+            clientId: process.env.AUTH_GOOGLE_ID!.trim(),
+            clientSecret: process.env.AUTH_GOOGLE_SECRET!.trim(),
+          }),
+        ]
+      : []),
+    ...(configuredProviders.github
+      ? [
+          GitHub({
+            clientId: process.env.AUTH_GITHUB_ID!.trim(),
+            clientSecret: process.env.AUTH_GITHUB_SECRET!.trim(),
+          }),
+        ]
+      : []),
     ConvexCredentials({
       id: "embed-ticket",
       authorize: async (credentials, ctx) => {

@@ -444,6 +444,7 @@ export async function POST(req: NextRequest) {
         items: canvasState.items,
         stageItems: stage.intersectingItems,
         components: canvasState.components ?? [],
+        variableStore: canvasState.variables,
         bounds: stage.bounds,
         resolvedReferenceDataUrls,
         annotateLabels: true,
@@ -550,7 +551,11 @@ export async function POST(req: NextRequest) {
         effectiveBreakpoint,
       );
       const sanitizedTree = sanitizeTreeStyles(resolvedTree);
-      rendered = await renderDesignTree(sanitizedTree, { width: renderWidth });
+      rendered = await renderDesignTree(
+        sanitizedTree,
+        { width: renderWidth },
+        canvasState.variables ? { variableStore: canvasState.variables } : undefined,
+      );
     } else {
       const adjustedBounds = computeItemOverlayStageBounds(
         canvasState.items,
@@ -567,6 +572,7 @@ export async function POST(req: NextRequest) {
         items: canvasState.items,
         stageItems: [target.item, ...overlappingSketches],
         components: canvasState.components ?? [],
+        variableStore: canvasState.variables,
         bounds: adjustedBounds,
         annotateLabels: false,
         breakpoint: effectiveBreakpoint,

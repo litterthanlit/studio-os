@@ -13,6 +13,7 @@ import {
 import { BREAKPOINT_WIDTHS, MOBILE_MEDIA_MAX_WIDTH, type Breakpoint } from "@/lib/canvas/compose";
 import { resolveTree as resolveComponentTree } from "@/lib/canvas/component-resolver";
 import type { ComponentMaster, DesignNode } from "@/lib/canvas/design-node";
+import { sanitizeDesignVariableStore, type DesignVariableStore } from "@/lib/canvas/design-variables";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { sanitizeTreeStyles } from "@/lib/canvas/design-tree-validator";
 import { artboardBreakpoint, resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
@@ -24,7 +25,7 @@ import {
 } from "@/lib/canvas/font-links";
 import { launchRenderBrowser, lockDownPage } from "@/lib/render/browser";
 import { measureRenderedNodes } from "@/lib/render/measure";
-import { buildRenderDocument, designTreeHash, renderDesignTree, withRenderCsp } from "@/lib/render/render";
+import { buildRenderDocument, designTreeHash, designVariablesHash, renderDesignTree, withRenderCsp } from "@/lib/render/render";
 import type { FontCheck, RenderedNode, RenderResult, RenderViewport } from "@/lib/render/types";
 import { checkTaste } from "@/lib/taste-check/check-taste";
 import { collectPageFacts, MAX_ELEMENTS } from "@/lib/taste-check/collect-in-page";
@@ -379,9 +380,15 @@ export function computeCritiqueVerdict(args: {
   return "pass";
 }
 
-export function computeArtboardCritiqueHash(tree: DesignNode, width: number): string {
+export function computeArtboardCritiqueHash(
+  tree: DesignNode,
+  width: number,
+  variableStore?: DesignVariableStore | null,
+): string {
+  const cleanVariables = variableStore ? sanitizeDesignVariableStore(variableStore) : undefined;
+  const payload = cleanVariables ? { width, tree, variables: cleanVariables } : { width, tree };
   return `sha256:${createHash("sha256")
-    .update(JSON.stringify({ width, tree }))
+    .update(JSON.stringify(payload))
     .digest("hex")
     .slice(0, 16)}`;
 }
@@ -459,15 +466,25 @@ async function closeBrowserBounded(browser: Awaited<ReturnType<typeof launchRend
 export async function renderCritiqueTreeSinglePass(
   tree: DesignNode,
   width: number,
+  options?: { variableStore?: DesignVariableStore | null },
 ): Promise<{ rendered: RenderResult; pageFacts?: PageFacts }> {
   const vp: RenderViewport = { width, height: CRITIQUE_VIEWPORT_HEIGHT, deviceScaleFactor: 1 };
+  const cleanVariables = options?.variableStore
+    ? sanitizeDesignVariableStore(options.variableStore)
+    : undefined;
   const treeHash = designTreeHash(tree);
-  const cacheKey = `${treeHash}:${vp.width}x${vp.height}@${vp.deviceScaleFactor}`;
+  const varsHash = designVariablesHash(cleanVariables);
+  const cacheKey = varsHash
+    ? `${treeHash}:${vp.width}x${vp.height}@${vp.deviceScaleFactor}:v=${varsHash}`
+    : `${treeHash}:${vp.width}x${vp.height}@${vp.deviceScaleFactor}`;
   const fontFamilies = [
     ...collectDesignFontFamilies(tree),
     ...(treeUsesUnicodeSymbols(tree) ? SYMBOL_FALLBACK_FAMILIES : []),
   ];
-  const html = buildRenderDocument(tree);
+  const html = buildRenderDocument(
+    tree,
+    cleanVariables ? { variableStore: cleanVariables } : undefined,
+  );
   const started = Date.now();
   const browser = await launchRenderBrowser();
   let browserClosed = false;
@@ -515,7 +532,11 @@ export async function renderCritiqueTreeSinglePass(
     } catch {
       await closePageBounded(page);
       await ensureBrowserClosed();
-      const fallback = await renderDesignTree(tree, { width });
+      const fallback = await renderDesignTree(
+        tree,
+        { width },
+        cleanVariables ? { variableStore: cleanVariables } : undefined,
+      );
       return { rendered: fallback };
     }
     const renderMs = Date.now() - started;
@@ -560,7 +581,11 @@ export async function renderCritiqueTreeSinglePass(
 }
 
 export type ExecuteAgentCritiqueDeps = {
-  render?: (tree: DesignNode, viewport: { width: number }) => Promise<RenderResult>;
+  render?: (
+    tree: DesignNode,
+    viewport: { width: number },
+    options?: { variableStore?: DesignVariableStore | null },
+  ) => Promise<RenderResult>;
   runTasteCheck?: typeof checkTaste;
   runJudge?: typeof runJudgeCritique;
   fetchImage?: ReferenceImageFetcher;
@@ -584,25 +609,32 @@ export async function executeAgentCritiqueDesign(
     designTokens?: DesignSystemTokens | null;
     canvasItems: CanvasItem[];
     components?: ComponentMaster[];
+    variableStore?: DesignVariableStore | null;
     authorModel?: string | null;
     includeImage?: boolean;
   },
   deps: ExecuteAgentCritiqueDeps = {},
 ): Promise<AgentCritiqueResult> {
   const critiqueTree = materializeCritiqueTree(args.tree, args.components ?? [], args.breakpoint);
-  const artboardHash = computeArtboardCritiqueHash(critiqueTree, args.width);
+  const cleanVariables = args.variableStore
+    ? sanitizeDesignVariableStore(args.variableStore)
+    : undefined;
+  const artboardHash = computeArtboardCritiqueHash(critiqueTree, args.width, cleanVariables);
   const warnings: string[] = [];
   const effectiveTaste = args.layeredTaste?.tasteProfile ?? args.tasteProfile;
 
   let rendered: RenderResult;
   let sharedPageFacts: PageFacts | undefined;
+  const renderOpts = cleanVariables ? { variableStore: cleanVariables } : undefined;
   if (!deps.render && !deps.runTasteCheck && effectiveTaste) {
-    const singlePass = await renderCritiqueTreeSinglePass(critiqueTree, args.width);
+    const singlePass = await renderCritiqueTreeSinglePass(critiqueTree, args.width, renderOpts);
     rendered = singlePass.rendered;
     sharedPageFacts = singlePass.pageFacts;
   } else {
-    const renderFn = deps.render ?? ((tree, vp) => renderDesignTree(tree, { width: vp.width }));
-    rendered = await renderFn(critiqueTree, { width: args.width });
+    const renderFn =
+      deps.render ??
+      ((tree, vp, opts) => renderDesignTree(tree, { width: vp.width }, opts));
+    rendered = await renderFn(critiqueTree, { width: args.width }, renderOpts);
   }
 
   // 1. Deterministic structural/layout/a11y checks

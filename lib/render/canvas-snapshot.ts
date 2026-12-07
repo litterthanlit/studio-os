@@ -11,6 +11,11 @@ import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { resolveTree } from "@/lib/canvas/component-resolver";
 import type { ComponentMaster, DesignNode } from "@/lib/canvas/design-node";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
+import {
+  buildVariableCssBlocks,
+  sanitizeDesignVariableStore,
+  type DesignVariableStore,
+} from "@/lib/canvas/design-variables";
 import { sanitizeTreeStyles } from "@/lib/canvas/design-tree-validator";
 import { compileTasteToDirectives } from "@/lib/canvas/directive-compiler";
 import {
@@ -126,6 +131,8 @@ export type BuildCanvasCompositeArgs = {
   /** Optional explicit subset of items to draw on stage (defaults to all visible items in `items`). */
   stageItems?: readonly CanvasItem[];
   components?: ComponentMaster[];
+  /** Project-scoped live design variables & active theme mode (Light/Dark/custom). */
+  variableStore?: DesignVariableStore | null;
   bounds: CanvasRenderRegion;
   resolvedReferenceDataUrls?: ReadonlyMap<string, string>;
   annotateLabels?: boolean;
@@ -822,6 +829,9 @@ export function buildCanvasComposite(args: BuildCanvasCompositeArgs): {
     args.stageItems ??
     allItems.filter((item) => !(item.kind === "sketch" && item.visible === false));
   const components = args.components ?? [];
+  const variableStore = args.variableStore
+    ? sanitizeDesignVariableStore(args.variableStore)
+    : undefined;
   const bounds = args.bounds;
   const annotateLabels = args.annotateLabels !== false;
 
@@ -862,6 +872,7 @@ export function buildCanvasComposite(args: BuildCanvasCompositeArgs): {
       const nodeFragment = designNodeToHTML(sanitized, {
         outputMode: "fragment",
         nodeIdAttributes: true,
+        ...(variableStore ? { variableStore } : {}),
       });
 
       const left = Math.round((rect.x - bounds.x) * 100) / 100;
@@ -962,6 +973,14 @@ export function buildCanvasComposite(args: BuildCanvasCompositeArgs): {
     ? `position: relative; width: ${bounds.width}px; min-height: ${bounds.height}px; overflow-x: hidden; background: #FAFAF8; display: flow-root;`
     : `position: relative; width: ${bounds.width}px; height: ${bounds.height}px; overflow: hidden; background: #FAFAF8;`;
 
+  const variableCss = variableStore ? buildVariableCssBlocks(variableStore).trim() : "";
+  const indentedVariableCss = variableCss
+    ? `\n${variableCss
+        .split("\n")
+        .map((line) => (line ? `  ${line}` : ""))
+        .join("\n")}`
+    : "";
+
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -971,7 +990,7 @@ ${renderCspMetaTag("design")}
 ${fontLinkHtml}
 <style>
   html, body { margin: 0; padding: 0; background: #FAFAF8; }
-  body { font-family: "${BASE_FONT_FAMILY}"${symbolStack}, system-ui, sans-serif; }
+  body { font-family: "${BASE_FONT_FAMILY}"${symbolStack}, system-ui, sans-serif; }${indentedVariableCss}
   ${DETERMINISM_CSS}
 </style>
 </head>

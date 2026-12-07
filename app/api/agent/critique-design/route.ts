@@ -290,6 +290,7 @@ export async function POST(req: NextRequest) {
         designTokens: brief.tokens,
         canvasItems: canvasState.items,
         components: canvasState.components,
+        variableStore: canvasState.variables,
         authorModel: typeof authorModel === "string" ? authorModel : null,
         includeImage: includeImage === true,
       },

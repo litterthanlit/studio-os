@@ -151,6 +151,8 @@
   /* Semantic radii (lib/design/tokens.ts). Panels and dialogs use these, not the scale above. */
   --radius-panel: 10px;
   --radius-dialog: 12px;
+  --radius-card: 16px;
+  --radius-sheet: 20px;
 
   /* ── Studio OS Light Theme ── */
   --bg-primary: #FAFAF8;
@@ -233,6 +235,17 @@
   --surface-overlay-bg: #FFFFFF;
   --surface-overlay-border: 1px solid rgba(0, 0, 0, 0.07);
   --surface-overlay-shadow: 0 2px 4px rgba(0, 0, 0, 0.04), 0 16px 40px rgba(0, 0, 0, 0.12);
+
+  /* Shell look: dashboard pages and the New Project dialog (lib/design/tokens.ts `shell`). */
+  --shell-page: #F7F7F5;
+  --shell-surface: #FFFFFF;
+  --shell-input: #F4F4F5;
+  --shell-hover: #F4F4F5;
+  --shell-text: #18181B;
+  --shell-text-secondary: #6B6B75;
+  --shell-text-disabled: #A1A1AA;
+  --shell-hairline: #F0F0EE;
+  --shell-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.03), 0 12px 40px rgba(0, 0, 0, 0.05);
 
   /* Motion: hover and press use fast; panels and menus use base with ease-out. */
   --duration-fast: 120ms;
@@ -408,6 +421,17 @@ html[data-theme="light"] {
   --surface-overlay-bg: #1C1C1F;
   --surface-overlay-border: 1px solid rgba(255, 255, 255, 0.08);
   --surface-overlay-shadow: 0 2px 4px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.6);
+
+  /* Shell look, dark */
+  --shell-page: #111113;
+  --shell-surface: #1A1A1D;
+  --shell-input: #232327;
+  --shell-hover: #232327;
+  --shell-text: #F4F4F5;
+  --shell-text-secondary: #A1A1AA;
+  --shell-text-disabled: #71717A;
+  --shell-hairline: #2A2A2E;
+  --shell-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 40px rgba(0, 0, 0, 0.4);
 
   /* Dark workspace — void behind frames (artboards stay light inside) */
   --canvas-workspace: #10101a;
@@ -591,6 +615,80 @@ html:not([data-theme="dark"]) .app-shell,
   --surface-overlay-shadow: 0 2px 4px rgba(0, 0, 0, 0.04), 0 16px 40px rgba(0, 0, 0, 0.12);
 }
 
+/*
+ * Shell vs editor. The editor keeps the gray dotted workspace above. Anything marked
+ * data-surface="shell" (dashboard layout, New Project dialog) reads the --shell-* tokens, so
+ * existing utilities such as text-text-primary and bg-surface resolve to the calm shell palette.
+ */
+html[data-theme] [data-surface="shell"] {
+  --bg-primary: var(--shell-page);
+  --bg-secondary: var(--shell-page);
+  --bg-input: var(--shell-input);
+  --surface: var(--shell-surface);
+  --surface-hover: var(--shell-hover);
+  --card-bg: var(--shell-surface);
+  --canvas-workspace: var(--shell-page);
+  --text-primary: var(--shell-text);
+  --text-secondary: var(--shell-text-secondary);
+  --text-tertiary: var(--shell-text-secondary);
+  --text-muted: var(--shell-text-secondary);
+  --text-placeholder: var(--shell-text-secondary);
+  --section-label: var(--shell-text-secondary);
+  --border: var(--shell-hairline);
+  --border-primary: var(--shell-hairline);
+  --border-subtle: var(--shell-hairline);
+  --sidebar-border: var(--shell-hairline);
+  --inspector-control-bg: var(--shell-hover);
+  --surface-overlay-bg: var(--shell-surface);
+  --surface-overlay-border: 1px solid var(--shell-hairline);
+  --surface-overlay-shadow: var(--shell-shadow-panel);
+  --surface-float-bg: var(--shell-surface);
+  --surface-float-backdrop: none;
+  --surface-float-border: 1px solid var(--shell-hairline);
+  --surface-float-shadow: var(--shell-shadow-panel);
+  color: var(--shell-text);
+}
+
+.app-shell[data-surface="shell"] {
+  background-color: var(--shell-page);
+  background-image: none;
+}
+
+@utility shell-focus {
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.28);
+  }
+}
+
+@utility shell-field {
+  background: var(--shell-input);
+  border-radius: var(--radius-panel);
+  color: var(--shell-text);
+  &:focus-within {
+    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.28);
+  }
+}
+
+@utility shell-button-primary {
+  background: var(--shell-text);
+  color: var(--shell-page);
+  border-radius: var(--radius-panel);
+  font-weight: 500;
+  transition: opacity var(--duration-fast) ease-out;
+  &:hover:not(:disabled) {
+    opacity: 0.86;
+  }
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.28);
+  }
+}
+
 .editor-shell .editor-shell-canvas {
   --canvas-workspace: #161619;
   background-color: var(--canvas-workspace);
@@ -701,6 +799,19 @@ html:not([data-theme="dark"]) .app-shell,
   --radius-2xl: 10px;
   --radius-panel: 10px;
   --radius-dialog: 12px;
+  --radius-card: 16px;
+  --radius-sheet: 20px;
+  --shadow-shell-panel: var(--shell-shadow-panel);
+
+  /* Shell tokens (lib/design/tokens.ts `shell`) */
+  --color-shell-page: var(--shell-page);
+  --color-shell-surface: var(--shell-surface);
+  --color-shell-input: var(--shell-input);
+  --color-shell-hover: var(--shell-hover);
+  --color-shell-text: var(--shell-text);
+  --color-shell-secondary: var(--shell-text-secondary);
+  --color-shell-disabled: var(--shell-text-disabled);
+  --color-shell-hairline: var(--shell-hairline);
 
   /* Theme-aware semantic colors */
   --color-bg-primary:    var(--bg-primary);

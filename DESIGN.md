@@ -24,8 +24,33 @@ All text must reach 4.5:1 contrast against its background, in light and dark the
 | `radius.md` | `--radius-lg` | `rounded-[6px]` | 6px | Larger controls and inputs. |
 | `radius.panel` | `--radius-panel` | `rounded-panel` | 10px | Panels and toolbars. |
 | `radius.dialog` | `--radius-dialog` | `rounded-dialog` | 12px | Dialogs and large cards. |
+| `radius.card` | `--radius-card` | `rounded-card` | 16px | Shell cards. |
+| `radius.sheet` | `--radius-sheet` | `rounded-sheet` | 20px | Shell panels and the New Project card. Shell inputs and buttons use `rounded-panel` (10px). |
 
 The Tailwind names `rounded-sm`, `rounded-md` and `rounded-lg` keep their older values, so their names do not match the token keys. Editor, dashboard and navigation code does not use `rounded-lg` or `rounded-xl`.
+
+## Shell vs Editor
+
+Two looks, chosen by surface and not by page.
+
+- **Editor** (canvas, panels, dock) keeps the gray dotted workspace. Nothing below applies to it.
+- **Shell** (dashboard routes such as `/home` and `/settings`, plus the New Project dialog and its import view) is the Airy look: a calm off-white page with no dot grid, white cards, hairline borders and one soft shadow.
+
+Mark a shell surface with `data-surface="shell"`. The dashboard layout does it on `.app-shell`, and the dialog does it on its own root, because it renders in a portal. Inside that scope the legacy utilities (`text-text-primary`, `bg-surface`, `border-border`) resolve to the shell tokens, so older dashboard pages follow without edits. New shell code uses the shell utilities directly.
+
+| Token (TS) | CSS var | Utility | Light | Dark | Use |
+| --- | --- | --- | --- | --- | --- |
+| `shell.page` | `--shell-page` | `bg-shell-page` | `#F7F7F5` | `#111113` | Page background, no dot grid. |
+| `shell.surface` | `--shell-surface` | `bg-shell-surface` | `#FFFFFF` | `#1A1A1D` | Cards, panels and the dialog. |
+| `shell.input` | `--shell-input` | `bg-shell-input` | `#F4F4F5` | `#232327` | Filled fields and chips. |
+| `shell.hover` | `--shell-hover` | `bg-shell-hover` | `#F4F4F5` | `#232327` | Hover and selected rows. |
+| `shell.text` | `--shell-text` | `text-shell-text` | `#18181B` | `#F4F4F5` | Titles and body. The primary button fills with it. |
+| `shell.textSecondary` | `--shell-text-secondary` | `text-shell-secondary` | `#6B6B75` | `#A1A1AA` | Secondary copy, meta, placeholders. |
+| `shell.textDisabled` | `--shell-text-disabled` | `text-shell-disabled` | `#A1A1AA` | `#71717A` | Inactive items only, such as a step not reached yet. Below 4.5:1, so never body copy. |
+| `shell.hairline` | `--shell-hairline` | `border-shell-hairline` | `#F0F0EE` | `#2A2A2E` | Dividers and borders. |
+| `shell.shadow` | `--shell-shadow-panel` | `shadow-shell-panel` | soft two-layer | deeper | Cards and panels. |
+
+Shell type is Geist only. Titles are 20 to 24px at weight 500, body is 14px and secondary copy is 13px. Use sentence case, and no uppercase IBM Plex Mono labels in shell chrome (mono stays for code). The primary action is a black button (`shell-button-primary`), fields are filled (`shell-field`), and focus is a soft accent ring (`shell-focus`). Touch targets are 44px on mobile. `npm run proof:repo-invariants` checks `text`, `textSecondary` and the accent text at 4.5:1 on every shell surface in both themes.
 
 ## Status
 

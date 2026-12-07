@@ -442,8 +442,9 @@ async function analyzeResyncTargetWithRecovery(
   }
 
   try {
-    // "" is the repo root, so the server analyzes it instead of asking Which app? again.
-    const result = await analyzeTarget(initialTarget, repo.rootPath ?? "", opts.signal, opts.convexReady);
+    // Preserve the distinction between an unknown/unset root (`undefined`, allowing app-root
+    // inference to recover a missing subfolder) and an explicitly selected repo root (`""`).
+    const result = await analyzeTarget(initialTarget, repo.rootPath, opts.signal, opts.convexReady);
     return { target: initialTarget, result };
   } catch (initialError) {
     if (opts.signal.aborted || initialTarget.kind !== "installed") {
@@ -475,7 +476,7 @@ async function analyzeResyncTargetWithRecovery(
     }
 
     try {
-      const result = await analyzeTarget(refreshedTarget, repo.rootPath ?? "", opts.signal, opts.convexReady);
+      const result = await analyzeTarget(refreshedTarget, repo.rootPath, opts.signal, opts.convexReady);
       return { target: refreshedTarget, result };
     } catch (retryError) {
       if (opts.signal.aborted) throw retryError;
@@ -503,12 +504,21 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
   const convex = opts.convex;
   const convexProjectId = convex && project.convexProjectId ? (project.convexProjectId as Id<"projects">) : null;
   try {
-    const { target, result } = await analyzeResyncTargetWithRecovery(repo, {
+    const initial = await analyzeResyncTargetWithRecovery(repo, {
       signal,
       github: opts.github,
       convexReady: Boolean(convex),
     });
+    const { target } = initial;
+    let { result } = initial;
     if (signal.aborted) return "aborted";
+    // Legacy monorepo projects linked at the repo root before explicit `rootPath: ""` was stored
+    // have `repo.rootPath === undefined`; if the server asks "Which app?" and repo root is valid,
+    // fall back to explicitly re-syncing the repo root (`""`).
+    if (!result.analysis && repo.rootPath === undefined && result.appRoots.includes("")) {
+      result = await analyzeTarget(target, "", signal, Boolean(convex));
+      if (signal.aborted) return "aborted";
+    }
     if (!result.analysis) throw new Error(repoInputError("unknown").message);
     const analysis = withResolvedLinkedRepo(result.analysis, target);
 

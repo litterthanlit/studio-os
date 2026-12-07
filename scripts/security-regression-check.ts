@@ -165,6 +165,8 @@ const checks: Array<[string, () => void]> = [
         "presence",
         "references",
         "critique-design",
+        "repo-index",
+        "repo-file",
       ];
       for (const route of routes) {
         assert.match(source(`app/api/agent/${route}/route.ts`), /subjectKey:\s*agentRateLimitSubject\(/, route);
@@ -188,6 +190,8 @@ const checks: Array<[string, () => void]> = [
         "presence",
         "references",
         "critique-design",
+        "repo-index",
+        "repo-file",
       ]) {
         assert.match(
           source(`app/api/agent/${route}/route.ts`),

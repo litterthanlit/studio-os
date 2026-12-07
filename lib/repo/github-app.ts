@@ -6,9 +6,11 @@ import { getConvexClient } from "@/lib/convex/server";
 import { safeRedirectPath } from "@/lib/utils";
 import {
   filterAllowlistedPaths,
+  isBlockedSecretPath,
   REPO_MAX_FILE_BYTES,
   REPO_MAX_FILES,
   REPO_MAX_TOTAL_BYTES,
+  sanitizeRelativeRepoPath,
 } from "./repo-file-filter";
 import { normalizeRootPath, type RepoFileInput } from "./repo-types";
 
@@ -741,7 +743,10 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   branch?: string;
   rootPath?: string;
   stopAfterTree?: (allPaths: string[]) => boolean;
-  resolveRootPath?: (allPaths: string[]) => string | undefined;
+  resolveRootPath?: (
+    allPaths: string[],
+    readBlob: (path: string) => Promise<string | null>,
+  ) => Promise<string | undefined> | string | undefined;
 }): Promise<{
   files: RepoFileInput[];
   allPaths: string[];
@@ -789,6 +794,7 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     sha?: string;
     tree?: Array<{
       path?: string;
+      mode?: string;
       type?: string;
       sha?: string;
       size?: number;
@@ -798,7 +804,12 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   const blobByPath = new Map<string, { sha: string; size: number }>();
   const allPaths: string[] = [];
   for (const entry of treeData.tree ?? []) {
-    if (entry.type !== "blob" || typeof entry.path !== "string" || typeof entry.sha !== "string") {
+    if (
+      entry.type !== "blob" ||
+      entry.mode === "120000" ||
+      typeof entry.path !== "string" ||
+      typeof entry.sha !== "string"
+    ) {
       continue;
     }
     allPaths.push(entry.path);
@@ -821,9 +832,31 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     };
   }
 
+  const readBlobByPath = async (path: string): Promise<string | null> => {
+    const clean = sanitizeRelativeRepoPath(path);
+    if (!clean || isBlockedSecretPath(clean)) return null;
+    const meta = blobByPath.get(clean);
+    if (!meta || meta.size > REPO_MAX_FILE_BYTES) return null;
+    const blobRes = await fetch(
+      `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(meta.sha)}`,
+      { headers },
+    );
+    if (isGithubRateLimitedResponse(blobRes)) {
+      throw new Error("GITHUB_RATE_LIMITED:429");
+    }
+    if (!blobRes.ok) return null;
+    const blob = (await blobRes.json()) as { content?: string; encoding?: string };
+    if (typeof blob.content !== "string") return null;
+    const content =
+      blob.encoding === "base64"
+        ? Buffer.from(blob.content.replace(/\n/g, ""), "base64").toString("utf8")
+        : blob.content;
+    return Buffer.byteLength(content, "utf8") <= REPO_MAX_FILE_BYTES ? content : null;
+  };
+
   const effectiveRoot =
     input.rootPath === undefined && input.resolveRootPath
-      ? normalizeRootPath(input.resolveRootPath(allPaths))
+      ? normalizeRootPath(await input.resolveRootPath(allPaths, readBlobByPath))
       : normRoot;
 
   const { selected } = filterAllowlistedPaths(allPaths, effectiveRoot, REPO_MAX_FILES);
@@ -894,6 +927,259 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     stoppedAfterTree: false,
     resolvedRootPath: effectiveRoot,
   };
+}
+
+export async function fetchGitHubRepoTreeWithToken(input: {
+  token: string | null;
+  fullName: string;
+  ref?: string;
+}): Promise<{
+  paths: string[];
+  resolvedRef: string;
+  defaultBranch: string;
+}> {
+  const { owner, repo } = validateGithubFullName(input.fullName);
+  const headers = githubHeaders(input.token);
+
+  let targetRef = input.ref?.trim() ? validateGitRef(input.ref) : "";
+  let defaultBranch = "main";
+  if (!targetRef) {
+    const repoRes = await fetch(
+      `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+      { headers },
+    );
+    if (isGithubRateLimitedResponse(repoRes)) {
+      throw new Error("GITHUB_RATE_LIMITED:429");
+    }
+    if (!repoRes.ok) {
+      throw new Error(`GITHUB_REPO_ACCESS_FAILED:${repoRes.status}`);
+    }
+    const repoMeta = (await repoRes.json()) as { default_branch?: string };
+    defaultBranch = repoMeta.default_branch || "main";
+    targetRef = defaultBranch;
+  }
+
+  const treeRes = await fetch(
+    `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(targetRef)}?recursive=1`,
+    { headers },
+  );
+  if (isGithubRateLimitedResponse(treeRes)) {
+    throw new Error("GITHUB_RATE_LIMITED:429");
+  }
+  if (!treeRes.ok) {
+    throw new Error(`GITHUB_TREE_FETCH_FAILED:${treeRes.status}`);
+  }
+  const treeData = (await treeRes.json()) as {
+    sha?: string;
+    tree?: Array<{ path?: string; mode?: string; type?: string }>;
+  };
+
+  const paths: string[] = [];
+  for (const entry of treeData.tree ?? []) {
+    if (entry.type !== "blob" || entry.mode === "120000" || typeof entry.path !== "string") continue;
+    const clean = sanitizeRelativeRepoPath(entry.path);
+    if (!clean || isBlockedSecretPath(clean)) continue;
+    paths.push(clean);
+  }
+
+  return {
+    paths,
+    resolvedRef: treeData.sha || targetRef,
+    defaultBranch,
+  };
+}
+
+export type FetchedRepoFileResult = {
+  path: string;
+  content?: string;
+  size?: number;
+  error?: string;
+};
+
+const MAX_AGENT_REPO_FILES_PER_CALL = 8;
+
+type GitTreeEntry = {
+  path?: string;
+  mode?: string;
+  type?: string;
+  sha?: string;
+  size?: number;
+};
+
+type CachedGitTreeResult =
+  | { ok: true; entriesByName: Map<string, GitTreeEntry> }
+  | { ok: false; status: number };
+
+/**
+ * Reads up to 8 non-secret text files from a GitHub repo at `ref` using the Git Trees + Git Blobs
+ * API rather than the Contents API. Unlike `/contents/{path}`, Git trees never follow in-repo
+ * symlinks, so both leaf symlinks and symlinked ancestor directories (`mode === "120000"`) are
+ * rejected before any blob content is read.
+ */
+export async function fetchGitHubRepoFileContentsWithToken(input: {
+  token: string | null;
+  fullName: string;
+  ref?: string;
+  paths: string[];
+}): Promise<{
+  ref: string;
+  files: FetchedRepoFileResult[];
+}> {
+  const { owner, repo } = validateGithubFullName(input.fullName);
+  const targetRef = input.ref?.trim() ? validateGitRef(input.ref) : "HEAD";
+  const headers = githubHeaders(input.token);
+
+  const uniquePaths: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of input.paths) {
+    if (uniquePaths.length >= MAX_AGENT_REPO_FILES_PER_CALL) break;
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    uniquePaths.push(trimmed);
+  }
+
+  const treeCache = new Map<string, Promise<CachedGitTreeResult>>();
+  const loadTree = (treeRefOrSha: string): Promise<CachedGitTreeResult> => {
+    const cached = treeCache.get(treeRefOrSha);
+    if (cached) return cached;
+
+    const pending = (async (): Promise<CachedGitTreeResult> => {
+      const res = await fetch(
+        `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(treeRefOrSha)}`,
+        { headers },
+      );
+      if (isGithubRateLimitedResponse(res)) {
+        throw new Error("GITHUB_RATE_LIMITED:429");
+      }
+      if (!res.ok) {
+        return { ok: false, status: res.status };
+      }
+      const data = (await res.json()) as { tree?: GitTreeEntry[] };
+      const entriesByName = new Map<string, GitTreeEntry>();
+      for (const entry of data.tree ?? []) {
+        if (typeof entry.path === "string" && entry.path) {
+          entriesByName.set(entry.path, entry);
+        }
+      }
+      return { ok: true, entriesByName };
+    })();
+
+    treeCache.set(treeRefOrSha, pending);
+    return pending;
+  };
+
+  const files = await Promise.all(
+    uniquePaths.map(async (rawPath): Promise<FetchedRepoFileResult> => {
+      const clean = sanitizeRelativeRepoPath(rawPath);
+      if (!clean || isBlockedSecretPath(clean)) {
+        return { path: rawPath, error: "Path is blocked or invalid" };
+      }
+
+      const segments = clean.split("/");
+      let currentTreeRef = targetRef;
+      let fileEntry: GitTreeEntry | null = null;
+
+      for (let idx = 0; idx < segments.length; idx += 1) {
+        const segment = segments[idx]!;
+        const tree = await loadTree(currentTreeRef);
+        if (!tree.ok) {
+          if (tree.status === 404) {
+            return { path: clean, error: "File not found at synced ref" };
+          }
+          return { path: clean, error: `GitHub returned HTTP ${tree.status}` };
+        }
+
+        const entry = tree.entriesByName.get(segment);
+        if (!entry) {
+          return { path: clean, error: "File not found at synced ref" };
+        }
+        if (entry.mode === "120000") {
+          return { path: clean, error: "Symlinks cannot be read" };
+        }
+
+        if (idx < segments.length - 1) {
+          if (
+            entry.type !== "tree" ||
+            entry.mode !== "040000" ||
+            typeof entry.sha !== "string" ||
+            !entry.sha
+          ) {
+            return { path: clean, error: "Requested path is not a file" };
+          }
+          currentTreeRef = entry.sha;
+        } else {
+          if (
+            entry.type !== "blob" ||
+            (entry.mode !== "100644" && entry.mode !== "100755") ||
+            typeof entry.sha !== "string" ||
+            !entry.sha
+          ) {
+            return { path: clean, error: "Requested path is not a file" };
+          }
+          fileEntry = entry;
+        }
+      }
+
+      if (!fileEntry?.sha) {
+        return { path: clean, error: "File not found at synced ref" };
+      }
+      if (typeof fileEntry.size === "number" && fileEntry.size > REPO_MAX_FILE_BYTES) {
+        return {
+          path: clean,
+          size: fileEntry.size,
+          error: `File exceeds ${REPO_MAX_FILE_BYTES} byte limit`,
+        };
+      }
+
+      const blobRes = await fetch(
+        `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(fileEntry.sha)}`,
+        { headers },
+      );
+      if (isGithubRateLimitedResponse(blobRes)) {
+        throw new Error("GITHUB_RATE_LIMITED:429");
+      }
+      if (blobRes.status === 404) {
+        return { path: clean, error: "File not found at synced ref" };
+      }
+      if (!blobRes.ok) {
+        return { path: clean, error: `GitHub returned HTTP ${blobRes.status}` };
+      }
+
+      const payload = (await blobRes.json()) as {
+        size?: number;
+        encoding?: string;
+        content?: string;
+      };
+      if (typeof payload.size === "number" && payload.size > REPO_MAX_FILE_BYTES) {
+        return {
+          path: clean,
+          size: payload.size,
+          error: `File exceeds ${REPO_MAX_FILE_BYTES} byte limit`,
+        };
+      }
+      if (typeof payload.content !== "string") {
+        return { path: clean, error: "File content unavailable" };
+      }
+
+      const content =
+        payload.encoding === "base64"
+          ? Buffer.from(payload.content.replace(/\n/g, ""), "base64").toString("utf8")
+          : payload.content;
+      const byteLen = Buffer.byteLength(content, "utf8");
+      if (byteLen > REPO_MAX_FILE_BYTES) {
+        return { path: clean, size: byteLen, error: `File exceeds ${REPO_MAX_FILE_BYTES} byte limit` };
+      }
+      if (content.includes("\0")) {
+        return { path: clean, size: byteLen, error: "Binary file cannot be read as text" };
+      }
+
+      return { path: clean, content, size: byteLen };
+    }),
+  );
+
+  return { ref: targetRef, files };
 }
 
 export type StoredGithubInstallation = {

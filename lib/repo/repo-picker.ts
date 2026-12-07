@@ -1,7 +1,7 @@
 import type { GithubRepoSummary } from "./github-app";
 import { parsePublicGithubRepo } from "./github-app";
 import { isBlockedSecretPath, sanitizeRelativeRepoPath } from "./repo-file-filter";
-import { normalizeRepoKey } from "./repo-types";
+import { normalizeRepoKey, normalizeRootPath } from "./repo-types";
 
 export type RepoQuery = { kind: "url"; fullName: string } | { kind: "search"; term: string };
 
@@ -81,6 +81,58 @@ export function listAppRoots(treePaths: string[]): string[] {
     .filter(([dir, e]) => (dir === "" ? e.pkg || e.marker : e.pkg && e.marker))
     .map(([dir]) => dir)
     .sort();
+}
+
+const BUILD_OUTPUT_SUFFIX = /\/(?:dist|build|out|\.next|\.output|\.svelte-kit|\.vercel\/output)$/i;
+
+/**
+ * Infers a nested web app root from a repo-root `vercel.json` when no standard
+ * app root marker was found (e.g. `"outputDirectory": "gallery/dist"`,
+ * `"installCommand": "npm ci --prefix gallery"`, or `"rootDirectory": "apps/web"`).
+ */
+export function inferVercelAppRoot(vercelJsonRaw: string, treePaths: string[]): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(vercelJsonRaw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+
+  const candidates: string[] = [];
+  if (typeof record.rootDirectory === "string" && record.rootDirectory.trim()) {
+    candidates.push(record.rootDirectory.trim());
+  }
+  if (typeof record.outputDirectory === "string" && record.outputDirectory.trim()) {
+    const trimmedOut = record.outputDirectory.trim().replace(/^\/+|\/+$/g, "");
+    const stripped = trimmedOut.replace(BUILD_OUTPUT_SUFFIX, "");
+    if (stripped && stripped !== trimmedOut) {
+      candidates.push(stripped);
+    }
+  }
+  for (const cmdKey of ["installCommand", "buildCommand"] as const) {
+    const cmd = record[cmdKey];
+    if (typeof cmd !== "string") continue;
+    const flagMatches = cmd.matchAll(/(?:--prefix|--cwd|\bcd)\s+["']?([^\s"'&;|]+)["']?/g);
+    for (const m of flagMatches) {
+      if (m[1]) candidates.push(m[1]);
+    }
+  }
+
+  const safePaths = treePaths
+    .map((p) => sanitizeRelativeRepoPath(p))
+    .filter((p): p is string => Boolean(p) && !isBlockedSecretPath(p!));
+
+  for (const rawCandidate of candidates) {
+    const norm = normalizeRootPath(rawCandidate);
+    if (!norm) continue;
+    if (isBlockedSecretPath(`${norm}/package.json`)) continue;
+    if (safePaths.some((p) => p.startsWith(`${norm}/`))) {
+      return norm;
+    }
+  }
+  return null;
 }
 
 export type RepoInputErrorCode =

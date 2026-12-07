@@ -3,10 +3,9 @@
 import { ColorPicker } from "@/components/color-picker";
 import { cn } from "@/lib/utils";
 
-const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-light focus-visible:ring-offset-1";
-const INPUT =
-  "w-full rounded-[2px] border border-border bg-surface px-3 py-2.5 text-[14px] text-text-primary outline-none placeholder:text-text-muted focus:border-border-active focus:ring-2 focus:ring-accent-light/40";
-const LABEL = "mono-kicker text-text-muted";
+const FOCUS = "shell-focus";
+const INPUT = "shell-field w-full px-3.5 py-3 text-[14px] outline-none placeholder:text-shell-secondary";
+const LABEL = "text-[13px] font-medium text-shell-text";
 
 /** Name, brief and accent fields of the blank-project form. The modal owns state and creation. */
 export function BlankProjectFields({
@@ -66,7 +65,7 @@ export function BlankProjectFields({
               aria-label={`Select color ${c}`}
               aria-pressed={color.toUpperCase() === c.toUpperCase()}
               className={cn(
-                "h-6 w-6 rounded-[4px] transition-[box-shadow,opacity] duration-150",
+                "h-8 w-8 rounded-panel transition-[box-shadow,opacity] duration-150",
                 FOCUS,
                 color.toUpperCase() === c.toUpperCase()
                   ? "ring-2 ring-accent ring-offset-2"

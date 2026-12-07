@@ -8,6 +8,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { prepareCanvasDocumentSave } from "@/lib/canvas/canvas-document";
 import { isValidRemoteCanvasState, normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
+import { isConvexErrorCode } from "@/lib/convex/convex-error";
 import { createEmptyCanvas, type UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 
 export const CANVAS_CHANGED_MESSAGE = "The canvas changed while re-syncing. Try again.";
@@ -46,7 +47,7 @@ export async function mergeIntoRemoteCanvas(
       });
       return merged;
     } catch (error) {
-      const conflict = error instanceof Error && error.message.includes("CANVAS_REVISION_CONFLICT");
+      const conflict = isConvexErrorCode(error, "CANVAS_REVISION_CONFLICT");
       if (!conflict) throw error;
       if (attempt >= 1) throw Object.assign(new Error(CANVAS_CHANGED_MESSAGE), { action: "retry" as const });
     }

@@ -16,15 +16,22 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { ConvexError } from "convex/values";
 import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
 import { applyCanvasDocumentWrite } from "../lib/canvas/canvas-document";
 import { createEmptyCanvas, type UnifiedCanvasState } from "../lib/canvas/unified-canvas-state";
 import type { DesignNode } from "../lib/canvas/design-node";
-import { SELECTION_NOT_PERSISTED, writeCanvasWithRebase } from "../lib/agent/canvas-write-rebase";
+import {
+  isRevisionConflict,
+  SELECTION_NOT_PERSISTED,
+  writeCanvasWithRebase,
+} from "../lib/agent/canvas-write-rebase";
+import { getConvexErrorCode, isConvexErrorCode } from "../lib/convex/convex-error";
 import {
   defaultAgentGenerationDeps,
   executeAgentGenerateScreen,
 } from "../lib/agent/agent-generation";
+import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex";
 
 const tree: DesignNode = {
   id: "gen-root",
@@ -186,10 +193,120 @@ async function testSelectionHonesty() {
   console.log("[proof] 3. select_on_canvas → unchanged save, selection.persisted: false with explanation");
 }
 
+async function testStructuredConvexErrorRedaction() {
+  // 1. Structured ConvexError with object payload + production-redacted "Server Error" message
+  const redactedObjectErr = new ConvexError({
+    code: "CANVAS_REVISION_CONFLICT",
+    expectedRevision: 1,
+    currentRevision: 2,
+  });
+  redactedObjectErr.message = "Server Error";
+  assert.equal(getConvexErrorCode(redactedObjectErr), "CANVAS_REVISION_CONFLICT");
+  assert.equal(isConvexErrorCode(redactedObjectErr, "CANVAS_REVISION_CONFLICT"), true);
+  assert.equal(isConvexErrorCode(redactedObjectErr, "PROJECT_NOT_FOUND"), false);
+  assert.equal(isRevisionConflict(redactedObjectErr), true);
+
+  // 2. Structured ConvexError with string payload + production-redacted "Server Error" message
+  const redactedStringErr = new ConvexError("CANVAS_REVISION_CONFLICT");
+  redactedStringErr.message = "Server Error";
+  assert.equal(getConvexErrorCode(redactedStringErr), "CANVAS_REVISION_CONFLICT");
+  assert.equal(isConvexErrorCode(redactedStringErr, "CANVAS_REVISION_CONFLICT"), true);
+  assert.equal(isRevisionConflict(redactedStringErr), true);
+
+  // 3. Duck-typed serialized ConvexError object (cross-realm / wire shape)
+  const wireErr = { data: { code: "PROJECT_FORBIDDEN" }, message: "Server Error" };
+  assert.equal(getConvexErrorCode(wireErr), "PROJECT_FORBIDDEN");
+  assert.equal(isConvexErrorCode(wireErr, "PROJECT_FORBIDDEN", "PROJECT_NOT_FOUND"), true);
+  assert.equal(isConvexErrorCode(wireErr, "CANVAS_REVISION_CONFLICT"), false);
+
+  // 4. Legacy plain Error messages (before `npx convex deploy`)
+  const legacyWrapped = new Error(
+    "[CONVEX M(projects:saveCanvasForUserAgent)] Uncaught Error: CANVAS_REVISION_CONFLICT",
+  );
+  assert.equal(getConvexErrorCode(legacyWrapped), "CANVAS_REVISION_CONFLICT");
+  assert.equal(isConvexErrorCode(legacyWrapped, "CANVAS_REVISION_CONFLICT"), true);
+  assert.equal(isRevisionConflict(legacyWrapped), true);
+
+  const legacyBare = new Error("CANVAS_REVISION_CONFLICT");
+  assert.equal(getConvexErrorCode(legacyBare), "CANVAS_REVISION_CONFLICT");
+  assert.equal(isRevisionConflict(legacyBare), true);
+
+  const legacyForbidden = new Error("Uncaught Error: PROJECT_FORBIDDEN at handler");
+  assert.equal(getConvexErrorCode(legacyForbidden), "PROJECT_FORBIDDEN");
+  assert.equal(isConvexErrorCode(legacyForbidden, "PROJECT_FORBIDDEN"), true);
+
+  // 5. Redacted plain Error without structured data must never false-positive
+  const plainRedacted = new Error("Server Error");
+  assert.equal(getConvexErrorCode(plainRedacted), null);
+  assert.equal(isConvexErrorCode(plainRedacted, "CANVAS_REVISION_CONFLICT"), false);
+  assert.equal(isRevisionConflict(plainRedacted), false);
+
+  const convexPrefixedRedacted = new Error("[CONVEX M(projects:saveCanvas)] Server Error");
+  assert.equal(getConvexErrorCode(convexPrefixedRedacted), null);
+  assert.equal(isConvexErrorCode(convexPrefixedRedacted, "CANVAS_REVISION_CONFLICT"), false);
+
+  // 6. writeCanvasWithRebase rebases cleanly when first save throws redacted ConvexError
+  const store = createDocumentStore(createEmptyCanvas());
+  let saveCalls = 0;
+  const rebasedWrite = await writeCanvasWithRebase({
+    load: async () => {
+      const doc = await store.load();
+      if (saveCalls === 0) store.designerSave((state) => withDesignerNote(state, "prod-designer"));
+      return doc;
+    },
+    save: async (payload) => {
+      saveCalls++;
+      if (saveCalls === 1) {
+        const err = new ConvexError({
+          code: "CANVAS_REVISION_CONFLICT",
+          expectedRevision: payload.expectedRevision ?? 0,
+          currentRevision: store.current().revision,
+        });
+        err.message = "Server Error";
+        throw err;
+      }
+      return await store.save(payload);
+    },
+    buildOperations: () => [{ type: "add_artboard", name: "Rebased Prod Screen", breakpoint: "desktop", tree }],
+  });
+  assert.equal(rebasedWrite.attempts, 2, "redacted ConvexError conflict triggers rebase retry");
+  assert.equal(rebasedWrite.rebased, true);
+  assert.equal(rebasedWrite.save?.revision, 3);
+  assert.ok(rebasedWrite.state.items.some((i) => i.id === "note-prod-designer"));
+  assert.ok(rebasedWrite.state.items.some((i) => i.kind === "artboard" && i.name === "Rebased Prod Screen"));
+
+  // 7. Real convex/projects.saveCanvas throws structured ConvexError({ code: "CANVAS_REVISION_CONFLICT" })
+  installConvexAuthStub();
+  const projects = await import("../convex/projects");
+  const db = new FakeConvex();
+  const alice = seedOwner(db, "alice");
+  db.as(alice.userId);
+  await db.run(projects.saveCanvas, {
+    projectId: alice.projectId,
+    state: withDesignerNote(createEmptyCanvas(), "v1"),
+  });
+  let caughtConflict: unknown = null;
+  try {
+    await db.run(projects.saveCanvas, {
+      projectId: alice.projectId,
+      state: withDesignerNote(createEmptyCanvas(), "v2"),
+      expectedRevision: 999,
+    });
+  } catch (err) {
+    caughtConflict = err;
+  }
+  assert.ok(caughtConflict instanceof ConvexError, "projects.saveCanvas must throw ConvexError on conflict");
+  assert.equal(getConvexErrorCode(caughtConflict), "CANVAS_REVISION_CONFLICT");
+  assert.equal(isRevisionConflict(caughtConflict), true);
+
+  console.log("[proof] 4. structured ConvexError redaction + legacy fallback + projects.saveCanvas ConvexError verified");
+}
+
 async function main() {
   await testDesignerSaveBetweenLoadAndSave();
   await testRetryLimitAndPinnedRevision();
   await testSelectionHonesty();
+  await testStructuredConvexErrorRedaction();
   console.log("agent-write-rebase proof passed");
 }
 

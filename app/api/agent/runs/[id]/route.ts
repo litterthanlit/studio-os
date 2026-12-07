@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { agentConvexAuthFromResult, authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { agentRunStoreFor } from "@/lib/agent/agent-runs";
+import { getConvexErrorCode, isConvexErrorCode } from "@/lib/convex/convex-error";
 import { guardRequest } from "@/lib/security/api-guard";
 
 const RUN_ID = /^[A-Za-z0-9_-]{6,64}$/;
@@ -71,9 +72,20 @@ async function handle(req: NextRequest, context: { params: Promise<{ id: string 
     }
     return NextResponse.json(run);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to load run";
-    const status = /FORBIDDEN|NOT_FOUND/.test(message) ? 404 : 502;
-    return NextResponse.json({ error: status === 404 ? "Run not found" : message }, { status });
+    const notFound = isConvexErrorCode(
+      error,
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "PROJECT_FORBIDDEN",
+      "PROJECT_NOT_FOUND",
+      "RUN_NOT_FOUND",
+    );
+    if (notFound) {
+      return NextResponse.json({ error: "Run not found" }, { status: 404 });
+    }
+    const message =
+      getConvexErrorCode(error) ?? (error instanceof Error ? error.message : "Failed to load run");
+    return NextResponse.json({ error: message }, { status: 502 });
   }
 }
 

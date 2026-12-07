@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -36,8 +36,10 @@ async function authorizeProject(
   if (args.serviceSecret) {
     assertServiceSecret(args.serviceSecret, { userlessAgent: !args.actingUserId });
     const project = await ctx.db.get(projectId);
-    if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
-    if (args.actingUserId && project.ownerId !== args.actingUserId) throw new Error("PROJECT_FORBIDDEN");
+    if (!project || project.status === "deleted") throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
+    if (args.actingUserId && project.ownerId !== args.actingUserId) {
+      throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
+    }
     return project;
   }
   const { project } = await canWriteProject(ctx, projectId);
@@ -128,7 +130,7 @@ export const update = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
-    if (!run) throw new Error("RUN_NOT_FOUND");
+    if (!run) throw new ConvexError({ code: "RUN_NOT_FOUND" });
     await authorizeProject(ctx, run.projectId, args);
     if (args.ifRunningStaleBefore !== undefined) {
       if (
@@ -139,7 +141,7 @@ export const update = mutation({
       }
     }
     if (args.result !== undefined && JSON.stringify(args.result).length > MAX_RESULT_BYTES) {
-      throw new Error("RUN_RESULT_TOO_LARGE");
+      throw new ConvexError({ code: "RUN_RESULT_TOO_LARGE" });
     }
 
     const time = now();
@@ -198,7 +200,7 @@ export const claimResume = mutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
-    if (!run) throw new Error("RUN_NOT_FOUND");
+    if (!run) throw new ConvexError({ code: "RUN_NOT_FOUND" });
     await authorizeProject(ctx, run.projectId, args);
     if (run.status !== "failed") return false;
     const time = now();
@@ -226,7 +228,7 @@ export const claimContinuation = mutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const run = await ctx.db.get(args.runId);
-    if (!run) throw new Error("RUN_NOT_FOUND");
+    if (!run) throw new ConvexError({ code: "RUN_NOT_FOUND" });
     await authorizeProject(ctx, run.projectId, args);
     const time = now();
     const steps = stepsWithTokenClaimed(run, args.token, time);

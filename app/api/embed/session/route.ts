@@ -7,6 +7,7 @@ import {
   authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
+import { getConvexErrorCode, isConvexErrorCode } from "@/lib/convex/convex-error";
 import { getConvexClient } from "@/lib/convex/server";
 import {
   buildEmbedCanvasUrl,
@@ -140,14 +141,11 @@ export async function POST(req: NextRequest) {
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to mint embed session";
-    if (
-      message.includes("PROJECT_NOT_FOUND") ||
-      message.includes("PROJECT_FORBIDDEN") ||
-      message.includes("USER_NOT_ACTIVE")
-    ) {
+    if (isConvexErrorCode(error, "PROJECT_NOT_FOUND", "PROJECT_FORBIDDEN", "USER_NOT_ACTIVE")) {
       return NextResponse.json({ error: "Project not found or access denied" }, { status: 403 });
     }
+    const message =
+      getConvexErrorCode(error) ?? (error instanceof Error ? error.message : "Failed to mint embed session");
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }

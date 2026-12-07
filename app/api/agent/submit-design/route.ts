@@ -25,6 +25,7 @@ import {
 } from "@/lib/canvas/design-tree-validator";
 import { exceedsMaxTreeDepth, MAX_TREE_DEPTH } from "@/lib/canvas/tree-depth";
 import type { ArtboardItem, Breakpoint } from "@/lib/canvas/unified-canvas-state";
+import { getConvexErrorCode, isConvexErrorCode } from "@/lib/convex/convex-error";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { checkTaste } from "@/lib/taste-check/check-taste";
 import type { TasteCheckResult } from "@/lib/taste-check/types";
@@ -316,8 +317,10 @@ export async function POST(req: NextRequest) {
     if (isCanvasWriteAborted(error)) {
       return NextResponse.json({ error: "Request cancelled" }, { status: 499 });
     }
-    const message = error instanceof Error ? error.message : "Failed to submit design";
-    const status = message.includes("CANVAS_REVISION_CONFLICT") ? 409 : 502;
-    return NextResponse.json({ error: message }, { status });
+    const conflict = isConvexErrorCode(error, "CANVAS_REVISION_CONFLICT");
+    const message =
+      (conflict ? "CANVAS_REVISION_CONFLICT" : getConvexErrorCode(error)) ??
+      (error instanceof Error ? error.message : "Failed to submit design");
+    return NextResponse.json({ error: message }, { status: conflict ? 409 : 502 });
   }
 }

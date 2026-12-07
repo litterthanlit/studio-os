@@ -34,6 +34,7 @@ import type { TasteProfile } from "@/types/taste-profile";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
+import { getConvexErrorCode, isConvexErrorCode } from "@/lib/convex/convex-error";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 const SURGICAL_WRITE_OPS = new Set([
@@ -167,7 +168,8 @@ export async function POST(req: NextRequest) {
         canvasUrl: buildCanvasUrl(origin, { projectId: projectSlug ?? projectId }),
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to load canvas";
+      const message =
+        getConvexErrorCode(error) ?? (error instanceof Error ? error.message : "Failed to load canvas");
       return NextResponse.json({ error: message }, { status: 502 });
     }
   }
@@ -200,7 +202,8 @@ export async function POST(req: NextRequest) {
         }),
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to load node";
+      const message =
+        getConvexErrorCode(error) ?? (error instanceof Error ? error.message : "Failed to load node");
       return NextResponse.json({ error: message }, { status: 502 });
     }
   }
@@ -235,7 +238,8 @@ export async function POST(req: NextRequest) {
         },
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to load code item";
+      const message =
+        getConvexErrorCode(error) ?? (error instanceof Error ? error.message : "Failed to load code item");
       return NextResponse.json({ error: message }, { status: 502 });
     }
   }
@@ -333,9 +337,11 @@ export async function POST(req: NextRequest) {
       if (isCanvasWriteAborted(error)) {
         return NextResponse.json({ error: "Request cancelled" }, { status: 499 });
       }
-      const message = error instanceof Error ? error.message : "Failed to write canvas";
-      const status = message.includes("CANVAS_REVISION_CONFLICT") ? 409 : 502;
-      return NextResponse.json({ error: message }, { status });
+      const conflict = isConvexErrorCode(error, "CANVAS_REVISION_CONFLICT");
+      const message =
+        (conflict ? "CANVAS_REVISION_CONFLICT" : getConvexErrorCode(error)) ??
+        (error instanceof Error ? error.message : "Failed to write canvas");
+      return NextResponse.json({ error: message }, { status: conflict ? 409 : 502 });
     }
   }
 
@@ -409,9 +415,11 @@ export async function POST(req: NextRequest) {
       if (isCanvasWriteAborted(error)) {
         return NextResponse.json({ error: "Request cancelled" }, { status: 499 });
       }
-      const message = error instanceof Error ? error.message : "Failed to present visual options";
-      const status = message.includes("CANVAS_REVISION_CONFLICT") ? 409 : 502;
-      return NextResponse.json({ error: message }, { status });
+      const conflict = isConvexErrorCode(error, "CANVAS_REVISION_CONFLICT");
+      const message =
+        (conflict ? "CANVAS_REVISION_CONFLICT" : getConvexErrorCode(error)) ??
+        (error instanceof Error ? error.message : "Failed to present visual options");
+      return NextResponse.json({ error: message }, { status: conflict ? 409 : 502 });
     }
   }
 
@@ -454,7 +462,8 @@ export async function POST(req: NextRequest) {
           describeDesignChanges(changes),
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to load canvas changes";
+      const message =
+        getConvexErrorCode(error) ?? (error instanceof Error ? error.message : "Failed to load canvas changes");
       return NextResponse.json({ error: message }, { status: 502 });
     }
   }
@@ -491,7 +500,8 @@ export async function POST(req: NextRequest) {
         openComments: canvasSummary.comments,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to load canvas directions";
+      const message =
+        getConvexErrorCode(error) ?? (error instanceof Error ? error.message : "Failed to load canvas directions");
       return NextResponse.json({ error: message }, { status: 502 });
     }
   }

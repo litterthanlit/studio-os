@@ -384,6 +384,8 @@ function classifySelector(selector: string, inDarkMedia: boolean): "light" | "da
   const s = selector.trim().toLowerCase();
   if (!s) return null;
   if (s.startsWith("@theme")) return "theme";
+  // Do not let scoped material/accent/contrast variant selectors overwrite the base light/dark palette.
+  if (/\[data-(?:material|variant|world|accent|contrast)\b/.test(s)) return null;
 
   if (
     s.includes(".dark") ||
@@ -817,15 +819,20 @@ function extractRoutesFromPaths(paths: string[], normRoot: string): RepoRouteSum
       continue;
     }
 
-    // Pages Router / Vite / Astro: pages/**/*.{tsx,jsx,astro}
-    const pagesMatch = rel.match(/^(?:src\/)?pages\/(.+)\.(?:tsx|jsx|astro)$/);
+    // Pages Router / Vite / Astro / custom gallery pages:
+    //   pages/**/*.{tsx,jsx,mdx,astro}, src/<feature>/pages/**/*.{tsx,jsx,mdx,astro}, routes/**/*.{tsx,jsx,mdx}
+    const pagesMatch = rel.match(
+      /^(?:src\/)?(?:(?:[a-z0-9_-]+\/)?pages|routes)\/(.+)\.(?:tsx|jsx|mdx|astro)$/i,
+    );
     if (pagesMatch) {
+      if (/\.(?:test|spec|stories)\.(?:tsx|jsx|mdx|astro)$/i.test(rel)) continue;
       const inner = pagesMatch[1]!;
       const segs = inner.split("/").filter(Boolean);
       const last = segs[segs.length - 1] ?? "";
       if (segs[0] === "api" || last.startsWith("_")) continue;
       if (last === "index") segs.pop();
-      const routePath = "/" + segs.join("/");
+      const cleanedSegs = segs.map((seg) => seg.replace(/^\d+-/, "") || seg);
+      const routePath = "/" + cleanedSegs.join("/");
       if (!byRoute.has(routePath)) {
         byRoute.set(routePath, { path: routePath, filePath: clean, kind: "page" });
       }
@@ -833,7 +840,7 @@ function extractRoutesFromPaths(paths: string[], normRoot: string): RepoRouteSum
   }
 
   // Standard Vite / SPA apps with an index.html entry point still serve "/".
-  if (byRoute.size === 0 && fallbackIndexHtml) {
+  if (!byRoute.has("/") && fallbackIndexHtml) {
     byRoute.set("/", { path: "/", filePath: fallbackIndexHtml, kind: "page" });
   }
 
@@ -950,18 +957,40 @@ function extractPropsFromContent(content: string, componentName: string): string
   return Array.from(props);
 }
 
+const COMPONENT_FILE_REGEX = /^(?:src\/)?(?:components|worlds|ui|primitives)\/.+\.(?:tsx|jsx)$/i;
+const MAX_INDEXED_COMPONENTS = 400;
+
+function inferComponentNameFromPath(relPath: string): string | null {
+  const withoutExt = relPath.replace(/\.(?:tsx|jsx)$/i, "");
+  const segments = withoutExt.split("/").filter(Boolean);
+  let base = segments[segments.length - 1] ?? "";
+  if (base.toLowerCase() === "index" && segments.length >= 2) {
+    base = segments[segments.length - 2] ?? "";
+  }
+  const parts = base
+    .replace(/^\d+-/, "")
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+  const pascal = parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join("");
+  return /^[A-Z][A-Za-z0-9]*$/.test(pascal) ? pascal : null;
+}
+
 function extractComponentsFromFiles(
   files: Array<{ cleanPath: string; content: string }>,
   normRoot: string,
   aliases: TsPathAlias[],
+  allPaths: string[] = [],
 ): RepoComponentSummary[] {
   const results: RepoComponentSummary[] = [];
   const seenKey = new Set<string>();
+  const parsedFilePaths = new Set<string>();
 
   for (const file of files) {
     const rel = toScopedRel(file.cleanPath, normRoot);
-    if (!/^(?:src\/)?components\/.+\.(?:tsx|jsx)$/i.test(rel)) continue;
+    if (!COMPONENT_FILE_REGEX.test(rel)) continue;
     if (/\.(?:test|spec|stories)\.(?:tsx|jsx)$/i.test(rel)) continue;
+    parsedFilePaths.add(file.cleanPath);
 
     const importPath = resolveComponentImportPath(file.cleanPath, normRoot, aliases);
     const names = new Set<string>();
@@ -1004,8 +1033,33 @@ function extractComponentsFromFiles(
         filePath: file.cleanPath,
         ...(props.length > 0 ? { props } : {}),
       });
-      if (results.length >= 120) return results;
+      if (results.length >= MAX_INDEXED_COMPONENTS) return results;
     }
+  }
+
+  // Index remaining component/world files from the full git tree (even beyond the 40-file
+  // blob fetch cap) so large libraries like 150+ components + worlds are searchable via MCP.
+  const sortedPaths = [...allPaths].sort();
+  for (const raw of sortedPaths) {
+    if (results.length >= MAX_INDEXED_COMPONENTS) break;
+    const clean = sanitizeRelativeRepoPath(raw);
+    if (!clean || isBlockedSecretPath(clean) || parsedFilePaths.has(clean)) continue;
+    if (normRoot && !clean.startsWith(`${normRoot}/`)) continue;
+    const rel = toScopedRel(clean, normRoot);
+    if (!COMPONENT_FILE_REGEX.test(rel)) continue;
+    if (/\.(?:test|spec|stories)\.(?:tsx|jsx)$/i.test(rel)) continue;
+
+    const name = inferComponentNameFromPath(rel);
+    if (!name) continue;
+    const importPath = resolveComponentImportPath(clean, normRoot, aliases);
+    const dedupeKey = `${importPath}::${name}`;
+    if (seenKey.has(dedupeKey)) continue;
+    seenKey.add(dedupeKey);
+    results.push({
+      name,
+      importPath,
+      filePath: clean,
+    });
   }
 
   return results;
@@ -1310,47 +1364,78 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
   const tailwindVersion = detectTailwindVersion(deps, hasTailwindV4Css, hasTailwindConfigFile);
   const fonts = Array.from(fontMap.values());
   const routes = extractRoutesFromPaths(sanitizedAllPaths, normRoot);
-  const components = extractComponentsFromFiles(safeFiles, normRoot, aliases);
+  const components = extractComponentsFromFiles(safeFiles, normRoot, aliases, sanitizedAllPaths);
 
   // Synthesize DesignSystemTokens
   const background = pickFirstColor(
     finalLightVars,
-    ["--color-background", "--background", "--bg", "--color-bg"],
+    ["--color-background", "--background", "--bg", "--color-bg", "--canvas", "--flat-canvas", "--well"],
     "#FAFAF8",
   );
   const surface = pickFirstColor(
     finalLightVars,
-    ["--color-surface", "--surface", "--color-card", "--card", "--popover", "--color-muted"],
+    [
+      "--color-surface",
+      "--surface",
+      "--surface-1",
+      "--flat-paper",
+      "--flat-surface-1",
+      "--paper",
+      "--surface-2",
+      "--color-card",
+      "--card",
+      "--popover",
+      "--color-muted",
+    ],
     "#FFFFFF",
   );
   const text = pickFirstColor(
     finalLightVars,
-    ["--color-foreground", "--foreground", "--color-text", "--text"],
+    ["--color-foreground", "--foreground", "--fg", "--flat-fg", "--color-text", "--text"],
     isDarkHex(background) ? "#F4F4F6" : "#111111",
   );
   const textMuted = pickFirstColor(
     finalLightVars,
-    ["--color-muted-foreground", "--muted-foreground", "--color-text-muted", "--text-muted"],
+    [
+      "--color-muted-foreground",
+      "--muted-foreground",
+      "--fg-muted",
+      "--fg-subtle",
+      "--flat-fg-muted",
+      "--color-text-muted",
+      "--text-muted",
+    ],
     isDarkHex(background) ? "#9A9AA6" : "#6B6B6B",
   );
   const primary = pickFirstColor(
     finalLightVars,
-    ["--color-primary", "--primary", "--color-brand", "--brand"],
+    ["--color-primary", "--primary", "--color-brand", "--brand", "--fg", "--flat-fg"],
     "#111111",
   );
   const secondary = pickFirstColor(
     finalLightVars,
-    ["--color-secondary", "--secondary", "--color-muted", "--muted"],
+    ["--color-secondary", "--secondary", "--color-muted", "--muted", "--surface-2", "--surface-3", "--well"],
     "#2A2A2A",
   );
   const accent = pickFirstColor(
     finalLightVars,
-    ["--color-accent", "--accent", "--color-brand", "--color-ring", "--ring", "--color-primary", "--primary"],
+    [
+      "--color-accent",
+      "--accent",
+      "--accent-text",
+      "--color-brand",
+      "--color-ring",
+      "--ring",
+      "--select",
+      "--focus",
+      "--color-primary",
+      "--primary",
+    ],
     "#4B57DB",
   );
   const border = pickFirstColor(
     finalLightVars,
-    ["--color-border", "--border", "--color-input", "--input"],
+    ["--color-border", "--border", "--line", "--line-strong", "--flat-line", "--color-input", "--input"],
     isDarkHex(background) ? "#2E2E38" : "#E5E5E0",
   );
 

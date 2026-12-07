@@ -8,6 +8,7 @@ import { buildAgentDesignBrief } from "@/lib/agent/agent-design-brief";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasSummary } from "@/lib/agent/canvas-agent-ops";
 import {
+  agentListProjects,
   agentLoadCanvas,
   agentLoadRepoSnapshot,
   rememberRevision,
@@ -85,6 +86,19 @@ export async function POST(req: NextRequest) {
       agentLoadRepoSnapshot(convexAuth, auth.projectId!),
     ]);
 
+    let linkedRepoFallback: { fullName?: string | null; rootPath?: string | null; lastSyncedRef?: string | null } | null = null;
+    if (!repoSnapshot) {
+      const projects = await agentListProjects(convexAuth);
+      const match = projects.find((p) => p._id === auth.projectId || p.slug === projectId);
+      if (match?.linkedRepo) {
+        linkedRepoFallback = {
+          fullName: match.linkedRepo.fullName,
+          rootPath: match.linkedRepo.rootPath ?? null,
+          lastSyncedRef: match.linkedRepo.lastSyncedRef ?? null,
+        };
+      }
+    }
+
     const canvasState = doc?.state
       ? normalizeRemoteCanvasState(doc.state)
       : normalizeRemoteCanvasState(null);
@@ -102,6 +116,7 @@ export async function POST(req: NextRequest) {
       sketches: summary.sketches,
       pendingDirections: summary.pendingDirections,
       repoSnapshot,
+      linkedRepoFallback,
       fidelityMode: resolvedFidelityMode,
       appScreen: appScreen === true,
     });

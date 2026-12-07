@@ -4,7 +4,7 @@
 import { analyzeRepoFiles } from "@/lib/repo/analyze-repo";
 import { fetchGitHubRepoFilesWithToken, mintReadOnlyInstallationToken } from "@/lib/repo/github-app";
 import { fetchRepoPreviewUrl, pickPreviewUrl, type MonorepoPreviewScope } from "@/lib/repo/preview-url";
-import { listAppRoots } from "@/lib/repo/repo-picker";
+import { inferVercelAppRoot, listAppRoots } from "@/lib/repo/repo-picker";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 
 export type GithubAnalyzeResult = {
@@ -61,9 +61,17 @@ export async function analyzeGithubRepo(input: {
     stopAfterTree: (paths) => rootPath === undefined && listAppRoots(paths).length > 1,
     resolveRootPath:
       rootPath === undefined
-        ? (paths) => {
+        ? async (paths, readBlob) => {
             const roots = listAppRoots(paths);
-            return roots.length === 1 && roots[0] ? roots[0] : undefined;
+            if (roots.length === 1 && roots[0]) return roots[0];
+            if (roots.length === 0 && paths.includes("vercel.json")) {
+              const vercelJson = await readBlob("vercel.json");
+              if (vercelJson) {
+                const inferred = inferVercelAppRoot(vercelJson, paths);
+                if (inferred) return inferred;
+              }
+            }
+            return undefined;
           }
         : undefined,
   });

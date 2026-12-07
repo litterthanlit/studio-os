@@ -12,6 +12,7 @@
  *  10. Popup postMessage origin isolation & Studio OS UI invariants (zero rounded-lg/xl, zero emojis, github-public wiring)
  *  11. listInstallationRepos pagination (mocked fetch): Link rel="next", short-page stop, foreign-host Link, page cap
  *  12. 1-click OAuth-first connect flow, callback install chaining, loop prevention & PROVIDER_TOKEN_ENCRYPTION_KEY resilience
+ *  13. Nested Vite/worlds/tokens.css indexing, vercel.json root inference, and MCP get_repo_index / get_repo_file tools
  *
  * Run: npm run proof:connect-repo
  */
@@ -25,6 +26,7 @@ import { NextRequest } from "next/server";
 import { GET as githubCallbackGET } from "../app/api/auth/github/callback/route";
 import { GITHUB_OAUTH_STATE_COOKIE } from "../app/api/auth/github/install/route";
 import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
+import { buildAgentRepoIndexPayload } from "../lib/agent/agent-repo-context";
 import { resolveRepoMatchedProjectId } from "../lib/agent/convex-agent-client";
 import { MCP_TOOL_COUNTS, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import { isSafeCssVarName, isSafeVariableColor } from "../lib/canvas/design-variables";
@@ -32,6 +34,7 @@ import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
 import {
   assertReadOnlyGithubPermissions,
   buildGithubAppManifest,
+  fetchGitHubRepoFileContentsWithToken,
   fetchGitHubRepoFilesWithToken,
   getGithubAuthMode,
   isGithubAppConfigured,
@@ -46,6 +49,7 @@ import {
   isBlockedSecretPath,
   sanitizeRelativeRepoPath,
 } from "../lib/repo/repo-file-filter";
+import { inferVercelAppRoot } from "../lib/repo/repo-picker";
 import { normalizeRepoKey, normalizeRootPath } from "../lib/repo/repo-types";
 import {
   normalizeGitRepoKey,
@@ -1284,6 +1288,209 @@ async function main() {
         if (savedEnv[key] === undefined) delete process.env[key];
         else process.env[key] = savedEnv[key];
       }
+    }
+  });
+
+  await check("13. Nested Vite/worlds/tokens.css indexing, vercel.json root inference & MCP get_repo_index / get_repo_file", async () => {
+    // 1. inferVercelAppRoot handles outputDirectory, --prefix commands, rootDirectory, and rejects blocked dirs
+    const vercelTree = ["vercel.json", "gallery/package.json", "gallery/src/app.tsx", "dist/package.json"];
+    assert.equal(
+      inferVercelAppRoot(JSON.stringify({ outputDirectory: "gallery/dist" }), vercelTree),
+      "gallery",
+    );
+    assert.equal(
+      inferVercelAppRoot(JSON.stringify({ installCommand: "npm ci --prefix gallery" }), vercelTree),
+      "gallery",
+    );
+    assert.equal(
+      inferVercelAppRoot(JSON.stringify({ rootDirectory: "dist" }), vercelTree),
+      null,
+      "blocked dist directory is rejected by inferVercelAppRoot",
+    );
+
+    // 2. Allowlist includes sibling shared tokens.css and nested worlds/ components
+    const littAllPaths = [
+      "vercel.json",
+      "skills/litt-md/assets/tokens.css",
+      "gallery/package.json",
+      "gallery/index.html",
+      "gallery/vite.config.ts",
+      "gallery/src/app.css",
+      "gallery/src/gallery/pages/00-flat.tsx",
+      "gallery/src/gallery/pages/01-button.tsx",
+      "gallery/src/components/activity-timeline.tsx",
+      "gallery/src/components/prompt-box.tsx",
+      "gallery/src/components/tool-connectors.tsx",
+      "gallery/src/components/agent-diff.tsx",
+      "gallery/src/components/tool-use.tsx",
+      "gallery/src/components/agent-timeline.tsx",
+      "gallery/src/worlds/flat/button.tsx",
+      "gallery/src/worlds/flat/input.tsx",
+    ];
+    const filtered = filterAllowlistedPaths(littAllPaths, "gallery", 40);
+    assert.ok(
+      filtered.selected.includes("skills/litt-md/assets/tokens.css"),
+      "shared tokens.css outside nested rootPath is allowlisted",
+    );
+    assert.ok(
+      filtered.selected.includes("gallery/src/worlds/flat/button.tsx"),
+      "worlds/flat components are allowlisted",
+    );
+
+    // 3. analyzeRepoFiles extracts base tokens (ignoring [data-material="press"] override), custom pages, and tree-backed components/worlds
+    const littAnalysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "litterthanlit/litt.md",
+      defaultBranch: "main",
+      rootPath: "gallery",
+      ref: "e160f0c",
+      files: [
+        {
+          path: "gallery/package.json",
+          content: JSON.stringify({
+            name: "litt-md-gallery",
+            dependencies: { react: "19.3.0" },
+            devDependencies: { vite: "6.4.4", tailwindcss: "4.3.3" },
+          }),
+        },
+        {
+          path: "skills/litt-md/assets/tokens.css",
+          content: `
+            :root, [data-theme="light"] {
+              --font-sans: "Geist", sans-serif;
+              --canvas: #ffffff;
+              --surface-1: #ffffff;
+              --surface-2: #f3f5f8;
+              --fg: #0d1014;
+              --fg-muted: #636871;
+              --line: #e2e6eb;
+              --accent-blue: #0957fd;
+              --accent: var(--accent-blue);
+            }
+            [data-theme="dark"] {
+              --canvas: #0d1014;
+              --fg: #f3f5f8;
+            }
+            [data-material="press"][data-theme="light"] {
+              --canvas: #e4dfd2;
+              --accent: #0d0c0a;
+            }
+          `,
+        },
+        {
+          path: "gallery/src/components/activity-timeline.tsx",
+          content: "export function ActivityTimeline({ items }: { items: unknown[] }) { return <div />; }",
+        },
+      ],
+      allPaths: littAllPaths,
+    });
+
+    assert.equal(littAnalysis.framework, "vite-react");
+    assert.equal(littAnalysis.tailwindVersion, "v4");
+    assert.equal(littAnalysis.designTokens.colors.background, "#FFFFFF");
+    assert.equal(littAnalysis.designTokens.colors.text, "#0D1014");
+    assert.equal(littAnalysis.designTokens.colors.accent, "#0957FD");
+    assert.equal(littAnalysis.designTokens.colors.border, "#E2E6EB");
+    assert.ok(littAnalysis.routes.some((r) => r.path === "/"), "keeps root SPA route from index.html");
+    assert.ok(littAnalysis.routes.some((r) => r.path === "/flat"), "discovers custom gallery/pages/00-flat.tsx as /flat");
+
+    const compNames = new Set(littAnalysis.components.map((c) => c.name));
+    for (const expected of ["ActivityTimeline", "PromptBox", "ToolConnectors", "AgentDiff", "ToolUse", "AgentTimeline", "Button", "Input"]) {
+      assert.ok(compNames.has(expected), `expected component ${expected} to be indexed`);
+    }
+
+    // 4. buildAgentRepoIndexPayload groups worlds/flat + filters + warns when 0 routes/0 components
+    const flatIdx = buildAgentRepoIndexPayload({
+      projectId: "proj_litt",
+      snapshot: {
+        ref: "e160f0c",
+        framework: littAnalysis.framework,
+        tailwindVersion: littAnalysis.tailwindVersion,
+        fonts: littAnalysis.fonts,
+        routes: littAnalysis.routes,
+        components: littAnalysis.components,
+        extractedCssVars: littAnalysis.extractedCssVars,
+        linkedRepo: littAnalysis.linkedRepo,
+      },
+      group: "worlds/flat",
+    });
+    assert.equal(flatIdx.warning, undefined);
+    assert.equal(flatIdx.linkedRepo?.rootPath, "gallery");
+    assert.equal(flatIdx.linkedRepo?.lastSyncedRef, "e160f0c");
+    assert.equal(flatIdx.components.length, 2, "filters to worlds/flat components");
+    assert.ok(flatIdx.groups.some((g) => g.group === "worlds/flat" && g.world === "flat" && g.count === 2));
+
+    const emptyWarnBrief = buildAgentDesignBrief({
+      designTokens: littAnalysis.designTokens,
+      linkedRepoFallback: { fullName: "litterthanlit/litt.md", rootPath: null, lastSyncedRef: "e160f0c" },
+    });
+    assert.ok(emptyWarnBrief.repoContext?.warning?.includes("0 routes and 0 components indexed"), "brief warns on unindexed linked repo");
+
+    // 5. MCP registry registers get_repo_index + get_repo_file and in-process dispatcher wires both
+    const registered: string[] = [];
+    const mockServer = {
+      registerTool(name: string) {
+        registered.push(name);
+      },
+    } as unknown as McpServer;
+    registerStudioOsMcpTools(mockServer, () => ({
+      apiBase: "http://localhost:3000",
+      headers: { Authorization: "Bearer test" },
+      defaultProjectId: "proj_litt",
+    }));
+    assert.ok(registered.includes("get_repo_index"), "MCP registers get_repo_index");
+    assert.ok(registered.includes("get_repo_file"), "MCP registers get_repo_file");
+    assert.equal(registered.length, MCP_TOOL_COUNTS.total);
+    const dispatchSrc = readRepoFile("lib/agent/mcp-inprocess-dispatch.ts");
+    assert.ok(dispatchSrc.includes('"/api/agent/repo-index"') && dispatchSrc.includes('"/api/agent/repo-file"'));
+
+    // 6. fetchGitHubRepoFileContentsWithToken reads synced files and blocks secrets/traversal/binary
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/contents/gallery/src/components/prompt-box.tsx?ref=e160f0c")) {
+        return new Response(
+          JSON.stringify({
+            type: "file",
+            size: 42,
+            encoding: "base64",
+            content: Buffer.from("export function PromptBox() { return <form />; }").toString("base64"),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/contents/gallery/src/bin.dat?ref=e160f0c")) {
+        return new Response(
+          JSON.stringify({
+            type: "file",
+            size: 8,
+            encoding: "base64",
+            content: Buffer.from("abc\0def").toString("base64"),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    }) as typeof fetch;
+    try {
+      const readRes = await fetchGitHubRepoFileContentsWithToken({
+        token: null,
+        fullName: "litterthanlit/litt.md",
+        ref: "e160f0c",
+        paths: [
+          "gallery/src/components/prompt-box.tsx",
+          ".env",
+          "../secret.ts",
+          "gallery/src/bin.dat",
+        ],
+      });
+      assert.equal(readRes.ref, "e160f0c");
+      assert.equal(readRes.files[0]?.content, "export function PromptBox() { return <form />; }");
+      assert.match(readRes.files[1]?.error ?? "", /blocked|invalid/i);
+      assert.match(readRes.files[2]?.error ?? "", /blocked|invalid/i);
+      assert.match(readRes.files[3]?.error ?? "", /binary/i);
+    } finally {
+      globalThis.fetch = origFetch;
     }
   });
 

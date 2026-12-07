@@ -6,7 +6,7 @@ import { normalizeRootPath } from "./repo-types";
 
 export const REPO_ANALYZER_VERSION = "1.0.0";
 export const REPO_MAX_FILES = 40;
-export const REPO_MAX_FILE_BYTES = 128 * 1024;
+export const REPO_MAX_FILE_BYTES = 256 * 1024;
 export const REPO_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
 
 const MAX_COMPONENT_DEPTH = 4;
@@ -69,10 +69,11 @@ const ROOT_CSS_FILES = new Set([
 ]);
 
 const TAILWIND_OR_POSTCSS_REGEX = /^(?:tailwind|postcss)\.config\.(?:js|ts|mjs|cjs)$/;
-const SCOPED_CSS_REGEX = /^(?:src\/)?styles\/(?:[^/]+\/)*[^/]+\.css$|^src\/[^/]+\.css$|^(?:src\/)?app\/(?:[^/]+\/)*globals\.css$/;
+const SCOPED_CSS_REGEX = /^(?:src\/)?(?:styles|theme|tokens)\/(?:[^/]+\/)*[^/]+\.css$|^src\/[^/]+\.css$|^(?:src\/)?app\/(?:[^/]+\/)*globals\.css$/;
+const SHARED_TOKENS_CSS_REGEX = /(?:^|\/)(?:tokens|design-tokens|theme|variables|tailwind)\.css$/i;
 const LAYOUT_REGEX = /^(?:src\/)?app\/(?:[^/]+\/)*layout\.(?:tsx|jsx)$/;
 const PAGES_WRAPPER_REGEX = /^(?:src\/)?pages\/_(?:document|app)\.(?:tsx|jsx)$/;
-const COMPONENT_REGEX = /^(?:src\/)?components\/(.+)\.(?:tsx|jsx)$/;
+const COMPONENT_REGEX = /^(?:src\/)?(?:components|worlds|ui|primitives)\/(.+)\.(?:tsx|jsx)$/;
 const TEST_OR_STORY_REGEX = /\.(?:test|spec|stories)\.(?:tsx|jsx|ts|js)$/i;
 
 /**
@@ -166,11 +167,18 @@ export function isAllowlistedRepoPath(path: string, rootPath?: string): boolean 
 
   const normRoot = normalizeRootPath(rootPath);
   const rel = resolveScopedRelativePath(clean, normRoot);
-  if (!rel) return false;
+  if (!rel) {
+    // Allow shared token stylesheets located outside a nested app root
+    // (e.g. `skills/litt-md/assets/tokens.css` or `packages/tokens/tokens.css`).
+    if (SHARED_TOKENS_CSS_REGEX.test(clean) && clean.split("/").length <= 5) {
+      return true;
+    }
+    return false;
+  }
 
   if (ROOT_CONFIG_FILES.has(rel)) return true;
   if (TAILWIND_OR_POSTCSS_REGEX.test(rel)) return true;
-  if (ROOT_CSS_FILES.has(rel) || SCOPED_CSS_REGEX.test(rel)) return true;
+  if (ROOT_CSS_FILES.has(rel) || SCOPED_CSS_REGEX.test(rel) || SHARED_TOKENS_CSS_REGEX.test(rel)) return true;
   if (LAYOUT_REGEX.test(rel) || PAGES_WRAPPER_REGEX.test(rel)) return true;
 
   const componentMatch = rel.match(COMPONENT_REGEX);
@@ -190,8 +198,9 @@ function pathPriority(cleanPath: string, normRoot: string): [number, number, str
     const depthOffset = normRoot && cleanPath.startsWith(`${normRoot}/`) ? 0 : 1;
     return [0, depthOffset, cleanPath];
   }
-  if (ROOT_CSS_FILES.has(rel) || SCOPED_CSS_REGEX.test(rel)) {
-    return [1, rel.split("/").length, cleanPath];
+  if (ROOT_CSS_FILES.has(rel) || SCOPED_CSS_REGEX.test(rel) || SHARED_TOKENS_CSS_REGEX.test(cleanPath)) {
+    const scopeOffset = normRoot && !cleanPath.startsWith(`${normRoot}/`) ? 10 : 0;
+    return [1, scopeOffset + rel.split("/").length, cleanPath];
   }
   if (LAYOUT_REGEX.test(rel) || PAGES_WRAPPER_REGEX.test(rel)) {
     return [2, rel.split("/").length, cleanPath];

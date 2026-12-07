@@ -2147,6 +2147,71 @@ async function main() {
       const compat = await listUserInstallations("ghu_test_multi");
       assert.equal(compat.length, 102);
 
+      // 1b. Short page (< perPage) with explicit rel="next" MUST still follow page 2 and return complete: true
+      const shortPageFetchedUrls: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        shortPageFetchedUrls.push(url);
+        if (url === "https://api.github.com/user/installations?per_page=100") {
+          return new Response(
+            JSON.stringify({
+              installations: [makeRawInst(201)],
+            }),
+            {
+              status: 200,
+              headers: {
+                "Content-Type": "application/json",
+                Link: '<https://api.github.com/user/installations?per_page=100&page=2>; rel="next"',
+              },
+            },
+          );
+        }
+        if (url === "https://api.github.com/user/installations?per_page=100&page=2") {
+          return new Response(
+            JSON.stringify({
+              installations: [makeRawInst(202)],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const shortPaged = await listAllUserInstallations("ghu_test_short_next");
+      assert.equal(shortPageFetchedUrls.length, 2, "must follow explicit rel=next even when page 1 has fewer than perPage items");
+      assert.equal(shortPaged.complete, true, "following short page rel=next to final page without rel=next is complete");
+      assert.deepEqual(
+        shortPaged.installations.map((i) => i.installationId),
+        [201, 202],
+        "returns installations from both short page 1 and page 2",
+      );
+
+      // 1c. Short page (< perPage) with foreign-host rel="next" MUST mark complete: false without fetching foreign host
+      let shortForeignCalled = false;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (!url.startsWith("https://api.github.com/")) {
+          shortForeignCalled = true;
+          return new Response("evil", { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({
+            installations: [makeRawInst(301)],
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              Link: '<https://evil.example/user/installations?per_page=100&page=2>; rel="next"',
+            },
+          },
+        );
+      }) as typeof fetch;
+
+      const shortForeignRes = await listAllUserInstallations("ghu_test_short_foreign");
+      assert.equal(shortForeignCalled, false, "foreign-host rel=next on short page is never fetched");
+      assert.equal(shortForeignRes.complete, false, "rejected rel=next on short page marks pagination incomplete");
+
       // 2. Foreign-host Link header is rejected and marks complete: false so caller will not prune
       let foreignCalled = false;
       globalThis.fetch = (async (input: RequestInfo | URL) => {

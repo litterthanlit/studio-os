@@ -11,12 +11,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { ConvexProvider, type ConvexReactClient } from "convex/react";
+import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
+import { Window } from "happy-dom";
 import {
   decideSignedInCanvasSource,
   isValidRemoteCanvasState,
   normalizeRemoteCanvasState,
   reconcileCanvasSources,
+  saveCanvasSyncMetadata,
   shouldPromptExternalReload,
   stripCanvasForPersistence,
 } from "../lib/canvas/canvas-convex-sync";
@@ -24,20 +30,30 @@ import {
   CANVAS_SAVE_MAX_RETRIES,
   CANVAS_SAVE_RETRY_BASE_MS,
   CANVAS_SAVE_RETRY_MAX_MS,
+  CanvasProvider,
   computeCanvasSaveRetryDelayMs,
   extractCanvasSaveErrorCode,
   isCanvasRevisionConflictError,
   isCanvasUserEditAction,
   isPermanentCanvasSaveError,
   resolveInitialReconcile,
+  useCanvas,
 } from "../lib/canvas/canvas-context";
 import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
+import { CONVEX_SAVE_DEBOUNCE_MS } from "../lib/canvas/canvas-save-policy";
+import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import {
   applyCanvasDocumentWrite,
   CANVAS_DOCUMENT_SCHEMA_VERSION,
   prepareCanvasDocumentSave,
 } from "../lib/canvas/canvas-document";
-import { createEmptyCanvas, type NoteItem } from "../lib/canvas/unified-canvas-state";
+import {
+  createEmptyCanvas,
+  saveUnifiedCanvas,
+  type NoteItem,
+  type UnifiedCanvasState,
+} from "../lib/canvas/unified-canvas-state";
+import type { CanvasAction } from "../lib/canvas/canvas-reducer";
 import type { DesignNode } from "../lib/canvas/design-node";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -698,9 +714,301 @@ function testStaleCacheWithSyncedMetaDoesNotOverwriteRemote() {
   assert.match(context, /hasPreReconcileUserEditRef\.current\s*=\s*false/);
   assert.match(context, /isCanvasUserEditAction\(action\)/);
   assert.match(context, /hasPreReconcileUserEdit:\s*hasPreReconcileUserEditRef\.current/);
+  assert.match(context, /pendingAdoptedHashRef\s*=\s*useRef<string \| null>\(null\)/);
 }
 
-function main() {
+async function testReactMountCachedSnapshotDoesNotUploadStaleCache() {
+  // Real React mount repro for Codex P1:
+  // Mount CanvasProvider while localStorage holds a stale copy (metadata says synced at rev 4,
+  // zero user edits) and Convex returns a cached authoritative snapshot synchronously on mount.
+  // The provider must adopt the server copy and call saveCanvas 0 times even after advancing
+  // past the 8-second debounce window (and on unmount). A subsequent genuine user edit must still
+  // schedule and save normally.
+  const happyWindow = new Window({ url: "http://localhost:3000/canvas?project=proof-cached-repro" });
+  const domKeys = [
+    "window",
+    "document",
+    "localStorage",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "SVGElement",
+    "Event",
+    "CustomEvent",
+    "KeyboardEvent",
+    "MouseEvent",
+    "PointerEvent",
+    "ResizeObserver",
+    "MutationObserver",
+    "getComputedStyle",
+    "matchMedia",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+    "self",
+    "navigator",
+    "IS_REACT_ACT_ENVIRONMENT",
+  ] as const;
+
+  const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of domKeys) {
+    savedDescriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  const savedConvexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+
+  type ScheduledTimer = { id: number; dueAt: number; fn: () => void; cleared: boolean };
+  let virtualNow = 0;
+  let nextTimerId = 100_000;
+  const scheduledTimers = new Map<number, ScheduledTimer>();
+
+  const fakeSetTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+    const ms = typeof delay === "number" && Number.isFinite(delay) ? delay : 0;
+    if (ms < 200) {
+      return realSetTimeout(handler as (...a: unknown[]) => void, ms, ...args);
+    }
+    const id = nextTimerId++;
+    const fn =
+      typeof handler === "function"
+        ? () => (handler as (...a: unknown[]) => void)(...args)
+        : () => {};
+    scheduledTimers.set(id, { id, dueAt: virtualNow + ms, fn, cleared: false });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout;
+
+  const fakeClearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+    const numericId = Number(id);
+    const entry = scheduledTimers.get(numericId);
+    if (entry) {
+      entry.cleared = true;
+      scheduledTimers.delete(numericId);
+      return;
+    }
+    realClearTimeout(id);
+  }) as typeof clearTimeout;
+
+  const fakeSetInterval = (() => nextTimerId++) as unknown as typeof setInterval;
+  const fakeClearInterval = (() => {}) as unknown as typeof clearInterval;
+
+  const advanceVirtualTimers = async (deltaMs: number) => {
+    const target = virtualNow + deltaMs;
+    while (true) {
+      let nextDue: ScheduledTimer | null = null;
+      for (const timer of scheduledTimers.values()) {
+        if (!timer.cleared && timer.dueAt <= target) {
+          if (!nextDue || timer.dueAt < nextDue.dueAt) {
+            nextDue = timer;
+          }
+        }
+      }
+      if (!nextDue) break;
+      scheduledTimers.delete(nextDue.id);
+      virtualNow = nextDue.dueAt;
+      await act(async () => {
+        nextDue!.fn();
+        await Promise.resolve();
+      });
+    }
+    virtualNow = target;
+  };
+
+  try {
+    for (const key of domKeys) {
+      const val =
+        key === "window" || key === "self"
+          ? happyWindow
+          : key === "IS_REACT_ACT_ENVIRONMENT"
+            ? true
+            : (happyWindow as unknown as Record<string, unknown>)[key];
+      if (val !== undefined) {
+        Object.defineProperty(globalThis, key, { value: val, configurable: true, writable: true });
+      }
+    }
+
+    globalThis.setTimeout = fakeSetTimeout;
+    globalThis.clearTimeout = fakeClearTimeout;
+    globalThis.setInterval = fakeSetInterval;
+    globalThis.clearInterval = fakeClearInterval;
+    Object.defineProperty(happyWindow, "setTimeout", { value: fakeSetTimeout, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "clearTimeout", { value: fakeClearTimeout, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "setInterval", { value: fakeSetInterval, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "clearInterval", { value: fakeClearInterval, configurable: true, writable: true });
+
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-canvas-sync.convex.cloud";
+
+    const projectId = "proof-cached-repro";
+    const staleLocalState: UnifiedCanvasState = {
+      ...createEmptyCanvas(),
+      items: [makeNote("n1", 0, 0, "stale-browser-cache")],
+    };
+    const authoritativeRemoteState: UnifiedCanvasState = {
+      ...createEmptyCanvas(),
+      items: [makeNote("n1", 240, 120, "authoritative-convex-copy")],
+    };
+
+    saveUnifiedCanvas(projectId, staleLocalState, { touchSyncMeta: false });
+    saveCanvasSyncMetadata(projectId, {
+      revision: 4,
+      savedAt: 5_000,
+      source: "remote",
+    });
+
+    const saveCanvasCalls: Array<Record<string, unknown>> = [];
+    const cachedQueryResults: Record<string, unknown> = {
+      "users:current": { _id: "user_proof_1", name: "Proof User" },
+      "projects:getBySlug": { _id: "proj_proof_1", slug: projectId },
+      "projects:loadCanvas": {
+        revision: 4,
+        state: encodeStoredCanvasState(authoritativeRemoteState),
+        lastSavedAt: 5_000,
+        updatedAt: 5_000,
+      },
+      "canvasPresence:getForProject": null,
+    };
+
+    const fakeConvexClient = {
+      watchQuery(query: FunctionReference<"query">) {
+        const name = getFunctionName(query);
+        return {
+          onUpdate: () => () => {},
+          localQueryResult: () => cachedQueryResults[name],
+          localQueryLogs: () => undefined,
+        };
+      },
+      async mutation(mutationRef: FunctionReference<"mutation">, args: Record<string, unknown>) {
+        const name = getFunctionName(mutationRef);
+        if (name === "projects:saveCanvas") {
+          saveCanvasCalls.push(args);
+          return { revision: 4 + saveCanvasCalls.length };
+        }
+        return null;
+      },
+    } as unknown as ConvexReactClient;
+
+    let latestObservedState: UnifiedCanvasState | null = null;
+    let latestReconcileDone = false;
+    let capturedDispatch: React.Dispatch<CanvasAction> | null = null;
+
+    function CanvasProbe() {
+      const { state, dispatch, initialReconcileDone } = useCanvas();
+      latestObservedState = state;
+      latestReconcileDone = Boolean(initialReconcileDone);
+      capturedDispatch = dispatch;
+      return null;
+    }
+
+    const container = happyWindow.document.createElement("div");
+    happyWindow.document.body.appendChild(container);
+    const root = createRoot(container as unknown as HTMLElement);
+
+    // Mount #1: cached remote snapshot returns synchronously during hydration; zero user edits.
+    await act(async () => {
+      root.render(
+        React.createElement(
+          ConvexProvider,
+          { client: fakeConvexClient },
+          React.createElement(
+            CanvasProvider as React.FC<{ projectId: string; children?: React.ReactNode }>,
+            { projectId },
+            React.createElement(CanvasProbe),
+          ),
+        ),
+      );
+    });
+
+    assert.equal(latestReconcileDone, true, "initial reconcile must complete on mount");
+    assert.ok(latestObservedState, "probe must observe hydrated canvas state");
+    assert.equal(
+      ((latestObservedState as UnifiedCanvasState).items.find((i) => i.id === "n1") as NoteItem | undefined)?.text,
+      "authoritative-convex-copy",
+      "editor must display the authoritative remote copy from Convex",
+    );
+
+    // Advance well past the 8-second Convex save debounce window.
+    await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 2_000);
+    assert.equal(
+      saveCanvasCalls.length,
+      0,
+      "CanvasProvider must NOT upload stale browser copy after adopting cached remote snapshot",
+    );
+
+    // Unmounting with zero edits must also never trigger a saveCanvas call.
+    await act(async () => {
+      root.unmount();
+    });
+    assert.equal(
+      saveCanvasCalls.length,
+      0,
+      "unmounting after adopting cached remote snapshot with zero edits must call saveCanvas 0 times",
+    );
+
+    // Mount #2: re-seed stale localStorage so adoption runs again, then dispatch a genuine user edit
+    // right after adopting remote — verify the user edit IS saved once with the remote text intact.
+    saveUnifiedCanvas(projectId, staleLocalState, { touchSyncMeta: false });
+    saveCanvasSyncMetadata(projectId, {
+      revision: 4,
+      savedAt: 5_000,
+      source: "remote",
+    });
+
+    const root2 = createRoot(container as unknown as HTMLElement);
+    await act(async () => {
+      root2.render(
+        React.createElement(
+          ConvexProvider,
+          { client: fakeConvexClient },
+          React.createElement(
+            CanvasProvider as React.FC<{ projectId: string; children?: React.ReactNode }>,
+            { projectId },
+            React.createElement(CanvasProbe),
+          ),
+        ),
+      );
+    });
+
+    assert.ok(capturedDispatch, "probe must capture dispatch");
+    await act(async () => {
+      capturedDispatch!({ type: "MOVE_ITEM", itemId: "n1", x: 400, y: 260 });
+    });
+
+    await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 1_000);
+    assert.equal(
+      saveCanvasCalls.length,
+      1,
+      "a genuine user edit after adopting remote must still be saved once after debounce",
+    );
+    const savedNote = (
+      (latestObservedState as UnifiedCanvasState).items.find((i) => i.id === "n1") as NoteItem | undefined
+    );
+    assert.equal(savedNote?.text, "authoritative-convex-copy");
+    assert.equal(savedNote?.x, 400);
+    assert.equal(savedNote?.y, 260);
+
+    await act(async () => {
+      root2.unmount();
+    });
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+    if (savedConvexUrl === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
+    else process.env.NEXT_PUBLIC_CONVEX_URL = savedConvexUrl;
+    for (const key of domKeys) {
+      const desc = savedDescriptors.get(key);
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete (globalThis as Record<string, unknown>)[key];
+      }
+    }
+    await happyWindow.close();
+  }
+}
+
+async function main() {
   testStripCanvasForPersistence();
   testRemoteWinsWhenNewer();
   testNewerRemoteRevisionWinsDespiteNewerLocalClock();
@@ -717,7 +1025,11 @@ function main() {
   testBoundedRetryBackoffAndCleanupContracts();
   testPreReconcileEditsPreservedAndFlushed();
   testStaleCacheWithSyncedMetaDoesNotOverwriteRemote();
-  console.log("proof:convex-canvas-sync passed (16/16)");
+  await testReactMountCachedSnapshotDoesNotUploadStaleCache();
+  console.log("proof:convex-canvas-sync passed (17/17)");
 }
 
-main();
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -565,10 +565,10 @@ export async function listAllUserInstallations(
 
     const linkHeader = res.headers.get("link");
     const parsedNext = parseNextGithubLinkUrl(linkHeader);
-    if (parsedNext && items.length >= perPage) {
+    if (parsedNext) {
       nextUrl = parsedNext;
     } else {
-      if (!parsedNext && linkHeader && /;\s*rel=["']?next["']?/i.test(linkHeader) && items.length >= perPage) {
+      if (linkHeader && /;\s*rel=["']?next["']?/i.test(linkHeader)) {
         complete = false;
       }
       nextUrl = null;

@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import {
   Layers,
   Wand2,
@@ -107,18 +107,18 @@ function NavItem({
   badge?: number;
 }) {
   const cls = cn(
-    "group relative flex h-8 w-full items-center rounded-[4px] transition-colors duration-150",
-    expanded ? "px-2 gap-2.5" : "justify-center px-0",
+    "group relative flex h-7 w-full items-center rounded-[4px] text-[12px] transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50",
+    expanded ? "px-2 gap-1.5" : "justify-center px-0",
     active
-      ? "bg-accent-light/40 text-accent"
+      ? "bg-[var(--accent-subtle)] font-medium text-accent-text"
       : disabled
       ? "opacity-40 cursor-not-allowed"
-      : "hover:bg-surface-hover"
+      : "text-text-secondary hover:bg-[var(--inspector-control-bg)] hover:text-text-primary"
   );
 
-  // 2px left accent bar for active state
+  // 2px left accent bar, tinted row and medium weight mark the active row (not color alone)
   const accentBar = active ? (
-    <span className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-accent" />
+    <span className="absolute left-0 top-[5px] bottom-[5px] w-[2px] rounded-[2px] bg-accent" />
   ) : null;
 
   const iconEl = (
@@ -126,8 +126,8 @@ function NavItem({
       size={15}
       strokeWidth={1.1}
       className={cn(
-        "shrink-0 transition-colors duration-150",
-        active ? "text-accent" : "text-text-muted group-hover:text-text-secondary"
+        "shrink-0 transition-colors duration-(--duration-fast)",
+        active ? "text-accent-text" : "text-text-muted group-hover:text-text-primary"
       )}
     />
   );
@@ -142,8 +142,8 @@ function NavItem({
           exit={{ opacity: 0, width: 0 }}
           transition={{ duration: 0.15 }}
           className={cn(
-            "flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden whitespace-nowrap text-[13px]",
-            active ? "font-medium text-accent" : "text-text-secondary"
+            "flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden whitespace-nowrap text-[12px] leading-none",
+            active ? "font-medium text-accent-text" : "text-inherit"
           )}
         >
           <span className="truncate">{label}</span>
@@ -152,8 +152,8 @@ function NavItem({
               className={cn(
                 "rounded-[2px] px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums",
                 active
-                  ? "bg-accent/10 text-accent"
-                  : "bg-surface-hover text-text-muted"
+                  ? "bg-accent/10 text-accent-text"
+                  : "bg-[var(--inspector-control-bg)] text-text-muted"
               )}
             >
               {badge}
@@ -174,7 +174,12 @@ function NavItem({
 
   if (href && !disabled) {
     return (
-      <Link href={href} className={cls} title={!expanded ? label : undefined}>
+      <Link
+        href={href}
+        className={cls}
+        title={!expanded ? label : undefined}
+        aria-current={active ? "page" : undefined}
+      >
         {content}
       </Link>
     );
@@ -218,7 +223,7 @@ function DashboardSidebarContent({
       {/* ── Logo area ── */}
       <div
         className={cn(
-          "flex h-[52px] shrink-0 items-center border-b border-border/60",
+          "flex h-[52px] shrink-0 items-center border-b border-border-subtle",
           expanded ? "justify-between px-3" : "justify-center px-0"
         )}
       >
@@ -256,7 +261,7 @@ function DashboardSidebarContent({
               type="button"
               onClick={onToggle}
               title="Collapse sidebar"
-              className="flex h-6 w-6 items-center justify-center rounded-[4px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-secondary"
+              className="flex h-6 w-6 items-center justify-center rounded-[4px] text-text-muted transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
             >
               <ChevronsLeft size={14} strokeWidth={1.5} />
             </motion.button>
@@ -271,7 +276,7 @@ function DashboardSidebarContent({
             type="button"
             onClick={onToggle}
             title="Expand sidebar"
-            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-secondary"
+            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-text-muted transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
           >
             <ChevronsRight size={14} strokeWidth={1.5} />
           </button>
@@ -296,7 +301,7 @@ function DashboardSidebarContent({
       {/* ── Bottom: Search + Settings + Avatar ── */}
       <div
         className={cn(
-          "flex flex-col gap-0.5 border-t border-border pt-2 pb-3",
+          "flex flex-col gap-0.5 border-t border-border-subtle pt-2 pb-3",
           railPx
         )}
       >
@@ -306,14 +311,14 @@ function DashboardSidebarContent({
           onClick={onCmdK}
           title={!expanded ? "Search (⌘K)" : undefined}
           className={cn(
-            "group flex h-8 w-full items-center rounded-[4px] transition-colors duration-150 hover:bg-surface-hover",
-            expanded ? "px-2 gap-2.5" : "justify-center px-0"
+            "group flex h-7 w-full items-center rounded-[4px] text-text-secondary transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50",
+            expanded ? "px-2 gap-1.5" : "justify-center px-0"
           )}
         >
           <IconSearch
             size={15}
             strokeWidth={1.1}
-            className="shrink-0 text-text-muted transition-colors duration-150 group-hover:text-text-secondary"
+            className="shrink-0 text-text-muted transition-colors duration-(--duration-fast) group-hover:text-text-primary"
           />
           <AnimatePresence initial={false}>
             {expanded ? (
@@ -323,10 +328,10 @@ function DashboardSidebarContent({
                 animate={{ opacity: 1, width: "auto" }}
                 exit={{ opacity: 0, width: 0 }}
                 transition={{ duration: 0.15 }}
-                className="flex min-w-0 flex-1 items-center justify-between overflow-hidden whitespace-nowrap text-[13px] text-text-secondary"
+                className="flex min-w-0 flex-1 items-center justify-between overflow-hidden whitespace-nowrap text-[12px] leading-none text-inherit"
               >
                 Search
-                <kbd className="ml-2 rounded-[2px] border border-border bg-surface-hover px-1 py-0.5 font-mono text-[9px] text-text-muted">
+                <kbd className="ml-2 rounded-[2px] border border-border bg-[var(--inspector-control-bg)] px-1 py-0.5 font-mono text-[10px] text-text-muted">
                   ⌘K
                 </kbd>
               </motion.span>
@@ -348,8 +353,8 @@ function DashboardSidebarContent({
           href="/settings"
           title={!expanded ? profile.name : undefined}
           className={cn(
-            "flex h-9 items-center rounded-[4px] transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-light/60",
-            expanded ? "gap-2.5 px-2" : "justify-center px-0"
+            "flex h-9 items-center rounded-[4px] transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50",
+            expanded ? "gap-1.5 px-2" : "justify-center px-0"
           )}
         >
           <UserAvatar size={24} initials={profile.initials} />
@@ -361,7 +366,7 @@ function DashboardSidebarContent({
                 animate={{ opacity: 1, width: "auto" }}
                 exit={{ opacity: 0, width: 0 }}
                 transition={{ duration: 0.15 }}
-                className="min-w-0 truncate whitespace-nowrap text-[13px] font-medium leading-tight text-text-primary"
+                className="min-w-0 truncate whitespace-nowrap text-[12px] font-medium leading-tight text-text-primary"
               >
                 {profile.name}
               </motion.span>
@@ -406,7 +411,7 @@ function CanvasSidebarContent({
       {/* ── Logo area ── */}
       <div
         className={cn(
-          "flex h-[52px] shrink-0 items-center border-b border-border/60",
+          "flex h-[52px] shrink-0 items-center border-b border-border-subtle",
           expanded ? "justify-between px-3" : "justify-center px-0"
         )}
       >
@@ -437,7 +442,7 @@ function CanvasSidebarContent({
             type="button"
             onClick={onToggle}
             title="Collapse sidebar"
-            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-secondary"
+            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-text-muted transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
           >
             <ChevronsLeft size={14} strokeWidth={1.5} />
           </button>
@@ -450,7 +455,7 @@ function CanvasSidebarContent({
             type="button"
             onClick={onToggle}
             title="Expand sidebar"
-            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-secondary"
+            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-text-muted transition-colors duration-(--duration-fast) hover:bg-[var(--inspector-control-bg)] hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50"
           >
             <ChevronsRight size={14} strokeWidth={1.5} />
           </button>
@@ -488,7 +493,7 @@ function CanvasSidebarContent({
 
       {/* Settings at bottom */}
       <div
-        className={cn("border-t border-border pt-2 pb-3", railPx)}
+        className={cn("border-t border-border-subtle pt-2 pb-3", railPx)}
       >
         <NavItem
           icon={IconSettings}
@@ -511,6 +516,7 @@ export function Sidebar() {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [desktopExpanded, setDesktopExpanded] = React.useState(true);
   const pathname = usePathname();
+  const reduceMotion = useReducedMotion();
 
   const isCanvasRoute =
     pathname === "/canvas" ||
@@ -542,11 +548,11 @@ export function Sidebar() {
       {/* ── Desktop sidebar ── */}
       <motion.aside
         className={cn(
-          "relative z-20 hidden md:flex shrink-0 flex-col h-screen sticky top-0 overflow-hidden",
-          "bg-bg-primary border-r border-border"
+          "relative z-20 my-3 ml-3 hidden shrink-0 flex-col self-stretch overflow-hidden md:flex",
+          "surface-float rounded-panel"
         )}
         animate={{ width: desktopExpanded ? EXPANDED_WIDTH : COLLAPSED_WIDTH }}
-        transition={{ duration: 0.2, ease: [0.25, 0.1, 0.25, 1] }}
+        transition={{ duration: reduceMotion ? 0 : 0.2, ease: "easeOut" }}
       >
         {isCanvasRoute ? (
           <CanvasSidebarContent
@@ -567,7 +573,10 @@ export function Sidebar() {
         type="button"
         onClick={() => setMobileOpen(true)}
         aria-label="Open sidebar"
-        className="md:hidden fixed top-4 left-4 z-50 flex h-9 w-9 items-center justify-center rounded-[4px] border border-border bg-bg-primary text-text-muted shadow-sm transition-colors duration-150 hover:border-border-hover hover:text-accent"
+        className={cn(
+          "surface-float fixed top-4 left-4 z-50 flex h-9 w-9 items-center justify-center text-text-muted transition-colors duration-(--duration-fast) hover:text-accent-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/50 md:hidden",
+          mobileOpen && "pointer-events-none opacity-0"
+        )}
       >
         <svg
           viewBox="0 0 20 20"
@@ -592,7 +601,7 @@ export function Sidebar() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            className="md:hidden fixed inset-0 z-30 bg-black/40 backdrop-blur-[2px]"
+            className="md:hidden fixed inset-0 z-30 bg-black/40"
             onClick={() => setMobileOpen(false)}
             aria-hidden
           />
@@ -603,8 +612,8 @@ export function Sidebar() {
       <aside
         className={cn(
           "md:hidden fixed inset-y-0 left-0 z-40 flex flex-col",
-          "bg-bg-primary border-r border-border",
-          "transform transition-transform duration-200 ease-out",
+          "surface-overlay !rounded-none !border-y-0 !border-l-0",
+          "transform transition-transform duration-(--duration-base) ease-out",
           mobileOpen ? "translate-x-0" : "-translate-x-full"
         )}
         style={{ width: EXPANDED_WIDTH }}

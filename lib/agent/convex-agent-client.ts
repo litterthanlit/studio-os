@@ -756,6 +756,31 @@ export async function agentLoadRepoSnapshot(
   }
 }
 
+/**
+ * Best-effort lookup of a project's `linkedRepo` metadata when no `repoSnapshots` row exists yet.
+ * Only calls `agentListProjects` when the auth mode supports listing projects (user bearer token
+ * or owner-scoped PAT/OAuth agent auth); service-secret-only or dev-bypass callers gracefully
+ * receive `null` instead of throwing.
+ */
+export async function agentLoadLinkedRepoFallback(
+  auth: AgentConvexAuth,
+  projectId: Id<"projects">,
+  slugOrId?: string,
+): Promise<LinkedRepoInfo | null> {
+  if (!usesOwnerScopedAgentAuth(auth) && !auth.bearerToken) {
+    return null;
+  }
+  try {
+    const projects = await agentListProjects(auth);
+    const match = projects.find(
+      (p) => p._id === projectId || (slugOrId !== undefined && p.slug === slugOrId),
+    );
+    return (match?.linkedRepo as LinkedRepoInfo | undefined) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export type RepoMatchCandidate = {
   id: string;
   linkedRepo?: {

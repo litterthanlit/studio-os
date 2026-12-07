@@ -8,6 +8,11 @@ import {
   type FidelityMode,
 } from "@/lib/canvas/directive-compiler";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
+import {
+  buildRepoUnindexedWarning,
+  classifyRepoComponentGroup,
+  summarizeComponentGroups,
+} from "@/lib/agent/agent-repo-context";
 import { listIconNames } from "@/lib/canvas/icon-registry";
 import {
   compileLayeredDirectives,
@@ -90,6 +95,7 @@ export type AgentRepoSnapshotInput = {
     defaultBranch?: string | null;
     rootPath?: string | null;
     repoKey?: string | null;
+    lastSyncedRef?: string | null;
   } | null;
   snapshot?: {
     ref?: string | null;
@@ -123,11 +129,23 @@ export type AgentDesignBriefRepoContext = {
   fullName: string | null;
   rootPath?: string | null;
   ref?: string | null;
+  lastSyncedRef?: string | null;
   framework: string;
   tailwindVersion: string;
+  routeCount: number;
+  componentCount: number;
+  groups?: Array<{ group: string; world?: string; count: number }>;
+  warning?: string;
   fonts: Array<{ family: string; source?: string; weights?: string[] }>;
-  routes: Array<{ path: string; kind?: string }>;
-  components: Array<{ name: string; importPath: string; props?: string[] }>;
+  routes: Array<{ path: string; filePath?: string; kind?: string }>;
+  components: Array<{
+    name: string;
+    importPath: string;
+    filePath?: string;
+    group?: string;
+    world?: string;
+    props?: string[];
+  }>;
 };
 
 export type AgentDesignBrief = {
@@ -181,6 +199,11 @@ export type BuildAgentDesignBriefInput = {
   sketches?: AgentDesignBriefSketch[];
   pendingDirections?: AgentDesignBriefDirection[];
   repoSnapshot?: AgentRepoSnapshotInput | null;
+  linkedRepoFallback?: {
+    fullName?: string | null;
+    rootPath?: string | null;
+    lastSyncedRef?: string | null;
+  } | null;
   fidelityMode?: FidelityMode;
   appScreen?: boolean;
 };
@@ -254,32 +277,50 @@ function compactDirectives(compiled: CompiledDirectives): AgentDesignBrief["dire
 
 function buildCompactRepoContext(
   raw: AgentRepoSnapshotInput | null | undefined,
+  linkedRepoFallback?: {
+    fullName?: string | null;
+    rootPath?: string | null;
+    lastSyncedRef?: string | null;
+  } | null,
 ): AgentDesignBriefRepoContext | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const snap = raw.snapshot ?? raw;
-  if (!snap || typeof snap !== "object") return undefined;
+  if ((!raw || typeof raw !== "object") && !linkedRepoFallback?.fullName) return undefined;
+  const snap = raw && typeof raw === "object" ? (raw.snapshot ?? raw) : null;
 
   const framework =
-    typeof snap.framework === "string" && snap.framework.trim()
+    snap && typeof snap.framework === "string" && snap.framework.trim()
       ? snap.framework.trim()
       : null;
   const tailwindVersion =
-    typeof snap.tailwindVersion === "string" && snap.tailwindVersion.trim()
+    snap && typeof snap.tailwindVersion === "string" && snap.tailwindVersion.trim()
       ? snap.tailwindVersion.trim()
       : null;
 
   const summaryObj =
-    snap.summary && typeof snap.summary === "object" ? snap.summary : null;
+    snap && snap.summary && typeof snap.summary === "object" ? snap.summary : null;
   const summaryFullName =
     summaryObj && typeof summaryObj.fullName === "string" ? summaryObj.fullName.trim() : null;
 
   const fullName =
-    (typeof raw.fullName === "string" && raw.fullName.trim()) ||
-    (typeof raw.linkedRepo?.fullName === "string" && raw.linkedRepo.fullName.trim()) ||
+    (raw && typeof raw.fullName === "string" && raw.fullName.trim()) ||
+    (raw && typeof raw.linkedRepo?.fullName === "string" && raw.linkedRepo.fullName.trim()) ||
+    (typeof linkedRepoFallback?.fullName === "string" && linkedRepoFallback.fullName.trim()) ||
     summaryFullName ||
     null;
 
-  const fonts = Array.isArray(snap.fonts)
+  const rootPath =
+    raw && typeof raw.linkedRepo?.rootPath === "string"
+      ? raw.linkedRepo.rootPath.trim()
+      : typeof linkedRepoFallback?.rootPath === "string"
+        ? linkedRepoFallback.rootPath.trim()
+        : null;
+
+  const lastSyncedRef =
+    (raw && typeof raw.linkedRepo?.lastSyncedRef === "string" && raw.linkedRepo.lastSyncedRef.trim()) ||
+    (typeof linkedRepoFallback?.lastSyncedRef === "string" && linkedRepoFallback.lastSyncedRef.trim()) ||
+    (snap && typeof snap.ref === "string" && snap.ref.trim()) ||
+    null;
+
+  const fonts = snap && Array.isArray(snap.fonts)
     ? snap.fonts
         .filter((f): f is { family: string; source?: string; weights?: string[] } =>
           Boolean(f && typeof f.family === "string" && f.family.trim()),
@@ -294,22 +335,21 @@ function buildCompactRepoContext(
         }))
     : [];
 
-  const routes = Array.isArray(snap.routes)
-    ? snap.routes
-        .filter((r): r is { path: string; kind?: string } =>
-          Boolean(r && typeof r.path === "string" && r.path.trim()),
-        )
-        .slice(0, 16)
-        .map((r) => ({
-          path: r.path.trim(),
-          ...(typeof r.kind === "string" && r.kind.trim() ? { kind: r.kind.trim() } : {}),
-        }))
+  const allRoutes = snap && Array.isArray(snap.routes)
+    ? snap.routes.filter((r): r is { path: string; filePath?: string; kind?: string } =>
+        Boolean(r && typeof r.path === "string" && r.path.trim()),
+      )
     : [];
+  const routes = allRoutes.slice(0, 16).map((r) => ({
+    path: r.path.trim(),
+    ...(typeof r.filePath === "string" && r.filePath.trim() ? { filePath: r.filePath.trim() } : {}),
+    ...(typeof r.kind === "string" && r.kind.trim() ? { kind: r.kind.trim() } : {}),
+  }));
 
-  const components = Array.isArray(snap.components)
+  const allComponents = snap && Array.isArray(snap.components)
     ? snap.components
         .filter(
-          (c): c is { name: string; importPath: string; props?: string[] } =>
+          (c): c is { name: string; importPath: string; filePath?: string; props?: string[] } =>
             Boolean(
               c &&
                 typeof c.name === "string" &&
@@ -318,15 +358,32 @@ function buildCompactRepoContext(
                 c.importPath.trim(),
             ),
         )
-        .slice(0, 24)
-        .map((c) => ({
-          name: c.name.trim(),
-          importPath: c.importPath.trim(),
-          ...(Array.isArray(c.props) && c.props.length > 0
-            ? { props: c.props.filter((p): p is string => typeof p === "string").slice(0, 8) }
-            : {}),
-        }))
+        .map((c) => {
+          const filePath = typeof c.filePath === "string" && c.filePath.trim() ? c.filePath.trim() : undefined;
+          const classified = filePath ? classifyRepoComponentGroup(filePath, rootPath) : null;
+          return {
+            name: c.name.trim(),
+            importPath: c.importPath.trim(),
+            ...(filePath ? { filePath } : {}),
+            ...(classified ? { group: classified.group } : {}),
+            ...(classified?.world ? { world: classified.world } : {}),
+            ...(Array.isArray(c.props) && c.props.length > 0
+              ? { props: c.props.filter((p): p is string => typeof p === "string").slice(0, 8) }
+              : {}),
+          };
+        })
     : [];
+  const components = allComponents.slice(0, 24);
+  const groups = summarizeComponentGroups(
+    allComponents
+      .filter((c): c is typeof c & { filePath: string; group: string } => Boolean(c.filePath && c.group)),
+  ).slice(0, 12);
+
+  const warning = buildRepoUnindexedWarning(
+    fullName ? { fullName, ...(rootPath !== null ? { rootPath } : {}) } : null,
+    allRoutes.length,
+    allComponents.length,
+  );
 
   if (
     !fullName &&
@@ -341,12 +398,15 @@ function buildCompactRepoContext(
 
   return {
     fullName,
-    ...(typeof raw.linkedRepo?.rootPath === "string" && raw.linkedRepo.rootPath.trim()
-      ? { rootPath: raw.linkedRepo.rootPath.trim() }
-      : {}),
-    ...(typeof snap.ref === "string" && snap.ref.trim() ? { ref: snap.ref.trim() } : {}),
+    ...(rootPath ? { rootPath } : {}),
+    ...(snap && typeof snap.ref === "string" && snap.ref.trim() ? { ref: snap.ref.trim() } : {}),
+    ...(lastSyncedRef ? { lastSyncedRef } : {}),
     framework: framework ?? "unknown",
     tailwindVersion: tailwindVersion ?? "none",
+    routeCount: allRoutes.length,
+    componentCount: allComponents.length,
+    ...(groups.length > 0 ? { groups } : {}),
+    ...(warning ? { warning } : {}),
     fonts,
     routes,
     components,
@@ -423,7 +483,7 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
   }));
 
   const pendingDirections = input.pendingDirections ?? [];
-  const repoContext = buildCompactRepoContext(input.repoSnapshot);
+  const repoContext = buildCompactRepoContext(input.repoSnapshot, input.linkedRepoFallback);
 
   return {
     tasteSummary,

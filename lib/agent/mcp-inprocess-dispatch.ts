@@ -34,6 +34,8 @@ const STATIC_POST_ROUTES: Record<string, () => Promise<PostRouteModule>> = {
   "/api/agent/critique-design": () => import("@/app/api/agent/critique-design/route"),
   "/api/agent/request-design": () => import("@/app/api/agent/request-design/route"),
   "/api/agent/visual-review": () => import("@/app/api/agent/visual-review/route"),
+  "/api/agent/repo-index": () => import("@/app/api/agent/repo-index/route"),
+  "/api/agent/repo-file": () => import("@/app/api/agent/repo-file/route"),
   "/api/embed/session": () => import("@/app/api/embed/session/route"),
 };
 

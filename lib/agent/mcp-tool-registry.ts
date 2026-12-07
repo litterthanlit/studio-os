@@ -48,12 +48,13 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "3. Visual brainstorming: when brainstorming or exploring directions with the user, read taste & references first (get_design_brief, get_references, and get_render with sketchId for any freehand sketches), then call present_visual_options to place 2-4 taste-calibrated visual options side-by-side on the canvas. Immediately open (using an open / browser tool when available) and print the returned canvasUrl (&direction=...) so the designer can visually compare, pick, or sketch over.",
   "4. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make surgical co-edits with patch_node (supports breakpoint: \"mobile\", null style clears, and hidden), insert_node, delete_node, move_node, or write_canvas.",
   "5. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render (automatically overlays visible redline sketches on artboards, and accepts sketchId or region to inspect freehand sketches, redlined references, and spatial Eyes context) and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
-  "6. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
+  "6. Linked repository components & source: when a project is linked to a GitHub repo, call get_repo_index (filterable by query/group, optional includeTree: true) and get_repo_file to inspect the exact components, worlds, routes, and CSS tokens at Studio OS's synced commit (lastSyncedRef) instead of guessing from a local working tree, then place them on the canvas with submit_design, import_html, or add_code_item.",
+  "7. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
 ].join("\n");
 
 export const MCP_TOOL_COUNTS = {
-  total: 38,
-  modelFacing: 35,
+  total: 40,
+  modelFacing: 37,
   appOnly: 3,
 } as const;
 
@@ -923,7 +924,7 @@ export function registerStudioOsMcpTools(
     "get_design_brief",
     {
       description:
-        "Load the project's compiled design brief before authoring a screen: taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference, artboard, and sketch summaries, and the IR v7 DesignNode authoring guide.",
+        "Load the project's compiled design brief before authoring a screen: taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference, artboard, and sketch summaries, linked repo summary (repoContext), and the IR v7 DesignNode authoring guide.",
       inputSchema: {
         projectId: z.string().optional(),
         fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
@@ -933,6 +934,49 @@ export function registerStudioOsMcpTools(
     async (args, extra) =>
       withContext(extra, (context) =>
         callStudioApi(context, "/api/agent/design-brief", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "get_repo_index",
+    {
+      description:
+        "List the project's linked GitHub repository component catalog (with inferred group/world tags), routes, fonts, extracted CSS token variables, and linkedRepo metadata (rootPath, lastSyncedRef). Supports filtering by query and group/world, and optional includeTree: true to search non-secret file paths directly at the synced commit on GitHub. Surfaces a clear warning if the linked repo has 0 indexed routes and 0 indexed components.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        query: z.string().optional(),
+        group: z.string().optional(),
+        limit: z.number().int().positive().max(200).optional(),
+        includeTree: z.boolean().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/repo-index", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "get_repo_file",
+    {
+      description:
+        "Read up to 8 safe, non-secret source, token, or config files from the project's linked GitHub repository at Studio OS's synced commit (lastSyncedRef, or an explicit ref). Use this after get_repo_index to inspect exact component implementations and CSS tokens before placing them on the canvas with submit_design, import_html, or add_code_item.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        path: z.string().optional(),
+        paths: z.array(z.string()).min(1).max(8).optional(),
+        ref: z.string().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/repo-file", {
           ...args,
           projectId: resolveProjectId(context, args.projectId),
         }),

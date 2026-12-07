@@ -912,11 +912,16 @@ async function proveAnalyzeResponse() {
     gh.restore();
   }
 
-  // 3. "" is the repository root, chosen: analyzed, not asked again.
+  // 3. "" is the repository root, chosen: analyzed, not asked again, and preserved as rootPath: "".
   gh = stubGithub();
   try {
     const { data } = await post({ mode: "github-public", repo: "acme/mono", rootPath: "" });
     assert.ok(data.analysis, "rootPath \"\" analyzes the repo root");
+    assert.equal(
+      (data.analysis as { linkedRepo?: { rootPath?: string } }).linkedRepo?.rootPath,
+      "",
+      "explicit repo-root selection is preserved as rootPath: \"\" (distinct from unset undefined)",
+    );
     assert.equal(data.previewUrl, "https://93.184.216.34", "no deployments: the homepage");
   } finally {
     gh.restore();
@@ -1413,13 +1418,18 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
   let previewUrl: string | null = null;
   let captureCalls = 0;
   const nextAnalysis = { ...fixtureAnalysis, variableStore: fx.next, linkedRepo: { ...fixtureAnalysis.linkedRepo, lastSyncedRef: "def5678" } };
+  let simulateLegacyMonorepoPrompt = false;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const aborted = () => new DOMException("aborted", "AbortError");
     if (url === "/api/projects/analyze-repo") {
-      bodies.push(JSON.parse(String(init?.body)));
+      const parsedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      bodies.push(parsedBody);
       await gate;
       if (init?.signal?.aborted) throw aborted();
+      if (simulateLegacyMonorepoPrompt && parsedBody.rootPath === undefined) {
+        return new Response(JSON.stringify({ analysis: null, appRoots: ["", "apps/web"], previewUrl: null }), { status: 200 });
+      }
       return new Response(JSON.stringify({ analysis: nextAnalysis, appRoots: [], previewUrl }), { status: 200 });
     }
     if (url === "/api/projects/capture-pages") {
@@ -1438,13 +1448,18 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
     const project = { id: projectId, linkedRepo: { ...fixtureAnalysis.linkedRepo, installationId: 42, githubRepoId: 7, rootPath: undefined } };
 
     // Two clicks while the first is running: one analyze request.
+    // An unknown/unset rootPath (`undefined`) omits `rootPath` so server inference can recover a missing nested app root.
     gate = new Promise((resolve) => (release = resolve));
     const a = resyncProject(project, { convex: null });
     const b = resyncProject(project, { convex: null });
     release();
     assert.deepEqual(await Promise.all([a, b]), ["applied", "applied"]);
     assert.equal(bodies.length, 1, "a second Re-sync of the same project joins the one running");
-    assert.deepEqual(bodies[0], { mode: "github", installationId: 42, fullName: "acme/design-app", githubRepoId: 7, branch: "main", rootPath: "" }, "same repo, branch and root (\"\" for the repo root)");
+    assert.deepEqual(
+      bodies[0],
+      { mode: "github", installationId: 42, fullName: "acme/design-app", githubRepoId: 7, branch: "main" },
+      "unknown rootPath (undefined) is omitted so Re-sync can infer a missing subfolder root",
+    );
     const saved = loadSavedUnifiedCanvas(projectId)!;
     const vars = new Map(saved.variables!.variables.map((v) => [v.id, v]));
     assert.equal(vars.get("color-background")!.values.light, "#FAFAFA", "saved: the repo's new value");
@@ -1453,6 +1468,18 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
     const { getProjectById } = await import("../lib/project-store");
     assert.equal(getProjectById(projectId)!.linkedRepo!.lastSyncedRef, "def5678", "the link records the new ref");
     assert.ok((getProjectById(projectId)!.linkedRepo!.lastAnalyzedAt ?? 0) > Date.now() - 5_000, "and when it synced");
+
+    // An explicitly selected repo root ("") is sent directly so the server does not infer or prompt.
+    await resyncProject({ ...project, linkedRepo: { ...project.linkedRepo, rootPath: "" } }, { convex: null });
+    assert.equal(bodies.at(-1)!.rootPath, "", "explicit repo-root selection sends rootPath: \"\"");
+
+    // Legacy monorepo project with rootPath: undefined falls back to rootPath: "" when the server returns appRoots including "".
+    const beforeLegacy = bodies.length;
+    simulateLegacyMonorepoPrompt = true;
+    await resyncProject(project, { convex: null });
+    simulateLegacyMonorepoPrompt = false;
+    assert.equal(bodies[beforeLegacy]!.rootPath, undefined, "legacy project tries inference first");
+    assert.equal(bodies[beforeLegacy + 1]!.rootPath, "", "legacy monorepo falls back to explicit repo root \"\"");
 
     // A stored subfolder root is sent again.
     await resyncProject({ ...project, linkedRepo: { ...project.linkedRepo, rootPath: "apps/web" } }, { convex: null });

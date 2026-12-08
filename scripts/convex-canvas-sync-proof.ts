@@ -49,9 +49,12 @@ import {
   prepareCanvasDocumentSave,
 } from "../lib/canvas/canvas-document";
 import {
+  clearLocalCanvasCache,
   createEmptyCanvas,
+  getSavedUnifiedCanvasHash,
   loadSavedUnifiedCanvas,
   saveUnifiedCanvas,
+  syncLocalCanvasCache,
   type NoteItem,
   type ReferenceItem,
   type UnifiedCanvasState,
@@ -1234,7 +1237,11 @@ function testQuotaExceededDoesNotTouchSyncMetaAndSkipsRedundantRefWrites() {
       ],
     };
 
-    saveUnifiedCanvas(projectId, oversizedState); // touchSyncMeta defaults to true!
+    assert.equal(
+      saveUnifiedCanvas(projectId, oversizedState),
+      false,
+      "over-quota saveUnifiedCanvas must return false",
+    ); // touchSyncMeta defaults to true!
 
     assert.equal(
       fakeStorage.getItem(`studio-os:canvas-v3:${projectId}`),
@@ -1260,11 +1267,452 @@ function testQuotaExceededDoesNotTouchSyncMetaAndSkipsRedundantRefWrites() {
       "keep-local-in-sync",
       "stale cache after QuotaExceededError must not be misclassified as keep-local-push-unsynced",
     );
+
+    // 5. Defense-in-depth decision checks:
+    //    (a) `source: "remote"` with client clock ahead of server must stay in-sync (never push).
+    assert.equal(
+      decideSignedInCanvasSource({
+        localMeta: { revision: 5, savedAt: remoteSavedAt + 60_000, source: "remote" },
+        remoteDoc: makeRemoteDoc(5, remoteSavedAt),
+      }),
+      "keep-local-in-sync",
+      "remote-sourced sync metadata with skewed client clock must not queue a local push",
+    );
+
+    //    (b) Metadata `contentHash` mismatch against loaded local body forces adopt-remote.
+    assert.equal(
+      decideSignedInCanvasSource({
+        localMeta: {
+          revision: 5,
+          savedAt: remoteSavedAt + 60_000,
+          source: "local",
+          contentHash: "hash-new-body",
+        },
+        remoteDoc: makeRemoteDoc(5, remoteSavedAt),
+        localStateHash: "hash-stale-body",
+      }),
+      "adopt-remote",
+      "contentHash mismatch between sync metadata and cached canvas body must adopt remote",
+    );
+
+    //    (c) syncLocalCanvasCache refuses to stamp rev 6 onto stale cache on quota failure
+    //        and clears the stale cache + sync metadata so reload adopts Convex cleanly.
+    const syncedOnQuota = syncLocalCanvasCache(
+      projectId,
+      oversizedState,
+      { revision: 6, savedAt: remoteSavedAt + 5_000, source: "remote" },
+      { clearOnFailure: true },
+    );
+    assert.equal(syncedOnQuota, false, "syncLocalCanvasCache must return false when body cannot be persisted");
+    assert.equal(
+      fakeStorage.getItem(`studio-os:canvas-v3:${projectId}`),
+      null,
+      "stale canvas body must be cleared after confirmed remote sync fails local quota",
+    );
+    assert.equal(
+      loadCanvasSyncMetadata(projectId),
+      null,
+      "stale sync metadata must be cleared after confirmed remote sync fails local quota",
+    );
+    assert.equal(
+      getSavedUnifiedCanvasHash(projectId),
+      null,
+      "cleared cache has null stored hash",
+    );
+
+    //    (d) When quota allows the body, syncLocalCanvasCache writes body + contentHash-matched meta.
+    quotaLimitBytes = Number.POSITIVE_INFINITY;
+    const syncedUnderQuota = syncLocalCanvasCache(
+      projectId,
+      updatedRefState,
+      { revision: 6, savedAt: remoteSavedAt + 5_000, source: "remote" },
+    );
+    assert.equal(syncedUnderQuota, true);
+    const metaUnderQuota = loadCanvasSyncMetadata(projectId);
+    assert.equal(metaUnderQuota?.revision, 6);
+    assert.equal(metaUnderQuota?.source, "remote");
+    assert.equal(metaUnderQuota?.contentHash, hashCanvasPersistState(updatedRefState));
+    clearLocalCanvasCache(projectId);
+    assert.equal(loadSavedUnifiedCanvas(projectId), null);
+    assert.equal(loadCanvasSyncMetadata(projectId), null);
   } finally {
     if (hadWindow) g.window = prevWindow;
     else delete g.window;
     if (prevLocalStorage === undefined) delete g.localStorage;
     else g.localStorage = prevLocalStorage;
+  }
+}
+
+async function testFullCacheAfterConvexSaveDoesNotOverwriteOnReload() {
+  // End-to-end React mount repro for Codex P1 #1 on PR #144:
+  // Scenario A (clean cache -> quota fail -> Convex save rev 2 -> reload):
+  //   localStorage has rev 1, user edit hits QuotaExceededError, Convex save succeeds at rev 2
+  //   with server lastSavedAt earlier than client Date.now(). Reload must adopt rev 2 from Convex
+  //   and call saveCanvas 0 times.
+  // Scenario B (dirty local draft T1 -> larger edit hits quota -> Convex save rev 2 -> reload):
+  //   localStorage has a smaller unsynced draft saved at T1 > T_server_1 (`source: "local"`),
+  //   then a larger edit hits QuotaExceededError, then Convex saves the larger edit at rev 2.
+  //   Reload must adopt rev 2 from Convex and call saveCanvas 0 times (never upload T1 draft).
+  const happyWindow = new Window({ url: "http://localhost:3000/canvas?project=proof-quota-reload" });
+  const domKeys = [
+    "window",
+    "document",
+    "localStorage",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "SVGElement",
+    "Event",
+    "CustomEvent",
+    "KeyboardEvent",
+    "MouseEvent",
+    "PointerEvent",
+    "ResizeObserver",
+    "MutationObserver",
+    "getComputedStyle",
+    "matchMedia",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+    "self",
+    "navigator",
+    "IS_REACT_ACT_ENVIRONMENT",
+  ] as const;
+
+  const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of domKeys) {
+    savedDescriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  const savedConvexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+
+  type ScheduledTimer = { id: number; dueAt: number; fn: () => void; cleared: boolean };
+  let virtualNow = 0;
+  let nextTimerId = 200_000;
+  const scheduledTimers = new Map<number, ScheduledTimer>();
+
+  const fakeSetTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+    const ms = typeof delay === "number" && Number.isFinite(delay) ? delay : 0;
+    if (ms < 200) {
+      return realSetTimeout(handler as (...a: unknown[]) => void, ms, ...args);
+    }
+    const id = nextTimerId++;
+    const fn =
+      typeof handler === "function"
+        ? () => (handler as (...a: unknown[]) => void)(...args)
+        : () => {};
+    scheduledTimers.set(id, { id, dueAt: virtualNow + ms, fn, cleared: false });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout;
+
+  const fakeClearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+    const numericId = Number(id);
+    const entry = scheduledTimers.get(numericId);
+    if (entry) {
+      entry.cleared = true;
+      scheduledTimers.delete(numericId);
+      return;
+    }
+    realClearTimeout(id);
+  }) as typeof clearTimeout;
+
+  const fakeSetInterval = (() => nextTimerId++) as unknown as typeof setInterval;
+  const fakeClearInterval = (() => {}) as unknown as typeof clearInterval;
+
+  const advanceVirtualTimers = async (deltaMs: number) => {
+    const target = virtualNow + deltaMs;
+    while (true) {
+      let nextDue: ScheduledTimer | null = null;
+      for (const timer of scheduledTimers.values()) {
+        if (!timer.cleared && timer.dueAt <= target) {
+          if (!nextDue || timer.dueAt < nextDue.dueAt) {
+            nextDue = timer;
+          }
+        }
+      }
+      if (!nextDue) break;
+      scheduledTimers.delete(nextDue.id);
+      virtualNow = nextDue.dueAt;
+      await act(async () => {
+        nextDue!.fn();
+        await Promise.resolve();
+      });
+    }
+    virtualNow = target;
+  };
+
+  const backingStore = new Map<string, string>();
+  let canvasQuotaLimitBytes = Number.POSITIVE_INFINITY;
+  const quotaStorage: Storage = {
+    get length() {
+      return backingStore.size;
+    },
+    clear() {
+      backingStore.clear();
+    },
+    getItem(key: string) {
+      return backingStore.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(backingStore.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      backingStore.delete(key);
+    },
+    setItem(key: string, value: string) {
+      if (key.startsWith("studio-os:canvas-v3:") && value.length > canvasQuotaLimitBytes) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      backingStore.set(key, value);
+    },
+  };
+
+  try {
+    for (const key of domKeys) {
+      const val =
+        key === "window" || key === "self"
+          ? happyWindow
+          : key === "localStorage"
+            ? quotaStorage
+            : key === "IS_REACT_ACT_ENVIRONMENT"
+              ? true
+              : (happyWindow as unknown as Record<string, unknown>)[key];
+      if (val !== undefined) {
+        Object.defineProperty(globalThis, key, { value: val, configurable: true, writable: true });
+      }
+    }
+    Object.defineProperty(happyWindow, "localStorage", { value: quotaStorage, configurable: true, writable: true });
+
+    globalThis.setTimeout = fakeSetTimeout;
+    globalThis.clearTimeout = fakeClearTimeout;
+    globalThis.setInterval = fakeSetInterval;
+    globalThis.clearInterval = fakeClearInterval;
+    Object.defineProperty(happyWindow, "setTimeout", { value: fakeSetTimeout, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "clearTimeout", { value: fakeClearTimeout, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "setInterval", { value: fakeSetInterval, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "clearInterval", { value: fakeClearInterval, configurable: true, writable: true });
+
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-canvas-sync.convex.cloud";
+
+    const runScenario = async (projectId: string, includeDirtyDraftFirst: boolean) => {
+      backingStore.clear();
+      canvasQuotaLimitBytes = Number.POSITIVE_INFINITY;
+      scheduledTimers.clear();
+
+      const serverTimeRev1 = Date.now() - 60_000;
+      const rev1State: UnifiedCanvasState = {
+        ...createEmptyCanvas(),
+        items: [makeNote("n1", 0, 0, "rev-1-initial")],
+      };
+
+      assert.equal(saveUnifiedCanvas(projectId, rev1State, { touchSyncMeta: false }), true);
+      saveCanvasSyncMetadata(projectId, {
+        revision: 1,
+        savedAt: serverTimeRev1,
+        source: "remote",
+        contentHash: hashCanvasPersistState(rev1State),
+      });
+
+      let currentRemoteDoc: {
+        revision: number;
+        state: unknown;
+        lastSavedAt: number;
+        updatedAt: number;
+      } = {
+        revision: 1,
+        state: encodeStoredCanvasState(rev1State),
+        lastSavedAt: serverTimeRev1,
+        updatedAt: serverTimeRev1,
+      };
+      const saveCanvasCalls: Array<Record<string, unknown>> = [];
+
+      const fakeConvexClient = {
+        watchQuery(query: FunctionReference<"query">) {
+          const name = getFunctionName(query);
+          return {
+            onUpdate: () => () => {},
+            localQueryResult: () => {
+              if (name === "users:current") return { _id: "user_proof_1", name: "Proof User" };
+              if (name === "projects:getBySlug") return { _id: `proj_${projectId}`, slug: projectId };
+              if (name === "projects:loadCanvas") return currentRemoteDoc;
+              return null;
+            },
+            localQueryLogs: () => undefined,
+          };
+        },
+        async mutation(mutationRef: FunctionReference<"mutation">, args: Record<string, unknown>) {
+          const name = getFunctionName(mutationRef);
+          if (name === "projects:saveCanvas") {
+            saveCanvasCalls.push(args);
+            const nextRev = currentRemoteDoc.revision + 1;
+            // Server timestamp is strictly earlier than client Date.now() (network RTT / clock skew),
+            // which previously caused decideSignedInCanvasSource to think stale localStorage was newer!
+            const serverSavedAt = Date.now() - 5_000;
+            currentRemoteDoc = {
+              revision: nextRev,
+              state: args.state,
+              lastSavedAt: serverSavedAt,
+              updatedAt: serverSavedAt,
+            };
+            return { id: "doc_1", revision: nextRev, unchanged: false };
+          }
+          return null;
+        },
+      } as unknown as ConvexReactClient;
+
+      let latestObservedState: UnifiedCanvasState | null = null;
+      let capturedDispatch: React.Dispatch<CanvasAction> | null = null;
+
+      function CanvasProbe() {
+        const { state, dispatch } = useCanvas();
+        latestObservedState = state;
+        capturedDispatch = dispatch;
+        return null;
+      }
+
+      const container = happyWindow.document.createElement("div");
+      happyWindow.document.body.appendChild(container);
+      const root1 = createRoot(container as unknown as HTMLElement);
+
+      await act(async () => {
+        root1.render(
+          React.createElement(
+            ConvexProvider,
+            { client: fakeConvexClient },
+            React.createElement(
+              CanvasProvider as React.FC<{ projectId: string; children?: React.ReactNode }>,
+              { projectId },
+              React.createElement(CanvasProbe),
+            ),
+          ),
+        );
+      });
+
+      assert.ok(capturedDispatch, "probe must capture dispatch");
+
+      if (includeDirtyDraftFirst) {
+        // Small edit that fits in localStorage and writes `source: "local"` with a newer savedAt.
+        await act(async () => {
+          capturedDispatch!({
+            type: "UPDATE_ITEM",
+            itemId: "n1",
+            changes: { text: "t1-dirty-draft" },
+          });
+        });
+        // Flush local debounce (500ms) while staying well inside the 8s Convex debounce.
+        await advanceVirtualTimers(700);
+        assert.equal(saveCanvasCalls.length, 0, "Convex save must not have fired yet");
+        const midMeta = loadCanvasSyncMetadata(projectId);
+        assert.equal(midMeta?.source, "local", "dirty T1 draft must be recorded in localStorage");
+        assert.equal(midMeta?.revision, 1);
+      }
+
+      // Now fill localStorage quota so the next (larger) edit cannot be stored locally.
+      const existingCachedLen = backingStore.get(`studio-os:canvas-v3:${projectId}`)?.length ?? 0;
+      canvasQuotaLimitBytes = existingCachedLen + 20;
+
+      const bigSavedText = `saved-rev-2-${"X".repeat(256)}`;
+      await act(async () => {
+        capturedDispatch!({
+          type: "UPDATE_ITEM",
+          itemId: "n1",
+          changes: { text: bigSavedText },
+        });
+      });
+
+      // Local debounce runs and hits QuotaExceededError; then Convex debounce runs and saves rev 2.
+      await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 1_000);
+      assert.equal(saveCanvasCalls.length, 1, "Convex save must succeed at rev 2 despite local quota error");
+      assert.equal(currentRemoteDoc.revision, 2);
+
+      // The old cached body must NOT be stamped with revision 2, and stale cache must be cleared.
+      assert.equal(
+        loadCanvasSyncMetadata(projectId),
+        null,
+        "stale cache metadata must be cleared instead of stamping rev 2 over stale body",
+      );
+      assert.equal(
+        loadSavedUnifiedCanvas(projectId),
+        null,
+        "stale cached body must be cleared once Convex durably saved rev 2",
+      );
+
+      await act(async () => {
+        root1.unmount();
+      });
+      assert.equal(saveCanvasCalls.length, 1, "unmounting after successful rev 2 save must not save again");
+
+      // Simulate full browser reload with Convex serving rev 2.
+      const saveCallsBeforeReload = saveCanvasCalls.length;
+      const root2 = createRoot(container as unknown as HTMLElement);
+      await act(async () => {
+        root2.render(
+          React.createElement(
+            ConvexProvider,
+            { client: fakeConvexClient },
+            React.createElement(
+              CanvasProvider as React.FC<{ projectId: string; children?: React.ReactNode }>,
+              { projectId },
+              React.createElement(CanvasProbe),
+            ),
+          ),
+        );
+      });
+
+      const reloadedNote = (
+        (latestObservedState as UnifiedCanvasState | null)?.items.find((i) => i.id === "n1") as
+          | NoteItem
+          | undefined
+      );
+      assert.equal(
+        reloadedNote?.text,
+        bigSavedText,
+        `reloaded canvas (${projectId}) must adopt saved rev 2 edit from Convex`,
+      );
+
+      await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 2_000);
+      assert.equal(
+        saveCanvasCalls.length,
+        saveCallsBeforeReload,
+        `reload (${projectId}) must NEVER upload stale browser cache over saved Convex rev 2`,
+      );
+      assert.equal(currentRemoteDoc.revision, 2, "Convex revision must remain at rev 2");
+
+      await act(async () => {
+        root2.unmount();
+      });
+      assert.equal(
+        saveCanvasCalls.length,
+        saveCallsBeforeReload,
+        `unmount after reload (${projectId}) must call saveCanvas 0 times`,
+      );
+      container.remove();
+    };
+
+    // Scenario A: clean cache at rev 1 -> quota fail on edit -> Convex saves rev 2 -> reload.
+    await runScenario("proof-quota-clean-then-save", false);
+    // Scenario B: dirty local T1 draft -> quota fail on rev 2 edit -> Convex saves rev 2 -> reload.
+    await runScenario("proof-quota-dirty-t1-then-save", true);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+    if (savedConvexUrl === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
+    else process.env.NEXT_PUBLIC_CONVEX_URL = savedConvexUrl;
+    for (const key of domKeys) {
+      const desc = savedDescriptors.get(key);
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete (globalThis as Record<string, unknown>)[key];
+      }
+    }
+    await happyWindow.close();
   }
 }
 
@@ -1287,7 +1735,8 @@ async function main() {
   testStaleCacheWithSyncedMetaDoesNotOverwriteRemote();
   await testReactMountCachedSnapshotDoesNotUploadStaleCache();
   testQuotaExceededDoesNotTouchSyncMetaAndSkipsRedundantRefWrites();
-  console.log("proof:convex-canvas-sync passed (18/18)");
+  await testFullCacheAfterConvexSaveDoesNotOverwriteOnReload();
+  console.log("proof:convex-canvas-sync passed (19/19)");
 }
 
 main().catch((error) => {

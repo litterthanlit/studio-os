@@ -39,9 +39,13 @@ import type { ComposeDocument, ComposeOverlay, GeneratedVariant } from "./compos
 import { BREAKPOINT_WIDTHS } from "./compose";
 import { runAutoToHugMigration } from "./design-node-migration";
 import {
+  clearCanvasSyncMetadata,
+  saveCanvasSyncMetadata,
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
+  type CanvasSyncMetadata,
 } from "./canvas-persistence";
+import { hashCanvasPersistState } from "./canvas-content-hash";
 import { sanitizeAgentDirections } from "./agent-direction";
 import {
   sanitizeDesignVariableStore,
@@ -1161,18 +1165,18 @@ export function saveUnifiedCanvas(
   projectId: string,
   state: UnifiedCanvasState,
   options?: { touchSyncMeta?: boolean },
-): void {
-  if (typeof window === "undefined") return;
+): boolean {
+  if (typeof window === "undefined") return false;
 
   const toSave = stripCanvasForPersistence(state);
 
-  let canvasSaved = false;
+  let savedPayload: UnifiedCanvasState | null = null;
   try {
     window.localStorage.setItem(
       `${CANVAS_V3_PREFIX}${projectId}`,
       JSON.stringify(toSave)
     );
-    canvasSaved = true;
+    savedPayload = toSave;
   } catch {
     // Quota exceeded — try without export artifact code
     try {
@@ -1186,14 +1190,14 @@ export function saveUnifiedCanvas(
         `${CANVAS_V3_PREFIX}${projectId}`,
         JSON.stringify(fallback)
       );
-      canvasSaved = true;
+      savedPayload = fallback;
     } catch {
       // Nothing more we can do; leave sync metadata untouched so stale cache
       // is never stamped as newer than Convex.
     }
   }
 
-  if (!canvasSaved) return;
+  if (!savedPayload) return false;
 
   // Sync non-inline reference items back to legacy storage only when they actually change
   try {
@@ -1203,8 +1207,77 @@ export function saveUnifiedCanvas(
   }
 
   if (options?.touchSyncMeta !== false) {
-    touchLocalCanvasSyncMetadata(projectId);
+    touchLocalCanvasSyncMetadata(projectId, hashCanvasPersistState(savedPayload));
   }
+  return true;
+}
+
+/**
+ * Remove the cached canvas body and sync metadata for `projectId` from localStorage.
+ * Used after a confirmed Convex save/adoption when localStorage cannot fit the
+ * authoritative canvas body, so a stale cached copy cannot remain and overwrite Convex.
+ */
+export function clearLocalCanvasCache(projectId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(`${CANVAS_V3_PREFIX}${projectId}`);
+  } catch {
+    // Non-critical cache cleanup failure.
+  }
+  clearCanvasSyncMetadata(projectId);
+}
+
+/**
+ * Return the persist hash of the canvas body currently stored in localStorage
+ * for `projectId`, or `null` if no valid canvas body is cached.
+ */
+export function getSavedUnifiedCanvasHash(projectId: string): string | null {
+  const saved = loadSavedUnifiedCanvas(projectId);
+  return saved ? hashCanvasPersistState(saved) : null;
+}
+
+/**
+ * Persist `state` to localStorage and stamp `meta` ONLY when the matching canvas body
+ * (`expectedHash`) is actually stored in localStorage.
+ *
+ * When localStorage cannot store the matching body (e.g. `QuotaExceededError` or an
+ * export-artifact fallback mismatch), avoids stamping the new revision onto a stale
+ * cached body and (by default) clears the stale local cache + sync metadata so reload
+ * adopts the authoritative Convex document cleanly.
+ */
+export function syncLocalCanvasCache(
+  projectId: string,
+  state: UnifiedCanvasState,
+  meta: Omit<CanvasSyncMetadata, "contentHash">,
+  options?: { expectedHash?: string; clearOnFailure?: boolean },
+): boolean {
+  const expectedHash =
+    options?.expectedHash ?? hashCanvasPersistState(stripCanvasForPersistence(state));
+  let storedHash = getSavedUnifiedCanvasHash(projectId);
+
+  if (storedHash !== expectedHash) {
+    const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: false });
+    storedHash = saved ? getSavedUnifiedCanvasHash(projectId) : null;
+  }
+
+  if (storedHash !== expectedHash) {
+    if (options?.clearOnFailure !== false) {
+      clearLocalCanvasCache(projectId);
+    }
+    return false;
+  }
+
+  const metaSaved = saveCanvasSyncMetadata(projectId, {
+    ...meta,
+    contentHash: expectedHash,
+  });
+  if (!metaSaved) {
+    if (options?.clearOnFailure !== false) {
+      clearLocalCanvasCache(projectId);
+    }
+    return false;
+  }
+  return true;
 }
 
 /** Read a saved canvas, including an intentionally empty one. */

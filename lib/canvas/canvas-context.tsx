@@ -37,9 +37,12 @@ import {
 } from "./canvas-reducer";
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 import {
+  clearLocalCanvasCache,
+  createEmptyCanvas,
+  getSavedUnifiedCanvasHash,
   loadUnifiedCanvas,
   saveUnifiedCanvas,
-  createEmptyCanvas,
+  syncLocalCanvasCache,
 } from "./unified-canvas-state";
 import { sanitizeAgentDirections } from "./agent-direction";
 import { sanitizeDesignVariableStore } from "./design-variables";
@@ -52,6 +55,7 @@ import {
   reconcileCanvasSources,
   saveCanvasSyncMetadata,
   shouldPromptExternalReload,
+  stripCanvasForPersistence,
   type CanvasSyncMetadata,
   type RemoteCanvasDocument,
 } from "./canvas-convex-sync";
@@ -313,15 +317,16 @@ export function resolveInitialReconcile(args: {
     remoteDoc,
     hasPreReconcileUserEdit,
   } = args;
+  const liveLocalHash = hashCanvasPersistState(liveLocalState);
+  const initialLocalHash = hashCanvasPersistState(initialLocalState);
   const result = reconcileCanvasSources({
     localState: liveLocalState,
     localMeta,
     remoteDoc,
+    cachedLocalHash: initialLocalHash,
   });
   const initial = initialSyncDecision({ remoteDoc, reconcile: result });
   const synced = syncedBaseFromRemote(remoteDoc);
-  const liveLocalHash = hashCanvasPersistState(liveLocalState);
-  const initialLocalHash = hashCanvasPersistState(initialLocalState);
   const hasPreReconcileEdits =
     hasPreReconcileUserEdit !== undefined
       ? hasPreReconcileUserEdit && liveLocalHash !== initialLocalHash
@@ -751,11 +756,43 @@ export function CanvasProvider({
       }
       convexRevisionRef.current = result.revision;
       appliedRemoteRevisionRef.current = result.revision;
-      saveCanvasSyncMetadata(projectId, {
-        revision: result.revision,
-        savedAt: Date.now(),
-        source: "remote",
-      });
+      const syncedAt = Date.now();
+      const newerPendingState = pendingConvexStateRef.current;
+      const newerPendingHash = newerPendingState
+        ? hashCanvasPersistState(stripCanvasForPersistence(newerPendingState))
+        : null;
+      if (newerPendingState && newerPendingHash && newerPendingHash !== payload.contentHash) {
+        // Designer edited while this save was on the wire. Only advance revision metadata on
+        // the newer draft if that matching draft body is actually cached in localStorage;
+        // otherwise sync the confirmed Convex body (or clear stale cache if storage is full).
+        const existingMeta = loadCanvasSyncMetadata(projectId);
+        const storedHash = getSavedUnifiedCanvasHash(projectId);
+        if (storedHash === newerPendingHash) {
+          const updated = saveCanvasSyncMetadata(projectId, {
+            revision: result.revision,
+            savedAt: Math.max(existingMeta?.savedAt ?? 0, syncedAt),
+            source: "local",
+            contentHash: newerPendingHash,
+          });
+          if (!updated) {
+            clearLocalCanvasCache(projectId);
+          }
+        } else {
+          syncLocalCanvasCache(
+            projectId,
+            state,
+            { revision: result.revision, savedAt: syncedAt, source: "remote" },
+            { expectedHash: payload.contentHash, clearOnFailure: true },
+          );
+        }
+      } else {
+        syncLocalCanvasCache(
+          projectId,
+          state,
+          { revision: result.revision, savedAt: syncedAt, source: "remote" },
+          { expectedHash: payload.contentHash, clearOnFailure: true },
+        );
+      }
       resetConvexRetryState();
       // The save landed, so nothing is waiting behind it. An undo or redo while it was on the
       // wire may have blocked saving because of this save's own echo; that block is stale now.
@@ -939,10 +976,25 @@ export function CanvasProvider({
       }
       setHydratedProjectId(projectId);
       setRemoteApplySeq((seq) => seq + 1);
-      // Sync meta first so a merged state with pre-reconcile edits is marked as an unsynced
-      // draft of the adopted revision in localStorage.
-      saveCanvasSyncMetadata(projectId, resolved.meta);
-      saveUnifiedCanvas(projectId, resolved.nextState, { touchSyncMeta: resolved.needsSave });
+      // Persist the matching body first and stamp sync metadata ONLY when the stored cache
+      // matches; when storage is full, clear the stale cache so reload adopts Convex cleanly.
+      const nextHash = hashCanvasPersistState(stripCanvasForPersistence(resolved.nextState));
+      syncLocalCanvasCache(
+        projectId,
+        resolved.nextState,
+        resolved.needsSave
+          ? {
+              revision: resolved.meta.revision,
+              savedAt: Math.max(Date.now(), resolved.meta.savedAt + 1),
+              source: "local",
+            }
+          : {
+              revision: resolved.meta.revision,
+              savedAt: resolved.meta.savedAt,
+              source: resolved.meta.source,
+            },
+        { expectedHash: nextHash, clearOnFailure: true },
+      );
       const replaced = resolved.conflicts.filter((conflict) => conflict.kind === "both-edited");
       if (replaced.length > 0 && remote) {
         const backedUp = backupConflictItems(projectId, remote.revision, replaced);
@@ -963,8 +1015,17 @@ export function CanvasProvider({
       suppressUnmodifiedCacheSaveRef.current = false;
       pendingConvexStateRef.current = resolved.nextState;
       if (resolved.syncedHash != null) {
-        saveCanvasSyncMetadata(projectId, resolved.meta);
-        saveUnifiedCanvas(projectId, resolved.nextState, { touchSyncMeta: true });
+        const nextHash = hashCanvasPersistState(stripCanvasForPersistence(resolved.nextState));
+        syncLocalCanvasCache(
+          projectId,
+          resolved.nextState,
+          {
+            revision: resolved.meta.revision,
+            savedAt: Math.max(Date.now(), resolved.meta.savedAt + 1),
+            source: "local",
+          },
+          { expectedHash: nextHash, clearOnFailure: false },
+        );
       }
     } else {
       pendingAdoptedHashRef.current = null;
@@ -976,7 +1037,12 @@ export function CanvasProvider({
       }
       if (resolved.syncedHash != null) {
         suppressUnmodifiedCacheSaveRef.current = false;
-        saveCanvasSyncMetadata(projectId, resolved.meta);
+        if (getSavedUnifiedCanvasHash(projectId) === resolved.syncedHash) {
+          saveCanvasSyncMetadata(projectId, {
+            ...resolved.meta,
+            contentHash: resolved.syncedHash,
+          });
+        }
       } else {
         // Unreadable remote doc with no pre-reconcile edits: do not push cache on load;
         // the first real edit saves as before.
@@ -1282,14 +1348,26 @@ export function CanvasProvider({
           }
         : undefined,
     });
-    // Sync meta first: the cache write then marks a merge that still holds local changes as an
-    // unsynced draft of this revision (same revision, newer savedAt), so a reload pushes it.
-    saveCanvasSyncMetadata(projectId, {
-      revision: doc.revision,
-      savedAt: doc.lastSavedAt || doc.updatedAt,
-      source: "remote",
-    });
-    saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: needsSave });
+    // Persist the matching body first and stamp sync metadata ONLY when the stored cache
+    // matches; when storage is full, clear the stale cache so reload adopts Convex cleanly.
+    const remoteTimestamp = doc.lastSavedAt || doc.updatedAt;
+    const nextHash = hashCanvasPersistState(stripCanvasForPersistence(nextState));
+    syncLocalCanvasCache(
+      projectId,
+      nextState,
+      needsSave
+        ? {
+            revision: doc.revision,
+            savedAt: Math.max(Date.now(), remoteTimestamp + 1),
+            source: "local",
+          }
+        : {
+            revision: doc.revision,
+            savedAt: remoteTimestamp,
+            source: "remote",
+          },
+      { expectedHash: nextHash, clearOnFailure: true },
+    );
 
     // Only items that now show the agent's version are reported; for
     // `remote-deleted-local-edited` the designer's version is the one kept.

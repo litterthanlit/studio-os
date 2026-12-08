@@ -11,14 +11,16 @@ export type CanvasSyncMetadata = {
   revision: number;
   savedAt: number;
   source: "local" | "remote";
+  /** Persist hash of the canvas body stored in localStorage alongside this metadata. */
+  contentHash?: string;
 };
 
 /**
  * Cache / offline-draft metadata. `revision` is copied from Convex after a
  * successful remote save; this helper must not increment it. A newer local
- * `savedAt` at the *same* revision is how signed-in reconcile detects an
- * unsynced draft. A different remote revision always wins — see
- * `decideSignedInCanvasSource` in canvas-convex-sync.ts.
+ * `savedAt` (`source: "local"`) at the *same* revision is how signed-in
+ * reconcile detects an unsynced draft. A different remote revision always
+ * wins — see `decideSignedInCanvasSource` in canvas-convex-sync.ts.
  */
 export function loadCanvasSyncMetadata(projectId: string): CanvasSyncMetadata | null {
   if (typeof window === "undefined") return null;
@@ -33,27 +35,47 @@ export function loadCanvasSyncMetadata(projectId: string): CanvasSyncMetadata | 
     ) {
       return null;
     }
-    return parsed as CanvasSyncMetadata;
+    const meta: CanvasSyncMetadata = {
+      revision: parsed.revision,
+      savedAt: parsed.savedAt,
+      source: parsed.source,
+    };
+    if (typeof parsed.contentHash === "string" && parsed.contentHash.length > 0) {
+      meta.contentHash = parsed.contentHash;
+    }
+    return meta;
   } catch {
     return null;
   }
 }
 
-export function saveCanvasSyncMetadata(projectId: string, meta: CanvasSyncMetadata): void {
-  if (typeof window === "undefined") return;
+export function saveCanvasSyncMetadata(projectId: string, meta: CanvasSyncMetadata): boolean {
+  if (typeof window === "undefined") return false;
   try {
     window.localStorage.setItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`, JSON.stringify(meta));
+    return true;
   } catch {
     // Non-critical metadata write failure.
+    return false;
   }
 }
 
-export function touchLocalCanvasSyncMetadata(projectId: string): void {
+export function clearCanvasSyncMetadata(projectId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`);
+  } catch {
+    // Non-critical metadata cleanup failure.
+  }
+}
+
+export function touchLocalCanvasSyncMetadata(projectId: string, contentHash?: string): void {
   const existing = loadCanvasSyncMetadata(projectId);
   saveCanvasSyncMetadata(projectId, {
     revision: existing?.revision ?? 0,
     savedAt: Date.now(),
     source: "local",
+    ...(contentHash ? { contentHash } : {}),
   });
 }
 

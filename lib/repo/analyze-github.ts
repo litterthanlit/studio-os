@@ -70,9 +70,9 @@ export async function analyzeGithubRepo(input: {
     readBlob: (path: string) => Promise<string | null>,
   ): Promise<string[]> => {
     const initial = listAppRoots(paths);
+    const hasNestedRoot = initial.some((root) => root !== "");
     if (
-      initial.includes("") &&
-      initial.length > 1 &&
+      hasNestedRoot &&
       !hasRootWebAppMarker(paths) &&
       paths.includes("package.json")
     ) {
@@ -113,8 +113,17 @@ export async function analyzeGithubRepo(input: {
         : undefined,
   });
 
+  const effectiveRootPath =
+    fetched.resolvedRootPath || (rootPath === "" ? "" : undefined);
   const truncationFields = fetched.truncated
-    ? { treeTruncated: true as const, warnings: [TRUNCATED_TREE_WARNING] }
+    ? {
+        treeTruncated: true as const,
+        warnings: [
+          effectiveRootPath
+            ? `GitHub truncated the file tree for "${effectiveRootPath}" because it exceeds GitHub's recursive tree limit. Some routes or components may be omitted.`
+            : TRUNCATED_TREE_WARNING,
+        ],
+      }
     : {};
   const rootPkgContent =
     cachedRootPackageJson ?? fetched.files.find((f) => f.path === "package.json")?.content ?? null;
@@ -124,8 +133,6 @@ export async function analyzeGithubRepo(input: {
     return { appRoots, analysis: null, previewUrl: null, ...truncationFields };
   }
 
-  const effectiveRootPath =
-    fetched.resolvedRootPath || (rootPath === "" ? "" : undefined);
   const analysis = analyzeRepoFiles({
     source: "github",
     fullName,

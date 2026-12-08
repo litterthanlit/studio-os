@@ -62,7 +62,8 @@ export function rankReposForPicker<T extends GithubRepoSummary>(
   return picked;
 }
 
-const ROOT_MARKER = /^(next\.config\.[^/]+|vite\.config\.[^/]+|astro\.config\.[^/]+|index\.html)$/;
+const ROOT_MARKER =
+  /^(next\.config\.[^/]+|vite\.config\.[^/]+|astro\.config\.[^/]+|nuxt\.config\.[^/]+|svelte\.config\.[^/]+|remix\.config\.[^/]+|index\.html)$/;
 const WORKSPACE_MANIFEST_FILES = new Set([
   "pnpm-workspace.yaml",
   "pnpm-workspace.yml",
@@ -72,40 +73,67 @@ const WORKSPACE_MANIFEST_FILES = new Set([
   "rush.json",
 ]);
 const ROOT_APP_ENTRY_REGEX =
-  /^(?:public\/index\.html|(?:src\/)?app\/(?:layout|page)\.(?:tsx|jsx|ts|js)|(?:src\/)?pages\/(?:_app|index)\.(?:tsx|jsx|ts|js))$/;
+  /^(?:public\/index\.html|(?:src\/)?app\/(?:[^/]+\/)*(?:layout|page)\.(?:tsx|jsx|ts|js)|(?:src\/)?pages\/(?!api\/)(?:[^/]+\/)*[^/]+\.(?:tsx|jsx|ts|js))$/;
 const WEB_FRAMEWORK_DEPS = [
   "next",
   "vite",
   "astro",
   "nuxt",
+  "@sveltejs/kit",
+  "svelte",
   "gatsby",
   "react-scripts",
-  "@sveltejs/kit",
   "@remix-run/react",
+  "@remix-run/node",
+  "@react-router/dev",
+  "solid-start",
+  "@angular/core",
+  "vue",
+  "react-dom",
 ] as const;
+
+function parsePackageJsonRecord(raw: string): Record<string, unknown> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  return parsed as Record<string, unknown>;
+}
+
+/**
+ * Returns true when a `package.json` declares a web application framework in `dependencies` or
+ * `devDependencies`.
+ */
+export function hasWebFrameworkDependency(raw: string): boolean {
+  const record = parsePackageJsonRecord(raw);
+  if (!record) return false;
+  for (const field of ["dependencies", "devDependencies"] as const) {
+    const map = record[field];
+    if (map && typeof map === "object" && !Array.isArray(map)) {
+      const deps = map as Record<string, unknown>;
+      if (WEB_FRAMEWORK_DEPS.some((dep) => dep in deps)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 /**
  * Returns true when a root `package.json` is purely a workspace container (declares
  * `"workspaces"` and does not directly depend on a web application framework).
  */
 export function isWorkspaceContainerPackageJson(raw: string): boolean {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return false;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-  const record = parsed as Record<string, unknown>;
+  const record = parsePackageJsonRecord(raw);
+  if (!record) return false;
   const hasWorkspaces =
     Array.isArray(record.workspaces) ||
     (typeof record.workspaces === "object" && record.workspaces !== null);
   if (!hasWorkspaces) return false;
-  const deps =
-    record.dependencies && typeof record.dependencies === "object" && !Array.isArray(record.dependencies)
-      ? (record.dependencies as Record<string, unknown>)
-      : null;
-  if (deps && WEB_FRAMEWORK_DEPS.some((dep) => dep in deps)) {
+  if (hasWebFrameworkDependency(raw)) {
     return false;
   }
   return true;
@@ -113,7 +141,7 @@ export function isWorkspaceContainerPackageJson(raw: string): boolean {
 
 /**
  * Returns true when the repository root itself contains a web app config, HTML entry, or root
- * App/Pages router entrypoint.
+ * App/Pages router entrypoint (including Next.js route-group layouts/pages).
  */
 export function hasRootWebAppMarker(treePaths: string[]): boolean {
   for (const raw of treePaths) {
@@ -156,7 +184,10 @@ export function listAppRoots(treePaths: string[], options?: ListAppRootsOptions)
     .sort();
 
   const root = dirs.get("");
-  const rootHasWebSignal = Boolean(root?.marker || hasRootEntry);
+  const rootPkgHasFramework =
+    typeof options?.rootPackageJson === "string" &&
+    hasWebFrameworkDependency(options.rootPackageJson);
+  const rootHasWebSignal = Boolean(root?.marker || hasRootEntry || rootPkgHasFramework);
   const rootIsWorkspaceContainer =
     !rootHasWebSignal &&
     nestedRoots.length > 0 &&

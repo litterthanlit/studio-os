@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { Boxes, Camera, FileText, GitBranch, LayoutTemplate, Palette, Sparkles, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Boxes, Camera, FileText, GitBranch, LayoutTemplate, Palette, Sparkles, type LucideIcon } from "lucide-react";
 import { AnalysisPreview } from "@/components/new-project/AnalysisPreview";
 import type { SetupError, SetupPhase } from "@/components/new-project/useRepoSetup";
 import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
@@ -102,6 +102,38 @@ function useNow(on: boolean): number {
   return now;
 }
 
+function AnalysisWarningsBanner({
+  warnings,
+  treeTruncated,
+}: {
+  warnings?: string[];
+  treeTruncated?: boolean;
+}) {
+  const items =
+    warnings && warnings.length > 0
+      ? warnings
+      : treeTruncated
+        ? [
+            "GitHub truncated this repository's file tree because it exceeds GitHub's recursive tree limit. Some routes or components may be omitted.",
+          ]
+        : [];
+  if (items.length === 0) return null;
+  return (
+    <div
+      role="status"
+      aria-label="Repository analysis warnings"
+      className="flex items-start gap-2.5 rounded-panel border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[13px] leading-snug text-shell-text"
+    >
+      <AlertTriangle size={15} strokeWidth={1.6} aria-hidden="true" className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+      <ul className="flex min-w-0 flex-1 flex-col gap-1">
+        {items.map((warning) => (
+          <li key={warning}>{warning}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /**
  * The setup view: "Which app?" when the repo holds several, then the reading-your-repo progress
  * (checklist, what was found, captured pages) or the error with its action.
@@ -167,6 +199,7 @@ export function RepoSetupProgress({
           {heading}
           <p className="text-[14px] text-shell-secondary">This repo holds more than one app. Pick the one you want to design.</p>
         </div>
+        <AnalysisWarningsBanner warnings={state.warnings} treeTruncated={state.treeTruncated} />
         <ul className="flex flex-col overflow-hidden rounded-card bg-shell-input">
           {(state.appRoots ?? []).map((root) => (
             <li key={root || "."} className="border-b border-shell-hairline last:border-b-0">
@@ -256,6 +289,8 @@ export function RepoSetupProgress({
             );
           })}
         </ol>
+
+        <AnalysisWarningsBanner warnings={state.warnings} treeTruncated={state.treeTruncated} />
 
         {error ? (
           <div className="flex flex-col items-start gap-3">

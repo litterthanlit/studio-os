@@ -877,7 +877,17 @@ async function proveAnalyzeResponse() {
         body: JSON.stringify(body),
       }),
     );
-    return { status: res.status, data: (await res.json()) as { analysis?: unknown; previewUrl?: unknown; appRoots?: unknown; error?: string } };
+    return {
+      status: res.status,
+      data: (await res.json()) as {
+        analysis?: unknown;
+        previewUrl?: unknown;
+        appRoots?: unknown;
+        treeTruncated?: boolean;
+        warnings?: string[];
+        error?: string;
+      },
+    };
   };
 
   // 1. Several apps, no rootPath: the tree answers; no file, no deployment, no second repo read.
@@ -1039,6 +1049,35 @@ async function proveAnalyzeResponse() {
       rateLimitedRes.status,
       429,
       `rate-limited GitHub 403 must still map to HTTP 429 (got ${rateLimitedRes.status})`,
+    );
+
+    // 8. Truncated tree carries treeTruncated + warnings through /api/projects/analyze-repo.
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+      if (url === "https://api.github.com/repos/acme/trunc-api") return json({ default_branch: "main", homepage: null });
+      if (url.includes("/git/trees/")) {
+        return json({
+          sha: "trunc-api-sha",
+          truncated: true,
+          tree: [{ path: "package.json", type: "blob", sha: "sha-package.json", size: 80 }],
+        });
+      }
+      if (url.includes("/git/blobs/")) {
+        return json({
+          content: Buffer.from(JSON.stringify({ name: "trunc-api", dependencies: { react: "19.0.0" } })).toString("base64"),
+          encoding: "base64",
+        });
+      }
+      if (url.includes("/deployments")) return json([]);
+      return json({ message: "not found" }, 404);
+    }) as typeof fetch;
+    const truncApiRes = await post({ mode: "github-public", repo: "acme/trunc-api" });
+    assert.equal(truncApiRes.status, 200, "truncated repo still returns 200");
+    assert.equal(truncApiRes.data.treeTruncated, true, "analyze-repo surfaces treeTruncated: true");
+    assert.ok(
+      truncApiRes.data.warnings?.some((w) => /truncated/i.test(w)),
+      "analyze-repo surfaces truncated tree warning",
     );
   } finally {
     globalThis.fetch = realFetch;

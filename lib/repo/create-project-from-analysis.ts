@@ -43,6 +43,8 @@ export async function createProjectFromAnalysis(
     artboards?: ArtboardItem[];
     capturedItems?: (convexProjectId: Id<"projects"> | null) => Promise<{ references: ReferenceItem[]; artboards: ArtboardItem[] }>;
     convex?: ConvexReactClient | null;
+    treeTruncated?: boolean;
+    warnings?: string[];
   } = {},
 ): Promise<{ projectId: string }> {
   const name = opts.name?.trim() || analysis.suggestedName?.trim() || "Untitled Project";
@@ -70,7 +72,10 @@ export async function createProjectFromAnalysis(
       linkedRepo: analysis.linkedRepo,
       linkedRepoKey: analysis.linkedRepo.repoKey,
     });
-    await saveRepoBootstrap(convex, convexProjectId, analysis);
+    await saveRepoBootstrap(convex, convexProjectId, analysis, analysis.variableStore, {
+      treeTruncated: opts.treeTruncated,
+      warnings: opts.warnings,
+    });
     saveProject({ ...project, convexProjectId });
   } else {
     saveProject(project);
@@ -160,7 +165,12 @@ export async function saveRepoBootstrap(
   analysis: RepoAnalysisResult,
   /** Re-sync sends the merged canvas variables, so design memory shows the designer's edits. */
   variableStore: DesignVariableStore = analysis.variableStore,
+  meta?: {
+    treeTruncated?: boolean;
+    warnings?: string[];
+  },
 ): Promise<void> {
+  const cleanWarnings = (meta?.warnings ?? []).filter((w) => w.trim().length > 0);
   await convex.mutation(api.githubRepos.saveProjectRepoBootstrap, {
     projectId: convexProjectId,
     linkedRepo: analysis.linkedRepo,
@@ -177,7 +187,12 @@ export async function saveRepoBootstrap(
       variableStore: sanitizeConvexValue(variableStore),
       dtcg: serializeDtcgForConvex(analysis.dtcg) ?? "{}",
       tasteProfile: sanitizeConvexValue(analysis.tasteProfile),
-      summary: sanitizeConvexValue({ uiLibraries: analysis.uiLibraries, stats: analysis.stats }),
+      summary: sanitizeConvexValue({
+        uiLibraries: analysis.uiLibraries,
+        stats: analysis.stats,
+        ...(meta?.treeTruncated ? { treeTruncated: true } : {}),
+        ...(cleanWarnings.length > 0 ? { warnings: cleanWarnings } : {}),
+      }),
     },
   });
 }

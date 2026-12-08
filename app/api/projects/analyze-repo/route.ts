@@ -67,11 +67,11 @@ function formatGithubFetchErrorMessage(message: string, isPublic: boolean): stri
 }
 
 /**
- * Response: `analysis`, the tree's `appRoots` and the deployed site's `previewUrl`, found here so
- * the GitHub token never reaches the client. A GitHub repo with several app roots and no
- * `rootPath` answers `{ appRoots, analysis: null }` after the tree call alone: the client asks
- * "Which app?" and analyzes again with the chosen `rootPath` ("" is the repo root). Folders have
- * no deployed site.
+ * Response: `analysis`, the tree's `appRoots`, the deployed site's `previewUrl`, and any non-fatal
+ * `treeTruncated` / `warnings` from GitHub tree discovery, found here so the GitHub token never
+ * reaches the client. A GitHub repo with several app roots and no `rootPath` answers
+ * `{ appRoots, analysis: null }` after the tree call alone: the client asks "Which app?" and
+ * analyzes again with the chosen `rootPath` ("" is the repo root). Folders have no deployed site.
  */
 export async function POST(req: NextRequest) {
   const guarded = await readGuardedJson<AnalyzeRepoBody>(req, {

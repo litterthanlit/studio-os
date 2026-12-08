@@ -21,6 +21,7 @@ import {
   applyCapture,
   applyCreating,
   applyPreviewUrl,
+  applyWarnings,
   initialSetupState,
   skipCapture,
   type SetupState,
@@ -98,11 +99,15 @@ export function useRepoSetup({
       if (signal.aborted) return;
       const analysis = result.analysis;
       if (!analysis || (chosenRoot === undefined && next.kind !== "folder" && result.appRoots.length > 1)) {
-        setState((s) => applyAppRoots(s, result.appRoots));
+        setState((s) => applyWarnings(applyAppRoots(s, result.appRoots), result.warnings, result.treeTruncated));
         return;
       }
       setAnalysis(analysis);
-      let s = applyPreviewUrl(applyAnalysis(initialSetupState(), analysis), result.previewUrl);
+      let s = applyWarnings(
+        applyPreviewUrl(applyAnalysis(initialSetupState(), analysis), result.previewUrl),
+        result.warnings,
+        result.treeTruncated,
+      );
       setState(s);
       setStepStartedAt(Date.now());
       let captured: CapturedPage[] = [];
@@ -122,6 +127,8 @@ export function useRepoSetup({
       if (signal.aborted) return;
       const { projectId } = await createProjectFromAnalysis(analysis, {
         convex: db,
+        treeTruncated: result.treeTruncated,
+        warnings: result.warnings,
         capturedItems: previewUrl && captured.some((p) => p.ok)
           ? (convexProjectId) => uploadCapturesAndArtboards(captured, previewUrl, db, convexProjectId, signal)
           : undefined,
@@ -148,5 +155,21 @@ export function useRepoSetup({
   }
 
   const phase: SetupPhase = error ? "error" : state.appRoots && !analysis ? "choose" : "progress";
-  return { target, rootPath, state, analysis, error, phase, stepStartedAt, readyProjectId, start, chooseRoot, retry, cancel, holdCanvas };
+  return {
+    target,
+    rootPath,
+    state,
+    analysis,
+    error,
+    phase,
+    stepStartedAt,
+    readyProjectId,
+    warnings: state.warnings ?? [],
+    treeTruncated: Boolean(state.treeTruncated),
+    start,
+    chooseRoot,
+    retry,
+    cancel,
+    holdCanvas,
+  };
 }

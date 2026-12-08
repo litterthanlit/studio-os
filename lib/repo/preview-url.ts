@@ -224,6 +224,9 @@ export async function fetchRepoPreviewUrl(input: {
     return cached;
   };
 
+  const isFatalHttpStatus = (status: number): boolean =>
+    status === 401 || status === 403 || status === 429 || status >= 500;
+
   type RawDeployment = { id?: number; environment?: string; created_at?: string };
   type ListOutcome = { items: RawDeployment[]; fatal: boolean };
   const listDeployments = async (query: string): Promise<ListOutcome> => {
@@ -237,7 +240,7 @@ export async function fetchRepoPreviewUrl(input: {
       // Stop immediately on auth/permission/rate-limit/server errors; fall back to homepage.
       return {
         items: [],
-        fatal: res.status === 401 || res.status === 403 || res.status === 429 || res.status >= 500,
+        fatal: isFatalHttpStatus(res.status),
       };
     }
     try {
@@ -257,13 +260,31 @@ export async function fetchRepoPreviewUrl(input: {
       homepage = typeof (repo as { homepage?: unknown })?.homepage === "string" ? (repo as { homepage: string }).homepage.trim() || null : null;
     }
 
+    let statusFatal = false;
     const withStatus = async (dep: RawDeployment & { id: number }): Promise<GithubDeploymentWithStatus> => {
       let latest: { state?: string; environment_url?: string } | undefined;
+      let res: Response | null = null;
       try {
-        const statuses = await get(`${base}/deployments/${dep.id}/statuses?per_page=1`);
-        latest = Array.isArray(statuses) ? statuses[0] : undefined;
+        res = await doFetch(`${base}/deployments/${dep.id}/statuses?per_page=1`, {
+          headers,
+          cache: "no-store",
+        });
       } catch {
-        // One failed status call only drops that deployment.
+        statusFatal = true;
+      }
+      if (res) {
+        if (!res.ok) {
+          if (isFatalHttpStatus(res.status)) {
+            statusFatal = true;
+          }
+        } else {
+          try {
+            const statuses = await res.json();
+            latest = Array.isArray(statuses) ? statuses[0] : undefined;
+          } catch {
+            // Malformed JSON only drops this deployment.
+          }
+        }
       }
       return {
         environment: dep.environment ?? "",
@@ -299,9 +320,11 @@ export async function fetchRepoPreviewUrl(input: {
       if (frugal) {
         // GitHub lists deployments newest first.
         for (const dep of listed) {
+          if (statusFatal) break;
           seenIds.add(dep.id);
           const d = await withStatus(dep);
           deployments.push(d);
+          if (statusFatal) break;
           const match = deploymentMonorepoMatch(d, input.scope);
           const acceptable =
             requireTargetMatchForEarlyStop || hasScopedListing
@@ -345,12 +368,12 @@ export async function fetchRepoPreviewUrl(input: {
     }
 
     // 2. Fallback to lowercase "production" (skip if step 1 already returned lowercase "production"
-    //    deployments via case-insensitive matching, or if deployments are unreadable).
+    //    deployments via case-insensitive matching, or if deployments/statuses hit a fatal error).
     const sawLowercaseProduction = prod.items.some(
       (dep) => (dep.environment ?? "").trim() === "production",
     );
     let fatal = prod.fatal;
-    if (!fatal && !sawLowercaseProduction) {
+    if (!fatal && !statusFatal && !sawLowercaseProduction) {
       const lowerProd = await listDeployments(`environment=production&per_page=${perPage}`);
       fatal = lowerProd.fatal;
       if (lowerProd.items.length > 0) {
@@ -362,7 +385,7 @@ export async function fetchRepoPreviewUrl(input: {
 
     // 3. Fallback to unfiltered page 1 for scoped monorepo environments ("Production – <app>"),
     //    Preview-only repos, or monorepo sibling detection when only neutral deployments were seen.
-    if (!fatal) {
+    if (!fatal && !statusFatal) {
       const unfiltered = await listDeployments(`per_page=${perPage}`);
       if (unfiltered.items.length > 0) {
         await resolveBatch(unfiltered.items, false);

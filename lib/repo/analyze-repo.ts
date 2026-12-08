@@ -114,12 +114,12 @@ function parseAlpha(rawAlpha: string | undefined): number | null {
   const trimmed = rawAlpha.trim().toLowerCase();
   if (!trimmed) return null;
   if (trimmed === "none") return 0;
-  if (trimmed.endsWith("%")) {
-    const n = parseFloat(trimmed.slice(0, -1));
-    return Number.isFinite(n) ? Math.max(0, Math.min(1, n / 100)) : null;
-  }
-  const n = parseFloat(trimmed);
-  return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : null;
+  const m = trimmed.match(/^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(%?)$/);
+  if (!m) return null;
+  const n = parseFloat(m[1]!);
+  if (!Number.isFinite(n)) return null;
+  const alpha = m[2] === "%" ? n / 100 : n;
+  return Math.max(0, Math.min(1, alpha));
 }
 
 function parseColorChannel(raw: string, pctScale: number): number | null {

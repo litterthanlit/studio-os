@@ -22,6 +22,8 @@ function createGithubDeploymentsMock(opts: {
   caseInsensitiveEnv?: boolean;
   failDeploymentsStatus?: number;
   throwOnDeployments?: boolean;
+  failStatusesStatus?: number;
+  throwOnStatuses?: boolean;
 }) {
   const calls: string[] = [];
   const fetchImpl = (async (input: RequestInfo | URL) => {
@@ -62,6 +64,10 @@ function createGithubDeploymentsMock(opts: {
 
     const statusMatch = parsed.pathname.match(/\/deployments\/(\d+)\/statuses$/);
     if (statusMatch) {
+      if (opts.throwOnStatuses) throw new TypeError("status network down");
+      if (opts.failStatusesStatus) {
+        return json({ message: "status error" }, opts.failStatusesStatus);
+      }
       const id = Number(statusMatch[1]);
       const dep = opts.deployments.find((d) => d.id === id);
       if (!dep || dep.state === null) return json([]);
@@ -525,7 +531,89 @@ async function main() {
     assert.equal(url, "https://dated.example.com", "valid timestamp sorts ahead of empty/invalid createdAt; em-dash matches");
   }
 
-  console.log("preview-url proof: 11/11 checks passed");
+  // 12. Auth/permission/rate-limit/server/network errors on /deployments/:id/statuses short-circuit
+  //     both the frugal loop and steps 2 & 3, falling back immediately to homepage.
+  {
+    const multiProd: MockDeployment[] = [
+      {
+        id: 901,
+        environment: "Production",
+        created_at: "2026-12-06T00:00:00Z",
+        state: "success",
+        environment_url: "https://a.example.com",
+      },
+      {
+        id: 902,
+        environment: "Production",
+        created_at: "2026-12-05T00:00:00Z",
+        state: "success",
+        environment_url: "https://b.example.com",
+      },
+      {
+        id: 903,
+        environment: "Production",
+        created_at: "2026-12-04T00:00:00Z",
+        state: "success",
+        environment_url: "https://c.example.com",
+      },
+    ];
+    for (const status of [401, 403, 429, 503]) {
+      const mock = createGithubDeploymentsMock({ deployments: multiProd, failStatusesStatus: status });
+      const url = await fetchRepoPreviewUrl({
+        fullName: "acme/status-fatal",
+        token: null,
+        homepage: "https://home.example.com",
+        fetchImpl: mock.fetchImpl,
+        lookup: publicDns,
+      });
+      assert.equal(url, "https://home.example.com", `frugal statuses HTTP ${status} falls back to homepage`);
+      assert.equal(
+        mock.calls.filter((u) => u.includes("/statuses")).length,
+        1,
+        `frugal statuses HTTP ${status} breaks loop after 1 status call`,
+      );
+      assert.equal(
+        mock.calls.filter((u) => u.includes("/deployments?")).length,
+        1,
+        `frugal statuses HTTP ${status} skips steps 2 & 3 (only 1 list call)`,
+      );
+    }
+
+    const netErrMock = createGithubDeploymentsMock({ deployments: multiProd, throwOnStatuses: true });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/status-net-err",
+        token: null,
+        homepage: "https://home.example.com",
+        fetchImpl: netErrMock.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://home.example.com",
+      "frugal statuses network error falls back to homepage",
+    );
+    assert.equal(netErrMock.calls.filter((u) => u.includes("/statuses")).length, 1);
+    assert.equal(netErrMock.calls.filter((u) => u.includes("/deployments?")).length, 1);
+
+    const authMock = createGithubDeploymentsMock({ deployments: multiProd, failStatusesStatus: 429 });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/status-auth-429",
+        token: "tok",
+        homepage: "https://home.example.com",
+        fetchImpl: authMock.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://home.example.com",
+      "authenticated statuses 429 falls back to homepage",
+    );
+    assert.equal(
+      authMock.calls.filter((u) => u.includes("/deployments?")).length,
+      1,
+      "authenticated statuses 429 skips steps 2 & 3 (only 1 list call)",
+    );
+  }
+
+  console.log("preview-url proof: 12/12 checks passed");
 }
 
 main().catch((err) => {

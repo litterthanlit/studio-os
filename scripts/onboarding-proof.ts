@@ -3014,6 +3014,35 @@ function proveRepoTokenParserHardening() {
     "P2 #25: malformed % font family is not emitted",
   );
 
+  // 7. Strict Color 4 alpha parsing: reject trailing garbage units/tokens like `50px` or `0.5 junk`
+  const invalidAlphaAnalysis = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/invalid-alpha",
+    files: [
+      {
+        path: "app/globals.css",
+        content: `
+          :root {
+            --bad-rgb: rgb(255 0 0 / 50px);
+            --bad-oklch: oklch(0.6 0.15 240 / 0.5 junk);
+            --bad-hsl: hsl(210 80% 50% / 20em);
+            --good-rgb: rgb(255 0 0 / 50%);
+            --good-oklch: oklch(0.6 0.15 240 / 0.5);
+          }
+        `,
+      },
+    ],
+  });
+  const alphaVars = invalidAlphaAnalysis.extractedCssVars.light;
+  assert.equal(alphaVars["--bad-rgb"], undefined, "strict parseAlpha rejects rgb(255 0 0 / 50px)");
+  assert.equal(alphaVars["--bad-hsl"], undefined, "strict parseAlpha rejects hsl(210 80% 50% / 20em)");
+  assert.ok(
+    !alphaVars["--bad-oklch"]?.startsWith("rgba(") && !alphaVars["--bad-oklch"]?.startsWith("#"),
+    "strict parseAlpha does not parse oklch(0.6 0.15 240 / 0.5 junk) as a valid color",
+  );
+  assert.equal(alphaVars["--good-rgb"], "rgba(255, 0, 0, 0.5)", "strict parseAlpha accepts valid percentage alpha");
+  assert.match(alphaVars["--good-oklch"] ?? "", /^rgba\(\d+, \d+, \d+, 0\.5\)$/, "strict parseAlpha accepts valid decimal alpha");
+
   console.log("repo token parser hardening (Bugs #15a-d, #16a, P2 #25): verified");
 }
 

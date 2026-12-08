@@ -3139,6 +3139,91 @@ async function main() {
         !/\[\s*convexReady\s*,\s*currentUser\s*,\s*signedIn\s*\]/.test(settingsSrc),
         "GitHubConnectionSection status effect must depend on stable primitive user ID rather than raw currentUser object",
       );
+
+      // 18h. Failed readBlobByPath during resolveRootPath does NOT poison blobContentCache, and
+      //      unnormalized paths under symlinks (e.g. ./link/file.ts) are excluded from parseGitTreeEntries.
+      clearGithubTreeCache();
+      let pkgAttempts = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "https://api.github.com/repos/acme/transient-read") {
+          return jsonRes({ default_branch: "main", homepage: null });
+        }
+        if (url === "https://api.github.com/repos/acme/transient-read/git/trees/main?recursive=1") {
+          return jsonRes({
+            sha: "transient-tree",
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: hexSha(201), size: 64 },
+              { path: "link", mode: "120000", type: "blob", sha: hexSha(202), size: 12 },
+              { path: "./link/secret.css", mode: "100644", type: "blob", sha: hexSha(203), size: 32 },
+            ],
+          });
+        }
+        if (url.startsWith("https://raw.githubusercontent.com/")) {
+          return new Response("upstream error", { status: 503 });
+        }
+        if (url === `https://api.github.com/repos/acme/transient-read/git/blobs/${hexSha(201)}`) {
+          pkgAttempts += 1;
+          if (pkgAttempts === 1) {
+            return new Response("transient 503", { status: 503 });
+          }
+          return jsonRes({
+            encoding: "base64",
+            content: Buffer.from(JSON.stringify({ name: "recovered-app" })).toString("base64"),
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const recovered = await fetchGitHubRepoFilesWithToken({
+        token: null,
+        fullName: "acme/transient-read",
+        resolveRootPath: async (_paths, readBlob) => {
+          const probe = await readBlob("package.json");
+          assert.equal(probe, null, "first transient 503 read returns null");
+          return "";
+        },
+      });
+      assert.equal(pkgAttempts, 2, "failed readBlobByPath is not cached, so main fetch retries package.json");
+      assert.deepEqual(
+        recovered.allPaths,
+        ["package.json"],
+        "parseGitTreeEntries excludes unnormalized ./link/secret.css under symlink link",
+      );
+      assert.equal(recovered.files.length, 1, "retried package.json succeeds and is returned");
+
+      // Persistent 503 across readBlobByPath and main loop must throw GITHUB_FILES_FETCH_INCOMPLETE:502
+      clearGithubTreeCache();
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "https://api.github.com/repos/acme/persistent-503") {
+          return jsonRes({ default_branch: "main", homepage: null });
+        }
+        if (url === "https://api.github.com/repos/acme/persistent-503/git/trees/main?recursive=1") {
+          return jsonRes({
+            sha: "p503-tree",
+            tree: [{ path: "package.json", mode: "100644", type: "blob", sha: hexSha(204), size: 64 }],
+          });
+        }
+        if (url.startsWith("https://raw.githubusercontent.com/") || url.includes("/git/blobs/")) {
+          return new Response("service unavailable", { status: 503 });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      await assert.rejects(
+        () =>
+          fetchGitHubRepoFilesWithToken({
+            token: null,
+            fullName: "acme/persistent-503",
+            resolveRootPath: async (_paths, readBlob) => {
+              await readBlob("package.json");
+              return "";
+            },
+          }),
+        /GITHUB_FILES_FETCH_INCOMPLETE:502/,
+        "persistent blob 503 after readBlobByPath surfaces GITHUB_FILES_FETCH_INCOMPLETE:502 instead of empty files",
+      );
     } finally {
       clearGithubTreeCache();
       globalThis.fetch = originalFetch;

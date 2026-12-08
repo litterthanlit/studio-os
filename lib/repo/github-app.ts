@@ -890,7 +890,8 @@ function parseGitTreeEntries(
     ) {
       continue;
     }
-    if (isUnderSymlink(entry.path)) continue;
+    const clean = sanitizeRelativeRepoPath(entry.path);
+    if (isUnderSymlink(entry.path) || (clean && isUnderSymlink(clean))) continue;
     allPaths.push(entry.path);
     blobByPath.set(entry.path, {
       sha: entry.sha,
@@ -1233,6 +1234,9 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     const meta = blobByPath.get(clean);
     if (!meta || meta.size > REPO_MAX_FILE_BYTES) return null;
     const result = await readSingleFile(clean, meta.sha);
+    if (result.status === "failed") {
+      return null;
+    }
     const content = result.status === "ok" ? result.item.content : null;
     blobContentCache.set(clean, content);
     return content;

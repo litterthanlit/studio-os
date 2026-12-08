@@ -50,6 +50,7 @@ import {
   canRestorePromptRun,
   MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES,
   MAX_CONVEX_CANVAS_APPLY_BYTES,
+  measurePostReplaceCanvasBytes,
   preparePromptRunApplyWithBudget,
   resolvePromptRunRestoreArtboards,
   shouldEmbedPromptRunSnapshot,
@@ -2957,7 +2958,8 @@ function testGenerationRejectsOversizedFinalCanvasBeforeReplaceSite() {
       sixScreenWithHistoryBudget.bytes > 1024 * 1024,
       `expected final canvas > 1 MiB (~1.07 MiB), got ${(sixScreenWithHistoryBudget.bytes / (1024 * 1024)).toFixed(2)} MiB`,
     );
-    assert.match(sixScreenWithHistoryBudget.error, /1 MiB/i);
+    assert.match(sixScreenWithHistoryBudget.error, /950 KiB/);
+    assert.doesNotMatch(sixScreenWithHistoryBudget.error, /1 MiB|MiB/i);
     assert.doesNotMatch(sixScreenWithHistoryBudget.error, /credit|quota/i);
   }
   // Guarded apply helper mirroring PromptComposerV2: only dispatches REPLACE_SITE when budget.ok.
@@ -2965,12 +2967,14 @@ function testGenerationRejectsOversizedFinalCanvasBeforeReplaceSite() {
     initialState: UnifiedCanvasState,
     artboards: ArtboardItem[],
     basePromptEntry: PromptRun,
+    enforceCloudSaveLimit = true,
   ) => {
     const budget = preparePromptRunApplyWithBudget({
       currentState: initialState,
       artboards,
       artboardsWithBaselines: artboards,
       basePromptEntry,
+      enforceCloudSaveLimit,
     });
     let nextState = createInitialReducerState(initialState);
     if (budget.ok) {
@@ -3000,28 +3004,32 @@ function testGenerationRejectsOversizedFinalCanvasBeforeReplaceSite() {
     "rejected oversized generation must preserve existing prompt.history without appending a failed run",
   );
 
-  // 4. ~1.17 MiB 6-screen result on an empty canvas producing ~1.10 MiB -> ok: false.
+  // 4. ~1.17 MiB 6-screen result on an empty canvas producing ~1.10 MiB:
+  //    (a) Cloud-synced project (enforceCloudSaveLimit: true) -> ok: false.
   const oversizedSixScreenArtboards = makeScreenSet(Math.floor(1.17 * 1024 * 1024), "site-apply-oversized");
+  const oversizedBaseEntry: PromptRun = {
+    ...sixScreenBaseEntry,
+    id: "run-apply-oversized",
+    siteId: "site-apply-oversized",
+  };
   const { budget: oversizedBudget, nextState: stateAfterOversizedOnEmpty } = applyIfWithinBudget(
     emptyCanvas,
     oversizedSixScreenArtboards,
-    {
-      ...sixScreenBaseEntry,
-      id: "run-apply-oversized",
-      siteId: "site-apply-oversized",
-    },
+    oversizedBaseEntry,
+    true,
   );
   assert.equal(
     oversizedBudget.ok,
     false,
-    "~1.17 MiB 6-screen result producing ~1.10 MiB canvas on empty project must be rejected before REPLACE_SITE",
+    "~1.17 MiB 6-screen result producing ~1.10 MiB canvas on cloud-synced project must be rejected before REPLACE_SITE",
   );
   assert.equal(oversizedBudget.maxBytes, MAX_CONVEX_CANVAS_APPLY_BYTES);
   assert.ok(
     oversizedBudget.bytes > 1024 * 1024,
     `expected final canvas > 1 MiB (~1.10 MiB), got ${(oversizedBudget.bytes / (1024 * 1024)).toFixed(2)} MiB`,
   );
-  assert.match(oversizedBudget.error, /1 MiB/i);
+  assert.match(oversizedBudget.error, /950 KiB/);
+  assert.doesNotMatch(oversizedBudget.error, /1 MiB|MiB/i);
   assert.doesNotMatch(oversizedBudget.error, /credit|quota/i);
   assert.equal(
     stateAfterOversizedOnEmpty.items.length,
@@ -3034,9 +3042,163 @@ function testGenerationRejectsOversizedFinalCanvasBeforeReplaceSite() {
     "rejected oversized generation on empty project must not append to prompt.history",
   );
 
-  // 5. Source contract: both screen-set and variant apply paths in PromptComposerV2 check
-  //    applyBudget.ok BEFORE recordSessionRunSnapshot, REPLACE_SITE, and generationResult: "success".
+  //    (b) Local-only project (enforceCloudSaveLimit: false) with the exact same ~1.10 MiB 6-screen canvas -> ok: true!
+  const { budget: localOversizedBudget, nextState: stateAfterLocalOversized } = applyIfWithinBudget(
+    emptyCanvas,
+    oversizedSixScreenArtboards,
+    oversizedBaseEntry,
+    false,
+  );
+  assert.equal(
+    localOversizedBudget.ok,
+    true,
+    "local-only project (enforceCloudSaveLimit: false) must NOT be blocked by the 950 KiB Convex cloud cap",
+  );
+  if (localOversizedBudget.ok) {
+    assert.equal(
+      localOversizedBudget.embedSnapshot,
+      false,
+      "oversized local-only run still omits embedded snapshot to keep localStorage lean",
+    );
+    assert.ok(
+      localOversizedBudget.bytes > 1024 * 1024,
+      `expected local-only ~1.10 MiB canvas to apply cleanly, got ${(localOversizedBudget.bytes / (1024 * 1024)).toFixed(2)} MiB`,
+    );
+  }
+  assert.equal(
+    stateAfterLocalOversized.items.filter((item) => item.kind === "artboard").length,
+    6,
+    "local-only project must apply all 6 screens cleanly",
+  );
+  assert.equal(stateAfterLocalOversized.prompt.history.length, 1);
+
+  //    (c) Exact boundary test for cloud-synced project:
+  //        - 950 KiB (972,800 bytes) exact -> ok: true
+  //        - 950 KiB + 1 byte (972,801 bytes) -> ok: false, error reports "951 KiB" and "950 KiB" (never "1 MiB" or "0.94 MiB")
+  //        - ~0.94 MiB (963 KiB) -> ok: false, error reports "963 KiB" and "950 KiB" (never "0.94 MiB" or "1 MiB")
+  const makeExactByteArtboard = (targetBytes: number, promptEntry: PromptRun): ArtboardItem => {
+    const buildArtboard = (padLen: number): ArtboardItem => ({
+      id: "ab-boundary-test",
+      kind: "artboard",
+      x: 1200,
+      y: 100,
+      width: 1440,
+      height: 1780,
+      zIndex: 1000,
+      locked: false,
+      siteId: promptEntry.siteId,
+      breakpoint: "desktop",
+      name: "Boundary Desktop",
+      pageTree: {
+        id: "boundary-root",
+        type: "frame",
+        name: "Root",
+        style: { display: "flex", flexDirection: "column", width: 1440, height: 900, background: "#FFFFFF" },
+        children: [
+          {
+            id: "boundary-text",
+            type: "text",
+            name: "Payload",
+            content: { text: "x".repeat(padLen) },
+            style: { fontSize: 16 },
+          },
+        ],
+      },
+      compiledCode: null,
+    });
+    const baseBytes = measurePostReplaceCanvasBytes({
+      currentState: emptyCanvas,
+      nextArtboards: [buildArtboard(0)],
+      promptEntry,
+    });
+    const exact = buildArtboard(targetBytes - baseBytes);
+    assert.equal(
+      measurePostReplaceCanvasBytes({
+        currentState: emptyCanvas,
+        nextArtboards: [exact],
+        promptEntry,
+      }),
+      targetBytes,
+      `expected exact serialized payload of ${targetBytes} bytes`,
+    );
+    return exact;
+  };
+  const boundaryEntry: PromptRun = {
+    id: "run-boundary-exact",
+    createdAt: "2026-12-08T00:02:00.000Z",
+    prompt: "Exact cloud boundary check",
+    siteType: "auto",
+    referenceItemIds: [],
+    siteId: "site-boundary-exact",
+    label: "Exact cloud boundary check",
+  };
+
+  const atLimitArtboard = makeExactByteArtboard(MAX_CONVEX_CANVAS_APPLY_BYTES, boundaryEntry);
+  const atLimitBudget = preparePromptRunApplyWithBudget({
+    currentState: emptyCanvas,
+    artboards: [atLimitArtboard],
+    artboardsWithBaselines: [atLimitArtboard],
+    basePromptEntry: boundaryEntry,
+    enforceCloudSaveLimit: true,
+  });
+  assert.equal(atLimitBudget.ok, true, "exact 950 KiB (972,800 bytes) payload must be accepted");
+
+  const overByOneArtboard = makeExactByteArtboard(MAX_CONVEX_CANVAS_APPLY_BYTES + 1, boundaryEntry);
+  const overByOneBudget = preparePromptRunApplyWithBudget({
+    currentState: emptyCanvas,
+    artboards: [overByOneArtboard],
+    artboardsWithBaselines: [overByOneArtboard],
+    basePromptEntry: boundaryEntry,
+    enforceCloudSaveLimit: true,
+  });
+  assert.equal(overByOneBudget.ok, false, "950 KiB + 1 byte (972,801 bytes) payload must be rejected on cloud-synced project");
+  if (!overByOneBudget.ok) {
+    assert.equal(overByOneBudget.bytes, 972_801);
+    assert.equal(overByOneBudget.maxBytes, 972_800);
+    assert.match(overByOneBudget.error, /\b951 KiB\b/, `expected "951 KiB" in error, got: ${overByOneBudget.error}`);
+    assert.match(overByOneBudget.error, /\b950 KiB\b/, `expected "950 KiB" in error, got: ${overByOneBudget.error}`);
+    assert.doesNotMatch(overByOneBudget.error, /1 MiB|0\.94 MiB|MiB/i);
+    assert.doesNotMatch(overByOneBudget.error, /credit|quota/i);
+  }
+
+  const nearLimitArtboard = makeExactByteArtboard(963 * 1024, boundaryEntry);
+  const nearLimitBudget = preparePromptRunApplyWithBudget({
+    currentState: emptyCanvas,
+    artboards: [nearLimitArtboard],
+    artboardsWithBaselines: [nearLimitArtboard],
+    basePromptEntry: boundaryEntry,
+    enforceCloudSaveLimit: true,
+  });
+  assert.equal(nearLimitBudget.ok, false, "963 KiB (~0.94 MiB) payload must be rejected on cloud-synced project");
+  if (!nearLimitBudget.ok) {
+    assert.match(nearLimitBudget.error, /\b963 KiB\b/, `expected "963 KiB" in error, got: ${nearLimitBudget.error}`);
+    assert.match(nearLimitBudget.error, /\b950 KiB\b/, `expected "950 KiB" in error, got: ${nearLimitBudget.error}`);
+    assert.doesNotMatch(nearLimitBudget.error, /1 MiB|0\.94 MiB|MiB/i);
+  }
+
+  // 5. Source contract: both screen-set and variant apply paths in PromptComposerV2 pass the exact
+  //    Convex-sync predicate (`latestCloudSyncRef.current` synced from `designServerBacked`, matching
+  //    `CanvasProvider`'s `isConvexCanvasSyncConfigured() && Boolean(currentUser) && Boolean(convexProjectId)`)
+  //    to `enforceCloudSaveLimit`, and check applyBudget.ok BEFORE recordSessionRunSnapshot, REPLACE_SITE,
+  //    and generationResult: "success".
   const composerSrc = read("app/canvas-v1/components/PromptComposerV2.tsx");
+  assert.match(
+    composerSrc,
+    /serverBacked:\s*designServerBacked,[\s\S]*?useProjectDesignState\(projectId/,
+    "PromptComposerV2 must read serverBacked from useProjectDesignState",
+  );
+  assert.match(
+    composerSrc,
+    /const latestCloudSyncRef = React\.useRef\(designServerBacked\);[\s\S]*?latestCloudSyncRef\.current = designServerBacked;/,
+    "PromptComposerV2 must keep latestCloudSyncRef synced with designServerBacked for async apply checks",
+  );
+  const designStateSrc = read("lib/canvas/use-project-design-state.ts");
+  assert.match(
+    designStateSrc,
+    /const signedIn = configured && Boolean\(currentUser\);[\s\S]*?const convexProjectId = useConvexProjectId\(projectId \?\? "", signedIn && Boolean\(projectId\)\);[\s\S]*?const serverBacked = signedIn && Boolean\(convexProjectId\);/,
+    "useProjectDesignState serverBacked must match CanvasProvider's Convex-sync predicate",
+  );
+
   const screensIdx = composerSrc.indexOf('if (generationMode === "screens")');
   assert.ok(screensIdx !== -1, "PromptComposerV2 must contain screen-set apply branch");
   const screensBranch = composerSrc.slice(screensIdx, composerSrc.indexOf("const safeVariant =", screensIdx));
@@ -3047,6 +3209,7 @@ function testGenerationRejectsOversizedFinalCanvasBeforeReplaceSite() {
     ["variant", variantBranch],
   ] as const) {
     const budgetIdx = segment.indexOf("preparePromptRunApplyWithBudget(");
+    const enforceIdx = segment.indexOf("enforceCloudSaveLimit: latestCloudSyncRef.current");
     const guardIdx = segment.indexOf("if (!applyBudget.ok)");
     const throwIdx = segment.indexOf("throw new Error(applyBudget.error)");
     const snapshotIdx = segment.indexOf("recordSessionRunSnapshot(");
@@ -3054,6 +3217,10 @@ function testGenerationRejectsOversizedFinalCanvasBeforeReplaceSite() {
     const successIdx = segment.indexOf('"success"');
 
     assert.ok(budgetIdx !== -1, `${label} branch must call preparePromptRunApplyWithBudget`);
+    assert.ok(
+      enforceIdx > budgetIdx && enforceIdx < guardIdx,
+      `${label} branch must pass enforceCloudSaveLimit: latestCloudSyncRef.current to preparePromptRunApplyWithBudget`,
+    );
     assert.ok(guardIdx > budgetIdx, `${label} branch must check !applyBudget.ok after computing budget`);
     assert.ok(throwIdx > guardIdx, `${label} branch must throw applyBudget.error when over budget`);
     assert.ok(snapshotIdx > throwIdx, `${label} branch must check budget before recordSessionRunSnapshot`);

@@ -275,16 +275,19 @@ export type PromptRunApplyBudgetResult =
 
 /**
  * Validate whether applying a newly generated site via `REPLACE_SITE` fits
- * within Convex's 1 MiB document save budget before mutating the canvas:
+ * within Convex's document save budget before mutating the canvas:
  * 1. Measure the post-`REPLACE_SITE` serialized canvas with `artboards`
  *    embedded in the new `PromptRun`. If within `maxSnapshotBytes` (850 KiB),
  *    embed the snapshot so Restore works across reloads.
  * 2. Otherwise measure without `artboards` on the new `PromptRun` (preserving
- *    previously saved runs in `currentState.prompt.history`). If within
- *    `maxApplyBytes` (950 KiB), apply with a metadata-only history entry.
- * 3. If even without an embedded snapshot the final canvas document exceeds
- *    `maxApplyBytes`, refuse to replace the current canvas so generation never
- *    reports success while cloud autosave fails.
+ *    previously saved runs in `currentState.prompt.history`). When
+ *    `enforceCloudSaveLimit` is `false` (local-only project saving exclusively
+ *    to browser storage) or the payload fits within `maxApplyBytes` (950 KiB),
+ *    apply with a metadata-only history entry.
+ * 3. When `enforceCloudSaveLimit` is `true` (project syncs to Convex) and even
+ *    without an embedded snapshot the final canvas document exceeds
+ *    `maxApplyBytes` (950 KiB), refuse to replace the current canvas so
+ *    generation never reports success while cloud autosave fails.
  */
 export function preparePromptRunApplyWithBudget({
   currentState,
@@ -293,6 +296,7 @@ export function preparePromptRunApplyWithBudget({
   basePromptEntry,
   maxSnapshotBytes = MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES,
   maxApplyBytes = MAX_CONVEX_CANVAS_APPLY_BYTES,
+  enforceCloudSaveLimit = true,
 }: {
   currentState: UnifiedCanvasState;
   artboards: ArtboardItem[];
@@ -300,6 +304,7 @@ export function preparePromptRunApplyWithBudget({
   basePromptEntry: PromptRun;
   maxSnapshotBytes?: number;
   maxApplyBytes?: number;
+  enforceCloudSaveLimit?: boolean;
 }): PromptRunApplyBudgetResult {
   const withoutSnapshot: PromptRun = { ...basePromptEntry };
   delete withoutSnapshot.artboards;
@@ -314,7 +319,10 @@ export function preparePromptRunApplyWithBudget({
     nextArtboards: artboardsWithBaselines,
     promptEntry: withSnapshot,
   });
-  if (withSnapshotBytes <= Math.min(maxSnapshotBytes, maxApplyBytes)) {
+  const snapshotBudgetBytes = enforceCloudSaveLimit
+    ? Math.min(maxSnapshotBytes, maxApplyBytes)
+    : maxSnapshotBytes;
+  if (withSnapshotBytes <= snapshotBudgetBytes) {
     return {
       ok: true,
       promptEntry: withSnapshot,
@@ -328,7 +336,7 @@ export function preparePromptRunApplyWithBudget({
     nextArtboards: artboardsWithBaselines,
     promptEntry: withoutSnapshot,
   });
-  if (withoutSnapshotBytes <= maxApplyBytes) {
+  if (!enforceCloudSaveLimit || withoutSnapshotBytes <= maxApplyBytes) {
     return {
       ok: true,
       promptEntry: withoutSnapshot,
@@ -337,12 +345,13 @@ export function preparePromptRunApplyWithBudget({
     };
   }
 
-  const sizeMiB = (withoutSnapshotBytes / (1024 * 1024)).toFixed(2);
+  const sizeKiB = Math.ceil(withoutSnapshotBytes / 1024);
+  const limitKiB = Math.floor(maxApplyBytes / 1024);
   return {
     ok: false,
     bytes: withoutSnapshotBytes,
     maxBytes: maxApplyBytes,
-    error: `Generated result (${sizeMiB} MiB) exceeds the 1 MiB cloud save limit. Your current canvas was kept — try generating fewer screens or a simpler prompt.`,
+    error: `Generated canvas (${sizeKiB} KiB) exceeds the ${limitKiB} KiB cloud save limit — your current canvas was kept intact. Try generating fewer screens or starting a fresh project.`,
   };
 }
 
@@ -616,11 +625,17 @@ export function PromptComposerV2({
     () => (projectId ? getProjectState(projectId).canvas?.tasteProfile ?? null : null)
   );
   // Taste + tokens: localStorage cache, written through to Convex when signed in (agents read it).
+  // `designServerBacked` uses the exact same Convex-sync predicate as `CanvasProvider`
+  // (`isConvexCanvasSyncConfigured() && Boolean(currentUser) && Boolean(convexProjectId)`).
   const {
     persistDesignState,
     serverBacked: designServerBacked,
     convexProjectId,
   } = useProjectDesignState(projectId, { onRemoteTaste: setTasteProfile });
+  const latestCloudSyncRef = React.useRef(designServerBacked);
+  React.useEffect(() => {
+    latestCloudSyncRef.current = designServerBacked;
+  }, [designServerBacked]);
   const convex = useConvex();
 
   // Fidelity mode: persisted in project state, same pattern as tasteProfile
@@ -1075,6 +1090,7 @@ export function PromptComposerV2({
           currentState: latestStateRef.current,
           artboards,
           artboardsWithBaselines,
+          enforceCloudSaveLimit: latestCloudSyncRef.current,
           basePromptEntry: {
             id: uid("run"),
             createdAt: new Date().toISOString(),
@@ -1134,13 +1150,14 @@ export function PromptComposerV2({
 
       const artboardsWithBaselines = withGenerationBaselines(artboards);
 
-      // Verify the post-REPLACE_SITE document fits Convex's 1 MiB save budget
-      // before replacing the canvas (embedding the run snapshot only when within
-      // the snapshot threshold).
+      // Verify the post-REPLACE_SITE document fits Convex's 950 KiB save budget
+      // when this project syncs to Convex (embedding the run snapshot only when
+      // within the snapshot threshold; local-only projects are never cloud-capped).
       const applyBudget = preparePromptRunApplyWithBudget({
         currentState: latestStateRef.current,
         artboards,
         artboardsWithBaselines,
+        enforceCloudSaveLimit: latestCloudSyncRef.current,
         basePromptEntry: {
           id: uid("run"),
           createdAt: new Date().toISOString(),

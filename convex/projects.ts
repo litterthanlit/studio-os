@@ -71,6 +71,7 @@ const PROJECT_CHILD_TABLES = [
   { table: "canvasDocuments", index: "by_project", heavy: true, maxBatch: 1 },
   { table: "canvasSnapshots", index: "by_project", heavy: true, maxBatch: 4 },
   { table: "generationRuns", index: "by_project", heavy: true, maxBatch: 4 },
+  { table: "generationRunCheckpoints", index: "by_project", heavy: true, maxBatch: 4 },
   { table: "projectDesignState", index: "by_project", heavy: true, maxBatch: 4 },
   { table: "designBriefs", index: "by_project_version", heavy: true, maxBatch: 8 },
   { table: "tasteLayers", index: "by_project_kind", heavy: true, maxBatch: 8 },

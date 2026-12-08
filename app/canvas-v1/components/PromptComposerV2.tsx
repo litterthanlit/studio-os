@@ -53,11 +53,17 @@ import type {
   PromptRun,
   PromptRunArtboard,
   Breakpoint,
+  UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
+import { prepareCanvasDocumentSave } from "@/lib/canvas/canvas-document";
+import { encodeStoredCanvasState } from "@/lib/canvas/canvas-state-codec";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { PageNode } from "@/lib/canvas/compose";
 import { mergeRefreshedTasteProfile, type TasteProfile } from "@/types/taste-profile";
-import { useProjectDesignState } from "@/lib/canvas/use-project-design-state";
+import {
+  useProjectDesignState,
+  type CanvasCloudSyncStatus,
+} from "@/lib/canvas/use-project-design-state";
 import { useConvex } from "convex/react";
 import {
   editorPayloadFromRun,
@@ -177,13 +183,240 @@ function createArtboardItemsFromSnapshot(
   }));
 }
 
+const MAX_SESSION_RUN_SNAPSHOTS = 5;
+
+/**
+ * Maximum serialized UTF-8 byte size for a post-`REPLACE_SITE` canvas document
+ * (matching Convex's `prepareCanvasDocumentSave` + `encodeStoredCanvasState`
+ * wire format) when deciding whether a newly created `PromptRun` may embed an
+ * `artboards` snapshot. Leaves generous headroom under Convex's 1 MiB limit.
+ */
+export const MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES = 850 * 1024;
+
+/**
+ * Maximum serialized UTF-8 byte size for a post-`REPLACE_SITE` canvas document
+ * allowed to replace the live canvas. Leaves ~74 KiB of headroom for Convex
+ * `canvasDocuments` wrapper fields under Convex's 1 MiB (1,048,576-byte)
+ * document limit so generation never reports success while autosave fails.
+ */
+export const MAX_CONVEX_CANVAS_APPLY_BYTES = 950 * 1024;
+
+/**
+ * Maximum time to wait for a pending Convex project sync lookup (`"pending"`)
+ * to settle before applying an oversized (`> 950 KiB`) generation result.
+ * On timeout we default conservatively to `"cloud"` so generation never hangs
+ * indefinitely and never silently bypasses Convex's 1 MiB document cap.
+ */
+export const CLOUD_SYNC_STATUS_WAIT_TIMEOUT_MS = 5_000;
+
 function snapshotArtboards(artboards: ArtboardItem[]): PromptRunArtboard[] {
   return artboards.map((artboard) => ({
     breakpoint: artboard.breakpoint,
     name: artboard.name,
     pageTree: structuredClone(artboard.pageTree),
+    compiledCode: null,
+  }));
+}
+
+export function measurePostReplaceCanvasBytes({
+  currentState,
+  nextArtboards,
+  promptEntry,
+}: {
+  currentState: UnifiedCanvasState;
+  nextArtboards: ArtboardItem[];
+  promptEntry: PromptRun;
+}): number {
+  const nonArtboards = currentState.items.filter((item) => item.kind !== "artboard");
+  const candidateState: UnifiedCanvasState = {
+    ...currentState,
+    items: [...nonArtboards, ...nextArtboards],
+    prompt: {
+      ...currentState.prompt,
+      history: [...currentState.prompt.history, promptEntry],
+    },
+  };
+  const prepared = prepareCanvasDocumentSave(candidateState);
+  const encoded = encodeStoredCanvasState(prepared.state);
+  return new TextEncoder().encode(encoded).length;
+}
+
+/**
+ * Check whether embedding `candidatePromptEntry.artboards` keeps the persisted
+ * post-`REPLACE_SITE` canvas document within `maxBytes`.
+ *
+ * Previously saved runs in `currentState.prompt.history` are never stripped —
+ * only the newly created `PromptRun` omits `artboards` when embedding would
+ * exceed the Convex document budget (still keeping an in-memory session
+ * snapshot for same-session Restore).
+ */
+export function shouldEmbedPromptRunSnapshot({
+  currentState,
+  nextArtboards,
+  candidatePromptEntry,
+  maxBytes = MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES,
+}: {
+  currentState: UnifiedCanvasState;
+  nextArtboards: ArtboardItem[];
+  candidatePromptEntry: PromptRun;
+  maxBytes?: number;
+}): boolean {
+  return (
+    measurePostReplaceCanvasBytes({
+      currentState,
+      nextArtboards,
+      promptEntry: candidatePromptEntry,
+    }) <= maxBytes
+  );
+}
+
+export type PromptRunApplyBudgetResult =
+  | {
+      ok: true;
+      promptEntry: PromptRun;
+      embedSnapshot: boolean;
+      bytes: number;
+    }
+  | {
+      ok: false;
+      bytes: number;
+      maxBytes: number;
+      error: string;
+    };
+
+/**
+ * Validate whether applying a newly generated site via `REPLACE_SITE` fits
+ * within Convex's document save budget before mutating the canvas:
+ * 1. Measure the post-`REPLACE_SITE` serialized canvas with `artboards`
+ *    embedded in the new `PromptRun`. If within `maxSnapshotBytes` (850 KiB),
+ *    embed the snapshot so Restore works across reloads.
+ * 2. Otherwise measure without `artboards` on the new `PromptRun` (preserving
+ *    previously saved runs in `currentState.prompt.history`). When
+ *    `enforceCloudSaveLimit` is `false` (local-only project saving exclusively
+ *    to browser storage) or the payload fits within `maxApplyBytes` (950 KiB),
+ *    apply with a metadata-only history entry.
+ * 3. When `enforceCloudSaveLimit` is `true` (project syncs to Convex) and even
+ *    without an embedded snapshot the final canvas document exceeds
+ *    `maxApplyBytes` (950 KiB), refuse to replace the current canvas so
+ *    generation never reports success while cloud autosave fails.
+ */
+export function preparePromptRunApplyWithBudget({
+  currentState,
+  artboards,
+  artboardsWithBaselines,
+  basePromptEntry,
+  maxSnapshotBytes = MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES,
+  maxApplyBytes = MAX_CONVEX_CANVAS_APPLY_BYTES,
+  enforceCloudSaveLimit = true,
+}: {
+  currentState: UnifiedCanvasState;
+  artboards: ArtboardItem[];
+  artboardsWithBaselines: ArtboardItem[];
+  basePromptEntry: PromptRun;
+  maxSnapshotBytes?: number;
+  maxApplyBytes?: number;
+  enforceCloudSaveLimit?: boolean;
+}): PromptRunApplyBudgetResult {
+  const withoutSnapshot: PromptRun = { ...basePromptEntry };
+  delete withoutSnapshot.artboards;
+
+  const withSnapshot: PromptRun = {
+    ...withoutSnapshot,
+    artboards: snapshotArtboards(artboards),
+  };
+
+  const withSnapshotBytes = measurePostReplaceCanvasBytes({
+    currentState,
+    nextArtboards: artboardsWithBaselines,
+    promptEntry: withSnapshot,
+  });
+  const snapshotBudgetBytes = enforceCloudSaveLimit
+    ? Math.min(maxSnapshotBytes, maxApplyBytes)
+    : maxSnapshotBytes;
+  if (withSnapshotBytes <= snapshotBudgetBytes) {
+    return {
+      ok: true,
+      promptEntry: withSnapshot,
+      embedSnapshot: true,
+      bytes: withSnapshotBytes,
+    };
+  }
+
+  const withoutSnapshotBytes = measurePostReplaceCanvasBytes({
+    currentState,
+    nextArtboards: artboardsWithBaselines,
+    promptEntry: withoutSnapshot,
+  });
+  if (!enforceCloudSaveLimit || withoutSnapshotBytes <= maxApplyBytes) {
+    return {
+      ok: true,
+      promptEntry: withoutSnapshot,
+      embedSnapshot: false,
+      bytes: withoutSnapshotBytes,
+    };
+  }
+
+  const sizeKiB = Math.ceil(withoutSnapshotBytes / 1024);
+  const limitKiB = Math.floor(maxApplyBytes / 1024);
+  return {
+    ok: false,
+    bytes: withoutSnapshotBytes,
+    maxBytes: maxApplyBytes,
+    error: `Generated canvas (${sizeKiB} KiB) exceeds the ${limitKiB} KiB cloud save limit — your current canvas was kept intact. Try generating fewer screens or starting a fresh project.`,
+  };
+}
+
+function cloneArtboardsForSessionSnapshot(artboards: ArtboardItem[]): ArtboardItem[] {
+  return artboards.map((artboard) => ({
+    ...artboard,
+    pageTree: structuredClone(artboard.pageTree),
     compiledCode: artboard.compiledCode ?? null,
   }));
+}
+
+function restoreArtboardsFromSessionSnapshot(
+  artboards: readonly ArtboardItem[],
+  existingItems: CanvasItem[],
+): ArtboardItem[] {
+  const startX = getArtboardStartX(existingItems);
+  const minX = artboards.reduce((min, ab) => Math.min(min, ab.x), Number.POSITIVE_INFINITY);
+  const deltaX = Number.isFinite(minX) ? startX - minX : 0;
+  return artboards.map((artboard, i) => ({
+    ...artboard,
+    id: uid("artboard"),
+    x: artboard.x + deltaX,
+    zIndex: 1000 + i,
+    pageTree: structuredClone(artboard.pageTree),
+    compiledCode: artboard.compiledCode ?? null,
+  }));
+}
+
+/**
+ * A prompt run can only be restored when an explicit snapshot of THAT run exists
+ * (in-memory session snapshot or legacy embedded `run.artboards`). Never fall back
+ * to live canvas artboards sharing `run.siteId`, because regenerations reuse `siteId`
+ * and `RESTORE_SITE` replaces all canvas artboards (which would keep the newer run's
+ * design while wiping unrelated manual artboards).
+ */
+export function canRestorePromptRun(
+  run: Pick<PromptRun, "artboards">,
+  sessionSnapshot?: readonly ArtboardItem[] | null,
+): boolean {
+  return Boolean(sessionSnapshot?.length || run.artboards?.length);
+}
+
+export function resolvePromptRunRestoreArtboards(
+  run: Pick<PromptRun, "siteId" | "artboards">,
+  sessionSnapshot: readonly ArtboardItem[] | null | undefined,
+  nonArtboards: CanvasItem[],
+): ArtboardItem[] | null {
+  if (sessionSnapshot?.length) {
+    return restoreArtboardsFromSessionSnapshot(sessionSnapshot, nonArtboards);
+  }
+  if (run.artboards?.length) {
+    return createArtboardItemsFromSnapshot(run.siteId, run.artboards, nonArtboards);
+  }
+  return null;
 }
 
 /** Ordered references (primary first) with identity, weight and annotation for taste extraction. */
@@ -352,6 +585,10 @@ export function PromptComposerV2({
 }: PromptComposerV2Props) {
   const { state, dispatch, agentPresence } = useCanvas();
   const { prompt, items, selection } = state;
+  const latestStateRef = React.useRef(state);
+  React.useEffect(() => {
+    latestStateRef.current = state;
+  }, [state]);
   const agentSteps = prompt.agentSteps ?? [];
   const isGenerating = prompt.isGenerating ?? false;
   const agentDirections = React.useMemo(() => state.agentDirections ?? [], [state.agentDirections]);
@@ -399,11 +636,143 @@ export function PromptComposerV2({
     () => (projectId ? getProjectState(projectId).canvas?.tasteProfile ?? null : null)
   );
   // Taste + tokens: localStorage cache, written through to Convex when signed in (agents read it).
+  // `cloudSyncStatus` ("cloud" | "local" | "pending") tracks the exact same Convex-sync
+  // predicate as `CanvasProvider` without collapsing pending lookups into local-only.
   const {
     persistDesignState,
     serverBacked: designServerBacked,
+    cloudSyncStatus,
     convexProjectId,
   } = useProjectDesignState(projectId, { onRemoteTaste: setTasteProfile });
+  const latestCloudSyncStatusRef = React.useRef<CanvasCloudSyncStatus>(cloudSyncStatus);
+  const cloudSyncWaitersRef = React.useRef<Set<(status: "cloud" | "local" | "aborted") => void>>(
+    new Set(),
+  );
+  const activeProjectAbortRef = React.useRef<AbortController | null>(null);
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    activeProjectAbortRef.current = controller;
+    return () => {
+      controller.abort();
+      if (activeProjectAbortRef.current === controller) {
+        activeProjectAbortRef.current = null;
+      }
+      if (cloudSyncWaitersRef.current.size > 0) {
+        const waiters = Array.from(cloudSyncWaitersRef.current);
+        cloudSyncWaitersRef.current.clear();
+        for (const resolve of waiters) {
+          resolve("aborted");
+        }
+      }
+    };
+  }, [projectId]);
+
+  React.useEffect(() => {
+    latestCloudSyncStatusRef.current = cloudSyncStatus;
+    if (cloudSyncStatus !== "pending" && cloudSyncWaitersRef.current.size > 0) {
+      const waiters = Array.from(cloudSyncWaitersRef.current);
+      cloudSyncWaitersRef.current.clear();
+      for (const resolve of waiters) {
+        resolve(cloudSyncStatus);
+      }
+    }
+  }, [cloudSyncStatus]);
+
+  const waitForCloudSyncStatus = React.useCallback(
+    (
+      signal?: AbortSignal,
+      timeoutMs: number = CLOUD_SYNC_STATUS_WAIT_TIMEOUT_MS,
+    ): Promise<"cloud" | "local" | "aborted"> => {
+      if (signal?.aborted) {
+        return Promise.resolve("aborted");
+      }
+      const current = latestCloudSyncStatusRef.current;
+      if (current !== "pending") {
+        return Promise.resolve(current);
+      }
+      return new Promise<"cloud" | "local" | "aborted">((resolve) => {
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+
+        const finish = (result: "cloud" | "local" | "aborted") => {
+          if (settled) return;
+          settled = true;
+          cloudSyncWaitersRef.current.delete(onStatus);
+          if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          if (signal) {
+            signal.removeEventListener("abort", onAbort);
+          }
+          resolve(result);
+        };
+
+        const onStatus = (status: "cloud" | "local" | "aborted") => {
+          finish(status);
+        };
+
+        const onAbort = () => {
+          finish("aborted");
+        };
+
+        cloudSyncWaitersRef.current.add(onStatus);
+        if (signal) {
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+        timer = setTimeout(() => {
+          finish("cloud");
+        }, timeoutMs);
+      });
+    },
+    [],
+  );
+
+  const resolveApplyCloudSaveLimit = React.useCallback(
+    async ({
+      artboardsWithBaselines,
+      basePromptEntry,
+      generationServerBacked,
+      signal,
+    }: {
+      artboardsWithBaselines: ArtboardItem[];
+      basePromptEntry: PromptRun;
+      generationServerBacked: boolean;
+      signal?: AbortSignal;
+    }): Promise<{ aborted: true } | { aborted: false; enforceCloudSaveLimit: boolean }> => {
+      if (signal?.aborted) {
+        return { aborted: true };
+      }
+      const effectiveStatus: CanvasCloudSyncStatus = generationServerBacked
+        ? "cloud"
+        : latestCloudSyncStatusRef.current;
+      if (effectiveStatus === "cloud") {
+        return { aborted: false, enforceCloudSaveLimit: true };
+      }
+      if (effectiveStatus === "local") {
+        return { aborted: false, enforceCloudSaveLimit: false };
+      }
+      // Status is still pending: if the post-REPLACE_SITE payload without snapshot
+      // already fits within 950 KiB, apply immediately with zero wait.
+      const withoutSnapshotEntry: PromptRun = { ...basePromptEntry };
+      delete withoutSnapshotEntry.artboards;
+      const withoutSnapshotBytes = measurePostReplaceCanvasBytes({
+        currentState: latestStateRef.current,
+        nextArtboards: artboardsWithBaselines,
+        promptEntry: withoutSnapshotEntry,
+      });
+      if (withoutSnapshotBytes <= MAX_CONVEX_CANVAS_APPLY_BYTES) {
+        return { aborted: false, enforceCloudSaveLimit: true };
+      }
+      const resolvedStatus = await waitForCloudSyncStatus(signal);
+      if (resolvedStatus === "aborted" || signal?.aborted) {
+        return { aborted: true };
+      }
+      return { aborted: false, enforceCloudSaveLimit: resolvedStatus !== "local" };
+    },
+    [waitForCloudSyncStatus],
+  );
   const convex = useConvex();
 
   // Fidelity mode: persisted in project state, same pattern as tasteProfile
@@ -569,6 +938,28 @@ export function PromptComposerV2({
   // Intent Card (1.8): what the last run understood, and answers to its question.
   const [lastBrief, setLastBrief] = React.useState<IntentCardBrief | null>(null);
   const [briefAnswers, setBriefAnswers] = React.useState<Record<string, string>>({});
+  // Session-only artboard snapshots keyed by `${projectId}:${runId}` so Restore works during
+  // the current session without duplicating full DesignNode trees in persisted canvas state.
+  const [sessionRunSnapshots, setSessionRunSnapshots] = React.useState<Record<string, ArtboardItem[]>>({});
+  const sessionSnapshotKey = React.useCallback(
+    (runId: string) => `${projectId ?? ""}:${runId}`,
+    [projectId],
+  );
+
+  const recordSessionRunSnapshot = React.useCallback((runId: string, artboards: ArtboardItem[]) => {
+    const cloned = cloneArtboardsForSessionSnapshot(artboards);
+    const key = sessionSnapshotKey(runId);
+    setSessionRunSnapshots((prev) => {
+      const next: Record<string, ArtboardItem[]> = { ...prev, [key]: cloned };
+      const keys = Object.keys(next);
+      if (keys.length > MAX_SESSION_RUN_SNAPSHOTS) {
+        for (const staleKey of keys.slice(0, keys.length - MAX_SESSION_RUN_SNAPSHOTS)) {
+          delete next[staleKey];
+        }
+      }
+      return next;
+    });
+  }, [sessionSnapshotKey]);
 
   const unresolvedComments = React.useMemo(
     () =>
@@ -699,6 +1090,8 @@ export function PromptComposerV2({
       return;
     }
 
+    const runSignal = activeProjectAbortRef.current?.signal;
+
     // Snapshot pre-edit state for preview/reject flow
     dispatch({
       type: "START_AI_PREVIEW",
@@ -761,6 +1154,7 @@ export function PromptComposerV2({
           }
         },
       });
+      if (runSignal?.aborted) return;
       if (run.status === "failed") {
         const failure = (run.result ?? {}) as { generationResult?: string };
         throw new Error([run.error ?? "Generation failed", failure.generationResult].filter(Boolean).join(" · "));
@@ -831,7 +1225,8 @@ export function PromptComposerV2({
           breakpoint,
         );
 
-        const promptEntry: PromptRun = {
+        const artboardsWithBaselines = withGenerationBaselines(artboards);
+        const basePromptEntry: PromptRun = {
           id: uid("run"),
           createdAt: new Date().toISOString(),
           prompt: effectivePrompt,
@@ -839,11 +1234,31 @@ export function PromptComposerV2({
           referenceItemIds: referenceItems.map((ref) => ref.id),
           siteId,
           label: `${variants.length} screens — ${effectivePrompt.slice(0, 30)}`,
-          artboards: snapshotArtboards(artboards),
           ...(payload.brief ? { brief: payload.brief } : {}),
         };
+        const cloudLimit = await resolveApplyCloudSaveLimit({
+          artboardsWithBaselines,
+          basePromptEntry,
+          generationServerBacked: started.serverBacked,
+          signal: runSignal,
+        });
+        if (cloudLimit.aborted) {
+          return;
+        }
+        const applyBudget = preparePromptRunApplyWithBudget({
+          currentState: latestStateRef.current,
+          artboards,
+          artboardsWithBaselines,
+          enforceCloudSaveLimit: cloudLimit.enforceCloudSaveLimit,
+          basePromptEntry,
+        });
+        if (!applyBudget.ok) {
+          throw new Error(applyBudget.error);
+        }
+        const { promptEntry } = applyBudget;
 
-        dispatch({ type: "REPLACE_SITE", artboards: withGenerationBaselines(artboards), promptEntry });
+        recordSessionRunSnapshot(promptEntry.id, artboards);
+        dispatch({ type: "REPLACE_SITE", artboards: artboardsWithBaselines, promptEntry });
         dispatch({ type: "SET_PENDING_TASTE_EDITS", edits: [] });
 
         dispatch({
@@ -883,8 +1298,13 @@ export function PromptComposerV2({
         nonArtboardItems
       );
 
-      // Build prompt run entry
-      const promptEntry: PromptRun = {
+      const artboardsWithBaselines = withGenerationBaselines(artboards);
+
+      // Verify the post-REPLACE_SITE document fits Convex's 950 KiB save budget
+      // when this project syncs to Convex (waiting for a pending project lookup
+      // to settle before applying an oversized result; local-only projects are
+      // never cloud-capped).
+      const basePromptEntry: PromptRun = {
         id: uid("run"),
         createdAt: new Date().toISOString(),
         prompt: effectivePrompt,
@@ -894,12 +1314,32 @@ export function PromptComposerV2({
         label: effectivePrompt.length > 40
           ? effectivePrompt.slice(0, 40) + "..."
           : effectivePrompt,
-        artboards: snapshotArtboards(artboards),
         ...(payload.brief ? { brief: payload.brief } : {}),
       };
+      const cloudLimit = await resolveApplyCloudSaveLimit({
+        artboardsWithBaselines,
+        basePromptEntry,
+        generationServerBacked: started.serverBacked,
+        signal: runSignal,
+      });
+      if (cloudLimit.aborted) {
+        return;
+      }
+      const applyBudget = preparePromptRunApplyWithBudget({
+        currentState: latestStateRef.current,
+        artboards,
+        artboardsWithBaselines,
+        enforceCloudSaveLimit: cloudLimit.enforceCloudSaveLimit,
+        basePromptEntry,
+      });
+      if (!applyBudget.ok) {
+        throw new Error(applyBudget.error);
+      }
+      const { promptEntry } = applyBudget;
 
       // Generated artboards carry a persisted baseline for taste feedback tracking.
-      dispatch({ type: "REPLACE_SITE", artboards: withGenerationBaselines(artboards), promptEntry });
+      recordSessionRunSnapshot(promptEntry.id, artboards);
+      dispatch({ type: "REPLACE_SITE", artboards: artboardsWithBaselines, promptEntry });
       dispatch({ type: "SET_PENDING_TASTE_EDITS", edits: [] });
 
       // ── Variant carousel: set up Base + Pushed preview (V6 DesignNode only) ──
@@ -945,8 +1385,11 @@ export function PromptComposerV2({
         generationResult: isTemplateFallback ? "template-fallback" : "success",
       });
     } catch (err) {
+      if (runSignal?.aborted) return;
       const errMsg = err instanceof Error ? err.message : "Generation failed";
       setError(errMsg);
+      // Dismiss any pending AI preview bar since no replacement was applied.
+      dispatch({ type: "ACCEPT_AI_PREVIEW" });
       // Detect credit exhaustion by error message pattern
       const isCreditExhaustion = errMsg.toLowerCase().includes("credit") || errMsg.toLowerCase().includes("quota");
       dispatch({
@@ -954,13 +1397,15 @@ export function PromptComposerV2({
         generationResult: isCreditExhaustion ? "credit-exhaustion" : "error",
       });
     } finally {
-      dispatch({
-        type: "SET_PROMPT_STATUS",
-        isGenerating: false,
-        agentSteps: [],
-      });
+      if (!runSignal?.aborted) {
+        dispatch({
+          type: "SET_PROMPT_STATUS",
+          isGenerating: false,
+          agentSteps: [],
+        });
+      }
     }
-  }, [dispatch, projectId, projectTokens, tasteProfile, fidelityMode, prompt.siteType, prompt.value, referenceItems, selection.selectedNodeId, selectedSection, items, persistDesignState, convex, convexProjectId, designServerBacked, briefAnswers]);
+  }, [dispatch, projectId, projectTokens, tasteProfile, fidelityMode, prompt.siteType, prompt.value, referenceItems, selection.selectedNodeId, selectedSection, items, persistDesignState, convex, convexProjectId, designServerBacked, briefAnswers, recordSessionRunSnapshot, resolveApplyCloudSaveLimit]);
 
   // Expose handleGenerate to parent via ref for retry wiring
   React.useEffect(() => {
@@ -1068,24 +1513,15 @@ export function PromptComposerV2({
 
   const handleRestore = React.useCallback(
     (run: PromptRun) => {
-      if (run.artboards?.length) {
-        const nonArtboards = items.filter((item) => item.kind !== "artboard");
-        dispatch({
-          type: "RESTORE_SITE",
-          artboards: createArtboardItemsFromSnapshot(run.siteId, run.artboards, nonArtboards),
-        });
-      } else {
-        const existingArtboards = items.filter(
-          (item): item is ArtboardItem =>
-            item.kind === "artboard" && item.siteId === run.siteId
-        );
-
-        if (existingArtboards.length > 0) {
-          dispatch({ type: "RESTORE_SITE", artboards: existingArtboards });
-        }
+      const sessionSnapshot = sessionRunSnapshots[sessionSnapshotKey(run.id)];
+      if (!canRestorePromptRun(run, sessionSnapshot)) return;
+      const nonArtboards = items.filter((item) => item.kind !== "artboard");
+      const artboards = resolvePromptRunRestoreArtboards(run, sessionSnapshot, nonArtboards);
+      if (artboards) {
+        dispatch({ type: "RESTORE_SITE", artboards });
       }
     },
-    [items, dispatch]
+    [items, dispatch, sessionRunSnapshots, sessionSnapshotKey]
   );
 
   // ── Textarea auto-grow ─────────────────────────────────────────────
@@ -2049,28 +2485,44 @@ export function PromptComposerV2({
                 Recent runs
               </div>
               <div className="space-y-0.5">
-                {prompt.history.map((run) => (
-                  <div
-                    key={run.id}
-                    className="rounded-[4px] px-2 py-1.5 transition-colors hover:bg-[var(--inspector-control-bg)]"
-                  >
-                    <div className="truncate text-[11.5px] text-[var(--text-primary)]">
-                      &ldquo;{run.label}&rdquo;
+                {prompt.history.map((run) => {
+                  const canRestore = canRestorePromptRun(
+                    run,
+                    sessionRunSnapshots[sessionSnapshotKey(run.id)],
+                  );
+                  return (
+                    <div
+                      key={run.id}
+                      className="rounded-[4px] px-2 py-1.5 transition-colors hover:bg-[var(--inspector-control-bg)]"
+                    >
+                      <div className="truncate text-[11.5px] text-[var(--text-primary)]">
+                        &ldquo;{run.label}&rdquo;
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <span className="font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
+                          {run.referenceItemIds.length} ref{run.referenceItemIds.length !== 1 ? "s" : ""} · {relativeTime(run.createdAt)}
+                        </span>
+                        {canRestore ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRestore(run)}
+                            className="cursor-pointer text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+                          >
+                            Restore
+                          </button>
+                        ) : run.prompt ? (
+                          <button
+                            type="button"
+                            onClick={() => dispatch({ type: "SET_PROMPT", value: run.prompt })}
+                            className="cursor-pointer text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+                          >
+                            Reuse
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
-                    <div className="mt-0.5 flex items-center justify-between gap-2">
-                      <span className="font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
-                        {run.referenceItemIds.length} ref{run.referenceItemIds.length !== 1 ? "s" : ""} · {relativeTime(run.createdAt)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRestore(run)}
-                        className="cursor-pointer text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
-                      >
-                        Restore
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
                 <div ref={historyEndRef} />
               </div>
             </div>

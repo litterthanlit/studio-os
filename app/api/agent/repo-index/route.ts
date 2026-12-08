@@ -87,8 +87,8 @@ export async function POST(req: NextRequest) {
 
     if (includeTree === true && linkedRepo?.source === "github" && linkedRepo.fullName) {
       const ownerId =
-        snapshot && typeof (snapshot as { ownerId?: unknown }).ownerId === "string"
-          ? ((snapshot as { ownerId: string }).ownerId)
+        typeof snapshot?.ownerId === "string" && snapshot.ownerId
+          ? snapshot.ownerId
           : auth.actingUserId ?? null;
       const token = await resolveReadOnlyRepoTokenForProject({
         ownerId,
@@ -118,7 +118,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(payload);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to load repo index";
-    const status = message.includes(":429") ? 429 : 502;
+    const status = message.includes(":429")
+      ? 429
+      : message.startsWith("GITHUB_INSTALLATION_")
+        ? 403
+        : 502;
     return NextResponse.json({ error: message }, { status });
   }
 }

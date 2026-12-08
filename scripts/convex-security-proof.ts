@@ -1462,6 +1462,689 @@ async function proof6MaintenanceCronsAndBoundedQueries() {
   console.log("[proof:convex-security] 6. maintenance crons, shared grant delete budget, & starvation-free indexes verified");
 }
 
+async function proof7GenerationRunsDocumentBudget() {
+  const gr = await import("../convex/generationRuns");
+
+  const db = new FakeConvex();
+  const alice = seedOwner(db, "alice");
+  db.as(alice.userId);
+
+  // 1. Multi-variant / 4-6 screen run where checkpoint (~380 KiB) + streamed sections (~320 KiB)
+  //    + terminal result (~420 KiB) would total > 1.1 MiB unpruned, yet completes cleanly under 900 KiB.
+  const runId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen-set",
+    input: { prompt: "6-screen SaaS suite" },
+    stepKeys: ["buildBrief", "generate", "verify", "persist"],
+  });
+  await db.run(gr.update, {
+    runId,
+    status: "running",
+    stepKey: "buildBrief",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ brief: "b".repeat(40 * 1024) }) },
+  });
+  for (let i = 0; i < 4; i++) {
+    await db.run(gr.update, {
+      runId,
+      output: { kind: "section", ref: `section-${i}`, data: JSON.stringify({ index: i, blob: "s".repeat(80 * 1024) }) },
+      step: "section-ready",
+    });
+  }
+  await db.run(gr.update, {
+    runId,
+    stepKey: "generate",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ screens: "g".repeat(380 * 1024) }) },
+  });
+  await db.run(gr.update, {
+    runId,
+    output: { kind: "screen", ref: "overview", data: { index: 0 } },
+  });
+  await db.run(gr.update, {
+    runId,
+    status: "complete",
+    step: "complete",
+    result: { target: "editor", kind: "screen-set", json: "r".repeat(420 * 1024) },
+  });
+  const completed = await db.run(gr.get, { runId });
+  assert.equal(completed.status, "complete");
+  const completedDoc = db.rows("generationRuns").find((r) => r._id === runId)!;
+  const completedBytes = Buffer.byteLength(JSON.stringify(completedDoc), "utf8");
+  assert.ok(completedBytes <= 900 * 1024, `completed run doc must stay <= 900 KiB, got ${completedBytes}`);
+  assert.ok(
+    completed.steps.every((s: any) => s.checkpoint === undefined),
+    "terminal complete result strips heavy step checkpoints",
+  );
+  const genStep = completed.steps.find((s: any) => s.key === "generate");
+  assert.equal(genStep.status, "done");
+  assert.equal(typeof genStep.endedAt, "number", "compact step metadata/timestamps preserved");
+  assert.deepEqual(
+    completed.outputs.map((o: any) => o.kind),
+    ["screen"],
+    "streamed section previews stripped while compact final outputs remain",
+  );
+
+  // 2. Complete run with large inline data: reference in input (600 KiB) + 400 KiB result trims inline URLs from input.
+  const inlineRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen",
+    input: {
+      prompt: "Editorial landing",
+      references: [{ id: "ref-1", url: `data:image/png;base64,${"A".repeat(600 * 1024)}` }],
+    },
+    stepKeys: ["generate"],
+  });
+  await db.run(gr.update, {
+    runId: inlineRunId,
+    status: "complete",
+    result: { target: "editor", kind: "screen", json: "v".repeat(400 * 1024) },
+  });
+  const inlineDoc = db.rows("generationRuns").find((r) => r._id === inlineRunId)!;
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(inlineDoc), "utf8") <= 900 * 1024,
+    "completed run trims inline data: reference URLs when combined doc exceeds 900 KiB",
+  );
+  assert.equal(inlineDoc.input.references[0].url, "");
+
+  // 3. Failed run under budget preserves step checkpoints (for resume) while dropping streamed section previews.
+  const failedRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen",
+    input: { prompt: "Resumable run" },
+    stepKeys: ["compileTaste", "generate"],
+  });
+  await db.run(gr.update, {
+    runId: failedRunId,
+    stepKey: "compileTaste",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ taste: "saved-taste" }) },
+  });
+  await db.run(gr.update, {
+    runId: failedRunId,
+    output: { kind: "section", ref: "section-0", data: JSON.stringify({ index: 0, blob: "p".repeat(60 * 1024) }) },
+  });
+  await db.run(gr.update, {
+    runId: failedRunId,
+    status: "failed",
+    step: "failed",
+    error: "Model overloaded",
+    result: { error: "Model overloaded", failedStep: "generate", generationResult: "v6-failed" },
+  });
+  const failed = await db.run(gr.get, { runId: failedRunId });
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.outputs.length, 0, "failed run strips streamed section previews");
+  assert.ok(
+    failed.steps.find((s: any) => s.key === "compileTaste")?.checkpoint?.json?.includes("saved-taste"),
+    "failed run under budget preserves done step checkpoints for resume",
+  );
+
+  // 4. Oversized result (> 4 MiB) throws RUN_RESULT_TOO_LARGE with zero orphan rows;
+  //    genuinely unprunable combined doc (> 900 KiB, e.g. large input + non-section output) throws RUN_DOCUMENT_TOO_LARGE.
+  assert.match(
+    await db.fails(gr.update, {
+      runId: failedRunId,
+      status: "complete",
+      result: { json: "x".repeat(4 * 1024 * 1024 + 64 * 1024) },
+    }),
+    /RUN_RESULT_TOO_LARGE/,
+  );
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === failedRunId).length,
+    0,
+    "rejected > 4 MiB result leaves zero orphan rows in generationRunCheckpoints",
+  );
+  const unprunableRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen",
+    input: { prompt: "z".repeat(700 * 1024) },
+    stepKeys: ["generate"],
+  });
+  assert.match(
+    await db.fails(gr.update, {
+      runId: unprunableRunId,
+      output: { kind: "screen", ref: "oversized-screen", data: "w".repeat(250 * 1024) },
+    }),
+    /RUN_DOCUMENT_TOO_LARGE/,
+  );
+
+  // 4b. Codex P2 round-2 regression: 6 validator-accepted screen trees producing a ~534 KiB
+  //     editor result must complete cleanly (stored inline under 750 KiB after checkpoint cleanup)
+  //     AND succeed through the Resume path (`claimResume` -> `complete`) + read back via `get`.
+  const sixScreens = Array.from({ length: 6 }, (_, idx) => ({
+    id: `screen-${idx + 1}`,
+    name: `Screen ${idx + 1}`,
+    screenRole: idx === 0 ? "overview" : `detail-${idx}`,
+    screenPurpose: `Screen ${idx + 1} purpose`,
+    pageTree: {
+      id: `root-${idx + 1}`,
+      type: "frame",
+      name: `Root ${idx + 1}`,
+      style: { width: 1440, height: 900, background: "#0F172A" },
+      children: [
+        {
+          id: `body-${idx + 1}`,
+          type: "text",
+          name: "Content",
+          content: { text: `screen-${idx + 1}-`.concat("T".repeat(88 * 1024)) },
+        },
+      ],
+    },
+  }));
+  const sixScreenEditorResult = {
+    target: "editor",
+    kind: "screen-set",
+    json: JSON.stringify({
+      kind: "screen-set",
+      siteName: "SixScreenSuite",
+      variants: sixScreens,
+      generationResult: "v6-screens",
+      warnings: [],
+    }),
+  };
+  const sixScreenResultBytes = Buffer.byteLength(JSON.stringify(sixScreenEditorResult), "utf8");
+  assert.ok(
+    sixScreenResultBytes >= 530 * 1024 && sixScreenResultBytes <= 750 * 1024,
+    `6-screen editor result fixture should be ~534 KiB (got ${sixScreenResultBytes} bytes)`,
+  );
+
+  const sixScreenRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen-set",
+    input: { prompt: "6-screen SaaS product suite" },
+    stepKeys: ["buildBrief", "compileTaste", "generate", "verify", "persist"],
+  });
+  await db.run(gr.update, {
+    runId: sixScreenRunId,
+    status: "running",
+    stepKey: "generate",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ kind: "screen-set", screens: sixScreens }) },
+  });
+  // Simulate a transient failure after checkpointing, then Resume (`claimResume`) -> complete!
+  await db.run(gr.update, {
+    runId: sixScreenRunId,
+    status: "failed",
+    step: "failed",
+    error: "Transient interruption before finalize",
+    result: { error: "Transient interruption before finalize", failedStep: "persist", generationResult: "v6-failed" },
+  });
+  assert.equal(await db.run(gr.claimResume, { runId: sixScreenRunId }), true, "claimResume claims failed 6-screen run");
+  const resumedBeforeComplete = await db.run(gr.get, { runId: sixScreenRunId });
+  assert.equal(resumedBeforeComplete.status, "running");
+  assert.ok(
+    resumedBeforeComplete.steps.find((s: any) => s.key === "generate")?.checkpoint?.json?.includes("screen-6"),
+    "resumed 6-screen run retains all 6 checkpointed screens",
+  );
+  await db.run(gr.update, {
+    runId: sixScreenRunId,
+    status: "complete",
+    step: "complete",
+    result: sixScreenEditorResult,
+  });
+  const sixScreenCompleted = await db.run(gr.get, { runId: sixScreenRunId });
+  assert.equal(sixScreenCompleted.status, "complete");
+  assert.deepEqual(
+    sixScreenCompleted.result,
+    sixScreenEditorResult,
+    "6-screen ~534 KiB editor result completes and reads back faithfully via generationRuns.get",
+  );
+  const sixScreenDoc = db.rows("generationRuns").find((r) => r._id === sixScreenRunId)!;
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(sixScreenDoc), "utf8") <= 900 * 1024,
+    "6-screen ~534 KiB completed run doc stays inline and <= 900 KiB",
+  );
+  assert.equal(sixScreenDoc.resultOffloaded, undefined, "534 KiB result fits inline without offloading");
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === sixScreenRunId).length,
+    0,
+    "completed 6-screen run cleans up all step checkpoint rows",
+  );
+
+  // 4c. > 900 KiB (~1.05 MiB) multi-screen editor result offloads transparently under `__result__`,
+  //     cleans up prior step-checkpoint overflow rows, rehydrates faithfully (including surrogate pairs),
+  //     and cleans up `__result__` chunks if later replaced by a small inline result.
+  const hugeResultRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen-set",
+    input: { prompt: "10-screen enterprise suite" },
+    stepKeys: ["buildBrief", "generate", "verify", "persist"],
+  });
+  // First create an offloaded step checkpoint so we verify terminal completion cleans it up.
+  await db.run(gr.update, {
+    runId: hugeResultRunId,
+    status: "running",
+    stepKey: "generate",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ screens: "c".repeat(950 * 1024) }) },
+  });
+  assert.ok(
+    db.rows("generationRunCheckpoints").some((r) => r.runId === hugeResultRunId && r.stepKey === "generate"),
+    "precondition: generate step checkpoint is offloaded before completion",
+  );
+  const hugeEditorResult = {
+    target: "editor",
+    kind: "screen-set",
+    json: JSON.stringify({
+      kind: "screen-set",
+      siteName: "HugeSuite🎨",
+      variants: Array.from({ length: 6 }, (_, i) => ({
+        id: `huge-${i}`,
+        name: `Huge ${i} ✨`,
+        body: "H".repeat(175 * 1024),
+      })),
+    }),
+  };
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(hugeEditorResult), "utf8") > 1000 * 1024,
+    "huge multi-screen editor result fixture exceeds 1 MiB",
+  );
+  await db.run(gr.update, {
+    runId: hugeResultRunId,
+    status: "complete",
+    step: "complete",
+    result: hugeEditorResult,
+  });
+  const hugeRunDoc = db.rows("generationRuns").find((r) => r._id === hugeResultRunId)!;
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(hugeRunDoc), "utf8") <= 900 * 1024,
+    "offloaded >1 MiB result keeps generationRuns row small (<= 900 KiB)",
+  );
+  assert.equal(hugeRunDoc.result, undefined, "offloaded result is omitted inline on generationRuns row");
+  assert.equal(hugeRunDoc.resultOffloaded, true, "generationRuns row marks resultOffloaded: true");
+  const hugeOffloadRows = db.rows("generationRunCheckpoints").filter((r) => r.runId === hugeResultRunId);
+  assert.ok(hugeOffloadRows.length >= 2, `>1 MiB result splits into >= 2 __result__ chunks (got ${hugeOffloadRows.length})`);
+  assert.ok(
+    hugeOffloadRows.every((r) => r.stepKey === "__result__"),
+    "terminal completion cleans up step checkpoint overflow rows, leaving ONLY __result__ chunks",
+  );
+  for (const row of hugeOffloadRows) {
+    assert.ok(
+      Buffer.byteLength(JSON.stringify(row), "utf8") <= 900 * 1024,
+      "each __result__ chunk row stays safely under 900 KiB",
+    );
+  }
+  const hydratedHuge = await db.run(gr.get, { runId: hugeResultRunId });
+  assert.equal(hydratedHuge.status, "complete");
+  assert.deepEqual(
+    hydratedHuge.result,
+    hugeEditorResult,
+    "generationRuns.get transparently rehydrates >1 MiB offloaded __result__ (with UTF-8 surrogate pairs)",
+  );
+  assert.equal(
+    (hydratedHuge as Record<string, unknown>).resultOffloaded,
+    undefined,
+    "internal resultOffloaded flag is never exposed on public RunRecord",
+  );
+
+  // Replacing an offloaded result with a small inline result removes all prior __result__ rows.
+  const compactResult = { target: "editor", kind: "screen-set", json: JSON.stringify({ compact: true }) };
+  await db.run(gr.update, {
+    runId: hugeResultRunId,
+    status: "complete",
+    result: compactResult,
+  });
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === hugeResultRunId).length,
+    0,
+    "writing a small inline result cleans up prior __result__ overflow chunks",
+  );
+  assert.deepEqual((await db.run(gr.get, { runId: hugeResultRunId })).result, compactResult);
+
+  // 5. Codex P1 regression: ~940 KiB in-progress checkpoint + ~41 KiB final result (~981 KiB on main)
+  //    must NOT fail mid-run; heavy checkpoint offloads into chunked `generationRunCheckpoints`,
+  //    round-trips faithfully via `get`, and is cleaned up on terminal completion.
+  const largeCkptRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen-set",
+    input: { prompt: "Large checkpoint editorial suite" },
+    stepKeys: ["buildBrief", "compileTaste", "generate", "verify", "persist"],
+  });
+  const largeCheckpointPayload = {
+    json: JSON.stringify({ screens: "s".repeat(938 * 1024), emoji: "🎨✨" }),
+  };
+  await db.run(gr.update, {
+    runId: largeCkptRunId,
+    status: "running",
+    stepKey: "generate",
+    stepStatus: "done",
+    checkpoint: largeCheckpointPayload,
+  });
+  const largeRunRow = db.rows("generationRuns").find((r) => r._id === largeCkptRunId)!;
+  const largeRunRowBytes = Buffer.byteLength(JSON.stringify(largeRunRow), "utf8");
+  assert.ok(
+    largeRunRowBytes <= 900 * 1024,
+    `in-progress run doc with ~940 KiB checkpoint must stay <= 900 KiB via offloading, got ${largeRunRowBytes}`,
+  );
+  const offloadedRows = db.rows("generationRunCheckpoints").filter((r) => r.runId === largeCkptRunId);
+  assert.ok(offloadedRows.length >= 2, `940 KiB checkpoint splits into >= 2 chunk rows, got ${offloadedRows.length}`);
+  for (const row of offloadedRows) {
+    const chunkBytes = Buffer.byteLength(JSON.stringify(row), "utf8");
+    assert.ok(chunkBytes <= 900 * 1024, `each generationRunCheckpoints row must stay <= 900 KiB, got ${chunkBytes}`);
+  }
+  const hydratedInProgress = await db.run(gr.get, { runId: largeCkptRunId });
+  assert.deepEqual(
+    hydratedInProgress.steps.find((s: any) => s.key === "generate")?.checkpoint,
+    largeCheckpointPayload,
+    "generationRuns.get transparently rehydrates chunked ~940 KiB checkpoint (including UTF-8 surrogate pairs)",
+  );
+  assert.equal(
+    hydratedInProgress.steps.find((s: any) => s.key === "generate")?.checkpointOffloaded,
+    undefined,
+    "internal checkpointOffloaded flag is stripped from public RunRecord",
+  );
+  const finalResultPayload = { target: "editor", kind: "screen-set", json: "r".repeat(41 * 1024) };
+  await db.run(gr.update, {
+    runId: largeCkptRunId,
+    status: "complete",
+    step: "complete",
+    result: finalResultPayload,
+  });
+  const largeCompleted = await db.run(gr.get, { runId: largeCkptRunId });
+  assert.equal(largeCompleted.status, "complete");
+  assert.deepEqual(largeCompleted.result, finalResultPayload);
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === largeCkptRunId).length,
+    0,
+    "terminal complete result cleans up all generationRunCheckpoints rows for the run",
+  );
+
+  // 6. > 1 MiB combined in-progress outputs + continuable checkpoint:
+  //    strips superseded section outputs, offloads checkpoint while preserving atomic claimContinuation,
+  //    keeps offloaded checkpoint resumable on failure, re-inlines when replaced by a small checkpoint,
+  //    and rejects truly excessive checkpoints (> 4 MiB) without leaving orphan rows.
+  const contRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen-set",
+    input: { prompt: "6-screen continuable run" },
+    stepKeys: ["buildBrief", "generate"],
+  });
+  await db.run(gr.update, {
+    runId: contRunId,
+    status: "running",
+    stepKey: "buildBrief",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ brief: "b".repeat(220 * 1024) }) },
+  });
+  for (let i = 0; i < 4; i++) {
+    await db.run(gr.update, {
+      runId: contRunId,
+      output: { kind: "section", ref: `section-${i}`, data: "p".repeat(80 * 1024) },
+    });
+  }
+  const contCheckpoint = {
+    json: JSON.stringify({ partialScreens: "m".repeat(780 * 1024) }),
+    continuations: 2,
+    token: "cont-large-tok-1",
+  };
+  await db.run(gr.update, {
+    runId: contRunId,
+    stepKey: "generate",
+    stepStatus: "running",
+    checkpoint: contCheckpoint,
+  });
+  const contRowAfterSave = db.rows("generationRuns").find((r) => r._id === contRunId)!;
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(contRowAfterSave), "utf8") <= 900 * 1024,
+    "continuable > 1 MiB run stays <= 900 KiB via section pruning + checkpoint offloading",
+  );
+  assert.equal(
+    await db.run(gr.claimContinuation, { runId: contRunId, token: "cont-large-tok-1" }),
+    true,
+    "claimContinuation atomically claims token on offloaded checkpoint",
+  );
+  assert.equal(
+    await db.run(gr.claimContinuation, { runId: contRunId, token: "cont-large-tok-1" }),
+    false,
+    "replaying claimed continuation token returns false",
+  );
+  const afterClaim = await db.run(gr.get, { runId: contRunId });
+  const afterClaimCkpt = afterClaim.steps.find((s: any) => s.key === "generate")?.checkpoint;
+  assert.equal(afterClaimCkpt?.json, contCheckpoint.json, "claimed offloaded checkpoint retains full partial JSON");
+  assert.equal(afterClaimCkpt?.continuations, 2, "claimed offloaded checkpoint retains continuations count");
+  assert.equal(afterClaimCkpt?.token, undefined, "consumed continuation token never resurrects on rehydration");
+
+  // Failure still preserves offloaded checkpoint for resume
+  await db.run(gr.update, {
+    runId: contRunId,
+    status: "failed",
+    step: "failed",
+    error: "Upstream 529",
+    result: { error: "Upstream 529", failedStep: "generate", generationResult: "v6-failed" },
+  });
+  const failedOffloaded = await db.run(gr.get, { runId: contRunId });
+  assert.equal(failedOffloaded.status, "failed");
+  assert.equal(
+    failedOffloaded.steps.find((s: any) => s.key === "generate")?.checkpoint?.json,
+    contCheckpoint.json,
+    "failed run preserves offloaded checkpoint so resume can continue",
+  );
+
+  // Replacing an offloaded step checkpoint with a small checkpoint cleans up old overflow rows
+  await db.run(gr.update, {
+    runId: contRunId,
+    status: "running",
+    stepKey: "generate",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ compact: true }) },
+  });
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === contRunId).length,
+    0,
+    "replacing an offloaded checkpoint with a small inline one removes stale overflow rows",
+  );
+
+  // Genuinely unprunable / oversized (> 4 MiB) checkpoint still throws RUN_DOCUMENT_TOO_LARGE with zero orphan rows
+  assert.match(
+    await db.fails(gr.update, {
+      runId: contRunId,
+      stepKey: "generate",
+      stepStatus: "running",
+      checkpoint: { json: "x".repeat(4 * 1024 * 1024 + 64 * 1024) },
+    }),
+    /RUN_DOCUMENT_TOO_LARGE/,
+  );
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === contRunId).length,
+    0,
+    "rejected oversized checkpoint leaves zero orphan rows in generationRunCheckpoints",
+  );
+
+  console.log("[proof:convex-security] 7. generationRuns terminal pruning, overflow checkpoint offloading & 1 MiB cap verified");
+}
+
+async function proof8AuthUserIdResolutionAndFallback() {
+  const authorization = await import("../convex/authorization");
+  const providerTokens = await import("../convex/providerTokens");
+
+  const db = new FakeConvex();
+  const prevAdminEmails = process.env.CONVEX_ADMIN_EMAILS;
+  const prevEncKey = process.env.PROVIDER_TOKEN_ENCRYPTION_KEY;
+  process.env.CONVEX_ADMIN_EMAILS = "allowadmin@example.com";
+  process.env.PROVIDER_TOKEN_ENCRYPTION_KEY = "proof-provider-encryption-key";
+
+  try {
+    // Seed an admin user whose stored tokenIdentifier was rotated by another device/tab ("device-b|...").
+    const adminUserId = db.insertRaw("users", {
+      name: "Admin",
+      email: "admin-role@example.com",
+      tokenIdentifier: "device-b|admin-role",
+      status: "active",
+    });
+    db.insertRaw("roles", {
+      userId: adminUserId,
+      role: "admin",
+      source: "manual",
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    const memberUserId = db.insertRaw("users", {
+      name: "Member",
+      email: "member@example.com",
+      tokenIdentifier: "device-b|member",
+      status: "active",
+    });
+    const disabledAdminId = db.insertRaw("users", {
+      name: "DisabledAdmin",
+      email: "allowadmin@example.com",
+      emailVerificationTime: db.now(),
+      tokenIdentifier: "device-b|disabled-admin",
+      status: "disabled",
+    });
+
+    // 1. assertAdminIdentity resolves via getAuthUserId(ctx) even when tokenIdentifier rotated.
+    db.identity = {
+      subject: `${adminUserId}|session-tab-a`,
+      tokenIdentifier: "device-a|stale-token",
+      email: "admin-role@example.com",
+    };
+    const resolvedAdmin = await db.run(authorization.assertAdminIdentity, {
+      tokenIdentifier: "device-a|stale-token",
+      email: "admin-role@example.com",
+    });
+    assert.deepEqual(resolvedAdmin, { userId: adminUserId });
+
+    // Non-admin user resolved via getAuthUserId still fails with ADMIN_REQUIRED.
+    db.identity = {
+      subject: `${memberUserId}|session-tab-a`,
+      tokenIdentifier: "device-a|stale-member",
+      email: "member@example.com",
+    };
+    assert.match(
+      await db.fails(authorization.assertAdminIdentity, {
+        tokenIdentifier: "device-a|stale-member",
+        email: "member@example.com",
+      }),
+      /ADMIN_REQUIRED/,
+    );
+
+    // Disabled admin user fails with UNAUTHORIZED (never falls back to by_token or grants access).
+    db.identity = {
+      subject: `${disabledAdminId}|session-tab-a`,
+      tokenIdentifier: "device-b|disabled-admin",
+      email: "allowadmin@example.com",
+    };
+    assert.match(
+      await db.fails(authorization.assertAdminIdentity, {
+        tokenIdentifier: "device-b|disabled-admin",
+        email: "allowadmin@example.com",
+      }),
+      /UNAUTHORIZED/,
+    );
+
+    // Project-scoped embed session cannot pass assertAdminIdentity.
+    const adminProject = db.insertRaw("projects", {
+      ownerId: adminUserId,
+      name: "Admin Proj",
+      slug: "admin-proj",
+      color: "#4B57DB",
+      visibility: "private",
+      status: "active",
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.insertRaw("embedSessionScopes", {
+      sessionId: "embed-sess-1",
+      userId: adminUserId,
+      projectId: adminProject,
+      hostKind: "vscode",
+      expiresAt: Date.now() + 60_000,
+      createdAt: Date.now(),
+    });
+    db.identity = {
+      subject: `${adminUserId}|embed-sess-1`,
+      tokenIdentifier: "device-a|stale-token",
+      email: "admin-role@example.com",
+    };
+    assert.match(
+      await db.fails(authorization.assertAdminIdentity, {
+        tokenIdentifier: "device-a|stale-token",
+        email: "admin-role@example.com",
+      }),
+      /ADMIN_REQUIRED/,
+    );
+
+    // Legacy by_token fallback still works when ctx.auth has no identity.
+    db.identity = null;
+    const legacyAdmin = await db.run(authorization.assertAdminIdentity, {
+      tokenIdentifier: "device-b|admin-role",
+      email: "admin-role@example.com",
+    });
+    assert.deepEqual(legacyAdmin, { userId: adminUserId });
+
+    // 2. providerTokens.upsertEncrypted & getEncryptedForIdentity resolve via getAuthUserId with rotated tokenIdentifier.
+    db.identity = {
+      subject: `${memberUserId}|session-tab-a`,
+      tokenIdentifier: "device-a|rotated-token",
+    };
+    await db.run(providerTokens.upsertEncrypted, {
+      tokenIdentifier: "device-a|rotated-token",
+      provider: "github",
+      encryptedAccessToken: "v1:iv:cipher",
+      scopes: ["read:user"],
+    });
+    const fetchedRotated = await db.run(providerTokens.getEncryptedForIdentity, {
+      tokenIdentifier: "device-a|rotated-token",
+      provider: "github",
+    });
+    assert.equal(fetchedRotated?.userId, memberUserId);
+    assert.equal(fetchedRotated?.encryptedAccessToken, "v1:iv:cipher");
+
+    // Legacy by_token fallback works when ctx.auth has no identity.
+    db.identity = null;
+    const fetchedLegacy = await db.run(providerTokens.getEncryptedForIdentity, {
+      tokenIdentifier: "device-b|member",
+      provider: "github",
+    });
+    assert.equal(fetchedLegacy?.userId, memberUserId);
+    assert.equal(fetchedLegacy?.encryptedAccessToken, "v1:iv:cipher");
+
+    // Project-scoped embed session cannot overwrite provider tokens via upsertEncrypted.
+    db.identity = {
+      subject: `${adminUserId}|embed-sess-1`,
+      tokenIdentifier: "device-a|stale-token",
+    };
+    assert.match(
+      await db.fails(providerTokens.upsertEncrypted, {
+        tokenIdentifier: "device-a|stale-token",
+        provider: "github",
+        encryptedAccessToken: "v1:iv:tamper",
+        scopes: [],
+      }),
+      /FORBIDDEN/,
+    );
+
+    // Disabled user is rejected by providerTokens.
+    db.identity = {
+      subject: `${disabledAdminId}|session-tab-a`,
+      tokenIdentifier: "device-b|disabled-admin",
+    };
+    assert.match(
+      await db.fails(providerTokens.upsertEncrypted, {
+        tokenIdentifier: "device-b|disabled-admin",
+        provider: "github",
+        encryptedAccessToken: "v1:iv:disabled",
+        scopes: [],
+      }),
+      /USER_NOT_FOUND/,
+    );
+    assert.equal(
+      await db.run(providerTokens.getEncryptedForIdentity, {
+        tokenIdentifier: "device-b|disabled-admin",
+        provider: "github",
+      }),
+      null,
+    );
+  } finally {
+    if (prevAdminEmails === undefined) delete process.env.CONVEX_ADMIN_EMAILS;
+    else process.env.CONVEX_ADMIN_EMAILS = prevAdminEmails;
+    if (prevEncKey === undefined) delete process.env.PROVIDER_TOKEN_ENCRYPTION_KEY;
+    else process.env.PROVIDER_TOKEN_ENCRYPTION_KEY = prevEncKey;
+  }
+
+  console.log("[proof:convex-security] 8. assertAdminIdentity & providerTokens getAuthUserId + by_token fallback verified");
+}
+
 async function main() {
   await proof1ServiceSecretAndAgentGate();
   await proof2AssetStorageIsolation();
@@ -1469,7 +2152,9 @@ async function main() {
   await proof4PublishExportHardening();
   await proof5AsyncSnapshotPruning();
   await proof6MaintenanceCronsAndBoundedQueries();
-  console.log("proof:convex-security passed (6/6)");
+  await proof7GenerationRunsDocumentBudget();
+  await proof8AuthUserIdResolutionAndFallback();
+  console.log("proof:convex-security passed (8/8)");
 }
 
 main().catch((error) => {

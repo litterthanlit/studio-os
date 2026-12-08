@@ -1492,6 +1492,57 @@ async function main() {
         "getProjectRepoSnapshotForUserAgent throws ConvexError PROJECT_FORBIDDEN",
       );
 
+      // P1 Bug #12(b): loadSnapshotForProject returns ownerId + linkedRepo even when no repoSnapshots
+      // row exists yet (while still returning null for unlinked projects).
+      const prevUserless = process.env.ALLOW_SERVICE_AGENT_ACCESS;
+      process.env.ALLOW_SERVICE_AGENT_ACCESS = "true";
+      try {
+        const unlinkedSnap = await db.run(githubRepos.getProjectRepoSnapshotForAgent, {
+          projectId: alice.projectId,
+          serviceSecret: "proof-sync-secret",
+        });
+        assert.equal(unlinkedSnap, null, "unlinked project without snapshot row returns null");
+
+        const linkedNoSnapProjectId = db.insertRaw("projects", {
+          ownerId: alice.userId,
+          name: "Linked Without Snapshot",
+          slug: "linked-without-snapshot",
+          status: "active",
+          linkedRepo: {
+            source: "github",
+            fullName: "alice/private-design-system",
+            installationId: 777,
+            defaultBranch: "main",
+            lastSyncedRef: "deadbeef1234",
+            rootPath: "apps/web",
+          },
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
+        const linkedNoSnapForAgent = await db.run(githubRepos.getProjectRepoSnapshotForAgent, {
+          projectId: linkedNoSnapProjectId,
+          serviceSecret: "proof-sync-secret",
+        });
+        assert.ok(linkedNoSnapForAgent, "linked project without snapshot row still returns ownerId + linkedRepo");
+        assert.equal(linkedNoSnapForAgent.ownerId, alice.userId, "ownerId preserved when no snapshot row exists");
+        assert.equal(linkedNoSnapForAgent.projectId, linkedNoSnapProjectId);
+        assert.equal(linkedNoSnapForAgent.fullName, "alice/private-design-system");
+        assert.equal(linkedNoSnapForAgent.linkedRepo?.installationId, 777);
+        assert.deepEqual(linkedNoSnapForAgent.routes, []);
+        assert.deepEqual(linkedNoSnapForAgent.components, []);
+        assert.deepEqual(linkedNoSnapForAgent.fonts, []);
+
+        db.as(alice.userId);
+        const linkedNoSnapForUser = await db.run(githubRepos.getProjectRepoSnapshot, {
+          projectId: linkedNoSnapProjectId,
+        });
+        assert.equal(linkedNoSnapForUser?.ownerId, alice.userId);
+        assert.equal(linkedNoSnapForUser?.linkedRepo?.fullName, "alice/private-design-system");
+      } finally {
+        if (prevUserless === undefined) delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
+        else process.env.ALLOW_SERVICE_AGENT_ACCESS = prevUserless;
+      }
+
       db.as(alice.userId);
       await assert.rejects(
         () =>
@@ -2010,6 +2061,224 @@ async function main() {
       }
     }
 
+    // 7b. P1 Bug #12(b): serviceSecret (no actingUserId) reading private repo files & tree
+    //     when project.linkedRepo exists without a repoSnapshots row resolves ownerId from
+    //     loadSnapshotForProject and mints an installation token without calling listMine.
+    const privEnvKeys = [
+      "CONVEX_INTERNAL_API_SECRET",
+      "NEXT_PUBLIC_CONVEX_URL",
+      "GITHUB_APP_ID",
+      "GITHUB_APP_PRIVATE_KEY",
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "GITHUB_APP_SLUG",
+    ] as const;
+    const savedPrivEnv = Object.fromEntries(privEnvKeys.map((k) => [k, process.env[k]]));
+    const { privateKey: privRepoKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    process.env.CONVEX_INTERNAL_API_SECRET = "proof-service-secret";
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-convex-private-nosnap.example.test";
+    process.env.GITHUB_APP_ID = "99123";
+    process.env.GITHUB_APP_PRIVATE_KEY = privRepoKey.export({ type: "pkcs1", format: "pem" }).toString();
+    process.env.GITHUB_CLIENT_ID = "Iv1.proofclient";
+    process.env.GITHUB_CLIENT_SECRET = "proof-client-secret";
+    process.env.GITHUB_APP_SLUG = "studio-os-test";
+
+    const privConvexCalls: Array<{ path: string; args?: Record<string, unknown> }> = [];
+    const origFetchPriv = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("https://proof-convex-private-nosnap.example.test/api/")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          path?: string;
+          args?: Record<string, unknown> | Array<Record<string, unknown>>;
+        };
+        const fnPath = body.path ?? "";
+        const fnArgs = Array.isArray(body.args) ? body.args[0] : body.args;
+        privConvexCalls.push({ path: fnPath, args: fnArgs });
+        if (fnPath === "projects:listMine" || fnPath === "projects:listMineForUserAgent") {
+          throw new Error("service-secret auth must never call agentListProjects");
+        }
+        if (fnPath === "providerSecurity:consumeServerRoute") {
+          return new Response(
+            JSON.stringify({ status: "success", value: { allowed: true, retryAfterMs: 0, remaining: 119 } }),
+            { status: 200 },
+          );
+        }
+        if (fnPath === "projects:assertProjectAccessForAgent") {
+          return new Response(JSON.stringify({ status: "success", value: { ok: true } }), { status: 200 });
+        }
+        if (fnPath === "projects:loadCanvasForAgent") {
+          return new Response(JSON.stringify({ status: "success", value: null }), { status: 200 });
+        }
+        if (fnPath === "designMemory:listPreferencesForAgent") {
+          return new Response(JSON.stringify({ status: "success", value: [] }), { status: 200 });
+        }
+        if (fnPath === "designMemory:getSnapshotForAgent" || fnPath === "designState:getForAgent") {
+          return new Response(JSON.stringify({ status: "success", value: null }), { status: 200 });
+        }
+        if (fnPath === "githubRepos:getProjectRepoSnapshotForAgent") {
+          return new Response(
+            JSON.stringify({
+              status: "success",
+              value: {
+                ownerId: "users:owner_alice",
+                projectId: "proj_private_nosnap",
+                fullName: "acme/private-app",
+                linkedRepo: {
+                  source: "github",
+                  fullName: "acme/private-app",
+                  installationId: 888,
+                  defaultBranch: "main",
+                  lastSyncedRef: "abc123def",
+                  rootPath: "apps/web",
+                },
+                fonts: [],
+                routes: [],
+                components: [],
+                extractedCssVars: null,
+                summary: null,
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (fnPath === "githubRepos:listInstallationsForServer") {
+          assert.equal(fnArgs?.userId, "users:owner_alice", "token lookup must use project ownerId from snapshot");
+          return new Response(
+            JSON.stringify({ status: "success", value: [{ installationId: 888 }] }),
+            { status: 200 },
+          );
+        }
+        return new Response(`Unexpected Convex fnPath: ${fnPath}`, { status: 404 });
+      }
+      if (url === "https://api.github.com/app/installations/888/access_tokens") {
+        return new Response(
+          JSON.stringify({
+            token: "ghs_priv_nosnap_token",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+            permissions: { contents: "read", metadata: "read" },
+          }),
+          { status: 201 },
+        );
+      }
+      if (url === "https://api.github.com/repos/acme/private-app/git/trees/abc123def?recursive=1") {
+        const authHdr = new Headers(init?.headers).get("authorization");
+        assert.equal(authHdr, "Bearer ghs_priv_nosnap_token", "private repo tree fetch must send minted installation token");
+        return new Response(
+          JSON.stringify({
+            sha: "abc123def",
+            tree: [
+              { path: "apps/web/README.md", type: "blob", mode: "100644" },
+              { path: "apps/web/src/components/Hero.tsx", type: "blob", mode: "100644" },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://api.github.com/repos/acme/private-app/git/trees/abc123def") {
+        const authHdr = new Headers(init?.headers).get("authorization");
+        assert.equal(authHdr, "Bearer ghs_priv_nosnap_token", "private repo file tree step must send minted installation token");
+        return new Response(
+          JSON.stringify({
+            sha: "abc123def",
+            tree: [{ path: "apps", type: "tree", mode: "040000", sha: "tree_apps" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://api.github.com/repos/acme/private-app/git/trees/tree_apps") {
+        return new Response(
+          JSON.stringify({
+            sha: "tree_apps",
+            tree: [{ path: "web", type: "tree", mode: "040000", sha: "tree_web" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://api.github.com/repos/acme/private-app/git/trees/tree_web") {
+        return new Response(
+          JSON.stringify({
+            sha: "tree_web",
+            tree: [{ path: "README.md", type: "blob", mode: "100644", sha: "blob_readme", size: 14 }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://api.github.com/repos/acme/private-app/git/blobs/blob_readme") {
+        const authHdr = new Headers(init?.headers).get("authorization");
+        assert.equal(authHdr, "Bearer ghs_priv_nosnap_token", "private repo blob fetch must send minted installation token");
+        return new Response(
+          JSON.stringify({
+            encoding: "base64",
+            content: Buffer.from("# Private App\n").toString("base64"),
+            size: 14,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(`Unexpected URL: ${url}`, { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const makePrivServiceReq = (routePath: string, payload: Record<string, unknown>) =>
+        new NextRequest(`https://studio-os.io${routePath}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-studio-os-service-secret": "proof-service-secret",
+          },
+          body: JSON.stringify(payload),
+        });
+
+      const privFileRes = await agentRepoFilePOST(
+        makePrivServiceReq("/api/agent/repo-file", {
+          projectId: "proj_private_nosnap",
+          path: "apps/web/README.md",
+        }),
+      );
+      assert.equal(privFileRes.status, 200, "serviceSecret repo-file succeeds on private repo without repoSnapshots row");
+      const privFileJson = (await privFileRes.json()) as { files?: Array<{ path: string; content?: string }> };
+      assert.equal(privFileJson.files?.[0]?.content, "# Private App\n");
+
+      const privIndexRes = await agentRepoIndexPOST(
+        makePrivServiceReq("/api/agent/repo-index", {
+          projectId: "proj_private_nosnap",
+          includeTree: true,
+        }),
+      );
+      assert.equal(privIndexRes.status, 200, "serviceSecret repo-index with includeTree succeeds on private repo without repoSnapshots row");
+      const privIndexJson = (await privIndexRes.json()) as {
+        linkedRepo?: { fullName?: string } | null;
+        treeMatches?: string[];
+        warning?: string;
+      };
+      assert.equal(privIndexJson.linkedRepo?.fullName, "acme/private-app");
+      assert.ok(privIndexJson.treeMatches?.includes("apps/web/src/components/Hero.tsx"));
+      assert.ok(privIndexJson.warning?.includes("0 routes and 0 components"));
+
+      const privBriefRes = await agentDesignBriefPOST(
+        makePrivServiceReq("/api/agent/design-brief", {
+          projectId: "proj_private_nosnap",
+        }),
+      );
+      assert.equal(privBriefRes.status, 200, "serviceSecret design-brief surfaces unindexed linkedRepo without repoSnapshots row");
+      const privBriefJson = (await privBriefRes.json()) as {
+        brief?: { repoContext?: { fullName?: string; warning?: string } };
+      };
+      assert.equal(privBriefJson.brief?.repoContext?.fullName, "acme/private-app");
+      assert.ok(privBriefJson.brief?.repoContext?.warning?.includes("0 routes and 0 components"));
+      assert.ok(
+        !privConvexCalls.some((c) => c.path === "projects:listMine" || c.path === "projects:listMineForUserAgent"),
+        "linkedRepo-only snapshot never triggers agentListProjects",
+      );
+    } finally {
+      globalThis.fetch = origFetchPriv;
+      for (const key of privEnvKeys) {
+        if (savedPrivEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedPrivEnv[key];
+      }
+    }
+
     // 8. Two-app monorepo: sibling app's tokens.css cannot overwrite selected app's palette, while shared defaults apply
     const twoAppPaths = [
       "apps/web/package.json",
@@ -2336,6 +2605,104 @@ async function main() {
         else process.env[key] = savedEnv[key];
       }
     }
+  });
+
+  await check("17. extractedCssVars deterministic capping prevents EXTRACTEDCSSVARS_TOO_LARGE", async () => {
+    const { capExtractedCssVars, MAX_EXTRACTED_CSS_VARS_BYTES } = await import("../lib/repo/analyze-repo");
+    const { saveRepoBootstrap } = await import("../lib/repo/create-project-from-analysis");
+    const { convexToJson } = await import("convex/values");
+
+    // 1. Analyze a synthetic repo with > 300 KiB of CSS variables across light & dark modes
+    const bulkLightLines: string[] = [
+      "  --background: #ffffff;",
+      "  --foreground: #111111;",
+      "  --primary: #2563eb;",
+      "  --accent: #f97316;",
+    ];
+    const bulkDarkLines: string[] = [
+      "  --background: #0a0a0c;",
+      "  --foreground: #f4f4f6;",
+      "  --primary: #60a5fa;",
+      "  --accent: #fb923c;",
+    ];
+    for (let i = 0; i < 4500; i += 1) {
+      const hex = `#${((i * 2654435761) >>> 0).toString(16).padStart(6, "0").slice(0, 6)}`;
+      const name = `--generated-utility-scale-token-${String(i).padStart(4, "0")}`;
+      bulkLightLines.push(`  ${name}: ${hex};`);
+      bulkDarkLines.push(`  ${name}: ${hex};`);
+    }
+    const hugeCss = `:root {\n${bulkLightLines.join("\n")}\n}\n.dark {\n${bulkDarkLines.join("\n")}\n}\n`;
+    const hugeAnalysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/huge-css-tokens",
+      defaultBranch: "main",
+      files: [
+        { path: "package.json", content: JSON.stringify({ name: "huge-css-tokens", dependencies: { next: "16.0.0", react: "19.0.0" } }) },
+        { path: "app/globals.css", content: hugeCss },
+      ],
+      allPaths: ["package.json", "app/globals.css"],
+    });
+
+    const extractedBytes = Buffer.byteLength(JSON.stringify(hugeAnalysis.extractedCssVars), "utf8");
+    const dtcgBytes = Buffer.byteLength(JSON.stringify(hugeAnalysis.dtcg), "utf8");
+    assert.ok(
+      extractedBytes <= MAX_EXTRACTED_CSS_VARS_BYTES,
+      `analyzeRepoFiles caps extractedCssVars (${extractedBytes} <= ${MAX_EXTRACTED_CSS_VARS_BYTES})`,
+    );
+    assert.ok(dtcgBytes <= 128 * 1024, `analyzeRepoFiles caps dtcg (${dtcgBytes} <= 131072)`);
+    assert.equal(hugeAnalysis.extractedCssVars.light["--background"], "#ffffff", "core semantic light token preserved");
+    assert.equal(hugeAnalysis.extractedCssVars.dark["--background"], "#0a0a0c", "core semantic dark token preserved");
+    assert.equal(hugeAnalysis.extractedCssVars.light["--accent"], "#f97316", "core semantic accent preserved");
+    assert.equal(hugeAnalysis.extractedCssVars.dark["--accent"], "#fb923c", "core semantic dark accent preserved");
+
+    // Deterministic output across repeated runs
+    const cappedOnce = capExtractedCssVars({
+      light: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`--z-bulk-${i}`, `#${String(i).padStart(6, "0").slice(0, 6)}`]).concat([["--primary", "#123456"]])),
+      dark: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`--z-bulk-${i}`, `#${String(i).padStart(6, "0").slice(0, 6)}`]).concat([["--primary", "#abcdef"]])),
+    });
+    const cappedTwice = capExtractedCssVars({
+      light: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`--z-bulk-${i}`, `#${String(i).padStart(6, "0").slice(0, 6)}`]).concat([["--primary", "#123456"]])),
+      dark: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`--z-bulk-${i}`, `#${String(i).padStart(6, "0").slice(0, 6)}`]).concat([["--primary", "#abcdef"]])),
+    });
+    assert.deepEqual(cappedOnce, cappedTwice, "capExtractedCssVars is deterministic");
+    assert.equal(cappedOnce.light["--primary"], "#123456");
+    assert.equal(cappedOnce.dark["--primary"], "#abcdef");
+
+    // 2. saveRepoBootstrap caps even an uncapped 350 KiB extractedCssVars payload before crossing Convex wire
+    const uncappedHugeVars: Record<string, string> = { "--background": "#fafafa", "--accent": "#4b57db" };
+    for (let i = 0; i < 6000; i += 1) {
+      uncappedHugeVars[`--overflow-token-entry-${String(i).padStart(5, "0")}`] = "#112233";
+    }
+    assert.ok(
+      Buffer.byteLength(JSON.stringify({ light: uncappedHugeVars, dark: uncappedHugeVars }), "utf8") > 300 * 1024,
+      "fixture exceeds Convex 256 KiB limit before capping",
+    );
+
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "css-cap-owner");
+    db.as(owner.userId);
+    const ghRepos = await import("../convex/githubRepos");
+    let capturedArgs: Record<string, unknown> | null = null;
+    const fakeConvexClient = {
+      mutation: async (_ref: unknown, args: Record<string, unknown>) => {
+        convexToJson(args as never);
+        capturedArgs = args;
+        return await db.run(ghRepos.saveProjectRepoBootstrap, args);
+      },
+    };
+
+    await saveRepoBootstrap(fakeConvexClient as never, owner.projectId as never, {
+      ...hugeAnalysis,
+      extractedCssVars: { light: uncappedHugeVars, dark: uncappedHugeVars },
+    });
+    assert.ok(capturedArgs !== null, "saveProjectRepoBootstrap succeeded without EXTRACTEDCSSVARS_TOO_LARGE");
+    const sentVars = (capturedArgs as { analysis: { extractedCssVars: { light: Record<string, string>; dark: Record<string, string> } } }).analysis.extractedCssVars;
+    assert.ok(
+      Buffer.byteLength(JSON.stringify(sentVars), "utf8") <= MAX_EXTRACTED_CSS_VARS_BYTES,
+      "client-side saveRepoBootstrap capped extractedCssVars before sending",
+    );
+    assert.equal(sentVars.light["--background"], "#fafafa");
+    assert.equal(sentVars.dark["--accent"], "#4b57db");
   });
 
   const failed = results.filter((r) => !r.ok);

@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  canRedoState,
+  canUndoState,
   canvasReducer,
   createInitialReducerState,
 } from "../lib/canvas/canvas-reducer";
@@ -30,8 +32,10 @@ import {
 } from "../lib/canvas/unified-canvas-state";
 import {
   findDesignNodeById,
+  type ComponentMaster,
   type DesignNode,
 } from "../lib/canvas/design-node";
+import { Window } from "happy-dom";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -810,7 +814,831 @@ function testB18RestyleDoesNotPollutePromptBox() {
   console.log("  ok  B-18: Restyle runs with dedicated prompt without polluting prompt box");
 }
 
-function main() {
+function testP1Bug14LoadStateResetsHistory() {
+  let state = createInitialReducerState({
+    ...createEmptyCanvas(),
+    items: [makeNote("local-note", 10)],
+  });
+
+  // Make two local edits so undo/redo stack has pre-remote entries
+  state = canvasReducer(state, { type: "PUSH_HISTORY", description: "Move local note" });
+  state = canvasReducer(state, { type: "MOVE_ITEM", itemId: "local-note", x: 120, y: 40 });
+  state = canvasReducer(state, { type: "PUSH_HISTORY", description: "Move local note again" });
+  state = canvasReducer(state, { type: "MOVE_ITEM", itemId: "local-note", x: 260, y: 80 });
+  assert.equal(canUndoState(state), true);
+  assert.equal(state.history.entries.length, 2);
+
+  // Adopt remote state via LOAD_STATE (no rebase)
+  const remoteState: UnifiedCanvasState = {
+    ...createEmptyCanvas(),
+    items: [makeNote("remote-note", 500)],
+  };
+  state = canvasReducer(state, { type: "LOAD_STATE", state: remoteState });
+  assert.equal(state.history.entries.length, 0, "LOAD_STATE must clear pre-remote history entries");
+  assert.equal(state.history.cursor, -1, "LOAD_STATE must reset history cursor to -1");
+  assert.equal(canUndoState(state), false, "Undo must be disabled immediately after LOAD_STATE");
+  assert.equal(canRedoState(state), false, "Redo must be disabled immediately after LOAD_STATE");
+
+  // Pressing Undo must NOT revert to stale pre-remote local state
+  const afterUndo = canvasReducer(state, { type: "UNDO" });
+  assert.deepEqual(
+    afterUndo.items.map((i) => i.id),
+    ["remote-note"],
+    "UNDO after LOAD_STATE must keep remote items intact",
+  );
+
+  // Subsequent local edit after LOAD_STATE undoes cleanly back to the adopted remote baseline
+  let postLoad = canvasReducer(afterUndo, { type: "PUSH_HISTORY", description: "Move remote note" });
+  postLoad = canvasReducer(postLoad, { type: "MOVE_ITEM", itemId: "remote-note", x: 750, y: 30 });
+  assert.equal((postLoad.items[0] as NoteItem).x, 750);
+  postLoad = canvasReducer(postLoad, { type: "UNDO" });
+  assert.equal((postLoad.items[0] as NoteItem).x, 500, "Undo after post-load edit restores remote baseline");
+  assert.equal(canUndoState(postLoad), false);
+
+  console.log("  ok  P1-14a: LOAD_STATE resets undo/redo history so Undo cannot restore pre-remote state");
+}
+
+async function testP1Bug14UseDragThresholdAndCancelNoNoopHistory() {
+  const happyWindow = new Window({ url: "http://localhost:3000/canvas-v1" });
+  const globalKeys = [
+    "window",
+    "document",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "SVGElement",
+    "Text",
+    "Event",
+    "KeyboardEvent",
+    "MouseEvent",
+    "PointerEvent",
+    "EventTarget",
+    "getComputedStyle",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+  ] as const;
+
+  const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of [...globalKeys, "navigator", "IS_REACT_ACT_ENVIRONMENT"]) {
+    savedGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  for (const key of globalKeys) {
+    const value =
+      key === "window" ? happyWindow : (happyWindow as unknown as Record<string, unknown>)[key];
+    if (value === undefined) continue;
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  Object.defineProperty(globalThis, "navigator", {
+    value: happyWindow.navigator,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {
+    value: true,
+    configurable: true,
+    writable: true,
+  });
+
+  try {
+    const React = await import("react");
+    const { act } = React;
+    const { createRoot } = await import("react-dom/client");
+    const { useDrag, DRAG_THRESHOLD_PX } = await import("../app/canvas-v1/hooks/useDrag");
+
+    assert.ok(DRAG_THRESHOLD_PX >= 3, "useDrag must enforce a positive drag threshold");
+
+    const makeRefItem = (id: string, x: number, y = 0): ReferenceItem => ({
+      id,
+      kind: "reference",
+      x,
+      y,
+      width: 240,
+      height: 160,
+      zIndex: 2,
+      locked: false,
+      imageUrl: "https://example.com/ref.png",
+    });
+
+    let latestState = createInitialReducerState({
+      ...createEmptyCanvas(),
+      items: [makeNote("drag-note", 100), makeRefItem("drag-ref", 400, 20)],
+    });
+    let latestDispatch: React.Dispatch<Parameters<typeof canvasReducer>[1]> | null = null;
+    let dragStartCalls = 0;
+    let dragMoveCalls = 0;
+    let dragEndCalls = 0;
+    let dragCancelCalls = 0;
+    let clickCalls = 0;
+
+    function DragHarness() {
+      const [state, dispatch] = React.useReducer(canvasReducer, latestState);
+      latestState = state;
+      latestDispatch = dispatch;
+      const itemsRef = React.useRef(state.items);
+      itemsRef.current = state.items;
+      const selectedRef = React.useRef(state.selection.selectedItemIds);
+      selectedRef.current = state.selection.selectedItemIds;
+      const dragIsMultiRef = React.useRef(false);
+      const dragAnchorStartRef = React.useRef<{ x: number; y: number } | null>(null);
+      const dragStartPositionsRef = React.useRef<Array<{ itemId: string; x: number; y: number }> | null>(null);
+
+      const drag = useDrag({
+        zoom: 1,
+        onClick: (itemId, e) => {
+          clickCalls += 1;
+          if (!e.shiftKey && !selectedRef.current.includes(itemId)) {
+            dispatch({ type: "SELECT_ITEM", itemId });
+          }
+        },
+        onDragStart: (itemId, startPos) => {
+          dragStartCalls += 1;
+          dragAnchorStartRef.current = startPos;
+          if (selectedRef.current.includes(itemId) && selectedRef.current.length > 1) {
+            const selectedSet = new Set(selectedRef.current);
+            dragIsMultiRef.current = true;
+            dragStartPositionsRef.current = itemsRef.current
+              .filter((item) => selectedSet.has(item.id) && !item.locked)
+              .map((item) => ({ itemId: item.id, x: item.x, y: item.y }));
+          } else {
+            dragIsMultiRef.current = false;
+            dragStartPositionsRef.current = [{ itemId, x: startPos.x, y: startPos.y }];
+            if (!selectedRef.current.includes(itemId)) {
+              dispatch({ type: "SELECT_ITEM", itemId });
+            }
+          }
+        },
+        onDragMove: (itemId, pos) => {
+          dragMoveCalls += 1;
+          if (dragIsMultiRef.current && dragStartPositionsRef.current && dragAnchorStartRef.current) {
+            const dx = pos.x - dragAnchorStartRef.current.x;
+            const dy = pos.y - dragAnchorStartRef.current.y;
+            dispatch({
+              type: "SET_ITEM_POSITIONS",
+              positions: dragStartPositionsRef.current.map((p) => ({
+                itemId: p.itemId,
+                x: p.x + dx,
+                y: p.y + dy,
+              })),
+            });
+            return;
+          }
+          dispatch({ type: "MOVE_ITEM", itemId, x: pos.x, y: pos.y });
+        },
+        onDragCancel: (itemId, originalPos) => {
+          dragCancelCalls += 1;
+          const startPositions = dragStartPositionsRef.current;
+          dragIsMultiRef.current = false;
+          dragAnchorStartRef.current = null;
+          dragStartPositionsRef.current = null;
+          if (startPositions && startPositions.length > 0) {
+            dispatch({ type: "SET_ITEM_POSITIONS", positions: startPositions });
+          } else {
+            dispatch({ type: "MOVE_ITEM", itemId, x: originalPos.x, y: originalPos.y });
+          }
+        },
+        onDragEnd: (itemId, finalPos) => {
+          dragEndCalls += 1;
+          const isMulti = dragIsMultiRef.current;
+          const startPositions = dragStartPositionsRef.current;
+          const anchorStart = dragAnchorStartRef.current;
+          dragIsMultiRef.current = false;
+          dragAnchorStartRef.current = null;
+          dragStartPositionsRef.current = null;
+          if (isMulti && startPositions && anchorStart) {
+            const dx = finalPos.x - anchorStart.x;
+            const dy = finalPos.y - anchorStart.y;
+            dispatch({
+              type: "COMMIT_ITEM_DRAG",
+              description: "Moved items",
+              startPositions,
+              finalPositions: startPositions.map((p) => ({
+                itemId: p.itemId,
+                x: p.x + dx,
+                y: p.y + dy,
+              })),
+            });
+            return;
+          }
+          const startPos = startPositions?.[0] ?? { itemId, x: finalPos.x, y: finalPos.y };
+          dispatch({
+            type: "COMMIT_ITEM_DRAG",
+            description: "Moved item",
+            startPositions: [startPos],
+            finalPositions: [{ itemId, x: finalPos.x, y: finalPos.y }],
+          });
+        },
+      });
+
+      const note = state.items.find((i) => i.id === "drag-note") as NoteItem;
+      const refItem = state.items.find((i) => i.id === "drag-ref") as ReferenceItem;
+      return React.createElement(
+        "div",
+        null,
+        React.createElement("div", {
+          "data-testid": "draggable",
+          onPointerDown: (e: React.PointerEvent) => drag.onPointerDown(e, note.id, note.x, note.y),
+        }),
+        React.createElement("div", {
+          "data-testid": "draggable-ref",
+          onPointerDown: (e: React.PointerEvent) => drag.onPointerDown(e, refItem.id, refItem.x, refItem.y),
+        }),
+        React.createElement("button", {
+          type: "button",
+          "data-testid": "undo-btn",
+          onClick: () => dispatch({ type: "UNDO" }),
+        }),
+        React.createElement("button", {
+          type: "button",
+          "data-testid": "redo-btn",
+          onClick: () => dispatch({ type: "REDO" }),
+        }),
+      );
+    }
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(React.createElement(DragHarness));
+    });
+
+    const target = container.querySelector('[data-testid="draggable"]') as HTMLElement;
+    const refTarget = container.querySelector('[data-testid="draggable-ref"]') as HTMLElement;
+    const undoBtn = container.querySelector('[data-testid="undo-btn"]') as HTMLButtonElement;
+    const redoBtn = container.querySelector('[data-testid="redo-btn"]') as HTMLButtonElement;
+    assert.ok(target && refTarget && undoBtn && redoBtn && latestDispatch);
+
+    // 1. Simple click (0px movement) must NOT push history or fire drag callbacks, and selects item
+    await act(async () => {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+    });
+    assert.equal(dragStartCalls, 0, "simple click must not trigger onDragStart");
+    assert.equal(dragMoveCalls, 0, "simple click must not trigger onDragMove");
+    assert.equal(dragEndCalls, 0, "simple click must not trigger onDragEnd");
+    assert.equal(clickCalls, 1, "simple click must invoke onClick");
+    assert.deepEqual(latestState.selection.selectedItemIds, ["drag-note"]);
+    assert.equal(latestState.history.entries.length, 0, "simple click must push 0 history entries");
+
+    // 2. Micro-jitter below drag threshold (2px) must NOT push history
+    await act(async () => {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 52, clientY: 51 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 52, clientY: 51 }));
+    });
+    assert.equal(dragStartCalls, 0, "sub-threshold jitter must not trigger onDragStart");
+    assert.equal(latestState.history.entries.length, 0, "sub-threshold jitter must push 0 history entries");
+    assert.equal((latestState.items[0] as NoteItem).x, 100);
+
+    // 3. Cancelled drag via Escape after crossing threshold must snap back & leave 0 history entries
+    await act(async () => {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 90, clientY: 70 }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    assert.equal(dragStartCalls, 1);
+    assert.equal(dragCancelCalls, 1);
+    assert.equal((latestState.items[0] as NoteItem).x, 100, "Escape cancel must restore original x");
+    assert.equal((latestState.items[0] as NoteItem).y, 0, "Escape cancel must restore original y");
+    assert.equal(
+      latestState.history.entries.length,
+      0,
+      "Escape-cancelled drag must leave 0 history entries on undo stack",
+    );
+
+    // 4. Drag out past threshold and back to exact origin before drop leaves 0 no-op history entries
+    await act(async () => {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 90, clientY: 50 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+    });
+    assert.equal((latestState.items[0] as NoteItem).x, 100);
+    assert.equal(latestState.history.entries.length, 0, "drag returning to exact origin must drop no-op history");
+
+    // 5. Real drag past threshold pushes 1 pre-drag snapshot; ONE Undo restores exact pre-drag position
+    await act(async () => {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 110, clientY: 80 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 130, clientY: 95 }));
+    });
+    assert.equal((latestState.items[0] as NoteItem).x, 180);
+    assert.equal((latestState.items[0] as NoteItem).y, 45);
+    assert.equal(latestState.history.entries.length, 1, "real drag must push exactly 1 history entry");
+    assert.equal(latestState.history.cursor, 0);
+
+    await act(async () => {
+      undoBtn.click();
+    });
+    assert.equal((latestState.items[0] as NoteItem).x, 100, "single Undo must restore exact pre-drag x");
+    assert.equal((latestState.items[0] as NoteItem).y, 0, "single Undo must restore exact pre-drag y");
+    assert.equal(canUndoState(latestState), false, "no extra phantom entries remain after undoing drag");
+    assert.equal(canRedoState(latestState), true, "pending Redo is available after undoing drag");
+
+    // 6. Codex P2 #4 (drag-to-origin): after Undo, dragging back to starting position preserves Redo
+    await act(async () => {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 120, clientY: 90 }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+    });
+    assert.equal((latestState.items[0] as NoteItem).x, 100);
+    assert.equal((latestState.items[0] as NoteItem).y, 0);
+    assert.equal(canRedoState(latestState), true, "drag returning to starting position must preserve pending Redo");
+
+    // 7. Codex P2 #3 & #4 (Escape cancel + mid-drag reference tags):
+    //    async reference tags arriving mid-drag survive Escape AND pending Redo survives Escape
+    await act(async () => {
+      refTarget.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 200, clientY: 200 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 280, clientY: 250 }));
+      latestDispatch!({
+        type: "UPDATE_ITEM",
+        itemId: "drag-ref",
+        changes: {
+          extracted: {
+            colors: ["#111111", "#F5F5F5"],
+            fonts: ["Inter"],
+            tags: ["editorial", "minimal"],
+          },
+        } as Partial<ReferenceItem>,
+      });
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    const refAfterCancel = latestState.items.find((i) => i.id === "drag-ref") as ReferenceItem;
+    assert.equal(refAfterCancel.x, 400, "Escape cancel must snap dragged reference back to start x");
+    assert.equal(refAfterCancel.y, 20, "Escape cancel must snap dragged reference back to start y");
+    assert.deepEqual(
+      refAfterCancel.extracted?.tags,
+      ["editorial", "minimal"],
+      "Codex P2 #3: reference tags arriving during drag must survive Escape cancel",
+    );
+    assert.equal(canRedoState(latestState), true, "Codex P2 #4: Escape-cancelled drag must preserve pending Redo");
+
+    // Verify Redo actually reapplies the undone note move (100,0 -> 180,45)
+    await act(async () => {
+      redoBtn.click();
+    });
+    assert.equal((latestState.items[0] as NoteItem).x, 180, "Redo must reapply the undone note move x");
+    assert.equal((latestState.items[0] as NoteItem).y, 45, "Redo must reapply the undone note move y");
+
+    // 8. Undo again, then commit a REAL drag (with more tags arriving mid-drag):
+    //    Redo IS cleared on commit, and 1 Undo reverts the drag WITHOUT erasing the new tags.
+    await act(async () => {
+      undoBtn.click();
+    });
+    assert.equal(canRedoState(latestState), true);
+    await act(async () => {
+      refTarget.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 200, clientY: 200 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 260, clientY: 240 }));
+      latestDispatch!({
+        type: "UPDATE_ITEM",
+        itemId: "drag-ref",
+        changes: {
+          extracted: {
+            colors: ["#000000"],
+            fonts: ["Newsreader"],
+            tags: ["editorial", "minimal", "serif"],
+          },
+        } as Partial<ReferenceItem>,
+      });
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 290, clientY: 260 }));
+    });
+    const refAfterCommit = latestState.items.find((i) => i.id === "drag-ref") as ReferenceItem;
+    assert.equal(refAfterCommit.x, 490);
+    assert.equal(refAfterCommit.y, 80);
+    assert.equal(canRedoState(latestState), false, "committing a real drag must clear prior pending Redo");
+    assert.equal(canUndoState(latestState), true);
+    await act(async () => {
+      undoBtn.click();
+    });
+    const refAfterCommitUndo = latestState.items.find((i) => i.id === "drag-ref") as ReferenceItem;
+    assert.equal(refAfterCommitUndo.x, 400, "Undo of committed drag restores pre-drag x");
+    assert.equal(refAfterCommitUndo.y, 20, "Undo of committed drag restores pre-drag y");
+    assert.deepEqual(
+      refAfterCommitUndo.extracted?.tags,
+      ["editorial", "minimal", "serif"],
+      "Undo of committed drag must preserve mid-drag reference tags",
+    );
+
+    // 9. Multi-select drag: Escape preserves tags & pending Redo; drag-to-origin preserves Redo;
+    //    real multi-select drag commits 1 undo entry preserving tags.
+    await act(async () => {
+      latestDispatch!({ type: "SELECT_ITEM", itemId: "drag-note" });
+      latestDispatch!({ type: "SELECT_ITEM", itemId: "drag-ref", addToSelection: true });
+    });
+    assert.equal(canRedoState(latestState), true);
+    await act(async () => {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 50, clientY: 50 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 90, clientY: 80 }));
+      latestDispatch!({
+        type: "UPDATE_ITEM",
+        itemId: "drag-ref",
+        changes: {
+          extracted: {
+            colors: ["#222222"],
+            fonts: ["Newsreader"],
+            tags: ["multi-drag-tag"],
+          },
+        } as Partial<ReferenceItem>,
+      });
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    assert.equal((latestState.items.find((i) => i.id === "drag-note") as NoteItem).x, 100);
+    assert.equal((latestState.items.find((i) => i.id === "drag-ref") as ReferenceItem).x, 400);
+    assert.deepEqual(
+      (latestState.items.find((i) => i.id === "drag-ref") as ReferenceItem).extracted?.tags,
+      ["multi-drag-tag"],
+      "multi-select drag Escape must preserve mid-drag reference tags",
+    );
+    assert.equal(canRedoState(latestState), true, "multi-select drag Escape must preserve pending Redo");
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  } finally {
+    for (const [key, desc] of savedGlobals) {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete (globalThis as Record<string, unknown>)[key];
+      }
+    }
+    happyWindow.close();
+  }
+
+  // Verify UnifiedCanvasView defers drag history to commit (SET_ITEM_POSITIONS on cancel,
+  // COMMIT_ITEM_DRAG on end) and never pushes/reverts history snapshots inside useDrag.
+  const viewSrc = read("app/canvas-v1/components/UnifiedCanvasView.tsx");
+  const useDragBlock = viewSrc.match(/const dragHandlers = useDrag\(\{[\s\S]*?\n  \}\);/);
+  assert.ok(useDragBlock, "UnifiedCanvasView must define dragHandlers via useDrag");
+  assert.doesNotMatch(useDragBlock[0], /type:\s*"PUSH_HISTORY"/, "dragHandlers must not push history on drag start");
+  assert.doesNotMatch(useDragBlock[0], /type:\s*"REVERT_HISTORY_SESSION"/, "dragHandlers must not snapshot-revert on cancel");
+  assert.match(useDragBlock[0], /type:\s*"SET_ITEM_POSITIONS"/, "dragHandlers must restore only positions on cancel/multi-move");
+  assert.match(useDragBlock[0], /type:\s*"COMMIT_ITEM_DRAG"/, "dragHandlers must commit drag history only on drag end");
+
+  // Also verify REPARENT_TO_ARTBOARD with historyOrigin + dropPos preserves mid-drag tags on Undo
+  const board = makeArtboard("ab-drop", "site-drop", "desktop", []);
+  const looseFrame: FrameItem = {
+    id: "loose-frame",
+    kind: "frame",
+    x: 20,
+    y: 30,
+    width: 120,
+    height: 80,
+    zIndex: 2,
+    locked: false,
+    name: "Loose",
+    style: { display: "flex" },
+    children: [],
+  };
+  const tagRef: ReferenceItem = {
+    id: "ref-during-reparent",
+    kind: "reference",
+    x: 900,
+    y: 0,
+    width: 200,
+    height: 150,
+    zIndex: 1,
+    locked: false,
+    imageUrl: "https://example.com/r.png",
+  };
+  let reparentState = createInitialReducerState({
+    ...createEmptyCanvas(),
+    items: [board, looseFrame, tagRef],
+  });
+  reparentState = canvasReducer(reparentState, { type: "MOVE_ITEM", itemId: "loose-frame", x: 150, y: 120 });
+  reparentState = canvasReducer(reparentState, {
+    type: "UPDATE_ITEM",
+    itemId: "ref-during-reparent",
+    changes: { extracted: { colors: ["#123456"], fonts: [], tags: ["reparent-safe"] } } as Partial<ReferenceItem>,
+  });
+  reparentState = canvasReducer(reparentState, {
+    type: "REPARENT_TO_ARTBOARD",
+    itemId: "loose-frame",
+    artboardId: "ab-drop",
+    parentNodeId: "root",
+    index: -1,
+    historyOrigin: { x: 20, y: 30 },
+    dropPos: { x: 160, y: 130 },
+  });
+  assert.equal(reparentState.items.some((i) => i.id === "loose-frame"), false);
+  const undoneReparent = canvasReducer(reparentState, { type: "UNDO" });
+  const restoredFrame = undoneReparent.items.find((i) => i.id === "loose-frame") as FrameItem | undefined;
+  assert.ok(restoredFrame, "Undo after reparent restores loose frame");
+  assert.equal(restoredFrame.x, 20, "Undo after reparent restores pre-drag historyOrigin x");
+  assert.equal(restoredFrame.y, 30, "Undo after reparent restores pre-drag historyOrigin y");
+  assert.deepEqual(
+    (undoneReparent.items.find((i) => i.id === "ref-during-reparent") as ReferenceItem).extracted?.tags,
+    ["reparent-safe"],
+    "Undo after reparent preserves mid-drag reference tags",
+  );
+
+  console.log("  ok  P1-14b: useDrag threshold, position-only cancel (tags preserved), and deferred commit preserve Redo");
+}
+
+function testP1Bug14MasterEditHistoryAlignment() {
+  const makeMaster = (text: string, version = 1): ComponentMaster => ({
+    id: "comp-card",
+    name: "Card",
+    category: "cards",
+    source: "user",
+    version,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    tree: {
+      id: "m-root",
+      type: "frame",
+      name: "CardRoot",
+      style: { display: "flex", background: "#FFFFFF" },
+      children: [
+        {
+          id: "m-title",
+          type: "text",
+          name: "Title",
+          style: { foreground: "#111111" },
+          content: { text },
+        },
+      ],
+    },
+  });
+
+  const masterTitle = (state: ReturnType<typeof createInitialReducerState>) => {
+    const master = state.components.find((c) => c.id === "comp-card");
+    assert.ok(master, "master comp-card must exist");
+    return findDesignNodeById(master.tree, "m-title")?.content?.text;
+  };
+  const masterBg = (state: ReturnType<typeof createInitialReducerState>) => {
+    const master = state.components.find((c) => c.id === "comp-card");
+    assert.ok(master, "master comp-card must exist");
+    return master.tree.style.background;
+  };
+  const masterVersion = (state: ReturnType<typeof createInitialReducerState>) => {
+    const master = state.components.find((c) => c.id === "comp-card");
+    assert.ok(master, "master comp-card must exist");
+    return master.version;
+  };
+
+  // Start with one pre-session canvas edit on the history stack (cursor = 0)
+  let state = createInitialReducerState({
+    ...createEmptyCanvas(),
+    items: [makeNote("pre-note", 10)],
+    components: [makeMaster("Original")],
+  });
+  state = canvasReducer(state, { type: "PUSH_HISTORY", description: "Pre-session note move" });
+  state = canvasReducer(state, { type: "MOVE_ITEM", itemId: "pre-note", x: 60, y: 0 });
+  assert.equal(state.history.entries.length, 1);
+  assert.equal(state.history.cursor, 0);
+
+  // 1. ENTER_MASTER_EDIT records historyBoundaryIndex = 0 without pushing a phantom entry
+  state = canvasReducer(state, { type: "ENTER_MASTER_EDIT", masterId: "comp-card" });
+  assert.ok(state.masterEditSession);
+  assert.equal(state.masterEditSession.historyBoundaryIndex, 0);
+  assert.equal(state.history.entries.length, 1, "ENTER_MASTER_EDIT must not push a phantom history entry");
+
+  // Cannot undo past boundary while in master edit
+  const blockedUndo = canvasReducer(state, { type: "UNDO" });
+  assert.equal(blockedUndo, state, "UNDO inside master edit must not cross historyBoundaryIndex");
+
+  // 2. Intermediate edits + undo/redo inside master edit, then CANCEL_MASTER_EDIT rewinds cleanly
+  let cancelFlow = canvasReducer(state, { type: "PUSH_HISTORY", description: "Edit title 1" });
+  cancelFlow = canvasReducer(cancelFlow, {
+    type: "UPDATE_MASTER_NODE",
+    masterId: "comp-card",
+    nodeId: "m-title",
+    changes: { content: { text: "Draft 1" } },
+  });
+  cancelFlow = canvasReducer(cancelFlow, { type: "PUSH_HISTORY", description: "Edit title 2" });
+  cancelFlow = canvasReducer(cancelFlow, {
+    type: "UPDATE_MASTER_NODE",
+    masterId: "comp-card",
+    nodeId: "m-title",
+    changes: { content: { text: "Draft 2" } },
+  });
+  // Undo one step inside master edit (leaving Draft 2 in redo tail)
+  cancelFlow = canvasReducer(cancelFlow, { type: "UNDO" });
+  assert.equal(masterTitle(cancelFlow), "Draft 1", "in-session UNDO must work above boundary");
+  assert.equal(canRedoState(cancelFlow), true);
+
+  // Cancel must restore Original, drop ALL intermediate master entries (including redo tail), and leave pre-session history intact
+  cancelFlow = canvasReducer(cancelFlow, { type: "CANCEL_MASTER_EDIT" });
+  assert.equal(cancelFlow.masterEditSession, null);
+  assert.equal(masterTitle(cancelFlow), "Original");
+  assert.equal(masterVersion(cancelFlow), 1);
+  assert.equal(cancelFlow.history.entries.length, 1, "CANCEL_MASTER_EDIT must drop all intermediate master entries");
+  assert.equal(cancelFlow.history.cursor, 0);
+  assert.equal(canRedoState(cancelFlow), false, "CANCEL_MASTER_EDIT must not leave undone master edits in redo stack");
+
+  // Single Undo after cancel reverts the pre-session note move (no phantom no-op!)
+  const afterCancelUndo = canvasReducer(cancelFlow, { type: "UNDO" });
+  assert.equal((afterCancelUndo.items[0] as NoteItem).x, 10, "first Undo after cancel reverts pre-session edit");
+
+  // 3. COMMIT_MASTER_EDIT with multiple edits collapses to ONE undo entry with pre-edit snapshotTree
+  let commitFlow = canvasReducer(state, { type: "PUSH_HISTORY", description: "Edit title" });
+  commitFlow = canvasReducer(commitFlow, {
+    type: "UPDATE_MASTER_NODE",
+    masterId: "comp-card",
+    nodeId: "m-title",
+    changes: { content: { text: "Committed Title" } },
+  });
+  commitFlow = canvasReducer(commitFlow, { type: "PUSH_HISTORY", description: "Edit bg" });
+  commitFlow = canvasReducer(commitFlow, {
+    type: "UPDATE_MASTER_NODE_STYLE",
+    masterId: "comp-card",
+    nodeId: "m-root",
+    style: { background: "#111827" },
+  });
+  commitFlow = canvasReducer(commitFlow, { type: "COMMIT_MASTER_EDIT" });
+  assert.equal(commitFlow.masterEditSession, null);
+  assert.equal(masterTitle(commitFlow), "Committed Title");
+  assert.equal(masterBg(commitFlow), "#111827");
+  assert.equal(masterVersion(commitFlow), 2);
+  assert.equal(
+    commitFlow.history.entries.length,
+    2,
+    "COMMIT_MASTER_EDIT must collapse intermediate edits into 1 commit entry (pre-session + commit)",
+  );
+  assert.equal(commitFlow.history.cursor, 1);
+
+  // Single Undo reverts BOTH title and bg back to Original / #FFFFFF / v1 (no double-undo!)
+  const afterSingleUndo = canvasReducer(commitFlow, { type: "UNDO" });
+  assert.equal(masterTitle(afterSingleUndo), "Original", "single Undo must revert committed master title");
+  assert.equal(masterBg(afterSingleUndo), "#FFFFFF", "single Undo must revert committed master style");
+  assert.equal(masterVersion(afterSingleUndo), 1, "single Undo must revert committed master version");
+  assert.equal(afterSingleUndo.history.cursor, 0);
+
+  // Single Redo cleanly reapplies committed master edit
+  const afterSingleRedo = canvasReducer(afterSingleUndo, { type: "REDO" });
+  assert.equal(masterTitle(afterSingleRedo), "Committed Title", "single Redo must restore committed master title");
+  assert.equal(masterBg(afterSingleRedo), "#111827", "single Redo must restore committed master style");
+  assert.equal(masterVersion(afterSingleRedo), 2, "single Redo must restore committed master version");
+
+  // Second Undo from committed state reverts pre-session note move cleanly
+  const afterSecondUndo = canvasReducer(afterSingleUndo, { type: "UNDO" });
+  assert.equal((afterSecondUndo.items[0] as NoteItem).x, 10);
+
+  // 4. COMMIT_MASTER_EDIT with no net tree change (untouched or edited & undone) pushes 0 history entries
+  const noopCommit = canvasReducer(state, { type: "COMMIT_MASTER_EDIT" });
+  assert.equal(noopCommit.masterEditSession, null);
+  assert.equal(noopCommit.history.entries.length, 1, "no-op COMMIT_MASTER_EDIT must not push history");
+  assert.equal(masterVersion(noopCommit), 1, "no-op COMMIT_MASTER_EDIT must not bump version");
+
+  // 5. Empty initial history (cursor = -1) works cleanly for enter -> edit -> cancel and commit -> undo
+  let emptyStart = createInitialReducerState({
+    ...createEmptyCanvas(),
+    components: [makeMaster("Fresh")],
+  });
+  emptyStart = canvasReducer(emptyStart, { type: "ENTER_MASTER_EDIT", masterId: "comp-card" });
+  assert.equal(emptyStart.masterEditSession?.historyBoundaryIndex, -1);
+  let emptyCancel = canvasReducer(emptyStart, { type: "PUSH_HISTORY", description: "Edit fresh" });
+  emptyCancel = canvasReducer(emptyCancel, {
+    type: "UPDATE_MASTER_NODE",
+    masterId: "comp-card",
+    nodeId: "m-title",
+    changes: { content: { text: "Changed" } },
+  });
+  emptyCancel = canvasReducer(emptyCancel, { type: "CANCEL_MASTER_EDIT" });
+  assert.equal(emptyCancel.history.entries.length, 0);
+  assert.equal(emptyCancel.history.cursor, -1);
+  assert.equal(masterTitle(emptyCancel), "Fresh");
+
+  let emptyCommit = canvasReducer(emptyStart, {
+    type: "UPDATE_MASTER_NODE",
+    masterId: "comp-card",
+    nodeId: "m-title",
+    changes: { content: { text: "Saved" } },
+  });
+  emptyCommit = canvasReducer(emptyCommit, { type: "COMMIT_MASTER_EDIT" });
+  assert.equal(emptyCommit.history.entries.length, 1);
+  assert.equal(emptyCommit.history.cursor, 0);
+  const emptyCommitUndone = canvasReducer(emptyCommit, { type: "UNDO" });
+  assert.equal(masterTitle(emptyCommitUndone), "Fresh");
+  assert.equal(emptyCommitUndone.history.cursor, -1);
+
+  // 6. Full history stack (maxEntries cap) overflow during master edit keeps boundary aligned
+  let fullStack = createInitialReducerState({
+    ...createEmptyCanvas(),
+    items: [makeNote("cap-note", 0)],
+    components: [makeMaster("Capped")],
+  });
+  for (let i = 1; i <= 50; i += 1) {
+    fullStack = canvasReducer(fullStack, { type: "PUSH_HISTORY", description: `Step ${i}` });
+    fullStack = canvasReducer(fullStack, { type: "MOVE_ITEM", itemId: "cap-note", x: i, y: 0 });
+  }
+  assert.equal(fullStack.history.entries.length, 50);
+  assert.equal(fullStack.history.cursor, 49);
+
+  fullStack = canvasReducer(fullStack, { type: "ENTER_MASTER_EDIT", masterId: "comp-card" });
+  assert.equal(fullStack.masterEditSession?.historyBoundaryIndex, 49);
+  fullStack = canvasReducer(fullStack, { type: "PUSH_HISTORY", description: "Master step 1" });
+  fullStack = canvasReducer(fullStack, {
+    type: "UPDATE_MASTER_NODE",
+    masterId: "comp-card",
+    nodeId: "m-title",
+    changes: { content: { text: "Cap Edit 1" } },
+  });
+  assert.equal(
+    fullStack.masterEditSession?.historyBoundaryIndex,
+    48,
+    "historyBoundaryIndex must shift down when history overflows maxEntries during master edit",
+  );
+  // Undo inside master edit still works at cap!
+  const capInSessionUndo = canvasReducer(fullStack, { type: "UNDO" });
+  assert.equal(masterTitle(capInSessionUndo), "Capped");
+  assert.equal(capInSessionUndo.history.cursor, 48);
+  // Cannot undo past shifted boundary 48
+  assert.equal(canvasReducer(capInSessionUndo, { type: "UNDO" }), capInSessionUndo);
+
+  // Cancel restores the full pre-session 50-entry history stack without losing evicted outer entries
+  const capCancelled = canvasReducer(fullStack, { type: "CANCEL_MASTER_EDIT" });
+  assert.equal(capCancelled.history.entries.length, 50);
+  assert.equal(capCancelled.history.cursor, 49);
+  assert.equal(masterTitle(capCancelled), "Capped");
+
+  // 7. Codex P2 #4 (master-edit half): opening & closing/canceling master edit without committed
+  //    changes preserves pending outer Redo (both zero-edit and edited-then-reverted flows),
+  //    while committing a real master edit properly clears pending outer Redo.
+  let pendingRedoBase = createInitialReducerState({
+    ...createEmptyCanvas(),
+    items: [makeNote("redo-note", 10)],
+    components: [makeMaster("SavedMaster")],
+  });
+  pendingRedoBase = canvasReducer(pendingRedoBase, { type: "PUSH_HISTORY", description: "Move note" });
+  pendingRedoBase = canvasReducer(pendingRedoBase, { type: "MOVE_ITEM", itemId: "redo-note", x: 220, y: 35 });
+  pendingRedoBase = canvasReducer(pendingRedoBase, { type: "UNDO" });
+  assert.equal((pendingRedoBase.items[0] as NoteItem).x, 10);
+  assert.equal(canUndoState(pendingRedoBase), false);
+  assert.equal(canRedoState(pendingRedoBase), true, "baseline must have pending Redo after undoing a move");
+
+  // 7a. Open master edit: while open with 0 edits, REDO must NOT redo the outer note move
+  const openedMaster = canvasReducer(pendingRedoBase, { type: "ENTER_MASTER_EDIT", masterId: "comp-card" });
+  assert.equal(canUndoState(openedMaster), false);
+  assert.equal(canRedoState(openedMaster), false, "in-session Redo must not expose outer canvas Redo");
+  assert.equal(canvasReducer(openedMaster, { type: "REDO" }), openedMaster);
+
+  // 7b. Close master edit with 0 edits via CANCEL_MASTER_EDIT -> pending Redo preserved & reapplies move
+  const zeroEditCancel = canvasReducer(openedMaster, { type: "CANCEL_MASTER_EDIT" });
+  assert.equal(canRedoState(zeroEditCancel), true, "zero-edit CANCEL_MASTER_EDIT must preserve pending Redo");
+  const redoAfterZeroCancel = canvasReducer(zeroEditCancel, { type: "REDO" });
+  assert.equal((redoAfterZeroCancel.items[0] as NoteItem).x, 220, "Redo after zero-edit cancel reapplies undone move");
+
+  // 7c. Close master edit with 0 edits via COMMIT_MASTER_EDIT -> pending Redo preserved & reapplies move
+  const zeroEditCommit = canvasReducer(openedMaster, { type: "COMMIT_MASTER_EDIT" });
+  assert.equal(canRedoState(zeroEditCommit), true, "zero-edit COMMIT_MASTER_EDIT must preserve pending Redo");
+  const redoAfterZeroCommit = canvasReducer(zeroEditCommit, { type: "REDO" });
+  assert.equal((redoAfterZeroCommit.items[0] as NoteItem).x, 220, "Redo after zero-edit commit reapplies undone move");
+
+  // 7d. Make master edits, then CANCEL_MASTER_EDIT -> pending Redo preserved & reapplies move
+  let editedThenCancel = canvasReducer(openedMaster, { type: "PUSH_HISTORY", description: "Draft edit" });
+  editedThenCancel = canvasReducer(editedThenCancel, {
+    type: "UPDATE_MASTER_NODE",
+    masterId: "comp-card",
+    nodeId: "m-title",
+    changes: { content: { text: "Temp Draft" } },
+  });
+  editedThenCancel = canvasReducer(editedThenCancel, { type: "CANCEL_MASTER_EDIT" });
+  assert.equal(masterTitle(editedThenCancel), "SavedMaster");
+  assert.equal(canRedoState(editedThenCancel), true, "edited CANCEL_MASTER_EDIT must preserve pending Redo");
+  const redoAfterEditedCancel = canvasReducer(editedThenCancel, { type: "REDO" });
+  assert.equal((redoAfterEditedCancel.items[0] as NoteItem).x, 220);
+
+  // 7e. Make master edits, undo them in-session back to original, then COMMIT_MASTER_EDIT -> pending Redo preserved
+  let editedThenRevertedCommit = canvasReducer(openedMaster, { type: "PUSH_HISTORY", description: "Draft edit" });
+  editedThenRevertedCommit = canvasReducer(editedThenRevertedCommit, {
+    type: "UPDATE_MASTER_NODE",
+    masterId: "comp-card",
+    nodeId: "m-title",
+    changes: { content: { text: "Temp Draft" } },
+  });
+  editedThenRevertedCommit = canvasReducer(editedThenRevertedCommit, { type: "UNDO" });
+  assert.equal(masterTitle(editedThenRevertedCommit), "SavedMaster");
+  editedThenRevertedCommit = canvasReducer(editedThenRevertedCommit, { type: "COMMIT_MASTER_EDIT" });
+  assert.equal(masterVersion(editedThenRevertedCommit), 1);
+  assert.equal(canRedoState(editedThenRevertedCommit), true, "reverted no-op COMMIT_MASTER_EDIT must preserve pending Redo");
+  const redoAfterRevertedCommit = canvasReducer(editedThenRevertedCommit, { type: "REDO" });
+  assert.equal((redoAfterRevertedCommit.items[0] as NoteItem).x, 220);
+
+  // 7f. Make a REAL master edit and COMMIT_MASTER_EDIT -> pending Redo IS cleared, 1 Undo reverts commit
+  let realMasterCommit = canvasReducer(openedMaster, { type: "PUSH_HISTORY", description: "Real edit" });
+  realMasterCommit = canvasReducer(realMasterCommit, {
+    type: "UPDATE_MASTER_NODE",
+    masterId: "comp-card",
+    nodeId: "m-title",
+    changes: { content: { text: "Committed Master" } },
+  });
+  realMasterCommit = canvasReducer(realMasterCommit, { type: "COMMIT_MASTER_EDIT" });
+  assert.equal(masterTitle(realMasterCommit), "Committed Master");
+  assert.equal(masterVersion(realMasterCommit), 2);
+  assert.equal(canRedoState(realMasterCommit), false, "committing a real master edit must clear prior pending Redo");
+  assert.equal(canUndoState(realMasterCommit), true);
+  const undoRealMaster = canvasReducer(realMasterCommit, { type: "UNDO" });
+  assert.equal(masterTitle(undoRealMaster), "SavedMaster", "1 Undo reverts committed master edit");
+  assert.equal(masterVersion(undoRealMaster), 1);
+  assert.equal(canUndoState(undoRealMaster), false);
+
+  console.log("  ok  P1-14c: Master edit history boundary, cancel rewind, commit single-undo, cap overflow, and Redo preservation aligned");
+}
+
+async function main() {
   console.log("Running canvas-interaction-fixes-proof (PR 2 Wave A1)...");
   testU01ZeroReserializationOnPanZoomSelection();
   testB08EmptyCanvasPersistenceAndPagehideFlush();
@@ -826,7 +1654,13 @@ function main() {
   testKeyboardReorderOnFrameItemPushesNoHistory();
   testU08ImeSafeTextEditingAndStableEffect();
   testB18RestyleDoesNotPollutePromptBox();
-  console.log("proof:canvas-interaction-fixes passed (14/14)");
+  testP1Bug14LoadStateResetsHistory();
+  await testP1Bug14UseDragThresholdAndCancelNoNoopHistory();
+  testP1Bug14MasterEditHistoryAlignment();
+  console.log("proof:canvas-interaction-fixes passed (17/17)");
 }
 
-main();
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

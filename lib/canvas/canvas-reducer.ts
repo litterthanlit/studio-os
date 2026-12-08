@@ -145,6 +145,18 @@ export type CanvasAction =
   | { type: "UPDATE_ITEM"; itemId: string; changes: Partial<CanvasItem> }
   | { type: "MOVE_ITEM"; itemId: string; x: number; y: number }
   | { type: "MOVE_ITEMS"; itemIds: string[]; dx: number; dy: number }
+  | {
+      type: "SET_ITEM_POSITIONS";
+      positions: Array<{ itemId: string; x: number; y: number }>;
+    }
+  | {
+      type: "COMMIT_ITEM_DRAG";
+      description?: string;
+      /** Pre-drag coordinates recorded at drag start (before any movement). */
+      startPositions: Array<{ itemId: string; x: number; y: number }>;
+      /** Final coordinates on pointer-up. */
+      finalPositions: Array<{ itemId: string; x: number; y: number }>;
+    }
   | { type: "REORDER_ITEM"; itemId: string; newZIndex: number }
 
   // Artboard node editing
@@ -308,7 +320,18 @@ export type CanvasAction =
     }
   | { type: "ADD_ARTBOARD"; x: number; y: number; breakpoint: Breakpoint; name?: string; siteId?: string }
   | { type: "CONVERT_TO_ARTBOARD"; itemId: string; breakpoint: Breakpoint }
-  | { type: "REPARENT_TO_ARTBOARD"; itemId: string; artboardId: string; parentNodeId: string; index: number; skipHistory?: boolean }
+  | {
+      type: "REPARENT_TO_ARTBOARD";
+      itemId: string;
+      artboardId: string;
+      parentNodeId: string;
+      index: number;
+      skipHistory?: boolean;
+      /** Pre-drag canvas position of `itemId` so the Undo snapshot restores it to where the drag began. */
+      historyOrigin?: { x: number; y: number };
+      /** Final canvas-world drop coordinates for `itemId`. */
+      dropPos?: { x: number; y: number };
+    }
   | { type: "REPARENT_TO_CANVAS"; artboardId: string; nodeId: string }
 
   // Persistence
@@ -398,9 +421,57 @@ export type CanvasAction =
 
 // ─── Reducer State (extends UnifiedCanvasState with in-memory history) ───────
 
-export type CanvasReducerState = UnifiedCanvasState & {
-  history: HistoryStack;
+export type CanvasHistoryStack = HistoryStack & {
+  /**
+   * Full pre-session history saved while editing a component master so canceling
+   * or committing with no net changes restores the outer undo/redo stack intact.
+   * Stored inside `history` so `extractCanvasState` automatically excludes it from persistence.
+   */
+  masterEditSavedHistory?: HistoryStack | null;
 };
+
+export type CanvasReducerState = UnifiedCanvasState & {
+  history: CanvasHistoryStack;
+};
+
+function snapshotHistoryForMasterEdit(history: CanvasHistoryStack): {
+  savedHistory: HistoryStack;
+  inSessionHistory: CanvasHistoryStack;
+} {
+  const { masterEditSavedHistory: _ignored, ...preSession } = history;
+  void _ignored;
+  const savedHistory: HistoryStack = {
+    ...preSession,
+    entries: [...preSession.entries],
+  };
+  const boundaryEnd = Math.max(0, preSession.cursor + 1);
+  const inSessionHistory: CanvasHistoryStack = {
+    ...preSession,
+    entries: preSession.entries.slice(0, boundaryEnd),
+    masterEditSavedHistory: savedHistory,
+  };
+  return { savedHistory, inSessionHistory };
+}
+
+function restoreHistoryFromMasterEdit(
+  history: CanvasHistoryStack,
+  boundaryIndex: number,
+): HistoryStack {
+  if (history.masterEditSavedHistory) {
+    return {
+      ...history.masterEditSavedHistory,
+      entries: [...history.masterEditSavedHistory.entries],
+    };
+  }
+  const { masterEditSavedHistory: _ignored, ...clean } = history;
+  void _ignored;
+  const boundaryEnd = Math.max(0, boundaryIndex + 1);
+  return {
+    ...clean,
+    entries: clean.entries.slice(0, boundaryEnd),
+    cursor: Math.min(clean.cursor, boundaryIndex),
+  };
+}
 
 export function createInitialReducerState(canvas: UnifiedCanvasState): CanvasReducerState {
   return {
@@ -1658,6 +1729,106 @@ function canvasReducerInner(
       };
     }
 
+    case "SET_ITEM_POSITIONS": {
+      if (action.positions.length === 0) return state;
+      const posById = new Map<string, { x: number; y: number }>();
+      for (const pos of action.positions) {
+        posById.set(pos.itemId, { x: pos.x, y: pos.y });
+      }
+      let changed = false;
+      const nextItems = state.items.map((item) => {
+        const pos = posById.get(item.id);
+        if (!pos) return item;
+        if (item.x === pos.x && item.y === pos.y) return item;
+        changed = true;
+        return { ...item, x: pos.x, y: pos.y };
+      });
+      if (!changed) return state;
+      return {
+        ...state,
+        items: nextItems,
+        updatedAt: now(),
+      };
+    }
+
+    case "COMMIT_ITEM_DRAG": {
+      if (action.startPositions.length === 0 && action.finalPositions.length === 0) {
+        return state;
+      }
+      const startById = new Map<string, { x: number; y: number }>();
+      for (const pos of action.startPositions) {
+        startById.set(pos.itemId, { x: pos.x, y: pos.y });
+      }
+      const finalById = new Map<string, { x: number; y: number }>();
+      for (const pos of action.finalPositions) {
+        finalById.set(pos.itemId, { x: pos.x, y: pos.y });
+      }
+
+      let hasNetChange = false;
+      let needsPositionUpdate = false;
+      for (const item of state.items) {
+        const start = startById.get(item.id);
+        const finalPos = finalById.get(item.id);
+        if (finalPos && (item.x !== finalPos.x || item.y !== finalPos.y)) {
+          needsPositionUpdate = true;
+        }
+        if (start) {
+          const targetX = finalPos ? finalPos.x : item.x;
+          const targetY = finalPos ? finalPos.y : item.y;
+          if (targetX !== start.x || targetY !== start.y) {
+            hasNetChange = true;
+          }
+        }
+      }
+
+      if (!hasNetChange) {
+        // Drag ended back at the starting position: snap coordinates without mutating history
+        // so any pending Redo entries remain intact.
+        if (!needsPositionUpdate) return state;
+        return {
+          ...state,
+          items: state.items.map((item) => {
+            const finalPos = finalById.get(item.id);
+            if (!finalPos || (item.x === finalPos.x && item.y === finalPos.y)) return item;
+            return { ...item, x: finalPos.x, y: finalPos.y };
+          }),
+          updatedAt: now(),
+        };
+      }
+
+      // Build the pre-drag snapshot from CURRENT state.items (preserving unrelated concurrent
+      // updates such as arriving reference tags) with ONLY the dragged items at their start coords.
+      const itemsBefore = state.items.map((item) => {
+        const start = startById.get(item.id);
+        if (!start || (item.x === start.x && item.y === start.y)) return item;
+        return { ...item, x: start.x, y: start.y };
+      });
+      const itemsAfter = needsPositionUpdate
+        ? state.items.map((item) => {
+            const finalPos = finalById.get(item.id);
+            if (!finalPos || (item.x === finalPos.x && item.y === finalPos.y)) return item;
+            return { ...item, x: finalPos.x, y: finalPos.y };
+          })
+        : state.items;
+
+      const historyAfterDrag = pushHistory(
+        state.history,
+        action.description ?? "Moved item",
+        itemsBefore,
+        state.selection,
+        state.components,
+        undefined,
+        state.variables,
+      );
+
+      return {
+        ...state,
+        items: itemsAfter,
+        history: historyAfterDrag,
+        updatedAt: now(),
+      };
+    }
+
     case "REORDER_ITEM": {
       return {
         ...state,
@@ -1877,7 +2048,7 @@ function canvasReducerInner(
     }
 
     case "REPARENT_TO_ARTBOARD": {
-      const { itemId, artboardId, parentNodeId, index, skipHistory } = action;
+      const { itemId, artboardId, parentNodeId, index, skipHistory, historyOrigin, dropPos } = action;
       if (itemId === artboardId) return state;
 
       const sourceItem = state.items.find((i) => i.id === itemId);
@@ -1886,10 +2057,30 @@ function canvasReducerInner(
       const target = state.items.find((i) => i.id === artboardId);
       if (!target || (target.kind !== "artboard" && target.kind !== "frame")) return state;
 
+      // Insert node into target tree (validate tree before recording history)
+      const tree = getNodeTree(target);
+      if (!tree) return state;
+
+      const itemsBeforeReparent = historyOrigin
+        ? state.items.map((item) =>
+            item.id === itemId ? { ...item, x: historyOrigin.x, y: historyOrigin.y } : item,
+          )
+        : state.items;
+
       const historyAfterReparent = skipHistory
         ? state.history
-        : pushStateHistory(state, `Moved ${sourceItem.name} into ${target.name}`);
+        : pushHistory(
+            state.history,
+            `Moved ${sourceItem.name} into ${target.name}`,
+            itemsBeforeReparent,
+            state.selection,
+            state.components,
+            undefined,
+            state.variables,
+          );
 
+      const effectiveX = dropPos ? dropPos.x : sourceItem.x;
+      const effectiveY = dropPos ? dropPos.y : sourceItem.y;
       const node = canvasItemToDesignNode(sourceItem as FrameItem | TextItem);
 
       if (target.kind === "artboard") {
@@ -1897,8 +2088,8 @@ function canvasReducerInner(
         node.style = {
           ...node.style,
           position: "absolute",
-          x: Math.round(sourceItem.x - target.x),
-          y: Math.round(sourceItem.y - target.y),
+          x: Math.round(effectiveX - target.x),
+          y: Math.round(effectiveY - target.y),
         };
       } else {
         // Frame target: preserve stack placement unless absolute layout is used
@@ -1907,8 +2098,8 @@ function canvasReducerInner(
           node.style = {
             ...node.style,
             position: "absolute",
-            x: Math.round(sourceItem.x - target.x),
-            y: Math.round(sourceItem.y - target.y),
+            x: Math.round(effectiveX - target.x),
+            y: Math.round(effectiveY - target.y),
           };
         } else {
           const nextStyle = { ...node.style };
@@ -1917,10 +2108,6 @@ function canvasReducerInner(
           node.style = nextStyle;
         }
       }
-
-      // Insert node into target tree
-      const tree = getNodeTree(target);
-      if (!tree) return state;
 
       const resolvedParentId = parentNodeId || tree.id;
       const insertIntoTree = (root: DesignNode, targetId: string, child: DesignNode, idx: number): DesignNode => {
@@ -3531,7 +3718,24 @@ function canvasReducerInner(
 
     case "PUSH_HISTORY": {
       const history = pushStateHistory(state, action.description, action.coalesceKey);
-      return history === state.history ? state : { ...state, history };
+      if (history === state.history) return state;
+      if (!state.masterEditSession) {
+        return { ...state, history };
+      }
+      // Keep masterEditSession.historyBoundaryIndex aligned if pushing evicted oldest entries.
+      const truncatedLen = state.history.cursor + 1;
+      const overflow = Math.max(0, truncatedLen + 1 - state.history.maxEntries);
+      if (overflow === 0) {
+        return { ...state, history };
+      }
+      return {
+        ...state,
+        history,
+        masterEditSession: {
+          ...state.masterEditSession,
+          historyBoundaryIndex: Math.max(-1, state.masterEditSession.historyBoundaryIndex - overflow),
+        },
+      };
     }
 
     case "UNDO": {
@@ -4220,23 +4424,24 @@ function canvasReducerInner(
 
     case "PROMOTE_BUILTIN_TO_USER": {
       const { itemId, instanceNodeId } = action;
-      const stateWithHistory = pushHistoryHelper(state, "Create editable copy");
 
-      // Find the artboard and instance node
-      const artboard = stateWithHistory.items.find(
+      // Validate targets before pushing history so invalid calls never leave a no-op entry
+      const artboard = state.items.find(
         (item): item is ArtboardItem =>
           item.kind === "artboard" && item.id === itemId
       );
-      if (!artboard) return stateWithHistory;
+      if (!artboard) return state;
 
       const instanceNode = findDesignNodeById(
         artboard.pageTree as DesignNode,
         instanceNodeId
       );
-      if (!instanceNode?.componentRef) return stateWithHistory;
+      if (!instanceNode?.componentRef) return state;
 
-      const builtinMaster = findMaster(stateWithHistory.components, instanceNode.componentRef.masterId);
-      if (!builtinMaster) return stateWithHistory;
+      const builtinMaster = findMaster(state.components, instanceNode.componentRef.masterId);
+      if (!builtinMaster) return state;
+
+      const stateWithHistory = pushHistoryHelper(state, "Create editable copy");
 
       // Clone the built-in master tree with new IDs
       const { tree: userTree, idMap } = cloneDesignNodeWithIdMap(
@@ -4302,11 +4507,13 @@ function canvasReducerInner(
 
       // Add user master to components and enter master edit mode
       const updatedComponents = [...stateWithHistory.components, userMaster];
+      const { inSessionHistory } = snapshotHistoryForMasterEdit(stateWithHistory.history);
 
       return {
         ...stateWithHistory,
         items: updatedItems,
         components: updatedComponents,
+        history: inSessionHistory,
         masterEditSession: {
           masterId: userMasterId,
           snapshotTree: JSON.parse(JSON.stringify(userTree)),
@@ -4331,14 +4538,17 @@ function canvasReducerInner(
       const master = state.components.find((c) => c.id === masterId);
       if (!master) return state;
 
-      const stateWithHistory = pushHistoryHelper(state, "Enter master edit");
+      // Save the full pre-session history (including any pending Redo tail) and isolate
+      // in-session undo/redo so opening & closing master edit without changes preserves Redo.
+      const { inSessionHistory } = snapshotHistoryForMasterEdit(state.history);
 
       return {
-        ...stateWithHistory,
+        ...state,
+        history: inSessionHistory,
         masterEditSession: {
           masterId,
           snapshotTree: JSON.parse(JSON.stringify(master.tree)),
-          historyBoundaryIndex: stateWithHistory.history.cursor,
+          historyBoundaryIndex: state.history.cursor,
           dirty: false,
           returnTo: returnToArg ?? null,
         },
@@ -4385,29 +4595,61 @@ function canvasReducerInner(
     case "COMMIT_MASTER_EDIT": {
       if (!state.masterEditSession) return state;
       const session = state.masterEditSession;
-      const stateWithHistory = pushHistoryHelper(state, "Commit master edit");
+      const savedHistory = restoreHistoryFromMasterEdit(state.history, session.historyBoundaryIndex);
 
-      const updatedComponents = stateWithHistory.components.map((c) => {
+      const currentMaster = state.components.find((c) => c.id === session.masterId);
+      const hasTreeChange = Boolean(
+        currentMaster &&
+          stableSerialize(currentMaster.tree) !== stableSerialize(session.snapshotTree),
+      );
+      const committedSelection = session.returnTo
+        ? selectionAfterMasterEdit(state, session.returnTo)
+        : state.selection;
+
+      if (!hasTreeChange) {
+        return {
+          ...state,
+          activeInteractionState: "default",
+          history: savedHistory,
+          masterEditSession: null,
+          selection: committedSelection,
+        };
+      }
+
+      // Snapshot the pre-edit master tree onto the saved pre-session history stack so a single Undo
+      // cleanly reverts the committed master edit, and pending outer Redo is cleared only now that
+      // a real edit committed.
+      const componentsBeforeCommit = state.components.map((c) =>
+        c.id === session.masterId ? { ...c, tree: session.snapshotTree } : c
+      );
+      const historyAfterCommit = pushHistory(
+        savedHistory,
+        "Commit master edit",
+        state.items,
+        committedSelection,
+        componentsBeforeCommit,
+        undefined,
+        state.variables,
+      );
+
+      const timestamp = now();
+      const updatedComponents = state.components.map((c) => {
         if (c.id !== session.masterId) return c;
         return {
           ...c,
           version: c.version + 1,
-          updatedAt: now(),
+          updatedAt: timestamp,
         };
       });
 
-      const nextState: CanvasReducerState = {
-        ...stateWithHistory,
+      return {
+        ...state,
         activeInteractionState: "default",
         components: updatedComponents,
+        history: historyAfterCommit,
         masterEditSession: null,
-      };
-
-      return {
-        ...nextState,
-        selection: session.returnTo
-          ? selectionAfterMasterEdit(nextState, session.returnTo)
-          : nextState.selection,
+        selection: committedSelection,
+        updatedAt: timestamp,
       };
     }
 
@@ -4420,18 +4662,15 @@ function canvasReducerInner(
         return { ...c, tree: snapshotTree };
       });
 
-      // Rewind history to boundary
-      const rewoundHistory: HistoryStack = {
-        ...state.history,
-        entries: state.history.entries.slice(0, historyBoundaryIndex + 1),
-        cursor: Math.min(state.history.cursor, historyBoundaryIndex),
-      };
+      // Restore the exact pre-session history stack (including any pending outer Redo entries)
+      // while discarding all intermediate in-session master edits.
+      const restoredHistory = restoreHistoryFromMasterEdit(state.history, historyBoundaryIndex);
 
       const nextState: CanvasReducerState = {
         ...state,
         activeInteractionState: "default",
         components: restoredComponents,
-        history: rewoundHistory,
+        history: restoredHistory,
         masterEditSession: null,
       };
 
@@ -4486,7 +4725,7 @@ function canvasReducerInner(
           selectedNodeIds: action.state.selection.selectedNodeIds ?? [],
         },
         aiPreview: null, // Never restore transient AI preview state
-        history: state.history, // Preserve in-memory history stack across loads
+        history: createHistoryStack(50), // Reset history on load so Undo cannot revert to pre-load/pre-remote state
         masterEditSession: null, // Never restore transient master edit state
         variantPreview: null, // Never restore transient variant preview state
       };
@@ -4510,6 +4749,12 @@ function canvasReducerInner(
         untouchedByRemote(variantItemId) &&
         action.state.items.some((item) => item.id === variantItemId);
       const nextState = action.rebase ? keepLocalViewState(action.state, state) : action.state;
+      const nextHistory: CanvasHistoryStack = action.rebase
+        ? rebaseHistoryStack(state.history, action.rebase)
+        : createHistoryStack(50);
+      if ("masterEditSavedHistory" in nextHistory) {
+        delete nextHistory.masterEditSavedHistory;
+      }
       return {
         ...nextState,
         activeInteractionState: action.rebase
@@ -4520,7 +4765,7 @@ function canvasReducerInner(
           selectedNodeIds: nextState.selection.selectedNodeIds ?? [],
         },
         aiPreview: null,
-        history: action.rebase ? rebaseHistoryStack(state.history, action.rebase) : createHistoryStack(50),
+        history: nextHistory,
         masterEditSession: null,
         variantPreview: keepVariantPreview ? state.variantPreview : null,
       };
@@ -5069,6 +5314,9 @@ function canvasReducerInner(
 // ─── Derived Queries ─────────────────────────────────────────────────────────
 
 export function canUndoState(state: CanvasReducerState): boolean {
+  if (state.masterEditSession) {
+    return state.history.cursor > state.masterEditSession.historyBoundaryIndex;
+  }
   return historyCanUndo(state.history);
 }
 

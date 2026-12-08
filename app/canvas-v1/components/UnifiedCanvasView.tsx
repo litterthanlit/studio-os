@@ -899,42 +899,69 @@ export function UnifiedCanvasView({
     itemsRef.current = items;
   }, [items]);
 
-  // Multi-select drag tracking (dispatches MOVE_ITEMS so attached sketches never double-move)
-  const dragMultiIdsRef = React.useRef<string[] | null>(null);
-  const lastDragPosRef = React.useRef<{ x: number; y: number } | null>(null);
+  // Drag position tracking: do NOT push history on drag start so canceling or returning
+  // to the starting position preserves unrelated concurrent updates (e.g. async reference
+  // tags) and any pending Redo stack until a net move actually commits.
+  const dragIsMultiRef = React.useRef(false);
+  const dragAnchorStartRef = React.useRef<{ x: number; y: number } | null>(null);
+  const dragStartPositionsRef = React.useRef<Array<{ itemId: string; x: number; y: number }> | null>(null);
 
   // Auto-extract colors/fonts/tags from references
   const { isAnalyzing } = useReferenceExtractor(items, dispatch);
 
   const dragHandlers = useDrag({
     zoom: viewport.zoom,
+    onClick: (itemId, e) => {
+      if (!e.shiftKey && !state.selection.selectedItemIds.includes(itemId)) {
+        dispatch({ type: "SELECT_ITEM", itemId });
+      }
+    },
     onDragStart: (itemId, startPos) => {
       setDraggingId(itemId);
       setDropTargetArtboardId(null);
-      // FIX: Push history BEFORE the drag starts so undo restores the pre-drag position.
-      // Previously this was in onDragEnd which captured the already-moved state.
-      dispatch({ type: "PUSH_HISTORY", description: "Moved item" });
+      dragAnchorStartRef.current = startPos;
       if (
         state.selection.selectedItemIds.includes(itemId) &&
         state.selection.selectedItemIds.length > 1
       ) {
-        dragMultiIdsRef.current = [...state.selection.selectedItemIds];
-        lastDragPosRef.current = startPos;
+        const selectedSet = new Set(state.selection.selectedItemIds);
+        const unlockedIds = new Set(
+          itemsRef.current
+            .filter((item) => selectedSet.has(item.id) && !item.locked)
+            .map((item) => item.id),
+        );
+        const movable = itemsRef.current.filter(
+          (item) =>
+            unlockedIds.has(item.id) &&
+            !(item.kind === "sketch" && item.targetItemId && unlockedIds.has(item.targetItemId)),
+        );
+        dragIsMultiRef.current = true;
+        dragStartPositionsRef.current = movable.map((item) => ({
+          itemId: item.id,
+          x: item.x,
+          y: item.y,
+        }));
       } else {
-        dragMultiIdsRef.current = null;
-        lastDragPosRef.current = null;
+        dragIsMultiRef.current = false;
+        dragStartPositionsRef.current = [{ itemId, x: startPos.x, y: startPos.y }];
         if (!state.selection.selectedItemIds.includes(itemId)) {
           dispatch({ type: "SELECT_ITEM", itemId });
         }
       }
     },
     onDragMove: (itemId, newPos) => {
-      if (dragMultiIdsRef.current && lastDragPosRef.current) {
-        const dx = newPos.x - lastDragPosRef.current.x;
-        const dy = newPos.y - lastDragPosRef.current.y;
-        lastDragPosRef.current = newPos;
-        if (dx !== 0 || dy !== 0) {
-          dispatch({ type: "MOVE_ITEMS", itemIds: dragMultiIdsRef.current, dx, dy });
+      if (dragIsMultiRef.current && dragStartPositionsRef.current && dragAnchorStartRef.current) {
+        const dx = newPos.x - dragAnchorStartRef.current.x;
+        const dy = newPos.y - dragAnchorStartRef.current.y;
+        if (dragStartPositionsRef.current.length > 0) {
+          dispatch({
+            type: "SET_ITEM_POSITIONS",
+            positions: dragStartPositionsRef.current.map((pos) => ({
+              itemId: pos.itemId,
+              x: pos.x + dx,
+              y: pos.y + dy,
+            })),
+          });
         }
         setDropTargetArtboardId(null);
         return;
@@ -970,27 +997,50 @@ export function UnifiedCanvasView({
         setDropTargetArtboardId(null);
       }
     },
-    onDragCancel: () => {
-      dragMultiIdsRef.current = null;
-      lastDragPosRef.current = null;
+    onDragCancel: (itemId, originalPos) => {
+      const startPositions = dragStartPositionsRef.current;
+      dragIsMultiRef.current = false;
+      dragAnchorStartRef.current = null;
+      dragStartPositionsRef.current = null;
       setDropTargetArtboardId(null);
       setDraggingId(null);
+      // Restore ONLY the dragged items' starting coordinates so concurrent canvas updates
+      // (such as async reference tags arriving mid-drag) and pending Redo survive.
+      if (startPositions && startPositions.length > 0) {
+        dispatch({ type: "SET_ITEM_POSITIONS", positions: startPositions });
+      } else {
+        dispatch({ type: "MOVE_ITEM", itemId, x: originalPos.x, y: originalPos.y });
+      }
     },
     onDragEnd: (itemId, finalPos) => {
-      if (dragMultiIdsRef.current && lastDragPosRef.current) {
-        const dx = finalPos.x - lastDragPosRef.current.x;
-        const dy = finalPos.y - lastDragPosRef.current.y;
-        if (dx !== 0 || dy !== 0) {
-          dispatch({ type: "MOVE_ITEMS", itemIds: dragMultiIdsRef.current, dx, dy });
-        }
-        dragMultiIdsRef.current = null;
-        lastDragPosRef.current = null;
+      const isMulti = dragIsMultiRef.current;
+      const startPositions = dragStartPositionsRef.current;
+      const anchorStart = dragAnchorStartRef.current;
+      dragIsMultiRef.current = false;
+      dragAnchorStartRef.current = null;
+      dragStartPositionsRef.current = null;
+
+      if (isMulti && startPositions && anchorStart) {
+        const dx = finalPos.x - anchorStart.x;
+        const dy = finalPos.y - anchorStart.y;
+        const finalPositions = startPositions.map((pos) => ({
+          itemId: pos.itemId,
+          x: pos.x + dx,
+          y: pos.y + dy,
+        }));
+        dispatch({
+          type: "COMMIT_ITEM_DRAG",
+          description: "Moved items",
+          startPositions,
+          finalPositions,
+        });
         setDropTargetArtboardId(null);
         setDraggingId(null);
         return;
       }
 
       const dropTarget = dropTargetArtboardIdRef.current;
+      const startPos = startPositions?.[0] ?? (anchorStart ? { itemId, ...anchorStart } : null);
 
       if (dropTarget) {
         const draggedItem = itemsRef.current.find((i) => i.id === itemId);
@@ -1011,7 +1061,8 @@ export function UnifiedCanvasView({
               artboardId: dropTarget,
               parentNodeId: tree.id,
               index: -1, // append
-              skipHistory: true,
+              ...(startPos ? { historyOrigin: { x: startPos.x, y: startPos.y } } : {}),
+              dropPos: finalPos,
             });
             setDropTargetArtboardId(null);
             setDraggingId(null);
@@ -1020,7 +1071,12 @@ export function UnifiedCanvasView({
         }
       }
 
-      dispatch({ type: "MOVE_ITEM", itemId, x: finalPos.x, y: finalPos.y });
+      dispatch({
+        type: "COMMIT_ITEM_DRAG",
+        description: "Moved item",
+        startPositions: [startPos ?? { itemId, x: finalPos.x, y: finalPos.y }],
+        finalPositions: [{ itemId, x: finalPos.x, y: finalPos.y }],
+      });
       setDropTargetArtboardId(null);
       setDraggingId(null);
     },

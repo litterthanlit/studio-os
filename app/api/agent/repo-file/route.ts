@@ -90,8 +90,8 @@ export async function POST(req: NextRequest) {
     }
 
     const ownerId =
-      snapshot && typeof (snapshot as { ownerId?: unknown }).ownerId === "string"
-        ? (snapshot as { ownerId: string }).ownerId
+      typeof snapshot?.ownerId === "string" && snapshot.ownerId
+        ? snapshot.ownerId
         : auth.actingUserId ?? null;
 
     const token = await resolveReadOnlyRepoTokenForProject({

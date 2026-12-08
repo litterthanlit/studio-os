@@ -27,6 +27,7 @@ import {
   isValidEmbedHostKind,
 } from "../lib/embed/embed-ticket";
 import { hashAgentAccessToken } from "../lib/agent/agent-token";
+import { resolveConvexProjectIdFromQueries } from "../lib/canvas/use-convex-project-id";
 
 installConvexAuthStub();
 process.env.CONVEX_INTERNAL_API_SECRET = "proof-embed-secret";
@@ -440,7 +441,12 @@ async function testSessionApiRoute() {
 
   const parsedEmbedUrl = new URL(okBody.embedUrl);
   assert.equal(parsedEmbedUrl.pathname, "/embed/canvas");
-  assert.equal(parsedEmbedUrl.searchParams.get("project"), alice.projectId);
+  assert.equal(okBody.projectSlug, "alice-project");
+  assert.equal(
+    parsedEmbedUrl.searchParams.get("project"),
+    "alice-project",
+    "cursor embedUrl must use canonical project slug for getBySlug",
+  );
   assert.equal(parsedEmbedUrl.searchParams.get("host"), "cursor");
   assert.equal(parsedEmbedUrl.searchParams.get("item"), "screen-1");
   assert.equal(parsedEmbedUrl.searchParams.get("node"), "node-9");
@@ -494,10 +500,56 @@ async function testSessionApiRoute() {
   );
   assert.equal(oauthRes.status, 200);
   const oauthBody = await oauthRes.json();
+  assert.equal(oauthBody.projectSlug, "alice-project");
   assert.ok(oauthBody.ticket.startsWith("sos_et_"));
   assert.ok(!oauthBody.embedUrl.includes(oauthBody.ticket));
+  assert.equal(
+    new URL(oauthBody.embedUrl).searchParams.get("project"),
+    "alice-project",
+    "antigravity embedUrl must use canonical project slug for getBySlug",
+  );
 
-  // MCP App embed session authorizes via Convex projectId but puts canonical slug in embedUrl
+  // VS Code IDE embed session also uses canonical project slug in embedUrl
+  const vscodeRes = await POST(
+    sessionRequest(
+      { projectId: alice.projectId, hostKind: "vscode" },
+      { Authorization: `Bearer ${oauthToken}` },
+    ),
+  );
+  assert.equal(vscodeRes.status, 200);
+  const vscodeBody = await vscodeRes.json();
+  assert.equal(vscodeBody.projectSlug, "alice-project");
+  assert.equal(
+    new URL(vscodeBody.embedUrl).searchParams.get("project"),
+    "alice-project",
+    "vscode embedUrl must use canonical project slug for getBySlug",
+  );
+
+  // Project without a slug falls back cleanly to raw projectId in embedUrl
+  const sluglessProjectId = db.insertRaw("projects", {
+    ownerId: alice.userId,
+    name: "Slugless Project",
+    slug: "",
+    status: "active",
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+  const sluglessRes = await POST(
+    sessionRequest(
+      { projectId: sluglessProjectId, hostKind: "vscode" },
+      { Authorization: `Bearer ${pat.token}` },
+    ),
+  );
+  assert.equal(sluglessRes.status, 200);
+  const sluglessBody = await sluglessRes.json();
+  assert.equal(sluglessBody.projectSlug, undefined);
+  assert.equal(
+    new URL(sluglessBody.embedUrl).searchParams.get("project"),
+    sluglessProjectId,
+    "embedUrl falls back to projectId when project has no slug",
+  );
+
+  // MCP App embed session authorizes via Convex projectId and puts canonical slug in embedUrl
   const mcpAppRes = await POST(
     sessionRequest(
       { projectId: alice.projectId, hostKind: "mcp-app", itemId: "ab-pricing" },
@@ -821,13 +873,76 @@ function testStaticWiring() {
   console.log("[proof:embed-auth] 5. static security & auth wiring verified");
 }
 
+function testUseConvexProjectIdFallback() {
+  const projId = "projects:p_embed_1" as any;
+  const otherId = "projects:p_other" as any;
+
+  // Disabled -> unresolved null
+  assert.deepEqual(
+    resolveConvexProjectIdFromQueries({
+      slugOrId: "alice-project",
+      enabled: false,
+      remoteProject: { _id: projId },
+      fallbackProjects: undefined,
+    }),
+    { resolved: null, isResolved: false },
+  );
+
+  // Slug lookup hit -> resolved immediately without needing fallbackProjects
+  assert.deepEqual(
+    resolveConvexProjectIdFromQueries({
+      slugOrId: "alice-project",
+      enabled: true,
+      remoteProject: { _id: projId },
+      fallbackProjects: undefined,
+    }),
+    { resolved: projId, isResolved: true },
+  );
+
+  // Slug lookup returned null, fallback still loading -> not yet resolved
+  assert.deepEqual(
+    resolveConvexProjectIdFromQueries({
+      slugOrId: projId,
+      enabled: true,
+      remoteProject: null,
+      fallbackProjects: undefined,
+    }),
+    { resolved: null, isResolved: false },
+  );
+
+  // Raw Convex projectId (e.g. IDE extension `.studio-os.json`) resolves via listMine fallback
+  assert.deepEqual(
+    resolveConvexProjectIdFromQueries({
+      slugOrId: projId,
+      enabled: true,
+      remoteProject: null,
+      fallbackProjects: [{ _id: otherId, slug: "other" }, { _id: projId, slug: "alice-project" }],
+    }),
+    { resolved: projId, isResolved: true },
+  );
+
+  // Unmatched ID / out-of-scope project in embed session -> resolved null
+  assert.deepEqual(
+    resolveConvexProjectIdFromQueries({
+      slugOrId: otherId,
+      enabled: true,
+      remoteProject: null,
+      fallbackProjects: [{ _id: projId, slug: "alice-project" }],
+    }),
+    { resolved: null, isResolved: true },
+  );
+
+  console.log("[proof:embed-auth] 6. useConvexProjectId raw-ID fallback verified");
+}
+
 async function main() {
   await testPureHelpers();
   await testConvexEmbedSessions();
   await testSessionApiRoute();
   await testProjectScopeEnforcement();
   testStaticWiring();
-  console.log("proof:embed-auth passed (5/5)");
+  testUseConvexProjectIdFallback();
+  console.log("proof:embed-auth passed (6/6)");
 }
 
 main().catch((error) => {

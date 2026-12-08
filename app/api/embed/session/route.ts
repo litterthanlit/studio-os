@@ -118,10 +118,9 @@ export async function POST(req: NextRequest) {
 
     // The canvas editor resolves `?project=` via `api.projects.getBySlug`.
     // Keep the Convex projectId for ticket authorization, and put the canonical slug in
-    // the MCP App iframe URL so `/embed/canvas` loads the authorized project instead of
-    // an empty slug lookup.
-    const embedUrlProject =
-      hostKind === "mcp-app" && projectSlug ? projectSlug : projectId;
+    // the embed URL for all host kinds (IDE + MCP App) so `/embed/canvas` loads the
+    // authorized project instead of an empty slug lookup.
+    const embedUrlProject = projectSlug ?? projectId;
     const embedUrl = buildEmbedCanvasUrl(origin, {
       projectId: embedUrlProject,
       hostKind,

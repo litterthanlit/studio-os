@@ -12,6 +12,7 @@ import { sanitizeAgentDirections } from "./agent-direction";
 import { sanitizeDesignVariableStore } from "./design-variables";
 import { enforceCanvasSketchByteBudget } from "./sketch-path";
 import type { CanvasSyncMetadata } from "./canvas-persistence";
+import { hashCanvasPersistState } from "./canvas-content-hash";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 
 export type RemoteCanvasDocument = {
@@ -33,12 +34,15 @@ export type ReconcileResult = {
 };
 
 export {
+  CANVAS_SYNC_METADATA_SLOT_CHARS,
   CANVAS_V3_SYNC_PREFIX,
+  clearCanvasSyncMetadata,
   loadCanvasSyncMetadata,
   saveCanvasSyncMetadata,
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
   type CanvasSyncMetadata,
+  type SaveCanvasSyncMetadataOptions,
 } from "./canvas-persistence";
 
 export function isValidRemoteCanvasState(value: unknown): value is UnifiedCanvasState {
@@ -116,9 +120,14 @@ export type SignedInCanvasDecision =
  * 3. `remote.revision !== local.revision` → adopt remote. localStorage NEVER
  *    wins over a newer remote revision, and a higher local revision is treated
  *    as stale cache metadata, not authority.
- * 4. Same revision and local `savedAt` is newer → unsynced draft of the revision
- *    we last pulled; keep local and push with `expectedRevision = that revision`.
- * 5. Same revision and local is not newer → already in sync; keep local, do not push.
+ * 4. Stored body hash mismatch (`localMeta.contentHash !== localStateHash`) →
+ *    adopt remote. Sync metadata does not match the cached canvas body.
+ * 5. Same revision, `localMeta.source === "local"`, and local `savedAt` is newer →
+ *    unsynced draft of the revision we last pulled; keep local and push with
+ *    `expectedRevision = that revision`.
+ * 6. Same revision and either `source === "remote"` (already synced with Convex,
+ *    even if the client clock is ahead of the server clock) or local is not newer →
+ *    already in sync; keep local, do not push.
  *
  * This function is the signed-in rule only. Offline (no Convex auth / no
  * project id) never calls it; localStorage is the working copy until sign-in.
@@ -126,9 +135,11 @@ export type SignedInCanvasDecision =
 export function decideSignedInCanvasSource({
   localMeta,
   remoteDoc,
+  localStateHash,
 }: {
   localMeta: CanvasSyncMetadata | null;
   remoteDoc: RemoteCanvasDocument | null | undefined;
+  localStateHash?: string | null;
 }): SignedInCanvasDecision {
   if (!remoteDoc || !isValidRemoteCanvasState(remoteDoc.state)) {
     return "seed-local";
@@ -139,8 +150,15 @@ export function decideSignedInCanvasSource({
   if (remoteDoc.revision !== localMeta.revision) {
     return "adopt-remote";
   }
+  if (
+    localMeta.contentHash &&
+    localStateHash &&
+    localMeta.contentHash !== localStateHash
+  ) {
+    return "adopt-remote";
+  }
   const remoteTimestamp = remoteDoc.lastSavedAt || remoteDoc.updatedAt;
-  if (localMeta.savedAt > remoteTimestamp) {
+  if (localMeta.source === "local" && localMeta.savedAt > remoteTimestamp) {
     return "keep-local-push-unsynced";
   }
   return "keep-local-in-sync";
@@ -150,13 +168,22 @@ export function reconcileCanvasSources({
   localState,
   localMeta,
   remoteDoc,
+  cachedLocalHash,
 }: {
   localState: UnifiedCanvasState;
   localMeta: CanvasSyncMetadata | null;
   remoteDoc: RemoteCanvasDocument | null | undefined;
+  /** Persist hash of the baseline localStorage body described by `localMeta`. */
+  cachedLocalHash?: string | null;
 }): ReconcileResult {
   const now = Date.now();
-  const decision = decideSignedInCanvasSource({ localMeta, remoteDoc });
+  const localStateHash =
+    cachedLocalHash !== undefined
+      ? cachedLocalHash
+      : localMeta?.contentHash
+        ? hashCanvasPersistState(localState)
+        : undefined;
+  const decision = decideSignedInCanvasSource({ localMeta, remoteDoc, localStateHash });
 
   if (decision === "seed-local") {
     return {

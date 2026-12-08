@@ -39,9 +39,13 @@ import type { ComposeDocument, ComposeOverlay, GeneratedVariant } from "./compos
 import { BREAKPOINT_WIDTHS } from "./compose";
 import { runAutoToHugMigration } from "./design-node-migration";
 import {
+  clearCanvasSyncMetadata,
+  saveCanvasSyncMetadata,
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
+  type CanvasSyncMetadata,
 } from "./canvas-persistence";
+import { hashCanvasPersistState } from "./canvas-content-hash";
 import { sanitizeAgentDirections } from "./agent-direction";
 import {
   sanitizeDesignVariableStore,
@@ -463,6 +467,7 @@ export type PromptRun = {
   referenceItemIds: string[];
   siteId: string;
   label: string;
+  /** Artboard snapshots embedded when the resulting canvas fits the Convex size budget; preserved on load/save. */
   artboards?: PromptRunArtboard[];
   /** What the run understood, so the Intent Card survives a reload. */
   brief?: import("@/lib/intent/reference-actions").IntentCardBrief;
@@ -1091,20 +1096,88 @@ const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
  * - Save exportArtifact.code only if already present
  * - Sync reference items back to legacy reference list for project cards/counts
  */
+function isInlineDataUrl(value: unknown): boolean {
+  return typeof value === "string" && /^data:/i.test(value.trim());
+}
+
+function normalizeLegacyReferenceSource(
+  source: ReferenceItem["source"],
+): StoredReference["source"] {
+  if (
+    source === "upload" ||
+    source === "arena" ||
+    source === "pinterest" ||
+    source === "url"
+  ) {
+    return source;
+  }
+  return "url";
+}
+
+function syncLegacyProjectReferencesIfChanged(
+  projectId: string,
+  items: UnifiedCanvasState["items"],
+): void {
+  const existingRefs = listProjectReferences(projectId);
+  const existingById = new Map(existingRefs.map((ref) => [ref.id, ref]));
+  const nextRefs: StoredReference[] = [];
+
+  for (const item of items) {
+    if (item.kind !== "reference") continue;
+    if (typeof item.imageUrl !== "string" || item.imageUrl.length === 0) continue;
+    // Never duplicate inline base64 data: URLs into the legacy references mirror;
+    // the canvas document itself holds them and home-client counts canvas items too.
+    if (isInlineDataUrl(item.imageUrl)) continue;
+    if (typeof item.id !== "string" || item.id.length === 0) continue;
+
+    const prev = existingById.get(item.id);
+    nextRefs.push({
+      id: item.id,
+      imageUrl: item.imageUrl,
+      source: normalizeLegacyReferenceSource(item.source),
+      sourceUrl: item.sourceUrl,
+      title: typeof item.title === "string" ? item.title : "Reference",
+      addedAt: prev?.addedAt ?? new Date().toISOString(),
+      projectId,
+    });
+  }
+
+  const changed =
+    existingRefs.length !== nextRefs.length ||
+    nextRefs.some((next, index) => {
+      const prev = existingRefs[index];
+      return (
+        !prev ||
+        prev.id !== next.id ||
+        prev.imageUrl !== next.imageUrl ||
+        prev.source !== next.source ||
+        (prev.sourceUrl ?? undefined) !== (next.sourceUrl ?? undefined) ||
+        prev.title !== next.title ||
+        prev.projectId !== next.projectId
+      );
+    });
+
+  if (changed) {
+    setProjectReferences(projectId, nextRefs);
+  }
+}
+
 export function saveUnifiedCanvas(
   projectId: string,
   state: UnifiedCanvasState,
   options?: { touchSyncMeta?: boolean },
-): void {
-  if (typeof window === "undefined") return;
+): boolean {
+  if (typeof window === "undefined") return false;
 
   const toSave = stripCanvasForPersistence(state);
 
+  let savedPayload: UnifiedCanvasState | null = null;
   try {
     window.localStorage.setItem(
       `${CANVAS_V3_PREFIX}${projectId}`,
       JSON.stringify(toSave)
     );
+    savedPayload = toSave;
   } catch {
     // Quota exceeded — try without export artifact code
     try {
@@ -1118,33 +1191,98 @@ export function saveUnifiedCanvas(
         `${CANVAS_V3_PREFIX}${projectId}`,
         JSON.stringify(fallback)
       );
+      savedPayload = fallback;
     } catch {
-      // Nothing more we can do
+      // Nothing more we can do; leave sync metadata untouched so stale cache
+      // is never stamped as newer than Convex.
     }
   }
 
-  // Sync reference items back to legacy storage so project cards/counts still work
+  if (!savedPayload) return false;
+
+  // Sync non-inline reference items back to legacy storage only when they actually change
   try {
-    const referenceItems = state.items.filter(
-      (item): item is ReferenceItem => item.kind === "reference"
-    );
-    const storedRefs: StoredReference[] = referenceItems.map((item) => ({
-      id: item.id,
-      imageUrl: item.imageUrl,
-      source: item.source || "url",
-      sourceUrl: item.sourceUrl,
-      title: item.title,
-      addedAt: new Date().toISOString(),
-      projectId,
-    }));
-    setProjectReferences(projectId, storedRefs);
+    syncLegacyProjectReferencesIfChanged(projectId, state.items);
   } catch {
     // Non-critical — legacy sync failure shouldn't block save
   }
 
   if (options?.touchSyncMeta !== false) {
-    touchLocalCanvasSyncMetadata(projectId);
+    touchLocalCanvasSyncMetadata(projectId, hashCanvasPersistState(savedPayload));
   }
+  return true;
+}
+
+/**
+ * Remove the cached canvas body and sync metadata for `projectId` from localStorage.
+ * Used after a confirmed Convex save/adoption when localStorage cannot fit the
+ * authoritative canvas body, so a stale cached copy cannot remain and overwrite Convex.
+ */
+export function clearLocalCanvasCache(projectId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(`${CANVAS_V3_PREFIX}${projectId}`);
+  } catch {
+    // Non-critical cache cleanup failure.
+  }
+  clearCanvasSyncMetadata(projectId);
+}
+
+/**
+ * Return the persist hash of the canvas body currently stored in localStorage
+ * for `projectId`, or `null` if no valid canvas body is cached.
+ */
+export function getSavedUnifiedCanvasHash(projectId: string): string | null {
+  const saved = loadSavedUnifiedCanvas(projectId);
+  return saved ? hashCanvasPersistState(saved) : null;
+}
+
+/**
+ * Persist `state` to localStorage and stamp `meta` ONLY when the matching canvas body
+ * (`expectedHash`) is actually stored in localStorage.
+ *
+ * When localStorage cannot store the matching body (e.g. `QuotaExceededError` or an
+ * export-artifact fallback mismatch), avoids stamping the new revision onto a stale
+ * cached body and (by default) clears the stale local cache + sync metadata so reload
+ * adopts the authoritative Convex document cleanly.
+ */
+export function syncLocalCanvasCache(
+  projectId: string,
+  state: UnifiedCanvasState,
+  meta: Omit<CanvasSyncMetadata, "contentHash">,
+  options?: { expectedHash?: string; clearOnFailure?: boolean },
+): boolean {
+  const expectedHash =
+    options?.expectedHash ?? hashCanvasPersistState(stripCanvasForPersistence(state));
+  let storedHash = getSavedUnifiedCanvasHash(projectId);
+
+  if (storedHash !== expectedHash) {
+    const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: false });
+    storedHash = saved ? getSavedUnifiedCanvasHash(projectId) : null;
+  }
+
+  if (storedHash !== expectedHash) {
+    if (options?.clearOnFailure !== false) {
+      clearLocalCanvasCache(projectId);
+    }
+    return false;
+  }
+
+  const metaSaved = saveCanvasSyncMetadata(
+    projectId,
+    {
+      ...meta,
+      contentHash: expectedHash,
+    },
+    { allowSessionFallback: meta.source === "local" && options?.clearOnFailure === false },
+  );
+  if (!metaSaved) {
+    if (options?.clearOnFailure !== false) {
+      clearLocalCanvasCache(projectId);
+    }
+    return false;
+  }
+  return true;
 }
 
 /** Read a saved canvas, including an intentionally empty one. */

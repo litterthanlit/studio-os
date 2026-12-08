@@ -61,12 +61,112 @@ async function main() {
   await checkLifetime(9999, 365);
   await checkLifetime(Number.NaN, 90);
 
-  // 3. A live token resolves and records lastUsedAt.
+  // 3. A live token resolves and records lastUsedAt, and throttles subsequent patches within 60s.
   const liveHash = await hashAgentAccessToken(createdDefault.token);
   const liveResolved = await db.run(tokens.resolve, { tokenHash: liveHash, serviceSecret: SECRET });
   assert.deepEqual(liveResolved, { userId: alice.userId, projectId: undefined });
   const liveRowAfter = db.rows("agentTokens").find((r) => r._id === createdDefault.id);
   assert.equal(typeof liveRowAfter?.lastUsedAt, "number", "live token resolve sets lastUsedAt");
+
+  // 3b. Bug #7: calling resolve again within 60s must NOT patch lastUsedAt (avoids Convex OCC conflicts).
+  const stampedAt = Date.now() - 10_000;
+  await db.ctx().db.patch(createdDefault.id, { lastUsedAt: stampedAt });
+  let patchCount = 0;
+  const baseCtx = db.ctx();
+  const countingCtx = {
+    ...baseCtx,
+    db: {
+      ...baseCtx.db,
+      patch: async (id: string, patch: Record<string, unknown>) => {
+        patchCount += 1;
+        return baseCtx.db.patch(id, patch);
+      },
+    },
+  };
+  const secondResolved = await (tokens.resolve as any)._handler(countingCtx, {
+    tokenHash: liveHash,
+    serviceSecret: SECRET,
+  });
+  assert.deepEqual(secondResolved, { userId: alice.userId, projectId: undefined });
+  assert.equal(patchCount, 0, "resolve within 60s must skip db.patch to avoid OCC conflicts");
+  assert.equal(
+    db.rows("agentTokens").find((r) => r._id === createdDefault.id)?.lastUsedAt,
+    stampedAt,
+    "lastUsedAt stays unchanged within 60s throttle window",
+  );
+
+  // 3c. Once >= 60s has elapsed, resolve updates lastUsedAt again.
+  const staleStamp = Date.now() - 61_000;
+  await db.ctx().db.patch(createdDefault.id, { lastUsedAt: staleStamp });
+  await (tokens.resolve as any)._handler(countingCtx, {
+    tokenHash: liveHash,
+    serviceSecret: SECRET,
+  });
+  assert.equal(patchCount, 1, "resolve after >= 60s patches lastUsedAt once");
+  const refreshedStamp = db.rows("agentTokens").find((r) => r._id === createdDefault.id)?.lastUsedAt ?? 0;
+  assert.ok(refreshedStamp > staleStamp + 59_000, "lastUsedAt advances after >= 60s window");
+
+  // 3d. Bug #7: agent-api-auth retries transient OCC errors and returns 503 (never 401) if transient errors persist.
+  const prevConvexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+  const origFetch = globalThis.fetch;
+  try {
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-occ-test.convex.cloud";
+    const { authorizeAgentBearerToken, isTransientAuthResolveError } = await import("../lib/agent/agent-api-auth");
+    assert.equal(
+      isTransientAuthResolveError(
+        new Error('Documents read from or written to the "agentTokens" table changed while this mutation was being run'),
+      ),
+      true,
+    );
+    assert.equal(isTransientAuthResolveError(new Error("FORBIDDEN")), false);
+
+    // One OCC conflict followed by success -> recovers transparently with 200/ok: true.
+    let occAttempts = 0;
+    globalThis.fetch = (async () => {
+      occAttempts += 1;
+      if (occAttempts === 1) {
+        return new Response(
+          JSON.stringify({
+            status: "error",
+            errorMessage:
+              'Documents read from or written to the "agentTokens" table changed while this mutation was being run',
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ status: "success", value: { userId: alice.userId } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const recovered = await authorizeAgentBearerToken(createdDefault.token);
+    assert.equal(recovered.ok, true, "PAT auth recovers after transient OCC retry");
+    assert.equal(occAttempts, 2, "PAT auth retried once on OCC conflict");
+
+    // Persistent OCC conflicts -> returns 503 instead of misreporting 401 Invalid auth token.
+    let persistentAttempts = 0;
+    globalThis.fetch = (async () => {
+      persistentAttempts += 1;
+      return new Response(
+        JSON.stringify({
+          status: "error",
+          errorMessage:
+            'Documents read from or written to the "agentTokens" table changed while this mutation was being run',
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const exhausted = await authorizeAgentBearerToken(createdDefault.token);
+    assert.equal(exhausted.ok, false);
+    if (!exhausted.ok) {
+      assert.equal(exhausted.status, 503, "persistent OCC conflict returns 503, not 401");
+    }
+    assert.equal(persistentAttempts, 3, "initial attempt + 2 retries");
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevConvexUrl === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
+    else process.env.NEXT_PUBLIC_CONVEX_URL = prevConvexUrl;
+  }
 
   // 4. An expired token is refused and does not update lastUsedAt.
   const expiredPlain = "sos_live_expired_proof_token_000000000000000000000001";

@@ -41,9 +41,10 @@ async function call<T>(
   kind: "query" | "mutation",
   base: string,
   args: Record<string, unknown>,
+  createClient: typeof createAgentConvexClient = createAgentConvexClient,
 ): Promise<T> {
   const variant = variantFor(auth);
-  const client = createAgentConvexClient(auth);
+  const client = createClient(auth);
   if (!client) throw new Error("Convex is not configured");
   try {
     const fn = (api.designMemory as Record<string, unknown>)[functionName(base, variant)];
@@ -67,32 +68,60 @@ export type DesignMemoryClient = {
   migrateProjectDesignState(projectId: string): Promise<{ migrated: boolean; layers: number; tokenSet: boolean }>;
 };
 
-export function createDesignMemoryClient(auth: AgentConvexAuth): DesignMemoryClient {
+export function createDesignMemoryClient(
+  auth: AgentConvexAuth,
+  deps?: { createClient?: typeof createAgentConvexClient },
+): DesignMemoryClient {
   const pid = (projectId: string) => projectId as Id<"projects">;
+  const invoke = <T>(kind: "query" | "mutation", base: string, args: Record<string, unknown>) =>
+    call<T>(auth, kind, base, args, deps?.createClient);
   return {
-    getSnapshot: (projectId) => call(auth, "query", "getSnapshot", { projectId: pid(projectId) }),
-    saveBrief: (projectId, brief) => call(auth, "mutation", "saveBrief", { projectId: pid(projectId), brief }),
-    saveTasteLayer: (projectId, layer) => call(auth, "mutation", "saveTasteLayer", { projectId: pid(projectId), ...layer }),
+    getSnapshot: (projectId) => invoke("query", "getSnapshot", { projectId: pid(projectId) }),
+    saveBrief: (projectId, brief) =>
+      invoke("mutation", "saveBrief", {
+        projectId: pid(projectId),
+        brief: sanitizeConvexValue(brief),
+      }),
+    saveTasteLayer: (projectId, layer) =>
+      invoke("mutation", "saveTasteLayer", {
+        projectId: pid(projectId),
+        kind: layer.kind,
+        data: sanitizeConvexValue(layer.data),
+        provenance: sanitizeConvexValue(layer.provenance),
+        ...(layer.cacheKey !== undefined ? { cacheKey: layer.cacheKey } : {}),
+      }),
     saveTokenSet: (projectId, set) =>
-      call(auth, "mutation", "saveTokenSet", {
+      invoke("mutation", "saveTokenSet", {
         projectId: pid(projectId),
         ...(set.name !== undefined ? { name: set.name } : {}),
         tokens: sanitizeConvexValue(set.tokens),
         ...(set.dtcg !== undefined ? { dtcg: serializeDtcgForConvex(set.dtcg) } : {}),
         ...(set.modes !== undefined ? { modes: sanitizeConvexValue(set.modes) } : {}),
       }),
-    getReferenceAnalysis: (projectId, key) => call(auth, "query", "getReferenceAnalysis", { projectId: pid(projectId), ...key }),
+    getReferenceAnalysis: (projectId, key) => invoke("query", "getReferenceAnalysis", { projectId: pid(projectId), ...key }),
     saveReferenceAnalysis: (projectId, analysis) =>
-      call(auth, "mutation", "saveReferenceAnalysis", { projectId: pid(projectId), ...analysis }),
+      invoke("mutation", "saveReferenceAnalysis", {
+        projectId: pid(projectId),
+        assetHash: analysis.assetHash,
+        analyzerVersion: analysis.analyzerVersion,
+        measured: sanitizeConvexValue(analysis.measured),
+        perceived: sanitizeConvexValue(analysis.perceived),
+        confidence: analysis.confidence,
+      }),
     listPreferences: (projectId, status, options) =>
-      call(auth, "query", "listPreferences", {
+      invoke("query", "listPreferences", {
         projectId: pid(projectId),
         ...(status ? { status } : {}),
         ...(options?.includeUserScope ? { includeUserScope: true } : {}),
       }),
-    proposePreference: (projectId, proposal) => call(auth, "mutation", "proposePreference", { projectId: pid(projectId), ...proposal }),
+    proposePreference: (projectId, proposal) =>
+      invoke("mutation", "proposePreference", {
+        projectId: pid(projectId),
+        ...proposal,
+        value: sanitizeConvexValue(proposal.value),
+      }),
     setPreferenceStatus: (projectId, preferenceId, status, scope) =>
-      call(auth, "mutation", "setPreferenceStatus", { projectId: pid(projectId), preferenceId, status, ...(scope ? { scope } : {}) }),
-    migrateProjectDesignState: (projectId) => call(auth, "mutation", "migrateProjectDesignState", { projectId: pid(projectId) }),
+      invoke("mutation", "setPreferenceStatus", { projectId: pid(projectId), preferenceId, status, ...(scope ? { scope } : {}) }),
+    migrateProjectDesignState: (projectId) => invoke("mutation", "migrateProjectDesignState", { projectId: pid(projectId) }),
   };
 }

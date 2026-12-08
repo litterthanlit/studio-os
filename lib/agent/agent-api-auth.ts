@@ -34,6 +34,30 @@ function extractBearerToken(req: NextRequest | Request): string | null {
   return header?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
 }
 
+const TRANSIENT_RESOLVE_RETRIES = 2;
+
+export function isTransientAuthResolveError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /Documents read from or written to|changed while this mutation|OptimisticConcurrencyControl|write conflict|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|network|502|503|504|temporarily unavailable/i.test(
+    message,
+  );
+}
+
+async function resolveWithOccRetry<T>(run: () => Promise<T>): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!isTransientAuthResolveError(error) || attempt >= TRANSIENT_RESOLVE_RETRIES) {
+        throw error;
+      }
+      attempt += 1;
+      await new Promise((resolve) => setTimeout(resolve, 25 * attempt + Math.floor(Math.random() * 25)));
+    }
+  }
+}
+
 async function authorizeAgentPersonalAccessToken(token: string): Promise<AgentAuthResult> {
   const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
   const client = getConvexClient();
@@ -43,10 +67,12 @@ async function authorizeAgentPersonalAccessToken(token: string): Promise<AgentAu
 
   try {
     const tokenHash = await hashAgentAccessToken(token);
-    const resolved = await client.mutation(api.agentTokens.resolve, {
-      tokenHash,
-      serviceSecret,
-    });
+    const resolved = await resolveWithOccRetry(() =>
+      client.mutation(api.agentTokens.resolve, {
+        tokenHash,
+        serviceSecret,
+      }),
+    );
     if (resolved && "expired" in resolved && resolved.expired) {
       return { ok: false, status: 401, error: "Token expired. Create a new one in Studio OS, Settings, Agent connections." };
     }
@@ -62,7 +88,10 @@ async function authorizeAgentPersonalAccessToken(token: string): Promise<AgentAu
       bearerToken: token,
       serviceSecret,
     };
-  } catch {
+  } catch (error) {
+    if (isTransientAuthResolveError(error)) {
+      return { ok: false, status: 503, error: "Auth service temporarily unavailable, please retry" };
+    }
     return { ok: false, status: 401, error: "Invalid auth token" };
   }
 }
@@ -75,10 +104,13 @@ async function authorizeAgentOAuthAccessToken(token: string): Promise<AgentAuthR
   }
 
   try {
-    const resolved = await client.mutation(api.oauth.resolveAccessToken, {
-      tokenHash: await hashAgentAccessToken(token),
-      serviceSecret,
-    });
+    const tokenHash = await hashAgentAccessToken(token);
+    const resolved = await resolveWithOccRetry(() =>
+      client.mutation(api.oauth.resolveAccessToken, {
+        tokenHash,
+        serviceSecret,
+      }),
+    );
     if (resolved && "expired" in resolved && resolved.expired) {
       return { ok: false, status: 401, error: "Token expired" };
     }
@@ -95,7 +127,10 @@ async function authorizeAgentOAuthAccessToken(token: string): Promise<AgentAuthR
       serviceSecret,
       expiresAt: resolved.expiresAt,
     };
-  } catch {
+  } catch (error) {
+    if (isTransientAuthResolveError(error)) {
+      return { ok: false, status: 503, error: "Auth service temporarily unavailable, please retry" };
+    }
     return { ok: false, status: 401, error: "Invalid auth token" };
   }
 }

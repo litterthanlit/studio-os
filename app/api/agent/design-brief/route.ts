@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
     ]);
 
     let linkedRepoFallback: { fullName?: string | null; rootPath?: string | null; lastSyncedRef?: string | null } | null = null;
-    if (!repoSnapshot) {
+    if (!repoSnapshot?.linkedRepo) {
       const fallbackRepo = await agentLoadLinkedRepoFallback(convexAuth, auth.projectId!, projectId);
       if (fallbackRepo) {
         linkedRepoFallback = {

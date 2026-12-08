@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createEngineDeps } from "../lib/engine/deps";
-import { buildRunResult, executePipeline, startPipelineRun } from "../lib/engine/pipeline";
+import { buildRunResult, encodeStepCheckpoint, executePipeline, startPipelineRun } from "../lib/engine/pipeline";
 import { createMemoryRunStore } from "../lib/engine/run-store";
 import { engineReferencesFromItems } from "../lib/engine/references";
 import { ENGINE_STEPS, type EngineDeps, type EngineInput } from "../lib/engine/types";
@@ -295,7 +295,33 @@ function testBuildRunResultBudget() {
   assert.equal(parsed.v6Debug, undefined, "oversized v6Debug shed first");
   assert.equal(parsed.variants[0].compiledCode, undefined, "oversized compiledCode shed when needed");
   assert.equal(parsed.variants[0].pageTree.id, "root", "generated pageTree preserved intact");
-  console.log("[proof] 4. buildRunResult trims non-essential debug/compiledCode bloat to fit under 512 KiB");
+
+  const compactedCheckpoint = encodeStepCheckpoint("generate", {
+    kind: "screen",
+    result: {
+      ok: true,
+      siteName: "Small Press",
+      generationResult: "v6",
+      v6Debug: { attempted: true, rawLog: "d".repeat(320 * 1024) } as any,
+      variants: [
+        {
+          id: "v-1",
+          name: "Base",
+          description: "",
+          strategy: "safe",
+          pageTree: tree,
+          compiledCode: "c".repeat(420 * 1024),
+        } as any,
+      ],
+    },
+  });
+  const ckptBytes = Buffer.byteLength(compactedCheckpoint.json, "utf8");
+  assert.ok(ckptBytes <= 400 * 1024, `encodeStepCheckpoint compacts bulky generate checkpoint under 400 KiB, got ${ckptBytes}`);
+  const parsedCkpt = JSON.parse(compactedCheckpoint.json);
+  assert.equal(parsedCkpt.result.v6Debug, undefined, "bulky generate checkpoint sheds v6Debug");
+  assert.equal(parsedCkpt.result.variants[0].compiledCode, undefined, "bulky generate checkpoint sheds compiledCode");
+  assert.equal(parsedCkpt.result.variants[0].pageTree.id, "root", "bulky generate checkpoint preserves pageTree");
+  console.log("[proof] 4. buildRunResult & encodeStepCheckpoint trim non-essential debug/compiledCode bloat");
 }
 
 async function main() {

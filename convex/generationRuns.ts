@@ -16,6 +16,12 @@ const MAX_PROGRESS_ROWS = 60;
 const MAX_RESULT_BYTES = 512 * 1024;
 /** Safe headroom below Convex's 1 MiB (1,048,576 byte) per-document cap. */
 const MAX_DOCUMENT_BYTES = 900 * 1024;
+/** Per-chunk ceiling for offloaded checkpoint rows in `generationRunCheckpoints` (safely under 1 MiB). */
+const MAX_CHECKPOINT_CHUNK_BYTES = 700 * 1024;
+/** Total offloaded checkpoint budget per run (well under Convex's query return / transaction read caps). */
+const MAX_RUN_OFFLOADED_CHECKPOINT_BYTES = 4 * 1024 * 1024;
+/** Skip offloading tiny checkpoints that would not meaningfully shrink the run document. */
+const MIN_OFFLOAD_CHECKPOINT_BYTES = 256;
 
 const utf8Encoder = new TextEncoder();
 
@@ -24,12 +30,152 @@ function utf8ByteLength(value: unknown): number {
   return serialized ? utf8Encoder.encode(serialized).length : 0;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function splitStringByUtf8Bytes(str: string, maxBytes: number): string[] {
+  const chunks: string[] = [];
+  let start = 0;
+  while (start < str.length) {
+    let end = Math.min(str.length, start + maxBytes);
+    if (end < str.length) {
+      const prev = str.charCodeAt(end - 1);
+      if (prev >= 0xd800 && prev <= 0xdbff) end -= 1;
+    }
+    let slice = str.slice(start, end);
+    let bytes = utf8Encoder.encode(slice).length;
+    while (bytes > maxBytes && end > start + 1) {
+      const ratio = maxBytes / bytes;
+      end = Math.max(start + 1, start + Math.floor((end - start) * ratio * 0.95));
+      if (end < str.length) {
+        const prev = str.charCodeAt(end - 1);
+        if (prev >= 0xd800 && prev <= 0xdbff) end -= 1;
+      }
+      slice = str.slice(start, end);
+      bytes = utf8Encoder.encode(slice).length;
+    }
+    chunks.push(slice);
+    start = end;
+  }
+  return chunks;
+}
+
+type PreparedOffload = {
+  stepKey: string;
+  encoding: "raw" | "json-chunks";
+  payloads: unknown[];
+  byteSize: number;
+  inlineMeta?: { continuations?: number; token?: string };
+};
+
+function prepareOffloadedCheckpoint(stepKey: string, checkpoint: unknown): PreparedOffload | null {
+  let inlineMeta: { continuations?: number; token?: string } | undefined;
+  let storedValue = checkpoint;
+  if (isPlainObject(checkpoint)) {
+    const continuations = typeof checkpoint.continuations === "number" ? checkpoint.continuations : undefined;
+    const token = typeof checkpoint.token === "string" ? checkpoint.token : undefined;
+    if (continuations !== undefined || token !== undefined) {
+      inlineMeta = {
+        ...(continuations !== undefined ? { continuations } : {}),
+        ...(token !== undefined ? { token } : {}),
+      };
+    }
+    if ("token" in checkpoint) {
+      const clone = { ...checkpoint };
+      delete clone.token;
+      storedValue = clone;
+    }
+  }
+
+  const rawBytes = utf8ByteLength(storedValue);
+  if (rawBytes <= MAX_CHECKPOINT_CHUNK_BYTES) {
+    return {
+      stepKey,
+      encoding: "raw",
+      payloads: [storedValue],
+      byteSize: rawBytes,
+      inlineMeta,
+    };
+  }
+
+  const serialized = JSON.stringify(storedValue);
+  if (serialized === undefined) return null;
+  const serializedBytes = utf8Encoder.encode(serialized).length;
+  if (serializedBytes > MAX_RUN_OFFLOADED_CHECKPOINT_BYTES) return null;
+
+  return {
+    stepKey,
+    encoding: "json-chunks",
+    payloads: splitStringByUtf8Bytes(serialized, MAX_CHECKPOINT_CHUNK_BYTES),
+    byteSize: serializedBytes,
+    inlineMeta,
+  };
+}
+
 function stripStepCheckpoints(steps: Doc<"generationRuns">["steps"]): Doc<"generationRuns">["steps"] {
   return steps.map((step: any) => {
-    if (step.checkpoint === undefined) return step;
+    if (step.checkpoint === undefined && step.checkpointOffloaded === undefined) return step;
     const meta = { ...step };
     delete meta.checkpoint;
+    delete meta.checkpointOffloaded;
     return meta;
+  });
+}
+
+async function hydrateOffloadedSteps(
+  ctx: QueryCtx,
+  run: Doc<"generationRuns">,
+): Promise<Doc<"generationRuns">["steps"]> {
+  if (!run.steps.some((step: any) => step.checkpointOffloaded === true)) {
+    return run.steps;
+  }
+  const rows = await ctx.db
+    .query("generationRunCheckpoints")
+    .withIndex("by_run", (q) => q.eq("runId", run._id))
+    .collect();
+  const byStep = new Map<string, Doc<"generationRunCheckpoints">[]>();
+  for (const row of rows) {
+    const list = byStep.get(row.stepKey);
+    if (list) list.push(row);
+    else byStep.set(row.stepKey, [row]);
+  }
+  return run.steps.map((step: any) => {
+    if (step.checkpointOffloaded !== true) return step;
+    const rest = { ...step };
+    delete rest.checkpointOffloaded;
+    const stepRows = byStep.get(step.key);
+    if (!stepRows || stepRows.length === 0) {
+      return rest;
+    }
+    stepRows.sort((a, b) => a.chunkIndex - b.chunkIndex);
+    const first = stepRows[0]!;
+    if (stepRows.length !== first.chunkCount) {
+      return rest;
+    }
+    let raw: unknown;
+    try {
+      raw =
+        first.encoding === "raw"
+          ? first.payload
+          : JSON.parse(stepRows.map((entry) => String(entry.payload ?? "")).join(""));
+    } catch {
+      return rest;
+    }
+    if (isPlainObject(raw)) {
+      const hydrated: Record<string, unknown> = { ...raw };
+      delete hydrated.token;
+      if (isPlainObject(step.checkpoint)) {
+        if (typeof step.checkpoint.continuations === "number") {
+          hydrated.continuations = step.checkpoint.continuations;
+        }
+        if (typeof step.checkpoint.token === "string") {
+          hydrated.token = step.checkpoint.token;
+        }
+      }
+      return { ...rest, checkpoint: hydrated };
+    }
+    return { ...rest, checkpoint: raw };
   });
 }
 
@@ -109,7 +255,7 @@ const runKind = v.union(
 
 const stepStatus = v.union(v.literal("pending"), v.literal("running"), v.literal("done"), v.literal("failed"));
 
-function toRecord(run: Doc<"generationRuns">) {
+function toRecord(run: Doc<"generationRuns">, steps: Doc<"generationRuns">["steps"] = run.steps) {
   return {
     runId: run._id,
     projectId: run.projectId,
@@ -118,7 +264,7 @@ function toRecord(run: Doc<"generationRuns">) {
     briefId: run.briefId ?? null,
     inputHash: run.inputHash,
     input: run.input ?? null,
-    steps: run.steps,
+    steps,
     progress: run.progress,
     outputs: run.outputs,
     result: run.result ?? null,
@@ -222,24 +368,35 @@ export const update = mutation({
     if (args.missingScreenIds) patch.missing = args.missingScreenIds.slice(0, 20);
     if (args.costMicros !== undefined) patch.costMicros = args.costMicros;
 
+    const hadOffloadedCheckpoints = run.steps.some((step: any) => step.checkpointOffloaded === true);
+    const replacedOffloadedStepKeys = new Set<string>();
+    const pendingOffloads: PreparedOffload[] = [];
+    let clearAllOffloaded = false;
+
     let nextSteps = run.steps;
     let stepsChanged = false;
     if (args.stepKey && args.stepStatus) {
       const steps = run.steps.some((step: any) => step.key === args.stepKey)
         ? run.steps
         : [...run.steps, { key: args.stepKey, status: "pending" as const }];
-      nextSteps = steps.map((step: any) =>
-        step.key !== args.stepKey
-          ? step
-          : {
-              ...step,
-              status: args.stepStatus!,
-              ...(args.stepStatus === "running" ? { startedAt: time } : {}),
-              ...(args.stepStatus === "done" || args.stepStatus === "failed" ? { endedAt: time } : {}),
-              ...(args.checkpoint !== undefined ? { checkpoint: args.checkpoint } : {}),
-              ...(args.stepStatus === "failed" && args.error ? { error: args.error.slice(0, 500) } : {}),
-            },
-      );
+      nextSteps = steps.map((step: any) => {
+        if (step.key !== args.stepKey) return step;
+        const updated: Record<string, unknown> = {
+          ...step,
+          status: args.stepStatus!,
+          ...(args.stepStatus === "running" ? { startedAt: time } : {}),
+          ...(args.stepStatus === "done" || args.stepStatus === "failed" ? { endedAt: time } : {}),
+          ...(args.stepStatus === "failed" && args.error ? { error: args.error.slice(0, 500) } : {}),
+        };
+        if (args.checkpoint !== undefined) {
+          if (step.checkpointOffloaded === true) {
+            replacedOffloadedStepKeys.add(args.stepKey!);
+          }
+          updated.checkpoint = args.checkpoint;
+          delete updated.checkpointOffloaded;
+        }
+        return updated as Doc<"generationRuns">["steps"][number];
+      });
       stepsChanged = true;
     }
 
@@ -253,12 +410,15 @@ export const update = mutation({
 
     // When writing terminal result, strip heavy checkpoint blobs and redundant streamed
     // section outputs so checkpoints + streamed previews + final result never collide with
-    // Convex's 1 MiB document cap. Failed runs keep step checkpoints when under budget so
-    // resume can still skip completed steps.
+    // Convex's 1 MiB document cap. Failed runs keep step checkpoints (offloading large ones
+    // to `generationRunCheckpoints` if needed) so resume can still skip completed steps.
     if (args.result !== undefined && isCompleted) {
-      if (nextSteps.some((step: any) => step.checkpoint !== undefined)) {
+      if (nextSteps.some((step: any) => step.checkpoint !== undefined || step.checkpointOffloaded === true)) {
         nextSteps = stripStepCheckpoints(nextSteps);
         stepsChanged = true;
+      }
+      if (hadOffloadedCheckpoints) {
+        clearAllOffloaded = true;
       }
       const prunedOutputs = stripSectionOutputs(nextOutputs);
       if (prunedOutputs.length !== nextOutputs.length) {
@@ -302,10 +462,52 @@ export const update = mutation({
         }
       }
 
+      // Offload large in-progress (or resumable failed) step checkpoints into
+      // `generationRunCheckpoints` before rejecting, so large checkpoints (e.g. ~940 KiB
+      // or multi-screen sets) never fail generation before final terminal cleanup runs.
+      if (projectedSize() > MAX_DOCUMENT_BYTES && !isCompleted) {
+        const candidates = nextSteps
+          .map((step: any, index: number) => ({
+            index,
+            key: step.key as string,
+            checkpoint: step.checkpoint,
+            bytes:
+              step.checkpoint !== undefined && step.checkpointOffloaded !== true
+                ? utf8ByteLength(step.checkpoint)
+                : 0,
+          }))
+          .filter((entry) => entry.bytes >= MIN_OFFLOAD_CHECKPOINT_BYTES)
+          .sort((a, b) => b.bytes - a.bytes);
+
+        if (candidates.length > 0) {
+          const updatedSteps = [...nextSteps];
+          for (const candidate of candidates) {
+            if (projectedSize() <= MAX_DOCUMENT_BYTES) break;
+            const prepared = prepareOffloadedCheckpoint(candidate.key, candidate.checkpoint);
+            if (!prepared) break;
+            pendingOffloads.push(prepared);
+            const currentStep = { ...(updatedSteps[candidate.index] as Record<string, unknown>) };
+            if (prepared.inlineMeta) {
+              currentStep.checkpoint = prepared.inlineMeta;
+            } else {
+              delete currentStep.checkpoint;
+            }
+            currentStep.checkpointOffloaded = true;
+            updatedSteps[candidate.index] = currentStep as Doc<"generationRuns">["steps"][number];
+            nextSteps = updatedSteps;
+            patch.steps = nextSteps;
+          }
+        }
+      }
+
       if (projectedSize() > MAX_DOCUMENT_BYTES && (isCompleted || isFailed)) {
-        if (nextSteps.some((step: any) => step.checkpoint !== undefined)) {
+        pendingOffloads.length = 0;
+        if (nextSteps.some((step: any) => step.checkpoint !== undefined || step.checkpointOffloaded === true)) {
           nextSteps = stripStepCheckpoints(nextSteps);
           patch.steps = nextSteps;
+        }
+        if (hadOffloadedCheckpoints) {
+          clearAllOffloaded = true;
         }
       }
 
@@ -318,6 +520,52 @@ export const update = mutation({
 
       if (projectedSize() > MAX_DOCUMENT_BYTES) {
         throw new ConvexError({ code: "RUN_DOCUMENT_TOO_LARGE" });
+      }
+    }
+
+    // Apply `generationRunCheckpoints` updates only after all budget checks succeed
+    // so neither Convex nor offline fakes can ever observe partial overflow rows on failure.
+    if (clearAllOffloaded || replacedOffloadedStepKeys.size > 0 || pendingOffloads.length > 0) {
+      const existingOffloaded =
+        hadOffloadedCheckpoints || pendingOffloads.length > 0
+          ? await ctx.db
+              .query("generationRunCheckpoints")
+              .withIndex("by_run", (q) => q.eq("runId", args.runId))
+              .collect()
+          : [];
+      const pendingKeys = new Set(pendingOffloads.map((entry) => entry.stepKey));
+      const rowsToDelete = clearAllOffloaded
+        ? existingOffloaded
+        : existingOffloaded.filter(
+            (row) => replacedOffloadedStepKeys.has(row.stepKey) || pendingKeys.has(row.stepKey),
+          );
+      if (pendingOffloads.length > 0) {
+        const deleteIds = new Set(rowsToDelete.map((row) => row._id));
+        const keptBytes = existingOffloaded
+          .filter((row) => !deleteIds.has(row._id))
+          .reduce((sum, row) => sum + utf8ByteLength(row.payload), 0);
+        const addedBytes = pendingOffloads.reduce((sum, entry) => sum + entry.byteSize, 0);
+        if (keptBytes + addedBytes > MAX_RUN_OFFLOADED_CHECKPOINT_BYTES) {
+          throw new ConvexError({ code: "RUN_DOCUMENT_TOO_LARGE" });
+        }
+      }
+      for (const row of rowsToDelete) {
+        await ctx.db.delete(row._id);
+      }
+      for (const entry of pendingOffloads) {
+        for (let chunkIndex = 0; chunkIndex < entry.payloads.length; chunkIndex++) {
+          await ctx.db.insert("generationRunCheckpoints", {
+            ownerId: run.ownerId,
+            projectId: run.projectId,
+            runId: args.runId,
+            stepKey: entry.stepKey,
+            chunkIndex,
+            chunkCount: entry.payloads.length,
+            encoding: entry.encoding,
+            payload: entry.payloads[chunkIndex],
+            updatedAt: time,
+          });
+        }
       }
     }
 
@@ -386,6 +634,7 @@ export const get = query({
     const run = await ctx.db.get(args.runId);
     if (!run) return null;
     await authorizeProject(ctx, run.projectId, args);
-    return toRecord(run);
+    const steps = await hydrateOffloadedSteps(ctx, run);
+    return toRecord(run, steps);
   },
 });

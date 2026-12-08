@@ -1603,7 +1603,166 @@ async function proof7GenerationRunsDocumentBudget() {
     /RUN_DOCUMENT_TOO_LARGE/,
   );
 
-  console.log("[proof:convex-security] 7. generationRuns terminal pruning & 1 MiB document cap verified");
+  // 5. Codex P1 regression: ~940 KiB in-progress checkpoint + ~41 KiB final result (~981 KiB on main)
+  //    must NOT fail mid-run; heavy checkpoint offloads into chunked `generationRunCheckpoints`,
+  //    round-trips faithfully via `get`, and is cleaned up on terminal completion.
+  const largeCkptRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen-set",
+    input: { prompt: "Large checkpoint editorial suite" },
+    stepKeys: ["buildBrief", "compileTaste", "generate", "verify", "persist"],
+  });
+  const largeCheckpointPayload = {
+    json: JSON.stringify({ screens: "s".repeat(938 * 1024), emoji: "🎨✨" }),
+  };
+  await db.run(gr.update, {
+    runId: largeCkptRunId,
+    status: "running",
+    stepKey: "generate",
+    stepStatus: "done",
+    checkpoint: largeCheckpointPayload,
+  });
+  const largeRunRow = db.rows("generationRuns").find((r) => r._id === largeCkptRunId)!;
+  const largeRunRowBytes = Buffer.byteLength(JSON.stringify(largeRunRow), "utf8");
+  assert.ok(
+    largeRunRowBytes <= 900 * 1024,
+    `in-progress run doc with ~940 KiB checkpoint must stay <= 900 KiB via offloading, got ${largeRunRowBytes}`,
+  );
+  const offloadedRows = db.rows("generationRunCheckpoints").filter((r) => r.runId === largeCkptRunId);
+  assert.ok(offloadedRows.length >= 2, `940 KiB checkpoint splits into >= 2 chunk rows, got ${offloadedRows.length}`);
+  for (const row of offloadedRows) {
+    const chunkBytes = Buffer.byteLength(JSON.stringify(row), "utf8");
+    assert.ok(chunkBytes <= 900 * 1024, `each generationRunCheckpoints row must stay <= 900 KiB, got ${chunkBytes}`);
+  }
+  const hydratedInProgress = await db.run(gr.get, { runId: largeCkptRunId });
+  assert.deepEqual(
+    hydratedInProgress.steps.find((s: any) => s.key === "generate")?.checkpoint,
+    largeCheckpointPayload,
+    "generationRuns.get transparently rehydrates chunked ~940 KiB checkpoint (including UTF-8 surrogate pairs)",
+  );
+  assert.equal(
+    hydratedInProgress.steps.find((s: any) => s.key === "generate")?.checkpointOffloaded,
+    undefined,
+    "internal checkpointOffloaded flag is stripped from public RunRecord",
+  );
+  const finalResultPayload = { target: "editor", kind: "screen-set", json: "r".repeat(41 * 1024) };
+  await db.run(gr.update, {
+    runId: largeCkptRunId,
+    status: "complete",
+    step: "complete",
+    result: finalResultPayload,
+  });
+  const largeCompleted = await db.run(gr.get, { runId: largeCkptRunId });
+  assert.equal(largeCompleted.status, "complete");
+  assert.deepEqual(largeCompleted.result, finalResultPayload);
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === largeCkptRunId).length,
+    0,
+    "terminal complete result cleans up all generationRunCheckpoints rows for the run",
+  );
+
+  // 6. > 1 MiB combined in-progress outputs + continuable checkpoint:
+  //    strips superseded section outputs, offloads checkpoint while preserving atomic claimContinuation,
+  //    keeps offloaded checkpoint resumable on failure, re-inlines when replaced by a small checkpoint,
+  //    and rejects truly excessive checkpoints (> 4 MiB) without leaving orphan rows.
+  const contRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen-set",
+    input: { prompt: "6-screen continuable run" },
+    stepKeys: ["buildBrief", "generate"],
+  });
+  await db.run(gr.update, {
+    runId: contRunId,
+    status: "running",
+    stepKey: "buildBrief",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ brief: "b".repeat(220 * 1024) }) },
+  });
+  for (let i = 0; i < 4; i++) {
+    await db.run(gr.update, {
+      runId: contRunId,
+      output: { kind: "section", ref: `section-${i}`, data: "p".repeat(80 * 1024) },
+    });
+  }
+  const contCheckpoint = {
+    json: JSON.stringify({ partialScreens: "m".repeat(780 * 1024) }),
+    continuations: 2,
+    token: "cont-large-tok-1",
+  };
+  await db.run(gr.update, {
+    runId: contRunId,
+    stepKey: "generate",
+    stepStatus: "running",
+    checkpoint: contCheckpoint,
+  });
+  const contRowAfterSave = db.rows("generationRuns").find((r) => r._id === contRunId)!;
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(contRowAfterSave), "utf8") <= 900 * 1024,
+    "continuable > 1 MiB run stays <= 900 KiB via section pruning + checkpoint offloading",
+  );
+  assert.equal(
+    await db.run(gr.claimContinuation, { runId: contRunId, token: "cont-large-tok-1" }),
+    true,
+    "claimContinuation atomically claims token on offloaded checkpoint",
+  );
+  assert.equal(
+    await db.run(gr.claimContinuation, { runId: contRunId, token: "cont-large-tok-1" }),
+    false,
+    "replaying claimed continuation token returns false",
+  );
+  const afterClaim = await db.run(gr.get, { runId: contRunId });
+  const afterClaimCkpt = afterClaim.steps.find((s: any) => s.key === "generate")?.checkpoint;
+  assert.equal(afterClaimCkpt?.json, contCheckpoint.json, "claimed offloaded checkpoint retains full partial JSON");
+  assert.equal(afterClaimCkpt?.continuations, 2, "claimed offloaded checkpoint retains continuations count");
+  assert.equal(afterClaimCkpt?.token, undefined, "consumed continuation token never resurrects on rehydration");
+
+  // Failure still preserves offloaded checkpoint for resume
+  await db.run(gr.update, {
+    runId: contRunId,
+    status: "failed",
+    step: "failed",
+    error: "Upstream 529",
+    result: { error: "Upstream 529", failedStep: "generate", generationResult: "v6-failed" },
+  });
+  const failedOffloaded = await db.run(gr.get, { runId: contRunId });
+  assert.equal(failedOffloaded.status, "failed");
+  assert.equal(
+    failedOffloaded.steps.find((s: any) => s.key === "generate")?.checkpoint?.json,
+    contCheckpoint.json,
+    "failed run preserves offloaded checkpoint so resume can continue",
+  );
+
+  // Replacing an offloaded step checkpoint with a small checkpoint cleans up old overflow rows
+  await db.run(gr.update, {
+    runId: contRunId,
+    status: "running",
+    stepKey: "generate",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ compact: true }) },
+  });
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === contRunId).length,
+    0,
+    "replacing an offloaded checkpoint with a small inline one removes stale overflow rows",
+  );
+
+  // Genuinely unprunable / oversized (> 4 MiB) checkpoint still throws RUN_DOCUMENT_TOO_LARGE with zero orphan rows
+  assert.match(
+    await db.fails(gr.update, {
+      runId: contRunId,
+      stepKey: "generate",
+      stepStatus: "running",
+      checkpoint: { json: "x".repeat(4 * 1024 * 1024 + 64 * 1024) },
+    }),
+    /RUN_DOCUMENT_TOO_LARGE/,
+  );
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === contRunId).length,
+    0,
+    "rejected oversized checkpoint leaves zero orphan rows in generationRunCheckpoints",
+  );
+
+  console.log("[proof:convex-security] 7. generationRuns terminal pruning, overflow checkpoint offloading & 1 MiB cap verified");
 }
 
 async function proof8AuthUserIdResolutionAndFallback() {

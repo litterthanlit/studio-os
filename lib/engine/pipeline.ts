@@ -40,6 +40,8 @@ type StoredCheckpoint = {
 export const MAX_CONTINUATIONS = 14;
 /** Target budget for serialized editor results, leaving headroom under generationRuns.MAX_RESULT_BYTES (512 KiB). */
 const MAX_EDITOR_RESULT_BYTES = 500 * 1024;
+/** Target budget before stripping non-essential debug/compiledCode fields from persisted `generate` checkpoints. */
+const MAX_COMPACT_GENERATE_CHECKPOINT_BYTES = 400 * 1024;
 /** Cap on failure debug metadata so failure updates never trip generationRuns result size caps. */
 const MAX_FAILURE_DEBUG_BYTES = 64 * 1024;
 
@@ -47,7 +49,7 @@ function encodeCheckpoint(value: unknown): StoredCheckpoint {
   return { json: JSON.stringify(value) };
 }
 
-function encodeStepCheckpoint(key: EngineStepKey, value: unknown): StoredCheckpoint {
+export function encodeStepCheckpoint(key: EngineStepKey, value: unknown): StoredCheckpoint {
   if (key === "resolveAssets" && value && typeof value === "object") {
     const assets = (value as { assets?: Array<{ url?: string; [k: string]: unknown }> }).assets;
     if (Array.isArray(assets)) {
@@ -63,7 +65,42 @@ function encodeStepCheckpoint(key: EngineStepKey, value: unknown): StoredCheckpo
       });
     }
   }
-  return encodeCheckpoint(value);
+  const encoded = encodeCheckpoint(value);
+  if (
+    key === "generate" &&
+    value &&
+    typeof value === "object" &&
+    Buffer.byteLength(encoded.json, "utf8") > MAX_COMPACT_GENERATE_CHECKPOINT_BYTES
+  ) {
+    const gen = value as { kind?: unknown; result?: Record<string, unknown> };
+    if (gen.kind === "screen" && gen.result && typeof gen.result === "object") {
+      let result: Record<string, unknown> = gen.result;
+      let compacted = encoded;
+      if ("v6Debug" in result) {
+        const rest = { ...result };
+        delete rest.v6Debug;
+        result = rest;
+        compacted = encodeCheckpoint({ ...gen, result });
+      }
+      if (
+        Buffer.byteLength(compacted.json, "utf8") > MAX_COMPACT_GENERATE_CHECKPOINT_BYTES &&
+        Array.isArray(result.variants)
+      ) {
+        result = {
+          ...result,
+          variants: (result.variants as Array<Record<string, unknown>>).map((variant) => {
+            if (!variant || typeof variant !== "object" || !("compiledCode" in variant)) return variant;
+            const rest = { ...variant };
+            delete rest.compiledCode;
+            return rest;
+          }),
+        };
+        compacted = encodeCheckpoint({ ...gen, result });
+      }
+      return compacted;
+    }
+  }
+  return encoded;
 }
 
 function decodeCheckpoint(value: unknown): unknown {

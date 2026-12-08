@@ -386,7 +386,7 @@ function testEslintPluginRules() {
   );
   assert.equal(verify("no-banned-editor-classes", "lib/x.tsx", jsx("text-[#A0A0A0]")).length, 0, "lib/ is out of scope");
 
-  for (const className of ["rounded-[3px]", "rounded-[8px] p-2", "rounded-bl-[3px]", "hover:rounded-[14px]"]) {
+  for (const className of ["rounded-[3px]", "rounded-[7px] p-2", "rounded-bl-[3px]", "hover:rounded-[14px]"]) {
     const offScale = messages("no-off-scale-radius", "app/(dashboard)/Card.tsx", jsx(className));
     assert.equal(offScale.length, 1, `${className} is flagged as off-scale`);
     assert.match(offScale[0], /rounded-panel/, "off-scale message names the radius tokens");
@@ -823,11 +823,13 @@ function testDesignTokensMatchCss() {
     );
   }
 
-  const radiiPx = Object.values(designTokens.radius).map((token) => Number.parseFloat(token.value));
+  const radiiPx = [...new Set([...Object.values(designTokens.radius), ...Object.values(designTokens.editor.radius)].map((token) => Number.parseFloat(token.value)))].sort(
+    (a, b) => a - b,
+  );
   assert.deepEqual(
     [...TOKEN_RADII_PX],
     radiiPx,
-    "TOKEN_RADII_PX in scripts/eslint-plugin-studio-os.mjs must mirror designTokens.radius",
+    "TOKEN_RADII_PX in scripts/eslint-plugin-studio-os.mjs must mirror designTokens.radius and designTokens.editor.radius",
   );
 }
 
@@ -908,6 +910,42 @@ function testShellTextContrast() {
   );
 }
 
+function testEditorSplitTokens() {
+  const css = readRel("app/globals.css");
+  const { editor } = designTokens;
+  const norm = (v: string) => v.replace(/\s+/g, "").toLowerCase();
+  const themes = [
+    { label: "light", selector: '.editor-shell[data-editor-theme="light"]', pick: (t: { value: string }) => t.value, accent: designTokens.status.brand.value },
+    { label: "dark", selector: '.editor-shell[data-editor-theme="dark"]', pick: (t: { value: string; dark: string }) => t.dark, accent: "#ACB5FF" },
+  ] as const;
+  for (const { label, selector, pick, accent } of themes) {
+    const declared = topLevelCustomProperties(css, [selector]);
+    for (const { path, cssVar, value, dark } of cssVarTokens(editor, "editor")) {
+      const want = label === "light" ? value : (dark ?? value);
+      assert.ok(
+        (declared.get(cssVar) ?? []).some((v) => norm(v) === norm(want)),
+        `${path} (${cssVar}) must be ${want} on ${selector}; app/globals.css disagrees with lib/design/tokens.ts`,
+      );
+    }
+    const surfaces = [editor.panel, editor.group, editor.field].map((t) => pick(t as never));
+    for (const [name, fg] of [
+      ["text", pick(editor.text as never)],
+      ["textSecondary", pick(editor.textSecondary as never)],
+      ["textMuted", pick(editor.textMuted as never)],
+      ["accent text", accent],
+    ] as const) {
+      for (const bg of [...surfaces, ...(name === "textMuted" ? [pick(editor.canvas as never)] : [])]) {
+        const ratio = contrastRatio(fg, bg);
+        assert.ok(ratio >= 4.5, `${label} editor ${name} ${fg} is ${ratio.toFixed(2)}:1 on ${bg}; requires 4.5:1`);
+      }
+    }
+    const inkRatio = contrastRatio(pick(editor.inkText as never), pick(editor.ink as never));
+    assert.ok(inkRatio >= 4.5, `${label} editor ink button text is ${inkRatio.toFixed(2)}:1; requires 4.5:1`);
+    const iconRatio = contrastRatio(pick(editor.icon as never), pick(editor.panel as never));
+    assert.ok(iconRatio >= 3, `${label} editor icon is ${iconRatio.toFixed(2)}:1 on the panel; requires 3:1`);
+  }
+}
+
 function main() {
   testNextConfigInvariants();
   testCssFontAndSurfaceBans();
@@ -923,7 +961,8 @@ function main() {
   testDesignTokensMatchCss();
   testDarkTextContrast();
   testShellTextContrast();
-  console.log("proof:repo-invariants passed (14/14)");
+  testEditorSplitTokens();
+  console.log("proof:repo-invariants passed (15/15)");
 }
 
 main();

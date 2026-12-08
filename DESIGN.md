@@ -33,7 +33,7 @@ The Tailwind names `rounded-sm`, `rounded-md` and `rounded-lg` keep their older 
 
 Two looks, chosen by surface and not by page.
 
-- **Editor** (canvas, panels, dock) keeps the gray dotted workspace. Nothing below applies to it.
+- **Editor** (canvas, panels, dock) keeps the gray dotted workspace and has its own token set. See "Editor (split)" below. The shell tokens do not apply to it.
 - **Shell** (dashboard routes such as `/home` and `/settings`, plus the New Project dialog and its import view) is the Airy look: a calm off-white page with no dot grid, white cards, hairline borders and one soft shadow.
 
 Mark a shell surface with `data-surface="shell"`. The dashboard layout does it on `.app-shell`, and the dialog does it on its own root, because it renders in a portal. Inside that scope the legacy utilities (`text-text-primary`, `bg-surface`, `border-border`) resolve to the shell tokens, so older dashboard pages follow without edits. New shell code uses the shell utilities directly.
@@ -51,6 +51,43 @@ Mark a shell surface with `data-surface="shell"`. The dashboard layout does it o
 | `shell.shadow` | `--shell-shadow-panel` | `shadow-shell-panel` | soft two-layer | deeper | Cards and panels. |
 
 Shell type is Geist only. Titles are 20 to 24px at weight 500, body is 14px and secondary copy is 13px. Use sentence case, and no uppercase IBM Plex Mono labels in shell chrome (mono stays for code). The primary action is a black button (`shell-button-primary`), fields are filled (`shell-field`), and focus is a soft accent ring (`shell-focus`). Touch targets are 44px on mobile. `npm run proof:repo-invariants` checks `text`, `textSecondary` and the accent text at 4.5:1 on every shell surface in both themes.
+
+## Editor (split)
+
+The editor look is soft white floating containers with crisp 4px controls. Tokens live in `designTokens.editor` and the `--ed-*` CSS variables. They are declared on `:root`, `[data-theme="dark"]` and both `.editor-shell` themes, because the editor follows its own theme preference. Inside `.editor-shell`, the older variables (`--topbar-bg`, `--inspector-*`, `--surface-float-*`, `--text-*`) point at them, so panels that have no per-file edit still follow. Components use tokens, never per-component hex values. Shell pages never read them.
+
+| Token (TS) | CSS var | Light | Dark | Use |
+| --- | --- | --- | --- | --- |
+| `editor.canvas` | `--ed-canvas` | `#F2F2F0` | `#111113` | Canvas, with a dot every 24px (`--ed-canvas-dot`). |
+| `editor.panel` | `--ed-panel` | `#FFFFFF` | `#1A1A1D` | Floating panels, menus, the dock. No border. |
+| `editor.group` | `--ed-group` | `#F5F5F4` | `#232327` | Gray groups inside panels. Groups separate sections, so no hairline dividers. |
+| `editor.field` | `--ed-field` | `#FFFFFF` | `#2A2A2F` | Fields and the selected row inside a group. The selected row adds `--ed-shadow-row`. |
+| `editor.chipBorder` | `--ed-chip-border` | `#ECECEA` | `#303036` | The 1px border on a status chip. |
+| `editor.text` | `--ed-text` | `#18181B` | `#F4F4F5` | Titles and values. |
+| `editor.textSecondary` | `--ed-text-secondary` | `#3F3F46` | `#D4D4D8` | Group headers and row labels. |
+| `editor.textMuted` | `--ed-text-muted` | `#6C6C76` | `#A1A1AA` | Meta and field letters. `#71717A` is 4.4:1 on a gray group, so the text token is slightly darker. Icons keep `#71717A` (`--ed-icon`). |
+| `editor.textDisabled` | `--ed-text-disabled` | `#A1A1AA` | `#71717A` | Disabled or decorative only. Below 4.5:1. |
+| `editor.ink` | `--ed-ink` | `#18181B` | `#F4F4F5` | Export button and the active tool. Text on it is `--ed-ink-text`. |
+| `editor.accentPressed`, `editor.accentTint`, `editor.focusRing` | `--ed-accent-pressed`, `--ed-accent-tint`, `--ed-focus-ring` | `#3F4AC4`, 10% accent, 55% accent | `#5B67EB`, 22% accent, `#ACB5FF` at 65% | Pressed shade, selection tint and the 2px focus ring. |
+| `editor.shadowPanel` | `--ed-shadow-panel` | `0 1px 2px 4%, 0 8px 32px 6%` | deeper | The one panel shadow. |
+
+Radius by role, in `editor.radius` and mirrored in `TOKEN_RADII_PX`:
+
+| Role | Value | Use |
+| --- | --- | --- |
+| `control` | 4px | Fields, rows, selected rows, the inner bits of a chip. |
+| `tool` | 6px | Dock tool buttons and icon buttons. |
+| `button` | 8px | Buttons and the back button. |
+| `group` | 10px | Gray groups, the dock, menus. |
+| `panel` | 16px | Floating panels. |
+| `dialog` | 20px | Dialog-sized editor modals and popovers. |
+| `pill` | 999px | Status chips. |
+
+Artboards use 2 to 4px. Inner radius is outer radius minus inset, so a 16px panel with a 6px inset holds a 10px group.
+
+Type is Geist. Group headers are 13px `--ed-text-secondary`, rows 13px, values 12.5 to 13px and meta 12px, in sentence case. Mono stays for code and values that are code, never for labels. Icons are 16px and `--ed-icon` at rest. Accent marks selection, focus and progress only. The active tool is black (`--ed-ink`). Every interactive control shows a 2px focus ring. Desktop hit areas are at least 24px. `prefers-reduced-motion` removes transitions.
+
+Utilities: `editor-panel`, `editor-group`, `editor-field`, `editor-chip` and `editor-ink-button`. `npm run proof:repo-invariants` checks that `--ed-*` values match `tokens.ts` in both themes, and that text, secondary text, muted text and accent text reach 4.5:1 on panel, group and field (muted also on the canvas).
 
 ## Status
 

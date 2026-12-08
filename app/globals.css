@@ -246,6 +246,33 @@
   --shell-text-disabled: #A1A1AA;
   --shell-hairline: #F0F0EE;
   --shell-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.03), 0 12px 40px rgba(0, 0, 0, 0.05);
+  /* Editor look "split" (lib/design/tokens.ts `editor`). Only .editor-shell surfaces read these. */
+  --ed-canvas: #F2F2F0;
+  --ed-canvas-dot: rgba(0, 0, 0, 0.045);
+  --ed-panel: #FFFFFF;
+  --ed-group: #F5F5F4;
+  --ed-field: #FFFFFF;
+  --ed-chip-border: #ECECEA;
+  --ed-text: #18181B;
+  --ed-text-secondary: #3F3F46;
+  --ed-text-muted: #6C6C76;
+  --ed-text-disabled: #A1A1AA;
+  --ed-icon: #71717A;
+  --ed-ink: #18181B;
+  --ed-ink-text: #FFFFFF;
+  --ed-accent-pressed: #3F4AC4;
+  --ed-accent-tint: rgba(75, 87, 219, 0.10);
+  --ed-focus-ring: rgba(75, 87, 219, 0.55);
+  --ed-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 32px rgba(0, 0, 0, 0.06);
+  --ed-shadow-row: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --ed-shadow-artboard: 0 1px 2px rgba(0, 0, 0, 0.05), 0 12px 40px rgba(0, 0, 0, 0.08);
+  --ed-radius-control: 4px;
+  --ed-radius-tool: 6px;
+  --ed-radius-button: 8px;
+  --ed-radius-group: 10px;
+  --ed-radius-panel: 16px;
+  --ed-radius-dialog: 20px;
+  --ed-radius-pill: 999px;
 
   /* Motion: hover and press use fast; panels and menus use base with ease-out. */
   --duration-fast: 120ms;
@@ -432,6 +459,33 @@ html[data-theme="light"] {
   --shell-text-disabled: #71717A;
   --shell-hairline: #2A2A2E;
   --shell-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 40px rgba(0, 0, 0, 0.4);
+  /* Editor look "split" (lib/design/tokens.ts `editor`). Only .editor-shell surfaces read these. */
+  --ed-canvas: #111113;
+  --ed-canvas-dot: rgba(255, 255, 255, 0.05);
+  --ed-panel: #1A1A1D;
+  --ed-group: #232327;
+  --ed-field: #2A2A2F;
+  --ed-chip-border: #303036;
+  --ed-text: #F4F4F5;
+  --ed-text-secondary: #D4D4D8;
+  --ed-text-muted: #A1A1AA;
+  --ed-text-disabled: #71717A;
+  --ed-icon: #A1A1AA;
+  --ed-ink: #F4F4F5;
+  --ed-ink-text: #18181B;
+  --ed-accent-pressed: #5B67EB;
+  --ed-accent-tint: rgba(75, 87, 219, 0.22);
+  --ed-focus-ring: rgba(172, 181, 255, 0.65);
+  --ed-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 32px rgba(0, 0, 0, 0.4);
+  --ed-shadow-row: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ed-shadow-artboard: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 12px 40px rgba(0, 0, 0, 0.5);
+  --ed-radius-control: 4px;
+  --ed-radius-tool: 6px;
+  --ed-radius-button: 8px;
+  --ed-radius-group: 10px;
+  --ed-radius-panel: 16px;
+  --ed-radius-dialog: 20px;
+  --ed-radius-pill: 999px;
 
   /* Dark workspace — void behind frames (artboards stay light inside) */
   --canvas-workspace: #10101a;
@@ -689,17 +743,125 @@ html[data-theme] [data-surface="shell"] {
   }
 }
 
+/*
+ * Editor look "split". The editor follows its own theme preference (data-editor-theme), which can
+ * differ from html[data-theme], so the --ed-* tokens are declared again on the shell. Then the
+ * older editor variables point at them, so every panel that reads --topbar-bg, --inspector-* or
+ * --surface-float-* picks the look up without per-file edits. The dashboard never reads this block.
+ */
+.editor-shell[data-editor-theme="light"] {
+  --ed-canvas: #F2F2F0;
+  --ed-canvas-dot: rgba(0, 0, 0, 0.045);
+  --ed-panel: #FFFFFF;
+  --ed-group: #F5F5F4;
+  --ed-field: #FFFFFF;
+  --ed-chip-border: #ECECEA;
+  --ed-text: #18181B;
+  --ed-text-secondary: #3F3F46;
+  --ed-text-muted: #6C6C76;
+  --ed-text-disabled: #A1A1AA;
+  --ed-icon: #71717A;
+  --ed-ink: #18181B;
+  --ed-ink-text: #FFFFFF;
+  --ed-accent-pressed: #3F4AC4;
+  --ed-accent-tint: rgba(75, 87, 219, 0.10);
+  --ed-focus-ring: rgba(75, 87, 219, 0.55);
+  --ed-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 32px rgba(0, 0, 0, 0.06);
+  --ed-shadow-row: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --ed-shadow-artboard: 0 1px 2px rgba(0, 0, 0, 0.05), 0 12px 40px rgba(0, 0, 0, 0.08);
+  --ed-radius-control: 4px;
+  --ed-radius-tool: 6px;
+  --ed-radius-button: 8px;
+  --ed-radius-group: 10px;
+  --ed-radius-panel: 16px;
+  --ed-radius-dialog: 20px;
+  --ed-radius-pill: 999px;
+}
+
+.editor-shell[data-editor-theme="dark"] {
+  --ed-canvas: #111113;
+  --ed-canvas-dot: rgba(255, 255, 255, 0.05);
+  --ed-panel: #1A1A1D;
+  --ed-group: #232327;
+  --ed-field: #2A2A2F;
+  --ed-chip-border: #303036;
+  --ed-text: #F4F4F5;
+  --ed-text-secondary: #D4D4D8;
+  --ed-text-muted: #A1A1AA;
+  --ed-text-disabled: #71717A;
+  --ed-icon: #A1A1AA;
+  --ed-ink: #F4F4F5;
+  --ed-ink-text: #18181B;
+  --ed-accent-pressed: #5B67EB;
+  --ed-accent-tint: rgba(75, 87, 219, 0.22);
+  --ed-focus-ring: rgba(172, 181, 255, 0.65);
+  --ed-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 32px rgba(0, 0, 0, 0.4);
+  --ed-shadow-row: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ed-shadow-artboard: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 12px 40px rgba(0, 0, 0, 0.5);
+  --ed-radius-control: 4px;
+  --ed-radius-tool: 6px;
+  --ed-radius-button: 8px;
+  --ed-radius-group: 10px;
+  --ed-radius-panel: 16px;
+  --ed-radius-dialog: 20px;
+  --ed-radius-pill: 999px;
+}
+
+.editor-shell[data-editor-theme] {
+  --canvas-workspace: var(--ed-canvas);
+  --canvas-workspace-dot: var(--ed-canvas-dot);
+  --topbar-bg: var(--ed-panel);
+  --sidebar-bg: var(--ed-panel);
+  --inspector-bg: var(--ed-panel);
+  --card-bg: var(--ed-panel);
+  --dock-bg: var(--ed-panel);
+  --surface: var(--ed-panel);
+  --surface-hover: var(--ed-group);
+  --inspector-surface: var(--ed-group);
+  --inspector-surface-hover: var(--ed-field);
+  --inspector-control-bg: var(--ed-field);
+  --inspector-control-border: transparent;
+  --inspector-control-text: var(--ed-text);
+  --seg-active-bg: var(--ed-field);
+  --dock-well-bg: var(--ed-group);
+  --dock-well-hover: var(--ed-group);
+  --text-primary: var(--ed-text);
+  --text-secondary: var(--ed-text-secondary);
+  --text-tertiary: var(--ed-text-muted);
+  --text-muted: var(--ed-text-muted);
+  --text-placeholder: var(--ed-text-muted);
+  --section-label: var(--ed-text-muted);
+  --border-subtle: transparent;
+  --sidebar-border: transparent;
+  --inspector-border: transparent;
+  --inspector-divider: transparent;
+  --dock-border: transparent;
+  --border-primary: var(--ed-chip-border);
+  --border-control: var(--ed-chip-border);
+  --border-secondary: var(--ed-chip-border);
+  --accent-hover: var(--ed-accent-pressed);
+  --accent-subtle: var(--ed-accent-tint);
+  --accent-light: var(--ed-accent-tint);
+  --accent-pill: var(--ed-accent-tint);
+  --island-shadow: var(--ed-shadow-panel);
+  --pill-shadow: var(--ed-shadow-panel);
+  --dock-shadow: var(--ed-shadow-panel);
+  --float-shadow: var(--ed-shadow-panel);
+  --artboard-shadow: var(--ed-shadow-artboard);
+  --surface-float-bg: var(--ed-panel);
+  --surface-float-backdrop: none;
+  --surface-float-border: 0 solid transparent;
+  --surface-float-shadow: var(--ed-shadow-panel);
+  --surface-overlay-bg: var(--ed-panel);
+  --surface-overlay-border: 0 solid transparent;
+  --surface-overlay-shadow: var(--ed-shadow-panel);
+}
+
 .editor-shell .editor-shell-canvas {
-  --canvas-workspace: #161619;
+  --canvas-workspace: var(--ed-canvas);
   background-color: var(--canvas-workspace);
-}
-
-.editor-shell[data-editor-theme="dark"] .editor-shell-canvas {
-  --canvas-workspace: #161619;
-}
-
-.editor-shell[data-editor-theme="light"] .editor-shell-canvas {
-  --canvas-workspace: #E8E8E4;
+  background-image: radial-gradient(circle at center, var(--ed-canvas-dot) 1px, transparent 1.3px);
+  background-size: 24px 24px;
 }
 
 .editor-shell .editor-inspector {
@@ -728,16 +890,52 @@ html[data-theme] [data-surface="shell"] {
     input:not([type="range"]):not([type="color"]):not([type="checkbox"]),
     select
   ) {
-  height: 28px;
-  border-radius: 6px;
+  height: 30px;
+  border-radius: var(--ed-radius-control);
   border-color: var(--inspector-control-border);
   background-color: var(--inspector-control-bg);
   color: var(--inspector-control-text);
   font-size: 12px;
 }
 
+@utility editor-panel {
+  background: var(--ed-panel);
+  border: 0;
+  border-radius: var(--ed-radius-panel);
+  box-shadow: var(--ed-shadow-panel);
+  color: var(--ed-text);
+}
+
+@utility editor-group {
+  background: var(--ed-group);
+  border-radius: var(--ed-radius-group);
+}
+
+@utility editor-field {
+  background: var(--ed-field);
+  border-radius: var(--ed-radius-control);
+  color: var(--ed-text);
+}
+
+@utility editor-chip {
+  background: var(--ed-panel);
+  border: 1px solid var(--ed-chip-border);
+  border-radius: var(--ed-radius-pill);
+  color: var(--ed-text-secondary);
+}
+
+@utility editor-ink-button {
+  background: var(--ed-ink);
+  color: var(--ed-ink-text);
+  border-radius: var(--ed-radius-button);
+  font-weight: 500;
+  &:hover:not(:disabled) {
+    opacity: 0.86;
+  }
+}
+
 :where(.editor-shell .editor-inspector) :where(textarea) {
-  border-radius: 6px;
+  border-radius: var(--ed-radius-control);
   border-color: var(--inspector-control-border);
   background-color: var(--inspector-control-bg);
   color: var(--inspector-control-text);
@@ -768,7 +966,7 @@ html[data-theme] [data-surface="shell"] {
 }
 
 .editor-shell :focus-visible {
-  outline: 1.5px solid var(--accent);
+  outline: 2px solid var(--ed-focus-ring);
   outline-offset: 1px;
 }
 

@@ -47,6 +47,58 @@ export const designTokens = {
       utility: "shadow-shell-panel",
     },
   },
+  // The editor look ("split"): soft white floating panels, gray groups, white fields with crisp
+  // 4px corners. Declared on `:root`, `[data-theme="dark"]` and both `.editor-shell` themes, so the
+  // editor follows its own theme preference. Shell pages never read these.
+  editor: {
+    canvas: { value: "#F2F2F0", dark: "#111113", cssVar: "--ed-canvas", utility: "bg-[var(--ed-canvas)]" },
+    canvasDot: { value: "rgba(0, 0, 0, 0.045)", dark: "rgba(255, 255, 255, 0.05)", cssVar: "--ed-canvas-dot" },
+    panel: { value: "#FFFFFF", dark: "#1A1A1D", cssVar: "--ed-panel", utility: "editor-panel" },
+    group: { value: "#F5F5F4", dark: "#232327", cssVar: "--ed-group", utility: "editor-group" },
+    field: { value: "#FFFFFF", dark: "#2A2A2F", cssVar: "--ed-field", utility: "editor-field" },
+    chipBorder: { value: "#ECECEA", dark: "#303036", cssVar: "--ed-chip-border", utility: "editor-chip" },
+    text: { value: "#18181B", dark: "#F4F4F5", cssVar: "--ed-text" },
+    textSecondary: { value: "#3F3F46", dark: "#D4D4D8", cssVar: "--ed-text-secondary" },
+    // The rule sheet names #71717A (4.4:1 on a gray group). This is the nearest value that reaches 4.5:1 on panel, group, field and canvas.
+    textMuted: { value: "#6C6C76", dark: "#A1A1AA", cssVar: "--ed-text-muted" },
+    // Disabled or decorative only. Below 4.5:1.
+    textDisabled: { value: "#A1A1AA", dark: "#71717A", cssVar: "--ed-text-disabled" },
+    // Icons at rest. Non-text, so 3:1 is enough.
+    icon: { value: "#71717A", dark: "#A1A1AA", cssVar: "--ed-icon" },
+    ink: { value: "#18181B", dark: "#F4F4F5", cssVar: "--ed-ink" },
+    inkText: { value: "#FFFFFF", dark: "#18181B", cssVar: "--ed-ink-text" },
+    accentPressed: { value: "#3F4AC4", dark: "#5B67EB", cssVar: "--ed-accent-pressed" },
+    accentTint: { value: "rgba(75, 87, 219, 0.10)", dark: "rgba(75, 87, 219, 0.22)", cssVar: "--ed-accent-tint" },
+    focusRing: { value: "rgba(75, 87, 219, 0.55)", dark: "rgba(172, 181, 255, 0.65)", cssVar: "--ed-focus-ring" },
+    shadowPanel: {
+      value: "0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 32px rgba(0, 0, 0, 0.06)",
+      dark: "0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 32px rgba(0, 0, 0, 0.4)",
+      cssVar: "--ed-shadow-panel",
+    },
+    shadowRow: {
+      value: "0 1px 2px rgba(0, 0, 0, 0.05)",
+      dark: "0 1px 2px rgba(0, 0, 0, 0.35)",
+      cssVar: "--ed-shadow-row",
+    },
+    shadowArtboard: {
+      value: "0 1px 2px rgba(0, 0, 0, 0.05), 0 12px 40px rgba(0, 0, 0, 0.08)",
+      dark: "0 0 0 1px rgba(255, 255, 255, 0.07), 0 12px 40px rgba(0, 0, 0, 0.5)",
+      cssVar: "--ed-shadow-artboard",
+    },
+    // Radius by role. `control` is a field or a row, `tool` a dock or icon button, `button` a text
+    // button, `group` a gray group or the dock, `panel` a floating panel, `dialog` an editor dialog.
+    // Inner radius = outer radius - inset (a 16px panel with a 6px inset holds a 10px group).
+    // `pill` is a status chip. Artboards use 2 to 4px, so they need no token.
+    radius: {
+      control: { value: "4px", cssVar: "--ed-radius-control", utility: "rounded-md" },
+      tool: { value: "6px", cssVar: "--ed-radius-tool", utility: "rounded-[6px]" },
+      button: { value: "8px", cssVar: "--ed-radius-button", utility: "rounded-[8px]" },
+      group: { value: "10px", cssVar: "--ed-radius-group", utility: "rounded-panel" },
+      panel: { value: "16px", cssVar: "--ed-radius-panel", utility: "rounded-card" },
+      dialog: { value: "20px", cssVar: "--ed-radius-dialog", utility: "rounded-sheet" },
+      pill: { value: "999px", cssVar: "--ed-radius-pill", utility: "rounded-full" },
+    },
+  },
   status: {
     brand: { value: "#4B57DB", cssVar: "--accent", utility: "text-accent" },
     success: { value: "#1F7A4D", cssVar: "--success", utility: "text-success" },

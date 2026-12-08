@@ -1579,14 +1579,20 @@ async function proof7GenerationRunsDocumentBudget() {
     "failed run under budget preserves done step checkpoints for resume",
   );
 
-  // 4. Oversized result (> 512 KiB) throws RUN_RESULT_TOO_LARGE; unprunable combined doc (> 900 KiB) throws RUN_DOCUMENT_TOO_LARGE.
+  // 4. Oversized result (> 4 MiB) throws RUN_RESULT_TOO_LARGE with zero orphan rows;
+  //    genuinely unprunable combined doc (> 900 KiB, e.g. large input + non-section output) throws RUN_DOCUMENT_TOO_LARGE.
   assert.match(
     await db.fails(gr.update, {
       runId: failedRunId,
       status: "complete",
-      result: { json: "x".repeat(520 * 1024) },
+      result: { json: "x".repeat(4 * 1024 * 1024 + 64 * 1024) },
     }),
     /RUN_RESULT_TOO_LARGE/,
+  );
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === failedRunId).length,
+    0,
+    "rejected > 4 MiB result leaves zero orphan rows in generationRunCheckpoints",
   );
   const unprunableRunId = await db.run(gr.create, {
     projectId: alice.projectId,
@@ -1597,11 +1603,193 @@ async function proof7GenerationRunsDocumentBudget() {
   assert.match(
     await db.fails(gr.update, {
       runId: unprunableRunId,
-      status: "complete",
-      result: { json: "w".repeat(300 * 1024) },
+      output: { kind: "screen", ref: "oversized-screen", data: "w".repeat(250 * 1024) },
     }),
     /RUN_DOCUMENT_TOO_LARGE/,
   );
+
+  // 4b. Codex P2 round-2 regression: 6 validator-accepted screen trees producing a ~534 KiB
+  //     editor result must complete cleanly (stored inline under 750 KiB after checkpoint cleanup)
+  //     AND succeed through the Resume path (`claimResume` -> `complete`) + read back via `get`.
+  const sixScreens = Array.from({ length: 6 }, (_, idx) => ({
+    id: `screen-${idx + 1}`,
+    name: `Screen ${idx + 1}`,
+    screenRole: idx === 0 ? "overview" : `detail-${idx}`,
+    screenPurpose: `Screen ${idx + 1} purpose`,
+    pageTree: {
+      id: `root-${idx + 1}`,
+      type: "frame",
+      name: `Root ${idx + 1}`,
+      style: { width: 1440, height: 900, background: "#0F172A" },
+      children: [
+        {
+          id: `body-${idx + 1}`,
+          type: "text",
+          name: "Content",
+          content: { text: `screen-${idx + 1}-`.concat("T".repeat(88 * 1024)) },
+        },
+      ],
+    },
+  }));
+  const sixScreenEditorResult = {
+    target: "editor",
+    kind: "screen-set",
+    json: JSON.stringify({
+      kind: "screen-set",
+      siteName: "SixScreenSuite",
+      variants: sixScreens,
+      generationResult: "v6-screens",
+      warnings: [],
+    }),
+  };
+  const sixScreenResultBytes = Buffer.byteLength(JSON.stringify(sixScreenEditorResult), "utf8");
+  assert.ok(
+    sixScreenResultBytes >= 530 * 1024 && sixScreenResultBytes <= 750 * 1024,
+    `6-screen editor result fixture should be ~534 KiB (got ${sixScreenResultBytes} bytes)`,
+  );
+
+  const sixScreenRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen-set",
+    input: { prompt: "6-screen SaaS product suite" },
+    stepKeys: ["buildBrief", "compileTaste", "generate", "verify", "persist"],
+  });
+  await db.run(gr.update, {
+    runId: sixScreenRunId,
+    status: "running",
+    stepKey: "generate",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ kind: "screen-set", screens: sixScreens }) },
+  });
+  // Simulate a transient failure after checkpointing, then Resume (`claimResume`) -> complete!
+  await db.run(gr.update, {
+    runId: sixScreenRunId,
+    status: "failed",
+    step: "failed",
+    error: "Transient interruption before finalize",
+    result: { error: "Transient interruption before finalize", failedStep: "persist", generationResult: "v6-failed" },
+  });
+  assert.equal(await db.run(gr.claimResume, { runId: sixScreenRunId }), true, "claimResume claims failed 6-screen run");
+  const resumedBeforeComplete = await db.run(gr.get, { runId: sixScreenRunId });
+  assert.equal(resumedBeforeComplete.status, "running");
+  assert.ok(
+    resumedBeforeComplete.steps.find((s: any) => s.key === "generate")?.checkpoint?.json?.includes("screen-6"),
+    "resumed 6-screen run retains all 6 checkpointed screens",
+  );
+  await db.run(gr.update, {
+    runId: sixScreenRunId,
+    status: "complete",
+    step: "complete",
+    result: sixScreenEditorResult,
+  });
+  const sixScreenCompleted = await db.run(gr.get, { runId: sixScreenRunId });
+  assert.equal(sixScreenCompleted.status, "complete");
+  assert.deepEqual(
+    sixScreenCompleted.result,
+    sixScreenEditorResult,
+    "6-screen ~534 KiB editor result completes and reads back faithfully via generationRuns.get",
+  );
+  const sixScreenDoc = db.rows("generationRuns").find((r) => r._id === sixScreenRunId)!;
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(sixScreenDoc), "utf8") <= 900 * 1024,
+    "6-screen ~534 KiB completed run doc stays inline and <= 900 KiB",
+  );
+  assert.equal(sixScreenDoc.resultOffloaded, undefined, "534 KiB result fits inline without offloading");
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === sixScreenRunId).length,
+    0,
+    "completed 6-screen run cleans up all step checkpoint rows",
+  );
+
+  // 4c. > 900 KiB (~1.05 MiB) multi-screen editor result offloads transparently under `__result__`,
+  //     cleans up prior step-checkpoint overflow rows, rehydrates faithfully (including surrogate pairs),
+  //     and cleans up `__result__` chunks if later replaced by a small inline result.
+  const hugeResultRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen-set",
+    input: { prompt: "10-screen enterprise suite" },
+    stepKeys: ["buildBrief", "generate", "verify", "persist"],
+  });
+  // First create an offloaded step checkpoint so we verify terminal completion cleans it up.
+  await db.run(gr.update, {
+    runId: hugeResultRunId,
+    status: "running",
+    stepKey: "generate",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ screens: "c".repeat(950 * 1024) }) },
+  });
+  assert.ok(
+    db.rows("generationRunCheckpoints").some((r) => r.runId === hugeResultRunId && r.stepKey === "generate"),
+    "precondition: generate step checkpoint is offloaded before completion",
+  );
+  const hugeEditorResult = {
+    target: "editor",
+    kind: "screen-set",
+    json: JSON.stringify({
+      kind: "screen-set",
+      siteName: "HugeSuite🎨",
+      variants: Array.from({ length: 6 }, (_, i) => ({
+        id: `huge-${i}`,
+        name: `Huge ${i} ✨`,
+        body: "H".repeat(175 * 1024),
+      })),
+    }),
+  };
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(hugeEditorResult), "utf8") > 1000 * 1024,
+    "huge multi-screen editor result fixture exceeds 1 MiB",
+  );
+  await db.run(gr.update, {
+    runId: hugeResultRunId,
+    status: "complete",
+    step: "complete",
+    result: hugeEditorResult,
+  });
+  const hugeRunDoc = db.rows("generationRuns").find((r) => r._id === hugeResultRunId)!;
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(hugeRunDoc), "utf8") <= 900 * 1024,
+    "offloaded >1 MiB result keeps generationRuns row small (<= 900 KiB)",
+  );
+  assert.equal(hugeRunDoc.result, undefined, "offloaded result is omitted inline on generationRuns row");
+  assert.equal(hugeRunDoc.resultOffloaded, true, "generationRuns row marks resultOffloaded: true");
+  const hugeOffloadRows = db.rows("generationRunCheckpoints").filter((r) => r.runId === hugeResultRunId);
+  assert.ok(hugeOffloadRows.length >= 2, `>1 MiB result splits into >= 2 __result__ chunks (got ${hugeOffloadRows.length})`);
+  assert.ok(
+    hugeOffloadRows.every((r) => r.stepKey === "__result__"),
+    "terminal completion cleans up step checkpoint overflow rows, leaving ONLY __result__ chunks",
+  );
+  for (const row of hugeOffloadRows) {
+    assert.ok(
+      Buffer.byteLength(JSON.stringify(row), "utf8") <= 900 * 1024,
+      "each __result__ chunk row stays safely under 900 KiB",
+    );
+  }
+  const hydratedHuge = await db.run(gr.get, { runId: hugeResultRunId });
+  assert.equal(hydratedHuge.status, "complete");
+  assert.deepEqual(
+    hydratedHuge.result,
+    hugeEditorResult,
+    "generationRuns.get transparently rehydrates >1 MiB offloaded __result__ (with UTF-8 surrogate pairs)",
+  );
+  assert.equal(
+    (hydratedHuge as Record<string, unknown>).resultOffloaded,
+    undefined,
+    "internal resultOffloaded flag is never exposed on public RunRecord",
+  );
+
+  // Replacing an offloaded result with a small inline result removes all prior __result__ rows.
+  const compactResult = { target: "editor", kind: "screen-set", json: JSON.stringify({ compact: true }) };
+  await db.run(gr.update, {
+    runId: hugeResultRunId,
+    status: "complete",
+    result: compactResult,
+  });
+  assert.equal(
+    db.rows("generationRunCheckpoints").filter((r) => r.runId === hugeResultRunId).length,
+    0,
+    "writing a small inline result cleans up prior __result__ overflow chunks",
+  );
+  assert.deepEqual((await db.run(gr.get, { runId: hugeResultRunId })).result, compactResult);
 
   // 5. Codex P1 regression: ~940 KiB in-progress checkpoint + ~41 KiB final result (~981 KiB on main)
   //    must NOT fail mid-run; heavy checkpoint offloads into chunked `generationRunCheckpoints`,

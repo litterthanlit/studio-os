@@ -251,6 +251,7 @@ export default defineSchema({
     progress: v.array(v.object({ step: v.string(), at: timestamp, detail: v.optional(v.string()) })),
     outputs: v.array(v.object({ kind: v.string(), ref: v.string(), data: v.optional(v.any()) })),
     result: v.optional(v.any()),
+    resultOffloaded: v.optional(v.boolean()),
     error: v.optional(v.string()),
     missing: v.optional(v.array(v.string())),
     costMicros: v.optional(v.number()),
@@ -262,8 +263,8 @@ export default defineSchema({
     .index("by_status", ["status"])
     .index("by_owner", ["ownerId"]),
 
-  // Overflow step checkpoints for `generationRuns`, keeping every run row safely
-  // below Convex's 1 MiB document cap when in-progress checkpoints are large.
+  // Overflow step checkpoints and large terminal results for `generationRuns`,
+  // keeping every run row safely below Convex's 1 MiB document cap.
   generationRunCheckpoints: defineTable({
     ownerId: v.id("users"),
     projectId: v.id("projects"),

@@ -73,7 +73,7 @@ export function touchLocalCanvasSyncMetadata(projectId: string, contentHash?: st
   const existing = loadCanvasSyncMetadata(projectId);
   saveCanvasSyncMetadata(projectId, {
     revision: existing?.revision ?? 0,
-    savedAt: Date.now(),
+    savedAt: Math.max(Date.now(), existing?.savedAt ?? 0),
     source: "local",
     ...(contentHash ? { contentHash } : {}),
   });

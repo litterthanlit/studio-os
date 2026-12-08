@@ -38,7 +38,7 @@ type StoredCheckpoint = {
 
 /** Hand-offs per step before the run fails instead (a 6-screen plan with retries needs at most 12). */
 export const MAX_CONTINUATIONS = 14;
-/** Target budget for serialized editor results, leaving headroom under generationRuns.MAX_RESULT_BYTES (512 KiB). */
+/** Target budget for serialized editor results before shedding non-essential debug/compiledCode/analyses metadata (inline up to 750 KiB, offloaded up to 4 MiB in generationRuns). */
 const MAX_EDITOR_RESULT_BYTES = 500 * 1024;
 /** Target budget before stripping non-essential debug/compiledCode fields from persisted `generate` checkpoints. */
 const MAX_COMPACT_GENERATE_CHECKPOINT_BYTES = 400 * 1024;

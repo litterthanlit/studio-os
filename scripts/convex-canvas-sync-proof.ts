@@ -1697,6 +1697,277 @@ async function testFullCacheAfterConvexSaveDoesNotOverwriteOnReload() {
     await runScenario("proof-quota-clean-then-save", false);
     // Scenario B: dirty local T1 draft -> quota fail on rev 2 edit -> Convex saves rev 2 -> reload.
     await runScenario("proof-quota-dirty-t1-then-save", true);
+
+    // Codex P1 round-2 repro: 3-edit save-ack race!
+    // Edit 1 is in-flight to Convex; Edit 2 is cached in localStorage; Edit 3 is pending the
+    // 500ms local save timer. When Convex acknowledges Edit 1:
+    //   - Normal storage: Edit 3 is persisted immediately (never replaced with Edit 1); abrupt
+    //     reload preserves Edit 3 and pushes Edit 3 over rev 2.
+    //   - Quota-fail on Edit 3: Edit 2 remains safely cached in localStorage (never replaced with
+    //     Edit 1 and never cleared); abrupt reload preserves Edit 2 and pushes Edit 2 over rev 2.
+    //   - Quota-fail on Edit 1, 2 & 3 (stale pre-Edit-1 cache): stale cache is cleared on Edit 1
+    //     ack so abrupt reload adopts Convex rev 2 (Edit 1).
+    const runThreeEditAckRace = async (
+      projectId: string,
+      mode: "normal" | "quota-on-edit3" | "quota-all-edits",
+    ) => {
+      backingStore.clear();
+      canvasQuotaLimitBytes = Number.POSITIVE_INFINITY;
+      scheduledTimers.clear();
+
+      const serverTimeRev1 = Date.now() - 60_000;
+      const rev1State: UnifiedCanvasState = {
+        ...createEmptyCanvas(),
+        items: [makeNote("n1", 0, 0, "rev-1-initial")],
+      };
+
+      assert.equal(saveUnifiedCanvas(projectId, rev1State, { touchSyncMeta: false }), true);
+      saveCanvasSyncMetadata(projectId, {
+        revision: 1,
+        savedAt: serverTimeRev1,
+        source: "remote",
+        contentHash: hashCanvasPersistState(rev1State),
+      });
+
+      let currentRemoteDoc: {
+        revision: number;
+        state: unknown;
+        lastSavedAt: number;
+        updatedAt: number;
+      } = {
+        revision: 1,
+        state: encodeStoredCanvasState(rev1State),
+        lastSavedAt: serverTimeRev1,
+        updatedAt: serverTimeRev1,
+      };
+      const saveCanvasCalls: Array<Record<string, unknown>> = [];
+      let releaseFirstSave: (() => void) | null = null;
+      let firstSaveInFlight = false;
+
+      const fakeConvexClient = {
+        watchQuery(query: FunctionReference<"query">) {
+          const name = getFunctionName(query);
+          return {
+            onUpdate: () => () => {},
+            localQueryResult: () => {
+              if (name === "users:current") return { _id: "user_proof_1", name: "Proof User" };
+              if (name === "projects:getBySlug") return { _id: `proj_${projectId}`, slug: projectId };
+              if (name === "projects:loadCanvas") return currentRemoteDoc;
+              return null;
+            },
+            localQueryLogs: () => undefined,
+          };
+        },
+        async mutation(mutationRef: FunctionReference<"mutation">, args: Record<string, unknown>) {
+          const name = getFunctionName(mutationRef);
+          if (name === "projects:saveCanvas") {
+            saveCanvasCalls.push(args);
+            const callIndex = saveCanvasCalls.length;
+            if (callIndex === 1) {
+              firstSaveInFlight = true;
+              await new Promise<void>((resolve) => {
+                releaseFirstSave = resolve;
+              });
+              firstSaveInFlight = false;
+            }
+            const nextRev = currentRemoteDoc.revision + 1;
+            const serverSavedAt = Date.now();
+            currentRemoteDoc = {
+              revision: nextRev,
+              state: args.state,
+              lastSavedAt: serverSavedAt,
+              updatedAt: serverSavedAt,
+            };
+            return { id: "doc_1", revision: nextRev, unchanged: false };
+          }
+          return null;
+        },
+      } as unknown as ConvexReactClient;
+
+      let latestObservedState: UnifiedCanvasState | null = null;
+      let capturedDispatch: React.Dispatch<CanvasAction> | null = null;
+
+      function CanvasProbe() {
+        const { state, dispatch } = useCanvas();
+        latestObservedState = state;
+        capturedDispatch = dispatch;
+        return null;
+      }
+
+      const container = happyWindow.document.createElement("div");
+      happyWindow.document.body.appendChild(container);
+      const root1 = createRoot(container as unknown as HTMLElement);
+
+      await act(async () => {
+        root1.render(
+          React.createElement(
+            ConvexProvider,
+            { client: fakeConvexClient },
+            React.createElement(
+              CanvasProvider as React.FC<{ projectId: string; children?: React.ReactNode }>,
+              { projectId },
+              React.createElement(CanvasProbe),
+            ),
+          ),
+        );
+      });
+
+      assert.ok(capturedDispatch, "probe must capture dispatch");
+
+      if (mode === "quota-all-edits") {
+        const existingLen = backingStore.get(`studio-os:canvas-v3:${projectId}`)?.length ?? 0;
+        canvasQuotaLimitBytes = existingLen + 10;
+      }
+
+      // Edit 1: dispatch and advance past the 8s Convex debounce so Edit 1 is IN-FLIGHT to Convex.
+      const edit1Text = mode === "quota-all-edits" ? `edit-1-${"A".repeat(120)}` : "edit-1-inflight";
+      await act(async () => {
+        capturedDispatch!({ type: "UPDATE_ITEM", itemId: "n1", changes: { text: edit1Text } });
+      });
+      await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 100);
+      assert.equal(saveCanvasCalls.length, 1, `${mode}: Edit 1 Convex save must be in-flight`);
+      assert.equal(firstSaveInFlight, true, `${mode}: Edit 1 save promise must still be pending`);
+
+      // Edit 2: dispatch while Edit 1 is in-flight, and advance 600ms so localStorage caches Edit 2.
+      const edit2Text = mode === "quota-all-edits" ? `edit-2-${"B".repeat(180)}` : "edit-2-cached-draft";
+      await act(async () => {
+        capturedDispatch!({ type: "UPDATE_ITEM", itemId: "n1", changes: { text: edit2Text } });
+      });
+      await advanceVirtualTimers(600);
+      if (mode !== "quota-all-edits") {
+        const cachedAfterEdit2 = loadSavedUnifiedCanvas(projectId);
+        const noteAfterEdit2 = cachedAfterEdit2?.items.find((i) => i.id === "n1") as NoteItem | undefined;
+        assert.equal(noteAfterEdit2?.text, edit2Text, `${mode}: Edit 2 must be cached in localStorage`);
+      }
+
+      if (mode === "quota-on-edit3") {
+        // Fill quota right above Edit 2's size so larger Edit 3 fails QuotaExceededError.
+        const edit2Len = backingStore.get(`studio-os:canvas-v3:${projectId}`)?.length ?? 0;
+        canvasQuotaLimitBytes = edit2Len + 10;
+      }
+
+      // Edit 3: dispatch while Edit 1 is STILL in-flight, and do NOT flush the 500ms local timer yet!
+      const edit3Text =
+        mode === "normal" ? "edit-3-pending-timer" : `edit-3-oversized-${"C".repeat(300)}`;
+      await act(async () => {
+        capturedDispatch!({ type: "UPDATE_ITEM", itemId: "n1", changes: { text: edit3Text } });
+      });
+
+      // Now Convex acknowledges Edit 1 (rev 2) BEFORE Edit 3's 500ms local timer fires!
+      assert.ok(releaseFirstSave, "first save resolver must be captured");
+      await act(async () => {
+        releaseFirstSave!();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      assert.equal(currentRemoteDoc.revision, 2, `${mode}: Edit 1 acknowledged at rev 2`);
+
+      // Snapshot localStorage & Convex doc IMMEDIATELY after Edit 1's ack (simulating an abrupt
+      // reload/crash in that exact window BEFORE Edit 3's local timer or unmount flush can run!).
+      const abruptReloadSnapshot = new Map(backingStore);
+      const abruptRemoteDoc = { ...currentRemoteDoc };
+
+      const cachedAfterAck = loadSavedUnifiedCanvas(projectId);
+      const cachedNoteAfterAck = cachedAfterAck?.items.find((i) => i.id === "n1") as NoteItem | undefined;
+      const metaAfterAck = loadCanvasSyncMetadata(projectId);
+
+      if (mode === "normal") {
+        assert.equal(
+          cachedNoteAfterAck?.text,
+          edit3Text,
+          "normal: Edit 1 ack must persist Edit 3 immediately and NEVER overwrite cache with Edit 1",
+        );
+        assert.equal(metaAfterAck?.revision, 2);
+        assert.equal(metaAfterAck?.source, "local");
+        assert.equal(metaAfterAck?.contentHash, hashCanvasPersistState(cachedAfterAck!));
+      } else if (mode === "quota-on-edit3") {
+        assert.equal(
+          cachedNoteAfterAck?.text,
+          edit2Text,
+          "quota-on-edit3: Edit 1 ack must PRESERVE cached Edit 2 (never replace with Edit 1 and never clear!)",
+        );
+        assert.equal(metaAfterAck?.revision, 2);
+        assert.equal(metaAfterAck?.source, "local");
+        assert.equal(metaAfterAck?.contentHash, hashCanvasPersistState(cachedAfterAck!));
+      } else {
+        assert.equal(
+          cachedAfterAck,
+          null,
+          "quota-all-edits: stale pre-Edit-1 cache must be cleared so reload adopts Convex rev 2",
+        );
+        assert.equal(metaAfterAck, null);
+      }
+
+      // Tear down root1 cleanly, then restore the exact abrupt-reload snapshot of localStorage
+      // and Convex (still at rev 2, before any unmount flush) for the fresh browser session.
+      await act(async () => {
+        root1.unmount();
+      });
+      scheduledTimers.clear();
+      backingStore.clear();
+      for (const [k, v] of abruptReloadSnapshot.entries()) {
+        backingStore.set(k, v);
+      }
+      currentRemoteDoc = { ...abruptRemoteDoc };
+      canvasQuotaLimitBytes = Number.POSITIVE_INFINITY;
+      const callsBeforeReload = saveCanvasCalls.length;
+
+      // Mount root2 to simulate abrupt browser reload against Convex rev 2 (Edit 1).
+      const root2 = createRoot(container as unknown as HTMLElement);
+      await act(async () => {
+        root2.render(
+          React.createElement(
+            ConvexProvider,
+            { client: fakeConvexClient },
+            React.createElement(
+              CanvasProvider as React.FC<{ projectId: string; children?: React.ReactNode }>,
+              { projectId },
+              React.createElement(CanvasProbe),
+            ),
+          ),
+        );
+      });
+
+      const reloadedNote = (latestObservedState as UnifiedCanvasState | null)?.items.find(
+        (i) => i.id === "n1",
+      ) as NoteItem | undefined;
+
+      if (mode === "normal") {
+        assert.equal(reloadedNote?.text, edit3Text, "normal: abrupt reload must preserve Edit 3");
+        assert.equal(
+          saveCanvasCalls.length,
+          callsBeforeReload + 1,
+          "normal: reload must push preserved Edit 3 draft on top of rev 2",
+        );
+        assert.equal(currentRemoteDoc.revision, 3);
+      } else if (mode === "quota-on-edit3") {
+        assert.equal(reloadedNote?.text, edit2Text, "quota-on-edit3: abrupt reload must preserve Edit 2");
+        assert.equal(
+          saveCanvasCalls.length,
+          callsBeforeReload + 1,
+          "quota-on-edit3: reload must upload preserved Edit 2 draft over rev 2",
+        );
+        assert.equal(currentRemoteDoc.revision, 3);
+      } else {
+        assert.equal(reloadedNote?.text, edit1Text, "quota-all-edits: abrupt reload must adopt Edit 1 from Convex");
+        await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 1_000);
+        assert.equal(
+          saveCanvasCalls.length,
+          callsBeforeReload,
+          "quota-all-edits: reload must not upload stale pre-Edit-1 cache over rev 2",
+        );
+        assert.equal(currentRemoteDoc.revision, 2);
+      }
+
+      await act(async () => {
+        root2.unmount();
+      });
+      container.remove();
+    };
+
+    await runThreeEditAckRace("proof-3edit-race-normal", "normal");
+    await runThreeEditAckRace("proof-3edit-race-quota-edit3", "quota-on-edit3");
+    await runThreeEditAckRace("proof-3edit-race-quota-all", "quota-all-edits");
   } finally {
     globalThis.setTimeout = realSetTimeout;
     globalThis.clearTimeout = realClearTimeout;

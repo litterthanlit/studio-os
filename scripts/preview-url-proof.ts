@@ -21,11 +21,14 @@ function createGithubDeploymentsMock(opts: {
   homepage?: string | null;
   caseInsensitiveEnv?: boolean;
   failDeploymentsStatus?: number;
+  failDeploymentsFirstStatus?: number;
   throwOnDeployments?: boolean;
   failStatusesStatus?: number;
+  failStatusesById?: Record<number, number | "throw">;
   throwOnStatuses?: boolean;
 }) {
   const calls: string[] = [];
+  let deploymentListAttempts = 0;
   const fetchImpl = (async (input: RequestInfo | URL) => {
     const rawUrl = String(input);
     calls.push(rawUrl);
@@ -41,7 +44,11 @@ function createGithubDeploymentsMock(opts: {
     }
 
     if (/^\/repos\/[^/]+\/[^/]+\/deployments$/.test(parsed.pathname)) {
+      deploymentListAttempts += 1;
       if (opts.throwOnDeployments) throw new TypeError("network down");
+      if (deploymentListAttempts === 1 && opts.failDeploymentsFirstStatus) {
+        return json({ message: "transient list error" }, opts.failDeploymentsFirstStatus);
+      }
       if (opts.failDeploymentsStatus) {
         return json({ message: "error" }, opts.failDeploymentsStatus);
       }
@@ -64,11 +71,16 @@ function createGithubDeploymentsMock(opts: {
 
     const statusMatch = parsed.pathname.match(/\/deployments\/(\d+)\/statuses$/);
     if (statusMatch) {
+      const id = Number(statusMatch[1]);
+      const perIdFailure = opts.failStatusesById?.[id];
+      if (perIdFailure === "throw") throw new TypeError("isolated status network error");
+      if (typeof perIdFailure === "number") {
+        return json({ message: "isolated status error" }, perIdFailure);
+      }
       if (opts.throwOnStatuses) throw new TypeError("status network down");
       if (opts.failStatusesStatus) {
         return json({ message: "status error" }, opts.failStatusesStatus);
       }
-      const id = Number(statusMatch[1]);
       const dep = opts.deployments.find((d) => d.id === id);
       if (!dep || dep.state === null) return json([]);
       return json([{ state: dep.state, environment_url: dep.environment_url }]);
@@ -92,7 +104,8 @@ function makePreviewBurst(count: number, startId = 1000): MockDeployment[] {
 
 async function main() {
   // 1. 25 PR Preview deployments newer than latest Production deployment (frugal / unauthenticated):
-  //    queries ?environment=Production&per_page=5 and finds Production in 1 list + 1 status call.
+  //    checks unfiltered page 1 first, then falls back to ?environment=Production&per_page=5 and
+  //    finds Production with only 1 status call (0 wasted status calls on Previews).
   {
     const deployments: MockDeployment[] = [
       ...makePreviewBurst(25),
@@ -124,14 +137,17 @@ async function main() {
     const statusCalls = mock.calls.filter((u) => u.includes("/statuses"));
     assert.deepEqual(
       listCalls,
-      ["https://api.github.com/repos/acme/web/deployments?environment=Production&per_page=5"],
-      "frugal: common Vercel case makes exactly 1 Production-filtered deployments call",
+      [
+        "https://api.github.com/repos/acme/web/deployments?per_page=5",
+        "https://api.github.com/repos/acme/web/deployments?environment=Production&per_page=5",
+      ],
+      "frugal: checks unfiltered page 1 then Production-filtered deployments behind 25 Previews",
     );
-    assert.equal(statusCalls.length, 1, "frugal: stops at first usable Production success (1 status call)");
+    assert.equal(statusCalls.length, 1, "frugal: stops at first usable Production success (1 status call, 0 Preview statuses)");
   }
 
   // 2. 25 PR Preview deployments newer than latest Production deployment (authenticated):
-  //    queries ?environment=Production&per_page=10 and finds Production in 1 list call.
+  //    checks unfiltered page 1 then ?environment=Production&per_page=10, resolving only 1 status.
   {
     const deployments: MockDeployment[] = [
       ...makePreviewBurst(25),
@@ -155,9 +171,13 @@ async function main() {
     const listCalls = mock.calls.filter((u) => u.includes("/deployments?"));
     assert.deepEqual(
       listCalls,
-      ["https://api.github.com/repos/acme/web/deployments?environment=Production&per_page=10"],
-      "authenticated: makes exactly 1 Production-filtered deployments call",
+      [
+        "https://api.github.com/repos/acme/web/deployments?per_page=10",
+        "https://api.github.com/repos/acme/web/deployments?environment=Production&per_page=10",
+      ],
+      "authenticated: checks unfiltered page 1 then Production-filtered deployments",
     );
+    assert.equal(mock.calls.filter((u) => u.includes("/statuses")).length, 1, "authenticated: lazy status check takes 1 status call");
   }
 
   // 3. Lowercase `environment=production` behind 25 PR Previews -> falls back from Production to production.
@@ -185,15 +205,17 @@ async function main() {
     assert.deepEqual(
       listCalls,
       [
+        "https://api.github.com/repos/acme/lower/deployments?per_page=5",
         "https://api.github.com/repos/acme/lower/deployments?environment=Production&per_page=5",
         "https://api.github.com/repos/acme/lower/deployments?environment=production&per_page=5",
       ],
-      "falls back to lowercase environment=production without needing unfiltered page 1",
+      "falls back to lowercase environment=production when Production returns empty behind 25 Previews",
     );
   }
 
-  // 4. Case-insensitive backend returning a failed lowercase `production` on step 1 skips duplicate step 2
-  //    and never re-fetches deployment statuses for already-seen IDs on unfiltered fallback.
+  // 4. Case-insensitive backend returning a failed lowercase `production`:
+  //    a) Small repo (< per_page) finishes in 1 unfiltered list call without redundant filtered calls.
+  //    b) Behind 25 PR Previews, skips redundant environment=production call and never re-fetches seen IDs.
   {
     const deployments: MockDeployment[] = [
       {
@@ -223,14 +245,46 @@ async function main() {
     const listCalls = mock.calls.filter((u) => u.includes("/deployments?"));
     assert.deepEqual(
       listCalls,
-      [
-        "https://api.github.com/repos/acme/ci-backend/deployments?environment=Production&per_page=5",
-        "https://api.github.com/repos/acme/ci-backend/deployments?per_page=5",
-      ],
-      "skips redundant environment=production call when step 1 already returned lowercase production",
+      ["https://api.github.com/repos/acme/ci-backend/deployments?per_page=5"],
+      "unfiltered page 1 with < per_page items finishes without redundant filtered list calls",
     );
     const id88StatusCalls = mock.calls.filter((u) => u.includes("/deployments/88/statuses"));
-    assert.equal(id88StatusCalls.length, 1, "already-seen deployment ID 88 status is fetched only once");
+    assert.equal(id88StatusCalls.length, 1, "deployment ID 88 status is fetched only once");
+
+    const burstMock = createGithubDeploymentsMock({
+      deployments: [
+        ...makePreviewBurst(10),
+        {
+          id: 89,
+          environment: "production",
+          created_at: "2026-12-01T00:00:00Z",
+          state: "failure",
+          environment_url: "https://broken-burst.example.com",
+        },
+      ],
+      caseInsensitiveEnv: true,
+    });
+    const burstUrl = await fetchRepoPreviewUrl({
+      fullName: "acme/ci-burst",
+      token: null,
+      homepage: null,
+      fetchImpl: burstMock.fetchImpl,
+      lookup: publicDns,
+    });
+    assert.equal(burstUrl, "https://pr-10.acme.vercel.app", "falls back to newest Preview when case-insensitive production failed");
+    assert.deepEqual(
+      burstMock.calls.filter((u) => u.includes("/deployments?")),
+      [
+        "https://api.github.com/repos/acme/ci-burst/deployments?per_page=5",
+        "https://api.github.com/repos/acme/ci-burst/deployments?environment=Production&per_page=5",
+      ],
+      "skips redundant environment=production call when environment=Production already returned lowercase production",
+    );
+    assert.equal(
+      burstMock.calls.filter((u) => u.includes("/deployments/89/statuses")).length,
+      1,
+      "already-seen deployment ID 89 status is fetched only once",
+    );
   }
 
   // 5. No Production environment (Preview-only repo) -> graceful fallback to unfiltered page 1.
@@ -479,13 +533,19 @@ async function main() {
     );
     assert.equal(
       targetMatchMock.calls.filter((u) => u.includes("/deployments?")).length,
+      2,
+      "target-matched monorepo Production behind 25 Previews takes 2 list calls (unfiltered + Production)",
+    );
+    assert.equal(
+      targetMatchMock.calls.filter((u) => u.includes("/statuses")).length,
       1,
-      "target-matched monorepo Production takes only 1 list call",
+      "target-matched monorepo Production resolves in 1 status call",
     );
   }
 
-  // 10. Auth/permission/rate-limit/server/network errors on step 1 stop immediately without wasting fallback calls.
-  for (const status of [401, 403, 429, 503]) {
+  // 10. Auth/permission/rate-limit errors (401/403/429) on step 1 stop immediately without wasting fallback calls;
+  //     transient 5xx/network errors on listDeployments fall back cleanly (and allow another list call to succeed).
+  for (const status of [401, 403, 429]) {
     const mock = createGithubDeploymentsMock({ deployments: [], failDeploymentsStatus: status });
     const url = await fetchRepoPreviewUrl({
       fullName: "acme/restricted",
@@ -502,6 +562,17 @@ async function main() {
     );
   }
   {
+    const mock = createGithubDeploymentsMock({ deployments: [], failDeploymentsStatus: 503 });
+    const url = await fetchRepoPreviewUrl({
+      fullName: "acme/all-503",
+      token: "tok",
+      homepage: "https://home.example.com",
+      fetchImpl: mock.fetchImpl,
+      lookup: publicDns,
+    });
+    assert.equal(url, "https://home.example.com", "all listDeployments 503 falls back cleanly to homepage");
+  }
+  {
     const mock = createGithubDeploymentsMock({ deployments: [], throwOnDeployments: true });
     const url = await fetchRepoPreviewUrl({
       fullName: "acme/offline",
@@ -510,11 +581,32 @@ async function main() {
       fetchImpl: mock.fetchImpl,
       lookup: publicDns,
     });
-    assert.equal(url, "https://home.example.com", "network error falls back cleanly to homepage");
+    assert.equal(url, "https://home.example.com", "network error on all listDeployments falls back cleanly to homepage");
+  }
+  {
+    const transientListMock = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 851,
+          environment: "Production",
+          created_at: "2026-12-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://recovered.example.com",
+        },
+      ],
+      failDeploymentsFirstStatus: 502,
+    });
+    const url = await fetchRepoPreviewUrl({
+      fullName: "acme/transient-list",
+      token: null,
+      homepage: "https://home.example.com",
+      fetchImpl: transientListMock.fetchImpl,
+      lookup: publicDns,
+    });
     assert.equal(
-      mock.calls.filter((u) => u.includes("/deployments?")).length,
-      1,
-      "network error stops after 1 deployments call",
+      url,
+      "https://recovered.example.com",
+      "transient 502 on first listDeployments call does not block subsequent list call from succeeding",
     );
   }
 
@@ -531,8 +623,8 @@ async function main() {
     assert.equal(url, "https://dated.example.com", "valid timestamp sorts ahead of empty/invalid createdAt; em-dash matches");
   }
 
-  // 12. Auth/permission/rate-limit/server/network errors on /deployments/:id/statuses short-circuit
-  //     both the frugal loop and steps 2 & 3, falling back immediately to homepage.
+  // 12. Auth/permission/rate-limit errors (401/403/429) on /deployments/:id/statuses short-circuit
+  //     immediately without hammering remaining deployments or fallback list calls.
   {
     const multiProd: MockDeployment[] = [
       {
@@ -557,7 +649,7 @@ async function main() {
         environment_url: "https://c.example.com",
       },
     ];
-    for (const status of [401, 403, 429, 503]) {
+    for (const status of [401, 403, 429]) {
       const mock = createGithubDeploymentsMock({ deployments: multiProd, failStatusesStatus: status });
       const url = await fetchRepoPreviewUrl({
         fullName: "acme/status-fatal",
@@ -575,24 +667,9 @@ async function main() {
       assert.equal(
         mock.calls.filter((u) => u.includes("/deployments?")).length,
         1,
-        `frugal statuses HTTP ${status} skips steps 2 & 3 (only 1 list call)`,
+        `frugal statuses HTTP ${status} skips fallback list calls (only 1 list call)`,
       );
     }
-
-    const netErrMock = createGithubDeploymentsMock({ deployments: multiProd, throwOnStatuses: true });
-    assert.equal(
-      await fetchRepoPreviewUrl({
-        fullName: "acme/status-net-err",
-        token: null,
-        homepage: "https://home.example.com",
-        fetchImpl: netErrMock.fetchImpl,
-        lookup: publicDns,
-      }),
-      "https://home.example.com",
-      "frugal statuses network error falls back to homepage",
-    );
-    assert.equal(netErrMock.calls.filter((u) => u.includes("/statuses")).length, 1);
-    assert.equal(netErrMock.calls.filter((u) => u.includes("/deployments?")).length, 1);
 
     const authMock = createGithubDeploymentsMock({ deployments: multiProd, failStatusesStatus: 429 });
     assert.equal(
@@ -607,13 +684,362 @@ async function main() {
       "authenticated statuses 429 falls back to homepage",
     );
     assert.equal(
+      authMock.calls.filter((u) => u.includes("/statuses")).length,
+      1,
+      "authenticated statuses 429 stops after 1 status call",
+    );
+    assert.equal(
       authMock.calls.filter((u) => u.includes("/deployments?")).length,
       1,
-      "authenticated statuses 429 skips steps 2 & 3 (only 1 list call)",
+      "authenticated statuses 429 skips fallback list calls (only 1 list call)",
     );
   }
 
-  console.log("preview-url proof: 12/12 checks passed");
+  // 13. Codex PR #147 Finding #3: compare exact "Production" and scoped "Production – <app>" deployments
+  //     by timestamp before returning a URL (never let an older "Production" beat a newer scoped deploy).
+  {
+    // 13a. Single-app repo: older "Production" (2025) + newer "Production – web" (2026) -> returns newer scoped URL.
+    const singleNewerScoped = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1301,
+          environment: "Production",
+          created_at: "2025-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://old-prod.example.com",
+        },
+        {
+          id: 1302,
+          environment: "Production – web",
+          created_at: "2026-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://new-web.example.com",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/single-migrated",
+        token: null,
+        homepage: "https://home.example.com",
+        fetchImpl: singleNewerScoped.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://new-web.example.com",
+      "single-app: newer 'Production – web' (2026) beats older exact 'Production' (2025)",
+    );
+    assert.equal(
+      singleNewerScoped.calls.filter((u) => u.includes("/statuses")).length,
+      1,
+      "single-app: newer 'Production – web' is checked first and wins in 1 status call",
+    );
+
+    // 13b. Single-app repo: newer exact "Production" (2026-06) still beats older "Production – web" (2026-01).
+    const singleNewerExact = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1303,
+          environment: "Production",
+          created_at: "2026-06-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://newer-exact.example.com",
+        },
+        {
+          id: 1304,
+          environment: "Production – web",
+          created_at: "2026-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://older-scoped.example.com",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/single-exact-newer",
+        token: null,
+        homepage: null,
+        fetchImpl: singleNewerExact.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://newer-exact.example.com",
+      "single-app: newer exact 'Production' beats older 'Production – web'",
+    );
+    assert.equal(
+      singleNewerExact.calls.filter((u) => u.includes("/statuses")).length,
+      1,
+      "single-app: newer exact 'Production' wins in 1 status call",
+    );
+
+    // 13c. Single-app repo with ASCII hyphen "Production - web" newer than older "Production" pushed off page 1.
+    const hyphenScoped = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1305,
+          environment: "Production - web",
+          created_at: "2026-02-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://hyphen-web.example.com",
+        },
+        ...makePreviewBurst(5, 1320),
+        {
+          id: 1306,
+          environment: "Production",
+          created_at: "2025-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://ancient-prod.example.com",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/hyphen-scoped",
+        token: null,
+        homepage: null,
+        fetchImpl: hyphenScoped.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://hyphen-web.example.com",
+      "newer 'Production - web' on page 1 beats older 'Production' without needing filtered query",
+    );
+    assert.equal(hyphenScoped.calls.filter((u) => u.includes("/statuses")).length, 1);
+
+    // 13d. Monorepo (apps/web): newer sibling "Production – docs" is ignored (0 status calls),
+    //      newer "Production – web" (2026) beats older target-matched "Production" (2025).
+    const monoScope = { rootPath: "apps/web", appRoots: ["apps/web", "apps/docs"] };
+    const monoNewerScoped = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1310,
+          environment: "Production – docs",
+          created_at: "2026-06-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://docs.acme.com",
+        },
+        {
+          id: 1311,
+          environment: "Production – web",
+          created_at: "2026-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://web-v2.acme.com",
+        },
+        {
+          id: 1312,
+          environment: "Production",
+          created_at: "2025-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://web.acme.com",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/mono-migrated",
+        token: null,
+        homepage: "https://acme.com",
+        scope: monoScope,
+        fetchImpl: monoNewerScoped.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://web-v2.acme.com",
+      "monorepo apps/web: newer 'Production – web' beats older 'Production' while excluding sibling 'Production – docs'",
+    );
+    assert.equal(
+      monoNewerScoped.calls.filter((u) => u.includes("/deployments/1310/statuses")).length,
+      0,
+      "monorepo apps/web: sibling 'Production – docs' never burns a status call",
+    );
+    assert.equal(
+      monoNewerScoped.calls.filter((u) => u.includes("/statuses")).length,
+      1,
+      "monorepo apps/web: newer 'Production – web' wins in 1 status call",
+    );
+
+    // 13e. Monorepo (apps/web): newer target-matched "Production" (2026-06) still beats older "Production – web" (2026-01).
+    const monoNewerExact = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1313,
+          environment: "Production",
+          created_at: "2026-06-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://web-v3.acme.com",
+        },
+        {
+          id: 1314,
+          environment: "Production – web",
+          created_at: "2026-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://web-v2.acme.com",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/mono-exact-newer",
+        token: "tok",
+        homepage: "https://acme.com",
+        scope: monoScope,
+        fetchImpl: monoNewerExact.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://web-v3.acme.com",
+      "monorepo apps/web: newer target-matched 'Production' beats older 'Production – web'",
+    );
+
+    // 13f. Monorepo (apps/web): newer unscoped neutral "Production" (https://acme.com) does NOT beat
+    //      older explicit target "Production – web" (https://web.acme.com).
+    const monoNeutralVsTarget = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1315,
+          environment: "Production",
+          created_at: "2026-06-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://acme.com",
+        },
+        {
+          id: 1316,
+          environment: "Production – web",
+          created_at: "2026-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://web.acme.com",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/mono-neutral-vs-target",
+        token: null,
+        homepage: "https://acme.com",
+        scope: monoScope,
+        fetchImpl: monoNeutralVsTarget.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://web.acme.com",
+      "monorepo apps/web: explicit 'Production – web' beats newer unscoped neutral 'Production'",
+    );
+  }
+
+  // 14. Codex PR #147 Finding #5: isolated transient status errors (500/502/503/504 or network error)
+  //     on a deployment do NOT abort lookup; remaining older candidates are still checked.
+  {
+    const threeProd: MockDeployment[] = [
+      {
+        id: 1401,
+        environment: "Production",
+        created_at: "2026-12-06T00:00:00Z",
+        state: "success",
+        environment_url: "https://newest.example.com",
+      },
+      {
+        id: 1402,
+        environment: "Production",
+        created_at: "2026-12-05T00:00:00Z",
+        state: "success",
+        environment_url: "https://second.example.com",
+      },
+      {
+        id: 1403,
+        environment: "Production",
+        created_at: "2026-12-04T00:00:00Z",
+        state: "success",
+        environment_url: "https://third.example.com",
+      },
+    ];
+
+    // 14a. Public import: newest deployment status returns 502 -> continues to second and stops there.
+    const mock502 = createGithubDeploymentsMock({
+      deployments: threeProd,
+      failStatusesById: { 1401: 502 },
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/status-502",
+        token: null,
+        homepage: "https://home.example.com",
+        fetchImpl: mock502.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://second.example.com",
+      "public import: 502 on newest deployment status continues to older successful deployment",
+    );
+    assert.equal(
+      mock502.calls.filter((u) => u.includes("/statuses")).length,
+      2,
+      "stops once older successful deployment is found (does not query 3rd deployment)",
+    );
+
+    // 14b. Public import: 503 on #1 + network error on #2 -> continues to #3 and returns its URL.
+    const mock503AndNet = createGithubDeploymentsMock({
+      deployments: threeProd,
+      failStatusesById: { 1401: 503, 1402: "throw" },
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/status-503-net",
+        token: null,
+        homepage: "https://home.example.com",
+        fetchImpl: mock503AndNet.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://third.example.com",
+      "public import: 503 and isolated network error on statuses continue to older successful deployment",
+    );
+    assert.equal(mock503AndNet.calls.filter((u) => u.includes("/statuses")).length, 3);
+
+    // 14c. Public import: newest "Production – web" returns 502 on page 1, older "Production" is off page 1
+    //      behind 4 Previews -> falls through to ?environment=Production and recovers older "Production".
+    const crossPage502 = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1410,
+          environment: "Production – web",
+          created_at: "2026-12-21T00:00:00Z",
+          state: "success",
+          environment_url: "https://flaky-web.example.com",
+        },
+        ...makePreviewBurst(4, 1420),
+        {
+          id: 1411,
+          environment: "Production",
+          created_at: "2026-12-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://steady-prod.example.com",
+        },
+      ],
+      failStatusesById: { 1410: 502 },
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/cross-page-502",
+        token: null,
+        homepage: "https://home.example.com",
+        fetchImpl: crossPage502.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://steady-prod.example.com",
+      "public import: 502 on page-1 scoped Production still falls through to older filtered Production",
+    );
+
+    // 14d. Authenticated import: 500/504 on statuses also continue to older successful deployment.
+    const authTransient = createGithubDeploymentsMock({
+      deployments: threeProd,
+      failStatusesById: { 1401: 500, 1402: 504 },
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/auth-status-5xx",
+        token: "tok",
+        homepage: "https://home.example.com",
+        fetchImpl: authTransient.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://third.example.com",
+      "authenticated import: transient 500/504 on statuses continue to older successful deployment",
+    );
+  }
+
+  console.log("preview-url proof: 14/14 checks passed");
 }
 
 main().catch((err) => {

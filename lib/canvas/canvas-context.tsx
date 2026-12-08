@@ -813,12 +813,16 @@ export function CanvasProvider({
         let persistedNewerDraft = false;
 
         if (storedHashBefore === newerDraftHash) {
-          persistedNewerDraft = saveCanvasSyncMetadata(projectId, {
-            revision: result.revision,
-            savedAt: draftSavedAt,
-            source: "local",
-            contentHash: newerDraftHash,
-          });
+          persistedNewerDraft = saveCanvasSyncMetadata(
+            projectId,
+            {
+              revision: result.revision,
+              savedAt: draftSavedAt,
+              source: "local",
+              contentHash: newerDraftHash,
+            },
+            { allowSessionFallback: true },
+          );
           if (persistedNewerDraft) {
             persistedLocalEditSeqRef.current = Math.max(
               persistedLocalEditSeqRef.current,
@@ -833,32 +837,40 @@ export function CanvasProvider({
               persistedLocalEditSeqRef.current,
               newerDraftEditSeq,
             );
-            persistedNewerDraft = saveCanvasSyncMetadata(projectId, {
-              revision: result.revision,
-              savedAt: draftSavedAt,
-              source: "local",
-              contentHash: storedHashAfter,
-            });
+            persistedNewerDraft = saveCanvasSyncMetadata(
+              projectId,
+              {
+                revision: result.revision,
+                savedAt: draftSavedAt,
+                source: "local",
+                contentHash: storedHashAfter,
+              },
+              { allowSessionFallback: true },
+            );
           }
         }
 
         if (!persistedNewerDraft) {
           const storedHashNow = getSavedUnifiedCanvasHash(projectId);
           if (
-            persistedLocalEditSeqRef.current > savedEditSeq &&
+            (storedHashNow === newerDraftHash || persistedLocalEditSeqRef.current > savedEditSeq) &&
             storedHashNow !== null &&
             storedHashNow !== payload.contentHash
           ) {
             // Preserve the cached draft that is strictly newer than the acknowledged edit
             // (e.g. Edit 2 while Edit 3 hit quota). Advance its sync metadata to this
-            // confirmed revision if storage allows; if metadata write fails, leave the
-            // cached draft and its existing metadata untouched.
-            saveCanvasSyncMetadata(projectId, {
-              revision: result.revision,
-              savedAt: draftSavedAt,
-              source: "local",
-              contentHash: storedHashNow,
-            });
+            // confirmed revision if storage allows (including sessionStorage fallback);
+            // if metadata write still fails, leave the cached draft untouched.
+            saveCanvasSyncMetadata(
+              projectId,
+              {
+                revision: result.revision,
+                savedAt: draftSavedAt,
+                source: "local",
+                contentHash: storedHashNow,
+              },
+              { allowSessionFallback: true },
+            );
           } else if (storedHashNow === payload.contentHash) {
             const stamped = saveCanvasSyncMetadata(projectId, {
               revision: result.revision,

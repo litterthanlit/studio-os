@@ -177,10 +177,28 @@ function createArtboardItemsFromSnapshot(
   }));
 }
 
-function snapshotArtboards(artboards: ArtboardItem[]): PromptRunArtboard[] {
+const MAX_SESSION_RUN_SNAPSHOTS = 5;
+
+function cloneArtboardsForSessionSnapshot(artboards: ArtboardItem[]): ArtboardItem[] {
   return artboards.map((artboard) => ({
-    breakpoint: artboard.breakpoint,
-    name: artboard.name,
+    ...artboard,
+    pageTree: structuredClone(artboard.pageTree),
+    compiledCode: artboard.compiledCode ?? null,
+  }));
+}
+
+function restoreArtboardsFromSessionSnapshot(
+  artboards: ArtboardItem[],
+  existingItems: CanvasItem[],
+): ArtboardItem[] {
+  const startX = getArtboardStartX(existingItems);
+  const minX = artboards.reduce((min, ab) => Math.min(min, ab.x), Number.POSITIVE_INFINITY);
+  const deltaX = Number.isFinite(minX) ? startX - minX : 0;
+  return artboards.map((artboard, i) => ({
+    ...artboard,
+    id: uid("artboard"),
+    x: artboard.x + deltaX,
+    zIndex: 1000 + i,
     pageTree: structuredClone(artboard.pageTree),
     compiledCode: artboard.compiledCode ?? null,
   }));
@@ -569,6 +587,28 @@ export function PromptComposerV2({
   // Intent Card (1.8): what the last run understood, and answers to its question.
   const [lastBrief, setLastBrief] = React.useState<IntentCardBrief | null>(null);
   const [briefAnswers, setBriefAnswers] = React.useState<Record<string, string>>({});
+  // Session-only artboard snapshots keyed by `${projectId}:${runId}` so Restore works during
+  // the current session without duplicating full DesignNode trees in persisted canvas state.
+  const [sessionRunSnapshots, setSessionRunSnapshots] = React.useState<Record<string, ArtboardItem[]>>({});
+  const sessionSnapshotKey = React.useCallback(
+    (runId: string) => `${projectId ?? ""}:${runId}`,
+    [projectId],
+  );
+
+  const recordSessionRunSnapshot = React.useCallback((runId: string, artboards: ArtboardItem[]) => {
+    const cloned = cloneArtboardsForSessionSnapshot(artboards);
+    const key = sessionSnapshotKey(runId);
+    setSessionRunSnapshots((prev) => {
+      const next: Record<string, ArtboardItem[]> = { ...prev, [key]: cloned };
+      const keys = Object.keys(next);
+      if (keys.length > MAX_SESSION_RUN_SNAPSHOTS) {
+        for (const staleKey of keys.slice(0, keys.length - MAX_SESSION_RUN_SNAPSHOTS)) {
+          delete next[staleKey];
+        }
+      }
+      return next;
+    });
+  }, [sessionSnapshotKey]);
 
   const unresolvedComments = React.useMemo(
     () =>
@@ -839,10 +879,10 @@ export function PromptComposerV2({
           referenceItemIds: referenceItems.map((ref) => ref.id),
           siteId,
           label: `${variants.length} screens — ${effectivePrompt.slice(0, 30)}`,
-          artboards: snapshotArtboards(artboards),
           ...(payload.brief ? { brief: payload.brief } : {}),
         };
 
+        recordSessionRunSnapshot(promptEntry.id, artboards);
         dispatch({ type: "REPLACE_SITE", artboards: withGenerationBaselines(artboards), promptEntry });
         dispatch({ type: "SET_PENDING_TASTE_EDITS", edits: [] });
 
@@ -883,7 +923,7 @@ export function PromptComposerV2({
         nonArtboardItems
       );
 
-      // Build prompt run entry
+      // Build prompt run entry (metadata only — full trees stay on artboards + session snapshots)
       const promptEntry: PromptRun = {
         id: uid("run"),
         createdAt: new Date().toISOString(),
@@ -894,11 +934,11 @@ export function PromptComposerV2({
         label: effectivePrompt.length > 40
           ? effectivePrompt.slice(0, 40) + "..."
           : effectivePrompt,
-        artboards: snapshotArtboards(artboards),
         ...(payload.brief ? { brief: payload.brief } : {}),
       };
 
       // Generated artboards carry a persisted baseline for taste feedback tracking.
+      recordSessionRunSnapshot(promptEntry.id, artboards);
       dispatch({ type: "REPLACE_SITE", artboards: withGenerationBaselines(artboards), promptEntry });
       dispatch({ type: "SET_PENDING_TASTE_EDITS", edits: [] });
 
@@ -960,7 +1000,7 @@ export function PromptComposerV2({
         agentSteps: [],
       });
     }
-  }, [dispatch, projectId, projectTokens, tasteProfile, fidelityMode, prompt.siteType, prompt.value, referenceItems, selection.selectedNodeId, selectedSection, items, persistDesignState, convex, convexProjectId, designServerBacked, briefAnswers]);
+  }, [dispatch, projectId, projectTokens, tasteProfile, fidelityMode, prompt.siteType, prompt.value, referenceItems, selection.selectedNodeId, selectedSection, items, persistDesignState, convex, convexProjectId, designServerBacked, briefAnswers, recordSessionRunSnapshot]);
 
   // Expose handleGenerate to parent via ref for retry wiring
   React.useEffect(() => {
@@ -1068,7 +1108,14 @@ export function PromptComposerV2({
 
   const handleRestore = React.useCallback(
     (run: PromptRun) => {
-      if (run.artboards?.length) {
+      const sessionSnapshot = sessionRunSnapshots[sessionSnapshotKey(run.id)];
+      if (sessionSnapshot?.length) {
+        const nonArtboards = items.filter((item) => item.kind !== "artboard");
+        dispatch({
+          type: "RESTORE_SITE",
+          artboards: restoreArtboardsFromSessionSnapshot(sessionSnapshot, nonArtboards),
+        });
+      } else if (run.artboards?.length) {
         const nonArtboards = items.filter((item) => item.kind !== "artboard");
         dispatch({
           type: "RESTORE_SITE",
@@ -1085,7 +1132,7 @@ export function PromptComposerV2({
         }
       }
     },
-    [items, dispatch]
+    [items, dispatch, sessionRunSnapshots, sessionSnapshotKey]
   );
 
   // ── Textarea auto-grow ─────────────────────────────────────────────
@@ -2049,28 +2096,45 @@ export function PromptComposerV2({
                 Recent runs
               </div>
               <div className="space-y-0.5">
-                {prompt.history.map((run) => (
-                  <div
-                    key={run.id}
-                    className="rounded-[4px] px-2 py-1.5 transition-colors hover:bg-[var(--inspector-control-bg)]"
-                  >
-                    <div className="truncate text-[11.5px] text-[var(--text-primary)]">
-                      &ldquo;{run.label}&rdquo;
+                {prompt.history.map((run) => {
+                  const canRestore = Boolean(
+                    sessionRunSnapshots[sessionSnapshotKey(run.id)]?.length ||
+                    run.artboards?.length ||
+                    items.some((item) => item.kind === "artboard" && item.siteId === run.siteId)
+                  );
+                  return (
+                    <div
+                      key={run.id}
+                      className="rounded-[4px] px-2 py-1.5 transition-colors hover:bg-[var(--inspector-control-bg)]"
+                    >
+                      <div className="truncate text-[11.5px] text-[var(--text-primary)]">
+                        &ldquo;{run.label}&rdquo;
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <span className="font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
+                          {run.referenceItemIds.length} ref{run.referenceItemIds.length !== 1 ? "s" : ""} · {relativeTime(run.createdAt)}
+                        </span>
+                        {canRestore ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRestore(run)}
+                            className="cursor-pointer text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+                          >
+                            Restore
+                          </button>
+                        ) : run.prompt ? (
+                          <button
+                            type="button"
+                            onClick={() => dispatch({ type: "SET_PROMPT", value: run.prompt })}
+                            className="cursor-pointer text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
+                          >
+                            Reuse
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
-                    <div className="mt-0.5 flex items-center justify-between gap-2">
-                      <span className="font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
-                        {run.referenceItemIds.length} ref{run.referenceItemIds.length !== 1 ? "s" : ""} · {relativeTime(run.createdAt)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRestore(run)}
-                        className="cursor-pointer text-[10.5px] font-medium text-[var(--accent-text)] hover:underline"
-                      >
-                        Restore
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
                 <div ref={historyEndRef} />
               </div>
             </div>

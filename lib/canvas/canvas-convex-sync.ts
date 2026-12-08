@@ -12,7 +12,7 @@ import { sanitizeAgentDirections } from "./agent-direction";
 import { sanitizeDesignVariableStore } from "./design-variables";
 import { enforceCanvasSketchByteBudget } from "./sketch-path";
 import type { CanvasSyncMetadata } from "./canvas-persistence";
-import { hashCanvasPersistState } from "./canvas-content-hash";
+import { hashCanvasPersistState, stripPromptHistoryForPersistence } from "./canvas-content-hash";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 
 export type RemoteCanvasDocument = {
@@ -34,6 +34,7 @@ export type ReconcileResult = {
 };
 
 export {
+  CANVAS_SYNC_METADATA_SLOT_CHARS,
   CANVAS_V3_SYNC_PREFIX,
   clearCanvasSyncMetadata,
   loadCanvasSyncMetadata,
@@ -41,6 +42,7 @@ export {
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
   type CanvasSyncMetadata,
+  type SaveCanvasSyncMetadataOptions,
 } from "./canvas-persistence";
 
 export function isValidRemoteCanvasState(value: unknown): value is UnifiedCanvasState {
@@ -85,6 +87,7 @@ export function normalizeRemoteCanvasState(value: unknown): UnifiedCanvasState {
     prompt: {
       ...empty.prompt,
       ...loadedState.prompt,
+      history: stripPromptHistoryForPersistence(loadedState.prompt?.history ?? empty.prompt.history),
       isGenerating: false,
       agentSteps: [],
       generationResult: null,

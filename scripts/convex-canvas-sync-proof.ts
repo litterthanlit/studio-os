@@ -18,6 +18,8 @@ import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { Window } from "happy-dom";
 import {
+  CANVAS_SYNC_METADATA_SLOT_CHARS,
+  CANVAS_V3_SYNC_PREFIX,
   decideSignedInCanvasSource,
   isValidRemoteCanvasState,
   loadCanvasSyncMetadata,
@@ -40,7 +42,7 @@ import {
   resolveInitialReconcile,
   useCanvas,
 } from "../lib/canvas/canvas-context";
-import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
+import { hashCanvasPersistState, hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import { CONVEX_SAVE_DEBOUNCE_MS } from "../lib/canvas/canvas-save-policy";
 import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import {
@@ -55,16 +57,22 @@ import {
   loadSavedUnifiedCanvas,
   saveUnifiedCanvas,
   syncLocalCanvasCache,
+  type ArtboardItem,
   type NoteItem,
+  type PromptRun,
   type ReferenceItem,
   type UnifiedCanvasState,
 } from "../lib/canvas/unified-canvas-state";
+import {
+  canvasReducer,
+  createInitialReducerState,
+  type CanvasAction,
+} from "../lib/canvas/canvas-reducer";
 import {
   listProjectReferences,
   PROJECT_REFERENCES_UPDATED_EVENT,
   setProjectReferences,
 } from "../lib/project-store";
-import type { CanvasAction } from "../lib/canvas/canvas-reducer";
 import type { DesignNode } from "../lib/canvas/design-node";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -1987,6 +1995,693 @@ async function testFullCacheAfterConvexSaveDoesNotOverwriteOnReload() {
   }
 }
 
+async function testRevisionNineToTenFullStoragePreservesDraftOnReload() {
+  // Codex P1 round-3 repro:
+  // When Convex revision advances from 9 -> 10 while localStorage is completely full:
+  //   (a) Byte-exact origin quota (0 bytes free, padded slot): fixed-width metadata slot
+  //       updates 9 -> 10 in-place with 0 additional bytes directly in localStorage; reload
+  //       (even in a new tab without sessionStorage) preserves Edit 2 and pushes rev 11.
+  //   (b) Legacy unpadded revision 9 slot + 0 bytes free: ultra-compact fallback shrinks
+  //       the slot so 9 -> 10 still lands in localStorage without exceeding quota.
+  //   (c) Hard-blocked localStorage (every setItem throws once full): sessionStorage fallback
+  //       captures rev 10 metadata so same-tab reload preserves Edit 2 and pushes rev 11.
+  //   (d) Multi-tab / agent rev 9 -> 10 (this browser never confirmed rev 10): reload STILL
+  //       adopts remote rev 10 cleanly.
+  const happyWindow = new Window({ url: "http://localhost:3000/canvas?project=proof-rev9-to-10" });
+  const domKeys = [
+    "window",
+    "document",
+    "localStorage",
+    "sessionStorage",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "SVGElement",
+    "Event",
+    "CustomEvent",
+    "KeyboardEvent",
+    "MouseEvent",
+    "PointerEvent",
+    "ResizeObserver",
+    "MutationObserver",
+    "getComputedStyle",
+    "matchMedia",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+    "self",
+    "navigator",
+    "IS_REACT_ACT_ENVIRONMENT",
+  ] as const;
+
+  const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of domKeys) {
+    savedDescriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  const savedConvexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+
+  type ScheduledTimer = { id: number; dueAt: number; fn: () => void; cleared: boolean };
+  let virtualNow = 0;
+  let nextTimerId = 300_000;
+  const scheduledTimers = new Map<number, ScheduledTimer>();
+
+  const fakeSetTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+    const ms = typeof delay === "number" && Number.isFinite(delay) ? delay : 0;
+    if (ms < 200) {
+      return realSetTimeout(handler as (...a: unknown[]) => void, ms, ...args);
+    }
+    const id = nextTimerId++;
+    const fn =
+      typeof handler === "function"
+        ? () => (handler as (...a: unknown[]) => void)(...args)
+        : () => {};
+    scheduledTimers.set(id, { id, dueAt: virtualNow + ms, fn, cleared: false });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout;
+
+  const fakeClearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+    const numericId = Number(id);
+    const entry = scheduledTimers.get(numericId);
+    if (entry) {
+      entry.cleared = true;
+      scheduledTimers.delete(numericId);
+      return;
+    }
+    realClearTimeout(id);
+  }) as typeof clearTimeout;
+
+  const fakeSetInterval = (() => nextTimerId++) as unknown as typeof setInterval;
+  const fakeClearInterval = (() => {}) as unknown as typeof clearInterval;
+
+  const advanceVirtualTimers = async (deltaMs: number) => {
+    const target = virtualNow + deltaMs;
+    while (true) {
+      let nextDue: ScheduledTimer | null = null;
+      for (const timer of scheduledTimers.values()) {
+        if (!timer.cleared && timer.dueAt <= target) {
+          if (!nextDue || timer.dueAt < nextDue.dueAt) {
+            nextDue = timer;
+          }
+        }
+      }
+      if (!nextDue) break;
+      scheduledTimers.delete(nextDue.id);
+      virtualNow = nextDue.dueAt;
+      await act(async () => {
+        nextDue!.fn();
+        await Promise.resolve();
+      });
+    }
+    virtualNow = target;
+  };
+
+  const localStore = new Map<string, string>();
+  const sessionStore = new Map<string, string>();
+  let originQuotaChars = Number.POSITIVE_INFINITY;
+  let blockAllLocalWrites = false;
+
+  const totalLocalChars = () => {
+    let total = 0;
+    for (const [k, v] of localStore.entries()) {
+      total += k.length + v.length;
+    }
+    return total;
+  };
+
+  const originQuotaStorage: Storage = {
+    get length() {
+      return localStore.size;
+    },
+    clear() {
+      localStore.clear();
+    },
+    getItem(key: string) {
+      return localStore.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(localStore.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      localStore.delete(key);
+    },
+    setItem(key: string, value: string) {
+      if (blockAllLocalWrites) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      const prev = localStore.get(key);
+      const prevChars = prev !== undefined ? key.length + prev.length : 0;
+      const nextChars = key.length + value.length;
+      if (totalLocalChars() - prevChars + nextChars > originQuotaChars) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      localStore.set(key, value);
+    },
+  };
+
+  const fakeSessionStorage: Storage = {
+    get length() {
+      return sessionStore.size;
+    },
+    clear() {
+      sessionStore.clear();
+    },
+    getItem(key: string) {
+      return sessionStore.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(sessionStore.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      sessionStore.delete(key);
+    },
+    setItem(key: string, value: string) {
+      sessionStore.set(key, value);
+    },
+  };
+
+  try {
+    for (const key of domKeys) {
+      const val =
+        key === "window" || key === "self"
+          ? happyWindow
+          : key === "localStorage"
+            ? originQuotaStorage
+            : key === "sessionStorage"
+              ? fakeSessionStorage
+              : key === "IS_REACT_ACT_ENVIRONMENT"
+                ? true
+                : (happyWindow as unknown as Record<string, unknown>)[key];
+      if (val !== undefined) {
+        Object.defineProperty(globalThis, key, { value: val, configurable: true, writable: true });
+      }
+    }
+    Object.defineProperty(happyWindow, "localStorage", { value: originQuotaStorage, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "sessionStorage", { value: fakeSessionStorage, configurable: true, writable: true });
+
+    globalThis.setTimeout = fakeSetTimeout;
+    globalThis.clearTimeout = fakeClearTimeout;
+    globalThis.setInterval = fakeSetInterval;
+    globalThis.clearInterval = fakeClearInterval;
+    Object.defineProperty(happyWindow, "setTimeout", { value: fakeSetTimeout, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "clearTimeout", { value: fakeClearTimeout, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "setInterval", { value: fakeSetInterval, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "clearInterval", { value: fakeClearInterval, configurable: true, writable: true });
+
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-canvas-sync.convex.cloud";
+
+    // (b) Unit check: legacy unpadded revision-9 slot with 0 free bytes still bumps 9 -> 10 in localStorage.
+    {
+      localStore.clear();
+      sessionStore.clear();
+      originQuotaChars = Number.POSITIVE_INFINITY;
+      blockAllLocalWrites = false;
+      const legacyProjectId = "proof-legacy-unpadded-9-to-10";
+      const legacySyncKey = `${CANVAS_V3_SYNC_PREFIX}${legacyProjectId}`;
+      const legacyRaw = JSON.stringify({
+        revision: 9,
+        savedAt: 1_700_000_000_000,
+        source: "local",
+        contentHash: "0123456789abcdef",
+      });
+      localStore.set(legacySyncKey, legacyRaw);
+      originQuotaChars = totalLocalChars(); // literally 0 free bytes!
+
+      const saved = saveCanvasSyncMetadata(legacyProjectId, {
+        revision: 10,
+        savedAt: 1_700_000_000_001,
+        source: "local",
+        contentHash: "0123456789abcdef",
+      });
+      assert.equal(saved, true, "legacy unpadded rev 9 -> 10 must succeed in localStorage at 0 free bytes");
+      assert.equal(sessionStore.size, 0, "legacy unpadded fallback must land in localStorage, not sessionStorage");
+      const loaded = loadCanvasSyncMetadata(legacyProjectId);
+      assert.deepEqual(loaded, {
+        revision: 10,
+        savedAt: 1_700_000_000_001,
+        source: "local",
+        contentHash: "0123456789abcdef",
+      });
+    }
+
+    const runRev9To10Scenario = async (
+      projectId: string,
+      quotaMode: "byte-exact-zero-free" | "hard-blocked-all-local-writes",
+    ) => {
+      localStore.clear();
+      sessionStore.clear();
+      originQuotaChars = Number.POSITIVE_INFINITY;
+      blockAllLocalWrites = false;
+      scheduledTimers.clear();
+
+      const serverTimeRev9 = Date.now() - 60_000;
+      const rev9State: UnifiedCanvasState = {
+        ...createEmptyCanvas(),
+        items: [makeNote("n1", 0, 0, "rev-9-initial")],
+      };
+
+      assert.equal(saveUnifiedCanvas(projectId, rev9State, { touchSyncMeta: false }), true);
+      assert.equal(
+        saveCanvasSyncMetadata(projectId, {
+          revision: 9,
+          savedAt: serverTimeRev9,
+          source: "remote",
+          contentHash: hashCanvasPersistState(rev9State),
+        }),
+        true,
+      );
+      const paddedRev9Len = localStore.get(`${CANVAS_V3_SYNC_PREFIX}${projectId}`)?.length ?? 0;
+      assert.equal(
+        paddedRev9Len,
+        CANVAS_SYNC_METADATA_SLOT_CHARS,
+        "initial rev 9 sync metadata must reserve fixed-width slot",
+      );
+
+      let currentRemoteDoc: {
+        revision: number;
+        state: unknown;
+        lastSavedAt: number;
+        updatedAt: number;
+      } = {
+        revision: 9,
+        state: encodeStoredCanvasState(rev9State),
+        lastSavedAt: serverTimeRev9,
+        updatedAt: serverTimeRev9,
+      };
+      const saveCanvasCalls: Array<Record<string, unknown>> = [];
+      let releaseFirstSave: (() => void) | null = null;
+
+      const fakeConvexClient = {
+        watchQuery(query: FunctionReference<"query">) {
+          const name = getFunctionName(query);
+          return {
+            onUpdate: () => () => {},
+            localQueryResult: () => {
+              if (name === "users:current") return { _id: "user_proof_1", name: "Proof User" };
+              if (name === "projects:getBySlug") return { _id: `proj_${projectId}`, slug: projectId };
+              if (name === "projects:loadCanvas") return currentRemoteDoc;
+              return null;
+            },
+            localQueryLogs: () => undefined,
+          };
+        },
+        async mutation(mutationRef: FunctionReference<"mutation">, args: Record<string, unknown>) {
+          const name = getFunctionName(mutationRef);
+          if (name === "projects:saveCanvas") {
+            saveCanvasCalls.push(args);
+            if (saveCanvasCalls.length === 1) {
+              await new Promise<void>((resolve) => {
+                releaseFirstSave = resolve;
+              });
+            }
+            const nextRev = currentRemoteDoc.revision + 1;
+            const serverSavedAt = Date.now();
+            currentRemoteDoc = {
+              revision: nextRev,
+              state: args.state,
+              lastSavedAt: serverSavedAt,
+              updatedAt: serverSavedAt,
+            };
+            return { id: "doc_1", revision: nextRev, unchanged: false };
+          }
+          return null;
+        },
+      } as unknown as ConvexReactClient;
+
+      let latestObservedState: UnifiedCanvasState | null = null;
+      let capturedDispatch: React.Dispatch<CanvasAction> | null = null;
+
+      function CanvasProbe() {
+        const { state, dispatch } = useCanvas();
+        latestObservedState = state;
+        capturedDispatch = dispatch;
+        return null;
+      }
+
+      const container = happyWindow.document.createElement("div");
+      happyWindow.document.body.appendChild(container);
+      const root1 = createRoot(container as unknown as HTMLElement);
+
+      await act(async () => {
+        root1.render(
+          React.createElement(
+            ConvexProvider,
+            { client: fakeConvexClient },
+            React.createElement(
+              CanvasProvider as React.FC<{ projectId: string; children?: React.ReactNode }>,
+              { projectId },
+              React.createElement(CanvasProbe),
+            ),
+          ),
+        );
+      });
+
+      assert.ok(capturedDispatch, "probe must capture dispatch");
+
+      // Edit 1 starts saving to Convex (expectedRevision = 9 -> will ack as revision 10).
+      await act(async () => {
+        capturedDispatch!({ type: "UPDATE_ITEM", itemId: "n1", changes: { text: "edit-1-rev-10" } });
+      });
+      await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 100);
+      assert.equal(saveCanvasCalls.length, 1, `${quotaMode}: Edit 1 must be in-flight`);
+      assert.equal(saveCanvasCalls[0]?.expectedRevision, 9);
+
+      // Edit 2 is cached to localStorage while Edit 1 is in-flight.
+      const edit2Text = "edit-2-newer-draft-must-survive";
+      await act(async () => {
+        capturedDispatch!({ type: "UPDATE_ITEM", itemId: "n1", changes: { text: edit2Text } });
+      });
+      await advanceVirtualTimers(600);
+      assert.equal(
+        (loadSavedUnifiedCanvas(projectId)?.items.find((i) => i.id === "n1") as NoteItem | undefined)?.text,
+        edit2Text,
+        `${quotaMode}: Edit 2 must be cached in localStorage`,
+      );
+
+      // Fill storage completely right before Edit 1 acknowledges revision 10!
+      if (quotaMode === "byte-exact-zero-free") {
+        originQuotaChars = totalLocalChars(); // literally 0 free bytes!
+      } else {
+        blockAllLocalWrites = true; // even 0-byte-delta writes throw QuotaExceededError!
+      }
+
+      // Now Edit 1 acks at revision 10 (9 -> 10 digit growth!).
+      assert.ok(releaseFirstSave, "first save resolver must be captured");
+      await act(async () => {
+        releaseFirstSave!();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      assert.equal(currentRemoteDoc.revision, 10, `${quotaMode}: Convex advanced 9 -> 10`);
+
+      if (quotaMode === "byte-exact-zero-free") {
+        const rawSyncAfter = localStore.get(`${CANVAS_V3_SYNC_PREFIX}${projectId}`) ?? "";
+        assert.equal(
+          rawSyncAfter.length,
+          CANVAS_SYNC_METADATA_SLOT_CHARS,
+          "byte-exact-zero-free: rev 9 -> 10 must keep exact fixed slot length (0 additional bytes)",
+        );
+        assert.equal(sessionStore.size, 0, "byte-exact-zero-free: must not need sessionStorage fallback");
+      } else {
+        assert.ok(
+          sessionStore.get(`${CANVAS_V3_SYNC_PREFIX}${projectId}`),
+          "hard-blocked: sessionStorage fallback must record rev 10 metadata",
+        );
+      }
+
+      const metaAfterAck = loadCanvasSyncMetadata(projectId);
+      assert.equal(metaAfterAck?.revision, 10, `${quotaMode}: sync metadata must advance to rev 10`);
+      assert.equal(metaAfterAck?.source, "local");
+
+      // Snapshot browser state immediately after ack (before unmount flush can run).
+      const localSnapshot = new Map(localStore);
+      const sessionSnapshot =
+        quotaMode === "byte-exact-zero-free" ? new Map<string, string>() : new Map(sessionStore);
+      const remoteSnapshot = { ...currentRemoteDoc };
+
+      await act(async () => {
+        root1.unmount();
+      });
+
+      scheduledTimers.clear();
+      localStore.clear();
+      sessionStore.clear();
+      for (const [k, v] of localSnapshot.entries()) localStore.set(k, v);
+      for (const [k, v] of sessionSnapshot.entries()) sessionStore.set(k, v);
+      currentRemoteDoc = { ...remoteSnapshot };
+      originQuotaChars = Number.POSITIVE_INFINITY;
+      blockAllLocalWrites = false;
+      const callsBeforeReload = saveCanvasCalls.length;
+
+      // Simulate reload against Convex rev 10 (Edit 1).
+      const root2 = createRoot(container as unknown as HTMLElement);
+      await act(async () => {
+        root2.render(
+          React.createElement(
+            ConvexProvider,
+            { client: fakeConvexClient },
+            React.createElement(
+              CanvasProvider as React.FC<{ projectId: string; children?: React.ReactNode }>,
+              { projectId },
+              React.createElement(CanvasProbe),
+            ),
+          ),
+        );
+      });
+
+      const reloadedNote = (latestObservedState as UnifiedCanvasState | null)?.items.find(
+        (i) => i.id === "n1",
+      ) as NoteItem | undefined;
+      assert.equal(
+        reloadedNote?.text,
+        edit2Text,
+        `${quotaMode}: reload after rev 9 -> 10 must preserve Edit 2 and NOT replace with Edit 1`,
+      );
+      assert.equal(
+        saveCanvasCalls.length,
+        callsBeforeReload + 1,
+        `${quotaMode}: reload must push preserved Edit 2 over rev 10`,
+      );
+      assert.equal(currentRemoteDoc.revision, 11, `${quotaMode}: Edit 2 must land as rev 11`);
+
+      await act(async () => {
+        root2.unmount();
+      });
+      container.remove();
+    };
+
+    await runRev9To10Scenario("proof-rev9-to-10-byte-exact", "byte-exact-zero-free");
+    await runRev9To10Scenario("proof-rev9-to-10-hard-blocked", "hard-blocked-all-local-writes");
+
+    // (d) Multi-tab / agent safety invariant: a genuine rev 9 unsynced draft where THIS browser
+    //     never confirmed rev 10 still adopts remote rev 10 on reload.
+    const tabADraft: UnifiedCanvasState = {
+      ...createEmptyCanvas(),
+      items: [makeNote("n1", 0, 0, "tab-a-offline-rev9-draft")],
+    };
+    const agentRev10: UnifiedCanvasState = {
+      ...createEmptyCanvas(),
+      items: [makeNote("n1", 0, 0, "agent-rev10-edit")],
+    };
+    const multiTabDecision = decideSignedInCanvasSource({
+      localMeta: {
+        revision: 9,
+        savedAt: Date.now() + 10_000,
+        source: "local",
+        contentHash: hashCanvasPersistState(tabADraft),
+      },
+      remoteDoc: makeRemoteDoc(10, Date.now(), agentRev10),
+      localStateHash: hashCanvasPersistState(tabADraft),
+    });
+    assert.equal(
+      multiTabDecision,
+      "adopt-remote",
+      "genuine rev 9 local draft must still adopt newer rev 10 from another tab/agent",
+    );
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+    if (savedConvexUrl === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
+    else process.env.NEXT_PUBLIC_CONVEX_URL = savedConvexUrl;
+    for (const key of domKeys) {
+      const desc = savedDescriptors.get(key);
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete (globalThis as Record<string, unknown>)[key];
+      }
+    }
+    await happyWindow.close();
+  }
+}
+
+function makeSizedScreenTree(screenIndex: number, targetApproxBytes: number): DesignNode {
+  const children: DesignNode[] = [];
+  let rowIndex = 0;
+  // Build realistic nested card rows until the single screen reaches targetApproxBytes.
+  while (true) {
+    children.push({
+      id: `s${screenIndex}-row-${rowIndex}`,
+      type: "frame",
+      name: `Section ${rowIndex}`,
+      style: {
+        display: "flex",
+        flexDirection: "row",
+        gap: 16,
+        padding: { top: 20, right: 24, bottom: 20, left: 24 },
+        background: "#FFFFFF",
+        borderRadius: 12,
+      },
+      children: [
+        {
+          id: `s${screenIndex}-title-${rowIndex}`,
+          type: "text",
+          name: `Heading ${rowIndex}`,
+          content: { text: `Screen ${screenIndex} metric card ${rowIndex} — weekly activity summary and status details` },
+          style: { fontSize: 16, fontWeight: 600 },
+        },
+        {
+          id: `s${screenIndex}-desc-${rowIndex}`,
+          type: "text",
+          name: `Subtitle ${rowIndex}`,
+          content: { text: `Operational notes for panel ${rowIndex} covering active workflows, latency targets, and recent checkpoints.` },
+          style: { fontSize: 13, fontWeight: 400 },
+        },
+      ],
+    });
+    rowIndex += 1;
+    if (rowIndex % 10 === 0) {
+      const probe: DesignNode = {
+        id: `s${screenIndex}-root`,
+        type: "frame",
+        name: `Screen ${screenIndex + 1}`,
+        style: { display: "flex", flexDirection: "column", gap: 16, width: 1440, height: 960, background: "#F9FAFB" },
+        children,
+      };
+      if (Buffer.byteLength(JSON.stringify(probe), "utf8") >= targetApproxBytes) {
+        return probe;
+      }
+    }
+  }
+}
+
+function testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory() {
+  // Codex P2 round-3 repro:
+  // Applying a ~779 KiB six-screen generation to an empty canvas previously produced a ~1.43 MiB
+  // Convex save payload (> 1 MiB limit) because PromptComposerV2 duplicated all screen trees inside
+  // `prompt.history[i].artboards`. Verify both PromptComposerV2 and the persistence serializer keep
+  // the Convex payload well under 1 MiB (< 900 KiB) with zero tree duplication in prompt history.
+  const screenCount = 6;
+  const perScreenTargetBytes = Math.floor((779 * 1024) / screenCount);
+  const siteId = "site-six-screen-proof";
+  const artboards: ArtboardItem[] = Array.from({ length: screenCount }, (_, idx) => ({
+    id: `ab-screen-${idx + 1}`,
+    kind: "artboard",
+    x: 1200 + idx * 1520,
+    y: 100,
+    width: 1440,
+    height: 1780,
+    zIndex: 1000 + idx,
+    locked: false,
+    siteId,
+    breakpoint: "desktop",
+    name: `Screen ${idx + 1}`,
+    pageTree: makeSizedScreenTree(idx, perScreenTargetBytes),
+    compiledCode: null,
+    screenRole: `screen-${idx + 1}`,
+    screenPurpose: `Screen ${idx + 1} primary workflow`,
+  }));
+
+  const rawArtboardsBytes = Buffer.byteLength(JSON.stringify(artboards), "utf8");
+  assert.ok(
+    rawArtboardsBytes >= 760 * 1024 && rawArtboardsBytes <= 820 * 1024,
+    `6-screen artboards fixture must be ~779 KiB (got ${(rawArtboardsBytes / 1024).toFixed(1)} KiB)`,
+  );
+
+  // 1. Apply via canvasReducer REPLACE_SITE with metadata-only PromptRun (PromptComposerV2 path).
+  const compactPromptEntry: PromptRun = {
+    id: "run-six-screen",
+    createdAt: "2026-12-08T00:00:00.000Z",
+    prompt: "Design a 6-screen financial operations workspace",
+    siteType: "auto",
+    referenceItemIds: [],
+    siteId,
+    label: "6 screens — Design a 6-screen financial op",
+  };
+  const reduced = canvasReducer(createInitialReducerState(createEmptyCanvas()), {
+    type: "REPLACE_SITE",
+    artboards,
+    promptEntry: compactPromptEntry,
+  });
+
+  const prepared = prepareCanvasDocumentSave(reduced);
+  const wirePayload = encodeStoredCanvasState(prepared.state);
+  const wireBytes = Buffer.byteLength(wirePayload, "utf8");
+  assert.ok(
+    wireBytes < 900 * 1024,
+    `6-screen Convex save payload must stay well under 1 MiB (< 900 KiB), got ${(wireBytes / 1024).toFixed(1)} KiB`,
+  );
+  assert.equal(prepared.state.items.filter((i) => i.kind === "artboard").length, 6);
+  assert.equal(prepared.state.prompt.history.length, 1);
+  assert.equal(
+    "artboards" in (prepared.state.prompt.history[0] as Record<string, unknown>),
+    false,
+    "persisted prompt history entry must not embed artboard trees",
+  );
+
+  // 2. Defense-in-depth: even if a legacy or external caller passes `artboards` on a PromptRun,
+  //    stripCanvasForPersistence + prepareCanvasDocumentSave + normalizeRemoteCanvasState strip it,
+  //    and the content hash matches identically before and after stripping.
+  const bloatedPromptEntry: PromptRun = {
+    ...compactPromptEntry,
+    artboards: artboards.map((ab) => ({
+      breakpoint: ab.breakpoint,
+      name: ab.name,
+      pageTree: structuredClone(ab.pageTree),
+      compiledCode: "/* heavy compiled code */",
+    })),
+  };
+  const stateWithBloatedHistory: UnifiedCanvasState = {
+    ...reduced,
+    prompt: { ...reduced.prompt, history: [bloatedPromptEntry] },
+  };
+  const unstrippedBytes = Buffer.byteLength(JSON.stringify(stateWithBloatedHistory), "utf8");
+  assert.ok(
+    unstrippedBytes > 1024 * 1024,
+    `unstripped duplicate fixture must exceed 1 MiB to prove the fix (got ${(unstrippedBytes / 1024 / 1024).toFixed(2)} MiB)`,
+  );
+
+  const preparedFromBloated = prepareCanvasDocumentSave(stateWithBloatedHistory);
+  const strippedWire = encodeStoredCanvasState(preparedFromBloated.state);
+  const strippedWireBytes = Buffer.byteLength(strippedWire, "utf8");
+  assert.ok(
+    strippedWireBytes < 900 * 1024,
+    `stripped payload from bloated legacy history must stay < 900 KiB (got ${(strippedWireBytes / 1024).toFixed(1)} KiB)`,
+  );
+  assert.equal(
+    "artboards" in (preparedFromBloated.state.prompt.history[0] as Record<string, unknown>),
+    false,
+    "stripCanvasForPersistence must strip legacy prompt.history[].artboards",
+  );
+  assert.equal(
+    hashCanvasPersistState(stateWithBloatedHistory),
+    preparedFromBloated.contentHash,
+    "unstripped and stripped states must produce identical persist hashes",
+  );
+  assert.equal(
+    hashStoredCanvasState(strippedWire),
+    preparedFromBloated.contentHash,
+    "Convex hashStoredCanvasState must match client prepareCanvasDocumentSave contentHash",
+  );
+  const normalizedRemote = normalizeRemoteCanvasState(stateWithBloatedHistory);
+  assert.equal(
+    "artboards" in (normalizedRemote.prompt.history[0] as Record<string, unknown>),
+    false,
+    "normalizeRemoteCanvasState must strip legacy prompt.history[].artboards on load",
+  );
+
+  // 3. PromptComposerV2 source contract: never embed artboard snapshots inside PromptRun.
+  const composerSrc = read("app/canvas-v1/components/PromptComposerV2.tsx");
+  assert.doesNotMatch(
+    composerSrc,
+    /artboards:\s*snapshotArtboards\(/,
+    "PromptComposerV2 must not duplicate full artboard trees into promptEntry.artboards",
+  );
+  assert.match(
+    composerSrc,
+    /recordSessionRunSnapshot\(/,
+    "PromptComposerV2 must keep restore snapshots in session-only component state",
+  );
+}
+
 async function main() {
   testStripCanvasForPersistence();
   testRemoteWinsWhenNewer();
@@ -2007,7 +2702,9 @@ async function main() {
   await testReactMountCachedSnapshotDoesNotUploadStaleCache();
   testQuotaExceededDoesNotTouchSyncMetaAndSkipsRedundantRefWrites();
   await testFullCacheAfterConvexSaveDoesNotOverwriteOnReload();
-  console.log("proof:convex-canvas-sync passed (19/19)");
+  await testRevisionNineToTenFullStoragePreservesDraftOnReload();
+  testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory();
+  console.log("proof:convex-canvas-sync passed (21/21)");
 }
 
 main().catch((error) => {

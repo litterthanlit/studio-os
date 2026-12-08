@@ -23,6 +23,23 @@ function stripCompiledCodeFromItems(items: unknown): unknown {
 }
 
 /**
+ * Strip embedded `artboards` tree snapshots from `prompt.history` entries so
+ * persisted canvas documents and content hashes never duplicate full artboard
+ * `pageTree` payloads inside prompt history.
+ */
+export function stripPromptHistoryForPersistence<T>(history: T): T {
+  if (!Array.isArray(history)) return history;
+  return history.map((entry) => {
+    if (!entry || typeof entry !== "object") return entry;
+    const record = entry as Record<string, unknown>;
+    if (!("artboards" in record)) return entry;
+    const rest = { ...record };
+    delete rest.artboards;
+    return rest;
+  }) as unknown as T;
+}
+
+/**
  * Canonical subset of canvas state that is allowed to create a Convex revision.
  */
 export function meaningfulCanvasPersistPayload(state: unknown): unknown {
@@ -46,7 +63,7 @@ export function meaningfulCanvasPersistPayload(state: unknown): unknown {
     prompt: {
       value: prompt.value ?? "",
       siteType: prompt.siteType ?? null,
-      history: prompt.history ?? [],
+      history: stripPromptHistoryForPersistence(prompt.history ?? []),
     },
   };
 }

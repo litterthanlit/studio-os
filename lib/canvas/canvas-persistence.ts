@@ -1,11 +1,21 @@
 import {
   sanitizeAgentDirections,
 } from "./agent-direction";
+import { stripPromptHistoryForPersistence } from "./canvas-content-hash";
 import { sanitizeDesignVariableStore } from "./design-variables";
 import { enforceCanvasSketchByteBudget } from "./sketch-path";
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 
 export const CANVAS_V3_SYNC_PREFIX = "studio-os:canvas-v3-sync:";
+const CANVAS_V3_BODY_PREFIX = "studio-os:canvas-v3:";
+/**
+ * Fixed minimum UTF-16 code-unit slot reserved for serialized sync metadata.
+ * Keeping the slot constant-width with trailing JSON whitespace ensures
+ * in-place metadata updates (e.g. revision `9 -> 10` or `99 -> 100`,
+ * timestamp digit rollover, or adding `contentHash`) consume 0 additional
+ * bytes in `localStorage`.
+ */
+export const CANVAS_SYNC_METADATA_SLOT_CHARS = 256;
 
 export type CanvasSyncMetadata = {
   revision: number;
@@ -14,6 +24,166 @@ export type CanvasSyncMetadata = {
   /** Persist hash of the canvas body stored in localStorage alongside this metadata. */
   contentHash?: string;
 };
+
+export type SaveCanvasSyncMetadataOptions = {
+  /**
+   * When true, mirror the metadata to `window.sessionStorage` if `localStorage`
+   * rejects all write attempts (including compact / eviction fallbacks). Used
+   * when preserving a newer unsynced local draft so reload in the same tab
+   * still sees the confirmed revision.
+   */
+  allowSessionFallback?: boolean;
+};
+
+function normalizeSyncMetadata(meta: CanvasSyncMetadata): CanvasSyncMetadata {
+  const normalized: CanvasSyncMetadata = {
+    revision: meta.revision,
+    savedAt: meta.savedAt,
+    source: meta.source,
+  };
+  if (typeof meta.contentHash === "string" && meta.contentHash.length > 0) {
+    normalized.contentHash = meta.contentHash;
+  }
+  return normalized;
+}
+
+function parseCanvasSyncMetadata(raw: string | null): CanvasSyncMetadata | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+
+    const revision =
+      typeof parsed.revision === "number"
+        ? parsed.revision
+        : typeof parsed.r === "number"
+          ? parsed.r
+          : null;
+    const savedAt =
+      typeof parsed.savedAt === "number"
+        ? parsed.savedAt
+        : typeof parsed.t === "number"
+          ? parsed.t
+          : null;
+    const rawSource = parsed.source ?? (parsed.s === "l" ? "local" : parsed.s === "r" ? "remote" : null);
+    if (
+      revision === null ||
+      savedAt === null ||
+      (rawSource !== "local" && rawSource !== "remote")
+    ) {
+      return null;
+    }
+
+    const meta: CanvasSyncMetadata = {
+      revision,
+      savedAt,
+      source: rawSource,
+    };
+    const rawHash = typeof parsed.contentHash === "string" ? parsed.contentHash : typeof parsed.h === "string" ? parsed.h : "";
+    if (rawHash.length > 0) {
+      meta.contentHash = rawHash;
+    }
+    return meta;
+  } catch {
+    return null;
+  }
+}
+
+function serializeUltraCompactSyncMetadata(meta: CanvasSyncMetadata): string {
+  return JSON.stringify({
+    r: meta.revision,
+    t: meta.savedAt,
+    s: meta.source === "local" ? "l" : "r",
+    ...(meta.contentHash ? { h: meta.contentHash } : {}),
+  });
+}
+
+function getSessionStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function clearSessionSyncMetadata(projectId: string): void {
+  const session = getSessionStorage();
+  if (!session) return;
+  try {
+    session.removeItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`);
+  } catch {
+    // Non-critical sessionStorage cleanup failure.
+  }
+}
+
+function tryWriteLocalSyncMetadata(key: string, meta: CanvasSyncMetadata): boolean {
+  const compact = JSON.stringify(meta);
+  const padded =
+    compact.length < CANVAS_SYNC_METADATA_SLOT_CHARS
+      ? compact.padEnd(CANVAS_SYNC_METADATA_SLOT_CHARS, " ")
+      : compact;
+
+  try {
+    window.localStorage.setItem(key, padded);
+    return true;
+  } catch {
+    // Fall through to compact encodings.
+  }
+
+  if (compact !== padded) {
+    try {
+      window.localStorage.setItem(key, compact);
+      return true;
+    } catch {
+      // Fall through to ultra-compact encoding.
+    }
+  }
+
+  const ultraCompact = serializeUltraCompactSyncMetadata(meta);
+  let existingLen = 0;
+  try {
+    existingLen = window.localStorage.getItem(key)?.length ?? 0;
+  } catch {
+    existingLen = 0;
+  }
+  if (existingLen > ultraCompact.length && existingLen < CANVAS_SYNC_METADATA_SLOT_CHARS) {
+    try {
+      window.localStorage.setItem(key, ultraCompact.padEnd(existingLen, " "));
+      return true;
+    } catch {
+      // Fall through to unpadded ultra-compact.
+    }
+  }
+
+  try {
+    window.localStorage.setItem(key, ultraCompact);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function evictNonEssentialLocalKeys(projectId: string): boolean {
+  const evictableKeys = [
+    `studio-os:references:${projectId}`,
+    `studio-os:canvas-session:${projectId}`,
+    `studio-os:compose-workspace:${projectId}`,
+    `studio-os:comfort-zoom-v2:${projectId}`,
+  ];
+  let evictedAny = false;
+  for (const candidate of evictableKeys) {
+    try {
+      if (window.localStorage.getItem(candidate) !== null) {
+        window.localStorage.removeItem(candidate);
+        evictedAny = true;
+      }
+    } catch {
+      // Ignore individual key eviction errors.
+    }
+  }
+  return evictedAny;
+}
 
 /**
  * Cache / offline-draft metadata. `revision` is copied from Convex after a
@@ -24,40 +194,79 @@ export type CanvasSyncMetadata = {
  */
 export function loadCanvasSyncMetadata(projectId: string): CanvasSyncMetadata | null {
   if (typeof window === "undefined") return null;
+  const key = `${CANVAS_V3_SYNC_PREFIX}${projectId}`;
+
+  let localMeta: CanvasSyncMetadata | null = null;
+  let hasLocalCanvasBody = false;
   try {
-    const raw = window.localStorage.getItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CanvasSyncMetadata>;
-    if (
-      typeof parsed.revision !== "number" ||
-      typeof parsed.savedAt !== "number" ||
-      (parsed.source !== "local" && parsed.source !== "remote")
-    ) {
-      return null;
-    }
-    const meta: CanvasSyncMetadata = {
-      revision: parsed.revision,
-      savedAt: parsed.savedAt,
-      source: parsed.source,
-    };
-    if (typeof parsed.contentHash === "string" && parsed.contentHash.length > 0) {
-      meta.contentHash = parsed.contentHash;
-    }
-    return meta;
+    localMeta = parseCanvasSyncMetadata(window.localStorage.getItem(key));
+    hasLocalCanvasBody = window.localStorage.getItem(`${CANVAS_V3_BODY_PREFIX}${projectId}`) !== null;
   } catch {
+    localMeta = null;
+  }
+
+  let sessionMeta: CanvasSyncMetadata | null = null;
+  const session = getSessionStorage();
+  if (session) {
+    try {
+      sessionMeta = parseCanvasSyncMetadata(session.getItem(key));
+    } catch {
+      sessionMeta = null;
+    }
+  }
+
+  if (sessionMeta && !localMeta && !hasLocalCanvasBody) {
+    // localStorage cache was cleared externally (e.g. project delete or storage reset);
+    // drop the orphaned session fallback so it cannot resurrect stale metadata.
+    clearSessionSyncMetadata(projectId);
     return null;
   }
+
+  if (localMeta && sessionMeta) {
+    if (
+      sessionMeta.revision > localMeta.revision ||
+      (sessionMeta.revision === localMeta.revision && sessionMeta.savedAt >= localMeta.savedAt)
+    ) {
+      return sessionMeta;
+    }
+    return localMeta;
+  }
+
+  return sessionMeta ?? localMeta;
 }
 
-export function saveCanvasSyncMetadata(projectId: string, meta: CanvasSyncMetadata): boolean {
+export function saveCanvasSyncMetadata(
+  projectId: string,
+  meta: CanvasSyncMetadata,
+  options?: SaveCanvasSyncMetadataOptions,
+): boolean {
   if (typeof window === "undefined") return false;
-  try {
-    window.localStorage.setItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`, JSON.stringify(meta));
+  const key = `${CANVAS_V3_SYNC_PREFIX}${projectId}`;
+  const normalized = normalizeSyncMetadata(meta);
+
+  if (tryWriteLocalSyncMetadata(key, normalized)) {
+    clearSessionSyncMetadata(projectId);
     return true;
-  } catch {
-    // Non-critical metadata write failure.
-    return false;
   }
+
+  if (evictNonEssentialLocalKeys(projectId) && tryWriteLocalSyncMetadata(key, normalized)) {
+    clearSessionSyncMetadata(projectId);
+    return true;
+  }
+
+  if (options?.allowSessionFallback) {
+    const session = getSessionStorage();
+    if (session) {
+      try {
+        session.setItem(key, JSON.stringify(normalized));
+        return true;
+      } catch {
+        // Non-critical sessionStorage fallback failure.
+      }
+    }
+  }
+
+  return false;
 }
 
 export function clearCanvasSyncMetadata(projectId: string): void {
@@ -67,16 +276,21 @@ export function clearCanvasSyncMetadata(projectId: string): void {
   } catch {
     // Non-critical metadata cleanup failure.
   }
+  clearSessionSyncMetadata(projectId);
 }
 
 export function touchLocalCanvasSyncMetadata(projectId: string, contentHash?: string): void {
   const existing = loadCanvasSyncMetadata(projectId);
-  saveCanvasSyncMetadata(projectId, {
-    revision: existing?.revision ?? 0,
-    savedAt: Math.max(Date.now(), existing?.savedAt ?? 0),
-    source: "local",
-    ...(contentHash ? { contentHash } : {}),
-  });
+  saveCanvasSyncMetadata(
+    projectId,
+    {
+      revision: existing?.revision ?? 0,
+      savedAt: Math.max(Date.now(), existing?.savedAt ?? 0),
+      source: "local",
+      ...(contentHash ? { contentHash } : {}),
+    },
+    { allowSessionFallback: true },
+  );
 }
 
 /**
@@ -109,6 +323,7 @@ export function stripCanvasForPersistence(state: UnifiedCanvasState): UnifiedCan
     ...(persistedVariables ? { variables: persistedVariables } : {}),
     prompt: {
       ...state.prompt,
+      history: stripPromptHistoryForPersistence(state.prompt.history ?? []),
       isGenerating: false,
       agentSteps: [],
       generationResult: null,

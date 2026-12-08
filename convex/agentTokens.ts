@@ -10,6 +10,7 @@ const AGENT_PAT_PREFIX = "sos_live_";
 const DEFAULT_TOKEN_DAYS = 90;
 const MAX_TOKEN_DAYS = 365;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const LAST_USED_STAMP_MS = 60 * 1000;
 
 const tokenListItem = v.object({
   _id: v.id("agentTokens"),
@@ -176,7 +177,10 @@ export const resolve = mutation({
     const user = await ctx.db.get(row.userId);
     if (!user || user.status !== "active") return null;
 
-    await ctx.db.patch(row._id, { lastUsedAt: now() });
+    const time = now();
+    if (row.lastUsedAt == null || time - row.lastUsedAt >= LAST_USED_STAMP_MS) {
+      await ctx.db.patch(row._id, { lastUsedAt: time });
+    }
     return {
       userId: row.userId as Id<"users">,
       projectId: row.projectId,

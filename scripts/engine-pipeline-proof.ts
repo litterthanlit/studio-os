@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createEngineDeps } from "../lib/engine/deps";
-import { executePipeline, startPipelineRun } from "../lib/engine/pipeline";
+import { buildRunResult, executePipeline, startPipelineRun } from "../lib/engine/pipeline";
 import { createMemoryRunStore } from "../lib/engine/run-store";
 import { engineReferencesFromItems } from "../lib/engine/references";
 import { ENGINE_STEPS, type EngineDeps, type EngineInput } from "../lib/engine/types";
@@ -244,10 +244,65 @@ function testRealProgress(run: Awaited<ReturnType<typeof testEditorAndAgentMatch
   console.log(`[proof] 3. progress is only real step events: ${labels.join(" · ")}`);
 }
 
+function testBuildRunResultBudget() {
+  const input: EngineInput = {
+    projectId: PROJECT,
+    mode: "screen",
+    target: "editor",
+    prompt: PROMPT,
+    references: [],
+  };
+  const oversized = buildRunResult(input, {
+    buildBrief: {
+      kind: "screen",
+      breakpoint: "desktop",
+      brief: { goal: PROMPT, outputType: "marketing-site", outputTypeConfidence: 0.9, references: [], constraints: [], conflicts: [], questions: [] },
+      intentClassification: { outputType: "marketing-site", businessGoal: PROMPT, confidence: 0.9, alternatives: [] } as any,
+      intentProfile: {} as any,
+      cacheKey: "proof-cache-key",
+      directives: [],
+    },
+    compileTaste: {
+      tasteProfile: storedTaste,
+      designTokens: storedTokens,
+      sources: { tasteProfile: "project", designTokens: "project" },
+      compositionData: [],
+      layered: null as any,
+    },
+    generate: {
+      kind: "screen",
+      result: {
+        ok: true,
+        siteName: "Small Press",
+        generationResult: "v6",
+        v6Debug: { attempted: true, rawLog: "d".repeat(320 * 1024) } as any,
+        variants: [
+          {
+            id: "v-1",
+            name: "Base",
+            description: "",
+            strategy: "safe",
+            pageTree: tree,
+            compiledCode: "c".repeat(520 * 1024),
+          } as any,
+        ],
+      },
+    },
+  });
+  const totalBytes = Buffer.byteLength(JSON.stringify(oversized), "utf8");
+  assert.ok(totalBytes <= 512 * 1024, `buildRunResult trims oversized editor payload under 512 KiB, got ${totalBytes}`);
+  const parsed = JSON.parse(oversized.json as string);
+  assert.equal(parsed.v6Debug, undefined, "oversized v6Debug shed first");
+  assert.equal(parsed.variants[0].compiledCode, undefined, "oversized compiledCode shed when needed");
+  assert.equal(parsed.variants[0].pageTree.id, "root", "generated pageTree preserved intact");
+  console.log("[proof] 4. buildRunResult trims non-essential debug/compiledCode bloat to fit under 512 KiB");
+}
+
 async function main() {
   const editorRun = await testEditorAndAgentMatch();
   await testResume();
   testRealProgress(editorRun);
+  testBuildRunResultBudget();
   for (const file of ["app/api/engine/runs/route.ts", "app/api/engine/runs/[id]/route.ts", "scripts/benchmark-harness.ts"]) {
     assert.match(readFileSync(file, "utf8"), /engine/, `${file} is on the engine`);
   }

@@ -38,6 +38,10 @@ type StoredCheckpoint = {
 
 /** Hand-offs per step before the run fails instead (a 6-screen plan with retries needs at most 12). */
 export const MAX_CONTINUATIONS = 14;
+/** Target budget for serialized editor results, leaving headroom under generationRuns.MAX_RESULT_BYTES (512 KiB). */
+const MAX_EDITOR_RESULT_BYTES = 500 * 1024;
+/** Cap on failure debug metadata so failure updates never trip generationRuns result size caps. */
+const MAX_FAILURE_DEBUG_BYTES = 64 * 1024;
 
 function encodeCheckpoint(value: unknown): StoredCheckpoint {
   return { json: JSON.stringify(value) };
@@ -134,7 +138,7 @@ export function buildRunResult(input: EngineInput, checkpoints: EngineCheckpoint
 
   // The editor and benchmarks apply / score the trees themselves.
   if (input.target !== "agent") {
-    const payload = {
+    const payload: Record<string, unknown> = {
       kind: generated.kind,
       siteName: generated.result.siteName,
       variants:
@@ -170,7 +174,30 @@ export function buildRunResult(input: EngineInput, checkpoints: EngineCheckpoint
       briefId: brief.briefId ?? null,
       warnings: checkpoints.verify?.warnings ?? [],
     };
-    return { target: input.target, kind: generated.kind, json: JSON.stringify(payload) };
+    const wrap = () => ({ target: input.target, kind: generated.kind, json: JSON.stringify(payload) });
+    let wrapped = wrap();
+    if (Buffer.byteLength(JSON.stringify(wrapped), "utf8") > MAX_EDITOR_RESULT_BYTES) {
+      delete payload.v6Debug;
+      wrapped = wrap();
+    }
+    if (
+      Buffer.byteLength(JSON.stringify(wrapped), "utf8") > MAX_EDITOR_RESULT_BYTES &&
+      Array.isArray(payload.variants)
+    ) {
+      payload.variants = (payload.variants as Array<Record<string, unknown>>).map((variant) => {
+        if (!("compiledCode" in variant)) return variant;
+        const rest = { ...variant };
+        delete rest.compiledCode;
+        return rest;
+      });
+      wrapped = wrap();
+    }
+    if (Buffer.byteLength(JSON.stringify(wrapped), "utf8") > MAX_EDITOR_RESULT_BYTES) {
+      payload.analyses = [];
+      payload.perceptions = [];
+      wrapped = wrap();
+    }
+    return wrapped;
   }
 
   if (generated.kind === "screen") {
@@ -350,12 +377,24 @@ export async function executePipeline(args: {
       const message = error instanceof Error ? error.message : String(error);
       const failedStep = (error as { failedStep?: EngineStepKey }).failedStep ?? null;
       const errorKind = error instanceof GenerationFailedError ? error.kind : null;
+      const failureResult: Record<string, unknown> = {
+        error: message,
+        failedStep,
+        generationResult: errorKind ?? "v6-failed",
+      };
+      if (
+        error instanceof GenerationFailedError &&
+        error.debug &&
+        Buffer.byteLength(JSON.stringify(error.debug), "utf8") <= MAX_FAILURE_DEBUG_BYTES
+      ) {
+        failureResult.v6Debug = error.debug;
+      }
       await store
         .update(runId, {
           status: "failed",
           step: "failed",
           error: message,
-          result: { error: message, failedStep, generationResult: errorKind ?? "v6-failed", ...(error instanceof GenerationFailedError && error.debug ? { v6Debug: error.debug } : {}) },
+          result: failureResult,
         })
         .catch(() => undefined);
       return { status: "failed", result: null, error: message, failedStep, errorKind, executed };

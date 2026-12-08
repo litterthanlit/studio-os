@@ -14,6 +14,58 @@ import { stepsWithTokenClaimed } from "../lib/engine/continuation-token";
 
 const MAX_PROGRESS_ROWS = 60;
 const MAX_RESULT_BYTES = 512 * 1024;
+/** Safe headroom below Convex's 1 MiB (1,048,576 byte) per-document cap. */
+const MAX_DOCUMENT_BYTES = 900 * 1024;
+
+const utf8Encoder = new TextEncoder();
+
+function utf8ByteLength(value: unknown): number {
+  const serialized = JSON.stringify(value);
+  return serialized ? utf8Encoder.encode(serialized).length : 0;
+}
+
+function stripStepCheckpoints(steps: Doc<"generationRuns">["steps"]): Doc<"generationRuns">["steps"] {
+  return steps.map((step: any) => {
+    if (step.checkpoint === undefined) return step;
+    const meta = { ...step };
+    delete meta.checkpoint;
+    return meta;
+  });
+}
+
+function stripSectionOutputs(outputs: Doc<"generationRuns">["outputs"]): Doc<"generationRuns">["outputs"] {
+  return outputs.filter((output: any) => output?.kind !== "section");
+}
+
+function stripInlineInputReferences(input: unknown): { next: unknown; changed: boolean } {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return { next: input, changed: false };
+  }
+  const refs = (input as { references?: unknown }).references;
+  if (!Array.isArray(refs)) return { next: input, changed: false };
+  let changed = false;
+  const nextRefs = refs.map((ref: any) => {
+    if (ref && typeof ref === "object" && typeof ref.url === "string" && ref.url.startsWith("data:")) {
+      changed = true;
+      return { ...ref, url: "" };
+    }
+    return ref;
+  });
+  if (!changed) return { next: input, changed: false };
+  return { next: { ...(input as Record<string, unknown>), references: nextRefs }, changed: true };
+}
+
+function stripResultDebug(result: unknown): { next: unknown; changed: boolean } {
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    return { next: result, changed: false };
+  }
+  if (!("v6Debug" in (result as Record<string, unknown>))) {
+    return { next: result, changed: false };
+  }
+  const rest = { ...(result as Record<string, unknown>) };
+  delete rest.v6Debug;
+  return { next: rest, changed: true };
+}
 
 const runStatus = v.union(
   v.literal("queued"),
@@ -93,20 +145,24 @@ export const create = mutation({
   handler: async (ctx, args) => {
     const project = await authorizeProject(ctx, args.projectId, args);
     const time = now();
-    return await ctx.db.insert("generationRuns", {
+    const doc = {
       ownerId: project.ownerId,
       projectId: args.projectId,
       kind: args.kind,
       ...(args.briefId ? { briefId: args.briefId } : {}),
       inputHash: args.inputHash ?? "",
-      status: "queued",
+      status: "queued" as const,
       input: args.input,
       steps: (args.stepKeys ?? []).map((key) => ({ key, status: "pending" as const })),
       progress: [{ step: "queued", at: time }],
       outputs: [],
       createdAt: time,
       updatedAt: time,
-    });
+    };
+    if (utf8ByteLength(doc) > MAX_DOCUMENT_BYTES) {
+      throw new ConvexError({ code: "RUN_DOCUMENT_TOO_LARGE" });
+    }
+    return await ctx.db.insert("generationRuns", doc);
   },
 });
 
@@ -140,15 +196,18 @@ export const update = mutation({
         return null;
       }
     }
-    if (args.result !== undefined && JSON.stringify(args.result).length > MAX_RESULT_BYTES) {
+    if (args.result !== undefined && utf8ByteLength(args.result) > MAX_RESULT_BYTES) {
       throw new ConvexError({ code: "RUN_RESULT_TOO_LARGE" });
     }
 
     const time = now();
+    const nextStatus = args.status ?? run.status;
+    const isCompleted = nextStatus === "complete" || nextStatus === "partial";
+    const isFailed = nextStatus === "failed";
     const patch: Partial<Doc<"generationRuns">> = { updatedAt: time };
     if (args.status) {
       patch.status = args.status;
-      if (args.status === "complete" || args.status === "partial" || args.status === "failed") {
+      if (isCompleted || isFailed) {
         patch.completedAt = time;
       }
     }
@@ -162,11 +221,14 @@ export const update = mutation({
     if (args.error !== undefined) patch.error = args.error.slice(0, 2000);
     if (args.missingScreenIds) patch.missing = args.missingScreenIds.slice(0, 20);
     if (args.costMicros !== undefined) patch.costMicros = args.costMicros;
+
+    let nextSteps = run.steps;
+    let stepsChanged = false;
     if (args.stepKey && args.stepStatus) {
       const steps = run.steps.some((step: any) => step.key === args.stepKey)
         ? run.steps
         : [...run.steps, { key: args.stepKey, status: "pending" as const }];
-      patch.steps = steps.map((step: any) =>
+      nextSteps = steps.map((step: any) =>
         step.key !== args.stepKey
           ? step
           : {
@@ -178,11 +240,87 @@ export const update = mutation({
               ...(args.stepStatus === "failed" && args.error ? { error: args.error.slice(0, 500) } : {}),
             },
       );
+      stepsChanged = true;
     }
+
+    let nextOutputs = run.outputs;
+    let outputsChanged = false;
     if (args.output) {
       const outputs = run.outputs.filter((output: any) => output.ref !== args.output!.ref);
-      patch.outputs = [...outputs, args.output].slice(-60);
+      nextOutputs = [...outputs, args.output].slice(-60);
+      outputsChanged = true;
     }
+
+    // When writing terminal result, strip heavy checkpoint blobs and redundant streamed
+    // section outputs so checkpoints + streamed previews + final result never collide with
+    // Convex's 1 MiB document cap. Failed runs keep step checkpoints when under budget so
+    // resume can still skip completed steps.
+    if (args.result !== undefined && isCompleted) {
+      if (nextSteps.some((step: any) => step.checkpoint !== undefined)) {
+        nextSteps = stripStepCheckpoints(nextSteps);
+        stepsChanged = true;
+      }
+      const prunedOutputs = stripSectionOutputs(nextOutputs);
+      if (prunedOutputs.length !== nextOutputs.length) {
+        nextOutputs = prunedOutputs;
+        outputsChanged = true;
+      }
+    } else if (args.result !== undefined && isFailed) {
+      const prunedOutputs = stripSectionOutputs(nextOutputs);
+      if (prunedOutputs.length !== nextOutputs.length) {
+        nextOutputs = prunedOutputs;
+        outputsChanged = true;
+      }
+    }
+
+    if (stepsChanged) patch.steps = nextSteps;
+    if (outputsChanged) patch.outputs = nextOutputs;
+
+    const projectedSize = () => utf8ByteLength({ ...run, ...patch });
+    if (projectedSize() > MAX_DOCUMENT_BYTES) {
+      if (
+        !isCompleted &&
+        !isFailed &&
+        args.output?.kind === "section" &&
+        args.stepKey === undefined &&
+        args.result === undefined
+      ) {
+        // Live-build section preview would push the run over budget; drop the preview write.
+        delete patch.outputs;
+      } else {
+        const prunedOutputs = stripSectionOutputs(nextOutputs);
+        if (prunedOutputs.length !== nextOutputs.length) {
+          nextOutputs = prunedOutputs;
+          patch.outputs = nextOutputs;
+        }
+      }
+
+      if (projectedSize() > MAX_DOCUMENT_BYTES && isFailed) {
+        const strippedDebug = stripResultDebug(patch.result ?? run.result);
+        if (strippedDebug.changed) {
+          patch.result = strippedDebug.next;
+        }
+      }
+
+      if (projectedSize() > MAX_DOCUMENT_BYTES && (isCompleted || isFailed)) {
+        if (nextSteps.some((step: any) => step.checkpoint !== undefined)) {
+          nextSteps = stripStepCheckpoints(nextSteps);
+          patch.steps = nextSteps;
+        }
+      }
+
+      if (projectedSize() > MAX_DOCUMENT_BYTES && isCompleted) {
+        const strippedInput = stripInlineInputReferences(patch.input ?? run.input);
+        if (strippedInput.changed) {
+          patch.input = strippedInput.next;
+        }
+      }
+
+      if (projectedSize() > MAX_DOCUMENT_BYTES) {
+        throw new ConvexError({ code: "RUN_DOCUMENT_TOO_LARGE" });
+      }
+    }
+
     await ctx.db.patch(args.runId, patch);
     return null;
   },

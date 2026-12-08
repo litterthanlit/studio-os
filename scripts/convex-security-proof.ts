@@ -1462,6 +1462,342 @@ async function proof6MaintenanceCronsAndBoundedQueries() {
   console.log("[proof:convex-security] 6. maintenance crons, shared grant delete budget, & starvation-free indexes verified");
 }
 
+async function proof7GenerationRunsDocumentBudget() {
+  const gr = await import("../convex/generationRuns");
+
+  const db = new FakeConvex();
+  const alice = seedOwner(db, "alice");
+  db.as(alice.userId);
+
+  // 1. Multi-variant / 4-6 screen run where checkpoint (~380 KiB) + streamed sections (~320 KiB)
+  //    + terminal result (~420 KiB) would total > 1.1 MiB unpruned, yet completes cleanly under 900 KiB.
+  const runId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen-set",
+    input: { prompt: "6-screen SaaS suite" },
+    stepKeys: ["buildBrief", "generate", "verify", "persist"],
+  });
+  await db.run(gr.update, {
+    runId,
+    status: "running",
+    stepKey: "buildBrief",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ brief: "b".repeat(40 * 1024) }) },
+  });
+  for (let i = 0; i < 4; i++) {
+    await db.run(gr.update, {
+      runId,
+      output: { kind: "section", ref: `section-${i}`, data: JSON.stringify({ index: i, blob: "s".repeat(80 * 1024) }) },
+      step: "section-ready",
+    });
+  }
+  await db.run(gr.update, {
+    runId,
+    stepKey: "generate",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ screens: "g".repeat(380 * 1024) }) },
+  });
+  await db.run(gr.update, {
+    runId,
+    output: { kind: "screen", ref: "overview", data: { index: 0 } },
+  });
+  await db.run(gr.update, {
+    runId,
+    status: "complete",
+    step: "complete",
+    result: { target: "editor", kind: "screen-set", json: "r".repeat(420 * 1024) },
+  });
+  const completed = await db.run(gr.get, { runId });
+  assert.equal(completed.status, "complete");
+  const completedDoc = db.rows("generationRuns").find((r) => r._id === runId)!;
+  const completedBytes = Buffer.byteLength(JSON.stringify(completedDoc), "utf8");
+  assert.ok(completedBytes <= 900 * 1024, `completed run doc must stay <= 900 KiB, got ${completedBytes}`);
+  assert.ok(
+    completed.steps.every((s: any) => s.checkpoint === undefined),
+    "terminal complete result strips heavy step checkpoints",
+  );
+  const genStep = completed.steps.find((s: any) => s.key === "generate");
+  assert.equal(genStep.status, "done");
+  assert.equal(typeof genStep.endedAt, "number", "compact step metadata/timestamps preserved");
+  assert.deepEqual(
+    completed.outputs.map((o: any) => o.kind),
+    ["screen"],
+    "streamed section previews stripped while compact final outputs remain",
+  );
+
+  // 2. Complete run with large inline data: reference in input (600 KiB) + 400 KiB result trims inline URLs from input.
+  const inlineRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen",
+    input: {
+      prompt: "Editorial landing",
+      references: [{ id: "ref-1", url: `data:image/png;base64,${"A".repeat(600 * 1024)}` }],
+    },
+    stepKeys: ["generate"],
+  });
+  await db.run(gr.update, {
+    runId: inlineRunId,
+    status: "complete",
+    result: { target: "editor", kind: "screen", json: "v".repeat(400 * 1024) },
+  });
+  const inlineDoc = db.rows("generationRuns").find((r) => r._id === inlineRunId)!;
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(inlineDoc), "utf8") <= 900 * 1024,
+    "completed run trims inline data: reference URLs when combined doc exceeds 900 KiB",
+  );
+  assert.equal(inlineDoc.input.references[0].url, "");
+
+  // 3. Failed run under budget preserves step checkpoints (for resume) while dropping streamed section previews.
+  const failedRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen",
+    input: { prompt: "Resumable run" },
+    stepKeys: ["compileTaste", "generate"],
+  });
+  await db.run(gr.update, {
+    runId: failedRunId,
+    stepKey: "compileTaste",
+    stepStatus: "done",
+    checkpoint: { json: JSON.stringify({ taste: "saved-taste" }) },
+  });
+  await db.run(gr.update, {
+    runId: failedRunId,
+    output: { kind: "section", ref: "section-0", data: JSON.stringify({ index: 0, blob: "p".repeat(60 * 1024) }) },
+  });
+  await db.run(gr.update, {
+    runId: failedRunId,
+    status: "failed",
+    step: "failed",
+    error: "Model overloaded",
+    result: { error: "Model overloaded", failedStep: "generate", generationResult: "v6-failed" },
+  });
+  const failed = await db.run(gr.get, { runId: failedRunId });
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.outputs.length, 0, "failed run strips streamed section previews");
+  assert.ok(
+    failed.steps.find((s: any) => s.key === "compileTaste")?.checkpoint?.json?.includes("saved-taste"),
+    "failed run under budget preserves done step checkpoints for resume",
+  );
+
+  // 4. Oversized result (> 512 KiB) throws RUN_RESULT_TOO_LARGE; unprunable combined doc (> 900 KiB) throws RUN_DOCUMENT_TOO_LARGE.
+  assert.match(
+    await db.fails(gr.update, {
+      runId: failedRunId,
+      status: "complete",
+      result: { json: "x".repeat(520 * 1024) },
+    }),
+    /RUN_RESULT_TOO_LARGE/,
+  );
+  const unprunableRunId = await db.run(gr.create, {
+    projectId: alice.projectId,
+    kind: "screen",
+    input: { prompt: "z".repeat(700 * 1024) },
+    stepKeys: ["generate"],
+  });
+  assert.match(
+    await db.fails(gr.update, {
+      runId: unprunableRunId,
+      status: "complete",
+      result: { json: "w".repeat(300 * 1024) },
+    }),
+    /RUN_DOCUMENT_TOO_LARGE/,
+  );
+
+  console.log("[proof:convex-security] 7. generationRuns terminal pruning & 1 MiB document cap verified");
+}
+
+async function proof8AuthUserIdResolutionAndFallback() {
+  const authorization = await import("../convex/authorization");
+  const providerTokens = await import("../convex/providerTokens");
+
+  const db = new FakeConvex();
+  const prevAdminEmails = process.env.CONVEX_ADMIN_EMAILS;
+  const prevEncKey = process.env.PROVIDER_TOKEN_ENCRYPTION_KEY;
+  process.env.CONVEX_ADMIN_EMAILS = "allowadmin@example.com";
+  process.env.PROVIDER_TOKEN_ENCRYPTION_KEY = "proof-provider-encryption-key";
+
+  try {
+    // Seed an admin user whose stored tokenIdentifier was rotated by another device/tab ("device-b|...").
+    const adminUserId = db.insertRaw("users", {
+      name: "Admin",
+      email: "admin-role@example.com",
+      tokenIdentifier: "device-b|admin-role",
+      status: "active",
+    });
+    db.insertRaw("roles", {
+      userId: adminUserId,
+      role: "admin",
+      source: "manual",
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    const memberUserId = db.insertRaw("users", {
+      name: "Member",
+      email: "member@example.com",
+      tokenIdentifier: "device-b|member",
+      status: "active",
+    });
+    const disabledAdminId = db.insertRaw("users", {
+      name: "DisabledAdmin",
+      email: "allowadmin@example.com",
+      emailVerificationTime: db.now(),
+      tokenIdentifier: "device-b|disabled-admin",
+      status: "disabled",
+    });
+
+    // 1. assertAdminIdentity resolves via getAuthUserId(ctx) even when tokenIdentifier rotated.
+    db.identity = {
+      subject: `${adminUserId}|session-tab-a`,
+      tokenIdentifier: "device-a|stale-token",
+      email: "admin-role@example.com",
+    };
+    const resolvedAdmin = await db.run(authorization.assertAdminIdentity, {
+      tokenIdentifier: "device-a|stale-token",
+      email: "admin-role@example.com",
+    });
+    assert.deepEqual(resolvedAdmin, { userId: adminUserId });
+
+    // Non-admin user resolved via getAuthUserId still fails with ADMIN_REQUIRED.
+    db.identity = {
+      subject: `${memberUserId}|session-tab-a`,
+      tokenIdentifier: "device-a|stale-member",
+      email: "member@example.com",
+    };
+    assert.match(
+      await db.fails(authorization.assertAdminIdentity, {
+        tokenIdentifier: "device-a|stale-member",
+        email: "member@example.com",
+      }),
+      /ADMIN_REQUIRED/,
+    );
+
+    // Disabled admin user fails with UNAUTHORIZED (never falls back to by_token or grants access).
+    db.identity = {
+      subject: `${disabledAdminId}|session-tab-a`,
+      tokenIdentifier: "device-b|disabled-admin",
+      email: "allowadmin@example.com",
+    };
+    assert.match(
+      await db.fails(authorization.assertAdminIdentity, {
+        tokenIdentifier: "device-b|disabled-admin",
+        email: "allowadmin@example.com",
+      }),
+      /UNAUTHORIZED/,
+    );
+
+    // Project-scoped embed session cannot pass assertAdminIdentity.
+    const adminProject = db.insertRaw("projects", {
+      ownerId: adminUserId,
+      name: "Admin Proj",
+      slug: "admin-proj",
+      color: "#4B57DB",
+      visibility: "private",
+      status: "active",
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.insertRaw("embedSessionScopes", {
+      sessionId: "embed-sess-1",
+      userId: adminUserId,
+      projectId: adminProject,
+      hostKind: "vscode",
+      expiresAt: Date.now() + 60_000,
+      createdAt: Date.now(),
+    });
+    db.identity = {
+      subject: `${adminUserId}|embed-sess-1`,
+      tokenIdentifier: "device-a|stale-token",
+      email: "admin-role@example.com",
+    };
+    assert.match(
+      await db.fails(authorization.assertAdminIdentity, {
+        tokenIdentifier: "device-a|stale-token",
+        email: "admin-role@example.com",
+      }),
+      /ADMIN_REQUIRED/,
+    );
+
+    // Legacy by_token fallback still works when ctx.auth has no identity.
+    db.identity = null;
+    const legacyAdmin = await db.run(authorization.assertAdminIdentity, {
+      tokenIdentifier: "device-b|admin-role",
+      email: "admin-role@example.com",
+    });
+    assert.deepEqual(legacyAdmin, { userId: adminUserId });
+
+    // 2. providerTokens.upsertEncrypted & getEncryptedForIdentity resolve via getAuthUserId with rotated tokenIdentifier.
+    db.identity = {
+      subject: `${memberUserId}|session-tab-a`,
+      tokenIdentifier: "device-a|rotated-token",
+    };
+    await db.run(providerTokens.upsertEncrypted, {
+      tokenIdentifier: "device-a|rotated-token",
+      provider: "github",
+      encryptedAccessToken: "v1:iv:cipher",
+      scopes: ["read:user"],
+    });
+    const fetchedRotated = await db.run(providerTokens.getEncryptedForIdentity, {
+      tokenIdentifier: "device-a|rotated-token",
+      provider: "github",
+    });
+    assert.equal(fetchedRotated?.userId, memberUserId);
+    assert.equal(fetchedRotated?.encryptedAccessToken, "v1:iv:cipher");
+
+    // Legacy by_token fallback works when ctx.auth has no identity.
+    db.identity = null;
+    const fetchedLegacy = await db.run(providerTokens.getEncryptedForIdentity, {
+      tokenIdentifier: "device-b|member",
+      provider: "github",
+    });
+    assert.equal(fetchedLegacy?.userId, memberUserId);
+    assert.equal(fetchedLegacy?.encryptedAccessToken, "v1:iv:cipher");
+
+    // Project-scoped embed session cannot overwrite provider tokens via upsertEncrypted.
+    db.identity = {
+      subject: `${adminUserId}|embed-sess-1`,
+      tokenIdentifier: "device-a|stale-token",
+    };
+    assert.match(
+      await db.fails(providerTokens.upsertEncrypted, {
+        tokenIdentifier: "device-a|stale-token",
+        provider: "github",
+        encryptedAccessToken: "v1:iv:tamper",
+        scopes: [],
+      }),
+      /FORBIDDEN/,
+    );
+
+    // Disabled user is rejected by providerTokens.
+    db.identity = {
+      subject: `${disabledAdminId}|session-tab-a`,
+      tokenIdentifier: "device-b|disabled-admin",
+    };
+    assert.match(
+      await db.fails(providerTokens.upsertEncrypted, {
+        tokenIdentifier: "device-b|disabled-admin",
+        provider: "github",
+        encryptedAccessToken: "v1:iv:disabled",
+        scopes: [],
+      }),
+      /USER_NOT_FOUND/,
+    );
+    assert.equal(
+      await db.run(providerTokens.getEncryptedForIdentity, {
+        tokenIdentifier: "device-b|disabled-admin",
+        provider: "github",
+      }),
+      null,
+    );
+  } finally {
+    if (prevAdminEmails === undefined) delete process.env.CONVEX_ADMIN_EMAILS;
+    else process.env.CONVEX_ADMIN_EMAILS = prevAdminEmails;
+    if (prevEncKey === undefined) delete process.env.PROVIDER_TOKEN_ENCRYPTION_KEY;
+    else process.env.PROVIDER_TOKEN_ENCRYPTION_KEY = prevEncKey;
+  }
+
+  console.log("[proof:convex-security] 8. assertAdminIdentity & providerTokens getAuthUserId + by_token fallback verified");
+}
+
 async function main() {
   await proof1ServiceSecretAndAgentGate();
   await proof2AssetStorageIsolation();
@@ -1469,7 +1805,9 @@ async function main() {
   await proof4PublishExportHardening();
   await proof5AsyncSnapshotPruning();
   await proof6MaintenanceCronsAndBoundedQueries();
-  console.log("proof:convex-security passed (6/6)");
+  await proof7GenerationRunsDocumentBudget();
+  await proof8AuthUserIdResolutionAndFallback();
+  console.log("proof:convex-security passed (8/8)");
 }
 
 main().catch((error) => {

@@ -1,9 +1,45 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { v } from "convex/values";
+import { getAuthSessionId, getAuthUserId } from "@convex-dev/auth/server";
+import { ConvexError, v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
 import { internalQuery, query } from "./_generated/server";
-import { adminEmails } from "./auth";
-import { requireAdmin } from "./authHelpers";
+import type { QueryCtx } from "./_generated/server";
+import { adminEmails, getSessionProjectScope, getUserByToken, now, requireAdmin } from "./authHelpers";
 import { isVerifiedAllowlistedAdmin } from "./authPolicy";
+
+async function resolveAdminIdentityUser(
+  ctx: QueryCtx,
+  tokenIdentifier: string,
+): Promise<{ user: Doc<"users"> | null; disabled: boolean }> {
+  const authUserId = await getAuthUserId(ctx);
+  if (authUserId) {
+    const sessionId = await getAuthSessionId(ctx);
+    if (sessionId) {
+      const scope = await ctx.db
+        .query("embedSessionScopes")
+        .withIndex("by_session", (q: any) => q.eq("sessionId", sessionId))
+        .unique();
+      if (scope && (scope.expiresAt <= now() || scope.userId !== authUserId)) {
+        return { user: null, disabled: false };
+      }
+    }
+    try {
+      const user = await ctx.db.get(authUserId);
+      if (user) {
+        return user.status === "disabled"
+          ? { user: null, disabled: true }
+          : { user, disabled: false };
+      }
+    } catch {
+      // Non-Convex-Auth subject format; fall through to by_token lookup.
+    }
+  }
+
+  const byToken = await getUserByToken(ctx.db, tokenIdentifier);
+  if (!byToken) return { user: null, disabled: false };
+  if (byToken.status === "disabled") return { user: null, disabled: true };
+  return { user: byToken, disabled: false };
+}
 
 /**
  * For Next route handlers that must be admin-only (the benchmark routes): called with the
@@ -23,21 +59,24 @@ export const assertAdminIdentity = internalQuery({
     email: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_token", (q) => q.eq("tokenIdentifier", args.tokenIdentifier))
-      .unique();
+    if (await getSessionProjectScope(ctx)) {
+      throw new ConvexError({ code: "ADMIN_REQUIRED" });
+    }
+    const { user, disabled } = await resolveAdminIdentityUser(ctx, args.tokenIdentifier);
+    if (disabled) {
+      throw new ConvexError({ code: "UNAUTHORIZED" });
+    }
     if (!user) {
       const identityAllowlisted = Boolean(args.email && adminEmails().has(args.email.toLowerCase()));
-      if (identityAllowlisted) throw new Error("ADMIN_USER_NOT_STORED");
-      throw new Error("UNAUTHORIZED");
+      if (identityAllowlisted) throw new ConvexError({ code: "ADMIN_USER_NOT_STORED" });
+      throw new ConvexError({ code: "UNAUTHORIZED" });
     }
     const allowlisted = isVerifiedAllowlistedAdmin(user, adminEmails());
     const role = await ctx.db
       .query("roles")
       .withIndex("by_user_role", (q: any) => q.eq("userId", user._id).eq("role", "admin"))
       .unique();
-    if (!allowlisted && !role) throw new Error("ADMIN_REQUIRED");
+    if (!allowlisted && !role) throw new ConvexError({ code: "ADMIN_REQUIRED" });
     return { userId: user._id };
   },
 });

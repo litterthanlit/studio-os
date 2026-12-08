@@ -1,8 +1,42 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { v } from "convex/values";
+import { getAuthSessionId, getAuthUserId } from "@convex-dev/auth/server";
+import { ConvexError, v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
 import { action, internalAction, internalMutation, internalQuery, mutation } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { assertServiceSecret } from "./authHelpers";
+import { assertServiceSecret, getSessionProjectScope, getUserByToken, now } from "./authHelpers";
+
+async function resolveUserForToken(
+  ctx: QueryCtx | MutationCtx,
+  tokenIdentifier: string,
+): Promise<Doc<"users"> | null> {
+  const authUserId = await getAuthUserId(ctx);
+  if (authUserId) {
+    const sessionId = await getAuthSessionId(ctx);
+    if (sessionId) {
+      const scope = await ctx.db
+        .query("embedSessionScopes")
+        .withIndex("by_session", (q: any) => q.eq("sessionId", sessionId))
+        .unique();
+      if (scope && (scope.expiresAt <= now() || scope.userId !== authUserId)) {
+        return null;
+      }
+    }
+    try {
+      const user = await ctx.db.get(authUserId);
+      if (user) {
+        return user.status === "disabled" ? null : user;
+      }
+    } catch {
+      // Non-Convex-Auth subject format; fall through to by_token lookup.
+    }
+  }
+
+  const byToken = await getUserByToken(ctx.db, tokenIdentifier);
+  if (!byToken || byToken.status === "disabled") return null;
+  return byToken;
+}
 
 const provider = v.union(
   v.literal("pinterest"),
@@ -24,7 +58,7 @@ export const storeTokens = action({
   },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("UNAUTHENTICATED");
+    if (!identity) throw new ConvexError({ code: "UNAUTHENTICATED" });
     const access = args.accessToken ? await encrypt(args.accessToken) : undefined;
     const refresh = args.refreshToken ? await encrypt(args.refreshToken) : undefined;
     await ctx.runMutation(internal.providerTokens.upsertEncrypted, {
@@ -45,7 +79,7 @@ export const getAccessToken = internalAction({
   returns: v.union(v.string(), v.null()),
   handler: async (ctx, args): Promise<string | null> => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("UNAUTHENTICATED");
+    if (!identity) throw new ConvexError({ code: "UNAUTHENTICATED" });
     const row = await ctx.runQuery(internal.providerTokens.getEncryptedForIdentity, {
       tokenIdentifier: identity.tokenIdentifier,
       provider: args.provider,
@@ -66,11 +100,11 @@ export const upsertEncrypted = internalMutation({
     metadata: v.optional(v.any()),
   },
   handler: async (ctx, args) => {
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_token", (q) => q.eq("tokenIdentifier", args.tokenIdentifier))
-      .unique();
-    if (!user) throw new Error("USER_NOT_FOUND");
+    if (await getSessionProjectScope(ctx)) {
+      throw new ConvexError({ code: "FORBIDDEN" });
+    }
+    const user = await resolveUserForToken(ctx, args.tokenIdentifier);
+    if (!user) throw new ConvexError({ code: "USER_NOT_FOUND" });
     const time = Date.now();
     const existing = await ctx.db
       .query("integrations")
@@ -105,10 +139,7 @@ export const getEncryptedForIdentity = internalQuery({
     provider,
   },
   handler: async (ctx, args) => {
-    const user = await ctx.db
-      .query("users")
-      .withIndex("by_token", (q) => q.eq("tokenIdentifier", args.tokenIdentifier))
-      .unique();
+    const user = await resolveUserForToken(ctx, args.tokenIdentifier);
     if (!user) return null;
     return await ctx.db
       .query("integrations")
@@ -167,7 +198,7 @@ export const upsertEncryptedByUserId = internalMutation({
   },
   handler: async (ctx, args) => {
     const user = await ctx.db.get(args.userId);
-    if (!user) throw new Error("USER_NOT_FOUND");
+    if (!user) throw new ConvexError({ code: "USER_NOT_FOUND" });
     const time = Date.now();
     const existing = await ctx.db
       .query("integrations")

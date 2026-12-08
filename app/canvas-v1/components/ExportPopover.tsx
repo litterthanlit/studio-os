@@ -732,7 +732,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
         </ul>
       )}
 
-      <div className="space-y-2 border-t border-[var(--inspector-border)] pt-2.5">
+      <div className="space-y-2 pt-2.5">
         <span className="mono-kicker block text-[10px] tracking-[0.08em] text-[var(--text-muted)]">
           Asset
         </span>
@@ -833,7 +833,7 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
         </div>
       </div>
 
-      <div className="space-y-2 border-t border-[var(--inspector-border)] pt-2.5">
+      <div className="space-y-2 pt-2.5">
         <button
           type="button"
           onClick={() => void handlePublish()}

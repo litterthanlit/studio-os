@@ -66,8 +66,8 @@ export function SectionLibraryPanel({
       style={{ boxShadow: "var(--float-shadow)" }}
     >
       {/* Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-3.5 py-2.5">
-        <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+      <div className="flex shrink-0 items-center justify-between px-3.5 py-2.5">
+        <span className="text-[12px] text-[var(--text-muted)]">
           Add Section
         </span>
         <button

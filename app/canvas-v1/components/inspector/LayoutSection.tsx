@@ -118,7 +118,7 @@ export type LayoutSectionProps = {
   onBindPaddingToken?: (tokenId: string | null) => void;
 };
 
-const SECTION_BODY = "flex flex-col gap-2 px-4 pb-3";
+const SECTION_BODY = "flex flex-col gap-2 px-3 pb-3";
 
 const MODE_OPTIONS: Array<{ value: LayoutMode; icon: React.ReactNode; label: string }> = [
   { value: "column", icon: <IconFlowColumn />, label: "Vertical stack" },
@@ -570,7 +570,7 @@ function TemplatesPopover({
           aria-label="Grid templates"
           tabIndex={-1}
           data-grid-templates
-          className="absolute right-0 top-[30px] z-20 w-[208px] surface-float rounded-panel p-1.5"
+          className="absolute right-0 top-[30px] z-20 w-[208px] editor-menu p-1.5"
         >
           <GridTemplatePicker value={value} onChange={onChange} onCommit={onCommit} />
         </div>

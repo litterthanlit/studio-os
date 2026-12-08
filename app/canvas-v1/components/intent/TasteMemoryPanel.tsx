@@ -37,7 +37,7 @@ export function TasteMemoryPanel({ convexProjectId }: { convexProjectId: string 
     );
 
   return (
-    <section aria-label="Taste memory" className="border-b border-[var(--inspector-border)]">
+    <section aria-label="Taste memory" className="">
       <button
         type="button"
         aria-expanded={open}
@@ -57,12 +57,12 @@ export function TasteMemoryPanel({ convexProjectId }: { convexProjectId: string 
           {visible.map((p) => (
             <li
               key={p.id}
-              className="flex flex-col gap-1.5 border-b border-[var(--border-subtle)] py-2 last:border-b-0"
+              className="flex flex-col gap-1.5 py-2 last:border-b-0"
             >
               <p className="text-[11.5px] leading-[16px] text-[var(--text-primary)]">{preferenceSentence(p)}</p>
               <div className="flex items-center gap-1.5">
                 {p.status === "accepted" ? (
-                  <span className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--accent-text)]">
+                  <span className="text-[12px] text-[var(--accent-text)]">
                     Accepted
                   </span>
                 ) : (

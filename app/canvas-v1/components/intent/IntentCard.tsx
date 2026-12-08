@@ -17,7 +17,7 @@ export function IntentCard({ model, disabled, onAnswer }: IntentCardProps) {
   const headingId = React.useId();
   if (model.rows.length === 0 && !model.question) return null;
   return (
-    <section aria-labelledby={headingId} className="border-b border-[var(--inspector-border)] px-3 py-2">
+    <section aria-labelledby={headingId} className=" px-3 py-2">
       <h3 id={headingId} className="mono-kicker mb-1">
         Understood
       </h3>
@@ -25,10 +25,10 @@ export function IntentCard({ model, disabled, onAnswer }: IntentCardProps) {
         {model.rows.map((row) => (
           <li
             key={row.id}
-            className="flex min-h-[40px] items-center justify-between gap-2 border-b border-[var(--border-subtle)] py-1 last:border-b-0"
+            className="flex min-h-[40px] items-center justify-between gap-2 py-1 last:border-b-0"
           >
             <span className="text-[11.5px] leading-[16px] text-[var(--text-primary)]">{row.text}</span>
-            <span className="shrink-0 font-mono text-[9.5px] uppercase tracking-[0.05em] text-[var(--text-muted)]">
+            <span className="shrink-0 text-[12px] text-[var(--text-muted)]">
               {row.source}
             </span>
           </li>

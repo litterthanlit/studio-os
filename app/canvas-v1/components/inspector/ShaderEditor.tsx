@@ -336,7 +336,7 @@ export function ShaderEditor({
       {/* 2. Palette colors (2-4 stops, with Live Design Variable token binding) */}
       <div className="space-y-1">
         <div className="flex items-center justify-between">
-          <span className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+          <span className="text-[12px] text-[var(--text-muted)]">
             Palette
           </span>
           <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
@@ -438,7 +438,7 @@ export function ShaderEditor({
               onClick={handleAddColor}
               aria-label="Add shader color"
               title="Add palette color"
-              className="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-dashed border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] transition-colors hover:border-[var(--accent)]/50 hover:text-[var(--text-primary)]"
+              className="flex h-[26px] w-[26px] shrink-0 cursor-pointer items-center justify-center rounded-[4px] border border-dashed border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--text-muted)] transition-colors hover:border-[var(--ed-chip-border)]/50 hover:text-[var(--text-primary)]"
             >
               <Plus className="h-3 w-3" />
             </button>
@@ -571,9 +571,9 @@ export function ShaderEditor({
 
       {/* 4. Custom GLSL Editor (only when preset === "custom") */}
       {shader.preset === "custom" && (
-        <div className="space-y-1.5 border-t border-[var(--inspector-border)] pt-2">
+        <div className="space-y-1.5 pt-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-[var(--text-muted)]">
+            <span className="text-[12px] text-[var(--text-muted)]">
               GLSL Fragment
             </span>
             <div className="flex items-center gap-2">

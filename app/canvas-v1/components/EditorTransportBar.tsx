@@ -29,21 +29,21 @@ function DockIcon({ icon: Icon, className }: { icon: React.ComponentType<EditorI
 }
 
 /**
- * Shared cell style: 36px, 4px radius. On = accent-light tint with an accent glyph (about 1.3:1 against the dock in
- * both themes, where accent-subtle was 1.15:1). The focus ring uses --accent-text, which is the accent in light
- * (5.7:1 on the white dock) and the lighter #ACB5FF in dark (7.9:1; the plain accent is only 2.7:1 there).
+ * Shared cell style: 36px tall, 6px radius. The active tool is filled with the editor ink (black in
+ * light, near-white in dark). At rest the glyph is the gray icon token; the global editor focus
+ * ring draws the 2px soft accent ring.
  */
 function dockCellClass(active: boolean) {
   return cn(
-    "flex h-9 cursor-pointer items-center justify-center rounded-[4px] transition-colors duration-100 focus-visible:outline-none focus-visible:ring-[1.5px] focus-visible:ring-[var(--accent-text)]",
+    "flex h-9 cursor-pointer items-center justify-center rounded-[6px] transition-colors duration-100",
     active
-      ? "bg-[var(--accent-light)] text-[var(--accent-text)]"
-      : "text-[var(--text-primary)]/85 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+      ? "bg-[var(--ed-ink)] text-[var(--ed-ink-text)]"
+      : "text-[var(--ed-icon)] hover:bg-[var(--ed-group)] hover:text-[var(--ed-text)]"
   );
 }
 
 function DockDivider() {
-  return <div className="mx-1 h-5 w-px shrink-0 bg-[var(--dock-border)]" aria-hidden="true" />;
+  return <div className="mx-0.5 h-5 w-0 shrink-0" aria-hidden="true" />;
 }
 
 type CanvasToolDef = {
@@ -135,7 +135,7 @@ export function EditorTransportBar({
 
   return (
     <div
-      className="absolute bottom-3 left-1/2 z-30 flex h-11 -translate-x-1/2 items-center gap-0.5 surface-float rounded-panel px-1"
+      className="absolute bottom-3 left-1/2 z-30 flex h-12 -translate-x-1/2 items-center gap-0.5 rounded-[10px] bg-[var(--ed-panel)] px-1.5 shadow-[var(--ed-shadow-panel)]"
       role="toolbar"
       aria-label="Canvas tools"
     >
@@ -171,19 +171,18 @@ export function EditorTransportBar({
         aria-label="Direction (K)"
         title="Toggle Direction & Taste Prompt (K)"
         onClick={onTogglePrompt}
-        className={cn(dockCellClass(promptOpen), "gap-2 pl-2.5 pr-3 text-[12.5px] font-medium")}
+        className={cn(dockCellClass(promptOpen), "gap-2 pl-2.5 pr-3 text-[13px] font-medium")}
       >
         <DockIcon icon={IconPrompt} />
-        <span className={promptOpen ? "text-[var(--text-primary)]" : undefined}>Direction</span>
+        <span>Direction</span>
         {dockBadgeCount > 0 && (
           <span
             data-testid="direction-dock-badge"
             className={cn(
-              "rounded-[2px] px-1 py-[2px] font-mono text-[10px] leading-none tabular-nums",
-              // Solid accent while queued or while the cell's own tint would swallow a tinted badge.
+              "rounded-[4px] px-1.5 py-[3px] text-[12px] leading-none tabular-nums",
               pendingDirectionCount > 0 || promptOpen
-                ? "bg-[var(--accent)] text-white"
-                : "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                ? "bg-[var(--ed-panel)] text-[var(--ed-text)] shadow-[var(--ed-shadow-row)]"
+                : "bg-[var(--ed-group)] text-[var(--ed-text)]"
             )}
             title={dockBadgeTitle}
           >

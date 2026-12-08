@@ -2611,7 +2611,7 @@ export function UnifiedCanvasView({
         aria-label="Direction & Taste Prompt"
         aria-hidden={!promptDrawerOpen}
         className={cn(
-          "absolute bottom-[70px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden surface-float rounded-panel transition-colors focus-within:border-[var(--accent)]",
+          "absolute bottom-[70px] left-1/2 z-30 flex max-h-[min(68vh,560px)] w-[520px] max-w-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden editor-dialog transition-shadow focus-within:ring-2 focus-within:ring-[var(--ed-focus-ring)]",
           !promptDrawerOpen && "hidden"
         )}
         onKeyDown={handlePromptDrawerKeyDown}
@@ -2647,7 +2647,7 @@ export function UnifiedCanvasView({
           aria-live="polite"
           data-brainstorm-arrival-banner="true"
           className={cn(
-            "pointer-events-auto absolute left-1/2 z-40 flex w-max max-w-[min(520px,calc(100%-24px))] -translate-x-1/2 items-center gap-2.5 surface-float rounded-panel px-3 py-1.5 text-[11.5px] leading-[1.4] text-[var(--text-primary)]",
+            "pointer-events-auto absolute left-1/2 z-40 flex w-max max-w-[min(520px,calc(100%-24px))] -translate-x-1/2 items-center gap-2.5 editor-menu px-3 py-1.5 text-[12px] leading-[1.4] text-[var(--text-primary)]",
             activeTool === "sketch" ? "bottom-[114px]" : "bottom-[70px]",
           )}
           onPointerDown={(e) => e.stopPropagation()}

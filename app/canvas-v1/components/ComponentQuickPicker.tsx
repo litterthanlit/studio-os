@@ -130,12 +130,12 @@ export function ComponentQuickPicker({
     <div
       ref={menuRef}
       role="menu"
-      className="fixed z-[9999] w-[248px] surface-overlay rounded-dialog p-1"
+      className="fixed z-[9999] w-[248px] editor-menu p-1"
       style={{ left, top }}
     >
       {/* Built-in Templates */}
       <div className="px-2 py-1">
-        <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+        <span className="text-[12px] text-[var(--text-muted)]">
           Templates
         </span>
       </div>
@@ -151,7 +151,7 @@ export function ComponentQuickPicker({
           >
             <Icon size={13} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
             <span className="flex-1 truncate">{m.name}</span>
-            <span className="font-mono text-[10px] uppercase text-[var(--text-muted)]">
+            <span className="text-[12px] text-[var(--text-muted)]">
               {m.category}
             </span>
           </button>
@@ -163,7 +163,7 @@ export function ComponentQuickPicker({
         <>
           <div role="separator" className="my-1 h-px bg-[var(--border-subtle)]" />
           <div className="px-2 py-1">
-            <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+            <span className="text-[12px] text-[var(--text-muted)]">
               Project
             </span>
           </div>
@@ -177,7 +177,7 @@ export function ComponentQuickPicker({
             >
               <Layout size={13} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
               <span className="flex-1 truncate">{m.name}</span>
-              <span className="font-mono text-[10px] uppercase text-[var(--text-muted)]">
+              <span className="text-[12px] text-[var(--text-muted)]">
                 {m.category}
               </span>
             </button>
@@ -190,7 +190,7 @@ export function ComponentQuickPicker({
         <>
           <div role="separator" className="my-1 h-px bg-[var(--border-subtle)]" />
           <div className="px-2 py-1">
-            <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+            <span className="text-[12px] text-[var(--text-muted)]">
               Saved
             </span>
           </div>

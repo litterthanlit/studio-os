@@ -73,7 +73,7 @@ export function ReferenceRail({ references }: ReferenceRailProps) {
               {/* Assigned roles (role chips, 1.8) */}
               {ref.roles && ref.roles.length > 0 && (
                 <span
-                  className="max-w-10 truncate font-mono text-[8.5px] uppercase leading-[11px] text-[var(--accent-text)]"
+                  className="max-w-10 truncate text-[8.5px] leading-[11px] text-[var(--accent-text)]"
                   title={ref.roles.join(", ")}
                 >
                   {ref.roles[0] === "typography" ? "type" : ref.roles[0]}

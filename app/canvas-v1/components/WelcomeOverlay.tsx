@@ -112,11 +112,11 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
       }}
     >
       <div
-        className="flex max-h-full w-full max-w-[480px] flex-col overflow-hidden surface-overlay rounded-dialog"
+        className="flex max-h-full w-full max-w-[480px] flex-col overflow-hidden editor-dialog"
       >
         {/* Content */}
         <div className="min-h-0 overflow-y-auto overscroll-contain px-7 pt-7 pb-5">
-          <p className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+          <p className="mb-1.5 text-[12px] text-[var(--text-muted)]">
             Studio OS
           </p>
           <h2
@@ -148,7 +148,7 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
         </div>
 
         {/* CTAs */}
-        <div className="flex shrink-0 gap-2.5 border-t border-[var(--border-subtle)] px-4 py-4 sm:px-7">
+        <div className="flex shrink-0 gap-2.5 px-4 py-4 sm:px-7">
           <button
             ref={primaryRef}
             type="button"

@@ -371,7 +371,7 @@ function getSizingMode(value: number | "hug" | "fill" | undefined): SizingMode {
 
 // ── Inspector row constants ─────────────────────────────────────────────────
 
-const SECTION_BODY = "flex flex-col gap-2 px-4 pb-3";
+const SECTION_BODY = "flex flex-col gap-2 px-3 pb-3";
 
 // ── Paint layers and effects ────────────────────────────────────────────────
 
@@ -529,7 +529,7 @@ function InstanceRootBanner({
     }
   }, [confirming]);
   return (
-    <div className="px-4 py-3 border-b border-[var(--inspector-border)]">
+    <div className="px-3 py-3">
       <div className="flex items-center gap-2">
         <span className="text-[12px] font-medium text-[var(--text-primary)]">{context.master?.name}</span>
         <span className="text-[11px] text-[var(--text-muted)]">Component Instance</span>
@@ -545,7 +545,7 @@ function InstanceRootBanner({
         <button
           type="button"
           onClick={onEditMaster}
-          className="h-7 text-[12px] text-[var(--text-secondary)] bg-[var(--inspector-control-bg)] border border-[var(--inspector-control-border)] rounded-[4px] px-2 hover:border-[var(--accent)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
+          className="h-7 text-[12px] text-[var(--text-secondary)] bg-[var(--inspector-control-bg)] border border-[var(--inspector-control-border)] rounded-[4px] px-2 hover:border-[var(--ed-chip-border)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
         >
           Edit Master
         </button>
@@ -553,7 +553,7 @@ function InstanceRootBanner({
           <button
             type="button"
             onClick={onResetAllOverrides}
-            className="h-7 text-[12px] text-[var(--text-secondary)] bg-[var(--inspector-control-bg)] border border-[var(--inspector-control-border)] rounded-[4px] px-2 hover:border-[var(--accent)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
+            className="h-7 text-[12px] text-[var(--text-secondary)] bg-[var(--inspector-control-bg)] border border-[var(--inspector-control-border)] rounded-[4px] px-2 hover:border-[var(--ed-chip-border)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             Reset all to master
           </button>
@@ -589,7 +589,7 @@ function InstanceChildBanner({
 }) {
   const hasOverrides = isNonEmptyOverride(context.overrides);
   return (
-    <div className="px-4 py-2 border-b border-[var(--inspector-border)]">
+    <div className="px-3 py-2">
       <span className="text-[12px] font-medium text-[var(--text-primary)]">{nodeName}</span>
       <span className="text-[11px] text-[var(--text-muted)] ml-1">in {context.master?.name}</span>
       {hasOverrides && (
@@ -3059,7 +3059,7 @@ export function DesignNodeInspector({
           type="button"
           disabled={clipForbidden}
           onClick={() => applyImmediate({ clipPath: { ...clip, polygon: [...points, { x: 50, y: 50 }] } }, "Added clip point")}
-          className="flex h-6 w-fit cursor-pointer items-center gap-1 rounded-[4px] px-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:text-[var(--accent-text)] disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex h-6 w-fit cursor-pointer items-center gap-1 rounded-[4px] px-1 text-[11px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <IconPlus size={12} />
           Add point
@@ -3426,7 +3426,7 @@ export function DesignNodeInspector({
     primaryNode.type === "button" ? (
       <InspectorSectionCluster isFirst ariaLabel="Button">
         <InspectorDrawerSection title="Button">
-          <div className="px-4 space-y-2 pb-3">
+          <div className="px-3 space-y-2 pb-3">
             <InspectorFieldRow label="Label">
               <InspectorTextInput
                 aria-label="Button label"
@@ -3463,7 +3463,7 @@ export function DesignNodeInspector({
     ) : primaryNode.type === "image" ? (
       <InspectorSectionCluster isFirst ariaLabel="Image">
         <InspectorDrawerSection title="Image">
-          <div className="px-4 space-y-2 pb-3">
+          <div className="px-3 space-y-2 pb-3">
             <InspectorFieldRow label="Source">
               <div className="flex w-full items-center gap-1">
                 <InspectorTextInput
@@ -3528,7 +3528,7 @@ export function DesignNodeInspector({
     ) : primaryNode.type === "icon" ? (
       <InspectorSectionCluster isFirst ariaLabel="Icon">
         <InspectorDrawerSection title="Icon">
-          <div className="px-4 space-y-2 pb-3">
+          <div className="px-3 space-y-2 pb-3">
             <InspectorFieldRow label="Name">
               <DraftCommitTextInput
                 key={primaryNode.id}
@@ -3567,7 +3567,7 @@ export function DesignNodeInspector({
     ) : primaryNode.type === "input" ? (
       <InspectorSectionCluster isFirst ariaLabel="Input">
         <InspectorDrawerSection title="Input">
-          <div className="px-4 space-y-2 pb-3">
+          <div className="px-3 space-y-2 pb-3">
             <InspectorFieldRow label="Type">
               <InspectorSelect
                 value={primaryNode.content?.inputType ?? "text"}
@@ -3688,7 +3688,7 @@ export function DesignNodeInspector({
                 }
               >
                 {showTextContentFields ? (
-                  <div className="px-4 space-y-2 pb-3">
+                  <div className="px-3 space-y-2 pb-3">
                     <InspectorFieldRow label="Link">
                       <InspectorTextInput
                         aria-label="Text link"
@@ -3965,8 +3965,8 @@ export function DesignNodeInspector({
         instanceRootContext.master.presets.length > 0 &&
         !isMultiSelect &&
         instanceRootContext.instanceNode.componentRef && (
-          <div className="px-4 py-2 border-b border-[var(--inspector-border)]">
-            <div className="text-[10px] font-mono uppercase tracking-[1px] text-[var(--text-muted)] mb-1.5">Preset</div>
+          <div className="px-3 py-2">
+            <div className="text-[12px] text-[var(--text-muted)] mb-1.5">Preset</div>
             <InspectorSelect
               aria-label="Component preset"
               value={instanceRootContext.instanceNode.componentRef.presetId ?? ""}
@@ -4897,7 +4897,7 @@ export function DesignNodeInspector({
               )
             }
           >
-            <div className="px-4 space-y-1.5 pb-3">
+            <div className="px-3 space-y-1.5 pb-3">
               {isEditingState && (
                 <div className="grid grid-cols-2 gap-1.5">
                   <InspectorGlyphNumberField
@@ -5035,7 +5035,7 @@ export function DesignNodeInspector({
       {!isEditingState && (selectionColorsList.length > 0 || !nodes.every((n) => n.type === "frame")) && (
         <InspectorSectionCluster ariaLabel="Selection colours">
           <InspectorDrawerSection title="Selection colours">
-            <div className="flex flex-col gap-1.5 px-4 pb-3">
+            <div className="flex flex-col gap-1.5 px-3 pb-3">
               {selectionColorsList.map(({ hex, key }) => (
                 <div key={`${key}-${hex}`} className="flex min-h-7 items-center gap-2">
                   <span

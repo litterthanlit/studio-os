@@ -351,7 +351,7 @@ export function AgentConnectPanel({
       )}
 
       {/* 3 numbered steps */}
-      <ol className="space-y-3 border-t border-[var(--border-subtle)] pt-3">
+      <ol className="space-y-3 pt-3">
         <li className="flex items-start gap-2.5">
           <StepBadge number={1} />
           <div className="min-w-0 flex-1 space-y-1.5">
@@ -414,7 +414,7 @@ export function AgentConnectPanel({
       </ol>
 
       {/* Footer status */}
-      <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-[11px]">
+      <div className="flex items-center justify-between gap-2 pt-2.5 text-[11px]">
         <span className="flex items-center gap-1.5 text-[var(--text-secondary)]" role="status" aria-live="polite">
           <span
             className={cn(

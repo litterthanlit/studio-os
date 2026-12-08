@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-06T18:17:44.733Z",
+  "generatedAt": "2026-12-08T19:28:25.990Z",
   "convexLimits": {
     "maxNestingDepth": 16,
     "maxDocumentBytes": 1048576,
@@ -9,13 +9,13 @@
   "payloads": {
     "a_twelveLevelTree": {
       "depth": 27,
-      "bytes": 2134,
+      "bytes": 2131,
       "withinDepth": false,
       "withinSize": true
     },
     "b_dataUrlReference": {
       "depth": 3,
-      "bytes": 1534003,
+      "bytes": 1534000,
       "withinDepth": true,
       "withinSize": false
     }

@@ -572,7 +572,7 @@ export function VectorInspectorSection({
   return (
     <InspectorSectionCluster isFirst ariaLabel="Vector">
       <InspectorDrawerSection title="Vector">
-        <div className="flex flex-col gap-2 px-4 pb-3">
+        <div className="flex flex-col gap-2 px-3 pb-3">
           {saveError && <p role="status" className="text-[11px] text-[var(--text-secondary)]">This change exceeds the vector size limit.</p>}
           {onEditVector && (
             <button

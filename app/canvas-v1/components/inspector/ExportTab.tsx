@@ -574,7 +574,7 @@ export function ExportTab({
             </button>
           </div>
 
-          <div className="shrink-0 space-y-1.5 border-t border-[var(--inspector-border)] pt-2.5">
+          <div className="shrink-0 space-y-1.5 pt-2.5">
             <span className="mono-kicker block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
               Publish
             </span>

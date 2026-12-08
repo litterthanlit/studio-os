@@ -883,7 +883,7 @@ export function ColorPickerPopover({
             width: POPOVER_WIDTH,
             maxHeight: `calc(100vh - ${VIEWPORT_PADDING * 2}px)`,
           }}
-          className="z-[100] overflow-y-auto overflow-x-hidden surface-float rounded-panel p-3 text-[var(--text-primary)]"
+          className="z-[100] overflow-y-auto overflow-x-hidden editor-dialog p-3 text-[var(--text-primary)]"
           onMouseDown={(e) => e.stopPropagation()}
         >
           {/* ── 0. Paint Mode Tabs (Solid | Gradient [| Shader]) ───────── */}
@@ -946,7 +946,7 @@ export function ColorPickerPopover({
             <div className="flex flex-col gap-2.5" data-shader-picker-view>
               {/* Curated Preset Gallery */}
               <div>
-                <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                <span className="mb-1.5 block text-[12px] text-[var(--text-muted)]">
                   Shader Presets
                 </span>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -993,7 +993,7 @@ export function ColorPickerPopover({
               {/* Palette Strip */}
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                  <span className="text-[12px] text-[var(--text-muted)]">
                     Palette
                   </span>
                   <span className="font-mono text-[9px] text-[var(--text-muted)]">
@@ -1081,7 +1081,7 @@ export function ColorPickerPopover({
                           });
                         }}
                         onBlur={() => setShaderHexDraft(null)}
-                        className="w-full min-w-0 bg-transparent font-mono text-[11px] uppercase tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none"
+                        className="w-full min-w-0 bg-transparent font-mono text-[12px] uppercase tabular-nums text-[var(--inspector-control-text,var(--text-primary))] outline-none"
                       />
                     </div>
                     <div className="grid grid-cols-6 gap-1">
@@ -1652,7 +1652,7 @@ export function ColorPickerPopover({
             <>
               <div className="my-2 h-px bg-[var(--inspector-border,var(--border-subtle))]" />
               <div>
-                <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                <span className="mb-1.5 block text-[12px] text-[var(--text-muted)]">
                   Gradient Presets
                 </span>
                 <div className="grid grid-cols-6 gap-1.5">
@@ -1677,7 +1677,7 @@ export function ColorPickerPopover({
             <>
               <div className="my-2 h-px bg-[var(--inspector-border,var(--border-subtle))]" />
               <div>
-                <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                <span className="mb-1.5 block text-[12px] text-[var(--text-muted)]">
                   Document Colors
                 </span>
                 <div className="flex flex-wrap gap-1.5">
@@ -1702,14 +1702,14 @@ export function ColorPickerPopover({
               <div className="my-2 h-px bg-[var(--inspector-border,var(--border-subtle))]" />
               <div data-color-picker-tokens>
                 <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+                  <span className="text-[12px] text-[var(--text-muted)]">
                     Tokens
                   </span>
                   {boundTokenId && (
                     <button
                       type="button"
                       onClick={() => onBindToken(null)}
-                      className="cursor-pointer font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+                      className="cursor-pointer text-[12px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
                     >
                       Detach
                     </button>
@@ -1756,7 +1756,7 @@ export function ColorPickerPopover({
           {/* ── 6. Default Colors ──────────────────────────────────── */}
           <div className="my-2 h-px bg-[var(--inspector-border,var(--border-subtle))]" />
           <div>
-            <span className="mb-1.5 block font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+            <span className="mb-1.5 block text-[12px] text-[var(--text-muted)]">
               Defaults
             </span>
             <div className="grid grid-cols-6 gap-1.5">

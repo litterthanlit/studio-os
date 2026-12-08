@@ -51,15 +51,23 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
         aria-disabled={unavailable}
         aria-label={`Re-sync ${visible}`}
         title="Re-read the repo and retake the page captures"
-        className="flex h-8 min-w-0 max-w-[280px] cursor-pointer items-center gap-1.5 rounded-[6px] px-2 font-mono text-[11px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60 aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
+        className="group flex h-8 min-w-0 max-w-[420px] cursor-pointer items-center gap-2 text-[13px] text-[var(--text-secondary)] aria-disabled:cursor-default"
       >
-        <RefreshCw
-          size={11}
-          strokeWidth={1.6}
-          aria-hidden="true"
-          className={syncing ? "shrink-0 animate-spin motion-reduce:animate-none" : "shrink-0"}
-        />
-        <span className="truncate">{visible}</span>
+        <span className="editor-chip flex h-8 shrink-0 items-center gap-1.5 px-3 transition-colors group-hover:bg-[var(--ed-group)] group-aria-disabled:group-hover:bg-[var(--ed-panel)]">
+          <RefreshCw
+            size={14}
+            strokeWidth={1.6}
+            aria-hidden="true"
+            className={syncing ? "shrink-0 animate-spin text-[var(--ed-icon)] motion-reduce:animate-none" : "shrink-0 text-[var(--ed-icon)]"}
+          />
+          <span>{label.charAt(0).toUpperCase() + label.slice(1)}</span>
+        </span>
+        <span className="editor-chip flex h-8 min-w-0 items-center px-3 transition-colors group-hover:bg-[var(--ed-group)] group-aria-disabled:group-hover:bg-[var(--ed-panel)]">
+          <span className="truncate">
+            {repo.fullName}
+            {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""}
+          </span>
+        </span>
       </button>
       <span className="sr-only" role="status" aria-live="polite">
         {announcement}
@@ -67,14 +75,14 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
       {status?.status === "error" ? (
         <div
           role="alert"
-          className="absolute left-0 top-full z-50 mt-2 flex w-[280px] items-start gap-2 surface-float rounded-panel p-2.5 text-[12px] text-[var(--text-primary)]"
+          className="editor-menu absolute left-0 top-full z-50 mt-2 flex w-[280px] items-start gap-2 p-3 text-[13px] text-[var(--text-primary)]"
         >
           <span className="min-w-0 flex-1">{status.error.message}</span>
           <button
             type="button"
             onClick={() => dismiss(project.id)}
             aria-label="Dismiss re-sync error"
-            className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60"
+            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--ed-icon)] hover:bg-[var(--ed-group)] hover:text-[var(--text-primary)]"
           >
             <X size={12} strokeWidth={1.6} aria-hidden="true" />
           </button>

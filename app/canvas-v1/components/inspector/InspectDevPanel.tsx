@@ -180,7 +180,7 @@ export function InspectDevPanel({
   return (
     <div data-inspect-dev-panel="true" className="flex flex-col">
       {/* Mode banner */}
-      <div className="flex items-center justify-between border-b border-[var(--inspector-divider,var(--inspector-border))] bg-[var(--accent-subtle)] px-3 py-2">
+      <div className="flex items-center justify-between bg-[var(--accent-subtle)] px-3 py-2">
         <span className="font-mono text-[11px] font-medium text-[var(--accent-text)]">
           Inspect · Dev Mode
         </span>
@@ -195,7 +195,7 @@ export function InspectDevPanel({
       </div>
 
       {!node && !canvasItem ? (
-        <div className="px-4 py-6 text-[12px] leading-relaxed text-[var(--text-secondary)]">
+        <div className="px-3 py-6 text-[12px] leading-relaxed text-[var(--text-secondary)]">
           Hover or click any frame, text, vector, or component on the canvas to inspect dimensions, spacing, CSS, and TSX.
         </div>
       ) : (

@@ -123,10 +123,10 @@ export function VerificationStrip(props: VerificationStripProps) {
       // Lives inside the counter-scaled pill row, so it needs no scale of its own.
       <div className="absolute right-0 bottom-full z-30 mb-1.5">
         <div
-          className="w-[340px] overflow-hidden surface-float rounded-panel text-[var(--text-secondary)]"
+          className="w-[340px] overflow-hidden editor-panel text-[var(--text-secondary)]"
         >
           {/* Popover header */}
-          <div className="flex h-9 items-center gap-2 border-b border-[var(--border-subtle)] px-2.5">
+          <div className="flex h-9 items-center gap-2 px-2.5">
             {totalIssues === 0 ? (
               <span
                 className="inline-flex items-center gap-1 text-[11px] font-medium"
@@ -201,7 +201,7 @@ export function VerificationStrip(props: VerificationStripProps) {
           </div>
 
           {fixesDisabled ? (
-            <p className="border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
+            <p className=" bg-[var(--inspector-surface)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
               {props.fixesDisabledReason}
             </p>
           ) : null}
@@ -216,7 +216,7 @@ export function VerificationStrip(props: VerificationStripProps) {
                 return (
                   <li
                     key={issue.id}
-                    className="group flex min-h-[40px] items-start gap-2 border-b border-[var(--border-subtle)] px-3 py-2 transition-colors last:border-b-0 hover:bg-[var(--surface-hover)]"
+                    className="group flex min-h-[40px] items-start gap-2 px-3 py-2 transition-colors last:border-b-0 hover:bg-[var(--surface-hover)]"
                   >
                     <Icon
                       size={14}
@@ -234,7 +234,7 @@ export function VerificationStrip(props: VerificationStripProps) {
                       <span className="block text-[11.5px] leading-[16px] text-[var(--text-primary)]">
                         {issue.message}
                       </span>
-                      <span className="block truncate font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                      <span className="block truncate text-[12px] text-[var(--text-muted)]">
                         {issue.check} · {node?.name ?? issue.nodeId}
                       </span>
                     </button>

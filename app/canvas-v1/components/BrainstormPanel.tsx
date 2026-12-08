@@ -524,7 +524,7 @@ export function BrainstormPanel({
       className="flex flex-col bg-[var(--topbar-bg)]"
     >
       {/* Thread switcher row */}
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--sidebar-bg)] px-2.5 py-1.5">
+      <div className="flex items-center gap-1 overflow-x-auto bg-[var(--sidebar-bg)] px-2.5 py-1.5">
         {brainstormThreads.map((thread) => {
           const selected = activeDirection?.id === thread.id;
           const meta = brainstormStatusMeta(thread.status);
@@ -576,7 +576,7 @@ export function BrainstormPanel({
       {(effectiveAttachedSketchIds.length > 0 ||
         unattachedCanvasSketches.length > 0 ||
         activeReferences.length > 0) && (
-        <div className="border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-3 py-1.5">
+        <div className="bg-[var(--inspector-surface)] px-3 py-1.5">
           <div className="flex flex-wrap items-center gap-1.5">
             {effectiveAttachedSketchIds.map((sketchId) => {
               const sketch = sketchById.get(sketchId);
@@ -643,7 +643,7 @@ export function BrainstormPanel({
           </div>
 
           {sketchPickerOpen && unattachedCanvasSketches.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1 border-t border-[var(--border-subtle)] pt-1.5">
+            <div className="mt-1.5 flex flex-wrap items-center gap-1 pt-1.5">
               {unattachedCanvasSketches.map((sketch) => (
                 <button
                   key={sketch.id}
@@ -674,7 +674,7 @@ export function BrainstormPanel({
       >
         {!activeDirection ? (
           <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-3 py-2.5">
-            <p className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            <p className="text-[12px] text-[var(--text-muted)]">
               Visual Brainstorm
             </p>
             <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
@@ -696,7 +696,7 @@ export function BrainstormPanel({
             <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 py-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-mono text-[9.5px] font-medium uppercase tracking-[0.06em] text-[var(--text-primary)]">
+                  <span className="text-[12px] font-medium text-[var(--text-primary)]">
                     You
                   </span>
                   {activeDirection.targetName && (
@@ -734,7 +734,7 @@ export function BrainstormPanel({
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className={cn(
-                        "font-mono text-[9.5px] font-medium uppercase tracking-[0.06em]",
+                        "text-[12px] font-medium",
                         isUser
                           ? "text-[var(--text-primary)]"
                           : "text-[var(--accent-text)]",
@@ -749,7 +749,7 @@ export function BrainstormPanel({
 
                   {msg.understanding && (
                     <div className="mt-1.5 border-l-2 border-[#4B57DB] bg-[var(--accent-subtle)]/35 px-2 py-1.5">
-                      <div className="font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--accent-text)]">
+                      <div className="text-[12px] text-[var(--accent-text)]">
                         What I understood
                       </div>
                       <p className="mt-0.5 whitespace-pre-wrap break-words text-[11.5px] leading-[1.4] text-[var(--text-secondary)]">
@@ -986,7 +986,7 @@ export function BrainstormPanel({
       </div>
 
       {/* Bottom composer */}
-      <div className="border-t border-[var(--border-subtle)] bg-[var(--topbar-bg)] px-3 py-2">
+      <div className="bg-[var(--topbar-bg)] px-3 py-2">
         <div className="flex items-end gap-2">
           <textarea
             ref={textareaRef}

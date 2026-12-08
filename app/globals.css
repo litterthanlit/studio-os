@@ -890,7 +890,7 @@ html[data-theme] [data-surface="shell"] {
     input:not([type="range"]):not([type="color"]):not([type="checkbox"]),
     select
   ) {
-  height: 30px;
+  height: 28px;
   border-radius: var(--ed-radius-control);
   border-color: var(--inspector-control-border);
   background-color: var(--inspector-control-bg);
@@ -902,6 +902,22 @@ html[data-theme] [data-surface="shell"] {
   background: var(--ed-panel);
   border: 0;
   border-radius: var(--ed-radius-panel);
+  box-shadow: var(--ed-shadow-panel);
+  color: var(--ed-text);
+}
+
+@utility editor-menu {
+  background: var(--ed-panel);
+  border: 0;
+  border-radius: var(--ed-radius-group);
+  box-shadow: var(--ed-shadow-panel);
+  color: var(--ed-text);
+}
+
+@utility editor-dialog {
+  background: var(--ed-panel);
+  border: 0;
+  border-radius: var(--ed-radius-dialog);
   box-shadow: var(--ed-shadow-panel);
   color: var(--ed-text);
 }

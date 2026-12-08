@@ -153,8 +153,8 @@ function main() {
     }),
   );
   assert.ok(
-    openDockHtml.includes('class="text-[var(--text-primary)]">Direction</span>'),
-    "Open Direction label uses high-contrast --text-primary while keeping accent on the glyph",
+    openDockHtml.includes("bg-[var(--ed-ink)] text-[var(--ed-ink-text)]") && openDockHtml.includes("<span>Direction</span>"),
+    "Open Direction cell fills with the editor ink and its label inherits the ink text color",
   );
   console.log("[PASS] 3-dock-tools: All 8 primary tools + Inspect + Direction K at one shared icon size and stroke");
 

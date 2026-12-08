@@ -36,7 +36,7 @@ export function RoleChips({ roles, onToggle, label, only, showKeys = true }: Rol
               onToggle(entry.role);
             }}
             className={
-              "cursor-pointer rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.05em] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#D1E4FC] " +
+              "cursor-pointer rounded-[4px] border px-1.5 py-0.5 text-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#D1E4FC] " +
               (pressed
                 ? "border-[#4B57DB] bg-[#4B57DB] text-white"
                 : "border-[var(--border-control)] bg-[var(--card-bg)] text-[var(--text-secondary)] hover:border-[#4B57DB]/60 hover:text-[var(--text-primary)]")

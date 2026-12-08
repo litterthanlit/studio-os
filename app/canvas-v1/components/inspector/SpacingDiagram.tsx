@@ -133,7 +133,7 @@ export function SpacingDiagram({
           ).map((field) => (
             <div key={field.side} className="relative">
               <span
-                className="pointer-events-none absolute left-2 top-1/2 z-10 -translate-y-1/2 font-mono text-[9.5px] uppercase text-[var(--text-muted)]"
+                className="pointer-events-none absolute left-2 top-1/2 z-10 -translate-y-1/2 text-[12px] text-[var(--text-muted)]"
                 aria-hidden="true"
               >
                 {field.short}

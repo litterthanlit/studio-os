@@ -23,15 +23,15 @@ export function AddableSection({
 
   if (!hasValue) {
     return (
-      <div className="border-b border-[var(--inspector-border)] mb-0.5">
-        <div className="w-full flex items-center justify-between px-4 py-2.5">
-          <span className="text-[10px] font-mono font-medium uppercase tracking-[1px] text-[var(--text-muted)]">
+      <div className="editor-group mx-1.5 mb-1.5">
+        <div className="w-full flex items-center justify-between px-3 py-2.5">
+          <span className="text-[13px] font-medium text-[var(--ed-text-secondary)]">
             {title}
           </span>
           <button
             type="button"
             onClick={onAdd}
-            className="text-[var(--text-muted)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
+            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             <Plus size={12} />
           </button>
@@ -41,13 +41,13 @@ export function AddableSection({
   }
 
   return (
-    <div className="border-b border-[var(--inspector-border)] mb-0.5">
+    <div className="editor-group mx-1.5 mb-1.5">
       <button
         type="button"
-        className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-[var(--inspector-surface-hover)] transition-colors cursor-pointer"
+        className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-[var(--ed-field)] rounded-[10px] transition-colors cursor-pointer"
         onClick={() => setIsOpen(!isOpen)}
       >
-        <span className="text-[10px] font-mono font-medium uppercase tracking-[1px] text-[var(--text-muted)]">
+        <span className="text-[13px] font-medium text-[var(--ed-text-secondary)]">
           {title}
         </span>
         <div className="flex items-center gap-1.5">
@@ -78,7 +78,7 @@ export function AddableSection({
         </div>
       </button>
       {isOpen && (
-        <div className="px-4 py-2 pb-3 space-y-2">
+        <div className="px-3 py-2 pb-3 space-y-2">
           {children}
         </div>
       )}

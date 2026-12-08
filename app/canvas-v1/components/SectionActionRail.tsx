@@ -47,7 +47,7 @@ export function SectionActionRail({
 
   return (
     <div
-      className="absolute left-3 top-3 z-30 flex items-center gap-0.5 surface-float rounded-panel p-1"
+      className="absolute left-3 top-3 z-30 flex items-center gap-0.5 editor-menu p-1"
       onMouseDown={stop}
       onClick={stop}
     >

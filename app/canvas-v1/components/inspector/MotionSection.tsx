@@ -223,7 +223,7 @@ export function MotionSection({
                 aria-label="Replay motion"
                 title="Replay selected animation on canvas"
                 onClick={handleReplay}
-                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--ed-chip-border)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
               >
                 <RotateCcw size={11} strokeWidth={1.6} aria-hidden />
                 <span>Replay</span>
@@ -239,7 +239,7 @@ export function MotionSection({
           )
         }
       >
-        <div className="flex flex-col gap-2 px-4 pb-3">
+        <div className="flex flex-col gap-2 px-3 pb-3">
           {isMultiSelect && isMixedMotion && (
             <div className="text-[11px] text-[var(--text-muted)]">Mixed motion across selection.</div>
           )}
@@ -387,7 +387,7 @@ export function MotionSection({
           )}
 
           {/* Compact Hover Transition sub-controls */}
-          <div className="mt-0.5 border-t border-[var(--inspector-divider,var(--inspector-border))] pt-2 flex flex-col gap-1.5">
+          <div className="mt-0.5 pt-2 flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-medium text-[var(--text-secondary)]">
                 Hover transition

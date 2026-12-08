@@ -179,14 +179,14 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
       style={{ contain: "strict", boxShadow: "var(--float-shadow)" }}
     >
       {/* Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
-        <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 py-2.5">
+        <span className="text-[12px] text-[var(--text-muted)]">
           Component Library
         </span>
         <div className="flex shrink-0 items-center gap-2">
           <Link
             href="/component-gallery"
-            className="whitespace-nowrap font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--accent-text)] hover:underline"
+            className="whitespace-nowrap text-[12px] text-[var(--accent-text)] hover:underline"
             onClick={onClose}
           >
             Full page
@@ -239,7 +239,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
           {/* ── Templates (built-in masters) ── */}
           {showTemplates && (
             <div>
-              <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+              <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
                 Templates
               </div>
               <div className="flex flex-col gap-2">
@@ -265,7 +265,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
                           <Icon size={14} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[var(--text-muted)]" />
                           <div className="min-w-0 flex-1">
                             <div className="text-[12px] font-medium text-[var(--text-primary)]">{m.name}</div>
-                            <div className="mt-0.5 font-mono text-[10px] uppercase text-[var(--text-muted)]">{m.category}</div>
+                            <div className="mt-0.5 text-[12px] text-[var(--text-muted)]">{m.category}</div>
                           </div>
                         </div>
                       </button>
@@ -278,7 +278,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
 
               {staticPrimitiveTemplates.some((t) => matchSearch(t.name)) && (
                 <div className="mt-4">
-                  <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                  <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
                     Primitives
                   </div>
                   <div className="flex flex-col gap-2">
@@ -302,7 +302,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
                             <Box size={14} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[var(--text-muted)]" />
                             <div className="min-w-0 flex-1">
                               <div className="text-[12px] font-medium text-[var(--text-primary)]">{t.name}</div>
-                              <div className="mt-0.5 font-mono text-[10px] uppercase text-[var(--text-muted)]">{t.category}</div>
+                              <div className="mt-0.5 text-[12px] text-[var(--text-muted)]">{t.category}</div>
                             </div>
                           </div>
                         </button>
@@ -316,7 +316,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
           {/* ── Project Components (user masters) ── */}
           {showProject && (
             <div>
-              <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+              <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
                 Project Components
               </div>
               <div className="flex flex-col gap-2">
@@ -354,7 +354,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
                             ) : (
                               <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">{m.name}</div>
                             )}
-                            <div className="mt-0.5 font-mono text-[10px] uppercase text-[var(--text-muted)]">{m.category}</div>
+                            <div className="mt-0.5 text-[12px] text-[var(--text-muted)]">{m.category}</div>
                           </div>
                         </button>
 
@@ -410,7 +410,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
           {/* ── Legacy Library (localStorage) ── */}
           {showLegacy && (
             <div>
-              <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+              <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
                 Legacy Library
               </div>
               <div className="flex flex-col gap-2">

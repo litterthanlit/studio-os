@@ -661,7 +661,7 @@ async function main() {
     );
     // Header meta reflects state.activeBreakpoint ("MOBILE") even on a desktop artboard, with exactly ONE mobile badge
     assert.ok(
-      host.textContent?.includes("BUTTON · MOBILE"),
+      host.textContent?.includes("Button · mobile"),
       `InspectorPanelV3 header reflects activeBreakpoint MOBILE (got: ${host.textContent?.slice(0, 140)})`,
     );
     const mobileBadges = host.querySelectorAll("[data-breakpoint-badge]");
@@ -1971,22 +1971,22 @@ async function main() {
     const uiRoot = createRoot(uiHost);
     await act(async () => uiRoot.render(React.createElement(UiPanelsHarness)));
 
-    assert.ok(uiHost.textContent?.includes("STACK · DESKTOP"), "InspectorPanelV3 summary shows STACK · DESKTOP for flex frame on desktop");
+    assert.ok(uiHost.textContent?.includes("Stack · desktop"), "InspectorPanelV3 summary shows Stack · desktop for flex frame on desktop");
 
     // Select plain positioning frame -> FRAME · DESKTOP
     await act(async () => {
       dispatchUi({ type: "SELECT_NODE", itemId: "sum-desk", nodeId: "plain-box" });
     });
-    assert.ok(uiHost.textContent?.includes("FRAME · DESKTOP"), "InspectorPanelV3 summary shows FRAME · DESKTOP for non-flex/non-grid frame");
+    assert.ok(uiHost.textContent?.includes("Frame · desktop"), "InspectorPanelV3 summary shows Frame · desktop for non-flex/non-grid frame");
 
-    // Switch activeBreakpoint to "mobile" on desktop artboard & select adaptive-sec -> GRID · MOBILE!
+    // Switch activeBreakpoint to "mobile" on desktop artboard & select adaptive-sec -> Grid · mobile!
     await act(async () => {
       dispatchUi({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "mobile" });
       dispatchUi({ type: "SELECT_NODE", itemId: "sum-desk", nodeId: "adaptive-sec" });
     });
     assert.ok(
-      uiHost.textContent?.includes("GRID · MOBILE"),
-      "InspectorPanelV3 summary reads resolveEffectiveStyle(node, artboardBreakpoint) -> GRID · MOBILE",
+      uiHost.textContent?.includes("Grid · mobile"),
+      "InspectorPanelV3 summary reads resolveEffectiveStyle(node, artboardBreakpoint) -> Grid · mobile",
     );
 
     // Right-click "adaptive-sec" row in LayersPanelV3 while activeBreakpoint === "mobile" -> context menu hides on mobile (not desktop!)

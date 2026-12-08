@@ -140,7 +140,7 @@ export function ContextMenu({
         top: clampedPosition.y,
         zIndex: 50,
       }}
-      className="min-w-[192px] max-w-[240px] surface-overlay rounded-dialog p-1"
+      className="min-w-[192px] max-w-[240px] editor-menu p-1"
     >
       {textNode ? (
         <button

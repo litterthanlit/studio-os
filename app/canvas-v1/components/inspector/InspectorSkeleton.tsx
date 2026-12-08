@@ -141,13 +141,13 @@ function InlineAddableRow({
   if (!hasValue) {
     return (
       <div className="flex items-center justify-between">
-        <span className="text-[10px] uppercase tracking-wide text-[var(--text-muted)] font-mono">
+        <span className="text-[12px] text-[var(--text-muted)]">
           {label}
         </span>
         <button
           type="button"
           onClick={onAdd}
-          className="text-[var(--text-muted)] hover:text-[var(--accent-text)] transition-colors cursor-pointer"
+          className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
         >
           <Plus size={12} />
         </button>
@@ -158,7 +158,7 @@ function InlineAddableRow({
   return (
     <div>
       <div className="flex items-center justify-between mb-1">
-        <span className="text-[10px] uppercase tracking-wide text-[var(--text-muted)] font-mono">
+        <span className="text-[12px] text-[var(--text-muted)]">
           {label}
         </span>
         <button
@@ -293,7 +293,7 @@ export function InspectorSkeleton({
       {/* ── BREAKPOINT LABEL ─────────────────────────────────────────── */}
       {isNonDesktop && (
         <div className="px-4 pt-3 pb-1">
-          <span className="text-[10px] uppercase tracking-[1px] text-[var(--text-muted)] font-mono">
+          <span className="text-[12px] text-[var(--text-muted)]">
             Mobile ({BREAKPOINT_WIDTHS[bp]}px)
           </span>
         </div>
@@ -429,7 +429,7 @@ export function InspectorSkeleton({
           <div className="space-y-1.5">
           {/* Row 1: Font family — full width with label */}
           <div className="space-y-0.5">
-            <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Font</span>
+            <span className="text-[12px] text-[var(--text-muted)]">Font</span>
             <InspectorSelect
               value={style.fontFamily || ""}
               onChange={(e) => {
@@ -452,7 +452,7 @@ export function InspectorSkeleton({
           {/* Row 2: Weight + Size — labeled */}
           <div className="grid grid-cols-[1fr_60px] gap-1.5">
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Weight</span>
+              <span className="text-[12px] text-[var(--text-muted)]">Weight</span>
               <InspectorSelect
                 value={String(style.fontWeight ?? "")}
                 onChange={(e) => {
@@ -469,7 +469,7 @@ export function InspectorSkeleton({
               </InspectorSelect>
             </div>
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Size</span>
+              <span className="text-[12px] text-[var(--text-muted)]">Size</span>
               <InspectorNumberInput
                 value={style.fontSize ?? ""}
                 placeholder="auto"
@@ -486,7 +486,7 @@ export function InspectorSkeleton({
           {/* Row 3: Line Height + Tracking — labeled, no icon symbols */}
           <div className="grid grid-cols-2 gap-1.5">
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Height</span>
+              <span className="text-[12px] text-[var(--text-muted)]">Height</span>
               <InspectorNumberInput
                 value={style.lineHeight ?? ""}
                 placeholder="Auto"
@@ -500,7 +500,7 @@ export function InspectorSkeleton({
               />
             </div>
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Tracking</span>
+              <span className="text-[12px] text-[var(--text-muted)]">Tracking</span>
               <InspectorNumberInput
                 value={style.letterSpacing ?? ""}
                 placeholder="0"
@@ -518,7 +518,7 @@ export function InspectorSkeleton({
           {/* Row 4: Align + Style — labeled */}
           <div className="grid grid-cols-2 gap-1.5">
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Align</span>
+              <span className="text-[12px] text-[var(--text-muted)]">Align</span>
               <IconToggleGroup
                 value={style.align || "left"}
                 onChange={(v) => {
@@ -535,7 +535,7 @@ export function InspectorSkeleton({
               />
             </div>
             <div className="space-y-0.5">
-              <span className="text-[9px] text-[var(--text-muted)] font-mono uppercase tracking-wider">Style</span>
+              <span className="text-[12px] text-[var(--text-muted)]">Style</span>
               <div className="inline-flex h-[26px] items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px]">
                 <button
                   type="button"

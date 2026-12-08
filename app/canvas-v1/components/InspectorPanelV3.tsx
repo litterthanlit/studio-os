@@ -127,6 +127,11 @@ type InspectorSelectionSummaryProps = {
   onRename?: (nextName: string) => void;
 };
 
+function sentenceCase(text: string): string {
+  const lower = text.toLowerCase();
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
 function InspectorSelectionSummary({
   title,
   meta,
@@ -175,11 +180,12 @@ function InspectorSelectionSummary({
   };
 
   return (
-    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-3 py-2.5">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <div className="flex size-7 shrink-0 items-center justify-center rounded-[6px] bg-[var(--accent-subtle)] text-[var(--accent-text,var(--accent))]">
-          <Icon size={14} strokeWidth={1.15} />
-        </div>
+    <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5 pt-3">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="editor-chip flex h-7 shrink-0 items-center gap-1.5 px-2.5 text-[12.5px]">
+          <Icon size={14} strokeWidth={1.15} className="shrink-0 text-[var(--ed-icon)]" />
+          <span className="truncate">{sentenceCase(meta)}</span>
+        </span>
         <div className="min-w-0 flex-1">
           {isEditing && onRename ? (
             <input
@@ -202,7 +208,7 @@ function InspectorSelectionSummary({
                   setIsEditing(false);
                 }
               }}
-              className="h-5 w-full min-w-0 rounded-[4px] border border-[var(--accent)] bg-[var(--inspector-control-bg)] px-1 text-[12px] font-medium leading-tight text-[var(--text-primary)] outline-none"
+              className="h-7 w-full min-w-0 rounded-full border border-[var(--accent)] bg-[var(--ed-field)] px-2.5 text-[12.5px] leading-tight text-[var(--text-primary)] outline-none"
             />
           ) : onRename ? (
             <button
@@ -210,18 +216,15 @@ function InspectorSelectionSummary({
               onClick={startEdit}
               onDoubleClick={startEdit}
               title="Click to rename"
-              className="block w-full cursor-text truncate rounded-[2px] text-left text-[12px] font-medium leading-tight text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
+              className="editor-chip block h-7 max-w-full cursor-text truncate px-2.5 text-left text-[12.5px] leading-tight transition-colors hover:bg-[var(--ed-group)]"
             >
               {title}
             </button>
           ) : (
-            <div className="truncate text-[12px] font-medium leading-tight text-[var(--text-primary)]">
+            <div className="editor-chip flex h-7 max-w-full items-center truncate px-2.5 text-[12.5px] leading-tight">
               {title}
             </div>
           )}
-          <div className="truncate font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--text-muted)]">
-            {meta}
-          </div>
         </div>
       </div>
 
@@ -229,12 +232,12 @@ function InspectorSelectionSummary({
         <button
           type="button"
           onClick={onRefineWithTaste}
-          className="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
+          className="editor-chip flex h-7 shrink-0 cursor-pointer items-center gap-1 px-2.5 text-[12px] font-medium transition-colors hover:bg-[var(--ed-group)] hover:text-[var(--text-primary)]"
         >
           <IconPrompt
             size={10}
             strokeWidth={1.1}
-            className="text-[var(--accent-text,var(--accent))]"
+            className="text-[var(--ed-icon)]"
           />
           Refine
         </button>
@@ -366,7 +369,7 @@ function EmptySelection({
   return (
     <div className="space-y-3.5 p-3">
       <div>
-        <div className="mb-1.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+        <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
           Canvas
         </div>
         <div className="space-y-1.5 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] p-2.5">
@@ -396,7 +399,7 @@ function EmptySelection({
 
       {tasteProfile?.summary && (
         <div>
-          <div className="mb-1.5 font-mono text-[10.5px] uppercase tracking-[0.1em] text-[var(--text-muted)]">
+          <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
             Taste Profile
           </div>
           <p className="text-[12px] leading-[1.5] text-[var(--text-secondary)]">
@@ -1210,7 +1213,7 @@ export function InspectorPanelV3({
     <aside
       ref={containerRef}
       {...STUDIO_INSPECTOR_ROOT_PROPS}
-      className="editor-inspector absolute top-[68px] right-3 z-20 flex max-h-[calc(100%-80px)] flex-col overflow-hidden surface-float rounded-panel"
+      className="editor-inspector editor-panel absolute top-[68px] right-3 z-20 flex max-h-[calc(100%-80px)] flex-col overflow-hidden"
       style={{ width: panelWidth }}
     >
       {/* Left-edge resize handle */}

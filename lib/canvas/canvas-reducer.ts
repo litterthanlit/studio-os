@@ -3531,7 +3531,24 @@ function canvasReducerInner(
 
     case "PUSH_HISTORY": {
       const history = pushStateHistory(state, action.description, action.coalesceKey);
-      return history === state.history ? state : { ...state, history };
+      if (history === state.history) return state;
+      if (!state.masterEditSession) {
+        return { ...state, history };
+      }
+      // Keep masterEditSession.historyBoundaryIndex aligned if pushing evicted oldest entries.
+      const truncatedLen = state.history.cursor + 1;
+      const overflow = Math.max(0, truncatedLen + 1 - state.history.maxEntries);
+      if (overflow === 0) {
+        return { ...state, history };
+      }
+      return {
+        ...state,
+        history,
+        masterEditSession: {
+          ...state.masterEditSession,
+          historyBoundaryIndex: Math.max(-1, state.masterEditSession.historyBoundaryIndex - overflow),
+        },
+      };
     }
 
     case "UNDO": {
@@ -4220,23 +4237,24 @@ function canvasReducerInner(
 
     case "PROMOTE_BUILTIN_TO_USER": {
       const { itemId, instanceNodeId } = action;
-      const stateWithHistory = pushHistoryHelper(state, "Create editable copy");
 
-      // Find the artboard and instance node
-      const artboard = stateWithHistory.items.find(
+      // Validate targets before pushing history so invalid calls never leave a no-op entry
+      const artboard = state.items.find(
         (item): item is ArtboardItem =>
           item.kind === "artboard" && item.id === itemId
       );
-      if (!artboard) return stateWithHistory;
+      if (!artboard) return state;
 
       const instanceNode = findDesignNodeById(
         artboard.pageTree as DesignNode,
         instanceNodeId
       );
-      if (!instanceNode?.componentRef) return stateWithHistory;
+      if (!instanceNode?.componentRef) return state;
 
-      const builtinMaster = findMaster(stateWithHistory.components, instanceNode.componentRef.masterId);
-      if (!builtinMaster) return stateWithHistory;
+      const builtinMaster = findMaster(state.components, instanceNode.componentRef.masterId);
+      if (!builtinMaster) return state;
+
+      const stateWithHistory = pushHistoryHelper(state, "Create editable copy");
 
       // Clone the built-in master tree with new IDs
       const { tree: userTree, idMap } = cloneDesignNodeWithIdMap(
@@ -4331,14 +4349,12 @@ function canvasReducerInner(
       const master = state.components.find((c) => c.id === masterId);
       if (!master) return state;
 
-      const stateWithHistory = pushHistoryHelper(state, "Enter master edit");
-
       return {
-        ...stateWithHistory,
+        ...state,
         masterEditSession: {
           masterId,
           snapshotTree: JSON.parse(JSON.stringify(master.tree)),
-          historyBoundaryIndex: stateWithHistory.history.cursor,
+          historyBoundaryIndex: state.history.cursor,
           dirty: false,
           returnTo: returnToArg ?? null,
         },
@@ -4385,29 +4401,65 @@ function canvasReducerInner(
     case "COMMIT_MASTER_EDIT": {
       if (!state.masterEditSession) return state;
       const session = state.masterEditSession;
-      const stateWithHistory = pushHistoryHelper(state, "Commit master edit");
+      const boundaryEnd = Math.max(0, session.historyBoundaryIndex + 1);
+      const baseHistory: HistoryStack = {
+        ...state.history,
+        entries: state.history.entries.slice(0, boundaryEnd),
+        cursor: Math.min(state.history.cursor, session.historyBoundaryIndex),
+      };
 
-      const updatedComponents = stateWithHistory.components.map((c) => {
+      const currentMaster = state.components.find((c) => c.id === session.masterId);
+      const hasTreeChange = Boolean(
+        currentMaster &&
+          stableSerialize(currentMaster.tree) !== stableSerialize(session.snapshotTree),
+      );
+      const committedSelection = session.returnTo
+        ? selectionAfterMasterEdit(state, session.returnTo)
+        : state.selection;
+
+      if (!hasTreeChange) {
+        return {
+          ...state,
+          activeInteractionState: "default",
+          history: baseHistory,
+          masterEditSession: null,
+          selection: committedSelection,
+        };
+      }
+
+      // Snapshot the pre-edit master tree onto the rewound history stack so a single Undo
+      // cleanly reverts the committed master edit without stepping through intermediate edits.
+      const componentsBeforeCommit = state.components.map((c) =>
+        c.id === session.masterId ? { ...c, tree: session.snapshotTree } : c
+      );
+      const historyAfterCommit = pushHistory(
+        baseHistory,
+        "Commit master edit",
+        state.items,
+        committedSelection,
+        componentsBeforeCommit,
+        undefined,
+        state.variables,
+      );
+
+      const timestamp = now();
+      const updatedComponents = state.components.map((c) => {
         if (c.id !== session.masterId) return c;
         return {
           ...c,
           version: c.version + 1,
-          updatedAt: now(),
+          updatedAt: timestamp,
         };
       });
 
-      const nextState: CanvasReducerState = {
-        ...stateWithHistory,
+      return {
+        ...state,
         activeInteractionState: "default",
         components: updatedComponents,
+        history: historyAfterCommit,
         masterEditSession: null,
-      };
-
-      return {
-        ...nextState,
-        selection: session.returnTo
-          ? selectionAfterMasterEdit(nextState, session.returnTo)
-          : nextState.selection,
+        selection: committedSelection,
+        updatedAt: timestamp,
       };
     }
 
@@ -4420,10 +4472,11 @@ function canvasReducerInner(
         return { ...c, tree: snapshotTree };
       });
 
-      // Rewind history to boundary
+      // Rewind history to boundary, dropping intermediate master-edit entries (including redo tail)
+      const boundaryEnd = Math.max(0, historyBoundaryIndex + 1);
       const rewoundHistory: HistoryStack = {
         ...state.history,
-        entries: state.history.entries.slice(0, historyBoundaryIndex + 1),
+        entries: state.history.entries.slice(0, boundaryEnd),
         cursor: Math.min(state.history.cursor, historyBoundaryIndex),
       };
 
@@ -4486,7 +4539,7 @@ function canvasReducerInner(
           selectedNodeIds: action.state.selection.selectedNodeIds ?? [],
         },
         aiPreview: null, // Never restore transient AI preview state
-        history: state.history, // Preserve in-memory history stack across loads
+        history: createHistoryStack(50), // Reset history on load so Undo cannot revert to pre-load/pre-remote state
         masterEditSession: null, // Never restore transient master edit state
         variantPreview: null, // Never restore transient variant preview state
       };

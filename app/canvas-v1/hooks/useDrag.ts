@@ -1,13 +1,19 @@
 "use client";
 
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
+
+/** Minimum pointer movement in screen pixels before a press becomes a drag. */
+export const DRAG_THRESHOLD_PX = 4;
 
 type DragCallbacks = {
+  /** Called once when pointer movement crosses `DRAG_THRESHOLD_PX`, before the first `onDragMove`. */
   onDragStart: (itemId: string, startPos: { x: number; y: number }) => void;
   onDragMove: (itemId: string, newPos: { x: number; y: number }) => void;
   onDragEnd: (itemId: string, finalPos: { x: number; y: number }) => void;
-  /** Called when the user presses Escape mid-drag. The item is snapped back to its start position. */
+  /** Called when the user presses Escape (or pointercancel fires) mid-drag. The item is snapped back to its start position. */
   onDragCancel?: (itemId: string, originalPos: { x: number; y: number }) => void;
+  /** Called on pointerup when movement stayed below `DRAG_THRESHOLD_PX` (simple click). */
+  onClick?: (itemId: string, event: PointerEvent) => void;
   zoom: number;
 };
 
@@ -16,15 +22,18 @@ type DragHandlers = {
 };
 
 /**
- * Hook for dragging canvas items. Handles pointer down → move → up cycle,
+ * Hook for dragging canvas items. Handles pointer down → threshold → move → up cycle,
  * converts screen coordinates to canvas coordinates (accounting for zoom),
  * and supports Shift-constrained axis locking.
+ *
+ * Simple clicks below `DRAG_THRESHOLD_PX` never invoke `onDragStart` / `onDragMove` / `onDragEnd`,
+ * preventing no-op history entries on item selection clicks.
  *
  * Usage: attach `onPointerDown` to each draggable item element.
  * The hook manages move/up listeners on `window` during active drag.
  */
 export function useDrag(options: DragCallbacks): DragHandlers {
-  const { onDragStart, onDragMove, onDragEnd, onDragCancel, zoom } = options;
+  const { onDragStart, onDragMove, onDragEnd, onDragCancel, onClick, zoom } = options;
 
   const draggingRef = useRef<{
     itemId: string;
@@ -32,7 +41,18 @@ export function useDrag(options: DragCallbacks): DragHandlers {
     startScreenY: number;
     startItemX: number;
     startItemY: number;
+    hasStarted: boolean;
   } | null>(null);
+
+  const cleanupListenersRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupListenersRef.current?.();
+      cleanupListenersRef.current = null;
+      draggingRef.current = null;
+    };
+  }, []);
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent, itemId: string, itemX: number, itemY: number) => {
@@ -45,22 +65,45 @@ export function useDrag(options: DragCallbacks): DragHandlers {
       e.stopPropagation();
       e.preventDefault();
 
+      // Clean up any stray listeners from a prior uncompleted pointer sequence
+      cleanupListenersRef.current?.();
+      cleanupListenersRef.current = null;
+
       draggingRef.current = {
         itemId,
         startScreenX: e.clientX,
         startScreenY: e.clientY,
         startItemX: itemX,
         startItemY: itemY,
+        hasStarted: false,
       };
 
-      onDragStart(itemId, { x: itemX, y: itemY });
+      const cleanup = () => {
+        draggingRef.current = null;
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", handlePointerUp);
+        window.removeEventListener("pointercancel", handlePointerCancel);
+        window.removeEventListener("keydown", handleEscapeCancel);
+        cleanupListenersRef.current = null;
+      };
 
       const handlePointerMove = (moveEvent: PointerEvent) => {
         const drag = draggingRef.current;
         if (!drag) return;
 
-        const dx = (moveEvent.clientX - drag.startScreenX) / zoom;
-        const dy = (moveEvent.clientY - drag.startScreenY) / zoom;
+        const screenDx = moveEvent.clientX - drag.startScreenX;
+        const screenDy = moveEvent.clientY - drag.startScreenY;
+
+        if (!drag.hasStarted) {
+          if (Math.hypot(screenDx, screenDy) < DRAG_THRESHOLD_PX) {
+            return;
+          }
+          drag.hasStarted = true;
+          onDragStart(drag.itemId, { x: drag.startItemX, y: drag.startItemY });
+        }
+
+        const dx = screenDx / zoom;
+        const dy = screenDy / zoom;
 
         let newX = drag.startItemX + dx;
         let newY = drag.startItemY + dy;
@@ -81,6 +124,13 @@ export function useDrag(options: DragCallbacks): DragHandlers {
         const drag = draggingRef.current;
         if (!drag) return;
 
+        cleanup();
+
+        if (!drag.hasStarted) {
+          onClick?.(drag.itemId, upEvent);
+          return;
+        }
+
         const dx = (upEvent.clientX - drag.startScreenX) / zoom;
         const dy = (upEvent.clientY - drag.startScreenY) / zoom;
 
@@ -96,33 +146,39 @@ export function useDrag(options: DragCallbacks): DragHandlers {
         }
 
         onDragEnd(drag.itemId, { x: finalX, y: finalY });
-
-        draggingRef.current = null;
-        window.removeEventListener("pointermove", handlePointerMove);
-        window.removeEventListener("pointerup", handlePointerUp);
-        window.removeEventListener("keydown", handleEscapeCancel);
       };
 
-      const handleEscapeCancel = (keyEvent: KeyboardEvent) => {
-        if (keyEvent.key !== "Escape") return;
+      const cancelActiveDrag = () => {
         const drag = draggingRef.current;
         if (!drag) return;
+
+        cleanup();
+
+        if (!drag.hasStarted) {
+          return;
+        }
 
         // Snap item back to its original position
         onDragMove(drag.itemId, { x: drag.startItemX, y: drag.startItemY });
         onDragCancel?.(drag.itemId, { x: drag.startItemX, y: drag.startItemY });
+      };
 
-        draggingRef.current = null;
-        window.removeEventListener("pointermove", handlePointerMove);
-        window.removeEventListener("pointerup", handlePointerUp);
-        window.removeEventListener("keydown", handleEscapeCancel);
+      const handlePointerCancel = () => {
+        cancelActiveDrag();
+      };
+
+      const handleEscapeCancel = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key !== "Escape") return;
+        cancelActiveDrag();
       };
 
       window.addEventListener("pointermove", handlePointerMove);
       window.addEventListener("pointerup", handlePointerUp);
+      window.addEventListener("pointercancel", handlePointerCancel);
       window.addEventListener("keydown", handleEscapeCancel);
+      cleanupListenersRef.current = cleanup;
     },
-    [onDragStart, onDragMove, onDragEnd, onDragCancel, zoom]
+    [onDragStart, onDragMove, onDragEnd, onDragCancel, onClick, zoom]
   );
 
   return { onPointerDown: handlePointerDown };

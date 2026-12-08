@@ -902,18 +902,25 @@ export function UnifiedCanvasView({
   // Multi-select drag tracking (dispatches MOVE_ITEMS so attached sketches never double-move)
   const dragMultiIdsRef = React.useRef<string[] | null>(null);
   const lastDragPosRef = React.useRef<{ x: number; y: number } | null>(null);
+  const dragHistoryKeyRef = React.useRef<symbol | null>(null);
 
   // Auto-extract colors/fonts/tags from references
   const { isAnalyzing } = useReferenceExtractor(items, dispatch);
 
   const dragHandlers = useDrag({
     zoom: viewport.zoom,
+    onClick: (itemId, e) => {
+      if (!e.shiftKey && !state.selection.selectedItemIds.includes(itemId)) {
+        dispatch({ type: "SELECT_ITEM", itemId });
+      }
+    },
     onDragStart: (itemId, startPos) => {
+      const dragKey = Symbol("drag");
+      dragHistoryKeyRef.current = dragKey;
       setDraggingId(itemId);
       setDropTargetArtboardId(null);
-      // FIX: Push history BEFORE the drag starts so undo restores the pre-drag position.
-      // Previously this was in onDragEnd which captured the already-moved state.
-      dispatch({ type: "PUSH_HISTORY", description: "Moved item" });
+      // Push pre-drag snapshot once the pointer crosses drag threshold (before first move).
+      dispatch({ type: "PUSH_HISTORY", description: "Moved item", coalesceKey: dragKey });
       if (
         state.selection.selectedItemIds.includes(itemId) &&
         state.selection.selectedItemIds.length > 1
@@ -971,18 +978,25 @@ export function UnifiedCanvasView({
       }
     },
     onDragCancel: () => {
+      const dragKey = dragHistoryKeyRef.current;
+      dragHistoryKeyRef.current = null;
       dragMultiIdsRef.current = null;
       lastDragPosRef.current = null;
       setDropTargetArtboardId(null);
       setDraggingId(null);
+      if (dragKey) {
+        dispatch({ type: "REVERT_HISTORY_SESSION", coalesceKey: dragKey });
+      }
     },
     onDragEnd: (itemId, finalPos) => {
+      dragHistoryKeyRef.current = null;
       if (dragMultiIdsRef.current && lastDragPosRef.current) {
         const dx = finalPos.x - lastDragPosRef.current.x;
         const dy = finalPos.y - lastDragPosRef.current.y;
         if (dx !== 0 || dy !== 0) {
           dispatch({ type: "MOVE_ITEMS", itemIds: dragMultiIdsRef.current, dx, dy });
         }
+        dispatch({ type: "DROP_NOOP_HISTORY" });
         dragMultiIdsRef.current = null;
         lastDragPosRef.current = null;
         setDropTargetArtboardId(null);
@@ -1021,6 +1035,7 @@ export function UnifiedCanvasView({
       }
 
       dispatch({ type: "MOVE_ITEM", itemId, x: finalPos.x, y: finalPos.y });
+      dispatch({ type: "DROP_NOOP_HISTORY" });
       setDropTargetArtboardId(null);
       setDraggingId(null);
     },

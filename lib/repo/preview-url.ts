@@ -92,7 +92,18 @@ function deploymentMonorepoMatch(
 /** "Production", or Vercel's "Production – <project>" style names. */
 function matchesEnvironment(name: string, environment: string): boolean {
   const lower = name.trim().toLowerCase();
-  return lower === environment || lower.startsWith(`${environment} `) || lower.startsWith(`${environment}–`) || lower.startsWith(`${environment}-`);
+  return (
+    lower === environment ||
+    lower.startsWith(`${environment} `) ||
+    lower.startsWith(`${environment}–`) ||
+    lower.startsWith(`${environment}—`) ||
+    lower.startsWith(`${environment}-`)
+  );
+}
+
+function parseTimestamp(iso: string): number {
+  const ts = Date.parse(iso);
+  return Number.isFinite(ts) ? ts : 0;
 }
 
 function newestSuccess(
@@ -125,7 +136,7 @@ function newestSuccess(
 
   return usable
     .map((entry) => entry.d)
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    .sort((a, b) => parseTimestamp(b.createdAt) - parseTimestamp(a.createdAt));
 }
 
 /** Newest successful Production deploy, then newest successful Preview, then the repo homepage. Public https only. */
@@ -170,9 +181,11 @@ export async function pickPreviewUrl(
 /**
  * Best-effort: any non-2xx or network failure (e.g. a 403 from a token without the deployments
  * permission) gives null. `homepage`, when given, is the repo record's homepage the caller already
- * read, so the repo is not fetched again. Without a token (the shared 60/h unauthenticated budget)
- * the lookup is frugal: the 5 newest deployments, statuses one at a time, stopping at the first
- * successful Production deploy whose URL is public https.
+ * read, so the repo is not fetched again. Queries `environment=Production` first so frequent PR
+ * Preview deployments cannot push Production off page 1, falling back to `environment=production`
+ * and then unfiltered page 1 for scoped monorepo names ("Production – <app>") or Preview-only repos.
+ * Without a token (the shared 60/h unauthenticated budget) the lookup is frugal: 5 deployments per
+ * page, statuses one at a time, stopping at the first usable successful Production deploy.
  */
 export async function fetchRepoPreviewUrl(input: {
   fullName: string;
@@ -197,6 +210,43 @@ export async function fetchRepoPreviewUrl(input: {
     return res.json();
   };
   const frugal = !input.token;
+  const perPage = frugal ? 5 : 10;
+  const isMonorepoSubfolder = Boolean(
+    input.scope && input.scope.appRoots.length > 1 && normalizeRoot(input.scope.rootPath),
+  );
+  const publicUrlCache = new Map<string, Promise<boolean>>();
+  const checkPublicHttpsUrl = (url: string): Promise<boolean> => {
+    let cached = publicUrlCache.get(url);
+    if (!cached) {
+      cached = isPublicHttpsUrl(url, input.lookup);
+      publicUrlCache.set(url, cached);
+    }
+    return cached;
+  };
+
+  type RawDeployment = { id?: number; environment?: string; created_at?: string };
+  type ListOutcome = { items: RawDeployment[]; fatal: boolean };
+  const listDeployments = async (query: string): Promise<ListOutcome> => {
+    let res: Response;
+    try {
+      res = await doFetch(`${base}/deployments?${query}`, { headers, cache: "no-store" });
+    } catch {
+      return { items: [], fatal: true };
+    }
+    if (!res.ok) {
+      // Stop immediately on auth/permission/rate-limit/server errors; fall back to homepage.
+      return {
+        items: [],
+        fatal: res.status === 401 || res.status === 403 || res.status === 429 || res.status >= 500,
+      };
+    }
+    try {
+      const data = await res.json();
+      return { items: Array.isArray(data) ? (data as RawDeployment[]) : [], fatal: false };
+    } catch {
+      return { items: [], fatal: false };
+    }
+  };
 
   try {
     let homepage: string | null;
@@ -206,14 +256,8 @@ export async function fetchRepoPreviewUrl(input: {
       const repo = await get(base);
       homepage = typeof (repo as { homepage?: unknown })?.homepage === "string" ? (repo as { homepage: string }).homepage.trim() || null : null;
     }
-    let raw: { id?: number; environment?: string; created_at?: string }[] = [];
-    try {
-      const list = await get(`${base}/deployments?per_page=${frugal ? 5 : 10}`);
-      if (Array.isArray(list)) raw = list;
-    } catch {
-      // Deployments unreadable (e.g. install predates the permission): fall back to the homepage.
-    }
-    const withStatus = async (dep: (typeof raw)[number]): Promise<GithubDeploymentWithStatus> => {
+
+    const withStatus = async (dep: RawDeployment & { id: number }): Promise<GithubDeploymentWithStatus> => {
       let latest: { state?: string; environment_url?: string } | undefined;
       try {
         const statuses = await get(`${base}/deployments/${dep.id}/statuses?per_page=1`);
@@ -224,44 +268,107 @@ export async function fetchRepoPreviewUrl(input: {
       return {
         environment: dep.environment ?? "",
         createdAt: dep.created_at ?? "",
-        state: latest?.state ?? null,
-        environmentUrl: latest?.environment_url || null,
+        state: typeof latest?.state === "string" ? latest.state.trim().toLowerCase() || null : null,
+        environmentUrl: typeof latest?.environment_url === "string" ? latest.environment_url.trim() || null : null,
       };
     };
-    const listed = raw.filter((dep) => Number.isInteger(dep.id));
-    const hasScopedListing = Boolean(
-      input.scope &&
-        input.scope.appRoots.length > 1 &&
-        listed.some(
-          (dep) =>
-            (dep.environment ?? "")
-              .trim()
-              .replace(/^(?:production|preview)\s*(?:[–—-]\s*)?/i, "").length > 0,
-        ),
-    );
-    let deployments: GithubDeploymentWithStatus[];
-    if (frugal) {
-      // GitHub lists deployments newest first.
-      deployments = [];
-      for (const dep of listed) {
-        const d = await withStatus(dep);
-        deployments.push(d);
-        const match = deploymentMonorepoMatch(d, input.scope);
-        const acceptable = hasScopedListing ? match === "target" : match !== "sibling";
-        // Stop only at a Production success matching the chosen app whose URL is usable; otherwise older ones still count.
-        if (
-          d.state === "success" &&
-          d.environmentUrl &&
-          matchesEnvironment(d.environment, "production") &&
-          acceptable &&
-          (await isPublicHttpsUrl(d.environmentUrl, input.lookup))
-        ) {
-          break;
+
+    const seenIds = new Set<number>();
+    const deployments: GithubDeploymentWithStatus[] = [];
+
+    const resolveBatch = async (
+      raw: RawDeployment[],
+      requireTargetMatchForEarlyStop: boolean,
+    ): Promise<void> => {
+      const listed = raw.filter(
+        (dep): dep is RawDeployment & { id: number } =>
+          Number.isInteger(dep.id) && !seenIds.has(dep.id!),
+      );
+      if (listed.length === 0) return;
+
+      const hasScopedListing = Boolean(
+        input.scope &&
+          input.scope.appRoots.length > 1 &&
+          listed.some(
+            (dep) =>
+              (dep.environment ?? "")
+                .trim()
+                .replace(/^(?:production|preview)\s*(?:[–—-]\s*)?/i, "").length > 0,
+          ),
+      );
+      if (frugal) {
+        // GitHub lists deployments newest first.
+        for (const dep of listed) {
+          seenIds.add(dep.id);
+          const d = await withStatus(dep);
+          deployments.push(d);
+          const match = deploymentMonorepoMatch(d, input.scope);
+          const acceptable =
+            requireTargetMatchForEarlyStop || hasScopedListing
+              ? match === "target"
+              : match !== "sibling";
+          // Stop only at a Production success matching the chosen app whose URL is usable; otherwise older ones still count.
+          if (
+            d.state === "success" &&
+            d.environmentUrl &&
+            matchesEnvironment(d.environment, "production") &&
+            acceptable &&
+            (await checkPublicHttpsUrl(d.environmentUrl))
+          ) {
+            break;
+          }
+        }
+      } else {
+        for (const dep of listed) seenIds.add(dep.id);
+        deployments.push(...(await Promise.all(listed.map(withStatus))));
+      }
+    };
+
+    const findConclusiveProductionUrl = async (): Promise<string | null> => {
+      const candidates = newestSuccess(deployments, "production", input.scope).filter((d) =>
+        isMonorepoSubfolder ? deploymentMonorepoMatch(d, input.scope) === "target" : true,
+      );
+      for (const d of candidates) {
+        if (d.environmentUrl && (await checkPublicHttpsUrl(d.environmentUrl))) {
+          return d.environmentUrl;
         }
       }
-    } else {
-      deployments = await Promise.all(listed.map(withStatus));
+      return null;
+    };
+
+    // 1. Query Production explicitly first so PR Preview deployments cannot push Production off page 1.
+    const prod = await listDeployments(`environment=Production&per_page=${perPage}`);
+    if (prod.items.length > 0) {
+      await resolveBatch(prod.items, isMonorepoSubfolder);
+      const conclusive = await findConclusiveProductionUrl();
+      if (conclusive) return conclusive;
     }
+
+    // 2. Fallback to lowercase "production" (skip if step 1 already returned lowercase "production"
+    //    deployments via case-insensitive matching, or if deployments are unreadable).
+    const sawLowercaseProduction = prod.items.some(
+      (dep) => (dep.environment ?? "").trim() === "production",
+    );
+    let fatal = prod.fatal;
+    if (!fatal && !sawLowercaseProduction) {
+      const lowerProd = await listDeployments(`environment=production&per_page=${perPage}`);
+      fatal = lowerProd.fatal;
+      if (lowerProd.items.length > 0) {
+        await resolveBatch(lowerProd.items, isMonorepoSubfolder);
+        const conclusive = await findConclusiveProductionUrl();
+        if (conclusive) return conclusive;
+      }
+    }
+
+    // 3. Fallback to unfiltered page 1 for scoped monorepo environments ("Production – <app>"),
+    //    Preview-only repos, or monorepo sibling detection when only neutral deployments were seen.
+    if (!fatal) {
+      const unfiltered = await listDeployments(`per_page=${perPage}`);
+      if (unfiltered.items.length > 0) {
+        await resolveBatch(unfiltered.items, false);
+      }
+    }
+
     return await pickPreviewUrl(deployments, homepage, input.lookup, input.scope);
   } catch {
     return null;

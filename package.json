@@ -139,6 +139,7 @@
     "proof:ide-extension": "npx tsx scripts/ide-extension-proof.ts",
     "proof:connect-repo": "npx tsx scripts/connect-repo-proof.ts",
     "proof:onboarding": "npx tsx scripts/onboarding-proof.ts",
+    "proof:preview-url": "npx tsx scripts/preview-url-proof.ts",
     "proof:claude-panel": "npx tsx scripts/claude-panel-proof.ts",
     "proof:layout-precision-export": "npx tsx scripts/layout-precision-export-proof.ts",
     "proof:repo-invariants": "npx tsx scripts/repo-invariants-proof.ts",

@@ -702,6 +702,7 @@ export async function agentSaveAgentSelection(
 
 export type AgentRepoSnapshotRow = {
   _id?: string;
+  ownerId?: string;
   projectId?: string;
   analyzerVersion?: string;
   ref?: string;

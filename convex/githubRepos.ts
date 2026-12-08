@@ -139,9 +139,31 @@ async function loadSnapshotForProject(ctx: QueryCtx, projectId: Id<"projects">) 
     .withIndex("by_project", (q) => q.eq("projectId", projectId))
     .order("desc")
     .first();
-  if (!snapshot) return null;
+  if (!snapshot) {
+    if (!project.linkedRepo) return null;
+    // Preserve project ownerId and linkedRepo metadata even before a repoSnapshots
+    // row exists so serviceSecret / non-owner callers can still resolve private repo
+    // installation tokens and surface unindexed-repo guidance.
+    return {
+      ownerId: project.ownerId,
+      projectId: project._id,
+      fullName: project.linkedRepo.fullName,
+      linkedRepo: project.linkedRepo,
+      fonts: [] as Array<{ family: string; source: string; weights: string[] }>,
+      routes: [] as Array<{ path: string; filePath: string; kind: string }>,
+      components: [] as Array<{
+        name: string;
+        importPath: string;
+        filePath: string;
+        props?: string[];
+      }>,
+      extractedCssVars: null as unknown,
+      summary: null as unknown,
+    };
+  }
   return {
     ...snapshot,
+    ownerId: snapshot.ownerId ?? project.ownerId,
     fullName: project.linkedRepo?.fullName ?? null,
     linkedRepo: project.linkedRepo ?? null,
   };

@@ -20,6 +20,7 @@ import { Window } from "happy-dom";
 import {
   decideSignedInCanvasSource,
   isValidRemoteCanvasState,
+  loadCanvasSyncMetadata,
   normalizeRemoteCanvasState,
   reconcileCanvasSources,
   saveCanvasSyncMetadata,
@@ -49,10 +50,17 @@ import {
 } from "../lib/canvas/canvas-document";
 import {
   createEmptyCanvas,
+  loadSavedUnifiedCanvas,
   saveUnifiedCanvas,
   type NoteItem,
+  type ReferenceItem,
   type UnifiedCanvasState,
 } from "../lib/canvas/unified-canvas-state";
+import {
+  listProjectReferences,
+  PROJECT_REFERENCES_UPDATED_EVENT,
+  setProjectReferences,
+} from "../lib/project-store";
 import type { CanvasAction } from "../lib/canvas/canvas-reducer";
 import type { DesignNode } from "../lib/canvas/design-node";
 
@@ -1008,6 +1016,258 @@ async function testReactMountCachedSnapshotDoesNotUploadStaleCache() {
   }
 }
 
+function testQuotaExceededDoesNotTouchSyncMetaAndSkipsRedundantRefWrites() {
+  const g = globalThis as Record<string, unknown>;
+  const hadWindow = "window" in g;
+  const prevWindow = g.window;
+  const prevLocalStorage = g.localStorage;
+
+  const store = new Map<string, string>();
+  let quotaLimitBytes = Number.POSITIVE_INFINITY;
+  let refWrites = 0;
+  let refEvents = 0;
+
+  const fakeStorage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      if (key.startsWith("studio-os:references:")) {
+        refWrites += 1;
+      }
+      if (key.startsWith("studio-os:canvas-v3:") && value.length > quotaLimitBytes) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      store.set(key, value);
+    },
+  };
+
+  const listeners = new Map<string, Set<() => void>>();
+  const fakeWindow = {
+    localStorage: fakeStorage,
+    dispatchEvent(event: { type?: string }) {
+      if (event?.type === PROJECT_REFERENCES_UPDATED_EVENT) {
+        refEvents += 1;
+      }
+      for (const fn of listeners.get(String(event?.type ?? "")) ?? []) {
+        fn();
+      }
+      return true;
+    },
+    addEventListener(type: string, fn: () => void) {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener(type: string, fn: () => void) {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+
+  try {
+    g.window = fakeWindow;
+    g.localStorage = fakeStorage;
+
+    const projectId = "proj-p1-bug13";
+    const remoteSavedAt = 1_700_000_000_000;
+    const baseState = createEmptyCanvas();
+    const urlRef: ReferenceItem = {
+      id: "ref-url-1",
+      kind: "reference",
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 200,
+      zIndex: 1,
+      locked: false,
+      imageUrl: "https://cdn.example.com/ref-1.png",
+      source: "generated", // normalizes to "url" in project-store
+      // intentionally omit title to verify undefined title doesn't cause diff thrash
+    };
+    const inlineDataRef: ReferenceItem = {
+      id: "ref-data-1",
+      kind: "reference",
+      x: 320,
+      y: 0,
+      width: 300,
+      height: 200,
+      zIndex: 2,
+      locked: false,
+      imageUrl: `data:image/png;base64,${"A".repeat(4096)}`,
+      source: "upload",
+      title: "Inline Upload",
+    };
+
+    // Seed a legacy bloated data: URL reference to verify cleanup happens once
+    setProjectReferences(projectId, [
+      {
+        id: "ref-legacy-inline",
+        imageUrl: "data:image/png;base64,OLD",
+        source: "upload",
+        title: "Old Inline",
+        addedAt: "2026-01-01T00:00:00.000Z",
+        projectId,
+      },
+    ]);
+    refWrites = 0;
+    refEvents = 0;
+
+    // 1. First save writes non-data URL ref once, omits inline data: URL from legacy mirror,
+    //    while keeping BOTH references intact in the canvas document itself.
+    const stateWithRefs: UnifiedCanvasState = {
+      ...baseState,
+      items: [urlRef, inlineDataRef],
+    };
+    saveUnifiedCanvas(projectId, stateWithRefs, { touchSyncMeta: false });
+    assert.equal(refWrites, 1, "first save syncs changed non-inline references once");
+    assert.equal(refEvents, 1, "first save emits PROJECT_REFERENCES_UPDATED_EVENT once");
+
+    const mirroredRefs = listProjectReferences(projectId);
+    assert.deepEqual(
+      mirroredRefs.map((r) => ({ id: r.id, imageUrl: r.imageUrl, source: r.source, title: r.title })),
+      [
+        {
+          id: "ref-url-1",
+          imageUrl: "https://cdn.example.com/ref-1.png",
+          source: "url",
+          title: "Reference",
+        },
+      ],
+      "legacy references mirror must omit inline data: URLs while preserving non-data URL refs",
+    );
+    const loadedCanvas = loadSavedUnifiedCanvas(projectId);
+    assert.equal(
+      loadedCanvas?.items.filter((i) => i.kind === "reference").length,
+      2,
+      "canvas document itself still preserves both URL and inline data: URL references",
+    );
+    const firstAddedAt = mirroredRefs[0]!.addedAt;
+
+    // 2. Repeated saves without reference changes (e.g. every 500ms edit) must NOT rewrite
+    //    studio-os:references or emit events.
+    const movedNoteState: UnifiedCanvasState = {
+      ...stateWithRefs,
+      items: [
+        ...stateWithRefs.items,
+        {
+          id: "note-1",
+          kind: "note",
+          x: 10,
+          y: 20,
+          width: 200,
+          height: 120,
+          zIndex: 3,
+          locked: false,
+          text: "edit 1",
+          color: "#fff",
+        },
+      ],
+    };
+    saveUnifiedCanvas(projectId, movedNoteState, { touchSyncMeta: false });
+    saveUnifiedCanvas(projectId, { ...movedNoteState, updatedAt: new Date(Date.now() + 1000).toISOString() }, { touchSyncMeta: false });
+    assert.equal(refWrites, 1, "unchanged references must not trigger redundant setProjectReferences writes");
+    assert.equal(refEvents, 1, "unchanged references must not re-emit PROJECT_REFERENCES_UPDATED_EVENT");
+    assert.equal(listProjectReferences(projectId)[0]?.addedAt, firstAddedAt, "addedAt preserved for unchanged ref");
+
+    // 3. When a non-data URL ref actually changes, mirror updates once.
+    const updatedRefState: UnifiedCanvasState = {
+      ...movedNoteState,
+      items: movedNoteState.items.map((item) =>
+        item.id === "ref-url-1" ? { ...item, title: "Renamed Ref" } : item,
+      ),
+    };
+    saveUnifiedCanvas(projectId, updatedRefState, { touchSyncMeta: false });
+    assert.equal(refWrites, 2, "changed non-inline reference updates mirror once");
+    assert.equal(listProjectReferences(projectId)[0]?.title, "Renamed Ref");
+    assert.equal(listProjectReferences(projectId)[0]?.addedAt, firstAddedAt, "addedAt preserved across title edit");
+
+    // 4. QuotaExceededError: stamp clean remote sync metadata first, then fail BOTH
+    //    localStorage.setItem attempts -> sync metadata MUST NOT be touched!
+    saveCanvasSyncMetadata(projectId, {
+      revision: 5,
+      savedAt: remoteSavedAt,
+      source: "remote",
+    });
+    const cachedRawBeforeQuota = fakeStorage.getItem(`studio-os:canvas-v3:${projectId}`);
+    quotaLimitBytes = 100; // forces primary and exportArtifact-stripped fallback to both throw QuotaExceededError
+    const oversizedState: UnifiedCanvasState = {
+      ...updatedRefState,
+      exportArtifact: {
+        siteId: "s1",
+        itemId: "ab1",
+        name: "Big",
+        code: "x".repeat(500),
+        updatedAt: new Date().toISOString(),
+      },
+      items: [
+        ...updatedRefState.items,
+        {
+          id: "ref-url-2",
+          kind: "reference",
+          x: 0,
+          y: 300,
+          width: 300,
+          height: 200,
+          zIndex: 4,
+          locked: false,
+          imageUrl: "https://cdn.example.com/ref-2.png",
+          source: "url",
+          title: "Unsaved Ref",
+        },
+      ],
+    };
+
+    saveUnifiedCanvas(projectId, oversizedState); // touchSyncMeta defaults to true!
+
+    assert.equal(
+      fakeStorage.getItem(`studio-os:canvas-v3:${projectId}`),
+      cachedRawBeforeQuota,
+      "over-quota save leaves previous cached canvas snapshot intact",
+    );
+    assert.equal(
+      refWrites,
+      2,
+      "over-quota failed canvas save must not desync legacy project references",
+    );
+    const metaAfterQuota = loadCanvasSyncMetadata(projectId);
+    assert.deepEqual(
+      metaAfterQuota,
+      { revision: 5, savedAt: remoteSavedAt, source: "remote" },
+      "QuotaExceededError must NEVER touch sync metadata (savedAt/source) over stale cached snapshot",
+    );
+    assert.equal(
+      decideSignedInCanvasSource({
+        localMeta: metaAfterQuota,
+        remoteDoc: makeRemoteDoc(5, remoteSavedAt),
+      }),
+      "keep-local-in-sync",
+      "stale cache after QuotaExceededError must not be misclassified as keep-local-push-unsynced",
+    );
+  } finally {
+    if (hadWindow) g.window = prevWindow;
+    else delete g.window;
+    if (prevLocalStorage === undefined) delete g.localStorage;
+    else g.localStorage = prevLocalStorage;
+  }
+}
+
 async function main() {
   testStripCanvasForPersistence();
   testRemoteWinsWhenNewer();
@@ -1026,7 +1286,8 @@ async function main() {
   testPreReconcileEditsPreservedAndFlushed();
   testStaleCacheWithSyncedMetaDoesNotOverwriteRemote();
   await testReactMountCachedSnapshotDoesNotUploadStaleCache();
-  console.log("proof:convex-canvas-sync passed (17/17)");
+  testQuotaExceededDoesNotTouchSyncMetaAndSkipsRedundantRefWrites();
+  console.log("proof:convex-canvas-sync passed (18/18)");
 }
 
 main().catch((error) => {

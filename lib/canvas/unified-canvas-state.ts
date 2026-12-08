@@ -1091,6 +1091,72 @@ const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
  * - Save exportArtifact.code only if already present
  * - Sync reference items back to legacy reference list for project cards/counts
  */
+function isInlineDataUrl(value: unknown): boolean {
+  return typeof value === "string" && /^data:/i.test(value.trim());
+}
+
+function normalizeLegacyReferenceSource(
+  source: ReferenceItem["source"],
+): StoredReference["source"] {
+  if (
+    source === "upload" ||
+    source === "arena" ||
+    source === "pinterest" ||
+    source === "url"
+  ) {
+    return source;
+  }
+  return "url";
+}
+
+function syncLegacyProjectReferencesIfChanged(
+  projectId: string,
+  items: UnifiedCanvasState["items"],
+): void {
+  const existingRefs = listProjectReferences(projectId);
+  const existingById = new Map(existingRefs.map((ref) => [ref.id, ref]));
+  const nextRefs: StoredReference[] = [];
+
+  for (const item of items) {
+    if (item.kind !== "reference") continue;
+    if (typeof item.imageUrl !== "string" || item.imageUrl.length === 0) continue;
+    // Never duplicate inline base64 data: URLs into the legacy references mirror;
+    // the canvas document itself holds them and home-client counts canvas items too.
+    if (isInlineDataUrl(item.imageUrl)) continue;
+    if (typeof item.id !== "string" || item.id.length === 0) continue;
+
+    const prev = existingById.get(item.id);
+    nextRefs.push({
+      id: item.id,
+      imageUrl: item.imageUrl,
+      source: normalizeLegacyReferenceSource(item.source),
+      sourceUrl: item.sourceUrl,
+      title: typeof item.title === "string" ? item.title : "Reference",
+      addedAt: prev?.addedAt ?? new Date().toISOString(),
+      projectId,
+    });
+  }
+
+  const changed =
+    existingRefs.length !== nextRefs.length ||
+    nextRefs.some((next, index) => {
+      const prev = existingRefs[index];
+      return (
+        !prev ||
+        prev.id !== next.id ||
+        prev.imageUrl !== next.imageUrl ||
+        prev.source !== next.source ||
+        (prev.sourceUrl ?? undefined) !== (next.sourceUrl ?? undefined) ||
+        prev.title !== next.title ||
+        prev.projectId !== next.projectId
+      );
+    });
+
+  if (changed) {
+    setProjectReferences(projectId, nextRefs);
+  }
+}
+
 export function saveUnifiedCanvas(
   projectId: string,
   state: UnifiedCanvasState,
@@ -1100,11 +1166,13 @@ export function saveUnifiedCanvas(
 
   const toSave = stripCanvasForPersistence(state);
 
+  let canvasSaved = false;
   try {
     window.localStorage.setItem(
       `${CANVAS_V3_PREFIX}${projectId}`,
       JSON.stringify(toSave)
     );
+    canvasSaved = true;
   } catch {
     // Quota exceeded — try without export artifact code
     try {
@@ -1118,26 +1186,18 @@ export function saveUnifiedCanvas(
         `${CANVAS_V3_PREFIX}${projectId}`,
         JSON.stringify(fallback)
       );
+      canvasSaved = true;
     } catch {
-      // Nothing more we can do
+      // Nothing more we can do; leave sync metadata untouched so stale cache
+      // is never stamped as newer than Convex.
     }
   }
 
-  // Sync reference items back to legacy storage so project cards/counts still work
+  if (!canvasSaved) return;
+
+  // Sync non-inline reference items back to legacy storage only when they actually change
   try {
-    const referenceItems = state.items.filter(
-      (item): item is ReferenceItem => item.kind === "reference"
-    );
-    const storedRefs: StoredReference[] = referenceItems.map((item) => ({
-      id: item.id,
-      imageUrl: item.imageUrl,
-      source: item.source || "url",
-      sourceUrl: item.sourceUrl,
-      title: item.title,
-      addedAt: new Date().toISOString(),
-      projectId,
-    }));
-    setProjectReferences(projectId, storedRefs);
+    syncLegacyProjectReferencesIfChanged(projectId, state.items);
   } catch {
     // Non-critical — legacy sync failure shouldn't block save
   }

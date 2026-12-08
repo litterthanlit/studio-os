@@ -11,6 +11,30 @@ import {
   setProjectConvexId,
 } from "@/lib/project-store";
 
+export function resolveConvexProjectIdFromQueries(params: {
+  slugOrId: string;
+  enabled: boolean;
+  remoteProject: { _id: Id<"projects"> } | null | undefined;
+  fallbackProjects: ReadonlyArray<{ _id: Id<"projects">; slug?: string }> | undefined;
+}): { resolved: Id<"projects"> | null; isResolved: boolean } {
+  if (!params.enabled) {
+    return { resolved: null, isResolved: false };
+  }
+  if (params.remoteProject === undefined) {
+    return { resolved: null, isResolved: false };
+  }
+  if (params.remoteProject?._id) {
+    return { resolved: params.remoteProject._id, isResolved: true };
+  }
+  if (params.fallbackProjects === undefined) {
+    return { resolved: null, isResolved: false };
+  }
+  const byId = params.fallbackProjects.find(
+    (project) => project._id === params.slugOrId,
+  );
+  return { resolved: byId?._id ?? null, isResolved: true };
+}
+
 export function useConvexProjectId(
   slug: string,
   enabled: boolean
@@ -38,18 +62,31 @@ export function useConvexProjectId(
     enabled ? { slug } : "skip"
   );
 
+  // Fallback when `?project=` carries a raw Convex project `_id` (e.g. IDE extension
+  // `.studio-os.json` bindings or legacy embed links) instead of the canonical slug.
+  // Subscribes only when `getBySlug` resolves to `null`, keeping slug loads zero-overhead.
+  const fallbackProjects = useQuery(
+    api.projects.listMine,
+    enabled && remoteProject === null ? {} : "skip"
+  );
+
+  const { resolved, isResolved } = resolveConvexProjectIdFromQueries({
+    slugOrId: slug,
+    enabled,
+    remoteProject,
+    fallbackProjects,
+  });
+
   useEffect(() => {
-    if (!enabled || remoteProject === undefined) return;
-    if (remoteProject?._id) {
-      if (storedId !== remoteProject._id) {
-        setProjectConvexId(slug, remoteProject._id);
+    if (!isResolved) return;
+    if (resolved) {
+      if (storedId !== resolved) {
+        setProjectConvexId(slug, resolved);
       }
     } else if (storedId) {
       clearProjectConvexId(slug);
     }
-  }, [enabled, remoteProject, slug, storedId]);
+  }, [isResolved, resolved, slug, storedId]);
 
-  if (!enabled) return null;
-  if (remoteProject === undefined) return null;
-  return remoteProject?._id ?? null;
+  return resolved;
 }

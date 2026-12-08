@@ -1492,6 +1492,57 @@ async function main() {
         "getProjectRepoSnapshotForUserAgent throws ConvexError PROJECT_FORBIDDEN",
       );
 
+      // P1 Bug #12(b): loadSnapshotForProject returns ownerId + linkedRepo even when no repoSnapshots
+      // row exists yet (while still returning null for unlinked projects).
+      const prevUserless = process.env.ALLOW_SERVICE_AGENT_ACCESS;
+      process.env.ALLOW_SERVICE_AGENT_ACCESS = "true";
+      try {
+        const unlinkedSnap = await db.run(githubRepos.getProjectRepoSnapshotForAgent, {
+          projectId: alice.projectId,
+          serviceSecret: "proof-sync-secret",
+        });
+        assert.equal(unlinkedSnap, null, "unlinked project without snapshot row returns null");
+
+        const linkedNoSnapProjectId = db.insertRaw("projects", {
+          ownerId: alice.userId,
+          name: "Linked Without Snapshot",
+          slug: "linked-without-snapshot",
+          status: "active",
+          linkedRepo: {
+            source: "github",
+            fullName: "alice/private-design-system",
+            installationId: 777,
+            defaultBranch: "main",
+            lastSyncedRef: "deadbeef1234",
+            rootPath: "apps/web",
+          },
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
+        const linkedNoSnapForAgent = await db.run(githubRepos.getProjectRepoSnapshotForAgent, {
+          projectId: linkedNoSnapProjectId,
+          serviceSecret: "proof-sync-secret",
+        });
+        assert.ok(linkedNoSnapForAgent, "linked project without snapshot row still returns ownerId + linkedRepo");
+        assert.equal(linkedNoSnapForAgent.ownerId, alice.userId, "ownerId preserved when no snapshot row exists");
+        assert.equal(linkedNoSnapForAgent.projectId, linkedNoSnapProjectId);
+        assert.equal(linkedNoSnapForAgent.fullName, "alice/private-design-system");
+        assert.equal(linkedNoSnapForAgent.linkedRepo?.installationId, 777);
+        assert.deepEqual(linkedNoSnapForAgent.routes, []);
+        assert.deepEqual(linkedNoSnapForAgent.components, []);
+        assert.deepEqual(linkedNoSnapForAgent.fonts, []);
+
+        db.as(alice.userId);
+        const linkedNoSnapForUser = await db.run(githubRepos.getProjectRepoSnapshot, {
+          projectId: linkedNoSnapProjectId,
+        });
+        assert.equal(linkedNoSnapForUser?.ownerId, alice.userId);
+        assert.equal(linkedNoSnapForUser?.linkedRepo?.fullName, "alice/private-design-system");
+      } finally {
+        if (prevUserless === undefined) delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
+        else process.env.ALLOW_SERVICE_AGENT_ACCESS = prevUserless;
+      }
+
       db.as(alice.userId);
       await assert.rejects(
         () =>
@@ -2007,6 +2058,224 @@ async function main() {
       for (const key of envKeys) {
         if (savedEnv[key] === undefined) delete process.env[key];
         else process.env[key] = savedEnv[key];
+      }
+    }
+
+    // 7b. P1 Bug #12(b): serviceSecret (no actingUserId) reading private repo files & tree
+    //     when project.linkedRepo exists without a repoSnapshots row resolves ownerId from
+    //     loadSnapshotForProject and mints an installation token without calling listMine.
+    const privEnvKeys = [
+      "CONVEX_INTERNAL_API_SECRET",
+      "NEXT_PUBLIC_CONVEX_URL",
+      "GITHUB_APP_ID",
+      "GITHUB_APP_PRIVATE_KEY",
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "GITHUB_APP_SLUG",
+    ] as const;
+    const savedPrivEnv = Object.fromEntries(privEnvKeys.map((k) => [k, process.env[k]]));
+    const { privateKey: privRepoKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    process.env.CONVEX_INTERNAL_API_SECRET = "proof-service-secret";
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-convex-private-nosnap.example.test";
+    process.env.GITHUB_APP_ID = "99123";
+    process.env.GITHUB_APP_PRIVATE_KEY = privRepoKey.export({ type: "pkcs1", format: "pem" }).toString();
+    process.env.GITHUB_CLIENT_ID = "Iv1.proofclient";
+    process.env.GITHUB_CLIENT_SECRET = "proof-client-secret";
+    process.env.GITHUB_APP_SLUG = "studio-os-test";
+
+    const privConvexCalls: Array<{ path: string; args?: Record<string, unknown> }> = [];
+    const origFetchPriv = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("https://proof-convex-private-nosnap.example.test/api/")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          path?: string;
+          args?: Record<string, unknown> | Array<Record<string, unknown>>;
+        };
+        const fnPath = body.path ?? "";
+        const fnArgs = Array.isArray(body.args) ? body.args[0] : body.args;
+        privConvexCalls.push({ path: fnPath, args: fnArgs });
+        if (fnPath === "projects:listMine" || fnPath === "projects:listMineForUserAgent") {
+          throw new Error("service-secret auth must never call agentListProjects");
+        }
+        if (fnPath === "providerSecurity:consumeServerRoute") {
+          return new Response(
+            JSON.stringify({ status: "success", value: { allowed: true, retryAfterMs: 0, remaining: 119 } }),
+            { status: 200 },
+          );
+        }
+        if (fnPath === "projects:assertProjectAccessForAgent") {
+          return new Response(JSON.stringify({ status: "success", value: { ok: true } }), { status: 200 });
+        }
+        if (fnPath === "projects:loadCanvasForAgent") {
+          return new Response(JSON.stringify({ status: "success", value: null }), { status: 200 });
+        }
+        if (fnPath === "designMemory:listPreferencesForAgent") {
+          return new Response(JSON.stringify({ status: "success", value: [] }), { status: 200 });
+        }
+        if (fnPath === "designMemory:getSnapshotForAgent" || fnPath === "designState:getForAgent") {
+          return new Response(JSON.stringify({ status: "success", value: null }), { status: 200 });
+        }
+        if (fnPath === "githubRepos:getProjectRepoSnapshotForAgent") {
+          return new Response(
+            JSON.stringify({
+              status: "success",
+              value: {
+                ownerId: "users:owner_alice",
+                projectId: "proj_private_nosnap",
+                fullName: "acme/private-app",
+                linkedRepo: {
+                  source: "github",
+                  fullName: "acme/private-app",
+                  installationId: 888,
+                  defaultBranch: "main",
+                  lastSyncedRef: "abc123def",
+                  rootPath: "apps/web",
+                },
+                fonts: [],
+                routes: [],
+                components: [],
+                extractedCssVars: null,
+                summary: null,
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (fnPath === "githubRepos:listInstallationsForServer") {
+          assert.equal(fnArgs?.userId, "users:owner_alice", "token lookup must use project ownerId from snapshot");
+          return new Response(
+            JSON.stringify({ status: "success", value: [{ installationId: 888 }] }),
+            { status: 200 },
+          );
+        }
+        return new Response(`Unexpected Convex fnPath: ${fnPath}`, { status: 404 });
+      }
+      if (url === "https://api.github.com/app/installations/888/access_tokens") {
+        return new Response(
+          JSON.stringify({
+            token: "ghs_priv_nosnap_token",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+            permissions: { contents: "read", metadata: "read" },
+          }),
+          { status: 201 },
+        );
+      }
+      if (url === "https://api.github.com/repos/acme/private-app/git/trees/abc123def?recursive=1") {
+        const authHdr = new Headers(init?.headers).get("authorization");
+        assert.equal(authHdr, "Bearer ghs_priv_nosnap_token", "private repo tree fetch must send minted installation token");
+        return new Response(
+          JSON.stringify({
+            sha: "abc123def",
+            tree: [
+              { path: "apps/web/README.md", type: "blob", mode: "100644" },
+              { path: "apps/web/src/components/Hero.tsx", type: "blob", mode: "100644" },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://api.github.com/repos/acme/private-app/git/trees/abc123def") {
+        const authHdr = new Headers(init?.headers).get("authorization");
+        assert.equal(authHdr, "Bearer ghs_priv_nosnap_token", "private repo file tree step must send minted installation token");
+        return new Response(
+          JSON.stringify({
+            sha: "abc123def",
+            tree: [{ path: "apps", type: "tree", mode: "040000", sha: "tree_apps" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://api.github.com/repos/acme/private-app/git/trees/tree_apps") {
+        return new Response(
+          JSON.stringify({
+            sha: "tree_apps",
+            tree: [{ path: "web", type: "tree", mode: "040000", sha: "tree_web" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://api.github.com/repos/acme/private-app/git/trees/tree_web") {
+        return new Response(
+          JSON.stringify({
+            sha: "tree_web",
+            tree: [{ path: "README.md", type: "blob", mode: "100644", sha: "blob_readme", size: 14 }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === "https://api.github.com/repos/acme/private-app/git/blobs/blob_readme") {
+        const authHdr = new Headers(init?.headers).get("authorization");
+        assert.equal(authHdr, "Bearer ghs_priv_nosnap_token", "private repo blob fetch must send minted installation token");
+        return new Response(
+          JSON.stringify({
+            encoding: "base64",
+            content: Buffer.from("# Private App\n").toString("base64"),
+            size: 14,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(`Unexpected URL: ${url}`, { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const makePrivServiceReq = (routePath: string, payload: Record<string, unknown>) =>
+        new NextRequest(`https://studio-os.io${routePath}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-studio-os-service-secret": "proof-service-secret",
+          },
+          body: JSON.stringify(payload),
+        });
+
+      const privFileRes = await agentRepoFilePOST(
+        makePrivServiceReq("/api/agent/repo-file", {
+          projectId: "proj_private_nosnap",
+          path: "apps/web/README.md",
+        }),
+      );
+      assert.equal(privFileRes.status, 200, "serviceSecret repo-file succeeds on private repo without repoSnapshots row");
+      const privFileJson = (await privFileRes.json()) as { files?: Array<{ path: string; content?: string }> };
+      assert.equal(privFileJson.files?.[0]?.content, "# Private App\n");
+
+      const privIndexRes = await agentRepoIndexPOST(
+        makePrivServiceReq("/api/agent/repo-index", {
+          projectId: "proj_private_nosnap",
+          includeTree: true,
+        }),
+      );
+      assert.equal(privIndexRes.status, 200, "serviceSecret repo-index with includeTree succeeds on private repo without repoSnapshots row");
+      const privIndexJson = (await privIndexRes.json()) as {
+        linkedRepo?: { fullName?: string } | null;
+        treeMatches?: string[];
+        warning?: string;
+      };
+      assert.equal(privIndexJson.linkedRepo?.fullName, "acme/private-app");
+      assert.ok(privIndexJson.treeMatches?.includes("apps/web/src/components/Hero.tsx"));
+      assert.ok(privIndexJson.warning?.includes("0 routes and 0 components"));
+
+      const privBriefRes = await agentDesignBriefPOST(
+        makePrivServiceReq("/api/agent/design-brief", {
+          projectId: "proj_private_nosnap",
+        }),
+      );
+      assert.equal(privBriefRes.status, 200, "serviceSecret design-brief surfaces unindexed linkedRepo without repoSnapshots row");
+      const privBriefJson = (await privBriefRes.json()) as {
+        brief?: { repoContext?: { fullName?: string; warning?: string } };
+      };
+      assert.equal(privBriefJson.brief?.repoContext?.fullName, "acme/private-app");
+      assert.ok(privBriefJson.brief?.repoContext?.warning?.includes("0 routes and 0 components"));
+      assert.ok(
+        !privConvexCalls.some((c) => c.path === "projects:listMine" || c.path === "projects:listMineForUserAgent"),
+        "linkedRepo-only snapshot never triggers agentListProjects",
+      );
+    } finally {
+      globalThis.fetch = origFetchPriv;
+      for (const key of privEnvKeys) {
+        if (savedPrivEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedPrivEnv[key];
       }
     }
 

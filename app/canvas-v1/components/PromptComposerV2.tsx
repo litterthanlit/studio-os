@@ -188,7 +188,7 @@ function cloneArtboardsForSessionSnapshot(artboards: ArtboardItem[]): ArtboardIt
 }
 
 function restoreArtboardsFromSessionSnapshot(
-  artboards: ArtboardItem[],
+  artboards: readonly ArtboardItem[],
   existingItems: CanvasItem[],
 ): ArtboardItem[] {
   const startX = getArtboardStartX(existingItems);
@@ -202,6 +202,34 @@ function restoreArtboardsFromSessionSnapshot(
     pageTree: structuredClone(artboard.pageTree),
     compiledCode: artboard.compiledCode ?? null,
   }));
+}
+
+/**
+ * A prompt run can only be restored when an explicit snapshot of THAT run exists
+ * (in-memory session snapshot or legacy embedded `run.artboards`). Never fall back
+ * to live canvas artboards sharing `run.siteId`, because regenerations reuse `siteId`
+ * and `RESTORE_SITE` replaces all canvas artboards (which would keep the newer run's
+ * design while wiping unrelated manual artboards).
+ */
+export function canRestorePromptRun(
+  run: Pick<PromptRun, "artboards">,
+  sessionSnapshot?: readonly ArtboardItem[] | null,
+): boolean {
+  return Boolean(sessionSnapshot?.length || run.artboards?.length);
+}
+
+export function resolvePromptRunRestoreArtboards(
+  run: Pick<PromptRun, "siteId" | "artboards">,
+  sessionSnapshot: readonly ArtboardItem[] | null | undefined,
+  nonArtboards: CanvasItem[],
+): ArtboardItem[] | null {
+  if (sessionSnapshot?.length) {
+    return restoreArtboardsFromSessionSnapshot(sessionSnapshot, nonArtboards);
+  }
+  if (run.artboards?.length) {
+    return createArtboardItemsFromSnapshot(run.siteId, run.artboards, nonArtboards);
+  }
+  return null;
 }
 
 /** Ordered references (primary first) with identity, weight and annotation for taste extraction. */
@@ -1109,27 +1137,11 @@ export function PromptComposerV2({
   const handleRestore = React.useCallback(
     (run: PromptRun) => {
       const sessionSnapshot = sessionRunSnapshots[sessionSnapshotKey(run.id)];
-      if (sessionSnapshot?.length) {
-        const nonArtboards = items.filter((item) => item.kind !== "artboard");
-        dispatch({
-          type: "RESTORE_SITE",
-          artboards: restoreArtboardsFromSessionSnapshot(sessionSnapshot, nonArtboards),
-        });
-      } else if (run.artboards?.length) {
-        const nonArtboards = items.filter((item) => item.kind !== "artboard");
-        dispatch({
-          type: "RESTORE_SITE",
-          artboards: createArtboardItemsFromSnapshot(run.siteId, run.artboards, nonArtboards),
-        });
-      } else {
-        const existingArtboards = items.filter(
-          (item): item is ArtboardItem =>
-            item.kind === "artboard" && item.siteId === run.siteId
-        );
-
-        if (existingArtboards.length > 0) {
-          dispatch({ type: "RESTORE_SITE", artboards: existingArtboards });
-        }
+      if (!canRestorePromptRun(run, sessionSnapshot)) return;
+      const nonArtboards = items.filter((item) => item.kind !== "artboard");
+      const artboards = resolvePromptRunRestoreArtboards(run, sessionSnapshot, nonArtboards);
+      if (artboards) {
+        dispatch({ type: "RESTORE_SITE", artboards });
       }
     },
     [items, dispatch, sessionRunSnapshots, sessionSnapshotKey]
@@ -2097,10 +2109,9 @@ export function PromptComposerV2({
               </div>
               <div className="space-y-0.5">
                 {prompt.history.map((run) => {
-                  const canRestore = Boolean(
-                    sessionRunSnapshots[sessionSnapshotKey(run.id)]?.length ||
-                    run.artboards?.length ||
-                    items.some((item) => item.kind === "artboard" && item.siteId === run.siteId)
+                  const canRestore = canRestorePromptRun(
+                    run,
+                    sessionRunSnapshots[sessionSnapshotKey(run.id)],
                   );
                   return (
                     <div

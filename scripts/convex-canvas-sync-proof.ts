@@ -42,7 +42,15 @@ import {
   resolveInitialReconcile,
   useCanvas,
 } from "../lib/canvas/canvas-context";
-import { hashCanvasPersistState, hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
+import {
+  hashCanvasPersistState,
+  hashStoredCanvasState,
+  stripPromptHistoryForPersistence,
+} from "../lib/canvas/canvas-content-hash";
+import {
+  canRestorePromptRun,
+  resolvePromptRunRestoreArtboards,
+} from "../app/canvas-v1/components/PromptComposerV2";
 import { CONVEX_SAVE_DEBOUNCE_MS } from "../lib/canvas/canvas-save-policy";
 import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import {
@@ -2682,6 +2690,232 @@ function testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory() {
   );
 }
 
+function testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId() {
+  // Codex P1 round-4 repro:
+  // Run 1 and Run 2 share `siteId: "site-1"` (regenerations reuse `siteId`).
+  // Canvas holds Run 2's artboard (`siteId: "site-1"`) plus an unrelated manual artboard.
+  // After reload, `stripPromptHistoryForPersistence` strips `run.artboards` and `sessionRunSnapshots`
+  // is empty. Run 1 MUST NOT offer Restore or fall back to live `siteId === run.siteId` artboards
+  // (which previously kept Run 2's design while wiping the unrelated manual artboard).
+  const makeTree = (id: string, title: string): DesignNode => ({
+    id,
+    type: "frame",
+    name: title,
+    style: { display: "flex", flexDirection: "column", width: 1440, height: 900, background: "#FFFFFF" },
+    children: [
+      {
+        id: `${id}-heading`,
+        type: "text",
+        name: "Heading",
+        content: { text: title },
+        style: { fontSize: 32, fontWeight: 700 },
+      },
+    ],
+  });
+
+  const run1Artboard: ArtboardItem = {
+    id: "ab-run-1",
+    kind: "artboard",
+    x: 0,
+    y: 100,
+    width: 1440,
+    height: 1780,
+    zIndex: 1000,
+    locked: false,
+    siteId: "site-1",
+    breakpoint: "desktop",
+    name: "Run 1 Desktop",
+    pageTree: makeTree("tree-run-1", "Run 1 design"),
+    compiledCode: null,
+  };
+  const run2Artboard: ArtboardItem = {
+    id: "ab-run-2",
+    kind: "artboard",
+    x: 0,
+    y: 100,
+    width: 1440,
+    height: 1780,
+    zIndex: 1000,
+    locked: false,
+    siteId: "site-1",
+    breakpoint: "desktop",
+    name: "Run 2 Desktop",
+    pageTree: makeTree("tree-run-2", "Run 2 design"),
+    compiledCode: null,
+  };
+  const manualArtboard: ArtboardItem = {
+    id: "ab-manual",
+    kind: "artboard",
+    x: 1800,
+    y: 100,
+    width: 1440,
+    height: 1780,
+    zIndex: 1001,
+    locked: false,
+    siteId: "manual-site",
+    breakpoint: "desktop",
+    name: "Manual Artboard",
+    pageTree: makeTree("tree-manual", "Manual exploration"),
+    compiledCode: null,
+  };
+  const noteItem: NoteItem = {
+    id: "note-keep",
+    kind: "note",
+    x: -400,
+    y: 100,
+    width: 240,
+    height: 140,
+    zIndex: 10,
+    locked: false,
+    text: "Keep me",
+    color: "#FEF3C7",
+  };
+
+  const run1Legacy: PromptRun = {
+    id: "run-1",
+    createdAt: "2026-12-08T00:00:00.000Z",
+    prompt: "Design v1 landing page",
+    siteType: "auto",
+    referenceItemIds: [],
+    siteId: "site-1",
+    label: "Design v1 landing page",
+    artboards: [
+      {
+        breakpoint: "desktop",
+        name: "Run 1 Desktop",
+        pageTree: structuredClone(run1Artboard.pageTree),
+        compiledCode: null,
+      },
+    ],
+  };
+  const run2: PromptRun = {
+    id: "run-2",
+    createdAt: "2026-12-08T00:05:00.000Z",
+    prompt: "Design v2 landing page",
+    siteType: "auto",
+    referenceItemIds: [],
+    siteId: "site-1",
+    label: "Design v2 landing page",
+  };
+
+  // 1. Simulate reload: persisted history has `artboards` stripped and session snapshots are empty,
+  //    while the live canvas contains Run 2's artboard (`siteId: "site-1"`) + an unrelated manual artboard.
+  const reloadedHistory = stripPromptHistoryForPersistence([run1Legacy, run2]);
+  const reloadedRun1 = reloadedHistory[0]!;
+  const reloadedRun2 = reloadedHistory[1]!;
+  assert.equal("artboards" in (reloadedRun1 as Record<string, unknown>), false);
+
+  const liveCanvasState: UnifiedCanvasState = {
+    ...createEmptyCanvas(),
+    items: [noteItem, run2Artboard, manualArtboard],
+    prompt: {
+      ...createEmptyCanvas().prompt,
+      history: reloadedHistory,
+    },
+  };
+  const nonArtboards = liveCanvasState.items.filter((item) => item.kind !== "artboard");
+
+  assert.equal(
+    canRestorePromptRun(reloadedRun1, undefined),
+    false,
+    "post-reload older run without snapshot must NOT offer Restore even when live canvas shares run.siteId",
+  );
+  assert.equal(
+    canRestorePromptRun(reloadedRun1, []),
+    false,
+    "empty session snapshot must NOT offer Restore",
+  );
+  assert.equal(
+    resolvePromptRunRestoreArtboards(reloadedRun1, undefined, nonArtboards),
+    null,
+    "post-reload older run without snapshot must resolve to null instead of filtering live siteId artboards",
+  );
+  assert.equal(
+    canRestorePromptRun(reloadedRun2, undefined),
+    false,
+    "post-reload latest run without snapshot must also show Reuse instead of Restore",
+  );
+  assert.equal(
+    resolvePromptRunRestoreArtboards(reloadedRun2, undefined, nonArtboards),
+    null,
+  );
+
+  // Guarded restore dispatch is a no-op, leaving both Run 2's artboard and the unrelated manual artboard intact.
+  let stateAfterReloadedRestoreAttempt = createInitialReducerState(liveCanvasState);
+  const resolvedReloaded = resolvePromptRunRestoreArtboards(reloadedRun1, undefined, nonArtboards);
+  if (resolvedReloaded) {
+    stateAfterReloadedRestoreAttempt = canvasReducer(stateAfterReloadedRestoreAttempt, {
+      type: "RESTORE_SITE",
+      artboards: resolvedReloaded,
+    });
+  }
+  assert.deepEqual(
+    stateAfterReloadedRestoreAttempt.items.map((item) => item.id),
+    ["note-keep", "ab-run-2", "ab-manual"],
+    "attempting to restore a post-reload run without a snapshot must never remove unrelated manual artboards",
+  );
+
+  // 2. When a genuine in-session snapshot IS present for run1, Restore is enabled and restores run1's design.
+  assert.equal(
+    canRestorePromptRun(reloadedRun1, [run1Artboard]),
+    true,
+    "run with an in-session snapshot must offer Restore",
+  );
+  const restoredFromSession = resolvePromptRunRestoreArtboards(
+    reloadedRun1,
+    [run1Artboard],
+    nonArtboards,
+  );
+  assert.ok(restoredFromSession && restoredFromSession.length === 1);
+  assert.equal(restoredFromSession[0]!.name, "Run 1 Desktop");
+  assert.equal(restoredFromSession[0]!.siteId, "site-1");
+  assert.notEqual(restoredFromSession[0]!.id, run1Artboard.id, "restored artboard gets a fresh id");
+  assert.notEqual(
+    restoredFromSession[0]!.pageTree,
+    run1Artboard.pageTree,
+    "restored artboard pageTree is cloned, not aliased",
+  );
+
+  const stateAfterSessionRestore = canvasReducer(createInitialReducerState(liveCanvasState), {
+    type: "RESTORE_SITE",
+    artboards: restoredFromSession,
+  });
+  const restoredArtboards = stateAfterSessionRestore.items.filter(
+    (item): item is ArtboardItem => item.kind === "artboard",
+  );
+  assert.equal(restoredArtboards.length, 1);
+  assert.equal(restoredArtboards[0]!.name, "Run 1 Desktop");
+
+  // 3. When a legacy run with embedded `run.artboards` IS present (without sessionSnapshot), Restore still works.
+  assert.equal(
+    canRestorePromptRun(run1Legacy, undefined),
+    true,
+    "legacy run with embedded run.artboards must offer Restore",
+  );
+  const restoredFromLegacy = resolvePromptRunRestoreArtboards(run1Legacy, undefined, nonArtboards);
+  assert.ok(restoredFromLegacy && restoredFromLegacy.length === 1);
+  assert.equal(restoredFromLegacy[0]!.name, "Run 1 Desktop");
+  assert.equal(restoredFromLegacy[0]!.siteId, "site-1");
+
+  // 4. PromptComposerV2 source contract: no live siteId fallback in canRestore or handleRestore.
+  const composerSrc = read("app/canvas-v1/components/PromptComposerV2.tsx");
+  assert.match(
+    composerSrc,
+    /canRestorePromptRun\(/,
+    "PromptComposerV2 must use canRestorePromptRun for UI and handler gating",
+  );
+  assert.match(
+    composerSrc,
+    /resolvePromptRunRestoreArtboards\(/,
+    "PromptComposerV2 must use resolvePromptRunRestoreArtboards in handleRestore",
+  );
+  assert.doesNotMatch(
+    composerSrc,
+    /item\.siteId\s*===\s*run\.siteId/,
+    "PromptComposerV2 must never fall back to live canvas artboards matching run.siteId",
+  );
+}
+
 async function main() {
   testStripCanvasForPersistence();
   testRemoteWinsWhenNewer();
@@ -2704,7 +2938,8 @@ async function main() {
   await testFullCacheAfterConvexSaveDoesNotOverwriteOnReload();
   await testRevisionNineToTenFullStoragePreservesDraftOnReload();
   testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory();
-  console.log("proof:convex-canvas-sync passed (21/21)");
+  testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId();
+  console.log("proof:convex-canvas-sync passed (22/22)");
 }
 
 main().catch((error) => {

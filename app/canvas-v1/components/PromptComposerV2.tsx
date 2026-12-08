@@ -190,6 +190,14 @@ const MAX_SESSION_RUN_SNAPSHOTS = 5;
  */
 export const MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES = 850 * 1024;
 
+/**
+ * Maximum serialized UTF-8 byte size for a post-`REPLACE_SITE` canvas document
+ * allowed to replace the live canvas. Leaves ~74 KiB of headroom for Convex
+ * `canvasDocuments` wrapper fields under Convex's 1 MiB (1,048,576-byte)
+ * document limit so generation never reports success while autosave fails.
+ */
+export const MAX_CONVEX_CANVAS_APPLY_BYTES = 950 * 1024;
+
 function snapshotArtboards(artboards: ArtboardItem[]): PromptRunArtboard[] {
   return artboards.map((artboard) => ({
     breakpoint: artboard.breakpoint,
@@ -197,6 +205,29 @@ function snapshotArtboards(artboards: ArtboardItem[]): PromptRunArtboard[] {
     pageTree: structuredClone(artboard.pageTree),
     compiledCode: null,
   }));
+}
+
+export function measurePostReplaceCanvasBytes({
+  currentState,
+  nextArtboards,
+  promptEntry,
+}: {
+  currentState: UnifiedCanvasState;
+  nextArtboards: ArtboardItem[];
+  promptEntry: PromptRun;
+}): number {
+  const nonArtboards = currentState.items.filter((item) => item.kind !== "artboard");
+  const candidateState: UnifiedCanvasState = {
+    ...currentState,
+    items: [...nonArtboards, ...nextArtboards],
+    prompt: {
+      ...currentState.prompt,
+      history: [...currentState.prompt.history, promptEntry],
+    },
+  };
+  const prepared = prepareCanvasDocumentSave(candidateState);
+  const encoded = encodeStoredCanvasState(prepared.state);
+  return new TextEncoder().encode(encoded).length;
 }
 
 /**
@@ -219,42 +250,100 @@ export function shouldEmbedPromptRunSnapshot({
   candidatePromptEntry: PromptRun;
   maxBytes?: number;
 }): boolean {
-  const nonArtboards = currentState.items.filter((item) => item.kind !== "artboard");
-  const candidateState: UnifiedCanvasState = {
-    ...currentState,
-    items: [...nonArtboards, ...nextArtboards],
-    prompt: {
-      ...currentState.prompt,
-      history: [...currentState.prompt.history, candidatePromptEntry],
-    },
-  };
-  const prepared = prepareCanvasDocumentSave(candidateState);
-  const encoded = encodeStoredCanvasState(prepared.state);
-  return new TextEncoder().encode(encoded).length <= maxBytes;
+  return (
+    measurePostReplaceCanvasBytes({
+      currentState,
+      nextArtboards,
+      promptEntry: candidatePromptEntry,
+    }) <= maxBytes
+  );
 }
 
-function buildPromptRunEntryWithBudget({
+export type PromptRunApplyBudgetResult =
+  | {
+      ok: true;
+      promptEntry: PromptRun;
+      embedSnapshot: boolean;
+      bytes: number;
+    }
+  | {
+      ok: false;
+      bytes: number;
+      maxBytes: number;
+      error: string;
+    };
+
+/**
+ * Validate whether applying a newly generated site via `REPLACE_SITE` fits
+ * within Convex's 1 MiB document save budget before mutating the canvas:
+ * 1. Measure the post-`REPLACE_SITE` serialized canvas with `artboards`
+ *    embedded in the new `PromptRun`. If within `maxSnapshotBytes` (850 KiB),
+ *    embed the snapshot so Restore works across reloads.
+ * 2. Otherwise measure without `artboards` on the new `PromptRun` (preserving
+ *    previously saved runs in `currentState.prompt.history`). If within
+ *    `maxApplyBytes` (950 KiB), apply with a metadata-only history entry.
+ * 3. If even without an embedded snapshot the final canvas document exceeds
+ *    `maxApplyBytes`, refuse to replace the current canvas so generation never
+ *    reports success while cloud autosave fails.
+ */
+export function preparePromptRunApplyWithBudget({
   currentState,
   artboards,
   artboardsWithBaselines,
   basePromptEntry,
+  maxSnapshotBytes = MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES,
+  maxApplyBytes = MAX_CONVEX_CANVAS_APPLY_BYTES,
 }: {
   currentState: UnifiedCanvasState;
   artboards: ArtboardItem[];
   artboardsWithBaselines: ArtboardItem[];
   basePromptEntry: PromptRun;
-}): PromptRun {
-  const candidatePromptEntry: PromptRun = {
-    ...basePromptEntry,
+  maxSnapshotBytes?: number;
+  maxApplyBytes?: number;
+}): PromptRunApplyBudgetResult {
+  const withoutSnapshot: PromptRun = { ...basePromptEntry };
+  delete withoutSnapshot.artboards;
+
+  const withSnapshot: PromptRun = {
+    ...withoutSnapshot,
     artboards: snapshotArtboards(artboards),
   };
-  return shouldEmbedPromptRunSnapshot({
+
+  const withSnapshotBytes = measurePostReplaceCanvasBytes({
     currentState,
     nextArtboards: artboardsWithBaselines,
-    candidatePromptEntry,
-  })
-    ? candidatePromptEntry
-    : basePromptEntry;
+    promptEntry: withSnapshot,
+  });
+  if (withSnapshotBytes <= Math.min(maxSnapshotBytes, maxApplyBytes)) {
+    return {
+      ok: true,
+      promptEntry: withSnapshot,
+      embedSnapshot: true,
+      bytes: withSnapshotBytes,
+    };
+  }
+
+  const withoutSnapshotBytes = measurePostReplaceCanvasBytes({
+    currentState,
+    nextArtboards: artboardsWithBaselines,
+    promptEntry: withoutSnapshot,
+  });
+  if (withoutSnapshotBytes <= maxApplyBytes) {
+    return {
+      ok: true,
+      promptEntry: withoutSnapshot,
+      embedSnapshot: false,
+      bytes: withoutSnapshotBytes,
+    };
+  }
+
+  const sizeMiB = (withoutSnapshotBytes / (1024 * 1024)).toFixed(2);
+  return {
+    ok: false,
+    bytes: withoutSnapshotBytes,
+    maxBytes: maxApplyBytes,
+    error: `Generated result (${sizeMiB} MiB) exceeds the 1 MiB cloud save limit. Your current canvas was kept — try generating fewer screens or a simpler prompt.`,
+  };
 }
 
 function cloneArtboardsForSessionSnapshot(artboards: ArtboardItem[]): ArtboardItem[] {
@@ -982,7 +1071,7 @@ export function PromptComposerV2({
         );
 
         const artboardsWithBaselines = withGenerationBaselines(artboards);
-        const promptEntry = buildPromptRunEntryWithBudget({
+        const applyBudget = preparePromptRunApplyWithBudget({
           currentState: latestStateRef.current,
           artboards,
           artboardsWithBaselines,
@@ -997,6 +1086,10 @@ export function PromptComposerV2({
             ...(payload.brief ? { brief: payload.brief } : {}),
           },
         });
+        if (!applyBudget.ok) {
+          throw new Error(applyBudget.error);
+        }
+        const { promptEntry } = applyBudget;
 
         recordSessionRunSnapshot(promptEntry.id, artboards);
         dispatch({ type: "REPLACE_SITE", artboards: artboardsWithBaselines, promptEntry });
@@ -1041,8 +1134,10 @@ export function PromptComposerV2({
 
       const artboardsWithBaselines = withGenerationBaselines(artboards);
 
-      // Build prompt run entry — embed artboard snapshot when the resulting canvas fits the Convex size budget.
-      const promptEntry = buildPromptRunEntryWithBudget({
+      // Verify the post-REPLACE_SITE document fits Convex's 1 MiB save budget
+      // before replacing the canvas (embedding the run snapshot only when within
+      // the snapshot threshold).
+      const applyBudget = preparePromptRunApplyWithBudget({
         currentState: latestStateRef.current,
         artboards,
         artboardsWithBaselines,
@@ -1059,6 +1154,10 @@ export function PromptComposerV2({
           ...(payload.brief ? { brief: payload.brief } : {}),
         },
       });
+      if (!applyBudget.ok) {
+        throw new Error(applyBudget.error);
+      }
+      const { promptEntry } = applyBudget;
 
       // Generated artboards carry a persisted baseline for taste feedback tracking.
       recordSessionRunSnapshot(promptEntry.id, artboards);
@@ -1110,6 +1209,8 @@ export function PromptComposerV2({
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : "Generation failed";
       setError(errMsg);
+      // Dismiss any pending AI preview bar since no replacement was applied.
+      dispatch({ type: "ACCEPT_AI_PREVIEW" });
       // Detect credit exhaustion by error message pattern
       const isCreditExhaustion = errMsg.toLowerCase().includes("credit") || errMsg.toLowerCase().includes("quota");
       dispatch({

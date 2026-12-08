@@ -49,6 +49,8 @@ import {
 import {
   canRestorePromptRun,
   MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES,
+  MAX_CONVEX_CANVAS_APPLY_BYTES,
+  preparePromptRunApplyWithBudget,
   resolvePromptRunRestoreArtboards,
   shouldEmbedPromptRunSnapshot,
 } from "../app/canvas-v1/components/PromptComposerV2";
@@ -2784,24 +2786,280 @@ function testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory() {
     null,
   );
 
-  // 3. PromptComposerV2 source contract: budget-gate snapshot embedding in both generation paths.
+  // 3. PromptComposerV2 source contract: budget-gate snapshot embedding & final apply size in both generation paths.
   assert.equal(MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES, 850 * 1024);
+  assert.equal(MAX_CONVEX_CANVAS_APPLY_BYTES, 950 * 1024);
   const composerSrc = read("app/canvas-v1/components/PromptComposerV2.tsx");
   assert.match(
     composerSrc,
-    /shouldEmbedPromptRunSnapshot\(/,
-    "PromptComposerV2 must gate new promptEntry.artboards embedding via shouldEmbedPromptRunSnapshot",
+    /preparePromptRunApplyWithBudget\(/,
+    "PromptComposerV2 must gate post-REPLACE_SITE canvas budget via preparePromptRunApplyWithBudget",
   );
-  const budgetCallMatches = composerSrc.match(/buildPromptRunEntryWithBudget\(/g) ?? [];
+  const budgetCallMatches = composerSrc.match(/preparePromptRunApplyWithBudget\(/g) ?? [];
   assert.ok(
     budgetCallMatches.length >= 2,
-    `PromptComposerV2 must apply snapshot budget gating in both screen-set and variant generation paths (found ${budgetCallMatches.length})`,
+    `PromptComposerV2 must apply pre-REPLACE_SITE budget gating in both screen-set and variant generation paths (found ${budgetCallMatches.length})`,
   );
   assert.match(
     composerSrc,
     /recordSessionRunSnapshot\(/,
     "PromptComposerV2 must keep restore snapshots in session-only component state",
   );
+}
+
+function testGenerationRejectsOversizedFinalCanvasBeforeReplaceSite() {
+  // Codex P2 final repro:
+  // Even when the newly generated PromptRun omits `artboards`, the final post-REPLACE_SITE
+  // Convex document can still exceed Convex's 1 MiB limit:
+  //   (a) a ~779 KiB 6-screen result applied onto a project with one older saved run (~350 KiB)
+  //       produces a ~1.07 MiB canvas;
+  //   (b) a ~1.17 MiB 6-screen result applied onto an empty project produces a ~1.10 MiB canvas.
+  // Verify `preparePromptRunApplyWithBudget` checks the final serialized canvas document size
+  // against MAX_CONVEX_CANVAS_APPLY_BYTES (950 KiB) BEFORE REPLACE_SITE so generation refuses to
+  // replace the canvas or report success when cloud autosave would fail.
+  const emptyCanvas = createEmptyCanvas();
+
+  const makeScreenSet = (totalApproxBytes: number, siteId: string): ArtboardItem[] => {
+    const screenCount = 6;
+    const perScreenTargetBytes = Math.floor(totalApproxBytes / screenCount);
+    return Array.from({ length: screenCount }, (_, idx) => ({
+      id: `ab-${siteId}-${idx + 1}`,
+      kind: "artboard",
+      x: 1200 + idx * 1520,
+      y: 100,
+      width: 1440,
+      height: 1780,
+      zIndex: 1000 + idx,
+      locked: false,
+      siteId,
+      breakpoint: "desktop",
+      name: `Screen ${idx + 1}`,
+      pageTree: makeSizedScreenTree(idx, perScreenTargetBytes),
+      compiledCode: null,
+      screenRole: `screen-${idx + 1}`,
+      screenPurpose: `Screen ${idx + 1} workflow`,
+    }));
+  };
+
+  // 1. Small run on empty canvas -> ok: true, embedSnapshot: true.
+  const smallArtboard: ArtboardItem = {
+    id: "ab-apply-small",
+    kind: "artboard",
+    x: 1200,
+    y: 100,
+    width: 1440,
+    height: 1780,
+    zIndex: 1000,
+    locked: false,
+    siteId: "site-apply-small",
+    breakpoint: "desktop",
+    name: "Desktop 1440",
+    pageTree: structuredClone(sampleTree),
+    compiledCode: null,
+  };
+  const smallBaseEntry: PromptRun = {
+    id: "run-apply-small",
+    createdAt: "2026-12-08T00:00:00.000Z",
+    prompt: "Minimalist studio portfolio",
+    siteType: "auto",
+    referenceItemIds: [],
+    siteId: "site-apply-small",
+    label: "Minimalist studio portfolio",
+  };
+  const smallBudget = preparePromptRunApplyWithBudget({
+    currentState: emptyCanvas,
+    artboards: [smallArtboard],
+    artboardsWithBaselines: [smallArtboard],
+    basePromptEntry: smallBaseEntry,
+  });
+  assert.equal(smallBudget.ok, true, "small run must be allowed to apply");
+  if (smallBudget.ok) {
+    assert.equal(smallBudget.embedSnapshot, true, "small run must embed promptEntry.artboards");
+    assert.equal(smallBudget.promptEntry.artboards?.length, 1);
+    assert.ok(smallBudget.bytes <= MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES);
+  }
+
+  // 2. ~779 KiB 6-screen result on empty canvas -> ok: true, embedSnapshot: false, bytes <= 950 KiB (~733 KiB).
+  const sixScreenArtboards = makeScreenSet(779 * 1024, "site-apply-six");
+  const sixScreenBaseEntry: PromptRun = {
+    id: "run-apply-six",
+    createdAt: "2026-12-08T00:01:00.000Z",
+    prompt: "Six-screen financial operations workspace",
+    siteType: "auto",
+    referenceItemIds: [],
+    siteId: "site-apply-six",
+    label: "6 screens — Six-screen financial operation",
+  };
+  const sixScreenEmptyBudget = preparePromptRunApplyWithBudget({
+    currentState: emptyCanvas,
+    artboards: sixScreenArtboards,
+    artboardsWithBaselines: sixScreenArtboards,
+    basePromptEntry: sixScreenBaseEntry,
+  });
+  assert.equal(sixScreenEmptyBudget.ok, true, "~779 KiB 6-screen result on empty canvas must fit <= 950 KiB");
+  if (sixScreenEmptyBudget.ok) {
+    assert.equal(sixScreenEmptyBudget.embedSnapshot, false, "~779 KiB 6-screen result must omit embedded snapshot");
+    assert.equal("artboards" in (sixScreenEmptyBudget.promptEntry as Record<string, unknown>), false);
+    assert.ok(
+      sixScreenEmptyBudget.bytes <= MAX_CONVEX_CANVAS_APPLY_BYTES,
+      `expected serialized bytes <= 950 KiB, got ${(sixScreenEmptyBudget.bytes / 1024).toFixed(1)} KiB`,
+    );
+  }
+
+  // 3. ~779 KiB 6-screen result on a canvas with one older saved run (~350 KiB) pushing final canvas to ~1.07 MiB -> ok: false.
+  const olderSavedRunArtboards = makeScreenSet(350 * 1024, "site-older-saved").slice(0, 3).map((ab, idx) => ({
+    ...ab,
+    pageTree: makeSizedScreenTree(idx + 20, Math.floor((350 * 1024) / 3)),
+  }));
+  const existingLiveArtboard: ArtboardItem = {
+    ...smallArtboard,
+    id: "ab-existing-live",
+    name: "Existing Live Design",
+  };
+  const canvasWithOlderSavedRun: UnifiedCanvasState = {
+    ...emptyCanvas,
+    items: [existingLiveArtboard],
+    prompt: {
+      ...emptyCanvas.prompt,
+      history: [
+        {
+          id: "run-older-saved",
+          createdAt: "2026-12-07T00:00:00.000Z",
+          prompt: "Older saved workspace",
+          siteType: "auto",
+          referenceItemIds: [],
+          siteId: "site-older-saved",
+          label: "Older saved workspace",
+          artboards: olderSavedRunArtboards.map((ab) => ({
+            breakpoint: ab.breakpoint,
+            name: ab.name,
+            pageTree: structuredClone(ab.pageTree),
+            compiledCode: null,
+          })),
+        },
+      ],
+    },
+  };
+  const sixScreenWithHistoryBudget = preparePromptRunApplyWithBudget({
+    currentState: canvasWithOlderSavedRun,
+    artboards: sixScreenArtboards,
+    artboardsWithBaselines: sixScreenArtboards,
+    basePromptEntry: sixScreenBaseEntry,
+  });
+  assert.equal(
+    sixScreenWithHistoryBudget.ok,
+    false,
+    "~779 KiB 6-screen result + ~350 KiB older saved run (~1.07 MiB) must be rejected before REPLACE_SITE",
+  );
+  if (!sixScreenWithHistoryBudget.ok) {
+    assert.equal(sixScreenWithHistoryBudget.maxBytes, MAX_CONVEX_CANVAS_APPLY_BYTES);
+    assert.ok(
+      sixScreenWithHistoryBudget.bytes > 1024 * 1024,
+      `expected final canvas > 1 MiB (~1.07 MiB), got ${(sixScreenWithHistoryBudget.bytes / (1024 * 1024)).toFixed(2)} MiB`,
+    );
+    assert.match(sixScreenWithHistoryBudget.error, /1 MiB/i);
+    assert.doesNotMatch(sixScreenWithHistoryBudget.error, /credit|quota/i);
+  }
+  // Guarded apply helper mirroring PromptComposerV2: only dispatches REPLACE_SITE when budget.ok.
+  const applyIfWithinBudget = (
+    initialState: UnifiedCanvasState,
+    artboards: ArtboardItem[],
+    basePromptEntry: PromptRun,
+  ) => {
+    const budget = preparePromptRunApplyWithBudget({
+      currentState: initialState,
+      artboards,
+      artboardsWithBaselines: artboards,
+      basePromptEntry,
+    });
+    let nextState = createInitialReducerState(initialState);
+    if (budget.ok) {
+      nextState = canvasReducer(nextState, {
+        type: "REPLACE_SITE",
+        artboards,
+        promptEntry: budget.promptEntry,
+      });
+    }
+    return { budget, nextState };
+  };
+
+  // Guarded apply leaves current canvas untouched when rejected.
+  const { nextState: stateAfterRejectedWithHistory } = applyIfWithinBudget(
+    canvasWithOlderSavedRun,
+    sixScreenArtboards,
+    sixScreenBaseEntry,
+  );
+  assert.deepEqual(
+    stateAfterRejectedWithHistory.items.map((item) => item.id),
+    ["ab-existing-live"],
+    "rejected oversized generation must preserve the current canvas artboards",
+  );
+  assert.deepEqual(
+    stateAfterRejectedWithHistory.prompt.history.map((run) => run.id),
+    ["run-older-saved"],
+    "rejected oversized generation must preserve existing prompt.history without appending a failed run",
+  );
+
+  // 4. ~1.17 MiB 6-screen result on an empty canvas producing ~1.10 MiB -> ok: false.
+  const oversizedSixScreenArtboards = makeScreenSet(Math.floor(1.17 * 1024 * 1024), "site-apply-oversized");
+  const { budget: oversizedBudget, nextState: stateAfterOversizedOnEmpty } = applyIfWithinBudget(
+    emptyCanvas,
+    oversizedSixScreenArtboards,
+    {
+      ...sixScreenBaseEntry,
+      id: "run-apply-oversized",
+      siteId: "site-apply-oversized",
+    },
+  );
+  assert.equal(
+    oversizedBudget.ok,
+    false,
+    "~1.17 MiB 6-screen result producing ~1.10 MiB canvas on empty project must be rejected before REPLACE_SITE",
+  );
+  assert.equal(oversizedBudget.maxBytes, MAX_CONVEX_CANVAS_APPLY_BYTES);
+  assert.ok(
+    oversizedBudget.bytes > 1024 * 1024,
+    `expected final canvas > 1 MiB (~1.10 MiB), got ${(oversizedBudget.bytes / (1024 * 1024)).toFixed(2)} MiB`,
+  );
+  assert.match(oversizedBudget.error, /1 MiB/i);
+  assert.doesNotMatch(oversizedBudget.error, /credit|quota/i);
+  assert.equal(
+    stateAfterOversizedOnEmpty.items.length,
+    0,
+    "rejected oversized generation on empty project must leave canvas empty",
+  );
+  assert.equal(
+    stateAfterOversizedOnEmpty.prompt.history.length,
+    0,
+    "rejected oversized generation on empty project must not append to prompt.history",
+  );
+
+  // 5. Source contract: both screen-set and variant apply paths in PromptComposerV2 check
+  //    applyBudget.ok BEFORE recordSessionRunSnapshot, REPLACE_SITE, and generationResult: "success".
+  const composerSrc = read("app/canvas-v1/components/PromptComposerV2.tsx");
+  const screensIdx = composerSrc.indexOf('if (generationMode === "screens")');
+  assert.ok(screensIdx !== -1, "PromptComposerV2 must contain screen-set apply branch");
+  const screensBranch = composerSrc.slice(screensIdx, composerSrc.indexOf("const safeVariant =", screensIdx));
+  const variantBranch = composerSrc.slice(composerSrc.indexOf("const safeVariant =", screensIdx), composerSrc.indexOf("} catch (err) {", screensIdx));
+
+  for (const [label, segment] of [
+    ["screen-set", screensBranch],
+    ["variant", variantBranch],
+  ] as const) {
+    const budgetIdx = segment.indexOf("preparePromptRunApplyWithBudget(");
+    const guardIdx = segment.indexOf("if (!applyBudget.ok)");
+    const throwIdx = segment.indexOf("throw new Error(applyBudget.error)");
+    const snapshotIdx = segment.indexOf("recordSessionRunSnapshot(");
+    const replaceIdx = segment.indexOf('type: "REPLACE_SITE"');
+    const successIdx = segment.indexOf('"success"');
+
+    assert.ok(budgetIdx !== -1, `${label} branch must call preparePromptRunApplyWithBudget`);
+    assert.ok(guardIdx > budgetIdx, `${label} branch must check !applyBudget.ok after computing budget`);
+    assert.ok(throwIdx > guardIdx, `${label} branch must throw applyBudget.error when over budget`);
+    assert.ok(snapshotIdx > throwIdx, `${label} branch must check budget before recordSessionRunSnapshot`);
+    assert.ok(replaceIdx > throwIdx, `${label} branch must check budget before REPLACE_SITE`);
+    assert.ok(successIdx > replaceIdx, `${label} branch must only report success after REPLACE_SITE`);
+  }
 }
 
 async function testPreviouslySavedPromptRunSnapshotsPreservedAcrossLoadAndSave() {
@@ -3234,9 +3492,10 @@ async function main() {
   await testFullCacheAfterConvexSaveDoesNotOverwriteOnReload();
   await testRevisionNineToTenFullStoragePreservesDraftOnReload();
   testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory();
+  testGenerationRejectsOversizedFinalCanvasBeforeReplaceSite();
   await testPreviouslySavedPromptRunSnapshotsPreservedAcrossLoadAndSave();
   testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId();
-  console.log("proof:convex-canvas-sync passed (23/23)");
+  console.log("proof:convex-canvas-sync passed (24/24)");
 }
 
 main().catch((error) => {

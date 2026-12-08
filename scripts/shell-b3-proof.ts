@@ -868,7 +868,7 @@ function proof5SourceRouteAndDeadCodeHygiene() {
   assert.match(privacyPage, /AI inference via Anthropic, Google, and OpenAI/);
   assert.doesNotMatch(privacyPage, /\brounded-lg\b/);
 
-  const cursorSite = readSource("components/marketing-cursor/cursor-site.tsx");
+  const cursorSite = readSource("components/marketing-split/split-site.tsx");
   assert.match(cursorSite, /href="\/auth\/login"/);
   assert.match(cursorSite, /Sign in/);
 

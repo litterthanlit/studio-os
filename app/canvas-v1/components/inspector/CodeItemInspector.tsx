@@ -128,7 +128,7 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
   };
 
   return (
-    <div className="px-4 pb-4">
+    <div className="px-3 pb-4">
       <InspectorSection label="Surface">
         <InspectorTextInput
           aria-label="Code item name"

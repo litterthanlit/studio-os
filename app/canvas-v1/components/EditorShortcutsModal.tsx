@@ -61,11 +61,11 @@ export function EditorShortcutsModal({ open, onClose }: EditorShortcutsModalProp
     >
       <div
         className={cn(
-          "max-h-[85vh] w-full max-w-md overflow-hidden surface-overlay rounded-dialog"
+          "max-h-[85vh] w-full max-w-md overflow-hidden editor-dialog"
         )}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
+        <div className="flex items-center justify-between px-4 py-3">
           <h2 id="editor-shortcuts-title" className="text-[14px] font-semibold text-[var(--text-primary)]">
             Keyboard shortcuts
           </h2>
@@ -85,7 +85,7 @@ export function EditorShortcutsModal({ open, onClose }: EditorShortcutsModalProp
           <table className="w-full text-left text-[12px]">
             <tbody>
               {ROWS.map((row) => (
-                <tr key={row.keys} className="border-b border-[var(--border-subtle)] last:border-0">
+                <tr key={row.keys} className="last:border-0">
                   <td className="py-2 pr-3 font-mono text-[11px] text-[var(--accent)] whitespace-nowrap">
                     {row.keys}
                   </td>

@@ -139,7 +139,7 @@ export function TasteScalePicks({
 /** What the dots mean; shown once at the top when the selection has any. */
 export function TasteTip() {
   return (
-    <div data-taste-tip className="flex items-center gap-1.5 px-4 pb-1 pt-2 text-[11px] text-[var(--text-muted)]">
+    <div data-taste-tip className="flex items-center gap-1.5 px-3 pb-1 pt-2 text-[11px] text-[var(--text-muted)]">
       <span className="h-[5px] w-[5px] shrink-0 rounded-full bg-[var(--accent)]" aria-hidden />
       <span>Dots and tokens mark values from your taste profile. Hover one to see the source.</span>
     </div>

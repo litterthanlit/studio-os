@@ -176,11 +176,11 @@ export function TokenBindPopover({
               width: POPOVER_WIDTH,
               maxHeight: `calc(100vh - ${VIEWPORT_PADDING * 2}px)`,
             }}
-            className="z-[100] overflow-y-auto surface-float rounded-panel p-2 text-[var(--text-primary)]"
+            className="z-[100] overflow-y-auto editor-dialog p-2 text-[var(--text-primary)]"
             onMouseDown={(event) => event.stopPropagation()}
           >
             <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
-              <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--text-muted)]">
+              <span className="text-[12px] text-[var(--text-muted)]">
                 {label} tokens
               </span>
               {boundToken && (
@@ -191,7 +191,7 @@ export function TokenBindPopover({
                     setOpen(false);
                     triggerRef.current?.focus({ preventScroll: true });
                   }}
-                  className="cursor-pointer font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+                  className="cursor-pointer text-[12px] text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
                 >
                   Detach
                 </button>

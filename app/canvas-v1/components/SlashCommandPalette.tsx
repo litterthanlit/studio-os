@@ -150,7 +150,7 @@ export function SlashCommandPalette({
         left: pos.left,
         zIndex: 50,
       }}
-      className="min-w-[232px] max-w-[280px] overflow-hidden surface-overlay rounded-dialog"
+      className="min-w-[232px] max-w-[280px] overflow-hidden editor-menu"
     >
       {/* Search input */}
       <input
@@ -162,7 +162,7 @@ export function SlashCommandPalette({
           setQuery(val.startsWith("/") ? val.slice(1) : val);
         }}
         onKeyDown={handleKeyDown}
-        className="h-8 w-full border-b border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+        className="h-8 w-full bg-[var(--inspector-control-bg)] px-2.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
         placeholder="/section name..."
       />
 
@@ -196,7 +196,7 @@ export function SlashCommandPalette({
       </div>
 
       {/* Separator + footer actions */}
-      <div className="border-t border-[var(--border-subtle)] p-1">
+      <div className="p-1">
         {/* Browse All */}
         <button
           type="button"

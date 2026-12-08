@@ -353,7 +353,7 @@ const noActiveArtboardId = {
 };
 
 // Mirrors designTokens.radius in lib/design/tokens.ts; proof:repo-invariants fails if they drift.
-export const TOKEN_RADII_PX = [2, 4, 6, 10, 12, 16, 20];
+export const TOKEN_RADII_PX = [2, 4, 6, 8, 10, 12, 16, 20, 999];
 
 const TOKEN_HINT = "(lib/design/tokens.ts)";
 const CLASS_START = String.raw`(?:^|[\s"'\`])`;
@@ -428,7 +428,7 @@ const noOffScaleRadius = {
   meta: {
     type: "suggestion",
     docs: {
-      description: "Arbitrary rounded-[Npx] radii must be on the token scale (2, 4, 6, 10, 12)",
+      description: "Arbitrary rounded-[Npx] radii must be on the token scale (2, 4, 6, 8, 10, 12, 16, 20, 999)",
     },
     schema: [],
   },
@@ -439,7 +439,7 @@ const noOffScaleRadius = {
         if (TOKEN_RADII_PX.includes(Number(match[1]))) continue;
         context.report({
           node,
-          message: `rounded-[${match[1]}px] is off the radius scale. Use rounded-sm (2px), rounded-md (4px), rounded-[6px], rounded-panel (10px) or rounded-dialog (12px) ${TOKEN_HINT}.`,
+          message: `rounded-[${match[1]}px] is off the radius scale. Use rounded-sm (2px), rounded-md (4px), rounded-[6px], rounded-[8px], rounded-panel (10px), rounded-dialog (12px), rounded-card (16px), rounded-sheet (20px) or rounded-full ${TOKEN_HINT}.`,
         });
       }
     });

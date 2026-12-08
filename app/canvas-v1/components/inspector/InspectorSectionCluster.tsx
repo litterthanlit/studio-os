@@ -9,7 +9,6 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 export function InspectorSectionCluster({
-  isFirst,
   ariaLabel,
   children,
 }: {
@@ -24,7 +23,6 @@ export function InspectorSectionCluster({
       aria-label={ariaLabel}
       className={cn(
         "space-y-0",
-        !isFirst && "border-t border-[var(--border-subtle)] dark:border-[#2A2A2A]",
       )}
     >
       {children}

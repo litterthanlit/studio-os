@@ -18,13 +18,13 @@ export function InspectorCollapsible({
   const [isOpen, setIsOpen] = React.useState(defaultOpen);
 
   return (
-    <div className="border-b border-[var(--inspector-border)] mb-0.5">
+    <div className="editor-group mx-1.5 mb-1.5">
       <button
         type="button"
-        className="w-full flex items-center justify-between px-4 py-2.5 hover:bg-[var(--inspector-surface-hover)] transition-colors cursor-pointer"
+        className="w-full flex items-center justify-between px-3 py-2.5 hover:bg-[var(--ed-field)] rounded-[10px] transition-colors cursor-pointer"
         onClick={() => setIsOpen(!isOpen)}
       >
-        <span className="text-[10px] font-mono font-medium uppercase tracking-[1px] text-[var(--text-muted)]">
+        <span className="text-[13px] font-medium text-[var(--ed-text-secondary)]">
           {label}
         </span>
         <ChevronDown
@@ -36,7 +36,7 @@ export function InspectorCollapsible({
         />
       </button>
       {isOpen && (
-        <div className="px-4 py-2 pb-3 space-y-2">
+        <div className="px-3 py-2 pb-3 space-y-2">
           {children}
         </div>
       )}

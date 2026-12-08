@@ -449,6 +449,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const bodyStyle = React.useMemo<React.CSSProperties>(
     () => ({
       background: warmBg ? "#F5F5F4" : "#FFFFFF",
+      borderRadius: 2,
       boxShadow: isDragging
         ? "var(--float-shadow)"
         : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 12px 32px rgba(0,0,0,0.08))",
@@ -557,7 +558,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
         >
           <span
             className={cn(
-              "truncate text-[11px] font-medium leading-none tracking-[-0.005em] transition-colors",
+              "truncate text-[12px] leading-none transition-colors",
               isSelected || isActiveArtboard
                 ? "text-[var(--accent-text)]"
                 : "text-[var(--text-secondary)]"
@@ -565,7 +566,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
           >
             {artboardName}
           </span>
-          <span className="shrink-0 font-mono text-[10px] tabular-nums leading-none text-[var(--text-muted)]">
+          <span className="shrink-0 text-[12px] tabular-nums leading-none text-[var(--text-muted)]">
             {breakpointWidth} × {breakpointHeight}
           </span>
           {hasReplayableMotion && (

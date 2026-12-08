@@ -1350,9 +1350,9 @@ export function PromptComposerV2({
   );
 
   const agentQueuePanel = isAgentMode ? (
-    <div className="border-t border-[var(--border-subtle)] bg-[var(--sidebar-bg)] px-3 py-2">
+    <div className="bg-[var(--sidebar-bg)] px-3 py-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+        <span className="text-[12px] text-[var(--text-muted)]">
           Agent queue · {openAgentDirections.length} open
         </span>
         {resolvedAgentDirections.length > 0 && (
@@ -1493,7 +1493,7 @@ export function PromptComposerV2({
                 {direction.agentNote && (
                   <div className="mt-1.5 border-l-2 border-[var(--accent)] pl-2 text-[11px] leading-snug text-[var(--text-secondary)]">
                     {direction.actorLabel ? (
-                      <span className="mr-1 font-mono text-[9.5px] uppercase text-[var(--accent-text)]">
+                      <span className="mr-1 text-[12px] text-[var(--accent-text)]">
                         {direction.actorLabel}:
                       </span>
                     ) : null}
@@ -1584,7 +1584,7 @@ export function PromptComposerV2({
 
       {/* Top 32px context strip (non-floating mode only) */}
       {!compactFloating && (
-        <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2.5">
+        <div className="flex h-8 shrink-0 items-center justify-between gap-2 bg-[var(--inspector-surface)] px-2.5">
           <div className="flex min-w-0 items-center gap-2">
             {drawerViewToggle}
             {!isBrainstormView && directionTargetToggle}
@@ -1652,7 +1652,7 @@ export function PromptComposerV2({
       {compactFloating ? (
         <>
           {/* Compact header bar: Direction | Brainstorm + Engine | Agent + status + close */}
-          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3">
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
             <div className="flex min-w-0 items-center gap-1.5">
               {drawerViewToggle}
               {!isBrainstormView && directionTargetToggle}
@@ -1738,7 +1738,7 @@ export function PromptComposerV2({
 
           {/* Optional contextual banner ONLY when selectedSection is active in Engine mode */}
           {!isAgentMode && selectedSection && (
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-t border-[var(--border-subtle)] bg-[var(--accent-subtle)] px-3 py-1.5">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 bg-[var(--accent-subtle)] px-3 py-1.5">
               <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--accent-text)]">
                 <RefreshCw size={11} strokeWidth={1.6} className="shrink-0" />
                 <span className="truncate">Section · {selectedSection.name}</span>
@@ -1763,7 +1763,7 @@ export function PromptComposerV2({
           )}
 
           {/* Single unified compact bottom toolbar */}
-          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-2.5">
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2.5">
             {isAgentMode ? (
               <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
                 <span>{designServerBacked ? "Read via MCP or copy brief" : "Copy brief to share from this device"}</span>
@@ -1870,7 +1870,7 @@ export function PromptComposerV2({
         <>
           {/* Section regeneration bar (when a root-level section is selected in Engine mode) */}
           {!isAgentMode && selectedSection && (
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--accent-subtle)] px-2.5 py-1.5">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 bg-[var(--accent-subtle)] px-2.5 py-1.5">
               <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--accent-text)]">
                 <RefreshCw size={11} strokeWidth={1.6} className="shrink-0" />
                 <span className="truncate">Section · {selectedSection.name}</span>
@@ -1975,8 +1975,8 @@ export function PromptComposerV2({
         <div
           className={
             compactFloating
-              ? "max-h-[340px] overflow-y-auto border-t border-[var(--border-subtle)] bg-[var(--sidebar-bg)]"
-              : "min-h-0 flex-1 overflow-y-auto border-t border-[var(--border-subtle)] bg-[var(--sidebar-bg)]"
+              ? "max-h-[340px] overflow-y-auto bg-[var(--sidebar-bg)]"
+              : "min-h-0 flex-1 overflow-y-auto bg-[var(--sidebar-bg)]"
           }
         >
           {hasTasteOrRefs ? (
@@ -1994,7 +1994,7 @@ export function PromptComposerV2({
               )}
               {convexProjectId && <TasteMemoryPanel convexProjectId={convexProjectId} />}
 
-              <div className="border-t border-[var(--border-subtle)]">
+              <div className="">
                 <TasteCard
                   tasteProfile={tasteProfile}
                   fidelityMode={fidelityMode}
@@ -2008,7 +2008,7 @@ export function PromptComposerV2({
               </div>
 
               {referenceItems.length > 0 && (
-                <div className="border-t border-[var(--border-subtle)]">
+                <div className="">
                   <ReferenceRail references={referenceItems} />
                 </div>
               )}
@@ -2026,8 +2026,8 @@ export function PromptComposerV2({
           )}
 
           {/* Output site type */}
-          <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-2.5 py-2">
-            <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+          <div className="flex items-center justify-between gap-2 px-2.5 py-2">
+            <span className="text-[12px] text-[var(--text-muted)]">
               Site type
             </span>
             <select
@@ -2044,8 +2044,8 @@ export function PromptComposerV2({
 
           {/* Prompt history */}
           {prompt.history.length > 0 && (
-            <div className="border-t border-[var(--border-subtle)] p-2">
-              <div className="mb-1 px-1 font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            <div className="p-2">
+              <div className="mb-1 px-1 text-[12px] text-[var(--text-muted)]">
                 Recent runs
               </div>
               <div className="space-y-0.5">

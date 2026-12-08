@@ -52,7 +52,7 @@ export function SketchSubBar({
       data-sketch-subbar="true"
       role="toolbar"
       aria-label="Sketch options"
-      className="absolute bottom-[70px] left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-1.5 surface-float rounded-panel px-1.5"
+      className="absolute bottom-[70px] left-1/2 z-30 flex h-9 -translate-x-1/2 items-center gap-1.5 editor-menu px-1.5"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >

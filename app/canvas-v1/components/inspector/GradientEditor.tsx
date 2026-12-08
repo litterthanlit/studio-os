@@ -425,7 +425,7 @@ export function GradientEditor({
         <button
           type="button"
           onClick={addStop}
-          className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent-text)] transition-colors self-start cursor-pointer"
+          className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors self-start cursor-pointer"
         >
           + Add stop
         </button>

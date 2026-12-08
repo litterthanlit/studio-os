@@ -185,7 +185,7 @@ export function InspectorGlyphField({
       aria-disabled={disabled || undefined}
       title={disabled ? disabledReason ?? FORBIDDEN_FIELD_TITLE : title}
       className={cn(
-        "flex h-7 min-w-0 items-center gap-1.5 rounded-[6px] border border-transparent bg-[var(--inspector-control-bg)] pl-[6px] pr-[6px] transition-colors",
+        "flex h-7 min-w-0 items-center gap-1.5 rounded-[4px] border border-transparent bg-[var(--inspector-control-bg)] pl-[6px] pr-[6px] transition-colors",
         "hover:border-[var(--inspector-control-border)] focus-within:border-[var(--accent-light)] focus-within:ring-2 focus-within:ring-[var(--accent-light)]/40 focus-within:hover:border-[var(--accent-light)]",
         disabled && "cursor-not-allowed opacity-50 hover:border-transparent",
         className
@@ -504,7 +504,7 @@ export function InspectorIconButton({
         onClick();
       }}
       className={cn(
-        "flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[6px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed disabled:opacity-50",
         pressed
           ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
           : "text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]",

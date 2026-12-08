@@ -43,7 +43,7 @@ export function IntentSliders({ tasteProfile, appOutput, baselineKey, disabled, 
   const panelId = React.useId();
 
   return (
-    <section aria-label="Intent sliders" className="border-b border-[var(--inspector-border)]">
+    <section aria-label="Intent sliders" className="">
       <button
         type="button"
         aria-expanded={open}
@@ -53,7 +53,7 @@ export function IntentSliders({ tasteProfile, appOutput, baselineKey, disabled, 
       >
         <span className="mono-kicker">Intent</span>
         <span className="flex items-center gap-2">
-          {delta && <span className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--accent-text)]">changed</span>}
+          {delta && <span className="text-[12px] text-[var(--accent-text)]">changed</span>}
           <ChevronDown
             size={14}
             strokeWidth={1.6}

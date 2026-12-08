@@ -464,7 +464,7 @@ export function ClaudePanel({
     <aside
       aria-label="Claude"
       {...STUDIO_INSPECTOR_ROOT_PROPS}
-      className="editor-claude-panel absolute top-[68px] right-3 bottom-3 z-20 flex w-[364px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-panel border border-[var(--dock-border)] bg-[var(--inspector-bg)]"
+      className="editor-claude-panel absolute top-[68px] right-3 bottom-3 z-20 flex w-[364px] max-w-[calc(100vw-24px)] flex-col overflow-hidden editor-panel"
       style={{ boxShadow: "var(--island-shadow)" }}
     >
       {/* Header */}

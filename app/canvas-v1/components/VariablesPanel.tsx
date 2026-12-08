@@ -535,7 +535,7 @@ export function VariablesPanel({ projectId }: VariablesPanelProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Sticky controls header: Mode switcher + Sync taste / + Add */}
-      <div className="shrink-0 space-y-2 border-b border-[var(--inspector-border)] p-2">
+      <div className="shrink-0 space-y-2 p-2">
         <div
           className="grid gap-[2px] rounded-[6px] bg-[var(--inspector-control-bg)] p-[2px]"
           style={{
@@ -716,7 +716,7 @@ export function VariablesPanel({ projectId }: VariablesPanelProps) {
             return (
               <section key={section.scope} aria-label={section.title}>
                 <div className="mb-1 flex items-center justify-between px-1">
-                  <h3 className="mono-kicker font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                  <h3 className="mono-kicker text-[12px] text-[var(--text-muted)]">
                     {section.title}
                   </h3>
                   <span className="font-mono text-[10px] tabular-nums text-[var(--text-muted)]">

@@ -275,7 +275,7 @@ export function InlineRichTextToolbar({
     >
       {/* Primary formatting bar */}
       <div
-        className="h-9 px-1.5 flex items-center gap-0.5 surface-float rounded-panel"
+        className="h-9 px-1.5 flex items-center gap-0.5 editor-menu"
       >
         {MARK_BUTTONS.map(({ key, label, title, Icon }) => {
           const active = activeMarks[key];
@@ -368,7 +368,7 @@ export function InlineRichTextToolbar({
       {/* Color swatch & custom hex sub-popover */}
       {effectiveSubPopover === "color" && (
         <div
-          className="mt-1.5 flex flex-col gap-2 surface-float rounded-panel p-2"
+          className="mt-1.5 flex flex-col gap-2 editor-menu p-2"
         >
           <div className="flex items-center gap-1.5">
             {COLOR_SWATCHES.map(({ hex, label }) => {
@@ -453,7 +453,7 @@ export function InlineRichTextToolbar({
       {/* Inline link URL sub-popover */}
       {effectiveSubPopover === "link" && (
         <div
-          className="mt-1.5 flex flex-col gap-1 surface-float rounded-panel p-2"
+          className="mt-1.5 flex flex-col gap-1 editor-menu p-2"
         >
           <div className="flex items-center gap-1.5">
             <input

@@ -209,7 +209,7 @@ export function PenModeBar({
       onMouseDown={stopAll}
       onClick={stopAll}
       onDoubleClick={stopAll}
-      className="absolute bottom-[70px] left-1/2 z-30 flex -translate-x-1/2 flex-col surface-float rounded-panel text-[var(--text-primary)] select-none"
+      className="absolute bottom-[70px] left-1/2 z-30 flex -translate-x-1/2 flex-col editor-menu text-[var(--text-primary)] select-none"
     >
       {/* Primary mode + toggle + done row */}
       <div className="flex items-center gap-1 px-1.5 py-1">

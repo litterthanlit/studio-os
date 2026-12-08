@@ -127,7 +127,7 @@ export function TasteCard({
 
       <div className="mb-2 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2.5 py-2">
         <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+          <span className="text-[12px] text-[var(--text-muted)]">
             Taste brief
           </span>
           <span className="font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
@@ -238,7 +238,7 @@ export function TasteCard({
 function TasteBriefTrait({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-1">
-      <div className="font-mono text-[9px] uppercase tracking-[0.08em] text-[var(--text-muted)]">
+      <div className="text-[12px] text-[var(--text-muted)]">
         {label}
       </div>
       <div className="truncate text-[10.5px] text-[var(--text-primary)]" title={value}>

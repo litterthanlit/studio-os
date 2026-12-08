@@ -73,7 +73,7 @@ function LogoMark({ size = 16 }: { size?: number }) {
  * screens so the dialog stays inside the viewport.
  */
 const RAIL_POPOVER_CLASS =
-  "absolute right-0 top-full z-50 mt-[10px] max-h-[calc(100dvh-74px)] w-[268px] max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain surface-float rounded-panel text-[12px] max-[374px]:max-h-[calc(100dvh-120px)] sm:mt-4";
+  "absolute right-0 top-full z-50 mt-[10px] max-h-[calc(100dvh-74px)] w-[268px] max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain editor-dialog text-[13px] max-[374px]:max-h-[calc(100dvh-120px)] sm:mt-4";
 /**
  * The dialog itself takes focus on open (so Escape and Tab start inside it). That focus is
  * programmatic, so the container draws no ring; the controls inside keep theirs. Inline because
@@ -138,10 +138,10 @@ function RailButton({
       aria-label={title}
       aria-pressed={active}
       className={cn(
-        "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border-none transition-colors duration-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60",
+        "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border-none transition-colors duration-100",
         active
-          ? "bg-[var(--dock-well-bg)] text-[var(--text-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-          : "bg-transparent text-[var(--text-primary)]/80 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]",
+          ? "bg-[var(--ed-group)] text-[var(--ed-text)]"
+          : "bg-transparent text-[var(--ed-icon)] hover:bg-[var(--ed-group)] hover:text-[var(--ed-text)]",
         className
       )}
     >
@@ -167,20 +167,20 @@ function ZoomMenuItem({
       role="menuitem"
       onClick={onSelect}
       className={cn(
-        "flex h-7 w-full cursor-pointer items-center justify-between gap-4 rounded-[6px] px-2.5 text-left text-[12px] transition-colors",
+        "flex h-8 w-full cursor-pointer items-center justify-between gap-4 rounded-[4px] px-2.5 text-left text-[13px] transition-colors",
         active
-          ? "bg-[var(--accent-subtle)] font-medium text-[var(--accent-text)]"
-          : "text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+          ? "bg-[var(--ed-group)] font-medium text-[var(--ed-text)]"
+          : "text-[var(--text-primary)] hover:bg-[var(--ed-group)]"
       )}
     >
       <span className="flex items-center gap-1.5">
         <span className="flex w-3 shrink-0 items-center justify-center" aria-hidden="true">
-          {active && <Check size={11} strokeWidth={2} className="text-[var(--accent-text)]" />}
+          {active && <Check size={11} strokeWidth={2} className="text-[var(--ed-text)]" />}
         </span>
         <span>{label}</span>
       </span>
       {shortcut && (
-        <span className="shrink-0 font-mono text-[10.5px] tracking-[0.02em] text-[var(--text-muted)]">
+        <span className="shrink-0 text-[12px] text-[var(--text-muted)]">
           {shortcut}
         </span>
       )}
@@ -470,14 +470,12 @@ export function MiniRail({
     <header className="pointer-events-none absolute inset-x-2 top-3 z-30 flex items-center justify-between gap-1.5 max-[374px]:flex-col max-[374px]:items-stretch sm:inset-x-3 sm:gap-2">
       {/* Left Floating Pill: Mark + Project + Rail toggles + Insert */}
       <div className="pointer-events-none flex flex-1 items-center justify-start sm:min-w-0">
-        <div
-          className="pointer-events-auto flex h-11 max-w-full items-center gap-1 surface-float rounded-panel p-1.5"
-        >
+        <div className="pointer-events-auto flex h-9 max-w-full items-center gap-2">
           {hideHomeLink ? (
             <span
               title="Studio OS"
               aria-label="Studio OS"
-              className="flex size-8 shrink-0 items-center justify-center rounded-[6px]"
+              className="flex size-9 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ed-panel)] shadow-[var(--ed-shadow-row)]"
             >
               <LogoMark size={16} />
             </span>
@@ -486,14 +484,14 @@ export function MiniRail({
               href="/home"
               title="Back to projects"
               aria-label="Studio OS Home"
-              className="flex size-8 shrink-0 items-center justify-center rounded-[6px] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60"
+              className="flex size-9 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ed-panel)] shadow-[var(--ed-shadow-row)] transition-colors hover:bg-[var(--ed-group)]"
             >
               <LogoMark size={16} />
             </Link>
           )}
 
           <span
-            className="hidden max-w-[164px] truncate px-1.5 text-[12.5px] font-medium tracking-[-0.01em] text-[var(--text-primary)] sm:inline"
+            className="hidden max-w-[200px] truncate px-1 text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)] sm:inline"
             title={projectName}
           >
             {projectName}
@@ -501,12 +499,7 @@ export function MiniRail({
 
           {linkedProject ? <RepoSyncChip project={linkedProject} /> : null}
 
-          <div
-            className="mx-1 -my-1.5 hidden w-px shrink-0 self-stretch bg-[var(--dock-border)] sm:block"
-            aria-hidden="true"
-          />
-
-          <div className="flex flex-row items-center gap-0.5">
+          <div className="editor-chip flex h-8 flex-row items-center gap-0.5 p-[2px]">
             <RailButton
               active={layersVisible}
               onClick={onToggleLayers}
@@ -528,15 +521,13 @@ export function MiniRail({
 
       {/* Right Floating Pill: Breakpoint (when artboards exist) + Zoom + Connect agent + Export + Theme + Shortcuts. Top-center stays empty. */}
       <div className="pointer-events-none flex flex-1 shrink-0 items-center justify-end">
-        <div
-          className="pointer-events-auto relative flex h-11 items-center gap-1 surface-float rounded-panel p-1.5"
-        >
+        <div className="pointer-events-auto relative flex h-9 items-center gap-2">
           {hasArtboards && onBreakpointChange && (
             <>
               <div
                 role="group"
                 aria-label="Viewport breakpoint"
-                className="flex h-8 shrink-0 items-center gap-[2px] rounded-[6px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] p-[2px]"
+                className="editor-chip flex h-8 shrink-0 items-center gap-[2px] p-[3px]"
               >
                 <button
                   type="button"
@@ -545,10 +536,10 @@ export function MiniRail({
                   aria-pressed={activeBreakpoint === "desktop"}
                   onClick={() => onBreakpointChange("desktop")}
                   className={cn(
-                    "flex h-[26px] w-7 cursor-pointer items-center justify-center rounded-[4px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60",
+                    "flex h-[26px] w-7 cursor-pointer items-center justify-center rounded-[6px] transition-colors",
                     activeBreakpoint === "desktop"
-                      ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.18)]"
-                      : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      ? "bg-[var(--ed-group)] text-[var(--ed-text)]"
+                      : "bg-transparent text-[var(--ed-icon)] hover:text-[var(--ed-text)]"
                   )}
                 >
                   <IconDesktopDevice size={14} strokeWidth={1.15} />
@@ -560,19 +551,15 @@ export function MiniRail({
                   aria-pressed={activeBreakpoint === "mobile"}
                   onClick={() => onBreakpointChange("mobile")}
                   className={cn(
-                    "flex h-[26px] w-7 cursor-pointer items-center justify-center rounded-[4px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60",
+                    "flex h-[26px] w-7 cursor-pointer items-center justify-center rounded-[6px] transition-colors",
                     activeBreakpoint === "mobile"
-                      ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.18)]"
-                      : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      ? "bg-[var(--ed-group)] text-[var(--ed-text)]"
+                      : "bg-transparent text-[var(--ed-icon)] hover:text-[var(--ed-text)]"
                   )}
                 >
                   <IconMobileDevice size={14} strokeWidth={1.15} />
                 </button>
               </div>
-              <div
-                className="mx-1 -my-1.5 w-px shrink-0 self-stretch bg-[var(--dock-border)]"
-                aria-hidden="true"
-              />
             </>
           )}
 
@@ -601,10 +588,10 @@ export function MiniRail({
               aria-haspopup="menu"
               aria-expanded={zoomMenuOpen}
               className={cn(
-                "flex h-8 min-w-[52px] cursor-pointer items-center justify-center gap-1 rounded-[6px] px-2.5 font-mono text-[12px] tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60 sm:min-w-[60px]",
+                "editor-chip flex h-8 min-w-[52px] cursor-pointer items-center justify-center gap-1 px-3 text-[13px] tabular-nums sm:min-w-[60px]",
                 zoomMenuOpen
-                  ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
-                  : "text-[var(--text-primary)]/90 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                  ? "bg-[var(--ed-group)] text-[var(--text-primary)]"
+                  : "text-[var(--text-primary)] hover:bg-[var(--ed-group)]"
               )}
             >
               <span>{zoomPercent}</span>
@@ -624,7 +611,7 @@ export function MiniRail({
                 role="menu"
                 aria-label="Zoom options"
                 data-studio-context-menu-open="true"
-                className="absolute right-0 top-full z-50 mt-2 w-[184px] surface-overlay rounded-dialog p-1.5"
+                className="editor-menu absolute right-0 top-full z-50 mt-2 w-[196px] p-1.5"
               >
                 <ZoomMenuItem
                   label="Zoom in"
@@ -686,11 +673,6 @@ export function MiniRail({
             )}
           </div>
 
-          <div
-            className="mx-1 -my-1.5 hidden w-px shrink-0 self-stretch bg-[var(--dock-border)] sm:block"
-            aria-hidden="true"
-          />
-
           {/* Connect agent: a secondary action, so it sits beside Export instead of top-center. */}
           {!hideAgentConnect && (
             <div className="sm:relative">
@@ -711,23 +693,23 @@ export function MiniRail({
                 aria-haspopup="dialog"
                 aria-expanded={agentOpen}
                 className={cn(
-                  "flex h-8 max-w-[180px] cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 text-[12px] font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60",
+                  "editor-chip flex h-8 max-w-[180px] cursor-pointer items-center gap-1.5 px-3 text-[13px]",
                   agentOpen
-                    ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
-                    : "bg-transparent text-[var(--text-primary)]/90 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                    ? "bg-[var(--ed-group)] text-[var(--text-primary)]"
+                    : "text-[var(--text-primary)] hover:bg-[var(--ed-group)]"
                 )}
               >
                 {agentPresence ? (
                   <>
                     <span
-                      className="size-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+                      className="size-1.5 shrink-0 rounded-full bg-[var(--ed-text)]"
                       style={{ animation: "studio-breathe 2.4s ease-in-out infinite" }}
                       aria-hidden="true"
                     />
                     <span className="hidden truncate text-[var(--text-primary)] md:inline">
                       {agentLabel}
                     </span>
-                    <span className="hidden shrink-0 font-mono text-[10px] font-normal text-[var(--text-muted)] lg:inline">
+                    <span className="hidden shrink-0 text-[12px] font-normal text-[var(--text-muted)] lg:inline">
                       {agentSubLabel}
                     </span>
                   </>
@@ -790,10 +772,8 @@ export function MiniRail({
               aria-haspopup="dialog"
               aria-expanded={exportOpen}
               className={cn(
-                "flex h-8 cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60",
-                exportOpen
-                  ? "bg-[var(--accent)] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
-                  : "bg-[var(--dock-well-bg)] text-[var(--text-primary)]/90 hover:bg-[var(--dock-well-hover)] hover:text-[var(--text-primary)]"
+                "editor-ink-button flex h-9 cursor-pointer items-center gap-1.5 px-4 text-[13px] font-medium transition-opacity",
+                exportOpen && "opacity-90"
               )}
             >
               <IconExport size={15} strokeWidth={1.15} />
@@ -824,16 +804,16 @@ export function MiniRail({
               aria-label="Claude"
               aria-pressed={claudeVisible}
               className={cn(
-                "flex h-8 cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60",
+                "editor-chip flex h-8 cursor-pointer items-center gap-1.5 px-3 text-[13px] transition-colors",
                 claudeVisible
-                  ? "bg-[var(--accent)] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
-                  : "bg-transparent text-[var(--text-primary)]/90 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]",
+                  ? "bg-[var(--ed-group)] text-[var(--ed-text)]"
+                  : "text-[var(--text-primary)] hover:bg-[var(--ed-group)]",
               )}
             >
               <span
                 className={cn(
                   "size-1.5 shrink-0 rounded-full",
-                  claudeVisible ? "bg-white" : "bg-[var(--accent)]",
+                  claudeVisible ? "bg-[var(--ed-text)]" : "bg-[var(--ed-icon)]",
                 )}
                 aria-hidden="true"
               />
@@ -841,18 +821,11 @@ export function MiniRail({
             </button>
           )}
 
-          {(onCycleEditorTheme || onOpenShortcuts) && (
-            <div
-              className="mx-1 -my-1.5 hidden w-px shrink-0 self-stretch bg-[var(--dock-border)] sm:block"
-              aria-hidden="true"
-            />
-          )}
-
           {onCycleEditorTheme && (
             <RailButton
               onClick={onCycleEditorTheme}
               title={`Theme: ${editorThemePreference} (click to cycle)`}
-              className="hidden sm:flex"
+              className="editor-chip hidden size-8 !rounded-full sm:flex"
             >
               <ThemeIcon size={16} strokeWidth={1.15} />
             </RailButton>
@@ -862,7 +835,7 @@ export function MiniRail({
             <RailButton
               onClick={onOpenShortcuts}
               title="Keyboard shortcuts (?)"
-              className="hidden sm:flex"
+              className="editor-chip hidden size-8 !rounded-full sm:flex"
             >
               <IconHelp size={16} strokeWidth={1.15} />
             </RailButton>

@@ -19,7 +19,7 @@ export const VariantCarousel = React.memo(function VariantCarousel({ itemId }: V
 
   return (
     <div
-      className="z-10 flex items-center gap-1 surface-float rounded-panel p-1 whitespace-nowrap"
+      className="z-10 flex items-center gap-1 editor-menu p-1 whitespace-nowrap"
       style={{
         position: "absolute",
         bottom: "100%",

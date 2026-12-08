@@ -503,10 +503,10 @@ export function MultiSelectActionBar() {
       : "";
 
   return (
-    <div className="border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)]">
+    <div className="bg-[var(--inspector-bg)]">
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-1.5">
-        <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+        <span className="text-[12px] text-[var(--text-muted)]">
           {isMultiNodeMode
             ? `${normalizedNodeIds.length} nodes selected`
             : `${selectedItems.length} items selected`}

@@ -183,7 +183,7 @@ export function InspectorLayerRow({
       aria-disabled={disabled || undefined}
       title={disabled ? FORBIDDEN_FIELD_TITLE : undefined}
       className={cn(
-        "relative flex h-7 min-w-0 items-center gap-1.5 rounded-[6px] border border-transparent bg-[var(--inspector-control-bg)] pl-[6px] pr-[6px] transition-colors",
+        "relative flex h-7 min-w-0 items-center gap-1.5 rounded-[4px] border border-transparent bg-[var(--inspector-control-bg)] pl-[6px] pr-[6px] transition-colors",
         "hover:border-[var(--inspector-control-border)] focus-within:border-[var(--accent-light)] focus-within:ring-2 focus-within:ring-[var(--accent-light)]/40 focus-within:hover:border-[var(--accent-light)]",
         disabled && "cursor-not-allowed opacity-50 hover:border-transparent"
       )}
@@ -328,7 +328,7 @@ export function InspectorLayerRow({
                 e.currentTarget.blur();
               }
             }}
-            className="h-full min-w-[46px] flex-1 border-0 bg-transparent p-0 font-mono text-[11px] uppercase tabular-nums text-[var(--inspector-control-text)] placeholder:normal-case placeholder:text-[var(--text-placeholder)] outline-none"
+            className="h-full min-w-[46px] flex-1 border-0 bg-transparent p-0 font-mono text-[12px] uppercase tabular-nums text-[var(--inspector-control-text)] placeholder:normal-case placeholder:text-[var(--text-placeholder)] outline-none"
           />
           {taste && tasteId && <TasteBadge taste={taste} id={tasteId} />}
           <span className="flex w-[38px] shrink-0 items-center justify-end gap-px">

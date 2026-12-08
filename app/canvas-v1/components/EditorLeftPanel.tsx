@@ -139,7 +139,7 @@ function SourcesTab({
                     <div
                       className={cn(
                         "mt-0.5 truncate font-mono text-[10.5px] tabular-nums",
-                        isPrimary ? "text-[var(--accent-text)]" : "text-[var(--text-muted)]"
+                        isPrimary ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"
                       )}
                     >
                       {isPrimary ? "2x · Primary" : isMuted ? "Muted" : "1x · Active"}
@@ -158,7 +158,7 @@ function SourcesTab({
                       className={cn(
                         "flex size-[22px] cursor-pointer items-center justify-center rounded-[4px] transition-colors",
                         isPrimary
-                          ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                          ? "bg-[var(--ed-group)] text-[var(--text-primary)]"
                           : "text-[var(--text-muted)] opacity-55 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
                       )}
                     >
@@ -275,7 +275,7 @@ export function EditorLeftPanel({
 
   return (
     <aside
-      className="editor-left-panel absolute top-[68px] left-3 bottom-3 z-20 flex flex-col overflow-hidden surface-float rounded-panel"
+      className="editor-left-panel editor-panel absolute top-[68px] left-3 bottom-3 z-20 flex flex-col overflow-hidden"
       style={{ width: panelWidth }}
     >
       <input
@@ -288,9 +288,9 @@ export function EditorLeftPanel({
       />
 
       {/* Single crisp header row: recessed segmented tabs (Layers | Sources | Tokens) + Add (when on Sources) */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-1 border-b border-[var(--border-subtle)] px-2">
+      <div className="flex shrink-0 items-center justify-between gap-1 px-1.5 pb-1 pt-1.5">
         <div
-          className="flex min-w-0 flex-1 items-center gap-[2px] rounded-[6px] bg-[var(--inspector-control-bg)] p-[2px]"
+          className="flex min-w-0 flex-1 items-center gap-[2px] rounded-[10px] bg-[var(--ed-group)] p-1"
           role="tablist"
           aria-label="Left sidebar"
         >
@@ -310,15 +310,15 @@ export function EditorLeftPanel({
                 aria-selected={isActive}
                 onClick={() => onTabChange(tab.id)}
                 className={cn(
-                  "flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-[4px] px-1.5 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
+                  "flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-[4px] px-1.5 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
                   isActive
-                    ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.16)]"
+                    ? "bg-[var(--ed-field)] text-[var(--ed-text)] shadow-[var(--ed-shadow-row)]"
                     : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 )}
               >
                 <span className="truncate">{tab.label}</span>
                 {tab.count !== null && (
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums opacity-80">
+                  <span className="shrink-0 text-[12px] tabular-nums opacity-80">
                     {tab.count}
                   </span>
                 )}
@@ -333,7 +333,7 @@ export function EditorLeftPanel({
             onClick={triggerUpload}
             disabled={!imageUploader || isUploading}
             title="Add reference images"
-            className="flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded-[4px] px-1.5 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--inspector-control-bg)] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+            className="flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded-[4px] px-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--ed-group)] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
           >
             <IconPlus size={12} strokeWidth={1.1} />
             <span>{isUploading ? "Adding…" : "Add"}</span>
@@ -344,7 +344,7 @@ export function EditorLeftPanel({
       {uploadError && (
         <div
           role="alert"
-          className="shrink-0 border-b border-[var(--border-subtle)] px-2 py-1.5 text-[11px] leading-snug text-[var(--text-secondary)]"
+          className="shrink-0 px-2 py-1.5 text-[11px] leading-snug text-[var(--text-secondary)]"
         >
           {uploadError}
         </div>

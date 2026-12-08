@@ -77,7 +77,7 @@ export function TasteFeedbackDialog({ edits, onApplyAll, onSkip, onDismiss }: Ta
         ref={panelRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[440px] surface-overlay rounded-dialog p-5 text-[var(--text-primary)] outline-none"
+        className="w-full max-w-[440px] editor-dialog p-5 text-[var(--text-primary)] outline-none"
       >
         <h3 className="mb-1 text-[14px] font-semibold text-[var(--text-primary)]">
           Taste changes detected

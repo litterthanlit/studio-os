@@ -102,7 +102,7 @@ export function StateSwitcherBar({
   return (
     <div
       data-inspector-state-bar="true"
-      className="border-b border-[var(--inspector-border)] px-3 py-2"
+      className="px-3 py-2"
     >
       <div
         role="tablist"
@@ -193,7 +193,7 @@ export function StateSwitcherBar({
                     true,
                   )
                 }
-                className="h-6 cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/50 hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-6 cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--ed-chip-border)]/50 hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Add focus ring
               </button>

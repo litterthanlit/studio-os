@@ -46,12 +46,12 @@ export function InspectorDrawerSection({
       <div
         data-inspector-section={title}
         data-section-empty="true"
-        className={cn("border-b border-[var(--inspector-divider,var(--inspector-border))] bg-[var(--inspector-bg)]", className)}
+        className={cn("editor-group mx-1.5 mb-1.5", className)}
       >
         <div
           className={cn(
-            "flex min-h-9 items-center gap-0.5 pl-4 pr-3 transition-colors",
-            onEmptyClick && !emptyDisabled && "hover:bg-[var(--inspector-surface)]"
+            "flex min-h-9 items-center gap-0.5 pl-3 pr-2 transition-colors",
+            onEmptyClick && !emptyDisabled && "hover:bg-[var(--ed-field)]"
           )}
         >
           {onEmptyClick ? (
@@ -60,13 +60,13 @@ export function InspectorDrawerSection({
                 type="button"
                 disabled={emptyDisabled}
                 onClick={onEmptyClick}
-                className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center rounded-[2px] text-left text-[12px] font-medium tracking-normal text-[var(--text-secondary)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center rounded-[4px] text-left text-[13px] font-medium tracking-normal text-[var(--ed-text-secondary)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ed-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {title}
               </button>
             </h3>
           ) : (
-            <h3 className="min-w-0 flex-1 text-[12px] font-medium tracking-normal text-[var(--text-secondary)]">{title}</h3>
+            <h3 className="min-w-0 flex-1 text-[13px] font-medium tracking-normal text-[var(--ed-text-secondary)]">{title}</h3>
           )}
           {actions != null && <div className="flex items-center gap-0.5">{actions}</div>}
         </div>
@@ -77,19 +77,16 @@ export function InspectorDrawerSection({
   return (
     <div
       data-inspector-section={title}
-      className={cn(
-        "border-b border-[var(--inspector-divider,var(--inspector-border))] bg-[var(--inspector-bg)]",
-        className
-      )}
+      className={cn("editor-group mx-1.5 mb-1.5", className)}
     >
-      <div className="flex min-h-9 items-center gap-0.5 pl-4 pr-3">
+      <div className="flex min-h-9 items-center gap-0.5 pl-3 pr-2">
         <h3 className="flex min-w-0 flex-1">
           <button
             type="button"
             aria-expanded={open}
             aria-controls={bodyId}
             onClick={() => setOpen((v) => !v)}
-            className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center rounded-[2px] text-left text-[12px] font-medium tracking-normal text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-light)]"
+            className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center rounded-[4px] text-left text-[13px] font-medium tracking-normal text-[var(--ed-text-secondary)] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ed-focus-ring)]"
           >
             {title}
           </button>
@@ -105,7 +102,7 @@ export function InspectorDrawerSection({
           <IconChevronDown size={12} className={cn("transition-transform", !open && "-rotate-90")} />
         </button>
       </div>
-      <div id={bodyId} hidden={!open} className="bg-[var(--inspector-bg)]">
+      <div id={bodyId} hidden={!open} className="pb-1">
         {children}
       </div>
     </div>

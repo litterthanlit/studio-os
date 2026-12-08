@@ -12,7 +12,10 @@
  *  10. Popup postMessage origin isolation & Studio OS UI invariants (zero rounded-lg/xl, zero emojis, github-public wiring)
  *  11. listInstallationRepos pagination (mocked fetch): Link rel="next", short-page stop, foreign-host Link, page cap
  *  12. 1-click OAuth-first connect flow, callback install chaining, loop prevention & PROVIDER_TOKEN_ENCRYPTION_KEY resilience
- *  13. Nested Vite/worlds/tokens.css indexing, vercel.json root inference, and MCP get_repo_index / get_repo_file tools
+ *  13. Convex syncInstallationsForServer stale pruning & ConvexError codes (FakeConvex)
+ *  14. /api/integrations/github/repos per-installation failure isolation & warnings
+ *  15. Nested Vite/worlds/tokens.css indexing, vercel.json root inference, and MCP get_repo_index / get_repo_file tools
+ *  16. /user/installations multi-page pagination & no-prune guard when pagination hits cap
  *
  * Run: npm run proof:connect-repo
  */
@@ -22,12 +25,15 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ConvexError } from "convex/values";
 import { NextRequest } from "next/server";
 import { POST as agentDesignBriefPOST } from "../app/api/agent/design-brief/route";
 import { POST as agentRepoFilePOST } from "../app/api/agent/repo-file/route";
 import { POST as agentRepoIndexPOST } from "../app/api/agent/repo-index/route";
 import { GET as githubCallbackGET } from "../app/api/auth/github/callback/route";
 import { GITHUB_OAUTH_STATE_COOKIE } from "../app/api/auth/github/install/route";
+import { GET as githubReposGET } from "../app/api/integrations/github/repos/route";
+import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex";
 import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
 import { buildAgentRepoIndexPayload } from "../lib/agent/agent-repo-context";
 import { resolveRepoMatchedProjectId } from "../lib/agent/convex-agent-client";
@@ -41,7 +47,10 @@ import {
   fetchGitHubRepoFilesWithToken,
   getGithubAuthMode,
   isGithubAppConfigured,
+  listAllUserInstallations,
   listInstallationRepos,
+  listUserInstallations,
+  MAX_INSTALLATION_PAGES,
   parseNextGithubLinkUrl,
   parsePublicGithubRepo,
   signGithubOAuthState,
@@ -1069,6 +1078,10 @@ async function main() {
     assert.ok(installSource.includes("listUserGithubInstallationsFromConvex"), "install route checks existing installations in auto mode");
     assert.ok(!/[?&]scope=/.test(callbackSource), "callback route must never request an OAuth scope");
     assert.ok(
+      callbackSource.indexOf("syncInstallationsForServer") < callbackSource.indexOf("storeTokensForServer"),
+      "callback route syncs installations before storing optional encrypted user tokens",
+    );
+    assert.ok(
       callbackSource.indexOf("upsertInstallationForServer") < callbackSource.indexOf("storeTokensForServer"),
       "callback route upserts installations before storing optional encrypted user tokens",
     );
@@ -1132,6 +1145,7 @@ async function main() {
       const convexCallOrder: string[] = [];
       let githubInstallationsResponse: unknown[] = [sampleInstallation];
       let storeTokenMode: "ok" | "typed-missing-key" | "redacted-server-error" = "typed-missing-key";
+      let syncInstallationsMode: "ok" | "missing-function" | "forbidden-error" = "ok";
       let storedAccessToken: string | null = null;
       let getTokenMode: "value" | "redacted-server-error" = "value";
 
@@ -1146,6 +1160,21 @@ async function main() {
         if (url.startsWith("https://proof-convex.example.test/api/")) {
           const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string };
           convexCallOrder.push(body.path ?? "unknown");
+          if (body.path === "githubRepos:syncInstallationsForServer") {
+            if (syncInstallationsMode === "missing-function") {
+              return jsonRes({
+                status: "error",
+                errorMessage: "Could not find public function for 'githubRepos:syncInstallationsForServer'",
+              });
+            }
+            if (syncInstallationsMode === "forbidden-error") {
+              return jsonRes({
+                status: "error",
+                errorMessage: "FORBIDDEN",
+              });
+            }
+            return jsonRes({ status: "success", value: { upserted: githubInstallationsResponse.length, pruned: 0 } });
+          }
           if (body.path === "githubRepos:upsertInstallationForServer") {
             return jsonRes({ status: "success", value: { ok: true } });
           }
@@ -1186,9 +1215,45 @@ async function main() {
       assert.ok(htmlA.includes('"status":"connected"'), "typed skippedReason must not block connecting an existing installation");
       assert.deepEqual(
         convexCallOrder,
-        ["githubRepos:upsertInstallationForServer", "providerTokens:storeTokensForServer"],
-        "installations are upserted before storing encrypted user tokens",
+        ["githubRepos:syncInstallationsForServer", "providerTokens:storeTokensForServer"],
+        "installations are synced before storing encrypted user tokens",
       );
+
+      // Case A1b: Graceful fallback to upsertInstallationForServer when Convex hasn't deployed syncInstallationsForServer yet
+      convexCallOrder.length = 0;
+      syncInstallationsMode = "missing-function";
+      const resA1b = await githubCallbackGET(
+        buildCallbackReq(`code=oauth_code_1_fallback&state=${encodeURIComponent(stateA)}`, stateA),
+      );
+      assert.equal(resA1b.status, 200);
+      assert.ok(
+        (await resA1b.text()).includes('"status":"connected"'),
+        "missing syncInstallationsForServer falls back cleanly to upsertInstallationForServer",
+      );
+      assert.deepEqual(
+        convexCallOrder,
+        [
+          "githubRepos:syncInstallationsForServer",
+          "githubRepos:upsertInstallationForServer",
+          "providerTokens:storeTokensForServer",
+        ],
+        "fallback calls upsertInstallationForServer before storeTokensForServer",
+      );
+
+      // Case A1c: Real Convex failure (not missing-function) fails closed without falling back
+      convexCallOrder.length = 0;
+      syncInstallationsMode = "forbidden-error";
+      const resA1c = await githubCallbackGET(
+        buildCallbackReq(`code=oauth_code_1_failclosed&state=${encodeURIComponent(stateA)}`, stateA),
+      );
+      assert.equal(resA1c.status, 200);
+      assert.ok((await resA1c.text()).includes('"status":"error"'), "non-missing-function sync error fails closed");
+      assert.deepEqual(
+        convexCallOrder,
+        ["githubRepos:syncInstallationsForServer"],
+        "non-missing-function error does not fall back to upsertInstallationForServer",
+      );
+      syncInstallationsMode = "ok";
 
       // Case A2 (Codex P1 repro): Production Convex redacts Error to "Server Error" -> still connects existing AND chains first-time user to install screen
       storeTokenMode = "redacted-server-error";
@@ -1294,7 +1359,337 @@ async function main() {
     }
   });
 
-  await check("13. Nested Vite/worlds/tokens.css indexing, vercel.json root inference & MCP get_repo_index / get_repo_file", async () => {
+  await check("13. Convex syncInstallationsForServer prunes stale rows & throws structured ConvexError codes", async () => {
+    installConvexAuthStub();
+    const prevSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+    process.env.CONVEX_INTERNAL_API_SECRET = "proof-sync-secret";
+    try {
+      const githubRepos = await import("../convex/githubRepos");
+      const db = new FakeConvex();
+      const alice = seedOwner(db, "alice");
+      const bob = seedOwner(db, "bob");
+
+      // Seed Alice with 2 installations (101 active, 202 suspended) and Bob with 1 installation (303)
+      await db.run(githubRepos.upsertInstallationForServer, {
+        serviceSecret: "proof-sync-secret",
+        userId: alice.userId,
+        installationId: 101,
+        accountLogin: "alice-org",
+        accountType: "Organization",
+        repositorySelection: "all",
+        permissionsSnapshot: { contents: "read", metadata: "read" },
+      });
+      await db.run(githubRepos.upsertInstallationForServer, {
+        serviceSecret: "proof-sync-secret",
+        userId: alice.userId,
+        installationId: 202,
+        accountLogin: "alice-stale",
+        accountType: "Organization",
+        repositorySelection: "selected",
+        permissionsSnapshot: { contents: "read", metadata: "read" },
+        suspendedAt: 1_700_000_000_000,
+      });
+      await db.run(githubRepos.upsertInstallationForServer, {
+        serviceSecret: "proof-sync-secret",
+        userId: bob.userId,
+        installationId: 303,
+        accountLogin: "bob-user",
+        accountType: "User",
+        repositorySelection: "all",
+        permissionsSnapshot: { contents: "read", metadata: "read" },
+      });
+
+      // Bad service secret rejected
+      assert.match(
+        await db.fails(githubRepos.syncInstallationsForServer, {
+          serviceSecret: "wrong-secret",
+          userId: alice.userId,
+          installations: [],
+        }),
+        /FORBIDDEN/,
+      );
+
+      // Sync Alice with [101 (updated), 404 (new)] -> prunes 202, keeps Bob's 303 untouched
+      const syncResult = await db.run(githubRepos.syncInstallationsForServer, {
+        serviceSecret: "proof-sync-secret",
+        userId: alice.userId,
+        installations: [
+          {
+            installationId: 101,
+            accountLogin: "alice-org-renamed",
+            accountType: "Organization",
+            repositorySelection: "selected",
+            permissionsSnapshot: { contents: "read", metadata: "read" },
+          },
+          {
+            installationId: 404,
+            accountLogin: "alice-new",
+            accountType: "User",
+            repositorySelection: "all",
+            permissionsSnapshot: { contents: "read", metadata: "read" },
+          },
+        ],
+      });
+      assert.deepEqual(syncResult, { upserted: 2, pruned: 1 });
+
+      const aliceRows = await db.run(githubRepos.listInstallationsForServer, {
+        serviceSecret: "proof-sync-secret",
+        userId: alice.userId,
+      });
+      assert.deepEqual(
+        aliceRows.map((r: { installationId: number; accountLogin: string }) => [r.installationId, r.accountLogin]).sort((a: [number, string], b: [number, string]) => a[0] - b[0]),
+        [
+          [101, "alice-org-renamed"],
+          [404, "alice-new"],
+        ],
+        "stale installation 202 pruned while 101 updated and 404 inserted",
+      );
+
+      const bobRows = await db.run(githubRepos.listInstallationsForServer, {
+        serviceSecret: "proof-sync-secret",
+        userId: bob.userId,
+      });
+      assert.deepEqual(
+        bobRows.map((r: { installationId: number }) => r.installationId),
+        [303],
+        "other user's installations are never pruned",
+      );
+
+      // Syncing Alice with [] prunes all remaining rows for Alice
+      const emptySync = await db.run(githubRepos.syncInstallationsForServer, {
+        serviceSecret: "proof-sync-secret",
+        userId: alice.userId,
+        installations: [],
+      });
+      assert.deepEqual(emptySync, { upserted: 0, pruned: 2 });
+      assert.equal(
+        (await db.run(githubRepos.listInstallationsForServer, { serviceSecret: "proof-sync-secret", userId: alice.userId })).length,
+        0,
+      );
+
+      // Structured ConvexError codes on expected domain errors
+      await assert.rejects(
+        () =>
+          db.run(githubRepos.syncInstallationsForServer, {
+            serviceSecret: "proof-sync-secret",
+            userId: "users:nonexistent",
+            installations: [],
+          }),
+        (err: unknown) =>
+          err instanceof ConvexError && (err.data as { code?: string })?.code === "USER_NOT_FOUND",
+        "syncInstallationsForServer throws ConvexError USER_NOT_FOUND",
+      );
+
+      await assert.rejects(
+        () =>
+          db.run(githubRepos.getProjectRepoSnapshotForUserAgent, {
+            projectId: alice.projectId,
+            actingUserId: bob.userId,
+            serviceSecret: "proof-sync-secret",
+          }),
+        (err: unknown) =>
+          err instanceof ConvexError && (err.data as { code?: string })?.code === "PROJECT_FORBIDDEN",
+        "getProjectRepoSnapshotForUserAgent throws ConvexError PROJECT_FORBIDDEN",
+      );
+
+      db.as(alice.userId);
+      await assert.rejects(
+        () =>
+          db.run(githubRepos.saveProjectRepoBootstrap, {
+            projectId: alice.projectId,
+            linkedRepo: { source: "github", fullName: "alice/app" },
+            analysis: {
+              analyzerVersion: "v1",
+              ref: "main",
+              framework: "nextjs-app",
+              tailwindVersion: "v4",
+              fonts: [],
+              routes: [],
+              components: [],
+              extractedCssVars: { huge: "x".repeat(300 * 1024) },
+              designTokens: {},
+              variableStore: { modes: [{ id: "light", name: "Light" }], activeModeId: "light", variables: [] },
+              dtcg: "{}",
+              tasteProfile: {},
+              summary: {},
+            },
+          }),
+        (err: unknown) =>
+          err instanceof ConvexError && (err.data as { code?: string })?.code === "EXTRACTEDCSSVARS_TOO_LARGE",
+        "assertSnapshotSize throws ConvexError EXTRACTEDCSSVARS_TOO_LARGE",
+      );
+    } finally {
+      if (prevSecret === undefined) delete process.env.CONVEX_INTERNAL_API_SECRET;
+      else process.env.CONVEX_INTERNAL_API_SECRET = prevSecret;
+    }
+  });
+
+  await check("14. /api/integrations/github/repos isolates per-installation 404/403/500 & skips suspended rows", async () => {
+    const envKeys = [
+      "GITHUB_APP_ID",
+      "GITHUB_APP_PRIVATE_KEY",
+      "GITHUB_APP_SLUG",
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "CONVEX_INTERNAL_API_SECRET",
+      "NEXT_PUBLIC_CONVEX_URL",
+      "STUDIO_OS_DEV_AUTH_BYPASS",
+    ] as const;
+    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    process.env.GITHUB_APP_ID = "123456";
+    process.env.GITHUB_APP_PRIVATE_KEY = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+    process.env.GITHUB_APP_SLUG = "studio-os-app";
+    process.env.GITHUB_CLIENT_ID = "app-client-id";
+    process.env.GITHUB_CLIENT_SECRET = "app-client-secret";
+    process.env.CONVEX_INTERNAL_API_SECRET = "proof-repos-secret";
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-convex.example.test";
+    process.env.STUDIO_OS_DEV_AUTH_BYPASS = "false";
+
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+    let convexInstallations: Array<{
+      installationId: number;
+      accountLogin: string;
+      accountType: "User" | "Organization";
+      repositorySelection: "all" | "selected";
+      suspendedAt?: number;
+    }> = [];
+    let mintBehavior: Record<number, { status: number; body?: unknown }> = {};
+    const mintedInstallationIds: number[] = [];
+
+    const originalFetch = globalThis.fetch;
+    const originalWarn = console.warn;
+    try {
+      console.warn = () => {};
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith("https://proof-convex.example.test/api/")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string };
+          if (body.path === "users:current") {
+            return jsonRes({ status: "success", value: { _id: "users:picker_test" } });
+          }
+          if (body.path === "providerSecurity:consumeServerRoute") {
+            return jsonRes({ status: "success", value: { allowed: true, retryAfterMs: 0, remaining: 59 } });
+          }
+          if (body.path === "githubRepos:listInstallations") {
+            return jsonRes({ status: "success", value: convexInstallations });
+          }
+        }
+        const mintMatch = url.match(/^https:\/\/api\.github\.com\/app\/installations\/(\d+)\/access_tokens$/);
+        if (mintMatch) {
+          const id = Number(mintMatch[1]);
+          mintedInstallationIds.push(id);
+          const behavior = mintBehavior[id] ?? { status: 200 };
+          if (behavior.status !== 200) {
+            return jsonRes(behavior.body ?? { message: "Not Found" }, behavior.status);
+          }
+          return jsonRes({
+            token: `ghs_tok_${id}`,
+            expires_at: "2026-12-08T00:00:00Z",
+            permissions: { contents: "read", metadata: "read" },
+          });
+        }
+        if (url.startsWith("https://api.github.com/installation/repositories")) {
+          const auth = new Headers(init?.headers).get("Authorization");
+          if (auth === "Bearer ghs_tok_101") {
+            return jsonRes({
+              repositories: [
+                {
+                  id: 1001,
+                  full_name: "good-org/web-app",
+                  name: "web-app",
+                  owner: { login: "good-org" },
+                  private: true,
+                  default_branch: "main",
+                  updated_at: "2026-12-07T10:00:00Z",
+                },
+              ],
+            });
+          }
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const makeReq = () =>
+        new NextRequest("https://studio-os.io/api/integrations/github/repos", {
+          headers: { Authorization: "Bearer test-user-jwt" },
+        });
+
+      // Case 1: 1 healthy (101) + 1 uninstalled/404 (202) + 1 suspended (303) -> 200 with healthy repos + warnings + staleInstallationIds
+      convexInstallations = [
+        { installationId: 101, accountLogin: "good-org", accountType: "Organization", repositorySelection: "all" },
+        { installationId: 202, accountLogin: "removed-org", accountType: "Organization", repositorySelection: "all" },
+        { installationId: 303, accountLogin: "suspended-org", accountType: "Organization", repositorySelection: "all", suspendedAt: 1_700_000_000_000 },
+      ];
+      mintBehavior = { 101: { status: 200 }, 202: { status: 404 } };
+      mintedInstallationIds.length = 0;
+
+      const res1 = await githubReposGET(makeReq());
+      assert.equal(res1.status, 200, "revoked org must not 502-break healthy installation");
+      const data1 = (await res1.json()) as {
+        repos: Array<{ fullName: string; installationId: number }>;
+        staleInstallationIds: number[];
+        warnings: Array<{ installationId: number; code: string }>;
+      };
+      assert.deepEqual(data1.repos.map((r) => r.fullName), ["good-org/web-app"]);
+      assert.deepEqual(data1.staleInstallationIds, [202]);
+      assert.ok(data1.warnings.some((w) => w.installationId === 202 && w.code === "installation_revoked"));
+      assert.ok(data1.warnings.some((w) => w.installationId === 303 && w.code === "installation_suspended"));
+      assert.ok(!mintedInstallationIds.includes(303), "suspended installation is skipped before minting");
+
+      // Case 2: ALL active installations revoked (404 / 403) -> 200 with empty repos + warnings + staleInstallationIds
+      convexInstallations = [
+        { installationId: 202, accountLogin: "removed-org", accountType: "Organization", repositorySelection: "all" },
+        { installationId: 203, accountLogin: "revoked-org", accountType: "Organization", repositorySelection: "all" },
+      ];
+      mintBehavior = { 202: { status: 404 }, 203: { status: 403, body: { message: "This installation has been suspended" } } };
+      const res2 = await githubReposGET(makeReq());
+      assert.equal(res2.status, 200, "all-revoked installations return 200 with empty repos + warnings");
+      const data2 = (await res2.json()) as {
+        repos: unknown[];
+        staleInstallationIds: number[];
+        warnings: Array<{ installationId: number; code: string }>;
+      };
+      assert.deepEqual(data2.repos, []);
+      assert.deepEqual(data2.staleInstallationIds, [202, 203]);
+      assert.equal(data2.warnings.length, 2);
+
+      // Case 3: ALL active installations fail with transient 500 (not revoked) -> 502
+      convexInstallations = [
+        { installationId: 401, accountLogin: "outage-org", accountType: "Organization", repositorySelection: "all" },
+      ];
+      mintBehavior = { 401: { status: 500, body: { message: "Internal Server Error" } } };
+      const res3 = await githubReposGET(makeReq());
+      assert.equal(res3.status, 502, "all-transient failures still return 502");
+      const data3 = (await res3.json()) as { error?: string; staleInstallationIds: number[]; warnings: Array<{ code: string }> };
+      assert.ok(data3.error);
+      assert.deepEqual(data3.staleInstallationIds, []);
+      assert.equal(data3.warnings[0]?.code, "installation_fetch_failed");
+
+      // Case 4: 1 healthy + 1 transient 500 -> 200 with healthy repos + warning
+      convexInstallations = [
+        { installationId: 101, accountLogin: "good-org", accountType: "Organization", repositorySelection: "all" },
+        { installationId: 401, accountLogin: "outage-org", accountType: "Organization", repositorySelection: "all" },
+      ];
+      mintBehavior = { 101: { status: 200 }, 401: { status: 500 } };
+      const res4 = await githubReposGET(makeReq());
+      assert.equal(res4.status, 200, "partial transient failure still returns healthy repos");
+      const data4 = (await res4.json()) as { repos: Array<{ fullName: string }>; warnings: Array<{ code: string }> };
+      assert.deepEqual(data4.repos.map((r) => r.fullName), ["good-org/web-app"]);
+      assert.equal(data4.warnings[0]?.code, "installation_fetch_failed");
+    } finally {
+      console.warn = originalWarn;
+      globalThis.fetch = originalFetch;
+      for (const key of envKeys) {
+        if (savedEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedEnv[key];
+      }
+    }
+  });
+
+  await check("15. Nested Vite/worlds/tokens.css indexing, vercel.json root inference & MCP get_repo_index / get_repo_file", async () => {
     // 1. inferVercelAppRoot handles outputDirectory, --prefix commands, rootDirectory, and rejects blocked dirs
     const vercelTree = ["vercel.json", "gallery/package.json", "gallery/src/app.tsx", "dist/package.json"];
     assert.equal(
@@ -1676,6 +2071,271 @@ async function main() {
       ],
       "Astro numbered route src/pages/2026-report.astro is preserved verbatim",
     );
+  });
+
+  await check("16. /user/installations multi-page pagination & callback no-prune guard on incomplete pagination", async () => {
+    const makeRawInst = (id: number) => ({
+      id,
+      account: { login: `org-${id}`, type: "Organization" },
+      repository_selection: "all",
+      permissions: { contents: "read", metadata: "read" },
+      suspended_at: null,
+    });
+
+    const envKeys = [
+      "GITHUB_APP_ID",
+      "GITHUB_APP_PRIVATE_KEY",
+      "GITHUB_APP_SLUG",
+      "GITHUB_CLIENT_ID",
+      "GITHUB_CLIENT_SECRET",
+      "CONVEX_INTERNAL_API_SECRET",
+      "NEXT_PUBLIC_CONVEX_URL",
+    ] as const;
+    const savedEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    process.env.GITHUB_APP_ID = "123456";
+    process.env.GITHUB_APP_PRIVATE_KEY = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+    process.env.GITHUB_APP_SLUG = "studio-os-app";
+    process.env.GITHUB_CLIENT_ID = "app-client-id";
+    process.env.GITHUB_CLIENT_SECRET = "app-client-secret";
+    process.env.CONVEX_INTERNAL_API_SECRET = "proof-inst-page-secret";
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-convex-pages.example.test";
+
+    const originalFetch = globalThis.fetch;
+    const originalWarn = console.warn;
+    try {
+      console.warn = () => {};
+
+      // 1. Multi-page pagination (2 pages: 100 + 2 items) combines all 102 installations and marks complete: true
+      const fetchedUrls: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        fetchedUrls.push(url);
+        if (url === "https://api.github.com/user/installations?per_page=100") {
+          return new Response(
+            JSON.stringify({
+              installations: Array.from({ length: 100 }, (_, i) => makeRawInst(i + 1)),
+            }),
+            {
+              status: 200,
+              headers: {
+                "Content-Type": "application/json",
+                Link: '<https://api.github.com/user/installations?per_page=100&page=2>; rel="next"',
+              },
+            },
+          );
+        }
+        if (url === "https://api.github.com/user/installations?per_page=100&page=2") {
+          return new Response(
+            JSON.stringify({
+              installations: [makeRawInst(101), makeRawInst(102)],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const paged = await listAllUserInstallations("ghu_test_multi");
+      assert.equal(paged.complete, true, "2-page pagination reaching short final page is complete");
+      assert.equal(paged.installations.length, 102, "combines installations across all pages");
+      assert.equal(paged.installations[0]?.installationId, 1);
+      assert.equal(paged.installations[101]?.installationId, 102);
+      assert.equal(fetchedUrls.length, 2);
+
+      // Backwards-compatible listUserInstallations also returns all 102
+      const compat = await listUserInstallations("ghu_test_multi");
+      assert.equal(compat.length, 102);
+
+      // 1b. Short page (< perPage) with explicit rel="next" MUST still follow page 2 and return complete: true
+      const shortPageFetchedUrls: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        shortPageFetchedUrls.push(url);
+        if (url === "https://api.github.com/user/installations?per_page=100") {
+          return new Response(
+            JSON.stringify({
+              installations: [makeRawInst(201)],
+            }),
+            {
+              status: 200,
+              headers: {
+                "Content-Type": "application/json",
+                Link: '<https://api.github.com/user/installations?per_page=100&page=2>; rel="next"',
+              },
+            },
+          );
+        }
+        if (url === "https://api.github.com/user/installations?per_page=100&page=2") {
+          return new Response(
+            JSON.stringify({
+              installations: [makeRawInst(202)],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const shortPaged = await listAllUserInstallations("ghu_test_short_next");
+      assert.equal(shortPageFetchedUrls.length, 2, "must follow explicit rel=next even when page 1 has fewer than perPage items");
+      assert.equal(shortPaged.complete, true, "following short page rel=next to final page without rel=next is complete");
+      assert.deepEqual(
+        shortPaged.installations.map((i) => i.installationId),
+        [201, 202],
+        "returns installations from both short page 1 and page 2",
+      );
+
+      // 1c. Short page (< perPage) with foreign-host rel="next" MUST mark complete: false without fetching foreign host
+      let shortForeignCalled = false;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (!url.startsWith("https://api.github.com/")) {
+          shortForeignCalled = true;
+          return new Response("evil", { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({
+            installations: [makeRawInst(301)],
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              Link: '<https://evil.example/user/installations?per_page=100&page=2>; rel="next"',
+            },
+          },
+        );
+      }) as typeof fetch;
+
+      const shortForeignRes = await listAllUserInstallations("ghu_test_short_foreign");
+      assert.equal(shortForeignCalled, false, "foreign-host rel=next on short page is never fetched");
+      assert.equal(shortForeignRes.complete, false, "rejected rel=next on short page marks pagination incomplete");
+
+      // 2. Foreign-host Link header is rejected and marks complete: false so caller will not prune
+      let foreignCalled = false;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (!url.startsWith("https://api.github.com/")) {
+          foreignCalled = true;
+          return new Response("evil", { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({
+            installations: [makeRawInst(1), makeRawInst(2)],
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              Link: '<https://evil.example/user/installations?page=2>; rel="next"',
+            },
+          },
+        );
+      }) as typeof fetch;
+
+      const foreignRes = await listAllUserInstallations("ghu_test_foreign", { perPage: 2 });
+      assert.equal(foreignCalled, false, "foreign-host next link is never fetched");
+      assert.equal(foreignRes.complete, false, "rejected rel=next marks pagination incomplete");
+
+      // 3. Page cap hit with remaining rel="next": returns complete: false
+      let capFetches = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        capFetches += 1;
+        const pageNum = Number(new URL(url).searchParams.get("page") ?? "1");
+        return new Response(
+          JSON.stringify({
+            installations: [makeRawInst(pageNum * 10 + 1), makeRawInst(pageNum * 10 + 2)],
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              Link: `<https://api.github.com/user/installations?per_page=2&page=${pageNum + 1}>; rel="next"`,
+            },
+          },
+        );
+      }) as typeof fetch;
+
+      const capped = await listAllUserInstallations("ghu_test_cap", { perPage: 2, maxPages: 3 });
+      assert.equal(capFetches, 3, "stops at maxPages");
+      assert.equal(capped.complete, false, "hitting maxPages with remaining rel=next marks complete: false");
+      assert.equal(capped.installations.length, 6);
+
+      // 4. Callback with incomplete pagination (hits MAX_INSTALLATION_PAGES with remaining rel="next")
+      //    must NOT call syncInstallationsForServer (no pruning!), and instead upserts via upsertInstallationForServer.
+      const convexCalls: Array<{ path: string; args?: Record<string, unknown> }> = [];
+      let callbackPageCalls = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "https://github.com/login/oauth/access_token") {
+          return new Response(JSON.stringify({ access_token: "ghu_cb_capped", scope: "" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url.startsWith("https://api.github.com/user/installations")) {
+          callbackPageCalls += 1;
+          const pageNum = Number(new URL(url).searchParams.get("page") ?? "1");
+          // Return 100 items on every page plus rel="next" so callback hits MAX_INSTALLATION_PAGES with complete === false
+          return new Response(
+            JSON.stringify({
+              installations: Array.from({ length: 100 }, (_, i) => makeRawInst((pageNum - 1) * 100 + i + 1)),
+            }),
+            {
+              status: 200,
+              headers: {
+                "Content-Type": "application/json",
+                Link: `<https://api.github.com/user/installations?per_page=100&page=${pageNum + 1}>; rel="next"`,
+              },
+            },
+          );
+        }
+        if (url.startsWith("https://proof-convex-pages.example.test/api/")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { path?: string; args?: Record<string, unknown> };
+          convexCalls.push({ path: body.path ?? "unknown", args: body.args });
+          return new Response(JSON.stringify({ status: "success", value: { ok: true } }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const cbState = signGithubOAuthState({ userId: "user_many_orgs", returnTo: "/home", popup: true });
+      const cbReq = new NextRequest(
+        `https://studio-os.io/api/auth/github/callback?code=oauth_many&state=${encodeURIComponent(cbState)}`,
+        {
+          headers: {
+            host: "studio-os.io",
+            "x-forwarded-proto": "https",
+            cookie: `${GITHUB_OAUTH_STATE_COOKIE}=${cbState}`,
+          },
+        },
+      );
+      const cbRes = await githubCallbackGET(cbReq);
+      assert.equal(cbRes.status, 200);
+      assert.ok((await cbRes.text()).includes('"status":"connected"'));
+      assert.equal(callbackPageCalls, MAX_INSTALLATION_PAGES, "callback fetches up to MAX_INSTALLATION_PAGES");
+      assert.equal(
+        convexCalls.some((c) => c.path === "githubRepos:syncInstallationsForServer"),
+        false,
+        "callback MUST NOT prune via syncInstallationsForServer when pagination is incomplete",
+      );
+      assert.equal(
+        convexCalls.filter((c) => c.path === "githubRepos:upsertInstallationForServer").length,
+        MAX_INSTALLATION_PAGES * 100,
+        "callback falls back to upsertInstallationForServer for all fetched installations without pruning",
+      );
+    } finally {
+      console.warn = originalWarn;
+      globalThis.fetch = originalFetch;
+      for (const key of envKeys) {
+        if (savedEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedEnv[key];
+      }
+    }
   });
 
   const failed = results.filter((r) => !r.ok);

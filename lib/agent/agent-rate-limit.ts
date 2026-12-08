@@ -96,3 +96,43 @@ export async function consumeAgentDailyCritiqueCaps(
   }
   return { allowed: true };
 }
+
+export function claudePanelDailyCaps() {
+  return {
+    perUser: positiveIntFromEnv("STUDIO_OS_CLAUDE_PANEL_DAILY_TURNS", 60),
+    global: positiveIntFromEnv("STUDIO_OS_GLOBAL_CLAUDE_PANEL_DAILY_TURNS", 600),
+  };
+}
+
+/**
+ * Daily caps for Claude Panel turns (up to 25 Opus steps per turn).
+ * Call after the hourly guard and input validation pass.
+ */
+export async function consumeClaudePanelDailyCaps(
+  subjectKey: string,
+  limiter: typeof consumeServerRouteLimit = consumeServerRouteLimit,
+): Promise<{ allowed: true } | { allowed: false; retryAfterSeconds: number; scope: "user" | "global" }> {
+  const caps = claudePanelDailyCaps();
+  const base = { windowMs: DAY_MS, provider: "internal" as const, costCategory: "free" as const, costUnits: 0 };
+  const user = await limiter({
+    ...base,
+    namespace: "claude-panel-day",
+    route: "claude-panel-day",
+    subjectKey,
+    limit: caps.perUser,
+  });
+  if (!user.allowed) {
+    return { allowed: false, retryAfterSeconds: Math.ceil(user.retryAfterMs / 1000), scope: "user" };
+  }
+  const global = await limiter({
+    ...base,
+    namespace: "claude-panel-day-global",
+    route: "claude-panel-day-global",
+    subjectKey: "global",
+    limit: caps.global,
+  });
+  if (!global.allowed) {
+    return { allowed: false, retryAfterSeconds: Math.ceil(global.retryAfterMs / 1000), scope: "global" };
+  }
+  return { allowed: true };
+}

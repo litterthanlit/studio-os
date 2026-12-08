@@ -7,6 +7,7 @@ import {
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { isCanvasWriteAborted, writeCanvasWithRebase } from "@/lib/agent/canvas-write-rebase";
 import { agentLoadCanvas, agentSaveCanvas } from "@/lib/agent/convex-agent-client";
+import { isConvexErrorCode } from "@/lib/convex/convex-error";
 import { importHtml } from "@/lib/import/import-html";
 import { logSafe, readGuardedJson } from "@/lib/security/api-guard";
 
@@ -128,7 +129,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Request cancelled" }, { status: 499 });
     }
     // Never a slice of the HTML or of the converter's output: only the error's own class of failure.
-    const conflict = error instanceof Error && error.message.includes("CANVAS_REVISION_CONFLICT");
+    const conflict = isConvexErrorCode(error, "CANVAS_REVISION_CONFLICT");
     logSafe("[import-html] failed", { ms: Date.now() - started, conflict });
     return NextResponse.json(
       { error: conflict ? "The canvas changed during the write; try again" : "The import could not run" },

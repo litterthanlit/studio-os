@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import {
@@ -75,7 +75,7 @@ function sanitizeVariableStoreForStorage(raw: unknown): Record<string, unknown> 
 }
 function assertSnapshotSize(value: unknown, field: string) {
   if (value !== undefined && JSON.stringify(value).length > MAX_SNAPSHOT_PAYLOAD_BYTES) {
-    throw new Error(`${field.toUpperCase()}_TOO_LARGE`);
+    throw new ConvexError({ code: `${field.toUpperCase()}_TOO_LARGE` });
   }
 }
 
@@ -172,6 +172,18 @@ export const listInstallationsForServer = query({
   },
 });
 
+const installationSnapshotValidator = v.object({
+  installationId: v.number(),
+  accountLogin: v.string(),
+  accountType: v.union(v.literal("User"), v.literal("Organization")),
+  repositorySelection: v.union(v.literal("all"), v.literal("selected")),
+  permissionsSnapshot: v.object({
+    contents: v.literal("read"),
+    metadata: v.literal("read"),
+  }),
+  suspendedAt: v.optional(v.number()),
+});
+
 export const upsertInstallationForServer = mutation({
   args: {
     serviceSecret: v.string(),
@@ -192,11 +204,11 @@ export const upsertInstallationForServer = mutation({
       args.permissionsSnapshot.contents !== "read" ||
       args.permissionsSnapshot.metadata !== "read"
     ) {
-      throw new Error("GITHUB_READ_ONLY_PERMISSION_REQUIRED");
+      throw new ConvexError({ code: "GITHUB_READ_ONLY_PERMISSION_REQUIRED" });
     }
 
     const user = await ctx.db.get(args.userId);
-    if (!user) throw new Error("USER_NOT_FOUND");
+    if (!user) throw new ConvexError({ code: "USER_NOT_FOUND" });
 
     const time = now();
     const existingRows = await ctx.db
@@ -228,6 +240,86 @@ export const upsertInstallationForServer = mutation({
       createdAt: time,
       updatedAt: time,
     });
+  },
+});
+
+export const syncInstallationsForServer = mutation({
+  args: {
+    serviceSecret: v.string(),
+    userId: v.id("users"),
+    installations: v.array(installationSnapshotValidator),
+  },
+  handler: async (ctx, args) => {
+    assertServiceSecret(args.serviceSecret);
+
+    for (const inst of args.installations) {
+      if (
+        inst.permissionsSnapshot.contents !== "read" ||
+        inst.permissionsSnapshot.metadata !== "read"
+      ) {
+        throw new ConvexError({ code: "GITHUB_READ_ONLY_PERMISSION_REQUIRED" });
+      }
+    }
+
+    const user = await ctx.db.get(args.userId);
+    if (!user) throw new ConvexError({ code: "USER_NOT_FOUND" });
+
+    const dedupedByInstallationId = new Map<number, (typeof args.installations)[number]>();
+    for (const inst of args.installations) {
+      dedupedByInstallationId.set(inst.installationId, inst);
+    }
+
+    const existingRows = await ctx.db
+      .query("githubInstallations")
+      .withIndex("by_user", (q) => q.eq("userId", args.userId))
+      .collect();
+
+    const retainedByInstallationId = new Map<number, (typeof existingRows)[number]>();
+    let pruned = 0;
+
+    for (const row of existingRows) {
+      if (
+        !dedupedByInstallationId.has(row.installationId) ||
+        retainedByInstallationId.has(row.installationId)
+      ) {
+        await ctx.db.delete(row._id);
+        pruned += 1;
+      } else {
+        retainedByInstallationId.set(row.installationId, row);
+      }
+    }
+
+    const time = now();
+    let upserted = 0;
+
+    for (const inst of dedupedByInstallationId.values()) {
+      const existing = retainedByInstallationId.get(inst.installationId);
+      if (existing) {
+        await ctx.db.patch(existing._id, {
+          accountLogin: inst.accountLogin,
+          accountType: inst.accountType,
+          repositorySelection: inst.repositorySelection,
+          permissionsSnapshot: inst.permissionsSnapshot,
+          suspendedAt: inst.suspendedAt,
+          updatedAt: time,
+        });
+      } else {
+        await ctx.db.insert("githubInstallations", {
+          userId: args.userId,
+          installationId: inst.installationId,
+          accountLogin: inst.accountLogin,
+          accountType: inst.accountType,
+          repositorySelection: inst.repositorySelection,
+          permissionsSnapshot: inst.permissionsSnapshot,
+          ...(inst.suspendedAt !== undefined ? { suspendedAt: inst.suspendedAt } : {}),
+          createdAt: time,
+          updatedAt: time,
+        });
+      }
+      upserted += 1;
+    }
+
+    return { upserted, pruned };
   },
 });
 
@@ -281,8 +373,12 @@ export const getProjectRepoSnapshotForUserAgent = query({
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret);
     const project = await ctx.db.get(args.projectId);
-    if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
-    if (project.ownerId !== args.actingUserId) throw new Error("PROJECT_FORBIDDEN");
+    if (!project || project.status === "deleted") {
+      throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
+    }
+    if (project.ownerId !== args.actingUserId) {
+      throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
+    }
     return await loadSnapshotForProject(ctx, args.projectId);
   },
 });
@@ -295,7 +391,9 @@ export const getProjectRepoSnapshotForAgent = query({
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
-    if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
+    if (!project || project.status === "deleted") {
+      throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
+    }
     return await loadSnapshotForProject(ctx, args.projectId);
   },
 });

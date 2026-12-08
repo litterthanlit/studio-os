@@ -5,6 +5,10 @@ import {
   authorizeAgentProjectAccess,
 } from "@/lib/agent/agent-api-auth";
 import {
+  agentRateLimitSubject,
+  consumeClaudePanelDailyCaps,
+} from "@/lib/agent/agent-rate-limit";
+import {
   agentLoadRepoSnapshot,
   type AgentRepoSnapshotRow,
 } from "@/lib/agent/convex-agent-client";
@@ -31,6 +35,12 @@ export const maxDuration = 300;
 
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024;
 const MAX_MESSAGES = 200;
+
+/**
+ * At most one Claude Panel turn streaming in flight per caller on this server instance.
+ * Callers without a rate-limit subject share the "anonymous" slot.
+ */
+const inFlight = new Map<string, boolean>();
 
 type ClaudePanelRequestBody = {
   projectId?: unknown;
@@ -164,112 +174,157 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const origin = originFromRequest(req);
-  const authHeader = req.headers.get("authorization");
-  const dispatch = createInProcessMcpDispatch(origin, req);
-
-  let repoSummary: string | null = null;
-  if (!projectAuth.devBypass && projectAuth.projectId) {
-    const convexAuth = agentConvexAuthFromResult(projectAuth);
-    const snapshot = await agentLoadRepoSnapshot(
-      convexAuth,
-      projectAuth.projectId,
-    ).catch(() => null);
-    repoSummary = formatRepoSummary(snapshot);
+  const dailySubject =
+    agentRateLimitSubject(projectAuth) ??
+    (guarded.userId ? `user:${guarded.userId}` : null);
+  const slot = dailySubject ?? "anonymous";
+  if (inFlight.get(slot)) {
+    return NextResponse.json(
+      { error: "A Claude panel turn is already running for this caller; wait for it to finish" },
+      { status: 429 },
+    );
   }
+  inFlight.set(slot, true);
+  let released = false;
+  const releaseSlot = () => {
+    if (!released) {
+      released = true;
+      inFlight.delete(slot);
+    }
+  };
+  let streamOwnsSlot = false;
 
-  // Keep the system prompt completely stable across turns so replaying signed thinking blocks
-  // never invalidates the prefix. Selection updates are appended to the new user message instead.
-  const system = buildClaudePanelSystem({
-    projectId,
-    repoSummary,
-    selection: null,
-  });
+  try {
+    if (dailySubject) {
+      const daily = await consumeClaudePanelDailyCaps(dailySubject);
+      if (!daily.allowed) {
+        return NextResponse.json(
+          {
+            error:
+              daily.scope === "user"
+                ? "Daily Claude panel limit reached for this account"
+                : "Studio OS is at its daily Claude panel capacity",
+          },
+          { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
+        );
+      }
+    }
 
-  const messages = appendSelectionContextToLatestUserMessage(
-    parsedMessages,
-    selection,
-    selectionChanged,
-  );
+    const origin = originFromRequest(req);
+    const authHeader = req.headers.get("authorization");
+    const dispatch = createInProcessMcpDispatch(origin, req);
 
-  const encoder = new TextEncoder();
-  const abortController = new AbortController();
-  const onRequestAbort = () => abortController.abort();
-  if (req.signal.aborted) {
-    abortController.abort();
-  } else {
-    req.signal.addEventListener("abort", onRequestAbort, { once: true });
-  }
+    let repoSummary: string | null = null;
+    if (!projectAuth.devBypass && projectAuth.projectId) {
+      const convexAuth = agentConvexAuthFromResult(projectAuth);
+      const snapshot = await agentLoadRepoSnapshot(
+        convexAuth,
+        projectAuth.projectId,
+      ).catch(() => null);
+      repoSummary = formatRepoSummary(snapshot);
+    }
 
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let closed = false;
-      const send = (
-        payload:
-          | ClaudePanelEvent
-          | { type: "history"; messages: Anthropic.Beta.Messages.BetaMessageParam[] },
-      ) => {
-        if (closed || abortController.signal.aborted) return;
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
-        } catch {
-          closed = true;
-        }
-      };
+    // Keep the system prompt completely stable across turns so replaying signed thinking blocks
+    // never invalidates the prefix. Selection updates are appended to the new user message instead.
+    const system = buildClaudePanelSystem({
+      projectId,
+      repoSummary,
+      selection: null,
+    });
 
-      let studio: StudioToolsConnection | null = null;
-      try {
-        studio = await connectStudioTools({
-          apiBase: origin,
-          headers: authHeader ? { authorization: authHeader } : {},
-          defaultProjectId: projectId,
-          dispatch,
-        });
+    const messages = appendSelectionContextToLatestUserMessage(
+      parsedMessages,
+      selection,
+      selectionChanged,
+    );
 
-        const client = new Anthropic({ apiKey });
-        const updatedMessages = await runClaudePanelTurn({
-          client,
-          messages,
-          system,
-          studio,
-          onEvent: send,
-          signal: abortController.signal,
-        });
+    const encoder = new TextEncoder();
+    const abortController = new AbortController();
+    const onRequestAbort = () => abortController.abort();
+    if (req.signal.aborted) {
+      abortController.abort();
+    } else {
+      req.signal.addEventListener("abort", onRequestAbort, { once: true });
+    }
 
-        send({
-          type: "history",
-          messages: boundHistoryForNextTurn(updatedMessages),
-        });
-      } catch (error) {
-        if (!abortController.signal.aborted) {
-          const message =
-            error instanceof Error ? error.message : "Claude panel turn failed";
-          send({ type: "stopped", reason: "error", message });
-        }
-      } finally {
-        req.signal.removeEventListener("abort", onRequestAbort);
-        await studio?.close().catch(() => undefined);
-        if (!closed) {
-          closed = true;
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        streamOwnsSlot = true;
+        let closed = false;
+        const send = (
+          payload:
+            | ClaudePanelEvent
+            | { type: "history"; messages: Anthropic.Beta.Messages.BetaMessageParam[] },
+        ) => {
+          if (closed || abortController.signal.aborted) return;
           try {
-            controller.close();
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
           } catch {
-            // Stream already closed by client disconnect
+            closed = true;
+          }
+        };
+
+        let studio: StudioToolsConnection | null = null;
+        try {
+          if (!abortController.signal.aborted) {
+            studio = await connectStudioTools({
+              apiBase: origin,
+              headers: authHeader ? { authorization: authHeader } : {},
+              defaultProjectId: projectId,
+              dispatch,
+            });
+
+            const client = new Anthropic({ apiKey });
+            const updatedMessages = await runClaudePanelTurn({
+              client,
+              messages,
+              system,
+              studio,
+              onEvent: send,
+              signal: abortController.signal,
+            });
+
+            send({
+              type: "history",
+              messages: boundHistoryForNextTurn(updatedMessages),
+            });
+          }
+        } catch (error) {
+          if (!abortController.signal.aborted) {
+            const message =
+              error instanceof Error ? error.message : "Claude panel turn failed";
+            send({ type: "stopped", reason: "error", message });
+          }
+        } finally {
+          req.signal.removeEventListener("abort", onRequestAbort);
+          await studio?.close().catch(() => undefined);
+          releaseSlot();
+          if (!closed) {
+            closed = true;
+            try {
+              controller.close();
+            } catch {
+              // Stream already closed by client disconnect
+            }
           }
         }
-      }
-    },
-    cancel() {
-      abortController.abort();
-    },
-  });
+      },
+      cancel() {
+        abortController.abort();
+      },
+    });
 
-  return new Response(stream, {
-    status: 200,
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-    },
-  });
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      },
+    });
+  } finally {
+    if (!streamOwnsSlot) {
+      releaseSlot();
+    }
+  }
 }

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -206,7 +206,7 @@ export const getBySlug = query({
     const project = await findOwnedProjectBySlug(ctx, user._id, args.slug);
     if (!project) return null;
     if (scopedProjectId && project._id !== scopedProjectId) {
-      throw new Error("PROJECT_FORBIDDEN");
+      throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
     }
     return project;
   },
@@ -233,7 +233,7 @@ export const upsertBySlug = mutation({
       .first();
 
     if (scopedProjectId && (!existing || existing._id !== scopedProjectId)) {
-      throw new Error("PROJECT_FORBIDDEN");
+      throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
     }
 
     const repoKey = args.linkedRepoKey ?? args.linkedRepo?.repoKey;
@@ -333,7 +333,7 @@ export const deleteProject = mutation({
       return { deleted: false };
     }
     if (project.ownerId !== user._id) {
-      throw new Error("PROJECT_FORBIDDEN");
+      throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
     }
 
     const time = now();
@@ -471,7 +471,7 @@ export const ensureCanvasSnapshot = mutation({
 
 function normalizeSlug(value: string) {
   const slug = value.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
-  if (!slug) throw new Error("INVALID_SLUG");
+  if (!slug) throw new ConvexError({ code: "INVALID_SLUG" });
   return slug.slice(0, 80);
 }
 
@@ -538,7 +538,11 @@ async function persistCanvasState(
       typeof args.expectedRevision === "number" &&
       args.expectedRevision !== existing.revision
     ) {
-      throw new Error("CANVAS_REVISION_CONFLICT");
+      throw new ConvexError({
+        code: "CANVAS_REVISION_CONFLICT",
+        expectedRevision: args.expectedRevision,
+        currentRevision: existing.revision,
+      });
     }
     const nextRevision = existing.revision + 1;
     const writeSnapshot = shouldWriteCanvasSnapshot({
@@ -816,8 +820,8 @@ async function requireOwnedProjectForUserAgent(
   actingUserId: Id<"users">,
 ) {
   const project = await ctx.db.get(projectId);
-  if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
-  if (project.ownerId !== actingUserId) throw new Error("PROJECT_FORBIDDEN");
+  if (!project || project.status === "deleted") throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
+  if (project.ownerId !== actingUserId) throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
   return project;
 }
 
@@ -829,7 +833,7 @@ export const assertProjectAccessForAgent = query({
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
-    if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
+    if (!project || project.status === "deleted") throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
     return { ok: true as const };
   },
 });
@@ -842,7 +846,7 @@ export const loadCanvasForAgent = query({
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
-    if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
+    if (!project || project.status === "deleted") throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
     return await ctx.db
       .query("canvasDocuments")
       .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
@@ -859,7 +863,7 @@ export const loadCanvasSnapshotForAgent = query({
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
-    if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
+    if (!project || project.status === "deleted") throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
     return await snapshotAtOrBefore(ctx, args.projectId, args.revision);
   },
 });
@@ -876,7 +880,7 @@ export const saveCanvasForAgent = mutation({
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
-    if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
+    if (!project || project.status === "deleted") throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
     return await persistCanvasState(ctx, project, args, "agent");
   },
 });
@@ -891,7 +895,7 @@ export const ensureCanvasSnapshotForAgent = mutation({
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
-    if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
+    if (!project || project.status === "deleted") throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
     return await ensureCanvasSnapshotForProject(ctx, project, args.revision);
   },
 });
@@ -915,7 +919,7 @@ export const listMineForUserAgent = query({
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret);
     const user = await ctx.db.get(args.actingUserId);
-    if (!user || user.status !== "active") throw new Error("UNAUTHORIZED");
+    if (!user || user.status !== "active") throw new ConvexError({ code: "UNAUTHORIZED" });
     const rows = await ctx.db
       .query("projects")
       .withIndex("by_owner", (q) => q.eq("ownerId", args.actingUserId))

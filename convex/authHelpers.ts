@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAuthSessionId, getAuthUserId } from "@convex-dev/auth/server";
+import { ConvexError } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { isVerifiedAllowlistedAdmin } from "./authPolicy";
@@ -8,7 +9,7 @@ type AnyCtx = QueryCtx | MutationCtx;
 
 export async function requireIdentity(ctx: AnyCtx) {
   const identity = await ctx.auth.getUserIdentity();
-  if (!identity) throw new Error("UNAUTHENTICATED");
+  if (!identity) throw new ConvexError({ code: "UNAUTHENTICATED" });
   return identity;
 }
 
@@ -47,10 +48,10 @@ export async function getSessionProjectScope(ctx: AnyCtx): Promise<Id<"projects"
 
   const authUserId = await getAuthUserId(ctx);
   if (authUserId && scope.userId !== authUserId) {
-    throw new Error("UNAUTHORIZED");
+    throw new ConvexError({ code: "UNAUTHORIZED" });
   }
   if (scope.expiresAt <= now()) {
-    throw new Error("UNAUTHORIZED");
+    throw new ConvexError({ code: "UNAUTHORIZED" });
   }
   return scope.projectId;
 }
@@ -81,8 +82,8 @@ export async function requireUser(ctx: AnyCtx): Promise<Doc<"users">> {
   const user = await getCurrentUser(ctx);
   if (!user) {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("UNAUTHENTICATED");
-    throw new Error("UNAUTHORIZED");
+    if (!identity) throw new ConvexError({ code: "UNAUTHENTICATED" });
+    throw new ConvexError({ code: "UNAUTHORIZED" });
   }
   return user;
 }
@@ -94,7 +95,7 @@ export async function requireUser(ctx: AnyCtx): Promise<Doc<"users">> {
 export async function requireUnscopedUser(ctx: AnyCtx): Promise<Doc<"users">> {
   const user = await requireUser(ctx);
   if (await getSessionProjectScope(ctx)) {
-    throw new Error("FORBIDDEN");
+    throw new ConvexError({ code: "FORBIDDEN" });
   }
   return user;
 }
@@ -102,7 +103,7 @@ export async function requireUnscopedUser(ctx: AnyCtx): Promise<Doc<"users">> {
 export async function requireAdmin(ctx: AnyCtx): Promise<Doc<"users">> {
   const identity = await requireIdentity(ctx);
   if (await getSessionProjectScope(ctx)) {
-    throw new Error("ADMIN_REQUIRED");
+    throw new ConvexError({ code: "ADMIN_REQUIRED" });
   }
   const user = await getCurrentUser(ctx);
   const identityEmail = identity.email?.toLowerCase();
@@ -110,8 +111,8 @@ export async function requireAdmin(ctx: AnyCtx): Promise<Doc<"users">> {
   const allowlisted = isVerifiedAllowlistedAdmin(user, adminEmails());
 
   if (!user) {
-    if (identityAllowlisted) throw new Error("ADMIN_USER_NOT_STORED");
-    throw new Error("UNAUTHORIZED");
+    if (identityAllowlisted) throw new ConvexError({ code: "ADMIN_USER_NOT_STORED" });
+    throw new ConvexError({ code: "UNAUTHORIZED" });
   }
 
   const role = await ctx.db
@@ -119,7 +120,7 @@ export async function requireAdmin(ctx: AnyCtx): Promise<Doc<"users">> {
     .withIndex("by_user_role", (q: any) => q.eq("userId", user._id).eq("role", "admin"))
     .unique();
 
-  if (!allowlisted && !role) throw new Error("ADMIN_REQUIRED");
+  if (!allowlisted && !role) throw new ConvexError({ code: "ADMIN_REQUIRED" });
   return user;
 }
 
@@ -130,11 +131,11 @@ export async function requireProjectOwner(
   const user = await requireUser(ctx);
   const scopedProjectId = await getSessionProjectScope(ctx);
   if (scopedProjectId && scopedProjectId !== projectId) {
-    throw new Error("PROJECT_FORBIDDEN");
+    throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
   }
   const project = await ctx.db.get(projectId);
-  if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
-  if (project.ownerId !== user._id) throw new Error("PROJECT_FORBIDDEN");
+  if (!project || project.status === "deleted") throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
+  if (project.ownerId !== user._id) throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
   return { user, project };
 }
 
@@ -145,15 +146,15 @@ export async function canReadProject(
   const user = await requireUser(ctx);
   const scopedProjectId = await getSessionProjectScope(ctx);
   if (scopedProjectId && scopedProjectId !== projectId) {
-    throw new Error("PROJECT_FORBIDDEN");
+    throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
   }
   const project = await ctx.db.get(projectId);
-  if (!project || project.status === "deleted") throw new Error("PROJECT_NOT_FOUND");
+  if (!project || project.status === "deleted") throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
   if (project.ownerId === user._id) return { user, project };
   if (project.visibility === "shared" || project.visibility === "published") {
     return { user, project };
   }
-  throw new Error("PROJECT_FORBIDDEN");
+  throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
 }
 
 export async function canWriteProject(
@@ -194,10 +195,10 @@ export function assertServiceSecret(
 ): void {
   const expected = process.env.CONVEX_INTERNAL_API_SECRET;
   if (!expected || typeof value !== "string" || !constantTimeEqual(value, expected)) {
-    throw new Error("FORBIDDEN");
+    throw new ConvexError({ code: "FORBIDDEN" });
   }
   if (options?.userlessAgent === true && process.env.ALLOW_SERVICE_AGENT_ACCESS !== "true") {
-    throw new Error("FORBIDDEN");
+    throw new ConvexError({ code: "FORBIDDEN" });
   }
 }
 

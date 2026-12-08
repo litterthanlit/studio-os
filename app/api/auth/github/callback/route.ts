@@ -8,7 +8,7 @@ import {
   exchangeGithubUserCode,
   getGithubAppConfig,
   getGithubAuthMode,
-  listUserInstallations,
+  listAllUserInstallations,
   signGithubOAuthState,
   verifyGithubOAuthState,
 } from "@/lib/repo/github-app";
@@ -55,6 +55,72 @@ function parseExpectedInstallationId(raw: string): number | null {
   if (!/^\d+$/.test(raw)) return null;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+type ValidatedGithubInstallation = {
+  installationId: number;
+  accountLogin: string;
+  accountType: "User" | "Organization";
+  repositorySelection: "all" | "selected";
+  readOnlyPerms: { contents: "read"; metadata: "read" };
+  suspendedAt?: number;
+};
+
+function isMissingConvexFunctionError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  if ("data" in err && (err as { data?: unknown }).data !== undefined) return false;
+  const message = err instanceof Error ? err.message : String(err);
+  return /could not find (?:public )?function|function .* not found|no function named/i.test(message);
+}
+
+async function persistGithubInstallations(
+  client: NonNullable<ReturnType<typeof getConvexClient>>,
+  serviceSecret: string,
+  userId: Id<"users">,
+  installations: ValidatedGithubInstallation[],
+  options: { pruneStale: boolean },
+): Promise<void> {
+  if (options.pruneStale) {
+    try {
+      await client.mutation(api.githubRepos.syncInstallationsForServer, {
+        serviceSecret,
+        userId,
+        installations: installations.map((inst) => ({
+          installationId: inst.installationId,
+          accountLogin: inst.accountLogin,
+          accountType: inst.accountType,
+          repositorySelection: inst.repositorySelection,
+          permissionsSnapshot: inst.readOnlyPerms,
+          ...(inst.suspendedAt !== undefined ? { suspendedAt: inst.suspendedAt } : {}),
+        })),
+      });
+      return;
+    } catch (err) {
+      if (!isMissingConvexFunctionError(err)) {
+        throw err;
+      }
+      console.warn(
+        "[github-callback] syncInstallationsForServer not deployed yet; falling back to upsertInstallationForServer",
+      );
+    }
+  } else {
+    console.warn(
+      "[github-callback] installation pagination did not complete; upserting without pruning stale rows",
+    );
+  }
+
+  for (const inst of installations) {
+    await client.mutation(api.githubRepos.upsertInstallationForServer, {
+      serviceSecret,
+      userId,
+      installationId: inst.installationId,
+      accountLogin: inst.accountLogin,
+      accountType: inst.accountType,
+      repositorySelection: inst.repositorySelection,
+      permissionsSnapshot: inst.readOnlyPerms,
+      ...(inst.suspendedAt !== undefined ? { suspendedAt: inst.suspendedAt } : {}),
+    });
+  }
 }
 
 function setStateCookie(res: NextResponse, origin: string, state: string): void {
@@ -183,7 +249,7 @@ export async function GET(req: NextRequest) {
     // If GitHub returned from installation/update without an OAuth `code`, sync
     // installations using the user's already-stored GitHub OAuth token when available.
     if (setupAction === "install" || setupAction === "update") {
-      let installations: Awaited<ReturnType<typeof listUserInstallations>> | null = null;
+      let listed: Awaited<ReturnType<typeof listAllUserInstallations>> | null = null;
       try {
         const storedToken = await client.action(api.providerTokens.getAccessTokenForServer, {
           serviceSecret,
@@ -191,7 +257,7 @@ export async function GET(req: NextRequest) {
           provider: "github",
         });
         if (storedToken) {
-          installations = await listUserInstallations(storedToken);
+          listed = await listAllUserInstallations(storedToken);
         }
       } catch (err) {
         console.warn(
@@ -200,28 +266,23 @@ export async function GET(req: NextRequest) {
         );
       }
 
-      if (installations !== null) {
+      if (listed !== null) {
         try {
-          const validatedInstallations = installations.map((inst) => ({
+          const validatedInstallations = listed.installations.map((inst) => ({
             ...inst,
             readOnlyPerms: assertReadOnlyGithubPermissions(inst.permissions),
           }));
-          for (const inst of validatedInstallations) {
-            await client.mutation(api.githubRepos.upsertInstallationForServer, {
-              serviceSecret,
-              userId: verified.userId as Id<"users">,
-              installationId: inst.installationId,
-              accountLogin: inst.accountLogin,
-              accountType: inst.accountType,
-              repositorySelection: inst.repositorySelection,
-              permissionsSnapshot: inst.readOnlyPerms,
-              suspendedAt: inst.suspendedAt,
-            });
-          }
           const sawExpectedInstallation =
             expectedInstallationId === null ||
             validatedInstallations.some((inst) => inst.installationId === expectedInstallationId);
           if (sawExpectedInstallation) {
+            await persistGithubInstallations(
+              client,
+              serviceSecret,
+              verified.userId as Id<"users">,
+              validatedInstallations,
+              { pruneStale: listed.complete },
+            );
             if (validatedInstallations.length > 0) {
               return respondWithStatus(origin, verified.returnTo, "connected", isPopup);
             }
@@ -258,25 +319,20 @@ export async function GET(req: NextRequest) {
     const callbackUrl = `${origin}/api/auth/github/callback`;
 
     const oauth = await exchangeGithubUserCode(code, callbackUrl);
-    const installations = await listUserInstallations(oauth.accessToken);
+    const { installations, complete } = await listAllUserInstallations(oauth.accessToken);
 
     const validatedInstallations = installations.map((inst) => ({
       ...inst,
       readOnlyPerms: assertReadOnlyGithubPermissions(inst.permissions),
     }));
 
-    for (const inst of validatedInstallations) {
-      await client.mutation(api.githubRepos.upsertInstallationForServer, {
-        serviceSecret,
-        userId: verified.userId as Id<"users">,
-        installationId: inst.installationId,
-        accountLogin: inst.accountLogin,
-        accountType: inst.accountType,
-        repositorySelection: inst.repositorySelection,
-        permissionsSnapshot: inst.readOnlyPerms,
-        suspendedAt: inst.suspendedAt,
-      });
-    }
+    await persistGithubInstallations(
+      client,
+      serviceSecret,
+      verified.userId as Id<"users">,
+      validatedInstallations,
+      { pruneStale: complete },
+    );
 
     try {
       const tokenResult = await client.action(api.providerTokens.storeTokensForServer, {

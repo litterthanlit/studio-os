@@ -29,6 +29,10 @@ import type { EffectiveAgentDesignState } from "../lib/agent/effective-design-st
 import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import type { DesignNode } from "../lib/canvas/design-node";
 import {
+  createDefaultVariableStore,
+  type DesignVariableStore,
+} from "../lib/canvas/design-variables";
+import {
   SKETCH_HIGHLIGHTER_OPACITY,
   buildSmoothSketchPathD,
   createSketchItemFromStroke,
@@ -554,6 +558,10 @@ function testStageBoundsAndSketchDiscovery() {
     /computeItemOverlayStageBounds\(/,
     "standard item mode with sketches must use computeItemOverlayStageBounds",
   );
+  assert.ok(
+    (renderRouteSrc.match(/variableStore:\s*canvasState\.variables/g) ?? []).length >= 2,
+    "render route must pass canvasState.variables into composite and renderDesignTree paths",
+  );
 
   console.log("  ✓ computeRenderStageBounds, computeItemOverlayStageBounds & findVisibleSketchesForItem");
 }
@@ -666,6 +674,147 @@ function testCompositeDocumentSecurityAndRendering() {
   );
 
   console.log("  ✓ buildCanvasCompositeDocument (CSP, XSS escaping, static CodeItem, grouped highlighter, z-order, X-ray)");
+}
+
+function testCompositeDocumentDesignVariablesAndDarkMode() {
+  const baseStore = createDefaultVariableStore();
+  const lightStore: DesignVariableStore = {
+    ...baseStore,
+    activeModeId: "light",
+    variables: [
+      ...baseStore.variables,
+      {
+        id: "color-brand-ink",
+        name: "Brand Ink",
+        cssVar: "--color-brand-ink",
+        type: "color",
+        scope: "color",
+        values: { light: "#1C2434", dark: "#D7E1F5" },
+      },
+    ],
+  };
+  const darkStore: DesignVariableStore = {
+    ...lightStore,
+    activeModeId: "dark",
+  };
+
+  const boundTree: DesignNode = {
+    id: "vars-root",
+    type: "frame",
+    name: "Tokenized Artboard",
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      width: 1200,
+      background: "#FAFAF8",
+      foreground: "#111111",
+      borderColor: "#E5E5E0",
+      borderWidth: 1,
+      borderRadius: 10,
+      gap: 16,
+      padding: { top: 24, right: 24, bottom: 24, left: 24 },
+      tokenBindings: {
+        background: "color-background",
+        foreground: "color-text",
+        borderColor: "color-border",
+        borderRadius: "radius-md",
+        gap: "space-md",
+        padding: "space-lg",
+      },
+    },
+    children: [
+      {
+        id: "vars-heading",
+        type: "text",
+        name: "Tokenized Heading",
+        style: {
+          fontFamily: "Geist",
+          fontSize: 40,
+          foreground: "#1C2434",
+          tokenBindings: { foreground: "color-brand-ink" },
+        },
+        content: { text: "Live Dark Mode Snapshot" },
+      },
+    ],
+  };
+
+  const boundArtboard: ArtboardItem = {
+    id: "art-vars",
+    kind: "artboard",
+    siteId: "site-1",
+    breakpoint: "desktop",
+    name: "Tokenized Screen",
+    x: 0,
+    y: 0,
+    width: 1200,
+    height: 760,
+    zIndex: 1,
+    locked: false,
+    pageTree: boundTree,
+  };
+  const bounds = { x: 0, y: 0, width: 1200, height: 760 };
+
+  // 1. Light mode active
+  const lightHtml = buildCanvasCompositeDocument({
+    items: [boundArtboard],
+    components: [],
+    variableStore: lightStore,
+    bounds,
+  });
+  const lightRootBlock = lightHtml.match(/:root\s*\{([\s\S]*?)\}/)?.[1] ?? "";
+  assert.ok(lightRootBlock.includes("--color-background: #FAFAF8;"), "light snapshot :root emits light background");
+  assert.ok(lightRootBlock.includes("--color-text: #111111;"), "light snapshot :root emits light text");
+  assert.ok(lightRootBlock.includes("--color-brand-ink: #1C2434;"), "light snapshot :root emits custom light token");
+  assert.ok(lightRootBlock.includes("--space-md: 16px;"), "light snapshot :root emits spacing token");
+  assert.ok(lightRootBlock.includes("--radius-md: 10px;"), "light snapshot :root emits radius token");
+  assert.ok(lightHtml.includes("var(--color-background, #FAFAF8)"), "light snapshot emits bound background var()");
+  assert.ok(lightHtml.includes("var(--color-brand-ink, #1C2434)"), "light snapshot emits bound custom token var()");
+  assert.ok(lightHtml.includes("var(--radius-md, 10px)"), "light snapshot emits bound radius var()");
+  assert.ok(lightHtml.includes("var(--space-md, 16px)"), "light snapshot emits bound gap var()");
+  assert.ok(lightHtml.includes("var(--space-lg, 24px)"), "light snapshot emits bound padding var()");
+
+  // 2. Switched active Dark mode
+  const darkHtml = buildCanvasCompositeDocument({
+    items: [boundArtboard],
+    components: [],
+    variableStore: darkStore,
+    bounds,
+  });
+  const darkRootBlock = darkHtml.match(/:root\s*\{([\s\S]*?)\}/)?.[1] ?? "";
+  assert.ok(darkRootBlock.includes("--color-background: #111114;"), "dark snapshot :root emits active dark background");
+  assert.ok(darkRootBlock.includes("--color-text: #F4F4F6;"), "dark snapshot :root emits active dark text");
+  assert.ok(darkRootBlock.includes("--color-border: #2E2E38;"), "dark snapshot :root emits active dark border");
+  assert.ok(darkRootBlock.includes("--color-brand-ink: #D7E1F5;"), "dark snapshot :root emits active dark custom token");
+  assert.ok(!darkRootBlock.includes("--color-background: #FAFAF8;"), "dark snapshot :root must not emit light background");
+  assert.ok(darkHtml.includes('[data-theme="light"] {'), "dark snapshot emits secondary light mode block");
+  assert.ok(darkHtml.includes("var(--color-background, #111114)"), "dark snapshot emits dark fallback in var()");
+  assert.ok(darkHtml.includes("var(--color-text, #F4F4F6)"), "dark snapshot emits dark text fallback in var()");
+  assert.ok(darkHtml.includes("var(--color-brand-ink, #D7E1F5)"), "dark snapshot emits dark custom token fallback in var()");
+
+  // 3. Defense-in-depth sanitization of hostile variableStore payloads
+  const hostileStore = {
+    modes: [{ id: "dark", name: "Dark" }],
+    activeModeId: "dark",
+    variables: [
+      {
+        id: "color-background",
+        name: "Evil BG",
+        cssVar: "--color-background",
+        type: "color",
+        scope: "color",
+        values: { dark: "#111114; }</style><script>alert(1)</script>" },
+      },
+    ],
+  } as unknown as DesignVariableStore;
+  const hostileHtml = buildCanvasCompositeDocument({
+    items: [boundArtboard],
+    components: [],
+    variableStore: hostileStore,
+    bounds,
+  });
+  assert.equal(/<script\b/i.test(hostileHtml), false, "hostile variableStore must never inject <script> tags");
+
+  console.log("  ✓ buildCanvasCompositeDocument Design Variables & Dark Mode switching");
 }
 
 function testSpatialEyesContext() {
@@ -886,6 +1035,7 @@ async function main() {
   console.log("[proof:canvas-snapshot] running...");
   testStageBoundsAndSketchDiscovery();
   testCompositeDocumentSecurityAndRendering();
+  testCompositeDocumentDesignVariablesAndDarkMode();
   testSpatialEyesContext();
   testSummaryAndDesignBriefSketches();
   await testMcpGetRenderSpatialForwarding();

@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
+import {
+  buildVariableCssBlocks,
+  sanitizeDesignVariableStore,
+  type DesignVariableStore,
+} from "@/lib/canvas/design-variables";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import {
   collectDesignFontFamilies,
@@ -56,9 +61,58 @@ export function withRenderCsp(html: string, policy: RenderNetworkPolicy = "desig
   return `${prefix}${meta}${html.slice(prefix.length)}`;
 }
 
+export type RenderDesignTreeOptions = {
+  /** Live design variable store for resolving `tokenBindings` and emitting active-mode CSS variables. */
+  variableStore?: DesignVariableStore | null;
+};
+
+function normalizeVariableStore(
+  variableStore?: DesignVariableStore | null,
+): DesignVariableStore | undefined {
+  return variableStore ? sanitizeDesignVariableStore(variableStore) : undefined;
+}
+
+function indentCssBlock(css: string): string {
+  return css
+    .split("\n")
+    .map((line) => (line ? `  ${line}` : ""))
+    .join("\n");
+}
+
+/** Stable hash of a sanitized variable store (includes variable IDs, CSS vars, types, scopes, values, modes, and activeModeId). */
+export function designVariablesHash(variableStore?: DesignVariableStore | null): string | null {
+  const clean = normalizeVariableStore(variableStore);
+  if (!clean || clean.variables.length === 0) return null;
+  const canonical = {
+    activeModeId: clean.activeModeId,
+    modes: clean.modes.map((mode) => ({ id: mode.id, name: mode.name })),
+    variables: clean.variables.map((variable) => ({
+      id: variable.id,
+      cssVar: variable.cssVar,
+      type: variable.type,
+      scope: variable.scope,
+      values: Object.fromEntries(
+        Object.keys(variable.values)
+          .sort()
+          .map((modeId) => [modeId, variable.values[modeId]]),
+      ),
+    })),
+  };
+  return createHash("sha1").update(JSON.stringify(canonical)).digest("hex").slice(0, 12);
+}
+
 /** The page the renderer loads: design font links, base font, `data-node-id` on every node. */
-export function buildRenderDocument(tree: DesignNode): string {
-  const fragment = designNodeToHTML(tree, { outputMode: "fragment", nodeIdAttributes: true });
+export function buildRenderDocument(
+  tree: DesignNode,
+  options?: RenderDesignTreeOptions,
+): string {
+  const variableStore = normalizeVariableStore(options?.variableStore);
+  const fragment = designNodeToHTML(tree, {
+    outputMode: "fragment",
+    nodeIdAttributes: true,
+    ...(variableStore ? { variableStore } : {}),
+  });
+  const variableCss = variableStore ? buildVariableCssBlocks(variableStore).trim() : "";
   const symbolStack = treeUsesUnicodeSymbols(tree)
     ? `, ${SYMBOL_FALLBACK_FAMILIES.map((f) => `"${f}"`).join(", ")}`
     : "";
@@ -71,7 +125,7 @@ ${renderCspMetaTag("design")}
 ${designFontLinkTags(tree, [BASE_FONT_FAMILY])}
 <style>
   html, body { margin: 0; padding: 0; background: #FAFAF8; }
-  body { font-family: "${BASE_FONT_FAMILY}"${symbolStack}, system-ui, sans-serif; }
+  body { font-family: "${BASE_FONT_FAMILY}"${symbolStack}, system-ui, sans-serif; }${variableCss ? `\n${indentCssBlock(variableCss)}` : ""}
   ${DETERMINISM_CSS}
 </style>
 </head>
@@ -250,12 +304,20 @@ const MEASURE_IN_PAGE = `(() => {
 
 /**
  * Render a DesignNode tree: full-page PNG, per-node boxes and DOM metrics, cached by
- * (tree hash, viewport). Throws when rendering is unavailable; see `tryRenderDesignTree`.
+ * (tree hash, viewport, variable store hash). Throws when rendering is unavailable; see `tryRenderDesignTree`.
  */
-export async function renderDesignTree(tree: DesignNode, viewport: Partial<RenderViewport> = {}): Promise<RenderResult> {
+export async function renderDesignTree(
+  tree: DesignNode,
+  viewport: Partial<RenderViewport> = {},
+  options?: RenderDesignTreeOptions,
+): Promise<RenderResult> {
   const vp: RenderViewport = { ...DEFAULT_VIEWPORT, ...viewport };
+  const cleanVariables = normalizeVariableStore(options?.variableStore);
   const treeHash = designTreeHash(tree);
-  const cacheKey = `${treeHash}:${vp.width}x${vp.height}@${vp.deviceScaleFactor}`;
+  const varsHash = designVariablesHash(cleanVariables);
+  const cacheKey = varsHash
+    ? `${treeHash}:${vp.width}x${vp.height}@${vp.deviceScaleFactor}:v=${varsHash}`
+    : `${treeHash}:${vp.width}x${vp.height}@${vp.deviceScaleFactor}`;
   const cached = cache.get(cacheKey);
   if (cached) return remember(cached);
   const fontFamilies = [
@@ -263,7 +325,7 @@ export async function renderDesignTree(tree: DesignNode, viewport: Partial<Rende
     ...(treeUsesUnicodeSymbols(tree) ? SYMBOL_FALLBACK_FAMILIES : []),
   ];
   const rendered = await renderDocument({
-    html: buildRenderDocument(tree),
+    html: buildRenderDocument(tree, cleanVariables ? { variableStore: cleanVariables } : undefined),
     fontFamilies,
     viewport: vp,
   });
@@ -271,10 +333,14 @@ export async function renderDesignTree(tree: DesignNode, viewport: Partial<Rende
 }
 
 /** `renderDesignTree`, or null when rendering is disabled or headless Chromium is unavailable. */
-export async function tryRenderDesignTree(tree: DesignNode, viewport?: Partial<RenderViewport>): Promise<RenderResult | null> {
+export async function tryRenderDesignTree(
+  tree: DesignNode,
+  viewport?: Partial<RenderViewport>,
+  options?: RenderDesignTreeOptions,
+): Promise<RenderResult | null> {
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") return null;
   try {
-    return await renderDesignTree(tree, viewport);
+    return await renderDesignTree(tree, viewport, options);
   } catch (error) {
     console.warn("[render] Render failed:", error instanceof Error ? error.message : String(error));
     return null;

@@ -23,6 +23,7 @@ const SAFE_GIT_REF_REGEX = /^[a-zA-Z0-9._/-]{1,200}$/;
 const MANIFEST_CODE_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
 const FILE_FETCH_CONCURRENCY = 6;
 const MAX_REPO_PAGES = 5;
+export const MAX_INSTALLATION_PAGES = 20;
 
 export type GithubAuthMode = "github-app" | "none";
 
@@ -502,41 +503,86 @@ export async function exchangeGithubUserCode(
   };
 }
 
+export async function listAllUserInstallations(
+  userAccessToken: string,
+  options?: { perPage?: number; maxPages?: number },
+): Promise<{ installations: GithubInstallationSummary[]; complete: boolean }> {
+  const perPage = Math.min(100, Math.max(1, Math.floor(options?.perPage ?? 100)));
+  const maxPages = Math.min(
+    MAX_INSTALLATION_PAGES,
+    Math.max(1, Math.floor(options?.maxPages ?? MAX_INSTALLATION_PAGES)),
+  );
+  const results: GithubInstallationSummary[] = [];
+  const seenIds = new Set<number>();
+  const seenUrls = new Set<string>();
+  let nextUrl: string | null = `${GITHUB_API_BASE}/user/installations?per_page=${perPage}`;
+  let page = 0;
+  let complete = true;
+
+  while (nextUrl) {
+    if (page >= maxPages || seenUrls.has(nextUrl)) {
+      complete = false;
+      break;
+    }
+    seenUrls.add(nextUrl);
+    page += 1;
+
+    const res = await fetch(nextUrl, {
+      headers: githubHeaders(userAccessToken),
+    });
+
+    if (isGithubRateLimitedResponse(res)) {
+      throw new Error("GITHUB_RATE_LIMITED:429");
+    }
+    if (!res.ok) {
+      throw new Error(`GITHUB_INSTALLATIONS_FETCH_FAILED:${res.status}`);
+    }
+
+    const data = (await res.json()) as {
+      installations?: Array<{
+        id?: number;
+        account?: { login?: string; type?: string };
+        repository_selection?: string;
+        permissions?: Record<string, string>;
+        suspended_at?: string | null;
+      }>;
+    };
+
+    const items = Array.isArray(data.installations) ? data.installations : [];
+    for (const item of items) {
+      if (typeof item.id !== "number" || !item.account?.login || seenIds.has(item.id)) continue;
+      seenIds.add(item.id);
+      const suspendedAt = item.suspended_at ? Date.parse(item.suspended_at) : undefined;
+      results.push({
+        installationId: item.id,
+        accountLogin: item.account.login,
+        accountType: item.account.type === "Organization" ? "Organization" : "User",
+        repositorySelection: item.repository_selection === "selected" ? "selected" : "all",
+        permissions: item.permissions ?? {},
+        ...(suspendedAt && Number.isFinite(suspendedAt) ? { suspendedAt } : {}),
+      });
+    }
+
+    const linkHeader = res.headers.get("link");
+    const parsedNext = parseNextGithubLinkUrl(linkHeader);
+    if (parsedNext) {
+      nextUrl = parsedNext;
+    } else {
+      if (linkHeader && /;\s*rel=["']?next["']?/i.test(linkHeader)) {
+        complete = false;
+      }
+      nextUrl = null;
+    }
+  }
+
+  return { installations: results, complete };
+}
+
 export async function listUserInstallations(
   userAccessToken: string,
 ): Promise<GithubInstallationSummary[]> {
-  const res = await fetch(`${GITHUB_API_BASE}/user/installations?per_page=100`, {
-    headers: githubHeaders(userAccessToken),
-  });
-
-  if (!res.ok) {
-    throw new Error(`GITHUB_INSTALLATIONS_FETCH_FAILED:${res.status}`);
-  }
-
-  const data = (await res.json()) as {
-    installations?: Array<{
-      id?: number;
-      account?: { login?: string; type?: string };
-      repository_selection?: string;
-      permissions?: Record<string, string>;
-      suspended_at?: string | null;
-    }>;
-  };
-
-  const results: GithubInstallationSummary[] = [];
-  for (const item of data.installations ?? []) {
-    if (typeof item.id !== "number" || !item.account?.login) continue;
-    const suspendedAt = item.suspended_at ? Date.parse(item.suspended_at) : undefined;
-    results.push({
-      installationId: item.id,
-      accountLogin: item.account.login,
-      accountType: item.account.type === "Organization" ? "Organization" : "User",
-      repositorySelection: item.repository_selection === "selected" ? "selected" : "all",
-      permissions: item.permissions ?? {},
-      ...(suspendedAt && Number.isFinite(suspendedAt) ? { suspendedAt } : {}),
-    });
-  }
-  return results;
+  const { installations } = await listAllUserInstallations(userAccessToken);
+  return installations;
 }
 
 type RawGithubRepoItem = {

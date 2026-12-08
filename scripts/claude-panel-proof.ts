@@ -405,6 +405,80 @@ async function proveStreamingEndpoint() {
     });
     const unauthRes = await postClaudePanel(unauthReq);
     assert.equal(unauthRes.status, 401);
+
+    // Concurrent in-flight lock returns 429 and releases cleanly on abort/close
+    delete process.env.STUDIO_OS_DEV_AUTH_BYPASS;
+    process.env.ANTHROPIC_API_KEY = "sk-ant-proof-in-flight";
+    const prevFetch = globalThis.fetch;
+    let firstFetchStarted!: () => void;
+    const firstFetchPromise = new Promise<void>((resolve) => {
+      firstFetchStarted = resolve;
+    });
+    let fetchCount = 0;
+    globalThis.fetch = ((_input: unknown, init?: RequestInit) => {
+      fetchCount += 1;
+      if (fetchCount === 1) firstFetchStarted();
+      return new Promise<Response>((_resolve, reject) => {
+        const abortErr = new DOMException("Aborted", "AbortError");
+        if (init?.signal?.aborted) {
+          reject(abortErr);
+          return;
+        }
+        init?.signal?.addEventListener("abort", () => reject(abortErr), { once: true });
+      });
+    }) as typeof globalThis.fetch;
+
+    try {
+      const ac1 = new AbortController();
+      const req1 = new NextRequest("http://localhost:3000/api/claude-panel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: "p1",
+          messages: [{ role: "user", content: "First concurrent turn" }],
+          selection: null,
+        }),
+        signal: ac1.signal,
+      });
+      const res1 = await postClaudePanel(req1);
+      assert.equal(res1.status, 200, "first request enters SSE stream");
+
+      await firstFetchPromise;
+
+      const req2 = new NextRequest("http://localhost:3000/api/claude-panel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: "p1",
+          messages: [{ role: "user", content: "Second concurrent turn" }],
+          selection: null,
+        }),
+      });
+      const res2 = await postClaudePanel(req2);
+      assert.equal(res2.status, 429, "second concurrent request for same caller is rejected with 429");
+
+      // Abort stream 1 and drain it until closed so finally releases the slot.
+      ac1.abort();
+      await res1.text();
+
+      const ac3 = new AbortController();
+      const req3 = new NextRequest("http://localhost:3000/api/claude-panel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectId: "p1",
+          messages: [{ role: "user", content: "Follow-up after release" }],
+          selection: null,
+        }),
+        signal: ac3.signal,
+      });
+      const res3 = await postClaudePanel(req3);
+      assert.equal(res3.status, 200, "caller slot is cleanly released after first stream aborts/closes");
+      ac3.abort();
+      await res3.text();
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   } finally {
     if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = prevKey;
@@ -469,6 +543,51 @@ function provePanelWiring() {
   assert.ok(
     routeSrc.includes("selection: null"),
     "route keeps system prompt stable by passing selection: null",
+  );
+  assert.match(
+    routeSrc,
+    /await consumeClaudePanelDailyCaps\(/,
+    "claude-panel route enforces daily user + global caps",
+  );
+  assert.match(
+    routeSrc,
+    /const inFlight = new Map<string, boolean>\(\)/,
+    "claude-panel route enforces per-caller inFlight lock",
+  );
+  assert.match(
+    routeSrc,
+    /inFlight\.delete\(slot\)/,
+    "claude-panel route releases inFlight slot on completion/error/abort",
+  );
+
+  const reviewImplSrc = readFileSync(
+    path.join(root, "app/api/agent/review-implementation/route.ts"),
+    "utf8",
+  );
+  assert.match(
+    reviewImplSrc,
+    /await consumeAgentDailyCritiqueCaps\(/,
+    "review-implementation route enforces daily critique caps",
+  );
+  assert.match(
+    reviewImplSrc,
+    /const inFlight = new Map<string, boolean>\(\)/,
+    "review-implementation route enforces per-caller inFlight lock",
+  );
+
+  const visualReviewSrc = readFileSync(
+    path.join(root, "app/api/agent/visual-review/route.ts"),
+    "utf8",
+  );
+  assert.match(
+    visualReviewSrc,
+    /await consumeAgentDailyCritiqueCaps\(/,
+    "visual-review route enforces daily critique caps",
+  );
+  assert.match(
+    visualReviewSrc,
+    /const inFlight = new Map<string, boolean>\(\)/,
+    "visual-review route enforces per-caller inFlight lock",
   );
 
   const railSrc = readFileSync(

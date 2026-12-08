@@ -1,5 +1,5 @@
 import { getAuthSessionId } from "@convex-dev/auth/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internalMutation, mutation, query } from "./_generated/server";
 import { assertServiceSecret, now, writeAuditLog } from "./authHelpers";
 
@@ -33,20 +33,20 @@ export const mintTicket = mutation({
     assertServiceSecret(args.serviceSecret);
 
     if (!args.ticketHash.trim()) {
-      throw new Error("INVALID_TICKET_HASH");
+      throw new ConvexError({ code: "INVALID_TICKET_HASH" });
     }
 
     const user = await ctx.db.get(args.userId);
     if (!user || user.status === "disabled") {
-      throw new Error("USER_NOT_ACTIVE");
+      throw new ConvexError({ code: "USER_NOT_ACTIVE" });
     }
 
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") {
-      throw new Error("PROJECT_NOT_FOUND");
+      throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
     }
     if (project.ownerId !== args.userId) {
-      throw new Error("PROJECT_FORBIDDEN");
+      throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
     }
 
     const requestedTtl =

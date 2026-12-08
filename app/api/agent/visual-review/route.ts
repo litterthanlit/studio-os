@@ -9,9 +9,18 @@ import type { UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { ProjectContext } from "@/types/agent-design-harness";
 import { authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
-import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
+import {
+  agentRateLimitSubject,
+  consumeAgentDailyCritiqueCaps,
+} from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, capStringArray, readGuardedJson } from "@/lib/security/api-guard";
 import { hasModelKeyFor, MISSING_MODEL_KEY } from "@/lib/ai/model-router";
+
+/**
+ * At most one visual review in flight per caller on this server instance.
+ * Callers without a rate-limit subject share the "anonymous" slot.
+ */
+const inFlight = new Map<string, boolean>();
 
 /**
  * POST /api/agent/visual-review
@@ -92,7 +101,30 @@ export async function POST(req: NextRequest) {
   const refs = capStringArray(referenceUrls, API_LIMITS.maxReferenceUrls);
   let benchmarkScore = null;
   if (refs.length > 0 && hasModelKeyFor("judgeRealtime")) {
+    const dailySubject = agentRateLimitSubject(auth);
+    const slot = dailySubject ?? "anonymous";
+    if (inFlight.get(slot)) {
+      return NextResponse.json(
+        { error: "A visual review is already running for this caller; wait for it to finish" },
+        { status: 429 },
+      );
+    }
+    inFlight.set(slot, true);
     try {
+      if (dailySubject) {
+        const daily = await consumeAgentDailyCritiqueCaps(dailySubject);
+        if (!daily.allowed) {
+          return NextResponse.json(
+            {
+              error:
+                daily.scope === "user"
+                  ? "Daily visual critique limit reached for this account"
+                  : "Studio OS is at its daily visual critique capacity",
+            },
+            { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
+          );
+        }
+      }
       benchmarkScore = await scoreDesignBenchmarkFidelity(
         refs,
         screenshotDataUrl,
@@ -101,6 +133,8 @@ export async function POST(req: NextRequest) {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Visual scoring failed";
       return NextResponse.json({ error: message }, { status: 502 });
+    } finally {
+      inFlight.delete(slot);
     }
   } else {
     return NextResponse.json(

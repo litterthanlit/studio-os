@@ -7,6 +7,7 @@
 
 import { applyCanvasDocumentWrite, type CanvasDocumentWriteResult } from "@/lib/canvas/canvas-document";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
+import { isConvexErrorCode } from "@/lib/convex/convex-error";
 import type { UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import type { CanvasAgentOperation } from "./canvas-agent-ops";
 
@@ -44,8 +45,7 @@ export function isCanvasWriteAborted(error: unknown): boolean {
 }
 
 export function isRevisionConflict(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.includes("CANVAS_REVISION_CONFLICT");
+  return isConvexErrorCode(error, "CANVAS_REVISION_CONFLICT");
 }
 
 export type CanvasWriteWithRebaseResult = CanvasDocumentWriteResult & {

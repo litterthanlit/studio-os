@@ -16,10 +16,21 @@ import path from "node:path";
 import sharp from "sharp";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { buildCanvasUrl, parseCanvasDeepLink } from "../lib/agent/canvas-url";
+import { computeArtboardCritiqueHash, executeAgentCritiqueDesign } from "../lib/agent/agent-critique";
 import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { sanitizeTreeStyles } from "../lib/canvas/design-tree-validator";
-import { renderDesignTree, tryRenderDesignTree } from "../lib/render/render";
+import {
+  createDefaultVariableStore,
+  type DesignVariableStore,
+} from "../lib/canvas/design-variables";
+import {
+  buildRenderDocument,
+  designVariablesHash,
+  renderDesignTree,
+  tryRenderDesignTree,
+} from "../lib/render/render";
+import type { RenderResult } from "../lib/render/types";
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const ROOT = process.cwd();
@@ -206,7 +217,15 @@ function testWiringAndSecurityContract() {
   assert.match(renderRoute, /authorizeAgentProjectAccess\(req,\s*projectId,\s*preAuth\)/);
   assert.match(renderRoute, /sanitizeTreeStyles\(/);
   assert.match(renderRoute, /renderDesignTree\(/);
+  assert.match(renderRoute, /variableStore:\s*canvasState\.variables/);
   assert.match(renderRoute, /buildCanvasUrl\(/);
+
+  const critiqueRoute = readSource("app/api/agent/critique-design/route.ts");
+  assert.match(
+    critiqueRoute,
+    /variableStore:\s*canvasState\.variables/,
+    "critique-design route must pass canvasState.variables into executeAgentCritiqueDesign",
+  );
 
   const canvasRoute = readSource("app/api/agent/canvas/route.ts");
   const canvasUrlMatches = canvasRoute.match(/canvasUrl/g) ?? [];
@@ -237,6 +256,212 @@ function testWiringAndSecurityContract() {
   assert.ok(assignIdx > 0 && callIdx > assignIdx, "deep-link zoom effect must come after zoomToSelectionRef assignment");
 
   console.log("  ✓ Security contract & deep-link wiring");
+}
+
+async function testRenderDocumentDesignVariablesAndDarkMode() {
+  const lightStore = createDefaultVariableStore();
+  const darkStore: DesignVariableStore = {
+    ...lightStore,
+    activeModeId: "dark",
+  };
+
+  const boundTree: DesignNode = {
+    id: "vars-page-root",
+    type: "frame",
+    name: "Tokenized Page",
+    style: {
+      display: "flex",
+      flexDirection: "column",
+      width: 1440,
+      background: "#FAFAF8",
+      foreground: "#111111",
+      borderColor: "#E5E5E0",
+      borderWidth: 1,
+      borderRadius: 10,
+      gap: 16,
+      padding: { top: 24, right: 24, bottom: 24, left: 24 },
+      tokenBindings: {
+        background: "color-background",
+        foreground: "color-text",
+        borderColor: "color-border",
+        borderRadius: "radius-md",
+        gap: "space-md",
+        padding: "space-lg",
+      },
+    },
+    children: [
+      {
+        id: "vars-cta",
+        type: "button",
+        name: "Primary CTA",
+        style: {
+          background: "#4B57DB",
+          foreground: "#FFFFFF",
+          borderRadius: 10,
+          tokenBindings: {
+            background: "color-accent",
+            borderRadius: "radius-md",
+          },
+        },
+        content: { label: "Start Designing" },
+      },
+    ],
+  };
+
+  // 1. Omitting variableStore keeps output free of :root variables and var(--)
+  const plainDoc = buildRenderDocument(boundTree);
+  assert.ok(!plainDoc.includes(":root {"), "buildRenderDocument without variableStore omits :root block");
+  assert.ok(!plainDoc.includes("var(--"), "buildRenderDocument without variableStore omits var(--) refs");
+
+  // 2. Light mode active
+  const lightDoc = buildRenderDocument(boundTree, { variableStore: lightStore });
+  const lightRootBlock = lightDoc.match(/:root\s*\{([\s\S]*?)\}/)?.[1] ?? "";
+  assert.ok(lightRootBlock.includes("--color-background: #FAFAF8;"), "light buildRenderDocument :root emits light background");
+  assert.ok(lightRootBlock.includes("--color-text: #111111;"), "light buildRenderDocument :root emits light text");
+  assert.ok(lightRootBlock.includes("--space-md: 16px;"), "light buildRenderDocument :root emits spacing var");
+  assert.ok(lightRootBlock.includes("--radius-md: 10px;"), "light buildRenderDocument :root emits radius var");
+  assert.ok(lightDoc.includes("var(--color-background, #FAFAF8)"), "light buildRenderDocument emits bound background var()");
+  assert.ok(lightDoc.includes("var(--color-text, #111111)"), "light buildRenderDocument emits bound foreground var()");
+  assert.ok(lightDoc.includes("var(--color-border, #E5E5E0)"), "light buildRenderDocument emits bound borderColor var()");
+  assert.ok(lightDoc.includes("var(--radius-md, 10px)"), "light buildRenderDocument emits bound borderRadius var()");
+  assert.ok(lightDoc.includes("var(--space-md, 16px)"), "light buildRenderDocument emits bound gap var()");
+  assert.ok(lightDoc.includes("var(--space-lg, 24px)"), "light buildRenderDocument emits bound padding var()");
+
+  // 3. Switched active Dark mode
+  const darkDoc = buildRenderDocument(boundTree, { variableStore: darkStore });
+  const darkRootBlock = darkDoc.match(/:root\s*\{([\s\S]*?)\}/)?.[1] ?? "";
+  assert.ok(darkRootBlock.includes("--color-background: #111114;"), "dark buildRenderDocument :root emits active dark background");
+  assert.ok(darkRootBlock.includes("--color-text: #F4F4F6;"), "dark buildRenderDocument :root emits active dark text");
+  assert.ok(darkRootBlock.includes("--color-border: #2E2E38;"), "dark buildRenderDocument :root emits active dark border");
+  assert.ok(!darkRootBlock.includes("--color-background: #FAFAF8;"), "dark buildRenderDocument :root must not emit light background");
+  assert.ok(darkDoc.includes('[data-theme="light"] {'), "dark buildRenderDocument emits secondary light mode block");
+  assert.ok(darkDoc.includes("var(--color-background, #111114)"), "dark buildRenderDocument emits dark fallback in var()");
+  assert.ok(darkDoc.includes("var(--color-text, #F4F4F6)"), "dark buildRenderDocument emits dark text fallback in var()");
+
+  // 4. Cache-key differentiation for Light vs Dark vs undefined
+  assert.equal(designVariablesHash(undefined), null, "designVariablesHash returns null when store is omitted");
+  const lightVarsHash = designVariablesHash(lightStore);
+  const darkVarsHash = designVariablesHash(darkStore);
+  assert.ok(lightVarsHash && darkVarsHash, "designVariablesHash returns hashes for valid stores");
+  assert.notEqual(
+    lightVarsHash,
+    darkVarsHash,
+    "switching activeModeId Light -> Dark must change render cache key hash",
+  );
+
+  // 4b. Codex P2 regression: replacing a variable with the same cssVar + value + mode under a new ID
+  //     changes node binding resolution and MUST produce a different render cache hash.
+  const storeVar1: DesignVariableStore = {
+    modes: [
+      { id: "light", name: "Light" },
+      { id: "dark", name: "Dark" },
+    ],
+    activeModeId: "light",
+    variables: [
+      {
+        id: "var_1",
+        name: "Background",
+        cssVar: "--bg",
+        type: "color",
+        scope: "color",
+        values: { light: "#FFFFFF", dark: "#111114" },
+      },
+    ],
+  };
+  const storeVar2: DesignVariableStore = {
+    ...storeVar1,
+    variables: [
+      {
+        ...storeVar1.variables[0]!,
+        id: "var_2",
+      },
+    ],
+  };
+  const hashVar1 = designVariablesHash(storeVar1);
+  const hashVar2 = designVariablesHash(storeVar2);
+  assert.ok(hashVar1 && hashVar2, "both stores produce non-null hashes");
+  assert.notEqual(
+    hashVar1,
+    hashVar2,
+    "stores with identical cssVar/value/mode but different variable IDs must produce different render cache hashes",
+  );
+  const idBoundNode: DesignNode = {
+    id: "id-bound-root",
+    type: "frame",
+    name: "Root",
+    style: { width: 800, background: "#000000", tokenBindings: { background: "var_1" } },
+    children: [],
+  };
+  assert.ok(
+    buildRenderDocument(idBoundNode, { variableStore: storeVar1 }).includes("var(--bg, #FFFFFF)"),
+    "binding to var_1 resolves when store defines var_1",
+  );
+  assert.ok(
+    !buildRenderDocument(idBoundNode, { variableStore: storeVar2 }).includes("var(--bg"),
+    "binding to var_1 does not resolve when store only defines var_2",
+  );
+  assert.notEqual(
+    computeArtboardCritiqueHash(idBoundNode, 800, storeVar1),
+    computeArtboardCritiqueHash(idBoundNode, 800, storeVar2),
+    "critique artboardHash must also change when variable IDs change",
+  );
+
+  // 5. executeAgentCritiqueDesign forwards variableStore to render and differentiates artboardHash
+  const stubRender: RenderResult = {
+    cacheKey: "stub",
+    treeHash: "stub",
+    png: `data:image/png;base64,${PNG_MAGIC.toString("base64")}`,
+    viewport: { width: 1440, height: 720, deviceScaleFactor: 1 },
+    document: { width: 1440, height: 720 },
+    nodes: {},
+    fonts: [],
+    ms: 1,
+  };
+  let capturedRenderStore: DesignVariableStore | null | undefined;
+  const lightCritique = await executeAgentCritiqueDesign(
+    {
+      itemId: "art-vars",
+      tree: boundTree,
+      width: 1440,
+      breakpoint: "desktop",
+      prompt: "Check light mode",
+      canvasItems: [],
+      variableStore: lightStore,
+    },
+    {
+      render: async (_tree, _vp, opts) => {
+        capturedRenderStore = opts?.variableStore;
+        return stubRender;
+      },
+    },
+  );
+  assert.equal(capturedRenderStore?.activeModeId, "light", "critique forwards light variableStore to render");
+
+  const darkCritique = await executeAgentCritiqueDesign(
+    {
+      itemId: "art-vars",
+      tree: boundTree,
+      width: 1440,
+      breakpoint: "desktop",
+      prompt: "Check dark mode",
+      canvasItems: [],
+      variableStore: darkStore,
+    },
+    {
+      render: async (_tree, _vp, opts) => {
+        capturedRenderStore = opts?.variableStore;
+        return stubRender;
+      },
+    },
+  );
+  assert.equal(capturedRenderStore?.activeModeId, "dark", "critique forwards dark variableStore to render");
+  assert.notEqual(
+    lightCritique.artboardHash,
+    darkCritique.artboardHash,
+    "critique artboardHash must change when active theme mode switches",
+  );
+
+  console.log("  ✓ buildRenderDocument, render cache hash & critique Design Variables + Dark Mode");
 }
 
 const SAMPLE_IR_V7_TREE: DesignNode = {
@@ -426,6 +651,7 @@ async function main() {
   testCanvasUrlHelpers();
   await testGetRenderMcpToolShape();
   testWiringAndSecurityContract();
+  await testRenderDocumentDesignVariablesAndDarkMode();
   await testChromiumRenderAndCrop();
   console.log("[proof:agent-render] ok");
 }

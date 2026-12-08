@@ -111,7 +111,9 @@ function hslToRgb(hDeg: number, sPct: number, lPct: number): [number, number, nu
 
 function parseAlpha(rawAlpha: string | undefined): number | null {
   if (!rawAlpha) return null;
-  const trimmed = rawAlpha.trim();
+  const trimmed = rawAlpha.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed === "none") return 0;
   if (trimmed.endsWith("%")) {
     const n = parseFloat(trimmed.slice(0, -1));
     return Number.isFinite(n) ? Math.max(0, Math.min(1, n / 100)) : null;
@@ -120,12 +122,77 @@ function parseAlpha(rawAlpha: string | undefined): number | null {
   return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : null;
 }
 
-function oklchToHex(lRaw: number, cRaw: number, hDeg: number, lIsPct: boolean): string {
-  const L = lIsPct ? lRaw / 100 : lRaw;
-  const hRad = (hDeg * Math.PI) / 180;
-  const a = cRaw * Math.cos(hRad);
-  const b = cRaw * Math.sin(hRad);
+function parseColorChannel(raw: string, pctScale: number): number | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed === "none") return 0;
+  const m = trimmed.match(/^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(%?)$/);
+  if (!m) return null;
+  const n = parseFloat(m[1]!);
+  if (!Number.isFinite(n)) return null;
+  return m[2] === "%" ? (n / 100) * pctScale : n;
+}
 
+function parseColorAngleDeg(raw: string): number | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed === "none") return 0;
+  const m = trimmed.match(/^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(deg|rad|grad|turn)?$/);
+  if (!m) return null;
+  const n = parseFloat(m[1]!);
+  if (!Number.isFinite(n)) return null;
+  switch (m[2]) {
+    case "rad":
+      return (n * 180) / Math.PI;
+    case "grad":
+      return n * 0.9;
+    case "turn":
+      return n * 360;
+    default:
+      return n;
+  }
+}
+
+function splitColorFunctionArgs(
+  inner: string,
+  allowComma: boolean,
+): { channels: [string, string, string]; alpha?: string } | null {
+  const trimmed = inner.trim();
+  if (!trimmed) return null;
+  if (allowComma && trimmed.includes(",")) {
+    if (trimmed.includes("/")) return null;
+    const parts = trimmed.split(",").map((p) => p.trim());
+    if ((parts.length !== 3 && parts.length !== 4) || parts.some((p) => !p)) {
+      return null;
+    }
+    return {
+      channels: [parts[0]!, parts[1]!, parts[2]!],
+      ...(parts.length === 4 ? { alpha: parts[3]! } : {}),
+    };
+  }
+  const slashParts = trimmed.split("/");
+  if (slashParts.length > 2) return null;
+  const channels = slashParts[0]!.trim().split(/\s+/).filter(Boolean);
+  if (channels.length !== 3) return null;
+  const alpha = slashParts[1]?.trim();
+  if (slashParts.length === 2 && !alpha) return null;
+  return {
+    channels: [channels[0]!, channels[1]!, channels[2]!],
+    ...(alpha ? { alpha } : {}),
+  };
+}
+
+function formatHexWithAlpha(hex: string, alpha: number | null): string {
+  if (alpha !== null && alpha < 1) {
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${Math.round(alpha * 1000) / 1000})`;
+  }
+  return hex;
+}
+
+function oklabToHex(L: number, a: number, b: number): string {
   const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
   const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
   const s_ = L - 0.0894841775 * a - 1.291485548 * b;
@@ -148,9 +215,15 @@ function oklchToHex(lRaw: number, cRaw: number, hDeg: number, lIsPct: boolean): 
   return rgbToHex(toSrgb(rLin) * 255, toSrgb(gLin) * 255, toSrgb(bLin) * 255);
 }
 
+function oklchToHex(L: number, C: number, hDeg: number): string {
+  const hRad = (hDeg * Math.PI) / 180;
+  return oklabToHex(L, C * Math.cos(hRad), C * Math.sin(hRad));
+}
+
 /**
  * Normalizes a raw CSS color value (hex, shadcn space-separated HSL triple, `hsl()`, `rgb()`,
- * or `oklch()`) into a safe CSS color string. Returns `null` if unsafe or containing secrets.
+ * `oklch()`, or `oklab()`, including CSS Color 4 syntax) into a safe CSS color string.
+ * Returns `null` if unsafe or containing secrets.
  */
 function normalizeCssColorValue(raw: string): string | null {
   if (typeof raw !== "string") return null;
@@ -159,7 +232,7 @@ function normalizeCssColorValue(raw: string): string | null {
     return null;
   }
 
-  // Hex (#rgb, #rrggbb, #rrggbbaa)
+  // Hex (#rgb, #rgba, #rrggbb, #rrggbbaa)
   if (/^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(trimmed)) {
     if (trimmed.length === 4) {
       const r = trimmed[1]!;
@@ -172,74 +245,83 @@ function normalizeCssColorValue(raw: string): string | null {
 
   // Shadcn space-separated HSL triple: `222.2 84% 4.9%` or `240 5.9% 10% / 0.5`
   const bareHsl = trimmed.match(
-    /^(-?\d+(?:\.\d+)?)(?:deg)?\s+(\d+(?:\.\d+)?)%\s+(\d+(?:\.\d+)?)%(?:\s*\/\s*(\d+(?:\.\d+)?%?))?$/i,
+    /^(none|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn)?)\s+(none|[+-]?(?:\d+(?:\.\d+)?|\.\d+)%)\s+(none|[+-]?(?:\d+(?:\.\d+)?|\.\d+)%)(?:\s*\/\s*(none|[+-]?(?:\d+(?:\.\d+)?|\.\d+)%?))?$/i,
   );
-  if (bareHsl) {
-    const h = parseFloat(bareHsl[1]!);
-    const s = parseFloat(bareHsl[2]!);
-    const l = parseFloat(bareHsl[3]!);
-    const alpha = parseAlpha(bareHsl[4]);
-    const [r, g, b] = hslToRgb(h, s, l);
-    if (alpha !== null && alpha < 1) {
-      return `rgba(${r}, ${g}, ${b}, ${Math.round(alpha * 1000) / 1000})`;
+  if (bareHsl && (bareHsl[2]!.includes("%") || bareHsl[3]!.includes("%"))) {
+    const h = parseColorAngleDeg(bareHsl[1]!);
+    const s = parseColorChannel(bareHsl[2]!, 100);
+    const l = parseColorChannel(bareHsl[3]!, 100);
+    const alpha = bareHsl[4] !== undefined ? parseAlpha(bareHsl[4]) : null;
+    if (h !== null && s !== null && l !== null && (bareHsl[4] === undefined || alpha !== null)) {
+      const [r, g, b] = hslToRgb(h, s, l);
+      return formatHexWithAlpha(rgbToHex(r, g, b), alpha);
     }
-    return rgbToHex(r, g, b);
   }
 
-  // hsl(...) / hsla(...)
-  const hslFn = trimmed.match(
-    /^hsla?\(\s*(-?\d+(?:\.\d+)?)(?:deg)?[\s,]+(\d+(?:\.\d+)?)%[\s,]+(\d+(?:\.\d+)?)%(?:\s*[,/]\s*(\d+(?:\.\d+)?%?))?\s*\)$/i,
-  );
+  // hsl(...) / hsla(...) — legacy comma & CSS Color 4 space/slash syntax
+  const hslFn = trimmed.match(/^hsla?\(([^()]+)\)$/i);
   if (hslFn) {
-    const h = parseFloat(hslFn[1]!);
-    const s = parseFloat(hslFn[2]!);
-    const l = parseFloat(hslFn[3]!);
-    const alpha = parseAlpha(hslFn[4]);
-    const [r, g, b] = hslToRgb(h, s, l);
-    if (alpha !== null && alpha < 1) {
-      return `rgba(${r}, ${g}, ${b}, ${Math.round(alpha * 1000) / 1000})`;
+    const parsed = splitColorFunctionArgs(hslFn[1]!, true);
+    if (parsed) {
+      const h = parseColorAngleDeg(parsed.channels[0]);
+      const s = parseColorChannel(parsed.channels[1], 100);
+      const l = parseColorChannel(parsed.channels[2], 100);
+      const alpha = parsed.alpha !== undefined ? parseAlpha(parsed.alpha) : null;
+      if (h !== null && s !== null && l !== null && (parsed.alpha === undefined || alpha !== null)) {
+        const [r, g, b] = hslToRgb(h, s, l);
+        return formatHexWithAlpha(rgbToHex(r, g, b), alpha);
+      }
     }
-    return rgbToHex(r, g, b);
   }
 
-  // rgb(...) / rgba(...)
-  const rgbFn = trimmed.match(
-    /^rgba?\(\s*(\d+(?:\.\d+)?)[\s,]+(\d+(?:\.\d+)?)[\s,]+(\d+(?:\.\d+)?)(?:\s*[,/]\s*(\d+(?:\.\d+)?%?))?\s*\)$/i,
-  );
+  // rgb(...) / rgba(...) — legacy comma & CSS Color 4 space/slash/percent syntax
+  const rgbFn = trimmed.match(/^rgba?\(([^()]+)\)$/i);
   if (rgbFn) {
-    const r = parseFloat(rgbFn[1]!);
-    const g = parseFloat(rgbFn[2]!);
-    const b = parseFloat(rgbFn[3]!);
-    const alpha = parseAlpha(rgbFn[4]);
-    if (alpha !== null && alpha < 1) {
-      return `rgba(${clampByte(r)}, ${clampByte(g)}, ${clampByte(b)}, ${Math.round(alpha * 1000) / 1000})`;
+    const parsed = splitColorFunctionArgs(rgbFn[1]!, true);
+    if (parsed) {
+      const r = parseColorChannel(parsed.channels[0], 255);
+      const g = parseColorChannel(parsed.channels[1], 255);
+      const b = parseColorChannel(parsed.channels[2], 255);
+      const alpha = parsed.alpha !== undefined ? parseAlpha(parsed.alpha) : null;
+      if (r !== null && g !== null && b !== null && (parsed.alpha === undefined || alpha !== null)) {
+        return formatHexWithAlpha(rgbToHex(r, g, b), alpha);
+      }
     }
-    return rgbToHex(r, g, b);
   }
 
-  // oklch(...)
-  const oklchFn = trimmed.match(
-    /^oklch\(\s*(\d+(?:\.\d+)?)(%?)\s+(\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)(?:deg)?(?:\s*\/\s*(\d+(?:\.\d+)?%?))?\s*\)$/i,
-  );
+  // oklch(...) — CSS Color 4 (leading dot, `none`, `%` lightness & chroma where 100% = 0.4, angle units)
+  const oklchFn = trimmed.match(/^oklch\(([^()]+)\)$/i);
   if (oklchFn) {
-    const L = parseFloat(oklchFn[1]!);
-    const isPct = oklchFn[2] === "%";
-    const C = parseFloat(oklchFn[3]!);
-    const H = parseFloat(oklchFn[4]!);
-    const alpha = parseAlpha(oklchFn[5]);
-    const hex = oklchToHex(L, C, H, isPct);
-    if (alpha !== null && alpha < 1) {
-      const r = parseInt(hex.slice(1, 3), 16);
-      const g = parseInt(hex.slice(3, 5), 16);
-      const b = parseInt(hex.slice(5, 7), 16);
-      return `rgba(${r}, ${g}, ${b}, ${Math.round(alpha * 1000) / 1000})`;
+    const parsed = splitColorFunctionArgs(oklchFn[1]!, false);
+    if (parsed) {
+      const L = parseColorChannel(parsed.channels[0], 1);
+      const C = parseColorChannel(parsed.channels[1], 0.4);
+      const H = parseColorAngleDeg(parsed.channels[2]);
+      const alpha = parsed.alpha !== undefined ? parseAlpha(parsed.alpha) : null;
+      if (L !== null && C !== null && H !== null && (parsed.alpha === undefined || alpha !== null)) {
+        return formatHexWithAlpha(oklchToHex(L, Math.max(0, C), H), alpha);
+      }
     }
-    return hex;
   }
 
-  // Allow safe var(--...) or color-mix / oklab / named values for later resolution or retention
+  // oklab(...) — CSS Color 4 (leading dot, `none`, `%` L where 100% = 1 and a/b where 100% = 0.4)
+  const oklabFn = trimmed.match(/^oklab\(([^()]+)\)$/i);
+  if (oklabFn) {
+    const parsed = splitColorFunctionArgs(oklabFn[1]!, false);
+    if (parsed) {
+      const L = parseColorChannel(parsed.channels[0], 1);
+      const a = parseColorChannel(parsed.channels[1], 0.4);
+      const b = parseColorChannel(parsed.channels[2], 0.4);
+      const alpha = parsed.alpha !== undefined ? parseAlpha(parsed.alpha) : null;
+      if (L !== null && a !== null && b !== null && (parsed.alpha === undefined || alpha !== null)) {
+        return formatHexWithAlpha(oklabToHex(L, a, b), alpha);
+      }
+    }
+  }
+
+  // Allow safe var(--...) or color-mix / lab / lch / named values for later resolution or retention
   if (
-    /^(?:var\(|oklab\(|lab\(|lch\(|color-mix\(|transparent$|currentColor$|inherit$)/i.test(trimmed) ||
+    /^(?:var\(|oklab\(|oklch\(|lab\(|lch\(|color-mix\(|transparent$|currentColor$|inherit$)/i.test(trimmed) ||
     /^[a-z]{3,20}$/i.test(trimmed)
   ) {
     return trimmed;
@@ -291,30 +373,31 @@ function looksLikeColorValue(val: string): boolean {
 
 function stripJsonCommentsAndTrailingCommas(raw: string): string {
   let out = "";
-  let inString = false;
+  let quoteChar: '"' | "'" | "`" | null = null;
   let escaped = false;
   for (let i = 0; i < raw.length; i += 1) {
     const ch = raw[i]!;
     const next = raw[i + 1];
-    if (inString) {
+    if (quoteChar !== null) {
       out += ch;
       if (escaped) {
         escaped = false;
       } else if (ch === "\\") {
         escaped = true;
-      } else if (ch === '"') {
-        inString = false;
+      } else if (ch === quoteChar) {
+        quoteChar = null;
       }
       continue;
     }
-    if (ch === '"') {
-      inString = true;
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quoteChar = ch;
+      escaped = false;
       out += ch;
       continue;
     }
     if (ch === "/" && next === "/") {
       while (i < raw.length && raw[i] !== "\n") i += 1;
-      out += "\n";
+      if (i < raw.length) out += "\n";
       continue;
     }
     if (ch === "/" && next === "*") {
@@ -372,7 +455,38 @@ function toScopedRel(cleanPath: string, normRoot: string): string {
 // ─── CSS & Tailwind Parsing ──────────────────────────────────────────────────
 
 function stripCssComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+  let out = "";
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let i = 0; i < css.length; i += 1) {
+    const ch = css[i]!;
+    const next = css[i + 1];
+    if (quote !== null) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      escaped = false;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < css.length && !(css[i] === "*" && css[i + 1] === "/")) i += 1;
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
 }
 
 type CssVarBlock = {
@@ -380,71 +494,311 @@ type CssVarBlock = {
   declarations: Array<{ name: string; value: string }>;
 };
 
-function classifySelector(selector: string, inDarkMedia: boolean): "light" | "dark" | "theme" | null {
-  const s = selector.trim().toLowerCase();
-  if (!s) return null;
-  if (s.startsWith("@theme")) return "theme";
-  // Do not let scoped material/accent/contrast variant selectors overwrite the base light/dark palette.
-  if (/\[data-(?:material|variant|world|accent|contrast)\b/.test(s)) return null;
-
-  if (
-    s.includes(".dark") ||
-    s.includes('[data-theme="dark"]') ||
-    s.includes("[data-theme='dark']") ||
-    s.includes('[data-mode="dark"]') ||
-    s.includes("[data-mode='dark']")
-  ) {
-    return "dark";
-  }
-
-  if (
-    s.includes(":root") ||
-    s === "html" ||
-    /^html[\s,.:[]/.test(s) ||
-    s.includes(":host") ||
-    s.includes('[data-theme="light"]') ||
-    s.includes("[data-theme='light']")
-  ) {
-    return inDarkMedia ? "dark" : "light";
-  }
-
-  return null;
-}
-
-function parseDeclarations(body: string): Array<{ name: string; value: string }> {
-  const out: Array<{ name: string; value: string }> = [];
-  // Split statements by `;` outside parentheses
+function splitTopLevelCommas(input: string): string[] {
+  const parts: string[] = [];
   let current = "";
-  let depth = 0;
-  for (let i = 0; i < body.length; i += 1) {
-    const ch = body[i]!;
-    if (ch === "(") depth += 1;
-    else if (ch === ")" && depth > 0) depth -= 1;
-    if (ch === ";" && depth === 0) {
-      current = current.trim();
-      if (current.startsWith("--")) {
-        const colonIdx = current.indexOf(":");
-        if (colonIdx !== -1) {
-          const name = current.slice(0, colonIdx).trim();
-          const value = current.slice(colonIdx + 1).trim();
-          if (name && value) out.push({ name, value });
-        }
-      }
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]!;
+    if (quote !== null) {
+      current += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+
+    if (ch === "," && parenDepth === 0 && bracketDepth === 0) {
+      const trimmed = current.trim();
+      if (trimmed) parts.push(trimmed);
       current = "";
     } else {
       current += ch;
     }
   }
   const tail = current.trim();
-  if (tail.startsWith("--")) {
-    const colonIdx = tail.indexOf(":");
-    if (colonIdx !== -1) {
-      const name = tail.slice(0, colonIdx).trim();
-      const value = tail.slice(colonIdx + 1).trim();
-      if (name && value) out.push({ name, value });
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function splitSelectorCombinators(selector: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+
+  for (let i = 0; i < selector.length; i += 1) {
+    const ch = selector[i]!;
+    if (quote !== null) {
+      current += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")" && parenDepth > 0) parenDepth -= 1;
+    else if (ch === "[") bracketDepth += 1;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth -= 1;
+
+    if (parenDepth === 0 && bracketDepth === 0 && /[\s>+~]/.test(ch)) {
+      const trimmed = current.trim();
+      if (trimmed) parts.push(trimmed);
+      current = "";
+    } else {
+      current += ch;
     }
   }
-  return out;
+  const tail = current.trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+type SelectorFlags = {
+  hasRoot: boolean;
+  hasBody: boolean;
+  hasDark: boolean;
+  hasLight: boolean;
+  negatesDark: boolean;
+  hasUnknown: boolean;
+};
+
+function scanCompoundSelector(compound: string, flags: SelectorFlags): void {
+  let i = 0;
+  while (i < compound.length) {
+    const ch = compound[i]!;
+
+    // Attribute selector [...]
+    if (ch === "[") {
+      let j = i + 1;
+      let quote: '"' | "'" | null = null;
+      let escaped = false;
+      while (j < compound.length) {
+        const c = compound[j]!;
+        if (quote !== null) {
+          if (escaped) escaped = false;
+          else if (c === "\\") escaped = true;
+          else if (c === quote) quote = null;
+        } else if (c === '"' || c === "'") {
+          quote = c;
+        } else if (c === "]") {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      const attr = compound.slice(i, j).trim();
+      i = j;
+      if (/^\[data-(?:theme|mode|color-scheme)\s*=\s*["']?dark["']?\]$/i.test(attr)) {
+        flags.hasDark = true;
+      } else if (/^\[data-(?:theme|mode|color-scheme)\s*=\s*["']?light["']?\]$/i.test(attr)) {
+        flags.hasLight = true;
+      } else {
+        flags.hasUnknown = true;
+      }
+      continue;
+    }
+
+    // Class selector .name
+    if (ch === ".") {
+      let j = i + 1;
+      while (j < compound.length && /[a-z0-9_-]/i.test(compound[j]!)) j += 1;
+      const cls = compound.slice(i + 1, j).toLowerCase();
+      i = j;
+      if (cls === "dark") flags.hasDark = true;
+      else if (cls === "light") flags.hasLight = true;
+      else flags.hasUnknown = true;
+      continue;
+    }
+
+    // Pseudo-class or pseudo-element :...
+    if (ch === ":") {
+      if (compound[i + 1] === ":") {
+        flags.hasUnknown = true;
+        return;
+      }
+      let j = i + 1;
+      while (j < compound.length && /[a-z0-9_-]/i.test(compound[j]!)) j += 1;
+      const pseudo = compound.slice(i + 1, j).toLowerCase();
+      let args: string | null = null;
+      if (compound[j] === "(") {
+        let depth = 1;
+        const argStart = j + 1;
+        j += 1;
+        let quote: '"' | "'" | null = null;
+        let escaped = false;
+        while (j < compound.length && depth > 0) {
+          const c = compound[j]!;
+          if (quote !== null) {
+            if (escaped) escaped = false;
+            else if (c === "\\") escaped = true;
+            else if (c === quote) quote = null;
+          } else if (c === '"' || c === "'") {
+            quote = c;
+          } else if (c === "(") {
+            depth += 1;
+          } else if (c === ")") {
+            depth -= 1;
+          }
+          j += 1;
+        }
+        args = compound.slice(argStart, depth === 0 ? j - 1 : j).trim();
+      }
+      i = j;
+
+      if (pseudo === "root" || pseudo === "host") {
+        flags.hasRoot = true;
+      } else if (pseudo === "not" && args !== null) {
+        if (
+          /(?:^|[\s,+>~:(\[])\.dark(?![a-z0-9_-])/i.test(args) ||
+          /\[data-(?:theme|mode|color-scheme)\s*=\s*["']?dark["']?\]/i.test(args)
+        ) {
+          flags.negatesDark = true;
+        }
+      } else if ((pseudo === "is" || pseudo === "where") && args !== null) {
+        const innerParts = splitTopLevelCommas(args);
+        let matchedInner = false;
+        for (const inner of innerParts) {
+          const innerCompounds = splitSelectorCombinators(inner);
+          const subFlags: SelectorFlags = {
+            hasRoot: false,
+            hasBody: false,
+            hasDark: false,
+            hasLight: false,
+            negatesDark: false,
+            hasUnknown: false,
+          };
+          for (const ic of innerCompounds) scanCompoundSelector(ic, subFlags);
+          if (!subFlags.hasUnknown) {
+            matchedInner = true;
+            flags.hasRoot ||= subFlags.hasRoot;
+            flags.hasBody ||= subFlags.hasBody;
+            flags.hasDark ||= subFlags.hasDark;
+            flags.hasLight ||= subFlags.hasLight;
+            flags.negatesDark ||= subFlags.negatesDark;
+          }
+        }
+        if (!matchedInner) flags.hasUnknown = true;
+      } else {
+        flags.hasUnknown = true;
+      }
+      continue;
+    }
+
+    // Tag identifier (must be html or body)
+    if (/[a-z_-]/i.test(ch)) {
+      let j = i + 1;
+      while (j < compound.length && /[a-z0-9_-]/i.test(compound[j]!)) j += 1;
+      const tag = compound.slice(i, j).toLowerCase();
+      i = j;
+      if (tag === "html") flags.hasRoot = true;
+      else if (tag === "body") flags.hasBody = true;
+      else flags.hasUnknown = true;
+      continue;
+    }
+
+    flags.hasUnknown = true;
+    return;
+  }
+}
+
+function classifySingleSelector(part: string, inDarkMedia: boolean): "light" | "dark" | null {
+  const s = part.trim().toLowerCase();
+  if (!s) return null;
+  // Do not let scoped material/accent/contrast variant selectors overwrite the base light/dark palette.
+  if (/\[data-(?:material|variant|world|accent|contrast)\b/.test(s)) return null;
+
+  const compounds = splitSelectorCombinators(s);
+  if (compounds.length === 0) return null;
+
+  const flags: SelectorFlags = {
+    hasRoot: false,
+    hasBody: false,
+    hasDark: false,
+    hasLight: false,
+    negatesDark: false,
+    hasUnknown: false,
+  };
+  for (const comp of compounds) {
+    scanCompoundSelector(comp, flags);
+    if (flags.hasUnknown) return null;
+  }
+
+  if (flags.hasDark && !flags.hasLight && !flags.negatesDark) {
+    return "dark";
+  }
+  if (flags.hasLight && !flags.hasDark) {
+    return "light";
+  }
+  if (flags.hasRoot) {
+    return inDarkMedia && !flags.negatesDark ? "dark" : "light";
+  }
+  return null;
+}
+
+function classifySelector(selector: string, inDarkMedia: boolean): "light" | "dark" | "theme" | null {
+  const s = selector.trim().toLowerCase();
+  if (!s) return null;
+  if (s.startsWith("@theme")) return "theme";
+  if (s.startsWith("@")) return null;
+
+  const parts = splitTopLevelCommas(s);
+  let sawLight = false;
+  let sawDark = false;
+  for (const part of parts) {
+    const kind = classifySingleSelector(part, inDarkMedia);
+    if (kind === "light") sawLight = true;
+    else if (kind === "dark") sawDark = true;
+  }
+  if (sawDark && !sawLight) return "dark";
+  if (sawLight) return "light";
+  return null;
+}
+
+function resolveNestedSelector(parentSelector: string, childSelector: string): string {
+  const parents = splitTopLevelCommas(parentSelector);
+  const children = splitTopLevelCommas(childSelector);
+  const resolved: string[] = [];
+  for (const parent of parents) {
+    for (const child of children) {
+      if (child.includes("&")) {
+        resolved.push(child.replace(/&/g, parent));
+      } else {
+        resolved.push(`${parent} ${child}`);
+      }
+    }
+  }
+  return resolved.join(", ");
+}
+
+function parseSingleCssVarDeclaration(statement: string): { name: string; value: string } | null {
+  const trimmed = statement.trim();
+  if (!trimmed.startsWith("--")) return null;
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx === -1) return null;
+  const name = trimmed.slice(0, colonIdx).trim();
+  const value = trimmed.slice(colonIdx + 1).trim();
+  if (!name || !value) return null;
+  return { name, value };
 }
 
 function parseCssVarBlocks(rawCss: string): {
@@ -459,45 +813,140 @@ function parseCssVarBlocks(rawCss: string): {
 
   const blocks: CssVarBlock[] = [];
 
-  function walk(slice: string, inDarkMedia: boolean): void {
+  function walk(
+    slice: string,
+    parentTarget: "light" | "dark" | "theme" | null,
+    parentSelector: string | null,
+    inDarkMedia: boolean,
+  ): void {
     let i = 0;
-    while (i < slice.length) {
-      const openIdx = slice.indexOf("{", i);
-      if (openIdx === -1) break;
+    let buffer = "";
+    let parenDepth = 0;
+    let quote: '"' | "'" | null = null;
+    let escaped = false;
+    let pendingDecls: Array<{ name: string; value: string }> = [];
 
-      // Capture header after last `;` or start
-      const rawHeader = slice.slice(i, openIdx);
-      const semiIdx = rawHeader.lastIndexOf(";");
-      const header = (semiIdx !== -1 ? rawHeader.slice(semiIdx + 1) : rawHeader).trim();
-
-      let depth = 1;
-      let j = openIdx + 1;
-      while (j < slice.length && depth > 0) {
-        if (slice[j] === "{") depth += 1;
-        else if (slice[j] === "}") depth -= 1;
-        j += 1;
+    const flushPending = (): void => {
+      if (parentTarget && pendingDecls.length > 0) {
+        blocks.push({ target: parentTarget, declarations: pendingDecls });
+        pendingDecls = [];
       }
-      const body = slice.slice(openIdx + 1, depth === 0 ? j - 1 : j);
-      i = j;
+    };
 
-      const lowerHeader = header.toLowerCase();
-      if (lowerHeader.startsWith("@media") || lowerHeader.startsWith("@layer") || lowerHeader.startsWith("@supports")) {
-        const nextDark = inDarkMedia || /prefers-color-scheme\s*:\s*dark/i.test(lowerHeader);
-        walk(body, nextDark);
+    while (i < slice.length) {
+      const ch = slice[i]!;
+      if (quote !== null) {
+        buffer += ch;
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === quote) quote = null;
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        escaped = false;
+        buffer += ch;
+        i += 1;
+        continue;
+      }
+      if (ch === "(") {
+        parenDepth += 1;
+        buffer += ch;
+        i += 1;
+        continue;
+      }
+      if (ch === ")" && parenDepth > 0) {
+        parenDepth -= 1;
+        buffer += ch;
+        i += 1;
         continue;
       }
 
-      const target = classifySelector(header, inDarkMedia);
-      if (target) {
-        const declarations = parseDeclarations(body);
-        if (declarations.length > 0) {
-          blocks.push({ target, declarations });
+      if (ch === ";" && parenDepth === 0) {
+        if (parentTarget) {
+          const decl = parseSingleCssVarDeclaration(buffer);
+          if (decl) pendingDecls.push(decl);
         }
+        buffer = "";
+        i += 1;
+        continue;
       }
+
+      if (ch === "{" && parenDepth === 0) {
+        const header = buffer.trim();
+        buffer = "";
+
+        // Find matching `}` respecting nested braces and quoted strings
+        let depth = 1;
+        let j = i + 1;
+        let innerQuote: '"' | "'" | null = null;
+        let innerEscaped = false;
+        while (j < slice.length && depth > 0) {
+          const c = slice[j]!;
+          if (innerQuote !== null) {
+            if (innerEscaped) innerEscaped = false;
+            else if (c === "\\") innerEscaped = true;
+            else if (c === innerQuote) innerQuote = null;
+          } else if (c === '"' || c === "'") {
+            innerQuote = c;
+          } else if (c === "{") {
+            depth += 1;
+          } else if (c === "}") {
+            depth -= 1;
+          }
+          j += 1;
+        }
+        const body = slice.slice(i + 1, depth === 0 ? j - 1 : j);
+        i = j;
+
+        flushPending();
+
+        const lowerHeader = header.toLowerCase();
+        if (
+          lowerHeader.startsWith("@media") ||
+          lowerHeader.startsWith("@layer") ||
+          lowerHeader.startsWith("@supports") ||
+          lowerHeader.startsWith("@container")
+        ) {
+          const nextDark = inDarkMedia || /prefers-color-scheme\s*:\s*dark/i.test(lowerHeader);
+          const inheritedTarget = parentSelector
+            ? classifySelector(parentSelector, nextDark)
+            : parentTarget;
+          walk(body, inheritedTarget, parentSelector, nextDark);
+          continue;
+        }
+
+        if (lowerHeader.startsWith("@theme")) {
+          walk(body, "theme", null, inDarkMedia);
+          continue;
+        }
+
+        if (lowerHeader.startsWith("@")) {
+          // Skip @keyframes, @font-face, @property, etc.
+          continue;
+        }
+
+        const effectiveSelector = parentSelector
+          ? resolveNestedSelector(parentSelector, header)
+          : header;
+        const target = classifySelector(effectiveSelector, inDarkMedia);
+        walk(body, target, effectiveSelector, inDarkMedia);
+        continue;
+      }
+
+      buffer += ch;
+      i += 1;
     }
+
+    if (parentTarget && buffer.trim()) {
+      const decl = parseSingleCssVarDeclaration(buffer);
+      if (decl) pendingDecls.push(decl);
+    }
+    flushPending();
   }
 
-  walk(css, false);
+  walk(css, null, null, false);
   return { blocks, hasTailwindV4Directive, hasCustomDarkVariant };
 }
 
@@ -568,7 +1017,7 @@ function parseTailwindV3Config(rawConfig: string): TailwindConfigParsed {
     while ((nestedMatch = nestedRegex.exec(colorsBlock)) !== null) {
       const parentKey = nestedMatch[2]!.toLowerCase();
       const inner = nestedMatch[3]!;
-      const kvRegex = /(["']?)([a-zA-Z0-9_-]+)\1\s*:\s*(["'])([^"'\n]+)\3/g;
+      const kvRegex = /(["']?)([a-zA-Z0-9_-]+)\1\s*:\s*(["'`])([^"'`\n]+)\3/g;
       let kv: RegExpExecArray | null;
       while ((kv = kvRegex.exec(inner)) !== null) {
         const subKey = kv[2]!.toLowerCase();
@@ -586,7 +1035,7 @@ function parseTailwindV3Config(rawConfig: string): TailwindConfigParsed {
 
     // Top-level flat color entries (skip nested object keys)
     const flatBody = colorsBlock.replace(/(["']?)[a-zA-Z0-9_-]+\1\s*:\s*\{[^{}]*\}/g, "");
-    const flatRegex = /(["']?)([a-zA-Z0-9_-]+)\1\s*:\s*(["'])([^"'\n]+)\3/g;
+    const flatRegex = /(["']?)([a-zA-Z0-9_-]+)\1\s*:\s*(["'`])([^"'`\n]+)\3/g;
     let flatMatch: RegExpExecArray | null;
     while ((flatMatch = flatRegex.exec(flatBody)) !== null) {
       const key = flatMatch[2]!.toLowerCase();
@@ -609,7 +1058,7 @@ function parseTailwindV3Config(rawConfig: string): TailwindConfigParsed {
       const role = arrMatch[2]!.toLowerCase();
       const items = arrMatch[3]!.split(",");
       for (const item of items) {
-        const cleanedItem = item.trim().replace(/^["']|["']$/g, "").trim();
+        const cleanedItem = item.trim().replace(/^["'`]|["'`]$/g, "").trim();
         if (cleanedItem && !isGenericFontFamily(cleanedItem) && !cleanedItem.startsWith("var(") && !hasSecretValue(cleanedItem)) {
           fontFamilies.push({ role, family: cleanedItem });
           break;
@@ -621,7 +1070,7 @@ function parseTailwindV3Config(rawConfig: string): TailwindConfigParsed {
   const radii: Record<string, string> = {};
   const radiusBlock = extractBracedObject(cleaned, /\bborderRadius\s*:\s*\{/);
   if (radiusBlock) {
-    const radRegex = /(["']?)([a-zA-Z0-9_-]+)\1\s*:\s*(["'])([^"'\n]+)\3/g;
+    const radRegex = /(["']?)([a-zA-Z0-9_-]+)\1\s*:\s*(["'`])([^"'`\n]+)\3/g;
     let radMatch: RegExpExecArray | null;
     while ((radMatch = radRegex.exec(radiusBlock)) !== null) {
       const key = radMatch[2]!.toLowerCase();
@@ -749,9 +1198,16 @@ function extractFontsFromText(
     const params = query.split("&");
     for (const p of params) {
       if (!p.startsWith("family=")) continue;
-      const spec = decodeURIComponent(p.slice("family=".length).replace(/\+/g, " "));
+      const rawSpec = p.slice("family=".length).replace(/\+/g, " ");
+      let spec = rawSpec;
+      try {
+        spec = decodeURIComponent(rawSpec);
+      } catch {
+        // Malformed percent-encoding: fall back safely without crashing analysis
+        spec = rawSpec;
+      }
       const [rawFamily, axisSpec] = spec.split(":");
-      if (!rawFamily) continue;
+      if (!rawFamily || rawFamily.includes("%")) continue;
       const weights: string[] = [];
       if (axisSpec) {
         const wMatches = axisSpec.match(/\b[1-9]00\b/g);
@@ -971,11 +1427,11 @@ function extractPropsFromContent(content: string, componentName: string): string
   return Array.from(props);
 }
 
-const COMPONENT_FILE_REGEX = /^(?:src\/)?(?:components|worlds|ui|primitives)\/.+\.(?:tsx|jsx)$/i;
+const COMPONENT_FILE_REGEX = /^(?:src\/)?(?:components|worlds|ui|primitives)\/.+\.(?:tsx|jsx|astro)$/i;
 const MAX_INDEXED_COMPONENTS = 400;
 
 function inferComponentNameFromPath(relPath: string): string | null {
-  const withoutExt = relPath.replace(/\.(?:tsx|jsx)$/i, "");
+  const withoutExt = relPath.replace(/\.(?:tsx|jsx|astro)$/i, "");
   const segments = withoutExt.split("/").filter(Boolean);
   let base = segments[segments.length - 1] ?? "";
   if (base.toLowerCase() === "index" && segments.length >= 2) {
@@ -1003,35 +1459,59 @@ function extractComponentsFromFiles(
   for (const file of files) {
     const rel = toScopedRel(file.cleanPath, normRoot);
     if (!COMPONENT_FILE_REGEX.test(rel)) continue;
-    if (/\.(?:test|spec|stories)\.(?:tsx|jsx)$/i.test(rel)) continue;
+    if (/\.(?:test|spec|stories)\.(?:tsx|jsx|astro)$/i.test(rel)) continue;
     parsedFilePaths.add(file.cleanPath);
 
     const importPath = resolveComponentImportPath(file.cleanPath, normRoot, aliases);
     const names = new Set<string>();
 
-    // `export [default] [async] function Name`
-    const fnRegex = /export\s+(?:default\s+)?(?:async\s+)?function\s+([A-Z][A-Za-z0-9]*)\b/g;
-    let m: RegExpExecArray | null;
-    while ((m = fnRegex.exec(file.content)) !== null) {
-      names.add(m[1]!);
-    }
+    if (/\.astro$/i.test(rel)) {
+      const inferred = inferComponentNameFromPath(rel);
+      if (inferred) names.add(inferred);
+    } else {
+      // `export [default] [async] function Name`
+      const fnRegex = /export\s+(?:default\s+)?(?:async\s+)?function\s+([A-Z][A-Za-z0-9]*)\b/g;
+      let m: RegExpExecArray | null;
+      while ((m = fnRegex.exec(file.content)) !== null) {
+        names.add(m[1]!);
+      }
 
-    // `export const|let Name`
-    const constRegex = /export\s+(?:const|let)\s+([A-Z][A-Za-z0-9]*)\b/g;
-    while ((m = constRegex.exec(file.content)) !== null) {
-      names.add(m[1]!);
-    }
+      // `export [default] class Name`
+      const classRegex = /export\s+(?:default\s+)?class\s+([A-Z][A-Za-z0-9]*)\b/g;
+      while ((m = classRegex.exec(file.content)) !== null) {
+        names.add(m[1]!);
+      }
 
-    // `export { Foo, Bar as Baz }` (skip `export type { ... }`)
-    const exportListRegex = /export\s+(?!type\b)\{([^}]+)\}/g;
-    while ((m = exportListRegex.exec(file.content)) !== null) {
-      for (const part of m[1]!.split(",")) {
-        const trimmed = part.trim();
-        if (!trimmed || trimmed.startsWith("type ")) continue;
-        const asParts = trimmed.split(/\s+as\s+/);
-        const exported = (asParts[1] ?? asParts[0] ?? "").trim();
-        if (/^[A-Z][A-Za-z0-9]*$/.test(exported)) {
-          names.add(exported);
+      // `export default Name` (bare identifier export, e.g. `export default Button;` or `export default Button`)
+      const defaultIdentRegex = /export\s+default\s+([A-Z][A-Za-z0-9]*)\b(?!\s*[.(])/g;
+      while ((m = defaultIdentRegex.exec(file.content)) !== null) {
+        names.add(m[1]!);
+      }
+
+      // `export default memo(Name)` / `export default React.forwardRef(Name)`
+      const defaultWrappedRegex =
+        /export\s+default\s+(?:React\.)?(?:memo|forwardRef)\s*\(\s*([A-Z][A-Za-z0-9]*)\b/g;
+      while ((m = defaultWrappedRegex.exec(file.content)) !== null) {
+        names.add(m[1]!);
+      }
+
+      // `export const|let Name`
+      const constRegex = /export\s+(?:const|let)\s+([A-Z][A-Za-z0-9]*)\b/g;
+      while ((m = constRegex.exec(file.content)) !== null) {
+        names.add(m[1]!);
+      }
+
+      // `export { Foo, Bar as Baz }` (skip `export type { ... }`)
+      const exportListRegex = /export\s+(?!type\b)\{([^}]+)\}/g;
+      while ((m = exportListRegex.exec(file.content)) !== null) {
+        for (const part of m[1]!.split(",")) {
+          const trimmed = part.trim();
+          if (!trimmed || trimmed.startsWith("type ")) continue;
+          const asParts = trimmed.split(/\s+as\s+/);
+          const exported = (asParts[1] ?? asParts[0] ?? "").trim();
+          if (/^[A-Z][A-Za-z0-9]*$/.test(exported)) {
+            names.add(exported);
+          }
         }
       }
     }
@@ -1061,7 +1541,7 @@ function extractComponentsFromFiles(
     if (normRoot && !clean.startsWith(`${normRoot}/`)) continue;
     const rel = toScopedRel(clean, normRoot);
     if (!COMPONENT_FILE_REGEX.test(rel)) continue;
-    if (/\.(?:test|spec|stories)\.(?:tsx|jsx)$/i.test(rel)) continue;
+    if (/\.(?:test|spec|stories)\.(?:tsx|jsx|astro)$/i.test(rel)) continue;
 
     const name = inferComponentNameFromPath(rel);
     if (!name) continue;
@@ -1274,12 +1754,32 @@ function formatRepoTitle(fullName: string, pkgName: unknown, normRoot: string): 
     .join(" ");
 }
 
+const TAILWIND_V4_ONLY_PACKAGES = new Set([
+  "@tailwindcss/postcss",
+  "@tailwindcss/vite",
+  "@tailwindcss/cli",
+  "@tailwindcss/oxide",
+  "@tailwindcss/browser",
+]);
+
+function isTailwindV4VersionSpec(spec: string): boolean {
+  const trimmed = spec.trim();
+  if (!trimmed) return false;
+  const match = trimmed.match(/^(?:\^|~|>=|=)?\s*(\d+)(?:\.|x|\*|$|-)/i);
+  if (!match) return false;
+  const major = parseInt(match[1]!, 10);
+  return Number.isFinite(major) && major >= 4;
+}
+
 function detectFramework(
   deps: Record<string, string>,
   candidatePaths: string[],
   normRoot: string,
 ): RepoFramework {
-  const relPaths = candidatePaths.map((p) => toScopedRel(p, normRoot));
+  const scopedPaths = normRoot
+    ? candidatePaths.filter((p) => p.startsWith(`${normRoot}/`))
+    : candidatePaths;
+  const relPaths = scopedPaths.map((p) => toScopedRel(p, normRoot));
   const hasAppDir = relPaths.some((p) => /^(?:src\/)?app\/(?:.*\/)?(?:page|layout)\.(?:tsx|jsx|mdx)$/.test(p));
   const hasPagesDir = relPaths.some((p) => /^(?:src\/)?pages\/.+\.(?:tsx|jsx)$/.test(p));
 
@@ -1309,8 +1809,8 @@ function detectTailwindVersion(
 ): TailwindVersion {
   const twSpec = deps.tailwindcss ?? "";
   if (
-    /^(?:\^|~|>=)?\s*4(?:\.|$)/.test(twSpec) ||
-    Object.keys(deps).some((k) => k.startsWith("@tailwindcss/")) ||
+    isTailwindV4VersionSpec(twSpec) ||
+    Object.keys(deps).some((k) => TAILWIND_V4_ONLY_PACKAGES.has(k)) ||
     hasTailwindV4Css
   ) {
     return "v4";
@@ -1319,6 +1819,42 @@ function detectTailwindVersion(
     return "v3";
   }
   return "none";
+}
+
+function cssFileCascadeRank(
+  cleanPath: string,
+  normRoot: string,
+  isSiblingApp: boolean,
+): [number, number, string] {
+  if (isSiblingApp) {
+    // Sibling app CSS always has lowest priority (even below shared non-app token files)
+    return [0, -cleanPath.split("/").length, cleanPath];
+  }
+  const rel = toScopedRel(cleanPath, normRoot).toLowerCase();
+  const depth = rel.split("/").length;
+  const slashIdx = rel.lastIndexOf("/");
+  const fileName = slashIdx === -1 ? rel : rel.slice(slashIdx + 1);
+  const isInAppDir = /^(?:src\/)?app\//.test(rel);
+  const isRootFile = depth === 1;
+  const isTokensFile = /^(?:tokens|design-tokens|theme|variables)\.css$/.test(fileName);
+
+  // Higher rank = higher priority = applied LATER so it wins in the cascade
+  if (fileName === "globals.css" && (isRootFile || isInAppDir)) {
+    return [4, -depth, cleanPath];
+  }
+  if (isInAppDir || isRootFile) {
+    return [3, -depth, cleanPath];
+  }
+  if (isTokensFile) {
+    return [2, -depth, cleanPath];
+  }
+  return [1, -depth, cleanPath];
+}
+
+function compareCascadeRank(a: [number, number, string], b: [number, number, string]): number {
+  if (a[0] !== b[0]) return a[0] - b[0];
+  if (a[1] !== b[1]) return a[1] - b[1];
+  return a[2].localeCompare(b[2]);
 }
 
 function detectUiLibraries(deps: Record<string, string>, hasComponentsJson: boolean): string[] {
@@ -1397,12 +1933,8 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     if (clean && !isBlockedSecretPath(clean)) sanitizedAllPaths.push(clean);
   }
 
-  const framework = detectFramework(deps, sanitizedAllPaths, normRoot);
-  const uiLibraries = detectUiLibraries(deps, Boolean(componentsJson));
-
-  // Extract CSS variables, Tailwind config, and fonts.
-  // External token stylesheets (e.g. shared `tokens.css` outside `normRoot` or a sibling app)
-  // are applied strictly as defaults so app-local declarations always take precedence.
+  // Compute sibling app roots & app-local scoping BEFORE framework detection so sibling
+  // monorepo apps (e.g. an Astro docs sibling next to a React/Vite app) never leak.
   const siblingAppRoots: string[] = (() => {
     const dirs = new Map<string, { pkg: boolean; marker: boolean }>();
     for (const p of sanitizedAllPaths) {
@@ -1425,11 +1957,23 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     return siblings;
   })();
 
-  const isAppLocalPath = (cleanPath: string): boolean => {
-    if (normRoot) return cleanPath.startsWith(`${normRoot}/`);
-    return !siblingAppRoots.some((sib) => cleanPath.startsWith(`${sib}/`));
+  const isSiblingAppPath = (cleanPath: string): boolean => {
+    if (normRoot && cleanPath.startsWith(`${normRoot}/`)) return false;
+    return siblingAppRoots.some((sib) => cleanPath.startsWith(`${sib}/`));
   };
 
+  const isAppLocalPath = (cleanPath: string): boolean => {
+    if (normRoot) return cleanPath.startsWith(`${normRoot}/`);
+    return !isSiblingAppPath(cleanPath);
+  };
+
+  const scopedAllPaths = sanitizedAllPaths.filter(isAppLocalPath);
+  const framework = detectFramework(deps, scopedAllPaths, normRoot);
+  const uiLibraries = detectUiLibraries(deps, Boolean(componentsJson));
+
+  // Extract CSS variables, Tailwind config, and fonts.
+  // External token stylesheets (e.g. shared `tokens.css` outside `normRoot` or a sibling app)
+  // are applied strictly as defaults so app-local declarations always take precedence.
   const localFiles = safeFiles.filter((file) => isAppLocalPath(file.cleanPath));
   const externalFiles = safeFiles.filter((file) => !isAppLocalPath(file.cleanPath));
 
@@ -1453,7 +1997,27 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     targetRadii: Record<string, string>,
     isLocal: boolean,
   ): void => {
+    const nonCssFiles: Array<{ cleanPath: string; content: string }> = [];
+    const cssFiles: Array<{ cleanPath: string; content: string }> = [];
     for (const file of group) {
+      if (file.cleanPath.endsWith(".css")) {
+        cssFiles.push(file);
+      } else {
+        nonCssFiles.push(file);
+      }
+    }
+
+    // Sort CSS files lowest-priority -> highest-priority so higher-priority stylesheets
+    // (e.g. globals.css, app/*.css, tokens.css) strictly override lower-priority CSS.
+    cssFiles.sort((a, b) =>
+      compareCascadeRank(
+        cssFileCascadeRank(a.cleanPath, normRoot, isSiblingAppPath(a.cleanPath)),
+        cssFileCascadeRank(b.cleanPath, normRoot, isSiblingAppPath(b.cleanPath)),
+      ),
+    );
+
+    // 1. Ingest non-CSS files first (layout fonts + Tailwind v3 config defaults)
+    for (const file of nonCssFiles) {
       extractFontsFromText(file.content, file.cleanPath, fontMap);
 
       const rel = toScopedRel(file.cleanPath, normRoot);
@@ -1470,42 +2034,60 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
         for (const [rk, rv] of Object.entries(tw.radii)) {
           if (!(rk in targetRadii)) targetRadii[rk] = rv;
         }
-        continue;
       }
+    }
 
-      if (file.cleanPath.endsWith(".css")) {
-        const parsed = parseCssVarBlocks(file.content);
-        if (parsed.hasTailwindV4Directive && (isLocal || !deps.tailwindcss)) {
-          hasTailwindV4Css = true;
+    const parsedCssFiles = cssFiles.map((file) => ({
+      file,
+      parsed: parseCssVarBlocks(file.content),
+    }));
+
+    // 2. Extract CSS fonts highest-priority -> lowest-priority so primary app CSS fonts lead fontMap
+    for (let idx = parsedCssFiles.length - 1; idx >= 0; idx -= 1) {
+      const { file, parsed } = parsedCssFiles[idx]!;
+      extractFontsFromText(file.content, file.cleanPath, fontMap);
+      for (const block of parsed.blocks) {
+        for (const decl of block.declarations) {
+          const lowerVar = decl.name.toLowerCase();
+          if (lowerVar.startsWith("--font-") && isSafeCssVarName(lowerVar) && !hasSecretValue(decl.value)) {
+            extractFontsFromCssFontVar(decl.value, fontMap);
+          }
         }
-        if (parsed.hasCustomDarkVariant) hasDarkMode = true;
+      }
+    }
 
-        for (const block of parsed.blocks) {
-          if (block.target === "dark") hasDarkMode = true;
-          for (const decl of block.declarations) {
-            const lowerVar = decl.name.toLowerCase();
-            if (!isSafeCssVarName(lowerVar)) continue;
-            if (hasSecretValue(decl.value)) continue;
+    // 3. Apply CSS variables & radii lowest-priority -> highest-priority (last-write-wins cascade)
+    for (const { file, parsed } of parsedCssFiles) {
+      if (
+        parsed.hasTailwindV4Directive &&
+        (isLocal || (!deps.tailwindcss && !isSiblingAppPath(file.cleanPath)))
+      ) {
+        hasTailwindV4Css = true;
+      }
+      if (parsed.hasCustomDarkVariant && isLocal) hasDarkMode = true;
 
-            if (lowerVar.startsWith("--font-")) {
-              extractFontsFromCssFontVar(decl.value, fontMap);
-              continue;
+      for (const block of parsed.blocks) {
+        if (block.target === "dark") hasDarkMode = true;
+        for (const decl of block.declarations) {
+          const lowerVar = decl.name.toLowerCase();
+          if (!isSafeCssVarName(lowerVar)) continue;
+          if (hasSecretValue(decl.value)) continue;
+
+          if (lowerVar.startsWith("--font-")) continue;
+          if (lowerVar === "--radius" || lowerVar.startsWith("--radius-")) {
+            const radKey = lowerVar === "--radius" ? "md" : lowerVar.slice("--radius-".length);
+            if (!hasSecretValue(decl.value) && isSafeVariableColor(decl.value)) {
+              targetRadii[radKey] = decl.value;
             }
-            if (lowerVar === "--radius" || lowerVar.startsWith("--radius-")) {
-              const radKey = lowerVar === "--radius" ? "md" : lowerVar.slice("--radius-".length);
-              if (!hasSecretValue(decl.value) && isSafeVariableColor(decl.value)) {
-                targetRadii[radKey] = decl.value;
-              }
-            }
+          }
 
-            const normalizedVal = normalizeCssColorValue(decl.value);
-            if (!normalizedVal) continue;
+          const normalizedVal = normalizeCssColorValue(decl.value);
+          if (!normalizedVal) continue;
 
-            if (block.target === "dark") {
-              targetDark[lowerVar] = normalizedVal;
-            } else {
-              targetLight[lowerVar] = normalizedVal;
-            }
+          if (block.target === "dark") {
+            targetDark[lowerVar] = normalizedVal;
+          } else {
+            targetLight[lowerVar] = normalizedVal;
           }
         }
       }

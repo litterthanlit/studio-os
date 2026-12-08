@@ -53,6 +53,7 @@ import { NextRequest } from "next/server";
 import sharp from "sharp";
 import { assertReadOnlyGithubPermissions, buildGithubAppManifest } from "../lib/repo/github-app";
 import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
+import { filterAllowlistedPaths, isAllowlistedRepoPath } from "../lib/repo/repo-file-filter";
 import {
   activeStepLabel,
   applyAnalysis,
@@ -2653,6 +2654,369 @@ function proveConnectInstructions() {
   console.log("connect instructions & panel (Tasks 11-12 + 5 Codex fixes): verified");
 }
 
+function proveRepoTokenParserHardening() {
+  // 1. Bug #15a: single-quoted & backtick globs / URLs in tailwind.config.ts must NOT be stripped as comments
+  const twSingleQuote = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/tw-single-quote",
+    files: [
+      {
+        path: "package.json",
+        content: JSON.stringify({
+          name: "tw-single-quote",
+          dependencies: { react: "^18.3.1" },
+          devDependencies: {
+            vite: "^5.4.0",
+            tailwindcss: "^3.4.14",
+            "@tailwindcss/typography": "^0.5.15",
+            "@tailwindcss/forms": "^0.5.9",
+            "@tailwindcss/aspect-ratio": "^0.4.2",
+          },
+        }),
+      },
+      {
+        path: "tailwind.config.ts",
+        content: [
+          "// Leading line comment",
+          "export default {",
+          "  darkMode: 'class',",
+          "  content: ['./src/**/*.{js,ts,jsx,tsx}', `./app/*.tsx`, './components/it\\'s/*.tsx'],",
+          "  theme: {",
+          "    extend: {",
+          "      backgroundImage: {",
+          "        hero: 'url(https://cdn.example.com/hero.png)',",
+          "        alt: `url(https://cdn.example.com/alt/*keep*/.png)`,",
+          "      },",
+          "      colors: {",
+          "        primary: '#0f766e',",
+          "        accent: `#f59e0b`,",
+          "        background: '#fafaf9',",
+          "      },",
+          "      fontFamily: {",
+          "        sans: ['Manrope', 'sans-serif'],",
+          "      },",
+          "      borderRadius: {",
+          "        md: '10px',",
+          "      },",
+          "    },",
+          "  },",
+          "};",
+        ].join("\n"),
+      },
+    ],
+  });
+  assert.equal(twSingleQuote.designTokens.colors.primary, "#0F766E", "Bug #15a: primary extracted despite single-quoted glob & URL");
+  assert.equal(twSingleQuote.designTokens.colors.accent, "#F59E0B", "Bug #15a: backtick accent color extracted");
+  assert.equal(twSingleQuote.designTokens.colors.background, "#FAFAF9", "Bug #15a: background color extracted");
+  assert.equal(twSingleQuote.designTokens.typography.fontFamily, "Manrope", "Bug #15a: fontFamily extracted");
+  assert.equal(twSingleQuote.designTokens.radii.md, "10px", "Bug #15a: borderRadius extracted");
+  assert.equal(twSingleQuote.stats.hasDarkMode, true, "Bug #15a: darkMode extracted");
+  // Bug #15d: Tailwind v3 with @tailwindcss/typography, forms, aspect-ratio stays v3
+  assert.equal(twSingleQuote.tailwindVersion, "v3", "Bug #15d: TW v3 plugins must not misclassify project as TW v4");
+
+  // Bug #15d: Tailwind v4 detected specifically via version >= 4, v4 packages, or v4 CSS directives
+  for (const [label, deps, css] of [
+    ["tailwindcss ^4", { tailwindcss: "^4.1.0" }, ""],
+    ["@tailwindcss/postcss", { "@tailwindcss/postcss": "^4.0.0" }, ""],
+    ["@tailwindcss/vite", { "@tailwindcss/vite": "^4.0.0" }, ""],
+    ["@tailwindcss/cli", { "@tailwindcss/cli": "^4.0.0" }, ""],
+    ["CSS @import tailwindcss", {}, '@import "tailwindcss";\n:root { --accent: #2563eb; }'],
+    ["CSS @theme", {}, "@theme { --color-accent: #2563eb; }"],
+  ] as const) {
+    const res = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/tw-v4-check",
+      files: [
+        { path: "package.json", content: JSON.stringify({ devDependencies: deps }) },
+        ...(css ? [{ path: "src/app/globals.css", content: css }] : []),
+      ],
+    });
+    assert.equal(res.tailwindVersion, "v4", `Bug #15d: ${label} must classify as v4`);
+  }
+
+  // 2. Bug #15b: CSS priority & cascade ordering (lowest-priority -> highest-priority)
+  // Even when higher-priority CSS arrives FIRST (as filterAllowlistedPaths outputs it),
+  // app-local globals.css / app/*.css strictly overrides lower-priority CSS and external/sibling CSS.
+  const cascadeAnalysis = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/cascade-order",
+    rootPath: "apps/web",
+    files: [
+      { path: "apps/web/package.json", content: JSON.stringify({ dependencies: { next: "^15.0.0", react: "^19.0.0" } }) },
+      // Highest priority passed FIRST (worst-case order from filterAllowlistedPaths)
+      {
+        path: "apps/web/src/app/globals.css",
+        content: ":root { --background: #fcfcfb; --primary: #1d4ed8; --font-sans: 'Plus Jakarta Sans', sans-serif; }",
+      },
+      {
+        path: "apps/web/src/app/tokens.css",
+        content: ":root { --background: #f0f0f0; --accent: #ea580c; }",
+      },
+      {
+        path: "apps/web/src/styles/legacy/reset.css",
+        content: ":root { --background: #999999; --primary: #ff0000; --accent: #00ff00; --border: #d4d4d8; --font-sans: 'LegacyFont', sans-serif; }",
+      },
+      {
+        path: "packages/tokens/tokens.css",
+        content: ":root { --background: #eeeeee; --surface: #f4f4f5; }",
+      },
+      {
+        path: "apps/docs/src/styles/tokens.css",
+        content: ":root { --background: #111111; --primary: #ff00ff; --surface: #222222; }",
+      },
+    ],
+    allPaths: [
+      "apps/web/package.json",
+      "apps/web/next.config.ts",
+      "apps/web/src/app/globals.css",
+      "apps/web/src/app/tokens.css",
+      "apps/web/src/styles/legacy/reset.css",
+      "packages/tokens/tokens.css",
+      "apps/docs/package.json",
+      "apps/docs/next.config.ts",
+      "apps/docs/src/styles/tokens.css",
+    ],
+  });
+  assert.equal(cascadeAnalysis.designTokens.colors.background, "#FCFCFB", "Bug #15b: globals.css wins over app/tokens.css, legacy CSS, shared, and sibling");
+  assert.equal(cascadeAnalysis.designTokens.colors.primary, "#1D4ED8", "Bug #15b: globals.css primary wins over legacy & sibling");
+  assert.equal(cascadeAnalysis.designTokens.colors.accent, "#EA580C", "Bug #15b: app/tokens.css accent wins over legacy CSS");
+  assert.equal(cascadeAnalysis.designTokens.colors.border, "#D4D4D8", "Bug #15b: lower-priority local CSS supplies unset border default");
+  assert.equal(cascadeAnalysis.designTokens.colors.surface, "#F4F4F5", "Bug #15b: shared packages/tokens beats sibling app CSS for external defaults");
+  assert.equal(cascadeAnalysis.designTokens.typography.fontFamily, "Plus Jakarta Sans", "Bug #15b: highest-priority CSS font leads fontMap");
+
+  // 3. Bug #15c: nested @layer / @media / @supports / &.dark + :not(.dark) & .dark-* safety + CSS Color 4
+  const nestedAndColor4 = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/css-color4",
+    files: [
+      { path: "package.json", content: JSON.stringify({ dependencies: { next: "^15.0.0", react: "^19.0.0" } }) },
+      {
+        path: "src/app/globals.css",
+        content: `
+          @layer base {
+            :root {
+              --background: oklch(1 0 0);
+              --foreground: oklch(.145 0 none);
+              --primary: oklch(0.65 50% 240 / 0.8);
+              --secondary: oklab(0.6 -0.1 0.05);
+              --accent: rgb(255 0 0 / 50%);
+              --border: hsl(210 50% 40% / 0.5);
+              &.dark {
+                --background: oklch(.145 0 none);
+                --foreground: oklch(0.985 0 none);
+              }
+            }
+            :root:not(.dark) {
+              --ring: #2563eb;
+            }
+            .dark-theme {
+              --background: #ff00ff;
+            }
+            .dark-card {
+              --primary: #00ff00;
+            }
+            .dark-badge {
+              --foreground: #ffff00;
+            }
+            .card.dark {
+              --background: #123456;
+            }
+            .dark .card {
+              --background: #654321;
+            }
+            @media (prefers-color-scheme: dark) {
+              @supports (color: oklch(0 0 0)) {
+                :root {
+                  --surface: oklch(0.2 0.02 240);
+                }
+              }
+            }
+          }
+        `,
+      },
+    ],
+  });
+  assert.equal(nestedAndColor4.extractedCssVars.light["--background"], "#ffffff", "Bug #15c: light oklch(1 0 0) parsed inside @layer base");
+  assert.equal(nestedAndColor4.extractedCssVars.light["--foreground"], "#0a0a0a", "Bug #15c: oklch(.145 0 none) normalized to #0a0a0a");
+  assert.match(nestedAndColor4.extractedCssVars.light["--primary"] ?? "", /^rgba\(\d+, \d+, \d+, 0\.8\)$/, "Bug #15c: oklch(0.65 50% 240 / 0.8) preserves % chroma & alpha");
+  assert.match(nestedAndColor4.extractedCssVars.light["--secondary"] ?? "", /^#[0-9a-f]{6}$/, "Bug #15c: oklab(...) normalized to hex");
+  assert.equal(nestedAndColor4.extractedCssVars.light["--accent"], "rgba(255, 0, 0, 0.5)", "Bug #15c: space-separated rgb(255 0 0 / 50%)");
+  assert.equal(nestedAndColor4.extractedCssVars.light["--border"], "rgba(51, 102, 153, 0.5)", "Bug #15c: space-separated hsl(210 50% 40% / 0.5)");
+  assert.equal(nestedAndColor4.extractedCssVars.light["--ring"], "#2563eb", "Bug #15c: :root:not(.dark) classified as light");
+  assert.equal(nestedAndColor4.extractedCssVars.dark["--ring"], undefined, "Bug #15c: :root:not(.dark) never classified as dark");
+  assert.equal(nestedAndColor4.extractedCssVars.dark["--background"], "#0a0a0a", "Bug #15c: nested &.dark extracts dark background without .dark-theme/.card.dark/.dark .card pollution");
+  assert.equal(nestedAndColor4.extractedCssVars.dark["--foreground"], "#fafafa", "Bug #15c: nested &.dark extracts dark foreground without .dark-badge pollution");
+  assert.equal(nestedAndColor4.extractedCssVars.dark["--primary"], undefined, "Bug #15c: .dark-card never classified as dark");
+  assert.match(nestedAndColor4.extractedCssVars.dark["--surface"] ?? "", /^#[0-9a-f]{6}$/, "Bug #15c: nested @media/@supports dark surface extracted");
+  assert.equal(nestedAndColor4.designTokens.colors.accent, "#FF0000", "Bug #15c: Color 4 accent converts to hex in designTokens");
+  assert.notEqual(nestedAndColor4.designTokens.colors.secondary, "#2A2A2A", "Bug #15c: oklab secondary converts to real hex (not fallback)");
+
+  // Verify a stylesheet with ONLY :not(.dark) and .dark-* classes does NOT trigger hasDarkMode
+  const noFalseDark = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/no-false-dark",
+    files: [
+      {
+        path: "styles.css",
+        content: `
+          :root:not(.dark) { --background: #ffffff; }
+          :not(.dark) { --primary: #111111; }
+          .dark-theme { --background: #000000; }
+          .dark-card { --surface: #111111; }
+          .dark-badge { --accent: #222222; }
+        `,
+      },
+    ],
+  });
+  assert.equal(noFalseDark.stats.hasDarkMode, false, "Bug #15c: :not(.dark) and .dark-* never trigger hasDarkMode");
+  assert.deepEqual(noFalseDark.extractedCssVars.dark, {}, "Bug #15c: :not(.dark) and .dark-* produce 0 dark vars");
+
+  // 4. Bug #15d: monorepo framework scoping (sibling .astro must NOT leak into selected app)
+  const monorepoScoped = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/monorepo-scope",
+    rootPath: "apps/web",
+    files: [
+      {
+        path: "apps/web/package.json",
+        content: JSON.stringify({ name: "web", dependencies: { react: "^19.0.0" }, devDependencies: { vite: "^6.0.0" } }),
+      },
+    ],
+    allPaths: [
+      "apps/web/package.json",
+      "apps/web/vite.config.ts",
+      "apps/web/src/App.tsx",
+      "apps/docs/package.json",
+      "apps/docs/astro.config.mjs",
+      "apps/docs/src/pages/index.astro",
+    ],
+  });
+  assert.equal(monorepoScoped.framework, "vite-react", "Bug #15d: sibling .astro app does not hijack selected rootPath framework");
+
+  const rootWithAstroSibling = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/root-plus-astro-docs",
+    files: [
+      {
+        path: "package.json",
+        content: JSON.stringify({ name: "root-app", dependencies: { react: "^19.0.0" }, devDependencies: { vite: "^6.0.0" } }),
+      },
+    ],
+    allPaths: [
+      "package.json",
+      "vite.config.ts",
+      "src/App.tsx",
+      "docs/package.json",
+      "docs/astro.config.mjs",
+      "docs/src/pages/index.astro",
+    ],
+  });
+  assert.equal(rootWithAstroSibling.framework, "vite-react", "Bug #15d: sibling Astro sub-app does not hijack root app framework");
+
+  // 5. Bug #16a: `export default ComponentName`, `.astro` components/layouts, and `app/*.css`
+  assert.equal(isAllowlistedRepoPath("app/styles.css"), true, "Bug #16a: app/styles.css allowlisted");
+  assert.equal(isAllowlistedRepoPath("app/tokens.css"), true, "Bug #16a: app/tokens.css allowlisted");
+  assert.equal(isAllowlistedRepoPath("src/app/styles.css"), true, "Bug #16a: src/app/styles.css allowlisted");
+  assert.equal(isAllowlistedRepoPath("src/components/HeroCard.astro"), true, "Bug #16a: .astro component allowlisted");
+  assert.equal(isAllowlistedRepoPath("src/layouts/Layout.astro"), true, "Bug #16a: .astro layout allowlisted");
+  assert.equal(isAllowlistedRepoPath("src/pages/index.astro"), true, "Bug #16a: pages/index.astro allowlisted");
+
+  const filteredAstroAndAppCss = filterAllowlistedPaths([
+    "package.json",
+    "app/styles.css",
+    "app/tokens.css",
+    "src/app/theme.css",
+    "src/layouts/Layout.astro",
+    "src/components/HeroCard.astro",
+    "src/components/HeroCard.stories.astro",
+    "src/components/ExportDefaultCard.tsx",
+  ]);
+  assert.ok(filteredAstroAndAppCss.selected.includes("app/styles.css"), "Bug #16a: filterAllowlistedPaths keeps app/styles.css");
+  assert.ok(filteredAstroAndAppCss.selected.includes("app/tokens.css"), "Bug #16a: filterAllowlistedPaths keeps app/tokens.css");
+  assert.ok(filteredAstroAndAppCss.selected.includes("src/app/theme.css"), "Bug #16a: filterAllowlistedPaths keeps src/app/theme.css");
+  assert.ok(filteredAstroAndAppCss.selected.includes("src/layouts/Layout.astro"), "Bug #16a: filterAllowlistedPaths keeps .astro layout");
+  assert.ok(filteredAstroAndAppCss.selected.includes("src/components/HeroCard.astro"), "Bug #16a: filterAllowlistedPaths keeps .astro component");
+  assert.ok(!filteredAstroAndAppCss.selected.includes("src/components/HeroCard.stories.astro"), "Bug #16a: .stories.astro still excluded");
+
+  const componentAndAstroAnalysis = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/astro-and-default-exports",
+    files: [
+      { path: "package.json", content: JSON.stringify({ dependencies: { astro: "^5.0.0", react: "^19.0.0" } }) },
+      { path: "app/styles.css", content: ":root { --accent: #0ea5e9; }" },
+      {
+        path: "src/components/ExportDefaultCard.tsx",
+        content: `
+          interface ExportDefaultCardProps {
+            title: string;
+            compact?: boolean;
+          }
+          function ExportDefaultCard({ title, compact }: ExportDefaultCardProps) {
+            return <div data-compact={compact}>{title}</div>;
+          }
+          export default ExportDefaultCard;
+        `,
+      },
+      {
+        path: "src/components/MemoWidget.tsx",
+        content: `
+          const MemoWidget = ({ label }: { label: string }) => <span>{label}</span>;
+          export default React.memo(MemoWidget);
+        `,
+      },
+      {
+        path: "src/components/hero-card.astro",
+        content: `---
+          interface Props {
+            heading: string;
+            ctaLabel?: string;
+          }
+          const { heading } = Astro.props;
+          ---
+          <section><h1>{heading}</h1></section>
+        `,
+      },
+    ],
+  });
+  const defaultCard = componentAndAstroAnalysis.components.find((c) => c.name === "ExportDefaultCard");
+  assert.ok(defaultCard, "Bug #16a: export default ComponentName indexed");
+  assert.deepEqual(defaultCard.props, ["title", "compact"], "Bug #16a: export default ComponentName extracts props");
+  assert.ok(componentAndAstroAnalysis.components.some((c) => c.name === "MemoWidget"), "Bug #16a: export default React.memo(ComponentName) indexed");
+  const astroCard = componentAndAstroAnalysis.components.find((c) => c.name === "HeroCard");
+  assert.ok(astroCard, "Bug #16a: .astro component indexed");
+  assert.deepEqual(astroCard.props, ["heading", "ctaLabel"], "Bug #16a: .astro frontmatter Props extracted");
+  assert.equal(componentAndAstroAnalysis.designTokens.colors.accent, "#0EA5E9", "Bug #16a: app/styles.css CSS vars extracted");
+
+  // 6. P2 #25: Malformed `%` in Google Fonts URL must not throw URIError
+  const malformedFonts = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/malformed-google-fonts",
+    files: [
+      {
+        path: "index.html",
+        content: `
+          <html>
+            <head>
+              <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bad%ZZFont:wght@400&family=Space+Grotesk:wght@400;700&display=swap" />
+              <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=100%&display=swap" />
+            </head>
+          </html>
+        `,
+      },
+    ],
+  });
+  assert.ok(
+    malformedFonts.fonts.some((f) => f.family === "Space Grotesk" && f.weights.includes("700")),
+    "P2 #25: valid sibling Google Font still extracted after malformed % sequence",
+  );
+  assert.ok(
+    !malformedFonts.fonts.some((f) => f.family.includes("%")),
+    "P2 #25: malformed % font family is not emitted",
+  );
+
+  console.log("repo token parser hardening (Bugs #15a-d, #16a, P2 #25): verified");
+}
+
 proveDeployedSite()
   .then(proveCapturePages)
   .then(proveSetupProgress)
@@ -2666,6 +3030,7 @@ proveDeployedSite()
   .then(proveCodexAuditFixes)
   .then(proveLivePageDesign)
   .then(proveConnectInstructions)
+  .then(proveRepoTokenParserHardening)
   .then(
   () => console.log("onboarding proof: all checks passed"),
   (error) => {

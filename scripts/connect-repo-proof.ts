@@ -2338,6 +2338,104 @@ async function main() {
     }
   });
 
+  await check("17. extractedCssVars deterministic capping prevents EXTRACTEDCSSVARS_TOO_LARGE", async () => {
+    const { capExtractedCssVars, MAX_EXTRACTED_CSS_VARS_BYTES } = await import("../lib/repo/analyze-repo");
+    const { saveRepoBootstrap } = await import("../lib/repo/create-project-from-analysis");
+    const { convexToJson } = await import("convex/values");
+
+    // 1. Analyze a synthetic repo with > 300 KiB of CSS variables across light & dark modes
+    const bulkLightLines: string[] = [
+      "  --background: #ffffff;",
+      "  --foreground: #111111;",
+      "  --primary: #2563eb;",
+      "  --accent: #f97316;",
+    ];
+    const bulkDarkLines: string[] = [
+      "  --background: #0a0a0c;",
+      "  --foreground: #f4f4f6;",
+      "  --primary: #60a5fa;",
+      "  --accent: #fb923c;",
+    ];
+    for (let i = 0; i < 4500; i += 1) {
+      const hex = `#${((i * 2654435761) >>> 0).toString(16).padStart(6, "0").slice(0, 6)}`;
+      const name = `--generated-utility-scale-token-${String(i).padStart(4, "0")}`;
+      bulkLightLines.push(`  ${name}: ${hex};`);
+      bulkDarkLines.push(`  ${name}: ${hex};`);
+    }
+    const hugeCss = `:root {\n${bulkLightLines.join("\n")}\n}\n.dark {\n${bulkDarkLines.join("\n")}\n}\n`;
+    const hugeAnalysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/huge-css-tokens",
+      defaultBranch: "main",
+      files: [
+        { path: "package.json", content: JSON.stringify({ name: "huge-css-tokens", dependencies: { next: "16.0.0", react: "19.0.0" } }) },
+        { path: "app/globals.css", content: hugeCss },
+      ],
+      allPaths: ["package.json", "app/globals.css"],
+    });
+
+    const extractedBytes = Buffer.byteLength(JSON.stringify(hugeAnalysis.extractedCssVars), "utf8");
+    const dtcgBytes = Buffer.byteLength(JSON.stringify(hugeAnalysis.dtcg), "utf8");
+    assert.ok(
+      extractedBytes <= MAX_EXTRACTED_CSS_VARS_BYTES,
+      `analyzeRepoFiles caps extractedCssVars (${extractedBytes} <= ${MAX_EXTRACTED_CSS_VARS_BYTES})`,
+    );
+    assert.ok(dtcgBytes <= 128 * 1024, `analyzeRepoFiles caps dtcg (${dtcgBytes} <= 131072)`);
+    assert.equal(hugeAnalysis.extractedCssVars.light["--background"], "#ffffff", "core semantic light token preserved");
+    assert.equal(hugeAnalysis.extractedCssVars.dark["--background"], "#0a0a0c", "core semantic dark token preserved");
+    assert.equal(hugeAnalysis.extractedCssVars.light["--accent"], "#f97316", "core semantic accent preserved");
+    assert.equal(hugeAnalysis.extractedCssVars.dark["--accent"], "#fb923c", "core semantic dark accent preserved");
+
+    // Deterministic output across repeated runs
+    const cappedOnce = capExtractedCssVars({
+      light: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`--z-bulk-${i}`, `#${String(i).padStart(6, "0").slice(0, 6)}`]).concat([["--primary", "#123456"]])),
+      dark: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`--z-bulk-${i}`, `#${String(i).padStart(6, "0").slice(0, 6)}`]).concat([["--primary", "#abcdef"]])),
+    });
+    const cappedTwice = capExtractedCssVars({
+      light: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`--z-bulk-${i}`, `#${String(i).padStart(6, "0").slice(0, 6)}`]).concat([["--primary", "#123456"]])),
+      dark: Object.fromEntries(Array.from({ length: 4000 }, (_, i) => [`--z-bulk-${i}`, `#${String(i).padStart(6, "0").slice(0, 6)}`]).concat([["--primary", "#abcdef"]])),
+    });
+    assert.deepEqual(cappedOnce, cappedTwice, "capExtractedCssVars is deterministic");
+    assert.equal(cappedOnce.light["--primary"], "#123456");
+    assert.equal(cappedOnce.dark["--primary"], "#abcdef");
+
+    // 2. saveRepoBootstrap caps even an uncapped 350 KiB extractedCssVars payload before crossing Convex wire
+    const uncappedHugeVars: Record<string, string> = { "--background": "#fafafa", "--accent": "#4b57db" };
+    for (let i = 0; i < 6000; i += 1) {
+      uncappedHugeVars[`--overflow-token-entry-${String(i).padStart(5, "0")}`] = "#112233";
+    }
+    assert.ok(
+      Buffer.byteLength(JSON.stringify({ light: uncappedHugeVars, dark: uncappedHugeVars }), "utf8") > 300 * 1024,
+      "fixture exceeds Convex 256 KiB limit before capping",
+    );
+
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "css-cap-owner");
+    db.as(owner.userId);
+    const ghRepos = await import("../convex/githubRepos");
+    let capturedArgs: Record<string, unknown> | null = null;
+    const fakeConvexClient = {
+      mutation: async (_ref: unknown, args: Record<string, unknown>) => {
+        convexToJson(args as never);
+        capturedArgs = args;
+        return await db.run(ghRepos.saveProjectRepoBootstrap, args);
+      },
+    };
+
+    await saveRepoBootstrap(fakeConvexClient as never, owner.projectId as never, {
+      ...hugeAnalysis,
+      extractedCssVars: { light: uncappedHugeVars, dark: uncappedHugeVars },
+    });
+    assert.ok(capturedArgs !== null, "saveProjectRepoBootstrap succeeded without EXTRACTEDCSSVARS_TOO_LARGE");
+    const sentVars = (capturedArgs as { analysis: { extractedCssVars: { light: Record<string, string>; dark: Record<string, string> } } }).analysis.extractedCssVars;
+    assert.ok(
+      Buffer.byteLength(JSON.stringify(sentVars), "utf8") <= MAX_EXTRACTED_CSS_VARS_BYTES,
+      "client-side saveRepoBootstrap capped extractedCssVars before sending",
+    );
+    assert.equal(sentVars.light["--background"], "#fafafa");
+    assert.equal(sentVars.dark["--accent"], "#4b57db");
+  });
+
   const failed = results.filter((r) => !r.ok);
   console.log(`\nconnect-repo-proof: ${results.length - failed.length}/${results.length} passed`);
   if (failed.length > 0) {

@@ -9,6 +9,7 @@ import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { isDefaultDesignTokens } from "@/lib/agent/default-design-tokens";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
+import { sanitizeConvexValue } from "@/lib/convex/sanitize-value";
 import {
   getProjectState,
   PROJECT_STATE_UPDATED_EVENT,
@@ -22,6 +23,20 @@ export type DesignStatePatch = {
   tasteProfile?: TasteProfile | null;
   designTokens?: DesignSystemTokens | null;
 };
+
+/** Sanitizes `v.any()` design-state fields before crossing the Convex wire. */
+export function sanitizeDesignStatePatch(patch: DesignStatePatch): DesignStatePatch {
+  const sanitized: DesignStatePatch = {};
+  if (patch.tasteProfile !== undefined) {
+    sanitized.tasteProfile =
+      patch.tasteProfile === null ? null : sanitizeConvexValue(patch.tasteProfile);
+  }
+  if (patch.designTokens !== undefined) {
+    sanitized.designTokens =
+      patch.designTokens === null ? null : sanitizeConvexValue(patch.designTokens);
+  }
+  return sanitized;
+}
 
 type RemoteDesignState = {
   tasteProfile: TasteProfile | null;
@@ -84,7 +99,7 @@ export function useProjectDesignState(
   const pushRemote = useCallback(
     (patch: DesignStatePatch) => {
       if (!serverBacked || !convexProjectId) return;
-      void saveDesignState({ projectId: convexProjectId, ...patch }).catch((error: unknown) => {
+      void saveDesignState({ projectId: convexProjectId, ...sanitizeDesignStatePatch(patch) }).catch((error: unknown) => {
         console.warn("[design-state] Server write failed; kept local cache:", error);
       });
     },

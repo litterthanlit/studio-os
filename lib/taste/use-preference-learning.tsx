@@ -16,6 +16,7 @@ import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
 import { detectTasteEditsFromBaseline, isGenerationBaseline } from "@/lib/canvas/taste-edit-tracker";
 import type { ArtboardItem } from "@/lib/canvas/unified-canvas-state";
 import { useConvexProjectId } from "@/lib/canvas/use-convex-project-id";
+import { sanitizeConvexValue } from "@/lib/convex/sanitize-value";
 import { createPreferenceRecorder, screenIdForArtboard, type KnownPreference } from "./preferences";
 
 type PreferenceRecorder = ReturnType<typeof createPreferenceRecorder>;
@@ -46,7 +47,10 @@ export function usePreferenceLearning(projectId: string) {
     const next = createPreferenceRecorder({
       projectId: convexProjectId,
       known: () => knownRef.current,
-      propose: (proposal) => propose({ ...projectArg, ...proposal }).catch((error: unknown) => console.warn("[preferences] propose failed:", error)),
+      propose: (proposal) =>
+        propose({ ...projectArg, ...proposal, value: sanitizeConvexValue(proposal.value) }).catch((error: unknown) =>
+          console.warn("[preferences] propose failed:", error),
+        ),
       retract: (preferenceId) =>
         setStatus({ ...projectArg, preferenceId: preferenceId as Id<"preferences">, status: "rejected" }).catch((error: unknown) =>
           console.warn("[preferences] retract failed:", error),

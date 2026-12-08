@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { v, type PropertyValidators } from "convex/values";
+import { ConvexError, v, type PropertyValidators } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -24,10 +24,24 @@ type Access = { project: Doc<"projects">; ownerId: Id<"users">; callerIsProjectO
 type Handler<Ctx, Args> = (ctx: Ctx, access: Access, args: Args) => Promise<any>;
 
 const MAX_PAYLOAD_BYTES = 256 * 1024;
+const utf8Encoder = new TextEncoder();
 
-function assertSize(value: unknown, field: string) {
-  if (value !== undefined && JSON.stringify(value).length > MAX_PAYLOAD_BYTES) {
-    throw new Error(`${field.toUpperCase()}_TOO_LARGE`);
+function payloadByteSize(value: unknown): number {
+  if (value === undefined) return 0;
+  if (typeof value === "string") return utf8Encoder.encode(value).byteLength;
+  const serialized = JSON.stringify(value);
+  return serialized === undefined ? 0 : utf8Encoder.encode(serialized).byteLength;
+}
+
+function assertSize(value: unknown, field: string, maxBytes: number = MAX_PAYLOAD_BYTES) {
+  if (value === undefined) return;
+  const bytes = payloadByteSize(value);
+  if (bytes > maxBytes) {
+    throw new ConvexError({
+      code: `${field.toUpperCase()}_TOO_LARGE`,
+      bytes,
+      maxBytes,
+    });
   }
 }
 
@@ -94,7 +108,14 @@ export async function upsertTasteLayer(
   access: Access,
   layer: { kind: "derived" | "explicit" | "learned"; data: unknown; provenance: unknown[]; cacheKey?: string; updatedAt?: number },
 ) {
-  assertSize(layer.data, "tasteLayer");
+  const layerBytes = payloadByteSize(layer.data) + payloadByteSize(layer.provenance);
+  if (layerBytes > MAX_PAYLOAD_BYTES) {
+    throw new ConvexError({
+      code: "TASTELAYER_TOO_LARGE",
+      bytes: layerBytes,
+      maxBytes: MAX_PAYLOAD_BYTES,
+    });
+  }
   const existing = await ctx.db
     .query("tasteLayers")
     .withIndex("by_project_kind", (q: any) => q.eq("projectId", access.project._id).eq("kind", layer.kind))
@@ -135,7 +156,17 @@ export async function upsertTokenSet(
   access: Access,
   set: { name: string; tokens: unknown; dtcg?: unknown; modes?: unknown; updatedAt?: number },
 ) {
-  assertSize(set.tokens, "tokens");
+  const tokenSetBytes =
+    payloadByteSize(set.tokens) +
+    payloadByteSize(set.dtcg) +
+    payloadByteSize(set.modes);
+  if (tokenSetBytes > MAX_PAYLOAD_BYTES) {
+    throw new ConvexError({
+      code: "TOKEN_SET_TOO_LARGE",
+      bytes: tokenSetBytes,
+      maxBytes: MAX_PAYLOAD_BYTES,
+    });
+  }
   const existing = (await listTokenSets(ctx, access.project._id)).find((row: any) => row.name === set.name);
   const row = {
     ownerId: access.ownerId,
@@ -467,6 +498,7 @@ const proposePreferenceTrio = mutationTrio(
     origin: v.union(v.literal("human-edit"), v.literal("agent-edit"), v.literal("variant-pick"), v.literal("inferred")),
   },
   async (ctx, access, args: any) => {
+    assertSize(args.value, "preference_value");
     // Same dimension + scope + value → accumulate evidence on the open proposal.
     const open = await ctx.db
       .query("preferences")

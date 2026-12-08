@@ -6,6 +6,7 @@
 import type { Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { sanitizeConvexValue } from "@/lib/convex/sanitize-value";
 import { createAgentConvexClient, type AgentConvexAuth } from "@/lib/agent/convex-agent-client";
 import { stepsWithTokenClaimed } from "./continuation-token";
 
@@ -93,9 +94,30 @@ function accessArgs(auth: AgentConvexAuth) {
   return {};
 }
 
-export function createConvexRunStore(auth: AgentConvexAuth): RunStore {
+/** Sanitizes `v.any()` fields on a RunPatch before sending over the Convex wire. */
+export function sanitizeRunPatchForConvex(patch: RunPatch): RunPatch {
+  return {
+    ...patch,
+    ...(patch.checkpoint !== undefined ? { checkpoint: sanitizeConvexValue(patch.checkpoint) } : {}),
+    ...(patch.output !== undefined
+      ? {
+          output: {
+            ...patch.output,
+            ...(patch.output.data !== undefined ? { data: sanitizeConvexValue(patch.output.data) } : {}),
+          },
+        }
+      : {}),
+    ...(patch.result !== undefined ? { result: sanitizeConvexValue(patch.result) } : {}),
+  };
+}
+
+export function createConvexRunStore(
+  auth: AgentConvexAuth,
+  deps?: { createClient?: typeof createAgentConvexClient },
+): RunStore {
+  const createClient = deps?.createClient ?? createAgentConvexClient;
   const withClient = async <T>(fn: (client: NonNullable<ReturnType<typeof createAgentConvexClient>>) => Promise<T>) => {
-    const client = createAgentConvexClient(auth);
+    const client = createClient(auth);
     if (!client) throw new Error("Convex is not configured");
     try {
       return await fn(client);
@@ -109,7 +131,7 @@ export function createConvexRunStore(auth: AgentConvexAuth): RunStore {
         client.mutation(api.generationRuns.create, {
           projectId: args.projectId as Id<"projects">,
           kind: args.kind,
-          input: args.input,
+          input: sanitizeConvexValue(args.input),
           ...(args.inputHash ? { inputHash: args.inputHash } : {}),
           ...(args.stepKeys ? { stepKeys: args.stepKeys } : {}),
           ...accessArgs(auth),
@@ -119,7 +141,7 @@ export function createConvexRunStore(auth: AgentConvexAuth): RunStore {
       withClient(async (client) => {
         await client.mutation(api.generationRuns.update, {
           runId: runId as Id<"generationRuns">,
-          ...patch,
+          ...sanitizeRunPatchForConvex(patch),
           ...accessArgs(auth),
         });
       }),

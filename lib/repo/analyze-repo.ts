@@ -1105,20 +1105,109 @@ function parseRadiusToPxString(raw: string | undefined, fallback: string): strin
   return `${Math.max(0, Math.min(64, Math.round(px)))}px`;
 }
 
+export const MAX_EXTRACTED_CSS_VARS_BYTES = 200 * 1024;
+const MAX_DTCG_TOKENS_BYTES = 128 * 1024;
+const CORE_SEMANTIC_CSS_VAR_REGEX =
+  /^--(?:color-)?(?:background|bg|foreground|fg|surface|card|popover|primary|secondary|accent|brand|muted|border|line|ring|focus|text|radius|font|canvas|paper|well|destructive|success|warning|error|info|input|select)(?:-|$)/i;
+
+const utf8Encoder = new TextEncoder();
+
+function utf8ByteLength(str: string): number {
+  return utf8Encoder.encode(str).byteLength;
+}
+
+function cssVarPriorityRank(
+  varName: string,
+  lightVal: string | undefined,
+  darkVal: string | undefined,
+  priorityKeys?: ReadonlySet<string>,
+): number {
+  let rank = 0;
+  if (!CORE_SEMANTIC_CSS_VAR_REGEX.test(varName)) rank += 4;
+  if (priorityKeys && !priorityKeys.has(varName)) rank += 2;
+  const sample = lightVal ?? darkVal ?? "";
+  if (!looksLikeColorValue(sample)) rank += 1;
+  return rank;
+}
+
+/**
+ * Caps `{ light, dark }` extracted CSS vars to stay safely below Convex's 256 KiB
+ * snapshot payload limit. When truncation is needed, preserves core semantic tokens,
+ * app-local vars, and color vars with deterministic priority and keeps light/dark
+ * mode pairs aligned.
+ */
+export function capExtractedCssVars(
+  extracted: { light?: Record<string, string>; dark?: Record<string, string> } | null | undefined,
+  options: { maxBytes?: number; priorityKeys?: ReadonlySet<string> } = {},
+): { light: Record<string, string>; dark: Record<string, string> } {
+  const maxBytes = options.maxBytes ?? MAX_EXTRACTED_CSS_VARS_BYTES;
+  const lightIn = extracted?.light && typeof extracted.light === "object" ? extracted.light : {};
+  const darkIn = extracted?.dark && typeof extracted.dark === "object" ? extracted.dark : {};
+
+  const fullJson = JSON.stringify({ light: lightIn, dark: darkIn });
+  if (fullJson.length <= maxBytes && utf8ByteLength(fullJson) <= maxBytes) {
+    return { light: lightIn, dark: darkIn };
+  }
+
+  const allKeys = Array.from(new Set([...Object.keys(lightIn), ...Object.keys(darkIn)]));
+  allKeys.sort((a, b) => {
+    const rankDiff =
+      cssVarPriorityRank(a, lightIn[a], darkIn[a], options.priorityKeys) -
+      cssVarPriorityRank(b, lightIn[b], darkIn[b], options.priorityKeys);
+    if (rankDiff !== 0) return rankDiff;
+    if (a.length !== b.length) return a.length - b.length;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+
+  const lightOut: Record<string, string> = {};
+  const darkOut: Record<string, string> = {};
+  let usedBytes = utf8ByteLength('{"light":{},"dark":{}}');
+  let lightCount = 0;
+  let darkCount = 0;
+
+  for (const key of allKeys) {
+    const lVal = lightIn[key];
+    const dVal = darkIn[key];
+    const includeLight = typeof lVal === "string";
+    const includeDark = typeof dVal === "string";
+    if (!includeLight && !includeDark) continue;
+
+    const keyBytes = utf8ByteLength(JSON.stringify(key));
+    const lightBytes = includeLight
+      ? (lightCount > 0 ? 1 : 0) + keyBytes + 1 + utf8ByteLength(JSON.stringify(lVal))
+      : 0;
+    const darkBytes = includeDark
+      ? (darkCount > 0 ? 1 : 0) + keyBytes + 1 + utf8ByteLength(JSON.stringify(dVal))
+      : 0;
+
+    if (usedBytes + lightBytes + darkBytes <= maxBytes) {
+      if (includeLight) {
+        lightOut[key] = lVal;
+        lightCount += 1;
+      }
+      if (includeDark) {
+        darkOut[key] = dVal;
+        darkCount += 1;
+      }
+      usedBytes += lightBytes + darkBytes;
+    } else if (includeLight && includeDark && usedBytes + lightBytes <= maxBytes) {
+      lightOut[key] = lVal;
+      lightCount += 1;
+      usedBytes += lightBytes;
+    }
+  }
+
+  return { light: lightOut, dark: darkOut };
+}
+
 function buildDtcgTokens(
   designTokens: DesignSystemTokens,
   lightVars: Record<string, string>,
+  priorityKeys?: ReadonlySet<string>,
 ): Record<string, unknown> {
   const colorGroup: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(designTokens.colors)) {
     colorGroup[k] = { $type: "color", $value: v };
-  }
-  for (const [varName, val] of Object.entries(lightVars)) {
-    if (!looksLikeColorValue(val)) continue;
-    const key = varName.replace(/^--(?:color-)?/, "");
-    if (key && !(key in colorGroup)) {
-      colorGroup[key] = { $type: "color", $value: val };
-    }
   }
 
   const spacingGroup: Record<string, unknown> = {};
@@ -1131,7 +1220,7 @@ function buildDtcgTokens(
     radiusGroup[k] = { $type: "dimension", $value: v };
   }
 
-  return {
+  const baseDtcg = {
     color: colorGroup,
     typography: {
       fontFamily: { $type: "fontFamily", $value: designTokens.typography.fontFamily },
@@ -1145,6 +1234,27 @@ function buildDtcgTokens(
     spacing: spacingGroup,
     radius: radiusGroup,
   };
+
+  let usedBytes = utf8ByteLength(JSON.stringify(baseDtcg));
+  const candidateEntries = Object.entries(lightVars).filter(([, val]) => looksLikeColorValue(val));
+  candidateEntries.sort(([a, va], [b, vb]) => {
+    const rankDiff = cssVarPriorityRank(a, va, undefined, priorityKeys) - cssVarPriorityRank(b, vb, undefined, priorityKeys);
+    if (rankDiff !== 0) return rankDiff;
+    if (a.length !== b.length) return a.length - b.length;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+
+  for (const [varName, val] of candidateEntries) {
+    const key = varName.replace(/^--(?:color-)?/, "");
+    if (!key || key in colorGroup) continue;
+    const entry = { $type: "color", $value: val };
+    const entryBytes = 1 + utf8ByteLength(JSON.stringify(key)) + 1 + utf8ByteLength(JSON.stringify(entry));
+    if (usedBytes + entryBytes > MAX_DTCG_TOKENS_BYTES) break;
+    colorGroup[key] = entry;
+    usedBytes += entryBytes;
+  }
+
+  return baseDtcg;
 }
 
 function formatRepoTitle(fullName: string, pkgName: unknown, normRoot: string): string {
@@ -1772,7 +1882,15 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
       variables,
     }) ?? seededStore;
 
-  const dtcg = buildDtcgTokens(designTokens, finalLightVars);
+  const localCssVarKeys = new Set([
+    ...Object.keys(finalLocalLightVars),
+    ...Object.keys(finalLocalDarkVars),
+  ]);
+  const cappedExtractedCssVars = capExtractedCssVars(
+    { light: finalLightVars, dark: finalDarkVars },
+    { priorityKeys: localCssVarKeys },
+  );
+  const dtcg = buildDtcgTokens(designTokens, cappedExtractedCssVars.light, localCssVarKeys);
   const cssVarCount = new Set([
     ...Object.keys(finalLightVars),
     ...Object.keys(finalDarkVars),
@@ -1806,10 +1924,7 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     fonts,
     routes,
     components,
-    extractedCssVars: {
-      light: finalLightVars,
-      dark: finalDarkVars,
-    },
+    extractedCssVars: cappedExtractedCssVars,
     designTokens,
     variableStore,
     dtcg,

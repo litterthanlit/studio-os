@@ -158,9 +158,13 @@ export function useDrag(options: DragCallbacks): DragHandlers {
           return;
         }
 
-        // Snap item back to its original position
-        onDragMove(drag.itemId, { x: drag.startItemX, y: drag.startItemY });
-        onDragCancel?.(drag.itemId, { x: drag.startItemX, y: drag.startItemY });
+        // Restore item to its starting position via onDragCancel when provided
+        // (avoids redundant onDragMove dispatches and drop-target side effects).
+        if (onDragCancel) {
+          onDragCancel(drag.itemId, { x: drag.startItemX, y: drag.startItemY });
+        } else {
+          onDragMove(drag.itemId, { x: drag.startItemX, y: drag.startItemY });
+        }
       };
 
       const handlePointerCancel = () => {

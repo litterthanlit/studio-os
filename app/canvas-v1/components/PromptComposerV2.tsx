@@ -53,7 +53,10 @@ import type {
   PromptRun,
   PromptRunArtboard,
   Breakpoint,
+  UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
+import { prepareCanvasDocumentSave } from "@/lib/canvas/canvas-document";
+import { encodeStoredCanvasState } from "@/lib/canvas/canvas-state-codec";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { PageNode } from "@/lib/canvas/compose";
 import { mergeRefreshedTasteProfile, type TasteProfile } from "@/types/taste-profile";
@@ -178,6 +181,81 @@ function createArtboardItemsFromSnapshot(
 }
 
 const MAX_SESSION_RUN_SNAPSHOTS = 5;
+
+/**
+ * Maximum serialized UTF-8 byte size for a post-`REPLACE_SITE` canvas document
+ * (matching Convex's `prepareCanvasDocumentSave` + `encodeStoredCanvasState`
+ * wire format) when deciding whether a newly created `PromptRun` may embed an
+ * `artboards` snapshot. Leaves generous headroom under Convex's 1 MiB limit.
+ */
+export const MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES = 850 * 1024;
+
+function snapshotArtboards(artboards: ArtboardItem[]): PromptRunArtboard[] {
+  return artboards.map((artboard) => ({
+    breakpoint: artboard.breakpoint,
+    name: artboard.name,
+    pageTree: structuredClone(artboard.pageTree),
+    compiledCode: null,
+  }));
+}
+
+/**
+ * Check whether embedding `candidatePromptEntry.artboards` keeps the persisted
+ * post-`REPLACE_SITE` canvas document within `maxBytes`.
+ *
+ * Previously saved runs in `currentState.prompt.history` are never stripped —
+ * only the newly created `PromptRun` omits `artboards` when embedding would
+ * exceed the Convex document budget (still keeping an in-memory session
+ * snapshot for same-session Restore).
+ */
+export function shouldEmbedPromptRunSnapshot({
+  currentState,
+  nextArtboards,
+  candidatePromptEntry,
+  maxBytes = MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES,
+}: {
+  currentState: UnifiedCanvasState;
+  nextArtboards: ArtboardItem[];
+  candidatePromptEntry: PromptRun;
+  maxBytes?: number;
+}): boolean {
+  const nonArtboards = currentState.items.filter((item) => item.kind !== "artboard");
+  const candidateState: UnifiedCanvasState = {
+    ...currentState,
+    items: [...nonArtboards, ...nextArtboards],
+    prompt: {
+      ...currentState.prompt,
+      history: [...currentState.prompt.history, candidatePromptEntry],
+    },
+  };
+  const prepared = prepareCanvasDocumentSave(candidateState);
+  const encoded = encodeStoredCanvasState(prepared.state);
+  return new TextEncoder().encode(encoded).length <= maxBytes;
+}
+
+function buildPromptRunEntryWithBudget({
+  currentState,
+  artboards,
+  artboardsWithBaselines,
+  basePromptEntry,
+}: {
+  currentState: UnifiedCanvasState;
+  artboards: ArtboardItem[];
+  artboardsWithBaselines: ArtboardItem[];
+  basePromptEntry: PromptRun;
+}): PromptRun {
+  const candidatePromptEntry: PromptRun = {
+    ...basePromptEntry,
+    artboards: snapshotArtboards(artboards),
+  };
+  return shouldEmbedPromptRunSnapshot({
+    currentState,
+    nextArtboards: artboardsWithBaselines,
+    candidatePromptEntry,
+  })
+    ? candidatePromptEntry
+    : basePromptEntry;
+}
 
 function cloneArtboardsForSessionSnapshot(artboards: ArtboardItem[]): ArtboardItem[] {
   return artboards.map((artboard) => ({
@@ -398,6 +476,10 @@ export function PromptComposerV2({
 }: PromptComposerV2Props) {
   const { state, dispatch, agentPresence } = useCanvas();
   const { prompt, items, selection } = state;
+  const latestStateRef = React.useRef(state);
+  React.useEffect(() => {
+    latestStateRef.current = state;
+  }, [state]);
   const agentSteps = prompt.agentSteps ?? [];
   const isGenerating = prompt.isGenerating ?? false;
   const agentDirections = React.useMemo(() => state.agentDirections ?? [], [state.agentDirections]);
@@ -899,19 +981,25 @@ export function PromptComposerV2({
           breakpoint,
         );
 
-        const promptEntry: PromptRun = {
-          id: uid("run"),
-          createdAt: new Date().toISOString(),
-          prompt: effectivePrompt,
-          siteType: prompt.siteType,
-          referenceItemIds: referenceItems.map((ref) => ref.id),
-          siteId,
-          label: `${variants.length} screens — ${effectivePrompt.slice(0, 30)}`,
-          ...(payload.brief ? { brief: payload.brief } : {}),
-        };
+        const artboardsWithBaselines = withGenerationBaselines(artboards);
+        const promptEntry = buildPromptRunEntryWithBudget({
+          currentState: latestStateRef.current,
+          artboards,
+          artboardsWithBaselines,
+          basePromptEntry: {
+            id: uid("run"),
+            createdAt: new Date().toISOString(),
+            prompt: effectivePrompt,
+            siteType: prompt.siteType,
+            referenceItemIds: referenceItems.map((ref) => ref.id),
+            siteId,
+            label: `${variants.length} screens — ${effectivePrompt.slice(0, 30)}`,
+            ...(payload.brief ? { brief: payload.brief } : {}),
+          },
+        });
 
         recordSessionRunSnapshot(promptEntry.id, artboards);
-        dispatch({ type: "REPLACE_SITE", artboards: withGenerationBaselines(artboards), promptEntry });
+        dispatch({ type: "REPLACE_SITE", artboards: artboardsWithBaselines, promptEntry });
         dispatch({ type: "SET_PENDING_TASTE_EDITS", edits: [] });
 
         dispatch({
@@ -951,23 +1039,30 @@ export function PromptComposerV2({
         nonArtboardItems
       );
 
-      // Build prompt run entry (metadata only — full trees stay on artboards + session snapshots)
-      const promptEntry: PromptRun = {
-        id: uid("run"),
-        createdAt: new Date().toISOString(),
-        prompt: effectivePrompt,
-        siteType: prompt.siteType,
-        referenceItemIds: referenceItems.map((ref) => ref.id),
-        siteId,
-        label: effectivePrompt.length > 40
-          ? effectivePrompt.slice(0, 40) + "..."
-          : effectivePrompt,
-        ...(payload.brief ? { brief: payload.brief } : {}),
-      };
+      const artboardsWithBaselines = withGenerationBaselines(artboards);
+
+      // Build prompt run entry — embed artboard snapshot when the resulting canvas fits the Convex size budget.
+      const promptEntry = buildPromptRunEntryWithBudget({
+        currentState: latestStateRef.current,
+        artboards,
+        artboardsWithBaselines,
+        basePromptEntry: {
+          id: uid("run"),
+          createdAt: new Date().toISOString(),
+          prompt: effectivePrompt,
+          siteType: prompt.siteType,
+          referenceItemIds: referenceItems.map((ref) => ref.id),
+          siteId,
+          label: effectivePrompt.length > 40
+            ? effectivePrompt.slice(0, 40) + "..."
+            : effectivePrompt,
+          ...(payload.brief ? { brief: payload.brief } : {}),
+        },
+      });
 
       // Generated artboards carry a persisted baseline for taste feedback tracking.
       recordSessionRunSnapshot(promptEntry.id, artboards);
-      dispatch({ type: "REPLACE_SITE", artboards: withGenerationBaselines(artboards), promptEntry });
+      dispatch({ type: "REPLACE_SITE", artboards: artboardsWithBaselines, promptEntry });
       dispatch({ type: "SET_PENDING_TASTE_EDITS", edits: [] });
 
       // ── Variant carousel: set up Base + Pushed preview (V6 DesignNode only) ──

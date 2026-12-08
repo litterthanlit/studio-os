@@ -1,7 +1,6 @@
 import {
   sanitizeAgentDirections,
 } from "./agent-direction";
-import { stripPromptHistoryForPersistence } from "./canvas-content-hash";
 import { sanitizeDesignVariableStore } from "./design-variables";
 import { enforceCanvasSketchByteBudget } from "./sketch-path";
 import type { UnifiedCanvasState } from "./unified-canvas-state";
@@ -323,7 +322,6 @@ export function stripCanvasForPersistence(state: UnifiedCanvasState): UnifiedCan
     ...(persistedVariables ? { variables: persistedVariables } : {}),
     prompt: {
       ...state.prompt,
-      history: stripPromptHistoryForPersistence(state.prompt.history ?? []),
       isGenerating: false,
       agentSteps: [],
       generationResult: null,

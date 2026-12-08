@@ -12,7 +12,7 @@ import { sanitizeAgentDirections } from "./agent-direction";
 import { sanitizeDesignVariableStore } from "./design-variables";
 import { enforceCanvasSketchByteBudget } from "./sketch-path";
 import type { CanvasSyncMetadata } from "./canvas-persistence";
-import { hashCanvasPersistState, stripPromptHistoryForPersistence } from "./canvas-content-hash";
+import { hashCanvasPersistState } from "./canvas-content-hash";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 
 export type RemoteCanvasDocument = {
@@ -87,7 +87,6 @@ export function normalizeRemoteCanvasState(value: unknown): UnifiedCanvasState {
     prompt: {
       ...empty.prompt,
       ...loadedState.prompt,
-      history: stripPromptHistoryForPersistence(loadedState.prompt?.history ?? empty.prompt.history),
       isGenerating: false,
       agentSteps: [],
       generationResult: null,

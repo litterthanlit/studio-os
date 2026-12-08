@@ -45,7 +45,7 @@ import {
   touchLocalCanvasSyncMetadata,
   type CanvasSyncMetadata,
 } from "./canvas-persistence";
-import { hashCanvasPersistState, stripPromptHistoryForPersistence } from "./canvas-content-hash";
+import { hashCanvasPersistState } from "./canvas-content-hash";
 import { sanitizeAgentDirections } from "./agent-direction";
 import {
   sanitizeDesignVariableStore,
@@ -467,7 +467,7 @@ export type PromptRun = {
   referenceItemIds: string[];
   siteId: string;
   label: string;
-  /** Legacy / session-only artboard snapshots; stripped before localStorage and Convex persistence. */
+  /** Artboard snapshots embedded when the resulting canvas fits the Convex size budget; preserved on load/save. */
   artboards?: PromptRunArtboard[];
   /** What the run understood, so the Intent Card survives a reload. */
   brief?: import("@/lib/intent/reference-actions").IntentCardBrief;
@@ -1314,7 +1314,6 @@ export function loadSavedUnifiedCanvas(projectId: string): UnifiedCanvasState | 
           prompt: {
             ...createEmptyCanvas().prompt,
             ...loadedState.prompt,
-            history: stripPromptHistoryForPersistence(loadedState.prompt?.history ?? []),
             isGenerating: false,
             agentSteps: [],
             generationResult: null,

@@ -45,11 +45,12 @@ import {
 import {
   hashCanvasPersistState,
   hashStoredCanvasState,
-  stripPromptHistoryForPersistence,
 } from "../lib/canvas/canvas-content-hash";
 import {
   canRestorePromptRun,
+  MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES,
   resolvePromptRunRestoreArtboards,
+  shouldEmbedPromptRunSnapshot,
 } from "../app/canvas-v1/components/PromptComposerV2";
 import { CONVEX_SAVE_DEBOUNCE_MS } from "../lib/canvas/canvas-save-policy";
 import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
@@ -2562,11 +2563,15 @@ function makeSizedScreenTree(screenIndex: number, targetApproxBytes: number): De
 }
 
 function testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory() {
-  // Codex P2 round-3 repro:
+  // Codex P2 round-3 + P1 round-5 repro:
   // Applying a ~779 KiB six-screen generation to an empty canvas previously produced a ~1.43 MiB
-  // Convex save payload (> 1 MiB limit) because PromptComposerV2 duplicated all screen trees inside
-  // `prompt.history[i].artboards`. Verify both PromptComposerV2 and the persistence serializer keep
-  // the Convex payload well under 1 MiB (< 900 KiB) with zero tree duplication in prompt history.
+  // Convex save payload (> 1 MiB limit) because PromptComposerV2 unconditionally duplicated all
+  // screen trees inside `prompt.history[i].artboards`.
+  // Verify `shouldEmbedPromptRunSnapshot` gates ONLY newly created PromptRuns against the 850 KiB
+  // serialized post-REPLACE_SITE budget:
+  // - Small normal runs embed `artboards` (restorable across reload).
+  // - Oversized ~779 KiB 6-screen runs omit `artboards` on the new entry (keeping Convex payload
+  //   < 900 KiB while preserving in-session Restore and clean post-reload Reuse).
   const screenCount = 6;
   const perScreenTargetBytes = Math.floor((779 * 1024) / screenCount);
   const siteId = "site-six-screen-proof";
@@ -2594,7 +2599,66 @@ function testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory() {
     `6-screen artboards fixture must be ~779 KiB (got ${(rawArtboardsBytes / 1024).toFixed(1)} KiB)`,
   );
 
-  // 1. Apply via canvasReducer REPLACE_SITE with metadata-only PromptRun (PromptComposerV2 path).
+  // 1. Small normal run fits within MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES (850 KiB) -> embeds snapshot.
+  const emptyCanvas = createEmptyCanvas();
+  const smallArtboard: ArtboardItem = {
+    id: "ab-small-1",
+    kind: "artboard",
+    x: 1200,
+    y: 100,
+    width: 1440,
+    height: 1780,
+    zIndex: 1000,
+    locked: false,
+    siteId: "site-small",
+    breakpoint: "desktop",
+    name: "Desktop 1440",
+    pageTree: structuredClone(sampleTree),
+    compiledCode: null,
+  };
+  const smallCandidateEntry: PromptRun = {
+    id: "run-small-1",
+    createdAt: "2026-12-08T00:00:00.000Z",
+    prompt: "Design a minimalist studio portfolio",
+    siteType: "auto",
+    referenceItemIds: [],
+    siteId: "site-small",
+    label: "Design a minimalist studio portfolio",
+    artboards: [
+      {
+        breakpoint: "desktop",
+        name: "Desktop 1440",
+        pageTree: structuredClone(sampleTree),
+        compiledCode: null,
+      },
+    ],
+  };
+  assert.equal(
+    shouldEmbedPromptRunSnapshot({
+      currentState: emptyCanvas,
+      nextArtboards: [smallArtboard],
+      candidatePromptEntry: smallCandidateEntry,
+    }),
+    true,
+    "small normal run (<= 850 KiB) must embed promptEntry.artboards so it survives reload",
+  );
+  const reducedSmall = canvasReducer(createInitialReducerState(emptyCanvas), {
+    type: "REPLACE_SITE",
+    artboards: [smallArtboard],
+    promptEntry: smallCandidateEntry,
+  });
+  const preparedSmall = prepareCanvasDocumentSave(reducedSmall);
+  const reloadedSmall = normalizeRemoteCanvasState(
+    JSON.parse(encodeStoredCanvasState(preparedSmall.state)),
+  );
+  assert.equal(reloadedSmall.prompt.history[0]?.artboards?.length, 1);
+  assert.equal(
+    canRestorePromptRun(reloadedSmall.prompt.history[0]!, undefined),
+    true,
+    "small new run with embedded snapshot must remain restorable after reload",
+  );
+
+  // 2. Large ~779 KiB 6-screen run exceeds MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES if duplicated -> omits artboards.
   const compactPromptEntry: PromptRun = {
     id: "run-six-screen",
     createdAt: "2026-12-08T00:00:00.000Z",
@@ -2604,7 +2668,75 @@ function testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory() {
     siteId,
     label: "6 screens — Design a 6-screen financial op",
   };
-  const reduced = canvasReducer(createInitialReducerState(createEmptyCanvas()), {
+  const duplicatedPromptEntry: PromptRun = {
+    ...compactPromptEntry,
+    artboards: artboards.map((ab) => ({
+      breakpoint: ab.breakpoint,
+      name: ab.name,
+      pageTree: structuredClone(ab.pageTree),
+      compiledCode: null,
+    })),
+  };
+
+  assert.equal(
+    shouldEmbedPromptRunSnapshot({
+      currentState: emptyCanvas,
+      nextArtboards: artboards,
+      candidatePromptEntry: duplicatedPromptEntry,
+    }),
+    false,
+    "~779 KiB 6-screen run must NOT embed duplicate artboards in promptEntry (> 850 KiB budget)",
+  );
+
+  // Also verify budget accounts for existing canvas content + prior history (not just the new run in isolation).
+  const stateNearBudget: UnifiedCanvasState = {
+    ...emptyCanvas,
+    prompt: {
+      ...emptyCanvas.prompt,
+      history: [
+        {
+          ...compactPromptEntry,
+          id: "run-existing-heavy",
+          artboards: artboards.slice(0, 5).map((ab) => ({
+            breakpoint: ab.breakpoint,
+            name: ab.name,
+            pageTree: structuredClone(ab.pageTree),
+            compiledCode: null,
+          })),
+        },
+      ],
+    },
+  };
+  const mediumScreen = artboards[0]!;
+  const mediumCandidate: PromptRun = {
+    id: "run-tips-over",
+    createdAt: "2026-12-08T00:02:00.000Z",
+    prompt: "Add another medium screen",
+    siteType: "auto",
+    referenceItemIds: [],
+    siteId: "site-medium",
+    label: "Add another medium screen",
+    artboards: [
+      {
+        breakpoint: mediumScreen.breakpoint,
+        name: mediumScreen.name,
+        pageTree: structuredClone(mediumScreen.pageTree),
+        compiledCode: null,
+      },
+    ],
+  };
+  assert.equal(
+    shouldEmbedPromptRunSnapshot({
+      currentState: stateNearBudget,
+      nextArtboards: [mediumScreen],
+      candidatePromptEntry: mediumCandidate,
+    }),
+    false,
+    "shouldEmbedPromptRunSnapshot must measure full post-REPLACE_SITE canvas including existing prompt.history",
+  );
+
+  // Applying the gated (metadata-only) PromptRun keeps Convex save payload well under 1 MiB (< 900 KiB).
+  const reduced = canvasReducer(createInitialReducerState(emptyCanvas), {
     type: "REPLACE_SITE",
     artboards,
     promptEntry: compactPromptEntry,
@@ -2622,66 +2754,48 @@ function testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory() {
   assert.equal(
     "artboards" in (prepared.state.prompt.history[0] as Record<string, unknown>),
     false,
-    "persisted prompt history entry must not embed artboard trees",
-  );
-
-  // 2. Defense-in-depth: even if a legacy or external caller passes `artboards` on a PromptRun,
-  //    stripCanvasForPersistence + prepareCanvasDocumentSave + normalizeRemoteCanvasState strip it,
-  //    and the content hash matches identically before and after stripping.
-  const bloatedPromptEntry: PromptRun = {
-    ...compactPromptEntry,
-    artboards: artboards.map((ab) => ({
-      breakpoint: ab.breakpoint,
-      name: ab.name,
-      pageTree: structuredClone(ab.pageTree),
-      compiledCode: "/* heavy compiled code */",
-    })),
-  };
-  const stateWithBloatedHistory: UnifiedCanvasState = {
-    ...reduced,
-    prompt: { ...reduced.prompt, history: [bloatedPromptEntry] },
-  };
-  const unstrippedBytes = Buffer.byteLength(JSON.stringify(stateWithBloatedHistory), "utf8");
-  assert.ok(
-    unstrippedBytes > 1024 * 1024,
-    `unstripped duplicate fixture must exceed 1 MiB to prove the fix (got ${(unstrippedBytes / 1024 / 1024).toFixed(2)} MiB)`,
-  );
-
-  const preparedFromBloated = prepareCanvasDocumentSave(stateWithBloatedHistory);
-  const strippedWire = encodeStoredCanvasState(preparedFromBloated.state);
-  const strippedWireBytes = Buffer.byteLength(strippedWire, "utf8");
-  assert.ok(
-    strippedWireBytes < 900 * 1024,
-    `stripped payload from bloated legacy history must stay < 900 KiB (got ${(strippedWireBytes / 1024).toFixed(1)} KiB)`,
+    "oversized 6-screen prompt history entry must omit embedded artboard trees",
   );
   assert.equal(
-    "artboards" in (preparedFromBloated.state.prompt.history[0] as Record<string, unknown>),
-    false,
-    "stripCanvasForPersistence must strip legacy prompt.history[].artboards",
-  );
-  assert.equal(
-    hashCanvasPersistState(stateWithBloatedHistory),
-    preparedFromBloated.contentHash,
-    "unstripped and stripped states must produce identical persist hashes",
-  );
-  assert.equal(
-    hashStoredCanvasState(strippedWire),
-    preparedFromBloated.contentHash,
+    hashStoredCanvasState(wirePayload),
+    prepared.contentHash,
     "Convex hashStoredCanvasState must match client prepareCanvasDocumentSave contentHash",
   );
-  const normalizedRemote = normalizeRemoteCanvasState(stateWithBloatedHistory);
+
+  // Same-session Restore still works via sessionSnapshot; post-reload cleanly offers Reuse.
   assert.equal(
-    "artboards" in (normalizedRemote.prompt.history[0] as Record<string, unknown>),
+    canRestorePromptRun(prepared.state.prompt.history[0]!, artboards),
+    true,
+    "oversized 6-screen run must still offer in-session Restore via sessionRunSnapshots",
+  );
+  const restoredInSession = resolvePromptRunRestoreArtboards(
+    prepared.state.prompt.history[0]!,
+    artboards,
+    [],
+  );
+  assert.equal(restoredInSession?.length, 6);
+  assert.equal(
+    canRestorePromptRun(prepared.state.prompt.history[0]!, undefined),
     false,
-    "normalizeRemoteCanvasState must strip legacy prompt.history[].artboards on load",
+    "oversized 6-screen run without persisted snapshot must offer Reuse after reload",
+  );
+  assert.equal(
+    resolvePromptRunRestoreArtboards(prepared.state.prompt.history[0]!, undefined, []),
+    null,
   );
 
-  // 3. PromptComposerV2 source contract: never embed artboard snapshots inside PromptRun.
+  // 3. PromptComposerV2 source contract: budget-gate snapshot embedding in both generation paths.
+  assert.equal(MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES, 850 * 1024);
   const composerSrc = read("app/canvas-v1/components/PromptComposerV2.tsx");
-  assert.doesNotMatch(
+  assert.match(
     composerSrc,
-    /artboards:\s*snapshotArtboards\(/,
-    "PromptComposerV2 must not duplicate full artboard trees into promptEntry.artboards",
+    /shouldEmbedPromptRunSnapshot\(/,
+    "PromptComposerV2 must gate new promptEntry.artboards embedding via shouldEmbedPromptRunSnapshot",
+  );
+  const budgetCallMatches = composerSrc.match(/buildPromptRunEntryWithBudget\(/g) ?? [];
+  assert.ok(
+    budgetCallMatches.length >= 2,
+    `PromptComposerV2 must apply snapshot budget gating in both screen-set and variant generation paths (found ${budgetCallMatches.length})`,
   );
   assert.match(
     composerSrc,
@@ -2690,12 +2804,182 @@ function testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory() {
   );
 }
 
+async function testPreviouslySavedPromptRunSnapshotsPreservedAcrossLoadAndSave() {
+  // Codex P1 round-5 repro:
+  // Previously saved designs (from main or earlier normal runs) have `prompt.history[].artboards`.
+  // Loading from browser localStorage (`loadSavedUnifiedCanvas`), loading from Convex
+  // (`normalizeRemoteCanvasState`), and performing the next canvas save (`stripCanvasForPersistence`
+  // / `prepareCanvasDocumentSave` / `saveUnifiedCanvas`) MUST preserve `run.artboards` 100% intact
+  // so `canRestorePromptRun` remains `true` after reload and after subsequent saves.
+  const projectId = "proj-preserve-saved-runs";
+  const savedRun1Artboard: ArtboardItem = {
+    id: "ab-saved-run-1",
+    kind: "artboard",
+    x: 1200,
+    y: 100,
+    width: 1440,
+    height: 1780,
+    zIndex: 1000,
+    locked: false,
+    siteId: "site-existing",
+    breakpoint: "desktop",
+    name: "Saved V1 Desktop",
+    pageTree: structuredClone(sampleTree),
+    compiledCode: null,
+  };
+  const liveRun2Artboard: ArtboardItem = {
+    ...savedRun1Artboard,
+    id: "ab-live-run-2",
+    name: "Live V2 Desktop",
+  };
+  const savedRun1: PromptRun = {
+    id: "run-saved-1",
+    createdAt: "2026-12-07T12:00:00.000Z",
+    prompt: "Original studio landing page",
+    siteType: "auto",
+    referenceItemIds: [],
+    siteId: "site-existing",
+    label: "Original studio landing page",
+    artboards: [
+      {
+        breakpoint: "desktop",
+        name: "Saved V1 Desktop",
+        pageTree: structuredClone(sampleTree),
+        compiledCode: null,
+      },
+    ],
+  };
+  const savedState: UnifiedCanvasState = {
+    ...createEmptyCanvas(),
+    items: [liveRun2Artboard],
+    prompt: {
+      ...createEmptyCanvas().prompt,
+      history: [savedRun1],
+    },
+  };
+
+  // (a) Convex load path (`normalizeRemoteCanvasState`) preserves `run.artboards`.
+  const normalizedRemote = normalizeRemoteCanvasState(structuredClone(savedState));
+  assert.equal(normalizedRemote.prompt.history.length, 1);
+  assert.equal(
+    normalizedRemote.prompt.history[0]?.artboards?.length,
+    1,
+    "normalizeRemoteCanvasState must preserve previously saved prompt.history[].artboards",
+  );
+  assert.equal(normalizedRemote.prompt.history[0]?.artboards?.[0]?.name, "Saved V1 Desktop");
+  assert.equal(
+    canRestorePromptRun(normalizedRemote.prompt.history[0]!, undefined),
+    true,
+    "previously saved run loaded from Convex must stay restorable after reload",
+  );
+  const restoredFromConvex = resolvePromptRunRestoreArtboards(
+    normalizedRemote.prompt.history[0]!,
+    undefined,
+    [],
+  );
+  assert.equal(restoredFromConvex?.length, 1);
+  assert.equal(restoredFromConvex?.[0]?.name, "Saved V1 Desktop");
+
+  // (b) Next canvas save (`stripCanvasForPersistence` + `prepareCanvasDocumentSave`) preserves `run.artboards`.
+  const editedAfterLoad: UnifiedCanvasState = {
+    ...normalizedRemote,
+    items: [
+      ...normalizedRemote.items,
+      {
+        id: "note-next-save",
+        kind: "note",
+        x: 200,
+        y: 200,
+        width: 240,
+        height: 120,
+        zIndex: 5,
+        locked: false,
+        text: "Next edit after reload",
+        color: "#FEF3C7",
+      },
+    ],
+  };
+  const stripped = stripCanvasForPersistence(editedAfterLoad);
+  assert.equal(
+    stripped.prompt.history[0]?.artboards?.length,
+    1,
+    "stripCanvasForPersistence must NOT drop existing prompt.history[].artboards on next save",
+  );
+  const prepared = prepareCanvasDocumentSave(editedAfterLoad);
+  assert.equal(
+    prepared.state.prompt.history[0]?.artboards?.length,
+    1,
+    "prepareCanvasDocumentSave must keep existing prompt.history[].artboards in stored document",
+  );
+  const encodedWire = encodeStoredCanvasState(prepared.state);
+  assert.equal(
+    hashStoredCanvasState(encodedWire),
+    prepared.contentHash,
+    "Convex hashStoredCanvasState must match client contentHash when run.artboards is present",
+  );
+
+  // (c) Browser cache load + next save (`loadSavedUnifiedCanvas` + `saveUnifiedCanvas`) preserve `run.artboards`.
+  const happyWindow = new Window({ url: "http://localhost:3000" });
+  const domKeys = ["window", "localStorage", "sessionStorage"] as const;
+  const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of domKeys) {
+    savedDescriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  Object.defineProperty(globalThis, "window", { value: happyWindow, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "localStorage", { value: happyWindow.localStorage, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "sessionStorage", { value: happyWindow.sessionStorage, configurable: true, writable: true });
+
+  try {
+    // Seed browser localStorage directly as a previously-saved main document.
+    happyWindow.localStorage.setItem(
+      `studio-os:canvas-v3:${projectId}`,
+      JSON.stringify(savedState),
+    );
+    const loadedLocal = loadSavedUnifiedCanvas(projectId);
+    assert.ok(loadedLocal, "loadSavedUnifiedCanvas must load previously saved canvas");
+    assert.equal(
+      loadedLocal.prompt.history[0]?.artboards?.length,
+      1,
+      "loadSavedUnifiedCanvas must preserve previously saved prompt.history[].artboards",
+    );
+    assert.equal(
+      canRestorePromptRun(loadedLocal.prompt.history[0]!, undefined),
+      true,
+      "previously saved run loaded from browser localStorage must stay restorable after reload",
+    );
+
+    // Next save to localStorage must also preserve `run.artboards`.
+    assert.equal(saveUnifiedCanvas(projectId, editedAfterLoad), true);
+    const reloadedAfterNextSave = loadSavedUnifiedCanvas(projectId);
+    assert.ok(reloadedAfterNextSave);
+    assert.equal(
+      reloadedAfterNextSave.prompt.history[0]?.artboards?.length,
+      1,
+      "next localStorage save must keep previously saved prompt.history[].artboards intact",
+    );
+    assert.equal(
+      canRestorePromptRun(reloadedAfterNextSave.prompt.history[0]!, undefined),
+      true,
+    );
+  } finally {
+    for (const key of domKeys) {
+      const desc = savedDescriptors.get(key);
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete (globalThis as Record<string, unknown>)[key];
+      }
+    }
+    await happyWindow.close();
+  }
+}
+
 function testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId() {
   // Codex P1 round-4 repro:
   // Run 1 and Run 2 share `siteId: "site-1"` (regenerations reuse `siteId`).
   // Canvas holds Run 2's artboard (`siteId: "site-1"`) plus an unrelated manual artboard.
-  // After reload, `stripPromptHistoryForPersistence` strips `run.artboards` and `sessionRunSnapshots`
-  // is empty. Run 1 MUST NOT offer Restore or fall back to live `siteId === run.siteId` artboards
+  // When an oversized run omits `run.artboards` at creation time and `sessionRunSnapshots` is empty
+  // after reload, Run 1 MUST NOT offer Restore or fall back to live `siteId === run.siteId` artboards
   // (which previously kept Run 2's design while wiping the unrelated manual artboard).
   const makeTree = (id: string, title: string): DesignNode => ({
     id,
@@ -2771,8 +3055,8 @@ function testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId() {
     color: "#FEF3C7",
   };
 
-  const run1Legacy: PromptRun = {
-    id: "run-1",
+  const run1WithEmbeddedSnapshot: PromptRun = {
+    id: "run-1-embedded",
     createdAt: "2026-12-08T00:00:00.000Z",
     prompt: "Design v1 landing page",
     siteType: "auto",
@@ -2788,21 +3072,29 @@ function testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId() {
       },
     ],
   };
-  const run2: PromptRun = {
-    id: "run-2",
-    createdAt: "2026-12-08T00:05:00.000Z",
-    prompt: "Design v2 landing page",
+  const run1WithoutSnapshot: PromptRun = {
+    id: "run-1",
+    createdAt: "2026-12-08T00:00:00.000Z",
+    prompt: "Design v1 oversized screen set",
     siteType: "auto",
     referenceItemIds: [],
     siteId: "site-1",
-    label: "Design v2 landing page",
+    label: "Design v1 oversized screen set",
+  };
+  const run2: PromptRun = {
+    id: "run-2",
+    createdAt: "2026-12-08T00:05:00.000Z",
+    prompt: "Design v2 oversized screen set",
+    siteType: "auto",
+    referenceItemIds: [],
+    siteId: "site-1",
+    label: "Design v2 oversized screen set",
   };
 
-  // 1. Simulate reload: persisted history has `artboards` stripped and session snapshots are empty,
+  // 1. Simulate reload of oversized runs that omitted `artboards` (and empty session snapshots),
   //    while the live canvas contains Run 2's artboard (`siteId: "site-1"`) + an unrelated manual artboard.
-  const reloadedHistory = stripPromptHistoryForPersistence([run1Legacy, run2]);
-  const reloadedRun1 = reloadedHistory[0]!;
-  const reloadedRun2 = reloadedHistory[1]!;
+  const reloadedRun1 = run1WithoutSnapshot;
+  const reloadedRun2 = run2;
   assert.equal("artboards" in (reloadedRun1 as Record<string, unknown>), false);
 
   const liveCanvasState: UnifiedCanvasState = {
@@ -2810,7 +3102,7 @@ function testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId() {
     items: [noteItem, run2Artboard, manualArtboard],
     prompt: {
       ...createEmptyCanvas().prompt,
-      history: reloadedHistory,
+      history: [reloadedRun1, reloadedRun2],
     },
   };
   const nonArtboards = liveCanvasState.items.filter((item) => item.kind !== "artboard");
@@ -2886,16 +3178,20 @@ function testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId() {
   assert.equal(restoredArtboards.length, 1);
   assert.equal(restoredArtboards[0]!.name, "Run 1 Desktop");
 
-  // 3. When a legacy run with embedded `run.artboards` IS present (without sessionSnapshot), Restore still works.
+  // 3. When a saved run with embedded `run.artboards` IS present (without sessionSnapshot), Restore works.
   assert.equal(
-    canRestorePromptRun(run1Legacy, undefined),
+    canRestorePromptRun(run1WithEmbeddedSnapshot, undefined),
     true,
-    "legacy run with embedded run.artboards must offer Restore",
+    "saved run with embedded run.artboards must offer Restore",
   );
-  const restoredFromLegacy = resolvePromptRunRestoreArtboards(run1Legacy, undefined, nonArtboards);
-  assert.ok(restoredFromLegacy && restoredFromLegacy.length === 1);
-  assert.equal(restoredFromLegacy[0]!.name, "Run 1 Desktop");
-  assert.equal(restoredFromLegacy[0]!.siteId, "site-1");
+  const restoredFromEmbedded = resolvePromptRunRestoreArtboards(
+    run1WithEmbeddedSnapshot,
+    undefined,
+    nonArtboards,
+  );
+  assert.ok(restoredFromEmbedded && restoredFromEmbedded.length === 1);
+  assert.equal(restoredFromEmbedded[0]!.name, "Run 1 Desktop");
+  assert.equal(restoredFromEmbedded[0]!.siteId, "site-1");
 
   // 4. PromptComposerV2 source contract: no live siteId fallback in canRestore or handleRestore.
   const composerSrc = read("app/canvas-v1/components/PromptComposerV2.tsx");
@@ -2938,8 +3234,9 @@ async function main() {
   await testFullCacheAfterConvexSaveDoesNotOverwriteOnReload();
   await testRevisionNineToTenFullStoragePreservesDraftOnReload();
   testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory();
+  await testPreviouslySavedPromptRunSnapshotsPreservedAcrossLoadAndSave();
   testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId();
-  console.log("proof:convex-canvas-sync passed (22/22)");
+  console.log("proof:convex-canvas-sync passed (23/23)");
 }
 
 main().catch((error) => {

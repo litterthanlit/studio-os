@@ -63,24 +63,112 @@ export function rankReposForPicker<T extends GithubRepoSummary>(
 }
 
 const ROOT_MARKER = /^(next\.config\.[^/]+|vite\.config\.[^/]+|astro\.config\.[^/]+|index\.html)$/;
+const WORKSPACE_MANIFEST_FILES = new Set([
+  "pnpm-workspace.yaml",
+  "pnpm-workspace.yml",
+  "turbo.json",
+  "nx.json",
+  "lerna.json",
+  "rush.json",
+]);
+const ROOT_APP_ENTRY_REGEX =
+  /^(?:public\/index\.html|(?:src\/)?app\/(?:layout|page)\.(?:tsx|jsx|ts|js)|(?:src\/)?pages\/(?:_app|index)\.(?:tsx|jsx|ts|js))$/;
+const WEB_FRAMEWORK_DEPS = [
+  "next",
+  "vite",
+  "astro",
+  "nuxt",
+  "gatsby",
+  "react-scripts",
+  "@sveltejs/kit",
+  "@remix-run/react",
+] as const;
 
-export function listAppRoots(treePaths: string[]): string[] {
-  const dirs = new Map<string, { pkg: boolean; marker: boolean }>();
+/**
+ * Returns true when a root `package.json` is purely a workspace container (declares
+ * `"workspaces"` and does not directly depend on a web application framework).
+ */
+export function isWorkspaceContainerPackageJson(raw: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const record = parsed as Record<string, unknown>;
+  const hasWorkspaces =
+    Array.isArray(record.workspaces) ||
+    (typeof record.workspaces === "object" && record.workspaces !== null);
+  if (!hasWorkspaces) return false;
+  const deps =
+    record.dependencies && typeof record.dependencies === "object" && !Array.isArray(record.dependencies)
+      ? (record.dependencies as Record<string, unknown>)
+      : null;
+  if (deps && WEB_FRAMEWORK_DEPS.some((dep) => dep in deps)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Returns true when the repository root itself contains a web app config, HTML entry, or root
+ * App/Pages router entrypoint.
+ */
+export function hasRootWebAppMarker(treePaths: string[]): boolean {
   for (const raw of treePaths) {
     const p = sanitizeRelativeRepoPath(raw);
     if (!p || isBlockedSecretPath(p)) continue;
+    if (!p.includes("/") && ROOT_MARKER.test(p)) return true;
+    if (ROOT_APP_ENTRY_REGEX.test(p)) return true;
+  }
+  return false;
+}
+
+export type ListAppRootsOptions = {
+  rootPackageJson?: string | null;
+};
+
+export function listAppRoots(treePaths: string[], options?: ListAppRootsOptions): string[] {
+  const dirs = new Map<string, { pkg: boolean; marker: boolean }>();
+  let hasWorkspaceManifest = false;
+  let hasRootEntry = false;
+
+  for (const raw of treePaths) {
+    const p = sanitizeRelativeRepoPath(raw);
+    if (!p || isBlockedSecretPath(p)) continue;
+    if (ROOT_APP_ENTRY_REGEX.test(p)) hasRootEntry = true;
     const slash = p.lastIndexOf("/");
     const dir = slash === -1 ? "" : p.slice(0, slash);
     const file = slash === -1 ? p : p.slice(slash + 1);
+    if (dir === "" && WORKSPACE_MANIFEST_FILES.has(file.toLowerCase())) {
+      hasWorkspaceManifest = true;
+    }
     const entry = dirs.get(dir) ?? { pkg: false, marker: false };
     if (file === "package.json") entry.pkg = true;
     if (ROOT_MARKER.test(file)) entry.marker = true;
     dirs.set(dir, entry);
   }
-  return [...dirs.entries()]
-    .filter(([dir, e]) => (dir === "" ? e.pkg || e.marker : e.pkg && e.marker))
+
+  const nestedRoots = [...dirs.entries()]
+    .filter(([dir, e]) => dir !== "" && e.pkg && e.marker)
     .map(([dir]) => dir)
     .sort();
+
+  const root = dirs.get("");
+  const rootHasWebSignal = Boolean(root?.marker || hasRootEntry);
+  const rootIsWorkspaceContainer =
+    !rootHasWebSignal &&
+    nestedRoots.length > 0 &&
+    (hasWorkspaceManifest ||
+      (typeof options?.rootPackageJson === "string" &&
+        isWorkspaceContainerPackageJson(options.rootPackageJson)));
+
+  const includeRoot = root
+    ? rootHasWebSignal || (root.pkg && !rootIsWorkspaceContainer)
+    : false;
+
+  return includeRoot ? ["", ...nestedRoots] : nestedRoots;
 }
 
 const BUILD_OUTPUT_SUFFIX = /\/(?:dist|build|out|\.next|\.output|\.svelte-kit|\.vercel\/output)$/i;

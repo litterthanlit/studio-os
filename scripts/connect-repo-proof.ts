@@ -16,6 +16,8 @@
  *  14. /api/integrations/github/repos per-installation failure isolation & warnings
  *  15. Nested Vite/worlds/tokens.css indexing, vercel.json root inference, and MCP get_repo_index / get_repo_file tools
  *  16. /user/installations multi-page pagination & no-prune guard when pagination hits cap
+ *  17. extractedCssVars deterministic capping prevents EXTRACTEDCSSVARS_TOO_LARGE
+ *  18. Bug #16b & Inefficiency #1: tree truncation, git symlinks, 2k folder cap, workspace root auto-resolve, GitHub API quota & Settings fetch hygiene
  *
  * Run: npm run proof:connect-repo
  */
@@ -39,12 +41,16 @@ import { buildAgentRepoIndexPayload } from "../lib/agent/agent-repo-context";
 import { resolveRepoMatchedProjectId } from "../lib/agent/convex-agent-client";
 import { MCP_TOOL_COUNTS, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import { isSafeCssVarName, isSafeVariableColor } from "../lib/canvas/design-variables";
+import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
 import {
   assertReadOnlyGithubPermissions,
   buildGithubAppManifest,
+  buildRawGithubFileUrl,
+  clearGithubTreeCache,
   fetchGitHubRepoFileContentsWithToken,
   fetchGitHubRepoFilesWithToken,
+  fetchGitHubRepoTreeWithToken,
   getGithubAuthMode,
   isGithubAppConfigured,
   listAllUserInstallations,
@@ -57,11 +63,20 @@ import {
   verifyGithubOAuthState,
 } from "../lib/repo/github-app";
 import {
+  isIgnoredFolderPath,
+  MAX_FOLDER_ALL_PATHS,
+  readFolderSelection,
+} from "../lib/repo/read-folder-selection";
+import {
   filterAllowlistedPaths,
   isBlockedSecretPath,
   sanitizeRelativeRepoPath,
 } from "../lib/repo/repo-file-filter";
-import { inferVercelAppRoot } from "../lib/repo/repo-picker";
+import {
+  inferVercelAppRoot,
+  isWorkspaceContainerPackageJson,
+  listAppRoots,
+} from "../lib/repo/repo-picker";
 import { normalizeRepoKey, normalizeRootPath } from "../lib/repo/repo-types";
 import {
   normalizeGitRepoKey,
@@ -2703,6 +2718,431 @@ async function main() {
     );
     assert.equal(sentVars.light["--background"], "#fafafa");
     assert.equal(sentVars.dark["--accent"], "#4b57db");
+  });
+
+  await check("18. Bug #16b & Inefficiency #1: tree truncation, git symlinks, 2k folder cap, workspace auto-resolve & GitHub quota", async () => {
+    const originalFetch = globalThis.fetch;
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    const hexSha = (n: number) => n.toString(16).padStart(40, "a");
+
+    try {
+      clearGithubTreeCache();
+
+      // 18a. treeData.truncated === true propagated cleanly & git symlinks (mode "120000") skipped
+      const fetchedUrlsA: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        fetchedUrlsA.push(url);
+        if (url === "https://api.github.com/repos/acme/truncated-symlink") {
+          return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-08T10:00:00Z" });
+        }
+        if (url === "https://api.github.com/repos/acme/truncated-symlink/git/trees/main?recursive=1") {
+          return jsonRes({
+            sha: "tree-trunc-sha",
+            truncated: true,
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: hexSha(1), size: 90 },
+              { path: "src/app/globals.css", mode: "120000", type: "blob", sha: hexSha(2), size: 14 },
+              { path: "src/components/SecretLink.tsx", mode: "120000", type: "blob", sha: hexSha(3), size: 12 },
+              { path: "src/styles/theme.css", mode: "100644", type: "blob", sha: hexSha(4), size: 42 },
+            ],
+          });
+        }
+        if (url.startsWith("https://raw.githubusercontent.com/acme/truncated-symlink/main/")) {
+          assert.equal(init?.redirect, "manual", "raw fetches must disable redirects to prevent foreign-host hops");
+          assert.equal(new Headers(init?.headers).get("authorization"), null, "raw fetches must never send auth headers");
+          const rel = url.replace("https://raw.githubusercontent.com/acme/truncated-symlink/main/", "");
+          if (rel === "package.json") {
+            return new Response(JSON.stringify({ name: "trunc-app", dependencies: { react: "19.0.0" } }), { status: 200 });
+          }
+          if (rel === "src/styles/theme.css") {
+            return new Response(":root { --accent: #2563eb; }", { status: 200 });
+          }
+          throw new Error(`Symlink or unexpected path must never be fetched: ${rel}`);
+        }
+        if (url.includes("/git/blobs/")) {
+          throw new Error(`Public repo raw fetch should not hit /git/blobs/: ${url}`);
+        }
+        if (url.includes("/deployments")) return jsonRes([]);
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const truncFiles = await fetchGitHubRepoFilesWithToken({
+        token: null,
+        fullName: "acme/truncated-symlink",
+      });
+      assert.equal(truncFiles.truncated, true, "fetchGitHubRepoFilesWithToken propagates treeData.truncated");
+      assert.ok(!truncFiles.allPaths.includes("src/app/globals.css"), "git symlink (mode 120000) excluded from allPaths");
+      assert.ok(!truncFiles.allPaths.includes("src/components/SecretLink.tsx"), "component symlink excluded from allPaths");
+      assert.deepEqual(
+        truncFiles.files.map((f) => f.path),
+        ["package.json", "src/styles/theme.css"],
+        "only real non-symlink files are fetched",
+      );
+
+      const truncTree = await fetchGitHubRepoTreeWithToken({
+        token: null,
+        fullName: "acme/truncated-symlink",
+        ref: "main",
+      });
+      assert.equal(truncTree.truncated, true, "fetchGitHubRepoTreeWithToken propagates treeData.truncated");
+      assert.ok(!truncTree.paths.includes("src/app/globals.css"), "tree helper excludes git symlinks");
+
+      clearGithubTreeCache();
+      const truncAnalyze = await analyzeGithubRepo({ fullName: "acme/truncated-symlink" });
+      assert.equal(truncAnalyze.treeTruncated, true, "analyzeGithubRepo propagates treeTruncated: true");
+      assert.ok(
+        truncAnalyze.warnings?.some((w) => /truncated/i.test(w)),
+        "analyzeGithubRepo includes truncated tree warning",
+      );
+      assert.ok(truncAnalyze.analysis, "truncated repo still completes best-effort analysis");
+
+      // 18b. readFolderSelection ignores node_modules/junk/assets BEFORE applying 2,000-file cap and preserves src/
+      const fakeFile = (webkitRelativePath: string, content = "") =>
+        ({
+          name: webkitRelativePath.split("/").pop() ?? "file",
+          webkitRelativePath,
+          size: Buffer.byteLength(content, "utf8"),
+          text: async () => content,
+        }) as unknown as File;
+
+      assert.equal(isIgnoredFolderPath(".cache/webpack/chunk.js"), true);
+      assert.equal(isIgnoredFolderPath("assets/logo.svg"), true);
+      assert.equal(isIgnoredFolderPath("src/app/page.tsx"), false);
+
+      const noisyFiles: File[] = [];
+      for (let i = 0; i < 2500; i += 1) {
+        noisyFiles.push(fakeFile(`my-app/node_modules/pkg-${i}/index.js`, "module.exports = {};"));
+      }
+      for (let i = 0; i < 500; i += 1) {
+        noisyFiles.push(fakeFile(`my-app/.cache/entry-${i}.json`, "{}"));
+        noisyFiles.push(fakeFile(`my-app/assets/icon-${i}.svg`, "<svg/>"));
+      }
+      // Also add 2,200 non-ignored docs files sorting alphabetically BEFORE src/ to verify prioritization!
+      for (let i = 0; i < 2200; i += 1) {
+        noisyFiles.push(fakeFile(`my-app/docs/note-${String(i).padStart(4, "0")}.md`, "# doc"));
+      }
+      noisyFiles.push(
+        fakeFile("my-app/package.json", JSON.stringify({ name: "my-app", dependencies: { next: "15.0.0", react: "19.0.0" } })),
+        fakeFile("my-app/src/app/globals.css", ":root { --accent: #4f46e5; }"),
+        fakeFile("my-app/src/app/page.tsx", "export default function Home() { return <main />; }"),
+        fakeFile("my-app/src/components/HeroCard.tsx", "export function HeroCard() { return <section />; }"),
+      );
+
+      const folderPayload = await readFolderSelection(noisyFiles as unknown as FileList, "");
+      assert.equal(folderPayload.folderName, "my-app");
+      assert.equal(folderPayload.allPaths.length, MAX_FOLDER_ALL_PATHS, "allPaths respects the 2,000-file cap");
+      assert.ok(
+        !folderPayload.allPaths.some((p) => p.startsWith("node_modules/") || p.startsWith(".cache/") || p.endsWith(".svg")),
+        "ignored directories and binary/asset files never consume the 2,000-file cap",
+      );
+      assert.ok(folderPayload.allPaths.includes("package.json"), "package.json preserved under 2k cap");
+      assert.ok(folderPayload.allPaths.includes("src/app/globals.css"), "src/app/globals.css preserved under 2k cap");
+      assert.ok(folderPayload.allPaths.includes("src/app/page.tsx"), "src/app/page.tsx preserved under 2k cap");
+      assert.ok(folderPayload.allPaths.includes("src/components/HeroCard.tsx"), "src/components/HeroCard.tsx preserved under 2k cap");
+      assert.ok(folderPayload.files.some((f) => f.path === "src/components/HeroCard.tsx"), "src/ component read cleanly");
+
+      // 18c. Monorepo workspace root auto-resolve (and PR #140 regressions preserved!)
+      assert.equal(
+        isWorkspaceContainerPackageJson(JSON.stringify({ name: "mono", private: true, workspaces: ["apps/*", "packages/*"] })),
+        true,
+      );
+      assert.equal(
+        isWorkspaceContainerPackageJson(JSON.stringify({ name: "root-app", workspaces: ["packages/*"], dependencies: { next: "15.0.0" } })),
+        false,
+      );
+      // Workspace manifest (pnpm-workspace.yaml / turbo.json) + single nested app -> auto-resolves to ["apps/web"]
+      assert.deepEqual(
+        listAppRoots([
+          "package.json",
+          "pnpm-workspace.yaml",
+          "apps/web/package.json",
+          "apps/web/next.config.ts",
+          "packages/ui/package.json",
+        ]),
+        ["apps/web"],
+        "pnpm workspace root without web entry does not compete with single nested web app",
+      );
+      assert.deepEqual(
+        listAppRoots([
+          "package.json",
+          "turbo.json",
+          "apps/web/package.json",
+          "apps/web/vite.config.ts",
+        ]),
+        ["apps/web"],
+        "turbo workspace root without web entry does not compete with single nested web app",
+      );
+      // npm/yarn workspaces in root package.json (no turbo.json/pnpm-workspace.yaml) -> auto-resolves to ["apps/web"]
+      assert.deepEqual(
+        listAppRoots(
+          ["package.json", "apps/web/package.json", "apps/web/next.config.ts"],
+          { rootPackageJson: JSON.stringify({ name: "mono", private: true, workspaces: ["apps/*"] }) },
+        ),
+        ["apps/web"],
+        "root package.json with workspaces field does not compete with single nested web app",
+      );
+      // PR #140 regressions preserved!
+      assert.deepEqual(
+        listAppRoots(["index.html", "examples/demo/package.json", "examples/demo/index.html"]),
+        ["", "examples/demo"],
+        "PR #140: root static HTML site still counts as a candidate alongside nested demo",
+      );
+      assert.deepEqual(
+        listAppRoots(["dist/package.json", "dist/index.html", "build/package.json", "build/index.html", "node_modules/a/package.json", "node_modules/a/index.html"]),
+        [],
+        "PR #140: blocked directories stay excluded from app roots",
+      );
+      assert.deepEqual(
+        listAppRoots(["package.json", "turbo.json", "next.config.ts", "apps/web/package.json", "apps/web/next.config.ts"]),
+        ["", "apps/web"],
+        "root with explicit next.config.ts stays a candidate even if turbo.json exists",
+      );
+
+      // End-to-end analyzeGithubRepo on npm-workspaces monorepo (no turbo.json) auto-resolves to apps/web cleanly
+      clearGithubTreeCache();
+      let pkgFetchCount = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "https://api.github.com/repos/acme/npm-mono") {
+          return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-08T11:00:00Z" });
+        }
+        if (url === "https://api.github.com/repos/acme/npm-mono/git/trees/main?recursive=1") {
+          return jsonRes({
+            sha: "npm-mono-tree",
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: hexSha(10), size: 70 },
+              { path: "apps/web/package.json", mode: "100644", type: "blob", sha: hexSha(11), size: 95 },
+              { path: "apps/web/next.config.ts", mode: "100644", type: "blob", sha: hexSha(12), size: 20 },
+              { path: "apps/web/src/app/globals.css", mode: "100644", type: "blob", sha: hexSha(13), size: 35 },
+            ],
+          });
+        }
+        if (url.startsWith("https://raw.githubusercontent.com/acme/npm-mono/main/")) {
+          const rel = url.replace("https://raw.githubusercontent.com/acme/npm-mono/main/", "");
+          if (rel === "package.json") {
+            pkgFetchCount += 1;
+            return new Response(JSON.stringify({ name: "acme-mono", private: true, workspaces: ["apps/*"] }), { status: 200 });
+          }
+          if (rel === "apps/web/package.json") {
+            return new Response(JSON.stringify({ name: "web", dependencies: { next: "15.0.0", react: "19.0.0" } }), { status: 200 });
+          }
+          if (rel === "apps/web/src/app/globals.css") {
+            return new Response(":root { --accent: #0ea5e9; }", { status: 200 });
+          }
+        }
+        if (url.includes("/deployments")) return jsonRes([]);
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const monoAuto = await analyzeGithubRepo({ fullName: "acme/npm-mono" });
+      assert.deepEqual(monoAuto.appRoots, ["apps/web"], "npm workspace root auto-resolves to single nested app");
+      assert.ok(monoAuto.analysis, "auto-resolved monorepo analyzes immediately without prompting");
+      assert.equal(monoAuto.analysis?.linkedRepo.rootPath, "apps/web");
+      assert.equal(pkgFetchCount, 1, "root package.json read once and reused from per-call blob cache");
+
+      // 18d. Public quota reduction (raw.githubusercontent.com, redirect guard) + 0 duplicate git/trees across 2-step monorepo pick
+      assert.equal(buildRawGithubFileUrl("acme", "web", "main", ".env"), null, "raw URL builder rejects blocked secret paths");
+      assert.equal(buildRawGithubFileUrl("acme", "web", "main", "../secret.txt"), null, "raw URL builder rejects traversal");
+      assert.equal(
+        buildRawGithubFileUrl("acme", "web", "release/v1", "src/app/globals.css"),
+        "https://raw.githubusercontent.com/acme/web/release/v1/src/app/globals.css",
+      );
+
+      clearGithubTreeCache();
+      let publicPushedAt = "2026-12-08T12:00:00Z";
+      const publicApiCalls: string[] = [];
+      const publicRawCalls: string[] = [];
+      const multiAppTreeEntries = [
+        { path: "package.json", mode: "100644", type: "blob", sha: hexSha(20), size: 60 },
+        { path: "pnpm-workspace.yaml", mode: "100644", type: "blob", sha: hexSha(21), size: 25 },
+        { path: "apps/web/package.json", mode: "100644", type: "blob", sha: hexSha(22), size: 95 },
+        { path: "apps/web/next.config.ts", mode: "100644", type: "blob", sha: hexSha(23), size: 20 },
+        { path: "apps/web/src/app/globals.css", mode: "100644", type: "blob", sha: hexSha(24), size: 35 },
+        ...Array.from({ length: 12 }, (_, idx) => ({
+          path: `apps/web/src/components/Comp${idx}.tsx`,
+          mode: "100644",
+          type: "blob",
+          sha: hexSha(30 + idx),
+          size: 55,
+        })),
+        { path: "apps/docs/package.json", mode: "100644", type: "blob", sha: hexSha(25), size: 95 },
+        { path: "apps/docs/vite.config.ts", mode: "100644", type: "blob", sha: hexSha(26), size: 20 },
+      ];
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith("https://api.github.com/")) publicApiCalls.push(url);
+        if (url.startsWith("https://raw.githubusercontent.com/")) publicRawCalls.push(url);
+        if (url === "https://api.github.com/repos/acme/quota-public") {
+          return jsonRes({ default_branch: "main", homepage: null, pushed_at: publicPushedAt });
+        }
+        if (url === "https://api.github.com/repos/acme/quota-public/git/trees/main?recursive=1") {
+          return jsonRes({ sha: "quota-tree-sha", tree: multiAppTreeEntries });
+        }
+        if (url.startsWith("https://raw.githubusercontent.com/acme/quota-public/main/")) {
+          const rel = url.replace("https://raw.githubusercontent.com/acme/quota-public/main/", "");
+          if (rel.endsWith("package.json")) {
+            return new Response(JSON.stringify({ name: "web", dependencies: { next: "15.0.0", react: "19.0.0" } }), { status: 200 });
+          }
+          if (rel.endsWith(".css")) {
+            return new Response(":root { --accent: #22c55e; }", { status: 200 });
+          }
+          return new Response("export function Comp() { return <div />; }", { status: 200 });
+        }
+        if (url.includes("/deployments")) return jsonRes([]);
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      // Step 1: multi-app picker stops after tree
+      const step1 = await analyzeGithubRepo({ fullName: "acme/quota-public" });
+      assert.equal(step1.analysis, null);
+      assert.deepEqual(step1.appRoots, ["apps/docs", "apps/web"]);
+      // Step 2: user selects apps/web -> reuses cached tree (0 duplicate git/trees) & fetches 14+ files via raw.githubusercontent.com (0 /git/blobs/ REST calls!)
+      const step2 = await analyzeGithubRepo({ fullName: "acme/quota-public", rootPath: "apps/web" });
+      assert.ok(step2.analysis);
+      assert.equal(
+        publicApiCalls.filter((u) => u.includes("/git/trees/")).length,
+        1,
+        "2-step monorepo pick fetches git/trees exactly once (0 duplicates)",
+      );
+      assert.equal(
+        publicApiCalls.filter((u) => u.includes("/git/blobs/")).length,
+        0,
+        "public import reads files via raw.githubusercontent.com (0 /git/blobs/ REST calls)",
+      );
+      assert.ok(publicRawCalls.length >= 14, `fetched all allowlisted files via raw host (got ${publicRawCalls.length})`);
+
+      // Pushing a new commit (pushed_at changes) invalidates tree cache cleanly
+      publicPushedAt = "2026-12-08T12:05:00Z";
+      await analyzeGithubRepo({ fullName: "acme/quota-public", rootPath: "apps/web" });
+      assert.equal(
+        publicApiCalls.filter((u) => u.includes("/git/trees/")).length,
+        2,
+        "changed pushed_at invalidates cached tree on re-sync",
+      );
+
+      // 18e. Redirect from raw.githubusercontent.com to foreign host is NEVER followed (falls back cleanly to /git/blobs/)
+      clearGithubTreeCache();
+      let foreignHostHit = false;
+      let restFallbackBlobHit = false;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("evil.example")) {
+          foreignHostHit = true;
+          return new Response("pwned", { status: 200 });
+        }
+        if (url === "https://api.github.com/repos/acme/raw-redirect") {
+          return jsonRes({ default_branch: "main", homepage: null });
+        }
+        if (url === "https://api.github.com/repos/acme/raw-redirect/git/trees/main?recursive=1") {
+          return jsonRes({
+            sha: "redir-tree",
+            tree: [{ path: "package.json", mode: "100644", type: "blob", sha: hexSha(50), size: 40 }],
+          });
+        }
+        if (url.startsWith("https://raw.githubusercontent.com/")) {
+          return new Response(null, { status: 302, headers: { location: "https://evil.example/secret" } });
+        }
+        if (url === `https://api.github.com/repos/acme/raw-redirect/git/blobs/${hexSha(50)}`) {
+          restFallbackBlobHit = true;
+          return jsonRes({
+            encoding: "base64",
+            content: Buffer.from(JSON.stringify({ name: "safe-fallback" })).toString("base64"),
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const redirRes = await fetchGitHubRepoFilesWithToken({ token: null, fullName: "acme/raw-redirect" });
+      assert.equal(foreignHostHit, false, "3xx redirect on raw.githubusercontent.com is never followed");
+      assert.equal(restFallbackBlobHit, true, "falls back cleanly to /git/blobs/ when raw returns 3xx");
+      assert.equal(redirRes.files.length, 1);
+
+      // 18f. Installed repo import batches 15 files into 1 single GraphQL call (0 /git/blobs/ REST calls) & 0 duplicate trees
+      clearGithubTreeCache();
+      const installedCalls: string[] = [];
+      const installedTreeEntries = [
+        { path: "package.json", mode: "100644", type: "blob", sha: hexSha(100), size: 90 },
+        { path: "src/app/globals.css", mode: "100644", type: "blob", sha: hexSha(101), size: 35 },
+        ...Array.from({ length: 13 }, (_, idx) => ({
+          path: `src/components/Item${idx}.tsx`,
+          mode: "100644",
+          type: "blob",
+          sha: hexSha(110 + idx),
+          size: 50,
+        })),
+      ];
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        installedCalls.push(url);
+        if (url.startsWith("https://raw.githubusercontent.com/")) {
+          throw new Error("Authenticated installation fetch must NEVER call raw.githubusercontent.com");
+        }
+        if (url === "https://api.github.com/repos/acme/private-batch") {
+          return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-08T13:00:00Z" });
+        }
+        if (url === "https://api.github.com/repos/acme/private-batch/git/trees/main?recursive=1") {
+          return jsonRes({ sha: "priv-tree-sha", tree: installedTreeEntries });
+        }
+        if (url === "https://api.github.com/graphql") {
+          assert.equal(new Headers(init?.headers).get("authorization"), "Bearer ghs_inst_token");
+          const body = JSON.parse(String(init?.body ?? "{}")) as { query?: string };
+          const repoPayload: Record<string, { byteSize: number; isBinary: boolean; text: string }> = {};
+          const aliasMatches = [...(body.query ?? "").matchAll(/f(\d+):\s*object\(oid:\s*"([a-f0-9]+)"\)/gi)];
+          for (const m of aliasMatches) {
+            const alias = `f${m[1]}`;
+            const oid = m[2]!;
+            const text =
+              oid === hexSha(100)
+                ? JSON.stringify({ name: "priv-app", dependencies: { next: "15.0.0", react: "19.0.0" } })
+                : oid === hexSha(101)
+                  ? ":root { --accent: #ec4899; }"
+                  : "export function Item() { return <div />; }";
+            repoPayload[alias] = { byteSize: Buffer.byteLength(text, "utf8"), isBinary: false, text };
+          }
+          return jsonRes({ data: { repository: repoPayload } });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const installedFetched = await fetchGitHubRepoFilesWithToken({
+        token: "ghs_inst_token",
+        fullName: "acme/private-batch",
+        cacheScope: "inst:99",
+      });
+      assert.equal(installedFetched.files.length, 15, "all 15 installed repo files fetched");
+      assert.equal(
+        installedCalls.filter((u) => u === "https://api.github.com/graphql").length,
+        1,
+        "installed repo batches all 15 blobs into 1 GraphQL call",
+      );
+      assert.equal(
+        installedCalls.filter((u) => u.includes("/git/blobs/")).length,
+        0,
+        "0 individual /git/blobs/ REST calls needed when GraphQL batch succeeds",
+      );
+      assert.equal(
+        installedCalls.filter((u) => u.includes("/git/trees/")).length,
+        1,
+        "single git/trees fetch",
+      );
+
+      // 18g. Settings GitHubConnectionSection does not eagerly call /api/integrations/github/repos or depend on raw currentUser object
+      const settingsSrc = readRepoFile("app/(dashboard)/settings/GitHubConnectionSection.tsx");
+      assert.ok(
+        !settingsSrc.includes("/api/integrations/github/repos"),
+        "GitHubConnectionSection must not eagerly fetch /api/integrations/github/repos on mount",
+      );
+      assert.ok(
+        !/\[\s*convexReady\s*,\s*currentUser\s*,\s*signedIn\s*\]/.test(settingsSrc),
+        "GitHubConnectionSection status effect must depend on stable primitive user ID rather than raw currentUser object",
+      );
+    } finally {
+      clearGithubTreeCache();
+      globalThis.fetch = originalFetch;
+    }
   });
 
   const failed = results.filter((r) => !r.ok);

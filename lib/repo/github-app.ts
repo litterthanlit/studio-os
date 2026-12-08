@@ -15,13 +15,19 @@ import {
 import { normalizeRootPath, type RepoFileInput } from "./repo-types";
 
 const GITHUB_API_BASE = "https://api.github.com";
+const GITHUB_RAW_BASE = "https://raw.githubusercontent.com";
+const GITHUB_GRAPHQL_URL = "https://api.github.com/graphql";
 const GITHUB_API_VERSION = "2022-11-28";
 const GITHUB_USER_AGENT = "Studio-OS-App";
 const DEFAULT_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 export const FULL_NAME_REGEX = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
 const SAFE_GIT_REF_REGEX = /^[a-zA-Z0-9._/-]{1,200}$/;
+const HEX_OID_REGEX = /^[a-f0-9]{40,64}$/i;
 const MANIFEST_CODE_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
 const FILE_FETCH_CONCURRENCY = 6;
+const GRAPHQL_BLOB_BATCH_SIZE = 40;
+const TREE_CACHE_TTL_MS = 60 * 1000;
+const TREE_CACHE_MAX_ENTRIES = 50;
 const MAX_REPO_PAGES = 5;
 export const MAX_INSTALLATION_PAGES = 20;
 
@@ -778,6 +784,274 @@ function validateGitRef(ref: string): string {
 }
 
 /**
+ * Builds a validated `raw.githubusercontent.com` URL for a public, non-secret file at `ref`.
+ * Returns `null` if the path is invalid or blocked.
+ */
+export function buildRawGithubFileUrl(
+  owner: string,
+  repo: string,
+  ref: string,
+  filePath: string,
+): string | null {
+  const cleanPath = sanitizeRelativeRepoPath(filePath);
+  if (!cleanPath || isBlockedSecretPath(cleanPath)) return null;
+  const safeRef = validateGitRef(ref);
+  const encodedRef = safeRef.split("/").map(encodeURIComponent).join("/");
+  const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
+  return `${GITHUB_RAW_BASE}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodedRef}/${encodedPath}`;
+}
+
+type ParsedGitTree = {
+  sha: string;
+  truncated: boolean;
+  allPaths: string[];
+  blobByPath: Map<string, { sha: string; size: number }>;
+};
+
+export type PrefetchedGithubTree = {
+  sha?: string;
+  truncated?: boolean;
+  allPaths: string[];
+  blobs: Array<{ path: string; sha: string; size: number }>;
+};
+
+const githubTreeCache = new Map<string, { expiresAt: number; value: ParsedGitTree }>();
+
+/** Clears the short-lived in-memory GitHub tree cache (intended for tests). */
+export function clearGithubTreeCache(): void {
+  githubTreeCache.clear();
+}
+
+function getCachedGithubTree(key: string): ParsedGitTree | null {
+  const entry = githubTreeCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    githubTreeCache.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function setCachedGithubTree(key: string, value: ParsedGitTree): void {
+  if (githubTreeCache.size >= TREE_CACHE_MAX_ENTRIES) {
+    const now = Date.now();
+    for (const [k, v] of githubTreeCache.entries()) {
+      if (now > v.expiresAt) githubTreeCache.delete(k);
+    }
+    if (githubTreeCache.size >= TREE_CACHE_MAX_ENTRIES) {
+      const oldestKey = githubTreeCache.keys().next().value;
+      if (oldestKey !== undefined) githubTreeCache.delete(oldestKey);
+    }
+  }
+  githubTreeCache.set(key, { expiresAt: Date.now() + TREE_CACHE_TTL_MS, value });
+}
+
+function isRegularBlobMode(mode: string | undefined): boolean {
+  if (mode === undefined || mode === "") return true;
+  return mode === "100644" || mode === "100755";
+}
+
+function parseGitTreeEntries(
+  entries: Array<{
+    path?: string;
+    mode?: string;
+    type?: string;
+    sha?: string;
+    size?: number;
+  }>,
+): { allPaths: string[]; blobByPath: Map<string, { sha: string; size: number }> } {
+  const symlinkPaths = new Set<string>();
+  for (const entry of entries) {
+    if (entry.mode === "120000" && typeof entry.path === "string" && entry.path) {
+      symlinkPaths.add(entry.path);
+      const clean = sanitizeRelativeRepoPath(entry.path);
+      if (clean) symlinkPaths.add(clean);
+    }
+  }
+
+  const isUnderSymlink = (filePath: string): boolean => {
+    if (symlinkPaths.size === 0) return false;
+    if (symlinkPaths.has(filePath)) return true;
+    for (const sym of symlinkPaths) {
+      if (filePath.startsWith(`${sym}/`)) return true;
+    }
+    return false;
+  };
+
+  const blobByPath = new Map<string, { sha: string; size: number }>();
+  const allPaths: string[] = [];
+  for (const entry of entries) {
+    if (
+      entry.type !== "blob" ||
+      entry.mode === "120000" ||
+      !isRegularBlobMode(entry.mode) ||
+      typeof entry.path !== "string" ||
+      typeof entry.sha !== "string"
+    ) {
+      continue;
+    }
+    if (isUnderSymlink(entry.path)) continue;
+    allPaths.push(entry.path);
+    blobByPath.set(entry.path, {
+      sha: entry.sha,
+      size: typeof entry.size === "number" ? entry.size : 0,
+    });
+  }
+  return { allPaths, blobByPath };
+}
+
+async function fetchPublicRawGithubFile(input: {
+  owner: string;
+  repo: string;
+  ref: string;
+  path: string;
+}): Promise<
+  | { ok: true; content: string; byteLen: number }
+  | { ok: false; fallback: boolean }
+> {
+  const rawUrl = buildRawGithubFileUrl(input.owner, input.repo, input.ref, input.path);
+  if (!rawUrl) return { ok: false, fallback: false };
+
+  let res: Response;
+  try {
+    res = await fetch(rawUrl, {
+      redirect: "manual",
+      headers: {
+        "User-Agent": GITHUB_USER_AGENT,
+      },
+    });
+  } catch {
+    return { ok: false, fallback: true };
+  }
+
+  if (isGithubRateLimitedResponse(res)) {
+    throw new Error("GITHUB_RATE_LIMITED:429");
+  }
+  // Never follow redirects (prevents foreign-host redirects) and fall back cleanly on non-200.
+  if (res.status !== 200) {
+    return { ok: false, fallback: true };
+  }
+
+  const contentLengthHeader = res.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declaredBytes = Number(contentLengthHeader);
+    if (Number.isFinite(declaredBytes) && declaredBytes > REPO_MAX_FILE_BYTES) {
+      return { ok: false, fallback: false };
+    }
+  }
+
+  const content = await res.text();
+  const byteLen = Buffer.byteLength(content, "utf8");
+  if (byteLen > REPO_MAX_FILE_BYTES || content.includes("\0")) {
+    return { ok: false, fallback: false };
+  }
+  return { ok: true, content, byteLen };
+}
+
+async function fetchBlobsViaGraphQL(input: {
+  token: string;
+  owner: string;
+  repo: string;
+  candidates: Array<{ path: string; sha: string }>;
+}): Promise<{
+  items: Array<{ path: string; content: string; byteLen: number }>;
+  remaining: Array<{ path: string; sha: string }>;
+}> {
+  if (
+    input.candidates.length === 0 ||
+    !input.candidates.every((c) => HEX_OID_REGEX.test(c.sha))
+  ) {
+    return { items: [], remaining: input.candidates };
+  }
+
+  const items: Array<{ path: string; content: string; byteLen: number }> = [];
+  const remaining: Array<{ path: string; sha: string }> = [];
+
+  for (let offset = 0; offset < input.candidates.length; offset += GRAPHQL_BLOB_BATCH_SIZE) {
+    const batch = input.candidates.slice(offset, offset + GRAPHQL_BLOB_BATCH_SIZE);
+    const selections = batch
+      .map((c, idx) => `f${idx}: object(oid: "${c.sha}") { ... on Blob { byteSize isBinary text } }`)
+      .join("\n    ");
+    const query = `query($owner: String!, $repo: String!) {\n  repository(owner: $owner, name: $repo) {\n    ${selections}\n  }\n}`;
+
+    let res: Response;
+    try {
+      res = await fetch(GITHUB_GRAPHQL_URL, {
+        method: "POST",
+        headers: {
+          ...githubHeaders(input.token),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          query,
+          variables: { owner: input.owner, repo: input.repo },
+        }),
+      });
+    } catch {
+      remaining.push(...batch);
+      continue;
+    }
+
+    if (isGithubRateLimitedResponse(res)) {
+      throw new Error("GITHUB_RATE_LIMITED:429");
+    }
+    if (!res.ok) {
+      remaining.push(...batch);
+      continue;
+    }
+
+    let payload: {
+      data?: {
+        repository?: Record<
+          string,
+          { byteSize?: number; isBinary?: boolean; text?: string | null } | null
+        > | null;
+      };
+      errors?: Array<{ type?: string; message?: string }>;
+    };
+    try {
+      payload = (await res.json()) as typeof payload;
+    } catch {
+      remaining.push(...batch);
+      continue;
+    }
+
+    if (payload.errors?.some((err) => err.type === "RATE_LIMITED")) {
+      throw new Error("GITHUB_RATE_LIMITED:429");
+    }
+
+    const repoNode = payload.data?.repository;
+    if (!repoNode || typeof repoNode !== "object") {
+      remaining.push(...batch);
+      continue;
+    }
+
+    for (let idx = 0; idx < batch.length; idx += 1) {
+      const candidate = batch[idx]!;
+      const blob = repoNode[`f${idx}`];
+      if (!blob) {
+        if (payload.errors && payload.errors.length > 0) {
+          remaining.push(candidate);
+        }
+        continue;
+      }
+      if (blob.isBinary) continue;
+      if (typeof blob.byteSize === "number" && blob.byteSize > REPO_MAX_FILE_BYTES) continue;
+      if (typeof blob.text === "string") {
+        const byteLen = Buffer.byteLength(blob.text, "utf8");
+        if (byteLen <= REPO_MAX_FILE_BYTES && !blob.text.includes("\0")) {
+          items.push({ path: candidate.path, content: blob.text, byteLen });
+        }
+      } else {
+        remaining.push(candidate);
+      }
+    }
+  }
+
+  return { items, remaining };
+}
+
+/**
  * Reads a repo's tree and its allowlisted files. `stopAfterTree` sees every path in the tree
  * and, when it returns true, the read stops there (no file fetches): `stoppedAfterTree` is set
  * and `files` is empty. `homepage` comes from the repo record, read anyway, so callers need not
@@ -788,7 +1062,12 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   fullName: string;
   branch?: string;
   rootPath?: string;
-  stopAfterTree?: (allPaths: string[]) => boolean;
+  cacheScope?: string;
+  prefetchedTree?: PrefetchedGithubTree;
+  stopAfterTree?: (
+    allPaths: string[],
+    readBlob: (path: string) => Promise<string | null>,
+  ) => Promise<boolean> | boolean;
   resolveRootPath?: (
     allPaths: string[],
     readBlob: (path: string) => Promise<string | null>,
@@ -801,6 +1080,7 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   homepage: string | null;
   stoppedAfterTree: boolean;
   resolvedRootPath: string;
+  truncated: boolean;
 }> {
   const { owner, repo } = validateGithubFullName(input.fullName);
   const normRoot = normalizeRootPath(input.rootPath);
@@ -820,53 +1100,145 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     default_branch?: string;
     id?: number;
     homepage?: unknown;
+    pushed_at?: unknown;
   };
   const defaultBranch = repoMeta.default_branch || "main";
   const homepage = typeof repoMeta.homepage === "string" ? repoMeta.homepage.trim() || null : null;
+  const pushedAt = typeof repoMeta.pushed_at === "string" ? repoMeta.pushed_at : "";
   const targetRef = input.branch?.trim() ? validateGitRef(input.branch) : defaultBranch;
 
-  const treeRes = await fetch(
-    `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(targetRef)}?recursive=1`,
-    { headers },
-  );
-  if (isGithubRateLimitedResponse(treeRes)) {
-    throw new Error("GITHUB_RATE_LIMITED:429");
-  }
-  if (!treeRes.ok) {
-    throw new Error(`GITHUB_TREE_FETCH_FAILED:${treeRes.status}`);
+  const authScope =
+    input.cacheScope ??
+    (input.token
+      ? `tok:${crypto.createHash("sha256").update(input.token).digest("hex").slice(0, 16)}`
+      : "public");
+  const treeCacheKey = `${authScope}:${owner.toLowerCase()}/${repo.toLowerCase()}:${targetRef}:${pushedAt}`;
+
+  let parsedTree: ParsedGitTree | null = null;
+  if (input.prefetchedTree) {
+    const blobByPath = new Map<string, { sha: string; size: number }>();
+    for (const item of input.prefetchedTree.blobs) {
+      blobByPath.set(item.path, { sha: item.sha, size: item.size });
+    }
+    parsedTree = {
+      sha: input.prefetchedTree.sha || targetRef,
+      truncated: Boolean(input.prefetchedTree.truncated),
+      allPaths: [...input.prefetchedTree.allPaths],
+      blobByPath,
+    };
+  } else {
+    parsedTree = getCachedGithubTree(treeCacheKey);
   }
 
-  const treeData = (await treeRes.json()) as {
-    sha?: string;
-    tree?: Array<{
-      path?: string;
-      mode?: string;
-      type?: string;
+  if (!parsedTree) {
+    const treeRes = await fetch(
+      `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(targetRef)}?recursive=1`,
+      { headers },
+    );
+    if (isGithubRateLimitedResponse(treeRes)) {
+      throw new Error("GITHUB_RATE_LIMITED:429");
+    }
+    if (!treeRes.ok) {
+      throw new Error(`GITHUB_TREE_FETCH_FAILED:${treeRes.status}`);
+    }
+
+    const treeData = (await treeRes.json()) as {
       sha?: string;
+      truncated?: boolean;
+      tree?: Array<{
+        path?: string;
+        mode?: string;
+        type?: string;
+        sha?: string;
+        size?: number;
+      }>;
+    };
+
+    const { allPaths, blobByPath } = parseGitTreeEntries(treeData.tree ?? []);
+    parsedTree = {
+      sha: treeData.sha || targetRef,
+      truncated: Boolean(treeData.truncated),
+      allPaths,
+      blobByPath,
+    };
+    setCachedGithubTree(treeCacheKey, parsedTree);
+  }
+
+  const { allPaths, blobByPath, truncated } = parsedTree;
+  const resolvedRef = parsedTree.sha || targetRef;
+
+  let rawFetchDisabled = Boolean(input.token);
+  const blobContentCache = new Map<string, string | null>();
+
+  type SingleFileReadResult =
+    | { status: "ok"; item: { path: string; content: string; byteLen: number } }
+    | { status: "skipped" }
+    | { status: "failed" };
+
+  const fetchBlobViaRest = async (
+    path: string,
+    sha: string,
+  ): Promise<SingleFileReadResult> => {
+    const blobRes = await fetch(
+      `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(sha)}`,
+      { headers },
+    );
+    if (isGithubRateLimitedResponse(blobRes)) {
+      throw new Error("GITHUB_RATE_LIMITED:429");
+    }
+    if (!blobRes.ok) return { status: "failed" };
+    const blob = (await blobRes.json()) as {
+      content?: string;
+      encoding?: string;
       size?: number;
-    }>;
+    };
+    if (typeof blob.content !== "string") return { status: "failed" };
+    const content =
+      blob.encoding === "base64"
+        ? Buffer.from(blob.content.replace(/\n/g, ""), "base64").toString("utf8")
+        : blob.content;
+    const byteLen = Buffer.byteLength(content, "utf8");
+    if (byteLen > REPO_MAX_FILE_BYTES) return { status: "skipped" };
+    return { status: "ok", item: { path, content, byteLen } };
   };
 
-  const blobByPath = new Map<string, { sha: string; size: number }>();
-  const allPaths: string[] = [];
-  for (const entry of treeData.tree ?? []) {
-    if (
-      entry.type !== "blob" ||
-      entry.mode === "120000" ||
-      typeof entry.path !== "string" ||
-      typeof entry.sha !== "string"
-    ) {
-      continue;
+  const readSingleFile = async (
+    path: string,
+    sha: string,
+  ): Promise<SingleFileReadResult> => {
+    if (!input.token && !rawFetchDisabled) {
+      const rawRes = await fetchPublicRawGithubFile({
+        owner,
+        repo,
+        ref: targetRef,
+        path,
+      });
+      if (rawRes.ok) {
+        return { status: "ok", item: { path, content: rawRes.content, byteLen: rawRes.byteLen } };
+      }
+      if (!rawRes.fallback) {
+        return { status: "skipped" };
+      }
+      rawFetchDisabled = true;
     }
-    allPaths.push(entry.path);
-    blobByPath.set(entry.path, {
-      sha: entry.sha,
-      size: typeof entry.size === "number" ? entry.size : 0,
-    });
-  }
+    return fetchBlobViaRest(path, sha);
+  };
 
-  const resolvedRef = treeData.sha || targetRef;
-  if (input.stopAfterTree?.(allPaths)) {
+  const readBlobByPath = async (path: string): Promise<string | null> => {
+    const clean = sanitizeRelativeRepoPath(path);
+    if (!clean || isBlockedSecretPath(clean)) return null;
+    if (blobContentCache.has(clean)) {
+      return blobContentCache.get(clean) ?? null;
+    }
+    const meta = blobByPath.get(clean);
+    if (!meta || meta.size > REPO_MAX_FILE_BYTES) return null;
+    const result = await readSingleFile(clean, meta.sha);
+    const content = result.status === "ok" ? result.item.content : null;
+    blobContentCache.set(clean, content);
+    return content;
+  };
+
+  if (await input.stopAfterTree?.(allPaths, readBlobByPath)) {
     return {
       files: [],
       allPaths,
@@ -875,30 +1247,9 @@ export async function fetchGitHubRepoFilesWithToken(input: {
       homepage,
       stoppedAfterTree: true,
       resolvedRootPath: normRoot,
+      truncated,
     };
   }
-
-  const readBlobByPath = async (path: string): Promise<string | null> => {
-    const clean = sanitizeRelativeRepoPath(path);
-    if (!clean || isBlockedSecretPath(clean)) return null;
-    const meta = blobByPath.get(clean);
-    if (!meta || meta.size > REPO_MAX_FILE_BYTES) return null;
-    const blobRes = await fetch(
-      `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(meta.sha)}`,
-      { headers },
-    );
-    if (isGithubRateLimitedResponse(blobRes)) {
-      throw new Error("GITHUB_RATE_LIMITED:429");
-    }
-    if (!blobRes.ok) return null;
-    const blob = (await blobRes.json()) as { content?: string; encoding?: string };
-    if (typeof blob.content !== "string") return null;
-    const content =
-      blob.encoding === "base64"
-        ? Buffer.from(blob.content.replace(/\n/g, ""), "base64").toString("utf8")
-        : blob.content;
-    return Buffer.byteLength(content, "utf8") <= REPO_MAX_FILE_BYTES ? content : null;
-  };
 
   const effectiveRoot =
     input.rootPath === undefined && input.resolveRootPath
@@ -910,54 +1261,78 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   let totalBytes = 0;
   let failedBlobCount = 0;
 
-  const candidates = selected.filter((path) => {
+  const candidates: Array<{ path: string; sha: string; size: number }> = [];
+  let estimatedBytes = 0;
+  for (const path of selected) {
     const meta = blobByPath.get(path);
-    return meta && meta.size <= REPO_MAX_FILE_BYTES;
-  });
+    if (!meta || meta.size > REPO_MAX_FILE_BYTES) continue;
+    if (meta.size > 0 && estimatedBytes + meta.size > REPO_MAX_TOTAL_BYTES) break;
+    estimatedBytes += meta.size;
+    candidates.push({ path, sha: meta.sha, size: meta.size });
+  }
 
-  for (let i = 0; i < candidates.length; i += FILE_FETCH_CONCURRENCY) {
-    const batch = candidates.slice(i, i + FILE_FETCH_CONCURRENCY);
+  const fetchedByPath = new Map<string, { path: string; content: string; byteLen: number }>();
+  const toFetch: Array<{ path: string; sha: string }> = [];
+
+  for (const candidate of candidates) {
+    if (blobContentCache.has(candidate.path)) {
+      const cached = blobContentCache.get(candidate.path);
+      if (typeof cached === "string") {
+        const byteLen = Buffer.byteLength(cached, "utf8");
+        if (byteLen <= REPO_MAX_FILE_BYTES) {
+          fetchedByPath.set(candidate.path, { path: candidate.path, content: cached, byteLen });
+        }
+      }
+      continue;
+    }
+    toFetch.push({ path: candidate.path, sha: candidate.sha });
+  }
+
+  let restCandidates = toFetch;
+
+  if (input.token && restCandidates.length > 0) {
+    const gql = await fetchBlobsViaGraphQL({
+      token: input.token,
+      owner,
+      repo,
+      candidates: restCandidates,
+    });
+    for (const item of gql.items) {
+      fetchedByPath.set(item.path, item);
+      blobContentCache.set(item.path, item.content);
+    }
+    restCandidates = gql.remaining;
+  }
+
+  for (let i = 0; i < restCandidates.length; i += FILE_FETCH_CONCURRENCY) {
+    const batch = restCandidates.slice(i, i + FILE_FETCH_CONCURRENCY);
     const fetched = await Promise.all(
-      batch.map(async (path) => {
-        const meta = blobByPath.get(path);
-        if (!meta) return null;
-        const blobRes = await fetch(
-          `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(meta.sha)}`,
-          { headers },
-        );
-        if (isGithubRateLimitedResponse(blobRes)) {
-          throw new Error("GITHUB_RATE_LIMITED:429");
-        }
-        if (!blobRes.ok) {
+      batch.map(async (candidate) => {
+        const result = await readSingleFile(candidate.path, candidate.sha);
+        if (result.status === "failed") {
           failedBlobCount += 1;
           return null;
         }
-        const blob = (await blobRes.json()) as {
-          content?: string;
-          encoding?: string;
-          size?: number;
-        };
-        if (typeof blob.content !== "string") {
-          failedBlobCount += 1;
+        if (result.status === "skipped") {
           return null;
         }
-        const content =
-          blob.encoding === "base64"
-            ? Buffer.from(blob.content.replace(/\n/g, ""), "base64").toString("utf8")
-            : blob.content;
-        const byteLen = Buffer.byteLength(content, "utf8");
-        if (byteLen > REPO_MAX_FILE_BYTES) return null;
-        return { path, content, byteLen };
+        blobContentCache.set(candidate.path, result.item.content);
+        return result.item;
       }),
     );
 
     for (const item of fetched) {
       if (!item) continue;
-      if (totalBytes + item.byteLen > REPO_MAX_TOTAL_BYTES) break;
-      totalBytes += item.byteLen;
-      files.push({ path: item.path, content: item.content });
+      fetchedByPath.set(item.path, item);
     }
-    if (totalBytes >= REPO_MAX_TOTAL_BYTES) break;
+  }
+
+  for (const candidate of candidates) {
+    const item = fetchedByPath.get(candidate.path);
+    if (!item) continue;
+    if (totalBytes + item.byteLen > REPO_MAX_TOTAL_BYTES) break;
+    totalBytes += item.byteLen;
+    files.push({ path: item.path, content: item.content });
   }
 
   if (candidates.length > 0 && files.length === 0 && failedBlobCount > 0) {
@@ -972,6 +1347,7 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     homepage,
     stoppedAfterTree: false,
     resolvedRootPath: effectiveRoot,
+    truncated,
   };
 }
 
@@ -983,6 +1359,7 @@ export async function fetchGitHubRepoTreeWithToken(input: {
   paths: string[];
   resolvedRef: string;
   defaultBranch: string;
+  truncated: boolean;
 }> {
   const { owner, repo } = validateGithubFullName(input.fullName);
   const headers = githubHeaders(input.token);
@@ -1017,14 +1394,38 @@ export async function fetchGitHubRepoTreeWithToken(input: {
   }
   const treeData = (await treeRes.json()) as {
     sha?: string;
-    tree?: Array<{ path?: string; mode?: string; type?: string }>;
+    truncated?: boolean;
+    tree?: Array<{ path?: string; mode?: string; type?: string; sha?: string; size?: number }>;
   };
+
+  const symlinkPaths = new Set<string>();
+  for (const entry of treeData.tree ?? []) {
+    if (entry.mode === "120000" && typeof entry.path === "string" && entry.path) {
+      symlinkPaths.add(entry.path);
+      const clean = sanitizeRelativeRepoPath(entry.path);
+      if (clean) symlinkPaths.add(clean);
+    }
+  }
 
   const paths: string[] = [];
   for (const entry of treeData.tree ?? []) {
-    if (entry.type !== "blob" || entry.mode === "120000" || typeof entry.path !== "string") continue;
+    if (
+      entry.type !== "blob" ||
+      entry.mode === "120000" ||
+      !isRegularBlobMode(entry.mode) ||
+      typeof entry.path !== "string"
+    ) {
+      continue;
+    }
     const clean = sanitizeRelativeRepoPath(entry.path);
     if (!clean || isBlockedSecretPath(clean)) continue;
+    if (
+      symlinkPaths.has(entry.path) ||
+      symlinkPaths.has(clean) ||
+      [...symlinkPaths].some((sym) => clean.startsWith(`${sym}/`))
+    ) {
+      continue;
+    }
     paths.push(clean);
   }
 
@@ -1032,6 +1433,7 @@ export async function fetchGitHubRepoTreeWithToken(input: {
     paths,
     resolvedRef: treeData.sha || targetRef,
     defaultBranch,
+    truncated: Boolean(treeData.truncated),
   };
 }
 

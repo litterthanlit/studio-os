@@ -45,14 +45,15 @@ type GitHubStatus = {
 export function GitHubConnectionSection() {
   const convexReady = isConvexConfigured();
   const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
-  const signedIn = !convexReady || Boolean(currentUser);
+  const authResolved = !convexReady || currentUser !== undefined;
+  const currentUserId = currentUser?._id ?? null;
+  const signedIn = !convexReady || Boolean(currentUserId);
 
   const [status, setStatus] = React.useState<GitHubStatus | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [disconnecting, setDisconnecting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [justConnected, setJustConnected] = React.useState(false);
-  const [repoCount, setRepoCount] = React.useState<number | null>(null);
 
   const fetchStatus = React.useCallback(async () => {
     if (!signedIn) return;
@@ -96,8 +97,7 @@ export function GitHubConnectionSection() {
   }, []);
 
   React.useEffect(() => {
-    if (convexReady && currentUser === undefined) return;
-    if (!signedIn) return;
+    if (!authResolved || !signedIn) return;
     let cancelled = false;
     fetch("/api/integrations/github/status", { cache: "no-store" })
       .then(async (res) => {
@@ -109,12 +109,13 @@ export function GitHubConnectionSection() {
         setStatus({
           configured: Boolean(data.configured),
           authMode: data.authMode,
+          permissionModel: data.permissionModel,
           publicRepoImportEnabled: data.publicRepoImportEnabled,
           connected: Boolean(data.connected),
           accountLogin: data.accountLogin ?? null,
           appSlug: data.appSlug ?? null,
           installations: Array.isArray(data.installations) ? data.installations : [],
-          });
+        });
       })
       .catch((err) => {
         if (!cancelled) {
@@ -126,7 +127,7 @@ export function GitHubConnectionSection() {
     return () => {
       cancelled = true;
     };
-  }, [convexReady, currentUser, signedIn]);
+  }, [authResolved, signedIn, currentUserId]);
 
   const {
     connect: handleConnect,
@@ -146,23 +147,6 @@ export function GitHubConnectionSection() {
     [status?.connected, status?.configured],
   );
   const { statuses: resyncStatuses, resync, now, ready: resyncReady } = useRepoResync(resyncGithub);
-
-  const connected = Boolean(status?.connected);
-  React.useEffect(() => {
-    if (!connected) return;
-    let cancelled = false;
-    fetch("/api/integrations/github/repos", { cache: "no-store" })
-      .then(async (res) => {
-        const data = (await res.json()) as { repos?: unknown[] };
-        if (!cancelled) setRepoCount(res.ok && Array.isArray(data.repos) ? data.repos.length : null);
-      })
-      .catch(() => {
-        if (!cancelled) setRepoCount(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [connected, justConnected]);
 
   async function handleDisconnect() {
     if (disconnecting) return;
@@ -293,12 +277,6 @@ export function GitHubConnectionSection() {
             ))}
           </div>
         </div>
-      ) : null}
-
-      {visibleStatus?.connected && repoCount !== null ? (
-        <p className="text-[12px] text-text-secondary">
-          {repoCount >= 100 ? "100+" : repoCount} {repoCount === 1 ? "repository" : "repositories"} available to Studio OS.
-        </p>
       ) : null}
 
       {linkedProjects.length > 0 ? (

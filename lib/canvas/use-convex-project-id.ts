@@ -35,10 +35,16 @@ export function resolveConvexProjectIdFromQueries(params: {
   return { resolved: byId?._id ?? null, isResolved: true };
 }
 
-export function useConvexProjectId(
+export type ConvexProjectIdLookupStatus = {
+  projectId: Id<"projects"> | null;
+  isLoading: boolean;
+  isResolved: boolean;
+};
+
+export function useConvexProjectIdStatus(
   slug: string,
   enabled: boolean
-): Id<"projects"> | null {
+): ConvexProjectIdLookupStatus {
   const [storedId, setStoredId] = useState<Id<"projects"> | null>(() => {
     const id = getProjectById(slug)?.convexProjectId;
     return id ? (id as Id<"projects">) : null;
@@ -88,5 +94,16 @@ export function useConvexProjectId(
     }
   }, [isResolved, resolved, slug, storedId]);
 
-  return resolved;
+  return {
+    projectId: resolved,
+    isLoading: enabled && !isResolved,
+    isResolved,
+  };
+}
+
+export function useConvexProjectId(
+  slug: string,
+  enabled: boolean
+): Id<"projects"> | null {
+  return useConvexProjectIdStatus(slug, enabled).projectId;
 }

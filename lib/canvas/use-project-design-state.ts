@@ -17,7 +17,45 @@ import {
 } from "@/lib/project-store";
 import type { TasteProfile } from "@/types/taste-profile";
 import { isConvexCanvasSyncConfigured } from "./canvas-convex-sync";
-import { useConvexProjectId } from "./use-convex-project-id";
+import { useConvexProjectIdStatus } from "./use-convex-project-id";
+
+export type CanvasCloudSyncStatus = "cloud" | "local" | "pending";
+
+/**
+ * Exhaustive 3-valued cloud sync status for a canvas project:
+ * - `"cloud"`: generation itself is server-backed, OR Convex is configured with
+ *   a signed-in user and a confirmed Convex project ID (matching `CanvasProvider`).
+ * - `"local"`: Convex is unconfigured, user is confirmed signed out (`null`), or
+ *   the project lookup confirmed this project does not exist in Convex (`null`).
+ * - `"pending"`: Convex is configured and either `currentUser` or the Convex
+ *   project lookup (`getBySlug` / `listMine`) has not settled yet (`undefined`).
+ */
+export function resolveCanvasCloudSyncStatus(params: {
+  convexConfigured: boolean;
+  currentUser: unknown;
+  convexProjectId: string | null | undefined;
+  generationServerBacked?: boolean;
+}): CanvasCloudSyncStatus {
+  if (params.generationServerBacked === true) {
+    return "cloud";
+  }
+  if (!params.convexConfigured) {
+    return "local";
+  }
+  if (params.currentUser === null) {
+    return "local";
+  }
+  if (params.currentUser === undefined) {
+    return "pending";
+  }
+  if (params.convexProjectId === null) {
+    return "local";
+  }
+  if (params.convexProjectId === undefined) {
+    return "pending";
+  }
+  return Boolean(params.currentUser) && Boolean(params.convexProjectId) ? "cloud" : "local";
+}
 
 export type DesignStatePatch = {
   tasteProfile?: TasteProfile | null;
@@ -50,8 +88,20 @@ export function useProjectDesignState(
   const configured = isConvexCanvasSyncConfigured();
   const currentUser = useQuery(api.users.current, configured ? {} : "skip");
   const signedIn = configured && Boolean(currentUser);
-  const convexProjectId = useConvexProjectId(projectId ?? "", signedIn && Boolean(projectId));
+  const projectLookupEnabled = signedIn && Boolean(projectId);
+  const convexProjectLookup = useConvexProjectIdStatus(projectId ?? "", projectLookupEnabled);
+  const convexProjectId = convexProjectLookup.projectId;
   const serverBacked = signedIn && Boolean(convexProjectId);
+  const cloudSyncStatus: CanvasCloudSyncStatus = !projectId
+    ? "local"
+    : resolveCanvasCloudSyncStatus({
+        convexConfigured: configured,
+        currentUser,
+        convexProjectId:
+          !projectLookupEnabled || convexProjectLookup.isLoading
+            ? undefined
+            : convexProjectId,
+      });
   const remote = useQuery(
     api.designState.get,
     signedIn && convexProjectId ? { projectId: convexProjectId } : "skip",
@@ -180,6 +230,7 @@ export function useProjectDesignState(
     designTokens,
     persistDesignState,
     serverBacked,
+    cloudSyncStatus,
     convexProjectId: serverBacked ? (convexProjectId as string) : null,
   };
 }

@@ -60,7 +60,10 @@ import { encodeStoredCanvasState } from "@/lib/canvas/canvas-state-codec";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { PageNode } from "@/lib/canvas/compose";
 import { mergeRefreshedTasteProfile, type TasteProfile } from "@/types/taste-profile";
-import { useProjectDesignState } from "@/lib/canvas/use-project-design-state";
+import {
+  useProjectDesignState,
+  type CanvasCloudSyncStatus,
+} from "@/lib/canvas/use-project-design-state";
 import { useConvex } from "convex/react";
 import {
   editorPayloadFromRun,
@@ -197,6 +200,14 @@ export const MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES = 850 * 1024;
  * document limit so generation never reports success while autosave fails.
  */
 export const MAX_CONVEX_CANVAS_APPLY_BYTES = 950 * 1024;
+
+/**
+ * Maximum time to wait for a pending Convex project sync lookup (`"pending"`)
+ * to settle before applying an oversized (`> 950 KiB`) generation result.
+ * On timeout we default conservatively to `"cloud"` so generation never hangs
+ * indefinitely and never silently bypasses Convex's 1 MiB document cap.
+ */
+export const CLOUD_SYNC_STATUS_WAIT_TIMEOUT_MS = 5_000;
 
 function snapshotArtboards(artboards: ArtboardItem[]): PromptRunArtboard[] {
   return artboards.map((artboard) => ({
@@ -625,17 +636,143 @@ export function PromptComposerV2({
     () => (projectId ? getProjectState(projectId).canvas?.tasteProfile ?? null : null)
   );
   // Taste + tokens: localStorage cache, written through to Convex when signed in (agents read it).
-  // `designServerBacked` uses the exact same Convex-sync predicate as `CanvasProvider`
-  // (`isConvexCanvasSyncConfigured() && Boolean(currentUser) && Boolean(convexProjectId)`).
+  // `cloudSyncStatus` ("cloud" | "local" | "pending") tracks the exact same Convex-sync
+  // predicate as `CanvasProvider` without collapsing pending lookups into local-only.
   const {
     persistDesignState,
     serverBacked: designServerBacked,
+    cloudSyncStatus,
     convexProjectId,
   } = useProjectDesignState(projectId, { onRemoteTaste: setTasteProfile });
-  const latestCloudSyncRef = React.useRef(designServerBacked);
+  const latestCloudSyncStatusRef = React.useRef<CanvasCloudSyncStatus>(cloudSyncStatus);
+  const cloudSyncWaitersRef = React.useRef<Set<(status: "cloud" | "local" | "aborted") => void>>(
+    new Set(),
+  );
+  const activeProjectAbortRef = React.useRef<AbortController | null>(null);
+
   React.useEffect(() => {
-    latestCloudSyncRef.current = designServerBacked;
-  }, [designServerBacked]);
+    const controller = new AbortController();
+    activeProjectAbortRef.current = controller;
+    return () => {
+      controller.abort();
+      if (activeProjectAbortRef.current === controller) {
+        activeProjectAbortRef.current = null;
+      }
+      if (cloudSyncWaitersRef.current.size > 0) {
+        const waiters = Array.from(cloudSyncWaitersRef.current);
+        cloudSyncWaitersRef.current.clear();
+        for (const resolve of waiters) {
+          resolve("aborted");
+        }
+      }
+    };
+  }, [projectId]);
+
+  React.useEffect(() => {
+    latestCloudSyncStatusRef.current = cloudSyncStatus;
+    if (cloudSyncStatus !== "pending" && cloudSyncWaitersRef.current.size > 0) {
+      const waiters = Array.from(cloudSyncWaitersRef.current);
+      cloudSyncWaitersRef.current.clear();
+      for (const resolve of waiters) {
+        resolve(cloudSyncStatus);
+      }
+    }
+  }, [cloudSyncStatus]);
+
+  const waitForCloudSyncStatus = React.useCallback(
+    (
+      signal?: AbortSignal,
+      timeoutMs: number = CLOUD_SYNC_STATUS_WAIT_TIMEOUT_MS,
+    ): Promise<"cloud" | "local" | "aborted"> => {
+      if (signal?.aborted) {
+        return Promise.resolve("aborted");
+      }
+      const current = latestCloudSyncStatusRef.current;
+      if (current !== "pending") {
+        return Promise.resolve(current);
+      }
+      return new Promise<"cloud" | "local" | "aborted">((resolve) => {
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+
+        const finish = (result: "cloud" | "local" | "aborted") => {
+          if (settled) return;
+          settled = true;
+          cloudSyncWaitersRef.current.delete(onStatus);
+          if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          if (signal) {
+            signal.removeEventListener("abort", onAbort);
+          }
+          resolve(result);
+        };
+
+        const onStatus = (status: "cloud" | "local" | "aborted") => {
+          finish(status);
+        };
+
+        const onAbort = () => {
+          finish("aborted");
+        };
+
+        cloudSyncWaitersRef.current.add(onStatus);
+        if (signal) {
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+        timer = setTimeout(() => {
+          finish("cloud");
+        }, timeoutMs);
+      });
+    },
+    [],
+  );
+
+  const resolveApplyCloudSaveLimit = React.useCallback(
+    async ({
+      artboardsWithBaselines,
+      basePromptEntry,
+      generationServerBacked,
+      signal,
+    }: {
+      artboardsWithBaselines: ArtboardItem[];
+      basePromptEntry: PromptRun;
+      generationServerBacked: boolean;
+      signal?: AbortSignal;
+    }): Promise<{ aborted: true } | { aborted: false; enforceCloudSaveLimit: boolean }> => {
+      if (signal?.aborted) {
+        return { aborted: true };
+      }
+      const effectiveStatus: CanvasCloudSyncStatus = generationServerBacked
+        ? "cloud"
+        : latestCloudSyncStatusRef.current;
+      if (effectiveStatus === "cloud") {
+        return { aborted: false, enforceCloudSaveLimit: true };
+      }
+      if (effectiveStatus === "local") {
+        return { aborted: false, enforceCloudSaveLimit: false };
+      }
+      // Status is still pending: if the post-REPLACE_SITE payload without snapshot
+      // already fits within 950 KiB, apply immediately with zero wait.
+      const withoutSnapshotEntry: PromptRun = { ...basePromptEntry };
+      delete withoutSnapshotEntry.artboards;
+      const withoutSnapshotBytes = measurePostReplaceCanvasBytes({
+        currentState: latestStateRef.current,
+        nextArtboards: artboardsWithBaselines,
+        promptEntry: withoutSnapshotEntry,
+      });
+      if (withoutSnapshotBytes <= MAX_CONVEX_CANVAS_APPLY_BYTES) {
+        return { aborted: false, enforceCloudSaveLimit: true };
+      }
+      const resolvedStatus = await waitForCloudSyncStatus(signal);
+      if (resolvedStatus === "aborted" || signal?.aborted) {
+        return { aborted: true };
+      }
+      return { aborted: false, enforceCloudSaveLimit: resolvedStatus !== "local" };
+    },
+    [waitForCloudSyncStatus],
+  );
   const convex = useConvex();
 
   // Fidelity mode: persisted in project state, same pattern as tasteProfile
@@ -953,6 +1090,8 @@ export function PromptComposerV2({
       return;
     }
 
+    const runSignal = activeProjectAbortRef.current?.signal;
+
     // Snapshot pre-edit state for preview/reject flow
     dispatch({
       type: "START_AI_PREVIEW",
@@ -1015,6 +1154,7 @@ export function PromptComposerV2({
           }
         },
       });
+      if (runSignal?.aborted) return;
       if (run.status === "failed") {
         const failure = (run.result ?? {}) as { generationResult?: string };
         throw new Error([run.error ?? "Generation failed", failure.generationResult].filter(Boolean).join(" · "));
@@ -1086,21 +1226,31 @@ export function PromptComposerV2({
         );
 
         const artboardsWithBaselines = withGenerationBaselines(artboards);
+        const basePromptEntry: PromptRun = {
+          id: uid("run"),
+          createdAt: new Date().toISOString(),
+          prompt: effectivePrompt,
+          siteType: prompt.siteType,
+          referenceItemIds: referenceItems.map((ref) => ref.id),
+          siteId,
+          label: `${variants.length} screens — ${effectivePrompt.slice(0, 30)}`,
+          ...(payload.brief ? { brief: payload.brief } : {}),
+        };
+        const cloudLimit = await resolveApplyCloudSaveLimit({
+          artboardsWithBaselines,
+          basePromptEntry,
+          generationServerBacked: started.serverBacked,
+          signal: runSignal,
+        });
+        if (cloudLimit.aborted) {
+          return;
+        }
         const applyBudget = preparePromptRunApplyWithBudget({
           currentState: latestStateRef.current,
           artboards,
           artboardsWithBaselines,
-          enforceCloudSaveLimit: latestCloudSyncRef.current,
-          basePromptEntry: {
-            id: uid("run"),
-            createdAt: new Date().toISOString(),
-            prompt: effectivePrompt,
-            siteType: prompt.siteType,
-            referenceItemIds: referenceItems.map((ref) => ref.id),
-            siteId,
-            label: `${variants.length} screens — ${effectivePrompt.slice(0, 30)}`,
-            ...(payload.brief ? { brief: payload.brief } : {}),
-          },
+          enforceCloudSaveLimit: cloudLimit.enforceCloudSaveLimit,
+          basePromptEntry,
         });
         if (!applyBudget.ok) {
           throw new Error(applyBudget.error);
@@ -1151,25 +1301,36 @@ export function PromptComposerV2({
       const artboardsWithBaselines = withGenerationBaselines(artboards);
 
       // Verify the post-REPLACE_SITE document fits Convex's 950 KiB save budget
-      // when this project syncs to Convex (embedding the run snapshot only when
-      // within the snapshot threshold; local-only projects are never cloud-capped).
+      // when this project syncs to Convex (waiting for a pending project lookup
+      // to settle before applying an oversized result; local-only projects are
+      // never cloud-capped).
+      const basePromptEntry: PromptRun = {
+        id: uid("run"),
+        createdAt: new Date().toISOString(),
+        prompt: effectivePrompt,
+        siteType: prompt.siteType,
+        referenceItemIds: referenceItems.map((ref) => ref.id),
+        siteId,
+        label: effectivePrompt.length > 40
+          ? effectivePrompt.slice(0, 40) + "..."
+          : effectivePrompt,
+        ...(payload.brief ? { brief: payload.brief } : {}),
+      };
+      const cloudLimit = await resolveApplyCloudSaveLimit({
+        artboardsWithBaselines,
+        basePromptEntry,
+        generationServerBacked: started.serverBacked,
+        signal: runSignal,
+      });
+      if (cloudLimit.aborted) {
+        return;
+      }
       const applyBudget = preparePromptRunApplyWithBudget({
         currentState: latestStateRef.current,
         artboards,
         artboardsWithBaselines,
-        enforceCloudSaveLimit: latestCloudSyncRef.current,
-        basePromptEntry: {
-          id: uid("run"),
-          createdAt: new Date().toISOString(),
-          prompt: effectivePrompt,
-          siteType: prompt.siteType,
-          referenceItemIds: referenceItems.map((ref) => ref.id),
-          siteId,
-          label: effectivePrompt.length > 40
-            ? effectivePrompt.slice(0, 40) + "..."
-            : effectivePrompt,
-          ...(payload.brief ? { brief: payload.brief } : {}),
-        },
+        enforceCloudSaveLimit: cloudLimit.enforceCloudSaveLimit,
+        basePromptEntry,
       });
       if (!applyBudget.ok) {
         throw new Error(applyBudget.error);
@@ -1224,6 +1385,7 @@ export function PromptComposerV2({
         generationResult: isTemplateFallback ? "template-fallback" : "success",
       });
     } catch (err) {
+      if (runSignal?.aborted) return;
       const errMsg = err instanceof Error ? err.message : "Generation failed";
       setError(errMsg);
       // Dismiss any pending AI preview bar since no replacement was applied.
@@ -1235,13 +1397,15 @@ export function PromptComposerV2({
         generationResult: isCreditExhaustion ? "credit-exhaustion" : "error",
       });
     } finally {
-      dispatch({
-        type: "SET_PROMPT_STATUS",
-        isGenerating: false,
-        agentSteps: [],
-      });
+      if (!runSignal?.aborted) {
+        dispatch({
+          type: "SET_PROMPT_STATUS",
+          isGenerating: false,
+          agentSteps: [],
+        });
+      }
     }
-  }, [dispatch, projectId, projectTokens, tasteProfile, fidelityMode, prompt.siteType, prompt.value, referenceItems, selection.selectedNodeId, selectedSection, items, persistDesignState, convex, convexProjectId, designServerBacked, briefAnswers, recordSessionRunSnapshot]);
+  }, [dispatch, projectId, projectTokens, tasteProfile, fidelityMode, prompt.siteType, prompt.value, referenceItems, selection.selectedNodeId, selectedSection, items, persistDesignState, convex, convexProjectId, designServerBacked, briefAnswers, recordSessionRunSnapshot, resolveApplyCloudSaveLimit]);
 
   // Expose handleGenerate to parent via ref for retry wiring
   React.useEffect(() => {

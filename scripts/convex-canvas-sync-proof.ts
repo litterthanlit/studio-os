@@ -48,13 +48,19 @@ import {
 } from "../lib/canvas/canvas-content-hash";
 import {
   canRestorePromptRun,
+  CLOUD_SYNC_STATUS_WAIT_TIMEOUT_MS,
   MAX_CANVAS_WITH_RUN_SNAPSHOT_BYTES,
   MAX_CONVEX_CANVAS_APPLY_BYTES,
   measurePostReplaceCanvasBytes,
   preparePromptRunApplyWithBudget,
+  PromptComposerV2,
   resolvePromptRunRestoreArtboards,
   shouldEmbedPromptRunSnapshot,
 } from "../app/canvas-v1/components/PromptComposerV2";
+import {
+  resolveCanvasCloudSyncStatus,
+  type CanvasCloudSyncStatus,
+} from "../lib/canvas/use-project-design-state";
 import { CONVEX_SAVE_DEBOUNCE_MS } from "../lib/canvas/canvas-save-policy";
 import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import {
@@ -3176,27 +3182,27 @@ function testGenerationRejectsOversizedFinalCanvasBeforeReplaceSite() {
     assert.doesNotMatch(nearLimitBudget.error, /1 MiB|0\.94 MiB|MiB/i);
   }
 
-  // 5. Source contract: both screen-set and variant apply paths in PromptComposerV2 pass the exact
-  //    Convex-sync predicate (`latestCloudSyncRef.current` synced from `designServerBacked`, matching
-  //    `CanvasProvider`'s `isConvexCanvasSyncConfigured() && Boolean(currentUser) && Boolean(convexProjectId)`)
-  //    to `enforceCloudSaveLimit`, and check applyBudget.ok BEFORE recordSessionRunSnapshot, REPLACE_SITE,
-  //    and generationResult: "success".
+  // 5. Source contract: both screen-set and variant apply paths in PromptComposerV2 resolve the
+  //    exhaustive 3-valued cloud sync status ("cloud" | "local" | "pending") via
+  //    `resolveApplyCloudSaveLimit` (honoring `started.serverBacked` immediately and waiting for
+  //    pending project lookup resolution before applying > 950 KiB results) and check
+  //    applyBudget.ok BEFORE recordSessionRunSnapshot, REPLACE_SITE, and generationResult: "success".
   const composerSrc = read("app/canvas-v1/components/PromptComposerV2.tsx");
   assert.match(
     composerSrc,
-    /serverBacked:\s*designServerBacked,[\s\S]*?useProjectDesignState\(projectId/,
-    "PromptComposerV2 must read serverBacked from useProjectDesignState",
+    /cloudSyncStatus,[\s\S]*?useProjectDesignState\(projectId/,
+    "PromptComposerV2 must read cloudSyncStatus from useProjectDesignState",
   );
   assert.match(
     composerSrc,
-    /const latestCloudSyncRef = React\.useRef\(designServerBacked\);[\s\S]*?latestCloudSyncRef\.current = designServerBacked;/,
-    "PromptComposerV2 must keep latestCloudSyncRef synced with designServerBacked for async apply checks",
+    /const latestCloudSyncStatusRef = React\.useRef<CanvasCloudSyncStatus>\(cloudSyncStatus\);[\s\S]*?latestCloudSyncStatusRef\.current = cloudSyncStatus;/,
+    "PromptComposerV2 must keep latestCloudSyncStatusRef synced with cloudSyncStatus for async apply checks",
   );
   const designStateSrc = read("lib/canvas/use-project-design-state.ts");
   assert.match(
     designStateSrc,
-    /const signedIn = configured && Boolean\(currentUser\);[\s\S]*?const convexProjectId = useConvexProjectId\(projectId \?\? "", signedIn && Boolean\(projectId\)\);[\s\S]*?const serverBacked = signedIn && Boolean\(convexProjectId\);/,
-    "useProjectDesignState serverBacked must match CanvasProvider's Convex-sync predicate",
+    /const signedIn = configured && Boolean\(currentUser\);[\s\S]*?useConvexProjectIdStatus\(projectId \?\? "", projectLookupEnabled\)[\s\S]*?const serverBacked = signedIn && Boolean\(convexProjectId\);[\s\S]*?resolveCanvasCloudSyncStatus\(/,
+    "useProjectDesignState must expose exhaustive cloudSyncStatus using useConvexProjectIdStatus and resolveCanvasCloudSyncStatus",
   );
 
   const screensIdx = composerSrc.indexOf('if (generationMode === "screens")');
@@ -3208,24 +3214,723 @@ function testGenerationRejectsOversizedFinalCanvasBeforeReplaceSite() {
     ["screen-set", screensBranch],
     ["variant", variantBranch],
   ] as const) {
+    const resolveLimitIdx = segment.indexOf("resolveApplyCloudSaveLimit(");
+    const serverBackedArgIdx = segment.indexOf("generationServerBacked: started.serverBacked");
+    const abortedGuardIdx = segment.indexOf("if (cloudLimit.aborted)");
     const budgetIdx = segment.indexOf("preparePromptRunApplyWithBudget(");
-    const enforceIdx = segment.indexOf("enforceCloudSaveLimit: latestCloudSyncRef.current");
+    const enforceIdx = segment.indexOf("enforceCloudSaveLimit: cloudLimit.enforceCloudSaveLimit");
     const guardIdx = segment.indexOf("if (!applyBudget.ok)");
     const throwIdx = segment.indexOf("throw new Error(applyBudget.error)");
     const snapshotIdx = segment.indexOf("recordSessionRunSnapshot(");
     const replaceIdx = segment.indexOf('type: "REPLACE_SITE"');
     const successIdx = segment.indexOf('"success"');
 
+    assert.ok(resolveLimitIdx !== -1, `${label} branch must call resolveApplyCloudSaveLimit before budget check`);
+    assert.ok(
+      serverBackedArgIdx > resolveLimitIdx && serverBackedArgIdx < abortedGuardIdx,
+      `${label} branch must pass generationServerBacked: started.serverBacked to resolveApplyCloudSaveLimit`,
+    );
+    assert.ok(abortedGuardIdx > resolveLimitIdx && abortedGuardIdx < budgetIdx, `${label} branch must abort cleanly if unmounted or switched while waiting`);
     assert.ok(budgetIdx !== -1, `${label} branch must call preparePromptRunApplyWithBudget`);
     assert.ok(
       enforceIdx > budgetIdx && enforceIdx < guardIdx,
-      `${label} branch must pass enforceCloudSaveLimit: latestCloudSyncRef.current to preparePromptRunApplyWithBudget`,
+      `${label} branch must pass enforceCloudSaveLimit: cloudLimit.enforceCloudSaveLimit to preparePromptRunApplyWithBudget`,
     );
     assert.ok(guardIdx > budgetIdx, `${label} branch must check !applyBudget.ok after computing budget`);
     assert.ok(throwIdx > guardIdx, `${label} branch must throw applyBudget.error when over budget`);
     assert.ok(snapshotIdx > throwIdx, `${label} branch must check budget before recordSessionRunSnapshot`);
     assert.ok(replaceIdx > throwIdx, `${label} branch must check budget before REPLACE_SITE`);
     assert.ok(successIdx > replaceIdx, `${label} branch must only report success after REPLACE_SITE`);
+  }
+}
+
+async function testPendingCloudLookupSyncStatusGuardInPromptComposer() {
+  // Codex P2 repro (PR #144):
+  // A pending Convex project lookup must NEVER be collapsed into local-only before
+  // applying an oversized (> 950 KiB) generation result.
+  //
+  // 1. Unit tests for `resolveCanvasCloudSyncStatus` across all states.
+  const unitCases: Array<{
+    label: string;
+    input: Parameters<typeof resolveCanvasCloudSyncStatus>[0];
+    expected: CanvasCloudSyncStatus;
+  }> = [
+    {
+      label: "generationServerBacked=true immediately returns cloud even while auth & project lookup are pending",
+      input: {
+        convexConfigured: true,
+        currentUser: undefined,
+        convexProjectId: undefined,
+        generationServerBacked: true,
+      },
+      expected: "cloud",
+    },
+    {
+      label: "generationServerBacked=true returns cloud even when project lookup is still undefined",
+      input: {
+        convexConfigured: true,
+        currentUser: { _id: "user_1" },
+        convexProjectId: undefined,
+        generationServerBacked: true,
+      },
+      expected: "cloud",
+    },
+    {
+      label: "unconfigured Convex returns local",
+      input: {
+        convexConfigured: false,
+        currentUser: undefined,
+        convexProjectId: undefined,
+      },
+      expected: "local",
+    },
+    {
+      label: "configured Convex + explicitly signed-out user (null) returns local",
+      input: {
+        convexConfigured: true,
+        currentUser: null,
+        convexProjectId: undefined,
+      },
+      expected: "local",
+    },
+    {
+      label: "configured Convex + currentUser loading (undefined) returns pending",
+      input: {
+        convexConfigured: true,
+        currentUser: undefined,
+        convexProjectId: undefined,
+      },
+      expected: "pending",
+    },
+    {
+      label: "configured Convex + currentUser loading (undefined) with null projectId still returns pending",
+      input: {
+        convexConfigured: true,
+        currentUser: undefined,
+        convexProjectId: null,
+      },
+      expected: "pending",
+    },
+    {
+      label: "configured Convex + signed-in user + project lookup loading (undefined) returns pending",
+      input: {
+        convexConfigured: true,
+        currentUser: { _id: "user_1" },
+        convexProjectId: undefined,
+      },
+      expected: "pending",
+    },
+    {
+      label: "configured Convex + signed-in user + confirmed absent project (null) returns local",
+      input: {
+        convexConfigured: true,
+        currentUser: { _id: "user_1" },
+        convexProjectId: null,
+      },
+      expected: "local",
+    },
+    {
+      label: "configured Convex + signed-in user + resolved Convex project ID returns cloud",
+      input: {
+        convexConfigured: true,
+        currentUser: { _id: "user_1" },
+        convexProjectId: "projects_abc123",
+      },
+      expected: "cloud",
+    },
+    {
+      label: "configured Convex + signed-in user + empty string project ID returns local",
+      input: {
+        convexConfigured: true,
+        currentUser: { _id: "user_1" },
+        convexProjectId: "",
+      },
+      expected: "local",
+    },
+  ];
+  for (const tc of unitCases) {
+    assert.equal(resolveCanvasCloudSyncStatus(tc.input), tc.expected, tc.label);
+  }
+
+  // 2. React mount tests exercising the real `PromptComposerV2` + `CanvasProvider` + `useProjectDesignState`
+  //    + `useConvexProjectIdStatus` pipeline with reactive Convex query resolution.
+  const happyWindow = new Window({ url: "http://localhost:3000/canvas?project=proof-pending-sync" });
+  const domKeys = [
+    "window",
+    "document",
+    "localStorage",
+    "sessionStorage",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "SVGElement",
+    "Event",
+    "CustomEvent",
+    "KeyboardEvent",
+    "MouseEvent",
+    "PointerEvent",
+    "ResizeObserver",
+    "MutationObserver",
+    "getComputedStyle",
+    "matchMedia",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+    "self",
+    "navigator",
+    "IS_REACT_ACT_ENVIRONMENT",
+  ] as const;
+
+  const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of domKeys) {
+    savedDescriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  const savedConvexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+  const realFetch = globalThis.fetch;
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+
+  type ScheduledTimer = { id: number; dueAt: number; fn: () => void; cleared: boolean };
+  let virtualNow = 0;
+  let nextTimerId = 500_000;
+  const scheduledTimers = new Map<number, ScheduledTimer>();
+
+  const fakeSetTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+    const ms = typeof delay === "number" && Number.isFinite(delay) ? delay : 0;
+    if (ms < 200) {
+      return realSetTimeout(handler as (...a: unknown[]) => void, ms, ...args);
+    }
+    const id = nextTimerId++;
+    const fn =
+      typeof handler === "function"
+        ? () => (handler as (...a: unknown[]) => void)(...args)
+        : () => {};
+    scheduledTimers.set(id, { id, dueAt: virtualNow + ms, fn, cleared: false });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout;
+
+  const fakeClearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+    const numericId = Number(id);
+    const entry = scheduledTimers.get(numericId);
+    if (entry) {
+      entry.cleared = true;
+      scheduledTimers.delete(numericId);
+      return;
+    }
+    realClearTimeout(id);
+  }) as typeof clearTimeout;
+
+  const fakeSetInterval = (() => nextTimerId++) as unknown as typeof setInterval;
+  const fakeClearInterval = (() => {}) as unknown as typeof clearInterval;
+
+  const advanceVirtualTimers = async (deltaMs: number) => {
+    const target = virtualNow + deltaMs;
+    while (true) {
+      let nextDue: ScheduledTimer | null = null;
+      for (const timer of scheduledTimers.values()) {
+        if (!timer.cleared && timer.dueAt <= target) {
+          if (!nextDue || timer.dueAt < nextDue.dueAt) {
+            nextDue = timer;
+          }
+        }
+      }
+      if (!nextDue) break;
+      scheduledTimers.delete(nextDue.id);
+      virtualNow = nextDue.dueAt;
+      await act(async () => {
+        nextDue!.fn();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    }
+    virtualNow = target;
+  };
+
+  const flushMicrotasks = async (rounds = 8) => {
+    await act(async () => {
+      for (let i = 0; i < rounds; i += 1) {
+        await Promise.resolve();
+      }
+    });
+  };
+
+  const makePayloadVariants = (totalBytes: number, screenCount: number) => {
+    const perScreen = Math.floor(totalBytes / screenCount);
+    const padChunk = "Design system architecture and layout hierarchy details. ";
+    return Array.from({ length: screenCount }, (_, idx) => {
+      const children: DesignNode[] = [];
+      let remaining = perScreen;
+      let blockIdx = 0;
+      while (remaining > 0) {
+        const textLen = Math.min(remaining, 2200);
+        const text = `S${idx}B${blockIdx}: ${padChunk.repeat(Math.ceil(textLen / padChunk.length)).slice(0, textLen)}`;
+        children.push({
+          id: `pending-screen-${idx}-block-${blockIdx}`,
+          type: "text",
+          name: `Block ${blockIdx}`,
+          content: { text },
+          style: { fontSize: 15 },
+        });
+        remaining -= textLen;
+        blockIdx += 1;
+      }
+      return {
+        name: `Screen ${idx + 1}`,
+        screenRole: idx === 0 ? "overview" : `detail-${idx}`,
+        screenPurpose: `Screen ${idx + 1}`,
+        pageTree: {
+          id: `pending-screen-root-${idx}`,
+          type: "frame" as const,
+          name: `Screen ${idx + 1}`,
+          style: { display: "flex", flexDirection: "column", width: 1440, height: 1780, background: "#FFFFFF" },
+          children,
+        },
+      };
+    });
+  };
+
+  const makeCompletedRunRecord = (variants: ReturnType<typeof makePayloadVariants>) => {
+    const editorPayload = {
+      kind: "screen-set" as const,
+      siteName: "Pending Sync Proof",
+      variants,
+      tasteProfile: null,
+      designTokens: {},
+      sources: { tasteProfile: "none", designTokens: "default" },
+      analyses: [],
+      intent: { outputType: "web-app-ui", businessGoal: "workflow", confidence: 0.9, alternatives: [] },
+      breakpoint: "desktop" as const,
+      briefId: null,
+      warnings: [],
+    };
+    return {
+      _id: "run_pending_proof",
+      status: "complete",
+      updatedAt: Date.now(),
+      progress: [],
+      outputs: [],
+      result: { target: "editor", json: JSON.stringify(editorPayload) },
+    };
+  };
+
+  const oversizedVariants = makePayloadVariants(Math.floor(1.16 * 1024 * 1024), 6);
+  const smallVariants = makePayloadVariants(4 * 1024, 2);
+
+  try {
+    for (const key of domKeys) {
+      const val =
+        key === "window" || key === "self"
+          ? happyWindow
+          : key === "IS_REACT_ACT_ENVIRONMENT"
+            ? true
+            : (happyWindow as unknown as Record<string, unknown>)[key];
+      if (val !== undefined) {
+        Object.defineProperty(globalThis, key, { value: val, configurable: true, writable: true });
+      }
+    }
+    globalThis.setTimeout = fakeSetTimeout;
+    globalThis.clearTimeout = fakeClearTimeout;
+    globalThis.setInterval = fakeSetInterval;
+    globalThis.clearInterval = fakeClearInterval;
+    Object.defineProperty(happyWindow, "setTimeout", { value: fakeSetTimeout, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "clearTimeout", { value: fakeClearTimeout, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "setInterval", { value: fakeSetInterval, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "clearInterval", { value: fakeClearInterval, configurable: true, writable: true });
+
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-canvas-sync.convex.cloud";
+
+    const mountComposerScenario = async (opts: {
+      projectId: string;
+      serverBacked: boolean;
+      variants: ReturnType<typeof makePayloadVariants>;
+      initialCurrentUser?: { _id: string; name: string } | null | undefined;
+      initialGetBySlug: { _id: string; slug: string } | null | undefined;
+      initialListMine?: Array<{ _id: string; slug?: string }> | undefined;
+    }) => {
+      happyWindow.localStorage.clear();
+      happyWindow.sessionStorage.clear();
+      scheduledTimers.clear();
+
+      let currentUserVal: { _id: string; name: string } | null | undefined =
+        "initialCurrentUser" in opts
+          ? opts.initialCurrentUser
+          : {
+              _id: "user_proof_sync",
+              name: "Sync User",
+            };
+      let getBySlugVal = opts.initialGetBySlug;
+      let listMineVal = opts.initialListMine;
+      const runRecord = makeCompletedRunRecord(opts.variants);
+      const saveCanvasCalls: Array<Record<string, unknown>> = [];
+      const listeners = new Set<() => void>();
+
+      const notifyConvex = async () => {
+        await act(async () => {
+          for (const cb of Array.from(listeners)) cb();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+      };
+
+      const fakeConvexClient = {
+        watchQuery(query: FunctionReference<"query">) {
+          const name = getFunctionName(query);
+          return {
+            onUpdate: (cb: () => void) => {
+              listeners.add(cb);
+              return () => {
+                listeners.delete(cb);
+              };
+            },
+            localQueryResult: () => {
+              if (name === "users:current") return currentUserVal;
+              if (name === "projects:getBySlug") return getBySlugVal;
+              if (name === "projects:listMine") return listMineVal;
+              if (name === "projects:loadCanvas") return null;
+              if (name === "designState:get") return null;
+              if (name === "canvasPresence:getForProject") return null;
+              if (name === "generationRuns:get") return runRecord;
+              return null;
+            },
+            localQueryLogs: () => undefined,
+          };
+        },
+        async mutation(mutationRef: FunctionReference<"mutation">, args: Record<string, unknown>) {
+          const name = getFunctionName(mutationRef);
+          if (name === "projects:saveCanvas") {
+            saveCanvasCalls.push(args);
+            return { id: "doc_pending_proof", revision: saveCanvasCalls.length, unchanged: false };
+          }
+          return null;
+        },
+      } as unknown as ConvexReactClient;
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/api/engine/runs") && init?.method === "POST") {
+          return new Response(
+            JSON.stringify({ runId: "run_pending_proof", serverBacked: opts.serverBacked }),
+            { status: 202, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.includes("/api/engine/runs/run_pending_proof")) {
+          return new Response(JSON.stringify(runRecord), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response("{}", { status: 404 });
+      }) as typeof fetch;
+
+      let latestState: UnifiedCanvasState | null = null;
+      let capturedDispatch: React.Dispatch<CanvasAction> | null = null;
+      const textareaRef = React.createRef<HTMLTextAreaElement>();
+      const retryRef: React.MutableRefObject<(() => void) | null> = { current: null };
+
+      function Probe() {
+        const { state, dispatch } = useCanvas();
+        latestState = state;
+        capturedDispatch = dispatch;
+        return null;
+      }
+
+      const container = happyWindow.document.createElement("div");
+      happyWindow.document.body.appendChild(container);
+      const root = createRoot(container as unknown as HTMLElement);
+
+      await act(async () => {
+        root.render(
+          React.createElement(
+            ConvexProvider,
+            { client: fakeConvexClient },
+            React.createElement(
+              CanvasProvider as React.FC<{ projectId: string; children?: React.ReactNode }>,
+              { projectId: opts.projectId },
+              React.createElement(Probe),
+              React.createElement(PromptComposerV2, {
+                textareaRef,
+                selectedNode: null,
+                projectId: opts.projectId,
+                varySignal: 0,
+                retryRef,
+                directionTarget: "engine",
+                onDirectionTargetChange: () => {},
+              }),
+            ),
+          ),
+        );
+      });
+
+      assert.ok(capturedDispatch, "probe must capture dispatch");
+      await act(async () => {
+        capturedDispatch!({ type: "SET_PROMPT", value: "Build a 6-screen financial dashboard" });
+      });
+
+      const runButton = Array.from(container.querySelectorAll("button")).find((btn) =>
+        btn.textContent?.includes("Run"),
+      );
+      assert.ok(runButton, "PromptComposerV2 must render Run button");
+
+      const triggerRun = async () => {
+        await act(async () => {
+          (runButton as unknown as HTMLButtonElement).click();
+          await Promise.resolve();
+        });
+        await flushMicrotasks(12);
+      };
+
+      const cleanup = async () => {
+        await act(async () => {
+          root.unmount();
+        });
+        container.remove();
+      };
+
+      return {
+        triggerRun,
+        cleanup,
+        getState: () => latestState!,
+        getContainerText: () => container.textContent ?? "",
+        saveCanvasCalls,
+        resolveUserSignedIn: async () => {
+          currentUserVal = { _id: "user_proof_sync", name: "Sync User" };
+          await notifyConvex();
+          await flushMicrotasks(12);
+        },
+        resolveToCloud: async () => {
+          getBySlugVal = { _id: `proj_${opts.projectId}`, slug: opts.projectId };
+          await notifyConvex();
+          await flushMicrotasks(12);
+        },
+        resolveToLocal: async () => {
+          getBySlugVal = null;
+          listMineVal = [];
+          await notifyConvex();
+          await flushMicrotasks(12);
+        },
+      };
+    };
+
+    // Scenario A: Pending auth + project lookup + oversized 1.10 MiB result ->
+    // stays pending when currentUser resolves while getBySlug is still undefined ->
+    // once getBySlug resolves to "cloud", REJECTS before REPLACE_SITE (0 artboards, 0 oversized autosaves).
+    {
+      const s = await mountComposerScenario({
+        projectId: "pending-resolves-cloud",
+        serverBacked: false,
+        variants: oversizedVariants,
+        initialCurrentUser: undefined,
+        initialGetBySlug: undefined,
+      });
+      await s.triggerRun();
+      assert.equal(
+        s.getState().items.filter((i) => i.kind === "artboard").length,
+        0,
+        "Scenario A: oversized result must WAIT (0 artboards applied) while auth lookup is pending",
+      );
+      assert.equal(
+        s.getState().prompt.isGenerating,
+        true,
+        "Scenario A: generation must remain pending until auth + project lookup settle",
+      );
+      assert.equal(s.saveCanvasCalls.length, 0);
+
+      await s.resolveUserSignedIn();
+      assert.equal(
+        s.getState().items.filter((i) => i.kind === "artboard").length,
+        0,
+        "Scenario A: must stay pending (0 flicker to local) once currentUser resolves while getBySlug is still loading",
+      );
+      assert.equal(s.getState().prompt.isGenerating, true);
+
+      await s.resolveToCloud();
+      assert.equal(
+        s.getState().items.filter((i) => i.kind === "artboard").length,
+        0,
+        "Scenario A: once lookup resolves to cloud, oversized result must be REJECTED before REPLACE_SITE",
+      );
+      assert.equal(s.getState().prompt.history.length, 0);
+      assert.equal(s.getState().prompt.isGenerating, false);
+      assert.equal(s.getState().prompt.generationResult, "error");
+      assert.match(s.getContainerText(), /950 KiB/);
+
+      await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 1_000);
+      const oversizedCallsA = s.saveCanvasCalls.filter((call) => {
+        const encoded = typeof call.state === "string" ? call.state : JSON.stringify(call.state);
+        return new TextEncoder().encode(encoded).length > MAX_CONVEX_CANVAS_APPLY_BYTES;
+      });
+      assert.equal(
+        oversizedCallsA.length,
+        0,
+        "Scenario A: rejected oversized result must trigger 0 oversized Convex autosave calls",
+      );
+      for (const call of s.saveCanvasCalls) {
+        const encoded = typeof call.state === "string" ? call.state : JSON.stringify(call.state);
+        assert.ok(
+          new TextEncoder().encode(encoded).length < 10 * 1024,
+          "Scenario A: any incidental prompt-draft save must stay tiny with 0 generated artboards",
+        );
+      }
+      await s.cleanup();
+    }
+
+    // Scenario B: Pending lookup (`getBySlug: null`, `listMine: undefined`) + oversized 1.10 MiB result
+    // -> lookup resolves to "local" -> waits, then ALLOWS apply (all 6 screens applied cleanly).
+    {
+      const s = await mountComposerScenario({
+        projectId: "pending-resolves-local",
+        serverBacked: false,
+        variants: oversizedVariants,
+        initialGetBySlug: null,
+        initialListMine: undefined,
+      });
+      await s.triggerRun();
+      assert.equal(
+        s.getState().items.filter((i) => i.kind === "artboard").length,
+        0,
+        "Scenario B: oversized result must WAIT while listMine fallback lookup is pending",
+      );
+      assert.equal(s.getState().prompt.isGenerating, true);
+
+      await s.resolveToLocal();
+      assert.equal(
+        s.getState().items.filter((i) => i.kind === "artboard").length,
+        6,
+        "Scenario B: once lookup resolves to local, oversized 6-screen result must apply all 6 screens",
+      );
+      assert.equal(s.getState().prompt.history.length, 1);
+      assert.equal(s.getState().prompt.isGenerating, false);
+      assert.equal(s.getState().prompt.generationResult, "success");
+      assert.equal(s.saveCanvasCalls.length, 0);
+      await s.cleanup();
+    }
+
+    // Scenario C: Pending lookup + `started.serverBacked === true` + oversized 1.10 MiB result ->
+    // IMMEDIATELY REJECTS as "cloud" even before lookup resolves!
+    {
+      const s = await mountComposerScenario({
+        projectId: "pending-server-backed",
+        serverBacked: true,
+        variants: oversizedVariants,
+        initialGetBySlug: undefined,
+      });
+      await s.triggerRun();
+      assert.equal(
+        s.getState().items.filter((i) => i.kind === "artboard").length,
+        0,
+        "Scenario C: serverBacked generation must immediately reject oversized result before REPLACE_SITE",
+      );
+      assert.equal(s.getState().prompt.history.length, 0);
+      assert.equal(
+        s.getState().prompt.isGenerating,
+        false,
+        "Scenario C: serverBacked generation must NOT wait on pending lookup before rejecting",
+      );
+      assert.equal(s.getState().prompt.generationResult, "error");
+      assert.match(s.getContainerText(), /950 KiB/);
+
+      await s.resolveToCloud();
+      await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 1_000);
+      const oversizedCallsC = s.saveCanvasCalls.filter((call) => {
+        const encoded = typeof call.state === "string" ? call.state : JSON.stringify(call.state);
+        return new TextEncoder().encode(encoded).length > MAX_CONVEX_CANVAS_APPLY_BYTES;
+      });
+      assert.equal(
+        oversizedCallsC.length,
+        0,
+        "Scenario C: 0 oversized Convex autosave attempts even after lookup resolves",
+      );
+      for (const call of s.saveCanvasCalls) {
+        const encoded = typeof call.state === "string" ? call.state : JSON.stringify(call.state);
+        assert.ok(
+          new TextEncoder().encode(encoded).length < 10 * 1024,
+          "Scenario C: any incidental prompt-draft save must stay tiny with 0 generated artboards",
+        );
+      }
+      await s.cleanup();
+    }
+
+    // Scenario D: Pending lookup + normal < 950 KiB result -> applies IMMEDIATELY with 0 wait!
+    {
+      const s = await mountComposerScenario({
+        projectId: "pending-small-fast-path",
+        serverBacked: false,
+        variants: smallVariants,
+        initialGetBySlug: undefined,
+      });
+      await s.triggerRun();
+      assert.equal(
+        s.getState().items.filter((i) => i.kind === "artboard").length,
+        2,
+        "Scenario D: normal <= 950 KiB result must apply immediately without waiting on pending lookup",
+      );
+      assert.equal(s.getState().prompt.isGenerating, false);
+      assert.equal(s.getState().prompt.generationResult, "success");
+      await s.cleanup();
+    }
+
+    // Scenario E: Pending lookup never settles + oversized 1.10 MiB result ->
+    // times out after CLOUD_SYNC_STATUS_WAIT_TIMEOUT_MS defaulting safely to "cloud" (rejects, never hangs).
+    {
+      const s = await mountComposerScenario({
+        projectId: "pending-timeout-defaults-cloud",
+        serverBacked: false,
+        variants: oversizedVariants,
+        initialGetBySlug: undefined,
+      });
+      await s.triggerRun();
+      assert.equal(s.getState().prompt.isGenerating, true, "Scenario E: initially waiting while lookup is pending");
+
+      await advanceVirtualTimers(CLOUD_SYNC_STATUS_WAIT_TIMEOUT_MS + 100);
+      await flushMicrotasks(12);
+      assert.equal(
+        s.getState().items.filter((i) => i.kind === "artboard").length,
+        0,
+        "Scenario E: timeout must default to cloud and reject oversized result before REPLACE_SITE",
+      );
+      assert.equal(s.getState().prompt.isGenerating, false);
+      assert.equal(s.getState().prompt.generationResult, "error");
+      assert.match(s.getContainerText(), /950 KiB/);
+      await s.cleanup();
+    }
+
+    // Scenario F: Unmount while waiting on pending lookup for oversized result ->
+    // aborts cleanly with 0 REPLACE_SITE mutations and 0 errors.
+    {
+      const s = await mountComposerScenario({
+        projectId: "pending-unmount-abort",
+        serverBacked: false,
+        variants: oversizedVariants,
+        initialGetBySlug: undefined,
+      });
+      await s.triggerRun();
+      assert.equal(s.getState().prompt.isGenerating, true);
+      await s.cleanup();
+      await advanceVirtualTimers(CLOUD_SYNC_STATUS_WAIT_TIMEOUT_MS + 100);
+      assert.equal(
+        s.getState().items.filter((i) => i.kind === "artboard").length,
+        0,
+        "Scenario F: unmounting while waiting must abort cleanly without dispatching REPLACE_SITE",
+      );
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+    if (savedConvexUrl === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
+    else process.env.NEXT_PUBLIC_CONVEX_URL = savedConvexUrl;
+    for (const key of domKeys) {
+      const desc = savedDescriptors.get(key);
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete (globalThis as Record<string, unknown>)[key];
+      }
+    }
+    await happyWindow.close();
   }
 }
 
@@ -3660,9 +4365,10 @@ async function main() {
   await testRevisionNineToTenFullStoragePreservesDraftOnReload();
   testSixScreenGenerationDoesNotDuplicateTreesInPromptHistory();
   testGenerationRejectsOversizedFinalCanvasBeforeReplaceSite();
+  await testPendingCloudLookupSyncStatusGuardInPromptComposer();
   await testPreviouslySavedPromptRunSnapshotsPreservedAcrossLoadAndSave();
   testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId();
-  console.log("proof:convex-canvas-sync passed (24/24)");
+  console.log("proof:convex-canvas-sync passed (25/25)");
 }
 
 main().catch((error) => {

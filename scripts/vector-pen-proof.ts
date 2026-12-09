@@ -29,12 +29,20 @@ import {
   DEFAULT_VECTOR_STYLE,
   extractVectorDocumentFromFrame,
   isEditableVectorFrame,
+  isVectorFrameItem,
   sanitizeVectorColor,
+  updateVectorFrameItem,
   vectorDocumentToFrameItem,
   vectorDocumentToSvgElements,
 } from "../lib/canvas/pen-path";
+import { canvasReducer, createInitialReducerState } from "../lib/canvas/canvas-reducer";
+import { designNodeToCanvasItem } from "../lib/canvas/canvas-item-conversion";
 import { sanitizeSvgElements } from "../lib/canvas/safe-svg";
-import type { FrameItem } from "../lib/canvas/unified-canvas-state";
+import {
+  createEmptyCanvas,
+  type ArtboardItem,
+  type FrameItem,
+} from "../lib/canvas/unified-canvas-state";
 import {
   arcThroughThreePoints,
   bendBezierSegment,
@@ -111,7 +119,7 @@ function sampleClosedVectorPathArea(path: VectorPath, stepsPerSeg = 16): number 
   return Math.abs(sum) * 0.5;
 }
 
-function main() {
+async function main() {
   // 1. Analytical Geometric Intersections & Tangents
   {
     const cross = intersectLineLine(
@@ -1011,7 +1019,538 @@ function main() {
     );
   }
 
-  console.log("[proof:vector-pen] ok (6/6 checks passed)");
+  // ── 7. Atomic vector frame protection (no child selection, breakout, or frame corruption) ──
+  {
+    const vecFrame = structuredClone(sharedVectorFrame);
+    const svgChildId = vecFrame.children[0]!.id;
+    assert.equal(isVectorFrameItem(vecFrame), true, "unlocked vector frame satisfies isVectorFrameItem");
+    assert.equal(isVectorFrameItem({ ...vecFrame, locked: true }), true, "locked vector frame stays atomic");
+    assert.equal(isEditableVectorFrame({ ...vecFrame, locked: true }), false, "locked vector frame is not editable");
+
+    const otherFrame: FrameItem = {
+      id: "frame-other",
+      kind: "frame",
+      x: 500,
+      y: 500,
+      width: 120,
+      height: 80,
+      zIndex: 2,
+      locked: false,
+      name: "Box",
+      style: { background: "#ffffff" },
+      children: [],
+    };
+    const artboard: ArtboardItem = {
+      id: "ab-1",
+      kind: "artboard",
+      siteId: "site-1",
+      x: 0,
+      y: 0,
+      width: 1200,
+      height: 800,
+      zIndex: 0,
+      locked: false,
+      name: "Home",
+      breakpoint: "desktop",
+      pageTree: {
+        id: "root-ab",
+        type: "frame",
+        name: "Page",
+        style: { width: 1200, height: 800, background: "#ffffff" },
+        children: [],
+      },
+    };
+
+    let state = createInitialReducerState({
+      ...createEmptyCanvas(),
+      items: [artboard, vecFrame, otherFrame],
+    });
+
+    // 7a. Selecting the internal SVG child normalizes to selecting the vector frame item root
+    state = canvasReducer(state, { type: "SELECT_NODE", itemId: vecFrame.id, nodeId: svgChildId });
+    assert.deepEqual(state.selection.selectedItemIds, [vecFrame.id]);
+    assert.equal(state.selection.activeItemId, vecFrame.id);
+    assert.equal(state.selection.selectedNodeId, null, "internal SVG child must never become selectedNodeId");
+    assert.deepEqual(state.selection.selectedNodeIds, []);
+
+    // 7b. UPDATE_NODE_STYLE cannot break out the internal SVG child into position: absolute
+    state = canvasReducer(state, {
+      type: "UPDATE_NODE_STYLE",
+      itemId: vecFrame.id,
+      nodeId: svgChildId,
+      style: { position: "absolute", x: 90, y: 60, zIndex: 1 },
+    });
+    const afterStyleVec = state.items.find((i) => i.id === vecFrame.id) as FrameItem;
+    assert.equal(afterStyleVec.children[0]!.style.position, undefined, "vector child SVG must never become breakout");
+    assert.equal(afterStyleVec.children[0]!.style.x, undefined);
+    assert.equal(afterStyleVec.children[0]!.style.y, undefined);
+
+    // 7c. DUPLICATE_SECTION cannot duplicate the internal SVG child inside the vector frame
+    state = canvasReducer(state, { type: "DUPLICATE_SECTION", itemId: vecFrame.id, nodeId: svgChildId });
+    const afterDupSecVec = state.items.find((i) => i.id === vecFrame.id) as FrameItem;
+    assert.equal(afterDupSecVec.children.length, 1, "DUPLICATE_SECTION must not add a second child to vector frame");
+    assert.equal(isEditableVectorFrame(afterDupSecVec), true, "vector remains editable after blocked DUPLICATE_SECTION");
+
+    // 7d. INSERT_SECTION cannot insert children into a vector frame
+    state = canvasReducer(state, {
+      type: "INSERT_SECTION",
+      itemId: vecFrame.id,
+      index: 0,
+      section: { id: "intruder", type: "text", name: "Intruder", style: {}, content: { text: "Nope" } },
+    });
+    assert.equal(
+      (state.items.find((i) => i.id === vecFrame.id) as FrameItem).children.length,
+      1,
+      "INSERT_SECTION must not insert into a vector frame",
+    );
+
+    // 7e. REPARENT_TO_ARTBOARD refuses dropping another frame into a vector frame
+    state = canvasReducer(state, {
+      type: "REPARENT_TO_ARTBOARD",
+      itemId: otherFrame.id,
+      artboardId: vecFrame.id,
+      parentNodeId: vecFrame.id,
+      index: -1,
+    });
+    assert.ok(state.items.some((i) => i.id === otherFrame.id), "dropping into vector frame is rejected");
+    assert.equal((state.items.find((i) => i.id === vecFrame.id) as FrameItem).children.length, 1);
+
+    // 7f. Dropping a vector frame into an artboard unwraps it into a clean svg DesignNode
+    const reparentedState = canvasReducer(state, {
+      type: "REPARENT_TO_ARTBOARD",
+      itemId: vecFrame.id,
+      artboardId: artboard.id,
+      parentNodeId: "root-ab",
+      index: -1,
+      dropPos: { x: 100, y: 120 },
+    });
+    const updatedAb = reparentedState.items.find((i) => i.id === artboard.id) as ArtboardItem;
+    const dropped = (updatedAb.pageTree as DesignNode).children?.[0];
+    assert.equal(dropped?.type, "svg", "vector dropped into artboard unwraps to svg DesignNode");
+    assert.equal(dropped?.style.width, vecFrame.width, "unwrapped svg preserves width");
+    assert.equal(dropped?.style.height, vecFrame.height, "unwrapped svg preserves height");
+
+    // 7g. DELETE_SECTION on a vector frame removes the vector item rather than leaving an empty ghost frame
+    const deletedState = canvasReducer(state, { type: "DELETE_SECTION", itemId: vecFrame.id, nodeId: svgChildId });
+    assert.equal(deletedState.items.some((i) => i.id === vecFrame.id), false, "DELETE_SECTION deletes atomic vector item");
+
+    // 7h. Legacy broken-out vector frame is still recognized as editable and healed by updateVectorFrameItem
+    const corruptedFrame: FrameItem = structuredClone(vecFrame);
+    corruptedFrame.children[0]!.style = { position: "absolute", x: 75, y: 40, width: 200, height: 150, zIndex: 1 };
+    assert.equal(isVectorFrameItem(corruptedFrame), true, "legacy broken-out pen vector is still recognized as atomic vector");
+    assert.equal(isEditableVectorFrame(corruptedFrame), true, "legacy broken-out pen vector can be reopened with the pen");
+    const healed = updateVectorFrameItem(corruptedFrame, extractVectorDocumentFromFrame(corruptedFrame));
+    assert.ok(healed, "updateVectorFrameItem succeeds on legacy broken-out vector frame");
+    assert.equal(healed.children?.[0]?.style.position, undefined, "healed vector child strips position: absolute");
+    assert.equal(healed.children?.[0]?.style.x, undefined, "healed vector child strips breakout x");
+    assert.equal(healed.children?.[0]?.style.width, "fill");
+    assert.equal(healed.children?.[0]?.style.height, "fill");
+
+    // 7i. CanvasFrame omits frame label & enables atomicRoot for vectors; BreakoutBadge has explicit lineHeight
+    const canvasFrameSrc = readFileSync(join(root, "app/canvas-v1/components/CanvasFrame.tsx"), "utf8");
+    assert.ok(canvasFrameSrc.includes("atomicRoot={isVectorFrame}"), "CanvasFrame passes atomicRoot for vector frames");
+    assert.ok(canvasFrameSrc.includes("{!isVectorFrame && ("), "CanvasFrame omits frame header label on vector frames");
+    const composeSrc = readFileSync(join(root, "app/canvas-v1/components/ComposeDocumentViewV6.tsx"), "utf8");
+    assert.ok(composeSrc.includes("lineHeight: 1.2"), "BreakoutBadge defines explicit lineHeight");
+
+    // 7j. PASTE_DESIGN_NODES targeting an atomic vector frame is rejected by the reducer
+    const afterPasteIntoVec = canvasReducer(state, {
+      type: "PASTE_DESIGN_NODES",
+      itemId: vecFrame.id,
+      nodes: [{ id: "pasted-text", type: "text", name: "Pasted", style: {}, content: { text: "Hello" } }],
+    });
+    const vecAfterBlockedPaste = afterPasteIntoVec.items.find((i) => i.id === vecFrame.id) as FrameItem;
+    assert.equal(vecAfterBlockedPaste.children.length, 1, "PASTE_DESIGN_NODES must not add a second child to a vector frame");
+    assert.equal(isEditableVectorFrame(vecAfterBlockedPaste), true, "vector remains editable after blocked PASTE_DESIGN_NODES");
+
+    // 7k. Dropping a vector into an empty frame (transparent OR styled OR flex) keeps destination as a container frame
+    const emptyTransparentFrame: FrameItem = {
+      id: "frame-empty-transparent",
+      kind: "frame",
+      x: 300,
+      y: 200,
+      width: 400,
+      height: 300,
+      zIndex: 1,
+      locked: false,
+      name: "Empty Transparent",
+      style: { background: "transparent", padding: { top: 0, right: 0, bottom: 0, left: 0 } },
+      children: [],
+    };
+    const emptyFlexFrame: FrameItem = {
+      id: "frame-empty-flex",
+      kind: "frame",
+      x: 800,
+      y: 200,
+      width: 400,
+      height: 300,
+      zIndex: 1,
+      locked: false,
+      name: "Empty Flex",
+      style: { display: "flex", background: "transparent" },
+      children: [],
+    };
+    const dropState1 = canvasReducer(
+      createInitialReducerState({
+        ...createEmptyCanvas(),
+        items: [structuredClone(vecFrame), emptyTransparentFrame],
+      }),
+      {
+        type: "REPARENT_TO_ARTBOARD",
+        itemId: vecFrame.id,
+        artboardId: emptyTransparentFrame.id,
+        parentNodeId: emptyTransparentFrame.id,
+        index: -1,
+        dropPos: { x: 345, y: 260 },
+      },
+    );
+    const destTransparent = dropState1.items.find((i) => i.id === emptyTransparentFrame.id) as FrameItem;
+    assert.equal(destTransparent.children.length, 1, "dropped vector is inserted into empty transparent frame");
+    assert.equal(destTransparent.children[0]!.type, "svg");
+    assert.equal(destTransparent.children[0]!.style.x, 45, "dropped svg preserves local x");
+    assert.equal(destTransparent.children[0]!.style.y, 60, "dropped svg preserves local y");
+    assert.equal(destTransparent.children[0]!.style.width, vecFrame.width, "dropped svg preserves width");
+    assert.equal(destTransparent.children[0]!.style.height, vecFrame.height, "dropped svg preserves height");
+    assert.equal(isVectorFrameItem(destTransparent), false, "empty transparent frame receiving a dropped vector stays a container frame");
+    assert.equal(isEditableVectorFrame(destTransparent), false, "destination frame is not misclassified as an editable vector");
+
+    const dropState2 = canvasReducer(
+      createInitialReducerState({
+        ...createEmptyCanvas(),
+        items: [structuredClone(vecFrame), emptyFlexFrame],
+      }),
+      {
+        type: "REPARENT_TO_ARTBOARD",
+        itemId: vecFrame.id,
+        artboardId: emptyFlexFrame.id,
+        parentNodeId: emptyFlexFrame.id,
+        index: -1,
+        dropPos: { x: 820, y: 220 },
+      },
+    );
+    const destFlex = dropState2.items.find((i) => i.id === emptyFlexFrame.id) as FrameItem;
+    assert.equal(isVectorFrameItem(destFlex), false, "empty flex frame receiving a dropped vector stays a container frame");
+
+    // 7l. designNodeToCanvasItem wraps an svg DesignNode back into a valid editable vector FrameItem without duplicating overrides
+    const svgWithMobileOverride: DesignNode = {
+      ...structuredClone(dropped!),
+      responsiveOverrides: { mobile: { opacity: 0.5 } },
+      hidden: { mobile: true },
+    };
+    const convertedBack = designNodeToCanvasItem(svgWithMobileOverride, 220, 180, 9);
+    assert.equal(convertedBack.kind, "frame");
+    assert.equal(convertedBack.width, vecFrame.width, "converted vector frame preserves width");
+    assert.equal(convertedBack.height, vecFrame.height, "converted vector frame preserves height");
+    assert.equal(convertedBack.children.length, 1, "converted vector frame is not empty");
+    assert.equal(convertedBack.children[0]!.type, "svg");
+    assert.equal(convertedBack.responsiveOverrides?.mobile?.opacity, 0.5, "wrapper frame keeps mobile opacity override");
+    assert.equal(convertedBack.children[0]!.responsiveOverrides, undefined, "svg child does not duplicate responsiveOverrides");
+    assert.equal(convertedBack.children[0]!.hidden, undefined, "svg child does not duplicate hidden flags");
+    assert.equal(isVectorFrameItem(convertedBack), true, "converted svg node is recognized as atomic vector");
+    assert.equal(isEditableVectorFrame(convertedBack), true, "converted svg node is editable");
+
+    // 7m. End-to-end keyboard harness (real useCanvasKeyboard + canvasReducer) for Cmd+C/X/V on vectors
+    {
+      const { Window } = await import("happy-dom");
+      const happyWindow = new Window({ url: "http://localhost:3000/canvas-v1" });
+      const domKeys = [
+        "window",
+        "document",
+        "Node",
+        "Element",
+        "HTMLElement",
+        "HTMLInputElement",
+        "HTMLSelectElement",
+        "HTMLTextAreaElement",
+        "HTMLButtonElement",
+        "Event",
+        "CustomEvent",
+        "KeyboardEvent",
+        "MouseEvent",
+        "PointerEvent",
+        "EventTarget",
+      ] as const;
+      for (const k of domKeys) {
+        const val = k === "window" ? happyWindow : (happyWindow as unknown as Record<string, unknown>)[k];
+        if (val !== undefined) Object.defineProperty(globalThis, k, { value: val, configurable: true, writable: true });
+      }
+      Object.defineProperty(globalThis, "navigator", { value: happyWindow.navigator, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true, writable: true });
+
+      const { act } = await import("react");
+      const { createRoot } = await import("react-dom/client");
+      const { useCanvasKeyboard } = await import("../app/canvas-v1/hooks/useCanvasKeyboard");
+      type ClipboardEntry = import("../app/canvas-v1/hooks/useCanvasKeyboard").ClipboardEntry;
+
+      let liveState = createInitialReducerState({
+        ...createEmptyCanvas(),
+        items: [structuredClone(artboard), structuredClone(vecFrame)],
+      });
+      const clipboardRef: { current: ClipboardEntry | null } = { current: null };
+      const dispatchLive = (action: Parameters<typeof canvasReducer>[1]) => {
+        liveState = canvasReducer(liveState, action);
+        renderHarness();
+      };
+
+      const mount = happyWindow.document.createElement("div");
+      happyWindow.document.body.appendChild(mount);
+      const reactRoot = createRoot(mount as unknown as Element);
+
+      function Harness({
+        st,
+        clip,
+      }: {
+        st: typeof liveState;
+        clip: ClipboardEntry | null;
+      }) {
+        useCanvasKeyboard({
+          state: st,
+          dispatch: dispatchLive,
+          onToggleLayers: () => {},
+          onToggleInspector: () => {},
+          onFocusPrompt: () => {},
+          clipboard: clip,
+          setClipboard: (entry) => {
+            clipboardRef.current = entry;
+            renderHarness();
+          },
+        });
+        return null;
+      }
+
+      const renderHarness = () => {
+        reactRoot.render(React.createElement(Harness, { st: liveState, clip: clipboardRef.current }));
+      };
+
+      const pressMeta = (key: string) => {
+        act(() => {
+          happyWindow.window.dispatchEvent(
+            new happyWindow.KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true }),
+          );
+        });
+      };
+
+      act(() => renderHarness());
+
+      // (i) Click standalone vector (SELECT_ITEM sets activeItemId = vec.id, selectedNodeId = null) -> Cmd+C -> Cmd+V
+      act(() => dispatchLive({ type: "SELECT_ITEM", itemId: vecFrame.id }));
+      assert.equal(liveState.selection.activeItemId, vecFrame.id);
+      assert.equal(liveState.selection.selectedNodeId, null);
+      pressMeta("c");
+      assert.ok(clipboardRef.current !== null, "Cmd+C on standalone vector writes clipboard");
+      assert.equal(clipboardRef.current.node.type, "svg", "copied standalone vector unwraps to svg node");
+
+      // Pasting while vector is selected must paste onto canvas, NOT add a second child to the vector wrapper
+      pressMeta("v");
+      assert.equal(liveState.items.length, 3, "Cmd+V while vector is selected adds a new canvas item");
+      const origVecAfterPaste = liveState.items.find((i) => i.id === vecFrame.id) as FrameItem;
+      assert.equal(origVecAfterPaste.children.length, 1, "original vector frame still has 1 child");
+      assert.equal(isEditableVectorFrame(origVecAfterPaste), true, "original vector remains editable");
+      const pastedVec = liveState.items[2] as FrameItem;
+      assert.equal(isEditableVectorFrame(pastedVec), true, "pasted vector on canvas is editable");
+
+      // (ii) Cmd+X on standalone vector cuts and removes it
+      act(() => dispatchLive({ type: "SELECT_ITEM", itemId: pastedVec.id }));
+      pressMeta("x");
+      assert.equal(liveState.items.some((i) => i.id === pastedVec.id), false, "Cmd+X removes standalone vector");
+      assert.ok(clipboardRef.current !== null && clipboardRef.current.node.type === "svg");
+
+      // (iii) Drop vector into artboard -> select svg node -> Cmd+X -> deselect -> Cmd+V onto canvas
+      act(() =>
+        dispatchLive({
+          type: "REPARENT_TO_ARTBOARD",
+          itemId: vecFrame.id,
+          artboardId: artboard.id,
+          parentNodeId: "root-ab",
+          index: -1,
+          dropPos: { x: 80, y: 90 },
+        }),
+      );
+      const abAfterDrop = liveState.items.find((i) => i.id === artboard.id) as ArtboardItem;
+      const artboardSvg = (abAfterDrop.pageTree as DesignNode).children![0]!;
+      assert.equal(artboardSvg.type, "svg");
+      act(() => dispatchLive({ type: "SELECT_NODE", itemId: artboard.id, nodeId: artboardSvg.id }));
+      pressMeta("x");
+      const abAfterCut = liveState.items.find((i) => i.id === artboard.id) as ArtboardItem;
+      assert.equal((abAfterCut.pageTree as DesignNode).children?.length ?? 0, 0, "Cmd+X removes svg from artboard");
+      act(() => dispatchLive({ type: "DESELECT_ALL" }));
+      pressMeta("v");
+      const pastedFromArtboard = liveState.items.find((i) => i.kind === "frame") as FrameItem | undefined;
+      assert.ok(pastedFromArtboard, "Cmd+V onto canvas creates vector item from cut artboard svg");
+      assert.equal(pastedFromArtboard!.children.length, 1, "pasted vector is not an empty frame");
+      assert.equal(isEditableVectorFrame(pastedFromArtboard), true, "cut artboard vector pasted onto canvas is editable");
+
+      // (iv) Copy two text layers from artboard -> select standalone vector -> Cmd+V pastes BOTH layers onto canvas
+      act(() => {
+        dispatchLive({
+          type: "INSERT_SECTION",
+          itemId: artboard.id,
+          index: 0,
+          section: { id: "txt-a", type: "text", name: "Text A", style: {}, content: { text: "Alpha" } },
+        });
+        dispatchLive({
+          type: "INSERT_SECTION",
+          itemId: artboard.id,
+          index: 1,
+          section: { id: "txt-b", type: "text", name: "Text B", style: {}, content: { text: "Beta" } },
+        });
+        dispatchLive({
+          type: "SET_SELECTED_NODES",
+          itemId: artboard.id,
+          nodeIds: ["txt-a", "txt-b"],
+        });
+      });
+      pressMeta("c");
+      const itemCountBeforeMultiPaste = liveState.items.length;
+      act(() => dispatchLive({ type: "SELECT_ITEM", itemId: pastedFromArtboard!.id }));
+      pressMeta("v");
+      assert.equal(
+        liveState.items.length,
+        itemCountBeforeMultiPaste + 2,
+        "Cmd+V while vector is selected pastes all copied layers (not just the first)",
+      );
+      const vectorAfterMultiPaste = liveState.items.find((i) => i.id === pastedFromArtboard!.id) as FrameItem;
+      assert.equal(vectorAfterMultiPaste.children.length, 1, "selected vector wrapper remains untouched");
+      assert.equal(isEditableVectorFrame(vectorAfterMultiPaste), true, "selected vector remains editable");
+
+      // (v) Duplicate a vector, drop both copies into the same artboard, delete one -> the other survives
+      const dupVecSrc = structuredClone(vecFrame);
+      let dupState = createInitialReducerState({
+        ...createEmptyCanvas(),
+        items: [structuredClone(artboard), dupVecSrc],
+      });
+      dupState = canvasReducer(dupState, { type: "DUPLICATE_ITEM", itemId: dupVecSrc.id });
+      const dupVecCopy = dupState.items.find((i) => i.kind === "frame" && i.id !== dupVecSrc.id) as FrameItem;
+      assert.ok(dupVecCopy, "DUPLICATE_ITEM creates second vector frame");
+      assert.notEqual(
+        dupVecCopy.children[0]!.id,
+        dupVecSrc.children[0]!.id,
+        "duplicated vector frame gets a distinct internal child id",
+      );
+      dupState = canvasReducer(dupState, {
+        type: "REPARENT_TO_ARTBOARD",
+        itemId: dupVecSrc.id,
+        artboardId: artboard.id,
+        parentNodeId: "root-ab",
+        index: -1,
+        dropPos: { x: 40, y: 40 },
+      });
+      dupState = canvasReducer(dupState, {
+        type: "REPARENT_TO_ARTBOARD",
+        itemId: dupVecCopy.id,
+        artboardId: artboard.id,
+        parentNodeId: "root-ab",
+        index: -1,
+        dropPos: { x: 180, y: 40 },
+      });
+      const abWithBoth = dupState.items.find((i) => i.id === artboard.id) as ArtboardItem;
+      const bothChildren = (abWithBoth.pageTree as DesignNode).children ?? [];
+      assert.equal(bothChildren.length, 2, "both reparented vectors exist on the artboard");
+      assert.notEqual(bothChildren[0]!.id, bothChildren[1]!.id, "reparented vectors have distinct layer IDs");
+      dupState = canvasReducer(dupState, {
+        type: "DELETE_SECTION",
+        itemId: artboard.id,
+        nodeId: bothChildren[0]!.id,
+      });
+      const abAfterOneDelete = dupState.items.find((i) => i.id === artboard.id) as ArtboardItem;
+      const remaining = (abAfterOneDelete.pageTree as DesignNode).children ?? [];
+      assert.equal(remaining.length, 1, "deleting one reparented vector keeps its duplicate");
+      assert.equal(remaining[0]!.id, bothChildren[1]!.id);
+
+      // (vi) Pasted 200x100 SVG with 100x50 mobile override renders at 100x50 on mobile breakpoint
+      const mobileSvgFrame = designNodeToCanvasItem(
+        {
+          ...structuredClone(dropped!),
+          style: { width: 200, height: 100 },
+          responsiveOverrides: { mobile: { width: 100, height: 50 } },
+        },
+        40,
+        40,
+        1,
+      ) as FrameItem;
+      const { CanvasStoreProvider } = await import("../lib/canvas/canvas-store");
+      const { CanvasFrame } = await import("../app/canvas-v1/components/CanvasFrame");
+      const mobileState = createInitialReducerState({
+        ...createEmptyCanvas(),
+        activeBreakpoint: "mobile",
+        items: [mobileSvgFrame],
+      });
+      const mobileMount = happyWindow.document.createElement("div");
+      happyWindow.document.body.appendChild(mobileMount);
+      const mobileRoot = createRoot(mobileMount as unknown as Element);
+      act(() => {
+        mobileRoot.render(
+          React.createElement(
+            CanvasStoreProvider,
+            { state: mobileState, dispatch: () => {} },
+            React.createElement(CanvasFrame, { item: mobileSvgFrame, zoom: 1 }),
+          ),
+        );
+      });
+      const renderedWrapper = mobileMount.querySelector(`[data-canvas-item-id="${mobileSvgFrame.id}"]`) as unknown as HTMLElement | null;
+      const renderedSvgEl = mobileMount.querySelector('[data-node-type="svg"]') as unknown as HTMLElement | null;
+      assert.ok(renderedWrapper && renderedSvgEl, "mobile CanvasFrame and child SVG mounted");
+      assert.equal(renderedWrapper.style.width, "100px", "vector wrapper uses mobile override width");
+      assert.equal(renderedSvgEl.style.width, "100px", "vector child SVG uses mobile override width");
+      assert.equal(renderedSvgEl.style.height, "50px", "vector child SVG uses mobile override height");
+      act(() => mobileRoot.unmount());
+
+      // (vii) Pen editor extracts mobile-overridden vector at displayed 100x50 scale (not 200x100 desktop scale)
+      const desktopExtracted = extractVectorDocumentFromFrame(mobileSvgFrame, "desktop");
+      const mobileExtracted = extractVectorDocumentFromFrame(mobileSvgFrame, "mobile");
+      const spanX = (d: VectorDocumentData) => {
+        const xs = d.paths.flatMap((p) => p.anchors.map((a) => a.x));
+        return Math.max(...xs) - Math.min(...xs);
+      };
+      const spanY = (d: VectorDocumentData) => {
+        const ys = d.paths.flatMap((p) => p.anchors.map((a) => a.y));
+        return Math.max(...ys) - Math.min(...ys);
+      };
+      assertNear(spanX(mobileExtracted), spanX(desktopExtracted) * 0.5, 0.05, "mobile pen extraction halves X span (100 vs 200)");
+      assertNear(spanY(mobileExtracted), spanY(desktopExtracted) * 0.5, 0.05, "mobile pen extraction halves Y span (50 vs 100)");
+
+      const mobileWithOpacity: FrameItem = {
+        ...mobileSvgFrame,
+        style: { ...mobileSvgFrame.style, width: 200, height: 100 },
+        responsiveOverrides: { mobile: { width: 100, height: 50, opacity: 0.5 } },
+      };
+      const mobileSaved = updateVectorFrameItem(mobileWithOpacity, mobileExtracted, "mobile");
+      assert.ok(mobileSaved, "updateVectorFrameItem succeeds on mobile breakpoint");
+      assert.equal(mobileSaved.style?.width, undefined, "updateVectorFrameItem clears stale desktop style.width");
+      assert.equal(mobileSaved.style?.height, undefined, "updateVectorFrameItem clears stale desktop style.height");
+      assert.equal(mobileSaved.responsiveOverrides?.mobile?.width, undefined, "saving mobile pen edit clears stale mobile width");
+      assert.equal(mobileSaved.responsiveOverrides?.mobile?.height, undefined, "saving mobile pen edit clears stale mobile height");
+      assert.equal(mobileSaved.responsiveOverrides?.mobile?.opacity, 0.5, "saving mobile pen edit preserves non-size mobile overrides");
+
+      // (viii) Pasting an SVG with visual styles (e.g. opacity) lifts them to the wrapper frame so they don't compound
+      const styledSvgConverted = designNodeToCanvasItem(
+        {
+          ...structuredClone(dropped!),
+          style: { width: 200, height: 100, opacity: 0.6 },
+        },
+        40,
+        40,
+        1,
+      ) as FrameItem;
+      assert.equal(styledSvgConverted.style.opacity, 0.6, "wrapper frame inherits SVG opacity");
+      assert.equal(styledSvgConverted.children[0]!.style.opacity, undefined, "internal SVG child does not duplicate opacity");
+
+      const unifiedSrc = readFileSync(join(root, "app/canvas-v1/components/UnifiedCanvasView.tsx"), "utf8");
+      assert.ok(unifiedSrc.includes("activeBreakpoint={state.activeBreakpoint}"), "UnifiedCanvasView passes activeBreakpoint to CanvasPenOverlay");
+
+      act(() => reactRoot.unmount());
+      await happyWindow.close();
+    }
+
+    console.log(
+      "[PASS] 7-atomic-vector-canvas-interactions: atomic vector selection, drag/breakout immunity, clipboard round-trips, healing, and reparenting verified",
+    );
+  }
+
+  console.log("[proof:vector-pen] ok (7/7 checks passed)");
 }
 
-main();
+void main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

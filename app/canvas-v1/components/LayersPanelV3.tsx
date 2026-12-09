@@ -40,6 +40,7 @@ import { DesignNodeContextMenu } from "./DesignNodeContextMenu";
 import type { ArtboardItem, ReferenceItem, NoteItem, FrameItem, TextItem, CodeItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import { createMoodboardReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import { isValidSketchTarget } from "@/lib/canvas/sketch-path";
+import { isVectorFrameItem } from "@/lib/canvas/pen-path";
 import { toPng } from "html-to-image";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
 import { useLayersDragReorder, type DropTarget } from "@/app/canvas-v1/hooks/useLayersDragReorder";
@@ -1442,6 +1443,7 @@ export function LayersPanelV3({
             <Group label="Canvas" count={canvasDesignItems.length} defaultOpen>
               {canvasDesignItems.map((item) => {
                 const canvasRowSelected = selection.selectedItemIds.includes(item.id);
+                const isVectorItem = isVectorFrameItem(item);
                 return (
                   <div key={item.id}>
                     <button
@@ -1456,9 +1458,11 @@ export function LayersPanelV3({
                         canvasRowSelected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT
                       )}
                     >
-                      {item.kind === "frame"
-                        ? <IconFrameBox size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--ed-text)]" : "text-[var(--text-muted)]")} />
-                        : <IconTextSerif size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--ed-text)]" : "text-[var(--text-muted)]")} />
+                      {isVectorItem
+                        ? <IconVectorPen size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--ed-text)]" : "text-[var(--text-muted)]")} />
+                        : item.kind === "frame"
+                          ? <IconFrameBox size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--ed-text)]" : "text-[var(--text-muted)]")} />
+                          : <IconTextSerif size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--ed-text)]" : "text-[var(--text-muted)]")} />
                       }
                       <span
                         className={cn(
@@ -1468,11 +1472,11 @@ export function LayersPanelV3({
                       >
                         {item.kind === "text"
                           ? deriveLayerLabel(item.name, "text", item.content, "Text")
-                          : item.name || "Frame"}
+                          : item.name || (isVectorItem ? "Vector" : "Frame")}
                       </span>
                     </button>
-                    {/* Children tree for FrameItems */}
-                    {item.kind === "frame" && (item as FrameItem).children.length > 0 && (
+                    {/* Children tree for container FrameItems (atomic vector frames hide their internal SVG wrapper) */}
+                    {item.kind === "frame" && !isVectorItem && (item as FrameItem).children.length > 0 && (
                       <CanvasItemDesignTree
                         item={item as FrameItem}
                         components={state.components}

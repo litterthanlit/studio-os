@@ -114,7 +114,7 @@ import { isDesignNodeTree, BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { useBatchUpdate } from "@/app/canvas-v1/hooks/useBatchUpdate";
 import { normalizeLegacyEffects } from "@/lib/canvas/design-effects";
 import { listIconNames, resolveIconName } from "@/lib/canvas/icon-registry";
-import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
+import { isEditableVectorFrame, isVectorFrameItem } from "@/lib/canvas/pen-path";
 import { VectorInspectorSection } from "./VectorInspectorSection";
 import type { DesignInputState, DesignInputType } from "@/lib/canvas/design-node";
 import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
@@ -3340,8 +3340,7 @@ export function DesignNodeInspector({
     !isMultiSelect &&
       parentCanvasItem?.kind === "frame" &&
       primaryNode.id === parentCanvasItem.id &&
-      primaryNode.children?.length === 1 &&
-      primaryNode.children[0]?.type === "svg"
+      isVectorFrameItem(parentCanvasItem)
   );
   const vectorTargetSvgNode: DesignNode | null = !isMultiSelect
     ? primaryNode.type === "svg"
@@ -3635,6 +3634,7 @@ export function DesignNodeInspector({
         key={vectorTargetSvgNode.id}
         svgNode={vectorTargetSvgNode}
         vectorFrame={editableVectorFrame}
+        breakpoint={breakpoint}
         documentColors={documentColors}
         onUpdateSvgContent={handleUpdateVectorSvgContent}
         onUpdateVectorFrame={handleUpdateVectorFrame}

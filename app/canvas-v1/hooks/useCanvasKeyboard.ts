@@ -44,6 +44,7 @@ import {
   isEditableItem,
 } from "@/lib/canvas/canvas-item-conversion";
 import type { FrameItem, TextItem } from "@/lib/canvas/unified-canvas-state";
+import { isVectorFrameItem, unwrapVectorFrameToSvgNode } from "@/lib/canvas/pen-path";
 import { computeDesignPasteTarget } from "@/lib/canvas/design-paste-target";
 import { normalizeSelection, allSameParent } from "@/lib/canvas/multi-select-helpers";
 import {
@@ -494,8 +495,9 @@ export function useCanvasKeyboard({
           const activeTree = activeItem ? getNodeTree(activeItem) : null;
           if (
             activeItem &&
-            (activeItem.kind === "frame" || activeItem.kind === "text") &&
-            activeTree?.id === state.selection.selectedNodeId
+            (isVectorFrameItem(activeItem) ||
+              ((activeItem.kind === "frame" || activeItem.kind === "text") &&
+                activeTree?.id === state.selection.selectedNodeId))
           ) {
             dispatch({ type: "PUSH_HISTORY", description: "Duplicated item" });
             dispatch({ type: "DUPLICATE_ITEM", itemId: activeItem.id });
@@ -519,13 +521,24 @@ export function useCanvasKeyboard({
 
       // Cmd+C — Copy selected DesignNode subtrees (V6) + canvas-level items
       if (isMeta && (e.key === "c" || e.key === "C") && !e.shiftKey && !e.altKey) {
-        // Canvas-level item selected (no active item drilled into)
-        if (!state.selection.activeItemId && state.selection.selectedItemIds.length === 1) {
+        // Canvas-level item selected (no inner node drilled into — note SELECT_ITEM sets activeItemId for frame/text items)
+        const isCanvasRootSelected =
+          state.selection.selectedItemIds.length === 1 &&
+          state.selection.selectedNodeIds.length === 0 &&
+          !state.selection.selectedNodeId &&
+          (!state.selection.activeItemId ||
+            state.selection.activeItemId === state.selection.selectedItemIds[0]);
+        if (isCanvasRootSelected) {
           const item = state.items.find((i) => i.id === state.selection.selectedItemIds[0]);
           if (item && (item.kind === "frame" || item.kind === "text")) {
-            const node = canvasItemToDesignNode(item as FrameItem | TextItem);
+            const node =
+              item.kind === "frame" && isVectorFrameItem(item)
+                ? unwrapVectorFrameToSvgNode(item)
+                : canvasItemToDesignNode(item as FrameItem | TextItem);
+            const clonedNode = cloneDesignNode(node);
+            setMemoryDesignClip([clonedNode]);
             setClipboard?.({
-              node: cloneDesignNode(node),
+              node: clonedNode,
               source: "canvas",
               canvasX: item.x,
               canvasY: item.y,
@@ -553,7 +566,9 @@ export function useCanvasKeyboard({
           if (nodes.length > 0) {
             e.preventDefault();
             setMemoryDesignClip(nodes);
-            void navigator.clipboard.writeText(serializeDesignNodesForClipboard(nodes));
+            if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+              void navigator.clipboard.writeText(serializeDesignNodesForClipboard(nodes));
+            }
             // Also write to cross-context clipboard (single node — use first)
             setClipboard?.({
               node: cloneDesignNode(nodes[0]),
@@ -569,13 +584,24 @@ export function useCanvasKeyboard({
 
       // Cmd+X — Cut selected canvas-level item or DesignNode
       if (isMeta && (e.key === "x" || e.key === "X") && !e.shiftKey && !e.altKey) {
-        // Canvas-level item selected (no active item drilled into)
-        if (!state.selection.activeItemId && state.selection.selectedItemIds.length === 1) {
+        // Canvas-level item selected (no inner node drilled into)
+        const isCanvasRootSelected =
+          state.selection.selectedItemIds.length === 1 &&
+          state.selection.selectedNodeIds.length === 0 &&
+          !state.selection.selectedNodeId &&
+          (!state.selection.activeItemId ||
+            state.selection.activeItemId === state.selection.selectedItemIds[0]);
+        if (isCanvasRootSelected) {
           const item = state.items.find((i) => i.id === state.selection.selectedItemIds[0]);
           if (item && (item.kind === "frame" || item.kind === "text")) {
-            const node = canvasItemToDesignNode(item as FrameItem | TextItem);
+            const node =
+              item.kind === "frame" && isVectorFrameItem(item)
+                ? unwrapVectorFrameToSvgNode(item)
+                : canvasItemToDesignNode(item as FrameItem | TextItem);
+            const clonedNode = cloneDesignNode(node);
+            setMemoryDesignClip([clonedNode]);
             setClipboard?.({
-              node: cloneDesignNode(node),
+              node: clonedNode,
               source: "canvas",
               canvasX: item.x,
               canvasY: item.y,
@@ -588,7 +614,7 @@ export function useCanvasKeyboard({
           }
         }
 
-        // Node inside active artboard
+        // Node inside active artboard / container frame
         if (state.selection.activeItemId && state.selection.selectedNodeId) {
           const activeItem = getActiveItem();
           const cutTree = activeItem ? getNodeTree(activeItem) : null;
@@ -596,8 +622,10 @@ export function useCanvasKeyboard({
             const tree = cutTree;
             const node = findDesignNodeById(tree, state.selection.selectedNodeId);
             if (node) {
+              const clonedNode = cloneDesignNode(node);
+              setMemoryDesignClip([clonedNode]);
               setClipboard?.({
-                node: cloneDesignNode(node),
+                node: clonedNode,
                 source: "artboard",
                 canvasX: activeItem.x,
                 canvasY: activeItem.y,
@@ -615,14 +643,15 @@ export function useCanvasKeyboard({
       if (isMeta && (e.key === "v" || e.key === "V") && !e.shiftKey && !e.altKey) {
         const mem = getMemoryDesignClip();
         const activeItem = getActiveItem();
-        const pasteTree = activeItem ? getNodeTree(activeItem) : null;
+        const activeIsVector = Boolean(activeItem && isVectorFrameItem(activeItem));
+        const pasteTree = activeItem && !activeIsVector ? getNodeTree(activeItem) : null;
 
-        // Cross-context paste: use clipboard state if no same-session memory clip in an artboard
-        if (clipboardState && !(mem && mem.length > 0 && state.selection.activeItemId && activeItem && pasteTree)) {
+        // Cross-context paste: use clipboard state if no same-session memory clip in an editable container
+        if (clipboardState && !(mem && mem.length > 0 && state.selection.activeItemId && activeItem && !activeIsVector && pasteTree)) {
           const cloned = cloneDesignNode(clipboardState.node);
 
-          // Case 1: Active editable item — paste into its tree
-          if (state.selection.activeItemId && activeItem && isEditableItem(activeItem) && pasteTree) {
+          // Case 1: Active editable container — paste into its tree
+          if (state.selection.activeItemId && activeItem && !activeIsVector && isEditableItem(activeItem) && pasteTree) {
             const tree = pasteTree;
             const pasteTarget = computeDesignPasteTarget(tree, state.selection.selectedNodeId);
             e.preventDefault();
@@ -636,13 +665,25 @@ export function useCanvasKeyboard({
             return;
           }
 
-          // Case 2: No active item — paste onto canvas surface
-          const offsetX = (clipboardState.canvasX ?? 100) + 20;
-          const offsetY = (clipboardState.canvasY ?? 100) + 20;
-          const maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
-          const newItem = designNodeToCanvasItem(cloned, offsetX, offsetY, maxZ + 1);
-          dispatch({ type: "PUSH_HISTORY", description: "Pasted item" });
-          dispatch({ type: "ADD_ITEM", item: newItem });
+          // Case 2: No active container (canvas surface or atomic vector selected) — paste onto canvas surface
+          const nodesToPaste = mem && mem.length > 1 ? mem : [clipboardState.node];
+          const baseX = activeIsVector && activeItem ? activeItem.x : (clipboardState.canvasX ?? 100);
+          const baseY = activeIsVector && activeItem ? activeItem.y : (clipboardState.canvasY ?? 100);
+          let maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
+          dispatch({
+            type: "PUSH_HISTORY",
+            description: nodesToPaste.length === 1 ? "Pasted item" : "Pasted items",
+          });
+          for (let i = 0; i < nodesToPaste.length; i++) {
+            const clonedNode = cloneDesignNode(nodesToPaste[i]!);
+            const newItem = designNodeToCanvasItem(
+              clonedNode,
+              baseX + 20 * (i + 1),
+              baseY + 20 * (i + 1),
+              ++maxZ,
+            );
+            dispatch({ type: "ADD_ITEM", item: newItem });
+          }
           e.preventDefault();
           return;
         }
@@ -652,6 +693,7 @@ export function useCanvasKeyboard({
           mem.length > 0 &&
           state.selection.activeItemId &&
           activeItem &&
+          !activeIsVector &&
           pasteTree
         ) {
           e.preventDefault();
@@ -670,6 +712,21 @@ export function useCanvasKeyboard({
                 : pasteTarget.insertAfterId,
             parentNodeId: pasteTarget.parentNodeId,
           });
+          return;
+        }
+
+        // Memory-only fallback when an atomic vector or canvas surface is selected without clipboardState
+        if (mem && mem.length > 0 && (!state.selection.activeItemId || activeIsVector)) {
+          const baseX = activeIsVector && activeItem ? activeItem.x : 100;
+          const baseY = activeIsVector && activeItem ? activeItem.y : 100;
+          let maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
+          dispatch({ type: "PUSH_HISTORY", description: mem.length === 1 ? "Pasted item" : "Pasted items" });
+          for (let i = 0; i < mem.length; i++) {
+            const cloned = cloneDesignNode(mem[i]!);
+            const newItem = designNodeToCanvasItem(cloned, baseX + 20 * (i + 1), baseY + 20 * (i + 1), ++maxZ);
+            dispatch({ type: "ADD_ITEM", item: newItem });
+          }
+          e.preventDefault();
           return;
         }
       }

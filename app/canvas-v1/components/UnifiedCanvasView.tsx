@@ -44,7 +44,7 @@ import { CanvasSketch } from "./CanvasSketch";
 import { CanvasPenOverlay } from "./CanvasPenOverlay";
 import { CanvasSketchOverlay } from "./CanvasSketchOverlay";
 import { SketchSubBar, type SketchSwatchId } from "./SketchSubBar";
-import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
+import { isEditableVectorFrame, isVectorFrameItem } from "@/lib/canvas/pen-path";
 import { CanvasRulersOverlay, type CanvasGuide } from "./CanvasRulersOverlay";
 import { CanvasInspectOverlay } from "./CanvasInspectOverlay";
 import { InspectorPanelV3 } from "./InspectorPanelV3";
@@ -977,11 +977,11 @@ export function UnifiedCanvasView({
         const dragCenterX = newPos.x + draggedItem.width / 2;
         const dragCenterY = newPos.y + draggedItem.height / 2;
 
-        // Prefer highest-zIndex containing artboard or frame (never the dragged item itself)
+        // Prefer highest-zIndex containing artboard or container frame (never the dragged item itself or an atomic vector)
         const candidates = currentItems.filter(
           (i) =>
             i.id !== draggedItem.id &&
-            (i.kind === "artboard" || i.kind === "frame") &&
+            (i.kind === "artboard" || (i.kind === "frame" && !isVectorFrameItem(i))) &&
             dragCenterX >= i.x &&
             dragCenterX <= i.x + i.width &&
             dragCenterY >= i.y &&
@@ -1051,7 +1051,7 @@ export function UnifiedCanvasView({
           (draggedItem.kind === "frame" || draggedItem.kind === "text") &&
           targetContainer &&
           targetContainer.id !== draggedItem.id &&
-          (targetContainer.kind === "artboard" || targetContainer.kind === "frame")
+          (targetContainer.kind === "artboard" || (targetContainer.kind === "frame" && !isVectorFrameItem(targetContainer)))
         ) {
           const tree = getNodeTree(targetContainer);
           if (tree) {
@@ -2527,6 +2527,7 @@ export function UnifiedCanvasView({
           screenToCanvas={screenToCanvas}
           existingItems={items}
           editingFrame={editingVectorFrame}
+          activeBreakpoint={state.activeBreakpoint}
           commitRef={penCommitRef}
           spaceHeldRef={spaceHeldRef}
           dispatch={dispatch}

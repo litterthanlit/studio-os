@@ -4,6 +4,7 @@
  * `FrameItem` + `svg` `DesignNode` items with full round-trip fidelity.
  */
 
+import type { Breakpoint } from "./compose";
 import type { DesignNode, DesignNodeContent, SvgPrimitiveElement } from "./design-node";
 import {
   MAX_PATH_DATA_LENGTH,
@@ -661,6 +662,7 @@ export function vectorDocumentToFrameItem(
 export function updateVectorFrameItem(
   existingFrame: FrameItem,
   doc: VectorDocumentData,
+  breakpoint: Breakpoint = "desktop",
 ): Partial<FrameItem> | null {
   const compiled = compileVectorFrame(doc);
   if (!compiled) return null;
@@ -670,6 +672,11 @@ export function updateVectorFrameItem(
   const updatedSvgNode: DesignNode = existingSvg && existingSvg.type === "svg"
     ? {
         ...existingSvg,
+        style: {
+          ...stripVectorBreakoutStyle(existingSvg.style),
+          width: "fill",
+          height: "fill",
+        },
         content: {
           ...existingSvg.content,
           ...content,
@@ -683,13 +690,50 @@ export function updateVectorFrameItem(
         content,
       };
 
-  return {
+  const result: Partial<FrameItem> = {
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
     height: bounds.height,
     children: [updatedSvgNode],
   };
+
+  if (existingFrame.style.width !== undefined || existingFrame.style.height !== undefined) {
+    const nextFrameStyle = { ...existingFrame.style };
+    delete nextFrameStyle.width;
+    delete nextFrameStyle.height;
+    result.style = nextFrameStyle;
+  }
+
+  if (breakpoint !== "desktop" && existingFrame.responsiveOverrides?.[breakpoint]) {
+    const bpOverride = { ...existingFrame.responsiveOverrides[breakpoint] };
+    if (bpOverride.width !== undefined || bpOverride.height !== undefined) {
+      delete bpOverride.width;
+      delete bpOverride.height;
+      const nextOverrides = { ...existingFrame.responsiveOverrides };
+      if (Object.keys(bpOverride).length === 0) {
+        delete nextOverrides[breakpoint];
+      } else {
+        nextOverrides[breakpoint] = bpOverride;
+      }
+      result.responsiveOverrides =
+        Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined;
+    }
+  }
+
+  return result;
+}
+
+/** Strips breakout positioning fields that never belong on an atomic vector's internal SVG child. */
+export function stripVectorBreakoutStyle(style: DesignNode["style"] | undefined): DesignNode["style"] {
+  if (!style) return {};
+  const next: DesignNode["style"] = { ...style };
+  delete next.position;
+  delete next.x;
+  delete next.y;
+  delete next.zIndex;
+  delete next.constraints;
+  return next;
 }
 
 function compileVectorFrame(doc: VectorDocumentData) {
@@ -712,15 +756,90 @@ function compileVectorFrame(doc: VectorDocumentData) {
   return storedSize < CANVAS_DOCUMENT_BYTE_LIMIT ? { bounds, content } : null;
 }
 
+function hasZeroOrNoPadding(padding: DesignNode["style"]["padding"]): boolean {
+  if (!padding) return true;
+  return (
+    (padding.top ?? 0) === 0 &&
+    (padding.right ?? 0) === 0 &&
+    (padding.bottom ?? 0) === 0 &&
+    (padding.left ?? 0) === 0
+  );
+}
+
+/**
+ * Unwraps an atomic vector `FrameItem` into a standalone `svg` `DesignNode`
+ * carrying the frame's dimensions and visual style (for reparenting into an
+ * artboard/frame or copying to the design clipboard).
+ */
+export function unwrapVectorFrameToSvgNode(frame: FrameItem): DesignNode {
+  const svgChild = frame.children[0]!;
+  const restFrameStyle: DesignNode["style"] = { ...frame.style };
+  delete restFrameStyle.background;
+  delete restFrameStyle.padding;
+  delete restFrameStyle.display;
+  delete restFrameStyle.flexDirection;
+  const cloned = structuredClone(svgChild);
+  return {
+    ...cloned,
+    id: makeUid("svg"),
+    name: frame.name || svgChild.name || "Vector",
+    style: {
+      ...stripVectorBreakoutStyle(svgChild.style),
+      ...restFrameStyle,
+      width: frame.width,
+      height: frame.height,
+    },
+    ...(frame.responsiveOverrides !== undefined
+      ? { responsiveOverrides: structuredClone(frame.responsiveOverrides) }
+      : {}),
+    ...(frame.hidden !== undefined ? { hidden: structuredClone(frame.hidden) } : {}),
+  };
+}
+
+/**
+ * Checks whether a canvas item is a standalone atomic vector wrapper (`FrameItem`
+ * backed by a single editable `svg` node filling the wrapper), regardless of lock state.
+ *
+ * Container frames that merely happen to contain a single dropped/pasted SVG (positioned
+ * absolutely, explicitly sized, or inside a styled/flex/grid/padded frame) return `false`.
+ * Legacy pen vectors corrupted by the pre-fix child-breakout bug (`vec-svg-*` child with
+ * `position: "absolute"` inside a bare transparent wrapper) still return `true` so they
+ * self-heal on render and can be reopened & repaired with the Pen tool.
+ */
+export function isVectorFrameItem(item: CanvasItem | null | undefined): boolean {
+  if (!item || item.kind !== "frame" || item.children.length !== 1 ||
+      ![item.x, item.y, item.width, item.height].every(isVectorCoordinate) || item.width <= 0 || item.height <= 0) return false;
+  const frameStyle = item.style;
+  if (
+    (frameStyle.background && frameStyle.background !== "transparent") ||
+    frameStyle.gradient ||
+    frameStyle.coverImage ||
+    frameStyle.shader ||
+    (typeof frameStyle.borderWidth === "number" && frameStyle.borderWidth > 0) ||
+    frameStyle.display === "flex" ||
+    frameStyle.display === "grid" ||
+    Boolean(frameStyle.flexDirection) ||
+    !hasZeroOrNoPadding(frameStyle.padding)
+  ) {
+    return false;
+  }
+  const svg = item.children[0];
+  if (svg?.type !== "svg" || item.componentRef || svg.componentRef) return false;
+  const isNormalFillChild =
+    svg.style.position !== "absolute" &&
+    svg.style.width === "fill" &&
+    svg.style.height === "fill";
+  const isLegacyBrokenOutPenChild =
+    svg.style.position === "absolute" && svg.id.startsWith("vec-svg-");
+  if (!isNormalFillChild && !isLegacyBrokenOutPenChild) return false;
+  return readEditableVectorDocument(svg.content) !== undefined;
+}
+
 /**
  * Type guard identifying a Studio OS `FrameItem` backed by a single editable `svg` node.
  */
 export function isEditableVectorFrame(item: CanvasItem | null | undefined): item is FrameItem {
-  if (!item || item.kind !== "frame" || item.locked || item.children.length !== 1 ||
-      ![item.x, item.y, item.width, item.height].every(isVectorCoordinate) || item.width <= 0 || item.height <= 0) return false;
-  const svg = item.children[0];
-  if (svg?.type !== "svg" || item.componentRef || svg.componentRef) return false;
-  return readEditableVectorDocument(svg.content) !== undefined;
+  return Boolean(item && item.kind === "frame" && !item.locked && isVectorFrameItem(item));
 }
 
 // ─── Legacy SVG Path Parser & Extraction ─────────────────────────────────────
@@ -1081,17 +1200,41 @@ function readEditableVectorDocument(content: DesignNodeContent | undefined): Vec
   return vectorDocumentToSvgElements(doc).length === elements.length ? doc : undefined;
 }
 
+/** Resolve the displayed width/height of a vector frame for the active breakpoint. */
+export function resolveVectorFrameDisplaySize(
+  frame: FrameItem,
+  breakpoint: Breakpoint = "desktop",
+): { width: number; height: number } {
+  if (breakpoint === "desktop") {
+    return { width: frame.width, height: frame.height };
+  }
+  const bpOverride = frame.responsiveOverrides?.[breakpoint];
+  const width =
+    typeof bpOverride?.width === "number" && isVectorCoordinate(bpOverride.width) && bpOverride.width > 0
+      ? bpOverride.width
+      : frame.width;
+  const height =
+    typeof bpOverride?.height === "number" && isVectorCoordinate(bpOverride.height) && bpOverride.height > 0
+      ? bpOverride.height
+      : frame.height;
+  return { width, height };
+}
+
 /** Extract the displayed vector in canvas coordinates, including the SVG viewport's scale. */
-export function extractVectorDocumentFromFrame(frame: FrameItem): VectorDocumentData {
+export function extractVectorDocumentFromFrame(
+  frame: FrameItem,
+  breakpoint: Breakpoint = "desktop",
+): VectorDocumentData {
   const content = frame.children[0]?.type === "svg" ? frame.children[0].content : undefined;
   const doc = readEditableVectorDocument(content);
   if (!doc) return { version: 1, paths: [], guides: [] };
 
+  const { width, height } = resolveVectorFrameDisplaySize(frame, breakpoint);
   const { viewBox } = readVectorSvg(content);
   const [vx, vy, vw, vh] = viewBox.split(" ").map(Number) as [number, number, number, number];
-  const scale = Math.min(frame.width / vw, frame.height / vh);
-  const padX = (frame.width - vw * scale) * 0.5;
-  const padY = (frame.height - vh * scale) * 0.5;
+  const scale = Math.min(width / vw, height / vh);
+  const padX = (width - vw * scale) * 0.5;
+  const padY = (height - vh * scale) * 0.5;
   let local = vx !== 0 || vy !== 0 ? translateVectorDocument(doc, -vx, -vy) : doc;
   if (scale !== 1) local = scaleVectorDocument(local, scale, scale);
   return translateVectorDocument(local, frame.x + padX, frame.y + padY);

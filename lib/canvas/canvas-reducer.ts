@@ -47,6 +47,7 @@ import {
 import { cloneDesignNodeWithIdMap } from "./design-node";
 import { spansToPlainText } from "./rich-text";
 import { buildGenerationBaseline } from "./taste-edit-tracker";
+import { isVectorFrameItem, stripVectorBreakoutStyle, unwrapVectorFrameToSvgNode } from "./pen-path";
 import { screenIdForArtboard, type DesignSignal } from "@/lib/taste/preferences";
 
 /** A design signal before the reducer stamps its id and time. */
@@ -1564,8 +1565,16 @@ function canvasReducerInner(
         nextNamePatch = { name: `${baseName} ${nextNum}` };
       }
 
+      const clonedOriginal = structuredClone(original);
+      if (clonedOriginal.kind === "frame" && isVectorFrameItem(clonedOriginal) && clonedOriginal.children[0]) {
+        clonedOriginal.children[0] = {
+          ...clonedOriginal.children[0],
+          id: uid("vec-svg"),
+        };
+      }
+
       const duplicate: CanvasItem = {
-        ...structuredClone(original),
+        ...clonedOriginal,
         id: uid(original.kind),
         x: original.x + 20,
         y: original.y + 20,
@@ -2055,7 +2064,7 @@ function canvasReducerInner(
       if (!sourceItem || (sourceItem.kind !== "frame" && sourceItem.kind !== "text")) return state;
 
       const target = state.items.find((i) => i.id === artboardId);
-      if (!target || (target.kind !== "artboard" && target.kind !== "frame")) return state;
+      if (!target || (target.kind !== "artboard" && target.kind !== "frame") || isVectorFrameItem(target)) return state;
 
       // Insert node into target tree (validate tree before recording history)
       const tree = getNodeTree(target);
@@ -2081,7 +2090,9 @@ function canvasReducerInner(
 
       const effectiveX = dropPos ? dropPos.x : sourceItem.x;
       const effectiveY = dropPos ? dropPos.y : sourceItem.y;
-      const node = canvasItemToDesignNode(sourceItem as FrameItem | TextItem);
+      const node: DesignNode = sourceItem.kind === "frame" && isVectorFrameItem(sourceItem)
+        ? unwrapVectorFrameToSvgNode(sourceItem)
+        : canvasItemToDesignNode(sourceItem as FrameItem | TextItem);
 
       if (target.kind === "artboard") {
         // Recalculate position: canvas-world → artboard-local
@@ -2239,11 +2250,17 @@ function canvasReducerInner(
 
     case "UPDATE_NODE_STYLE": {
       const breakpoint = artboardBreakpoint(state.items.find((i) => i.id === action.itemId && i.kind === "artboard") as { breakpoint?: string } | undefined, getActiveBreakpoint(state));
+      const targetItem = state.items.find((i) => i.id === action.itemId);
+      let effectiveStyle = action.style;
+      if (targetItem && isVectorFrameItem(targetItem) && action.nodeId !== targetItem.id) {
+        const restStyle = stripVectorBreakoutStyle(action.style);
+        if (Object.keys(restStyle).length === 0) return state;
+        effectiveStyle = restStyle;
+      }
       const treeUpdater = <T extends TreeNode>(tree: T): T =>
-        updateNodeInTree(tree, action.nodeId, (node) => applyNodeStylePatch(node, action.style, breakpoint));
+        updateNodeInTree(tree, action.nodeId, (node) => applyNodeStylePatch(node, effectiveStyle, breakpoint));
 
       // Artboards: update only the active artboard (one artboard per site)
-      const targetItem = state.items.find((i) => i.id === action.itemId);
       if (targetItem?.kind === "artboard") {
         const nextItems = state.items.map((item) => {
           if (item.id !== action.itemId || item.kind !== "artboard") return item;
@@ -2533,6 +2550,7 @@ function canvasReducerInner(
       };
 
       const targetItem = state.items.find((i) => i.id === action.itemId);
+      if (isVectorFrameItem(targetItem)) return state;
 
       // Frame / text items: single-item insert
       if (targetItem && targetItem.kind !== "artboard") {
@@ -2598,6 +2616,7 @@ function canvasReducerInner(
       };
 
       const targetItem = state.items.find((i) => i.id === action.itemId);
+      if (targetItem && isVectorFrameItem(targetItem)) return state;
 
       // Frame / text items: single-item paste
       if (targetItem && targetItem.kind !== "artboard") {
@@ -2652,7 +2671,7 @@ function canvasReducerInner(
     case "DUPLICATE_SECTION": {
       // Resolve the source tree (works for artboards, frames, and text items)
       const dupSourceItem = state.items.find((i) => i.id === action.itemId);
-      if (!dupSourceItem) return state;
+      if (!dupSourceItem || isVectorFrameItem(dupSourceItem)) return state;
       const dupSourceTree = getNodeTree(dupSourceItem);
       if (!dupSourceTree) return state;
 
@@ -2801,6 +2820,21 @@ function canvasReducerInner(
     case "DELETE_SECTION": {
       const delSourceItem = state.items.find((i) => i.id === action.itemId);
       if (!delSourceItem) return state;
+      if (isVectorFrameItem(delSourceItem)) {
+        const historyAfterDel = pushStateHistory(state, "Deleted vector");
+        return {
+          ...state,
+          items: state.items.filter((item) => item.id !== delSourceItem.id),
+          selection: {
+            selectedItemIds: state.selection.selectedItemIds.filter((id) => id !== delSourceItem.id),
+            activeItemId: state.selection.activeItemId === delSourceItem.id ? null : state.selection.activeItemId,
+            selectedNodeId: null,
+            selectedNodeIds: [],
+          },
+          history: historyAfterDel,
+          updatedAt: now(),
+        };
+      }
       const delSourceTree = getNodeTree(delSourceItem);
       if (!delSourceTree) return state;
 
@@ -3018,6 +3052,18 @@ function canvasReducerInner(
     }
 
     case "SELECT_NODE": {
+      const targetItem = state.items.find((item) => item.id === action.itemId);
+      if (targetItem && isVectorFrameItem(targetItem)) {
+        return {
+          ...state,
+          selection: {
+            selectedItemIds: [targetItem.id],
+            activeItemId: targetItem.id,
+            selectedNodeId: null,
+            selectedNodeIds: [],
+          },
+        };
+      }
 
       return {
         ...state,
@@ -3081,6 +3127,22 @@ function canvasReducerInner(
     // ── Multi-Select ────────────────────────────────────────────────────
 
     case "TOGGLE_NODE_SELECTION": {
+      const targetItem = state.items.find((item) => item.id === action.itemId);
+      if (targetItem && isVectorFrameItem(targetItem)) {
+        const alreadySelected = state.selection.selectedItemIds.includes(targetItem.id);
+        const ids = alreadySelected
+          ? state.selection.selectedItemIds.filter((id) => id !== targetItem.id)
+          : [...state.selection.selectedItemIds, targetItem.id];
+        return {
+          ...state,
+          selection: {
+            selectedItemIds: ids,
+            activeItemId: ids.length === 1 ? ids[0]! : null,
+            selectedNodeId: null,
+            selectedNodeIds: [],
+          },
+        };
+      }
       const currentIds = state.selection.selectedNodeIds;
       const nodeId = action.nodeId;
       const isInSet = currentIds.includes(nodeId);
@@ -3136,6 +3198,18 @@ function canvasReducerInner(
           selection: {
             selectedItemIds: [],
             activeItemId: null,
+            selectedNodeId: null,
+            selectedNodeIds: [],
+          },
+        };
+      }
+      const targetItem = state.items.find((item) => item.id === action.itemId);
+      if (targetItem && isVectorFrameItem(targetItem)) {
+        return {
+          ...state,
+          selection: {
+            selectedItemIds: [targetItem.id],
+            activeItemId: targetItem.id,
             selectedNodeId: null,
             selectedNodeIds: [],
           },

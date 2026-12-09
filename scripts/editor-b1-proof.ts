@@ -1530,7 +1530,9 @@ async function main() {
     assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:!top-0"), "mobile y=0 emits !top-0 over inline top: 80px");
     assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:!w-full"), "mobile width=fill emits !w-full over inline width: 50%");
     assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:!h-[240px]"), "mobile height=240 emits !h-[240px] over inline height: 40vh");
-    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:!z-10"), "mobile zIndex=10 emits !z-10 over inline zIndex: 100");
+    assert.ok(breakoutKeepTag.includes("z-[100]"), "desktop zIndex=100 emits arbitrary Tailwind z-[100]");
+    assert.ok(!breakoutKeepTag.includes("zIndex:"), "desktop zIndex=100 does not stay inline");
+    assert.ok(breakoutKeepTag.includes("[@media(max-width:767px)]:z-10"), "mobile zIndex=10 overrides desktop z-[100]");
 
     const breakoutToFlowTag = tagForId("breakout-to-flow");
     assert.ok(breakoutToFlowTag.includes("[@media(max-width:767px)]:relative"), "mobile position=relative emits [@media(max-width:767px)]:relative");
@@ -1610,7 +1612,8 @@ async function main() {
       /top:\s*auto\s*!important/,
       /width:\s*100%\s*!important/,
       /height:\s*240px\s*!important/,
-      /z-index:\s*10\s*!important/,
+      /z-index:\s*100\b/,
+      /z-index:\s*10\b/,
       /background-color:\s*#111827\s*!important/,
       /background-color:\s*#0f172a\s*!important/i,
       /background-image:\s*none\s*!important/,
@@ -1620,6 +1623,10 @@ async function main() {
     ]) {
       assert.match(specCss, expectedCss, `Tailwind v4 compiled CSS matches ${expectedCss}`);
     }
+    assert.ok(
+      specCss.indexOf("z-index: 100") < specCss.indexOf("z-index: 10;"),
+      "Tailwind v4 emits mobile @media z-index: 10 after desktop z-index: 100",
+    );
     checks.push("5a. TSX mobile inclusive 767px media rule, breakout x/y + ![left:auto] / ![top:auto], v3+v4 leading !important specificity, quoted attrs, linked-image <a> box, and divider <hr> verified with real Tailwind v4 compiler");
 
     // 5b. Component instance root content edits, handleAcceptUpdate across all content types, Cmd+D on instance root + unselected nodeId guard, & ExportTab resolution order

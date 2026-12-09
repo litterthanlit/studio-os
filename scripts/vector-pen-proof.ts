@@ -36,6 +36,7 @@ import {
   vectorDocumentToSvgElements,
 } from "../lib/canvas/pen-path";
 import { canvasReducer, createInitialReducerState } from "../lib/canvas/canvas-reducer";
+import { designNodeToCanvasItem } from "../lib/canvas/canvas-item-conversion";
 import { sanitizeSvgElements } from "../lib/canvas/safe-svg";
 import {
   createEmptyCanvas,
@@ -118,7 +119,7 @@ function sampleClosedVectorPathArea(path: VectorPath, stepsPerSeg = 16): number 
   return Math.abs(sum) * 0.5;
 }
 
-function main() {
+async function main() {
   // 1. Analytical Geometric Intersections & Tangents
   {
     const cross = intersectLineLine(
@@ -1150,12 +1151,238 @@ function main() {
     const composeSrc = readFileSync(join(root, "app/canvas-v1/components/ComposeDocumentViewV6.tsx"), "utf8");
     assert.ok(composeSrc.includes("lineHeight: 1.2"), "BreakoutBadge defines explicit lineHeight");
 
+    // 7j. PASTE_DESIGN_NODES targeting an atomic vector frame is rejected by the reducer
+    const afterPasteIntoVec = canvasReducer(state, {
+      type: "PASTE_DESIGN_NODES",
+      itemId: vecFrame.id,
+      nodes: [{ id: "pasted-text", type: "text", name: "Pasted", style: {}, content: { text: "Hello" } }],
+    });
+    const vecAfterBlockedPaste = afterPasteIntoVec.items.find((i) => i.id === vecFrame.id) as FrameItem;
+    assert.equal(vecAfterBlockedPaste.children.length, 1, "PASTE_DESIGN_NODES must not add a second child to a vector frame");
+    assert.equal(isEditableVectorFrame(vecAfterBlockedPaste), true, "vector remains editable after blocked PASTE_DESIGN_NODES");
+
+    // 7k. Dropping a vector into an empty frame (transparent OR styled OR flex) keeps destination as a container frame
+    const emptyTransparentFrame: FrameItem = {
+      id: "frame-empty-transparent",
+      kind: "frame",
+      x: 300,
+      y: 200,
+      width: 400,
+      height: 300,
+      zIndex: 1,
+      locked: false,
+      name: "Empty Transparent",
+      style: { background: "transparent", padding: { top: 0, right: 0, bottom: 0, left: 0 } },
+      children: [],
+    };
+    const emptyFlexFrame: FrameItem = {
+      id: "frame-empty-flex",
+      kind: "frame",
+      x: 800,
+      y: 200,
+      width: 400,
+      height: 300,
+      zIndex: 1,
+      locked: false,
+      name: "Empty Flex",
+      style: { display: "flex", background: "transparent" },
+      children: [],
+    };
+    const dropState1 = canvasReducer(
+      createInitialReducerState({
+        ...createEmptyCanvas(),
+        items: [structuredClone(vecFrame), emptyTransparentFrame],
+      }),
+      {
+        type: "REPARENT_TO_ARTBOARD",
+        itemId: vecFrame.id,
+        artboardId: emptyTransparentFrame.id,
+        parentNodeId: emptyTransparentFrame.id,
+        index: -1,
+        dropPos: { x: 345, y: 260 },
+      },
+    );
+    const destTransparent = dropState1.items.find((i) => i.id === emptyTransparentFrame.id) as FrameItem;
+    assert.equal(destTransparent.children.length, 1, "dropped vector is inserted into empty transparent frame");
+    assert.equal(destTransparent.children[0]!.type, "svg");
+    assert.equal(destTransparent.children[0]!.style.x, 45, "dropped svg preserves local x");
+    assert.equal(destTransparent.children[0]!.style.y, 60, "dropped svg preserves local y");
+    assert.equal(destTransparent.children[0]!.style.width, vecFrame.width, "dropped svg preserves width");
+    assert.equal(destTransparent.children[0]!.style.height, vecFrame.height, "dropped svg preserves height");
+    assert.equal(isVectorFrameItem(destTransparent), false, "empty transparent frame receiving a dropped vector stays a container frame");
+    assert.equal(isEditableVectorFrame(destTransparent), false, "destination frame is not misclassified as an editable vector");
+
+    const dropState2 = canvasReducer(
+      createInitialReducerState({
+        ...createEmptyCanvas(),
+        items: [structuredClone(vecFrame), emptyFlexFrame],
+      }),
+      {
+        type: "REPARENT_TO_ARTBOARD",
+        itemId: vecFrame.id,
+        artboardId: emptyFlexFrame.id,
+        parentNodeId: emptyFlexFrame.id,
+        index: -1,
+        dropPos: { x: 820, y: 220 },
+      },
+    );
+    const destFlex = dropState2.items.find((i) => i.id === emptyFlexFrame.id) as FrameItem;
+    assert.equal(isVectorFrameItem(destFlex), false, "empty flex frame receiving a dropped vector stays a container frame");
+
+    // 7l. designNodeToCanvasItem wraps an svg DesignNode back into a valid editable vector FrameItem
+    const convertedBack = designNodeToCanvasItem(dropped!, 220, 180, 9);
+    assert.equal(convertedBack.kind, "frame");
+    assert.equal(convertedBack.width, vecFrame.width, "converted vector frame preserves width");
+    assert.equal(convertedBack.height, vecFrame.height, "converted vector frame preserves height");
+    assert.equal(convertedBack.children.length, 1, "converted vector frame is not empty");
+    assert.equal(convertedBack.children[0]!.type, "svg");
+    assert.equal(isVectorFrameItem(convertedBack), true, "converted svg node is recognized as atomic vector");
+    assert.equal(isEditableVectorFrame(convertedBack), true, "converted svg node is editable");
+
+    // 7m. End-to-end keyboard harness (real useCanvasKeyboard + canvasReducer) for Cmd+C/X/V on vectors
+    {
+      const { Window } = await import("happy-dom");
+      const happyWindow = new Window({ url: "http://localhost:3000/canvas-v1" });
+      const domKeys = [
+        "window",
+        "document",
+        "Node",
+        "Element",
+        "HTMLElement",
+        "HTMLInputElement",
+        "HTMLSelectElement",
+        "HTMLTextAreaElement",
+        "HTMLButtonElement",
+        "Event",
+        "CustomEvent",
+        "KeyboardEvent",
+        "MouseEvent",
+        "PointerEvent",
+        "EventTarget",
+      ] as const;
+      for (const k of domKeys) {
+        const val = k === "window" ? happyWindow : (happyWindow as unknown as Record<string, unknown>)[k];
+        if (val !== undefined) Object.defineProperty(globalThis, k, { value: val, configurable: true, writable: true });
+      }
+      Object.defineProperty(globalThis, "navigator", { value: happyWindow.navigator, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { value: true, configurable: true, writable: true });
+
+      const { act } = await import("react");
+      const { createRoot } = await import("react-dom/client");
+      const { useCanvasKeyboard } = await import("../app/canvas-v1/hooks/useCanvasKeyboard");
+      type ClipboardEntry = import("../app/canvas-v1/hooks/useCanvasKeyboard").ClipboardEntry;
+
+      let liveState = createInitialReducerState({
+        ...createEmptyCanvas(),
+        items: [structuredClone(artboard), structuredClone(vecFrame)],
+      });
+      const clipboardRef: { current: ClipboardEntry | null } = { current: null };
+      const dispatchLive = (action: Parameters<typeof canvasReducer>[1]) => {
+        liveState = canvasReducer(liveState, action);
+        renderHarness();
+      };
+
+      const mount = happyWindow.document.createElement("div");
+      happyWindow.document.body.appendChild(mount);
+      const reactRoot = createRoot(mount as unknown as Element);
+
+      function Harness({
+        st,
+        clip,
+      }: {
+        st: typeof liveState;
+        clip: ClipboardEntry | null;
+      }) {
+        useCanvasKeyboard({
+          state: st,
+          dispatch: dispatchLive,
+          onToggleLayers: () => {},
+          onToggleInspector: () => {},
+          onFocusPrompt: () => {},
+          clipboard: clip,
+          setClipboard: (entry) => {
+            clipboardRef.current = entry;
+            renderHarness();
+          },
+        });
+        return null;
+      }
+
+      const renderHarness = () => {
+        reactRoot.render(React.createElement(Harness, { st: liveState, clip: clipboardRef.current }));
+      };
+
+      const pressMeta = (key: string) => {
+        act(() => {
+          happyWindow.window.dispatchEvent(
+            new happyWindow.KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true }),
+          );
+        });
+      };
+
+      act(() => renderHarness());
+
+      // (i) Click standalone vector (SELECT_ITEM sets activeItemId = vec.id, selectedNodeId = null) -> Cmd+C -> Cmd+V
+      act(() => dispatchLive({ type: "SELECT_ITEM", itemId: vecFrame.id }));
+      assert.equal(liveState.selection.activeItemId, vecFrame.id);
+      assert.equal(liveState.selection.selectedNodeId, null);
+      pressMeta("c");
+      assert.ok(clipboardRef.current !== null, "Cmd+C on standalone vector writes clipboard");
+      assert.equal(clipboardRef.current.node.type, "svg", "copied standalone vector unwraps to svg node");
+
+      // Pasting while vector is selected must paste onto canvas, NOT add a second child to the vector wrapper
+      pressMeta("v");
+      assert.equal(liveState.items.length, 3, "Cmd+V while vector is selected adds a new canvas item");
+      const origVecAfterPaste = liveState.items.find((i) => i.id === vecFrame.id) as FrameItem;
+      assert.equal(origVecAfterPaste.children.length, 1, "original vector frame still has 1 child");
+      assert.equal(isEditableVectorFrame(origVecAfterPaste), true, "original vector remains editable");
+      const pastedVec = liveState.items[2] as FrameItem;
+      assert.equal(isEditableVectorFrame(pastedVec), true, "pasted vector on canvas is editable");
+
+      // (ii) Cmd+X on standalone vector cuts and removes it
+      act(() => dispatchLive({ type: "SELECT_ITEM", itemId: pastedVec.id }));
+      pressMeta("x");
+      assert.equal(liveState.items.some((i) => i.id === pastedVec.id), false, "Cmd+X removes standalone vector");
+      assert.ok(clipboardRef.current !== null && clipboardRef.current.node.type === "svg");
+
+      // (iii) Drop vector into artboard -> select svg node -> Cmd+X -> deselect -> Cmd+V onto canvas
+      act(() =>
+        dispatchLive({
+          type: "REPARENT_TO_ARTBOARD",
+          itemId: vecFrame.id,
+          artboardId: artboard.id,
+          parentNodeId: "root-ab",
+          index: -1,
+          dropPos: { x: 80, y: 90 },
+        }),
+      );
+      const abAfterDrop = liveState.items.find((i) => i.id === artboard.id) as ArtboardItem;
+      const artboardSvg = (abAfterDrop.pageTree as DesignNode).children![0]!;
+      assert.equal(artboardSvg.type, "svg");
+      act(() => dispatchLive({ type: "SELECT_NODE", itemId: artboard.id, nodeId: artboardSvg.id }));
+      pressMeta("x");
+      const abAfterCut = liveState.items.find((i) => i.id === artboard.id) as ArtboardItem;
+      assert.equal((abAfterCut.pageTree as DesignNode).children?.length ?? 0, 0, "Cmd+X removes svg from artboard");
+      act(() => dispatchLive({ type: "DESELECT_ALL" }));
+      pressMeta("v");
+      const pastedFromArtboard = liveState.items.find((i) => i.kind === "frame") as FrameItem | undefined;
+      assert.ok(pastedFromArtboard, "Cmd+V onto canvas creates vector item from cut artboard svg");
+      assert.equal(pastedFromArtboard!.children.length, 1, "pasted vector is not an empty frame");
+      assert.equal(isEditableVectorFrame(pastedFromArtboard), true, "cut artboard vector pasted onto canvas is editable");
+
+      act(() => reactRoot.unmount());
+      await happyWindow.close();
+    }
+
     console.log(
-      "[PASS] 7-atomic-vector-canvas-interactions: atomic vector selection, drag/breakout immunity, healing, and reparenting verified",
+      "[PASS] 7-atomic-vector-canvas-interactions: atomic vector selection, drag/breakout immunity, clipboard round-trips, healing, and reparenting verified",
     );
   }
 
   console.log("[proof:vector-pen] ok (7/7 checks passed)");
 }
 
-main();
+void main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

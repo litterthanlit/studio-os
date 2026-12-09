@@ -71,6 +71,50 @@ export function designNodeToCanvasItem(
     };
   }
 
+  if (node.type === "svg") {
+    let width = typeof node.style.width === "number" && node.style.width > 0 ? node.style.width : 0;
+    let height = typeof node.style.height === "number" && node.style.height > 0 ? node.style.height : 0;
+    if ((width <= 0 || height <= 0) && typeof node.content?.svgViewBox === "string") {
+      const parts = node.content.svgViewBox.trim().split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && parts.every(Number.isFinite)) {
+        if (width <= 0 && parts[2]! > 0) width = parts[2]!;
+        if (height <= 0 && parts[3]! > 0) height = parts[3]!;
+      }
+    }
+    if (width <= 0) width = 240;
+    if (height <= 0) height = 100;
+
+    const childStyle: DesignNode["style"] = { ...node.style };
+    delete childStyle.position;
+    delete childStyle.x;
+    delete childStyle.y;
+    delete childStyle.zIndex;
+    delete childStyle.constraints;
+    childStyle.width = "fill";
+    childStyle.height = "fill";
+
+    const svgChild: DesignNode = {
+      ...node,
+      id: `${node.id}-svg`,
+      style: childStyle,
+    };
+
+    return {
+      ...base,
+      width,
+      height,
+      kind: "frame" as const,
+      name: node.name || "Vector",
+      style: {
+        background: "transparent",
+        padding: { top: 0, right: 0, bottom: 0, left: 0 },
+      },
+      children: [svgChild],
+      responsiveOverrides: node.responsiveOverrides,
+      hidden: node.hidden,
+    };
+  }
+
   return {
     ...base,
     kind: "frame" as const,

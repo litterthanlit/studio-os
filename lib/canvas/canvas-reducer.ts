@@ -47,7 +47,7 @@ import {
 import { cloneDesignNodeWithIdMap } from "./design-node";
 import { spansToPlainText } from "./rich-text";
 import { buildGenerationBaseline } from "./taste-edit-tracker";
-import { isVectorFrameItem, stripVectorBreakoutStyle } from "./pen-path";
+import { isVectorFrameItem, stripVectorBreakoutStyle, unwrapVectorFrameToSvgNode } from "./pen-path";
 import { screenIdForArtboard, type DesignSignal } from "@/lib/taste/preferences";
 
 /** A design signal before the reducer stamps its id and time. */
@@ -2083,24 +2083,7 @@ function canvasReducerInner(
       const effectiveX = dropPos ? dropPos.x : sourceItem.x;
       const effectiveY = dropPos ? dropPos.y : sourceItem.y;
       const node: DesignNode = sourceItem.kind === "frame" && isVectorFrameItem(sourceItem)
-        ? (() => {
-            const svgChild = sourceItem.children[0]!;
-            const restFrameStyle: DesignNodeStyle = { ...sourceItem.style };
-            delete restFrameStyle.background;
-            delete restFrameStyle.padding;
-            delete restFrameStyle.display;
-            delete restFrameStyle.flexDirection;
-            return {
-              ...structuredClone(svgChild),
-              name: sourceItem.name || svgChild.name || "Vector",
-              style: {
-                ...stripVectorBreakoutStyle(svgChild.style),
-                ...restFrameStyle,
-                width: sourceItem.width,
-                height: sourceItem.height,
-              },
-            };
-          })()
+        ? unwrapVectorFrameToSvgNode(sourceItem)
         : canvasItemToDesignNode(sourceItem as FrameItem | TextItem);
 
       if (target.kind === "artboard") {
@@ -2625,6 +2608,7 @@ function canvasReducerInner(
       };
 
       const targetItem = state.items.find((i) => i.id === action.itemId);
+      if (targetItem && isVectorFrameItem(targetItem)) return state;
 
       // Frame / text items: single-item paste
       if (targetItem && targetItem.kind !== "artboard") {

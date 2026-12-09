@@ -729,15 +729,68 @@ function compileVectorFrame(doc: VectorDocumentData) {
   return storedSize < CANVAS_DOCUMENT_BYTE_LIMIT ? { bounds, content } : null;
 }
 
+function hasZeroOrNoPadding(padding: DesignNode["style"]["padding"]): boolean {
+  if (!padding) return true;
+  return (
+    (padding.top ?? 0) === 0 &&
+    (padding.right ?? 0) === 0 &&
+    (padding.bottom ?? 0) === 0 &&
+    (padding.left ?? 0) === 0
+  );
+}
+
+/**
+ * Unwraps an atomic vector `FrameItem` into a standalone `svg` `DesignNode`
+ * carrying the frame's dimensions and visual style (for reparenting into an
+ * artboard/frame or copying to the design clipboard).
+ */
+export function unwrapVectorFrameToSvgNode(frame: FrameItem): DesignNode {
+  const svgChild = frame.children[0]!;
+  const restFrameStyle: DesignNode["style"] = { ...frame.style };
+  delete restFrameStyle.background;
+  delete restFrameStyle.padding;
+  delete restFrameStyle.display;
+  delete restFrameStyle.flexDirection;
+  return {
+    ...structuredClone(svgChild),
+    name: frame.name || svgChild.name || "Vector",
+    style: {
+      ...stripVectorBreakoutStyle(svgChild.style),
+      ...restFrameStyle,
+      width: frame.width,
+      height: frame.height,
+    },
+  };
+}
+
 /**
  * Checks whether a canvas item is a standalone atomic vector wrapper (`FrameItem`
- * backed by a single editable `svg` node), regardless of lock state.
+ * backed by a single editable `svg` node filling the wrapper), regardless of lock state.
+ *
+ * Container frames that merely happen to contain a single dropped/pasted SVG (positioned
+ * absolutely, explicitly sized, or inside a styled/flex/grid/padded frame) return `false`.
  */
 export function isVectorFrameItem(item: CanvasItem | null | undefined): boolean {
   if (!item || item.kind !== "frame" || item.children.length !== 1 ||
       ![item.x, item.y, item.width, item.height].every(isVectorCoordinate) || item.width <= 0 || item.height <= 0) return false;
+  const frameStyle = item.style;
+  if (
+    (frameStyle.background && frameStyle.background !== "transparent") ||
+    frameStyle.gradient ||
+    frameStyle.coverImage ||
+    frameStyle.shader ||
+    (typeof frameStyle.borderWidth === "number" && frameStyle.borderWidth > 0) ||
+    frameStyle.display === "flex" ||
+    frameStyle.display === "grid" ||
+    Boolean(frameStyle.flexDirection) ||
+    !hasZeroOrNoPadding(frameStyle.padding)
+  ) {
+    return false;
+  }
   const svg = item.children[0];
   if (svg?.type !== "svg" || item.componentRef || svg.componentRef) return false;
+  if (svg.style.position === "absolute") return false;
+  if (svg.style.width !== "fill" || svg.style.height !== "fill") return false;
   return readEditableVectorDocument(svg.content) !== undefined;
 }
 

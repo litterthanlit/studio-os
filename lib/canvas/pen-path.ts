@@ -751,8 +751,13 @@ export function unwrapVectorFrameToSvgNode(frame: FrameItem): DesignNode {
   delete restFrameStyle.padding;
   delete restFrameStyle.display;
   delete restFrameStyle.flexDirection;
+  const cloned = structuredClone(svgChild);
+  const unwrappedId = cloned.id.startsWith("vec-svg-")
+    ? `svg-${cloned.id.slice("vec-svg-".length)}`
+    : cloned.id;
   return {
-    ...structuredClone(svgChild),
+    ...cloned,
+    id: unwrappedId,
     name: frame.name || svgChild.name || "Vector",
     style: {
       ...stripVectorBreakoutStyle(svgChild.style),
@@ -760,6 +765,10 @@ export function unwrapVectorFrameToSvgNode(frame: FrameItem): DesignNode {
       width: frame.width,
       height: frame.height,
     },
+    ...(frame.responsiveOverrides !== undefined
+      ? { responsiveOverrides: structuredClone(frame.responsiveOverrides) }
+      : {}),
+    ...(frame.hidden !== undefined ? { hidden: structuredClone(frame.hidden) } : {}),
   };
 }
 
@@ -769,6 +778,9 @@ export function unwrapVectorFrameToSvgNode(frame: FrameItem): DesignNode {
  *
  * Container frames that merely happen to contain a single dropped/pasted SVG (positioned
  * absolutely, explicitly sized, or inside a styled/flex/grid/padded frame) return `false`.
+ * Legacy pen vectors corrupted by the pre-fix child-breakout bug (`vec-svg-*` child with
+ * `position: "absolute"` inside a bare transparent wrapper) still return `true` so they
+ * self-heal on render and can be reopened & repaired with the Pen tool.
  */
 export function isVectorFrameItem(item: CanvasItem | null | undefined): boolean {
   if (!item || item.kind !== "frame" || item.children.length !== 1 ||
@@ -789,8 +801,13 @@ export function isVectorFrameItem(item: CanvasItem | null | undefined): boolean 
   }
   const svg = item.children[0];
   if (svg?.type !== "svg" || item.componentRef || svg.componentRef) return false;
-  if (svg.style.position === "absolute") return false;
-  if (svg.style.width !== "fill" || svg.style.height !== "fill") return false;
+  const isNormalFillChild =
+    svg.style.position !== "absolute" &&
+    svg.style.width === "fill" &&
+    svg.style.height === "fill";
+  const isLegacyBrokenOutPenChild =
+    svg.style.position === "absolute" && svg.id.startsWith("vec-svg-");
+  if (!isNormalFillChild && !isLegacyBrokenOutPenChild) return false;
   return readEditableVectorDocument(svg.content) !== undefined;
 }
 

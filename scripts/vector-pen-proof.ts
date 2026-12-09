@@ -1134,9 +1134,11 @@ async function main() {
     const deletedState = canvasReducer(state, { type: "DELETE_SECTION", itemId: vecFrame.id, nodeId: svgChildId });
     assert.equal(deletedState.items.some((i) => i.id === vecFrame.id), false, "DELETE_SECTION deletes atomic vector item");
 
-    // 7h. updateVectorFrameItem heals a legacy broken-out child SVG back to fill/fill without position: absolute
+    // 7h. Legacy broken-out vector frame is still recognized as editable and healed by updateVectorFrameItem
     const corruptedFrame: FrameItem = structuredClone(vecFrame);
     corruptedFrame.children[0]!.style = { position: "absolute", x: 75, y: 40, width: 200, height: 150, zIndex: 1 };
+    assert.equal(isVectorFrameItem(corruptedFrame), true, "legacy broken-out pen vector is still recognized as atomic vector");
+    assert.equal(isEditableVectorFrame(corruptedFrame), true, "legacy broken-out pen vector can be reopened with the pen");
     const healed = updateVectorFrameItem(corruptedFrame, extractVectorDocumentFromFrame(corruptedFrame));
     assert.ok(healed, "updateVectorFrameItem succeeds on legacy broken-out vector frame");
     assert.equal(healed.children?.[0]?.style.position, undefined, "healed vector child strips position: absolute");
@@ -1369,6 +1371,39 @@ async function main() {
       assert.ok(pastedFromArtboard, "Cmd+V onto canvas creates vector item from cut artboard svg");
       assert.equal(pastedFromArtboard!.children.length, 1, "pasted vector is not an empty frame");
       assert.equal(isEditableVectorFrame(pastedFromArtboard), true, "cut artboard vector pasted onto canvas is editable");
+
+      // (iv) Copy two text layers from artboard -> select standalone vector -> Cmd+V pastes BOTH layers onto canvas
+      act(() => {
+        dispatchLive({
+          type: "INSERT_SECTION",
+          itemId: artboard.id,
+          index: 0,
+          section: { id: "txt-a", type: "text", name: "Text A", style: {}, content: { text: "Alpha" } },
+        });
+        dispatchLive({
+          type: "INSERT_SECTION",
+          itemId: artboard.id,
+          index: 1,
+          section: { id: "txt-b", type: "text", name: "Text B", style: {}, content: { text: "Beta" } },
+        });
+        dispatchLive({
+          type: "SET_SELECTED_NODES",
+          itemId: artboard.id,
+          nodeIds: ["txt-a", "txt-b"],
+        });
+      });
+      pressMeta("c");
+      const itemCountBeforeMultiPaste = liveState.items.length;
+      act(() => dispatchLive({ type: "SELECT_ITEM", itemId: pastedFromArtboard!.id }));
+      pressMeta("v");
+      assert.equal(
+        liveState.items.length,
+        itemCountBeforeMultiPaste + 2,
+        "Cmd+V while vector is selected pastes all copied layers (not just the first)",
+      );
+      const vectorAfterMultiPaste = liveState.items.find((i) => i.id === pastedFromArtboard!.id) as FrameItem;
+      assert.equal(vectorAfterMultiPaste.children.length, 1, "selected vector wrapper remains untouched");
+      assert.equal(isEditableVectorFrame(vectorAfterMultiPaste), true, "selected vector remains editable");
 
       act(() => reactRoot.unmount());
       await happyWindow.close();

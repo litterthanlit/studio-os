@@ -666,12 +666,24 @@ export function useCanvasKeyboard({
           }
 
           // Case 2: No active container (canvas surface or atomic vector selected) — paste onto canvas surface
-          const offsetX = (activeIsVector && activeItem ? activeItem.x : (clipboardState.canvasX ?? 100)) + 20;
-          const offsetY = (activeIsVector && activeItem ? activeItem.y : (clipboardState.canvasY ?? 100)) + 20;
-          const maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
-          const newItem = designNodeToCanvasItem(cloned, offsetX, offsetY, maxZ + 1);
-          dispatch({ type: "PUSH_HISTORY", description: "Pasted item" });
-          dispatch({ type: "ADD_ITEM", item: newItem });
+          const nodesToPaste = mem && mem.length > 1 ? mem : [clipboardState.node];
+          const baseX = activeIsVector && activeItem ? activeItem.x : (clipboardState.canvasX ?? 100);
+          const baseY = activeIsVector && activeItem ? activeItem.y : (clipboardState.canvasY ?? 100);
+          let maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
+          dispatch({
+            type: "PUSH_HISTORY",
+            description: nodesToPaste.length === 1 ? "Pasted item" : "Pasted items",
+          });
+          for (let i = 0; i < nodesToPaste.length; i++) {
+            const clonedNode = cloneDesignNode(nodesToPaste[i]!);
+            const newItem = designNodeToCanvasItem(
+              clonedNode,
+              baseX + 20 * (i + 1),
+              baseY + 20 * (i + 1),
+              ++maxZ,
+            );
+            dispatch({ type: "ADD_ITEM", item: newItem });
+          }
           e.preventDefault();
           return;
         }

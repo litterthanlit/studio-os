@@ -98,6 +98,8 @@ export function designNodeToCanvasItem(
       id: `${node.id}-svg`,
       style: childStyle,
     };
+    delete svgChild.responsiveOverrides;
+    delete svgChild.hidden;
 
     return {
       ...base,

@@ -6,11 +6,17 @@ import {
   authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import { extractReferenceUrls } from "@/lib/agent/canvas-agent-ops";
+import { MAX_MCP_REFERENCES } from "@/lib/agent/agent-references";
+import { sanitizeVisionReferenceUrls } from "@/lib/agent/vision-reference-urls";
 import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
 import { buildDesignContract } from "@/lib/canvas/agent-design-contract";
 import { scoreDesignBenchmarkFidelity } from "@/lib/canvas/design-taste-evaluator";
 import { createVisualReviewFromBenchmarkScore } from "@/lib/agent/visual-review-from-score";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
+import { resolveTree } from "@/lib/canvas/component-resolver";
+import { sanitizeTreeStyles } from "@/lib/canvas/design-tree-validator";
+import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
+import type { ArtboardItem } from "@/lib/canvas/unified-canvas-state";
 import type { TasteProfile } from "@/types/taste-profile";
 import {
   agentRateLimitSubject,
@@ -19,7 +25,7 @@ import {
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { hasModelKeyFor, modelFor } from "@/lib/ai/model-router";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
-import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
+import { BREAKPOINT_WIDTHS, isDesignNodeTree, MOBILE_MEDIA_MAX_WIDTH } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { reviewImplementation, screenshotSizeError } from "@/lib/verify/impl-review";
 import { keepAliveJson } from "@/lib/http/keep-alive-json";
@@ -111,14 +117,27 @@ export async function POST(req: NextRequest) {
     const canvasState = doc?.state
       ? normalizeRemoteCanvasState(doc.state)
       : normalizeRemoteCanvasState(null);
-    const referenceUrls = extractReferenceUrls(canvasState);
-    const artboard = canvasState.items.find((item) => item.id === artboardId && item.kind === "artboard");
+    const artboard = canvasState.items.find(
+      (item): item is ArtboardItem => item.id === artboardId && item.kind === "artboard",
+    );
     const approvedTree = artboard ? getNodeTree(artboard) : null;
     if (!artboard || !approvedTree || !isDesignNodeTree(approvedTree)) {
       return NextResponse.json({ error: "Artboard not found or not a DesignNode artboard" }, { status: 404 });
     }
-    const width = Math.round(
-      Math.min(2560, Math.max(320, viewportWidth ?? BREAKPOINT_WIDTHS[(artboard as { breakpoint?: "desktop" | "mobile" }).breakpoint ?? "desktop"])),
+    const requestedWidth =
+      typeof viewportWidth === "number" && Number.isFinite(viewportWidth)
+        ? viewportWidth
+        : BREAKPOINT_WIDTHS[artboard.breakpoint ?? "desktop"];
+    const width = Math.round(Math.min(2560, Math.max(320, requestedWidth)));
+    const effectiveBreakpoint =
+      artboard.breakpoint === "mobile" || width <= MOBILE_MEDIA_MAX_WIDTH
+        ? "mobile"
+        : "desktop";
+    const resolvedApprovedTree = sanitizeTreeStyles(
+      resolveBreakpointTree(
+        resolveTree(approvedTree as DesignNode, canvasState.components ?? []),
+        effectiveBreakpoint,
+      ),
     );
     const sizeError = await screenshotSizeError(screenshotDataUrl, width);
     if (sizeError) return NextResponse.json({ error: sizeError }, { status: 400 });
@@ -142,18 +161,24 @@ export async function POST(req: NextRequest) {
     return keepAliveJson(async () => {
       streamOwnsSlot = true;
       try {
+        const { urls: referenceUrls } = await sanitizeVisionReferenceUrls(
+          extractReferenceUrls(canvasState),
+          { maxCount: MAX_MCP_REFERENCES },
+        );
         const implementationReview = await reviewImplementation({
-          approvedTree: approvedTree as DesignNode,
+          approvedTree: resolvedApprovedTree,
+          components: canvasState.components,
+          variableStore: canvasState.variables,
           screenshot: screenshotDataUrl,
           viewportWidth: width,
           expectedArtboardHash,
-          references: referenceUrls.slice(0, 4).map((url, index) => ({ url, label: `Reference ${index + 1}` })),
+          references: referenceUrls.map((url, index) => ({ url, label: `Reference ${index + 1}` })),
           generatorModel: modelFor("generate"),
           judge: hasModelKeyFor("pairwiseJudge") ? undefined : null,
         });
 
         // Legacy taste score: only when the project has references and a taste profile.
-        const design = referenceUrls.length > 0 && hasModelKeyFor("judgeRealtime")
+        const design = referenceUrls.length > 0 && hasModelKeyFor("judge")
           ? await resolveAgentDesignState({ auth: agentConvexAuthFromResult(auth), projectId: auth.projectId!, tasteProfile })
           : null;
         const resolvedTaste = design?.tasteProfile ?? null;

@@ -14,11 +14,19 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import sharp from "sharp";
-import type { DesignNode } from "../lib/canvas/design-node";
+import { MAX_MCP_REFERENCES } from "../lib/agent/agent-references";
+import { extractReferenceUrls } from "../lib/agent/canvas-agent-ops";
+import { sanitizeVisionReferenceUrls } from "../lib/agent/vision-reference-urls";
+import { hasModelKeyFor } from "../lib/ai/model-router";
+import { walkDesignTree, type ComponentMaster, type DesignNode } from "../lib/canvas/design-node";
+import type { DesignVariableStore } from "../lib/canvas/design-variables";
+import { createEmptyCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
 import { designTreeHash, renderDesignTree } from "../lib/render/render";
+import { API_LIMITS } from "../lib/security/api-guard";
 import { MAX_SCREENSHOT_PIXELS, reviewImplementation, screenshotSizeError } from "../lib/verify/impl-review";
 import type { JudgeVerdict } from "../lib/verify/judge";
 
@@ -95,8 +103,327 @@ async function oversizedScreenshots() {
   console.log(`[proof] 5. screenshots over ${MAX_SCREENSHOT_PIXELS.toLocaleString("en-US")} pixels (20000x20000 header, 40x40000 scaled to 1200 wide) are rejected before decoding; garbage is rejected`);
 }
 
+async function componentRefAndVariableStoreRegression() {
+  const master: ComponentMaster = {
+    id: "master-cta-card",
+    name: "CTA Card",
+    category: "cards",
+    source: "user",
+    version: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    tree: {
+      id: "card-root",
+      type: "frame",
+      name: "Card",
+      style: { display: "flex", flexDirection: "column", padding: pad(16), background: "#FFFFFF" },
+      children: [
+        {
+          id: "cta-btn",
+          type: "button",
+          name: "Action",
+          style: {
+            background: "#1A1A1A",
+            foreground: "#FFFFFF",
+            tokenBindings: { background: "var-brand" },
+          },
+          content: { text: "Default CTA" },
+        },
+      ],
+    },
+  };
+
+  const treeWithInstance: DesignNode = {
+    id: "page-with-comp",
+    type: "frame",
+    name: "Page",
+    style: { display: "flex", flexDirection: "column", width: 200, background: "#F4F1EA" },
+    children: [
+      {
+        id: "inst-hero-cta",
+        type: "frame",
+        name: "Hero CTA Instance",
+        style: {},
+        componentRef: {
+          masterId: "master-cta-card",
+          masterVersion: 1,
+          overrides: {
+            "cta-btn": { content: { text: "Book a demo" } },
+          },
+        },
+      },
+    ],
+  };
+
+  const makeStore = (accentHex: string): DesignVariableStore => ({
+    activeModeId: "mode-light",
+    modes: [{ id: "mode-light", name: "Light" }],
+    variables: [
+      {
+        id: "var-brand",
+        name: "Brand Accent",
+        cssVar: "--brand-accent",
+        type: "color",
+        scope: "color",
+        values: { "mode-light": accentHex },
+      },
+    ],
+  });
+
+  const tinyPng = await sharp({
+    create: { width: 200, height: 100, channels: 3, background: "#F4F1EA" },
+  })
+    .png()
+    .toBuffer();
+  const tinyPngUrl = `data:image/png;base64,${tinyPng.toString("base64")}`;
+
+  let capturedTree: DesignNode | null = null;
+  let capturedVars: DesignVariableStore | null | undefined;
+  const mockRender = async (
+    tree: DesignNode,
+    _width: number,
+    options?: { variableStore?: DesignVariableStore | null },
+  ) => {
+    capturedTree = tree;
+    capturedVars = options?.variableStore;
+    return {
+      png: tinyPngUrl,
+      nodes: {
+        "inst-hero-cta::cta-btn": {
+          id: "inst-hero-cta::cta-btn",
+          type: "button" as const,
+          box: { x: 10, y: 10, width: 120, height: 40 },
+          overflowX: 0,
+          overflowY: 0,
+          color: "rgb(255, 255, 255)",
+          backgroundColor: "rgb(17, 68, 170)",
+          overImage: false,
+          fontSize: 16,
+          fontWeight: 600,
+          textLength: 11,
+        },
+      },
+    };
+  };
+
+  const first = await reviewImplementation({
+    approvedTree: treeWithInstance,
+    components: [master],
+    variableStore: makeStore("#1144AA"),
+    screenshot: tinyPngUrl,
+    viewportWidth: 200,
+    generatorModel: "anthropic/claude-sonnet-4-6",
+    render: mockRender,
+    judge: null,
+  });
+
+  assert.ok(capturedTree, "render received resolved tree");
+  let sawUnresolvedRef = false;
+  let resolvedButtonText: string | undefined;
+  walkDesignTree(capturedTree!, (node) => {
+    if (node.componentRef) sawUnresolvedRef = true;
+    if (node.id === "inst-hero-cta::cta-btn") resolvedButtonText = node.content?.text;
+  });
+  assert.equal(sawUnresolvedRef, false, "all componentRef instances must be resolved before rendering");
+  assert.equal(resolvedButtonText, "Book a demo", "instance overrides must apply when resolving componentRef");
+  assert.equal(
+    capturedVars?.variables[0]?.values["mode-light"],
+    "#1144AA",
+    "variableStore must be forwarded to renderDesignTree",
+  );
+  assert.deepEqual(
+    first.controls.map((c) => [c.nodeId, c.label, c.present]),
+    [["inst-hero-cta::cta-btn", "Book a demo", true]],
+    "approvedControls must track controls inside resolved component instances",
+  );
+
+  const second = await reviewImplementation({
+    approvedTree: treeWithInstance,
+    components: [master],
+    variableStore: makeStore("#CC2233"),
+    expectedArtboardHash: first.approvedHash,
+    screenshot: tinyPngUrl,
+    viewportWidth: 200,
+    generatorModel: "anthropic/claude-sonnet-4-6",
+    render: mockRender,
+    judge: null,
+  });
+  assert.notEqual(second.approvedHash, first.approvedHash, "approvedHash changes when variableStore values change");
+  assert.equal(second.stale, true, "variable store changes mark prior expectedArtboardHash as stale");
+
+  const reviewRouteSrc = readFileSync(
+    path.join(process.cwd(), "app/api/agent/review-implementation/route.ts"),
+    "utf8",
+  );
+  assert.match(reviewRouteSrc, /resolveTree\(/, "review-implementation route resolves componentRef instances");
+  assert.match(reviewRouteSrc, /variableStore:\s*canvasState\.variables/, "review-implementation route passes canvasState.variables");
+  console.log("[proof] 6. review-implementation resolves componentRef instances, tracks component controls, and forwards variableStore");
+}
+
+function modelKeyGateRegression() {
+  const evaluatorSrc = readFileSync(
+    path.join(process.cwd(), "lib/canvas/design-taste-evaluator.ts"),
+    "utf8",
+  );
+  const benchmarkBlock = evaluatorSrc.slice(evaluatorSrc.indexOf("export async function scoreDesignBenchmarkFidelity"));
+  assert.match(benchmarkBlock, /modelFor\("judge"\)/, "scoreDesignBenchmarkFidelity invokes modelFor('judge')");
+
+  const reviewRouteSrc = readFileSync(
+    path.join(process.cwd(), "app/api/agent/review-implementation/route.ts"),
+    "utf8",
+  );
+  assert.match(reviewRouteSrc, /hasModelKeyFor\("judge"\)/, "review-implementation gates benchmark scoring on judge");
+  assert.doesNotMatch(reviewRouteSrc, /hasModelKeyFor\("judgeRealtime"\)/, "review-implementation must not gate on judgeRealtime");
+
+  const visualRouteSrc = readFileSync(
+    path.join(process.cwd(), "app/api/agent/visual-review/route.ts"),
+    "utf8",
+  );
+  assert.match(visualRouteSrc, /hasModelKeyFor\("judge"\)/, "visual-review gates benchmark scoring on judge");
+  assert.doesNotMatch(visualRouteSrc, /hasModelKeyFor\("judgeRealtime"\)/, "visual-review must not gate on judgeRealtime");
+
+  // Verify judge vs judgeRealtime key resolution diverges properly when routes point to different providers.
+  const keys = [
+    "MODEL_ROUTE_JUDGE",
+    "MODEL_ROUTE_JUDGE_REALTIME",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENROUTER_API_KEY",
+  ] as const;
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  try {
+    process.env.MODEL_ROUTE_JUDGE = "openai/gpt-5";
+    process.env.MODEL_ROUTE_JUDGE_REALTIME = "anthropic/claude-haiku-5-5";
+    process.env.OPENAI_API_KEY = "test-openai-key";
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.OPENROUTER_API_KEY;
+    assert.equal(hasModelKeyFor("judge"), true);
+    assert.equal(hasModelKeyFor("judgeRealtime"), false);
+
+    delete process.env.OPENAI_API_KEY;
+    process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+    assert.equal(hasModelKeyFor("judge"), false);
+    assert.equal(hasModelKeyFor("judgeRealtime"), true);
+  } finally {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
+  console.log("[proof] 7. review-implementation and visual-review gate on judge (not judgeRealtime) matching scoreDesignBenchmarkFidelity");
+}
+
+async function referenceUrlSanitizationRegression() {
+  const mockLookup = async (host: string): Promise<string[]> => {
+    if (host === "cdn.example.com") return ["93.184.216.34"];
+    if (host === "rebind.example.com") return ["10.0.0.42"];
+    if (host === "loop.example.com") return ["127.0.0.1"];
+    throw new Error(`ENOTFOUND ${host}`);
+  };
+
+  const smallPng = await sharp({
+    create: { width: 4, height: 4, channels: 3, background: "#224466" },
+  })
+    .png()
+    .toBuffer();
+  const smallJpgDataUrl = `data:image/jpg;base64,${smallPng.toString("base64")}`;
+  const oversizedDataUrl = `data:image/png;base64,${"A".repeat(2_200_000)}`;
+
+  const mixedInputs = [
+    "http://cdn.example.com/insecure.png",
+    "https://127.0.0.1/loopback.png",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://localhost/secret.png",
+    "https://api.internal/private.png",
+    "https://[::1]/ipv6-loopback.png",
+    "https://rebind.example.com/private-dns.png",
+    "https://loop.example.com/loop-dns.png",
+    "https://user:pass@cdn.example.com/creds.png",
+    "file:///etc/passwd",
+    "javascript:alert(1)",
+    "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+    "data:text/html;base64,PGgxPmhpPC9oMT4=",
+    oversizedDataUrl,
+    smallJpgDataUrl,
+    ...Array.from({ length: 12 }, (_, i) => `https://cdn.example.com/ref-${i + 1}.png`),
+    "https://cdn.example.com/ref-1.png", // duplicate
+  ];
+
+  const visualResult = await sanitizeVisionReferenceUrls(mixedInputs, {
+    maxCount: API_LIMITS.maxReferenceUrls,
+    lookup: mockLookup,
+  });
+  assert.equal(visualResult.urls.length, API_LIMITS.maxReferenceUrls, "caps visual-review references at API_LIMITS.maxReferenceUrls (8)");
+  assert.equal(visualResult.urls[0], `data:image/jpeg;base64,${smallPng.toString("base64")}`, "normalizes image/jpg data URL");
+  assert.ok(
+    visualResult.urls.slice(1).every((u) => u.startsWith("https://cdn.example.com/ref-")),
+    "only verified public HTTPS URLs survive",
+  );
+  assert.ok(visualResult.rejectedCount >= 14, `expected at least 14 unsafe/invalid URLs rejected, got ${visualResult.rejectedCount}`);
+  assert.ok(visualResult.cappedCount > 0, "reports capped excess URLs");
+
+  const implResult = await sanitizeVisionReferenceUrls(mixedInputs, {
+    maxCount: MAX_MCP_REFERENCES,
+    lookup: mockLookup,
+  });
+  assert.equal(implResult.urls.length, MAX_MCP_REFERENCES, "caps review-implementation references at MAX_MCP_REFERENCES (4)");
+
+  // Total byte cap prevents sending multiple large data URLs past budget.
+  const mediumBase64 = Buffer.alloc(600_000, 1).toString("base64");
+  const byteCapped = await sanitizeVisionReferenceUrls(
+    [
+      `data:image/png;base64,${mediumBase64}`,
+      `data:image/jpeg;base64,${mediumBase64}`,
+      `data:image/webp;base64,${mediumBase64}`,
+    ],
+    { maxTotalBytes: 1_000_000, lookup: mockLookup },
+  );
+  assert.equal(byteCapped.urls.length, 1, "enforces maxTotalBytes across multiple data URLs");
+
+  // extractReferenceUrls skips muted + ignore-role references and orders primary first.
+  const mkRef = (id: string, overrides: Partial<ReferenceItem>): ReferenceItem => ({
+    id,
+    kind: "reference",
+    x: 0,
+    y: 0,
+    width: 300,
+    height: 200,
+    zIndex: 0,
+    locked: false,
+    imageUrl: `https://cdn.example.com/${id}.png`,
+    weight: "default",
+    ...overrides,
+  });
+  const canvas = createEmptyCanvas();
+  canvas.items = [
+    mkRef("def", { weight: "default" }),
+    mkRef("muted", { weight: "muted" }),
+    mkRef("ignored", { weight: "primary", roles: ["ignore"] }),
+    mkRef("pri", { weight: "primary" }),
+  ];
+  assert.deepEqual(extractReferenceUrls(canvas), [
+    "https://cdn.example.com/pri.png",
+    "https://cdn.example.com/def.png",
+  ]);
+
+  const visualRouteSrc = readFileSync(
+    path.join(process.cwd(), "app/api/agent/visual-review/route.ts"),
+    "utf8",
+  );
+  const reviewRouteSrc = readFileSync(
+    path.join(process.cwd(), "app/api/agent/review-implementation/route.ts"),
+    "utf8",
+  );
+  assert.match(visualRouteSrc, /sanitizeVisionReferenceUrls\(/, "visual-review sanitizes and caps referenceUrls");
+  assert.match(reviewRouteSrc, /sanitizeVisionReferenceUrls\(/, "review-implementation sanitizes and caps referenceUrls");
+  console.log("[proof] 8. visual-review and review-implementation reject SSRF/unsafe referenceUrls and enforce count + byte caps");
+}
+
 async function main() {
   await oversizedScreenshots();
+  await componentRefAndVariableStoreRegression();
+  modelKeyGateRegression();
+  await referenceUrlSanitizationRegression();
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true" || !chromiumAvailable()) {
     console.log("[proof] SKIP impl review (no Chromium)");
     return;

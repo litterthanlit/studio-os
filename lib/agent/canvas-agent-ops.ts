@@ -38,6 +38,7 @@ import {
   clampCodeContent,
   createCodeItem,
   createEmptyCanvas,
+  getEffectiveReferenceWeight,
   isCodeItem,
   normalizeCodeLanguage,
   sanitizePreviewUrl,
@@ -2621,9 +2622,18 @@ export function getArtboardTree(state: UnifiedCanvasState, artboardId: string): 
 }
 
 export function extractReferenceUrls(state: UnifiedCanvasState): string[] {
-  return state.items
-    .filter((item): item is ReferenceItem => item.kind === "reference")
-    .filter((item) => item.weight !== "muted")
-    .map((item) => item.imageUrl)
-    .filter(Boolean);
+  const activeRefs = state.items
+    .filter(
+      (item): item is ReferenceItem =>
+        item.kind === "reference" &&
+        Boolean(item.imageUrl?.trim()) &&
+        getEffectiveReferenceWeight(item) !== "muted" &&
+        !item.roles?.includes("ignore"),
+    )
+    .sort((a, b) => {
+      const rank = (ref: ReferenceItem) =>
+        getEffectiveReferenceWeight(ref) === "primary" ? 0 : 1;
+      return rank(a) - rank(b);
+    });
+  return activeRefs.map((item) => item.imageUrl);
 }

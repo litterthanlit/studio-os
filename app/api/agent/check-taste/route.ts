@@ -6,7 +6,10 @@ import {
 } from "@/lib/agent/agent-api-auth";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
-import { loadEffectiveAgentDesignState } from "@/lib/agent/effective-design-state";
+import {
+  extractEffectiveReferenceHints,
+  loadEffectiveAgentDesignState,
+} from "@/lib/agent/effective-design-state";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { resolveTree } from "@/lib/canvas/component-resolver";
@@ -157,9 +160,7 @@ export async function POST(req: NextRequest) {
         targetItem.kind === "artboard"
           ? screenIdForArtboard(targetItem, canvasState.items)
           : undefined;
-      const canvasRefs = canvasState.items
-        .filter((item) => item.kind === "reference")
-        .map((item) => ({ id: item.id, imageUrl: item.imageUrl, contentHash: item.contentHash }));
+      const canvasRefs = extractEffectiveReferenceHints(canvasState.items);
       const effectiveState = await loadEffectiveAgentDesignState({
         auth: convexAuth,
         projectId: auth.projectId!,
@@ -190,9 +191,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(result, { status: 200 });
     }
 
+    const canvasRefsPromise = agentLoadCanvas(convexAuth, auth.projectId!)
+      .then((doc) =>
+        doc?.state
+          ? extractEffectiveReferenceHints(normalizeRemoteCanvasState(doc.state).items)
+          : [],
+      )
+      .catch(() => []);
     const effectiveState = await loadEffectiveAgentDesignState({
       auth: convexAuth,
       projectId: auth.projectId!,
+      references: canvasRefsPromise,
     });
     if (!isValidTasteProfile(effectiveState.effectiveTaste)) {
       return NextResponse.json(

@@ -3,9 +3,17 @@
 // independent judge whether the implementation keeps the design's intent, and flag reviews
 // made against an artboard that has changed since.
 import sharp, { type Metadata } from "sharp";
-import type { DesignNode } from "@/lib/canvas/design-node";
+import { resolveTree } from "@/lib/canvas/component-resolver";
+import type { ComponentMaster, DesignNode } from "@/lib/canvas/design-node";
 import { walkDesignTree } from "@/lib/canvas/design-node";
-import { designTreeHash, renderDesignTree, type RenderResult } from "@/lib/render/render";
+import { sanitizeDesignVariableStore, type DesignVariableStore } from "@/lib/canvas/design-variables";
+import {
+  designTreeHash,
+  designVariablesHash,
+  renderDesignTree,
+  type RenderDesignTreeOptions,
+  type RenderResult,
+} from "@/lib/render/render";
 import { compare, type JudgeVerdict } from "./judge";
 
 export type ImplReviewIssue = { kind: "missing-control" | "drift" | "intent" | "stale"; message: string; nodeId?: string };
@@ -104,6 +112,10 @@ function approvedControls(tree: DesignNode): Array<{ nodeId: string; label: stri
 
 export async function reviewImplementation(args: {
   approvedTree: DesignNode;
+  /** Optional canvas component masters used to resolve `componentRef` instances before rendering. */
+  components?: ComponentMaster[];
+  /** Optional design variable store for resolving `tokenBindings` and emitting CSS variables. */
+  variableStore?: DesignVariableStore | null;
   /** PNG/JPEG data URL of the implementation at `viewportWidth`. */
   screenshot: string;
   viewportWidth: number;
@@ -113,19 +125,36 @@ export async function reviewImplementation(args: {
   references?: Array<{ url: string; label?: string }>;
   generatorModel: string;
   /** Seams for proofs. */
-  render?: (tree: DesignNode, width: number) => Promise<Pick<RenderResult, "png" | "nodes">>;
+  render?: (
+    tree: DesignNode,
+    width: number,
+    options?: RenderDesignTreeOptions,
+  ) => Promise<Pick<RenderResult, "png" | "nodes">>;
   judge?: typeof compare | null;
 }): Promise<ImplReviewResult> {
   const sizeError = await screenshotSizeError(args.screenshot, args.viewportWidth);
   if (sizeError) throw new Error(sizeError);
-  const approvedHash = designTreeHash(args.approvedTree);
-  const render = args.render ?? ((tree: DesignNode, width: number) => renderDesignTree(tree, { width, height: 900 }));
-  const approved = await render(args.approvedTree, args.viewportWidth);
+  const resolvedTree = resolveTree(args.approvedTree, args.components ?? []);
+  const cleanVariables = args.variableStore
+    ? sanitizeDesignVariableStore(args.variableStore)
+    : undefined;
+  const varsHash = designVariablesHash(cleanVariables);
+  const baseHash = designTreeHash(resolvedTree);
+  const approvedHash = varsHash ? `${baseHash}:v=${varsHash}` : baseHash;
+  const render =
+    args.render ??
+    ((tree: DesignNode, width: number, options?: RenderDesignTreeOptions) =>
+      renderDesignTree(tree, { width, height: 900 }, options));
+  const approved = await render(
+    resolvedTree,
+    args.viewportWidth,
+    cleanVariables ? { variableStore: cleanVariables } : undefined,
+  );
   const [approvedRaster, implRaster] = await Promise.all([raster(approved.png), raster(args.screenshot, args.viewportWidth)]);
 
   const fullBox = { x: 0, y: 0, width: approvedRaster.width, height: approvedRaster.height };
   const diffShare = Number(regionDiff(approvedRaster, implRaster, fullBox).toFixed(3));
-  const controls = approvedControls(args.approvedTree).flatMap(({ nodeId, label }) => {
+  const controls = approvedControls(resolvedTree).flatMap(({ nodeId, label }) => {
     const box = approved.nodes[nodeId]?.box;
     if (!box) return [];
     const share = Number(regionDiff(approvedRaster, implRaster, box).toFixed(3));

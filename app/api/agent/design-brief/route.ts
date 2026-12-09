@@ -13,7 +13,10 @@ import {
   agentLoadRepoSnapshot,
   rememberRevision,
 } from "@/lib/agent/convex-agent-client";
-import { loadEffectiveAgentDesignState } from "@/lib/agent/effective-design-state";
+import {
+  extractEffectiveReferenceHints,
+  loadEffectiveAgentDesignState,
+} from "@/lib/agent/effective-design-state";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
@@ -76,12 +79,22 @@ export async function POST(req: NextRequest) {
   const convexAuth = agentConvexAuthFromResult(auth);
 
   try {
-    const [doc, effectiveState, repoSnapshot] = await Promise.all([
-      agentLoadCanvas(convexAuth, auth.projectId!),
+    const canvasDocPromise = agentLoadCanvas(convexAuth, auth.projectId!);
+    const canvasStatePromise = canvasDocPromise.then((canvasDoc) =>
+      canvasDoc?.state
+        ? normalizeRemoteCanvasState(canvasDoc.state)
+        : normalizeRemoteCanvasState(null),
+    );
+    const [doc, canvasState, effectiveState, repoSnapshot] = await Promise.all([
+      canvasDocPromise,
+      canvasStatePromise,
       loadEffectiveAgentDesignState({
         auth: convexAuth,
         projectId: auth.projectId!,
         fidelityMode: resolvedFidelityMode,
+        references: canvasStatePromise
+          .then((state) => extractEffectiveReferenceHints(state.items))
+          .catch(() => []),
       }),
       agentLoadRepoSnapshot(convexAuth, auth.projectId!),
     ]);
@@ -98,9 +111,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const canvasState = doc?.state
-      ? normalizeRemoteCanvasState(doc.state)
-      : normalizeRemoteCanvasState(null);
     const summary = buildCanvasSummary(canvasState);
 
     await rememberRevision(convexAuth, auth.projectId!, doc?.revision);

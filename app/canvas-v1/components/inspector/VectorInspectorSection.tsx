@@ -58,6 +58,7 @@ export type VectorInspectorSectionProps = {
   svgNode: DesignNode;
   /** Parent vector FrameItem when inspecting a top-level vector frame (enables frame-bound recompute & Edit Vector button). */
   vectorFrame?: FrameItem | null;
+  breakpoint?: "desktop" | "mobile";
   documentColors?: string[];
   onUpdateSvgContent: (
     patch: Partial<DesignNodeContent>,
@@ -282,6 +283,7 @@ function ViewBoxCommitInput({
 export function VectorInspectorSection({
   svgNode,
   vectorFrame,
+  breakpoint = "desktop",
   documentColors,
   onUpdateSvgContent,
   onUpdateVectorFrame,
@@ -292,8 +294,8 @@ export function VectorInspectorSection({
   const { elements, viewBox } = React.useMemo(() => readVectorSvg(svgNode.content), [svgNode.content]);
   const vectorData = React.useMemo(() => readStoredVectorDocument(svgNode.content), [svgNode.content]);
   const canvasDocument = React.useMemo(
-    () => vectorData && vectorFrame ? extractVectorDocumentFromFrame(vectorFrame) : undefined,
-    [vectorData, vectorFrame],
+    () => vectorData && vectorFrame ? extractVectorDocumentFromFrame(vectorFrame, breakpoint) : undefined,
+    [breakpoint, vectorData, vectorFrame],
   );
   const effectiveStyle = readEffectiveVectorStyle(
     (canvasDocument ?? vectorData)?.paths[0]?.style,
@@ -359,6 +361,7 @@ export function VectorInspectorSection({
           const framePatch = updateVectorFrameItem(
             vectorFrame,
             updatedCanvasDoc,
+            breakpoint,
           );
           if (framePatch) onUpdateVectorFrame(framePatch, label, burst);
           else setSaveError(true);
@@ -427,6 +430,7 @@ export function VectorInspectorSection({
       onUpdateSvgContent({ svgElements: sanitized }, label, burst);
     },
     [
+      breakpoint,
       onUpdateSvgContent,
       onUpdateVectorFrame,
       canvasDocument,
@@ -474,7 +478,7 @@ export function VectorInspectorSection({
       };
 
       if (canvasDocument && vectorFrame && onUpdateVectorFrame) {
-        const changes = updateVectorFrameItem(vectorFrame, nextDoc);
+        const changes = updateVectorFrameItem(vectorFrame, nextDoc, breakpoint);
         if (changes) onUpdateVectorFrame(changes, "Changed corner radius", burst);
         else setSaveError(true);
         return;
@@ -483,7 +487,7 @@ export function VectorInspectorSection({
       if (svgElements.length) onUpdateSvgContent({ vectorData: nextDoc, svgElements }, "Changed corner radius", burst);
       else setSaveError(true);
     },
-    [canvasDocument, cornerState.mixed, cornerState.value, onUpdateSvgContent, onUpdateVectorFrame, vectorData, vectorFrame],
+    [breakpoint, canvasDocument, cornerState.mixed, cornerState.value, onUpdateSvgContent, onUpdateVectorFrame, vectorData, vectorFrame],
   );
 
   const clearConstructionGuides = React.useCallback(() => {

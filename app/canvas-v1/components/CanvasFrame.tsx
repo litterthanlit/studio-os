@@ -15,7 +15,12 @@ import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { findDesignNodeById, type DesignNode, type DesignNodeStyle, type TextSpan } from "@/lib/canvas/design-node";
 import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
-import { isEditableVectorFrame, isVectorFrameItem, stripVectorBreakoutStyle } from "@/lib/canvas/pen-path";
+import {
+  isEditableVectorFrame,
+  isVectorFrameItem,
+  resolveVectorFrameDisplaySize,
+  stripVectorBreakoutStyle,
+} from "@/lib/canvas/pen-path";
 
 type CanvasFrameProps = {
   item: FrameItem;
@@ -62,14 +67,9 @@ export const CanvasFrame = React.memo(function CanvasFrame({
     () => resolveBreakpointTree(rawTree, activeBreakpoint),
     [rawTree, activeBreakpoint]
   );
-  const effectiveWidth =
-    isVectorFrame && typeof resolvedTree.style.width === "number"
-      ? resolvedTree.style.width
-      : item.width;
-  const effectiveHeight =
-    isVectorFrame && typeof resolvedTree.style.height === "number"
-      ? resolvedTree.style.height
-      : item.height;
+  const { width: effectiveWidth, height: effectiveHeight } = isVectorFrame
+    ? resolveVectorFrameDisplaySize(item, activeBreakpoint)
+    : { width: item.width, height: item.height };
   const tree = React.useMemo(() => {
     if (!isVectorFrame || !resolvedTree.children?.[0]) return resolvedTree;
     const child = resolvedTree.children[0];

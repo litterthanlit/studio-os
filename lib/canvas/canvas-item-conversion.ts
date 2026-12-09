@@ -84,19 +84,28 @@ export function designNodeToCanvasItem(
     if (width <= 0) width = 240;
     if (height <= 0) height = 100;
 
-    const childStyle: DesignNode["style"] = { ...node.style };
-    delete childStyle.position;
-    delete childStyle.x;
-    delete childStyle.y;
-    delete childStyle.zIndex;
-    delete childStyle.constraints;
-    childStyle.width = "fill";
-    childStyle.height = "fill";
+    const frameStyle: DesignNode["style"] = { ...node.style };
+    delete frameStyle.position;
+    delete frameStyle.x;
+    delete frameStyle.y;
+    delete frameStyle.zIndex;
+    delete frameStyle.constraints;
+    delete frameStyle.width;
+    delete frameStyle.height;
+    delete frameStyle.background;
+    delete frameStyle.gradient;
+    delete frameStyle.coverImage;
+    delete frameStyle.shader;
+    delete frameStyle.borderWidth;
+    delete frameStyle.borderColor;
+    delete frameStyle.display;
+    delete frameStyle.flexDirection;
+    delete frameStyle.padding;
 
     const svgChild: DesignNode = {
       ...node,
       id: `${node.id}-svg`,
-      style: childStyle,
+      style: { width: "fill", height: "fill" },
     };
     delete svgChild.responsiveOverrides;
     delete svgChild.hidden;
@@ -108,6 +117,7 @@ export function designNodeToCanvasItem(
       kind: "frame" as const,
       name: node.name || "Vector",
       style: {
+        ...frameStyle,
         background: "transparent",
         padding: { top: 0, right: 0, bottom: 0, left: 0 },
       },

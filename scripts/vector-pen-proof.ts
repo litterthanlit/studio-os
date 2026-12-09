@@ -1511,13 +1511,29 @@ async function main() {
 
       const mobileWithOpacity: FrameItem = {
         ...mobileSvgFrame,
+        style: { ...mobileSvgFrame.style, width: 200, height: 100 },
         responsiveOverrides: { mobile: { width: 100, height: 50, opacity: 0.5 } },
       };
       const mobileSaved = updateVectorFrameItem(mobileWithOpacity, mobileExtracted, "mobile");
       assert.ok(mobileSaved, "updateVectorFrameItem succeeds on mobile breakpoint");
+      assert.equal(mobileSaved.style?.width, undefined, "updateVectorFrameItem clears stale desktop style.width");
+      assert.equal(mobileSaved.style?.height, undefined, "updateVectorFrameItem clears stale desktop style.height");
       assert.equal(mobileSaved.responsiveOverrides?.mobile?.width, undefined, "saving mobile pen edit clears stale mobile width");
       assert.equal(mobileSaved.responsiveOverrides?.mobile?.height, undefined, "saving mobile pen edit clears stale mobile height");
       assert.equal(mobileSaved.responsiveOverrides?.mobile?.opacity, 0.5, "saving mobile pen edit preserves non-size mobile overrides");
+
+      // (viii) Pasting an SVG with visual styles (e.g. opacity) lifts them to the wrapper frame so they don't compound
+      const styledSvgConverted = designNodeToCanvasItem(
+        {
+          ...structuredClone(dropped!),
+          style: { width: 200, height: 100, opacity: 0.6 },
+        },
+        40,
+        40,
+        1,
+      ) as FrameItem;
+      assert.equal(styledSvgConverted.style.opacity, 0.6, "wrapper frame inherits SVG opacity");
+      assert.equal(styledSvgConverted.children[0]!.style.opacity, undefined, "internal SVG child does not duplicate opacity");
 
       const unifiedSrc = readFileSync(join(root, "app/canvas-v1/components/UnifiedCanvasView.tsx"), "utf8");
       assert.ok(unifiedSrc.includes("activeBreakpoint={state.activeBreakpoint}"), "UnifiedCanvasView passes activeBreakpoint to CanvasPenOverlay");

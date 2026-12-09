@@ -2522,7 +2522,7 @@ export function UnifiedCanvasView({
       {/* Vector Bezier Pen & Geometric Construction overlay */}
       {(activeTool === "pen" || editingVectorFrame !== null) && (
         <CanvasPenOverlay
-          key={`${editingVectorFrame?.id ?? "new-vector"}:${state.activeBreakpoint}`}
+          key={editingVectorFrame?.id ?? "new-vector"}
           viewport={viewport}
           screenToCanvas={screenToCanvas}
           existingItems={items}

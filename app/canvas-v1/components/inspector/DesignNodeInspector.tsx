@@ -3634,6 +3634,7 @@ export function DesignNodeInspector({
         key={vectorTargetSvgNode.id}
         svgNode={vectorTargetSvgNode}
         vectorFrame={editableVectorFrame}
+        breakpoint={breakpoint}
         documentColors={documentColors}
         onUpdateSvgContent={handleUpdateVectorSvgContent}
         onUpdateVectorFrame={handleUpdateVectorFrame}

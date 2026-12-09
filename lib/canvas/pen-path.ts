@@ -698,6 +698,13 @@ export function updateVectorFrameItem(
     children: [updatedSvgNode],
   };
 
+  if (existingFrame.style.width !== undefined || existingFrame.style.height !== undefined) {
+    const nextFrameStyle = { ...existingFrame.style };
+    delete nextFrameStyle.width;
+    delete nextFrameStyle.height;
+    result.style = nextFrameStyle;
+  }
+
   if (breakpoint !== "desktop" && existingFrame.responsiveOverrides?.[breakpoint]) {
     const bpOverride = { ...existingFrame.responsiveOverrides[breakpoint] };
     if (bpOverride.width !== undefined || bpOverride.height !== undefined) {

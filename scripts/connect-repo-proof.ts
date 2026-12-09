@@ -3352,10 +3352,27 @@ async function main() {
       );
       assert.equal(
         isWorkspaceContainerPackageJson(
-          JSON.stringify({ name: "root-app", workspaces: ["packages/*"], devDependencies: { vite: "6.0.0" } }),
+          JSON.stringify({
+            name: "root-app",
+            workspaces: ["packages/*"],
+            devDependencies: { vite: "6.0.0" },
+            scripts: { dev: "vite" },
+          }),
         ),
         false,
-        "root package.json with workspaces + devDependencies.vite is NOT a pure workspace container",
+        "root package.json with workspaces + devDependencies.vite + dev:vite script is NOT a pure workspace container",
+      );
+      assert.equal(
+        isWorkspaceContainerPackageJson(
+          JSON.stringify({
+            name: "mono-root",
+            workspaces: ["apps/*"],
+            devDependencies: { vite: "^6.0.0", vitest: "^3.0.0" },
+            scripts: { test: "vitest" },
+          }),
+        ),
+        true,
+        "workspace root with vite + vitest test tooling only (no web-app script) IS a workspace container",
       );
       assert.deepEqual(
         listAppRoots([
@@ -3477,26 +3494,44 @@ async function main() {
         "excludes git symlinks inside the fetched subtree",
       );
 
-      // 19d. Finding #4 Part A fallback ({ref}:{rootPath}) + Part B warning propagation when subtree is STILL truncated
+      // 19d. Finding #4 Part A immutable walk + Part B warning propagation when subtree is STILL truncated
       clearGithubTreeCache();
-      let refColonPathUrlHit = false;
+      const walkedUrls: string[] = [];
+      let mutableRefColonHit = false;
       globalThis.fetch = (async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url.includes("%3A") || url.includes("main:apps")) {
+          mutableRefColonHit = true;
+        }
         if (url === "https://api.github.com/repos/acme/still-truncated") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-08T16:30:00Z" });
         }
         if (url === "https://api.github.com/repos/acme/still-truncated/git/trees/main?recursive=1") {
-          // Root tree does NOT even include the apps/web tree entry -> must fall back to main:apps/web
+          // Root tree omits both apps and apps/web tree entries -> must walk immutable still-trunc-root
           return jsonRes({
             sha: "still-trunc-root",
             truncated: true,
             tree: [{ path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("{}")), size: 2 }],
           });
         }
-        if (url === "https://api.github.com/repos/acme/still-truncated/git/trees/main%3Aapps%2Fweb?recursive=1") {
-          refColonPathUrlHit = true;
+        if (url === "https://api.github.com/repos/acme/still-truncated/git/trees/still-trunc-root") {
+          walkedUrls.push(url);
           return jsonRes({
-            sha: "still-trunc-sub",
+            sha: "still-trunc-root",
+            tree: [{ path: "apps", mode: "040000", type: "tree", sha: "still-trunc-apps" }],
+          });
+        }
+        if (url === "https://api.github.com/repos/acme/still-truncated/git/trees/still-trunc-apps") {
+          walkedUrls.push(url);
+          return jsonRes({
+            sha: "still-trunc-apps",
+            tree: [{ path: "web", mode: "040000", type: "tree", sha: "still-trunc-web" }],
+          });
+        }
+        if (url === "https://api.github.com/repos/acme/still-truncated/git/trees/still-trunc-web?recursive=1") {
+          walkedUrls.push(url);
+          return jsonRes({
+            sha: "still-trunc-web",
             truncated: true,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(subPkg)), size: Buffer.byteLength(subPkg) },
@@ -3514,7 +3549,16 @@ async function main() {
       }) as typeof fetch;
 
       const stillTrunc = await analyzeGithubRepo({ fullName: "acme/still-truncated", rootPath: "apps/web" });
-      assert.equal(refColonPathUrlHit, true, "falls back to encodeURIComponent(ref + ':' + rootPath) when root tree omits subfolder tree SHA");
+      assert.equal(mutableRefColonHit, false, "never queries mutable branch:rootPath tree spec");
+      assert.deepEqual(
+        walkedUrls,
+        [
+          "https://api.github.com/repos/acme/still-truncated/git/trees/still-trunc-root",
+          "https://api.github.com/repos/acme/still-truncated/git/trees/still-trunc-apps",
+          "https://api.github.com/repos/acme/still-truncated/git/trees/still-trunc-web?recursive=1",
+        ],
+        "walks immutable root tree SHA segment-by-segment before fetching recursive folder subtree",
+      );
       assert.equal(stillTrunc.treeTruncated, true, "keeps treeTruncated: true when subtree itself is truncated");
       assert.ok(stillTrunc.warnings?.some((w) => /truncated/i.test(w)), "emits truncated warning when subtree is still truncated");
 
@@ -3548,6 +3592,375 @@ async function main() {
         progressSrc.includes("AnalysisWarningsBanner") && progressSrc.includes("state.warnings"),
         "RepoSetupProgress renders non-blocking warnings banner from SetupState",
       );
+    } finally {
+      clearGithubTreeCache();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  await check("20. PR #147 Round 2 fixes: immutable tree walk, release+stable raw ref + blob fallback, Vite/Vitest workspace root", async () => {
+    const originalFetch = globalThis.fetch;
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+    try {
+      // 20a. Finding #1: Truncated root tree with known prefix `apps` walks from `apps` SHA (never mutable `main:apps/web`),
+      //      and symlink / missing root SHA stops cleanly keeping truncated: true.
+      clearGithubTreeCache();
+      const webPkg = JSON.stringify({ name: "web-app", dependencies: { next: "15.0.0", react: "19.0.0" } });
+      const webCss = ":root { --accent: #0ea5e9; }";
+      const webPage = "export default function HomePage() { return <main>Immutable</main>; }";
+      const prefixWalkCalls: string[] = [];
+      let sawMutableBranchPath = false;
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("%3A") || url.includes("main:apps")) {
+          sawMutableBranchPath = true;
+        }
+        if (url === "https://api.github.com/repos/acme/prefix-walk") {
+          return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-09T01:00:00Z" });
+        }
+        if (url === "https://api.github.com/repos/acme/prefix-walk/git/trees/main?recursive=1") {
+          return jsonRes({
+            sha: "immutable-root-sha",
+            truncated: true,
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("{}")), size: 2 },
+              // Known prefix `apps` tree SHA, while `apps/web` itself was truncated out
+              { path: "apps", mode: "040000", type: "tree", sha: "immutable-apps-sha" },
+            ],
+          });
+        }
+        if (url === "https://api.github.com/repos/acme/prefix-walk/git/trees/immutable-apps-sha") {
+          prefixWalkCalls.push(url);
+          return jsonRes({
+            sha: "immutable-apps-sha",
+            tree: [{ path: "web", mode: "040000", type: "tree", sha: "immutable-web-sha" }],
+          });
+        }
+        if (url === "https://api.github.com/repos/acme/prefix-walk/git/trees/immutable-web-sha?recursive=1") {
+          prefixWalkCalls.push(url);
+          return jsonRes({
+            sha: "immutable-web-sha",
+            truncated: false,
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(webPkg)), size: Buffer.byteLength(webPkg) },
+              { path: "src/app/globals.css", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(webCss)), size: Buffer.byteLength(webCss) },
+              { path: "src/app/page.tsx", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(webPage)), size: Buffer.byteLength(webPage) },
+            ],
+          });
+        }
+        if (url === "https://raw.githubusercontent.com/acme/prefix-walk/main/package.json") {
+          return new Response("{}", { status: 200 });
+        }
+        if (url.startsWith("https://raw.githubusercontent.com/acme/prefix-walk/main/apps/web/")) {
+          const rel = url.replace("https://raw.githubusercontent.com/acme/prefix-walk/main/apps/web/", "");
+          if (rel === "package.json") return new Response(webPkg, { status: 200 });
+          if (rel === "src/app/globals.css") return new Response(webCss, { status: 200 });
+          if (rel === "src/app/page.tsx") return new Response(webPage, { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const prefixRecovered = await fetchGitHubRepoFilesWithToken({
+        token: null,
+        fullName: "acme/prefix-walk",
+        rootPath: "apps/web",
+      });
+      assert.equal(sawMutableBranchPath, false, "prefix walk never queries mutable branch:path spec");
+      assert.deepEqual(
+        prefixWalkCalls,
+        [
+          "https://api.github.com/repos/acme/prefix-walk/git/trees/immutable-apps-sha",
+          "https://api.github.com/repos/acme/prefix-walk/git/trees/immutable-web-sha?recursive=1",
+        ],
+        "reuses already-known `apps` tree SHA to walk directly to `web` without re-fetching root tree",
+      );
+      assert.equal(prefixRecovered.resolvedRef, "immutable-root-sha", "preserves immutable root tree SHA");
+      assert.equal(prefixRecovered.truncated, false, "clears truncated once immutable subfolder tree is complete");
+      assert.ok(
+        prefixRecovered.allPaths.includes("apps/web/src/app/page.tsx"),
+        "recovers route paths from immutable subfolder tree",
+      );
+      assert.ok(
+        prefixRecovered.files.some((f) => f.path === "apps/web/package.json") &&
+          prefixRecovered.files.some((f) => f.path === "apps/web/src/app/globals.css"),
+        "reads allowlisted files recovered from immutable subfolder tree",
+      );
+
+      // Symlink encountered during immutable walk stops immediately and keeps truncated: true
+      clearGithubTreeCache();
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "https://api.github.com/repos/acme/symlink-walk") {
+          return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-09T01:05:00Z" });
+        }
+        if (url === "https://api.github.com/repos/acme/symlink-walk/git/trees/main?recursive=1") {
+          return jsonRes({
+            sha: "sym-root-sha",
+            truncated: true,
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("{}")), size: 2 },
+            ],
+          });
+        }
+        if (url === "https://api.github.com/repos/acme/symlink-walk/git/trees/sym-root-sha") {
+          return jsonRes({
+            sha: "sym-root-sha",
+            tree: [{ path: "apps", mode: "120000", type: "blob", sha: "sym-apps-blob" }],
+          });
+        }
+        if (url === "https://raw.githubusercontent.com/acme/symlink-walk/main/package.json") {
+          return new Response("{}", { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const symResult = await fetchGitHubRepoFilesWithToken({
+        token: null,
+        fullName: "acme/symlink-walk",
+        rootPath: "apps/web",
+      });
+      assert.equal(symResult.truncated, true, "symlink ancestor during walk keeps truncated: true");
+
+      // Missing treeData.sha never queries mutable branch ref and keeps truncated: true
+      clearGithubTreeCache();
+      let extraTreeFetched = false;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "https://api.github.com/repos/acme/no-root-sha") {
+          return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-09T01:10:00Z" });
+        }
+        if (url === "https://api.github.com/repos/acme/no-root-sha/git/trees/main?recursive=1") {
+          return jsonRes({
+            truncated: true,
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("{}")), size: 2 },
+            ],
+          });
+        }
+        if (url.includes("/git/trees/")) {
+          extraTreeFetched = true;
+        }
+        if (url === "https://raw.githubusercontent.com/acme/no-root-sha/main/package.json") {
+          return new Response("{}", { status: 200 });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const noShaResult = await fetchGitHubRepoFilesWithToken({
+        token: null,
+        fullName: "acme/no-root-sha",
+        rootPath: "apps/web",
+      });
+      assert.equal(extraTreeFetched, false, "does not query mutable branch ref when treeData.sha is absent");
+      assert.equal(noShaResult.truncated, true, "keeps truncated: true when treeData.sha is absent");
+
+      // 20b. Finding #2: Valid branch like `release+stable` works via raw.githubusercontent.com (`release%2Bstable`),
+      //      and unencodable refs return null (never throw) and cleanly fall back to `/git/blobs/{sha}`.
+      assert.equal(
+        buildRawGithubFileUrl("acme", "web", "release+stable", "package.json"),
+        "https://raw.githubusercontent.com/acme/web/release%2Bstable/package.json",
+        "buildRawGithubFileUrl encodes release+stable as release%2Bstable",
+      );
+      assert.equal(
+        buildRawGithubFileUrl("acme", "web", "feat/user@org,a=b", "src/app/page.tsx"),
+        "https://raw.githubusercontent.com/acme/web/feat/user%40org%2Ca%3Db/src/app/page.tsx",
+        "buildRawGithubFileUrl encodes valid git ref characters per segment",
+      );
+      assert.equal(
+        buildRawGithubFileUrl("acme", "web", "bad?ref=1", "package.json"),
+        null,
+        "buildRawGithubFileUrl returns null (never throws) on query character",
+      );
+      assert.equal(
+        buildRawGithubFileUrl("acme", "web", "bad#frag", "package.json"),
+        null,
+        "buildRawGithubFileUrl returns null (never throws) on fragment character",
+      );
+      assert.equal(
+        buildRawGithubFileUrl("acme", "web", "main..dev", "package.json"),
+        null,
+        "buildRawGithubFileUrl returns null (never throws) on double-dot ref",
+      );
+      assert.equal(
+        buildRawGithubFileUrl("acme", "web", "a//b", "package.json"),
+        null,
+        "buildRawGithubFileUrl returns null (never throws) on empty segment",
+      );
+
+      // End-to-end public import on default branch `release+stable`
+      clearGithubTreeCache();
+      const plusPkg = JSON.stringify({ name: "plus-branch", dependencies: { next: "15.0.0", react: "19.0.0" } });
+      const plusPkgSha = computeGitBlobSha(Buffer.from(plusPkg, "utf8"));
+      let plusRawHit = false;
+      let plusBlobHit = false;
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "https://api.github.com/repos/acme/plus-branch") {
+          return jsonRes({ default_branch: "release+stable", homepage: null, pushed_at: "2026-12-09T01:20:00Z" });
+        }
+        if (url === "https://api.github.com/repos/acme/plus-branch/git/trees/release%2Bstable?recursive=1") {
+          return jsonRes({
+            sha: "plus-tree-sha",
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: plusPkgSha, size: Buffer.byteLength(plusPkg) },
+            ],
+          });
+        }
+        if (url === "https://raw.githubusercontent.com/acme/plus-branch/release%2Bstable/package.json") {
+          plusRawHit = true;
+          return new Response(plusPkg, { status: 200 });
+        }
+        if (url.includes("/git/blobs/")) {
+          plusBlobHit = true;
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const plusImport = await fetchGitHubRepoFilesWithToken({
+        token: null,
+        fullName: "acme/plus-branch",
+      });
+      assert.equal(plusRawHit, true, "public import fetches release+stable via encoded raw.githubusercontent.com URL");
+      assert.equal(plusBlobHit, false, "release+stable succeeds without falling back to /git/blobs");
+      assert.equal(plusImport.files.length, 1, "release+stable returns package.json cleanly");
+
+      // Deliberately unencodable default branch falls back to /git/blobs/{sha} instead of throwing INVALID_GIT_REF
+      clearGithubTreeCache();
+      let unencodableRawHit = false;
+      let unencodableBlobHit = false;
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "https://api.github.com/repos/acme/odd-ref") {
+          return jsonRes({ default_branch: "odd?branch", homepage: null, pushed_at: "2026-12-09T01:25:00Z" });
+        }
+        if (url === "https://api.github.com/repos/acme/odd-ref/git/trees/odd%3Fbranch?recursive=1") {
+          return jsonRes({
+            sha: "odd-tree-sha",
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: plusPkgSha, size: Buffer.byteLength(plusPkg) },
+            ],
+          });
+        }
+        if (url.startsWith("https://raw.githubusercontent.com/")) {
+          unencodableRawHit = true;
+        }
+        if (url === `https://api.github.com/repos/acme/odd-ref/git/blobs/${plusPkgSha}`) {
+          unencodableBlobHit = true;
+          return jsonRes({
+            encoding: "base64",
+            content: Buffer.from(plusPkg, "utf8").toString("base64"),
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const oddRefImport = await fetchGitHubRepoFilesWithToken({
+        token: null,
+        fullName: "acme/odd-ref",
+      });
+      assert.equal(unencodableRawHit, false, "unencodable ref never calls raw.githubusercontent.com");
+      assert.equal(unencodableBlobHit, true, "unencodable ref falls back cleanly to immutable /git/blobs/{sha}");
+      assert.equal(oddRefImport.files[0]?.content, plusPkg, "unencodable ref import succeeds with exact file contents");
+
+      // 20c. Finding #5: Workspace root with test-only Vite/Vitest auto-resolves to apps/web,
+      //      while root Vite app (dev:vite or index.html) and root Next.js app stay in picker.
+      const vitestRootPkg = JSON.stringify({
+        name: "workspace-root",
+        private: true,
+        workspaces: ["apps/*", "packages/*"],
+        devDependencies: { vite: "^6.0.0", vitest: "^3.0.0" },
+        scripts: { test: "vitest", build: "turbo run build" },
+      });
+      assert.deepEqual(
+        listAppRoots(
+          ["package.json", "vitest.config.ts", "apps/web/package.json", "apps/web/next.config.ts"],
+          { rootPackageJson: vitestRootPkg },
+        ),
+        ["apps/web"],
+        "workspace root with vite + vitest test tooling only auto-resolves to apps/web",
+      );
+      assert.deepEqual(
+        listAppRoots(
+          ["package.json", "apps/web/package.json", "apps/web/next.config.ts"],
+          {
+            rootPackageJson: JSON.stringify({
+              name: "root-vite-app",
+              workspaces: ["apps/*"],
+              devDependencies: { vite: "^6.0.0", vitest: "^3.0.0" },
+              scripts: { dev: "vite", test: "vitest" },
+            }),
+          },
+        ),
+        ["", "apps/web"],
+        "workspace root with dev:vite script stays in picker alongside apps/web",
+      );
+      assert.deepEqual(
+        listAppRoots(
+          ["package.json", "index.html", "apps/web/package.json", "apps/web/next.config.ts"],
+          { rootPackageJson: vitestRootPkg },
+        ),
+        ["", "apps/web"],
+        "workspace root with index.html stays in picker alongside apps/web",
+      );
+      assert.deepEqual(
+        listAppRoots(
+          ["package.json", "app/(marketing)/page.tsx", "apps/web/package.json", "apps/web/next.config.ts"],
+          { rootPackageJson: vitestRootPkg },
+        ),
+        ["", "apps/web"],
+        "workspace root with Next.js route-group page stays in picker alongside apps/web",
+      );
+
+      // End-to-end analyzeGithubRepo auto-resolves test-only Vite/Vitest workspace root to apps/web
+      clearGithubTreeCache();
+      const nestedAppPkg = JSON.stringify({ name: "web", dependencies: { next: "15.0.0", react: "19.0.0" } });
+      const nestedAppPage = "export default function Page() { return <main>App</main>; }";
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "https://api.github.com/repos/acme/vitest-mono") {
+          return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-09T01:30:00Z" });
+        }
+        if (url === "https://api.github.com/repos/acme/vitest-mono/git/trees/main?recursive=1") {
+          return jsonRes({
+            sha: "vitest-mono-tree",
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(vitestRootPkg)), size: Buffer.byteLength(vitestRootPkg) },
+              { path: "vitest.config.ts", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("export default {};")), size: 18 },
+              { path: "apps/web/package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(nestedAppPkg)), size: Buffer.byteLength(nestedAppPkg) },
+              { path: "apps/web/next.config.ts", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("export default {};")), size: 18 },
+              { path: "apps/web/src/app/page.tsx", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(nestedAppPage)), size: Buffer.byteLength(nestedAppPage) },
+            ],
+          });
+        }
+        if (url === "https://raw.githubusercontent.com/acme/vitest-mono/main/package.json") {
+          return new Response(vitestRootPkg, { status: 200 });
+        }
+        if (url === "https://raw.githubusercontent.com/acme/vitest-mono/main/apps/web/package.json") {
+          return new Response(nestedAppPkg, { status: 200 });
+        }
+        if (url === "https://raw.githubusercontent.com/acme/vitest-mono/main/apps/web/next.config.ts") {
+          return new Response("export default {};", { status: 200 });
+        }
+        if (url === "https://raw.githubusercontent.com/acme/vitest-mono/main/apps/web/src/app/page.tsx") {
+          return new Response(nestedAppPage, { status: 200 });
+        }
+        if (url.includes("/deployments")) return jsonRes([]);
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const vitestMonoResult = await analyzeGithubRepo({ fullName: "acme/vitest-mono" });
+      assert.deepEqual(
+        vitestMonoResult.appRoots,
+        ["apps/web"],
+        "analyzeGithubRepo treats Vite+Vitest test-only workspace root as container (only apps/web)",
+      );
+      assert.ok(vitestMonoResult.analysis !== null, "auto-resolves directly to apps/web without showing nonexistent root app");
+      assert.equal(vitestMonoResult.analysis?.linkedRepo.rootPath, "apps/web", "analyzed rootPath is apps/web");
     } finally {
       clearGithubTreeCache();
       globalThis.fetch = originalFetch;

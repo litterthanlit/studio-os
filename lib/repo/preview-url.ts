@@ -202,9 +202,12 @@ export async function pickPreviewUrl(
  * read, so the repo is not fetched again. Queries unfiltered page 1 first so exact `Production`
  * and scoped `Production – <app>` deployments are compared together by timestamp without letting
  * an older `Production` beat a newer scoped deploy, then falls back to `environment=Production`
- * (and `environment=production`) when PR Previews push Production off page 1. Statuses are
- * resolved lazily newest-first, stopping at the first usable target Production deploy; isolated
- * transient status errors (5xx/network) skip only that deployment while 401/403/429 short-circuit.
+ * (plus scoped `Production – <slug>` / `Production - <slug>` when a subfolder app slug is known,
+ * merged and sorted newest-first) and `environment=production` when PR Previews push Production
+ * off page 1. Statuses are resolved lazily newest-first, stopping at the first usable target
+ * Production deploy; isolated transient status errors (5xx/network) skip only that deployment
+ * while 401/403/429 short-circuit. On monorepo subfolders, unresolved page-1 Preview deployments
+ * are checked for sibling hostname evidence before accepting an unscoped neutral Production URL.
  */
 export async function fetchRepoPreviewUrl(input: {
   fullName: string;
@@ -315,6 +318,7 @@ export async function fetchRepoPreviewUrl(input: {
 
     const isMonorepo = Boolean(input.scope && input.scope.appRoots.length > 1);
     const isMonorepoSubfolder = Boolean(isMonorepo && normalizeRoot(input.scope!.rootPath));
+    const targetSlug = input.scope?.rootPath ? appSlugFromRoot(input.scope.rootPath) : "";
     const seenIds = new Set<number>();
     const deployments: GithubDeploymentWithStatus[] = [];
     const previewCandidates: Array<RawDeployment & { id: number }> = [];
@@ -419,7 +423,10 @@ export async function fetchRepoPreviewUrl(input: {
     const requireTargetOnFiltered = isMonorepoSubfolder || !unfiltered.ok;
 
     // 2. When PR Previews push Production off page 1 (or unfiltered failed transiently),
-    //    query ?environment=Production explicitly.
+    //    query ?environment=Production explicitly. When a subfolder app slug is known, also query
+    //    its scoped Production environment ("Production – <slug>", falling back to ASCII
+    //    "Production - <slug>" if empty) and merge all fallback candidates newest-first before
+    //    resolving statuses so a newer scoped deploy always beats an older exact "Production".
     let sawLowercaseProduction = false;
     if (!fatal && !statusFatal && !unfilteredExhausted) {
       const prod = await listDeployments(`environment=Production&per_page=${perPage}`);
@@ -427,8 +434,27 @@ export async function fetchRepoPreviewUrl(input: {
       sawLowercaseProduction = prod.items.some(
         (dep) => (dep.environment ?? "").trim() === "production",
       );
-      if (prod.items.length > 0) {
-        const prodUrl = await resolveEnvironmentBatch(prod.items, "production", requireTargetOnFiltered);
+      const fallbackProdItems: RawDeployment[] = [...prod.items];
+      if (!fatal && targetSlug) {
+        const enDashScoped = await listDeployments(
+          `environment=${encodeURIComponent(`Production – ${targetSlug}`)}&per_page=${perPage}`,
+        );
+        fatal = enDashScoped.fatal;
+        fallbackProdItems.push(...enDashScoped.items);
+        if (!fatal && enDashScoped.items.length === 0) {
+          const hyphenScoped = await listDeployments(
+            `environment=${encodeURIComponent(`Production - ${targetSlug}`)}&per_page=${perPage}`,
+          );
+          fatal = hyphenScoped.fatal;
+          fallbackProdItems.push(...hyphenScoped.items);
+        }
+      }
+      if (!fatal && fallbackProdItems.length > 0) {
+        const prodUrl = await resolveEnvironmentBatch(
+          fallbackProdItems,
+          "production",
+          requireTargetOnFiltered,
+        );
         if (prodUrl) return prodUrl;
       }
     }
@@ -444,15 +470,51 @@ export async function fetchRepoPreviewUrl(input: {
       }
     }
 
-    // 4. Prefer a usable neutral Production deploy (e.g. monorepo subfolder when no sibling exists)
-    //    before spending status calls on Preview deployments.
-    for (const d of newestSuccess(deployments, "production", input.scope)) {
+    // 4. Prefer a usable neutral Production deploy before spending status calls on Preview
+    //    deployments. On a monorepo subfolder, if Production only yielded neutral matches (no
+    //    confirmed target and no sibling yet), inspect unresolved page-1 Preview deployments for
+    //    sibling hostname evidence BEFORE accepting the neutral Production URL.
+    let productionMatches = newestSuccess(deployments, "production", input.scope);
+    if (
+      isMonorepoSubfolder &&
+      productionMatches.length > 0 &&
+      !productionMatches.some((d) => deploymentMonorepoMatch(d, input.scope) === "target") &&
+      !fatal &&
+      !statusFatal &&
+      previewCandidates.length > 0
+    ) {
+      const pendingPreviews = previewCandidates
+        .splice(0)
+        .sort((a, b) => parseTimestamp(b.created_at ?? "") - parseTimestamp(a.created_at ?? ""));
+      for (let i = 0; i < pendingPreviews.length; i += 1) {
+        if (statusFatal) break;
+        const d = await withStatus(pendingPreviews[i]!);
+        deployments.push(d);
+        if (statusFatal) break;
+        if (deploymentMonorepoMatch(d, input.scope) === "sibling") {
+          if (i + 1 < pendingPreviews.length) {
+            previewCandidates.push(...pendingPreviews.slice(i + 1));
+          }
+          break;
+        }
+      }
+      productionMatches = newestSuccess(deployments, "production", input.scope);
+    }
+
+    for (const d of productionMatches) {
       if (d.environmentUrl && (await checkPublicHttpsUrl(d.environmentUrl))) {
         return d.environmentUrl;
       }
     }
 
-    // 5. No usable Production deploy found: lazily resolve Preview candidates seen on page 1.
+    // 5. No usable Production deploy found: check any Preview deployments already resolved during
+    //    the monorepo sibling check (already ordered newest-first), then lazily resolve remaining
+    //    Preview candidates seen on page 1.
+    for (const d of newestSuccess(deployments, "preview", input.scope)) {
+      if (d.environmentUrl && (await checkPublicHttpsUrl(d.environmentUrl))) {
+        return d.environmentUrl;
+      }
+    }
     if (!fatal && !statusFatal && previewCandidates.length > 0) {
       const previewUrl = await resolveEnvironmentBatch(previewCandidates, "preview", isMonorepoSubfolder);
       if (previewUrl) return previewUrl;

@@ -74,23 +74,29 @@ const WORKSPACE_MANIFEST_FILES = new Set([
 ]);
 const ROOT_APP_ENTRY_REGEX =
   /^(?:public\/index\.html|(?:src\/)?app\/(?:[^/]+\/)*(?:layout|page)\.(?:tsx|jsx|ts|js)|(?:src\/)?pages\/(?!api\/)(?:[^/]+\/)*[^/]+\.(?:tsx|jsx|ts|js))$/;
-const WEB_FRAMEWORK_DEPS = [
+const UNAMBIGUOUS_WEB_FRAMEWORK_DEPS = [
   "next",
-  "vite",
-  "astro",
   "nuxt",
+  "astro",
   "@sveltejs/kit",
-  "svelte",
-  "gatsby",
-  "react-scripts",
   "@remix-run/react",
   "@remix-run/node",
   "@react-router/dev",
+  "gatsby",
+  "react-scripts",
   "solid-start",
   "@angular/core",
-  "vue",
-  "react-dom",
 ] as const;
+const AMBIGUOUS_WEB_LIBRARY_DEPS = ["vite", "svelte", "vue", "react-dom"] as const;
+const WEB_FRAMEWORK_DEPS = [
+  ...UNAMBIGUOUS_WEB_FRAMEWORK_DEPS,
+  ...AMBIGUOUS_WEB_LIBRARY_DEPS,
+] as const;
+const ROOT_APP_LIFECYCLE_SCRIPTS = ["dev", "start", "build", "preview"] as const;
+const WORKSPACE_ORCHESTRATOR_SCRIPT_REGEX =
+  /(?:^|[\s;&|(])(?:turbo|nx|lerna|rush)(?=$|[\s;&|)])|(?:^|\s)(?:--filter|-F|--workspace(?:s)?|-r|--recursive)(?=$|[\s=])/i;
+const WEB_APP_SCRIPT_CMD_REGEX =
+  /(?:^|[\s;&|(/])(?:vite|next|astro|nuxt|svelte-kit|remix|react-scripts|gatsby|react-router)(?=$|[\s;&|)])/i;
 
 function parsePackageJsonRecord(raw: string): Record<string, unknown> | null {
   let parsed: unknown;
@@ -103,18 +109,12 @@ function parsePackageJsonRecord(raw: string): Record<string, unknown> | null {
   return parsed as Record<string, unknown>;
 }
 
-/**
- * Returns true when a `package.json` declares a web application framework in `dependencies` or
- * `devDependencies`.
- */
-export function hasWebFrameworkDependency(raw: string): boolean {
-  const record = parsePackageJsonRecord(raw);
-  if (!record) return false;
+function hasDependencyFromList(record: Record<string, unknown>, list: readonly string[]): boolean {
   for (const field of ["dependencies", "devDependencies"] as const) {
     const map = record[field];
     if (map && typeof map === "object" && !Array.isArray(map)) {
       const deps = map as Record<string, unknown>;
-      if (WEB_FRAMEWORK_DEPS.some((dep) => dep in deps)) {
+      if (list.some((dep) => dep in deps)) {
         return true;
       }
     }
@@ -122,9 +122,45 @@ export function hasWebFrameworkDependency(raw: string): boolean {
   return false;
 }
 
+function hasRootWebAppScript(record: Record<string, unknown>): boolean {
+  const scripts = record.scripts;
+  if (!scripts || typeof scripts !== "object" || Array.isArray(scripts)) return false;
+  const scriptMap = scripts as Record<string, unknown>;
+  for (const key of ROOT_APP_LIFECYCLE_SCRIPTS) {
+    const cmd = scriptMap[key];
+    if (typeof cmd !== "string") continue;
+    if (WORKSPACE_ORCHESTRATOR_SCRIPT_REGEX.test(cmd)) continue;
+    if (WEB_APP_SCRIPT_CMD_REGEX.test(cmd)) return true;
+  }
+  return false;
+}
+
+function hasRootWebAppPackageSignal(raw: string): boolean {
+  const record = parsePackageJsonRecord(raw);
+  if (!record) return false;
+  if (hasDependencyFromList(record, UNAMBIGUOUS_WEB_FRAMEWORK_DEPS)) {
+    return true;
+  }
+  if (hasDependencyFromList(record, AMBIGUOUS_WEB_LIBRARY_DEPS) && hasRootWebAppScript(record)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true when a `package.json` declares a web application framework in `dependencies` or
+ * `devDependencies`.
+ */
+export function hasWebFrameworkDependency(raw: string): boolean {
+  const record = parsePackageJsonRecord(raw);
+  if (!record) return false;
+  return hasDependencyFromList(record, WEB_FRAMEWORK_DEPS);
+}
+
 /**
  * Returns true when a root `package.json` is purely a workspace container (declares
- * `"workspaces"` and does not directly depend on a web application framework).
+ * `"workspaces"` and does not directly represent a root web app via an unambiguous framework
+ * dependency or an ambiguous web library backed by a root web-app lifecycle script).
  */
 export function isWorkspaceContainerPackageJson(raw: string): boolean {
   const record = parsePackageJsonRecord(raw);
@@ -133,7 +169,7 @@ export function isWorkspaceContainerPackageJson(raw: string): boolean {
     Array.isArray(record.workspaces) ||
     (typeof record.workspaces === "object" && record.workspaces !== null);
   if (!hasWorkspaces) return false;
-  if (hasWebFrameworkDependency(raw)) {
+  if (hasRootWebAppPackageSignal(raw)) {
     return false;
   }
   return true;
@@ -184,10 +220,10 @@ export function listAppRoots(treePaths: string[], options?: ListAppRootsOptions)
     .sort();
 
   const root = dirs.get("");
-  const rootPkgHasFramework =
+  const rootPkgHasWebAppSignal =
     typeof options?.rootPackageJson === "string" &&
-    hasWebFrameworkDependency(options.rootPackageJson);
-  const rootHasWebSignal = Boolean(root?.marker || hasRootEntry || rootPkgHasFramework);
+    hasRootWebAppPackageSignal(options.rootPackageJson);
+  const rootHasWebSignal = Boolean(root?.marker || hasRootEntry || rootPkgHasWebAppSignal);
   const rootIsWorkspaceContainer =
     !rootHasWebSignal &&
     nestedRoots.length > 0 &&

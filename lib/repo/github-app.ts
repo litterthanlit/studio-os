@@ -21,7 +21,7 @@ const GITHUB_API_VERSION = "2022-11-28";
 const GITHUB_USER_AGENT = "Studio-OS-App";
 const DEFAULT_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 export const FULL_NAME_REGEX = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
-const SAFE_GIT_REF_REGEX = /^[a-zA-Z0-9._/-]{1,200}$/;
+const UNSAFE_GIT_REF_CHARS_REGEX = /[\u0000-\u001f\u007f\s\\?#*:~^\[]/;
 const HEX_OID_REGEX = /^[a-f0-9]{40,64}$/i;
 const SHA1_HEX_REGEX = /^[a-f0-9]{40}$/i;
 const SHA256_HEX_REGEX = /^[a-f0-9]{64}$/i;
@@ -777,17 +777,39 @@ export function validateGithubFullName(fullName: string): { owner: string; repo:
   return { owner, repo };
 }
 
-function validateGitRef(ref: string): string {
+function sanitizeGitRef(ref: string): string | null {
   const trimmed = ref.trim();
-  if (!trimmed || !SAFE_GIT_REF_REGEX.test(trimmed) || trimmed.includes("..")) {
-    throw new Error("INVALID_GIT_REF");
+  if (
+    !trimmed ||
+    trimmed.length > 255 ||
+    trimmed !== ref ||
+    trimmed === "@" ||
+    UNSAFE_GIT_REF_CHARS_REGEX.test(trimmed) ||
+    trimmed.includes("..") ||
+    trimmed.includes("@{") ||
+    trimmed.startsWith("/") ||
+    trimmed.endsWith("/")
+  ) {
+    return null;
+  }
+  const segments = trimmed.split("/");
+  if (segments.some((seg) => !seg || seg === "." || seg === "..")) {
+    return null;
   }
   return trimmed;
 }
 
+function validateGitRef(ref: string): string {
+  const safe = sanitizeGitRef(ref.trim());
+  if (!safe) {
+    throw new Error("INVALID_GIT_REF");
+  }
+  return safe;
+}
+
 /**
  * Builds a validated `raw.githubusercontent.com` URL for a public, non-secret file at `ref`.
- * Returns `null` if the path is invalid or blocked.
+ * Returns `null` (never throws) if the path or ref is invalid or blocked.
  */
 export function buildRawGithubFileUrl(
   owner: string,
@@ -797,7 +819,8 @@ export function buildRawGithubFileUrl(
 ): string | null {
   const cleanPath = sanitizeRelativeRepoPath(filePath);
   if (!cleanPath || isBlockedSecretPath(cleanPath)) return null;
-  const safeRef = validateGitRef(ref);
+  const safeRef = sanitizeGitRef(ref);
+  if (!safeRef) return null;
   const encodedRef = safeRef.split("/").map(encodeURIComponent).join("/");
   const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
   return `${GITHUB_RAW_BASE}/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodedRef}/${encodedPath}`;
@@ -810,6 +833,7 @@ export function computeGitBlobSha(buf: Buffer, algorithm: "sha1" | "sha256" = "s
 
 type ParsedGitTree = {
   sha: string;
+  rootTreeSha: string | null;
   truncated: boolean;
   allPaths: string[];
   blobByPath: Map<string, { sha: string; size: number }>;
@@ -945,8 +969,16 @@ async function fetchPublicRawGithubFile(input: {
     return { ok: false, fallback: true, disableRaw: false };
   }
 
-  const rawUrl = buildRawGithubFileUrl(input.owner, input.repo, input.ref, input.path);
-  if (!rawUrl) return { ok: false, fallback: false };
+  const cleanPath = sanitizeRelativeRepoPath(input.path);
+  if (!cleanPath || isBlockedSecretPath(cleanPath)) {
+    return { ok: false, fallback: false };
+  }
+
+  const rawUrl = buildRawGithubFileUrl(input.owner, input.repo, input.ref, cleanPath);
+  if (!rawUrl) {
+    // Ref could not be safely encoded for raw.githubusercontent.com; fall back to immutable /git/blobs/{sha}.
+    return { ok: false, fallback: true, disableRaw: true };
+  }
 
   let res: Response;
   try {
@@ -1164,8 +1196,13 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     for (const item of input.prefetchedTree.blobs) {
       blobByPath.set(item.path, { sha: item.sha, size: item.size });
     }
+    const prefetchedSha =
+      typeof input.prefetchedTree.sha === "string" && input.prefetchedTree.sha.trim()
+        ? input.prefetchedTree.sha.trim()
+        : null;
     parsedTree = {
-      sha: input.prefetchedTree.sha || targetRef,
+      sha: prefetchedSha || targetRef,
+      rootTreeSha: prefetchedSha,
       truncated: Boolean(input.prefetchedTree.truncated),
       allPaths: [...input.prefetchedTree.allPaths],
       blobByPath,
@@ -1201,8 +1238,11 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     };
 
     const { allPaths, blobByPath, treeShaByPath, symlinkPaths } = parseGitTreeEntries(treeData.tree ?? []);
+    const rootTreeSha =
+      typeof treeData.sha === "string" && treeData.sha.trim() ? treeData.sha.trim() : null;
     parsedTree = {
-      sha: treeData.sha || targetRef,
+      sha: rootTreeSha || targetRef,
+      rootTreeSha,
       truncated: Boolean(treeData.truncated),
       allPaths,
       blobByPath,
@@ -1312,56 +1352,125 @@ export async function fetchGitHubRepoFilesWithToken(input: {
       ? normalizeRootPath(await input.resolveRootPath(allPaths, readBlobByPath))
       : normRoot;
 
-  if (
-    effectiveTruncated &&
-    effectiveRoot &&
-    !isPathUnderSymlink(effectiveRoot, parsedTree.symlinkPaths)
-  ) {
-    const subtreeCacheKey = `${treeCacheKey}:sub:${effectiveRoot}`;
-    let parsedSubtree = getCachedGithubTree(subtreeCacheKey);
-    if (!parsedSubtree) {
-      const subtreeSpec = parsedTree.treeShaByPath.get(effectiveRoot) ?? `${targetRef}:${effectiveRoot}`;
-      let subtreeRes: Response | null = null;
+  const resolveImmutableSubtreeSha = async (folderPath: string): Promise<string | null> => {
+    const knownDirect = parsedTree.treeShaByPath.get(folderPath);
+    if (knownDirect) return knownDirect;
+    if (!parsedTree.rootTreeSha) return null;
+
+    const segments = folderPath.split("/");
+    let startIndex = 0;
+    let currentTreeSha: string = parsedTree.rootTreeSha;
+    for (let len = segments.length - 1; len >= 1; len -= 1) {
+      const prefix = segments.slice(0, len).join("/");
+      const knownPrefixSha = parsedTree.treeShaByPath.get(prefix);
+      if (knownPrefixSha) {
+        currentTreeSha = knownPrefixSha;
+        startIndex = len;
+        break;
+      }
+    }
+
+    for (let idx = startIndex; idx < segments.length; idx += 1) {
+      const segment = segments[idx]!;
+      let stepRes: Response;
       try {
-        subtreeRes = await fetch(
-          `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(subtreeSpec)}?recursive=1`,
+        stepRes = await fetch(
+          `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(currentTreeSha)}`,
           { headers },
         );
       } catch {
-        subtreeRes = null;
+        return null;
       }
-      if (subtreeRes) {
-        if (isGithubRateLimitedResponse(subtreeRes)) {
-          throw new Error("GITHUB_RATE_LIMITED:429");
+      if (isGithubRateLimitedResponse(stepRes)) {
+        throw new Error("GITHUB_RATE_LIMITED:429");
+      }
+      if (!stepRes.ok) {
+        return null;
+      }
+      let stepData: { tree?: GitTreeEntry[] };
+      try {
+        stepData = (await stepRes.json()) as { tree?: GitTreeEntry[] };
+      } catch {
+        return null;
+      }
+      const match = (stepData.tree ?? []).find((entry) => entry.path === segment);
+      if (!match || match.mode === "120000") {
+        return null;
+      }
+      if (
+        match.type !== "tree" ||
+        (match.mode !== "040000" && Boolean(match.mode)) ||
+        typeof match.sha !== "string" ||
+        !match.sha.trim()
+      ) {
+        return null;
+      }
+      const nextSha = match.sha.trim();
+      parsedTree.treeShaByPath.set(segments.slice(0, idx + 1).join("/"), nextSha);
+      currentTreeSha = nextSha;
+    }
+
+    return currentTreeSha;
+  };
+
+  if (
+    effectiveTruncated &&
+    effectiveRoot &&
+    parsedTree.rootTreeSha &&
+    !isPathUnderSymlink(effectiveRoot, parsedTree.symlinkPaths)
+  ) {
+    const subtreeCacheKey = `${treeCacheKey}:${parsedTree.rootTreeSha}:sub:${effectiveRoot}`;
+    let parsedSubtree = getCachedGithubTree(subtreeCacheKey);
+    if (!parsedSubtree) {
+      const folderTreeSha = await resolveImmutableSubtreeSha(effectiveRoot);
+      if (folderTreeSha) {
+        let subtreeRes: Response | null = null;
+        try {
+          subtreeRes = await fetch(
+            `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(folderTreeSha)}?recursive=1`,
+            { headers },
+          );
+        } catch {
+          subtreeRes = null;
         }
-        if (subtreeRes.ok) {
-          const subtreeData = (await subtreeRes.json()) as {
-            sha?: string;
-            truncated?: boolean;
-            tree?: Array<{
-              path?: string;
-              mode?: string;
-              type?: string;
+        if (subtreeRes) {
+          if (isGithubRateLimitedResponse(subtreeRes)) {
+            throw new Error("GITHUB_RATE_LIMITED:429");
+          }
+          if (subtreeRes.ok) {
+            const subtreeData = (await subtreeRes.json()) as {
               sha?: string;
-              size?: number;
-            }>;
-          };
-          const prefixedEntries = (subtreeData.tree ?? []).flatMap((entry) => {
-            if (typeof entry.path !== "string") return [];
-            const relClean = sanitizeRelativeRepoPath(entry.path);
-            if (!relClean) return [];
-            return [{ ...entry, path: `${effectiveRoot}/${relClean}` }];
-          });
-          const parsed = parseGitTreeEntries(prefixedEntries);
-          parsedSubtree = {
-            sha: subtreeData.sha || subtreeSpec,
-            truncated: Boolean(subtreeData.truncated),
-            allPaths: parsed.allPaths,
-            blobByPath: parsed.blobByPath,
-            treeShaByPath: parsed.treeShaByPath,
-            symlinkPaths: parsed.symlinkPaths,
-          };
-          setCachedGithubTree(subtreeCacheKey, parsedSubtree);
+              truncated?: boolean;
+              tree?: Array<{
+                path?: string;
+                mode?: string;
+                type?: string;
+                sha?: string;
+                size?: number;
+              }>;
+            };
+            const prefixedEntries = (subtreeData.tree ?? []).flatMap((entry) => {
+              if (typeof entry.path !== "string") return [];
+              const relClean = sanitizeRelativeRepoPath(entry.path);
+              if (!relClean) return [];
+              return [{ ...entry, path: `${effectiveRoot}/${relClean}` }];
+            });
+            const parsed = parseGitTreeEntries(prefixedEntries);
+            const resolvedSubSha =
+              typeof subtreeData.sha === "string" && subtreeData.sha.trim()
+                ? subtreeData.sha.trim()
+                : folderTreeSha;
+            parsedSubtree = {
+              sha: resolvedSubSha,
+              rootTreeSha: resolvedSubSha,
+              truncated: Boolean(subtreeData.truncated),
+              allPaths: parsed.allPaths,
+              blobByPath: parsed.blobByPath,
+              treeShaByPath: parsed.treeShaByPath,
+              symlinkPaths: parsed.symlinkPaths,
+            };
+            setCachedGithubTree(subtreeCacheKey, parsedSubtree);
+          }
         }
       }
     }

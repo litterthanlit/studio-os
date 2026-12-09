@@ -531,10 +531,15 @@ async function main() {
       "https://web.acme.com",
       "monorepo subfolder short-circuits when Production URL explicitly matches target slug",
     );
-    assert.equal(
-      targetMatchMock.calls.filter((u) => u.includes("/deployments?")).length,
-      2,
-      "target-matched monorepo Production behind 25 Previews takes 2 list calls (unfiltered + Production)",
+    assert.deepEqual(
+      targetMatchMock.calls.filter((u) => u.includes("/deployments?")),
+      [
+        "https://api.github.com/repos/acme/mono/deployments?per_page=5",
+        "https://api.github.com/repos/acme/mono/deployments?environment=Production&per_page=5",
+        "https://api.github.com/repos/acme/mono/deployments?environment=Production%20%E2%80%93%20web&per_page=5",
+        "https://api.github.com/repos/acme/mono/deployments?environment=Production%20-%20web&per_page=5",
+      ],
+      "monorepo subfolder behind 25 Previews checks unfiltered, Production, and scoped Production environments before resolving statuses",
     );
     assert.equal(
       targetMatchMock.calls.filter((u) => u.includes("/statuses")).length,
@@ -1105,7 +1110,213 @@ async function main() {
     );
   }
 
-  console.log("preview-url proof: 14/14 checks passed");
+  // 15. PR #147 Round 2 Finding #3: Neutral Production URL on a monorepo subfolder must inspect
+  //     unresolved page-1 Preview deployments for sibling hostname evidence before accepting neutral Production.
+  {
+    const scope = { rootPath: "apps/web", appRoots: ["apps/web", "apps/docs"] };
+
+    // 15a. Unscoped neutral "Production" (https://acme.vercel.app) + unscoped "Preview" whose status
+    //      hostname is a sibling app (https://docs-preview-abc.vercel.app) -> rejects neutral Production (null).
+    const previewSiblingMock = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1501,
+          environment: "Production",
+          created_at: "2026-12-06T00:00:00Z",
+          state: "success",
+          environment_url: "https://acme.vercel.app",
+        },
+        {
+          id: 1502,
+          environment: "Preview",
+          created_at: "2026-12-07T00:00:00Z",
+          state: "success",
+          environment_url: "https://docs-preview-abc.vercel.app",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/mono-preview-sibling",
+        token: null,
+        homepage: "https://acme.com",
+        scope,
+        fetchImpl: previewSiblingMock.fetchImpl,
+        lookup: publicDns,
+      }),
+      null,
+      "monorepo subfolder rejects neutral Production URL when a page-1 Preview status hostname identifies a sibling app",
+    );
+    assert.equal(
+      previewSiblingMock.calls.filter((u) => u.includes("/deployments/1502/statuses")).length,
+      1,
+      "inspects unresolved Preview status for sibling evidence before accepting neutral Production",
+    );
+
+    // 15b. Unscoped neutral "Production" + neutral "Preview" (no sibling evidence) -> accepts neutral Production.
+    const previewNeutralMock = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1503,
+          environment: "Production",
+          created_at: "2026-12-06T00:00:00Z",
+          state: "success",
+          environment_url: "https://acme.vercel.app",
+        },
+        {
+          id: 1504,
+          environment: "Preview",
+          created_at: "2026-12-07T00:00:00Z",
+          state: "success",
+          environment_url: "https://pr-42.acme.vercel.app",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/mono-preview-neutral",
+        token: null,
+        homepage: "https://acme.com",
+        scope,
+        fetchImpl: previewNeutralMock.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://acme.vercel.app",
+      "monorepo subfolder still accepts neutral Production URL when page-1 Previews show no sibling evidence",
+    );
+
+    // 15c. Monorepo root (rootPath: "") fast path still takes 0 extra Preview status calls.
+    const rootScope = { rootPath: "", appRoots: ["", "apps/docs"] };
+    const rootFastPathMock = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1505,
+          environment: "Production",
+          created_at: "2026-12-06T00:00:00Z",
+          state: "success",
+          environment_url: "https://acme.vercel.app",
+        },
+        {
+          id: 1506,
+          environment: "Preview",
+          created_at: "2026-12-07T00:00:00Z",
+          state: "success",
+          environment_url: "https://docs-preview-abc.vercel.app",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/mono-root-fast",
+        token: null,
+        homepage: null,
+        scope: rootScope,
+        fetchImpl: rootFastPathMock.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://acme.vercel.app",
+      "monorepo root keeps fast path for unscoped Production",
+    );
+    assert.equal(
+      rootFastPathMock.calls.filter((u) => u.includes("/deployments/1506/statuses")).length,
+      0,
+      "monorepo root makes 0 Preview status calls when unscoped Production succeeds",
+    );
+  }
+
+  // 16. PR #147 Round 2 Finding #4: Busy monorepo where 20 PR Previews push scoped
+  //     "Production – ai-sdk-docs" (and older "Production") off page 1 -> queries scoped
+  //     environment and merges/sorts newest-first so newer scoped deploy wins!
+  {
+    const aiDocsScope = { rootPath: "apps/ai-sdk-docs", appRoots: ["apps/ai-sdk-docs", "apps/web"] };
+
+    // 16a. En-dash "Production – ai-sdk-docs" (2026) beats older "Production" (2025) behind 20 Previews.
+    const busyEnDashMock = createGithubDeploymentsMock({
+      deployments: [
+        ...makePreviewBurst(20, 1650),
+        {
+          id: 1601,
+          environment: "Production – ai-sdk-docs",
+          created_at: "2026-06-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://ai-sdk-docs.vercel.app",
+        },
+        {
+          id: 1602,
+          environment: "Production",
+          created_at: "2025-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://ai-sdk-docs-legacy.vercel.app",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/ai-mono",
+        token: null,
+        homepage: "https://acme.com",
+        scope: aiDocsScope,
+        fetchImpl: busyEnDashMock.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://ai-sdk-docs.vercel.app",
+      "busy repo: newer 'Production – ai-sdk-docs' behind 20 Previews beats older 'Production'",
+    );
+    assert.deepEqual(
+      busyEnDashMock.calls.filter((u) => u.includes("/deployments?")),
+      [
+        "https://api.github.com/repos/acme/ai-mono/deployments?per_page=5",
+        "https://api.github.com/repos/acme/ai-mono/deployments?environment=Production&per_page=5",
+        "https://api.github.com/repos/acme/ai-mono/deployments?environment=Production%20%E2%80%93%20ai-sdk-docs&per_page=5",
+      ],
+      "queries en-dash scoped Production and skips ASCII hyphen fallback once en-dash returns candidates",
+    );
+    assert.equal(
+      busyEnDashMock.calls.filter((u) => u.includes("/statuses")).length,
+      1,
+      "sorts merged fallback newest-first and wins in 1 status call on newer 'Production – ai-sdk-docs'",
+    );
+
+    // 16b. ASCII hyphen "Production - ai-sdk-docs" (2026) beats older "Production" (2025) behind 20 Previews.
+    const busyHyphenMock = createGithubDeploymentsMock({
+      deployments: [
+        ...makePreviewBurst(20, 1690),
+        {
+          id: 1603,
+          environment: "Production - ai-sdk-docs",
+          created_at: "2026-07-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://ai-sdk-docs-hyphen.vercel.app",
+        },
+        {
+          id: 1604,
+          environment: "Production",
+          created_at: "2025-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://ai-sdk-docs-legacy.vercel.app",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/ai-mono-hyphen",
+        token: "tok",
+        homepage: null,
+        scope: aiDocsScope,
+        fetchImpl: busyHyphenMock.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://ai-sdk-docs-hyphen.vercel.app",
+      "busy repo: newer ASCII-hyphen 'Production - ai-sdk-docs' behind 20 Previews beats older 'Production'",
+    );
+    assert.equal(
+      busyHyphenMock.calls.filter((u) => u.includes("/statuses")).length,
+      1,
+      "ASCII-hyphen fallback sorts newest-first and wins in 1 status call",
+    );
+  }
+
+  console.log("preview-url proof: 16/16 checks passed");
 }
 
 main().catch((err) => {

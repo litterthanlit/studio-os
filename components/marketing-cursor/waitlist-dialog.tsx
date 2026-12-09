@@ -121,27 +121,27 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.98 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className="relative w-full max-w-[420px] rounded-[6px] border border-[#E5E5E0] bg-white p-6 text-[#1A1A1A] shadow-[0_24px_64px_-16px_rgba(1,2,6,0.45)] md:p-8"
+            className="relative w-full max-w-[400px] rounded-[16px] border border-[#E5E5E0] bg-white p-6 text-[#18181B] shadow-[0_2px_4px_rgba(0,0,0,0.04),0_16px_40px_rgba(0,0,0,0.12)] md:p-7"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="absolute right-3 top-3 rounded-[4px] p-1.5 text-text-muted transition-colors hover:bg-[#F5F5F0] hover:text-[#1A1A1A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
+              className="absolute right-3.5 top-3.5 rounded-[6px] p-1.5 text-[#6B6B75] transition-colors hover:bg-[#F4F4F5] hover:text-[#18181B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55"
             >
               <X size={16} strokeWidth={1.5} />
             </button>
 
             {state === "success" ? (
               <div className="flex flex-col items-start" aria-live="polite">
-                <span className="mb-5 inline-flex h-9 w-9 items-center justify-center rounded-[4px] bg-[#EDF1FE] text-[#4B57DB]">
-                  <Check size={16} strokeWidth={1.5} />
+                <span className="mb-4 inline-flex h-9 w-9 items-center justify-center rounded-[8px] bg-[#4B57DB]/10 text-[#4B57DB]">
+                  <Check size={16} strokeWidth={1.75} />
                 </span>
-                <h2 id={titleId} className="mb-2 text-[20px] font-semibold tracking-[-0.01em]">
+                <h2 id={titleId} className="mb-2 text-[20px] font-medium tracking-[-0.015em]">
                   {alreadyRegistered ? "You’re already on the list." : "You’re on the list."}
                 </h2>
-                <p id={descId} className="mb-6 text-[14px] leading-relaxed text-[#6B6B6B]">
+                <p id={descId} className="mb-6 text-[14px] leading-relaxed text-[#6B6B75]">
                   {alreadyRegistered
                     ? "We already have your email — we’ll reach out when your spot is ready."
                     : "Check your inbox for a confirmation. We’ll reach out personally when your spot is ready."}
@@ -149,21 +149,20 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-[4px] bg-[#4B57DB] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#3D49C7]"
+                  className="rounded-[8px] bg-[#18181B] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#27272A]"
                 >
                   Done
                 </button>
               </div>
             ) : (
               <form onSubmit={handleSubmit} noValidate>
-                <p className="mb-3 font-mono text-[10px] uppercase tracking-[1px] text-text-muted">Early access</p>
-                <h2 id={titleId} className="mb-2 text-[20px] font-semibold tracking-[-0.01em]">
-                  Join the Studio OS waitlist
+                <h2 id={titleId} className="mb-2 text-[20px] font-medium tracking-[-0.015em]">
+                  Join the waitlist
                 </h2>
-                <p id={descId} className="mb-6 text-[14px] leading-relaxed text-[#6B6B6B]">
+                <p id={descId} className="mb-6 text-[14px] leading-relaxed text-[#6B6B75]">
                   We’re onboarding designers in small batches. Leave your email and we’ll send an invite.
                 </p>
-                <label htmlFor="waitlist-email" className="mb-1.5 block text-[13px] font-medium">
+                <label htmlFor="waitlist-email" className="mb-1.5 block text-[13px] font-medium text-[#18181B]">
                   Email
                 </label>
                 <input
@@ -181,17 +180,17 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
                   }}
                   aria-invalid={state === "error"}
                   aria-describedby={state === "error" ? errorId : undefined}
-                  className="mb-3 w-full rounded-[2px] border border-[#E5E5E0] bg-white px-3 py-2.5 text-[14px] outline-none transition-shadow placeholder:text-[#A0A0A0] focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40"
+                  className="mb-3 w-full rounded-[10px] border border-[#E5E5E0] bg-[#F4F4F5] px-3.5 py-2.5 text-[14px] text-[#18181B] outline-none transition-shadow placeholder:text-[#6B6B75] focus:border-[#4B57DB] focus:bg-white focus:ring-2 focus:ring-[#4B57DB]/20"
                 />
                 {state === "error" && (
-                  <p id={errorId} role="alert" className="mb-3 text-[13px] text-red-500">
+                  <p id={errorId} role="alert" className="mb-3 text-[13px] text-[#B3261E]">
                     {errorMsg}
                   </p>
                 )}
                 <button
                   type="submit"
                   disabled={state === "loading" || !email.trim()}
-                  className="w-full rounded-[4px] bg-[#4B57DB] py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#3D49C7] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="w-full rounded-[8px] bg-[#18181B] py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {state === "loading" ? "Joining…" : "Join waitlist"}
                 </button>

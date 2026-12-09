@@ -529,6 +529,11 @@ async function referenceUrlSanitizationRegression() {
     false,
     "allowHttps: false still rejects SVG data URLs",
   );
+  const spoofedSvgAsPng = `data:image/png;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>').toString("base64")}`;
+  assert.ok(
+    (await screenshotSizeError(spoofedSvgAsPng, 1200)) !== null,
+    "screenshotSizeError rejects SVG bytes even when disguised with a data:image/png MIME prefix",
+  );
 
   // extractReferenceUrls skips muted + ignore-role references and orders primary first.
   const mkRef = (id: string, overrides: Partial<ReferenceItem>): ReferenceItem => ({

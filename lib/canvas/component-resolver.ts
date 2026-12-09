@@ -220,7 +220,8 @@ export function resolveTree(
     if (!master) {
       // Missing master — return a placeholder (idempotent across repeated passes)
       const suffix = " (missing component)";
-      return tree.name.endsWith(suffix) ? tree : { ...tree, name: `${tree.name}${suffix}` };
+      const baseName = typeof tree.name === "string" ? tree.name : "";
+      return baseName.endsWith(suffix) ? tree : { ...tree, name: `${baseName}${suffix}` };
     }
     return resolveInstance(tree, master);
   }

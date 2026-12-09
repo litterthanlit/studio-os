@@ -48,6 +48,8 @@ function decodeDataUrl(image: string): Buffer {
   return Buffer.from(image.replace(/^data:image\/\w+;base64,/, ""), "base64");
 }
 
+const ALLOWED_SCREENSHOT_FORMATS = new Set(["png", "jpeg", "gif", "webp"]);
+
 /**
  * Why a user-supplied screenshot cannot be reviewed at `width`, or null when it can. Reads only
  * the image header, so an oversized image is rejected before it is decoded.
@@ -58,9 +60,11 @@ export async function screenshotSizeError(image: string, width: number): Promise
     // Header only: lift sharp's own limit so an oversized image gets the message below.
     meta = await sharp(decodeDataUrl(image), { limitInputPixels: false }).metadata();
   } catch {
-    return "screenshotDataUrl is not a decodable PNG or JPEG image";
+    return "screenshotDataUrl is not a decodable PNG, JPEG, GIF, or WebP image";
   }
-  if (!meta.width || !meta.height) return "screenshotDataUrl is not a decodable PNG or JPEG image";
+  if (!meta.width || !meta.height || !meta.format || !ALLOWED_SCREENSHOT_FORMATS.has(meta.format)) {
+    return "screenshotDataUrl is not a decodable PNG, JPEG, GIF, or WebP image";
+  }
   const scaledHeight = Math.ceil((meta.height * width) / meta.width);
   const pixels = Math.max(meta.width * meta.height, width * scaledHeight);
   if (pixels > MAX_SCREENSHOT_PIXELS) {

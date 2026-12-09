@@ -1461,7 +1461,144 @@ async function main() {
     );
   }
 
-  console.log("preview-url proof: 17/17 checks passed");
+  // 18. PR #147 Round 4 P3: Page 1 has BOTH `Preview – ai-sdk-docs` and `Preview - ai-sdk-docs`
+  //     spellings, where `Production – ai-sdk-docs` is older (Nov 5) and `Production - ai-sdk-docs`
+  //     is newer (Dec 8) -> keeps both observed environment names, queries both, compares by
+  //     deployment timestamp, and returns the Dec 8 URL (while staying frugal when only 1 spelling
+  //     was observed).
+  {
+    const vercelAiScope = { rootPath: "apps/docs", appRoots: ["apps/docs", "apps/ui"] };
+
+    // 18a. Both spellings observed on page 1 -> queries both and newer Dec 8 wins.
+    const mixedSpellingsMock = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1810,
+          environment: "Preview – ai-sdk-docs",
+          created_at: "2026-12-09T12:05:00Z",
+          state: "success",
+          environment_url: "https://pr-205-docs.vercel.app",
+        },
+        {
+          id: 1809,
+          environment: "Preview - ai-sdk-docs",
+          created_at: "2026-12-09T12:04:00Z",
+          state: "success",
+          environment_url: "https://pr-204-docs.vercel.app",
+        },
+        {
+          id: 1808,
+          environment: "Preview – ai-sdk-ui",
+          created_at: "2026-12-09T12:03:00Z",
+          state: "success",
+          environment_url: "https://pr-203-ui.vercel.app",
+        },
+        {
+          id: 1807,
+          environment: "Preview – ai-sdk-docs",
+          created_at: "2026-12-09T12:02:00Z",
+          state: "success",
+          environment_url: "https://pr-202-docs.vercel.app",
+        },
+        {
+          id: 1806,
+          environment: "Preview - ai-sdk-docs",
+          created_at: "2026-12-09T12:01:00Z",
+          state: "success",
+          environment_url: "https://pr-201-docs.vercel.app",
+        },
+        {
+          id: 1805,
+          environment: "Production - ai-sdk-docs",
+          created_at: "2026-12-08T10:00:00Z",
+          state: "success",
+          environment_url: "https://dec8-ai-sdk.dev",
+        },
+        {
+          id: 1804,
+          environment: "Production – ai-sdk-docs",
+          created_at: "2026-11-05T10:00:00Z",
+          state: "success",
+          environment_url: "https://nov5-ai-sdk.dev",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "vercel/ai-mixed-spellings",
+        token: null,
+        homepage: "https://ai-sdk.dev",
+        scope: vercelAiScope,
+        fetchImpl: mixedSpellingsMock.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://dec8-ai-sdk.dev",
+      "mixed spellings: queries both observed 'Production – ai-sdk-docs' and 'Production - ai-sdk-docs' and returns newer Dec 8 URL",
+    );
+    const mixedListCalls = mixedSpellingsMock.calls.filter((u) => u.includes("/deployments?"));
+    assert.ok(
+      mixedListCalls.includes(
+        "https://api.github.com/repos/vercel/ai-mixed-spellings/deployments?environment=Production%20%E2%80%93%20ai-sdk-docs&per_page=5",
+      ),
+      "mixed spellings: queries observed en-dash 'Production – ai-sdk-docs'",
+    );
+    assert.ok(
+      mixedListCalls.includes(
+        "https://api.github.com/repos/vercel/ai-mixed-spellings/deployments?environment=Production%20-%20ai-sdk-docs&per_page=5",
+      ),
+      "mixed spellings: also queries observed ASCII-hyphen 'Production - ai-sdk-docs'",
+    );
+    assert.equal(
+      mixedSpellingsMock.calls.filter((u) => u.includes("/statuses")).length,
+      1,
+      "mixed spellings: sorts merged candidates newest-first and resolves Dec 8 deploy in 1 status call",
+    );
+
+    // 18b. Single spelling matching targetSlug ('Preview - docs' only) stays frugal and skips
+    //      unobserved 'Production – docs' once 'Production - docs' returns candidates.
+    const singleSlugSpellingMock = createGithubDeploymentsMock({
+      deployments: [
+        ...Array.from({ length: 5 }, (_, idx) => ({
+          id: 1860 - idx,
+          environment: "Preview - docs",
+          created_at: new Date(Date.UTC(2026, 11, 9, 12, 5 - idx, 0)).toISOString(),
+          state: "success" as const,
+          environment_url: `https://pr-${5 - idx}-docs.vercel.app`,
+        })),
+        {
+          id: 1851,
+          environment: "Production - docs",
+          created_at: "2026-12-08T10:00:00Z",
+          state: "success",
+          environment_url: "https://docs-hyphen.example.com",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/single-slug-spelling",
+        token: null,
+        homepage: null,
+        scope: vercelAiScope,
+        fetchImpl: singleSlugSpellingMock.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://docs-hyphen.example.com",
+      "single observed spelling matching targetSlug resolves 'Production - docs'",
+    );
+    const singleSlugListCalls = singleSlugSpellingMock.calls.filter((u) => u.includes("/deployments?"));
+    assert.deepEqual(
+      singleSlugListCalls,
+      [
+        "https://api.github.com/repos/acme/single-slug-spelling/deployments?per_page=5",
+        "https://api.github.com/repos/acme/single-slug-spelling/deployments?environment=Production&per_page=5",
+        "https://api.github.com/repos/acme/single-slug-spelling/deployments?environment=Production%20-%20docs&per_page=5",
+      ],
+      "single observed spelling matching targetSlug stays frugal and does not query unobserved 'Production – docs'",
+    );
+  }
+
+  console.log("preview-url proof: 18/18 checks passed");
 }
 
 main().catch((err) => {

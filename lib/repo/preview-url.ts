@@ -69,7 +69,7 @@ function stripEnvironmentPrefix(environment: string): string {
 }
 
 const SCOPED_PREVIEW_ENV_RE = /^preview(\s*(?:[–—-]\s*|\s+))(.+)$/i;
-const MAX_SCOPED_PRODUCTION_PROJECTS = 4;
+const MAX_SCOPED_PRODUCTION_ENVS = 6;
 
 function extractScopedPreviewProject(
   environment: string,
@@ -450,18 +450,23 @@ export async function fetchRepoPreviewUrl(input: {
         (dep) => (dep.environment ?? "").trim() === "production",
       );
       const fallbackProdItems: RawDeployment[] = [...prod.items];
-      const scopedProjects: Array<{ project: string; separator: string }> = [];
-      const seenScopedProjects = new Set<string>();
-      const addScopedProject = (project: string, separator: string) => {
-        const key = project.toLowerCase();
-        if (!key || seenScopedProjects.has(key) || scopedProjects.length >= MAX_SCOPED_PRODUCTION_PROJECTS) {
+      const scopedEnvs: Array<{ project: string; envName: string }> = [];
+      const seenScopedEnvKeys = new Set<string>();
+      const observedPreviewProjects = new Set<string>();
+      const addScopedEnv = (project: string, separator: string) => {
+        const projectKey = project.toLowerCase();
+        const envName = `Production${separator}${project}`;
+        const envKey = envName.toLowerCase();
+        if (!projectKey || seenScopedEnvKeys.has(envKey) || scopedEnvs.length >= MAX_SCOPED_PRODUCTION_ENVS) {
           return;
         }
-        seenScopedProjects.add(key);
-        scopedProjects.push({ project, separator });
+        seenScopedEnvKeys.add(envKey);
+        scopedEnvs.push({ project, envName });
       };
 
-      // Prioritize exact project names from target-matching page-1 Preview deployments (newest first).
+      // Prioritize exact scoped environment names from target-matching page-1 Preview deployments (newest first),
+      // preserving distinct observed spellings (e.g. "Production – ai-sdk-docs" and "Production - ai-sdk-docs")
+      // so both are queried and compared by deployment timestamp.
       const sortedUnfiltered = [...unfiltered.items].sort(
         (a, b) => parseTimestamp(b.created_at ?? "") - parseTimestamp(a.created_at ?? ""),
       );
@@ -471,31 +476,39 @@ export async function fetchRepoPreviewUrl(input: {
         if (monorepoMatch(env, null, input.scope) !== "target") continue;
         const extracted = extractScopedPreviewProject(env);
         if (extracted) {
-          addScopedProject(extracted.project, extracted.separator);
+          observedPreviewProjects.add(extracted.project.toLowerCase());
+          addScopedEnv(extracted.project, extracted.separator);
         }
       }
-      if (targetSlug) {
-        addScopedProject(targetSlug, " – ");
+      if (targetSlug && !observedPreviewProjects.has(targetSlug.toLowerCase())) {
+        addScopedEnv(targetSlug, " – ");
       }
 
-      for (const { project, separator } of scopedProjects) {
+      const queriedScopedEnvKeys = new Set<string>();
+      for (const { project, envName } of scopedEnvs) {
         if (fatal) break;
-        const primaryEnv = `Production${separator}${project}`;
+        const primaryKey = envName.toLowerCase();
+        if (queriedScopedEnvKeys.has(primaryKey)) continue;
+        queriedScopedEnvKeys.add(primaryKey);
         const primaryScoped = await listDeployments(
-          `environment=${encodeURIComponent(primaryEnv)}&per_page=${perPage}`,
+          `environment=${encodeURIComponent(envName)}&per_page=${perPage}`,
         );
         fatal = primaryScoped.fatal;
         fallbackProdItems.push(...primaryScoped.items);
         if (!fatal && primaryScoped.items.length === 0) {
           const alternateEnv =
-            primaryEnv === `Production – ${project}`
+            envName === `Production – ${project}`
               ? `Production - ${project}`
               : `Production – ${project}`;
-          const altScoped = await listDeployments(
-            `environment=${encodeURIComponent(alternateEnv)}&per_page=${perPage}`,
-          );
-          fatal = altScoped.fatal;
-          fallbackProdItems.push(...altScoped.items);
+          const altKey = alternateEnv.toLowerCase();
+          if (!seenScopedEnvKeys.has(altKey) && !queriedScopedEnvKeys.has(altKey)) {
+            queriedScopedEnvKeys.add(altKey);
+            const altScoped = await listDeployments(
+              `environment=${encodeURIComponent(alternateEnv)}&per_page=${perPage}`,
+            );
+            fatal = altScoped.fatal;
+            fallbackProdItems.push(...altScoped.items);
+          }
         }
       }
       if (!fatal && fallbackProdItems.length > 0) {

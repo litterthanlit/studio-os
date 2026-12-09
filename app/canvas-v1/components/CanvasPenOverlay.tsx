@@ -51,6 +51,7 @@ import {
   type PenSubMode,
   type SelectedAnchorInfo,
 } from "./PenModeBar";
+import type { Breakpoint } from "@/lib/canvas/compose";
 import { resolveKeyboardTarget, shouldCanvasHandleKey } from "../hooks/canvas-keyboard-scope";
 import { isModalDialogOpen } from "../hooks/useCanvasKeyboard";
 
@@ -59,6 +60,7 @@ type CanvasPenOverlayProps = {
   screenToCanvas: (screenX: number, screenY: number) => PenPoint;
   existingItems: CanvasItem[];
   editingFrame?: FrameItem | null;
+  activeBreakpoint?: Breakpoint;
   commitRef?: React.MutableRefObject<(() => boolean) | null>;
   spaceHeldRef: React.RefObject<boolean>;
   dispatch: React.Dispatch<CanvasAction>;
@@ -450,14 +452,16 @@ export function CanvasPenOverlay({
   screenToCanvas,
   existingItems,
   editingFrame = null,
+  activeBreakpoint = "desktop",
   commitRef,
   spaceHeldRef,
   dispatch,
   onDone,
 }: CanvasPenOverlayProps) {
   const [initialFrame] = React.useState(() => editingFrame);
+  const [initialBreakpoint] = React.useState<Breakpoint>(() => activeBreakpoint);
   const [initialDoc] = React.useState<VectorDocumentData | null>(
-    () => (editingFrame ? extractVectorDocumentFromFrame(editingFrame) : null),
+    () => (editingFrame ? extractVectorDocumentFromFrame(editingFrame, activeBreakpoint) : null),
   );
 
   const [mode, setMode] = React.useState<PenSubMode>(() =>
@@ -767,7 +771,7 @@ export function CanvasPenOverlay({
           return false;
         }
         if (editingFrame !== initialFrame && (
-          JSON.stringify(extractVectorDocumentFromFrame(editingFrame)) !== JSON.stringify(initialDoc) ||
+          JSON.stringify(extractVectorDocumentFromFrame(editingFrame, initialBreakpoint)) !== JSON.stringify(initialDoc) ||
           JSON.stringify(editingFrame.children[0]?.content?.svgElements) !==
             JSON.stringify(initialFrame?.children[0]?.content?.svgElements)
         )) {
@@ -781,7 +785,7 @@ export function CanvasPenOverlay({
           onDone();
           return true;
         }
-        const changes = updateVectorFrameItem(editingFrame, doc);
+        const changes = updateVectorFrameItem(editingFrame, doc, initialBreakpoint);
         if (!changes) {
           setCommitError("This vector exceeds the save limits. Remove some paths, points, or guides and try again.");
           return false;
@@ -812,7 +816,7 @@ export function CanvasPenOverlay({
       dispatch({ type: "SELECT_ITEM", itemId: item.id });
       onDone();
       return true;
-    }, [dispatch, editingFrame, existingItems, initialDoc, initialFrame, makePathStyle, onDone]);
+    }, [dispatch, editingFrame, existingItems, initialBreakpoint, initialDoc, initialFrame, makePathStyle, onDone]);
 
   React.useLayoutEffect(() => {
     if (!commitRef) return;

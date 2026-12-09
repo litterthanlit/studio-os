@@ -4,6 +4,7 @@
  * `FrameItem` + `svg` `DesignNode` items with full round-trip fidelity.
  */
 
+import type { Breakpoint } from "./compose";
 import type { DesignNode, DesignNodeContent, SvgPrimitiveElement } from "./design-node";
 import {
   MAX_PATH_DATA_LENGTH,
@@ -661,6 +662,7 @@ export function vectorDocumentToFrameItem(
 export function updateVectorFrameItem(
   existingFrame: FrameItem,
   doc: VectorDocumentData,
+  breakpoint: Breakpoint = "desktop",
 ): Partial<FrameItem> | null {
   const compiled = compileVectorFrame(doc);
   if (!compiled) return null;
@@ -688,13 +690,31 @@ export function updateVectorFrameItem(
         content,
       };
 
-  return {
+  const result: Partial<FrameItem> = {
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
     height: bounds.height,
     children: [updatedSvgNode],
   };
+
+  if (breakpoint !== "desktop" && existingFrame.responsiveOverrides?.[breakpoint]) {
+    const bpOverride = { ...existingFrame.responsiveOverrides[breakpoint] };
+    if (bpOverride.width !== undefined || bpOverride.height !== undefined) {
+      delete bpOverride.width;
+      delete bpOverride.height;
+      const nextOverrides = { ...existingFrame.responsiveOverrides };
+      if (Object.keys(bpOverride).length === 0) {
+        delete nextOverrides[breakpoint];
+      } else {
+        nextOverrides[breakpoint] = bpOverride;
+      }
+      result.responsiveOverrides =
+        Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined;
+    }
+  }
+
+  return result;
 }
 
 /** Strips breakout positioning fields that never belong on an atomic vector's internal SVG child. */
@@ -1173,17 +1193,41 @@ function readEditableVectorDocument(content: DesignNodeContent | undefined): Vec
   return vectorDocumentToSvgElements(doc).length === elements.length ? doc : undefined;
 }
 
+/** Resolve the displayed width/height of a vector frame for the active breakpoint. */
+export function resolveVectorFrameDisplaySize(
+  frame: FrameItem,
+  breakpoint: Breakpoint = "desktop",
+): { width: number; height: number } {
+  if (breakpoint === "desktop") {
+    return { width: frame.width, height: frame.height };
+  }
+  const bpOverride = frame.responsiveOverrides?.[breakpoint];
+  const width =
+    typeof bpOverride?.width === "number" && isVectorCoordinate(bpOverride.width) && bpOverride.width > 0
+      ? bpOverride.width
+      : frame.width;
+  const height =
+    typeof bpOverride?.height === "number" && isVectorCoordinate(bpOverride.height) && bpOverride.height > 0
+      ? bpOverride.height
+      : frame.height;
+  return { width, height };
+}
+
 /** Extract the displayed vector in canvas coordinates, including the SVG viewport's scale. */
-export function extractVectorDocumentFromFrame(frame: FrameItem): VectorDocumentData {
+export function extractVectorDocumentFromFrame(
+  frame: FrameItem,
+  breakpoint: Breakpoint = "desktop",
+): VectorDocumentData {
   const content = frame.children[0]?.type === "svg" ? frame.children[0].content : undefined;
   const doc = readEditableVectorDocument(content);
   if (!doc) return { version: 1, paths: [], guides: [] };
 
+  const { width, height } = resolveVectorFrameDisplaySize(frame, breakpoint);
   const { viewBox } = readVectorSvg(content);
   const [vx, vy, vw, vh] = viewBox.split(" ").map(Number) as [number, number, number, number];
-  const scale = Math.min(frame.width / vw, frame.height / vh);
-  const padX = (frame.width - vw * scale) * 0.5;
-  const padY = (frame.height - vh * scale) * 0.5;
+  const scale = Math.min(width / vw, height / vh);
+  const padX = (width - vw * scale) * 0.5;
+  const padY = (height - vh * scale) * 0.5;
   let local = vx !== 0 || vy !== 0 ? translateVectorDocument(doc, -vx, -vy) : doc;
   if (scale !== 1) local = scaleVectorDocument(local, scale, scale);
   return translateVectorDocument(local, frame.x + padX, frame.y + padY);

@@ -1495,6 +1495,33 @@ async function main() {
       assert.equal(renderedSvgEl.style.height, "50px", "vector child SVG uses mobile override height");
       act(() => mobileRoot.unmount());
 
+      // (vii) Pen editor extracts mobile-overridden vector at displayed 100x50 scale (not 200x100 desktop scale)
+      const desktopExtracted = extractVectorDocumentFromFrame(mobileSvgFrame, "desktop");
+      const mobileExtracted = extractVectorDocumentFromFrame(mobileSvgFrame, "mobile");
+      const spanX = (d: VectorDocumentData) => {
+        const xs = d.paths.flatMap((p) => p.anchors.map((a) => a.x));
+        return Math.max(...xs) - Math.min(...xs);
+      };
+      const spanY = (d: VectorDocumentData) => {
+        const ys = d.paths.flatMap((p) => p.anchors.map((a) => a.y));
+        return Math.max(...ys) - Math.min(...ys);
+      };
+      assertNear(spanX(mobileExtracted), spanX(desktopExtracted) * 0.5, 0.05, "mobile pen extraction halves X span (100 vs 200)");
+      assertNear(spanY(mobileExtracted), spanY(desktopExtracted) * 0.5, 0.05, "mobile pen extraction halves Y span (50 vs 100)");
+
+      const mobileWithOpacity: FrameItem = {
+        ...mobileSvgFrame,
+        responsiveOverrides: { mobile: { width: 100, height: 50, opacity: 0.5 } },
+      };
+      const mobileSaved = updateVectorFrameItem(mobileWithOpacity, mobileExtracted, "mobile");
+      assert.ok(mobileSaved, "updateVectorFrameItem succeeds on mobile breakpoint");
+      assert.equal(mobileSaved.responsiveOverrides?.mobile?.width, undefined, "saving mobile pen edit clears stale mobile width");
+      assert.equal(mobileSaved.responsiveOverrides?.mobile?.height, undefined, "saving mobile pen edit clears stale mobile height");
+      assert.equal(mobileSaved.responsiveOverrides?.mobile?.opacity, 0.5, "saving mobile pen edit preserves non-size mobile overrides");
+
+      const unifiedSrc = readFileSync(join(root, "app/canvas-v1/components/UnifiedCanvasView.tsx"), "utf8");
+      assert.ok(unifiedSrc.includes("activeBreakpoint={state.activeBreakpoint}"), "UnifiedCanvasView passes activeBreakpoint to CanvasPenOverlay");
+
       act(() => reactRoot.unmount());
       await happyWindow.close();
     }

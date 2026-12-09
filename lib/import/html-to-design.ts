@@ -125,6 +125,9 @@ export function measureRootInPage(rootSelector: string): { error: string } | { x
 
 /** The converter. Runs in the page; see the file comment. */
 export function extractDesignTree(rootSelector: string, limits?: ExtractLimits): ExtractResult {
+  if (typeof rootSelector !== "string" || !rootSelector.trim()) {
+    return { error: "invalid rootSelector" };
+  }
   let root: Element | null = null;
   try {
     root = document.querySelector(rootSelector);
@@ -553,20 +556,6 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
       const tag = el.tagName;
       const rawType = tag === "INPUT" ? ((el as HTMLInputElement).type || "text").toLowerCase() : tag.toLowerCase();
       if (tag === "INPUT" && rawType === "hidden") return null;
-      const INPUT_TYPE_MAP: Record<string, string> = {
-        text: "text",
-        email: "email",
-        password: "password",
-        search: "search",
-        number: "number",
-        tel: "text",
-        url: "text",
-        textarea: "textarea",
-        select: "select",
-        checkbox: "checkbox",
-        radio: "radio",
-      };
-      const inputType = INPUT_TYPE_MAP[rawType] ?? "text";
       const style: any = typography(el, s);
       const compensate = visual(el, s, style);
       const padding = addPadding(paddingOf(s), compensate);
@@ -575,23 +564,71 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
       style.height = num(box.h);
       ownSize(el, s, style, box, "w");
       ownSize(el, s, style, box, "h");
+
+      if (tag === "INPUT" && (rawType === "submit" || rawType === "button" || rawType === "reset")) {
+        const rawLabel =
+          ((el as HTMLInputElement).value || "").trim() ||
+          (el.getAttribute("aria-label") || "").trim() ||
+          (rawType === "reset" ? "Reset" : rawType === "submit" ? "Submit" : "Button");
+        const id = nid("button");
+        elementOf.set(id, el);
+        expectedPadding.set(id, padding);
+        return {
+          node: {
+            id,
+            type: "button",
+            name: rawLabel.slice(0, 24) || "Button",
+            style,
+            content: { text: rawLabel.slice(0, 200) },
+          },
+          box,
+        };
+      }
+
+      // Map DOM form controls to valid DesignInputType values ("text" | "search" | "email" | "password" | "select" | "toggle")
+      // so validateAndNormalizeDesignTree never coerces checkboxes/radios/textarea/number into blank "text" inputs.
+      const INPUT_TYPE_MAP: Record<string, string> = {
+        text: "text",
+        email: "email",
+        password: "password",
+        search: "search",
+        number: "text",
+        tel: "text",
+        url: "text",
+        textarea: "text",
+        select: "select",
+        checkbox: "toggle",
+        radio: "toggle",
+      };
+      const inputType = INPUT_TYPE_MAP[rawType] ?? "text";
       const content: any = { inputType };
-      const placeholder = el.getAttribute("placeholder") || el.getAttribute("aria-label") || "";
+      const placeholder = (el.getAttribute("placeholder") || el.getAttribute("aria-label") || "").trim();
       if (placeholder) content.placeholder = placeholder.slice(0, 200);
+      if (
+        (el as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).disabled ||
+        el.getAttribute("aria-disabled") === "true"
+      ) {
+        content.inputState = "disabled";
+      } else if (el.getAttribute("aria-invalid") === "true") {
+        content.inputState = "error";
+      }
       if (tag === "SELECT") {
         const sel = el as HTMLSelectElement;
         const selected = sel.selectedOptions?.[0]?.textContent?.trim() || sel.value || "";
         if (selected) content.value = selected.slice(0, 200);
-      } else if (inputType === "checkbox" || inputType === "radio") {
+      } else if (rawType === "checkbox" || rawType === "radio") {
         content.checked = Boolean((el as HTMLInputElement).checked);
       } else if (inputType !== "password") {
-        const val = ((el as HTMLInputElement | HTMLTextAreaElement).value || "").trim();
+        const rawVal =
+          (el as HTMLInputElement | HTMLTextAreaElement).value ||
+          (tag === "TEXTAREA" ? el.textContent || "" : "");
+        const val = rawVal.trim();
         if (val) content.value = val.slice(0, 500);
       }
       const id = nid("input");
       elementOf.set(id, el);
       expectedPadding.set(id, padding);
-      const name = (placeholder || el.getAttribute("name") || inputType).slice(0, 24);
+      const name = (placeholder || el.getAttribute("name") || rawType).slice(0, 24);
       return { node: { id, type: "input", name, style, content }, box };
     }
     if (UNSUPPORTED.has(el.tagName)) {
@@ -952,6 +989,10 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
   }
 
   const converted = convert(root, 1, null);
+  if (!converted || !converted.node) {
+    return { error: `root element ${describe(root)} could not be converted` };
+  }
+  if (!converted.node.style) converted.node.style = {};
   converted.node.style.width = num(converted.box.w);
 
   // Count what the converter made up: numeric sizes where the element's own value is auto, and
@@ -982,7 +1023,16 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
   const rootNode = converted.node;
   const rootKids: any[] = rootNode.children || [];
   if (rootKids.length > 0 && !rootKids.some((child) => child.type === "frame")) {
-    const layoutKeys = ["display", "flexDirection", "flexWrap", "gap", "gridTemplate", "gridTemplateRows", "alignItems"];
+    const layoutKeys = [
+      "display",
+      "flexDirection",
+      "flexWrap",
+      "gap",
+      "gridTemplate",
+      "gridTemplateRows",
+      "alignItems",
+      "justifyContent",
+    ];
     const wrapStyle: any = { width: "fill" };
     for (const key of layoutKeys) {
       if (rootNode.style[key] != null) {
@@ -993,6 +1043,14 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
     if (wrapStyle.display == null) {
       wrapStyle.display = "flex";
       wrapStyle.flexDirection = "column";
+    }
+    if (
+      wrapStyle.display === "flex" &&
+      wrapStyle.flexDirection !== "row" &&
+      wrapStyle.justifyContent != null &&
+      (rootNode.style.height != null || rootNode.style.minHeight != null)
+    ) {
+      wrapStyle.flexGrow = 1;
     }
     rootNode.style.display = "flex";
     rootNode.style.flexDirection = "column";

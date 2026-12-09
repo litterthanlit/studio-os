@@ -44,7 +44,12 @@ import {
   type HtmlImportResult,
   type ImportInspection,
 } from "../lib/import/import-html";
-import { INVALID_ROOT_SELECTOR } from "../lib/import/html-to-design";
+import {
+  INVALID_ROOT_SELECTOR,
+  evaluateAtRootWithLimits,
+  extractDesignTree,
+} from "../lib/import/html-to-design";
+import { launchRenderBrowser } from "../lib/render/browser";
 import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 
 const FIXTURES = path.join(process.cwd(), "scripts", "fixtures", "html-import");
@@ -642,6 +647,237 @@ async function checkRouteWithBrowser() {
   log("13. route with a browser: a refusal is HTTP 200 with losses and regions, no tree and no HTML; a second concurrent import from the same caller is 429; the slot is released");
 }
 
+// 14. Bug #21 HTML import fidelity: form controls, null/unconvertible root guard, and justifyContent on root-wrap
+async function checkBug21ImportFidelityOffline() {
+  // Pure offline check via happy-dom so all Bug #21 HTML import regressions run even when screenshots are disabled.
+  const { Window } = await import("happy-dom");
+  const win = new Window();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevGetComputedStyle = globalThis.getComputedStyle;
+  Object.assign(globalThis, {
+    document: win.document,
+    window: win,
+    getComputedStyle: win.getComputedStyle.bind(win),
+  });
+  const stubRects = (root: { querySelectorAll(selector: string): Iterable<object> }) => {
+    const elements = [root, ...Array.from(root.querySelectorAll("*"))];
+    elements.forEach((el, idx) => {
+      Object.defineProperty(el, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({
+          x: idx * 10,
+          y: idx * 40,
+          left: idx * 10,
+          top: idx * 40,
+          right: idx * 10 + 160,
+          bottom: idx * 40 + 32,
+          width: 160,
+          height: 32,
+          toJSON: () => ({}),
+        }),
+      });
+    });
+  };
+  try {
+    // (a) Missing root / empty document / unconvertible root
+    win.document.body.innerHTML = "";
+    const missing = extractDesignTree("#root");
+    assert.ok("error" in missing && missing.error === INVALID_ROOT_SELECTOR, "empty HTML returns invalid rootSelector error");
+
+    const emptySel = extractDesignTree("");
+    assert.ok("error" in emptySel && emptySel.error === INVALID_ROOT_SELECTOR, "empty rootSelector returns error without crashing");
+
+    win.document.body.innerHTML = '<table id="root"><tr><td>Cell</td></tr></table>';
+    const tableResult = extractDesignTree("#root");
+    assert.ok("error" in tableResult && /could not be converted/.test(tableResult.error), `unconvertible <table> root returns error instead of crashing: ${JSON.stringify(tableResult)}`);
+
+    // (b) Form controls under convertLivePrimitives survive validateImportedTree cleanly
+    win.document.body.innerHTML = `
+      <div id="root" style="display:flex;flex-direction:column;width:600px">
+        <div style="display:flex;flex-direction:column">
+          <input type="checkbox" checked aria-label="Accept terms" />
+          <input type="radio" checked name="billing" value="annual" />
+          <input type="number" value="42" placeholder="Quantity" />
+          <input type="email" placeholder="you@acme.com" />
+          <input type="password" placeholder="Secret" value="topsecret" />
+          <input type="search" placeholder="Search docs" />
+          <textarea placeholder="Notes">Hello textarea</textarea>
+          <select><option value="pro" selected>Pro Plan</option></select>
+          <input type="submit" value="Continue" />
+          <input type="hidden" name="csrf" value="abc" />
+        </div>
+      </div>`;
+    const formRoot = win.document.querySelector("#root");
+    assert.ok(formRoot);
+    stubRects(formRoot);
+    const extractedForms = extractDesignTree("#root", { convertLivePrimitives: true });
+    assert.ok(!("error" in extractedForms), `offline form extraction succeeded: ${"error" in extractedForms ? extractedForms.error : ""}`);
+    const validatedForms = validateImportedTree(extractedForms.tree);
+    assert.ok(validatedForms.ok, `offline form tree validated: ${validatedForms.ok ? "" : validatedForms.reason}`);
+    const nodes: DesignNode[] = [];
+    walkTree(validatedForms.tree, (node) => nodes.push(node));
+    const inputs = nodes.filter((n) => n.type === "input");
+    assert.equal(inputs.find((n) => n.name === "Accept terms")?.content?.inputType, "toggle", "offline checkbox maps to toggle");
+    assert.equal(inputs.find((n) => n.name === "Accept terms")?.content?.checked, true, "offline checkbox keeps checked");
+    assert.equal(inputs.find((n) => n.name === "billing")?.content?.inputType, "toggle", "offline radio maps to toggle");
+    assert.equal(inputs.find((n) => n.content?.placeholder === "Quantity")?.content?.value, "42", "offline number preserves value");
+    assert.equal(inputs.find((n) => n.content?.placeholder === "Notes")?.content?.value, "Hello textarea", "offline textarea preserves value");
+    assert.equal(inputs.find((n) => n.content?.inputType === "select")?.content?.value, "Pro Plan", "offline select preserves selected option");
+    assert.equal(inputs.find((n) => n.content?.placeholder === "Secret")?.content?.value, undefined, "offline password never leaks value");
+    assert.ok(nodes.some((n) => n.type === "button" && n.content?.text === "Continue"), "offline submit input maps to button");
+
+    // (c) Root-wrap preserves justifyContent
+    win.document.body.innerHTML = `
+      <div id="root" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;width:800px">
+        <p>Left</p>
+        <p>Right</p>
+      </div>`;
+    const wrapRoot = win.document.querySelector("#root");
+    assert.ok(wrapRoot);
+    stubRects(wrapRoot);
+    const extractedWrap = extractDesignTree("#root");
+    assert.ok(!("error" in extractedWrap), `offline root-wrap succeeded: ${"error" in extractedWrap ? extractedWrap.error : ""}`);
+    assert.equal(extractedWrap.tree.style.justifyContent, undefined, "offline root-wrap moves justifyContent off outer root");
+    assert.equal(extractedWrap.tree.children?.[0]?.style.justifyContent, "space-between", "offline root-wrap preserves justifyContent on wrapper");
+  } finally {
+    Object.assign(globalThis, {
+      document: prevDoc,
+      window: prevWin,
+      getComputedStyle: prevGetComputedStyle,
+    });
+    await win.close();
+  }
+  log("14a. Bug #21 offline checks (null/unconvertible root, form controls, root-wrap justifyContent) passed");
+}
+
+async function checkBug21ImportFidelityBrowser() {
+  const browser = await launchRenderBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1200, height: 800, deviceScaleFactor: 1 });
+
+    // (a) Form controls under convertLivePrimitives: checkbox/radio -> toggle (not blank "text"),
+    // textarea/number preserve values/placeholders with valid DesignInputType, submit -> button, hidden skipped.
+    const formHtml = `<!doctype html><html><body style="margin:0;font-family:Arial,sans-serif">
+      <div id="root" style="width:600px;padding:24px;display:flex;flex-direction:column;gap:12px;background:#fff">
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <input type="checkbox" checked aria-label="Accept terms" style="width:20px;height:20px" />
+          <input type="radio" checked name="billing" value="annual" style="width:20px;height:20px" />
+          <input type="number" value="42" placeholder="Quantity" style="width:200px;height:36px" />
+          <input type="email" placeholder="you@acme.com" style="width:240px;height:36px" />
+          <input type="password" placeholder="Secret" value="topsecret" style="width:240px;height:36px" />
+          <input type="search" placeholder="Search docs" style="width:240px;height:36px" />
+          <textarea placeholder="Project notes" style="width:300px;height:80px">Hello textarea</textarea>
+          <select style="width:200px;height:36px"><option value="free">Free</option><option value="pro" selected>Pro Plan</option></select>
+          <input type="submit" value="Continue" style="width:120px;height:36px" />
+          <input type="hidden" name="csrf" value="abc" />
+          <input type="text" disabled placeholder="Locked" style="width:200px;height:36px" />
+        </div>
+      </div>
+    </body></html>`;
+    await page.setContent(formHtml, { waitUntil: "domcontentloaded" });
+    const formExtracted = await evaluateAtRootWithLimits(page, extractDesignTree, "#root", {
+      convertLivePrimitives: true,
+    });
+    assert.ok(!("error" in formExtracted), `form extraction succeeded: ${"error" in formExtracted ? formExtracted.error : ""}`);
+    const validatedForm = validateImportedTree(formExtracted.tree);
+    assert.ok(validatedForm.ok, `form tree validated: ${validatedForm.ok ? "" : validatedForm.reason}`);
+
+    const allNodes: DesignNode[] = [];
+    walkTree(validatedForm.tree, (node) => allNodes.push(node));
+    const inputs = allNodes.filter((n) => n.type === "input");
+    const buttons = allNodes.filter((n) => n.type === "button");
+
+    const checkbox = inputs.find((n) => n.name === "Accept terms");
+    assert.ok(checkbox, "checkbox imported");
+    assert.equal(checkbox.content?.inputType, "toggle", "checkbox maps to toggle, never coerced to blank text");
+    assert.equal(checkbox.content?.checked, true, "checkbox preserves checked state");
+
+    const radio = inputs.find((n) => n.name === "billing");
+    assert.ok(radio, "radio imported");
+    assert.equal(radio.content?.inputType, "toggle", "radio maps to toggle, never coerced to blank text");
+    assert.equal(radio.content?.checked, true, "radio preserves checked state");
+
+    const numberInput = inputs.find((n) => n.content?.placeholder === "Quantity");
+    assert.ok(numberInput, "number input imported");
+    assert.equal(numberInput.content?.inputType, "text", "number input uses valid DesignInputType");
+    assert.equal(numberInput.content?.value, "42", "number input preserves numeric value");
+
+    const emailInput = inputs.find((n) => n.content?.placeholder === "you@acme.com");
+    assert.equal(emailInput?.content?.inputType, "email", "email input preserves email type");
+
+    const passwordInput = inputs.find((n) => n.content?.placeholder === "Secret");
+    assert.equal(passwordInput?.content?.inputType, "password", "password input preserves password type");
+    assert.equal(passwordInput?.content?.value, undefined, "password value is never leaked");
+
+    const searchInput = inputs.find((n) => n.content?.placeholder === "Search docs");
+    assert.equal(searchInput?.content?.inputType, "search", "search input preserves search type");
+
+    const textareaInput = inputs.find((n) => n.content?.placeholder === "Project notes");
+    assert.ok(textareaInput, "textarea imported");
+    assert.equal(textareaInput.content?.inputType, "text", "textarea uses valid DesignInputType");
+    assert.equal(textareaInput.content?.value, "Hello textarea", "textarea preserves text value");
+
+    const selectInput = inputs.find((n) => n.content?.inputType === "select");
+    assert.ok(selectInput, "select imported");
+    assert.equal(selectInput.content?.value, "Pro Plan", "select preserves selected option text");
+
+    const disabledInput = inputs.find((n) => n.content?.placeholder === "Locked");
+    assert.equal(disabledInput?.content?.inputState, "disabled", "disabled input preserves disabled state");
+
+    const submitButton = buttons.find((n) => n.content?.text === "Continue");
+    assert.ok(submitButton, "input[type=submit] imported as button node");
+
+    assert.ok(!inputs.some((n) => n.name === "csrf" || n.content?.value === "abc"), "hidden input is skipped");
+
+    // (b) Unconvertible root elements in real Chromium (<table>, <svg>, hidden <input>) return clean error
+    await page.setContent('<!doctype html><table id="root"><tr><td>Data</td></tr></table>', { waitUntil: "domcontentloaded" });
+    const tableErr = await evaluateAtRootWithLimits(page, extractDesignTree, "#root");
+    assert.ok("error" in tableErr, "<table> root returns typed error in Chromium");
+
+    await page.setContent('<!doctype html><input id="root" type="hidden" value="x" />', { waitUntil: "domcontentloaded" });
+    const hiddenRootErr = await evaluateAtRootWithLimits(page, extractDesignTree, "#root", { convertLivePrimitives: true });
+    assert.ok("error" in hiddenRootErr, "hidden <input> root returns typed error in Chromium");
+
+    await page.close();
+  } finally {
+    await browser.close();
+  }
+
+  // (c) Root-wrap preserves justifyContent for both row and column roots (end-to-end exact importHtml!)
+  const rowWrapHtml = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:Arial,sans-serif}</style></head><body>
+    <div id="root" style="width:800px;padding:24px;background:#FFFFFF;display:flex;flex-direction:row;justify-content:space-between;align-items:center">
+      <p style="margin:0;font-size:16px;line-height:1.4;color:#111111">Left label</p>
+      <p style="margin:0;font-size:16px;line-height:1.4;color:#111111">Right label</p>
+    </div>
+  </body></html>`;
+  const rowWrapRun = await runImport("bug21-root-wrap-row", rowWrapHtml);
+  assert.ok(rowWrapRun.result.ok, `row root-wrap imports cleanly (${rowWrapRun.result.ok ? "" : rowWrapRun.result.reason})`);
+  assert.equal(rowWrapRun.result.fidelity, "exact", "row root-wrap with justifyContent is pixel-exact");
+  assert.equal(rowWrapRun.result.tree.style.justifyContent, undefined, "root-wrap moves justifyContent off outer root");
+  const rowWrapChild = rowWrapRun.result.tree.children?.[0];
+  assert.ok(rowWrapChild && rowWrapChild.type === "frame", "root-wrap created wrapper frame");
+  assert.equal(rowWrapChild.style.justifyContent, "space-between", "row root-wrap preserves justifyContent");
+  assert.equal(rowWrapChild.style.alignItems, "center", "row root-wrap preserves alignItems");
+
+  const colWrapHtml = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:Arial,sans-serif}</style></head><body>
+    <div id="root" style="width:600px;height:240px;padding:24px;background:#FFFFFF;display:flex;flex-direction:column;justify-content:space-between">
+      <p style="margin:0;font-size:16px;line-height:1.4;color:#111111">Top row</p>
+      <p style="margin:0;font-size:16px;line-height:1.4;color:#111111">Bottom row</p>
+    </div>
+  </body></html>`;
+  const colWrapRun = await runImport("bug21-root-wrap-col", colWrapHtml);
+  assert.ok(colWrapRun.result.ok, `column root-wrap imports cleanly (${colWrapRun.result.ok ? "" : colWrapRun.result.reason})`);
+  assert.equal(colWrapRun.result.fidelity, "exact", "column root-wrap with justifyContent is pixel-exact");
+  const colWrapChild = colWrapRun.result.tree.children?.[0];
+  assert.ok(colWrapChild && colWrapChild.type === "frame", "column root-wrap created wrapper frame");
+  assert.equal(colWrapChild.style.justifyContent, "space-between", "column root-wrap preserves justifyContent");
+  assert.equal(colWrapChild.style.flexGrow, 1, "column root-wrap stretches wrapper to honor justifyContent");
+
+  log("14b. Bug #21 browser import fidelity: form controls (checkbox/radio/number/email/password/search/textarea/select/submit), null/unconvertible root guard, and justifyContent on row & column root-wrap passed");
+}
+
 /**
  * `npm run proof:html-import -- 8 9` runs only the listed cases (for negative controls); cases 9,
  * 10 and 12 run the imports they read without asserting the cases they borrow from.
@@ -658,12 +894,13 @@ async function main() {
     await checkToolShape();
     await checkRouteOffline();
   }
+  if (want(14)) await checkBug21ImportFidelityOffline();
 
-  const browserCases = [6, 7, 8, 9, 10, 11, 12, 13];
+  const browserCases = [6, 7, 8, 9, 10, 11, 12, 13, 14];
   if (!browserCases.some(want)) {
     // Only pure cases were asked for.
   } else if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
-    console.log("[proof:html-import] SKIP browser cases 6 to 12 and the route's browser check (STUDIO_OS_DISABLE_SCREENSHOT=true)");
+    console.log("[proof:html-import] SKIP browser cases 6 to 14 (STUDIO_OS_DISABLE_SCREENSHOT=true)");
   } else {
     ensureChromium();
     if (want(6) || want(12)) await checkSubset();
@@ -682,6 +919,7 @@ async function main() {
     }
     if (want(11)) await checkLimits();
     if (want(13)) await checkRouteWithBrowser();
+    if (want(14)) await checkBug21ImportFidelityBrowser();
     if (want(12)) checkSpeed();
   }
   console.log("[proof:html-import] ok");

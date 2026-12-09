@@ -10,13 +10,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createStarterCanvasProject } from "../lib/canvas/starter-canvas";
 import { designNodeToTSX } from "../lib/canvas/design-node-to-tsx";
-import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
+import { designNodeToHTML, serializeInlineStyle } from "../lib/canvas/design-node-to-html";
+import { designStyleToCSS } from "../lib/canvas/design-style-to-css";
 import {
   buildTailwindTokensJs,
   buildTokensCss,
 } from "../lib/canvas/design-tokens-export";
 import { buildExportZipBlob } from "../lib/canvas/build-export-zip";
 import type { DesignNode } from "../lib/canvas/design-node";
+import type { DesignVariableStore } from "../lib/canvas/design-variables";
 
 const DEV_BASE = process.env.CODE_EXPORT_PROOF_BASE ?? "http://localhost:3000";
 import { fileURLToPath } from "node:url";
@@ -189,6 +191,262 @@ async function testScreenDesignTsxApi() {
   }
 }
 
+function testBug21ExportFidelity() {
+  // 1a. 4-value px borderRadius must never double-suffix ("12pxpx")
+  const fourValPx = designStyleToCSS({ borderRadius: "12px 12px 0 0" });
+  assert.equal(fourValPx.borderRadius, "12px 12px 0 0", "4-value px borderRadius keeps units intact");
+  assert.ok(!String(fourValPx.borderRadius).includes("pxpx"), "no double pxpx suffix");
+
+  const fourValAllPx = designStyleToCSS({ borderRadius: "12px 8px 4px 0px" });
+  assert.equal(fourValAllPx.borderRadius, "12px 8px 4px 0px", "4-value all-px borderRadius stays clean");
+
+  const fourValBare = designStyleToCSS({ borderRadius: "12 12 0 0" });
+  assert.equal(fourValBare.borderRadius, "12px 12px 0 0", "4-value bare numeric borderRadius adds px only to non-zero numbers");
+
+  const remRadius = designStyleToCSS({ borderRadius: "0.5rem" });
+  assert.equal(remRadius.borderRadius, "0.5rem", "rem borderRadius preserved");
+
+  const pctRadius = designStyleToCSS({ borderRadius: "50% 50% 0 0" });
+  assert.equal(pctRadius.borderRadius, "50% 50% 0 0", "percent 4-value borderRadius preserved");
+
+  // 1b. Numeric aspectRatio and other unitless CSS properties must stay unitless (no "px")
+  const ratioCss = designStyleToCSS({ aspectRatio: 1.77 });
+  assert.equal(ratioCss.aspectRatio, "1.77", "numeric aspectRatio converts to unitless string");
+
+  const directInline = serializeInlineStyle({
+    aspectRatio: 1.77,
+    lineHeight: 1.5,
+    fontWeight: 600,
+    opacity: 0.85,
+    zIndex: 10,
+    flexGrow: 1,
+    flexShrink: 0,
+    order: 2,
+    gridColumn: 2,
+    gridRow: 1,
+  });
+  assert.ok(directInline.includes("aspect-ratio: 1.77"), `expected unitless aspect-ratio, got: ${directInline}`);
+  assert.ok(!directInline.includes("1.77px"), `aspect-ratio must not have px: ${directInline}`);
+  assert.ok(!/\b(?:aspect-ratio|line-height|font-weight|opacity|z-index|flex-grow|flex-shrink|order|grid-column|grid-row):\s*[^;]*px/.test(directInline), `unitless properties must never get px: ${directInline}`);
+
+  const mediaNode: DesignNode = {
+    id: "bug21-media",
+    type: "frame",
+    name: "Card",
+    style: { borderRadius: "12px 12px 0 0", aspectRatio: 1.77, width: 320 },
+  };
+  const mediaHtml = designNodeToHTML(mediaNode, { outputMode: "fragment" });
+  assert.ok(mediaHtml.includes("border-radius: 12px 12px 0 0"), `HTML border-radius preserved: ${mediaHtml}`);
+  assert.ok(!mediaHtml.includes("pxpx"), `HTML has no pxpx: ${mediaHtml}`);
+  assert.ok(mediaHtml.includes("aspect-ratio: 1.77"), `HTML aspect-ratio unitless: ${mediaHtml}`);
+  assert.ok(!mediaHtml.includes("1.77px"), `HTML aspect-ratio has no px: ${mediaHtml}`);
+
+  // 2. HTML linkReset must not clobber tokenBindings.foreground
+  const variableStore: DesignVariableStore = {
+    modes: [{ id: "light", name: "Light" }],
+    activeModeId: "light",
+    variables: [
+      {
+        id: "color-accent",
+        name: "Accent",
+        cssVar: "--color-accent",
+        type: "color",
+        scope: "color",
+        values: { light: "#4B57DB" },
+      },
+    ],
+  };
+
+  const boundTextLink: DesignNode = {
+    id: "bug21-text-link",
+    type: "text",
+    name: "Bound Link",
+    content: { text: "Read docs", href: "https://example.com/docs" },
+    style: { tokenBindings: { foreground: "color-accent" } },
+  };
+  const boundTextLinkHtml = designNodeToHTML(boundTextLink, {
+    outputMode: "fragment",
+    variableStore,
+  });
+  assert.ok(
+    boundTextLinkHtml.includes("color: var(--color-accent, #4B57DB)"),
+    `linked text keeps bound foreground variable: ${boundTextLinkHtml}`,
+  );
+  assert.ok(
+    !boundTextLinkHtml.includes("color: inherit"),
+    `linkReset must not clobber tokenBindings.foreground on text link: ${boundTextLinkHtml}`,
+  );
+
+  const boundButtonLink: DesignNode = {
+    id: "bug21-btn-link",
+    type: "button",
+    name: "Bound CTA",
+    content: { label: "Get started", href: "https://example.com/start" },
+    style: { tokenBindings: { foreground: "color-accent" } },
+  };
+  const boundButtonLinkHtml = designNodeToHTML(boundButtonLink, {
+    outputMode: "fragment",
+    variableStore,
+  });
+  assert.ok(
+    boundButtonLinkHtml.includes("color: var(--color-accent, #4B57DB)"),
+    `linked button keeps bound foreground variable: ${boundButtonLinkHtml}`,
+  );
+  assert.ok(
+    !boundButtonLinkHtml.includes("color: inherit"),
+    `linkReset must not clobber tokenBindings.foreground on button link: ${boundButtonLinkHtml}`,
+  );
+
+  const plainLink: DesignNode = {
+    id: "bug21-plain-link",
+    type: "text",
+    name: "Plain Link",
+    content: { text: "Inherit me", href: "https://example.com" },
+    style: {},
+  };
+  const plainLinkHtml = designNodeToHTML(plainLink, { outputMode: "fragment" });
+  assert.ok(plainLinkHtml.includes("color: inherit"), "unbound link without foreground keeps color: inherit");
+
+  // 3. TSX zIndex scale, inline <a> display utility, and <select> option value parity
+  const tsxFixture: DesignNode = {
+    id: "bug21-tsx-root",
+    type: "frame",
+    name: "TSX Fidelity",
+    style: { display: "flex", flexDirection: "column", gap: 12, aspectRatio: 1.77 },
+    children: [
+      { id: "z-offscale", type: "frame", name: "Z5", style: { zIndex: 5 } },
+      { id: "z-standard", type: "frame", name: "Z20", style: { zIndex: 20 } },
+      { id: "z-neg", type: "frame", name: "ZNeg", style: { zIndex: -1 } },
+      {
+        id: "z-mobile",
+        type: "frame",
+        name: "ZMob",
+        style: { zIndex: 10 },
+        responsiveOverrides: { mobile: { zIndex: 25 } },
+      },
+      {
+        id: "text-link-box",
+        type: "text",
+        name: "Link Box",
+        content: { text: "Learn more", href: "https://example.com/learn" },
+        style: { width: 200, padding: { top: 8, right: 12, bottom: 8, left: 12 } },
+      },
+      {
+        id: "btn-link-box",
+        type: "button",
+        name: "CTA Link",
+        content: { label: "Start", href: "https://example.com/start" },
+        style: { padding: { top: 12, right: 20, bottom: 12, left: 20 } },
+      },
+      {
+        id: "btn-link-flex",
+        type: "button",
+        name: "Flex CTA Link",
+        content: { label: "Flex CTA", href: "https://example.com/flex" },
+        style: { display: "flex", alignItems: "center", gap: 8 },
+      },
+      {
+        id: "select-with-val",
+        type: "input",
+        name: "Plan",
+        style: { width: 220 },
+        content: { inputType: "select", value: "Pro Annual" },
+      },
+      {
+        id: "select-placeholder",
+        type: "input",
+        name: "Country",
+        style: { width: 220 },
+        content: { inputType: "select", placeholder: "Choose country" },
+      },
+    ],
+  };
+
+  const tsx = designNodeToTSX(tsxFixture, { componentName: "Bug21Fidelity", nodeIdAttributes: true });
+  assert.ok(tsx.includes('aspectRatio: "1.77"'), `TSX aspectRatio is unitless: ${tsx}`);
+  assert.ok(!tsx.includes("1.77px"), "TSX aspectRatio has no px");
+
+  // z-index assertions
+  assert.match(tsx, /data-node-id="z-offscale"[^>]*className="[^"]*\bz-\[5\](?=\s|")/, "zIndex: 5 emits z-[5]");
+  assert.ok(!/\bz-5(?=\s|")/.test(tsx), "never emits invalid Tailwind v3 class z-5");
+  assert.match(tsx, /data-node-id="z-standard"[^>]*className="[^"]*\bz-20(?=\s|")/, "zIndex: 20 emits z-20");
+  assert.match(tsx, /data-node-id="z-neg"[^>]*className="[^"]*\bz-\[-1\](?=\s|")/, "zIndex: -1 emits z-[-1]");
+  assert.match(
+    tsx,
+    /data-node-id="z-mobile"[^>]*className="[^"]*\bz-10\b[^"]*\[@media\(max-width:767px\)\]:z-\[25\](?=\s|")/,
+    "mobile off-scale zIndex: 25 emits arbitrary z-[25]",
+  );
+
+  // <a> display utility assertions
+  assert.match(
+    tsx,
+    /<a data-node-id="text-link-box"[^>]*className="[^"]*\bblock\b/,
+    "linked text with width/padding gets block display class",
+  );
+  assert.match(
+    tsx,
+    /<a data-node-id="btn-link-box"[^>]*role="button"[^>]*className="[^"]*\binline-block\b/,
+    "linked button with padding gets inline-block display class",
+  );
+  const flexAnchorMatch = tsx.match(/<a data-node-id="btn-link-flex"[^>]*className="([^"]*)"/);
+  assert.ok(flexAnchorMatch, "flex button link rendered");
+  assert.ok(flexAnchorMatch[1]!.split(/\s+/).includes("flex"), "flex button link keeps flex");
+  assert.ok(
+    !flexAnchorMatch[1]!.split(/\s+/).includes("inline-block") &&
+      !flexAnchorMatch[1]!.split(/\s+/).includes("block"),
+    "flex button link does not add redundant block/inline-block",
+  );
+
+  // <select> option value matches defaultValue
+  assert.match(
+    tsx,
+    /<select data-node-id="select-with-val" defaultValue="Pro Annual"[^>]*><option value="Pro Annual">\{"Pro Annual"\}<\/option><\/select>/,
+    "select option value matches non-empty defaultValue",
+  );
+  assert.match(
+    tsx,
+    /<select data-node-id="select-placeholder" defaultValue=""[^>]*><option value="">\{"Choose country"\}<\/option><\/select>/,
+    "select placeholder option keeps matching empty value",
+  );
+
+  // Ensure the generated TSX compiles cleanly with tsc --noEmit
+  const dir = mkdtempSync(join(tmpdir(), "studio-tsx-bug21-"));
+  try {
+    writeFileSync(
+      join(dir, "Component.tsx"),
+      `/// <reference types="react" />\n/// <reference types="react-dom" />\n${tsx}`,
+    );
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            jsx: "react-jsx",
+            strict: true,
+            noEmit: true,
+            esModuleInterop: true,
+            skipLibCheck: true,
+            module: "ESNext",
+            moduleResolution: "bundler",
+            target: "ES2020",
+            typeRoots: [join(ROOT, "node_modules/@types")],
+            types: ["react"],
+          },
+          include: ["Component.tsx"],
+        },
+        null,
+        2,
+      ),
+    );
+    execSync(`"${join(ROOT, "node_modules/.bin/tsc")}" --noEmit -p tsconfig.json`, {
+      cwd: dir,
+      stdio: "pipe",
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   console.log("P7 code export proof\n");
 
@@ -206,6 +464,9 @@ async function main() {
 
   testTsxCompilesWithTsc();
   console.log("✓ TSX compiles (tsc --noEmit)");
+
+  testBug21ExportFidelity();
+  console.log("✓ Bug #21 CSS/HTML/TSX export fidelity (borderRadius, aspectRatio, linkReset, zIndex, <a>, <select>)");
 
   await testScreenDesignTsxApi();
   console.log("✓ screen-design format=tsx (live or skipped)");

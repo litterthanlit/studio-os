@@ -75,6 +75,8 @@ const MOBILE_MAX = MOBILE_MEDIA_MAX_WIDTH;
 
 const COVER_MOBILE_PREFIX = `[@media(max-width:${MOBILE_MAX}px)]:`;
 
+const STANDARD_Z_INDEX = new Set([0, 10, 20, 30, 40, 50]);
+
 const SPACING_SCALE: Record<number, string> = {
   0: "0",
   1: "px",
@@ -508,9 +510,14 @@ function cssToTailwindAndInline(
     take("maxHeight", "max-h-none");
   }
 
-  if (typeof inline.zIndex === "number" && inline.zIndex >= 0 && inline.zIndex <= 50) {
-    emit("zIndex", `${responsivePrefix}z-${inline.zIndex}`);
+  if (typeof inline.zIndex === "number" && Number.isInteger(inline.zIndex)) {
+    const zClass = STANDARD_Z_INDEX.has(inline.zIndex)
+      ? `z-${inline.zIndex}`
+      : `z-[${inline.zIndex}]`;
+    emit("zIndex", `${responsivePrefix}${zClass}`);
     delete inline.zIndex;
+  } else if (inline.zIndex === "auto") {
+    take("zIndex", "z-auto");
   }
 
   return { classes, inline };
@@ -785,6 +792,10 @@ const DISPLAY_UTILITY_SET = new Set([
   "contents",
   "hidden",
 ]);
+
+function hasDesktopDisplayUtility(tokens: readonly string[]): boolean {
+  return tokens.some((t) => DISPLAY_UTILITY_SET.has(stripImportantModifier(t)));
+}
 
 function defaultMobileDisplayForNode(node: DesignNode): string {
   const mobileStyle = resolveEffectiveStyle(node, "mobile");
@@ -1918,10 +1929,14 @@ function renderNode(
       const hasMultiLineText =
         (typeof node.content?.text === "string" && node.content.text.includes("\n")) ||
         Boolean(richSpans?.some((s) => typeof s?.text === "string" && s.text.includes("\n")));
-      const textTokens =
-        hasMultiLineText && !mergedTokens.includes("whitespace-pre-wrap")
-          ? [...mergedTokens, "whitespace-pre-wrap"]
+      const baseTextTokens =
+        href && !hasDesktopDisplayUtility(mergedTokens) && !nodeInline.display
+          ? ["block", ...mergedTokens]
           : mergedTokens;
+      const textTokens =
+        hasMultiLineText && !baseTextTokens.includes("whitespace-pre-wrap")
+          ? [...baseTextTokens, "whitespace-pre-wrap"]
+          : baseTextTokens;
       const textClass = textTokens.join(" ");
       const lines: string[] = [];
       lines.push(`${pad}<${tag}${idAttr}${hrefAttr}${tabIndexAttr}${attrs(textClass, styleAttr)}>`);
@@ -1998,9 +2013,7 @@ function renderNode(
       if (href) {
         const imgFitTokens = mergedTokens.filter(isObjectFitToken);
         const nonFitTokens = mergedTokens.filter((t) => !isObjectFitToken(t));
-        const hasDesktopDisplay = nonFitTokens.some((t) =>
-          DISPLAY_UTILITY_SET.has(stripImportantModifier(t)),
-        );
+        const hasDesktopDisplay = hasDesktopDisplayUtility(nonFitTokens) || Boolean(nodeInline.display);
         const anchorTokens = hasDesktopDisplay ? nonFitTokens : ["block", ...nonFitTokens];
         const {
           objectFit: inlineObjectFit,
@@ -2025,7 +2038,11 @@ function renderNode(
       const label = node.content?.label || node.content?.text || "";
       const href = safeLinkHref(node.content?.href);
       if (href) {
-        return `${pad}<a${idAttr} href=${jsxAttrValue(href)} role="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</a>`;
+        const buttonAnchorTokens =
+          !hasDesktopDisplayUtility(mergedTokens) && !nodeInline.display
+            ? ["inline-block", ...mergedTokens]
+            : mergedTokens;
+        return `${pad}<a${idAttr} href=${jsxAttrValue(href)} role="button"${attrs(buttonAnchorTokens.join(" "), styleAttr)}>{${escapeJsxString(label)}}</a>`;
       }
       return `${pad}<button${idAttr} type="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</button>`;
     }
@@ -2241,7 +2258,9 @@ function renderNode(
           ["rounded-md", "border", ...defaultPaddingClasses, "text-sm", ...baseShellTokens],
           node,
         ).join(" ");
-        return `${pad}<select${idAttr} defaultValue=${jsxAttrValue(value ?? "")}${disabledAttr}${attrs(selectClass, styleAttr)}><option value="">{${escapeJsxString(value || placeholder || "Select...")}}</option></select>`;
+        const optionValue = value ?? "";
+        const optionLabel = value || placeholder || "Select...";
+        return `${pad}<select${idAttr} defaultValue=${jsxAttrValue(optionValue)}${disabledAttr}${attrs(selectClass, styleAttr)}><option value=${jsxAttrValue(optionValue)}>{${escapeJsxString(optionLabel)}}</option></select>`;
       }
       if (iType === "search") {
         usedIcons.add("Search");

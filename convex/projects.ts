@@ -221,6 +221,7 @@ export const upsertBySlug = mutation({
     color: v.optional(v.string()),
     linkedRepo: v.optional(linkedRepoValidator),
     linkedRepoKey: v.optional(v.string()),
+    failIfExists: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
@@ -240,6 +241,9 @@ export const upsertBySlug = mutation({
     const repoKey = args.linkedRepoKey ?? args.linkedRepo?.repoKey;
 
     if (existing) {
+      if (args.failIfExists) {
+        throw new ConvexError({ code: "PROJECT_SLUG_EXISTS", slug });
+      }
       await ctx.db.patch(existing._id, {
         name: args.name.trim(),
         brief: args.brief?.trim() || undefined,

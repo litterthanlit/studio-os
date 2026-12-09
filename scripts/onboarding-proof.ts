@@ -48,7 +48,7 @@ import { fetchRepoPreviewUrl, pickPreviewUrl } from "../lib/repo/preview-url";
 import type { Browser } from "puppeteer-core";
 import type { CapturedPage } from "../lib/repo/capture-pages";
 import { budgetDecision, CAPTURE_RESPONSE_BUDGET, capturablePaths, captureDeadlineMs, capturePages, claimCaptureSlot, isLoginWall, LOGIN_WALL_CONTENT_THRESHOLD, MAX_CAPTURES_PER_INSTANCE } from "../lib/repo/capture-pages";
-import { decideRequest, MAX_REDIRECT_CHAIN } from "../lib/render/browser";
+import { closeBrowserForcefully, decideRequest, MAX_REDIRECT_CHAIN } from "../lib/render/browser";
 import type { PublicTransport } from "../lib/render/public-fetch";
 import { POST as capturePagesPOST } from "../app/api/projects/capture-pages/route";
 import { NextRequest } from "next/server";
@@ -427,6 +427,14 @@ async function proveCapturePages() {
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signup", finalUrl: "https://a.com/signup", title: "Create account", hasPasswordField: true, nonFormTextLength: 20 }), false, "/signup is not a login wall");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/sign-up", finalUrl: "https://a.com/sign-up", title: "Sign up", hasPasswordField: true, nonFormTextLength: 10 }), false, "/sign-up is not a login wall");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/register", finalUrl: "https://a.com/register", title: "Register", hasPasswordField: true, nonFormTextLength: 10 }), false, "/register is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/register", finalUrl: "https://a.com/auth/register", title: "Register", hasPasswordField: true, nonFormTextLength: 10 }), false, "/register -> /auth/register is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signup", finalUrl: "https://a.com/auth/sign-up", title: "Create account", hasPasswordField: true, nonFormTextLength: 10 }), false, "/signup -> /auth/sign-up is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signup", finalUrl: "https://a.com/auth/signup", title: "Sign up", hasPasswordField: true, nonFormTextLength: 10 }), false, "/signup -> /auth/signup is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/docs/auth", finalUrl: "https://a.com/docs/auth/", title: "Authentication Docs" }), false, "/docs/auth -> /docs/auth/ trailing slash is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/docs/auth", finalUrl: "https://a.com/docs/auth/overview", title: "Authentication Overview" }), false, "/docs/auth -> /docs/auth/overview is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/login", title: "Acme" }), true, "/dashboard -> /login is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/auth/signin", title: "Acme" }), true, "/dashboard -> /auth/signin is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/auth/", title: "Acme" }), true, "/dashboard -> /auth/ bare auth root is a login wall");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signup", finalUrl: "https://a.com/login?next=/signup", title: "Log in", hasPasswordField: true }), true, "/signup redirected to /login is a login wall");
   // Content-rich marketing/landing page with an inline password field is not a login wall; bare auth page is.
   assert.equal(
@@ -469,12 +477,17 @@ async function proveCapturePages() {
     "private-IP redirect hop is still blocked",
   );
 
-  // Cold-start abort & deadline during launchRenderBrowser(): settles promptly, closes late browser, releases slot.
+  // Cold-start abort & deadline during launchRenderBrowser(): settles promptly, keeps capture slot held
+  // until the late-resolving browser finishes close() (with SIGKILL fallback), then releases the slot.
   {
     let lateBrowserClosed = false;
     let resolveLateBrowser!: (browser: Browser) => void;
     const lateBrowserPromise = new Promise<Browser>((resolve) => {
       resolveLateBrowser = resolve;
+    });
+    let resolveClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      resolveClose = resolve;
     });
     const abortCtrl = new AbortController();
     const coldSlot = claimCaptureSlot("user:cold-abort");
@@ -488,6 +501,7 @@ async function proveCapturePages() {
         signal: abortCtrl.signal,
         deadlineMs: 5_000,
         launchBrowser: () => lateBrowserPromise,
+        onCleanupPending: coldSlot.holdUntil,
       });
       assert.ok(Date.now() - started < 1_000, "cold-start abort settles promptly instead of hanging");
       assert.deepEqual(res, [
@@ -497,18 +511,47 @@ async function proveCapturePages() {
     } finally {
       if (coldSlot.ok) coldSlot.release();
     }
-    // Resolve the hung browser launch AFTER abort: verify capturePages closes it cleanly.
+
+    // Slot MUST stay held while the aborted browser launch is still pending.
+    const whileLaunching = claimCaptureSlot("user:cold-abort");
+    assert.ok(!whileLaunching.ok && whileLaunching.status === 429, "capture slot stays held while aborted launch is still pending");
+
+    // Resolve the hung browser launch AFTER abort: browser.close() begins, slot still held until close() finishes.
     resolveLateBrowser({
       close: async () => {
+        await closeGate;
         lateBrowserClosed = true;
       },
     } as unknown as Browser);
     await new Promise((r) => setTimeout(r, 20));
+    assert.equal(lateBrowserClosed, false, "browser close still pending");
+    const whileClosing = claimCaptureSlot("user:cold-abort");
+    assert.ok(!whileClosing.ok && whileClosing.status === 429, "capture slot stays held until late browser finishes close()");
+
+    // Finish closing the browser -> slot is now released so the next capture succeeds.
+    resolveClose();
+    await new Promise((r) => setTimeout(r, 20));
     assert.equal(lateBrowserClosed, true, "browser resolving after cold-start abort is closed");
 
-    // Verify 0 leaked slots: caller can immediately claim a new slot, and deadline during cold start also settles.
+    // Force-kill fallback: if browser.close() hangs past timeout, closeBrowserForcefully sends SIGKILL.
+    let killedSignal: string | number | undefined;
+    await closeBrowserForcefully(
+      {
+        close: () => new Promise<void>(() => {}),
+        process: () => ({
+          kill: (sig) => {
+            killedSignal = sig;
+            return true;
+          },
+        }),
+      },
+      30,
+    );
+    assert.equal(killedSignal, "SIGKILL", "closeBrowserForcefully sends SIGKILL when browser.close() hangs");
+
+    // Verify 0 leaked slots: caller can now claim a new slot, and deadline during cold start also settles.
     const nextSlot = claimCaptureSlot("user:cold-abort");
-    assert.ok(nextSlot.ok, "capture slot was released after aborted cold start");
+    assert.ok(nextSlot.ok, "capture slot is released once aborted browser finishes closing");
     try {
       const started = Date.now();
       const res = await capturePages({

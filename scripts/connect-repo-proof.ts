@@ -4486,6 +4486,286 @@ async function main() {
     );
   });
 
+  await check("23. PR #149 Codex findings: P1 slug-collision abort safety (real Convex handlers) & P2 RepoPicker 502 Retry (happy-dom)", async () => {
+    // 23a. P1: Real Convex mutation handlers — existing project in Convex (absent from localStorage)
+    // is NEVER reused or deleted when a repo import collides on slug and is aborted mid-flight.
+    const projectsMod = await import("../convex/projects");
+    const ghReposMod = await import("../convex/githubRepos");
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "codex-p1-owner");
+    db.as(owner.userId);
+
+    const existingProjectId = await db.run<string>(projectsMod.upsertBySlug, {
+      slug: "abort-test",
+      name: "Existing Pre-Import Project",
+    });
+    const existingCanvasState = JSON.stringify({ items: [{ id: "existing-card", kind: "reference" }] });
+    await db.run(projectsMod.saveCanvas, {
+      projectId: existingProjectId,
+      state: existingCanvasState,
+    });
+
+    const p1Analysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/abort-test",
+      files: [
+        { path: "package.json", content: JSON.stringify({ name: "abort-test", dependencies: { react: "19.0.0" } }) },
+        { path: "src/globals.css", content: ":root { --color-accent: #4b57db; }" },
+      ],
+    });
+
+    const createdIds: string[] = [];
+    const deletedIds: string[] = [];
+    const realConvexClient = {
+      mutation: async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "users:storeCurrent") return owner.userId;
+        if (fnName === "projects:upsertBySlug") {
+          const id = await db.run<string>(projectsMod.upsertBySlug, args);
+          createdIds.push(id);
+          return id;
+        }
+        if (fnName === "projects:deleteProject") {
+          deletedIds.push(String(args.projectId));
+          return await db.run(projectsMod.deleteProject, args);
+        }
+        if (fnName === "githubRepos:saveProjectRepoBootstrap") {
+          return await db.run(ghReposMod.saveProjectRepoBootstrap, args);
+        }
+        if (fnName === "projects:saveCanvas") {
+          return await db.run(projectsMod.saveCanvas, args);
+        }
+        throw new Error(`Unexpected mutation: ${fnName}`);
+      },
+      query: async (ref: FunctionReference<"query">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "projects:loadCanvas") {
+          return await db.run(projectsMod.loadCanvas, args);
+        }
+        throw new Error(`Unexpected query: ${fnName}`);
+      },
+    };
+
+    // Abort mid-flight during capturedItems: must delete ONLY the newly allocated abort-test-2 project.
+    const abortCtrl = new AbortController();
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(p1Analysis, {
+          convex: realConvexClient as never,
+          signal: abortCtrl.signal,
+          capturedItems: async () => {
+            abortCtrl.abort();
+            return { references: [], artboards: [] };
+          },
+        }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError",
+      "aborted import with colliding Convex slug rejects with AbortError",
+    );
+
+    assert.equal(createdIds.length, 1, "exactly one new project created after slug collision retry");
+    assert.notEqual(createdIds[0], existingProjectId, "newly created project has a distinct Convex ID");
+    assert.deepEqual(deletedIds, [createdIds[0]], "abort cleanup deletes ONLY the newly created project");
+
+    const survivingExisting = await db.run<{ _id: string; name: string; slug: string } | null>(
+      projectsMod.getBySlug,
+      { slug: "abort-test" },
+    );
+    assert.ok(survivingExisting, "pre-existing Convex project 'abort-test' still exists after abort");
+    assert.equal(survivingExisting._id, existingProjectId, "pre-existing project _id is unchanged");
+    assert.equal(survivingExisting.name, "Existing Pre-Import Project", "pre-existing project name is unchanged");
+
+    const survivingCanvas = await db.run<{ state: unknown } | null>(projectsMod.loadCanvas, {
+      projectId: existingProjectId,
+    });
+    assert.equal(
+      survivingCanvas?.state,
+      existingCanvasState,
+      "pre-existing project canvas document is completely intact",
+    );
+
+    const abortedProjectStillThere = await db.run(projectsMod.getBySlug, { slug: "abort-test-2" });
+    assert.equal(abortedProjectStillThere, null, "aborted ghost project 'abort-test-2' was deleted");
+
+    // Non-aborted import with existing 'abort-test' allocates 'abort-test-2' without touching 'abort-test'.
+    const { projectId: allocatedSlug } = await createProjectFromAnalysis(p1Analysis, {
+      convex: realConvexClient as never,
+    });
+    assert.equal(allocatedSlug, "abort-test-2", "non-aborted import allocates suffixed slug 'abort-test-2'");
+    const stillIntact = await db.run<{ name: string } | null>(projectsMod.getBySlug, { slug: "abort-test" });
+    assert.equal(stillIntact?.name, "Existing Pre-Import Project", "pre-existing project remains untouched");
+
+    // 23b. P2: RepoPicker renders inline role="alert" + working Retry button when status refresh
+    // fails with 502 after an initial status response (e.g. post-connect refresh).
+    const { Window } = await import("happy-dom");
+    const happyWindow = new Window({ url: "http://localhost:3000/home" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      Node: globalThis.Node,
+      Element: globalThis.Element,
+      fetch: globalThis.fetch,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT,
+      NEXT_PUBLIC_CONVEX_URL: process.env.NEXT_PUBLIC_CONVEX_URL,
+    };
+
+    Object.assign(globalThis, {
+      window: happyWindow,
+      document: happyWindow.document,
+      HTMLElement: happyWindow.HTMLElement,
+      Node: happyWindow.Node,
+      Element: happyWindow.Element,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    delete process.env.NEXT_PUBLIC_CONVEX_URL;
+
+    let statusCallCount = 0;
+    const fakePopup = { closed: false };
+    (happyWindow as unknown as { open: () => unknown }).open = () => {
+      setTimeout(() => {
+        fakePopup.closed = true;
+      }, 10);
+      return fakePopup;
+    };
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/integrations/github/status")) {
+        statusCallCount += 1;
+        if (statusCallCount === 1) {
+          return new Response(JSON.stringify({ configured: true, connected: false }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (statusCallCount === 2) {
+          return new Response(JSON.stringify({ error: "GitHub status upstream 502" }), {
+            status: 502,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            configured: true,
+            connected: true,
+            accountLogin: "acme",
+            installations: [{ accountLogin: "acme" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/auth/github/install")) {
+        return new Response(JSON.stringify({ authorizeUrl: "https://github.com/apps/studio-os/installations/new" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/integrations/github/repos")) {
+        return new Response(
+          JSON.stringify({
+            repos: [
+              {
+                id: 1,
+                installationId: 10,
+                accountLogin: "acme",
+                fullName: "acme/design-app",
+                name: "design-app",
+                owner: "acme",
+                private: false,
+                defaultBranch: "main",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 404 });
+    }) as typeof fetch;
+
+    const { createRequire } = await import("node:module");
+    const requireCjs = createRequire(import.meta.url);
+    const React = requireCjs("react") as typeof import("react");
+    const { act } = React;
+    const { createRoot } = requireCjs("react-dom/client") as typeof import("react-dom/client");
+    const { ConvexProvider } = requireCjs("convex/react") as typeof import("convex/react");
+    const { RepoPicker } = await import("../components/new-project/RepoPicker");
+
+    const container = happyWindow.document.createElement("div");
+    happyWindow.document.body.appendChild(container);
+    const rootNode = createRoot(container as unknown as Element);
+
+    try {
+      await act(async () => {
+        rootNode.render(
+          React.createElement(
+            ConvexProvider,
+            { client: {} as never },
+            React.createElement(RepoPicker, {
+              onPick: () => {},
+              onStartBlank: () => {},
+              onUploadFolder: () => {},
+            }),
+          ),
+        );
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      const connectBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Continue with GitHub"),
+      );
+      assert.ok(connectBtn, "initial unconnected render shows Continue with GitHub");
+
+      // Click Connect -> popup opens and closes -> triggers refreshStatus() which returns 502.
+      await act(async () => {
+        connectBtn.click();
+        await new Promise((r) => setTimeout(r, 700));
+      });
+
+      assert.equal(statusCallCount, 2, "post-connect refreshStatus fetched /api/integrations/github/status");
+      const alertEl = container.querySelector('[role="alert"]');
+      assert.ok(alertEl, "502 status refresh displays role='alert' even when prior status existed");
+      assert.ok(
+        alertEl.textContent?.includes("GitHub status upstream 502"),
+        "alert displays the 502 status error message",
+      );
+      const retryBtn = Array.from(alertEl.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Retry",
+      );
+      assert.ok(retryBtn, "502 status refresh displays a Retry button inside the alert");
+
+      // Click Retry -> 3rd status fetch returns 200 connected -> loads repos and clears alert.
+      await act(async () => {
+        retryBtn.click();
+        await new Promise((r) => setTimeout(r, 50));
+      });
+
+      assert.equal(statusCallCount, 3, "clicking Retry re-fetches /api/integrations/github/status");
+      assert.equal(container.querySelector('[role="alert"]'), null, "alert clears after successful Retry");
+      assert.ok(
+        container.textContent?.includes("acme/design-app"),
+        "repos render after Retry recovers the GitHub connection",
+      );
+    } finally {
+      await act(async () => {
+        rootNode.unmount();
+      });
+      await happyWindow.close();
+      Object.assign(globalThis, {
+        window: prevGlobals.window,
+        document: prevGlobals.document,
+        HTMLElement: prevGlobals.HTMLElement,
+        Node: prevGlobals.Node,
+        Element: prevGlobals.Element,
+        fetch: prevGlobals.fetch,
+        IS_REACT_ACT_ENVIRONMENT: prevGlobals.IS_REACT_ACT_ENVIRONMENT,
+      });
+      if (prevGlobals.NEXT_PUBLIC_CONVEX_URL === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
+      else process.env.NEXT_PUBLIC_CONVEX_URL = prevGlobals.NEXT_PUBLIC_CONVEX_URL;
+    }
+  });
+
   const failed = results.filter((r) => !r.ok);
   console.log(`\nconnect-repo-proof: ${results.length - failed.length}/${results.length} passed`);
   if (failed.length > 0) {

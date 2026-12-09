@@ -27,11 +27,24 @@ import type { RepoAnalysisResult } from "./repo-types";
 
 const DEFAULT_PROJECT_COLOR = "#4B57DB";
 const HEX_COLOR = /^#[0-9a-f]{3,8}$/i;
+const MAX_SLUG_COLLISION_RETRIES = 25;
 
 function createAbortError(): Error {
   const err = new Error("Project creation was aborted.");
   err.name = "AbortError";
   return err;
+}
+
+function isProjectSlugExistsError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const data = (err as { data?: unknown }).data;
+  if (data && typeof data === "object" && (data as { code?: unknown }).code === "PROJECT_SLUG_EXISTS") {
+    return true;
+  }
+  if (err instanceof Error && err.message.includes("PROJECT_SLUG_EXISTS")) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -62,7 +75,8 @@ export async function createProjectFromAnalysis(
 
   const name = opts.name?.trim() || analysis.suggestedName?.trim() || "Untitled Project";
   const accent = analysis.designTokens?.colors?.accent;
-  const id = uniqueProjectSlug(name);
+  const takenSlugs = new Set<string>();
+  let id = uniqueProjectSlug(name, takenSlugs);
   const project: StoredProject = {
     id,
     name,
@@ -75,16 +89,18 @@ export async function createProjectFromAnalysis(
 
   const convex = opts.convex ?? null;
   let convexProjectId: Id<"projects"> | null = null;
+  let createdConvexProject = false;
   let localProjectSaved = false;
 
   const cleanupAbortedProject = async () => {
-    if (convex && convexProjectId) {
+    if (convex && convexProjectId && createdConvexProject) {
       try {
         await convex.mutation(api.projects.deleteProject, { projectId: convexProjectId });
       } catch {
         // Best-effort cleanup of an aborted ghost project.
       }
       convexProjectId = null;
+      createdConvexProject = false;
     }
     if (localProjectSaved) {
       try {
@@ -106,15 +122,41 @@ export async function createProjectFromAnalysis(
     if (convex) {
       await convex.mutation(api.users.storeCurrent, {});
       await throwIfAborted();
-      convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
-        slug: id,
-        name: project.name,
-        brief: project.brief || undefined,
-        color: project.color,
-        linkedRepo: analysis.linkedRepo,
-        linkedRepoKey: analysis.linkedRepo.repoKey,
-      });
+      let candidateSlug = id;
+      for (let attempt = 0; attempt < MAX_SLUG_COLLISION_RETRIES; attempt += 1) {
+        try {
+          convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
+            slug: candidateSlug,
+            name: project.name,
+            brief: project.brief || undefined,
+            color: project.color,
+            linkedRepo: analysis.linkedRepo,
+            linkedRepoKey: analysis.linkedRepo.repoKey,
+            failIfExists: true,
+          });
+          id = candidateSlug;
+          project.id = candidateSlug;
+          createdConvexProject = true;
+          break;
+        } catch (err) {
+          if (!isProjectSlugExistsError(err) || attempt + 1 >= MAX_SLUG_COLLISION_RETRIES) {
+            throw err;
+          }
+          await throwIfAborted();
+          takenSlugs.add(candidateSlug);
+          if (attempt < 20) {
+            candidateSlug = uniqueProjectSlug(name, takenSlugs);
+          } else {
+            const rand = Math.random().toString(36).slice(2, 8);
+            const base = id.slice(0, 70).replace(/-+$/g, "") || "project";
+            candidateSlug = `${base}-${rand}`;
+          }
+        }
+      }
       await throwIfAborted();
+      if (!convexProjectId) {
+        throw new Error("Could not allocate a unique project slug.");
+      }
       await saveRepoBootstrap(convex, convexProjectId, analysis, analysis.variableStore, {
         treeTruncated: opts.treeTruncated,
         warnings: opts.warnings,

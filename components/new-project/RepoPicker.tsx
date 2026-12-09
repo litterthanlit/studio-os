@@ -495,6 +495,19 @@ export function RepoPicker({
         </ul>
       )}
 
+      {statusFailed && !signedOutOfStudio && (status !== null || Boolean(urlFullName)) ? (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-panel bg-shell-input px-3 py-2 text-[13px] text-shell-text">
+          <span>{statusError ?? "Could not check your GitHub connection."}</span>
+          <button
+            type="button"
+            onClick={() => void refreshStatus()}
+            className={cn("shrink-0 rounded-panel px-2 py-1 text-[13px] font-medium text-accent-text hover:underline", FOCUS_RING)}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+
       {listError && listBody === null && !urlFullName ? (
         <div role="alert" className="flex items-center justify-between gap-3 rounded-panel bg-shell-input px-3 py-2 text-[13px] text-shell-text">
           <span>{listError}</span>

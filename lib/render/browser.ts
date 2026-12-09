@@ -50,6 +50,45 @@ async function unpackServerlessChromium(): Promise<string | null> {
   }
 }
 
+const BROWSER_CLOSE_TIMEOUT_MS = 2_000;
+
+/**
+ * Closes a Puppeteer browser, force-killing its child process with SIGKILL if `close()`
+ * does not settle within `timeoutMs`.
+ */
+export async function closeBrowserForcefully(
+  browser: Pick<Browser, "close"> & {
+    process?: () => { kill?: (signal?: NodeJS.Signals | number) => boolean } | null;
+  },
+  timeoutMs = BROWSER_CLOSE_TIMEOUT_MS,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+  const closePromise = Promise.resolve()
+    .then(() => browser.close())
+    .catch(() => undefined)
+    .finally(() => {
+      settled = true;
+    });
+  const timeoutPromise = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      if (!settled) {
+        try {
+          browser.process?.()?.kill?.("SIGKILL");
+        } catch {
+          // Process already exited.
+        }
+      }
+      resolve();
+    }, timeoutMs);
+  });
+  try {
+    await Promise.race([closePromise, timeoutPromise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Launches headless Chromium (system, PUPPETEER_EXECUTABLE_PATH, or the serverless build). Throws when none exists.
  * The browser has no network: all of its traffic goes to a local port this process owns, where every
@@ -108,7 +147,7 @@ export async function launchRenderBrowser(options?: { signal?: AbortSignal }): P
     });
     browser.once("disconnected", () => sink.close());
     if (signal?.aborted) {
-      await browser.close().catch(() => undefined);
+      await closeBrowserForcefully(browser);
       sink.close();
       throwIfAborted();
     }

@@ -161,9 +161,12 @@ export function getProjectById(projectId: string): StoredProject | null {
   return getProjects().find((project) => project.id === projectId) ?? null;
 }
 
-export function uniqueProjectSlug(name: string): string {
+export function uniqueProjectSlug(name: string, extraTaken?: Iterable<string>): string {
   const base = slugify(name) || "project";
   const existing = new Set(getProjects().map((project) => project.id));
+  if (extraTaken) {
+    for (const slug of extraTaken) existing.add(slug);
+  }
   if (!existing.has(base)) return base;
   let suffix = 2;
   while (true) {

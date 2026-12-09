@@ -670,6 +670,11 @@ export function updateVectorFrameItem(
   const updatedSvgNode: DesignNode = existingSvg && existingSvg.type === "svg"
     ? {
         ...existingSvg,
+        style: {
+          ...stripVectorBreakoutStyle(existingSvg.style),
+          width: "fill",
+          height: "fill",
+        },
         content: {
           ...existingSvg.content,
           ...content,
@@ -690,6 +695,18 @@ export function updateVectorFrameItem(
     height: bounds.height,
     children: [updatedSvgNode],
   };
+}
+
+/** Strips breakout positioning fields that never belong on an atomic vector's internal SVG child. */
+export function stripVectorBreakoutStyle(style: DesignNode["style"] | undefined): DesignNode["style"] {
+  if (!style) return {};
+  const next: DesignNode["style"] = { ...style };
+  delete next.position;
+  delete next.x;
+  delete next.y;
+  delete next.zIndex;
+  delete next.constraints;
+  return next;
 }
 
 function compileVectorFrame(doc: VectorDocumentData) {
@@ -713,14 +730,22 @@ function compileVectorFrame(doc: VectorDocumentData) {
 }
 
 /**
- * Type guard identifying a Studio OS `FrameItem` backed by a single editable `svg` node.
+ * Checks whether a canvas item is a standalone atomic vector wrapper (`FrameItem`
+ * backed by a single editable `svg` node), regardless of lock state.
  */
-export function isEditableVectorFrame(item: CanvasItem | null | undefined): item is FrameItem {
-  if (!item || item.kind !== "frame" || item.locked || item.children.length !== 1 ||
+export function isVectorFrameItem(item: CanvasItem | null | undefined): boolean {
+  if (!item || item.kind !== "frame" || item.children.length !== 1 ||
       ![item.x, item.y, item.width, item.height].every(isVectorCoordinate) || item.width <= 0 || item.height <= 0) return false;
   const svg = item.children[0];
   if (svg?.type !== "svg" || item.componentRef || svg.componentRef) return false;
   return readEditableVectorDocument(svg.content) !== undefined;
+}
+
+/**
+ * Type guard identifying a Studio OS `FrameItem` backed by a single editable `svg` node.
+ */
+export function isEditableVectorFrame(item: CanvasItem | null | undefined): item is FrameItem {
+  return Boolean(item && item.kind === "frame" && !item.locked && isVectorFrameItem(item));
 }
 
 // ─── Legacy SVG Path Parser & Extraction ─────────────────────────────────────

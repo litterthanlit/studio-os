@@ -29,12 +29,19 @@ import {
   DEFAULT_VECTOR_STYLE,
   extractVectorDocumentFromFrame,
   isEditableVectorFrame,
+  isVectorFrameItem,
   sanitizeVectorColor,
+  updateVectorFrameItem,
   vectorDocumentToFrameItem,
   vectorDocumentToSvgElements,
 } from "../lib/canvas/pen-path";
+import { canvasReducer, createInitialReducerState } from "../lib/canvas/canvas-reducer";
 import { sanitizeSvgElements } from "../lib/canvas/safe-svg";
-import type { FrameItem } from "../lib/canvas/unified-canvas-state";
+import {
+  createEmptyCanvas,
+  type ArtboardItem,
+  type FrameItem,
+} from "../lib/canvas/unified-canvas-state";
 import {
   arcThroughThreePoints,
   bendBezierSegment,
@@ -1011,7 +1018,144 @@ function main() {
     );
   }
 
-  console.log("[proof:vector-pen] ok (6/6 checks passed)");
+  // ── 7. Atomic vector frame protection (no child selection, breakout, or frame corruption) ──
+  {
+    const vecFrame = structuredClone(sharedVectorFrame);
+    const svgChildId = vecFrame.children[0]!.id;
+    assert.equal(isVectorFrameItem(vecFrame), true, "unlocked vector frame satisfies isVectorFrameItem");
+    assert.equal(isVectorFrameItem({ ...vecFrame, locked: true }), true, "locked vector frame stays atomic");
+    assert.equal(isEditableVectorFrame({ ...vecFrame, locked: true }), false, "locked vector frame is not editable");
+
+    const otherFrame: FrameItem = {
+      id: "frame-other",
+      kind: "frame",
+      x: 500,
+      y: 500,
+      width: 120,
+      height: 80,
+      zIndex: 2,
+      locked: false,
+      name: "Box",
+      style: { background: "#ffffff" },
+      children: [],
+    };
+    const artboard: ArtboardItem = {
+      id: "ab-1",
+      kind: "artboard",
+      siteId: "site-1",
+      x: 0,
+      y: 0,
+      width: 1200,
+      height: 800,
+      zIndex: 0,
+      locked: false,
+      name: "Home",
+      breakpoint: "desktop",
+      pageTree: {
+        id: "root-ab",
+        type: "frame",
+        name: "Page",
+        style: { width: 1200, height: 800, background: "#ffffff" },
+        children: [],
+      },
+    };
+
+    let state = createInitialReducerState({
+      ...createEmptyCanvas(),
+      items: [artboard, vecFrame, otherFrame],
+    });
+
+    // 7a. Selecting the internal SVG child normalizes to selecting the vector frame item root
+    state = canvasReducer(state, { type: "SELECT_NODE", itemId: vecFrame.id, nodeId: svgChildId });
+    assert.deepEqual(state.selection.selectedItemIds, [vecFrame.id]);
+    assert.equal(state.selection.activeItemId, vecFrame.id);
+    assert.equal(state.selection.selectedNodeId, null, "internal SVG child must never become selectedNodeId");
+    assert.deepEqual(state.selection.selectedNodeIds, []);
+
+    // 7b. UPDATE_NODE_STYLE cannot break out the internal SVG child into position: absolute
+    state = canvasReducer(state, {
+      type: "UPDATE_NODE_STYLE",
+      itemId: vecFrame.id,
+      nodeId: svgChildId,
+      style: { position: "absolute", x: 90, y: 60, zIndex: 1 },
+    });
+    const afterStyleVec = state.items.find((i) => i.id === vecFrame.id) as FrameItem;
+    assert.equal(afterStyleVec.children[0]!.style.position, undefined, "vector child SVG must never become breakout");
+    assert.equal(afterStyleVec.children[0]!.style.x, undefined);
+    assert.equal(afterStyleVec.children[0]!.style.y, undefined);
+
+    // 7c. DUPLICATE_SECTION cannot duplicate the internal SVG child inside the vector frame
+    state = canvasReducer(state, { type: "DUPLICATE_SECTION", itemId: vecFrame.id, nodeId: svgChildId });
+    const afterDupSecVec = state.items.find((i) => i.id === vecFrame.id) as FrameItem;
+    assert.equal(afterDupSecVec.children.length, 1, "DUPLICATE_SECTION must not add a second child to vector frame");
+    assert.equal(isEditableVectorFrame(afterDupSecVec), true, "vector remains editable after blocked DUPLICATE_SECTION");
+
+    // 7d. INSERT_SECTION cannot insert children into a vector frame
+    state = canvasReducer(state, {
+      type: "INSERT_SECTION",
+      itemId: vecFrame.id,
+      index: 0,
+      section: { id: "intruder", type: "text", name: "Intruder", style: {}, content: { text: "Nope" } },
+    });
+    assert.equal(
+      (state.items.find((i) => i.id === vecFrame.id) as FrameItem).children.length,
+      1,
+      "INSERT_SECTION must not insert into a vector frame",
+    );
+
+    // 7e. REPARENT_TO_ARTBOARD refuses dropping another frame into a vector frame
+    state = canvasReducer(state, {
+      type: "REPARENT_TO_ARTBOARD",
+      itemId: otherFrame.id,
+      artboardId: vecFrame.id,
+      parentNodeId: vecFrame.id,
+      index: -1,
+    });
+    assert.ok(state.items.some((i) => i.id === otherFrame.id), "dropping into vector frame is rejected");
+    assert.equal((state.items.find((i) => i.id === vecFrame.id) as FrameItem).children.length, 1);
+
+    // 7f. Dropping a vector frame into an artboard unwraps it into a clean svg DesignNode
+    const reparentedState = canvasReducer(state, {
+      type: "REPARENT_TO_ARTBOARD",
+      itemId: vecFrame.id,
+      artboardId: artboard.id,
+      parentNodeId: "root-ab",
+      index: -1,
+      dropPos: { x: 100, y: 120 },
+    });
+    const updatedAb = reparentedState.items.find((i) => i.id === artboard.id) as ArtboardItem;
+    const dropped = (updatedAb.pageTree as DesignNode).children?.[0];
+    assert.equal(dropped?.type, "svg", "vector dropped into artboard unwraps to svg DesignNode");
+    assert.equal(dropped?.style.width, vecFrame.width, "unwrapped svg preserves width");
+    assert.equal(dropped?.style.height, vecFrame.height, "unwrapped svg preserves height");
+
+    // 7g. DELETE_SECTION on a vector frame removes the vector item rather than leaving an empty ghost frame
+    const deletedState = canvasReducer(state, { type: "DELETE_SECTION", itemId: vecFrame.id, nodeId: svgChildId });
+    assert.equal(deletedState.items.some((i) => i.id === vecFrame.id), false, "DELETE_SECTION deletes atomic vector item");
+
+    // 7h. updateVectorFrameItem heals a legacy broken-out child SVG back to fill/fill without position: absolute
+    const corruptedFrame: FrameItem = structuredClone(vecFrame);
+    corruptedFrame.children[0]!.style = { position: "absolute", x: 75, y: 40, width: 200, height: 150, zIndex: 1 };
+    const healed = updateVectorFrameItem(corruptedFrame, extractVectorDocumentFromFrame(corruptedFrame));
+    assert.ok(healed, "updateVectorFrameItem succeeds on legacy broken-out vector frame");
+    assert.equal(healed.children?.[0]?.style.position, undefined, "healed vector child strips position: absolute");
+    assert.equal(healed.children?.[0]?.style.x, undefined, "healed vector child strips breakout x");
+    assert.equal(healed.children?.[0]?.style.width, "fill");
+    assert.equal(healed.children?.[0]?.style.height, "fill");
+
+    // 7i. CanvasFrame omits frame label & enables atomicRoot for vectors; BreakoutBadge has explicit lineHeight
+    const canvasFrameSrc = readFileSync(join(root, "app/canvas-v1/components/CanvasFrame.tsx"), "utf8");
+    assert.ok(canvasFrameSrc.includes("atomicRoot={isVectorFrame}"), "CanvasFrame passes atomicRoot for vector frames");
+    assert.ok(canvasFrameSrc.includes("{!isVectorFrame && ("), "CanvasFrame omits frame header label on vector frames");
+    const composeSrc = readFileSync(join(root, "app/canvas-v1/components/ComposeDocumentViewV6.tsx"), "utf8");
+    assert.ok(composeSrc.includes("lineHeight: 1.2"), "BreakoutBadge defines explicit lineHeight");
+
+    console.log(
+      "[PASS] 7-atomic-vector-canvas-interactions: atomic vector selection, drag/breakout immunity, healing, and reparenting verified",
+    );
+  }
+
+  console.log("[proof:vector-pen] ok (7/7 checks passed)");
 }
 
 main();

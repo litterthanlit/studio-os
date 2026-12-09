@@ -15,7 +15,7 @@ import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { findDesignNodeById, type DesignNode, type DesignNodeStyle, type TextSpan } from "@/lib/canvas/design-node";
 import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
-import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
+import { isEditableVectorFrame, isVectorFrameItem, stripVectorBreakoutStyle } from "@/lib/canvas/pen-path";
 
 type CanvasFrameProps = {
   item: FrameItem;
@@ -56,14 +56,39 @@ export const CanvasFrame = React.memo(function CanvasFrame({
     isActive ? (s.activeInteractionState ?? "default") : "default"
   );
 
-  const rawTree = React.useMemo(() => canvasItemToDesignNode(item), [item]);
+  const isVectorFrame = React.useMemo(() => isVectorFrameItem(item), [item]);
+  const rawTree = React.useMemo(() => {
+    const node = canvasItemToDesignNode(item);
+    if (!isVectorFrame || !node.children?.[0]) return node;
+    const child = node.children[0];
+    return {
+      ...node,
+      style: {
+        ...node.style,
+        width: item.width,
+        height: item.height,
+      },
+      children: [
+        {
+          ...child,
+          style: {
+            ...stripVectorBreakoutStyle(child.style),
+            width: item.width,
+            height: item.height,
+          },
+        },
+      ],
+    };
+  }, [isVectorFrame, item]);
   const tree = React.useMemo(
     () => resolveBreakpointTree(rawTree, activeBreakpoint),
     [rawTree, activeBreakpoint]
   );
 
   const invZoom = 1 / Math.max(zoom, 0.25);
-  const effectiveSelectedNodeId = selectedNodeId ?? (isSelected && isActive ? tree.id : null);
+  const effectiveSelectedNodeId = isVectorFrame
+    ? (isSelected && isActive ? tree.id : null)
+    : (selectedNodeId ?? (isSelected && isActive ? tree.id : null));
 
   const hasReplayableMotion = React.useMemo(
     () => treeHasReplayableMotion(rawTree, activeBreakpoint, components),
@@ -72,13 +97,17 @@ export const CanvasFrame = React.memo(function CanvasFrame({
 
   const handleNodeSelect = React.useCallback(
     (nodeId: string | null) => {
+      if (isVectorFrame) {
+        dispatch({ type: "SELECT_ITEM", itemId: item.id });
+        return;
+      }
       if (nodeId) {
         dispatch({ type: "SELECT_NODE", itemId: item.id, nodeId });
       } else {
         dispatch({ type: "SELECT_ITEM", itemId: item.id });
       }
     },
-    [dispatch, item.id]
+    [dispatch, isVectorFrame, item.id]
   );
 
   const handleUpdateContent = React.useCallback(
@@ -316,31 +345,47 @@ export const CanvasFrame = React.memo(function CanvasFrame({
     setIsRenaming(false);
   }, [item.name]);
 
+  const wasDraggedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (isDragging) {
+      wasDraggedRef.current = true;
+    }
+  }, [isDragging]);
+
   const handleWrapperPointerDown = React.useCallback(
     (e: React.PointerEvent) => {
-      // Let frame/text placement inside the frame reach ComposeDocumentViewV6
+      wasDraggedRef.current = false;
+      // Let frame/text placement reach the canvas (or ComposeDocumentViewV6 for container frames)
       if (activeTool === "frame" || activeTool === "text") return;
       // Initiate drag if handler is provided
       if (onPointerDown) {
         onPointerDown(e, item.id, item.x, item.y);
         return;
       }
-      // Fallback: only handle direct clicks on the frame wrapper, not on child nodes
-      if (!(e.target as HTMLElement).dataset.canvasItemId) return;
+      // Fallback: only handle direct clicks on the frame wrapper (or anywhere on an atomic vector)
+      if (!isVectorFrame && !(e.target as HTMLElement).dataset.canvasItemId) return;
       dispatch({ type: "SELECT_ITEM", itemId: item.id });
     },
-    [activeTool, dispatch, item.id, item.x, item.y, onPointerDown]
+    [activeTool, dispatch, isVectorFrame, item.id, item.x, item.y, onPointerDown]
   );
 
   const handleBodyClick = React.useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
-      if (!(e.target as HTMLElement).closest("[data-node-id]")) {
+      if (wasDraggedRef.current) {
+        wasDraggedRef.current = false;
+        return;
+      }
+      if (isVectorFrame || !(e.target as HTMLElement).closest("[data-node-id]")) {
         exitAnyActiveTextEditingV6();
-        dispatch({ type: "SELECT_ITEM", itemId: item.id });
+        dispatch({
+          type: "SELECT_ITEM",
+          itemId: item.id,
+          ...(isVectorFrame && e.shiftKey ? { addToSelection: true } : {}),
+        });
       }
     },
-    [dispatch, item.id]
+    [dispatch, isVectorFrame, item.id]
   );
 
   const handleBodyDoubleClick = React.useCallback(
@@ -356,48 +401,51 @@ export const CanvasFrame = React.memo(function CanvasFrame({
   return (
     <div
       data-canvas-item-id={item.id}
+      data-vector-frame={isVectorFrame ? "true" : undefined}
       className="absolute"
       style={wrapperStyle}
       onPointerDown={handleWrapperPointerDown}
     >
-      {/* Frame label — Figma-style counter-scaled header above the top-left corner */}
-      <div
-        className="font-sans text-[11px] font-medium leading-none whitespace-nowrap select-none"
-        style={labelStyle}
-      >
-        {isRenaming ? (
-          <input
-            ref={renameInputRef}
-            type="text"
-            value={draftName}
-            aria-label="Frame name"
-            onChange={(e) => setDraftName(e.target.value)}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-            onBlur={commitRename}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitRename();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                cancelRename();
-              }
-            }}
-            className="min-w-[64px] rounded-[2px] border border-[var(--accent)] bg-[var(--topbar-bg)] px-1 py-0.5 font-sans text-[11px] font-medium leading-none text-[var(--text-primary)] outline-none"
-            style={{ width: `${Math.max(draftName.length, item.name.length, 6) + 2}ch` }}
-          />
-        ) : (
-          <span
-            onDoubleClick={startRename}
-            className="cursor-default"
-          >
-            {item.name}
-          </span>
-        )}
-      </div>
+      {/* Frame label — Figma-style counter-scaled header above the top-left corner (omitted on atomic vectors) */}
+      {!isVectorFrame && (
+        <div
+          className="font-sans text-[11px] font-medium leading-none whitespace-nowrap select-none"
+          style={labelStyle}
+        >
+          {isRenaming ? (
+            <input
+              ref={renameInputRef}
+              type="text"
+              value={draftName}
+              aria-label="Frame name"
+              onChange={(e) => setDraftName(e.target.value)}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitRename();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  cancelRename();
+                }
+              }}
+              className="min-w-[64px] rounded-[2px] border border-[var(--accent)] bg-[var(--topbar-bg)] px-1 py-0.5 font-sans text-[11px] font-medium leading-none text-[var(--text-primary)] outline-none"
+              style={{ width: `${Math.max(draftName.length, item.name.length, 6) + 2}ch` }}
+            />
+          ) : (
+            <span
+              onDoubleClick={startRename}
+              className="cursor-default"
+            >
+              {item.name}
+            </span>
+          )}
+        </div>
+      )}
 
       {hasReplayableMotion && (
         <div
@@ -444,7 +492,7 @@ export const CanvasFrame = React.memo(function CanvasFrame({
           components={components}
           masterEditDirty={masterEditDirty}
           selectedNodeId={effectiveSelectedNodeId}
-          selectedNodeIds={selectedNodeIds}
+          selectedNodeIds={isVectorFrame ? EMPTY_SELECTED_NODE_IDS : selectedNodeIds}
           onSelectNode={handleNodeSelect}
           onToggleNodeSelection={handleToggleNodeSelection}
           onSetSelectedNodes={handleSetSelectedNodes}
@@ -455,13 +503,14 @@ export const CanvasFrame = React.memo(function CanvasFrame({
           onRevertHistorySession={handleRevertHistorySession}
           onDropNoopHistory={handleDropNoopHistory}
           onDiscardTextEdit={handleDiscardTextEdit}
-          onInsertSection={handleInsertSection}
+          onInsertSection={isVectorFrame ? undefined : handleInsertSection}
           canvasTool={activeTool}
           onDrawComplete={onDrawComplete}
           isItemDragging={isDragging}
           variableStore={variableStore}
           activeInteractionState={activeInteractionState}
           hideRootSelectionChrome
+          atomicRoot={isVectorFrame}
           itemId={item.id}
           zoom={zoom}
           interactive

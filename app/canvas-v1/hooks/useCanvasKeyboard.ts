@@ -44,6 +44,7 @@ import {
   isEditableItem,
 } from "@/lib/canvas/canvas-item-conversion";
 import type { FrameItem, TextItem } from "@/lib/canvas/unified-canvas-state";
+import { isVectorFrameItem } from "@/lib/canvas/pen-path";
 import { computeDesignPasteTarget } from "@/lib/canvas/design-paste-target";
 import { normalizeSelection, allSameParent } from "@/lib/canvas/multi-select-helpers";
 import {
@@ -494,8 +495,9 @@ export function useCanvasKeyboard({
           const activeTree = activeItem ? getNodeTree(activeItem) : null;
           if (
             activeItem &&
-            (activeItem.kind === "frame" || activeItem.kind === "text") &&
-            activeTree?.id === state.selection.selectedNodeId
+            (isVectorFrameItem(activeItem) ||
+              ((activeItem.kind === "frame" || activeItem.kind === "text") &&
+                activeTree?.id === state.selection.selectedNodeId))
           ) {
             dispatch({ type: "PUSH_HISTORY", description: "Duplicated item" });
             dispatch({ type: "DUPLICATE_ITEM", itemId: activeItem.id });

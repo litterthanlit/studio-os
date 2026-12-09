@@ -246,6 +246,12 @@ type ComposeDocumentViewV6Props = {
   variableStore?: DesignVariableStore | null;
   /** Active editor interaction state ("default" | "hover" | "active" | "focus"). */
   activeInteractionState?: EditorInteractionState;
+  /**
+   * Treat the root tree as an atomic canvas item (e.g. a vector frame wrapping a single SVG).
+   * Disables child node selection, child drag/breakout, nested hover, and inline draw/marquee
+   * while keeping root resize handles intact so pointer events bubble to the canvas item wrapper.
+   */
+  atomicRoot?: boolean;
 };
 
 /**
@@ -1595,16 +1601,21 @@ function EditableButtonLabel({
 
 // ── Breakout Badge ────────────────────────────────────────────────
 
-function BreakoutBadge() {
+function BreakoutBadge({ zoom = 1 }: { zoom?: number }) {
+  const invZoom = 1 / Math.max(zoom, 0.25);
   return (
     <div
       data-breakout-badge="true"
       style={{
         position: "absolute",
-        top: -18,
+        bottom: "100%",
         right: 0,
+        marginBottom: 4 * invZoom,
+        transform: `scale(${invZoom})`,
+        transformOrigin: "bottom right",
         zIndex: 9999,
         fontSize: 9,
+        lineHeight: 1.2,
         fontFamily: "'IBM Plex Mono', monospace",
         textTransform: "uppercase" as const,
         letterSpacing: "0.05em",
@@ -1862,7 +1873,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
           {...hoverHandlers}
         >
-          {showBreakoutBadge && <BreakoutBadge />}
+          {showBreakoutBadge && <BreakoutBadge zoom={zoom} />}
           {activeShader && (
             <ShaderFillLayer
               shader={activeShader}
@@ -1906,7 +1917,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
           {...hoverHandlers}
         >
-          {showBreakoutBadge && <BreakoutBadge />}
+          {showBreakoutBadge && <BreakoutBadge zoom={zoom} />}
           <TextContent
             node={renderNode}
             isEditing={isEditing}
@@ -1965,7 +1976,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
           {...hoverHandlers}
         >
-          {showBreakoutBadge && <BreakoutBadge />}
+          {showBreakoutBadge && <BreakoutBadge zoom={zoom} />}
           <img
             src={src}
             alt={node.content?.alt || ""}
@@ -2010,7 +2021,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
           {...hoverHandlers}
         >
-          {showBreakoutBadge && <BreakoutBadge />}
+          {showBreakoutBadge && <BreakoutBadge zoom={zoom} />}
           {interactive ? (
             <EditableButtonLabel
               node={renderNode}
@@ -2059,7 +2070,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
           {...hoverHandlers}
         >
-          {showBreakoutBadge && <BreakoutBadge />}
+          {showBreakoutBadge && <BreakoutBadge zoom={zoom} />}
           <hr style={hrStyle} />
         </div>
       );
@@ -2095,7 +2106,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
           {...hoverHandlers}
         >
-          {showBreakoutBadge && <BreakoutBadge />}
+          {showBreakoutBadge && <BreakoutBadge zoom={zoom} />}
           <svg
             viewBox="0 0 24 24"
             width="100%"
@@ -2145,7 +2156,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
             onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
             {...hoverHandlers}
           >
-            {showBreakoutBadge && <BreakoutBadge />}
+            {showBreakoutBadge && <BreakoutBadge zoom={zoom} />}
             <span style={toggleThumbStyle(renderNode)} />
           </div>
         );
@@ -2178,7 +2189,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
           {...hoverHandlers}
         >
-          {showBreakoutBadge && <BreakoutBadge />}
+          {showBreakoutBadge && <BreakoutBadge zoom={zoom} />}
           {searchIcon && (
             <svg
               viewBox="0 0 24 24"
@@ -2252,7 +2263,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           onContextMenu={interactive && onContextMenu ? (e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(node, e); } : undefined}
           {...hoverHandlers}
         >
-          {showBreakoutBadge && <BreakoutBadge />}
+          {showBreakoutBadge && <BreakoutBadge zoom={zoom} />}
           <svg
             viewBox={viewBox}
             width="100%"
@@ -2503,7 +2514,9 @@ export function ComposeDocumentViewV6({
   isItemDragging = false,
   variableStore = null,
   activeInteractionState = "default",
+  atomicRoot = false,
 }: ComposeDocumentViewV6Props) {
+  const childInteractive = interactive && !atomicRoot;
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
   const liveMutatedInSessionRef = React.useRef(false);
@@ -2939,7 +2952,7 @@ export function ComposeDocumentViewV6({
     selectedNodeIds,
     itemId,
     zoom,
-    interactive,
+    interactive: childInteractive,
     canvasTool,
     containerRef,
     snapPosition: snapGuidesHook.snapPosition,
@@ -3111,7 +3124,7 @@ export function ComposeDocumentViewV6({
   const frameDraw = useFrameDraw({
     containerRef,
     zoom,
-    interactive: interactive ?? false,
+    interactive: childInteractive,
     canvasTool,
     spaceHeldRef,
     onCommit: handleFrameCommit,
@@ -3120,7 +3133,7 @@ export function ComposeDocumentViewV6({
   const textPlace = useTextPlace({
     containerRef,
     zoom,
-    interactive: interactive ?? false,
+    interactive: childInteractive,
     canvasTool,
     spaceHeldRef,
     onCommit: handleTextCommit,
@@ -3130,8 +3143,8 @@ export function ComposeDocumentViewV6({
     containerRef,
     tree,
     zoom,
-    interactive: interactive ?? false,
-    enabled: rubberBandEnabled,
+    interactive: childInteractive,
+    enabled: rubberBandEnabled && childInteractive,
     spaceHeldRef,
     isInteractingRef,
     existingSelection: selectedNodeIds,
@@ -3144,7 +3157,7 @@ export function ComposeDocumentViewV6({
     tree,
     itemId,
     selectedNodeIds,
-    interactive: interactive ?? false,
+    interactive: childInteractive,
     containerRef,
   });
 
@@ -3640,11 +3653,11 @@ export function ComposeDocumentViewV6({
           outline: "none",
           position: "relative",
         }}
-        onMouseMove={interactive ? handleHoverMove : undefined}
-        onMouseLeave={interactive ? handleHoverLeave : undefined}
-        onDoubleClick={interactive ? handleDoubleClick : undefined}
-        onPointerDown={interactive ? mergedPointerDown : undefined}
-        onPointerMove={interactive ? (e) => {
+        onMouseMove={childInteractive ? handleHoverMove : undefined}
+        onMouseLeave={childInteractive ? handleHoverLeave : undefined}
+        onDoubleClick={childInteractive ? handleDoubleClick : undefined}
+        onPointerDown={childInteractive ? mergedPointerDown : undefined}
+        onPointerMove={childInteractive ? (e) => {
           // Track hover position for nested selection (Track 4)
           if (!isDragging && !isResizing && !editingNodeId) {
             setHoverPosition(e.clientX, e.clientY);
@@ -3652,17 +3665,17 @@ export function ComposeDocumentViewV6({
           }
           mergedPointerMove(e);
         } : undefined}
-        onPointerUp={interactive ? mergedPointerUp : undefined}
-        onPointerLeave={interactive ? () => {
+        onPointerUp={childInteractive ? mergedPointerUp : undefined}
+        onPointerLeave={childInteractive ? () => {
           clearHover();
           resetCycle();
         } : undefined}
-        onClickCapture={interactive ? (e) => {
+        onClickCapture={childInteractive ? (e) => {
           if (suppressNextClickRef.current) {
             e.stopPropagation();
           }
         } : undefined}
-        onClick={interactive ? (e) => {
+        onClick={childInteractive ? (e) => {
           const isCmd = e.metaKey || e.ctrlKey;
           const isShift = e.shiftKey;
 
@@ -3719,7 +3732,7 @@ export function ComposeDocumentViewV6({
           selectedNodeId={selectedNodeId}
           selectedNodeIds={selectedNodeIds}
           editingNodeId={editingNodeId}
-          interactive={interactive}
+          interactive={childInteractive}
           onSelect={handleSelect}
           onToggleSelect={onToggleNodeSelection ? handleToggleSelect : undefined}
           onStartEdit={handleStartEdit}
@@ -3825,7 +3838,7 @@ export function ComposeDocumentViewV6({
       )}
       <SizingModeToast axes={sizingToast} onDismiss={handleToastDismiss} />
       {/* ── Selection label ── */}
-      {interactive && selectedNodeInfo && selLabelPos && (
+      {childInteractive && selectedNodeInfo && selLabelPos && (
         <div
           data-editor-overlay="true"
           style={{
@@ -3857,7 +3870,7 @@ export function ComposeDocumentViewV6({
         </div>
       )}
       {/* ── Parent boundary on drill-in ── */}
-      {interactive && parentBounds && !editingNodeId && (
+      {childInteractive && parentBounds && !editingNodeId && (
         <div
           data-editor-overlay="true"
           style={{
@@ -3870,7 +3883,7 @@ export function ComposeDocumentViewV6({
         />
       )}
       {/* ── Track 4: Nested hover preview — skip when target is already selected (no duplicate chrome) ── */}
-      {interactive &&
+      {childInteractive &&
         !editingNodeId &&
         hoverTarget &&
         hoverTarget.id !== selectedNodeId &&
@@ -3886,7 +3899,7 @@ export function ComposeDocumentViewV6({
         />
       )}
       {/* ── Track 4: Cycle indicator ── */}
-      {interactive && cycleInfo && cycleInfo.totalHits > 1 && (
+      {childInteractive && cycleInfo && cycleInfo.totalHits > 1 && (
         <div
           data-editor-overlay="true"
           style={{

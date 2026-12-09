@@ -218,8 +218,10 @@ export function resolveTree(
   if (tree.componentRef) {
     const master = findMaster(components, tree.componentRef.masterId);
     if (!master) {
-      // Missing master — return a placeholder
-      return { ...tree, name: `${tree.name} (missing component)` };
+      // Missing master — return a placeholder (idempotent across repeated passes)
+      const suffix = " (missing component)";
+      const baseName = typeof tree.name === "string" ? tree.name : "";
+      return baseName.endsWith(suffix) ? tree : { ...tree, name: `${baseName}${suffix}` };
     }
     return resolveInstance(tree, master);
   }

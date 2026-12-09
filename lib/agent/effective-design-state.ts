@@ -9,6 +9,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
+import type { CanvasItem, ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import { createDesignMemoryClient } from "@/lib/design-memory/client";
 import type { DesignMemorySnapshot, Preference, ReferenceAnalysisRecord } from "@/lib/design-memory/types";
 import { ANALYZER_VERSION } from "@/lib/engine/types";
@@ -37,6 +38,20 @@ export type EffectiveReferenceHint = {
   imageUrl?: string;
   contentHash?: string;
 };
+
+/** Extract reference lookup hints from canvas items so every agent tool resolves identical brief directives. */
+export function extractEffectiveReferenceHints(
+  items: readonly CanvasItem[] | null | undefined,
+): EffectiveReferenceHint[] {
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter((item): item is ReferenceItem => item.kind === "reference")
+    .map((item) => ({
+      id: item.id,
+      imageUrl: item.imageUrl,
+      contentHash: item.contentHash,
+    }));
+}
 
 function isBriefDirectiveArray(value: unknown): value is BriefDirective[] {
   return (
@@ -191,7 +206,7 @@ export async function loadEffectiveAgentDesignState(args: {
   designTokens?: DesignSystemTokens | null;
   fidelityMode?: FidelityMode;
   /** Optional canvas references (id + url/contentHash) to resolve legacy cached referenceAnalyses by hash. */
-  references?: EffectiveReferenceHint[];
+  references?: EffectiveReferenceHint[] | Promise<EffectiveReferenceHint[]>;
   /** Optional seams for unit proofs without a live Convex deployment. */
   loadDesignState?: (auth: AgentConvexAuth, projectId: Id<"projects">) => Promise<AgentDesignStateRow>;
   loadPreferences?: (projectId: string) => Promise<Preference[]>;
@@ -233,7 +248,7 @@ export async function loadEffectiveAgentDesignState(args: {
     }
   };
 
-  const [design, rawPreferences, snapshot] = await Promise.all([
+  const [design, rawPreferences, snapshot, resolvedReferences] = await Promise.all([
     resolveAgentDesignState({
       auth: args.auth,
       projectId,
@@ -243,6 +258,7 @@ export async function loadEffectiveAgentDesignState(args: {
     }),
     (args.loadPreferences ?? defaultLoadPreferences)(projectIdStr).catch(() => [] as Preference[]),
     (args.loadSnapshot ?? defaultLoadSnapshot)(projectIdStr).catch(() => null),
+    Promise.resolve(args.references).catch(() => [] as EffectiveReferenceHint[]),
   ]);
 
   const learned: LearnedRule[] = rawPreferences
@@ -257,7 +273,7 @@ export async function loadEffectiveAgentDesignState(args: {
     }));
 
   const briefDirectives = await extractBriefDirectives(snapshot, {
-    references: args.references,
+    references: resolvedReferences,
     loadReferenceAnalysis: (key) =>
       (args.loadReferenceAnalysis ?? defaultLoadReferenceAnalysis)(projectIdStr, key),
   });

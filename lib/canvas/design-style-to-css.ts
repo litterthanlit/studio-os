@@ -68,6 +68,20 @@ function rawFallbackForBindableKey(
   }
 }
 
+function formatBorderRadiusValue(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes("(")) return trimmed;
+  return trimmed
+    .split(/\s+/)
+    .map((token) => {
+      if (/^(?:\d+\.?\d*|\.\d+)$/.test(token)) {
+        return Number(token) === 0 ? "0" : `${token}px`;
+      }
+      return token;
+    })
+    .join(" ");
+}
+
 export function designStyleToCSS(
   style: DesignNodeStyle,
   options?: DesignStyleToCSSOptions,
@@ -142,7 +156,15 @@ export function designStyleToCSS(
   if (style.justifyContent) css.justifyContent = style.justifyContent;
   if (style.flexGrow != null) css.flexGrow = style.flexGrow;
   if (style.flexShrink != null) css.flexShrink = style.flexShrink;
-  if (style.aspectRatio != null) css.aspectRatio = style.aspectRatio;
+  if (style.aspectRatio != null) {
+    if (typeof style.aspectRatio === "number") {
+      if (Number.isFinite(style.aspectRatio) && style.aspectRatio > 0) {
+        css.aspectRatio = String(style.aspectRatio);
+      }
+    } else if (style.aspectRatio.trim()) {
+      css.aspectRatio = style.aspectRatio.trim();
+    }
+  }
 
   // ── Spacing ──
   if (style.padding != null) {
@@ -210,12 +232,7 @@ export function designStyleToCSS(
   }
   if (style.borderRadius != null) {
     if (typeof style.borderRadius === "string") {
-      const parts = String(style.borderRadius).trim().split(/\s+/);
-      if (parts.length === 4) {
-        css.borderRadius = parts.map((v) => v.includes("%") ? v : `${v}px`).join(" ");
-      } else {
-        css.borderRadius = style.borderRadius;
-      }
+      css.borderRadius = formatBorderRadiusValue(style.borderRadius);
     } else {
       css.borderRadius = style.borderRadius;
     }

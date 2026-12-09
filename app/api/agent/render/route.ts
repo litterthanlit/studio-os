@@ -9,7 +9,10 @@ import { isIgnoredOrMutedReference } from "@/lib/agent/agent-references";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
 import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
-import { loadEffectiveAgentDesignState } from "@/lib/agent/effective-design-state";
+import {
+  extractEffectiveReferenceHints,
+  loadEffectiveAgentDesignState,
+} from "@/lib/agent/effective-design-state";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
@@ -154,16 +157,6 @@ async function resolveReferenceImagesForStage(
   );
 
   return result;
-}
-
-function referenceHintsFromItems(items: readonly CanvasItem[]) {
-  return items
-    .filter((item): item is ReferenceItem => item.kind === "reference")
-    .map((ref) => ({
-      id: ref.id,
-      imageUrl: ref.imageUrl,
-      contentHash: ref.contentHash,
-    }));
 }
 
 async function prepareRenderedPng(args: {
@@ -435,7 +428,7 @@ export async function POST(req: NextRequest) {
           ? loadEffectiveAgentDesignState({
               auth: convexAuth,
               projectId: auth.projectId!,
-              references: referenceHintsFromItems(canvasState.items),
+              references: extractEffectiveReferenceHints(canvasState.items),
             }).catch(() => null)
           : Promise.resolve(null),
       ]);
@@ -616,7 +609,7 @@ export async function POST(req: NextRequest) {
         ? loadEffectiveAgentDesignState({
             auth: convexAuth,
             projectId: auth.projectId!,
-            references: referenceHintsFromItems(canvasState.items),
+            references: extractEffectiveReferenceHints(canvasState.items),
           }).catch(() => null)
         : Promise.resolve(null),
     ]);

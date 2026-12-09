@@ -11,12 +11,23 @@
  * Run: npm run proof:taste-check
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { TasteProfile } from "../types/taste-profile";
+import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
+import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
+import {
+  extractEffectiveReferenceHints,
+  loadEffectiveAgentDesignState,
+} from "../lib/agent/effective-design-state";
 import type { DesignNode } from "../lib/canvas/design-node";
+import type { CanvasItem } from "../lib/canvas/unified-canvas-state";
+import type { DesignMemorySnapshot } from "../lib/design-memory/types";
+import { ANALYZER_VERSION } from "../lib/engine/types";
+import { hexToRgb, rgbToOklab } from "../lib/intent/measure/color";
 import { launchRenderBrowser, lockDownPage } from "../lib/render/browser";
 import { withRenderCsp } from "../lib/render/render";
 import { parseColor } from "../lib/verify/color";
@@ -704,6 +715,190 @@ async function runPartA() {
         err.message === "this page relies on the Tailwind CDN script, which does not run here; send compiled CSS",
     );
     log("A25. <script data-src=... src=cdn.tailwindcss.com> refused before loading");
+  }
+
+  // 26. Cross-tool taste target parity when project has canvas references (Bug #20)
+  {
+    const refUrl = "https://cdn.example.com/studio-editorial-ref.png";
+    const refHash = createHash("sha256").update(refUrl).digest("hex");
+    const canvasItems: CanvasItem[] = [
+      {
+        id: "ref-editorial-1",
+        kind: "reference",
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 300,
+        zIndex: 0,
+        locked: false,
+        imageUrl: refUrl,
+        contentHash: refHash,
+        weight: "primary",
+        roles: ["color", "typography", "layout"],
+      },
+    ];
+
+    const makeSwatch = (hex: string, area: number, role: "background" | "text" | "accent") => ({
+      hex,
+      oklab: rgbToOklab(...hexToRgb(hex)),
+      area,
+      role,
+    });
+
+    const snapshot: DesignMemorySnapshot = {
+      projectId: "proj-parity",
+      brief: {
+        id: "brief-1",
+        projectId: "proj-parity",
+        version: 1,
+        createdAt: 1735689600000,
+        goal: "Minimal studio portfolio",
+        outputType: "marketing-site",
+        outputTypeConfidence: 0.9,
+        references: [
+          {
+            assetId: "ref-editorial-1",
+            weight: "primary",
+            roles: ["color", "typography", "layout"],
+          },
+        ],
+        constraints: [],
+        conflicts: [],
+        questions: [],
+      },
+      preferences: [],
+      tasteLayers: [],
+      tokenSets: [],
+      referenceAnalyses: [
+        {
+          assetHash: refHash,
+          analyzerVersion: ANALYZER_VERSION,
+          confidence: 0.92,
+          measured: {
+            palette: {
+              swatches: [
+                makeSwatch("#F6F1E7", 0.62, "background"),
+                makeSwatch("#161614", 0.24, "text"),
+                makeSwatch("#C84B31", 0.14, "accent"),
+              ],
+              sampleCount: 9216,
+              confidence: 0.92,
+            },
+          },
+          perceived: {
+            assetId: refHash,
+            composition: { referenceType: "editorial", density: "sparse" },
+            qualities: [],
+            mode: "light",
+            confidence: 0.92,
+          },
+        },
+      ],
+    };
+
+    const sharedDeps = {
+      auth: {},
+      projectId: "proj-parity",
+      loadDesignState: async () => ({
+        tasteProfile: baseTaste,
+        designTokens: defaultDesignTokens(),
+        tasteUpdatedAt: null,
+        tokensUpdatedAt: null,
+        updatedAt: 0,
+      }),
+      loadPreferences: async () => [],
+      loadSnapshot: async () => snapshot,
+      loadReferenceAnalysis: async () => null,
+    };
+
+    // Without references (old bug): reference-measured palette is lost.
+    const withoutRefs = await loadEffectiveAgentDesignState(sharedDeps);
+    const targetsWithoutRefs = tasteTargets(withoutRefs.effectiveTaste!, {
+      layered: withoutRefs.layeredTaste,
+    }).targets;
+    assert.ok(
+      !targetsWithoutRefs.palette.includes("#c84b31"),
+      "without canvas references, reference-measured accent is missing",
+    );
+
+    // Sync references (check-taste artboardId / critique-design)
+    const hints = extractEffectiveReferenceHints(canvasItems);
+    const artboardState = await loadEffectiveAgentDesignState({
+      ...sharedDeps,
+      references: hints,
+    });
+    const artboardTargets = tasteTargets(artboardState.effectiveTaste!, {
+      layered: artboardState.layeredTaste,
+    }).targets;
+
+    // Async references (design-brief / check-taste targetsOnly / check-taste html)
+    const briefState = await loadEffectiveAgentDesignState({
+      ...sharedDeps,
+      fidelityMode: "balanced",
+      references: Promise.resolve(hints),
+    });
+    const brief = buildAgentDesignBrief({
+      tasteProfile: briefState.effectiveTaste,
+      designTokens: briefState.effectiveTokens,
+      tokensAlreadyLayered: true,
+      layeredTaste: briefState.layeredTaste,
+      fidelityMode: "balanced",
+    });
+
+    const targetsOnlyState = await loadEffectiveAgentDesignState({
+      ...sharedDeps,
+      references: Promise.resolve(hints),
+    });
+    const targetsOnlyTargets = tasteTargets(targetsOnlyState.effectiveTaste!, {
+      layered: targetsOnlyState.layeredTaste,
+    }).targets;
+
+    const htmlState = await loadEffectiveAgentDesignState({
+      ...sharedDeps,
+      references: Promise.resolve(hints),
+    });
+    const htmlTargets = tasteTargets(htmlState.effectiveTaste!, {
+      layered: htmlState.layeredTaste,
+    }).targets;
+
+    assert.ok(
+      artboardTargets.palette.includes("#c84b31"),
+      "canvas reference measured accent #c84b31 is reflected in tasteTargets",
+    );
+    assert.deepEqual(brief.targets, artboardTargets, "design-brief matches check-taste(artboardId)");
+    assert.deepEqual(targetsOnlyTargets, artboardTargets, "check-taste(targetsOnly) matches check-taste(artboardId)");
+    assert.deepEqual(htmlTargets, artboardTargets, "check-taste(html) matches check-taste(artboardId)");
+
+    // Graceful fallback when project has no canvas (empty or rejected references promise)
+    const noCanvasState = await loadEffectiveAgentDesignState({
+      ...sharedDeps,
+      references: Promise.reject(new Error("no canvas")).catch(() => []),
+    });
+    assert.ok(noCanvasState.effectiveTaste, "handles missing canvas gracefully with empty references");
+
+    // Verify route wiring: design-brief and ALL branches of check-taste pass references into loadEffectiveAgentDesignState.
+    const briefRouteSrc = readFileSync(
+      path.join(process.cwd(), "app/api/agent/design-brief/route.ts"),
+      "utf8",
+    );
+    const checkTasteRouteSrc = readFileSync(
+      path.join(process.cwd(), "app/api/agent/check-taste/route.ts"),
+      "utf8",
+    );
+    assert.match(briefRouteSrc, /extractEffectiveReferenceHints\(/, "design-brief extracts canvas reference hints");
+    assert.match(
+      briefRouteSrc,
+      /loadEffectiveAgentDesignState\(\{[\s\S]*?references:/,
+      "design-brief passes references to loadEffectiveAgentDesignState",
+    );
+    assert.match(checkTasteRouteSrc, /extractEffectiveReferenceHints\(/, "check-taste extracts canvas reference hints");
+    const checkTasteCalls = [...checkTasteRouteSrc.matchAll(/loadEffectiveAgentDesignState\(\{[\s\S]*?\}\)/g)];
+    assert.equal(checkTasteCalls.length, 2, "check-taste has both artboard and targetsOnly/html loadEffectiveAgentDesignState calls");
+    for (const match of checkTasteCalls) {
+      assert.match(match[0], /\breferences:/, "every check-taste loadEffectiveAgentDesignState call passes references");
+    }
+
+    log("A26. design-brief, check-taste(targetsOnly/html/artboardId) compute identical taste targets with canvas references");
   }
 }
 

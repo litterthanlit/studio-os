@@ -82,7 +82,12 @@ const PX_PROPERTIES = new Set([
 // CSS properties that stay unitless
 const UNITLESS_PROPERTIES = new Set([
   "opacity", "z-index", "flex-grow", "flex-shrink", "line-height",
-  "font-weight", "order",
+  "font-weight", "order", "aspect-ratio",
+  "grid-column", "grid-row", "grid-column-start", "grid-column-end",
+  "grid-row-start", "grid-row-end",
+  "flex", "column-count", "columns", "scale", "zoom",
+  "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity",
+  "orphans", "widows", "tab-size",
 ]);
 
 function camelToKebab(str: string): string {
@@ -240,10 +245,14 @@ function isLightColor(hex?: string): boolean {
  * Links look like the canvas draws the node: no browser underline or link blue unless the
  * design asks for them.
  */
-function linkReset(node: DesignNode): CSSProperties {
+function linkReset(node: DesignNode, resolvedCss?: CSSProperties): CSSProperties {
+  const hasExplicitColor = Boolean(
+    (typeof resolvedCss?.color === "string" && resolvedCss.color.trim()) ||
+      node.style.foreground,
+  );
   return {
-    textDecoration: node.style.textDecoration ?? "none",
-    ...(node.style.foreground ? {} : { color: "inherit" }),
+    textDecoration: resolvedCss?.textDecoration ?? node.style.textDecoration ?? "none",
+    ...(hasExplicitColor ? {} : { color: "inherit" }),
   };
 }
 
@@ -598,7 +607,7 @@ function renderNode(
       const textStyle = (source: DesignNode, sourceCss: CSSProperties): CSSProperties => ({
         ...sourceCss,
         margin: 0,
-        ...(href ? { ...linkReset(source), display: sourceCss.display ?? "block" } : {}),
+        ...(href ? { ...linkReset(source, sourceCss), display: sourceCss.display ?? "block" } : {}),
       });
       const textAttrs = own(textStyle(node, css), textStyle(mobile, mobileCss));
       const openTag = href ? `<a href="${escapeHtml(href)}"${textAttrs}>` : `<p${textAttrs}>`;
@@ -682,7 +691,7 @@ function renderNode(
         const linkStyle = (source: DesignNode, sourceCss: CSSProperties): CSSProperties => ({
           ...buttonReset(source),
           ...sourceCss,
-          ...linkReset(source),
+          ...linkReset(source, sourceCss),
           display: sourceCss.display ?? "inline-block",
         });
         return `${pad}<a href="${escapeHtml(href)}" role="button"${own(linkStyle(node, css), linkStyle(mobile, mobileCss))}>${escapeHtml(label)}</a>`;

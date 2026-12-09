@@ -13,7 +13,10 @@ import {
   agentSaveCanvas,
   rememberRevision,
 } from "@/lib/agent/convex-agent-client";
-import { loadEffectiveAgentDesignState } from "@/lib/agent/effective-design-state";
+import {
+  extractEffectiveReferenceHints,
+  loadEffectiveAgentDesignState,
+} from "@/lib/agent/effective-design-state";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { resolveTree } from "@/lib/canvas/component-resolver";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
@@ -270,9 +273,7 @@ export async function POST(req: NextRequest) {
         const screenId = savedArtboard
           ? screenIdForArtboard(savedArtboard, written.state.items)
           : undefined;
-        const canvasRefs = written.state.items
-          .filter((item) => item.kind === "reference")
-          .map((item) => ({ id: item.id, imageUrl: item.imageUrl, contentHash: item.contentHash }));
+        const canvasRefs = extractEffectiveReferenceHints(written.state.items);
         const effectiveState = await loadEffectiveAgentDesignState({
           auth: convexAuth,
           projectId: auth.projectId!,

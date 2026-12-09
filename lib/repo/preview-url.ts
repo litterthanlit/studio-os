@@ -68,6 +68,20 @@ function stripEnvironmentPrefix(environment: string): string {
   return environment.trim().replace(/^(?:production|preview)\s*(?:[–—-]\s*)?/i, "");
 }
 
+const SCOPED_PREVIEW_ENV_RE = /^preview(\s*(?:[–—-]\s*|\s+))(.+)$/i;
+const MAX_SCOPED_PRODUCTION_PROJECTS = 4;
+
+function extractScopedPreviewProject(
+  environment: string,
+): { project: string; separator: string } | null {
+  const match = environment.trim().match(SCOPED_PREVIEW_ENV_RE);
+  if (!match) return null;
+  const separator = match[1]!;
+  const project = match[2]!.trim();
+  if (!project) return null;
+  return { project, separator };
+}
+
 function monorepoMatch(
   environment: string,
   environmentUrl: string | null,
@@ -423,10 +437,11 @@ export async function fetchRepoPreviewUrl(input: {
     const requireTargetOnFiltered = isMonorepoSubfolder || !unfiltered.ok;
 
     // 2. When PR Previews push Production off page 1 (or unfiltered failed transiently),
-    //    query ?environment=Production explicitly. When a subfolder app slug is known, also query
-    //    its scoped Production environment ("Production – <slug>", falling back to ASCII
-    //    "Production - <slug>" if empty) and merge all fallback candidates newest-first before
-    //    resolving statuses so a newer scoped deploy always beats an older exact "Production".
+    //    query ?environment=Production explicitly. Also derive scoped Production project names
+    //    from target-matching Preview deployments seen on page 1 (e.g. "Preview – ai-sdk-docs"
+    //    when rootPath is "apps/docs") plus `targetSlug`, capped to avoid API spam, and merge all
+    //    fallback candidates newest-first before resolving statuses so a newer scoped deploy
+    //    always beats an older exact "Production" or stale slug-named deploy.
     let sawLowercaseProduction = false;
     if (!fatal && !statusFatal && !unfilteredExhausted) {
       const prod = await listDeployments(`environment=Production&per_page=${perPage}`);
@@ -435,18 +450,52 @@ export async function fetchRepoPreviewUrl(input: {
         (dep) => (dep.environment ?? "").trim() === "production",
       );
       const fallbackProdItems: RawDeployment[] = [...prod.items];
-      if (!fatal && targetSlug) {
-        const enDashScoped = await listDeployments(
-          `environment=${encodeURIComponent(`Production – ${targetSlug}`)}&per_page=${perPage}`,
+      const scopedProjects: Array<{ project: string; separator: string }> = [];
+      const seenScopedProjects = new Set<string>();
+      const addScopedProject = (project: string, separator: string) => {
+        const key = project.toLowerCase();
+        if (!key || seenScopedProjects.has(key) || scopedProjects.length >= MAX_SCOPED_PRODUCTION_PROJECTS) {
+          return;
+        }
+        seenScopedProjects.add(key);
+        scopedProjects.push({ project, separator });
+      };
+
+      // Prioritize exact project names from target-matching page-1 Preview deployments (newest first).
+      const sortedUnfiltered = [...unfiltered.items].sort(
+        (a, b) => parseTimestamp(b.created_at ?? "") - parseTimestamp(a.created_at ?? ""),
+      );
+      for (const dep of sortedUnfiltered) {
+        const env = dep.environment ?? "";
+        if (!matchesEnvironment(env, "preview")) continue;
+        if (monorepoMatch(env, null, input.scope) !== "target") continue;
+        const extracted = extractScopedPreviewProject(env);
+        if (extracted) {
+          addScopedProject(extracted.project, extracted.separator);
+        }
+      }
+      if (targetSlug) {
+        addScopedProject(targetSlug, " – ");
+      }
+
+      for (const { project, separator } of scopedProjects) {
+        if (fatal) break;
+        const primaryEnv = `Production${separator}${project}`;
+        const primaryScoped = await listDeployments(
+          `environment=${encodeURIComponent(primaryEnv)}&per_page=${perPage}`,
         );
-        fatal = enDashScoped.fatal;
-        fallbackProdItems.push(...enDashScoped.items);
-        if (!fatal && enDashScoped.items.length === 0) {
-          const hyphenScoped = await listDeployments(
-            `environment=${encodeURIComponent(`Production - ${targetSlug}`)}&per_page=${perPage}`,
+        fatal = primaryScoped.fatal;
+        fallbackProdItems.push(...primaryScoped.items);
+        if (!fatal && primaryScoped.items.length === 0) {
+          const alternateEnv =
+            primaryEnv === `Production – ${project}`
+              ? `Production - ${project}`
+              : `Production – ${project}`;
+          const altScoped = await listDeployments(
+            `environment=${encodeURIComponent(alternateEnv)}&per_page=${perPage}`,
           );
-          fatal = hyphenScoped.fatal;
-          fallbackProdItems.push(...hyphenScoped.items);
+          fatal = altScoped.fatal;
+          fallbackProdItems.push(...altScoped.items);
         }
       }
       if (!fatal && fallbackProdItems.length > 0) {

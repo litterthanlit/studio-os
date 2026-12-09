@@ -1000,16 +1000,27 @@ async function fetchPublicRawGithubFile(input: {
     return { ok: false, fallback: true, disableRaw: true };
   }
 
-  const contentLengthHeader = res.headers.get("content-length");
-  if (contentLengthHeader) {
-    const declaredBytes = Number(contentLengthHeader);
-    if (Number.isFinite(declaredBytes) && declaredBytes > REPO_MAX_FILE_BYTES) {
-      // Branch may have advanced to a larger file; fall back to immutable /git/blobs/{sha}.
-      return { ok: false, fallback: true, disableRaw: false };
+  try {
+    const contentLengthHeader = res.headers?.get("content-length");
+    if (contentLengthHeader) {
+      const declaredBytes = Number(contentLengthHeader);
+      if (Number.isFinite(declaredBytes) && declaredBytes > REPO_MAX_FILE_BYTES) {
+        // Branch may have advanced to a larger file; fall back to immutable /git/blobs/{sha}.
+        return { ok: false, fallback: true, disableRaw: false };
+      }
     }
+  } catch {
+    return { ok: false, fallback: true, disableRaw: false };
   }
 
-  const buf = Buffer.from(await res.arrayBuffer());
+  let buf: Buffer;
+  try {
+    buf = Buffer.from(await res.arrayBuffer());
+  } catch {
+    // Interrupted/aborted response stream after HTTP 200 headers: fall back to immutable
+    // /git/blobs/{sha} for this file without disabling raw fetches for other files.
+    return { ok: false, fallback: true, disableRaw: false };
+  }
   const actualSha = computeGitBlobSha(buf, hashAlgorithm);
   if (actualSha !== input.expectedSha.toLowerCase()) {
     // Branch advanced between git/trees and raw fetch: fall back to immutable /git/blobs/{sha}

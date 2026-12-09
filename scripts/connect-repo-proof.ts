@@ -3967,6 +3967,97 @@ async function main() {
     }
   });
 
+  await check("21. PR #147 Round 3 P3: interrupted HTTP 200 raw.githubusercontent.com body stream falls back to immutable /git/blobs/{sha}", async () => {
+    const originalFetch = globalThis.fetch;
+    const jsonRes = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+    try {
+      clearGithubTreeCache();
+      const pkg = JSON.stringify({ name: "stream-fallback", dependencies: { next: "15.0.0", react: "19.0.0" } });
+      const css = ":root { --color-primary: #2563eb; }";
+      const pkgSha = computeGitBlobSha(Buffer.from(pkg, "utf8"));
+      const cssSha = computeGitBlobSha(Buffer.from(css, "utf8"));
+
+      let pkgRawAttempted = false;
+      let pkgBlobFallbackHit = false;
+      let cssRawSucceeded = false;
+      let cssBlobCalled = false;
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "https://api.github.com/repos/acme/stream-abort") {
+          return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-09T02:00:00Z" });
+        }
+        if (url === "https://api.github.com/repos/acme/stream-abort/git/trees/main?recursive=1") {
+          return jsonRes({
+            sha: "stream-abort-tree",
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: pkgSha, size: Buffer.byteLength(pkg) },
+              { path: "src/app/globals.css", mode: "100644", type: "blob", sha: cssSha, size: Buffer.byteLength(css) },
+            ],
+          });
+        }
+        if (url === "https://raw.githubusercontent.com/acme/stream-abort/main/package.json") {
+          pkgRawAttempted = true;
+          // Simulate HTTP 200 headers arriving, followed by body stream abort on arrayBuffer().
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ "content-length": String(Buffer.byteLength(pkg)) }),
+            arrayBuffer: async () => {
+              throw new TypeError("terminated: raw response body stream interrupted");
+            },
+          } as unknown as Response;
+        }
+        if (url === `https://api.github.com/repos/acme/stream-abort/git/blobs/${pkgSha}`) {
+          pkgBlobFallbackHit = true;
+          return jsonRes({
+            encoding: "base64",
+            content: Buffer.from(pkg, "utf8").toString("base64"),
+          });
+        }
+        if (url === "https://raw.githubusercontent.com/acme/stream-abort/main/src/app/globals.css") {
+          cssRawSucceeded = true;
+          return new Response(css, { status: 200 });
+        }
+        if (url === `https://api.github.com/repos/acme/stream-abort/git/blobs/${cssSha}`) {
+          cssBlobCalled = true;
+          return jsonRes({
+            encoding: "base64",
+            content: Buffer.from(css, "utf8").toString("base64"),
+          });
+        }
+        return new Response("Not found", { status: 404 });
+      }) as typeof fetch;
+
+      const imported = await fetchGitHubRepoFilesWithToken({
+        token: null,
+        fullName: "acme/stream-abort",
+      });
+
+      assert.equal(pkgRawAttempted, true, "attempts raw.githubusercontent.com first for package.json");
+      assert.equal(pkgBlobFallbackHit, true, "falls back to immutable /git/blobs/{sha} when HTTP 200 raw arrayBuffer() rejects");
+      assert.equal(cssRawSucceeded, true, "isolated stream interruption keeps raw fetch enabled (disableRaw: false) for other files");
+      assert.equal(cssBlobCalled, false, "subsequent unaffected file succeeds via raw without hitting /git/blobs");
+      assert.equal(
+        imported.files.find((f) => f.path === "package.json")?.content,
+        pkg,
+        "recovered package.json content matches expected blob",
+      );
+      assert.equal(
+        imported.files.find((f) => f.path === "src/app/globals.css")?.content,
+        css,
+        "globals.css content matches raw response",
+      );
+    } finally {
+      clearGithubTreeCache();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   const failed = results.filter((r) => !r.ok);
   console.log(`\nconnect-repo-proof: ${results.length - failed.length}/${results.length} passed`);
   if (failed.length > 0) {

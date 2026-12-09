@@ -1316,7 +1316,152 @@ async function main() {
     );
   }
 
-  console.log("preview-url proof: 16/16 checks passed");
+  // 17. PR #147 Round 3 P2: vercel/ai scenario where app folder is `apps/docs` (slug `docs`),
+  //     page 1 is filled with `Preview – ai-sdk-docs` and sibling `Preview – ai-sdk-ui`, and
+  //     Production has a stale Nov 5 `Production – docs` alongside a newer Dec 8
+  //     `Production – ai-sdk-docs` -> derives `ai-sdk-docs` from matching Preview, queries
+  //     `Production – ai-sdk-docs` (never sibling `Production – ai-sdk-ui`), and returns Dec 8 URL.
+  {
+    const vercelAiScope = { rootPath: "apps/docs", appRoots: ["apps/docs", "apps/ui"] };
+
+    // 17a. En-dash Preview – ai-sdk-docs + sibling Preview – ai-sdk-ui on page 1.
+    const vercelAiMock = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1710,
+          environment: "Preview – ai-sdk-ui",
+          created_at: "2026-12-09T12:05:00Z",
+          state: "success",
+          environment_url: "https://pr-100-ui.vercel.app",
+        },
+        {
+          id: 1709,
+          environment: "Preview – ai-sdk-docs",
+          created_at: "2026-12-09T12:04:00Z",
+          state: "success",
+          environment_url: "https://pr-100-docs.vercel.app",
+        },
+        {
+          id: 1708,
+          environment: "Preview – ai-sdk-ui",
+          created_at: "2026-12-09T12:03:00Z",
+          state: "success",
+          environment_url: "https://pr-99-ui.vercel.app",
+        },
+        {
+          id: 1707,
+          environment: "Preview – ai-sdk-docs",
+          created_at: "2026-12-09T12:02:00Z",
+          state: "success",
+          environment_url: "https://pr-99-docs.vercel.app",
+        },
+        {
+          id: 1706,
+          environment: "Preview – ai-sdk-ui",
+          created_at: "2026-12-09T12:01:00Z",
+          state: "success",
+          environment_url: "https://pr-98-ui.vercel.app",
+        },
+        {
+          id: 1705,
+          environment: "Production – ai-sdk-ui",
+          created_at: "2026-12-09T10:00:00Z",
+          state: "success",
+          environment_url: "https://ui.ai-sdk.dev",
+        },
+        {
+          id: 1704,
+          environment: "Production – ai-sdk-docs",
+          created_at: "2026-12-08T10:00:00Z",
+          state: "success",
+          environment_url: "https://ai-sdk.dev",
+        },
+        {
+          id: 1703,
+          environment: "Production – docs",
+          created_at: "2026-11-05T10:00:00Z",
+          state: "success",
+          environment_url: "https://stale-docs.vercel.app",
+        },
+      ],
+    });
+
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "vercel/ai",
+        token: null,
+        homepage: "https://ai-sdk.dev",
+        scope: vercelAiScope,
+        fetchImpl: vercelAiMock.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://ai-sdk.dev",
+      "vercel/ai apps/docs derives 'Production – ai-sdk-docs' from matching Preview and beats stale Nov 5 'Production – docs'",
+    );
+    const listCalls = vercelAiMock.calls.filter((u) => u.includes("/deployments?"));
+    assert.ok(
+      listCalls.includes(
+        "https://api.github.com/repos/vercel/ai/deployments?environment=Production%20%E2%80%93%20ai-sdk-docs&per_page=5",
+      ),
+      "queries 'Production – ai-sdk-docs' derived from target-matching Preview environment",
+    );
+    assert.ok(
+      !listCalls.some((u) => decodeURIComponent(u).includes("ai-sdk-ui")),
+      "never queries sibling 'Production – ai-sdk-ui'",
+    );
+    assert.equal(
+      vercelAiMock.calls.filter((u) => u.includes("/statuses")).length,
+      1,
+      "merges candidates newest-first and resolves Dec 8 'Production – ai-sdk-docs' in 1 status call",
+    );
+
+    // 17b. ASCII hyphen `Preview - ai-sdk-docs` preserves hyphen separator when querying Production.
+    const hyphenPreviewMock = createGithubDeploymentsMock({
+      deployments: [
+        ...Array.from({ length: 5 }, (_, idx) => ({
+          id: 1760 - idx,
+          environment: "Preview - ai-sdk-docs",
+          created_at: new Date(Date.UTC(2026, 11, 9, 12, 5 - idx, 0)).toISOString(),
+          state: "success" as const,
+          environment_url: `https://pr-${5 - idx}-docs.vercel.app`,
+        })),
+        {
+          id: 1751,
+          environment: "Production - ai-sdk-docs",
+          created_at: "2026-12-08T10:00:00Z",
+          state: "success",
+          environment_url: "https://hyphen-ai-sdk.dev",
+        },
+        {
+          id: 1750,
+          environment: "Production – docs",
+          created_at: "2026-11-05T10:00:00Z",
+          state: "success",
+          environment_url: "https://stale-docs.vercel.app",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "vercel/ai-hyphen",
+        token: null,
+        homepage: null,
+        scope: vercelAiScope,
+        fetchImpl: hyphenPreviewMock.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://hyphen-ai-sdk.dev",
+      "preserves ASCII hyphen separator from matching Preview environment to find 'Production - ai-sdk-docs'",
+    );
+    assert.ok(
+      hyphenPreviewMock.calls.includes(
+        "https://api.github.com/repos/vercel/ai-hyphen/deployments?environment=Production%20-%20ai-sdk-docs&per_page=5",
+      ),
+      "queries 'Production - ai-sdk-docs' directly when Preview used ASCII hyphen",
+    );
+  }
+
+  console.log("preview-url proof: 17/17 checks passed");
 }
 
 main().catch((err) => {

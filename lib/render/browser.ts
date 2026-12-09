@@ -50,17 +50,67 @@ async function unpackServerlessChromium(): Promise<string | null> {
   }
 }
 
+const BROWSER_CLOSE_TIMEOUT_MS = 2_000;
+
+/**
+ * Closes a Puppeteer browser, force-killing its child process with SIGKILL if `close()`
+ * does not settle within `timeoutMs`.
+ */
+export async function closeBrowserForcefully(
+  browser: Pick<Browser, "close"> & {
+    process?: () => { kill?: (signal?: NodeJS.Signals | number) => boolean } | null;
+  },
+  timeoutMs = BROWSER_CLOSE_TIMEOUT_MS,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+  const closePromise = Promise.resolve()
+    .then(() => browser.close())
+    .catch(() => undefined)
+    .finally(() => {
+      settled = true;
+    });
+  const timeoutPromise = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      if (!settled) {
+        try {
+          browser.process?.()?.kill?.("SIGKILL");
+        } catch {
+          // Process already exited.
+        }
+      }
+      resolve();
+    }, timeoutMs);
+  });
+  try {
+    await Promise.race([closePromise, timeoutPromise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Launches headless Chromium (system, PUPPETEER_EXECUTABLE_PATH, or the serverless build). Throws when none exists.
  * The browser has no network: all of its traffic goes to a local port this process owns, where every
  * connection is dropped, and WebRTC may not send UDP outside a proxy. `lockDownPage` hands the page
  * the few files it may load.
  */
-export async function launchRenderBrowser(): Promise<Browser> {
+export async function launchRenderBrowser(options?: { signal?: AbortSignal }): Promise<Browser> {
+  const signal = options?.signal;
+  const throwIfAborted = () => {
+    if (signal?.aborted) {
+      const err = new Error("Browser launch aborted");
+      err.name = "AbortError";
+      throw err;
+    }
+  };
+  throwIfAborted();
   const executablePath = await resolveExecutablePath();
+  throwIfAborted();
   if (!executablePath) throw new Error("No Chromium executable found");
 
   const puppeteer = await import("puppeteer-core");
+  throwIfAborted();
   // Every connection the browser opens goes here and is dropped. The server owns the port.
   const sink = net.createServer((socket) => socket.destroy());
   await new Promise<void>((resolve, reject) => {
@@ -69,6 +119,7 @@ export async function launchRenderBrowser(): Promise<Browser> {
   });
   const sinkPort = (sink.address() as AddressInfo).port;
   try {
+    throwIfAborted();
     const args = [
       "--no-sandbox",
       "--disable-setuid-sandbox",
@@ -86,6 +137,7 @@ export async function launchRenderBrowser(): Promise<Browser> {
       const chromium = await import("@sparticuz/chromium-min");
       args.unshift(...chromium.default.args);
     }
+    throwIfAborted();
     const browser = await puppeteer.default.launch({
       executablePath,
       headless: true,
@@ -94,6 +146,11 @@ export async function launchRenderBrowser(): Promise<Browser> {
       args,
     });
     browser.once("disconnected", () => sink.close());
+    if (signal?.aborted) {
+      await closeBrowserForcefully(browser);
+      sink.close();
+      throwIfAborted();
+    }
     return browser;
   } catch (error) {
     sink.close();
@@ -124,8 +181,8 @@ const MAX_RESOURCES_PER_SITE_PAGE = 120;
 /** Bytes one page may receive in total, counted as they stream in, and one file at most. */
 const PAGE_BYTE_BUDGET = 40 * 1024 * 1024;
 const RESOURCE_BYTE_CAP = 8 * 1024 * 1024;
-/** A request whose redirect chain is this long is refused: one load follows at most 2 redirects. */
-const MAX_REDIRECT_CHAIN = 3;
+/** A request may follow at most this many redirects before being refused. */
+export const MAX_REDIRECT_CHAIN = 6;
 /** What a "public-site" page may load. Media, beacons, event streams and sockets are not page content. */
 const SITE_RESOURCE_TYPES = new Set(["document", "script", "stylesheet", "image", "font", "xhr", "fetch"]);
 
@@ -164,7 +221,7 @@ export async function decideRequest(
   }
   if (!allow) return "block";
   if (local) return "continue";
-  if (request.redirects >= MAX_REDIRECT_CHAIN) return "redirect-limit";
+  if (request.redirects > MAX_REDIRECT_CHAIN) return "redirect-limit";
   return "fetch";
 }
 
@@ -182,7 +239,7 @@ export async function decideRequest(
  * blocked frame) have nowhere to go. The content policy `renderDocument` inserts is a second
  * layer, not the boundary.
  *
- * Per page: at most 6 fetches in flight, 200 files (120 under "public-site"), 2 redirects per load, 8 MB per file and
+ * Per page: at most 6 fetches in flight, 200 files (120 under "public-site"), 6 redirects per load, 8 MB per file and
  * 40 MB in total. Bytes are counted against the page total as they stream in, so a slow or
  * stalled file holds one of the 6 slots and nothing else; a fetch that would take the page
  * past 40 MB stops, and its bytes are given back since the page never gets them.

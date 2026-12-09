@@ -82,6 +82,7 @@ export function RepoPicker({
 
   const [status, setStatus] = React.useState<GitHubStatus | null>(null);
   const [statusFailed, setStatusFailed] = React.useState(false);
+  const [statusError, setStatusError] = React.useState<string | null>(null);
   const [repos, setRepos] = React.useState<InstalledRepo[]>([]);
   const [reposLoading, setReposLoading] = React.useState(false);
   const [listError, setListError] = React.useState<string | null>(null);
@@ -92,30 +93,60 @@ export function RepoPicker({
   const [now] = React.useState(() => Date.now());
   const inputRef = React.useRef<HTMLInputElement>(null);
   const rowRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const reposReqIdRef = React.useRef(0);
+  const reposAbortRef = React.useRef<AbortController | null>(null);
+  const statusReqIdRef = React.useRef(0);
+  const statusAbortRef = React.useRef<AbortController | null>(null);
 
   const connected = Boolean(status?.configured && status.connected);
 
   // One listing per open or access change; search filters it on the client.
   const loadRepos = React.useCallback(async () => {
+    const reqId = ++reposReqIdRef.current;
+    reposAbortRef.current?.abort();
+    const controller = new AbortController();
+    reposAbortRef.current = controller;
+
     setReposLoading(true);
     setListError(null);
     try {
-      const res = await fetch("/api/integrations/github/repos", { cache: "no-store" });
+      const res = await fetch("/api/integrations/github/repos", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       const data = await res.json().catch(() => null);
+      if (reqId !== reposReqIdRef.current) return;
       if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not load your repos.");
       setRepos(parseRepoList(data));
     } catch (err) {
+      if (reqId !== reposReqIdRef.current) return;
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
       setListError(err instanceof Error ? err.message : "Could not load your repos.");
     } finally {
-      setReposLoading(false);
+      if (reqId === reposReqIdRef.current) {
+        setReposLoading(false);
+      }
     }
   }, []);
 
   const refreshStatus = React.useCallback(async () => {
+    const reqId = ++statusReqIdRef.current;
+    statusAbortRef.current?.abort();
+    const controller = new AbortController();
+    statusAbortRef.current = controller;
+
+    setStatusFailed(false);
+    setStatusError(null);
     try {
-      const res = await fetch("/api/integrations/github/status", { cache: "no-store" });
-      const data = (await res.json()) as GitHubStatus & { error?: string };
-      if (!res.ok) throw new Error(data.error || "status failed");
+      const res = await fetch("/api/integrations/github/status", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      const data = (await res.json().catch(() => null)) as (GitHubStatus & { error?: string }) | null;
+      if (reqId !== statusReqIdRef.current) return;
+      if (!res.ok || !data) {
+        throw new Error(typeof data?.error === "string" ? data.error : "Could not check your GitHub connection.");
+      }
       const next: GitHubStatus = {
         configured: Boolean(data.configured),
         authMode: data.authMode,
@@ -125,11 +156,33 @@ export function RepoPicker({
       };
       setStatus(next);
       setStatusFailed(false);
-      if (next.configured && next.connected) void loadRepos();
-    } catch {
+      setStatusError(null);
+      if (next.configured && next.connected) {
+        void loadRepos();
+      } else {
+        reposReqIdRef.current += 1;
+        reposAbortRef.current?.abort();
+        reposAbortRef.current = null;
+        setRepos([]);
+        setListError(null);
+        setReposLoading(false);
+      }
+    } catch (err) {
+      if (reqId !== statusReqIdRef.current) return;
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
+      setStatusError(err instanceof Error ? err.message : "Could not check your GitHub connection.");
       setStatusFailed(true);
     }
   }, [loadRepos]);
+
+  React.useEffect(() => {
+    return () => {
+      reposReqIdRef.current += 1;
+      statusReqIdRef.current += 1;
+      reposAbortRef.current?.abort();
+      statusAbortRef.current?.abort();
+    };
+  }, []);
 
   React.useEffect(() => {
     if (userPending || signedOutOfStudio) return;
@@ -232,6 +285,25 @@ export function RepoPicker({
         <span>Loading your repos…</span>
       </EmptyArea>
     );
+  } else if (statusFailed && !status) {
+    listBody = (
+      <div
+        role="alert"
+        className="flex flex-col items-center gap-3 px-4 py-10 text-center text-[13px] text-shell-secondary"
+      >
+        <span className="text-shell-text">{statusError ?? "Could not check your GitHub connection."}</span>
+        <button
+          type="button"
+          onClick={() => void refreshStatus()}
+          className={cn(
+            "inline-flex h-9 items-center rounded-panel bg-shell-input px-3.5 text-[13px] font-medium text-shell-text transition-opacity hover:opacity-80",
+            FOCUS_RING,
+          )}
+        >
+          Retry
+        </button>
+      </div>
+    );
   } else if (status?.configured && !status.connected) {
     listBody = (
       <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
@@ -253,12 +325,30 @@ export function RepoPicker({
         </p>
       </div>
     );
+  } else if (connected && listError) {
+    listBody = (
+      <div
+        role="alert"
+        className="flex flex-col items-center gap-3 px-4 py-10 text-center text-[13px] text-shell-secondary"
+      >
+        <span className="text-shell-text">{listError}</span>
+        <button
+          type="button"
+          onClick={() => void loadRepos()}
+          className={cn(
+            "inline-flex h-9 items-center rounded-panel bg-shell-input px-3.5 text-[13px] font-medium text-shell-text transition-opacity hover:opacity-80",
+            FOCUS_RING,
+          )}
+        >
+          Retry
+        </button>
+      </div>
+    );
   } else if (connected) {
     listBody = (
       <EmptyArea>
         <span>
-          {listError ??
-            (searchTerm ? `No repos match “${query.trim()}”.` : "No repos yet. Adjust GitHub access to add some.")}
+          {searchTerm ? `No repos match “${query.trim()}”.` : "No repos yet. Adjust GitHub access to add some."}
         </span>
       </EmptyArea>
     );
@@ -413,6 +503,32 @@ export function RepoPicker({
           })}
         </ul>
       )}
+
+      {statusFailed && !signedOutOfStudio && (status !== null || Boolean(urlFullName)) ? (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-panel bg-shell-input px-3 py-2 text-[13px] text-shell-text">
+          <span>{statusError ?? "Could not check your GitHub connection."}</span>
+          <button
+            type="button"
+            onClick={() => void refreshStatus()}
+            className={cn("shrink-0 rounded-panel px-2 py-1 text-[13px] font-medium text-accent-text hover:underline", FOCUS_RING)}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+
+      {listError && listBody === null && !urlFullName ? (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-panel bg-shell-input px-3 py-2 text-[13px] text-shell-text">
+          <span>{listError}</span>
+          <button
+            type="button"
+            onClick={() => void loadRepos()}
+            className={cn("shrink-0 rounded-panel px-2 py-1 text-[13px] font-medium text-accent-text hover:underline", FOCUS_RING)}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
 
       {connectError ? (
         <p role="alert" className="text-[13px] text-shell-text">

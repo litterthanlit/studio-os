@@ -4,6 +4,7 @@
 import type { Browser, Page } from "puppeteer-core";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import type { LivePageResult } from "@/lib/import/live-page";
+import { closeBrowserForcefully } from "@/lib/render/browser";
 import type { PublicTransport } from "@/lib/render/public-fetch";
 import type { AddressLookup } from "@/lib/security/public-address";
 import { capturePageUrl, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
@@ -41,16 +42,36 @@ export type CapturedPage =
   | { path: string; ok: true; jpegBase64: string; width: 1440; height: 900; tree?: DesignNode; losses?: number }
   | { path: string; ok: false; reason: "login_wall" | "http_error" | "timeout" };
 
-const LOGIN_PATH = /login|signin|sign-in|sso/i;
+const LOGIN_GATE_PATH =
+  /(?:^|\/)(?:login|log-in|signin|sign-in|sso)(?:\/|$)|^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:oauth2?(?:\/|$)|auth$)/i;
+const SIGNUP_PATH = /(?:^|\/)(?:signup|sign-up|register)(?:\/|$)/i;
 const LOGIN_TITLE = /\b(log ?in|sign ?in|sign on)\b/i;
+
+function normalizePathname(pathname: string): string {
+  const trimmed = pathname.replace(/\/+$/, "");
+  return trimmed || "/";
+}
+
+function isLoginGatePath(pathname: string): boolean {
+  if (SIGNUP_PATH.test(pathname)) return false;
+  return LOGIN_GATE_PATH.test(pathname);
+}
+
+/**
+ * Visible non-form text characters at or above which a non-redirected page with a password input
+ * is treated as a content-rich marketing/landing page rather than a bare login wall.
+ */
+export const LOGIN_WALL_CONTENT_THRESHOLD = 250;
 
 /**
  * True when the page is a login wall:
  * - a 401 or 403;
- * - a load that ended on another host or path whose path (login, signin, sso) or title (log in,
- *   sign in) names a login, a same-site redirect to /login included;
- * - a page that stayed put but shows a sign-in screen (a visible password field, or a login
- *   title), as a single-page app does, unless the requested path is itself a login route.
+ * - a load that ended on another host or path (ignoring trailing-slash-only differences) whose
+ *   path names a sign-in/login/SSO/OAuth gate (excluding signup/register routes and docs paths) or
+ *   whose title (log in, sign in) names a login, a same-site redirect to /login included;
+ * - a page that stayed put on a non-auth/non-signup route and shows a login title or a bare
+ *   auth-only screen (visible password field with minimal non-form content). Content-rich
+ *   marketing/landing pages with an inline signup form or auth widget are not flagged.
  */
 export function isLoginWall(input: {
   status: number;
@@ -59,6 +80,8 @@ export function isLoginWall(input: {
   title: string;
   /** A visible `input[type=password]` on the page. */
   hasPasswordField?: boolean;
+  /** Visible text characters outside `<form>` elements, measured when a password field is present. */
+  nonFormTextLength?: number;
 }): boolean {
   if (input.status === 401 || input.status === 403) return true;
   let requested: URL;
@@ -69,10 +92,20 @@ export function isLoginWall(input: {
   } catch {
     return false;
   }
+  const requestedPath = normalizePathname(requested.pathname);
+  const finalPath = normalizePathname(final.pathname);
   const loginTitle = LOGIN_TITLE.test(input.title);
-  const moved = final.host !== requested.host || final.pathname !== requested.pathname;
-  if (moved && (LOGIN_PATH.test(final.pathname) || loginTitle)) return true;
-  return !LOGIN_PATH.test(requested.pathname) && (Boolean(input.hasPasswordField) || loginTitle);
+  const moved = final.host !== requested.host || finalPath !== requestedPath;
+  if (moved && (isLoginGatePath(finalPath) || loginTitle)) return true;
+  if (isLoginGatePath(requestedPath) || SIGNUP_PATH.test(requestedPath)) {
+    return false;
+  }
+  if (loginTitle) return true;
+  if (!input.hasPasswordField) return false;
+  if (typeof input.nonFormTextLength === "number" && input.nonFormTextLength >= LOGIN_WALL_CONTENT_THRESHOLD) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -99,10 +132,11 @@ const running = new Set<string>();
 
 /**
  * Claims a capture slot for `caller` on this instance: one capture per caller, and
- * `MAX_CAPTURES_PER_INSTANCE` across all callers. Call `release` when the capture ends.
+ * `MAX_CAPTURES_PER_INSTANCE` across all callers. Call `release` when the capture ends;
+ * any cleanup registered via `holdUntil` keeps the slot occupied until that cleanup settles.
  */
 export function claimCaptureSlot(caller: string):
-  | { ok: true; release: () => void }
+  | { ok: true; release: () => void; holdUntil: (pending: Promise<unknown>) => void }
   | { ok: false; status: 429 | 503; error: string } {
   if (running.has(caller)) return { ok: false, status: 429, error: "A capture is already running; wait for it to finish" };
   if (running.size >= MAX_CAPTURES_PER_INSTANCE) {
@@ -110,12 +144,23 @@ export function claimCaptureSlot(caller: string):
   }
   running.add(caller);
   let released = false;
+  const pendingCleanups: Promise<unknown>[] = [];
   return {
     ok: true,
+    holdUntil: (pending: Promise<unknown>) => {
+      if (released) return;
+      pendingCleanups.push(pending.catch(() => undefined));
+    },
     release: () => {
       if (released) return;
       released = true;
-      running.delete(caller);
+      if (pendingCleanups.length === 0) {
+        running.delete(caller);
+        return;
+      }
+      void Promise.allSettled(pendingCleanups).finally(() => {
+        running.delete(caller);
+      });
     },
   };
 }
@@ -124,12 +169,35 @@ function isTimeoutError(error: unknown): boolean {
   return error instanceof Error && (error.name === "TimeoutError" || /timed?\s*out/i.test(error.message));
 }
 
-/** True when the page shows a password field a person could type in. Runs in the page. */
-const HAS_VISIBLE_PASSWORD_FIELD = `[...document.querySelectorAll('input[type="password"]')].some((el) => {
-  const rect = el.getBoundingClientRect();
-  const style = getComputedStyle(el);
-  return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity) > 0;
-})`;
+/**
+ * Checks whether the page shows a visible password field and, if so, measures how much visible
+ * non-form text surrounds it so content-rich marketing pages with inline signup forms are not
+ * mistaken for bare login walls. Runs in the page.
+ */
+const INSPECT_LOGIN_WALL_DOM = `(() => {
+  const isVisible = (el) => {
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity) > 0;
+  };
+  const hasPasswordField = [...document.querySelectorAll('input[type="password"]')].some(isVisible);
+  if (!hasPasswordField) return { hasPasswordField: false, nonFormTextLength: 0 };
+  const body = document.body;
+  if (!body) return { hasPasswordField: true, nonFormTextLength: 0 };
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  let length = 0;
+  let node;
+  while ((node = walker.nextNode())) {
+    const parent = node.parentElement;
+    if (!parent) continue;
+    if (parent.closest("form, script, style, noscript, template, svg")) continue;
+    if (!isVisible(parent)) continue;
+    const value = (node.textContent || "").trim();
+    if (value) length += (length > 0 ? 1 : 0) + value.length;
+    if (length >= 1000) break;
+  }
+  return { hasPasswordField: true, nonFormTextLength: length };
+})()`;
 
 async function capturePage(
   browser: Browser,
@@ -171,8 +239,28 @@ async function capturePage(
     if (left > 0) await page.waitForNetworkIdle({ idleTime: 500, timeout: left }).catch(() => undefined);
     // Checked after the wait: a script may have sent the page to a login screen.
     const title = await page.title().catch(() => "");
-    const hasPasswordField = await page.evaluate(HAS_VISIBLE_PASSWORD_FIELD).then(Boolean, () => false);
-    if (isLoginWall({ status, requestedUrl: url, finalUrl: page.url(), title, hasPasswordField })) {
+    const domCheck = await page
+      .evaluate(INSPECT_LOGIN_WALL_DOM)
+      .then(
+        (result) => {
+          const r = result as { hasPasswordField?: unknown; nonFormTextLength?: unknown } | null;
+          return {
+            hasPasswordField: Boolean(r?.hasPasswordField),
+            nonFormTextLength: typeof r?.nonFormTextLength === "number" ? r.nonFormTextLength : undefined,
+          };
+        },
+        () => ({ hasPasswordField: false, nonFormTextLength: undefined }),
+      );
+    if (
+      isLoginWall({
+        status,
+        requestedUrl: url,
+        finalUrl: page.url(),
+        title,
+        hasPasswordField: domCheck.hasPasswordField,
+        nonFormTextLength: domCheck.nonFormTextLength,
+      })
+    ) {
       return { path, ok: false, reason: "login_wall" };
     }
     if (status >= 400) return { path, ok: false, reason: "http_error" };
@@ -240,25 +328,96 @@ async function capturePage(
  * gets them. `signal` (the request's, on a client disconnect) closes the browser at once; the
  * remaining pages are `timeout`.
  */
+/**
+ * Launches a browser bounded by `deadline` and `signal`. If abort or the deadline fires while the
+ * launch is still in flight (e.g. a cold start downloading or starting Chromium), this settles
+ * promptly with `browser: null` and returns `pendingCleanup`, which resolves only once the
+ * in-flight launch settles and any launched browser is closed/killed — so callers can keep the
+ * capture concurrency slot held until the child process exits.
+ */
+async function launchBrowserWithBudget(
+  launch: (options?: { signal?: AbortSignal }) => Promise<Browser>,
+  deadline: number,
+  signal?: AbortSignal,
+): Promise<{ browser: Browser | null; pendingCleanup: Promise<void> | null }> {
+  const remaining = deadline - Date.now();
+  if (signal?.aborted || remaining <= 0) return { browser: null, pendingCleanup: null };
+
+  const launchAbort = new AbortController();
+  let cancelled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const launched = Promise.resolve().then(() => launch({ signal: launchAbort.signal }));
+  // Prevent unhandled rejections and close/kill any browser that finishes launching after abort/deadline.
+  const lateCleanup = launched.then(
+    async (browser) => {
+      if (cancelled) {
+        await closeBrowserForcefully(browser);
+      }
+    },
+    () => undefined,
+  );
+
+  let onAbort: (() => void) | undefined;
+  const stop = new Promise<null>((resolve) => {
+    const cancel = () => {
+      if (cancelled) return;
+      cancelled = true;
+      launchAbort.abort();
+      resolve(null);
+    };
+    timer = setTimeout(cancel, remaining);
+    if (signal) {
+      onAbort = cancel;
+      signal.addEventListener("abort", cancel, { once: true });
+    }
+  });
+
+  try {
+    const browser = await Promise.race([launched, stop]);
+    if (!browser) return { browser: null, pendingCleanup: lateCleanup };
+    if (signal?.aborted || deadline - Date.now() <= 0) {
+      cancelled = true;
+      await closeBrowserForcefully(browser);
+      return { browser: null, pendingCleanup: null };
+    }
+    return { browser, pendingCleanup: null };
+  } finally {
+    clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
 export async function capturePages(input: {
   baseUrl: string;
   paths: string[];
   mode?: CaptureMode;
   extractDesign?: (page: Page) => Promise<LivePageResult>;
+  launchBrowser?: (options?: { signal?: AbortSignal }) => Promise<Browser>;
   lookup?: AddressLookup;
   transport?: PublicTransport;
   budget?: number;
   deadlineMs?: number;
   signal?: AbortSignal;
+  onCleanupPending?: (cleanup: Promise<void>) => void;
 }): Promise<CapturedPage[]> {
   const deadline = Date.now() + (input.deadlineMs ?? CAPTURE_DEADLINE_MS);
   const paths = input.paths.slice(0, MAX_CAPTURE_PATHS);
   const mode: CaptureMode = input.mode ?? "image+design";
   const totalBudget = input.budget ?? CAPTURE_RESPONSE_BUDGET;
-  if (input.signal?.aborted) return paths.map((path) => ({ path, ok: false, reason: "timeout" }));
-  const { launchRenderBrowser } = await import("@/lib/render/browser");
-  const browser = await launchRenderBrowser();
-  const closeOnAbort = () => void browser.close().catch(() => undefined);
+  if (input.signal?.aborted || deadline - Date.now() <= 0) {
+    return paths.map((path) => ({ path, ok: false, reason: "timeout" }));
+  }
+  const launch =
+    input.launchBrowser ??
+    (async (options?: { signal?: AbortSignal }) => {
+      const { launchRenderBrowser } = await import("@/lib/render/browser");
+      return launchRenderBrowser(options);
+    });
+  const { browser, pendingCleanup } = await launchBrowserWithBudget(launch, deadline, input.signal);
+  if (pendingCleanup) input.onCleanupPending?.(pendingCleanup);
+  if (!browser) return paths.map((path) => ({ path, ok: false, reason: "timeout" }));
+  const closeOnAbort = () => void closeBrowserForcefully(browser);
   input.signal?.addEventListener("abort", closeOnAbort);
   const pages: CapturedPage[] = [];
   let used = 0;
@@ -286,7 +445,7 @@ export async function capturePages(input: {
     }
   } finally {
     input.signal?.removeEventListener("abort", closeOnAbort);
-    await browser.close().catch(() => undefined);
+    await closeBrowserForcefully(browser);
   }
   return pages;
 }

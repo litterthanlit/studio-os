@@ -123,7 +123,14 @@ export async function analyzeTarget(
  */
 export function setupErrorFrom(err: unknown, signInMessage: string = SIGN_IN_MESSAGE): SetupError {
   const message = err instanceof Error ? err.message : "";
-  const action = (err as { action?: SetupError["action"] } | null)?.action ?? null;
+  const rawAction =
+    err && typeof err === "object" && "action" in err
+      ? (err as { action?: SetupError["action"] }).action
+      : undefined;
+  const action: SetupError["action"] =
+    rawAction === "connect_github" || rawAction === "adjust_access" || rawAction === "retry" || rawAction === null
+      ? rawAction
+      : "retry";
   const signedOut =
     message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED") || message === SIGN_IN_MESSAGE || message === signInMessage;
   return signedOut ? { message: signInMessage, action: null } : { message: message || repoInputError("unknown").message, action };

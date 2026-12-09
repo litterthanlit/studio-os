@@ -28,6 +28,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { NextRequest } from "next/server";
 import { POST as agentDesignBriefPOST } from "../app/api/agent/design-brief/route";
@@ -41,9 +42,11 @@ import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
 import { buildAgentRepoIndexPayload } from "../lib/agent/agent-repo-context";
 import { resolveRepoMatchedProjectId } from "../lib/agent/convex-agent-client";
 import { MCP_TOOL_COUNTS, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
+import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { isSafeCssVarName, isSafeVariableColor } from "../lib/canvas/design-variables";
 import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
+import { createProjectFromAnalysis } from "../lib/repo/create-project-from-analysis";
 import {
   assertReadOnlyGithubPermissions,
   buildGithubAppManifest,
@@ -80,8 +83,9 @@ import {
   inferVercelAppRoot,
   isWorkspaceContainerPackageJson,
   listAppRoots,
+  SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
-import { analyzeTarget } from "../lib/repo/setup-requests";
+import { analyzeTarget, setupErrorFrom } from "../lib/repo/setup-requests";
 import { applyWarnings, initialSetupState } from "../lib/repo/setup-steps";
 import { normalizeRepoKey, normalizeRootPath } from "../lib/repo/repo-types";
 import {
@@ -4055,6 +4059,1043 @@ async function main() {
     } finally {
       clearGithubTreeCache();
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  await check("22. P1 Bug #18: onboarding recovery (unknown-error retry, RepoPicker retry, popup-aware callback errors, abort signal cleanup, repoVariableIds preservation)", async () => {
+    // 22a. Unknown/unexpected setup errors map to retryable state (action: "retry") instead of null dead-end
+    const netErr = setupErrorFrom(new TypeError("Failed to fetch"));
+    assert.equal(netErr.action, "retry", "network TypeError maps to retryable action");
+    assert.equal(netErr.message, "Failed to fetch");
+
+    const plainErr = setupErrorFrom(new Error("Unexpected Convex error"));
+    assert.equal(plainErr.action, "retry", "plain Error without .action maps to retryable action");
+
+    const nonErr = setupErrorFrom("unexpected string failure");
+    assert.equal(nonErr.action, "retry", "non-Error unknown maps to retryable action");
+    assert.ok(nonErr.message.length > 0, "non-Error unknown produces fallback message");
+
+    const authErr = setupErrorFrom(new Error("UNAUTHENTICATED"));
+    assert.equal(authErr.action, null, "UNAUTHENTICATED remains non-retryable (paired with Sign in)");
+    assert.equal(authErr.message, SIGN_IN_MESSAGE);
+
+    const explicitNullErr = setupErrorFrom(Object.assign(new Error("Too large"), { action: null }));
+    assert.equal(explicitNullErr.action, null, "explicit non-retryable action: null is preserved");
+
+    const adjustAccessErr = setupErrorFrom(Object.assign(new Error("No access"), { action: "adjust_access" as const }));
+    assert.equal(adjustAccessErr.action, "adjust_access", "explicit adjust_access action is preserved");
+
+    // 22b. RepoPicker surfaces both statusFailed and listError inline with working Retry buttons
+    const repoPickerSource = readRepoFile("components/new-project/RepoPicker.tsx");
+    assert.ok(
+      repoPickerSource.includes("statusFailed && !status") &&
+        repoPickerSource.includes("onClick={() => void refreshStatus()}"),
+      "RepoPicker renders inline error + Retry button calling refreshStatus() when status fetch fails",
+    );
+    assert.ok(
+      repoPickerSource.includes("connected && listError") &&
+        repoPickerSource.includes("onClick={() => void loadRepos()}"),
+      "RepoPicker renders inline error + Retry button calling loadRepos() when repos fetch fails",
+    );
+    assert.ok(
+      repoPickerSource.includes('role="alert"'),
+      "RepoPicker marks fetch failure banners with role='alert'",
+    );
+    assert.ok(
+      repoPickerSource.includes("reposReqIdRef") &&
+        repoPickerSource.includes("statusReqIdRef") &&
+        repoPickerSource.includes("reposAbortRef") &&
+        repoPickerSource.includes("statusAbortRef") &&
+        repoPickerSource.includes("reqId !== reposReqIdRef.current") &&
+        repoPickerSource.includes("reqId !== statusReqIdRef.current") &&
+        repoPickerSource.includes("if (reqId === reposReqIdRef.current)") &&
+        repoPickerSource.includes("reposAbortRef.current?.abort()") &&
+        repoPickerSource.includes("statusAbortRef.current?.abort()"),
+      "RepoPicker guards loadRepos and refreshStatus against stale out-of-order responses and aborts in-flight requests on re-call/unmount",
+    );
+
+    // 22c. GitHub callback invalid/missing/expired state renders popup-aware HTML with strict targetOrigin + non-popup redirect fallback
+    const prevAppId = process.env.GITHUB_APP_ID;
+    const prevSlug = process.env.GITHUB_APP_SLUG;
+    const prevClientId = process.env.GITHUB_APP_CLIENT_ID;
+    const prevClientSecret = process.env.GITHUB_APP_CLIENT_SECRET;
+    const prevPrivateKey = process.env.GITHUB_APP_PRIVATE_KEY;
+    const prevSecret = process.env.GITHUB_OAUTH_STATE_SECRET;
+    const prevOrigin = process.env.NEXT_PUBLIC_APP_URL;
+    try {
+      const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+      process.env.GITHUB_APP_ID = "12345";
+      process.env.GITHUB_APP_SLUG = "studio-os-app";
+      process.env.GITHUB_APP_CLIENT_ID = "Iv1.testclient";
+      process.env.GITHUB_APP_CLIENT_SECRET = "test-client-secret";
+      process.env.GITHUB_APP_PRIVATE_KEY = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+      process.env.GITHUB_OAUTH_STATE_SECRET = "test-oauth-state-secret-bug18";
+      process.env.NEXT_PUBLIC_APP_URL = "https://studio-os.example";
+
+      const assertPopupAwareErrorResponse = async (res: Response, label: string) => {
+        assert.equal(res.status, 200, `${label}: returns 200 HTML instead of bare 307 redirect`);
+        assert.ok(
+          (res.headers.get("content-type") ?? "").includes("text/html"),
+          `${label}: serves text/html`,
+        );
+        const html = await res.text();
+        assert.ok(
+          html.includes("window.opener && !window.opener.closed"),
+          `${label}: checks window.opener && !window.opener.closed`,
+        );
+        assert.ok(
+          html.includes('const targetOrigin = "https://studio-os.example"'),
+          `${label}: binds strict verified appOrigin (never '*')`,
+        );
+        assert.ok(
+          html.includes("window.opener.postMessage(payload, targetOrigin)"),
+          `${label}: posts message to opener using targetOrigin`,
+        );
+        assert.ok(
+          !html.includes('postMessage(payload, "*")'),
+          `${label}: never uses wildcard '*' targetOrigin`,
+        );
+        assert.ok(
+          html.includes('"type":"studio-os:github-auth"') && html.includes('"status":"error"'),
+          `${label}: sends studio-os:github-auth error payload matching useGithubConnect`,
+        );
+        assert.ok(
+          html.includes("window.close()"),
+          `${label}: closes popup window`,
+        );
+        assert.ok(
+          html.includes('const fallbackUrl = "https://studio-os.example/home?github=error"') &&
+            html.includes("window.location.replace(fallbackUrl)"),
+          `${label}: falls back to full-page redirect with ?github=error when not opened as a popup`,
+        );
+      };
+
+      // Missing state & cookie
+      const missingRes = await githubCallbackGET(
+        new NextRequest("https://studio-os.example/api/auth/github/callback"),
+      );
+      await assertPopupAwareErrorResponse(missingRes, "missing state");
+
+      // Mismatched state vs cookie
+      const mismatchRes = await githubCallbackGET(
+        new NextRequest("https://studio-os.example/api/auth/github/callback?state=state-a", {
+          headers: { cookie: `${GITHUB_OAUTH_STATE_COOKIE}=state-b` },
+        }),
+      );
+      await assertPopupAwareErrorResponse(mismatchRes, "mismatched state");
+
+      // Invalid/tampered/expired state (cookie matches query, fails signature verification)
+      const invalidState = "invalid.tampered.state";
+      const invalidRes = await githubCallbackGET(
+        new NextRequest(
+          `https://studio-os.example/api/auth/github/callback?state=${encodeURIComponent(invalidState)}`,
+          { headers: { cookie: `${GITHUB_OAUTH_STATE_COOKIE}=${invalidState}` } },
+        ),
+      );
+      await assertPopupAwareErrorResponse(invalidRes, "invalid/expired state");
+    } finally {
+      const restore = (k: string, v: string | undefined) => {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      };
+      restore("GITHUB_APP_ID", prevAppId);
+      restore("GITHUB_APP_SLUG", prevSlug);
+      restore("GITHUB_APP_CLIENT_ID", prevClientId);
+      restore("GITHUB_APP_CLIENT_SECRET", prevClientSecret);
+      restore("GITHUB_APP_PRIVATE_KEY", prevPrivateKey);
+      restore("GITHUB_OAUTH_STATE_SECRET", prevSecret);
+      restore("NEXT_PUBLIC_APP_URL", prevOrigin);
+    }
+
+    // 22d. createProjectFromAnalysis honors pre-aborted and mid-flight aborted signal without ghost projects
+    const sampleAnalysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/abort-test",
+      files: [
+        { path: "package.json", content: JSON.stringify({ name: "abort-test", dependencies: { react: "19.0.0" } }) },
+        { path: "src/globals.css", content: ":root { --color-accent: #4b57db; }" },
+      ],
+    });
+
+    // Case 1: Pre-aborted signal -> zero mutations, throws AbortError
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const preAbortCalls: string[] = [];
+    const preAbortConvex = {
+      mutation: async (ref: unknown) => {
+        preAbortCalls.push(String(ref));
+        return "proj_should_not_exist";
+      },
+    };
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(sampleAnalysis, {
+          convex: preAbortConvex as never,
+          signal: preAborted.signal,
+        }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError",
+      "pre-aborted signal rejects with AbortError",
+    );
+    assert.equal(preAbortCalls.length, 0, "pre-aborted signal triggers zero Convex mutations");
+
+    // Case 2: Aborted during projects.upsertBySlug -> deletes ghost project, skips bootstrap & capturedItems
+    const midAborted = new AbortController();
+    const midCalls: string[] = [];
+    let deletedGhostId: string | null = null;
+    let capturedItemsCalled = false;
+    const midAbortConvex = {
+      mutation: async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "users:storeCurrent") {
+          midCalls.push("users.storeCurrent");
+          return "user_1";
+        }
+        if (fnName === "projects:upsertBySlug") {
+          midCalls.push("projects.upsertBySlug");
+          midAborted.abort();
+          return "proj_ghost_1";
+        }
+        if (fnName === "githubRepos:saveProjectRepoBootstrap") {
+          midCalls.push("githubRepos.saveProjectRepoBootstrap");
+          return { ok: true };
+        }
+        if (fnName === "projects:deleteProject") {
+          midCalls.push("projects.deleteProject");
+          deletedGhostId = String(args.projectId);
+          return { deleted: true };
+        }
+        midCalls.push(`other:${fnName}`);
+        return null;
+      },
+    };
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(sampleAnalysis, {
+          convex: midAbortConvex as never,
+          signal: midAborted.signal,
+          capturedItems: async () => {
+            capturedItemsCalled = true;
+            return { references: [], artboards: [] };
+          },
+        }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError",
+      "mid-flight abort during upsertBySlug rejects with AbortError",
+    );
+    assert.deepEqual(
+      midCalls,
+      ["users.storeCurrent", "projects.upsertBySlug", "projects.deleteProject"],
+      "mid-flight abort deletes the ghost project and skips saveProjectRepoBootstrap",
+    );
+    assert.equal(deletedGhostId, "proj_ghost_1", "cleanup deletes the exact created ghost project id");
+    assert.equal(capturedItemsCalled, false, "capturedItems is not called after mid-flight abort");
+
+    // Case 3: Aborted during capturedItems -> deletes ghost project and stops before remote canvas merge
+    const captureAborted = new AbortController();
+    const captureCalls: string[] = [];
+    const captureAbortConvex = {
+      mutation: async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "users:storeCurrent") {
+          captureCalls.push("users.storeCurrent");
+          return "user_1";
+        }
+        if (fnName === "projects:upsertBySlug") {
+          captureCalls.push("projects.upsertBySlug");
+          return "proj_ghost_2";
+        }
+        if (fnName === "githubRepos:saveProjectRepoBootstrap") {
+          captureCalls.push("githubRepos.saveProjectRepoBootstrap");
+          return { ok: true };
+        }
+        if (fnName === "projects:deleteProject") {
+          captureCalls.push(`projects.deleteProject:${String(args.projectId)}`);
+          return { deleted: true };
+        }
+        captureCalls.push(`unexpected_mutation:${fnName}`);
+        return null;
+      },
+      query: async () => {
+        captureCalls.push("unexpected_query");
+        return null;
+      },
+    };
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(sampleAnalysis, {
+          convex: captureAbortConvex as never,
+          signal: captureAborted.signal,
+          capturedItems: async () => {
+            captureAborted.abort();
+            return { references: [], artboards: [] };
+          },
+        }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError",
+      "mid-flight abort during capturedItems rejects with AbortError",
+    );
+    assert.deepEqual(
+      captureCalls,
+      [
+        "users.storeCurrent",
+        "projects.upsertBySlug",
+        "githubRepos.saveProjectRepoBootstrap",
+        "projects.deleteProject:proj_ghost_2",
+      ],
+      "abort during capturedItems deletes ghost project and never merges into remote canvas",
+    );
+
+    // Case 4: capturedItems aborts signal AND throws AbortError (e.g. fetch rejecting mid-upload) -> cleanup STILL deletes ghost project
+    const throwAborted = new AbortController();
+    const throwCalls: string[] = [];
+    const throwAbortConvex = {
+      mutation: async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "users:storeCurrent") {
+          throwCalls.push("users.storeCurrent");
+          return "user_1";
+        }
+        if (fnName === "projects:upsertBySlug") {
+          throwCalls.push("projects.upsertBySlug");
+          return "proj_ghost_3";
+        }
+        if (fnName === "githubRepos:saveProjectRepoBootstrap") {
+          throwCalls.push("githubRepos.saveProjectRepoBootstrap");
+          return { ok: true };
+        }
+        if (fnName === "projects:deleteProject") {
+          throwCalls.push(`projects.deleteProject:${String(args.projectId)}`);
+          return { deleted: true };
+        }
+        throwCalls.push(`unexpected_mutation:${fnName}`);
+        return null;
+      },
+      query: async () => {
+        throwCalls.push("unexpected_query");
+        return null;
+      },
+    };
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(sampleAnalysis, {
+          convex: throwAbortConvex as never,
+          signal: throwAborted.signal,
+          capturedItems: async () => {
+            throwAborted.abort();
+            const abortErr = new Error("The operation was aborted.");
+            abortErr.name = "AbortError";
+            throw abortErr;
+          },
+        }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError",
+      "throwing AbortError during capturedItems after signal.abort() rejects with AbortError",
+    );
+    assert.deepEqual(
+      throwCalls,
+      [
+        "users.storeCurrent",
+        "projects.upsertBySlug",
+        "githubRepos.saveProjectRepoBootstrap",
+        "projects.deleteProject:proj_ghost_3",
+      ],
+      "throwing mid-flight abort during capturedItems still runs deleteProject cleanup (no ghost project)",
+    );
+
+    // 22e. sanitizeVariableStoreForStorage preserves valid repoVariableIds and drops invalid/non-string entries
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "repo-var-ids-owner");
+    db.as(owner.userId);
+    const ghRepos = await import("../convex/githubRepos");
+    await db.run(ghRepos.saveProjectRepoBootstrap, {
+      projectId: owner.projectId,
+      linkedRepo: sampleAnalysis.linkedRepo,
+      analysis: {
+        analyzerVersion: sampleAnalysis.analyzerVersion,
+        ref: "main",
+        framework: sampleAnalysis.framework,
+        tailwindVersion: sampleAnalysis.tailwindVersion,
+        fonts: sampleAnalysis.fonts,
+        routes: sampleAnalysis.routes,
+        components: sampleAnalysis.components,
+        extractedCssVars: sampleAnalysis.extractedCssVars,
+        designTokens: sampleAnalysis.designTokens,
+        variableStore: {
+          ...sampleAnalysis.variableStore,
+          repoVariableIds: [
+            "color-accent",
+            "color-primary",
+            "color-accent", // duplicate
+            123, // non-string
+            null, // null
+            "", // empty
+            "bad id with spaces", // unsafe chars
+            "../traversal", // unsafe chars
+          ],
+        },
+        dtcg: "{}",
+        tasteProfile: sampleAnalysis.tasteProfile,
+        summary: { uiLibraries: [], stats: sampleAnalysis.stats },
+      },
+    });
+
+    const tokenSets = db.rows("tokenSets") as Array<{ modes?: { repoVariableIds?: unknown } }>;
+    assert.equal(tokenSets.length, 1, "tokenSets row saved");
+    assert.deepEqual(
+      tokenSets[0]?.modes?.repoVariableIds,
+      ["color-accent", "color-primary"],
+      "tokenSets preserves deduped valid repoVariableIds and drops invalid/non-string entries",
+    );
+
+    const canvasDocs = db.rows("canvasDocuments") as Array<{ state?: unknown }>;
+    assert.equal(canvasDocs.length, 1, "starter canvasDocuments row saved");
+    const decodedCanvas = decodeStoredCanvasState(canvasDocs[0]?.state) as {
+      variables?: { repoVariableIds?: unknown };
+    };
+    assert.deepEqual(
+      decodedCanvas?.variables?.repoVariableIds,
+      ["color-accent", "color-primary"],
+      "starter canvas document preserves repoVariableIds",
+    );
+
+    // Empty repoVariableIds: [] is preserved as [] (distinguishing 'tracked empty' from 'never tracked')
+    await db.run(ghRepos.saveProjectRepoBootstrap, {
+      projectId: owner.projectId,
+      linkedRepo: sampleAnalysis.linkedRepo,
+      analysis: {
+        analyzerVersion: sampleAnalysis.analyzerVersion,
+        ref: "main",
+        framework: sampleAnalysis.framework,
+        tailwindVersion: sampleAnalysis.tailwindVersion,
+        fonts: sampleAnalysis.fonts,
+        routes: sampleAnalysis.routes,
+        components: sampleAnalysis.components,
+        extractedCssVars: sampleAnalysis.extractedCssVars,
+        designTokens: sampleAnalysis.designTokens,
+        variableStore: {
+          ...sampleAnalysis.variableStore,
+          repoVariableIds: [],
+        },
+        dtcg: "{}",
+        tasteProfile: sampleAnalysis.tasteProfile,
+        summary: { uiLibraries: [], stats: sampleAnalysis.stats },
+      },
+    });
+    const updatedTokenSets = db.rows("tokenSets") as Array<{ modes?: { repoVariableIds?: unknown } }>;
+    assert.deepEqual(
+      updatedTokenSets[0]?.modes?.repoVariableIds,
+      [],
+      "empty repoVariableIds array is preserved as []",
+    );
+  });
+
+  await check("23. PR #149 Codex findings: P1 slug-collision abort safety (real Convex handlers) & P2 RepoPicker 502 Retry (happy-dom)", async () => {
+    // 23a. P1: Real Convex mutation handlers — existing project in Convex (absent from localStorage)
+    // is NEVER reused or deleted when a repo import collides on slug and is aborted mid-flight.
+    const projectsMod = await import("../convex/projects");
+    const ghReposMod = await import("../convex/githubRepos");
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "codex-p1-owner");
+    db.as(owner.userId);
+
+    const existingProjectId = await db.run<string>(projectsMod.upsertBySlug, {
+      slug: "abort-test",
+      name: "Existing Pre-Import Project",
+    });
+    const existingCanvasState = JSON.stringify({ items: [{ id: "existing-card", kind: "reference" }] });
+    await db.run(projectsMod.saveCanvas, {
+      projectId: existingProjectId,
+      state: existingCanvasState,
+    });
+
+    const p1Analysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/abort-test",
+      files: [
+        { path: "package.json", content: JSON.stringify({ name: "abort-test", dependencies: { react: "19.0.0" } }) },
+        { path: "src/globals.css", content: ":root { --color-accent: #4b57db; }" },
+      ],
+    });
+
+    const createdIds: string[] = [];
+    const deletedIds: string[] = [];
+    const realConvexClient = {
+      mutation: async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "users:storeCurrent") return owner.userId;
+        if (fnName === "projects:upsertBySlug") {
+          const id = await db.run<string>(projectsMod.upsertBySlug, args);
+          createdIds.push(id);
+          return id;
+        }
+        if (fnName === "projects:deleteProject") {
+          deletedIds.push(String(args.projectId));
+          return await db.run(projectsMod.deleteProject, args);
+        }
+        if (fnName === "githubRepos:saveProjectRepoBootstrap") {
+          return await db.run(ghReposMod.saveProjectRepoBootstrap, args);
+        }
+        if (fnName === "projects:saveCanvas") {
+          return await db.run(projectsMod.saveCanvas, args);
+        }
+        throw new Error(`Unexpected mutation: ${fnName}`);
+      },
+      query: async (ref: FunctionReference<"query">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "projects:loadCanvas") {
+          return await db.run(projectsMod.loadCanvas, args);
+        }
+        throw new Error(`Unexpected query: ${fnName}`);
+      },
+    };
+
+    // Abort mid-flight during capturedItems: must delete ONLY the newly allocated abort-test-2 project.
+    const abortCtrl = new AbortController();
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(p1Analysis, {
+          convex: realConvexClient as never,
+          signal: abortCtrl.signal,
+          capturedItems: async () => {
+            abortCtrl.abort();
+            return { references: [], artboards: [] };
+          },
+        }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError",
+      "aborted import with colliding Convex slug rejects with AbortError",
+    );
+
+    assert.equal(createdIds.length, 1, "exactly one new project created after slug collision retry");
+    assert.notEqual(createdIds[0], existingProjectId, "newly created project has a distinct Convex ID");
+    assert.deepEqual(deletedIds, [createdIds[0]], "abort cleanup deletes ONLY the newly created project");
+
+    const survivingExisting = await db.run<{ _id: string; name: string; slug: string } | null>(
+      projectsMod.getBySlug,
+      { slug: "abort-test" },
+    );
+    assert.ok(survivingExisting, "pre-existing Convex project 'abort-test' still exists after abort");
+    assert.equal(survivingExisting._id, existingProjectId, "pre-existing project _id is unchanged");
+    assert.equal(survivingExisting.name, "Existing Pre-Import Project", "pre-existing project name is unchanged");
+
+    const survivingCanvas = await db.run<{ state: unknown } | null>(projectsMod.loadCanvas, {
+      projectId: existingProjectId,
+    });
+    assert.equal(
+      survivingCanvas?.state,
+      existingCanvasState,
+      "pre-existing project canvas document is completely intact",
+    );
+
+    const abortedProjectStillThere = await db.run(projectsMod.getBySlug, { slug: "abort-test-2" });
+    assert.equal(abortedProjectStillThere, null, "aborted ghost project 'abort-test-2' was deleted");
+
+    // Non-aborted import with existing 'abort-test' allocates 'abort-test-2' without touching 'abort-test'.
+    const { projectId: allocatedSlug } = await createProjectFromAnalysis(p1Analysis, {
+      convex: realConvexClient as never,
+    });
+    assert.equal(allocatedSlug, "abort-test-2", "non-aborted import allocates suffixed slug 'abort-test-2'");
+    const stillIntact = await db.run<{ name: string } | null>(projectsMod.getBySlug, { slug: "abort-test" });
+    assert.equal(stillIntact?.name, "Existing Pre-Import Project", "pre-existing project remains untouched");
+
+    // 23b. P2: RepoPicker renders inline role="alert" + working Retry button when status refresh
+    // fails with 502 after an initial status response (e.g. post-connect refresh).
+    const { Window } = await import("happy-dom");
+    const happyWindow = new Window({ url: "http://localhost:3000/home" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      Node: globalThis.Node,
+      Element: globalThis.Element,
+      fetch: globalThis.fetch,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT,
+      NEXT_PUBLIC_CONVEX_URL: process.env.NEXT_PUBLIC_CONVEX_URL,
+    };
+
+    Object.assign(globalThis, {
+      window: happyWindow,
+      document: happyWindow.document,
+      HTMLElement: happyWindow.HTMLElement,
+      Node: happyWindow.Node,
+      Element: happyWindow.Element,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    delete process.env.NEXT_PUBLIC_CONVEX_URL;
+
+    let statusCallCount = 0;
+    const fakePopup = { closed: false };
+    (happyWindow as unknown as { open: () => unknown }).open = () => {
+      setTimeout(() => {
+        fakePopup.closed = true;
+      }, 10);
+      return fakePopup;
+    };
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/integrations/github/status")) {
+        statusCallCount += 1;
+        if (statusCallCount === 1) {
+          return new Response(JSON.stringify({ configured: true, connected: false }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (statusCallCount === 2) {
+          return new Response(JSON.stringify({ error: "GitHub status upstream 502" }), {
+            status: 502,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            configured: true,
+            connected: true,
+            accountLogin: "acme",
+            installations: [{ accountLogin: "acme" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/auth/github/install")) {
+        return new Response(JSON.stringify({ authorizeUrl: "https://github.com/apps/studio-os/installations/new" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/integrations/github/repos")) {
+        return new Response(
+          JSON.stringify({
+            repos: [
+              {
+                id: 1,
+                installationId: 10,
+                accountLogin: "acme",
+                fullName: "acme/design-app",
+                name: "design-app",
+                owner: "acme",
+                private: false,
+                defaultBranch: "main",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 404 });
+    }) as typeof fetch;
+
+    const { createRequire } = await import("node:module");
+    const requireCjs = createRequire(import.meta.url);
+    const React = requireCjs("react") as typeof import("react");
+    const { act } = React;
+    const { createRoot } = requireCjs("react-dom/client") as typeof import("react-dom/client");
+    const { ConvexProvider } = requireCjs("convex/react") as typeof import("convex/react");
+    const { RepoPicker } = await import("../components/new-project/RepoPicker");
+
+    const container = happyWindow.document.createElement("div");
+    happyWindow.document.body.appendChild(container);
+    const rootNode = createRoot(container as unknown as Element);
+
+    try {
+      await act(async () => {
+        rootNode.render(
+          React.createElement(
+            ConvexProvider,
+            { client: {} as never },
+            React.createElement(RepoPicker, {
+              onPick: () => {},
+              onStartBlank: () => {},
+              onUploadFolder: () => {},
+            }),
+          ),
+        );
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      const connectBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Continue with GitHub"),
+      );
+      assert.ok(connectBtn, "initial unconnected render shows Continue with GitHub");
+
+      // Click Connect -> popup opens and closes -> triggers refreshStatus() which returns 502.
+      await act(async () => {
+        connectBtn.click();
+        await new Promise((r) => setTimeout(r, 700));
+      });
+
+      assert.equal(statusCallCount, 2, "post-connect refreshStatus fetched /api/integrations/github/status");
+      const alertEl = container.querySelector('[role="alert"]');
+      assert.ok(alertEl, "502 status refresh displays role='alert' even when prior status existed");
+      assert.ok(
+        alertEl.textContent?.includes("GitHub status upstream 502"),
+        "alert displays the 502 status error message",
+      );
+      const retryBtn = Array.from(alertEl.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Retry",
+      );
+      assert.ok(retryBtn, "502 status refresh displays a Retry button inside the alert");
+
+      // Click Retry -> 3rd status fetch returns 200 connected -> loads repos and clears alert.
+      await act(async () => {
+        retryBtn.click();
+        await new Promise((r) => setTimeout(r, 50));
+      });
+
+      assert.equal(statusCallCount, 3, "clicking Retry re-fetches /api/integrations/github/status");
+      assert.equal(container.querySelector('[role="alert"]'), null, "alert clears after successful Retry");
+      assert.ok(
+        container.textContent?.includes("acme/design-app"),
+        "repos render after Retry recovers the GitHub connection",
+      );
+    } finally {
+      await act(async () => {
+        rootNode.unmount();
+      });
+      await happyWindow.close();
+      Object.assign(globalThis, {
+        window: prevGlobals.window,
+        document: prevGlobals.document,
+        HTMLElement: prevGlobals.HTMLElement,
+        Node: prevGlobals.Node,
+        Element: prevGlobals.Element,
+        fetch: prevGlobals.fetch,
+        IS_REACT_ACT_ENVIRONMENT: prevGlobals.IS_REACT_ACT_ENVIRONMENT,
+      });
+      if (prevGlobals.NEXT_PUBLIC_CONVEX_URL === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
+      else process.env.NEXT_PUBLIC_CONVEX_URL = prevGlobals.NEXT_PUBLIC_CONVEX_URL;
+    }
+  });
+
+  await check("24. PR #149 pre-merge audit: legacy Convex failIfExists fallback & RepoPicker disconnect in-flight loadRepos abort", async () => {
+    // 24a. P1: Legacy pre-deploy Convex server rejects extra field `failIfExists` on upsertBySlug.
+    // createProjectFromAnalysis must fall back to getBySlug collision avoidance, create "acme-app-2"
+    // without passing failIfExists, honor abort inside the fallback loop, and NEVER delete a
+    // pre-existing project on abort along the legacy path.
+    const projectsMod = await import("../convex/projects");
+    const ghReposMod = await import("../convex/githubRepos");
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "legacy-skew-owner");
+    db.as(owner.userId);
+
+    const existingAcmeId = await db.run<string>(projectsMod.upsertBySlug, {
+      slug: "acme-app",
+      name: "Existing Acme App",
+    });
+
+    const acmeAnalysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/acme-app",
+      files: [
+        { path: "package.json", content: JSON.stringify({ name: "acme-app", dependencies: { react: "19.0.0" } }) },
+        { path: "src/globals.css", content: ":root { --color-accent: #4b57db; }" },
+      ],
+    });
+
+    const lookedUpSlugs: string[] = [];
+    const upsertCalls: Array<{ slug: string; hadFailIfExists: boolean }> = [];
+    const deletedIds: string[] = [];
+    const legacyConvexClient = {
+      mutation: async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "users:storeCurrent") return owner.userId;
+        if (fnName === "projects:upsertBySlug") {
+          const hadFailIfExists = "failIfExists" in args;
+          upsertCalls.push({ slug: String(args.slug), hadFailIfExists });
+          if (hadFailIfExists) {
+            throw new Error(
+              "[CONVEX M(projects:upsertBySlug)] Server Error\nArgumentValidationError: Object contains extra field `failIfExists` that is not in the validator.",
+            );
+          }
+          return await db.run<string>(projectsMod.upsertBySlug, args);
+        }
+        if (fnName === "projects:deleteProject") {
+          deletedIds.push(String(args.projectId));
+          return await db.run(projectsMod.deleteProject, args);
+        }
+        if (fnName === "githubRepos:saveProjectRepoBootstrap") {
+          return await db.run(ghReposMod.saveProjectRepoBootstrap, args);
+        }
+        if (fnName === "projects:saveCanvas") {
+          return await db.run(projectsMod.saveCanvas, args);
+        }
+        throw new Error(`Unexpected mutation: ${fnName}`);
+      },
+      query: async (ref: FunctionReference<"query">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "projects:getBySlug") {
+          lookedUpSlugs.push(String(args.slug));
+          return await db.run(projectsMod.getBySlug, args);
+        }
+        if (fnName === "projects:loadCanvas") {
+          return await db.run(projectsMod.loadCanvas, args);
+        }
+        throw new Error(`Unexpected query: ${fnName}`);
+      },
+    };
+
+    // Case 1: Normal completion against legacy Convex -> falls back to getBySlug, allocates "acme-app-2".
+    const { projectId: createdSlug } = await createProjectFromAnalysis(acmeAnalysis, {
+      convex: legacyConvexClient as never,
+    });
+    assert.equal(createdSlug, "acme-app-2", "legacy fallback allocates 'acme-app-2' via getBySlug");
+    assert.deepEqual(lookedUpSlugs, ["acme-app", "acme-app-2"], "legacy fallback checks 'acme-app' then 'acme-app-2'");
+    assert.deepEqual(
+      upsertCalls,
+      [
+        { slug: "acme-app", hadFailIfExists: true },
+        { slug: "acme-app-2", hadFailIfExists: false },
+      ],
+      "primary attempt sends failIfExists, legacy fallback omits failIfExists",
+    );
+    const existingStillIntact = await db.run<{ _id: string; name: string } | null>(projectsMod.getBySlug, {
+      slug: "acme-app",
+    });
+    assert.equal(existingStillIntact?._id, existingAcmeId, "pre-existing 'acme-app' row is untouched");
+    assert.equal(existingStillIntact?.name, "Existing Acme App", "pre-existing 'acme-app' name is untouched");
+
+    // Case 2: Abort after legacy upsertBySlug (e.g., during capturedItems) -> createdConvexProject stays false,
+    // so deleteProject is NEVER called on the legacy fallback path (cannot delete a raced pre-existing project).
+    lookedUpSlugs.length = 0;
+    upsertCalls.length = 0;
+    deletedIds.length = 0;
+    const legacyAbort = new AbortController();
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(acmeAnalysis, {
+          convex: legacyConvexClient as never,
+          signal: legacyAbort.signal,
+          capturedItems: async () => {
+            legacyAbort.abort();
+            return { references: [], artboards: [] };
+          },
+        }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError",
+      "aborted legacy fallback import rejects with AbortError",
+    );
+    assert.deepEqual(
+      lookedUpSlugs,
+      ["acme-app", "acme-app-2", "acme-app-3"],
+      "legacy fallback skips both 'acme-app' and 'acme-app-2' before picking 'acme-app-3'",
+    );
+    assert.equal(deletedIds.length, 0, "legacy fallback path never calls deleteProject on abort");
+    const acmeAfterAbort = await db.run<{ _id: string; name: string } | null>(projectsMod.getBySlug, {
+      slug: "acme-app",
+    });
+    assert.equal(acmeAfterAbort?._id, existingAcmeId, "pre-existing 'acme-app' still exists after legacy abort");
+
+    // Case 3: Abort during legacy getBySlug loop stops immediately before upsertBySlug without failIfExists.
+    const midLoopAbort = new AbortController();
+    let legacyUpsertAfterAbort = false;
+    const midLoopConvex = {
+      mutation: async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "users:storeCurrent") return owner.userId;
+        if (fnName === "projects:upsertBySlug") {
+          if ("failIfExists" in args) {
+            throw new Error("ArgumentValidationError: Object contains extra field 'failIfExists'");
+          }
+          legacyUpsertAfterAbort = true;
+          return "proj_should_not_create";
+        }
+        throw new Error(`Unexpected mutation: ${fnName}`);
+      },
+      query: async (ref: FunctionReference<"query">) => {
+        if (getFunctionName(ref) === "projects:getBySlug") {
+          midLoopAbort.abort();
+          return null;
+        }
+        return null;
+      },
+    };
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(acmeAnalysis, {
+          convex: midLoopConvex as never,
+          signal: midLoopAbort.signal,
+        }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError",
+      "abort during legacy getBySlug loop rejects with AbortError",
+    );
+    assert.equal(legacyUpsertAfterAbort, false, "abort during legacy getBySlug stops before calling upsertBySlug");
+
+    // 24b. P3: RepoPicker disconnect aborts in-flight loadRepos() and prevents stale repos/errors
+    // from clobbering the disconnected state.
+    const { Window } = await import("happy-dom");
+    const happyWindow = new Window({ url: "http://localhost:3000/home" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      Node: globalThis.Node,
+      Element: globalThis.Element,
+      fetch: globalThis.fetch,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT,
+      NEXT_PUBLIC_CONVEX_URL: process.env.NEXT_PUBLIC_CONVEX_URL,
+    };
+
+    Object.assign(globalThis, {
+      window: happyWindow,
+      document: happyWindow.document,
+      HTMLElement: happyWindow.HTMLElement,
+      Node: happyWindow.Node,
+      Element: happyWindow.Element,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    delete process.env.NEXT_PUBLIC_CONVEX_URL;
+
+    let statusCall = 0;
+    let capturedReposSignal: AbortSignal | undefined;
+    let resolveSlowRepos!: (res: Response) => void;
+    const slowReposPromise = new Promise<Response>((resolve) => {
+      resolveSlowRepos = resolve;
+    });
+    const fakePopup = { closed: false };
+    (happyWindow as unknown as { open: () => unknown }).open = () => {
+      setTimeout(() => {
+        fakePopup.closed = true;
+      }, 10);
+      return fakePopup;
+    };
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/integrations/github/status")) {
+        statusCall += 1;
+        if (statusCall === 1) {
+          return new Response(
+            JSON.stringify({
+              configured: true,
+              connected: true,
+              accountLogin: "acme",
+              installations: [{ accountLogin: "acme" }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            configured: true,
+            connected: false,
+            accountLogin: null,
+            installations: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/auth/github/install")) {
+        return new Response(JSON.stringify({ authorizeUrl: "https://github.com/apps/studio-os/installations/new" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/integrations/github/repos")) {
+        capturedReposSignal = init?.signal ?? undefined;
+        return await slowReposPromise;
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 404 });
+    }) as typeof fetch;
+
+    const { createRequire } = await import("node:module");
+    const requireCjs = createRequire(import.meta.url);
+    const React = requireCjs("react") as typeof import("react");
+    const { act } = React;
+    const { createRoot } = requireCjs("react-dom/client") as typeof import("react-dom/client");
+    const { ConvexProvider } = requireCjs("convex/react") as typeof import("convex/react");
+    const { RepoPicker } = await import("../components/new-project/RepoPicker");
+
+    const container = happyWindow.document.createElement("div");
+    happyWindow.document.body.appendChild(container);
+    const rootNode = createRoot(container as unknown as Element);
+
+    try {
+      await act(async () => {
+        rootNode.render(
+          React.createElement(
+            ConvexProvider,
+            { client: {} as never },
+            React.createElement(RepoPicker, {
+              onPick: () => {},
+              onStartBlank: () => {},
+              onUploadFolder: () => {},
+            }),
+          ),
+        );
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      assert.ok(capturedReposSignal, "initial connected status started in-flight loadRepos()");
+      assert.equal(capturedReposSignal.aborted, false, "in-flight loadRepos signal is active before disconnect");
+      assert.ok(container.textContent?.includes("Loading your repos"), "picker is loading repos while in-flight");
+
+      // Click "Adjust GitHub access" -> popup closes -> refreshStatus() returns connected: false.
+      const adjustBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Adjust GitHub access"),
+      );
+      assert.ok(adjustBtn, "Adjust GitHub access button is present while connected");
+
+      await act(async () => {
+        adjustBtn.click();
+        await new Promise((r) => setTimeout(r, 700));
+      });
+
+      assert.equal(statusCall, 2, "disconnect triggered second /api/integrations/github/status fetch");
+      assert.equal(capturedReposSignal.aborted, true, "disconnect aborted the in-flight loadRepos() request");
+      assert.ok(
+        container.textContent?.includes("Continue with GitHub"),
+        "picker immediately reflects disconnected state",
+      );
+
+      // Even if the stale slowReposPromise resolves afterwards with stale repos (or error), disconnected state stays clean.
+      await act(async () => {
+        resolveSlowRepos(
+          new Response(
+            JSON.stringify({
+              repos: [
+                {
+                  id: 99,
+                  installationId: 10,
+                  accountLogin: "acme",
+                  fullName: "acme/stale-repo",
+                  name: "stale-repo",
+                  owner: "acme",
+                  private: true,
+                  defaultBranch: "main",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      assert.ok(
+        !container.textContent?.includes("acme/stale-repo"),
+        "stale loadRepos() response never clobbers disconnected state",
+      );
+      assert.equal(container.querySelector('[role="alert"]'), null, "no stale error alert appears after disconnect");
+      assert.ok(
+        container.textContent?.includes("Continue with GitHub"),
+        "disconnected Continue with GitHub CTA remains rendered",
+      );
+    } finally {
+      await act(async () => {
+        rootNode.unmount();
+      });
+      await happyWindow.close();
+      Object.assign(globalThis, {
+        window: prevGlobals.window,
+        document: prevGlobals.document,
+        HTMLElement: prevGlobals.HTMLElement,
+        Node: prevGlobals.Node,
+        Element: prevGlobals.Element,
+        fetch: prevGlobals.fetch,
+        IS_REACT_ACT_ENVIRONMENT: prevGlobals.IS_REACT_ACT_ENVIRONMENT,
+      });
+      if (prevGlobals.NEXT_PUBLIC_CONVEX_URL === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
+      else process.env.NEXT_PUBLIC_CONVEX_URL = prevGlobals.NEXT_PUBLIC_CONVEX_URL;
     }
   });
 

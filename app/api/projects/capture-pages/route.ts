@@ -60,6 +60,7 @@ export async function POST(req: NextRequest) {
       mode,
       deadlineMs: captureDeadlineMs(body.deadlineMs),
       signal: req.signal,
+      onCleanupPending: slot.holdUntil,
     });
     return NextResponse.json({ pages });
   } catch (error) {

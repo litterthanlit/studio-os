@@ -18,6 +18,8 @@ import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 const MAX_SNAPSHOT_PAYLOAD_BYTES = 256 * 1024;
 
 const SAFE_CSS_VAR_REGEX = /^--[a-z0-9][a-z0-9-]{0,62}$/;
+const SAFE_VAR_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
+const MAX_REPO_VARIABLE_IDS = 200;
 const UNSAFE_COLOR_VALUE_REGEX =
   /(?:[\x00-\x1f\x7f"';{}<>\\]|\/\*|url\(|expression\(|javascript:|data:|<\/style)/i;
 
@@ -67,10 +69,21 @@ function sanitizeVariableStoreForStorage(raw: unknown): Record<string, unknown> 
       return { ...vItem, values: cleanValues };
     });
 
+  const repoVariableIds = Array.isArray(record.repoVariableIds)
+    ? Array.from(
+        new Set(
+          record.repoVariableIds.filter(
+            (id): id is string => typeof id === "string" && SAFE_VAR_ID_REGEX.test(id),
+          ),
+        ),
+      ).slice(0, MAX_REPO_VARIABLE_IDS)
+    : undefined;
+
   return {
     modes,
     activeModeId,
     variables,
+    ...(repoVariableIds ? { repoVariableIds } : {}),
   };
 }
 function assertSnapshotSize(value: unknown, field: string) {

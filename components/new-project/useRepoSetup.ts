@@ -127,6 +127,7 @@ export function useRepoSetup({
       if (signal.aborted) return;
       const { projectId } = await createProjectFromAnalysis(analysis, {
         convex: db,
+        signal,
         treeTruncated: result.treeTruncated,
         warnings: result.warnings,
         capturedItems: previewUrl && captured.some((p) => p.ok)

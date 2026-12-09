@@ -45,8 +45,10 @@ import { setupErrorFrom } from "../lib/repo/setup-requests";
 import { uploadPreparedImage } from "../lib/canvas/reference-upload";
 import { mergeRepoVariables } from "../lib/repo/repo-variables";
 import { fetchRepoPreviewUrl, pickPreviewUrl } from "../lib/repo/preview-url";
+import type { Browser } from "puppeteer-core";
 import type { CapturedPage } from "../lib/repo/capture-pages";
-import { budgetDecision, CAPTURE_RESPONSE_BUDGET, capturablePaths, captureDeadlineMs, capturePages, claimCaptureSlot, isLoginWall, MAX_CAPTURES_PER_INSTANCE } from "../lib/repo/capture-pages";
+import { budgetDecision, CAPTURE_RESPONSE_BUDGET, capturablePaths, captureDeadlineMs, capturePages, claimCaptureSlot, isLoginWall, LOGIN_WALL_CONTENT_THRESHOLD, MAX_CAPTURES_PER_INSTANCE } from "../lib/repo/capture-pages";
+import { closeBrowserForcefully, decideRequest, MAX_REDIRECT_CHAIN } from "../lib/render/browser";
 import type { PublicTransport } from "../lib/render/public-fetch";
 import { POST as capturePagesPOST } from "../app/api/projects/capture-pages/route";
 import { NextRequest } from "next/server";
@@ -387,17 +389,190 @@ async function proveCapturePages() {
     capturablePaths([r("/@modal/login"), r("/feed/(.)photo"), r("/feed/(..)photo"), r("/(...)photo"), r("/a/(..)(..)photo"), r("/@modal"), r("/feed"), r("/(shop)/cart")]),
     ["/feed", "/cart"],
   );
+  // Error routes (/404, /500, /_error, /not-found, localized/nested variants) must not steal capture slots.
+  assert.deepEqual(
+    capturablePaths([
+      r("/404"),
+      r("/500"),
+      r("/_error"),
+      r("/not-found"),
+      r("/_not-found"),
+      r("/error"),
+      r("/global-error"),
+      r("/403"),
+      r("/401"),
+      r("/en/404"),
+      r("/en/_not-found"),
+      r("/dashboard/error"),
+      r("/"),
+      r("/pricing"),
+      r("/features"),
+      r("/docs"),
+      r("/blog"),
+      r("/about"),
+      r("/contact"),
+    ]),
+    ["/", "/pricing", "/features", "/docs", "/blog", "/about"],
+    "error routes are excluded before taking the top 6 capture paths",
+  );
   assert.equal(isLoginWall({ status: 401, requestedUrl: "https://a.vercel.app/", finalUrl: "https://a.vercel.app/", title: "" }), true);
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.vercel.app/", finalUrl: "https://vercel.com/login?next=x", title: "Login – Vercel" }), true);
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "Pricing" }), false);
   assert.equal(isLoginWall({ status: 403, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "" }), true);
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/app", finalUrl: "https://sso.corp.com/signin", title: "" }), true);
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/app", finalUrl: "https://a.com/auth/login", title: "Acme" }), true, "redirect to /auth/* is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/app", finalUrl: "https://a.com/oauth/authorize", title: "Acme" }), true, "redirect to /oauth/* is a login wall");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/login", finalUrl: "https://a.com/login", title: "Log in" }), false, "the app's own /login route, not a redirect, is not a wall");
+  // Signup / registration routes are not login walls unless they redirected away to a login gate.
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signup", finalUrl: "https://a.com/signup", title: "Create account", hasPasswordField: true, nonFormTextLength: 20 }), false, "/signup is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/sign-up", finalUrl: "https://a.com/sign-up", title: "Sign up", hasPasswordField: true, nonFormTextLength: 10 }), false, "/sign-up is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/register", finalUrl: "https://a.com/register", title: "Register", hasPasswordField: true, nonFormTextLength: 10 }), false, "/register is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/register", finalUrl: "https://a.com/auth/register", title: "Register", hasPasswordField: true, nonFormTextLength: 10 }), false, "/register -> /auth/register is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signup", finalUrl: "https://a.com/auth/sign-up", title: "Create account", hasPasswordField: true, nonFormTextLength: 10 }), false, "/signup -> /auth/sign-up is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signup", finalUrl: "https://a.com/auth/signup", title: "Sign up", hasPasswordField: true, nonFormTextLength: 10 }), false, "/signup -> /auth/signup is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/docs/auth", finalUrl: "https://a.com/docs/auth/", title: "Authentication Docs" }), false, "/docs/auth -> /docs/auth/ trailing slash is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/docs/auth", finalUrl: "https://a.com/docs/auth/overview", title: "Authentication Overview" }), false, "/docs/auth -> /docs/auth/overview is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/en/docs/auth", finalUrl: "https://a.com/en/docs/auth/", title: "Authentication Docs" }), false, "/en/docs/auth -> /en/docs/auth/ trailing slash is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/en/docs/auth", finalUrl: "https://a.com/en/docs/auth/overview", title: "Authentication Overview" }), false, "/en/docs/auth -> /en/docs/auth/overview is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/login", title: "Acme" }), true, "/dashboard -> /login is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/auth/signin", title: "Acme" }), true, "/dashboard -> /auth/signin is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/auth/", title: "Acme" }), true, "/dashboard -> /auth/ bare auth root is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/signup", title: "Create Account", hasPasswordField: true, nonFormTextLength: 20 }), true, "/dashboard -> /signup bare auth wall is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/auth/register", title: "Create Account", hasPasswordField: true, nonFormTextLength: 20 }), true, "/dashboard -> /auth/register bare auth wall is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/en/dashboard", finalUrl: "https://a.com/en/auth", title: "Acme" }), true, "/en/dashboard -> /en/auth localized auth root is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/en-us/dashboard", finalUrl: "https://a.com/en-us/auth/", title: "Acme" }), true, "/en-us/dashboard -> /en-us/auth/ localized auth root is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/en/dashboard", finalUrl: "https://a.com/en/oauth/authorize", title: "Acme" }), true, "/en/dashboard -> /en/oauth/authorize localized oauth gate is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signup", finalUrl: "https://a.com/login?next=/signup", title: "Log in", hasPasswordField: true }), true, "/signup redirected to /login is a login wall");
+  // Content-rich marketing/landing page with an inline password field is not a login wall; bare auth page is.
+  assert.equal(
+    isLoginWall({ status: 200, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "Acme — Build faster", hasPasswordField: true, nonFormTextLength: LOGIN_WALL_CONTENT_THRESHOLD }),
+    false,
+    "content-rich marketing page with inline password input is not a login wall",
+  );
+  assert.equal(
+    isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/dashboard", title: "Acme", hasPasswordField: true, nonFormTextLength: 40 }),
+    true,
+    "bare page with visible password field and minimal non-form content is a login wall",
+  );
   // A single-page app that shows its sign-in screen at the same URL.
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/dashboard", title: "Acme", hasPasswordField: true }), true, "same URL, visible password field");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/dashboard", title: "Sign in to Acme" }), true, "same URL, sign-in title");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signin", finalUrl: "https://a.com/signin", title: "Sign in", hasPasswordField: true }), false, "the requested path is a login route");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/", finalUrl: "https://a.com/", title: "Acme — design tools", hasPasswordField: false }), false);
+
+  // Redirect chain limit: 3-hop and up to MAX_REDIRECT_CHAIN (6) succeed; >6 fails; private-IP hop always blocked.
+  assert.equal(MAX_REDIRECT_CHAIN, 6);
+  const isPublicTest = async (url: string) => url.startsWith("https://") && !url.includes("10.0.0.1") && !url.includes("169.254.169.254");
+  assert.equal(
+    await decideRequest("public-site", { url: "https://www.example.com/en/", resourceType: "document", method: "GET", redirects: 3 }, isPublicTest),
+    "fetch",
+    "3-hop redirect chain succeeds",
+  );
+  assert.equal(
+    await decideRequest("public-site", { url: "https://www.example.com/en/", resourceType: "document", method: "GET", redirects: 6 }, isPublicTest),
+    "fetch",
+    "6-hop redirect chain succeeds",
+  );
+  assert.equal(
+    await decideRequest("public-site", { url: "https://www.example.com/en/", resourceType: "document", method: "GET", redirects: 7 }, isPublicTest),
+    "redirect-limit",
+    ">6-hop redirect loop is refused",
+  );
+  assert.equal(
+    await decideRequest("public-site", { url: "https://10.0.0.1/internal", resourceType: "document", method: "GET", redirects: 3 }, isPublicTest),
+    "block",
+    "private-IP redirect hop is still blocked",
+  );
+
+  // Cold-start abort & deadline during launchRenderBrowser(): settles promptly, keeps capture slot held
+  // until the late-resolving browser finishes close() (with SIGKILL fallback), then releases the slot.
+  {
+    let lateBrowserClosed = false;
+    let resolveLateBrowser!: (browser: Browser) => void;
+    const lateBrowserPromise = new Promise<Browser>((resolve) => {
+      resolveLateBrowser = resolve;
+    });
+    let resolveClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      resolveClose = resolve;
+    });
+    const abortCtrl = new AbortController();
+    const coldSlot = claimCaptureSlot("user:cold-abort");
+    assert.ok(coldSlot.ok, "claimed cold-start slot");
+    try {
+      setTimeout(() => abortCtrl.abort(), 30);
+      const started = Date.now();
+      const res = await capturePages({
+        baseUrl: "https://example.com",
+        paths: ["/", "/pricing"],
+        signal: abortCtrl.signal,
+        deadlineMs: 5_000,
+        launchBrowser: () => lateBrowserPromise,
+        onCleanupPending: coldSlot.holdUntil,
+      });
+      assert.ok(Date.now() - started < 1_000, "cold-start abort settles promptly instead of hanging");
+      assert.deepEqual(res, [
+        { path: "/", ok: false, reason: "timeout" },
+        { path: "/pricing", ok: false, reason: "timeout" },
+      ]);
+    } finally {
+      if (coldSlot.ok) coldSlot.release();
+    }
+
+    // Slot MUST stay held while the aborted browser launch is still pending.
+    const whileLaunching = claimCaptureSlot("user:cold-abort");
+    assert.ok(!whileLaunching.ok && whileLaunching.status === 429, "capture slot stays held while aborted launch is still pending");
+
+    // Resolve the hung browser launch AFTER abort: browser.close() begins, slot still held until close() finishes.
+    resolveLateBrowser({
+      close: async () => {
+        await closeGate;
+        lateBrowserClosed = true;
+      },
+    } as unknown as Browser);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(lateBrowserClosed, false, "browser close still pending");
+    const whileClosing = claimCaptureSlot("user:cold-abort");
+    assert.ok(!whileClosing.ok && whileClosing.status === 429, "capture slot stays held until late browser finishes close()");
+
+    // Finish closing the browser -> slot is now released so the next capture succeeds.
+    resolveClose();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(lateBrowserClosed, true, "browser resolving after cold-start abort is closed");
+
+    // Force-kill fallback: if browser.close() hangs past timeout, closeBrowserForcefully sends SIGKILL.
+    let killedSignal: string | number | undefined;
+    await closeBrowserForcefully(
+      {
+        close: () => new Promise<void>(() => {}),
+        process: () => ({
+          kill: (sig) => {
+            killedSignal = sig;
+            return true;
+          },
+        }),
+      },
+      30,
+    );
+    assert.equal(killedSignal, "SIGKILL", "closeBrowserForcefully sends SIGKILL when browser.close() hangs");
+
+    // Verify 0 leaked slots: caller can now claim a new slot, and deadline during cold start also settles.
+    const nextSlot = claimCaptureSlot("user:cold-abort");
+    assert.ok(nextSlot.ok, "capture slot is released once aborted browser finishes closing");
+    try {
+      const started = Date.now();
+      const res = await capturePages({
+        baseUrl: "https://example.com",
+        paths: ["/"],
+        deadlineMs: 40,
+        launchBrowser: () => new Promise<Browser>(() => {}),
+      });
+      assert.ok(Date.now() - started < 1_000, "cold-start deadline settles promptly");
+      assert.deepEqual(res, [{ path: "/", ok: false, reason: "timeout" }]);
+    } finally {
+      if (nextSlot.ok) nextSlot.release();
+    }
+  }
 
   // Response budget: keep within the page's share, else retake once at quality 60, else keep only if it fits what is left.
   assert.equal(budgetDecision({ length: 400_000, quality: 80, used: 0, pagesLeft: 6 }), "keep");

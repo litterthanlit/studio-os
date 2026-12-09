@@ -47,6 +47,26 @@ function isProjectSlugExistsError(err: unknown): boolean {
   return false;
 }
 
+function isUnsupportedFailIfExistsError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = err instanceof Error ? err.name : String((err as { name?: unknown }).name ?? "");
+  const msg = err instanceof Error ? err.message : String((err as { message?: unknown }).message ?? "");
+  if (!msg.includes("failIfExists")) return false;
+  return (
+    /ArgumentValidationError/i.test(name) ||
+    /ArgumentValidationError|extra field|not in the validator|unexpected field/i.test(msg)
+  );
+}
+
+function nextCandidateSlug(name: string, baseSlug: string, attempt: number, takenSlugs: Set<string>): string {
+  if (attempt < 20) {
+    return uniqueProjectSlug(name, takenSlugs);
+  }
+  const rand = Math.random().toString(36).slice(2, 8);
+  const base = baseSlug.slice(0, 70).replace(/-+$/g, "") || "project";
+  return `${base}-${rand}`;
+}
+
 /**
  * Creates a project from a repo analysis: the project row (Convex when a client is
  * given, else local only), the repo bootstrap, and a starter canvas carrying the
@@ -122,8 +142,37 @@ export async function createProjectFromAnalysis(
     if (convex) {
       await convex.mutation(api.users.storeCurrent, {});
       await throwIfAborted();
+      const baseSlug = id;
       let candidateSlug = id;
+      let useLegacySlugLookup = false;
       for (let attempt = 0; attempt < MAX_SLUG_COLLISION_RETRIES; attempt += 1) {
+        await throwIfAborted();
+        if (useLegacySlugLookup) {
+          const existing = await convex.query(api.projects.getBySlug, { slug: candidateSlug });
+          await throwIfAborted();
+          if (existing) {
+            if (attempt + 1 >= MAX_SLUG_COLLISION_RETRIES) {
+              throw new Error("Could not allocate a unique project slug.");
+            }
+            takenSlugs.add(candidateSlug);
+            candidateSlug = nextCandidateSlug(name, baseSlug, attempt, takenSlugs);
+            continue;
+          }
+          convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
+            slug: candidateSlug,
+            name: project.name,
+            brief: project.brief || undefined,
+            color: project.color,
+            linkedRepo: analysis.linkedRepo,
+            linkedRepoKey: analysis.linkedRepo.repoKey,
+          });
+          id = candidateSlug;
+          project.id = candidateSlug;
+          // Legacy pre-deploy fallback lacks atomic failIfExists, so never delete on abort
+          // in case another tab won the slug between getBySlug and upsertBySlug.
+          createdConvexProject = false;
+          break;
+        }
         try {
           convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
             slug: candidateSlug,
@@ -139,18 +188,17 @@ export async function createProjectFromAnalysis(
           createdConvexProject = true;
           break;
         } catch (err) {
+          if (isUnsupportedFailIfExistsError(err)) {
+            useLegacySlugLookup = true;
+            attempt -= 1;
+            continue;
+          }
           if (!isProjectSlugExistsError(err) || attempt + 1 >= MAX_SLUG_COLLISION_RETRIES) {
             throw err;
           }
           await throwIfAborted();
           takenSlugs.add(candidateSlug);
-          if (attempt < 20) {
-            candidateSlug = uniqueProjectSlug(name, takenSlugs);
-          } else {
-            const rand = Math.random().toString(36).slice(2, 8);
-            const base = id.slice(0, 70).replace(/-+$/g, "") || "project";
-            candidateSlug = `${base}-${rand}`;
-          }
+          candidateSlug = nextCandidateSlug(name, baseSlug, attempt, takenSlugs);
         }
       }
       await throwIfAborted();

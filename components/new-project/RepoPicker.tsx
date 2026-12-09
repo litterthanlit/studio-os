@@ -157,7 +157,16 @@ export function RepoPicker({
       setStatus(next);
       setStatusFailed(false);
       setStatusError(null);
-      if (next.configured && next.connected) void loadRepos();
+      if (next.configured && next.connected) {
+        void loadRepos();
+      } else {
+        reposReqIdRef.current += 1;
+        reposAbortRef.current?.abort();
+        reposAbortRef.current = null;
+        setRepos([]);
+        setListError(null);
+        setReposLoading(false);
+      }
     } catch (err) {
       if (reqId !== statusReqIdRef.current) return;
       if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;

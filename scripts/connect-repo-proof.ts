@@ -4766,6 +4766,339 @@ async function main() {
     }
   });
 
+  await check("24. PR #149 pre-merge audit: legacy Convex failIfExists fallback & RepoPicker disconnect in-flight loadRepos abort", async () => {
+    // 24a. P1: Legacy pre-deploy Convex server rejects extra field `failIfExists` on upsertBySlug.
+    // createProjectFromAnalysis must fall back to getBySlug collision avoidance, create "acme-app-2"
+    // without passing failIfExists, honor abort inside the fallback loop, and NEVER delete a
+    // pre-existing project on abort along the legacy path.
+    const projectsMod = await import("../convex/projects");
+    const ghReposMod = await import("../convex/githubRepos");
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "legacy-skew-owner");
+    db.as(owner.userId);
+
+    const existingAcmeId = await db.run<string>(projectsMod.upsertBySlug, {
+      slug: "acme-app",
+      name: "Existing Acme App",
+    });
+
+    const acmeAnalysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/acme-app",
+      files: [
+        { path: "package.json", content: JSON.stringify({ name: "acme-app", dependencies: { react: "19.0.0" } }) },
+        { path: "src/globals.css", content: ":root { --color-accent: #4b57db; }" },
+      ],
+    });
+
+    const lookedUpSlugs: string[] = [];
+    const upsertCalls: Array<{ slug: string; hadFailIfExists: boolean }> = [];
+    const deletedIds: string[] = [];
+    const legacyConvexClient = {
+      mutation: async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "users:storeCurrent") return owner.userId;
+        if (fnName === "projects:upsertBySlug") {
+          const hadFailIfExists = "failIfExists" in args;
+          upsertCalls.push({ slug: String(args.slug), hadFailIfExists });
+          if (hadFailIfExists) {
+            throw new Error(
+              "[CONVEX M(projects:upsertBySlug)] Server Error\nArgumentValidationError: Object contains extra field `failIfExists` that is not in the validator.",
+            );
+          }
+          return await db.run<string>(projectsMod.upsertBySlug, args);
+        }
+        if (fnName === "projects:deleteProject") {
+          deletedIds.push(String(args.projectId));
+          return await db.run(projectsMod.deleteProject, args);
+        }
+        if (fnName === "githubRepos:saveProjectRepoBootstrap") {
+          return await db.run(ghReposMod.saveProjectRepoBootstrap, args);
+        }
+        if (fnName === "projects:saveCanvas") {
+          return await db.run(projectsMod.saveCanvas, args);
+        }
+        throw new Error(`Unexpected mutation: ${fnName}`);
+      },
+      query: async (ref: FunctionReference<"query">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "projects:getBySlug") {
+          lookedUpSlugs.push(String(args.slug));
+          return await db.run(projectsMod.getBySlug, args);
+        }
+        if (fnName === "projects:loadCanvas") {
+          return await db.run(projectsMod.loadCanvas, args);
+        }
+        throw new Error(`Unexpected query: ${fnName}`);
+      },
+    };
+
+    // Case 1: Normal completion against legacy Convex -> falls back to getBySlug, allocates "acme-app-2".
+    const { projectId: createdSlug } = await createProjectFromAnalysis(acmeAnalysis, {
+      convex: legacyConvexClient as never,
+    });
+    assert.equal(createdSlug, "acme-app-2", "legacy fallback allocates 'acme-app-2' via getBySlug");
+    assert.deepEqual(lookedUpSlugs, ["acme-app", "acme-app-2"], "legacy fallback checks 'acme-app' then 'acme-app-2'");
+    assert.deepEqual(
+      upsertCalls,
+      [
+        { slug: "acme-app", hadFailIfExists: true },
+        { slug: "acme-app-2", hadFailIfExists: false },
+      ],
+      "primary attempt sends failIfExists, legacy fallback omits failIfExists",
+    );
+    const existingStillIntact = await db.run<{ _id: string; name: string } | null>(projectsMod.getBySlug, {
+      slug: "acme-app",
+    });
+    assert.equal(existingStillIntact?._id, existingAcmeId, "pre-existing 'acme-app' row is untouched");
+    assert.equal(existingStillIntact?.name, "Existing Acme App", "pre-existing 'acme-app' name is untouched");
+
+    // Case 2: Abort after legacy upsertBySlug (e.g., during capturedItems) -> createdConvexProject stays false,
+    // so deleteProject is NEVER called on the legacy fallback path (cannot delete a raced pre-existing project).
+    lookedUpSlugs.length = 0;
+    upsertCalls.length = 0;
+    deletedIds.length = 0;
+    const legacyAbort = new AbortController();
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(acmeAnalysis, {
+          convex: legacyConvexClient as never,
+          signal: legacyAbort.signal,
+          capturedItems: async () => {
+            legacyAbort.abort();
+            return { references: [], artboards: [] };
+          },
+        }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError",
+      "aborted legacy fallback import rejects with AbortError",
+    );
+    assert.deepEqual(
+      lookedUpSlugs,
+      ["acme-app", "acme-app-2", "acme-app-3"],
+      "legacy fallback skips both 'acme-app' and 'acme-app-2' before picking 'acme-app-3'",
+    );
+    assert.equal(deletedIds.length, 0, "legacy fallback path never calls deleteProject on abort");
+    const acmeAfterAbort = await db.run<{ _id: string; name: string } | null>(projectsMod.getBySlug, {
+      slug: "acme-app",
+    });
+    assert.equal(acmeAfterAbort?._id, existingAcmeId, "pre-existing 'acme-app' still exists after legacy abort");
+
+    // Case 3: Abort during legacy getBySlug loop stops immediately before upsertBySlug without failIfExists.
+    const midLoopAbort = new AbortController();
+    let legacyUpsertAfterAbort = false;
+    const midLoopConvex = {
+      mutation: async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "users:storeCurrent") return owner.userId;
+        if (fnName === "projects:upsertBySlug") {
+          if ("failIfExists" in args) {
+            throw new Error("ArgumentValidationError: Object contains extra field 'failIfExists'");
+          }
+          legacyUpsertAfterAbort = true;
+          return "proj_should_not_create";
+        }
+        throw new Error(`Unexpected mutation: ${fnName}`);
+      },
+      query: async (ref: FunctionReference<"query">) => {
+        if (getFunctionName(ref) === "projects:getBySlug") {
+          midLoopAbort.abort();
+          return null;
+        }
+        return null;
+      },
+    };
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(acmeAnalysis, {
+          convex: midLoopConvex as never,
+          signal: midLoopAbort.signal,
+        }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError",
+      "abort during legacy getBySlug loop rejects with AbortError",
+    );
+    assert.equal(legacyUpsertAfterAbort, false, "abort during legacy getBySlug stops before calling upsertBySlug");
+
+    // 24b. P3: RepoPicker disconnect aborts in-flight loadRepos() and prevents stale repos/errors
+    // from clobbering the disconnected state.
+    const { Window } = await import("happy-dom");
+    const happyWindow = new Window({ url: "http://localhost:3000/home" });
+    const prevGlobals = {
+      window: globalThis.window,
+      document: globalThis.document,
+      HTMLElement: globalThis.HTMLElement,
+      Node: globalThis.Node,
+      Element: globalThis.Element,
+      fetch: globalThis.fetch,
+      IS_REACT_ACT_ENVIRONMENT: (globalThis as { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT,
+      NEXT_PUBLIC_CONVEX_URL: process.env.NEXT_PUBLIC_CONVEX_URL,
+    };
+
+    Object.assign(globalThis, {
+      window: happyWindow,
+      document: happyWindow.document,
+      HTMLElement: happyWindow.HTMLElement,
+      Node: happyWindow.Node,
+      Element: happyWindow.Element,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    delete process.env.NEXT_PUBLIC_CONVEX_URL;
+
+    let statusCall = 0;
+    let capturedReposSignal: AbortSignal | undefined;
+    let resolveSlowRepos!: (res: Response) => void;
+    const slowReposPromise = new Promise<Response>((resolve) => {
+      resolveSlowRepos = resolve;
+    });
+    const fakePopup = { closed: false };
+    (happyWindow as unknown as { open: () => unknown }).open = () => {
+      setTimeout(() => {
+        fakePopup.closed = true;
+      }, 10);
+      return fakePopup;
+    };
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/integrations/github/status")) {
+        statusCall += 1;
+        if (statusCall === 1) {
+          return new Response(
+            JSON.stringify({
+              configured: true,
+              connected: true,
+              accountLogin: "acme",
+              installations: [{ accountLogin: "acme" }],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            configured: true,
+            connected: false,
+            accountLogin: null,
+            installations: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/auth/github/install")) {
+        return new Response(JSON.stringify({ authorizeUrl: "https://github.com/apps/studio-os/installations/new" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/integrations/github/repos")) {
+        capturedReposSignal = init?.signal ?? undefined;
+        return await slowReposPromise;
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 404 });
+    }) as typeof fetch;
+
+    const { createRequire } = await import("node:module");
+    const requireCjs = createRequire(import.meta.url);
+    const React = requireCjs("react") as typeof import("react");
+    const { act } = React;
+    const { createRoot } = requireCjs("react-dom/client") as typeof import("react-dom/client");
+    const { ConvexProvider } = requireCjs("convex/react") as typeof import("convex/react");
+    const { RepoPicker } = await import("../components/new-project/RepoPicker");
+
+    const container = happyWindow.document.createElement("div");
+    happyWindow.document.body.appendChild(container);
+    const rootNode = createRoot(container as unknown as Element);
+
+    try {
+      await act(async () => {
+        rootNode.render(
+          React.createElement(
+            ConvexProvider,
+            { client: {} as never },
+            React.createElement(RepoPicker, {
+              onPick: () => {},
+              onStartBlank: () => {},
+              onUploadFolder: () => {},
+            }),
+          ),
+        );
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      assert.ok(capturedReposSignal, "initial connected status started in-flight loadRepos()");
+      assert.equal(capturedReposSignal.aborted, false, "in-flight loadRepos signal is active before disconnect");
+      assert.ok(container.textContent?.includes("Loading your repos"), "picker is loading repos while in-flight");
+
+      // Click "Adjust GitHub access" -> popup closes -> refreshStatus() returns connected: false.
+      const adjustBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Adjust GitHub access"),
+      );
+      assert.ok(adjustBtn, "Adjust GitHub access button is present while connected");
+
+      await act(async () => {
+        adjustBtn.click();
+        await new Promise((r) => setTimeout(r, 700));
+      });
+
+      assert.equal(statusCall, 2, "disconnect triggered second /api/integrations/github/status fetch");
+      assert.equal(capturedReposSignal.aborted, true, "disconnect aborted the in-flight loadRepos() request");
+      assert.ok(
+        container.textContent?.includes("Continue with GitHub"),
+        "picker immediately reflects disconnected state",
+      );
+
+      // Even if the stale slowReposPromise resolves afterwards with stale repos (or error), disconnected state stays clean.
+      await act(async () => {
+        resolveSlowRepos(
+          new Response(
+            JSON.stringify({
+              repos: [
+                {
+                  id: 99,
+                  installationId: 10,
+                  accountLogin: "acme",
+                  fullName: "acme/stale-repo",
+                  name: "stale-repo",
+                  owner: "acme",
+                  private: true,
+                  defaultBranch: "main",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+        await new Promise((r) => setTimeout(r, 30));
+      });
+
+      assert.ok(
+        !container.textContent?.includes("acme/stale-repo"),
+        "stale loadRepos() response never clobbers disconnected state",
+      );
+      assert.equal(container.querySelector('[role="alert"]'), null, "no stale error alert appears after disconnect");
+      assert.ok(
+        container.textContent?.includes("Continue with GitHub"),
+        "disconnected Continue with GitHub CTA remains rendered",
+      );
+    } finally {
+      await act(async () => {
+        rootNode.unmount();
+      });
+      await happyWindow.close();
+      Object.assign(globalThis, {
+        window: prevGlobals.window,
+        document: prevGlobals.document,
+        HTMLElement: prevGlobals.HTMLElement,
+        Node: prevGlobals.Node,
+        Element: prevGlobals.Element,
+        fetch: prevGlobals.fetch,
+        IS_REACT_ACT_ENVIRONMENT: prevGlobals.IS_REACT_ACT_ENVIRONMENT,
+      });
+      if (prevGlobals.NEXT_PUBLIC_CONVEX_URL === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
+      else process.env.NEXT_PUBLIC_CONVEX_URL = prevGlobals.NEXT_PUBLIC_CONVEX_URL;
+    }
+  });
+
   const failed = results.filter((r) => !r.ok);
   console.log(`\nconnect-repo-proof: ${results.length - failed.length}/${results.length} passed`);
   if (failed.length > 0) {

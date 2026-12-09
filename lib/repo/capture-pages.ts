@@ -43,7 +43,7 @@ export type CapturedPage =
   | { path: string; ok: false; reason: "login_wall" | "http_error" | "timeout" };
 
 const LOGIN_GATE_PATH =
-  /(?:^|\/)(?:login|log-in|signin|sign-in|sso)(?:\/|$)|^\/oauth2?(?:\/|$)|^\/auth$/i;
+  /(?:^|\/)(?:login|log-in|signin|sign-in|sso)(?:\/|$)|^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:oauth2?(?:\/|$)|auth$)/i;
 const SIGNUP_PATH = /(?:^|\/)(?:signup|sign-up|register)(?:\/|$)/i;
 const LOGIN_TITLE = /\b(log ?in|sign ?in|sign on)\b/i;
 
@@ -97,7 +97,7 @@ export function isLoginWall(input: {
   const loginTitle = LOGIN_TITLE.test(input.title);
   const moved = final.host !== requested.host || finalPath !== requestedPath;
   if (moved && (isLoginGatePath(finalPath) || loginTitle)) return true;
-  if (isLoginGatePath(requestedPath) || SIGNUP_PATH.test(requestedPath) || SIGNUP_PATH.test(finalPath)) {
+  if (isLoginGatePath(requestedPath) || SIGNUP_PATH.test(requestedPath)) {
     return false;
   }
   if (loginTitle) return true;

@@ -432,9 +432,16 @@ async function proveCapturePages() {
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signup", finalUrl: "https://a.com/auth/signup", title: "Sign up", hasPasswordField: true, nonFormTextLength: 10 }), false, "/signup -> /auth/signup is not a login wall");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/docs/auth", finalUrl: "https://a.com/docs/auth/", title: "Authentication Docs" }), false, "/docs/auth -> /docs/auth/ trailing slash is not a login wall");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/docs/auth", finalUrl: "https://a.com/docs/auth/overview", title: "Authentication Overview" }), false, "/docs/auth -> /docs/auth/overview is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/en/docs/auth", finalUrl: "https://a.com/en/docs/auth/", title: "Authentication Docs" }), false, "/en/docs/auth -> /en/docs/auth/ trailing slash is not a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/en/docs/auth", finalUrl: "https://a.com/en/docs/auth/overview", title: "Authentication Overview" }), false, "/en/docs/auth -> /en/docs/auth/overview is not a login wall");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/login", title: "Acme" }), true, "/dashboard -> /login is a login wall");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/auth/signin", title: "Acme" }), true, "/dashboard -> /auth/signin is a login wall");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/auth/", title: "Acme" }), true, "/dashboard -> /auth/ bare auth root is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/signup", title: "Create Account", hasPasswordField: true, nonFormTextLength: 20 }), true, "/dashboard -> /signup bare auth wall is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/dashboard", finalUrl: "https://a.com/auth/register", title: "Create Account", hasPasswordField: true, nonFormTextLength: 20 }), true, "/dashboard -> /auth/register bare auth wall is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/en/dashboard", finalUrl: "https://a.com/en/auth", title: "Acme" }), true, "/en/dashboard -> /en/auth localized auth root is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/en-us/dashboard", finalUrl: "https://a.com/en-us/auth/", title: "Acme" }), true, "/en-us/dashboard -> /en-us/auth/ localized auth root is a login wall");
+  assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/en/dashboard", finalUrl: "https://a.com/en/oauth/authorize", title: "Acme" }), true, "/en/dashboard -> /en/oauth/authorize localized oauth gate is a login wall");
   assert.equal(isLoginWall({ status: 200, requestedUrl: "https://a.com/signup", finalUrl: "https://a.com/login?next=/signup", title: "Log in", hasPasswordField: true }), true, "/signup redirected to /login is a login wall");
   // Content-rich marketing/landing page with an inline password field is not a login wall; bare auth page is.
   assert.equal(

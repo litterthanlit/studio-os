@@ -834,7 +834,7 @@ const MONO_CONTENTS: Record<string, string> = {
 };
 type GithubCall = { url: string; auth: string | null; body?: string };
 /** A stub of the GitHub API for acme/mono. `deployments` are newest first; every one succeeded in Production. */
-function stubGithub(opts: { deploymentIds?: number[]; mintDeploymentsStatus?: number } = {}) {
+function stubGithub(opts: { deploymentIds?: number[]; mintDeploymentsStatus?: number; deploymentEnv?: string } = {}) {
   const calls: GithubCall[] = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -859,7 +859,8 @@ function stubGithub(opts: { deploymentIds?: number[]; mintDeploymentsStatus?: nu
       return json({ content: Buffer.from(MONO_CONTENTS[p] ?? "").toString("base64"), encoding: "base64" });
     }
     if (/\/deployments\?per_page=\d+$/.test(url)) {
-      return json((opts.deploymentIds ?? []).map((id) => ({ id, environment: "Production", created_at: `2026-12-0${id}T00:00:00Z` })));
+      const envName = opts.deploymentEnv ?? "Production";
+      return json((opts.deploymentIds ?? []).map((id) => ({ id, environment: envName, created_at: `2026-12-0${id}T00:00:00Z` })));
     }
     const status = url.match(/\/deployments\/(\d+)\/statuses/);
     if (status) return json([{ state: "success", environment_url: `https://93.184.216.${status[1]}` }]);
@@ -904,8 +905,8 @@ async function proveAnalyzeResponse() {
   }
 
   // 2. The chosen root: files first, then a frugal lookup (5 newest, statuses one at a time, stop at
-  //    the first Production success), reusing the homepage from the repo record already read.
-  gh = stubGithub({ deploymentIds: [3, 2, 1] });
+  //    the first target-matched Production success), reusing the homepage from the repo record already read.
+  gh = stubGithub({ deploymentIds: [3, 2, 1], deploymentEnv: "Production – web" });
   try {
     const { status, data } = await post({ mode: "github-public", repo: "acme/mono", rootPath: "apps/web" });
     assert.equal(status, 200, `analyze 200 (got ${status}: ${data.error ?? ""})`);
@@ -914,11 +915,40 @@ async function proveAnalyzeResponse() {
     const urls = gh.calls.map((c) => c.url);
     assert.equal(urls.filter((u) => u === "https://api.github.com/repos/acme/mono").length, 1, "repo record read once");
     assert.ok(urls.some((u) => u.endsWith("/deployments?per_page=5")), "unauthenticated: 5 deployments");
-    assert.deepEqual(urls.filter((u) => u.includes("/statuses")).length, 1, "statuses stop at the first Production success");
+    assert.deepEqual(urls.filter((u) => u.includes("/statuses")).length, 1, "statuses stop at the first target-matched Production success");
     const lastBlob = Math.max(...urls.map((u, i) => (u.includes("/git/blobs/") ? i : -1)));
     const firstDeploy = urls.findIndex((u) => u.includes("/deployments"));
     assert.ok(lastBlob >= 0 && firstDeploy > lastBlob, "the preview lookup runs after the files, never alongside");
     assert.ok(gh.calls.every((c) => c.auth === null), "public: no token");
+  } finally {
+    gh.restore();
+  }
+
+  // 2b. Unscoped neutral Production deploys on a monorepo root stop at 1 status call, whereas a monorepo
+  //     subfolder inspects remaining candidates before falling back to a neutral URL (to catch hostname-scoped targets/siblings).
+  gh = stubGithub({ deploymentIds: [3, 2, 1] });
+  try {
+    const { status, data } = await post({ mode: "github-public", repo: "acme/mono", rootPath: "" });
+    assert.equal(status, 200, `monorepo root analyze 200 (got ${status}: ${data.error ?? ""})`);
+    assert.equal(data.previewUrl, "https://93.184.216.3", "monorepo root: newest unscoped Production success");
+    assert.deepEqual(
+      gh.calls.filter((c) => c.url.includes("/statuses")).length,
+      1,
+      "monorepo root: unscoped Production stops at 1 status call",
+    );
+  } finally {
+    gh.restore();
+  }
+  gh = stubGithub({ deploymentIds: [3, 2, 1] });
+  try {
+    const { status, data } = await post({ mode: "github-public", repo: "acme/mono", rootPath: "apps/web" });
+    assert.equal(status, 200, `monorepo subfolder neutral analyze 200 (got ${status}: ${data.error ?? ""})`);
+    assert.equal(data.previewUrl, "https://93.184.216.3", "monorepo subfolder: falls back to neutral Production when no sibling/target exists");
+    assert.deepEqual(
+      gh.calls.filter((c) => c.url.includes("/statuses")).length,
+      3,
+      "monorepo subfolder: scans remaining neutral candidates to rule out hostname-scoped targets/siblings",
+    );
   } finally {
     gh.restore();
   }

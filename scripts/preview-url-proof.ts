@@ -918,6 +918,72 @@ async function main() {
       "https://web.acme.com",
       "monorepo apps/web: explicit 'Production – web' beats newer unscoped neutral 'Production'",
     );
+
+    // 13g. Monorepo (apps/web): newer unscoped neutral "Production" (https://acme.vercel.app) +
+    //      older unscoped hostname-matched sibling "Production" (https://docs.acme.com) -> null.
+    const monoNeutralVsHostSibling = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1317,
+          environment: "Production",
+          created_at: "2026-06-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://acme.vercel.app",
+        },
+        {
+          id: 1318,
+          environment: "Production",
+          created_at: "2026-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://docs.acme.com",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/mono-neutral-vs-host-sibling",
+        token: null,
+        homepage: "https://acme.com",
+        scope: monoScope,
+        fetchImpl: monoNeutralVsHostSibling.fetchImpl,
+        lookup: publicDns,
+      }),
+      null,
+      "monorepo apps/web: unscoped neutral Production does not early-return before hostname-matched sibling",
+    );
+
+    // 13h. Monorepo (apps/web): newer unscoped neutral "Production" (https://acme.vercel.app) +
+    //      older unscoped hostname-matched target "Production" (https://web.acme.com) -> https://web.acme.com.
+    const monoNeutralVsHostTarget = createGithubDeploymentsMock({
+      deployments: [
+        {
+          id: 1319,
+          environment: "Production",
+          created_at: "2026-06-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://acme.vercel.app",
+        },
+        {
+          id: 1320,
+          environment: "Production",
+          created_at: "2026-01-01T00:00:00Z",
+          state: "success",
+          environment_url: "https://web.acme.com",
+        },
+      ],
+    });
+    assert.equal(
+      await fetchRepoPreviewUrl({
+        fullName: "acme/mono-neutral-vs-host-target",
+        token: null,
+        homepage: "https://acme.com",
+        scope: monoScope,
+        fetchImpl: monoNeutralVsHostTarget.fetchImpl,
+        lookup: publicDns,
+      }),
+      "https://web.acme.com",
+      "monorepo apps/web: unscoped hostname-matched target beats newer unscoped neutral Production",
+    );
   }
 
   // 14. Codex PR #147 Finding #5: isolated transient status errors (500/502/503/504 or network error)

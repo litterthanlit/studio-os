@@ -314,6 +314,7 @@ export async function fetchRepoPreviewUrl(input: {
     };
 
     const isMonorepo = Boolean(input.scope && input.scope.appRoots.length > 1);
+    const isMonorepoSubfolder = Boolean(isMonorepo && normalizeRoot(input.scope!.rootPath));
     const seenIds = new Set<number>();
     const deployments: GithubDeploymentWithStatus[] = [];
     const previewCandidates: Array<RawDeployment & { id: number }> = [];
@@ -406,16 +407,16 @@ export async function fetchRepoPreviewUrl(input: {
     const unfiltered = await listDeployments(`per_page=${perPage}`);
     let fatal = unfiltered.fatal;
     if (unfiltered.items.length > 0) {
-      const prodUrl = await resolveEnvironmentBatch(unfiltered.items, "production", false);
+      const prodUrl = await resolveEnvironmentBatch(unfiltered.items, "production", isMonorepoSubfolder);
       if (prodUrl) return prodUrl;
     }
 
     // If unfiltered page 1 succeeded with fewer than `perPage` items, every deployment in the repo
     // has already been seen, so environment-filtered fallbacks cannot uncover anything newer or missed.
     const unfilteredExhausted = unfiltered.ok && unfiltered.items.length < perPage;
-    // If unfiltered page 1 failed transiently, require explicit target match in monorepos because
-    // we did not observe whether scoped/sibling deployments exist.
-    const requireTargetOnFiltered = !unfiltered.ok;
+    // In a monorepo subfolder (or when unfiltered page 1 failed transiently), require an explicit
+    // target match to early-stop so neutral deploys do not preempt older hostname-matched targets/siblings.
+    const requireTargetOnFiltered = isMonorepoSubfolder || !unfiltered.ok;
 
     // 2. When PR Previews push Production off page 1 (or unfiltered failed transiently),
     //    query ?environment=Production explicitly.
@@ -453,7 +454,7 @@ export async function fetchRepoPreviewUrl(input: {
 
     // 5. No usable Production deploy found: lazily resolve Preview candidates seen on page 1.
     if (!fatal && !statusFatal && previewCandidates.length > 0) {
-      const previewUrl = await resolveEnvironmentBatch(previewCandidates, "preview", false);
+      const previewUrl = await resolveEnvironmentBatch(previewCandidates, "preview", isMonorepoSubfolder);
       if (previewUrl) return previewUrl;
     }
 

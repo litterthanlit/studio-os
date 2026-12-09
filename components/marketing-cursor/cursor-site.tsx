@@ -3,9 +3,9 @@
 import { useCallback, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { LogoMark } from "@/components/marketing-v2/logo-mark";
-import { TasteMoodboardGallery } from "@/components/marketing-cursor/taste-moodboard-gallery";
+import { TasteSpecimens } from "@/components/marketing-cursor/taste-specimens";
 import { WaitlistProvider, useWaitlist } from "@/components/marketing-cursor/waitlist-dialog";
 import { cn } from "@/lib/utils";
 
@@ -114,12 +114,7 @@ function ReferenceThumbnail({ id }: { id: ReferencePreset["id"] }) {
             <div className="h-1.5 w-3/4 rounded-[1px] bg-[#18181B]/75" />
             <div className="h-1 w-2/3 rounded-[1px] bg-[#A1A1AA]" />
           </div>
-          {/* eslint-disable-next-line @next/next/no-img-element -- local static asset */}
-          <img
-            src="/marketing/ref-architecture-light.jpg"
-            alt=""
-            className="aspect-square w-full rounded-[3px] object-cover"
-          />
+          <div className="aspect-square w-full rounded-[3px] bg-[linear-gradient(135deg,#E7E5E0,#C9C5BC)]" />
         </div>
       </div>
     );
@@ -167,21 +162,121 @@ function ReferenceThumbnail({ id }: { id: ReferencePreset["id"] }) {
   );
 }
 
+function ReferencesDemo() {
+  const [chips, setChips] = useState(["Editorial", "Airy", "Signal"]);
+  return (
+    <div className="w-full max-w-[240px] rounded-[10px] border border-dashed border-[#C9C9C4] bg-white/60 p-3">
+      <p className="text-[12px] text-[#6C6C76]">Drop images, URLs or a board</p>
+      <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Added references">
+        {chips.map((c) => (
+          <li key={c}>
+            <button
+              type="button"
+              onClick={() => setChips((all) => (all.length > 1 ? all.filter((x) => x !== c) : all))}
+              aria-label={`Remove ${c}`}
+              className="inline-flex h-7 items-center gap-1.5 rounded-full bg-white pl-2.5 pr-2 text-[12px] font-medium text-[#18181B] shadow-[0_1px_2px_rgba(0,0,0,0.05)] transition-colors hover:bg-[#F5F5F4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55"
+            >
+              {c}
+              <X className="h-3 w-3 text-[#71717A]" strokeWidth={2} aria-hidden />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 font-mono text-[11px] text-[#6C6C76]" aria-live="polite">
+        {chips.length} {chips.length === 1 ? "reference" : "references"} · rhythm, type, palette
+      </p>
+    </div>
+  );
+}
+
+const SIZING = ["Fill", "Hug", "Fixed"] as const;
+
+function CanvasDemo() {
+  const [mode, setMode] = useState<(typeof SIZING)[number]>("Hug");
+  const width = mode === "Fill" ? "100%" : mode === "Hug" ? "auto" : "132px";
+  return (
+    <div className="w-full max-w-[240px] space-y-3">
+      <div className="rounded-[4px] bg-white p-2 shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
+        <div className="flex h-[44px] items-center rounded-[2px] border border-dashed border-[#D4D4D8] p-1.5">
+          <span
+            className="inline-flex h-full items-center justify-center rounded-[4px] bg-[#18181B] px-3 text-[12px] font-medium text-white transition-[width] duration-300 ease-out"
+            style={{ width }}
+          >
+            Button
+          </span>
+        </div>
+      </div>
+      <div role="radiogroup" aria-label="Width" className="grid grid-cols-3 gap-1 rounded-[8px] bg-white p-1 shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
+        {SIZING.map((m) => (
+          <button
+            key={m}
+            type="button"
+            role="radio"
+            aria-checked={mode === m}
+            onClick={() => setMode(m)}
+            className={cn(
+              "h-7 rounded-[4px] text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55",
+              mode === m ? "bg-[#18181B] text-white" : "text-[#6C6C76] hover:bg-[#F5F5F4] hover:text-[#18181B]",
+            )}
+          >
+            {m}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const CODE_SAMPLE = `<a class="btn">Get started</a>
+
+.btn {
+  padding: 10px 18px;
+  border-radius: 8px;
+  background: #18181B;
+}`;
+
+function CodeDemo() {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="w-full max-w-[240px] overflow-hidden rounded-[8px] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
+      <div className="flex items-center justify-between border-b border-[#ECECEA] px-3 py-1.5">
+        <span className="font-mono text-[11px] text-[#6C6C76]">button.html</span>
+        <button
+          type="button"
+          onClick={() => {
+            void navigator.clipboard?.writeText(CODE_SAMPLE).catch(() => {});
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1400);
+          }}
+          className="inline-flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium text-[#3F3F46] transition-colors hover:bg-[#F5F5F4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55"
+        >
+          {copied ? <Check className="h-3 w-3" strokeWidth={2} /> : <Copy className="h-3 w-3" strokeWidth={1.75} />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre className="overflow-x-auto px-3 py-2.5 font-mono text-[11px] leading-[1.6] text-[#3F3F46]">{CODE_SAMPLE}</pre>
+    </div>
+  );
+}
+
 const STEPS = [
   {
     num: "01",
     title: "References",
-    body: "Drop images or a moodboard. Hierarchy, spacing rhythm, and palette compile into real constraints.",
+    body: "Drop images or a moodboard. Hierarchy, spacing rhythm and palette compile into real constraints.",
+    Demo: ReferencesDemo,
   },
   {
     num: "02",
     title: "Canvas",
-    body: "Direct manipulation with Fill, Hug, and Fixed sizing, a clean layer tree, and a precision inspector.",
+    body: "Direct manipulation with Fill, Hug and Fixed sizing, a clean layer tree and a precise inspector.",
+    Demo: CanvasDemo,
   },
   {
     num: "03",
     title: "Code",
     body: "Export clean HTML and React or publish a live link. Your layout leaves as code you own.",
+    Demo: CodeDemo,
   },
 ] as const;
 
@@ -193,7 +288,7 @@ function Nav() {
       <div className="mx-auto flex h-16 max-w-[1040px] items-center justify-between px-5 md:h-20 md:px-8">
         <Link
           href="/"
-          className="inline-flex items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F7F5]"
+          className="inline-flex items-center gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F2F2F0]"
           style={{
             fontFamily: '"Noto Serif", Georgia, serif',
             fontWeight: 500,
@@ -208,14 +303,14 @@ function Nav() {
         <div className="flex items-center gap-2 sm:gap-3">
           <Link
             href="/auth/login"
-            className="rounded-[8px] px-3 py-2 text-[14px] font-medium text-[#52525B] transition-colors hover:bg-[#ECECE8] hover:text-[#18181B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55"
+            className="rounded-[8px] px-3 py-2 text-[14px] font-medium text-[#52525B] transition-colors hover:bg-white hover:text-[#18181B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55"
           >
             Sign in
           </Link>
           <button
             type="button"
             onClick={openWaitlist}
-            className="rounded-[8px] bg-[#18181B] px-4 py-2 text-[14px] font-medium text-white transition-colors hover:bg-[#27272A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F7F5]"
+            className="rounded-[8px] bg-[#18181B] px-4 py-2 text-[14px] font-medium text-white transition-colors hover:bg-[#27272A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F2F2F0]"
           >
             Join waitlist
           </button>
@@ -242,15 +337,8 @@ function CanvasPreview() {
   }, [active.html]);
 
   return (
-    <div
-      className="overflow-hidden rounded-[16px] border border-[#E5E5E0] bg-[#F2F2F0] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_12px_40px_rgba(0,0,0,0.06)]"
-      style={{
-        backgroundImage: "radial-gradient(rgba(0, 0, 0, 0.06) 1px, transparent 1px)",
-        backgroundSize: "20px 20px",
-      }}
-      aria-label="Interactive Studio OS canvas preview"
-    >
-      <div className="grid gap-5 p-4 sm:p-6 lg:grid-cols-[152px_minmax(0,1fr)_220px] lg:items-center lg:gap-6 lg:p-8">
+    <div aria-label="Interactive Studio OS canvas preview" role="group">
+      <div className="grid gap-4 lg:grid-cols-[152px_minmax(0,1fr)_220px] lg:items-center lg:gap-6">
         {/* Reference strip */}
         <div className="flex flex-col gap-2.5">
           <span className="text-[12px] font-medium text-[#6C6C76]">References</span>
@@ -298,13 +386,13 @@ function CanvasPreview() {
           </div>
 
           <div
-            className="rounded-[6px] border-2 border-[#4B57DB] p-6 shadow-[0_1px_2px_rgba(0,0,0,0.05),0_12px_32px_rgba(0,0,0,0.08)] transition-colors duration-200 sm:p-9"
+            className="rounded-[4px] border-2 border-[#4B57DB] p-5 shadow-[0_1px_2px_rgba(0,0,0,0.05),0_12px_32px_rgba(0,0,0,0.08)] transition-colors duration-200 sm:p-9"
             style={{
               backgroundColor: active.artboardBg,
               color: active.artboardText,
             }}
           >
-            <div className="mb-8 flex items-center justify-between">
+            <div className="mb-6 flex items-center justify-between sm:mb-8">
               <span className="text-[13px] font-medium tracking-[-0.01em]" style={{ color: active.artboardText }}>
                 atelier
               </span>
@@ -338,7 +426,7 @@ function CanvasPreview() {
                   Get started
                 </span>
                 <span
-                  className="inline-flex rounded-[6px] border px-3.5 py-2 text-[13px] font-medium"
+                  className="hidden rounded-[6px] border px-3.5 py-2 text-[13px] font-medium sm:inline-flex"
                   style={{ borderColor: active.artboardBorder, color: active.artboardMuted }}
                 >
                   Learn more
@@ -352,18 +440,18 @@ function CanvasPreview() {
         <div className="flex flex-col rounded-[16px] bg-white p-2 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_32px_rgba(0,0,0,0.06)]">
           <div className="rounded-[10px] bg-[#F5F5F4] p-3">
             <p className="mb-2.5 text-[12px] font-medium text-[#3F3F46]">Compiled taste</p>
-            <dl className="space-y-2 text-[12px]">
-              <div className="flex items-center justify-between rounded-[4px] bg-white px-2.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+            <dl className="grid grid-cols-3 gap-1.5 text-[12px] lg:block lg:space-y-2">
+              <div className="flex flex-col gap-0.5 rounded-[4px] bg-white px-2.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] lg:flex-row lg:items-center lg:justify-between">
                 <dt className="text-[#6C6C76]">Type</dt>
-                <dd className="font-mono text-[#18181B]">{active.typeVoice}</dd>
+                <dd className="truncate font-mono text-[#18181B]">{active.typeVoice}</dd>
               </div>
-              <div className="flex items-center justify-between rounded-[4px] bg-white px-2.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+              <div className="flex flex-col gap-0.5 rounded-[4px] bg-white px-2.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] lg:flex-row lg:items-center lg:justify-between">
                 <dt className="text-[#6C6C76]">Rhythm</dt>
-                <dd className="font-mono text-[#18181B]">{active.rhythm}</dd>
+                <dd className="truncate font-mono text-[#18181B]">{active.rhythm}</dd>
               </div>
-              <div className="flex items-center justify-between rounded-[4px] bg-white px-2.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+              <div className="flex flex-col gap-0.5 rounded-[4px] bg-white px-2.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] lg:flex-row lg:items-center lg:justify-between">
                 <dt className="text-[#6C6C76]">Layout</dt>
-                <dd className="font-mono text-[#18181B]">{active.sizing}</dd>
+                <dd className="truncate font-mono text-[#18181B]">{active.sizing}</dd>
               </div>
             </dl>
           </div>
@@ -403,7 +491,7 @@ function CursorSiteContent() {
   const { openWaitlist } = useWaitlist();
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] text-[#18181B] selection:bg-[#4B57DB]/15 selection:text-[#18181B]">
+    <div className="min-h-screen bg-[#F2F2F0] bg-[radial-gradient(rgba(0,0,0,0.045)_1px,transparent_1px)] bg-[length:24px_24px] text-[#18181B] selection:bg-[#4B57DB]/15 selection:text-[#18181B]">
       <Nav />
 
       <main>
@@ -425,7 +513,7 @@ function CursorSiteContent() {
               <button
                 type="button"
                 onClick={openWaitlist}
-                className="rounded-[8px] bg-[#18181B] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#27272A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F7F5]"
+                className="rounded-[8px] bg-[#18181B] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#27272A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F2F2F0]"
               >
                 Join waitlist
               </button>
@@ -442,50 +530,55 @@ function CursorSiteContent() {
           </motion.div>
         </section>
 
-        {/* The loop — three quiet typographic columns */}
-        <section className="border-t border-[#E5E5E0]">
-          <div className="mx-auto grid max-w-[1040px] gap-10 px-5 py-20 md:grid-cols-3 md:gap-12 md:px-8 md:py-24">
-            {STEPS.map((step) => (
-              <div key={step.num}>
-                <p className="font-mono text-[12px] text-[#6B6B75]">{step.num}</p>
-                <h2 className="mt-2 font-['Noto_Serif'] text-[22px] font-normal tracking-[-0.02em] text-[#18181B]">
-                  {step.title}
-                </h2>
-                <p className="mt-2.5 text-[15px] leading-[1.6] text-[#52525B]">{step.body}</p>
-              </div>
-            ))}
+        <section aria-labelledby="loop-title">
+          <div className="mx-auto max-w-[1040px] px-5 py-20 md:px-8 md:py-28">
+            <h2 id="loop-title" className="font-['Noto_Serif'] text-[clamp(1.75rem,3vw,2.35rem)] font-normal leading-[1.1] tracking-[-0.025em] text-[#18181B]">
+              One loop, three surfaces.
+            </h2>
+            <ol className="mt-10 grid gap-3 md:grid-cols-3">
+              {STEPS.map((step) => (
+                <li key={step.num} className="flex flex-col rounded-[16px] bg-white p-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_32px_rgba(0,0,0,0.06)]">
+                  <div className="flex h-[196px] items-center justify-center rounded-[10px] bg-[#F5F5F4] p-4">
+                    <step.Demo />
+                  </div>
+                  <div className="px-3 pb-3 pt-4">
+                    <p className="font-mono text-[11px] text-[#6C6C76]">{step.num}</p>
+                    <h3 className="mt-1 text-[16px] font-medium tracking-[-0.01em] text-[#18181B]">{step.title}</h3>
+                    <p className="mt-1.5 text-[14px] leading-[1.55] text-[#52525B]">{step.body}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
           </div>
         </section>
 
-        {/* Moodboard — let the visual speak */}
-        <section className="border-t border-[#E5E5E0]">
-          <div className="mx-auto grid max-w-[1040px] items-center gap-12 px-5 py-20 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] md:gap-16 md:px-8 md:py-28">
-            <div className="max-w-[420px]">
-              <h2 className="font-['Noto_Serif'] text-[clamp(1.85rem,3.4vw,2.75rem)] font-normal leading-[1.08] tracking-[-0.025em] text-[#18181B]">
+        <section aria-labelledby="system-title">
+          <div className="mx-auto max-w-[1040px] px-5 pb-20 md:px-8 md:pb-28">
+            <div className="mb-10 grid gap-5 md:grid-cols-2 md:items-end">
+              <h2 id="system-title" className="font-['Noto_Serif'] text-[clamp(1.85rem,3.4vw,2.75rem)] font-normal leading-[1.08] tracking-[-0.025em] text-[#18181B]">
                 Keep your eye.
                 <br />
                 <span className="text-[#6B6B75]">Lose the translation.</span>
               </h2>
-              <p className="mt-5 text-[16px] leading-[1.6] text-[#52525B]">
-                Every generation stays biased toward your spacing, type, and color relationships — never generic templates.
+              <p className="max-w-[420px] text-[16px] leading-[1.6] text-[#52525B] md:justify-self-end">
+                References compile into a system like this one: a type scale, a spacing rhythm, radii and color. Every
+                generation is held to it. This page is built from the editor&rsquo;s own.
               </p>
             </div>
-            <div className="min-w-0">
-              <TasteMoodboardGallery />
-            </div>
+            <TasteSpecimens />
           </div>
         </section>
 
         {/* Closing */}
-        <section className="border-t border-[#E5E5E0]">
-          <div className="mx-auto flex max-w-[1040px] flex-col items-start justify-between gap-6 px-5 py-20 sm:flex-row sm:items-center md:px-8 md:py-24">
+        <section className="mx-auto max-w-[1040px] px-5 pb-20 md:px-8 md:pb-28">
+          <div className="flex flex-col items-start justify-between gap-6 rounded-[16px] bg-white p-8 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_32px_rgba(0,0,0,0.06)] sm:flex-row sm:items-center md:p-10">
             <h2 className="font-['Noto_Serif'] text-[clamp(1.75rem,3vw,2.35rem)] font-normal leading-[1.1] tracking-[-0.025em] text-[#18181B]">
               Start with your references.
             </h2>
             <button
               type="button"
               onClick={openWaitlist}
-              className="shrink-0 rounded-[8px] bg-[#18181B] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#27272A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F7F5]"
+              className="shrink-0 rounded-[8px] bg-[#18181B] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#27272A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4B57DB]/55 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F2F2F0]"
             >
               Join waitlist
             </button>
@@ -493,7 +586,7 @@ function CursorSiteContent() {
         </section>
       </main>
 
-      <footer className="border-t border-[#E5E5E0]">
+      <footer>
         <div className="mx-auto flex max-w-[1040px] flex-col gap-4 px-5 py-8 sm:flex-row sm:items-center sm:justify-between md:px-8">
           <div className="flex items-center gap-2.5">
             <LogoMark />

@@ -20,8 +20,9 @@ import { crc32, deflateSync } from "node:zlib";
 import sharp from "sharp";
 import { MAX_MCP_REFERENCES } from "../lib/agent/agent-references";
 import { extractReferenceUrls } from "../lib/agent/canvas-agent-ops";
-import { sanitizeVisionReferenceUrls } from "../lib/agent/vision-reference-urls";
+import { sanitizeVisionReferenceUrl, sanitizeVisionReferenceUrls } from "../lib/agent/vision-reference-urls";
 import { hasModelKeyFor } from "../lib/ai/model-router";
+import { resolveTree } from "../lib/canvas/component-resolver";
 import { walkDesignTree, type ComponentMaster, type DesignNode } from "../lib/canvas/design-node";
 import type { DesignVariableStore } from "../lib/canvas/design-variables";
 import { createEmptyCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
@@ -251,11 +252,54 @@ async function componentRefAndVariableStoreRegression() {
   assert.notEqual(second.approvedHash, first.approvedHash, "approvedHash changes when variableStore values change");
   assert.equal(second.stale, true, "variable store changes mark prior expectedArtboardHash as stale");
 
+  // Pre-resolved trees with a missing component master must not be double-resolved.
+  const missingMasterTree: DesignNode = {
+    id: "missing-root",
+    type: "frame",
+    name: "Page",
+    style: { display: "flex", flexDirection: "column", width: 200 },
+    children: [
+      {
+        id: "inst-missing",
+        type: "frame",
+        name: "Card",
+        style: {},
+        componentRef: { masterId: "comp-deleted", masterVersion: 1, overrides: {} },
+      },
+    ],
+  };
+  const preResolvedMissing = resolveTree(missingMasterTree, []);
+  capturedTree = null;
+  const third = await reviewImplementation({
+    approvedTree: preResolvedMissing,
+    screenshot: tinyPngUrl,
+    viewportWidth: 200,
+    generatorModel: "anthropic/claude-sonnet-4-6",
+    render: mockRender,
+    judge: null,
+  });
+  const missingNodeName = (capturedTree as DesignNode | null)?.children?.[0]?.name;
+  assert.equal(
+    missingNodeName,
+    "Card (missing component)",
+    "pre-resolved missing component master must not be double-suffixed",
+  );
+  assert.equal(
+    third.approvedHash,
+    designTreeHash(preResolvedMissing),
+    "pre-resolved missing component tree keeps identical approvedHash",
+  );
+
   const reviewRouteSrc = readFileSync(
     path.join(process.cwd(), "app/api/agent/review-implementation/route.ts"),
     "utf8",
   );
   assert.match(reviewRouteSrc, /resolveTree\(/, "review-implementation route resolves componentRef instances");
+  assert.doesNotMatch(
+    reviewRouteSrc,
+    /reviewImplementation\(\{[\s\S]*?\bcomponents:/,
+    "review-implementation route must not pass components again after pre-resolving approvedTree",
+  );
   assert.match(reviewRouteSrc, /variableStore:\s*canvasState\.variables/, "review-implementation route passes canvasState.variables");
   console.log("[proof] 6. review-implementation resolves componentRef instances, tracks component controls, and forwards variableStore");
 }
@@ -343,6 +387,9 @@ async function referenceUrlSanitizationRegression() {
     "javascript:alert(1)",
     "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
     "data:text/html;base64,PGgxPmhpPC9oMT4=",
+    "data:image/png;base64,====",
+    "data:image/png;base64,AB=C",
+    "data:image/png;base64,AA=",
     oversizedDataUrl,
     smallJpgDataUrl,
     ...Array.from({ length: 12 }, (_, i) => `https://cdn.example.com/ref-${i + 1}.png`),
@@ -379,6 +426,22 @@ async function referenceUrlSanitizationRegression() {
     { maxTotalBytes: 1_000_000, lookup: mockLookup },
   );
   assert.equal(byteCapped.urls.length, 1, "enforces maxTotalBytes across multiple data URLs");
+
+  assert.equal(
+    (await sanitizeVisionReferenceUrl("data:image/png;base64,====", { lookup: mockLookup })).ok,
+    false,
+    "rejects padding-only base64 data URL (====)",
+  );
+  assert.equal(
+    (await sanitizeVisionReferenceUrl("data:image/png;base64,AB=C", { lookup: mockLookup })).ok,
+    false,
+    "rejects mid-string = padding in base64 data URL",
+  );
+  assert.equal(
+    (await sanitizeVisionReferenceUrl("data:image/png;base64,AA=", { lookup: mockLookup })).ok,
+    false,
+    "rejects unaligned base64 padding",
+  );
 
   // extractReferenceUrls skips muted + ignore-role references and orders primary first.
   const mkRef = (id: string, overrides: Partial<ReferenceItem>): ReferenceItem => ({

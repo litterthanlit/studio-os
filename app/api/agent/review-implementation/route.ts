@@ -167,7 +167,6 @@ export async function POST(req: NextRequest) {
         );
         const implementationReview = await reviewImplementation({
           approvedTree: resolvedApprovedTree,
-          components: canvasState.components,
           variableStore: canvasState.variables,
           screenshot: screenshotDataUrl,
           viewportWidth: width,

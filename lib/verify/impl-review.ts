@@ -134,7 +134,10 @@ export async function reviewImplementation(args: {
 }): Promise<ImplReviewResult> {
   const sizeError = await screenshotSizeError(args.screenshot, args.viewportWidth);
   if (sizeError) throw new Error(sizeError);
-  const resolvedTree = resolveTree(args.approvedTree, args.components ?? []);
+  const resolvedTree =
+    args.components !== undefined
+      ? resolveTree(args.approvedTree, args.components)
+      : args.approvedTree;
   const cleanVariables = args.variableStore
     ? sanitizeDesignVariableStore(args.variableStore)
     : undefined;

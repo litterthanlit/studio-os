@@ -16,6 +16,7 @@ export const MAX_REFERENCE_DATA_URL_BYTES = 1_500_000;
 export const MAX_TOTAL_REFERENCE_BYTES = 4 * 1024 * 1024;
 
 const ALLOWED_IMAGE_DATA_URL = /^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
+const STRICT_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 export type SanitizeVisionReferenceOptions = {
@@ -44,13 +45,18 @@ function normalizeImageDataUrl(
   raw: string,
   maxBytes: number,
 ): { ok: true; url: string; bytes: number } | { ok: false } {
+  const maxRawLength = Math.ceil((maxBytes * 4) / 3) * 2 + 256;
+  if (raw.length > maxRawLength) return { ok: false };
   const match = ALLOWED_IMAGE_DATA_URL.exec(raw);
   if (!match) return { ok: false };
   const rawMime = match[1]!.toLowerCase();
   const mime = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
   const base64 = match[2]!.replace(/\s+/g, "");
-  if (!base64 || base64.length % 4 === 1) return { ok: false };
+  if (!base64 || base64.length % 4 === 1 || !STRICT_BASE64.test(base64)) {
+    return { ok: false };
+  }
   const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  if (padding > 0 && base64.length % 4 !== 0) return { ok: false };
   const decodedBytes = Math.floor((base64.length * 3) / 4) - padding;
   if (decodedBytes <= 0 || decodedBytes > maxBytes) return { ok: false };
   return {

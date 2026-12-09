@@ -2,6 +2,7 @@ import type { ConvexReactClient } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
+  deleteProject as deleteLocalProject,
   saveProject,
   uniqueProjectSlug,
   upsertProjectState,
@@ -27,6 +28,12 @@ import type { RepoAnalysisResult } from "./repo-types";
 const DEFAULT_PROJECT_COLOR = "#4B57DB";
 const HEX_COLOR = /^#[0-9a-f]{3,8}$/i;
 
+function createAbortError(): Error {
+  const err = new Error("Project creation was aborted.");
+  err.name = "AbortError";
+  return err;
+}
+
 /**
  * Creates a project from a repo analysis: the project row (Convex when a client is
  * given, else local only), the repo bootstrap, and a starter canvas carrying the
@@ -43,10 +50,16 @@ export async function createProjectFromAnalysis(
     artboards?: ArtboardItem[];
     capturedItems?: (convexProjectId: Id<"projects"> | null) => Promise<{ references: ReferenceItem[]; artboards: ArtboardItem[] }>;
     convex?: ConvexReactClient | null;
+    signal?: AbortSignal;
     treeTruncated?: boolean;
     warnings?: string[];
   } = {},
 ): Promise<{ projectId: string }> {
+  const { signal } = opts;
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
   const name = opts.name?.trim() || analysis.suggestedName?.trim() || "Untitled Project";
   const accent = analysis.designTokens?.colors?.accent;
   const id = uniqueProjectSlug(name);
@@ -62,8 +75,36 @@ export async function createProjectFromAnalysis(
 
   const convex = opts.convex ?? null;
   let convexProjectId: Id<"projects"> | null = null;
+  let localProjectSaved = false;
+
+  const cleanupAbortedProject = async () => {
+    if (convex && convexProjectId) {
+      try {
+        await convex.mutation(api.projects.deleteProject, { projectId: convexProjectId });
+      } catch {
+        // Best-effort cleanup of an aborted ghost project.
+      }
+      convexProjectId = null;
+    }
+    if (localProjectSaved) {
+      try {
+        deleteLocalProject(id);
+      } catch {
+        // Best-effort cleanup of local storage entry.
+      }
+      localProjectSaved = false;
+    }
+  };
+
+  const throwIfAborted = async () => {
+    if (!signal?.aborted) return;
+    await cleanupAbortedProject();
+    throw createAbortError();
+  };
+
   if (convex) {
     await convex.mutation(api.users.storeCurrent, {});
+    await throwIfAborted();
     convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
       slug: id,
       name: project.name,
@@ -72,14 +113,21 @@ export async function createProjectFromAnalysis(
       linkedRepo: analysis.linkedRepo,
       linkedRepoKey: analysis.linkedRepo.repoKey,
     });
+    await throwIfAborted();
     await saveRepoBootstrap(convex, convexProjectId, analysis, analysis.variableStore, {
       treeTruncated: opts.treeTruncated,
       warnings: opts.warnings,
     });
+    await throwIfAborted();
     saveProject({ ...project, convexProjectId });
+    localProjectSaved = true;
   } else {
+    await throwIfAborted();
     saveProject(project);
+    localProjectSaved = true;
   }
+
+  await throwIfAborted();
 
   const { colors } = analysis.designTokens;
   upsertProjectState(id, {
@@ -93,6 +141,7 @@ export async function createProjectFromAnalysis(
   });
 
   if (!loadSavedUnifiedCanvas(id)) {
+    await throwIfAborted();
     const resolved = opts.capturedItems
       ? await opts.capturedItems(convexProjectId)
       : {
@@ -100,6 +149,7 @@ export async function createProjectFromAnalysis(
             typeof opts.references === "function" ? await opts.references(convexProjectId) : (opts.references ?? []),
           artboards: opts.artboards ?? [],
         };
+    await throwIfAborted();
     const { references, artboards } = resolved;
     const addedItems = [...references, ...artboards];
     const canvas = createEmptyCanvas();
@@ -126,6 +176,7 @@ export async function createProjectFromAnalysis(
     }
     let fit = kept.length > 0 && loadSavedUnifiedCanvas(id) !== null;
     if (convex && convexProjectId) {
+      await throwIfAborted();
       // Signed in, the Convex document is the canvas: the bootstrap seeded it without captures,
       // and the editor adopts it on open. Put the captures, artboards and token baseline there too.
       try {
@@ -143,14 +194,20 @@ export async function createProjectFromAnalysis(
         });
         fit = addedItems.length > 0;
       } catch (error) {
-        console.warn("[onboarding] could not add the captures to the canvas document:", error);
+        if (!signal?.aborted) {
+          console.warn("[onboarding] could not add the captures to the canvas document:", error);
+        }
       }
+      await throwIfAborted();
     }
     // First open frames the references and artboards (zoom at most 1) instead of the default viewport.
     if (fit) markFitOnOpen(id);
   }
 
-  window.dispatchEvent(new Event("projects-updated"));
+  await throwIfAborted();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("projects-updated"));
+  }
   return { projectId: id };
 }
 

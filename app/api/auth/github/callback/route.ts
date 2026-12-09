@@ -162,21 +162,28 @@ function respondWithStatus(
     body { font-family: system-ui, -apple-system, sans-serif; display: flex; min-height: 100vh; margin: 0; align-items: center; justify-content: center; background: #0a0a0a; color: #f5f5f5; }
     main { text-align: center; padding: 24px; max-width: 360px; }
     p { margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: #d4d4d8; }
+    button { display: none; margin: 8px auto 0; padding: 8px 14px; border: 1px solid #3f3f46; border-radius: 6px; background: #18181b; color: #f5f5f5; font-size: 13px; cursor: pointer; }
   </style>
 </head>
 <body>
   <main>
     <p>${statusMessage}</p>
+    <button id="close-btn" type="button">Close window</button>
   </main>
   <script>
     (function () {
       const targetOrigin = ${serializedOrigin};
       const payload = ${serializedPayload};
       const fallbackUrl = ${serializedFallback};
+      const closeBtn = document.getElementById("close-btn");
+      if (closeBtn) {
+        closeBtn.addEventListener("click", function () { window.close(); });
+      }
       try {
         if (window.opener && !window.opener.closed) {
           window.opener.postMessage(payload, targetOrigin);
           window.close();
+          if (closeBtn) closeBtn.style.display = "inline-block";
           return;
         }
       } catch (_err) {
@@ -217,16 +224,16 @@ export async function GET(req: NextRequest) {
 
   const authMode = getGithubAuthMode();
   if (authMode === "none") {
-    return respondWithStatus(origin, "/home", "error", false);
+    return respondWithStatus(origin, "/home", "error", true);
   }
 
   if (!state || !cookieState || !statesMatch(state, cookieState)) {
-    return respondWithStatus(origin, "/home", "error", false);
+    return respondWithStatus(origin, "/home", "error", true);
   }
 
   const verified = verifyGithubOAuthState(state);
   if (!verified) {
-    return respondWithStatus(origin, "/home", "error", false);
+    return respondWithStatus(origin, "/home", "error", true);
   }
 
   const isPopup = Boolean(verified.popup);

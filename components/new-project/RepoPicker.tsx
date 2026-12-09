@@ -82,6 +82,7 @@ export function RepoPicker({
 
   const [status, setStatus] = React.useState<GitHubStatus | null>(null);
   const [statusFailed, setStatusFailed] = React.useState(false);
+  const [statusError, setStatusError] = React.useState<string | null>(null);
   const [repos, setRepos] = React.useState<InstalledRepo[]>([]);
   const [reposLoading, setReposLoading] = React.useState(false);
   const [listError, setListError] = React.useState<string | null>(null);
@@ -112,10 +113,14 @@ export function RepoPicker({
   }, []);
 
   const refreshStatus = React.useCallback(async () => {
+    setStatusFailed(false);
+    setStatusError(null);
     try {
       const res = await fetch("/api/integrations/github/status", { cache: "no-store" });
-      const data = (await res.json()) as GitHubStatus & { error?: string };
-      if (!res.ok) throw new Error(data.error || "status failed");
+      const data = (await res.json().catch(() => null)) as (GitHubStatus & { error?: string }) | null;
+      if (!res.ok || !data) {
+        throw new Error(typeof data?.error === "string" ? data.error : "Could not check your GitHub connection.");
+      }
       const next: GitHubStatus = {
         configured: Boolean(data.configured),
         authMode: data.authMode,
@@ -125,8 +130,10 @@ export function RepoPicker({
       };
       setStatus(next);
       setStatusFailed(false);
+      setStatusError(null);
       if (next.configured && next.connected) void loadRepos();
-    } catch {
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : "Could not check your GitHub connection.");
       setStatusFailed(true);
     }
   }, [loadRepos]);
@@ -232,6 +239,25 @@ export function RepoPicker({
         <span>Loading your repos…</span>
       </EmptyArea>
     );
+  } else if (statusFailed && !status) {
+    listBody = (
+      <div
+        role="alert"
+        className="flex flex-col items-center gap-3 px-4 py-10 text-center text-[13px] text-shell-secondary"
+      >
+        <span className="text-shell-text">{statusError ?? "Could not check your GitHub connection."}</span>
+        <button
+          type="button"
+          onClick={() => void refreshStatus()}
+          className={cn(
+            "inline-flex h-9 items-center rounded-panel bg-shell-input px-3.5 text-[13px] font-medium text-shell-text transition-opacity hover:opacity-80",
+            FOCUS_RING,
+          )}
+        >
+          Retry
+        </button>
+      </div>
+    );
   } else if (status?.configured && !status.connected) {
     listBody = (
       <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
@@ -253,12 +279,30 @@ export function RepoPicker({
         </p>
       </div>
     );
+  } else if (connected && listError) {
+    listBody = (
+      <div
+        role="alert"
+        className="flex flex-col items-center gap-3 px-4 py-10 text-center text-[13px] text-shell-secondary"
+      >
+        <span className="text-shell-text">{listError}</span>
+        <button
+          type="button"
+          onClick={() => void loadRepos()}
+          className={cn(
+            "inline-flex h-9 items-center rounded-panel bg-shell-input px-3.5 text-[13px] font-medium text-shell-text transition-opacity hover:opacity-80",
+            FOCUS_RING,
+          )}
+        >
+          Retry
+        </button>
+      </div>
+    );
   } else if (connected) {
     listBody = (
       <EmptyArea>
         <span>
-          {listError ??
-            (searchTerm ? `No repos match “${query.trim()}”.` : "No repos yet. Adjust GitHub access to add some.")}
+          {searchTerm ? `No repos match “${query.trim()}”.` : "No repos yet. Adjust GitHub access to add some."}
         </span>
       </EmptyArea>
     );
@@ -413,6 +457,19 @@ export function RepoPicker({
           })}
         </ul>
       )}
+
+      {listError && listBody === null && !urlFullName ? (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-panel bg-shell-input px-3 py-2 text-[13px] text-shell-text">
+          <span>{listError}</span>
+          <button
+            type="button"
+            onClick={() => void loadRepos()}
+            className={cn("shrink-0 rounded-panel px-2 py-1 text-[13px] font-medium text-accent-text hover:underline", FOCUS_RING)}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
 
       {connectError ? (
         <p role="alert" className="text-[13px] text-shell-text">

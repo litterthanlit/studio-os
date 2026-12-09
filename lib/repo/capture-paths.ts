@@ -9,9 +9,23 @@ export const MAX_CAPTURE_PATHS = 6;
 /** An intercepting route segment: `(.)x`, `(..)x`, `(...)x`, `(..)(..)x`. Not a URL of its own. */
 const INTERCEPTING_SEGMENT = /^\(\.{1,3}\)/;
 
+/** Error and status routes that should not occupy capture slots. */
+const ERROR_ROUTE_SEGMENTS = new Set([
+  "401",
+  "403",
+  "404",
+  "500",
+  "_error",
+  "_not-found",
+  "error",
+  "global-error",
+  "not-found",
+]);
+
 /**
- * Static page paths worth capturing, in order: no dynamic segments, no /api, no parallel-route
- * slots (`@modal`) or intercepting routes (`(.)photo`), route groups `(x)` removed, deduplicated.
+ * Static page paths worth capturing, in order: no dynamic segments, no /api, no error pages
+ * (`/404`, `/500`, `/_error`, `/not-found`, etc.), no parallel-route slots (`@modal`) or
+ * intercepting routes (`(.)photo`), route groups `(x)` removed, deduplicated.
  */
 export function capturablePaths(routes: RepoRouteSummary[], limit: number = MAX_CAPTURE_PATHS): string[] {
   const paths: string[] = [];
@@ -24,6 +38,8 @@ export function capturablePaths(routes: RepoRouteSummary[], limit: number = MAX_
     if (raw.some((segment) => segment.startsWith("@") || INTERCEPTING_SEGMENT.test(segment))) continue;
     const segments = raw.filter((segment) => !/^\(.*\)$/.test(segment));
     if (segments[0] === "api") continue;
+    const lastSegment = segments[segments.length - 1]?.toLowerCase();
+    if (lastSegment && ERROR_ROUTE_SEGMENTS.has(lastSegment)) continue;
     const path = `/${segments.join("/")}`;
     if (!paths.includes(path)) paths.push(path);
   }

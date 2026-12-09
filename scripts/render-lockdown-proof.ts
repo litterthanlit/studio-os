@@ -1113,7 +1113,9 @@ async function checkDecideRequest() {
     assert.equal(await decide(policy, req("https://a.test/a.js", "script")), "block", `${policy}: no scripts`);
     assert.equal(await decide(policy, req("https://a.test/api", "fetch")), "block", `${policy}: no fetch`);
     assert.equal(await decide(policy, req("data:image/png;base64,AAAA", "image")), "continue", `${policy}: data: image`);
-    assert.equal(await decide(policy, req("https://a.test/x.png", "image", { redirects: 3 })), "redirect-limit", `${policy}: redirect limit`);
+    assert.equal(await decide(policy, req("https://a.test/x.png", "image", { redirects: 3 })), "fetch", `${policy}: 3-hop redirect allowed`);
+    assert.equal(await decide(policy, req("https://a.test/x.png", "image", { redirects: 6 })), "fetch", `${policy}: 6-hop redirect allowed`);
+    assert.equal(await decide(policy, req("https://a.test/x.png", "image", { redirects: 7 })), "redirect-limit", `${policy}: >6 redirects refused`);
   }
   assert.equal(await decide("design", req("https://cdn.test/s.css", "stylesheet")), "block", "design: arbitrary stylesheet");
   assert.equal(await decide("design", req("https://fonts.googleapis.com/css2?family=X", "stylesheet")), "fetch", "design: font stylesheet");
@@ -1142,7 +1144,9 @@ async function checkDecideRequest() {
   // A redirect hop is a new request: a public page redirecting to a private host is checked on the hop.
   assert.equal(await site(req("https://metadata.private.invalid/", "document", { redirects: 1 })), "block", "public-site: redirect hop to a private host");
   assert.equal(await site(req("https://b.test/", "document", { redirects: 1 })), "fetch", "public-site: redirect hop to a public host");
-  assert.equal(await site(req("https://b.test/", "document", { redirects: 3 })), "redirect-limit", "public-site: at most 2 redirects");
+  assert.equal(await site(req("https://b.test/", "document", { redirects: 3 })), "fetch", "public-site: 3-hop redirect allowed");
+  assert.equal(await site(req("https://b.test/", "document", { redirects: 6 })), "fetch", "public-site: 6-hop redirect allowed");
+  assert.equal(await site(req("https://b.test/", "document", { redirects: 7 })), "redirect-limit", "public-site: >6 redirects refused");
   log("10. decideRequest: design/public-assets unchanged; public-site fetches GET documents, scripts, styles, images, fonts, XHR and fetch from public https only; blocks http, private, loopback, metadata, credentials, file:, blob:, data: documents, POST, websocket, eventsource, media; redirect hops are checked and capped");
 }
 

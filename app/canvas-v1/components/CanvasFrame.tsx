@@ -57,33 +57,41 @@ export const CanvasFrame = React.memo(function CanvasFrame({
   );
 
   const isVectorFrame = React.useMemo(() => isVectorFrameItem(item), [item]);
-  const rawTree = React.useMemo(() => {
-    const node = canvasItemToDesignNode(item);
-    if (!isVectorFrame || !node.children?.[0]) return node;
-    const child = node.children[0];
+  const rawTree = React.useMemo(() => canvasItemToDesignNode(item), [item]);
+  const resolvedTree = React.useMemo(
+    () => resolveBreakpointTree(rawTree, activeBreakpoint),
+    [rawTree, activeBreakpoint]
+  );
+  const effectiveWidth =
+    isVectorFrame && typeof resolvedTree.style.width === "number"
+      ? resolvedTree.style.width
+      : item.width;
+  const effectiveHeight =
+    isVectorFrame && typeof resolvedTree.style.height === "number"
+      ? resolvedTree.style.height
+      : item.height;
+  const tree = React.useMemo(() => {
+    if (!isVectorFrame || !resolvedTree.children?.[0]) return resolvedTree;
+    const child = resolvedTree.children[0];
     return {
-      ...node,
+      ...resolvedTree,
       style: {
-        ...node.style,
-        width: item.width,
-        height: item.height,
+        ...resolvedTree.style,
+        width: effectiveWidth,
+        height: effectiveHeight,
       },
       children: [
         {
           ...child,
           style: {
             ...stripVectorBreakoutStyle(child.style),
-            width: item.width,
-            height: item.height,
+            width: effectiveWidth,
+            height: effectiveHeight,
           },
         },
       ],
     };
-  }, [isVectorFrame, item]);
-  const tree = React.useMemo(
-    () => resolveBreakpointTree(rawTree, activeBreakpoint),
-    [rawTree, activeBreakpoint]
-  );
+  }, [effectiveHeight, effectiveWidth, isVectorFrame, resolvedTree]);
 
   const invZoom = 1 / Math.max(zoom, 0.25);
   const effectiveSelectedNodeId = isVectorFrame
@@ -248,13 +256,13 @@ export const CanvasFrame = React.memo(function CanvasFrame({
     () => ({
       left: item.x,
       top: item.y,
-      width: item.width,
+      width: effectiveWidth,
       zIndex: item.zIndex,
       opacity: isEditingVector ? 0 : isDragging ? 0.6 : 1,
       pointerEvents: isEditingVector ? "none" : undefined,
       cursor: isDragging ? "grabbing" : undefined,
     }),
-    [item.x, item.y, item.width, item.zIndex, isDragging, isEditingVector]
+    [item.x, item.y, effectiveWidth, item.zIndex, isDragging, isEditingVector]
   );
 
   const hasFill =
@@ -268,15 +276,15 @@ export const CanvasFrame = React.memo(function CanvasFrame({
 
   const bodyStyle = React.useMemo<React.CSSProperties>(
     () => ({
-      width: item.width,
-      height: item.height,
+      width: effectiveWidth,
+      height: effectiveHeight,
       boxShadow: hasSurface
         ? isDragging
           ? "var(--float-shadow)"
           : "var(--artboard-shadow)"
         : undefined,
     }),
-    [item.width, item.height, hasSurface, isDragging]
+    [effectiveWidth, effectiveHeight, hasSurface, isDragging]
   );
 
   const labelStyle = React.useMemo<React.CSSProperties>(

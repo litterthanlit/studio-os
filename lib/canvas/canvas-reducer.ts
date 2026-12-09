@@ -1565,8 +1565,16 @@ function canvasReducerInner(
         nextNamePatch = { name: `${baseName} ${nextNum}` };
       }
 
+      const clonedOriginal = structuredClone(original);
+      if (clonedOriginal.kind === "frame" && isVectorFrameItem(clonedOriginal) && clonedOriginal.children[0]) {
+        clonedOriginal.children[0] = {
+          ...clonedOriginal.children[0],
+          id: uid("vec-svg"),
+        };
+      }
+
       const duplicate: CanvasItem = {
-        ...structuredClone(original),
+        ...clonedOriginal,
         id: uid(original.kind),
         x: original.x + 20,
         y: original.y + 20,

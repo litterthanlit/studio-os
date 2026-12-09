@@ -1231,13 +1231,21 @@ async function main() {
     const destFlex = dropState2.items.find((i) => i.id === emptyFlexFrame.id) as FrameItem;
     assert.equal(isVectorFrameItem(destFlex), false, "empty flex frame receiving a dropped vector stays a container frame");
 
-    // 7l. designNodeToCanvasItem wraps an svg DesignNode back into a valid editable vector FrameItem
-    const convertedBack = designNodeToCanvasItem(dropped!, 220, 180, 9);
+    // 7l. designNodeToCanvasItem wraps an svg DesignNode back into a valid editable vector FrameItem without duplicating overrides
+    const svgWithMobileOverride: DesignNode = {
+      ...structuredClone(dropped!),
+      responsiveOverrides: { mobile: { opacity: 0.5 } },
+      hidden: { mobile: true },
+    };
+    const convertedBack = designNodeToCanvasItem(svgWithMobileOverride, 220, 180, 9);
     assert.equal(convertedBack.kind, "frame");
     assert.equal(convertedBack.width, vecFrame.width, "converted vector frame preserves width");
     assert.equal(convertedBack.height, vecFrame.height, "converted vector frame preserves height");
     assert.equal(convertedBack.children.length, 1, "converted vector frame is not empty");
     assert.equal(convertedBack.children[0]!.type, "svg");
+    assert.equal(convertedBack.responsiveOverrides?.mobile?.opacity, 0.5, "wrapper frame keeps mobile opacity override");
+    assert.equal(convertedBack.children[0]!.responsiveOverrides, undefined, "svg child does not duplicate responsiveOverrides");
+    assert.equal(convertedBack.children[0]!.hidden, undefined, "svg child does not duplicate hidden flags");
     assert.equal(isVectorFrameItem(convertedBack), true, "converted svg node is recognized as atomic vector");
     assert.equal(isEditableVectorFrame(convertedBack), true, "converted svg node is editable");
 
@@ -1404,6 +1412,88 @@ async function main() {
       const vectorAfterMultiPaste = liveState.items.find((i) => i.id === pastedFromArtboard!.id) as FrameItem;
       assert.equal(vectorAfterMultiPaste.children.length, 1, "selected vector wrapper remains untouched");
       assert.equal(isEditableVectorFrame(vectorAfterMultiPaste), true, "selected vector remains editable");
+
+      // (v) Duplicate a vector, drop both copies into the same artboard, delete one -> the other survives
+      const dupVecSrc = structuredClone(vecFrame);
+      let dupState = createInitialReducerState({
+        ...createEmptyCanvas(),
+        items: [structuredClone(artboard), dupVecSrc],
+      });
+      dupState = canvasReducer(dupState, { type: "DUPLICATE_ITEM", itemId: dupVecSrc.id });
+      const dupVecCopy = dupState.items.find((i) => i.kind === "frame" && i.id !== dupVecSrc.id) as FrameItem;
+      assert.ok(dupVecCopy, "DUPLICATE_ITEM creates second vector frame");
+      assert.notEqual(
+        dupVecCopy.children[0]!.id,
+        dupVecSrc.children[0]!.id,
+        "duplicated vector frame gets a distinct internal child id",
+      );
+      dupState = canvasReducer(dupState, {
+        type: "REPARENT_TO_ARTBOARD",
+        itemId: dupVecSrc.id,
+        artboardId: artboard.id,
+        parentNodeId: "root-ab",
+        index: -1,
+        dropPos: { x: 40, y: 40 },
+      });
+      dupState = canvasReducer(dupState, {
+        type: "REPARENT_TO_ARTBOARD",
+        itemId: dupVecCopy.id,
+        artboardId: artboard.id,
+        parentNodeId: "root-ab",
+        index: -1,
+        dropPos: { x: 180, y: 40 },
+      });
+      const abWithBoth = dupState.items.find((i) => i.id === artboard.id) as ArtboardItem;
+      const bothChildren = (abWithBoth.pageTree as DesignNode).children ?? [];
+      assert.equal(bothChildren.length, 2, "both reparented vectors exist on the artboard");
+      assert.notEqual(bothChildren[0]!.id, bothChildren[1]!.id, "reparented vectors have distinct layer IDs");
+      dupState = canvasReducer(dupState, {
+        type: "DELETE_SECTION",
+        itemId: artboard.id,
+        nodeId: bothChildren[0]!.id,
+      });
+      const abAfterOneDelete = dupState.items.find((i) => i.id === artboard.id) as ArtboardItem;
+      const remaining = (abAfterOneDelete.pageTree as DesignNode).children ?? [];
+      assert.equal(remaining.length, 1, "deleting one reparented vector keeps its duplicate");
+      assert.equal(remaining[0]!.id, bothChildren[1]!.id);
+
+      // (vi) Pasted 200x100 SVG with 100x50 mobile override renders at 100x50 on mobile breakpoint
+      const mobileSvgFrame = designNodeToCanvasItem(
+        {
+          ...structuredClone(dropped!),
+          style: { width: 200, height: 100 },
+          responsiveOverrides: { mobile: { width: 100, height: 50 } },
+        },
+        40,
+        40,
+        1,
+      ) as FrameItem;
+      const { CanvasStoreProvider } = await import("../lib/canvas/canvas-store");
+      const { CanvasFrame } = await import("../app/canvas-v1/components/CanvasFrame");
+      const mobileState = createInitialReducerState({
+        ...createEmptyCanvas(),
+        activeBreakpoint: "mobile",
+        items: [mobileSvgFrame],
+      });
+      const mobileMount = happyWindow.document.createElement("div");
+      happyWindow.document.body.appendChild(mobileMount);
+      const mobileRoot = createRoot(mobileMount as unknown as Element);
+      act(() => {
+        mobileRoot.render(
+          React.createElement(
+            CanvasStoreProvider,
+            { state: mobileState, dispatch: () => {} },
+            React.createElement(CanvasFrame, { item: mobileSvgFrame, zoom: 1 }),
+          ),
+        );
+      });
+      const renderedWrapper = mobileMount.querySelector(`[data-canvas-item-id="${mobileSvgFrame.id}"]`) as unknown as HTMLElement | null;
+      const renderedSvgEl = mobileMount.querySelector('[data-node-type="svg"]') as unknown as HTMLElement | null;
+      assert.ok(renderedWrapper && renderedSvgEl, "mobile CanvasFrame and child SVG mounted");
+      assert.equal(renderedWrapper.style.width, "100px", "vector wrapper uses mobile override width");
+      assert.equal(renderedSvgEl.style.width, "100px", "vector child SVG uses mobile override width");
+      assert.equal(renderedSvgEl.style.height, "50px", "vector child SVG uses mobile override height");
+      act(() => mobileRoot.unmount());
 
       act(() => reactRoot.unmount());
       await happyWindow.close();

@@ -752,12 +752,9 @@ export function unwrapVectorFrameToSvgNode(frame: FrameItem): DesignNode {
   delete restFrameStyle.display;
   delete restFrameStyle.flexDirection;
   const cloned = structuredClone(svgChild);
-  const unwrappedId = cloned.id.startsWith("vec-svg-")
-    ? `svg-${cloned.id.slice("vec-svg-".length)}`
-    : cloned.id;
   return {
     ...cloned,
-    id: unwrappedId,
+    id: makeUid("svg"),
     name: frame.name || svgChild.name || "Vector",
     style: {
       ...stripVectorBreakoutStyle(svgChild.style),

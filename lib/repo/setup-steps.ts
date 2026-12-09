@@ -32,6 +32,10 @@ export type SetupState = {
   appRoots: string[] | null;
   previewUrl: string | null;
   pages: SetupPage[];
+  /** True when GitHub truncated the recursive git tree for the analyzed scope. */
+  treeTruncated?: boolean;
+  /** Non-fatal warnings from repository analysis (e.g. truncated git tree). */
+  warnings?: string[];
 };
 
 export const SETUP_STEP_IDS: readonly SetupStepId[] = ["read", "tokens", "pages", "components", "capture", "taste"];
@@ -67,6 +71,19 @@ export function initialSetupState(): SetupState {
 
 export function applyAppRoots(state: SetupState, appRoots: string[]): SetupState {
   return { ...state, appRoots };
+}
+
+export function applyWarnings(
+  state: SetupState,
+  warnings?: string[],
+  treeTruncated?: boolean,
+): SetupState {
+  const cleanWarnings = (warnings ?? []).filter((w) => w.trim().length > 0);
+  return {
+    ...state,
+    ...(treeTruncated ? { treeTruncated: true } : { treeTruncated: undefined }),
+    ...(cleanWarnings.length > 0 ? { warnings: cleanWarnings } : { warnings: undefined }),
+  };
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

@@ -10,7 +10,7 @@ import { resyncProject, type ResyncOptions, type ResyncProjectRef } from "@/lib/
 
 export type ResyncStatus =
   | { status: "syncing" }
-  | { status: "synced"; at: number }
+  | { status: "synced"; at: number; warnings?: string[]; treeTruncated?: boolean }
   | { status: "error"; error: SetupError };
 
 /** "synced just now", "synced 3 min ago", "synced 2 h ago", "synced 4 d ago"; null when never. */
@@ -70,12 +70,18 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
         if (controller.signal.aborted) return;
         // Signed out of Studio OS: say so instead of a 401 from the analyze route.
         if (convexReady && currentUser === null) throw new Error(RESYNC_SIGN_IN_MESSAGE);
+        let warnings: string[] = [];
+        let treeTruncated = false;
         // As in onboarding: Convex whenever it is configured; its mutations reject a signed-out caller.
         const outcome = await resyncProject(project, {
           convex: convexReady ? convex : null,
           signal: controller.signal,
           github,
           applyCanvas,
+          onWarnings: (nextWarnings, info) => {
+            warnings = nextWarnings;
+            treeTruncated = info.treeTruncated;
+          },
         });
         if (controller.signal.aborted) return;
         // Joined a run that someone else aborted: nothing was saved, so say nothing changed.
@@ -89,7 +95,12 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
         }
         const at = Date.now();
         setNow(at);
-        set({ status: "synced", at });
+        set({
+          status: "synced",
+          at,
+          ...(warnings.length > 0 ? { warnings } : {}),
+          ...(treeTruncated ? { treeTruncated: true } : {}),
+        });
       } catch (error) {
         if (!controller.signal.aborted) set({ status: "error", error: setupErrorFrom(error, RESYNC_SIGN_IN_MESSAGE) });
       } finally {

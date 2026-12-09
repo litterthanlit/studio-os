@@ -87,6 +87,21 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
             <X size={12} strokeWidth={1.6} aria-hidden="true" />
           </button>
         </div>
+      ) : status?.status === "synced" && status.warnings && status.warnings.length > 0 ? (
+        <div
+          role="status"
+          className="editor-menu absolute left-0 top-full z-50 mt-2 flex w-[300px] items-start gap-2 p-3 text-[12.5px] leading-snug text-[var(--text-primary)]"
+        >
+          <span className="min-w-0 flex-1">{status.warnings[0]}</span>
+          <button
+            type="button"
+            onClick={() => dismiss(project.id)}
+            aria-label="Dismiss re-sync warning"
+            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--ed-icon)] hover:bg-[var(--ed-group)] hover:text-[var(--text-primary)]"
+          >
+            <X size={12} strokeWidth={1.6} aria-hidden="true" />
+          </button>
+        </div>
       ) : null}
     </div>
   );

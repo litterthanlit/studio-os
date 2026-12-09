@@ -290,6 +290,8 @@ export type ResyncOptions = {
    * return the state it applied.
    */
   applyCanvas?: (merge: (canvas: UnifiedCanvasState) => UnifiedCanvasState) => UnifiedCanvasState;
+  /** Called with non-fatal analysis warnings (e.g. truncated git tree) when present. */
+  onWarnings?: (warnings: string[], info: { treeTruncated: boolean }) => void;
 };
 /** "applied": the canvas and the link were saved. "aborted": nothing was saved. */
 export type ResyncOutcome = "applied" | "aborted";
@@ -521,6 +523,14 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
     }
     if (!result.analysis) throw new Error(repoInputError("unknown").message);
     const analysis = withResolvedLinkedRepo(result.analysis, target);
+    const resyncWarnings = result.warnings?.length
+      ? result.warnings
+      : result.treeTruncated
+        ? ["GitHub truncated this repository's file tree. Some routes or components may be omitted."]
+        : [];
+    if (resyncWarnings.length > 0) {
+      opts.onWarnings?.(resyncWarnings, { treeTruncated: Boolean(result.treeTruncated) });
+    }
 
     let captured: CapturedPage[] = [];
     const paths = capturablePaths(analysis.routes);
@@ -548,7 +558,10 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
         ? await mergeIntoRemoteCanvas(convex, convexProjectId, merge, { snapshot: true })
         : saveLocalCanvas(project.id, merge);
     if (convex && convexProjectId) {
-      await saveRepoBootstrap(convex, convexProjectId, analysis, saved.variables ?? analysis.variableStore);
+      await saveRepoBootstrap(convex, convexProjectId, analysis, saved.variables ?? analysis.variableStore, {
+        treeTruncated: result.treeTruncated,
+        warnings: resyncWarnings,
+      });
     }
     recordSync(project.id, repo, analysis, target);
     return "applied";

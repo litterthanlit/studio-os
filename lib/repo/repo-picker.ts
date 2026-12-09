@@ -62,25 +62,180 @@ export function rankReposForPicker<T extends GithubRepoSummary>(
   return picked;
 }
 
-const ROOT_MARKER = /^(next\.config\.[^/]+|vite\.config\.[^/]+|astro\.config\.[^/]+|index\.html)$/;
+const ROOT_MARKER =
+  /^(next\.config\.[^/]+|vite\.config\.[^/]+|astro\.config\.[^/]+|nuxt\.config\.[^/]+|svelte\.config\.[^/]+|remix\.config\.[^/]+|index\.html)$/;
+const WORKSPACE_MANIFEST_FILES = new Set([
+  "pnpm-workspace.yaml",
+  "pnpm-workspace.yml",
+  "turbo.json",
+  "nx.json",
+  "lerna.json",
+  "rush.json",
+]);
+const ROOT_APP_ENTRY_REGEX =
+  /^(?:public\/index\.html|(?:src\/)?app\/(?:[^/]+\/)*(?:layout|page)\.(?:tsx|jsx|ts|js)|(?:src\/)?pages\/(?!api\/)(?:[^/]+\/)*[^/]+\.(?:tsx|jsx|ts|js))$/;
+const UNAMBIGUOUS_WEB_FRAMEWORK_DEPS = [
+  "next",
+  "nuxt",
+  "astro",
+  "@sveltejs/kit",
+  "@remix-run/react",
+  "@remix-run/node",
+  "@react-router/dev",
+  "gatsby",
+  "react-scripts",
+  "solid-start",
+  "@angular/core",
+] as const;
+const AMBIGUOUS_WEB_LIBRARY_DEPS = ["vite", "svelte", "vue", "react-dom"] as const;
+const WEB_FRAMEWORK_DEPS = [
+  ...UNAMBIGUOUS_WEB_FRAMEWORK_DEPS,
+  ...AMBIGUOUS_WEB_LIBRARY_DEPS,
+] as const;
+const ROOT_APP_LIFECYCLE_SCRIPTS = ["dev", "start", "build", "preview"] as const;
+const WORKSPACE_ORCHESTRATOR_SCRIPT_REGEX =
+  /(?:^|[\s;&|(])(?:turbo|nx|lerna|rush)(?=$|[\s;&|)])|(?:^|\s)(?:--filter|-F|--workspace(?:s)?|-r|--recursive)(?=$|[\s=])/i;
+const WEB_APP_SCRIPT_CMD_REGEX =
+  /(?:^|[\s;&|(/])(?:vite|next|astro|nuxt|svelte-kit|remix|react-scripts|gatsby|react-router)(?=$|[\s;&|)])/i;
 
-export function listAppRoots(treePaths: string[]): string[] {
-  const dirs = new Map<string, { pkg: boolean; marker: boolean }>();
+function parsePackageJsonRecord(raw: string): Record<string, unknown> | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  return parsed as Record<string, unknown>;
+}
+
+function hasDependencyFromList(record: Record<string, unknown>, list: readonly string[]): boolean {
+  for (const field of ["dependencies", "devDependencies"] as const) {
+    const map = record[field];
+    if (map && typeof map === "object" && !Array.isArray(map)) {
+      const deps = map as Record<string, unknown>;
+      if (list.some((dep) => dep in deps)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function hasRootWebAppScript(record: Record<string, unknown>): boolean {
+  const scripts = record.scripts;
+  if (!scripts || typeof scripts !== "object" || Array.isArray(scripts)) return false;
+  const scriptMap = scripts as Record<string, unknown>;
+  for (const key of ROOT_APP_LIFECYCLE_SCRIPTS) {
+    const cmd = scriptMap[key];
+    if (typeof cmd !== "string") continue;
+    if (WORKSPACE_ORCHESTRATOR_SCRIPT_REGEX.test(cmd)) continue;
+    if (WEB_APP_SCRIPT_CMD_REGEX.test(cmd)) return true;
+  }
+  return false;
+}
+
+function hasRootWebAppPackageSignal(raw: string): boolean {
+  const record = parsePackageJsonRecord(raw);
+  if (!record) return false;
+  if (hasDependencyFromList(record, UNAMBIGUOUS_WEB_FRAMEWORK_DEPS)) {
+    return true;
+  }
+  if (hasDependencyFromList(record, AMBIGUOUS_WEB_LIBRARY_DEPS) && hasRootWebAppScript(record)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true when a `package.json` declares a web application framework in `dependencies` or
+ * `devDependencies`.
+ */
+export function hasWebFrameworkDependency(raw: string): boolean {
+  const record = parsePackageJsonRecord(raw);
+  if (!record) return false;
+  return hasDependencyFromList(record, WEB_FRAMEWORK_DEPS);
+}
+
+/**
+ * Returns true when a root `package.json` is purely a workspace container (declares
+ * `"workspaces"` and does not directly represent a root web app via an unambiguous framework
+ * dependency or an ambiguous web library backed by a root web-app lifecycle script).
+ */
+export function isWorkspaceContainerPackageJson(raw: string): boolean {
+  const record = parsePackageJsonRecord(raw);
+  if (!record) return false;
+  const hasWorkspaces =
+    Array.isArray(record.workspaces) ||
+    (typeof record.workspaces === "object" && record.workspaces !== null);
+  if (!hasWorkspaces) return false;
+  if (hasRootWebAppPackageSignal(raw)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Returns true when the repository root itself contains a web app config, HTML entry, or root
+ * App/Pages router entrypoint (including Next.js route-group layouts/pages).
+ */
+export function hasRootWebAppMarker(treePaths: string[]): boolean {
   for (const raw of treePaths) {
     const p = sanitizeRelativeRepoPath(raw);
     if (!p || isBlockedSecretPath(p)) continue;
+    if (!p.includes("/") && ROOT_MARKER.test(p)) return true;
+    if (ROOT_APP_ENTRY_REGEX.test(p)) return true;
+  }
+  return false;
+}
+
+export type ListAppRootsOptions = {
+  rootPackageJson?: string | null;
+};
+
+export function listAppRoots(treePaths: string[], options?: ListAppRootsOptions): string[] {
+  const dirs = new Map<string, { pkg: boolean; marker: boolean }>();
+  let hasWorkspaceManifest = false;
+  let hasRootEntry = false;
+
+  for (const raw of treePaths) {
+    const p = sanitizeRelativeRepoPath(raw);
+    if (!p || isBlockedSecretPath(p)) continue;
+    if (ROOT_APP_ENTRY_REGEX.test(p)) hasRootEntry = true;
     const slash = p.lastIndexOf("/");
     const dir = slash === -1 ? "" : p.slice(0, slash);
     const file = slash === -1 ? p : p.slice(slash + 1);
+    if (dir === "" && WORKSPACE_MANIFEST_FILES.has(file.toLowerCase())) {
+      hasWorkspaceManifest = true;
+    }
     const entry = dirs.get(dir) ?? { pkg: false, marker: false };
     if (file === "package.json") entry.pkg = true;
     if (ROOT_MARKER.test(file)) entry.marker = true;
     dirs.set(dir, entry);
   }
-  return [...dirs.entries()]
-    .filter(([dir, e]) => (dir === "" ? e.pkg || e.marker : e.pkg && e.marker))
+
+  const nestedRoots = [...dirs.entries()]
+    .filter(([dir, e]) => dir !== "" && e.pkg && e.marker)
     .map(([dir]) => dir)
     .sort();
+
+  const root = dirs.get("");
+  const rootPkgHasWebAppSignal =
+    typeof options?.rootPackageJson === "string" &&
+    hasRootWebAppPackageSignal(options.rootPackageJson);
+  const rootHasWebSignal = Boolean(root?.marker || hasRootEntry || rootPkgHasWebAppSignal);
+  const rootIsWorkspaceContainer =
+    !rootHasWebSignal &&
+    nestedRoots.length > 0 &&
+    (hasWorkspaceManifest ||
+      (typeof options?.rootPackageJson === "string" &&
+        isWorkspaceContainerPackageJson(options.rootPackageJson)));
+
+  const includeRoot = root
+    ? rootHasWebSignal || (root.pkg && !rootIsWorkspaceContainer)
+    : false;
+
+  return includeRoot ? ["", ...nestedRoots] : nestedRoots;
 }
 
 const BUILD_OUTPUT_SUFFIX = /\/(?:dist|build|out|\.next|\.output|\.svelte-kit|\.vercel\/output)$/i;

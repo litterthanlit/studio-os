@@ -20,7 +20,13 @@ export type AnalyzeTarget =
   | { kind: "folder"; payload: FolderPayload; rootPath: string };
 export type SetupError = { message: string; action: "connect_github" | "adjust_access" | "retry" | null };
 /** `analysis` is null when the repo holds several apps and no root was chosen yet. */
-type Analyzed = { analysis: RepoAnalysisResult | null; appRoots: string[]; previewUrl: string | null };
+export type Analyzed = {
+  analysis: RepoAnalysisResult | null;
+  appRoots: string[];
+  previewUrl: string | null;
+  treeTruncated?: boolean;
+  warnings?: string[];
+};
 
 /** The canvas opens when capture finishes or after this long, whichever comes first. */
 export const CAPTURE_WAIT_MS = 25_000;
@@ -86,11 +92,17 @@ export async function analyzeTarget(
   }
   const data = (await res.json().catch(() => ({}))) as Partial<Analyzed> & { error?: string };
   const appRoots = Array.isArray(data.appRoots) ? data.appRoots.filter((r): r is string => typeof r === "string") : [];
+  const warnings = Array.isArray(data.warnings)
+    ? data.warnings.filter((w): w is string => typeof w === "string" && w.trim().length > 0)
+    : [];
+  const treeTruncated = data.treeTruncated === true;
   if (res.ok && (data.analysis || appRoots.length > 1)) {
     return {
       analysis: data.analysis ?? null,
       appRoots,
       previewUrl: typeof data.previewUrl === "string" ? data.previewUrl : null,
+      ...(treeTruncated ? { treeTruncated: true } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
   const local = await localFolderAnalysis();

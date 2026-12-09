@@ -4,7 +4,7 @@
 import { analyzeRepoFiles } from "@/lib/repo/analyze-repo";
 import { fetchGitHubRepoFilesWithToken, mintReadOnlyInstallationToken } from "@/lib/repo/github-app";
 import { fetchRepoPreviewUrl, pickPreviewUrl, type MonorepoPreviewScope } from "@/lib/repo/preview-url";
-import { inferVercelAppRoot, listAppRoots } from "@/lib/repo/repo-picker";
+import { hasRootWebAppMarker, inferVercelAppRoot, listAppRoots } from "@/lib/repo/repo-picker";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 
 export type GithubAnalyzeResult = {
@@ -13,7 +13,14 @@ export type GithubAnalyzeResult = {
   /** Null when the tree holds several apps and no rootPath was given: the client asks "Which app?". */
   analysis: RepoAnalysisResult | null;
   previewUrl: string | null;
+  /** True when GitHub truncated the recursive git tree (>100k entries or >7MB). */
+  treeTruncated?: boolean;
+  /** Non-fatal warnings from repository tree discovery. */
+  warnings?: string[];
 };
+
+const TRUNCATED_TREE_WARNING =
+  "GitHub truncated this repository's file tree because it exceeds GitHub's recursive tree limit. Some routes or components may be omitted; specify a subfolder (rootPath) for complete results.";
 
 /** Scopes of the token used only for the deployed-site lookup. */
 export const PREVIEW_LOOKUP_PERMISSIONS = { metadata: "read", deployments: "read" } as const;
@@ -53,16 +60,46 @@ export async function analyzeGithubRepo(input: {
 }): Promise<GithubAnalyzeResult> {
   const { fullName, branch, rootPath, installation } = input;
   const token = installation ? (await mintReadOnlyInstallationToken(installation.installationId)).token : null;
+  const cacheScope = installation ? `inst:${installation.installationId}` : "public";
+
+  let cachedRootPackageJson: string | null | undefined;
+  let resolvedAppRoots: string[] | null = null;
+
+  const resolveAppRoots = async (
+    paths: string[],
+    readBlob: (path: string) => Promise<string | null>,
+  ): Promise<string[]> => {
+    const initial = listAppRoots(paths);
+    const hasNestedRoot = initial.some((root) => root !== "");
+    if (
+      hasNestedRoot &&
+      !hasRootWebAppMarker(paths) &&
+      paths.includes("package.json")
+    ) {
+      if (cachedRootPackageJson === undefined) {
+        cachedRootPackageJson = await readBlob("package.json");
+      }
+      resolvedAppRoots = listAppRoots(paths, { rootPackageJson: cachedRootPackageJson });
+      return resolvedAppRoots;
+    }
+    resolvedAppRoots = initial;
+    return initial;
+  };
+
   const fetched = await fetchGitHubRepoFilesWithToken({
     token,
     fullName,
     branch,
     rootPath,
-    stopAfterTree: (paths) => rootPath === undefined && listAppRoots(paths).length > 1,
+    cacheScope,
+    stopAfterTree:
+      rootPath === undefined
+        ? async (paths, readBlob) => (await resolveAppRoots(paths, readBlob)).length > 1
+        : undefined,
     resolveRootPath:
       rootPath === undefined
         ? async (paths, readBlob) => {
-            const roots = listAppRoots(paths);
+            const roots = resolvedAppRoots ?? (await resolveAppRoots(paths, readBlob));
             if (roots.length === 1 && roots[0]) return roots[0];
             if (roots.length === 0 && paths.includes("vercel.json")) {
               const vercelJson = await readBlob("vercel.json");
@@ -75,11 +112,27 @@ export async function analyzeGithubRepo(input: {
           }
         : undefined,
   });
-  const appRoots = listAppRoots(fetched.allPaths);
-  if (fetched.stoppedAfterTree) return { appRoots, analysis: null, previewUrl: null };
 
   const effectiveRootPath =
     fetched.resolvedRootPath || (rootPath === "" ? "" : undefined);
+  const truncationFields = fetched.truncated
+    ? {
+        treeTruncated: true as const,
+        warnings: [
+          effectiveRootPath
+            ? `GitHub truncated the file tree for "${effectiveRootPath}" because it exceeds GitHub's recursive tree limit. Some routes or components may be omitted.`
+            : TRUNCATED_TREE_WARNING,
+        ],
+      }
+    : {};
+  const rootPkgContent =
+    cachedRootPackageJson ?? fetched.files.find((f) => f.path === "package.json")?.content ?? null;
+  const appRoots =
+    resolvedAppRoots ?? listAppRoots(fetched.allPaths, { rootPackageJson: rootPkgContent });
+  if (fetched.stoppedAfterTree) {
+    return { appRoots, analysis: null, previewUrl: null, ...truncationFields };
+  }
+
   const analysis = analyzeRepoFiles({
     source: "github",
     fullName,
@@ -97,5 +150,5 @@ export async function analyzeGithubRepo(input: {
     ? installedPreviewUrl(installation.installationId, fullName, fetched.homepage, scope)
     : fetchRepoPreviewUrl({ fullName, token: null, homepage: fetched.homepage, scope })
   ).catch(() => null);
-  return { appRoots, analysis, previewUrl };
+  return { appRoots, analysis, previewUrl, ...truncationFields };
 }

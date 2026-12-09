@@ -4101,6 +4101,18 @@ async function main() {
       repoPickerSource.includes('role="alert"'),
       "RepoPicker marks fetch failure banners with role='alert'",
     );
+    assert.ok(
+      repoPickerSource.includes("reposReqIdRef") &&
+        repoPickerSource.includes("statusReqIdRef") &&
+        repoPickerSource.includes("reposAbortRef") &&
+        repoPickerSource.includes("statusAbortRef") &&
+        repoPickerSource.includes("reqId !== reposReqIdRef.current") &&
+        repoPickerSource.includes("reqId !== statusReqIdRef.current") &&
+        repoPickerSource.includes("if (reqId === reposReqIdRef.current)") &&
+        repoPickerSource.includes("reposAbortRef.current?.abort()") &&
+        repoPickerSource.includes("statusAbortRef.current?.abort()"),
+      "RepoPicker guards loadRepos and refreshStatus against stale out-of-order responses and aborts in-flight requests on re-call/unmount",
+    );
 
     // 22c. GitHub callback invalid/missing/expired state renders popup-aware HTML with strict targetOrigin + non-popup redirect fallback
     const prevAppId = process.env.GITHUB_APP_ID;
@@ -4329,6 +4341,62 @@ async function main() {
         "projects.deleteProject:proj_ghost_2",
       ],
       "abort during capturedItems deletes ghost project and never merges into remote canvas",
+    );
+
+    // Case 4: capturedItems aborts signal AND throws AbortError (e.g. fetch rejecting mid-upload) -> cleanup STILL deletes ghost project
+    const throwAborted = new AbortController();
+    const throwCalls: string[] = [];
+    const throwAbortConvex = {
+      mutation: async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref);
+        if (fnName === "users:storeCurrent") {
+          throwCalls.push("users.storeCurrent");
+          return "user_1";
+        }
+        if (fnName === "projects:upsertBySlug") {
+          throwCalls.push("projects.upsertBySlug");
+          return "proj_ghost_3";
+        }
+        if (fnName === "githubRepos:saveProjectRepoBootstrap") {
+          throwCalls.push("githubRepos.saveProjectRepoBootstrap");
+          return { ok: true };
+        }
+        if (fnName === "projects:deleteProject") {
+          throwCalls.push(`projects.deleteProject:${String(args.projectId)}`);
+          return { deleted: true };
+        }
+        throwCalls.push(`unexpected_mutation:${fnName}`);
+        return null;
+      },
+      query: async () => {
+        throwCalls.push("unexpected_query");
+        return null;
+      },
+    };
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(sampleAnalysis, {
+          convex: throwAbortConvex as never,
+          signal: throwAborted.signal,
+          capturedItems: async () => {
+            throwAborted.abort();
+            const abortErr = new Error("The operation was aborted.");
+            abortErr.name = "AbortError";
+            throw abortErr;
+          },
+        }),
+      (err: unknown) => err instanceof Error && err.name === "AbortError",
+      "throwing AbortError during capturedItems after signal.abort() rejects with AbortError",
+    );
+    assert.deepEqual(
+      throwCalls,
+      [
+        "users.storeCurrent",
+        "projects.upsertBySlug",
+        "githubRepos.saveProjectRepoBootstrap",
+        "projects.deleteProject:proj_ghost_3",
+      ],
+      "throwing mid-flight abort during capturedItems still runs deleteProject cleanup (no ghost project)",
     );
 
     // 22e. sanitizeVariableStoreForStorage preserves valid repoVariableIds and drops invalid/non-string entries

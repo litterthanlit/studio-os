@@ -93,31 +93,57 @@ export function RepoPicker({
   const [now] = React.useState(() => Date.now());
   const inputRef = React.useRef<HTMLInputElement>(null);
   const rowRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+  const reposReqIdRef = React.useRef(0);
+  const reposAbortRef = React.useRef<AbortController | null>(null);
+  const statusReqIdRef = React.useRef(0);
+  const statusAbortRef = React.useRef<AbortController | null>(null);
 
   const connected = Boolean(status?.configured && status.connected);
 
   // One listing per open or access change; search filters it on the client.
   const loadRepos = React.useCallback(async () => {
+    const reqId = ++reposReqIdRef.current;
+    reposAbortRef.current?.abort();
+    const controller = new AbortController();
+    reposAbortRef.current = controller;
+
     setReposLoading(true);
     setListError(null);
     try {
-      const res = await fetch("/api/integrations/github/repos", { cache: "no-store" });
+      const res = await fetch("/api/integrations/github/repos", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       const data = await res.json().catch(() => null);
+      if (reqId !== reposReqIdRef.current) return;
       if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not load your repos.");
       setRepos(parseRepoList(data));
     } catch (err) {
+      if (reqId !== reposReqIdRef.current) return;
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
       setListError(err instanceof Error ? err.message : "Could not load your repos.");
     } finally {
-      setReposLoading(false);
+      if (reqId === reposReqIdRef.current) {
+        setReposLoading(false);
+      }
     }
   }, []);
 
   const refreshStatus = React.useCallback(async () => {
+    const reqId = ++statusReqIdRef.current;
+    statusAbortRef.current?.abort();
+    const controller = new AbortController();
+    statusAbortRef.current = controller;
+
     setStatusFailed(false);
     setStatusError(null);
     try {
-      const res = await fetch("/api/integrations/github/status", { cache: "no-store" });
+      const res = await fetch("/api/integrations/github/status", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       const data = (await res.json().catch(() => null)) as (GitHubStatus & { error?: string }) | null;
+      if (reqId !== statusReqIdRef.current) return;
       if (!res.ok || !data) {
         throw new Error(typeof data?.error === "string" ? data.error : "Could not check your GitHub connection.");
       }
@@ -133,10 +159,21 @@ export function RepoPicker({
       setStatusError(null);
       if (next.configured && next.connected) void loadRepos();
     } catch (err) {
+      if (reqId !== statusReqIdRef.current) return;
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
       setStatusError(err instanceof Error ? err.message : "Could not check your GitHub connection.");
       setStatusFailed(true);
     }
   }, [loadRepos]);
+
+  React.useEffect(() => {
+    return () => {
+      reposReqIdRef.current += 1;
+      statusReqIdRef.current += 1;
+      reposAbortRef.current?.abort();
+      statusAbortRef.current?.abort();
+    };
+  }, []);
 
   React.useEffect(() => {
     if (userPending || signedOutOfStudio) return;

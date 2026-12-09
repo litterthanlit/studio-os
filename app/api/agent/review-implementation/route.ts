@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveAgentDesignState } from "@/lib/agent/agent-design-state";
 import {
   agentConvexAuthFromResult,
   authorizeAgentProjectAccess,
@@ -7,7 +6,14 @@ import {
 } from "@/lib/agent/agent-api-auth";
 import { extractReferenceUrls } from "@/lib/agent/canvas-agent-ops";
 import { MAX_MCP_REFERENCES } from "@/lib/agent/agent-references";
-import { sanitizeVisionReferenceUrls } from "@/lib/agent/vision-reference-urls";
+import {
+  extractEffectiveReferenceHints,
+  loadEffectiveAgentDesignState,
+} from "@/lib/agent/effective-design-state";
+import {
+  sanitizeVisionReferenceUrl,
+  sanitizeVisionReferenceUrls,
+} from "@/lib/agent/vision-reference-urls";
 import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
 import { buildDesignContract } from "@/lib/canvas/agent-design-contract";
 import { scoreDesignBenchmarkFidelity } from "@/lib/canvas/design-taste-evaluator";
@@ -17,6 +23,7 @@ import { resolveTree } from "@/lib/canvas/component-resolver";
 import { sanitizeTreeStyles } from "@/lib/canvas/design-tree-validator";
 import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import type { ArtboardItem } from "@/lib/canvas/unified-canvas-state";
+import { screenIdForArtboard } from "@/lib/taste/preferences";
 import type { TasteProfile } from "@/types/taste-profile";
 import {
   agentRateLimitSubject,
@@ -139,7 +146,16 @@ export async function POST(req: NextRequest) {
         effectiveBreakpoint,
       ),
     );
-    const sizeError = await screenshotSizeError(screenshotDataUrl, width);
+    const validatedScreenshot = await sanitizeVisionReferenceUrl(screenshotDataUrl, {
+      allowHttps: false,
+    });
+    if (!validatedScreenshot.ok) {
+      return NextResponse.json(
+        { error: "screenshotDataUrl must be a bounded base64 PNG, JPEG, GIF, or WebP data URL" },
+        { status: 400 },
+      );
+    }
+    const sizeError = await screenshotSizeError(validatedScreenshot.url, width);
     if (sizeError) return NextResponse.json({ error: sizeError }, { status: 400 });
 
     if (dailySubject) {
@@ -168,7 +184,7 @@ export async function POST(req: NextRequest) {
         const implementationReview = await reviewImplementation({
           approvedTree: resolvedApprovedTree,
           variableStore: canvasState.variables,
-          screenshot: screenshotDataUrl,
+          screenshot: validatedScreenshot.url,
           viewportWidth: width,
           expectedArtboardHash,
           references: referenceUrls.map((url, index) => ({ url, label: `Reference ${index + 1}` })),
@@ -177,10 +193,17 @@ export async function POST(req: NextRequest) {
         });
 
         // Legacy taste score: only when the project has references and a taste profile.
-        const design = referenceUrls.length > 0 && hasModelKeyFor("judge")
-          ? await resolveAgentDesignState({ auth: agentConvexAuthFromResult(auth), projectId: auth.projectId!, tasteProfile })
-          : null;
-        const resolvedTaste = design?.tasteProfile ?? null;
+        const effectiveState =
+          referenceUrls.length > 0 && hasModelKeyFor("judge")
+            ? await loadEffectiveAgentDesignState({
+                auth: agentConvexAuthFromResult(auth),
+                projectId: auth.projectId!,
+                screenId: screenIdForArtboard(artboard, canvasState.items),
+                tasteProfile,
+                references: extractEffectiveReferenceHints(canvasState.items),
+              })
+            : null;
+        const resolvedTaste = effectiveState?.effectiveTaste ?? null;
         let legacy: Record<string, unknown> = {};
         if (resolvedTaste) {
           const contract = buildDesignContract({
@@ -189,11 +212,15 @@ export async function POST(req: NextRequest) {
             state: canvasState,
             tasteProfile: resolvedTaste,
           });
-          const benchmarkScore = await scoreDesignBenchmarkFidelity(referenceUrls, screenshotDataUrl, resolvedTaste);
+          const benchmarkScore = await scoreDesignBenchmarkFidelity(
+            referenceUrls,
+            validatedScreenshot.url,
+            resolvedTaste,
+          );
           const result = createVisualReviewFromBenchmarkScore({
             contract,
             screenId: artboardId,
-            sourceScreenshot: screenshotDataUrl,
+            sourceScreenshot: validatedScreenshot.url,
             comparedAgainstArtboard: artboardId,
             score: benchmarkScore,
           });

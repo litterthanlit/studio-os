@@ -209,6 +209,12 @@ function testBug21ExportFidelity() {
   const pctRadius = designStyleToCSS({ borderRadius: "50% 50% 0 0" });
   assert.equal(pctRadius.borderRadius, "50% 50% 0 0", "percent 4-value borderRadius preserved");
 
+  const varRadius = designStyleToCSS({ borderRadius: "  var(--radius-md)  " });
+  assert.equal(varRadius.borderRadius, "var(--radius-md)", "function borderRadius is trimmed cleanly");
+
+  const negRadius = designStyleToCSS({ borderRadius: "-12" });
+  assert.ok(!String(negRadius.borderRadius).includes("-12px"), "negative borderRadius token is not suffixed with px");
+
   // 1b. Numeric aspectRatio and other unitless CSS properties must stay unitless (no "px")
   const ratioCss = designStyleToCSS({ aspectRatio: 1.77 });
   assert.equal(ratioCss.aspectRatio, "1.77", "numeric aspectRatio converts to unitless string");

@@ -740,6 +740,25 @@ async function checkBug21ImportFidelityOffline() {
     assert.ok(!("error" in extractedWrap), `offline root-wrap succeeded: ${"error" in extractedWrap ? extractedWrap.error : ""}`);
     assert.equal(extractedWrap.tree.style.justifyContent, undefined, "offline root-wrap moves justifyContent off outer root");
     assert.equal(extractedWrap.tree.children?.[0]?.style.justifyContent, "space-between", "offline root-wrap preserves justifyContent on wrapper");
+
+    win.document.body.innerHTML = `
+      <div id="root" style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;width:800px;height:240px">
+        <p>Left</p>
+        <p>Right</p>
+      </div>`;
+    const fixedRowRoot = win.document.querySelector("#root");
+    assert.ok(fixedRowRoot);
+    stubRects(fixedRowRoot);
+    Object.defineProperty(fixedRowRoot, "computedStyleMap", {
+      configurable: true,
+      value: () => ({
+        get: (prop: string) =>
+          prop === "height" ? "240px" : prop === "max-height" ? "none" : "auto",
+      }),
+    });
+    const extractedFixedRow = extractDesignTree("#root");
+    assert.ok(!("error" in extractedFixedRow), `offline fixed-height row root-wrap succeeded: ${"error" in extractedFixedRow ? extractedFixedRow.error : ""}`);
+    assert.equal(extractedFixedRow.tree.children?.[0]?.style.flexGrow, 1, "fixed-height row root-wrap with alignItems stretches wrapper");
   } finally {
     Object.assign(globalThis, {
       document: prevDoc,

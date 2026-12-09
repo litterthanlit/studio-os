@@ -572,7 +572,11 @@ async function testDesignStateResolution() {
     "app/api/agent/canvas/route.ts",
     "app/api/agent/review-implementation/route.ts",
   ]) {
-    assert.match(readFileSync(route, "utf8"), /resolveAgentDesignState\(/, `${route} resolves stored design state`);
+    assert.match(
+      readFileSync(route, "utf8"),
+      /(?:resolveAgentDesignState|loadEffectiveAgentDesignState)\(/,
+      `${route} resolves stored design state`,
+    );
   }
   for (const route of [
     "app/api/agent/design-contract/route.ts",

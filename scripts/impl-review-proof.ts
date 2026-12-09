@@ -269,6 +269,12 @@ async function componentRefAndVariableStoreRegression() {
     ],
   };
   const preResolvedMissing = resolveTree(missingMasterTree, []);
+  const doubleResolvedMissing = resolveTree(preResolvedMissing, []);
+  assert.equal(
+    doubleResolvedMissing.children?.[0]?.name,
+    "Card (missing component)",
+    "resolveTree itself is idempotent on missing component masters",
+  );
   capturedTree = null;
   const third = await reviewImplementation({
     approvedTree: preResolvedMissing,
@@ -290,6 +296,41 @@ async function componentRefAndVariableStoreRegression() {
     "pre-resolved missing component tree keeps identical approvedHash",
   );
 
+  // Direct callers omitting `components` still resolve builtin componentRef masters.
+  const builtinTree: DesignNode = {
+    id: "builtin-root",
+    type: "frame",
+    name: "Page",
+    style: { display: "flex", flexDirection: "column", width: 200 },
+    children: [
+      {
+        id: "inst-builtin-cta",
+        type: "frame",
+        name: "CTA Banner",
+        style: {},
+        componentRef: { masterId: "builtin-cta", masterVersion: 1, overrides: {} },
+      },
+    ],
+  };
+  capturedTree = null;
+  await reviewImplementation({
+    approvedTree: builtinTree,
+    screenshot: tinyPngUrl,
+    viewportWidth: 200,
+    generatorModel: "anthropic/claude-sonnet-4-6",
+    render: mockRender,
+    judge: null,
+  });
+  let sawUnresolvedBuiltin = false;
+  walkDesignTree(capturedTree!, (node) => {
+    if (node.componentRef) sawUnresolvedBuiltin = true;
+  });
+  assert.equal(
+    sawUnresolvedBuiltin,
+    false,
+    "reviewImplementation resolves builtin componentRef masters even when components is omitted",
+  );
+
   const reviewRouteSrc = readFileSync(
     path.join(process.cwd(), "app/api/agent/review-implementation/route.ts"),
     "utf8",
@@ -301,6 +342,16 @@ async function componentRefAndVariableStoreRegression() {
     "review-implementation route must not pass components again after pre-resolving approvedTree",
   );
   assert.match(reviewRouteSrc, /variableStore:\s*canvasState\.variables/, "review-implementation route passes canvasState.variables");
+  assert.match(
+    reviewRouteSrc,
+    /sanitizeVisionReferenceUrl\(screenshotDataUrl,\s*\{\s*allowHttps:\s*false/,
+    "review-implementation validates screenshotDataUrl as a bounded raster data URL",
+  );
+  assert.match(
+    reviewRouteSrc,
+    /loadEffectiveAgentDesignState\(/,
+    "review-implementation uses loadEffectiveAgentDesignState for legacy taste score parity",
+  );
   console.log("[proof] 6. review-implementation resolves componentRef instances, tracks component controls, and forwards variableStore");
 }
 
@@ -441,6 +492,42 @@ async function referenceUrlSanitizationRegression() {
     (await sanitizeVisionReferenceUrl("data:image/png;base64,AA=", { lookup: mockLookup })).ok,
     false,
     "rejects unaligned base64 padding",
+  );
+  const unpadded2 = await sanitizeVisionReferenceUrl("data:image/png;base64,AA", {
+    lookup: mockLookup,
+  });
+  assert.deepEqual(
+    unpadded2,
+    { ok: true, url: "data:image/png;base64,AA==", bytes: 1 },
+    "canonicalizes 2-mod-4 unpadded base64 to 4-char padded RFC 4648 form",
+  );
+  const unpadded3 = await sanitizeVisionReferenceUrl("data:image/png;base64,AAA", {
+    lookup: mockLookup,
+  });
+  assert.deepEqual(
+    unpadded3,
+    { ok: true, url: "data:image/png;base64,AAA=", bytes: 2 },
+    "canonicalizes 3-mod-4 unpadded base64 to 4-char padded RFC 4648 form",
+  );
+  assert.equal(
+    (
+      await sanitizeVisionReferenceUrl("https://cdn.example.com/ref.png", {
+        allowHttps: false,
+        lookup: mockLookup,
+      })
+    ).ok,
+    false,
+    "allowHttps: false rejects https URLs (enforcing raster data URLs for review-implementation)",
+  );
+  assert.equal(
+    (
+      await sanitizeVisionReferenceUrl("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=", {
+        allowHttps: false,
+        lookup: mockLookup,
+      })
+    ).ok,
+    false,
+    "allowHttps: false still rejects SVG data URLs",
   );
 
   // extractReferenceUrls skips muted + ignore-role references and orders primary first.

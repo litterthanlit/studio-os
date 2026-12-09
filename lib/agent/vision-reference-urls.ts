@@ -55,13 +55,16 @@ function normalizeImageDataUrl(
   if (!base64 || base64.length % 4 === 1 || !STRICT_BASE64.test(base64)) {
     return { ok: false };
   }
-  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
-  if (padding > 0 && base64.length % 4 !== 0) return { ok: false };
-  const decodedBytes = Math.floor((base64.length * 3) / 4) - padding;
+  const rawPadding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  if (rawPadding > 0 && base64.length % 4 !== 0) return { ok: false };
+  const rem = base64.length % 4;
+  const canonicalBase64 = rem === 0 ? base64 : `${base64}${"=".repeat(4 - rem)}`;
+  const padding = canonicalBase64.endsWith("==") ? 2 : canonicalBase64.endsWith("=") ? 1 : 0;
+  const decodedBytes = (canonicalBase64.length * 3) / 4 - padding;
   if (decodedBytes <= 0 || decodedBytes > maxBytes) return { ok: false };
   return {
     ok: true,
-    url: `data:${mime};base64,${base64}`,
+    url: `data:${mime};base64,${canonicalBase64}`,
     bytes: decodedBytes,
   };
 }
@@ -69,14 +72,15 @@ function normalizeImageDataUrl(
 /**
  * Validate a single image URL intended for a vision model:
  * - Bounded base64 raster `data:image/(png|jpeg|gif|webp);base64,...` URL, OR
- * - Public `https://` URL without credentials, private/loopback IPs, or blocked local hosts.
+ * - Public `https://` URL without credentials, private/loopback IPs, or blocked local hosts
+ *   (unless `allowHttps` is false).
  */
 export async function sanitizeVisionReferenceUrl(
   value: unknown,
   options: Pick<
     SanitizeVisionReferenceOptions,
     "maxHttpsUrlLength" | "maxDataUrlBytes" | "lookup"
-  > = {},
+  > & { allowHttps?: boolean } = {},
 ): Promise<{ ok: true; url: string; bytes: number } | { ok: false }> {
   if (typeof value !== "string") return { ok: false };
   const trimmed = value.trim();
@@ -85,6 +89,9 @@ export async function sanitizeVisionReferenceUrl(
   const maxDataUrlBytes = options.maxDataUrlBytes ?? MAX_REFERENCE_DATA_URL_BYTES;
   if (/^data:/i.test(trimmed)) {
     return normalizeImageDataUrl(trimmed, maxDataUrlBytes);
+  }
+  if (options.allowHttps === false) {
+    return { ok: false };
   }
 
   const maxHttpsUrlLength = options.maxHttpsUrlLength ?? MAX_REFERENCE_HTTPS_URL_LENGTH;
@@ -114,13 +121,11 @@ export async function sanitizeVisionReferenceUrls(
     return { urls: [], rejectedCount: 0, cappedCount: 0, totalBytes: 0 };
   }
 
-  const maxCount = Math.max(
-    1,
-    Math.min(
-      API_LIMITS.maxReferenceUrls,
-      Math.floor(options.maxCount ?? MAX_VISION_REFERENCE_URLS),
-    ),
-  );
+  const requestedMaxCount =
+    typeof options.maxCount === "number" && Number.isFinite(options.maxCount)
+      ? Math.floor(options.maxCount)
+      : MAX_VISION_REFERENCE_URLS;
+  const maxCount = Math.max(1, Math.min(API_LIMITS.maxReferenceUrls, requestedMaxCount));
   const maxTotalBytes = options.maxTotalBytes ?? MAX_TOTAL_REFERENCE_BYTES;
   const maxCandidates = Math.max(maxCount, options.maxCandidates ?? Math.max(maxCount * 4, 32));
   const maxDnsLookups = Math.max(maxCount * 4, 16);
@@ -167,6 +172,9 @@ export async function sanitizeVisionReferenceUrls(
     const trimmed = raw.trim();
     if (!trimmed) {
       rejectedCount += 1;
+      continue;
+    }
+    if (seen.has(trimmed)) {
       continue;
     }
 

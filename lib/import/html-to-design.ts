@@ -1046,11 +1046,16 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
     }
     if (
       wrapStyle.display === "flex" &&
-      wrapStyle.flexDirection !== "row" &&
-      wrapStyle.justifyContent != null &&
       (rootNode.style.height != null || rootNode.style.minHeight != null)
     ) {
-      wrapStyle.flexGrow = 1;
+      const isRowDir =
+        wrapStyle.flexDirection === "row" || wrapStyle.flexDirection === "row-reverse";
+      if (
+        (!isRowDir && wrapStyle.justifyContent != null) ||
+        (isRowDir && wrapStyle.alignItems != null)
+      ) {
+        wrapStyle.flexGrow = 1;
+      }
     }
     rootNode.style.display = "flex";
     rootNode.style.flexDirection = "column";

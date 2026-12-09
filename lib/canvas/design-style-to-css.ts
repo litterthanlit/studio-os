@@ -70,11 +70,11 @@ function rawFallbackForBindableKey(
 
 function formatBorderRadiusValue(raw: string): string {
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.includes("(")) return raw;
+  if (!trimmed || trimmed.includes("(")) return trimmed;
   return trimmed
     .split(/\s+/)
     .map((token) => {
-      if (/^-?(?:\d+\.?\d*|\.\d+)$/.test(token)) {
+      if (/^(?:\d+\.?\d*|\.\d+)$/.test(token)) {
         return Number(token) === 0 ? "0" : `${token}px`;
       }
       return token;

@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
+import type { InProcessPreAuthContext } from "@/lib/agent/agent-api-auth";
 import {
   originFromRequest,
   registerStudioOsMcpTools,
@@ -29,7 +30,10 @@ export function normalizeMcpAcceptHeader(req: Request): Request {
   return new Request(req, { headers });
 }
 
-export function createStudioOsMcpServer(req: Request): McpServer {
+export function createStudioOsMcpServer(
+  req: Request,
+  preAuthContext?: InProcessPreAuthContext,
+): McpServer {
   const server = new McpServer(
     {
       name: "studio-os",
@@ -44,7 +48,7 @@ export function createStudioOsMcpServer(req: Request): McpServer {
     },
   );
   const fallbackOrigin = originFromRequest(req);
-  const dispatch = createInProcessMcpDispatch(fallbackOrigin, req);
+  const dispatch = createInProcessMcpDispatch(fallbackOrigin, req, preAuthContext);
   registerStudioOsMcpTools(
     server,
     (extra) => studioOsMcpContextFromAuth(extra, fallbackOrigin, dispatch),
@@ -56,13 +60,14 @@ export function createStudioOsMcpServer(req: Request): McpServer {
 export async function handleStudioOsMcpHttpRequest(
   req: Request,
   authInfo?: AuthInfo,
+  preAuthContext?: InProcessPreAuthContext,
 ): Promise<Response> {
   const normalizedReq = req.method === "POST" ? normalizeMcpAcceptHeader(req) : req;
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
   });
-  const server = createStudioOsMcpServer(normalizedReq);
+  const server = createStudioOsMcpServer(normalizedReq, preAuthContext);
   await server.connect(transport);
   try {
     return await transport.handleRequest(normalizedReq, { authInfo });

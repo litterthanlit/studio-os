@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   agentConvexAuthFromResult,
   authorizeAgentProjectAccess,
+  authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import {
   agentRateLimitSubject,
@@ -125,13 +126,22 @@ function formatRepoSummary(snapshot: AgentRepoSnapshotRow): string | null {
 }
 
 export async function POST(req: NextRequest) {
+  const preAuth = await authorizeAgentRequest(req);
+  if (!preAuth.ok) {
+    return NextResponse.json({ error: preAuth.error }, { status: preAuth.status });
+  }
+  if (!preAuth.devBypass && !(preAuth.actingUserId ?? preAuth.userId)) {
+    return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+  }
+
   const guarded = await readGuardedJson<ClaudePanelRequestBody>(req, {
-    requireAuth: true,
+    requireAuth: false,
     maxBytes: MAX_REQUEST_BYTES,
     rateLimit: {
       namespace: "claude-panel",
       limit: 30,
       windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(preAuth),
     },
   });
   if (!guarded.ok) return guarded.response;
@@ -158,7 +168,7 @@ export async function POST(req: NextRequest) {
       ? guarded.body.selectionChanged
       : parsedMessages.length === 1 && selection !== null;
 
-  const projectAuth = await authorizeAgentProjectAccess(req, projectId);
+  const projectAuth = await authorizeAgentProjectAccess(req, projectId, preAuth);
   if (!projectAuth.ok) {
     return NextResponse.json(
       { error: projectAuth.error },
@@ -212,7 +222,10 @@ export async function POST(req: NextRequest) {
 
     const origin = originFromRequest(req);
     const authHeader = req.headers.get("authorization");
-    const dispatch = createInProcessMcpDispatch(origin, req);
+    const dispatch = createInProcessMcpDispatch(origin, req, {
+      auth: projectAuth,
+      verifiedProjectIds: new Set([projectId]),
+    });
 
     let repoSummary: string | null = null;
     if (!projectAuth.devBypass && projectAuth.projectId) {

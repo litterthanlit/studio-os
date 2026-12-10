@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "@/convex/_generated/api";
+import {
+  getInProcessPreAuthContext,
+  isInProcessRateLimitCovered,
+} from "@/lib/agent/agent-api-auth";
 import { consumeServerRouteLimit, getConvexClient } from "@/lib/convex/server";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 
@@ -61,41 +65,56 @@ export async function guardRequest(
   let userId: string | null = null;
   const devBypass = isDevAuthBypassEnabled();
   if (options.requireAuth && !devBypass) {
-    const user = await getUserFromAuthorizationHeader(req);
-    if (!user) {
-      return {
-        ok: false,
-        response: NextResponse.json({ error: "Sign in required" }, { status: 401 }),
-      };
+    const inProcess = getInProcessPreAuthContext(req);
+    const inProcessUserId = inProcess?.auth.actingUserId ?? inProcess?.auth.userId ?? null;
+    if (inProcess && inProcessUserId) {
+      userId = inProcessUserId;
+    } else {
+      const user = await getUserFromAuthorizationHeader(req);
+      if (!user) {
+        return {
+          ok: false,
+          response: NextResponse.json({ error: "Sign in required" }, { status: 401 }),
+        };
+      }
+      userId = user._id;
     }
-    userId = user._id;
   }
 
   if (options.rateLimit) {
     const subjectKey =
       options.rateLimit.subjectKey ?? (userId ? `user:${userId}` : `ip:${getClientIp(req)}`);
-    const limited = await (options.limiter ?? consumeServerRouteLimit)({
-      namespace: options.rateLimit.namespace,
-      subjectKey,
-      limit: options.rateLimit.limit,
-      windowMs: options.rateLimit.windowMs,
-      provider: routeProvider(options.rateLimit.namespace),
-      route: options.rateLimit.namespace,
-      costCategory: options.rateLimit.limit <= 30 ? "expensive" : "standard",
-    });
-    if (!limited.allowed) {
-      return {
-        ok: false,
-        response: NextResponse.json(
-          { error: "Too many requests" },
-          {
-            status: 429,
-            headers: {
-              "Retry-After": String(Math.ceil(limited.retryAfterMs / 1000)),
-            },
-          }
-        ),
-      };
+    const skipDuplicate =
+      !options.limiter &&
+      isInProcessRateLimitCovered(req, {
+        subjectKey,
+        limit: options.rateLimit.limit,
+        windowMs: options.rateLimit.windowMs,
+      });
+    if (!skipDuplicate) {
+      const limited = await (options.limiter ?? consumeServerRouteLimit)({
+        namespace: options.rateLimit.namespace,
+        subjectKey,
+        limit: options.rateLimit.limit,
+        windowMs: options.rateLimit.windowMs,
+        provider: routeProvider(options.rateLimit.namespace),
+        route: options.rateLimit.namespace,
+        costCategory: options.rateLimit.limit <= 30 ? "expensive" : "standard",
+      });
+      if (!limited.allowed) {
+        return {
+          ok: false,
+          response: NextResponse.json(
+            { error: "Too many requests" },
+            {
+              status: 429,
+              headers: {
+                "Retry-After": String(Math.ceil(limited.retryAfterMs / 1000)),
+              },
+            }
+          ),
+        };
+      }
     }
   }
 

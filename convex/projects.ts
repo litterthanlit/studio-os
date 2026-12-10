@@ -397,6 +397,15 @@ export const purgeDeletedProjectBatch = internalMutation({
   },
 });
 
+export const assertProjectAccess = query({
+  args: { projectId: v.id("projects") },
+  returns: v.object({ ok: v.literal(true) }),
+  handler: async (ctx, args) => {
+    await canReadProject(ctx, args.projectId);
+    return { ok: true as const };
+  },
+});
+
 export const loadCanvas = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {

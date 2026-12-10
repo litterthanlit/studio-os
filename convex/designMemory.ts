@@ -241,7 +241,8 @@ function publicPreference(row: any) {
 
 const snapshot = queryTrio({}, async (ctx, access) => {
   const projectId = access.project._id;
-  const [tasteLayers, tokenSets, brief, accepted] = await Promise.all([
+  const callerIsProjectOwner = access.callerIsProjectOwner === true;
+  const [tasteLayers, tokenSets, brief, accepted, ownedPrefs] = await Promise.all([
     listTasteLayers(ctx, projectId),
     listTokenSets(ctx, projectId),
     latestBrief(ctx, projectId),
@@ -249,11 +250,46 @@ const snapshot = queryTrio({}, async (ctx, access) => {
       .query("preferences")
       .withIndex("by_project_status", (q: any) => q.eq("projectId", projectId).eq("status", "accepted"))
       .collect(),
+    callerIsProjectOwner
+      ? ctx.db
+          .query("preferences")
+          .withIndex("by_owner", (q: any) => q.eq("ownerId", access.ownerId))
+          .collect()
+      : Promise.resolve([]),
   ]);
-  const visibleAccepted =
-    access.callerIsProjectOwner !== true
-      ? accepted.filter((row: any) => row.scope?.level !== "user")
-      : accepted;
+  const visibleAccepted = !callerIsProjectOwner
+    ? accepted.filter((row: any) => row.scope?.level !== "user")
+    : accepted;
+  const userPreferences = callerIsProjectOwner
+    ? ownedPrefs
+        .filter(
+          (row: any) =>
+            row.projectId !== projectId &&
+            row.scope?.level === "user" &&
+            row.status === "accepted",
+        )
+        .map(publicPreference)
+    : [];
+
+  let legacyDesignState: LegacyDesignStateRow | null = null;
+  if (
+    tasteLayers.length === 0 &&
+    !tokenSets.some((row: any) => row.name === DEFAULT_TOKEN_SET)
+  ) {
+    const legacy = await ctx.db
+      .query("projectDesignState")
+      .withIndex("by_project", (q: any) => q.eq("projectId", projectId))
+      .unique();
+    if (legacy) {
+      legacyDesignState = {
+        tasteProfile: legacy.tasteProfile ?? null,
+        designTokens: legacy.designTokens ?? null,
+        tasteUpdatedAt: legacy.tasteUpdatedAt ?? null,
+        tokensUpdatedAt: legacy.tokensUpdatedAt ?? null,
+        updatedAt: legacy.updatedAt,
+      };
+    }
+  }
 
   let referenceAnalyses: Array<{
     assetHash: string;
@@ -269,7 +305,7 @@ const snapshot = queryTrio({}, async (ctx, access) => {
       .withIndex("by_owner_asset_version", (q: any) => q.eq("ownerId", access.ownerId))
       .take(50);
     let visibleAnalyses = ownerAnalyses;
-    if (access.callerIsProjectOwner !== true) {
+    if (!callerIsProjectOwner) {
       const projectAssets = await ctx.db
         .query("assets")
         .withIndex("by_project", (q: any) => q.eq("projectId", projectId))
@@ -309,6 +345,8 @@ const snapshot = queryTrio({}, async (ctx, access) => {
     })),
     brief: publicBrief(brief),
     preferences: visibleAccepted.map(publicPreference),
+    userPreferences,
+    legacyDesignState,
     ...(referenceAnalyses ? { referenceAnalyses } : {}),
   };
 });

@@ -474,7 +474,7 @@ export async function POST(req: NextRequest) {
         itemId: stage.anchorItemId ?? resolvedSketchId ?? undefined,
       });
 
-      await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
+      await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc).catch(() => undefined);
 
       return NextResponse.json({
         projectId,
@@ -629,7 +629,7 @@ export async function POST(req: NextRequest) {
       nodeId: resolvedNodeId,
     });
 
-    await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
+    await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc).catch(() => undefined);
 
     return NextResponse.json({
       projectId,

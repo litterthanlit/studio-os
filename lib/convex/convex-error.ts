@@ -96,3 +96,18 @@ export function isConvexErrorCode(err: unknown, ...codes: string[]): boolean {
 
   return codes.some((code) => code.length > 0 && message.includes(code));
 }
+
+/**
+ * Returns true only when Convex rejects a call because the target function is not
+ * yet deployed on the backend (pre-deploy skew). Always returns false for
+ * application-level `ConvexError` codes (`PROJECT_NOT_FOUND`, `PROJECT_FORBIDDEN`,
+ * `UNAUTHENTICATED`, `UNAUTHORIZED`, etc.).
+ */
+export function isMissingConvexFunctionError(err: unknown): boolean {
+  if (getConvexErrorCode(err)) return false;
+  const message = extractMessage(err);
+  if (!message) return false;
+  return /Could not find public function|FunctionNotFound|No function found|Cannot find function/i.test(
+    message,
+  );
+}

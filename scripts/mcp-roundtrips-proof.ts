@@ -1,0 +1,989 @@
+/**
+ * Proof — MCP & Claude Panel Convex round-trip elimination (P1 Inefficiency #2).
+ *
+ * Verifies with real Convex handlers (`FakeConvex`) + real route handlers:
+ *  1. Unforgeable WeakMap-bound in-process pre-auth propagation (`/api/mcp` -> `/api/agent/*`):
+ *     - PAT resolved ONCE per MCP request (never double-resolved inside `/api/agent/*`).
+ *     - Stricter route-specific rate limits (e.g. `agent-canvas` 120/hr) are PRESERVED.
+ *     - Duplicate identical-bucket rate limits (`agent-runs` 1200/hr covered by `mcp` 1200/hr) are skipped.
+ *     - External HTTP requests with forged headers CANNOT bypass auth (`401`).
+ *     - Credential mismatch or expired `expiresAt`/JWT `exp` invalidates pre-auth safely.
+ *     - `boundProjectId` & `verifiedProjectIds` enforce project scope while avoiding repeated ownership checks.
+ *  2. Lightweight `projects:assertProjectAccess` query + pre-deploy Convex skew fallback:
+ *     - Signed-in JWT callers hit `projects:assertProjectAccess` with ZERO `projects:loadCanvas` calls.
+ *     - Pre-deploy missing-function error falls back cleanly to `projects:loadCanvas`.
+ *     - Application-level `PROJECT_FORBIDDEN` / `PROJECT_NOT_FOUND` does NOT trigger `loadCanvas` fallback.
+ *  3. `rememberRevision` deduplication & `get_canvas_changes` exactness:
+ *     - Zero mutations when `doc.lastSnapshotRevision === revision` or `snapshotRevisions` includes `revision`.
+ *     - Exact snapshot created once on first read of an unsnapshotted designer revision; 0 redundant mutations
+ *       on repeated sequential or concurrent reads; `loadCanvasSnapshot` returns the exact revision.
+ *     - Zero redundant mutations after `agentSaveCanvas` (`unchanged: false`).
+ *     - Transient mutation failure or moved-on revision does NOT poison the cache.
+ *  4. `loadEffectiveAgentDesignState` collapses 3 overlapping Design Memory queries into 1:
+ *     - Deployed `getSnapshot` resolves tasteLayers + tokenSets + brief + project & cross-project userPreferences
+ *       in 1 Convex query (0 `designState:get*`, 0 `designMemory:listPreferences*`).
+ *     - Preserves `extractEffectiveReferenceHints` (Bug #20) and unmigrated 0.4 `projectDesignState` fallback.
+ *     - Pre-deploy Convex skew (snapshot without `userPreferences`/`legacyDesignState`) falls back cleanly
+ *       and produces identical effective taste, tokens, and directives.
+ *     - Non-owner viewer on shared/published project gets `userPreferences: []` (zero cross-project leak).
+ *
+ * Run: npm run proof:mcp-roundtrips
+ */
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { NextRequest } from "next/server";
+import { ConvexHttpClient } from "convex/browser";
+import { getFunctionName } from "convex/server";
+import type { Id } from "../convex/_generated/dataModel";
+import type { TasteProfile } from "../types/taste-profile";
+import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
+import { prepareCanvasDocumentSave } from "../lib/canvas/canvas-document";
+import {
+  createEmptyCanvas,
+  type ArtboardItem,
+  type CanvasItem,
+  type UnifiedCanvasState,
+} from "../lib/canvas/unified-canvas-state";
+import type { DesignNode } from "../lib/canvas/design-node";
+import type { DesignMemorySnapshot } from "../lib/design-memory/types";
+import { ANALYZER_VERSION } from "../lib/engine/types";
+import { hexToRgb, rgbToOklab } from "../lib/intent/measure/color";
+import { tasteTargets } from "../lib/taste-check/targets";
+import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex";
+
+installConvexAuthStub();
+
+const ORIGIN = "http://localhost:3000";
+process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof.convex.cloud";
+process.env.CONVEX_INTERNAL_API_SECRET = "proof-mcp-roundtrips-secret";
+process.env.STUDIO_OS_DEV_AUTH_BYPASS = "false";
+
+type ConvexCallRecord = {
+  kind: "query" | "mutation";
+  name: string;
+  args: Record<string, unknown>;
+};
+
+const callLog: ConvexCallRecord[] = [];
+let simulateMissingAssertProjectAccess = false;
+let simulatePreDeploySnapshot = false;
+const runIdAliases = new Map<string, string>();
+
+function resetCallLog() {
+  callLog.length = 0;
+}
+
+function countCalls(namePattern: string | RegExp): number {
+  return callLog.filter((entry) =>
+    typeof namePattern === "string"
+      ? entry.name === namePattern
+      : namePattern.test(entry.name),
+  ).length;
+}
+
+function installCountingConvexBridge(
+  db: FakeConvex,
+  modules: Record<string, Record<string, unknown>>,
+) {
+  const proto = ConvexHttpClient.prototype as any;
+  const makeCall = (kind: "query" | "mutation") =>
+    async function (this: any, ref: unknown, args: Record<string, unknown> = {}) {
+      const fullName = getFunctionName(ref as any);
+      callLog.push({ kind, name: fullName, args });
+      const [moduleName, fnName] = fullName.split(":");
+
+      if (moduleName === "providerSecurity") {
+        return { allowed: true, retryAfterMs: 0, remaining: 99 };
+      }
+      if (simulateMissingAssertProjectAccess && fullName === "projects:assertProjectAccess") {
+        throw new Error(
+          "[CONVEX Q(projects:assertProjectAccess)] Could not find public function for 'projects:assertProjectAccess'. Did you forget to run `npx convex dev` or `npx convex deploy`?",
+        );
+      }
+
+      const fn = modules[moduleName!]?.[fnName!];
+      if (!fn) {
+        throw new Error(`Could not find public function for '${fullName}'`);
+      }
+
+      const previous = db.identity;
+      const rawToken = this.__proofUser as string | null | undefined;
+      if (rawToken && rawToken.includes("|")) {
+        const [userId, sessionId] = rawToken.split("|");
+        db.as(userId || null, sessionId || "session");
+      } else {
+        db.as(rawToken ?? null);
+      }
+      try {
+        const effectiveArgs =
+          moduleName === "generationRuns" &&
+          typeof args.runId === "string" &&
+          runIdAliases.has(args.runId)
+            ? { ...args, runId: runIdAliases.get(args.runId)! }
+            : args;
+        const res = await db.run(fn, effectiveArgs);
+        if (
+          simulatePreDeploySnapshot &&
+          moduleName === "designMemory" &&
+          fnName?.startsWith("getSnapshot") &&
+          res &&
+          typeof res === "object"
+        ) {
+          const stripped = { ...(res as Record<string, unknown>) };
+          delete stripped.userPreferences;
+          delete stripped.legacyDesignState;
+          return stripped;
+        }
+        return res;
+      } finally {
+        db.identity = previous;
+      }
+    };
+
+  proto.query = makeCall("query");
+  proto.mutation = makeCall("mutation");
+  proto.setAuth = function (this: any, token: string) {
+    this.__proofUser = token;
+  };
+  proto.clearAuth = function (this: any) {
+    this.__proofUser = null;
+  };
+}
+
+function sampleCanvas(fontSize: number): UnifiedCanvasState {
+  const root: DesignNode = {
+    id: "root",
+    type: "frame",
+    name: "Landing",
+    style: { display: "flex", flexDirection: "column", width: 1440 },
+    children: [
+      {
+        id: "h1",
+        type: "text",
+        name: "Headline",
+        style: { fontSize, fontWeight: 600 },
+        content: { text: "Studio OS" },
+      },
+    ],
+  };
+  const ab: ArtboardItem = {
+    id: "ab-1",
+    kind: "artboard",
+    x: 0,
+    y: 0,
+    width: 1440,
+    height: 900,
+    zIndex: 1,
+    locked: false,
+    siteId: "site-1",
+    breakpoint: "desktop",
+    name: "Home",
+    pageTree: root,
+    compiledCode: "",
+  };
+  return { ...createEmptyCanvas(), items: [ab] };
+}
+
+function wireCanvas(state: UnifiedCanvasState) {
+  const prepared = prepareCanvasDocumentSave(state);
+  return {
+    state: encodeStoredCanvasState(prepared.state),
+    schemaVersion: prepared.schemaVersion,
+  };
+}
+
+const sampleTaste: TasteProfile = {
+  summary: "Minimal technical design with warm off-white surface and indigo accent.",
+  adjectives: ["minimal", "technical", "clear"],
+  archetypeMatch: "minimal-tech",
+  archetypeConfidence: 0.9,
+  layoutBias: {
+    density: "spacious",
+    rhythm: "uniform",
+    heroStyle: "contained",
+    sectionFlow: "stacked",
+    gridBehavior: "strict",
+    whitespaceIntent: "breathing",
+  },
+  typographyTraits: {
+    scale: "moderate",
+    headingTone: "editorial",
+    bodyTone: "technical",
+    contrast: "high",
+    casePreference: "mixed",
+    recommendedPairings: ["Georgia", "Arial"],
+  },
+  colorBehavior: {
+    mode: "light",
+    palette: "restrained",
+    accentStrategy: "single-pop",
+    saturation: "muted",
+    temperature: "neutral",
+    suggestedColors: {
+      background: "#FAFAF8",
+      surface: "#FFFFFF",
+      text: "#1A1A1A",
+      accent: "#4B57DB",
+    },
+  },
+  imageTreatment: {
+    style: "product",
+    sizing: "contained",
+    treatment: "raw",
+    cornerRadius: "subtle",
+    borders: false,
+    shadow: "none",
+    aspectPreference: "landscape",
+  },
+  ctaTone: {
+    style: "technical",
+    shape: "subtle-radius",
+    hierarchy: "primary-dominant",
+  },
+  avoid: [],
+  confidence: 0.9,
+  referenceCount: 2,
+  dominantReferenceType: "ui-screenshot",
+  warnings: [],
+};
+
+async function mcpToolCall(
+  mcpPost: (req: Request) => Promise<Response>,
+  token: string,
+  toolName: string,
+  args: Record<string, unknown>,
+) {
+  const req = new Request(`${ORIGIN}/api/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: toolName, arguments: args },
+    }),
+  });
+  const res = await mcpPost(req);
+  const json = await res.json();
+  return { status: res.status, json };
+}
+
+async function main() {
+  const projects = await import("../convex/projects");
+  const agentTokens = await import("../convex/agentTokens");
+  const oauth = await import("../convex/oauth");
+  const users = await import("../convex/users");
+  const embedSessions = await import("../convex/embedSessions");
+  const designMemory = await import("../convex/designMemory");
+  const designState = await import("../convex/designState");
+  const generationRuns = await import("../convex/generationRuns");
+
+  const db = new FakeConvex();
+  installCountingConvexBridge(db, {
+    projects,
+    agentTokens,
+    oauth,
+    users,
+    embedSessions,
+    designMemory,
+    designState,
+    generationRuns,
+  });
+
+  const alice = seedOwner(db, "alice");
+  const bob = seedOwner(db, "bob");
+  const aliceProjectId = alice.projectId as Id<"projects">;
+  db.as(alice.userId);
+  const aliceSecondProjectId = (await db.run(projects.upsertBySlug, {
+    slug: "alice-second",
+    name: "Alice Second",
+  })) as Id<"projects">;
+
+  await db.run(projects.saveCanvas, {
+    projectId: alice.projectId,
+    ...wireCanvas(sampleCanvas(56)),
+  });
+
+  const {
+    attachInProcessPreAuthContext,
+    authorizeAgentProjectAccess,
+    authorizeAgentRequest,
+    getInProcessPreAuthContext,
+  } = await import("../lib/agent/agent-api-auth");
+  const { dispatchStudioAgentRoute } = await import(
+    "../lib/agent/mcp-inprocess-dispatch"
+  );
+  const {
+    agentAssertProjectAccess,
+    agentLoadCanvas,
+    agentSaveCanvas,
+    rememberRevision,
+    resetRememberedRevisionsForTesting,
+  } = await import("../lib/agent/convex-agent-client");
+  const {
+    extractEffectiveReferenceHints,
+    loadEffectiveAgentDesignState,
+  } = await import("../lib/agent/effective-design-state");
+  const { POST: mcpPost } = await import("../app/api/mcp/route");
+  const { POST: canvasPost } = await import("../app/api/agent/canvas/route");
+
+  // Seed an unscoped PAT and a project-bound PAT for Alice via the real mutation
+  db.as(alice.userId);
+  const { token: pat } = await db.run(agentTokens.create, { name: "proof-pat" });
+  const { token: boundPat } = await db.run(agentTokens.create, {
+    name: "proof-bound-pat",
+    projectId: alice.projectId,
+  });
+
+  // ── 1. Unforgeable in-process pre-auth & rate-limit propagation ───────────
+  {
+    resetRememberedRevisionsForTesting();
+    resetCallLog();
+
+    // 1a. MCP get_canvas resolves PAT ONCE (never twice) and preserves stricter agent-canvas rate limit
+    const res = await mcpToolCall(mcpPost, pat, "get_canvas", {
+      projectId: alice.projectId,
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.result?.isError, undefined, JSON.stringify(res.json));
+    assert.equal(
+      countCalls("agentTokens:resolve"),
+      1,
+      "MCP -> in-process /api/agent/canvas must resolve PAT only ONCE (not twice)",
+    );
+    const rateLimitNamespaces = callLog
+      .filter((c) => c.name === "providerSecurity:consumeServerRoute")
+      .map((c) => c.args.namespace);
+    assert.ok(rateLimitNamespaces.includes("mcp"), "outer mcp rate limit ran");
+    assert.ok(
+      rateLimitNamespaces.includes("agent-canvas"),
+      "stricter route-specific agent-canvas (120/hr) rate limit must be preserved",
+    );
+    assert.equal(
+      countCalls(/^projects:ensureCanvasSnapshot/),
+      0,
+      "revision 1 already snapshotted in doc metadata -> 0 ensureCanvasSnapshot mutations",
+    );
+
+    // 1b. MCP get_run (/api/agent/runs/[id], 1200/hr) resolves PAT ONCE AND skips duplicate 1200/hr rate limit
+    db.as(alice.userId);
+    const realRunId = await db.run(generationRuns.create, {
+      projectId: alice.projectId,
+      kind: "screen",
+      input: { prompt: "Hero" },
+      inputHash: "h-proof",
+      stepKeys: ["brief"],
+    });
+    const externalRunId = "run_proof_001";
+    runIdAliases.set(externalRunId, String(realRunId));
+    resetCallLog();
+    const runRes = await mcpToolCall(mcpPost, pat, "get_run", { runId: externalRunId });
+    assert.equal(runRes.status, 200);
+    assert.equal(runRes.json.result?.isError, undefined, JSON.stringify(runRes.json));
+    assert.equal(countCalls("agentTokens:resolve"), 1, "get_run resolves PAT only ONCE");
+    const runRateNamespaces = callLog
+      .filter((c) => c.name === "providerSecurity:consumeServerRoute")
+      .map((c) => c.args.namespace);
+    assert.deepEqual(
+      runRateNamespaces,
+      ["mcp"],
+      "agent-runs (1200/hr) covered by outer mcp (1200/hr) -> no duplicate rate-limit mutation",
+    );
+
+    // 1c. External HTTP request with forged headers CANNOT bypass auth
+    resetCallLog();
+    const forgedReq = new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-studio-os-preauth": "true",
+        "x-studio-os-verified-user": alice.userId,
+        "x-forwarded-user": alice.userId,
+      },
+      body: JSON.stringify({ action: "get", projectId: alice.projectId }),
+    });
+    const forgedRes = await canvasPost(forgedReq);
+    assert.equal(forgedRes.status, 401, "forged headers without valid Bearer token must return 401");
+
+    const forgedBadBearer = new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer sos_pat_forged_invalid_token",
+        "x-studio-os-preauth": "1",
+      },
+      body: JSON.stringify({ action: "get", projectId: alice.projectId }),
+    });
+    const forgedBadRes = await canvasPost(forgedBadBearer);
+    assert.equal(forgedBadRes.status, 401, "invalid PAT with forged headers must return 401");
+
+    // 1d. Credential mismatch & expired pre-auth are rejected by getInProcessPreAuthContext
+    const expiredReq = new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${pat}` },
+    });
+    attachInProcessPreAuthContext(expiredReq, {
+      auth: {
+        ok: true,
+        userId: alice.userId,
+        actingUserId: alice.userId,
+        devBypass: false,
+        bearerToken: pat,
+        serviceSecret: process.env.CONVEX_INTERNAL_API_SECRET,
+        expiresAt: Date.now() - 1000,
+      },
+    });
+    assert.equal(
+      getInProcessPreAuthContext(expiredReq),
+      null,
+      "expired OAuth/pre-auth context must not be reused",
+    );
+
+    // Expired JWT exp claim rejected
+    const expiredJwtPayload = Buffer.from(
+      JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 }),
+    ).toString("base64url");
+    const expiredJwt = `eyJhbGciOiJSUzI1NiJ9.${expiredJwtPayload}.sig`;
+    const expiredJwtReq = new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${expiredJwt}` },
+    });
+    attachInProcessPreAuthContext(expiredJwtReq, {
+      auth: {
+        ok: true,
+        userId: alice.userId,
+        actingUserId: alice.userId,
+        devBypass: false,
+        bearerToken: expiredJwt,
+      },
+    });
+    assert.equal(
+      getInProcessPreAuthContext(expiredJwtReq),
+      null,
+      "expired JWT exp claim must invalidate cached pre-auth",
+    );
+
+    // Mismatched bearer token rejected
+    const mismatchedReq = new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+      method: "POST",
+      headers: { Authorization: "Bearer different-token" },
+    });
+    attachInProcessPreAuthContext(mismatchedReq, {
+      auth: {
+        ok: true,
+        userId: alice.userId,
+        actingUserId: alice.userId,
+        devBypass: false,
+        bearerToken: pat,
+        serviceSecret: process.env.CONVEX_INTERNAL_API_SECRET,
+      },
+    });
+    assert.equal(
+      getInProcessPreAuthContext(mismatchedReq),
+      null,
+      "mismatched Authorization header must invalidate cached pre-auth",
+    );
+
+    // 1e. boundProjectId & verifiedProjectIds enforcement across in-process dispatch
+    resetCallLog();
+    const crossBoundRes = await mcpToolCall(mcpPost, boundPat, "get_canvas", {
+      projectId: aliceSecondProjectId,
+    });
+    assert.equal(crossBoundRes.status, 200);
+    assert.equal(
+      crossBoundRes.json.result?.isError,
+      true,
+      "project-bound PAT must still reject another project via in-process dispatch",
+    );
+    assert.match(
+      JSON.stringify(crossBoundRes.json.result),
+      /scoped to a different project/i,
+    );
+
+    // verifiedProjectIds skips redundant ownership check ONLY for already-verified projectId
+    const sharedCtx = {
+      auth: {
+        ok: true as const,
+        userId: alice.userId,
+        actingUserId: alice.userId,
+        devBypass: false,
+        bearerToken: pat,
+        serviceSecret: process.env.CONVEX_INTERNAL_API_SECRET,
+      },
+      verifiedProjectIds: new Set<string>([alice.projectId]),
+    };
+    resetCallLog();
+    const resVerified = await dispatchStudioAgentRoute(
+      ORIGIN,
+      "/api/agent/canvas",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${pat}`,
+        },
+        body: JSON.stringify({ action: "get", projectId: alice.projectId }),
+      },
+      undefined,
+      sharedCtx,
+    );
+    assert.equal(resVerified.status, 200);
+    assert.equal(countCalls("agentTokens:resolve"), 0, "in-process pre-auth skips PAT resolve");
+    assert.equal(
+      countCalls("projects:assertProjectAccessForUserAgent"),
+      0,
+      "pre-verified projectId skips redundant ownership query",
+    );
+
+    // Different projectId (Bob's project) MUST still check ownership and reject with 403!
+    resetCallLog();
+    const resOther = await dispatchStudioAgentRoute(
+      ORIGIN,
+      "/api/agent/canvas",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${pat}`,
+        },
+        body: JSON.stringify({ action: "get", projectId: bob.projectId }),
+      },
+      undefined,
+      sharedCtx,
+    );
+    assert.equal(resOther.status, 403, "unverified other-owner project MUST still return 403");
+    assert.equal(
+      countCalls("projects:assertProjectAccessForUserAgent"),
+      1,
+      "unverified projectId runs live ownership check",
+    );
+    assert.equal(
+      sharedCtx.verifiedProjectIds.has(bob.projectId),
+      false,
+      "denied projectId is never added to verifiedProjectIds",
+    );
+    console.log(
+      "[proof:mcp-roundtrips] 1. unforgeable WeakMap pre-auth, rate-limit preservation & project scope verified",
+    );
+  }
+
+  // ── 2. Lightweight projects:assertProjectAccess + pre-deploy skew fallback ─
+  {
+    const jwtReq = new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${alice.userId}` },
+    });
+
+    // 2a. Deployed Convex uses assertProjectAccess (0 loadCanvas calls!)
+    resetCallLog();
+    const jwtPreAuth = await authorizeAgentRequest(jwtReq);
+    assert.equal(jwtPreAuth.ok, true);
+    const jwtAccess = await authorizeAgentProjectAccess(jwtReq, alice.projectId, jwtPreAuth);
+    assert.equal(jwtAccess.ok, true);
+    assert.equal(
+      countCalls("projects:assertProjectAccess"),
+      1,
+      "JWT project access uses lightweight projects:assertProjectAccess",
+    );
+    assert.equal(
+      countCalls("projects:loadCanvas"),
+      0,
+      "JWT project access must NOT download full projects:loadCanvas payload",
+    );
+
+    resetCallLog();
+    await agentAssertProjectAccess({ bearerToken: alice.userId }, aliceProjectId);
+    assert.equal(countCalls("projects:assertProjectAccess"), 1);
+    assert.equal(countCalls("projects:loadCanvas"), 0);
+
+    // 2b. Application-level PROJECT_FORBIDDEN must NOT fall back to loadCanvas
+    resetCallLog();
+    const deniedAccess = await authorizeAgentProjectAccess(jwtReq, bob.projectId, jwtPreAuth);
+    assert.equal(deniedAccess.ok, false);
+    if (!deniedAccess.ok) assert.equal(deniedAccess.status, 403);
+    assert.equal(countCalls("projects:assertProjectAccess"), 1);
+    assert.equal(
+      countCalls("projects:loadCanvas"),
+      0,
+      "PROJECT_FORBIDDEN must NOT trigger loadCanvas fallback",
+    );
+
+    // 2c. Pre-deploy Convex skew (missing projects:assertProjectAccess) falls back cleanly to loadCanvas
+    simulateMissingAssertProjectAccess = true;
+    try {
+      resetCallLog();
+      const skewAccess = await authorizeAgentProjectAccess(jwtReq, alice.projectId, jwtPreAuth);
+      assert.equal(skewAccess.ok, true, "pre-deploy skew falls back cleanly to loadCanvas");
+      assert.equal(countCalls("projects:assertProjectAccess"), 1);
+      assert.equal(countCalls("projects:loadCanvas"), 1);
+
+      resetCallLog();
+      await agentAssertProjectAccess({ bearerToken: alice.userId }, aliceProjectId);
+      assert.equal(countCalls("projects:assertProjectAccess"), 1);
+      assert.equal(countCalls("projects:loadCanvas"), 1);
+
+      // Still denies Bob's project under skew fallback
+      resetCallLog();
+      const skewDenied = await authorizeAgentProjectAccess(jwtReq, bob.projectId, jwtPreAuth);
+      assert.equal(skewDenied.ok, false);
+      if (!skewDenied.ok) assert.equal(skewDenied.status, 403);
+    } finally {
+      simulateMissingAssertProjectAccess = false;
+    }
+    console.log(
+      "[proof:mcp-roundtrips] 2. lightweight projects:assertProjectAccess & pre-deploy skew fallback verified",
+    );
+  }
+
+  // ── 3. rememberRevision deduplication & get_canvas_changes exactness ──────
+  {
+    resetRememberedRevisionsForTesting();
+    const userAgentAuth = {
+      actingUserId: alice.userId,
+      serviceSecret: process.env.CONVEX_INTERNAL_API_SECRET!,
+    };
+
+    // 3a. Revision 1 already has lastSnapshotRevision === 1 -> 0 ensureCanvasSnapshot mutations
+    resetCallLog();
+    const doc1 = await agentLoadCanvas(userAgentAuth, aliceProjectId);
+    assert.equal(doc1?.revision, 1);
+    await rememberRevision(userAgentAuth, aliceProjectId, doc1?.revision, doc1);
+    assert.equal(
+      countCalls("projects:ensureCanvasSnapshotForUserAgent"),
+      0,
+      "revision already in doc.lastSnapshotRevision issues 0 mutations",
+    );
+
+    // 3b. Designer edit -> revision 2 (no snapshot yet: lastSnapshotRevision is still 1)
+    db.as(alice.userId);
+    const designerSave = await db.run(projects.saveCanvas, {
+      projectId: alice.projectId,
+      ...wireCanvas(sampleCanvas(64)),
+      expectedRevision: 1,
+    });
+    assert.equal(designerSave.revision, 2);
+
+    resetCallLog();
+    const doc2 = await agentLoadCanvas(userAgentAuth, aliceProjectId);
+    assert.equal(doc2?.revision, 2);
+    assert.equal(doc2?.lastSnapshotRevision, 1);
+
+    // Concurrent + sequential reads at revision 2 -> EXACTLY 1 ensureCanvasSnapshot mutation
+    await Promise.all([
+      rememberRevision(userAgentAuth, aliceProjectId, doc2?.revision, doc2),
+      rememberRevision(userAgentAuth, aliceProjectId, doc2?.revision, doc2),
+      rememberRevision(userAgentAuth, aliceProjectId, doc2?.revision, doc2),
+    ]);
+    await rememberRevision(userAgentAuth, aliceProjectId, doc2?.revision, doc2);
+    await rememberRevision(userAgentAuth, aliceProjectId, doc2?.revision);
+    assert.equal(
+      countCalls("projects:ensureCanvasSnapshotForUserAgent"),
+      1,
+      "concurrent + repeated reads at unsnapshotted rev 2 issue only 1 ensureCanvasSnapshot mutation",
+    );
+
+    // Exact snapshot for revision 2 exists in canvasSnapshots for get_canvas_changes!
+    const snap2 = await db.run(projects.loadCanvasSnapshotForUserAgent, {
+      projectId: alice.projectId,
+      revision: 2,
+      actingUserId: alice.userId,
+      serviceSecret: process.env.CONVEX_INTERNAL_API_SECRET!,
+    });
+    assert.equal(
+      snap2?.revision,
+      2,
+      "exact snapshot at revision 2 exists for get_canvas_changes(sinceRevision: 2)",
+    );
+
+    // 3c. Agent write -> revision 3 (always snapshotted by persistCanvasState) -> 0 rememberRevision mutations
+    resetCallLog();
+    const agentSave = await agentSaveCanvas(userAgentAuth, {
+      projectId: aliceProjectId,
+      state: prepareCanvasDocumentSave(sampleCanvas(72)).state,
+      expectedRevision: 2,
+      schemaVersion: 4,
+    });
+    assert.equal(agentSave.revision, 3);
+    assert.equal(agentSave.unchanged, false);
+    await rememberRevision(userAgentAuth, aliceProjectId, agentSave.revision);
+    assert.equal(
+      countCalls("projects:ensureCanvasSnapshotForUserAgent"),
+      0,
+      "agentSaveCanvas (!unchanged) marks revision recorded -> 0 ensureCanvasSnapshot mutations",
+    );
+
+    // 3d. Transient failure or moved-on revision does NOT poison the cache
+    resetRememberedRevisionsForTesting();
+    let ensureAttempts = 0;
+    const flakyEnsure = async () => {
+      ensureAttempts += 1;
+      if (ensureAttempts === 1) throw new Error("transient network error");
+      if (ensureAttempts === 2) return { revision: 99, created: false }; // moved-on
+      return { revision: 50, created: true };
+    };
+    await rememberRevision(userAgentAuth, aliceProjectId, 50, null, flakyEnsure);
+    assert.equal(ensureAttempts, 1);
+    await rememberRevision(userAgentAuth, aliceProjectId, 50, null, flakyEnsure);
+    assert.equal(ensureAttempts, 2, "failed attempt was NOT cached");
+    await rememberRevision(userAgentAuth, aliceProjectId, 50, null, flakyEnsure);
+    assert.equal(ensureAttempts, 3, "moved-on revision was NOT cached as recorded");
+    await rememberRevision(userAgentAuth, aliceProjectId, 50, null, flakyEnsure);
+    assert.equal(ensureAttempts, 3, "confirmed revision IS cached on subsequent reads");
+    console.log(
+      "[proof:mcp-roundtrips] 3. rememberRevision metadata/cache/in-flight dedupe & get_canvas_changes exactness verified",
+    );
+  }
+
+  // ── 4. loadEffectiveAgentDesignState collapses 3 Design Memory queries -> 1 ─
+  {
+    const userAgentAuth = {
+      actingUserId: alice.userId,
+      serviceSecret: process.env.CONVEX_INTERNAL_API_SECRET!,
+    };
+
+    db.as(alice.userId);
+    // Save taste profile + tokens via designState.save (writes tasteLayers + default tokenSet)
+    await db.run(designState.save, {
+      projectId: alice.projectId,
+      tasteProfile: sampleTaste,
+      designTokens: {
+        colors: { background: "#FAFAF8", surface: "#FFFFFF", text: "#1A1A1A", accent: "#4B57DB" },
+        typography: { headingFont: "Georgia", bodyFont: "Arial" },
+      },
+    });
+
+    // Save a project-scoped preference on project 1 AND a cross-project user-scoped preference on project 2
+    const p1 = await db.run(designMemory.proposePreference, {
+      projectId: alice.projectId,
+      dimension: "radius",
+      rule: "Use crisp 4px corners",
+      value: 4,
+      scope: { level: "project", targetId: alice.projectId },
+      eventIds: ["e1"],
+      confidence: 0.9,
+      origin: "human-edit",
+    });
+    await db.run(designMemory.setPreferenceStatus, {
+      projectId: alice.projectId,
+      preferenceId: p1.preferenceId,
+      status: "accepted",
+    });
+
+    const pUserOther = await db.run(designMemory.proposePreference, {
+      projectId: aliceSecondProjectId,
+      dimension: "density",
+      rule: "Prefer airy spacing across all projects",
+      value: "spacious",
+      scope: { level: "user" },
+      eventIds: ["e2"],
+      confidence: 0.95,
+      origin: "human-edit",
+    });
+    await db.run(designMemory.setPreferenceStatus, {
+      projectId: aliceSecondProjectId,
+      preferenceId: pUserOther.preferenceId,
+      status: "accepted",
+    });
+
+    // Save a legacy brief (no .directives) + cached referenceAnalysis to verify PR #150 Bug #20 hints parity
+    const makeSwatch = (hex: string, area: number, role: "background" | "text" | "accent") => ({
+      hex,
+      oklab: rgbToOklab(...hexToRgb(hex)),
+      area,
+      role,
+    });
+    const refUrl = "https://cdn.example.com/ref-warm-accent.png";
+    const refHash = createHash("sha256").update(refUrl).digest("hex");
+    await db.run(designMemory.saveReferenceAnalysis, {
+      projectId: alice.projectId,
+      assetHash: refHash,
+      analyzerVersion: ANALYZER_VERSION,
+      measured: {
+        palette: {
+          swatches: [
+            makeSwatch("#F6F1E7", 0.62, "background"),
+            makeSwatch("#161614", 0.24, "text"),
+            makeSwatch("#C84B31", 0.14, "accent"),
+          ],
+          sampleCount: 9216,
+          confidence: 0.92,
+        },
+      },
+      perceived: {
+        assetId: refHash,
+        composition: { referenceType: "editorial", density: "sparse" },
+        qualities: [],
+        mode: "light",
+        confidence: 0.92,
+      },
+      confidence: 0.92,
+    });
+    await db.run(designMemory.saveBrief, {
+      projectId: alice.projectId,
+      brief: {
+        goal: "Warm editorial landing page",
+        outputType: "marketing-site",
+        outputTypeConfidence: 0.9,
+        references: [
+          {
+            assetId: "ref-item-1",
+            weight: "primary",
+            roles: ["color"],
+            roleSource: "explicit",
+          },
+        ],
+        constraints: [],
+        conflicts: [],
+        questions: [],
+      },
+    });
+
+    const canvasItems: CanvasItem[] = [
+      {
+        id: "ref-item-1",
+        kind: "reference",
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 300,
+        zIndex: 1,
+        locked: false,
+        imageUrl: refUrl,
+      },
+    ];
+    const refHints = extractEffectiveReferenceHints(canvasItems);
+
+    // 4a. Deployed snapshot -> EXACTLY 1 Convex query!
+    resetCallLog();
+    const collapsed = await loadEffectiveAgentDesignState({
+      auth: userAgentAuth,
+      projectId: alice.projectId,
+      references: refHints,
+    });
+    assert.equal(
+      callLog.length,
+      1,
+      `expected exactly 1 Convex query, got ${callLog.length}: ${callLog.map((c) => c.name).join(", ")}`,
+    );
+    assert.equal(callLog[0]?.name, "designMemory:getSnapshotForUserAgent");
+    assert.equal(countCalls(/^designState:/), 0, "0 designState.get queries");
+    assert.equal(countCalls(/^designMemory:listPreferences/), 0, "0 listPreferences queries");
+
+    const collapsedTargets = tasteTargets(collapsed.effectiveTaste!, {
+      layered: collapsed.layeredTaste,
+    }).targets;
+    assert.ok(
+      collapsedTargets.palette.includes("#c84b31"),
+      "Bug #20 extractEffectiveReferenceHints measured accent #c84b31 preserved",
+    );
+    assert.ok(
+      collapsed.layeredTaste?.learned.some((entry) => entry.id === p1.preferenceId),
+      "project-scoped accepted preference applied",
+    );
+    assert.ok(
+      collapsed.layeredTaste?.learned.some((entry) => entry.id === pUserOther.preferenceId),
+      "cross-project user-scoped accepted preference applied from getSnapshot.userPreferences",
+    );
+
+    // 4b. Pre-deploy Convex skew (old getSnapshot without userPreferences/legacyDesignState)
+    simulatePreDeploySnapshot = true;
+    try {
+      resetCallLog();
+      const skewResult = await loadEffectiveAgentDesignState({
+        auth: userAgentAuth,
+        projectId: alice.projectId,
+        references: refHints,
+      });
+      assert.equal(
+        countCalls("designMemory:getSnapshotForUserAgent"),
+        1,
+        "calls getSnapshot",
+      );
+      assert.equal(
+        countCalls("designState:getForUserAgent"),
+        0,
+        "derives design state from snapshot.tasteLayers/tokenSets even BEFORE Convex deploy",
+      );
+      assert.equal(
+        countCalls("designMemory:listPreferencesForUserAgent"),
+        1,
+        "falls back to listPreferences for userPreferences when pre-deploy snapshot omits userPreferences",
+      );
+      assert.deepEqual(
+        skewResult.effectiveTaste,
+        collapsed.effectiveTaste,
+        "pre-deploy skew produces identical effectiveTaste",
+      );
+      assert.deepEqual(
+        skewResult.effectiveTokens,
+        collapsed.effectiveTokens,
+        "pre-deploy skew produces identical effectiveTokens",
+      );
+      assert.deepEqual(
+        skewResult.layeredTaste,
+        collapsed.layeredTaste,
+        "pre-deploy skew produces identical layeredTaste",
+      );
+    } finally {
+      simulatePreDeploySnapshot = false;
+    }
+
+    // 4c. Unmigrated 0.4 projectDesignState row resolved in 1 query via snapshot.legacyDesignState
+    const carol = seedOwner(db, "carol");
+    db.insertRaw("projectDesignState", {
+      ownerId: carol.userId,
+      projectId: carol.projectId,
+      tasteProfile: sampleTaste,
+      designTokens: {
+        colors: { background: "#FAFAF8", surface: "#FFFFFF", text: "#1A1A1A", accent: "#4B57DB" },
+        typography: { headingFont: "Georgia", bodyFont: "Arial" },
+      },
+      tasteUpdatedAt: 100,
+      tokensUpdatedAt: 100,
+      createdAt: 100,
+      updatedAt: 100,
+    });
+    resetCallLog();
+    const legacyEffective = await loadEffectiveAgentDesignState({
+      auth: {
+        actingUserId: carol.userId,
+        serviceSecret: process.env.CONVEX_INTERNAL_API_SECRET!,
+      },
+      projectId: carol.projectId,
+    });
+    assert.equal(callLog.length, 1, "unmigrated 0.4 row resolves in 1 getSnapshot query");
+    assert.equal(legacyEffective.design.source.tasteProfile, "project");
+    assert.equal(legacyEffective.effectiveTaste?.summary, sampleTaste.summary);
+
+    // 4d. Non-owner viewer on shared project gets userPreferences: [] (zero cross-project leak!)
+    await db.ctx().db.patch(alice.projectId, { visibility: "shared" });
+    db.as(bob.userId);
+    const bobSnap = (await db.run(designMemory.getSnapshot, {
+      projectId: alice.projectId,
+    })) as DesignMemorySnapshot;
+    assert.deepEqual(
+      bobSnap.userPreferences,
+      [],
+      "non-owner getSnapshot must never leak owner's cross-project userPreferences",
+    );
+    assert.ok(
+      !bobSnap.preferences.some((p) => p.scope?.level === "user"),
+      "non-owner getSnapshot must never leak user-scoped preferences",
+    );
+    console.log(
+      "[proof:mcp-roundtrips] 4. Design Memory 3->1 query collapse, Bug #20 parity, pre-deploy skew & isolation verified",
+    );
+  }
+
+  console.log("proof:mcp-roundtrips passed (4/4)");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

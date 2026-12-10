@@ -122,7 +122,7 @@ export async function POST(req: NextRequest) {
       projectId: projectSlug ?? projectId,
     });
 
-    await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
+    await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc).catch(() => undefined);
 
     return NextResponse.json({
       projectId,

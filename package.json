@@ -138,6 +138,7 @@
     "proof:embed-auth": "npx tsx scripts/embed-auth-proof.ts",
     "proof:embed-canvas": "npx tsx scripts/embed-canvas-proof.ts",
     "proof:mcp-apps-canvas": "npx tsx scripts/mcp-apps-canvas-proof.ts",
+    "proof:mcp-roundtrips": "npx tsx scripts/mcp-roundtrips-proof.ts",
     "proof:ide-extension": "npx tsx scripts/ide-extension-proof.ts",
     "proof:connect-repo": "npx tsx scripts/connect-repo-proof.ts",
     "proof:onboarding": "npx tsx scripts/onboarding-proof.ts",

@@ -5,6 +5,7 @@ import {
   authorizeAgentBearerToken,
   authorizeAgentProjectAccess,
   authorizeAgentRequest,
+  getInProcessPreAuthContext,
 } from "@/lib/agent/agent-api-auth";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { getConvexErrorCode, isConvexErrorCode } from "@/lib/convex/convex-error";
@@ -25,11 +26,14 @@ import { canonicalOriginFromRequest } from "@/lib/security/origin";
  * `/embed/canvas` URL (with zero ticket material in the URL) for IDE / MCP App hosts.
  */
 export async function POST(req: NextRequest) {
+  const inProcessPreAuth = getInProcessPreAuthContext(req);
   const authHeader = req.headers.get("authorization");
   const bearerToken = authHeader?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
-  const preAuth = bearerToken
-    ? await authorizeAgentBearerToken(bearerToken)
-    : await authorizeAgentRequest(req);
+  const preAuth =
+    inProcessPreAuth?.auth ??
+    (bearerToken
+      ? await authorizeAgentBearerToken(bearerToken)
+      : await authorizeAgentRequest(req));
   if (!preAuth.ok) {
     return NextResponse.json({ error: preAuth.error }, { status: preAuth.status });
   }

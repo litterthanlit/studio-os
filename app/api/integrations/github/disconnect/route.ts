@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+    const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
     if (guarded.userId && serviceSecret) {
       const result = await client.mutation(api.githubRepos.disconnectGithubForServer, {
         serviceSecret,

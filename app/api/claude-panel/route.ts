@@ -245,7 +245,10 @@ export async function POST(req: NextRequest) {
     const origin = originFromRequest(req);
     const authHeader = req.headers.get("authorization");
     const dispatch = createInProcessMcpDispatch(origin, req, {
-      auth: projectAuth,
+      auth: {
+        ...projectAuth,
+        boundProjectId: projectId,
+      },
       verifiedProjectIds: new Set([projectId]),
     });
 

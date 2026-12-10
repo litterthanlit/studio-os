@@ -83,6 +83,62 @@ async function proof1ServiceSecretAndAgentGate() {
   assert.throws(() => assertServiceSecret(SECRET.slice(0, -1)), /FORBIDDEN/);
   assert.throws(() => assertServiceSecret(`${SECRET}x`), /FORBIDDEN/);
 
+  // Bug #24: CONVEX_INTERNAL_API_SECRET is consistently trimmed and empty-after-trim is rejected.
+  {
+    const { getConvexInternalApiSecret } = await import("../lib/convex/server");
+    const { readdirSync, statSync } = await import("node:fs");
+    const prevSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+    try {
+      process.env.CONVEX_INTERNAL_API_SECRET = `  ${SECRET}\n`;
+      assertServiceSecret(SECRET);
+      assert.equal(getConvexInternalApiSecret(), SECRET, "getConvexInternalApiSecret trims trailing newline");
+      assert.throws(() => assertServiceSecret(`  ${SECRET}\n`), /FORBIDDEN/);
+
+      process.env.CONVEX_INTERNAL_API_SECRET = "   \n\t  ";
+      assert.equal(getConvexInternalApiSecret(), null, "whitespace-only secret treated as unconfigured");
+      assert.throws(() => assertServiceSecret(""), /FORBIDDEN/);
+      assert.throws(() => assertServiceSecret("   \n\t  "), /FORBIDDEN/);
+    } finally {
+      if (prevSecret === undefined) delete process.env.CONVEX_INTERNAL_API_SECRET;
+      else process.env.CONVEX_INTERNAL_API_SECRET = prevSecret;
+    }
+
+    const collectTsFiles = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of readdirSync(dir)) {
+        if (entry === "node_modules" || entry === ".next" || entry === "_generated") continue;
+        const full = join(dir, entry);
+        const st = statSync(full);
+        if (st.isDirectory()) out.push(...collectTsFiles(full));
+        else if (/\.(ts|tsx)$/.test(entry)) out.push(full);
+      }
+      return out;
+    };
+    const untrimmed: string[] = [];
+    for (const dir of ["app", "lib", "convex"]) {
+      for (const file of collectTsFiles(join(root, dir))) {
+        const src = readFileSync(file, "utf8");
+        const lines = src.split(/\r?\n/);
+        for (let i = 0; i < lines.length; i += 1) {
+          const line = lines[i]!;
+          if (/^\s*(\/\/|\*)/.test(line)) continue;
+          if (
+            line.includes("process.env.CONVEX_INTERNAL_API_SECRET") &&
+            !line.includes("CONVEX_INTERNAL_API_SECRET?.trim()") &&
+            !line.includes("CONVEX_INTERNAL_API_SECRET.trim()")
+          ) {
+            untrimmed.push(`${file.slice(root.length + 1)}:${i + 1}`);
+          }
+        }
+      }
+    }
+    assert.deepEqual(
+      untrimmed,
+      [],
+      `All runtime readers of CONVEX_INTERNAL_API_SECRET must call .trim(); untrimmed: ${untrimmed.join(", ")}`,
+    );
+  }
+
   // ALLOW_SERVICE_AGENT_ACCESS gate on userless *ForAgent vs *ForUserAgent / server mutations
   const db = new FakeConvex();
   const alice = seedOwner(db, "alice");

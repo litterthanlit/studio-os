@@ -640,16 +640,43 @@ async function proveCodexAuditFixes() {
     assert.equal(sameProject.isError, false, "open-project call succeeds");
     assert.equal(dispatched.length, 1);
 
+    // 1b. [Bug #22] get_run cannot bypass lockedProjectId: injects locked projectId on query & body and rejects mismatched projectId.
+    const crossRunExplicit = await studio.call("get_run", {
+      runId: "run_other_proj",
+      projectId: "proj-other",
+    });
+    assert.equal(crossRunExplicit.isError, true, "get_run with mismatched projectId must be rejected");
+    assert.equal(dispatched.length, 1, "cross-project get_run must never reach dispatch");
+
+    const lockedRun = await studio.call("get_run", { runId: "run_same_proj" });
+    assert.equal(lockedRun.isError, false, "get_run without explicit projectId dispatches with lockedProjectId");
+    assert.equal(dispatched.length, 2);
+    assert.equal(
+      dispatched[1]?.path,
+      "/api/agent/runs/run_same_proj?projectId=proj-open",
+      "get_run always attaches lockedProjectId as query param",
+    );
+    assert.deepEqual(
+      JSON.parse(dispatched[1]?.body ?? "{}"),
+      { projectId: "proj-open" },
+      "get_run always attaches lockedProjectId in request body",
+    );
+
+    // 1c. open_canvas with repo arg cannot escape lockedProjectId via /api/agent/projects.
+    const crossRepoOpen = await studio.call("open_canvas", { repo: "victim/other-repo" });
+    assert.equal(crossRepoOpen.isError, true, "open_canvas({ repo }) cannot bypass lockedProjectId");
+    assert.equal(dispatched.length, 2, "blocked /api/agent/projects call never reaches baseDispatch");
+
     // 3. [P2] Abort signal reaches dispatch and pre-aborted calls never dispatch.
     const abortController = new AbortController();
     const okWithSignal = await studio.call("get_canvas", {}, abortController.signal);
     assert.equal(okWithSignal.isError, false);
-    assert.equal(dispatched[1]?.signal, abortController.signal, "dispatch receives caller AbortSignal");
+    assert.equal(dispatched[2]?.signal, abortController.signal, "dispatch receives caller AbortSignal");
 
     abortController.abort();
     const afterAbort = await studio.call("get_canvas", {}, abortController.signal);
     assert.equal(afterAbort.isError, true, "aborted call returns error immediately");
-    assert.equal(dispatched.length, 2, "aborted call never dispatches");
+    assert.equal(dispatched.length, 3, "aborted call never dispatches");
   } finally {
     await studio.close();
   }

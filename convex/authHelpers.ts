@@ -193,7 +193,7 @@ export function assertServiceSecret(
   value: string,
   options?: { userlessAgent?: boolean }
 ): void {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
+  const expected = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
   if (!expected || typeof value !== "string" || !constantTimeEqual(value, expected)) {
     throw new ConvexError({ code: "FORBIDDEN" });
   }

@@ -213,6 +213,12 @@ function testMcpAndApiSurface() {
   assert.match(registry, /"get_code"/);
   const route = read("app/api/agent/canvas/route.ts");
   assert.match(route, /action === "get_code"/);
+  const getCodeSection = route.slice(
+    route.indexOf('action === "get_code"'),
+    route.indexOf('action === "write"'),
+  );
+  assert.match(getCodeSection, /viewMode/, "get_code response preserves viewMode");
+  assert.match(getCodeSection, /previewUrl/, "get_code response preserves previewUrl");
   const ops = read("lib/agent/canvas-agent-ops.ts");
   assert.match(ops, /type: "add_code_item"/);
   assert.match(ops, /type: "patch_code"/);

@@ -93,15 +93,26 @@ function buildLockedDispatch(
       return cancelledResponse();
     }
 
+    let nextPath = path;
+    let nextBody = init.body;
+
     if (lockedProjectId) {
-      const pathname = path.split("?")[0] ?? path;
+      const parsedUrl = new URL(path, "http://studio.local");
+      const pathname = parsedUrl.pathname;
       if (pathname === "/api/agent/projects") {
         return forbiddenProjectResponse();
       }
+      const queryProjectId = parsedUrl.searchParams.get("projectId");
+      if (queryProjectId !== null && queryProjectId.trim() !== lockedProjectId) {
+        return forbiddenProjectResponse();
+      }
+
+      let parsedBody: Record<string, unknown> | null = null;
       if (typeof init.body === "string" && init.body.trim().length > 0) {
         try {
           const parsed: unknown = JSON.parse(init.body);
           if (isPlainObject(parsed)) {
+            parsedBody = parsed;
             const rawProjectId = parsed.projectId;
             if (
               rawProjectId !== undefined &&
@@ -115,9 +126,24 @@ function buildLockedDispatch(
           // Non-JSON payload; pass through to route validation
         }
       }
+
+      if (pathname.startsWith("/api/agent/runs/")) {
+        parsedUrl.searchParams.set("projectId", lockedProjectId);
+        nextPath = `${parsedUrl.pathname}${parsedUrl.search}`;
+        if (parsedBody) {
+          nextBody = JSON.stringify({ ...parsedBody, projectId: lockedProjectId });
+        } else if (init.method.toUpperCase() === "POST" && (init.body === undefined || init.body.trim().length === 0)) {
+          nextBody = JSON.stringify({ projectId: lockedProjectId });
+        }
+      }
     }
 
-    return baseDispatch(path, signal ? { ...init, signal } : init);
+    const nextInit = {
+      ...init,
+      ...(nextBody !== init.body ? { body: nextBody } : {}),
+      ...(signal ? { signal } : {}),
+    };
+    return baseDispatch(nextPath, nextInit);
   };
 }
 
@@ -211,18 +237,22 @@ export async function connectStudioTools(
       }
 
       const args = isPlainObject(input) ? { ...input } : {};
-      if (
-        lockedProjectId &&
-        args.projectId !== undefined &&
-        args.projectId !== null &&
-        String(args.projectId).trim() !== lockedProjectId
-      ) {
-        return {
-          content: JSON.stringify({
-            error: "Access denied: Claude panel is locked to the open project.",
-          }),
-          isError: true,
-        };
+      if (lockedProjectId) {
+        if (
+          args.projectId !== undefined &&
+          args.projectId !== null &&
+          String(args.projectId).trim() !== lockedProjectId
+        ) {
+          return {
+            content: JSON.stringify({
+              error: "Access denied: Claude panel is locked to the open project.",
+            }),
+            isError: true,
+          };
+        }
+        if (name === "get_run") {
+          args.projectId = lockedProjectId;
+        }
       }
 
       const prevSignal = activeCallSignal;

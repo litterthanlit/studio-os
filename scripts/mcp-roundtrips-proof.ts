@@ -1208,7 +1208,232 @@ async function main() {
     );
   }
 
-  console.log("proof:mcp-roundtrips passed (4/4)");
+  // ── 5. P2 Audit Fixes: Bug #22 (get_run lock), Bug #28 (get_code fields), Bug #29 (JWT before devBypass) ──
+  {
+    const { GET: getRunRoute, POST: postRunRoute } = await import("../app/api/agent/runs/[id]/route");
+    const { POST: canvasRoute } = await import("../app/api/agent/canvas/route");
+    const { connectStudioTools } = await import("../lib/claude-panel/inprocess-tools");
+    const { createInProcessMcpDispatch } = await import("../lib/agent/mcp-inprocess-dispatch");
+
+    // 5a. Bug #22 — Cross-project run owned by the SAME user (Alice project 2) must be denied when locked to Alice project 1.
+    const aliceProject2Id = db.insertRaw("projects", {
+      ownerId: alice.userId,
+      name: "Alice Second Project",
+      slug: "alice-second-project",
+      color: "#111111",
+      visibility: "private",
+      status: "active",
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+    db.as(alice.userId);
+    const aliceProj1RealRunId = await db.run<string>(generationRuns.create, {
+      projectId: alice.projectId,
+      kind: "screen",
+      input: { prompt: "Proj 1 run" },
+    });
+    const aliceProj2RealRunId = await db.run<string>(generationRuns.create, {
+      projectId: aliceProject2Id,
+      kind: "screen",
+      input: { prompt: "Proj 2 secret run" },
+    });
+    db.as(null);
+    const aliceProj1RunId = "run_alice_proj1_p2";
+    const aliceProj2RunId = "run_alice_proj2_p2";
+    runIdAliases.set(aliceProj1RunId, String(aliceProj1RealRunId));
+    runIdAliases.set(aliceProj2RunId, String(aliceProj2RealRunId));
+
+    // Direct GET /api/agent/runs/:id?projectId=proj1 for a proj2 run returns 403
+    const crossGetRes = await getRunRoute(
+      new NextRequest(`${ORIGIN}/api/agent/runs/${aliceProj2RunId}?projectId=${alice.projectId}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${alice.userId}` },
+      }),
+      { params: Promise.resolve({ id: aliceProj2RunId }) },
+    );
+    assert.equal(crossGetRes.status, 403, "GET /api/agent/runs/:id rejects cross-project query projectId");
+
+    // Direct POST /api/agent/runs/:id with body { projectId: proj1 } for a proj2 run returns 403
+    const crossPostRes = await postRunRoute(
+      new NextRequest(`${ORIGIN}/api/agent/runs/${aliceProj2RunId}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${alice.userId}`,
+        },
+        body: JSON.stringify({ projectId: alice.projectId }),
+      }),
+      { params: Promise.resolve({ id: aliceProj2RunId }) },
+    );
+    assert.equal(crossPostRes.status, 403, "POST /api/agent/runs/:id rejects cross-project body projectId");
+
+    // Claude Panel in-process tools locked to alice.projectId cannot read aliceProject2Id's run via get_run
+    const lockedDispatch = createInProcessMcpDispatch(ORIGIN, undefined, {
+      auth: {
+        ok: true,
+        userId: alice.userId,
+        actingUserId: alice.userId,
+        boundProjectId: alice.projectId,
+        devBypass: false,
+        bearerToken: alice.userId,
+      },
+      verifiedProjectIds: new Set([alice.projectId]),
+    });
+    const panelTools = await connectStudioTools({
+      apiBase: ORIGIN,
+      headers: { Authorization: `Bearer ${alice.userId}` },
+      defaultProjectId: alice.projectId,
+      dispatch: lockedDispatch,
+    });
+    try {
+      const blockedRun = await panelTools.call("get_run", { runId: aliceProj2RunId });
+      assert.equal(blockedRun.isError, true, "Claude Panel get_run must block same-user cross-project run");
+
+      const allowedRun = await panelTools.call("get_run", { runId: aliceProj1RunId });
+      assert.equal(allowedRun.isError, false, "Claude Panel get_run allows run belonging to locked project");
+      const allowedRunBody = JSON.parse(allowedRun.content) as { runId?: string; projectId?: string };
+      assert.equal(allowedRunBody.runId, String(aliceProj1RealRunId));
+      assert.equal(allowedRunBody.projectId, alice.projectId);
+    } finally {
+      await panelTools.close();
+    }
+
+    // Project-scoped PAT bound to alice.projectId cannot read aliceProject2Id's run
+    db.as(alice.userId);
+    const boundPat = await db.run<{ token: string }>(agentTokens.create, {
+      name: "scoped-run-pat",
+      projectId: alice.projectId,
+    });
+    db.as(null);
+    const scopedPatCrossRun = await getRunRoute(
+      new NextRequest(`${ORIGIN}/api/agent/runs/${aliceProj2RunId}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${boundPat.token}` },
+      }),
+      { params: Promise.resolve({ id: aliceProj2RunId }) },
+    );
+    assert.equal(scopedPatCrossRun.status, 403, "project-scoped PAT cannot read cross-project run");
+
+    // 5b. Bug #28 — POST /api/agent/canvas action=get_code preserves viewMode & previewUrl
+    const addCodeRes = await canvasRoute(
+      new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${alice.userId}`,
+        },
+        body: JSON.stringify({
+          action: "write",
+          projectId: alice.projectId,
+          operations: [
+            {
+              type: "add_code_item",
+              name: "Live Hero Preview",
+              language: "tsx",
+              content: "export default function Hero() { return <div>Live</div>; }",
+              viewMode: "preview",
+              previewUrl: "https://preview.studio-os.io/hero",
+              width: 720,
+              height: 480,
+            },
+          ],
+        }),
+      }),
+    );
+    assert.equal(addCodeRes.status, 200, "add_code_item succeeds");
+    const addCodeJson = (await addCodeRes.json()) as {
+      summary?: { codeItems?: Array<{ id: string }> };
+    };
+    const createdCodeId = addCodeJson.summary?.codeItems?.[0]?.id;
+    assert.ok(createdCodeId, "created code item id returned");
+
+    const getCodeRes = await canvasRoute(
+      new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${alice.userId}`,
+        },
+        body: JSON.stringify({
+          action: "get_code",
+          projectId: alice.projectId,
+          itemId: createdCodeId,
+        }),
+      }),
+    );
+    assert.equal(getCodeRes.status, 200, "get_code succeeds");
+    const getCodeJson = (await getCodeRes.json()) as {
+      item?: { viewMode?: string; previewUrl?: string; name?: string; language?: string };
+    };
+    assert.equal(getCodeJson.item?.viewMode, "preview", "get_code preserves viewMode");
+    assert.equal(
+      getCodeJson.item?.previewUrl,
+      "https://preview.studio-os.io/hero",
+      "get_code preserves previewUrl",
+    );
+
+    // 5c. Bug #29 — authorizeAgentRequest evaluates explicit JWT / service secret / auth header BEFORE dev bypass
+    const prevDevBypass = process.env.STUDIO_OS_DEV_AUTH_BYPASS;
+    delete process.env.STUDIO_OS_DEV_AUTH_BYPASS;
+    try {
+      const devJwtAuth = await authorizeAgentRequest(
+        new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${alice.userId}` },
+        }),
+      );
+      assert.equal(devJwtAuth.ok, true, "valid Convex JWT succeeds when dev bypass is enabled");
+      if (devJwtAuth.ok) {
+        assert.equal(devJwtAuth.devBypass, false, "explicit valid JWT must NOT downgrade to devBypass");
+        assert.equal(devJwtAuth.userId, alice.userId, "explicit valid JWT resolves actual userId");
+      }
+
+      const devInvalidJwt = await authorizeAgentRequest(
+        new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+          method: "POST",
+          headers: { Authorization: "Bearer invalid-jwt-should-fail" },
+        }),
+      );
+      assert.equal(devInvalidJwt.ok, false, "invalid explicit Bearer JWT must NOT fall back to devBypass");
+      if (!devInvalidJwt.ok) assert.equal(devInvalidJwt.status, 401);
+
+      const devWrongSecret = await authorizeAgentRequest(
+        new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+          method: "POST",
+          headers: { "x-studio-os-service-secret": "wrong-service-secret" },
+        }),
+      );
+      assert.equal(devWrongSecret.ok, false, "invalid x-studio-os-service-secret must NOT fall back to devBypass");
+      if (!devWrongSecret.ok) assert.equal(devWrongSecret.status, 401);
+
+      const devNonBearer = await authorizeAgentRequest(
+        new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+          method: "POST",
+          headers: { Authorization: "Basic dXNlcjpwYXNz" },
+        }),
+      );
+      assert.equal(devNonBearer.ok, false, "non-Bearer Authorization header must NOT fall back to devBypass");
+      if (!devNonBearer.ok) assert.equal(devNonBearer.status, 401);
+
+      const devAnonymous = await authorizeAgentRequest(
+        new NextRequest(`${ORIGIN}/api/agent/canvas`, { method: "POST" }),
+      );
+      assert.equal(devAnonymous.ok, true, "anonymous request without credentials still uses devBypass in local dev");
+      if (devAnonymous.ok) {
+        assert.equal(devAnonymous.devBypass, true);
+        assert.equal(devAnonymous.userId, null);
+      }
+    } finally {
+      if (prevDevBypass === undefined) delete process.env.STUDIO_OS_DEV_AUTH_BYPASS;
+      else process.env.STUDIO_OS_DEV_AUTH_BYPASS = prevDevBypass;
+    }
+
+    console.log(
+      "[proof:mcp-roundtrips] 5. P2 fixes verified: get_run project lock (#22), get_code viewMode/previewUrl (#28), JWT-before-devBypass (#29)",
+    );
+  }
+
+  console.log("proof:mcp-roundtrips passed (5/5)");
 }
 
 main().catch((error) => {

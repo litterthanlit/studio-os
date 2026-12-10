@@ -92,28 +92,68 @@ type McpResponsePayload = {
   error?: { message?: unknown };
 };
 
-export function parseMcpResponseText(text: string): McpResponsePayload | null {
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-
-  let jsonText: string | undefined;
-  if (trimmed.includes("data:")) {
-    const dataLines = trimmed
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).trim())
-      .filter((line) => line.length > 0 && line !== "[DONE]");
-    jsonText = dataLines.length > 0 ? dataLines[dataLines.length - 1] : undefined;
-  } else {
-    jsonText = trimmed;
-  }
-
-  if (!jsonText) return null;
+function tryParseMcpJsonObject(raw: string): McpResponsePayload | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.startsWith("{")) return null;
   try {
-    return JSON.parse(jsonText) as McpResponsePayload;
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed as McpResponsePayload;
   } catch {
     return null;
   }
+}
+
+function parseSseMcpPayload(raw: string): McpResponsePayload | null {
+  const blocks = raw.split(/\r?\n\r?\n/);
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i];
+    if (!block) continue;
+    const dataLines = block
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => (line.startsWith("data: ") ? line.slice(6) : line.slice(5)));
+    if (dataLines.length === 0) continue;
+
+    const joined = dataLines.join("\n").trim();
+    if (!joined || joined === "[DONE]") continue;
+
+    const parsedBlock = tryParseMcpJsonObject(joined);
+    if (parsedBlock) return parsedBlock;
+
+    // Fallback for non-standard streams that emit separate JSON messages on consecutive data: lines.
+    for (let j = dataLines.length - 1; j >= 0; j -= 1) {
+      const candidate = dataLines[j]?.trim() ?? "";
+      if (!candidate || candidate === "[DONE]") continue;
+      const parsedLine = tryParseMcpJsonObject(candidate);
+      if (parsedLine) return parsedLine;
+    }
+  }
+  return null;
+}
+
+export function parseMcpResponseText(
+  text: string,
+  contentType?: string | null,
+): McpResponsePayload | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  const mediaType = contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (mediaType === "text/event-stream") {
+    return parseSseMcpPayload(trimmed) ?? tryParseMcpJsonObject(trimmed);
+  }
+
+  const directJson = tryParseMcpJsonObject(trimmed);
+  if (directJson) return directJson;
+
+  if (mediaType === "application/json") {
+    return null;
+  }
+
+  return parseSseMcpPayload(trimmed);
 }
 
 export async function listTools(
@@ -147,7 +187,7 @@ export async function listTools(
 
     if (!initRes.ok) return null;
     const initText = await initRes.text();
-    const initPayload = parseMcpResponseText(initText);
+    const initPayload = parseMcpResponseText(initText, initRes.headers.get("content-type"));
     if (!initPayload || initPayload.error) return null;
 
     const sessionId = initRes.headers.get("mcp-session-id");
@@ -181,7 +221,7 @@ export async function listTools(
 
     if (!listRes.ok) return null;
     const listText = await listRes.text();
-    const listPayload = parseMcpResponseText(listText);
+    const listPayload = parseMcpResponseText(listText, listRes.headers.get("content-type"));
     const rawTools = listPayload?.result?.tools;
     if (!Array.isArray(rawTools)) return null;
 

@@ -27,7 +27,7 @@ async function load(): Promise<AgreementInput[]> {
   const file = arg("file");
   if (file) return JSON.parse(readFileSync(file, "utf8")) as AgreementInput[];
   const url = process.env.NEXT_PUBLIC_CONVEX_URL;
-  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
   if (!url || !serviceSecret) throw new Error("Set NEXT_PUBLIC_CONVEX_URL and CONVEX_INTERNAL_API_SECRET, or pass --file");
   const client = new ConvexHttpClient(url);
   return (await client.query(anyApi.evals.agreementData, { serviceSecret, ...(arg("set") ? { set: arg("set") } : {}) })) as AgreementInput[];

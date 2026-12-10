@@ -96,7 +96,7 @@ export async function POST(req: NextRequest) {
     const pairId = pairIdForPairing(benchmarkPairId(input.set, input.caseId, input.runId, pairNonce()), rawArm.pairing);
     let filed: true | string = "Convex is not configured";
     const client = getConvexClient();
-    const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+    const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
     if (client && serviceSecret) {
       // Filing for labeling must not cost the verdict (e.g. a deployment without evals functions).
       filed = await client.mutation(api.evals.importPairs, {

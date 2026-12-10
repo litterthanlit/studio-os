@@ -66,8 +66,11 @@ export async function guardRequest(
   const devBypass = isDevAuthBypassEnabled();
   if (options.requireAuth && !devBypass) {
     const inProcess = getInProcessPreAuthContext(req);
-    const inProcessUserId = inProcess?.auth.actingUserId ?? inProcess?.auth.userId ?? null;
-    if (inProcess && inProcessUserId) {
+    // `requireAuth: true` mirrors `getUserFromAuthorizationHeader` (signed-in Convex JWT
+    // sessions only — never PATs, OAuth tokens, or internal service secrets).
+    const inProcessUserId =
+      inProcess && !inProcess.auth.serviceSecret ? (inProcess.auth.userId ?? null) : null;
+    if (inProcessUserId) {
       userId = inProcessUserId;
     } else {
       const user = await getUserFromAuthorizationHeader(req);

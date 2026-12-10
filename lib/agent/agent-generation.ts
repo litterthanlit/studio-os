@@ -260,17 +260,23 @@ async function runAgentPipeline(
     });
   }
 
+  const outcomePersisted = Boolean(input.existingRun) && outcome.persisted !== false;
+
   if (outcome.status === "running" && input.continueRun) {
     return {
       ok: true,
       status: 202,
       body: { runId, status: "running" },
-      ...(input.existingRun ? { persistedRunId: runId, persistedStatus: "running" as const } : {}),
+      ...(outcomePersisted ? { persistedRunId: runId, persistedStatus: "running" as const } : {}),
     };
   }
 
   if (outcome.status === "failed" || !outcome.result) {
-    const run = await store.get(runId);
+    const failedPersisted = outcomePersisted && outcome.status === "failed";
+    // For already-persisted existingRun failures, executeAgentRun discards outcome.body;
+    // skip the extra store.get round-trip so transient read errors can never overwrite
+    // the persisted failure payload.
+    const run = failedPersisted ? null : await store.get(runId).catch(() => null);
     const failure = (run?.result ?? {}) as Record<string, unknown>;
     return {
       ok: false,
@@ -281,7 +287,7 @@ async function runAgentPipeline(
         failedStep: outcome.failedStep,
         ...(failure.v6Debug ? { v6Debug: failure.v6Debug } : {}),
       },
-      ...(input.existingRun && outcome.status === "failed"
+      ...(failedPersisted
         ? { persistedRunId: runId, persistedStatus: "failed" as const }
         : {}),
     };
@@ -290,7 +296,7 @@ async function runAgentPipeline(
     ok: true,
     status: 200,
     body: outcome.result,
-    ...(input.existingRun ? { persistedRunId: runId, persistedStatus: outcome.status } : {}),
+    ...(outcomePersisted ? { persistedRunId: runId, persistedStatus: outcome.status } : {}),
   };
 }
 

@@ -349,6 +349,117 @@ async function testInjectedFailure() {
     assert.match(preFailRun?.error ?? "", /canvas load unavailable/);
     assert.equal(harness.getCreateCalls(), 3, "pre-pipeline failure still created only 1 run row");
 
+    // Failed unified existingRun must not call a post-failure store.get (nor let a read failure clobber the error),
+    // and if executePipeline's terminal `result` write fails, it must fall back so the run never strands in "running".
+    let terminalFailAttempts = 0;
+    let getAfterTerminalFailure = 0;
+    let sawTerminalFailureWrite = false;
+    const flakyFailureStore: typeof harness.store = {
+      ...harness.store,
+      get: async (id) => {
+        if (sawTerminalFailureWrite) {
+          getAfterTerminalFailure += 1;
+          throw new Error("transient read error after failure");
+        }
+        return harness.store.get(id);
+      },
+      update: async (id, patch) => {
+        if (patch.status === "failed" && patch.result !== undefined && terminalFailAttempts === 0) {
+          terminalFailAttempts += 1;
+          throw new Error("RUN_RESULT_TOO_LARGE");
+        }
+        if (patch.status === "failed") {
+          sawTerminalFailureWrite = true;
+        }
+        return harness.store.update(id, patch);
+      },
+    };
+    let retryFailTask: Promise<void> = Promise.resolve();
+    const retryFail = await startAgentRun({
+      store: flakyFailureStore,
+      projectId: PROJECT_ID,
+      kind: "screen",
+      stepKeys: [...ENGINE_STEPS],
+      input: { prompt: "Terminal write fallback" },
+      schedule: (task) => {
+        retryFailTask = task();
+      },
+      execute: (_progress, { runId }) =>
+        executeAgentGenerateScreen(
+          {
+            auth: { serviceSecret: "proof" },
+            projectId: PROJECT_ID as never,
+            prompt: "Terminal write fallback",
+            existingRun: { runId, store: flakyFailureStore },
+          },
+          {
+            ...defaultAgentGenerationDeps,
+            loadCanvas: async () => ({ state: createEmptyCanvas(), revision: 1 }),
+            generateScreen: async () => {
+              throw new Error("injected failure: oversized debug crash");
+            },
+          },
+        ),
+    });
+    await retryFailTask;
+    const retryFailRun = await harness.store.get(retryFail.runId);
+    assert.equal(retryFailRun?.status, "failed", "terminal failure write retries without result instead of stranding in running");
+    assert.match(retryFailRun?.error ?? "", /injected failure: oversized debug crash/);
+    assert.equal(getAfterTerminalFailure, 0, "failed existingRun skips superfluous post-failure store.get");
+
+    // 0-screen screen-set outcome must set status="failed" WITH a non-empty error message.
+    let zeroScreenTask: Promise<void> = Promise.resolve();
+    const zeroScreen = await startAgentRun({
+      store: harness.store,
+      projectId: PROJECT_ID,
+      kind: "screen-set",
+      stepKeys: [...ENGINE_STEPS],
+      input: { prompt: "Zero screen outcome" },
+      schedule: (task) => {
+        zeroScreenTask = task();
+      },
+      execute: (_progress, { runId }) =>
+        executeAgentGenerateScreenSet(
+          {
+            auth: { serviceSecret: "proof" },
+            projectId: PROJECT_ID as never,
+            prompt: "Zero screen outcome",
+            existingRun: { runId, store: harness.store },
+          },
+          {
+            ...defaultAgentGenerationDeps,
+            loadCanvas: async () => ({ state: createEmptyCanvas(), revision: 1 }),
+            saveCanvas: async () => ({ id: "doc_1" as never, revision: 2, unchanged: true }),
+            generateScreenSet: async () => ({
+              ok: true,
+              siteName: "Zero",
+              effectiveArchetype: "minimal-tech",
+              plan: [
+                {
+                  id: "overview",
+                  name: "Overview",
+                  purpose: "Overview",
+                  keyElements: ["Header"],
+                  screenRole: "dashboard",
+                },
+              ],
+              screens: [],
+              pendingScreenIds: [],
+              failures: {},
+              intentProfile: {} as never,
+              designKnobs: {} as never,
+            }),
+          },
+        ),
+    });
+    await zeroScreenTask;
+    const zeroScreenRun = await harness.store.get(zeroScreen.runId);
+    assert.equal(zeroScreenRun?.status, "failed", "0-screen screen-set marks run failed");
+    assert.ok(
+      typeof zeroScreenRun?.error === "string" && zeroScreenRun.error.length > 0,
+      "0-screen failed screen-set populates non-empty error message",
+    );
+
     console.log(`[proof] 3. injected failures → failed (1 row each, 0 orphaned rows): "${failedSet.error}" / "${failedScreen.error}"`);
   } finally {
     harness.restore();
@@ -383,6 +494,7 @@ function testWiring() {
     assert.match(src, /export const maxDuration = \d+/, `${route} sets maxDuration`);
     assert.match(src, /existingRun:\s*\{\s*runId,\s*store\s*\}/, `${route} passes existingRun to reuse the single generationRuns row`);
     assert.doesNotMatch(src, /onProgress:\s*progress/, `${route} does not double-write progress via onProgress forwarding`);
+    assert.doesNotMatch(src, /\.\.\.runInput/, `${route} allowlists async inputs instead of spreading raw JSON body`);
   }
   assert.match(readFileSync("app/api/agent/runs/[id]/route.ts", "utf8"), /agentRunStoreFor/);
   assert.match(readFileSync("convex/schema.ts", "utf8"), /generationRuns: defineTable/);

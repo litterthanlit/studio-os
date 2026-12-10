@@ -276,13 +276,16 @@ export async function loadEffectiveAgentDesignState(args: {
   const projectIdStr = String(args.projectId);
   const projectId = args.projectId as Id<"projects">;
 
-  const defaultLoadPreferences = async (pid: string): Promise<Preference[]> => {
+  const defaultLoadPreferences = async (
+    pid: string,
+    fallback: Preference[] = [],
+  ): Promise<Preference[]> => {
     try {
       return await createDesignMemoryClient(args.auth).listPreferences(pid, "accepted", {
         includeUserScope: true,
       });
     } catch {
-      return [];
+      return fallback;
     }
   };
 
@@ -347,7 +350,7 @@ export async function loadEffectiveAgentDesignState(args: {
             ...(snapshot?.preferences ?? []),
             ...(snapshot?.userPreferences ?? []),
           ])
-        : defaultLoadPreferences(projectIdStr).catch(() => [] as Preference[]),
+        : defaultLoadPreferences(projectIdStr, snapshot?.preferences ?? []),
   ]);
 
   const learned: LearnedRule[] = rawPreferences

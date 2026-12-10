@@ -677,6 +677,50 @@ async function main() {
       "service secret must be rejected with 401 on /api/claude-panel",
     );
     assert.equal(callLog.length, 0, "service secret rejected with 0 Convex calls");
+
+    // 1g. guardRequest({ requireAuth: true }) stays Convex-JWT-only even with an in-process context
+    const { guardRequest } = await import("../lib/security/api-guard");
+    const patGuardedReq = new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${pat}` },
+    });
+    attachInProcessPreAuthContext(patGuardedReq, {
+      auth: {
+        ok: true,
+        userId: alice.userId,
+        actingUserId: alice.userId,
+        devBypass: false,
+        bearerToken: pat,
+        serviceSecret: process.env.CONVEX_INTERNAL_API_SECRET,
+      },
+    });
+    const patGuardRes = await guardRequest(patGuardedReq, { requireAuth: true });
+    assert.equal(
+      patGuardRes.ok,
+      false,
+      "guardRequest(requireAuth:true) must NOT accept PAT/OAuth in-process context with serviceSecret",
+    );
+    if (!patGuardRes.ok) assert.equal(patGuardRes.response.status, 401);
+
+    resetCallLog();
+    const jwtGuardedReq = new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${alice.userId}` },
+    });
+    attachInProcessPreAuthContext(jwtGuardedReq, {
+      auth: {
+        ok: true,
+        userId: alice.userId,
+        actingUserId: alice.userId,
+        devBypass: false,
+        bearerToken: alice.userId,
+      },
+    });
+    const jwtGuardRes = await guardRequest(jwtGuardedReq, { requireAuth: true });
+    assert.equal(jwtGuardRes.ok, true, "guardRequest(requireAuth:true) accepts verified JWT in-process context");
+    if (jwtGuardRes.ok) assert.equal(jwtGuardRes.userId, alice.userId);
+    assert.equal(callLog.length, 0, "verified JWT in-process context skips duplicate users:current call");
+
     console.log(
       "[proof:mcp-roundtrips] 1. unforgeable WeakMap pre-auth, rate-limit preservation & project scope verified",
     );
@@ -1124,6 +1168,41 @@ async function main() {
       !bobSnap.preferences.some((p) => p.scope?.level === "user"),
       "non-owner getSnapshot must never leak user-scoped preferences",
     );
+
+    // 4e. Pre-deploy/custom snapshot without userPreferences preserves snapshot.preferences if listPreferences fails
+    const fallbackPref = {
+      id: "pref-fallback-1",
+      ownerId: alice.userId,
+      projectId: alice.projectId,
+      dimension: "radius",
+      rule: "Preserve snapshot preference on fallback failure",
+      value: 6,
+      scope: { level: "project" as const, targetId: alice.projectId },
+      evidence: { eventIds: ["e1"], count: 1 },
+      confidence: 0.9,
+      status: "accepted" as const,
+      origin: "human-edit" as const,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const preservedOnErr = await loadEffectiveAgentDesignState({
+      // Deliberately invalid auth so fallback listPreferences fails
+      auth: { bearerToken: null, serviceSecret: null },
+      projectId: alice.projectId,
+      loadSnapshot: async () => ({
+        projectId: alice.projectId,
+        tasteLayers: [],
+        tokenSets: [],
+        brief: null,
+        preferences: [fallbackPref],
+        legacyDesignState: null,
+      }),
+    });
+    assert.ok(
+      preservedOnErr.layeredTaste?.learned.some((entry) => entry.id === "pref-fallback-1"),
+      "fallback listPreferences failure must preserve already-loaded snapshot.preferences",
+    );
+
     console.log(
       "[proof:mcp-roundtrips] 4. Design Memory 3->1 query collapse, Bug #20 parity, pre-deploy skew & isolation verified",
     );

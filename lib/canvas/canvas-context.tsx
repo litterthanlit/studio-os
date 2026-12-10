@@ -543,6 +543,11 @@ export function CanvasProvider({
   const latestStateRef = useRef(reducerState);
   /** The state last known to be in Convex: the base of a three-way merge with a newer remote revision. */
   const lastSyncedStateRef = useRef<UnifiedCanvasState | null>(null);
+  const lastCleanPersistSnapshotRef = useRef<MemoizedPersistInputs | null>(null);
+  const cachedPersistHashRef = useRef<{
+    snapshot: MemoizedPersistInputs | null;
+    hash: string | null;
+  }>({ snapshot: null, hash: null });
   const remoteDocRef = useRef<typeof remoteDoc>(undefined);
   /** `flushConvexSave` is declared before `applyNewerRemote`, so it calls it through this ref. */
   const applyNewerRemoteRef = useRef<() => boolean>(() => false);
@@ -639,6 +644,8 @@ export function CanvasProvider({
     persistedLocalEditSeqRef.current = 0;
     lastSavedHashRef.current = null;
     lastSyncedStateRef.current = null;
+    lastCleanPersistSnapshotRef.current = null;
+    cachedPersistHashRef.current = { snapshot: null, hash: null };
     remoteRevisionRef.current = null;
     if (convexSaveTimerRef.current) {
       clearTimeout(convexSaveTimerRef.current);
@@ -654,31 +661,31 @@ export function CanvasProvider({
 
     const loadedLocal = loadLocalCanvasState();
     initialLocalStateRef.current = loadedLocal;
-    initialLocalHashRef.current = hashCanvasPersistState(loadedLocal);
+    initialLocalHashRef.current = null;
     applyLoadedState(loadedLocal);
     setHydratedProjectId(projectId);
   }, [applyLoadedState, loadLocalCanvasState, projectId, resetConvexRetryState]);
 
-  // U-01: Memoize persist fingerprint strictly over persisted slices — never on
-  // viewport, selection, prompt.isGenerating, prompt.liveSections, or history.
-  const persistHash = useMemo(
-    () =>
-      hashCanvasPersistState(
-        computeMemoizedPersistInputs({
-          schemaVersion: reducerState.schemaVersion,
-          items: reducerState.items,
-          components: reducerState.components,
-          exportArtifact: reducerState.exportArtifact,
-          activeBreakpoint: reducerState.activeBreakpoint,
-          agentDirections: reducerState.agentDirections,
-          variables: reducerState.variables,
-          prompt: {
-            value: reducerState.prompt.value,
-            siteType: reducerState.prompt.siteType,
-            history: reducerState.prompt.history,
-          },
-        }),
-      ),
+  // U-01 / Perf #3: Track persisted slice identity strictly over persisted slices
+  // (never viewport, selection, prompt.isGenerating, prompt.liveSections, or history)
+  // WITHOUT running synchronous full-canvas `stableSerialize` + hashing during render.
+  // Content hashing is computed lazily on debounced save, reconcile, remote-adoption,
+  // and flush boundaries via `getCurrentPersistHash`.
+  const persistSnapshot = useMemo<MemoizedPersistInputs>(
+    () => ({
+      schemaVersion: reducerState.schemaVersion,
+      items: reducerState.items,
+      components: reducerState.components,
+      exportArtifact: reducerState.exportArtifact,
+      activeBreakpoint: reducerState.activeBreakpoint,
+      agentDirections: reducerState.agentDirections,
+      variables: reducerState.variables,
+      prompt: {
+        value: reducerState.prompt.value,
+        siteType: reducerState.prompt.siteType,
+        history: reducerState.prompt.history,
+      },
+    }),
     [
       reducerState.schemaVersion,
       reducerState.items,
@@ -692,7 +699,19 @@ export function CanvasProvider({
       reducerState.prompt.history,
     ],
   );
-  const persistHashRef = useRef(persistHash);
+  const latestPersistSnapshotRef = useRef<MemoizedPersistInputs>(persistSnapshot);
+  const prevPersistSnapshotRef = useRef<MemoizedPersistInputs>(persistSnapshot);
+
+  const getCurrentPersistHash = useCallback((): string => {
+    const snapshot = latestPersistSnapshotRef.current;
+    const cached = cachedPersistHashRef.current;
+    if (cached.snapshot === snapshot && cached.hash !== null) {
+      return cached.hash;
+    }
+    const hash = hashCanvasPersistState(computeMemoizedPersistInputs(snapshot));
+    cachedPersistHashRef.current = { snapshot, hash };
+    return hash;
+  }, []);
 
   // B-08: Hydration is gated on explicit load commit for `projectId`, NOT on
   // `items.length > 0`, so deleting down to 0 items still persists cleanly.
@@ -700,20 +719,22 @@ export function CanvasProvider({
 
   useEffect(() => {
     latestStateRef.current = reducerState;
+    latestPersistSnapshotRef.current = persistSnapshot;
+    const persistChanged = persistSnapshot !== prevPersistSnapshotRef.current;
     if (
       hasHydratedRef.current &&
       hydratedProjectRef.current === projectId &&
-      persistHash !== persistHashRef.current &&
-      pendingAdoptedHashRef.current !== persistHash
+      persistChanged &&
+      pendingAdoptedHashRef.current === null
     ) {
       localEditSeqRef.current += 1;
     }
-    persistHashRef.current = persistHash;
+    prevPersistSnapshotRef.current = persistSnapshot;
     if (isHydrated) {
       hasHydratedRef.current = true;
       hydratedProjectRef.current = projectId;
     }
-  }, [isHydrated, persistHash, projectId, reducerState]);
+  }, [isHydrated, persistSnapshot, projectId, reducerState]);
 
   const flushConvexSave = useCallback(async () => {
     if (!convexSyncEnabled || !convexProjectId) return;
@@ -778,7 +799,7 @@ export function CanvasProvider({
       const syncedAt = Math.max(Date.now(), remoteServerTs);
       const latestState = extractCanvasState(latestStateRef.current);
       const latestEditSeq = localEditSeqRef.current;
-      const latestHash = hashCanvasPersistState(stripCanvasForPersistence(latestState));
+      const latestHash = getCurrentPersistHash();
       const pendingAfterAck = pendingConvexStateRef.current;
       const pendingAfterAckHash = pendingAfterAck
         ? hashCanvasPersistState(stripCanvasForPersistence(pendingAfterAck))
@@ -890,6 +911,12 @@ export function CanvasProvider({
           }
         }
       } else {
+        lastCleanPersistSnapshotRef.current = latestPersistSnapshotRef.current;
+        pendingConvexStateRef.current = null;
+        if (convexSaveTimerRef.current) {
+          clearTimeout(convexSaveTimerRef.current);
+          convexSaveTimerRef.current = null;
+        }
         const syncedCache = syncLocalCanvasCache(
           projectId,
           state,
@@ -1028,7 +1055,7 @@ export function CanvasProvider({
         }
       }
     }
-  }, [clearConvexRetryTimer, convexProjectId, convexSyncEnabled, projectId, resetConvexRetryState, saveCanvasMutation]);
+  }, [clearConvexRetryTimer, convexProjectId, convexSyncEnabled, getCurrentPersistHash, projectId, resetConvexRetryState, saveCanvasMutation]);
 
   // Initial reconciliation once local hydration is committed and remote canvas is available.
   useEffect(() => {
@@ -1073,6 +1100,7 @@ export function CanvasProvider({
     if (resolved.action === "replace-local") {
       const targetHash = hashCanvasPersistState(resolved.nextState);
       pendingAdoptedHashRef.current = resolved.needsSave ? null : targetHash;
+      lastCleanPersistSnapshotRef.current = null;
       suppressUnmodifiedCacheSaveRef.current = false;
       pendingConvexStateRef.current = resolved.needsSave ? resolved.nextState : null;
       pendingConvexEditSeqRef.current = resolved.needsSave ? localEditSeqRef.current : 0;
@@ -1162,6 +1190,7 @@ export function CanvasProvider({
       }
       if (resolved.syncedHash != null) {
         suppressUnmodifiedCacheSaveRef.current = false;
+        lastCleanPersistSnapshotRef.current = latestPersistSnapshotRef.current;
         if (getSavedUnifiedCanvasHash(projectId) === resolved.syncedHash) {
           saveCanvasSyncMetadata(projectId, {
             ...resolved.meta,
@@ -1171,6 +1200,7 @@ export function CanvasProvider({
       } else {
         // Unreadable remote doc with no pre-reconcile edits: do not push cache on load;
         // the first real edit saves as before.
+        initialLocalHashRef.current = hashCanvasPersistState(initialLocalState);
         suppressUnmodifiedCacheSaveRef.current = true;
       }
     }
@@ -1187,7 +1217,7 @@ export function CanvasProvider({
   ]);
 
   // Debounced localStorage cache. Viewport/selection still persist locally without
-  // re-hashing when `persistHash` has not changed.
+  // re-hashing during render; dirty detection runs lazily on the debounced write boundary.
   useEffect(() => {
     if (!isHydrated) return;
 
@@ -1200,8 +1230,23 @@ export function CanvasProvider({
       if (pendingAdoptedHashRef.current !== null) return;
       const nextState = extractCanvasState(latestStateRef.current);
       const stateEditSeq = localEditSeqRef.current;
-      const persistDirty =
-        hasInitialReconciledRef.current && persistHashRef.current !== lastSavedHashRef.current;
+      let persistDirty = false;
+      if (hasInitialReconciledRef.current) {
+        const currentHash = getCurrentPersistHash();
+        const suppressUnmodifiedCache =
+          suppressUnmodifiedCacheSaveRef.current &&
+          lastSavedHashRef.current == null &&
+          currentHash === initialLocalHashRef.current;
+        persistDirty = !suppressUnmodifiedCache && currentHash !== lastSavedHashRef.current;
+        if (!persistDirty && lastSavedHashRef.current != null && currentHash === lastSavedHashRef.current) {
+          lastCleanPersistSnapshotRef.current = latestPersistSnapshotRef.current;
+          pendingConvexStateRef.current = null;
+          if (convexSaveTimerRef.current) {
+            clearTimeout(convexSaveTimerRef.current);
+            convexSaveTimerRef.current = null;
+          }
+        }
+      }
       if (saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: persistDirty })) {
         persistedLocalEditSeqRef.current = Math.max(
           persistedLocalEditSeqRef.current,
@@ -1217,8 +1262,9 @@ export function CanvasProvider({
       }
     };
   }, [
+    getCurrentPersistHash,
     isHydrated,
-    persistHash,
+    persistSnapshot,
     projectId,
     reducerState.viewport,
     reducerState.selection,
@@ -1227,13 +1273,16 @@ export function CanvasProvider({
   ]);
 
   // Convex save: dirty-fingerprint only, trailing debounce, never on remote apply.
-  // U-01: Depends on memoized `persistHash` (NOT full `reducerState`, viewport, or selection).
+  // U-01 / Perf #3: Depends on O(1) `persistSnapshot` (NOT full `reducerState`, viewport,
+  // or selection) and defers full-canvas `hashCanvasPersistState` until debounce/flush
+  // boundaries so drag/resize/typing frames run zero synchronous serialization.
   useEffect(() => {
     if (!isHydrated) return;
 
     const pendingAdoptedHash = pendingAdoptedHashRef.current;
     if (pendingAdoptedHash !== null) {
-      if (persistHash !== pendingAdoptedHash) {
+      const currentHash = getCurrentPersistHash();
+      if (currentHash !== pendingAdoptedHash) {
         // Adopted remote state has not committed to React state yet; keep saves paused
         // without consuming `pendingAdoptedHashRef` on the stale render.
         pendingConvexStateRef.current = null;
@@ -1249,10 +1298,11 @@ export function CanvasProvider({
       pendingAdoptedHashRef.current = null;
       decideConvexSaveAfterStateChange({
         source: "remote-apply",
-        persistHash,
+        persistHash: currentHash,
         lastSavedHash: lastSavedHashRef.current,
       });
-      lastSavedHashRef.current = persistHash;
+      lastSavedHashRef.current = currentHash;
+      lastCleanPersistSnapshotRef.current = persistSnapshot;
       pendingConvexStateRef.current = null;
       resetConvexRetryState();
       if (convexSaveTimerRef.current) {
@@ -1264,36 +1314,28 @@ export function CanvasProvider({
 
     if (
       suppressUnmodifiedCacheSaveRef.current &&
-      lastSavedHashRef.current == null &&
-      persistHash === initialLocalHashRef.current
+      lastSavedHashRef.current == null
     ) {
-      pendingConvexStateRef.current = null;
-      if (convexSaveTimerRef.current) {
-        clearTimeout(convexSaveTimerRef.current);
-        convexSaveTimerRef.current = null;
-      }
-      return;
-    }
-    suppressUnmodifiedCacheSaveRef.current = false;
-
-    const nextState = extractCanvasState(latestStateRef.current);
-    const decision = decideConvexSaveAfterStateChange({
-      source: "local",
-      persistHash,
-      lastSavedHash: lastSavedHashRef.current,
-    });
-
-    if (!decision.schedule) {
-      if (lastSavedHashRef.current != null && persistHash === lastSavedHashRef.current) {
+      const currentHash = getCurrentPersistHash();
+      if (currentHash === initialLocalHashRef.current) {
         pendingConvexStateRef.current = null;
         if (convexSaveTimerRef.current) {
           clearTimeout(convexSaveTimerRef.current);
           convexSaveTimerRef.current = null;
         }
+        return;
       }
+    }
+    suppressUnmodifiedCacheSaveRef.current = false;
+
+    if (
+      persistSnapshot === lastCleanPersistSnapshotRef.current &&
+      pendingConvexStateRef.current === null
+    ) {
       return;
     }
 
+    const nextState = extractCanvasState(latestStateRef.current);
     pendingConvexStateRef.current = nextState;
     pendingConvexEditSeqRef.current = localEditSeqRef.current;
 
@@ -1309,14 +1351,28 @@ export function CanvasProvider({
     }
     convexSaveTimerRef.current = setTimeout(() => {
       convexSaveTimerRef.current = null;
+      const currentHash = getCurrentPersistHash();
+      const decision = decideConvexSaveAfterStateChange({
+        source: "local",
+        persistHash: currentHash,
+        lastSavedHash: lastSavedHashRef.current,
+      });
+      if (!decision.schedule) {
+        if (lastSavedHashRef.current != null && currentHash === lastSavedHashRef.current) {
+          lastCleanPersistSnapshotRef.current = latestPersistSnapshotRef.current;
+          pendingConvexStateRef.current = null;
+        }
+        return;
+      }
       void flushConvexSave();
     }, CONVEX_SAVE_DEBOUNCE_MS);
   }, [
     convexSyncEnabled,
     flushConvexSave,
+    getCurrentPersistHash,
     initialReconciledProjectId,
     isHydrated,
-    persistHash,
+    persistSnapshot,
     projectId,
     remoteApplySeq,
     resetConvexRetryState,
@@ -1343,15 +1399,15 @@ export function CanvasProvider({
 
       const nextState = extractCanvasState(latestStateRef.current);
       const stateEditSeq = localEditSeqRef.current;
-      const currentHash = persistHashRef.current;
-      const suppressUnmodifiedCache =
-        suppressUnmodifiedCacheSaveRef.current &&
-        lastSavedHashRef.current == null &&
-        currentHash === initialLocalHashRef.current;
-      const persistDirty =
-        hasInitialReconciledRef.current &&
-        !suppressUnmodifiedCache &&
-        currentHash !== lastSavedHashRef.current;
+      let persistDirty = false;
+      if (hasInitialReconciledRef.current) {
+        const currentHash = getCurrentPersistHash();
+        const suppressUnmodifiedCache =
+          suppressUnmodifiedCacheSaveRef.current &&
+          lastSavedHashRef.current == null &&
+          currentHash === initialLocalHashRef.current;
+        persistDirty = !suppressUnmodifiedCache && currentHash !== lastSavedHashRef.current;
+      }
 
       if (forceLocalWrite || hadPendingLocalSave || persistDirty) {
         if (saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: persistDirty })) {
@@ -1373,7 +1429,14 @@ export function CanvasProvider({
         void flushConvexSave();
       }
     },
-    [clearConvexRetryTimer, convexProjectId, convexSyncEnabled, flushConvexSave, projectId],
+    [
+      clearConvexRetryTimer,
+      convexProjectId,
+      convexSyncEnabled,
+      flushConvexSave,
+      getCurrentPersistHash,
+      projectId,
+    ],
   );
 
   // Flush pending dirty save on unmount (HMR, navigation) so state is never lost.
@@ -1472,6 +1535,7 @@ export function CanvasProvider({
     suppressUnmodifiedCacheSaveRef.current = false;
     // Skip the echo save only when nothing local is left to send, gated by target hash commit.
     pendingAdoptedHashRef.current = needsSave ? null : hashCanvasPersistState(nextState);
+    lastCleanPersistSnapshotRef.current = null;
     setRemoteApplySeq((seq) => seq + 1);
     dispatch({
       type: "APPLY_REMOTE_STATE",

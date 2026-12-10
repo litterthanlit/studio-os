@@ -175,6 +175,8 @@ export type CanvasAction =
       itemId: string;
       nodeIds: string[];
       style: Partial<DesignNodeStyle>;
+      /** Optional per-node style patches; overrides `style` for matching nodeIds so multi-node drags apply in one reducer pass. */
+      nodeStyles?: Record<string, Partial<DesignNodeStyle>>;
       source?: "user" | "generated";
       /** The caller already pushed history before this write (the inspector does, once per edit burst). */
       historyPushed?: boolean;
@@ -521,6 +523,25 @@ function updateNodeInTree<T extends TreeNode>(
   }
 
   return { ...node, children: updatedChildren } as T;
+}
+
+function updateNodesInTree<T extends TreeNode>(
+  node: T,
+  updaters: ReadonlyMap<string, (n: T) => T>
+): T {
+  const updater = updaters.get(node.id);
+  const nextNode = updater ? updater(node) : node;
+  if (!nextNode.children || nextNode.children.length === 0) return nextNode;
+
+  let changed = false;
+  const updatedChildren = nextNode.children.map((child) => {
+    const nextChild = updateNodesInTree(child as T, updaters);
+    if (nextChild !== child) changed = true;
+    return nextChild;
+  });
+
+  if (!changed) return nextNode;
+  return { ...nextNode, children: updatedChildren } as T;
 }
 
 /**
@@ -2280,28 +2301,44 @@ function canvasReducerInner(
     }
 
     case "UPDATE_NODE_STYLE_BATCH": {
-      const breakpoint = artboardBreakpoint(state.items.find((i) => i.id === action.itemId && i.kind === "artboard") as { breakpoint?: string } | undefined, getActiveBreakpoint(state));
+      const targetItem = state.items.find((i) => i.id === action.itemId);
+      const breakpoint = artboardBreakpoint(targetItem?.kind === "artboard" ? targetItem : undefined, getActiveBreakpoint(state));
       const { nodeIds } = action;
+      const vectorFrame = Boolean(targetItem && isVectorFrameItem(targetItem));
+
+      const patchesById = new Map<string, Partial<DesignNodeStyle>>();
+      for (const nodeId of nodeIds) {
+        let effectiveStyle = action.nodeStyles?.[nodeId] ?? action.style;
+        if (vectorFrame && targetItem && nodeId !== targetItem.id) {
+          const restStyle = stripVectorBreakoutStyle(effectiveStyle);
+          if (Object.keys(restStyle).length === 0) continue;
+          effectiveStyle = restStyle;
+        }
+        patchesById.set(nodeId, effectiveStyle);
+      }
+      if (patchesById.size === 0) return state;
 
       const treeUpdater = <T extends TreeNode>(pageTree: T): T => {
-        let result = pageTree;
-        for (const nodeId of nodeIds) {
-          result = updateNodeInTree(result, nodeId, (node) => applyNodeStylePatch(node, action.style, breakpoint));
+        const updaters = new Map<string, (n: T) => T>();
+        for (const [nodeId, patch] of patchesById) {
+          updaters.set(nodeId, (node) => applyNodeStylePatch(node, patch, breakpoint));
         }
-        return result;
+        return updateNodesInTree(pageTree, updaters);
       };
 
       const historyAfterBatch = action.historyPushed ? state.history : pushStateHistory(state, `Styled ${nodeIds.length} element${nodeIds.length === 1 ? "" : "s"}`);
 
       // Artboards: update only the active artboard (one artboard per site)
-      const targetItem = state.items.find((i) => i.id === action.itemId);
       if (targetItem?.kind === "artboard") {
+        let anyChanged = false;
         const nextItems = state.items.map((item) => {
           if (item.id !== action.itemId || item.kind !== "artboard") return item;
           const nextPageTree = treeUpdater(item.pageTree);
           if (nextPageTree === item.pageTree) return item;
+          anyChanged = true;
           return { ...item, pageTree: nextPageTree };
         });
+        if (!anyChanged) return state;
         return {
           ...state,
           items: nextItems,
@@ -2312,6 +2349,7 @@ function canvasReducerInner(
 
       // Frame / text items: single-item update
       const stateAfterUpdate = updateItemTree(state, action.itemId, treeUpdater);
+      if (stateAfterUpdate === state) return state;
       return { ...stateAfterUpdate, history: historyAfterBatch };
     }
 

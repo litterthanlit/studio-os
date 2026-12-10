@@ -620,7 +620,7 @@ function testPreReconcileEditsPreservedAndFlushed() {
   assert.match(context, /extractCanvasState\(latestStateRef\.current\)/);
   assert.match(
     context,
-    /initialReconciledProjectId,\s*\n\s*isHydrated,\s*\n\s*persistHash/,
+    /initialReconciledProjectId,\s*\n\s*isHydrated,\s*\n\s*persistSnapshot/,
     "Convex save effect must depend on initialReconciledProjectId so pre-reconcile edits flush",
   );
 }
@@ -4342,6 +4342,360 @@ function testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId() {
   );
 }
 
+async function testZeroPerFrameSerializationDuringDragAndFlushCorrectness() {
+  // Perf #3 regression proof:
+  // 1. Source contract: CanvasProvider must NOT run hashCanvasPersistState inside a render useMemo.
+  const contextSrc = read("lib/canvas/canvas-context.tsx");
+  assert.doesNotMatch(
+    contextSrc,
+    /useMemo\s*\(\s*\(\)\s*=>\s*hashCanvasPersistState\(/,
+    "CanvasProvider must not run synchronous hashCanvasPersistState inside render useMemo",
+  );
+
+  // 2. Real mounted CanvasProvider proof with an untouched probe item whose enumerable getter
+  //    detects any full-canvas `stableSerialize` / `hashCanvasPersistState` traversal.
+  const happyWindow = new Window({ url: "http://localhost:3000/canvas?project=proof-zero-render-hash" });
+  const domKeys = [
+    "window",
+    "document",
+    "localStorage",
+    "sessionStorage",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "SVGElement",
+    "Event",
+    "CustomEvent",
+    "KeyboardEvent",
+    "MouseEvent",
+    "PointerEvent",
+    "ResizeObserver",
+    "MutationObserver",
+    "getComputedStyle",
+    "matchMedia",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+    "self",
+    "navigator",
+    "IS_REACT_ACT_ENVIRONMENT",
+  ] as const;
+
+  const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of domKeys) {
+    savedDescriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  const savedConvexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+
+  type ScheduledTimer = { id: number; dueAt: number; fn: () => void; cleared: boolean };
+  let virtualNow = 0;
+  let nextTimerId = 300_000;
+  const scheduledTimers = new Map<number, ScheduledTimer>();
+
+  const fakeSetTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+    const ms = typeof delay === "number" && Number.isFinite(delay) ? delay : 0;
+    if (ms < 200) {
+      return realSetTimeout(handler as (...a: unknown[]) => void, ms, ...args);
+    }
+    const id = nextTimerId++;
+    const fn =
+      typeof handler === "function"
+        ? () => (handler as (...a: unknown[]) => void)(...args)
+        : () => {};
+    scheduledTimers.set(id, { id, dueAt: virtualNow + ms, fn, cleared: false });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout;
+
+  const fakeClearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+    const numericId = Number(id);
+    const entry = scheduledTimers.get(numericId);
+    if (entry) {
+      entry.cleared = true;
+      scheduledTimers.delete(numericId);
+      return;
+    }
+    realClearTimeout(id);
+  }) as typeof clearTimeout;
+
+  const fakeSetInterval = (() => nextTimerId++) as unknown as typeof setInterval;
+  const fakeClearInterval = (() => {}) as unknown as typeof clearInterval;
+
+  const advanceVirtualTimers = async (deltaMs: number) => {
+    const target = virtualNow + deltaMs;
+    while (true) {
+      let nextDue: ScheduledTimer | null = null;
+      for (const timer of scheduledTimers.values()) {
+        if (!timer.cleared && timer.dueAt <= target) {
+          if (!nextDue || timer.dueAt < nextDue.dueAt) {
+            nextDue = timer;
+          }
+        }
+      }
+      if (!nextDue) break;
+      scheduledTimers.delete(nextDue.id);
+      virtualNow = nextDue.dueAt;
+      await act(async () => {
+        nextDue!.fn();
+        await Promise.resolve();
+      });
+    }
+    virtualNow = target;
+  };
+
+  try {
+    for (const key of domKeys) {
+      const val =
+        key === "window" || key === "self"
+          ? happyWindow
+          : key === "IS_REACT_ACT_ENVIRONMENT"
+            ? true
+            : (happyWindow as unknown as Record<string, unknown>)[key];
+      if (val !== undefined) {
+        Object.defineProperty(globalThis, key, { value: val, configurable: true, writable: true });
+      }
+    }
+
+    globalThis.setTimeout = fakeSetTimeout;
+    globalThis.clearTimeout = fakeClearTimeout;
+    globalThis.setInterval = fakeSetInterval;
+    globalThis.clearInterval = fakeClearInterval;
+    Object.defineProperty(happyWindow, "setTimeout", { value: fakeSetTimeout, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "clearTimeout", { value: fakeClearTimeout, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "setInterval", { value: fakeSetInterval, configurable: true, writable: true });
+    Object.defineProperty(happyWindow, "clearInterval", { value: fakeClearInterval, configurable: true, writable: true });
+
+    process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-zero-render-hash.convex.cloud";
+
+    const projectId = "proof-zero-render-hash";
+    const initialState: UnifiedCanvasState = {
+      ...createEmptyCanvas(),
+      items: [makeNote("n1", 0, 0, "drag-target")],
+    };
+    saveUnifiedCanvas(projectId, initialState, { touchSyncMeta: false });
+    saveCanvasSyncMetadata(projectId, {
+      revision: 1,
+      savedAt: 5_000,
+      source: "remote",
+      contentHash: hashCanvasPersistState(initialState),
+    });
+
+    let serverRevision = 1;
+    const saveCanvasCalls: Array<Record<string, unknown>> = [];
+    const cachedQueryResults: Record<string, unknown> = {
+      "users:current": { _id: "user_perf_1", name: "Perf User" },
+      "projects:getBySlug": { _id: "proj_perf_1", slug: projectId },
+      "projects:loadCanvas": {
+        revision: 1,
+        state: encodeStoredCanvasState(initialState),
+        lastSavedAt: 5_000,
+        updatedAt: 5_000,
+      },
+      "canvasPresence:getForProject": null,
+    };
+
+    const fakeConvexClient = {
+      watchQuery(query: FunctionReference<"query">) {
+        const name = getFunctionName(query);
+        return {
+          onUpdate: () => () => {},
+          localQueryResult: () => cachedQueryResults[name],
+          localQueryLogs: () => undefined,
+        };
+      },
+      async mutation(mutationRef: FunctionReference<"mutation">, args: Record<string, unknown>) {
+        const name = getFunctionName(mutationRef);
+        if (name === "projects:saveCanvas") {
+          saveCanvasCalls.push(args);
+          serverRevision += 1;
+          cachedQueryResults["projects:loadCanvas"] = {
+            revision: serverRevision,
+            state: args.state,
+            lastSavedAt: 6_000 + serverRevision,
+            updatedAt: 6_000 + serverRevision,
+          };
+          return { revision: serverRevision, savedAt: 6_000 + serverRevision };
+        }
+        return null;
+      },
+    } as unknown as ConvexReactClient;
+
+    let latestCtx: ReturnType<typeof useCanvas> | null = null;
+    function Probe() {
+      latestCtx = useCanvas();
+      return null;
+    }
+
+    const container = happyWindow.document.createElement("div");
+    happyWindow.document.body.appendChild(container);
+    const reactRoot = createRoot(container as unknown as HTMLElement);
+
+    await act(async () => {
+      reactRoot.render(
+        React.createElement(
+          ConvexProvider,
+          { client: fakeConvexClient },
+          React.createElement(
+            CanvasProvider as React.FC<{ projectId: string; children?: React.ReactNode }>,
+            { projectId },
+            React.createElement(Probe),
+          ),
+        ),
+      );
+      await Promise.resolve();
+    });
+
+    assert.equal(saveCanvasCalls.length, 0, "clean mount must not upload");
+
+    // Add an untouched artboard with a getter probe on a deep node style property.
+    // Any full-canvas stableSerialize / hashCanvasPersistState call MUST read this getter;
+    // normal renders/reducer updates to other items will NOT touch it.
+    let probeReads = 0;
+    const probeStyle: Record<string, unknown> = { width: 1440, height: 900 };
+    Object.defineProperty(probeStyle, "opacity", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        probeReads += 1;
+        return 1;
+      },
+    });
+    const probeArtboard: ArtboardItem = {
+      id: "ab-probe",
+      kind: "artboard",
+      x: 500,
+      y: 0,
+      width: 1440,
+      height: 900,
+      zIndex: 1,
+      locked: false,
+      siteId: "site-probe",
+      breakpoint: "desktop",
+      name: "Probe Artboard",
+      pageTree: {
+        id: "probe-root",
+        type: "frame",
+        name: "Root",
+        style: probeStyle,
+        children: [],
+      },
+    };
+
+    await act(async () => {
+      latestCtx!.dispatch({ type: "ADD_ITEM", item: probeArtboard });
+      await Promise.resolve();
+    });
+    await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 1_000);
+    assert.equal(saveCanvasCalls.length, 1, "baseline probe artboard saved to Convex");
+
+    // Reset counters before simulating a 120-frame burst of drag + typing + pan!
+    probeReads = 0;
+    saveCanvasCalls.length = 0;
+
+    for (let frame = 1; frame <= 60; frame += 1) {
+      await act(async () => {
+        latestCtx!.dispatch({ type: "MOVE_ITEM", itemId: "n1", x: frame * 3, y: frame * 2 });
+      });
+    }
+    for (let keystroke = 1; keystroke <= 30; keystroke += 1) {
+      await act(async () => {
+        latestCtx!.dispatch({ type: "SET_PROMPT", value: `Prompt frame ${keystroke}` });
+      });
+    }
+    for (let pan = 1; pan <= 30; pan += 1) {
+      await act(async () => {
+        latestCtx!.dispatch({ type: "SET_VIEWPORT", pan: { x: pan * 10, y: -pan * 5 }, zoom: 1 });
+      });
+    }
+
+    assert.equal(
+      probeReads,
+      0,
+      `120 render/drag/typing/pan frames must run ZERO full-canvas stableSerialize/hash traversals (saw ${probeReads})`,
+    );
+    assert.equal(saveCanvasCalls.length, 0, "no Convex save should fire mid-drag");
+
+    // Advance 500ms (localStorage debounce): hash runs lazily on the save boundary.
+    await advanceVirtualTimers(600);
+    assert.ok(probeReads > 0, "debounced localStorage boundary should lazily hash persisted state");
+    const cachedAfterDebounce = loadSavedUnifiedCanvas(projectId);
+    const cachedN1 = cachedAfterDebounce?.items.find((i) => i.id === "n1") as NoteItem | undefined;
+    assert.equal(cachedN1?.x, 180, "debounced localStorage must persist final dragged x");
+    assert.equal(cachedN1?.y, 120, "debounced localStorage must persist final dragged y");
+    assert.equal(loadCanvasSyncMetadata(projectId)?.source, "local");
+
+    // Advance past 8s Convex debounce: exactly ONE Convex save fires with the final state.
+    await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 1_000);
+    assert.equal(saveCanvasCalls.length, 1, "120-frame burst must collapse to 1 Convex save");
+
+    // Edit -> Undo back to lastSavedHash before debounce: 0 per-frame serializations AND 0 Convex saves.
+    probeReads = 0;
+    saveCanvasCalls.length = 0;
+    await act(async () => {
+      latestCtx!.dispatch({ type: "PUSH_HISTORY", description: "Temp move" });
+    });
+    for (let frame = 1; frame <= 20; frame += 1) {
+      await act(async () => {
+        latestCtx!.dispatch({ type: "MOVE_ITEM", itemId: "n1", x: 180 + frame, y: 120 + frame });
+      });
+    }
+    await act(async () => {
+      latestCtx!.dispatch({ type: "UNDO" });
+    });
+    assert.equal(probeReads, 0, "edit + undo frames must not serialize synchronously during render");
+    await advanceVirtualTimers(CONVEX_SAVE_DEBOUNCE_MS + 1_000);
+    assert.equal(
+      saveCanvasCalls.length,
+      0,
+      "undoing back to lastSavedHash before debounce must NOT send a Convex save",
+    );
+
+    // Rapid edit followed IMMEDIATELY (0ms, before 500ms debounce) by unmount:
+    // unmount flush must detect dirty state via lazy hash and flush BOTH localStorage and Convex.
+    probeReads = 0;
+    saveCanvasCalls.length = 0;
+    await act(async () => {
+      latestCtx!.dispatch({ type: "MOVE_ITEM", itemId: "n1", x: 999, y: 888 });
+    });
+    assert.equal(probeReads, 0, "rapid edit before unmount must not hash during render");
+
+    await act(async () => {
+      reactRoot.unmount();
+      await Promise.resolve();
+    });
+    assert.equal(
+      saveCanvasCalls.length,
+      1,
+      "unmount immediately after rapid edit must detect dirty state and flush to Convex",
+    );
+    const cachedAfterUnmount = loadSavedUnifiedCanvas(projectId);
+    const unmountedN1 = cachedAfterUnmount?.items.find((i) => i.id === "n1") as NoteItem | undefined;
+    assert.equal(unmountedN1?.x, 999);
+    assert.equal(unmountedN1?.y, 888);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+    if (savedConvexUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_CONVEX_URL;
+    } else {
+      process.env.NEXT_PUBLIC_CONVEX_URL = savedConvexUrl;
+    }
+    for (const key of domKeys) {
+      const desc = savedDescriptors.get(key);
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete (globalThis as Record<string, unknown>)[key];
+      }
+    }
+    happyWindow.close();
+  }
+}
+
 async function main() {
   testStripCanvasForPersistence();
   testRemoteWinsWhenNewer();
@@ -4368,7 +4722,8 @@ async function main() {
   await testPendingCloudLookupSyncStatusGuardInPromptComposer();
   await testPreviouslySavedPromptRunSnapshotsPreservedAcrossLoadAndSave();
   testPostReloadPromptRunRestoreDoesNotFallbackToLiveSiteId();
-  console.log("proof:convex-canvas-sync passed (25/25)");
+  await testZeroPerFrameSerializationDuringDragAndFlushCorrectness();
+  console.log("proof:convex-canvas-sync passed (26/26)");
 }
 
 main().catch((error) => {

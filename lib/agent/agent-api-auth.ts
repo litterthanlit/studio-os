@@ -355,15 +355,16 @@ export async function authorizeAgentRequest(req: NextRequest | Request): Promise
   }
 
   const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
-  const providedSecret = req.headers.get("x-studio-os-service-secret")?.trim();
-  if (providedSecret) {
-    if (serviceSecret && constantTimeEqualSecret(providedSecret, serviceSecret)) {
+  const rawServiceSecret = req.headers.get("x-studio-os-service-secret");
+  if (rawServiceSecret !== null) {
+    const providedSecret = rawServiceSecret.trim();
+    if (providedSecret && serviceSecret && constantTimeEqualSecret(providedSecret, serviceSecret)) {
       return { ok: true, userId: null, devBypass: false, serviceSecret: providedSecret };
     }
     return { ok: false, status: 401, error: "Invalid service secret" };
   }
 
-  const rawAuthHeader = req.headers.get("authorization")?.trim();
+  const rawAuthHeader = req.headers.get("authorization");
   const token = extractBearerToken(req);
   if (token && isAgentPersonalAccessToken(token)) {
     return authorizeAgentPersonalAccessToken(token);
@@ -377,7 +378,7 @@ export async function authorizeAgentRequest(req: NextRequest | Request): Promise
     return authorizeConvexJwt(token);
   }
 
-  if (rawAuthHeader) {
+  if (rawAuthHeader !== null) {
     return { ok: false, status: 401, error: "Invalid auth token" };
   }
 

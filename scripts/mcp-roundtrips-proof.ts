@@ -1267,6 +1267,33 @@ async function main() {
     );
     assert.equal(crossPostRes.status, 403, "POST /api/agent/runs/:id rejects cross-project body projectId");
 
+    // Duplicate conflicting projectId query params return 400
+    const dupQueryRes = await getRunRoute(
+      new NextRequest(
+        `${ORIGIN}/api/agent/runs/${aliceProj1RunId}?projectId=${alice.projectId}&projectId=${aliceProject2Id}`,
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${alice.userId}` },
+        },
+      ),
+      { params: Promise.resolve({ id: aliceProj1RunId }) },
+    );
+    assert.equal(dupQueryRes.status, 400, "GET /api/agent/runs/:id rejects conflicting duplicate projectId query params");
+
+    // Non-object JSON body on POST returns 400
+    const nonObjectPostRes = await postRunRoute(
+      new NextRequest(`${ORIGIN}/api/agent/runs/${aliceProj1RunId}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${alice.userId}`,
+        },
+        body: JSON.stringify(["not-an-object"]),
+      }),
+      { params: Promise.resolve({ id: aliceProj1RunId }) },
+    );
+    assert.equal(nonObjectPostRes.status, 400, "POST /api/agent/runs/:id rejects non-object JSON body");
+
     // Claude Panel in-process tools locked to alice.projectId cannot read aliceProject2Id's run via get_run
     const lockedDispatch = createInProcessMcpDispatch(ORIGIN, undefined, {
       auth: {
@@ -1414,6 +1441,24 @@ async function main() {
       );
       assert.equal(devNonBearer.ok, false, "non-Bearer Authorization header must NOT fall back to devBypass");
       if (!devNonBearer.ok) assert.equal(devNonBearer.status, 401);
+
+      const devEmptySecret = await authorizeAgentRequest(
+        new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+          method: "POST",
+          headers: { "x-studio-os-service-secret": "   " },
+        }),
+      );
+      assert.equal(devEmptySecret.ok, false, "empty x-studio-os-service-secret header must NOT fall back to devBypass");
+      if (!devEmptySecret.ok) assert.equal(devEmptySecret.status, 401);
+
+      const devEmptyAuth = await authorizeAgentRequest(
+        new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+          method: "POST",
+          headers: { Authorization: "   " },
+        }),
+      );
+      assert.equal(devEmptyAuth.ok, false, "empty Authorization header must NOT fall back to devBypass");
+      if (!devEmptyAuth.ok) assert.equal(devEmptyAuth.status, 401);
 
       const devAnonymous = await authorizeAgentRequest(
         new NextRequest(`${ORIGIN}/api/agent/canvas`, { method: "POST" }),

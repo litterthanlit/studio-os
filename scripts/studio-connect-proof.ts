@@ -1002,6 +1002,26 @@ async function runTests(mock: MockServerControl) {
       "multi-event SSE skips [DONE] and returns last JSON-RPC payload",
     );
 
+    // Multi-event SSE where a trailing notification arrives AFTER the JSON-RPC response
+    const trailingNotifSse = [
+      "event: message",
+      'data: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"response_before_notif"}]}}',
+      "",
+      "event: message",
+      'data: {"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"done"}}',
+      "",
+    ].join("\n");
+    const parsedTrailingNotif = parseMcpResponseText(trailingNotifSse, "text/event-stream");
+    assert.equal(
+      parsedTrailingNotif?.result?.tools?.[0]?.name,
+      "response_before_notif",
+      "multi-event SSE prioritizes JSON-RPC result/error over trailing notifications",
+    );
+
+    // UTF-8 BOM-prefixed JSON payload parses cleanly
+    const parsedBomJson = parseMcpResponseText(`\uFEFF${jsonWithDataUri}`, "application/json");
+    assert.equal(parsedBomJson?.result?.tools?.[0]?.name, "get_render", "UTF-8 BOM JSON parses cleanly");
+
     // Invalid JSON with explicit application/json returns null (does not misparse arbitrary text as SSE)
     assert.equal(parseMcpResponseText("data: {\"result\":{}}", "application/json"), null);
   }

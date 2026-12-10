@@ -106,8 +106,13 @@ function tryParseMcpJsonObject(raw: string): McpResponsePayload | null {
   }
 }
 
+function isJsonRpcResponsePayload(payload: McpResponsePayload): boolean {
+  return "result" in payload || "error" in payload;
+}
+
 function parseSseMcpPayload(raw: string): McpResponsePayload | null {
   const blocks = raw.split(/\r?\n\r?\n/);
+  let fallback: McpResponsePayload | null = null;
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     const block = blocks[i];
     if (!block) continue;
@@ -121,24 +126,31 @@ function parseSseMcpPayload(raw: string): McpResponsePayload | null {
     if (!joined || joined === "[DONE]") continue;
 
     const parsedBlock = tryParseMcpJsonObject(joined);
-    if (parsedBlock) return parsedBlock;
+    if (parsedBlock) {
+      if (isJsonRpcResponsePayload(parsedBlock)) return parsedBlock;
+      if (!fallback) fallback = parsedBlock;
+      continue;
+    }
 
     // Fallback for non-standard streams that emit separate JSON messages on consecutive data: lines.
     for (let j = dataLines.length - 1; j >= 0; j -= 1) {
       const candidate = dataLines[j]?.trim() ?? "";
       if (!candidate || candidate === "[DONE]") continue;
       const parsedLine = tryParseMcpJsonObject(candidate);
-      if (parsedLine) return parsedLine;
+      if (parsedLine) {
+        if (isJsonRpcResponsePayload(parsedLine)) return parsedLine;
+        if (!fallback) fallback = parsedLine;
+      }
     }
   }
-  return null;
+  return fallback;
 }
 
 export function parseMcpResponseText(
   text: string,
   contentType?: string | null,
 ): McpResponsePayload | null {
-  const trimmed = text.trim();
+  const trimmed = text.replace(/^\uFEFF/, "").trim();
   if (!trimmed) return null;
 
   const mediaType = contentType?.split(";")[0]?.trim().toLowerCase() ?? "";

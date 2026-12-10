@@ -102,8 +102,8 @@ function buildLockedDispatch(
       if (pathname === "/api/agent/projects") {
         return forbiddenProjectResponse();
       }
-      const queryProjectId = parsedUrl.searchParams.get("projectId");
-      if (queryProjectId !== null && queryProjectId.trim() !== lockedProjectId) {
+      const queryProjectIds = parsedUrl.searchParams.getAll("projectId");
+      if (queryProjectIds.some((value) => value.trim() !== lockedProjectId)) {
         return forbiddenProjectResponse();
       }
 

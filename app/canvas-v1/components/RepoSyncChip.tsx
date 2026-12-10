@@ -99,7 +99,7 @@ export function RepoSyncErrorPopover({
         </div>
       ) : null}
       {connectError ? (
-        <p className="text-[12px] leading-snug text-red-500">{connectError}</p>
+        <p className="text-[12px] leading-snug text-[var(--destructive)]">{connectError}</p>
       ) : null}
       {connectNotice ? (
         <p className="text-[12px] leading-snug text-[var(--text-secondary)]">{connectNotice}</p>
@@ -174,7 +174,7 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
     startingRef.current = true;
     try {
       let resolvedGithub = githubStatus ?? undefined;
-      if (!githubStatus || !githubStatus.connected) {
+      if (!githubStatus || !githubStatus.connected || status?.status === "error") {
         setCheckingGithub(true);
         try {
           resolvedGithub = (await loadGithubStatus()) ?? undefined;
@@ -187,13 +187,25 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
     } finally {
       startingRef.current = false;
     }
-  }, [applyCanvas, githubStatus, loadGithubStatus, project, resync]);
+  }, [applyCanvas, githubStatus, loadGithubStatus, project, resync, status?.status]);
 
   const onGithubChanged = React.useCallback(() => {
     void (async () => {
-      const fresh = await loadGithubStatus();
-      if (!mountedRef.current || unavailableRef.current) return;
-      await resync(project, applyCanvas, fresh ?? undefined);
+      if (unavailableRef.current || startingRef.current) return;
+      startingRef.current = true;
+      try {
+        setCheckingGithub(true);
+        let fresh: { connected: boolean; configured: boolean } | null = null;
+        try {
+          fresh = await loadGithubStatus();
+        } finally {
+          if (mountedRef.current) setCheckingGithub(false);
+        }
+        if (!mountedRef.current || !fresh?.connected) return;
+        await resync(project, applyCanvas, fresh);
+      } finally {
+        startingRef.current = false;
+      }
     })();
   }, [applyCanvas, loadGithubStatus, project, resync]);
 

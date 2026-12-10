@@ -37,8 +37,19 @@ async function handle(req: NextRequest, context: { params: Promise<{ id: string 
     return NextResponse.json({ error: "Invalid run id" }, { status: 400 });
   }
 
-  const rawQueryProjectId = req.nextUrl.searchParams.get("projectId");
-  const queryProjectId = rawQueryProjectId?.trim() || null;
+  const rawQueryProjectIds = req.nextUrl.searchParams.getAll("projectId");
+  const normalizedQueryProjectIds = new Set<string>();
+  for (const raw of rawQueryProjectIds) {
+    const trimmed = raw.trim();
+    if (trimmed.length > 0) {
+      normalizedQueryProjectIds.add(trimmed);
+    }
+  }
+  if (normalizedQueryProjectIds.size > 1) {
+    return NextResponse.json({ error: "Conflicting projectId parameters" }, { status: 400 });
+  }
+  const queryProjectId = [...normalizedQueryProjectIds][0] ?? null;
+
   let bodyProjectId: string | null = null;
   if (req.method === "POST") {
     let rawBody = "";
@@ -57,7 +68,10 @@ async function handle(req: NextRequest, context: { params: Promise<{ id: string 
       } catch {
         return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
       }
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      if (parsed !== null) {
+        if (typeof parsed !== "object" || Array.isArray(parsed)) {
+          return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+        }
         const raw = (parsed as Record<string, unknown>).projectId;
         if (typeof raw === "string") {
           const trimmed = raw.trim();

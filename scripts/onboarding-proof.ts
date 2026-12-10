@@ -3790,7 +3790,18 @@ async function proveResyncEdgeCasePolish() {
   assert.match(chipSrc, /<RepoSyncErrorPopover\b/, "RepoSyncChip renders RepoSyncErrorPopover on error");
   assert.match(chipSrc, /const returnTo = `\/canvas\?project=\$\{encodeURIComponent\(project\.id\)\}`;/, "RepoSyncChip uses /canvas?project= for GitHub OAuth returnTo");
   assert.ok(!chipSrc.includes("/project/"), "RepoSyncChip does not reference non-existent /project/ route");
-  assert.match(chipSrc, /if \(!githubStatus \|\| !githubStatus\.connected\)/, "RepoSyncChip refreshes GitHub status on retry when previously disconnected");
+  assert.match(chipSrc, /if \(!githubStatus \|\| !githubStatus\.connected \|\| status\?\.status === "error"\)/, "RepoSyncChip refreshes GitHub status on retry when disconnected or recovering from an error");
+  assert.match(chipSrc, /!fresh\?\.connected/, "RepoSyncChip skips auto-resync when GitHub remains disconnected after popup close");
+  assert.ok(!chipSrc.includes("text-red-500"), "RepoSyncChip uses semantic destructive color token instead of hardcoded text-red-500");
+
+  // Sibling-matching designer override on an absent mode (e.g. setting hc to dark's value) is preserved when repo ships hc.
+  const siblingEditedHc = edited(sync2Unedited, "color-ring", "hc", "#222244");
+  const sync3SiblingEdited = mergeRepoVariables(siblingEditedHc, repoWithRealHc);
+  assert.equal(
+    sync3SiblingEdited.variables.find((v) => v.id === "color-ring")!.values.hc,
+    "#222244",
+    "designer override matching another repo mode value is preserved when repo later adds that mode",
+  );
 
   console.log("re-sync edge-case polish (Bug #26: public branch, stand-in variable modes, artboard height, RepoSyncChip actions): passed");
 }

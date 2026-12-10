@@ -28,6 +28,7 @@ import {
   executeAgentGenerateScreenSet,
   type AgentGenerationDeps,
 } from "../lib/agent/agent-generation";
+import { ENGINE_STEPS } from "../lib/engine/types";
 import { setRouterForTesting } from "../lib/ai/model-router";
 import { createEmptyCanvas } from "../lib/canvas/unified-canvas-state";
 import type { DesignNode } from "../lib/canvas/design-node";
@@ -99,7 +100,20 @@ type Route = (body: Record<string, unknown>) => Promise<{ status: number; body: 
 /** In-process stand-in for the Next routes: same startAgentRun + executors; `after()` becomes a detached task. */
 function createHarness() {
   const runs = new Map<string, AgentRunRecord>();
-  const store = createMemoryAgentRunStore(runs);
+  const rawStore = createMemoryAgentRunStore(runs);
+  let createCalls = 0;
+  const updateLog: Array<{ runId: string; step?: string; status?: string }> = [];
+  const store: typeof rawStore = {
+    ...rawStore,
+    create: async (args) => {
+      createCalls += 1;
+      return rawStore.create(args);
+    },
+    update: async (runId, patch) => {
+      updateLog.push({ runId, step: patch.step, status: patch.status });
+      return rawStore.update(runId, patch);
+    },
+  };
   const pending: Promise<void>[] = [];
   let canvasState: unknown = createEmptyCanvas();
   let revision = 1;
@@ -126,11 +140,17 @@ function createHarness() {
         store,
         projectId: String(body.projectId),
         kind: "screen-set",
+        stepKeys: [...ENGINE_STEPS],
         input: { prompt: body.prompt },
         schedule,
-        execute: (progress) =>
+        execute: (_progress, { runId }) =>
           executeAgentGenerateScreenSet(
-            { auth: { serviceSecret: "proof" }, projectId: body.projectId as never, prompt: String(body.prompt), onProgress: progress },
+            {
+              auth: { serviceSecret: "proof" },
+              projectId: body.projectId as never,
+              prompt: String(body.prompt),
+              existingRun: { runId, store },
+            },
             deps,
           ),
       });
@@ -142,11 +162,17 @@ function createHarness() {
         store,
         projectId: String(body.projectId),
         kind: "screen",
+        stepKeys: [...ENGINE_STEPS],
         input: { prompt: body.prompt },
         schedule,
-        execute: (progress) =>
+        execute: (_progress, { runId }) =>
           executeAgentGenerateScreen(
-            { auth: { serviceSecret: "proof" }, projectId: body.projectId as never, prompt: String(body.prompt), onProgress: progress },
+            {
+              auth: { serviceSecret: "proof" },
+              projectId: body.projectId as never,
+              prompt: String(body.prompt),
+              existingRun: { runId, store },
+            },
             { ...deps, generateScreen: async () => { throw new Error("injected failure: generator crashed"); } },
           ),
       });
@@ -199,6 +225,10 @@ function createHarness() {
   return {
     callTool,
     pollRun,
+    runs,
+    store,
+    getCreateCalls: () => createCalls,
+    updateLog,
     settle: () => Promise.all(pending),
     restore: () => {
       globalThis.fetch = originalFetch;
@@ -246,8 +276,20 @@ async function testCompleteFourScreenSet() {
       assert.ok(steps.includes(step), `progress row "${step}"`);
     }
     assert.equal(steps.filter((s) => s === "screen-complete").length, 4);
-    console.log(`[proof] 1+2. generate_screen_set returned in ${elapsed}ms; 4-screen run completed by polling after ${generationMs}ms (${modelCalls()} mocked calls)`);
     await harness.settle();
+
+    // Single generationRuns row & zero doubled progress/status mutations (Inefficiency #5).
+    assert.equal(harness.getCreateCalls(), 1, "async generate_screen_set creates exactly 1 generationRuns row");
+    assert.equal(harness.runs.size, 1, "no orphaned duplicate generationRuns row exists in store");
+    assert.equal(steps.filter((s) => s === "running").length, 1, "no duplicate running progress mutation");
+    assert.equal(steps.filter((s) => s === "complete").length, 1, "no duplicate complete progress mutation");
+    assert.equal(steps.filter((s) => s === "loading-context").length, 1, "loading-context written once");
+    assert.equal(steps.filter((s) => s === "writing-canvas").length, 1, "writing-canvas written once");
+    const terminalUpdates = harness.updateLog.filter(
+      (u) => u.runId === started.runId && (u.status === "complete" || u.status === "partial" || u.status === "failed"),
+    );
+    assert.equal(terminalUpdates.length, 1, "exactly 1 terminal status mutation written to the single row");
+    console.log(`[proof] 1+2. generate_screen_set returned in ${elapsed}ms; 4-screen run completed by polling after ${generationMs}ms (${modelCalls()} mocked calls, 1 run row, 0 duplicate writes)`);
   } finally {
     harness.restore();
   }
@@ -267,8 +309,47 @@ async function testInjectedFailure() {
     const failedScreen = await harness.pollRun(screenRun.runId);
     assert.equal(failedScreen.status, "failed");
     assert.match(failedScreen.error ?? "", /injected failure: generator crashed/);
-    console.log(`[proof] 3. injected failures → failed: "${failedSet.error}" / "${failedScreen.error}"`);
     await harness.settle();
+
+    assert.equal(harness.getCreateCalls(), 2, "two async runs create exactly 2 rows total (1 each)");
+    assert.equal(harness.runs.size, 2, "no duplicate rows created on failed runs");
+    assert.equal(failedScreen.progress.filter((p) => p.step === "failed").length, 1, "single failed progress row");
+    assert.equal(failedSet.progress.filter((p) => p.step === "failed").length, 1, "single failed progress row on set");
+
+    // Pre-pipeline failure (e.g. loadCanvas throws before executePipeline starts) must still mark the single row failed.
+    let prePipelineTask: Promise<void> = Promise.resolve();
+    const preFail = await startAgentRun({
+      store: harness.store,
+      projectId: PROJECT_ID,
+      kind: "screen",
+      stepKeys: [...ENGINE_STEPS],
+      input: { prompt: "Fail before pipeline" },
+      schedule: (task) => {
+        prePipelineTask = task();
+      },
+      execute: (_progress, { runId }) =>
+        executeAgentGenerateScreen(
+          {
+            auth: { serviceSecret: "proof" },
+            projectId: PROJECT_ID as never,
+            prompt: "Fail before pipeline",
+            existingRun: { runId, store: harness.store },
+          },
+          {
+            ...defaultAgentGenerationDeps,
+            loadCanvas: async () => {
+              throw new Error("canvas load unavailable");
+            },
+          },
+        ),
+    });
+    await prePipelineTask;
+    const preFailRun = await harness.store.get(preFail.runId);
+    assert.equal(preFailRun?.status, "failed", "pre-pipeline error marks single run row failed cleanly");
+    assert.match(preFailRun?.error ?? "", /canvas load unavailable/);
+    assert.equal(harness.getCreateCalls(), 3, "pre-pipeline failure still created only 1 run row");
+
+    console.log(`[proof] 3. injected failures → failed (1 row each, 0 orphaned rows): "${failedSet.error}" / "${failedScreen.error}"`);
   } finally {
     harness.restore();
   }
@@ -285,8 +366,10 @@ async function testPartialRun() {
     assert.match(run.error ?? "", /Missing screens: billing, members/);
     // Each failed screen gets two attempts (harness fix 1).
     assert.equal(run.progress.filter((p) => p.step === "screen-failed").length, 4);
-    console.log(`[proof] 4. partial run lists missing ids: ${run.missingScreenIds.join(", ")}`);
     await harness.settle();
+    assert.equal(harness.getCreateCalls(), 1, "partial async run creates exactly 1 generationRuns row");
+    assert.equal(run.progress.filter((p) => p.step === "partial").length, 1, "single partial terminal progress row");
+    console.log(`[proof] 4. partial run lists missing ids: ${run.missingScreenIds.join(", ")}`);
   } finally {
     harness.restore();
   }
@@ -298,6 +381,8 @@ function testWiring() {
     assert.match(src, /startAgentRun\(/, `${route} starts async runs`);
     assert.match(src, /after\(task\)/, `${route} executes with next/server after()`);
     assert.match(src, /export const maxDuration = \d+/, `${route} sets maxDuration`);
+    assert.match(src, /existingRun:\s*\{\s*runId,\s*store\s*\}/, `${route} passes existingRun to reuse the single generationRuns row`);
+    assert.doesNotMatch(src, /onProgress:\s*progress/, `${route} does not double-write progress via onProgress forwarding`);
   }
   assert.match(readFileSync("app/api/agent/runs/[id]/route.ts", "utf8"), /agentRunStoreFor/);
   assert.match(readFileSync("convex/schema.ts", "utf8"), /generationRuns: defineTable/);

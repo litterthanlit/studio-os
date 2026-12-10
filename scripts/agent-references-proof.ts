@@ -182,6 +182,96 @@ async function testPrepareAndRegionsAndSsrf() {
   console.log("  ✓ prepareAgentReferences resize, region crop budget, fail-open, and SSRF refusal");
 }
 
+async function testConcurrentPrepareAndOrderPreservation() {
+  const imgBufA = await sharp({ create: { width: 400, height: 300, channels: 3, background: { r: 10, g: 20, b: 30 } } }).png().toBuffer();
+  const imgBufC = await sharp({ create: { width: 500, height: 300, channels: 3, background: { r: 40, g: 50, b: 60 } } }).png().toBuffer();
+  const imgBufD = await sharp({ create: { width: 600, height: 300, channels: 3, background: { r: 70, g: 80, b: 90 } } }).png().toBuffer();
+
+  const items: ReferenceItem[] = [
+    makeRef("ref-slow-primary", {
+      weight: "primary",
+      imageUrl: "https://refs.example/slow.png",
+      regions: [
+        { bbox: [0.0, 0.0, 0.5, 0.5], role: "layout" },
+        { bbox: [0.5, 0.5, 0.5, 0.5], role: "typography" },
+      ],
+    }),
+    makeRef("ref-fails-fast", {
+      weight: "default",
+      imageUrl: "https://refs.example/bad.png",
+    }),
+    makeRef("ref-med", {
+      weight: "default",
+      imageUrl: "https://refs.example/med.png",
+      regions: [
+        { bbox: [0.0, 0.0, 0.5, 0.5], role: "color" },
+        { bbox: [0.2, 0.2, 0.5, 0.5], role: "mood" },
+      ],
+    }),
+    makeRef("ref-fast", {
+      weight: "default",
+      imageUrl: "https://refs.example/fast.png",
+      regions: [{ bbox: [0.1, 0.1, 0.4, 0.4], role: "components" }],
+    }),
+  ];
+
+  const delays: Record<string, number> = {
+    "https://refs.example/slow.png": 120,
+    "https://refs.example/bad.png": 20,
+    "https://refs.example/med.png": 50,
+    "https://refs.example/fast.png": 10,
+  };
+  const payloads: Record<string, Buffer> = {
+    "https://refs.example/slow.png": imgBufA,
+    "https://refs.example/med.png": imgBufC,
+    "https://refs.example/fast.png": imgBufD,
+  };
+
+  let inFlight = 0;
+  let maxConcurrent = 0;
+
+  const prepared = await prepareAgentReferences({
+    items,
+    includeRegions: true,
+    fetchImage: async (url) => {
+      inFlight += 1;
+      maxConcurrent = Math.max(maxConcurrent, inFlight);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, delays[url] ?? 10));
+        if (url.endsWith("/bad.png")) {
+          throw new Error("Simulated upstream 502");
+        }
+        return { body: payloads[url]!, contentType: "image/png" };
+      } finally {
+        inFlight -= 1;
+      }
+    },
+  });
+
+  assert.equal(maxConcurrent, 4, `all 4 references fetch concurrently (observed maxConcurrent=${maxConcurrent})`);
+  assert.equal(prepared.returnedCount, 3);
+  assert.deepEqual(
+    prepared.references.map((r) => [r.index, r.id]),
+    [
+      [1, "ref-slow-primary"],
+      [2, "ref-med"],
+      [3, "ref-fast"],
+    ],
+    "prepared references preserve priority order and contiguous 1-based indices despite out-of-order completion",
+  );
+  assert.ok(prepared.references[0]!.label.startsWith("Reference 1 · ref-slow-primary"));
+  assert.ok(prepared.references[1]!.label.startsWith("Reference 2 · ref-med"));
+  assert.ok(prepared.references[2]!.label.startsWith("Reference 3 · ref-fast"));
+  assert.deepEqual(prepared.skipped, [{ id: "ref-fails-fast", reason: "Simulated upstream 502" }]);
+
+  // Global 4-crop budget still prioritizes ref-slow-primary (2) + ref-med (2), leaving 0 for ref-fast.
+  assert.equal(prepared.references[0]!.regionCrops.length, 2);
+  assert.equal(prepared.references[1]!.regionCrops.length, 2);
+  assert.equal(prepared.references[2]!.regionCrops.length, 0);
+
+  console.log("  ✓ prepareAgentReferences fetches/encodes concurrently while preserving order, isolation, and region budget");
+}
+
 function testBriefAndSummaryMetadata() {
   const canvas = createEmptyCanvas();
   canvas.items.push(
@@ -317,6 +407,7 @@ async function main() {
   console.log("Running agent-references proof...");
   testSelectionOrdering();
   await testPrepareAndRegionsAndSsrf();
+  await testConcurrentPrepareAndOrderPreservation();
   testBriefAndSummaryMetadata();
   await testGetReferencesMcpToolShape();
   testRouteSecurityWiring();

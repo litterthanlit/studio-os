@@ -349,6 +349,11 @@ async function testExecuteCritiqueEndToEnd() {
         return mockTaste;
       },
       hasKey: (m) => m.startsWith("anthropic/") || m.startsWith("openai/"),
+      fetchImage: async (url) => {
+        order.push("fetch");
+        const base64 = url.slice(url.indexOf(",") + 1);
+        return { body: Buffer.from(base64, "base64"), contentType: "image/png" };
+      },
       consumeJudgeBudget: async () => {
         order.push("budget");
         return { allowed: true };
@@ -379,7 +384,7 @@ async function testExecuteCritiqueEndToEnd() {
   assert.equal(receivedJudgeModel, "anthropic/claude-sonnet-4-6");
   assert.equal(receivedRefUrls.length, 1);
   assert.ok(receivedRefUrls[0]!.startsWith("data:image/jpeg;base64,"), "judge receives data-URL references");
-  assert.deepEqual(order, ["render", "taste", "budget", "judge"], "quota is consumed immediately before calling the judge");
+  assert.deepEqual(order, ["render", "taste", "budget", "fetch", "judge"], "quota is checked before fetching/encoding references or calling the judge");
 
   assert.equal(result.visualJudge.available, true);
   if (!result.visualJudge.available) throw new Error("unreachable");
@@ -397,7 +402,7 @@ async function testExecuteCritiqueEndToEnd() {
   assert.equal(contrastIssue.patchNode?.nodeId, "hero-sub");
   assert.ok(contrastIssue.patchNode?.style?.foreground, "contrast fix carries patchNode.style.foreground");
 
-  // Degraded mode when no cross-family key is available
+  // Degraded mode when no cross-family key is available (must not fetch/encode references)
   const degraded = await executeAgentCritiqueDesign(
     {
       itemId: "art-1",
@@ -405,16 +410,20 @@ async function testExecuteCritiqueEndToEnd() {
       width: 1440,
       breakpoint: "desktop",
       prompt: "Landing hero",
-      canvasItems: [],
+      canvasItems: [refItem],
       authorModel: "openai/gpt-5",
     },
     {
       render: async () => sampleRender(pngDataUrl),
       hasKey: (m) => m.startsWith("openai/"),
+      fetchImage: () => {
+        throw new Error("Should not fetch references when no cross-family key is configured");
+      },
     },
   );
   assert.equal(degraded.visualJudge.available, false);
   assert.equal(degraded.visualJudge.independent, false);
+  assert.equal(degraded.referenceCountUsed, 0);
   assert.ok(degraded.checks.issues.length > 0, "deterministic checks still run in degraded mode");
 
   const args = { itemId: "art-1", tree: sampleTree(), width: 1440, breakpoint: "desktop", prompt: "Landing hero" } as const;
@@ -440,15 +449,31 @@ async function testExecuteCritiqueEndToEnd() {
     runJudge: neverCalled,
   }), /Render unavailable/, "failed rendering does not spend quota");
 
-  const denied = await executeAgentCritiqueDesign({ ...args, canvasItems: [], authorModel: "openai" }, {
+  const denied = await executeAgentCritiqueDesign({ ...args, canvasItems: [refItem], authorModel: "openai" }, {
     render: async () => sampleRender(pngDataUrl),
     hasKey: () => true,
     consumeJudgeBudget: async () => ({ allowed: false, reason: "daily quota exhausted" }),
+    fetchImage: neverCalled,
     runJudge: neverCalled,
   });
   assert.deepEqual(denied.visualJudge, { available: false, independent: false, reason: "daily quota exhausted", authorFamily: "openai" });
+  assert.equal(denied.referenceCountUsed, 0, "over-budget critique skips reference prep completely");
 
-  console.log("  ✓ critique runs deterministic checks before spending quota and skips judging unknown authors");
+  await assert.rejects(
+    executeAgentCritiqueDesign({ ...args, canvasItems: [refItem], authorModel: "openai" }, {
+      render: async () => sampleRender(pngDataUrl),
+      hasKey: () => true,
+      consumeJudgeBudget: async () => {
+        throw new Error("daily limit 429");
+      },
+      fetchImage: neverCalled,
+      runJudge: neverCalled,
+    }),
+    /daily limit 429/,
+    "throwing budget denial propagates without fetching/encoding references",
+  );
+
+  console.log("  ✓ critique checks eligibility & judge budget before fetching references and skips judging unknown/over-budget authors");
 }
 
 async function testCritiqueTreeAndViewport() {
@@ -657,6 +682,7 @@ function testRouteSecurityWiring() {
   assert.match(src, /consumeJudgeBudget:\s*async\s*\(\)\s*=>\s*{\s*if \(dailySubject\) {\s*const daily = await consumeAgentDailyCritiqueCaps\(/, "uses the engine's deferred judge-budget seam");
   assert.match(src, /if \(error instanceof DailyCritiqueLimitError\)[\s\S]*?status: 429, headers: { "Retry-After": String\(error.retryAfterSeconds\)/, "cap denials retain the 429 response and retry header");
   assert.match(src, /STUDIO_OS_DISABLE_SCREENSHOT/, "honors STUDIO_OS_DISABLE_SCREENSHOT");
+  assert.match(src, /finally\s*\{\s*inFlight\.delete\(slot\);/, "in-flight lock is always released in finally");
   console.log("  ✓ /api/agent/critique-design security & rate-limit wiring verified");
 }
 

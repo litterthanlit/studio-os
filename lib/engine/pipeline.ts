@@ -327,7 +327,10 @@ export async function executePipeline(args: {
   const telemetryRunId = currentModelTelemetryContext().runId ?? runId;
   return withModelTelemetryContext({ runId: telemetryRunId, projectId: input.projectId }, async () => {
     try {
-      await store.update(runId, { status: "running", step: existing?.steps?.some((s) => s.status === "done") ? "resumed" : "running" });
+      const isResuming = Boolean(existing?.steps?.some((s) => s.status === "done"));
+      if (isResuming || existing?.status !== "running") {
+        await store.update(runId, { status: "running", step: isResuming ? "resumed" : "running" });
+      }
       for (const step of STEPS) {
         if ((checkpoints as Record<string, unknown>)[step.key] !== undefined) continue;
         await store.update(runId, { stepKey: step.key, stepStatus: "running" });

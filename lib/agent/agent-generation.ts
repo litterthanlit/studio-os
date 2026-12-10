@@ -25,7 +25,7 @@ import { getEffectiveReferenceWeight } from "@/lib/canvas/unified-canvas-state";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { createEngineDeps } from "@/lib/engine/deps";
 import { executePipeline, engineInputHash, RUN_STEP_BUDGET_MS } from "@/lib/engine/pipeline";
-import { createConvexRunStore, createMemoryRunStore, type RunPatch, type RunStore } from "@/lib/engine/run-store";
+import { createConvexRunStore, createMemoryRunStore, type RunPatch, type RunStatus, type RunStore } from "@/lib/engine/run-store";
 import { ENGINE_STEPS, type EngineDeps, type EngineInput, type EngineReference } from "@/lib/engine/types";
 import { engineReferencesFromItems } from "@/lib/engine/references";
 import type { TasteProfile } from "@/types/taste-profile";
@@ -64,6 +64,13 @@ export type AgentGenerationOutcome = {
   ok: boolean;
   status: number;
   body: Record<string, unknown>;
+  /**
+   * Set when `executePipeline` wrote all progress and terminal status/result directly
+   * to a caller-supplied `existingRun.runId`, preventing `executeAgentRun` from
+   * writing duplicate mutations to the same `generationRuns` row.
+   */
+  persistedRunId?: string;
+  persistedStatus?: RunStatus;
 };
 
 export type AgentGenerateScreenInput = {
@@ -75,8 +82,16 @@ export type AgentGenerateScreenInput = {
   fidelityMode?: FidelityMode;
   tasteProfile?: TasteProfile | null;
   designTokens?: DesignSystemTokens | null;
-  /** Progress rows for async runs. */
+  /** Progress rows for async runs (ignored when `existingRun` is provided to avoid double writes). */
   onProgress?: (step: string, detail?: string) => void | Promise<void>;
+  /**
+   * Reuse an already-created `generationRuns` row (e.g. from `startAgentRun`)
+   * instead of creating a second run row and duplicating progress mutations.
+   */
+  existingRun?: {
+    runId: string;
+    store?: RunStore;
+  };
   /** Optional cross-invocation continuation hand-off for multi-screen runs. */
   continueRun?: (runId: string) => (token: string) => Promise<void>;
   /** Explicit invocation deadline (epoch ms); defaults to start + 270s (`RUN_STEP_BUDGET_MS`). */
@@ -157,11 +172,13 @@ async function runAgentPipeline(
     ...(input.designTokens ? { designTokens: input.designTokens } : {}),
   };
 
-  const injectedStore = deps.runStore ?? deps.engine?.store;
+  const injectedStore = input.existingRun?.store ?? deps.runStore ?? deps.engine?.store;
   const baseStore =
     injectedStore ??
     (hasConvexRunStoreAuth(input.auth) ? createConvexRunStore(input.auth) : createMemoryRunStore(new Map()));
-  const store = forwardingStore(baseStore, input.onProgress);
+  // When targeting a caller-supplied existingRun, executePipeline writes directly to
+  // that single generationRuns row; skip onProgress forwarding to avoid double mutations.
+  const store = input.existingRun ? baseStore : forwardingStore(baseStore, input.onProgress);
   const engineDeps = createEngineDeps({
     auth: input.auth,
     projectId: input.projectId,
@@ -190,19 +207,21 @@ async function runAgentPipeline(
     },
   });
 
-  const runId = await store.create({
-    projectId: input.projectId,
-    kind: mode,
-    // Only persist full EngineInput when a remote continuation handler may resume
-    // this run in a fresh invocation via POST /api/engine/runs/:id. In-process agent
-    // runs pass engineInput directly to executePipeline and never read run.input back.
-    input:
-      mode === "screen-set" && input.continueRun
-        ? (engineInput as unknown as Record<string, unknown>)
-        : {},
-    inputHash: engineInputHash(engineInput),
-    stepKeys: [...ENGINE_STEPS],
-  });
+  const runId = input.existingRun
+    ? input.existingRun.runId
+    : await store.create({
+        projectId: input.projectId,
+        kind: mode,
+        // Only persist full EngineInput when a remote continuation handler may resume
+        // this run in a fresh invocation via POST /api/engine/runs/:id. In-process agent
+        // runs pass engineInput directly to executePipeline and never read run.input back.
+        input:
+          mode === "screen-set" && input.continueRun
+            ? (engineInput as unknown as Record<string, unknown>)
+            : {},
+        inputHash: engineInputHash(engineInput),
+        stepKeys: [...ENGINE_STEPS],
+      });
 
   let queuedToken: string | null = null;
   const inProcessContinue =
@@ -242,7 +261,12 @@ async function runAgentPipeline(
   }
 
   if (outcome.status === "running" && input.continueRun) {
-    return { ok: true, status: 202, body: { runId, status: "running" } };
+    return {
+      ok: true,
+      status: 202,
+      body: { runId, status: "running" },
+      ...(input.existingRun ? { persistedRunId: runId, persistedStatus: "running" as const } : {}),
+    };
   }
 
   if (outcome.status === "failed" || !outcome.result) {
@@ -257,9 +281,17 @@ async function runAgentPipeline(
         failedStep: outcome.failedStep,
         ...(failure.v6Debug ? { v6Debug: failure.v6Debug } : {}),
       },
+      ...(input.existingRun && outcome.status === "failed"
+        ? { persistedRunId: runId, persistedStatus: "failed" as const }
+        : {}),
     };
   }
-  return { ok: true, status: 200, body: outcome.result };
+  return {
+    ok: true,
+    status: 200,
+    body: outcome.result,
+    ...(input.existingRun ? { persistedRunId: runId, persistedStatus: outcome.status } : {}),
+  };
 }
 
 export async function executeAgentGenerateScreen(

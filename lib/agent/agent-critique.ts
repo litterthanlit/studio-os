@@ -672,33 +672,15 @@ export async function executeAgentCritiqueDesign(
     warnings.push("Taste check skipped: project has no taste profile yet");
   }
 
-  // Prepare references only when a cross-family vision judge can run.
+  // Check cross-family judge eligibility and judge budget BEFORE fetching or
+  // Sharp-encoding reference images so skipped or over-budget critiques do zero
+  // reference I/O or image processing.
   const resolved = resolveIndependentCritiqueModel(args.authorModel, {
     hasKey: deps.hasKey,
     routeModel: deps.routeModel,
   });
 
-  let judgeReferences: Array<{ url: string; label: string }> = [];
   let referenceCountUsed = 0;
-  if (resolved.available) {
-    try {
-      const preparedRefs = await prepareAgentReferences({
-        items: args.canvasItems,
-        maxWidth: 768,
-        includeRegions: true,
-        fetchImage: deps.fetchImage,
-      });
-      referenceCountUsed = preparedRefs.returnedCount;
-      judgeReferences = judgeReferencesFromPrepared(preparedRefs, { includeRegions: true });
-      for (const skipped of preparedRefs.skipped) {
-        warnings.push(`Reference ${skipped.id} skipped for visual critique: ${skipped.reason}`);
-      }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : "unknown error";
-      warnings.push(`Reference preparation skipped: ${msg}`);
-    }
-  }
-
   let visualJudge: AgentVisualJudgeResult;
   if (!resolved.available) {
     visualJudge = {
@@ -724,6 +706,24 @@ export async function executeAgentCritiqueDesign(
       };
       warnings.push(`Cross-family visual judge skipped: ${budget.reason}`);
     } else {
+      let judgeReferences: Array<{ url: string; label: string }> = [];
+      try {
+        const preparedRefs = await prepareAgentReferences({
+          items: args.canvasItems,
+          maxWidth: 768,
+          includeRegions: true,
+          fetchImage: deps.fetchImage,
+        });
+        referenceCountUsed = preparedRefs.returnedCount;
+        judgeReferences = judgeReferencesFromPrepared(preparedRefs, { includeRegions: true });
+        for (const skipped of preparedRefs.skipped) {
+          warnings.push(`Reference ${skipped.id} skipped for visual critique: ${skipped.reason}`);
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "unknown error";
+        warnings.push(`Reference preparation skipped: ${msg}`);
+      }
+
       try {
         const judgeFn = deps.runJudge ?? runJudgeCritique;
         const verdict: CritiqueVerdict = await withTimeout(

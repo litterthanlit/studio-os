@@ -6,6 +6,7 @@ import {
   authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import { executeAgentGenerateScreenSet } from "@/lib/agent/agent-generation";
+import { ENGINE_STEPS } from "@/lib/engine/types";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
@@ -83,6 +84,7 @@ export async function POST(req: NextRequest) {
         store,
         projectId: auth.projectId!,
         kind: "screen-set",
+        stepKeys: [...ENGINE_STEPS],
         // Compact run input (taste/tokens are resolved at execution; only record whether they were passed).
         input: JSON.parse(JSON.stringify({
           prompt: prompt.trim().slice(0, 2000),
@@ -92,13 +94,13 @@ export async function POST(req: NextRequest) {
           designTokensPassed: Boolean(runInput.designTokens),
         })),
         schedule: (task) => after(task),
-        execute: (progress) =>
+        execute: (_progress, { runId }) =>
           executeAgentGenerateScreenSet({
             ...runInput,
             auth: convexAuth,
             projectId: auth.projectId!,
             prompt,
-            onProgress: progress,
+            existingRun: { runId, store },
           }),
       });
       return NextResponse.json({ ...started, pollWith: "get_run" }, { status: 202 });

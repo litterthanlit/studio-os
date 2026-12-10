@@ -55,7 +55,11 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
   }, []);
 
   const resync = React.useCallback(
-    async (project: ResyncProjectRef, applyCanvas?: ResyncOptions["applyCanvas"]) => {
+    async (
+      project: ResyncProjectRef,
+      applyCanvas?: ResyncOptions["applyCanvas"],
+      githubOverride?: ResyncOptions["github"],
+    ) => {
       // Still finding out who is signed in: wait (the buttons say so), rather than guess local only.
       if (!ready || controllers.current.has(project.id)) return;
       const controller = new AbortController();
@@ -76,7 +80,7 @@ export function useRepoResync(github?: ResyncOptions["github"]) {
         const outcome = await resyncProject(project, {
           convex: convexReady ? convex : null,
           signal: controller.signal,
-          github,
+          github: githubOverride ?? github,
           applyCanvas,
           onWarnings: (nextWarnings, info) => {
             warnings = nextWarnings;

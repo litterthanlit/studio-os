@@ -9,14 +9,14 @@ import { dataUrlToBlob, uploadCanvasImage, type CanvasAssetTransport } from "@/l
 import type { ArtboardItem, ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import type { FolderPayload } from "@/lib/repo/read-folder-selection";
-import { SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
+import { RESYNC_SIGN_IN_MESSAGE, SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 import { buildCaptureArtboards, buildCaptureReferences, type UploadedCapture } from "@/lib/repo/setup-steps";
 
 /** What analyze needs from a target; Re-sync builds one from the project's stored repo link. */
 export type AnalyzeTarget =
   | { kind: "installed"; repo: { installationId: number; fullName: string; id: number; defaultBranch?: string } }
-  | { kind: "public"; fullName: string; githubConnected: boolean; githubConfigured: boolean }
+  | { kind: "public"; fullName: string; branch?: string; githubConnected: boolean; githubConfigured: boolean }
   | { kind: "folder"; payload: FolderPayload; rootPath: string };
 export type SetupError = { message: string; action: "connect_github" | "adjust_access" | "retry" | null };
 /** `analysis` is null when the repo holds several apps and no root was chosen yet. */
@@ -56,7 +56,12 @@ export async function analyzeTarget(
           ...root,
         }
       : target.kind === "public"
-        ? { mode: "github-public", repo: target.fullName, ...root }
+        ? {
+            mode: "github-public",
+            repo: target.fullName,
+            ...(target.branch ? { branch: target.branch } : {}),
+            ...root,
+          }
         : {
             mode: "folder",
             folderName: target.payload.folderName,
@@ -134,6 +139,54 @@ export function setupErrorFrom(err: unknown, signInMessage: string = SIGN_IN_MES
   const signedOut =
     message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED") || message === SIGN_IN_MESSAGE || message === signInMessage;
   return signedOut ? { message: signInMessage, action: null } : { message: message || repoInputError("unknown").message, action };
+}
+
+export type ResyncErrorActionModel = {
+  signInHref: string | null;
+  githubAction: { kind: "connect_github" | "adjust_access"; label: string } | null;
+  canRetry: boolean;
+  settingsHref: string | null;
+};
+
+/**
+ * Maps a failed Re-sync `SetupError` to actionable recovery controls for `RepoSyncChip`.
+ * Sign-in errors pair only with a Sign in link (never Retry); GitHub auth/access errors surface
+ * Connect GitHub / Adjust GitHub access when the GitHub App is available (plus Retry and a
+ * Settings fallback when unconfigured); transient/rate-limit errors surface Try again.
+ */
+export function resolveResyncErrorActions(
+  error: SetupError,
+  opts: { projectId: string; githubConfigured?: boolean },
+): ResyncErrorActionModel {
+  const signInRequired = error.action === null && error.message === RESYNC_SIGN_IN_MESSAGE;
+  if (signInRequired) {
+    return {
+      signInHref: `/auth/login?next=${encodeURIComponent(`/project/${opts.projectId}`)}`,
+      githubAction: null,
+      canRetry: false,
+      settingsHref: null,
+    };
+  }
+  const githubConfigured = opts.githubConfigured !== false;
+  if (error.action === "connect_github" || error.action === "adjust_access") {
+    return {
+      signInHref: null,
+      githubAction: githubConfigured
+        ? {
+            kind: error.action,
+            label: error.action === "connect_github" ? "Connect GitHub" : "Adjust GitHub access",
+          }
+        : null,
+      canRetry: true,
+      settingsHref: "/settings",
+    };
+  }
+  return {
+    signInHref: null,
+    githubAction: null,
+    canRetry: error.action === "retry",
+    settingsHref: null,
+  };
 }
 
 /**

@@ -133,12 +133,13 @@ export async function analyzeGithubRepo(input: {
     return { appRoots, analysis: null, previewUrl: null, ...truncationFields };
   }
 
+  const requestedBranch = branch?.trim() || undefined;
   const analysis = analyzeRepoFiles({
     source: "github",
     fullName,
     githubRepoId: installation?.githubRepoId,
     installationId: installation?.installationId,
-    defaultBranch: fetched.defaultBranch,
+    defaultBranch: requestedBranch ?? fetched.defaultBranch,
     rootPath: effectiveRootPath,
     ref: fetched.resolvedRef,
     files: fetched.files,

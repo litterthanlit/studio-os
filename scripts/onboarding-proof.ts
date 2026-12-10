@@ -41,7 +41,10 @@ import {
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
 import { captureBasePath, capturePageUrl } from "../lib/repo/capture-paths";
-import { setupErrorFrom } from "../lib/repo/setup-requests";
+import { resolveResyncErrorActions, setupErrorFrom } from "../lib/repo/setup-requests";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RepoSyncErrorPopover } from "../app/canvas-v1/components/RepoSyncChip";
 import { uploadPreparedImage } from "../lib/canvas/reference-upload";
 import { mergeRepoVariables } from "../lib/repo/repo-variables";
 import { fetchRepoPreviewUrl, pickPreviewUrl } from "../lib/repo/preview-url";
@@ -3290,6 +3293,440 @@ function proveRepoTokenParserHardening() {
   console.log("repo token parser hardening (Bugs #15a-d, #16a, P2 #25): verified");
 }
 
+async function proveResyncEdgeCasePolish() {
+  // 1. Public branch preserved on Re-sync (direct public target, refreshed installed target, 403/404 fallback, and analyzeGithubRepo).
+  const publicBranchTarget = await resolveResyncTarget(
+    {
+      source: "github",
+      fullName: "acme/public-branch-app",
+      defaultBranch: "release/v2",
+    },
+    {
+      signal: new AbortController().signal,
+      github: { connected: false, configured: true },
+    },
+  );
+  assert.equal(publicBranchTarget.kind, "public");
+  if (publicBranchTarget.kind === "public") {
+    assert.equal(publicBranchTarget.branch, "release/v2", "resolveResyncTarget preserves defaultBranch on public targets");
+  }
+
+  const installedBranchPreserved = await resolveResyncTarget(
+    {
+      source: "github",
+      fullName: "acme/public-branch-app",
+      defaultBranch: "release/v2",
+    },
+    {
+      signal: new AbortController().signal,
+      github: { connected: true, configured: true },
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            repos: [
+              { id: 101, installationId: 55, fullName: "acme/public-branch-app", name: "public-branch-app", owner: "acme", private: false, defaultBranch: "main" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )) as typeof fetch,
+    },
+  );
+  assert.equal(installedBranchPreserved.kind, "installed");
+  if (installedBranchPreserved.kind === "installed") {
+    assert.equal(
+      installedBranchPreserved.repo.defaultBranch,
+      "release/v2",
+      "resolveResyncTarget preserves configured branch over repo defaultBranch when matching installed repos",
+    );
+  }
+
+  const g = globalThis as unknown as { window?: unknown; localStorage?: unknown };
+  const hadWindow = "window" in g;
+  const prevWindow = g.window;
+  const prevLocalStorage = g.localStorage;
+  const realFetch = globalThis.fetch;
+  const memStore = new Map<string, string>();
+  const mockLocalStorage = {
+    getItem: (k: string) => memStore.get(k) ?? null,
+    setItem: (k: string, v: string) => void memStore.set(k, String(v)),
+    removeItem: (k: string) => void memStore.delete(k),
+    key: (i: number) => [...memStore.keys()][i] ?? null,
+    get length() {
+      return memStore.size;
+    },
+    clear: () => memStore.clear(),
+  };
+  g.window = {
+    localStorage: mockLocalStorage,
+    dispatchEvent: () => true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    setTimeout,
+    clearTimeout,
+  };
+  g.localStorage = mockLocalStorage;
+  try {
+    const sentBodies: Array<Record<string, unknown>> = [];
+    const branchAnalysis = {
+      ...fixtureAnalysis,
+      linkedRepo: { ...fixtureAnalysis.linkedRepo, defaultBranch: "release/v2", lastSyncedRef: "rel2sha" },
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/projects/analyze-repo") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        sentBodies.push(body);
+        if (body.mode === "github") {
+          return new Response(JSON.stringify({ error: "GitHub installation not found for current user" }), { status: 403 });
+        }
+        return new Response(JSON.stringify({ analysis: branchAnalysis, appRoots: [], previewUrl: null }), { status: 200 });
+      }
+      if (url === "/api/integrations/github/repos") {
+        return new Response(JSON.stringify({ repos: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    const { projectId } = await createProjectFromAnalysis(branchAnalysis, { convex: null });
+    // Direct public repo re-sync forwards branch.
+    assert.equal(
+      await resyncProject(
+        { id: projectId, linkedRepo: { source: "github", fullName: "acme/design-app", defaultBranch: "release/v2" } },
+        { convex: null, github: { connected: false, configured: true } },
+      ),
+      "applied",
+    );
+    assert.deepEqual(sentBodies[0], {
+      mode: "github-public",
+      repo: "acme/design-app",
+      branch: "release/v2",
+    }, "direct public Re-sync sends branch to /api/projects/analyze-repo");
+
+    // Stale installed 403 -> public fallback also preserves branch.
+    sentBodies.length = 0;
+    assert.equal(
+      await resyncProject(
+        { id: projectId, linkedRepo: { source: "github", fullName: "acme/design-app", installationId: 42, defaultBranch: "release/v2" } },
+        { convex: null, github: { connected: true, configured: true } },
+      ),
+      "applied",
+    );
+    assert.equal(sentBodies.length, 2);
+    assert.equal(sentBodies[0]!.mode, "github");
+    assert.equal(sentBodies[0]!.branch, "release/v2");
+    assert.equal(sentBodies[1]!.mode, "github-public");
+    assert.equal(sentBodies[1]!.branch, "release/v2", "public fallback after 403 preserves branch");
+
+    // analyzeGithubRepo respects explicit branch for tree fetch and records requested branch in linkedRepo.defaultBranch.
+    const requestedUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url === "https://api.github.com/repos/acme/branched-public") {
+        return new Response(JSON.stringify({ default_branch: "main", pushed_at: "2026-12-10T00:00:00Z" }), { status: 200 });
+      }
+      if (url.includes("/git/trees/release%2Fv2?recursive=1")) {
+        return new Response(
+          JSON.stringify({
+            sha: "branch-tree-sha",
+            truncated: false,
+            tree: [
+              { path: "package.json", mode: "100644", type: "blob", sha: "blob1", size: 60 },
+              { path: "app/globals.css", mode: "100644", type: "blob", sha: "blob2", size: 60 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/git/blobs/blob1")) {
+        return new Response(
+          JSON.stringify({ encoding: "base64", content: Buffer.from(JSON.stringify({ name: "branched", dependencies: { next: "16.0.0" } })).toString("base64") }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/git/blobs/blob2")) {
+        return new Response(
+          JSON.stringify({ encoding: "base64", content: Buffer.from(":root { --color-primary: #123456; }").toString("base64") }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/deployments")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+
+    const branchedResult = await analyzeGithubRepo({ fullName: "acme/branched-public", branch: "release/v2" });
+    assert.ok(requestedUrls.some((u) => u.includes("/git/trees/release%2Fv2?recursive=1")), "analyzeGithubRepo fetches tree for requested branch");
+    assert.equal(branchedResult.analysis?.linkedRepo.defaultBranch, "release/v2", "analyzeGithubRepo records requested branch in linkedRepo.defaultBranch");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (hadWindow) {
+      g.window = prevWindow;
+    } else {
+      delete g.window;
+    }
+    if (prevLocalStorage !== undefined) {
+      g.localStorage = prevLocalStorage;
+    } else {
+      delete g.localStorage;
+    }
+  }
+
+  // 2. mergeRepoVariables updates stand-in modes when real repo tokens arrive while preserving user overrides & variable IDs.
+  const fx = resyncFixture();
+  const baseWithHc: DesignVariableStore = {
+    ...withRepoBaseline(fx.baseline),
+    modes: [...fx.baseline.modes, { id: "hc", name: "High contrast" }],
+  };
+  // Sync 1: repo adds color-ring with only light + dark; hc gets stand-in "#4B57DB".
+  const sync1 = mergeRepoVariables(baseWithHc, fx.next);
+  const ring1 = sync1.variables.find((v) => v.id === "color-ring")!;
+  assert.equal(ring1.values.hc, "#4B57DB", "sync 1: hc receives stand-in value");
+  assert.equal("hc" in (ring1.repoValues ?? {}), false, "sync 1: hc absent from repoValues");
+
+  // Sync 2 (still no hc in repo, light changes): unedited stand-in hc follows fallback; designer-edited stand-in stays put.
+  const editedHcStore = edited(sync1, "color-ring", "hc", "#FF00FF");
+  const repoLightChanged: DesignVariableStore = {
+    ...fx.next,
+    variables: fx.next.variables.map((v) =>
+      v.id === "color-ring" ? { ...v, values: { light: "#5555FF", dark: "#222244" } } : v,
+    ),
+  };
+  const sync2Unedited = mergeRepoVariables(sync1, repoLightChanged);
+  assert.equal(
+    sync2Unedited.variables.find((v) => v.id === "color-ring")!.values.hc,
+    "#5555FF",
+    "sync 2: unedited stand-in mode tracks updated repo fallback",
+  );
+  const sync2Edited = mergeRepoVariables(editedHcStore, repoLightChanged);
+  assert.equal(
+    sync2Edited.variables.find((v) => v.id === "color-ring")!.values.hc,
+    "#FF00FF",
+    "sync 2: designer-edited stand-in mode is preserved",
+  );
+
+  // Sync 3: repo now ships real hc mode tokens!
+  const repoWithRealHc: DesignVariableStore = {
+    ...repoLightChanged,
+    modes: [...repoLightChanged.modes, { id: "hc", name: "High contrast" }],
+    variables: repoLightChanged.variables.map((v) =>
+      v.id === "color-ring" ? { ...v, values: { light: "#5555FF", dark: "#222244", hc: "#0000FF" } } : v,
+    ),
+  };
+  const sync3Unedited = mergeRepoVariables(sync2Unedited, repoWithRealHc);
+  const ring3Unedited = sync3Unedited.variables.find((v) => v.id === "color-ring")!;
+  assert.equal(ring3Unedited.id, "color-ring", "stable variable id preserved");
+  assert.equal(ring3Unedited.values.hc, "#0000FF", "sync 3: unedited stand-in mode adopts real repo token instead of freezing");
+  assert.equal(ring3Unedited.repoValues?.hc, "#0000FF", "sync 3: repoValues records newly arrived mode");
+  assert.deepEqual(sync3Unedited.repoVariableIds, repoWithRealHc.variables.map((v) => v.id), "repoVariableIds preserved");
+
+  // Sync 4: subsequent update to real hc mode also propagates.
+  const repoUpdatedHc: DesignVariableStore = {
+    ...repoWithRealHc,
+    variables: repoWithRealHc.variables.map((v) =>
+      v.id === "color-ring" ? { ...v, values: { light: "#5555FF", dark: "#222244", hc: "#00AAFF" } } : v,
+    ),
+  };
+  const sync4 = mergeRepoVariables(sync3Unedited, repoUpdatedHc);
+  assert.equal(sync4.variables.find((v) => v.id === "color-ring")!.values.hc, "#00AAFF", "sync 4: subsequent updates to formerly stand-in mode propagate");
+
+  // Designer override on hc before repo introduced hc stays protected.
+  const sync3Edited = mergeRepoVariables(sync2Edited, repoWithRealHc);
+  const ring3Edited = sync3Edited.variables.find((v) => v.id === "color-ring")!;
+  assert.equal(ring3Edited.values.hc, "#FF00FF", "sync 3: legitimate designer override on previously stand-in mode is preserved");
+  assert.equal(ring3Edited.values.dark, "#222244", "sync 3: unedited sibling modes still update");
+
+  // Light-only baseline -> repo later adds dark mode tokens.
+  const lightOnlyCanvas: DesignVariableStore = {
+    modes: [{ id: "light", name: "Light" }, { id: "dark", name: "Dark" }],
+    activeModeId: "light",
+    variables: [
+      { id: "color-brand", name: "Brand", cssVar: "--color-brand", type: "color", scope: "color", values: { light: "#112233", dark: "#112233" }, repoValues: { light: "#112233" } },
+      { id: "color-custom", name: "Custom", cssVar: "--color-custom", type: "color", scope: "color", values: { light: "#112233", dark: "#AA00AA" }, repoValues: { light: "#112233" } },
+    ],
+    repoVariableIds: ["color-brand", "color-custom"],
+  };
+  const repoAddsDark: DesignVariableStore = {
+    modes: [{ id: "light", name: "Light" }, { id: "dark", name: "Dark" }],
+    activeModeId: "light",
+    variables: [
+      { id: "color-brand", name: "Brand", cssVar: "--color-brand", type: "color", scope: "color", values: { light: "#112233", dark: "#99CCFF" } },
+      { id: "color-custom", name: "Custom", cssVar: "--color-custom", type: "color", scope: "color", values: { light: "#112233", dark: "#99CCFF" } },
+    ],
+  };
+  const withDark = mergeRepoVariables(lightOnlyCanvas, repoAddsDark);
+  assert.equal(withDark.variables.find((v) => v.id === "color-brand")!.values.dark, "#99CCFF", "stand-in dark mode updates when repo adds real dark token");
+  assert.equal(withDark.variables.find((v) => v.id === "color-custom")!.values.dark, "#AA00AA", "designer-customized dark mode preserved when repo adds dark token");
+
+  // 3. Artboard height updated on Re-sync without clobbering user position, rename, edited artboards, or manual artboards.
+  const shortTree: DesignNode = {
+    id: "root-h1",
+    type: "frame",
+    name: "body",
+    style: { width: 1440, height: 900, display: "flex", flexDirection: "column" },
+    children: [{ id: "t1", type: "text", name: "Title", style: { fontSize: 28, foreground: "#111111" }, content: { text: "Short v1" } }],
+  };
+  const tallTree: DesignNode = {
+    id: "root-h2",
+    type: "frame",
+    name: "body",
+    style: { width: 1440, height: 2240, display: "flex", flexDirection: "column" },
+    children: [{ id: "t1", type: "text", name: "Title", style: { fontSize: 28, foreground: "#111111" }, content: { text: "Tall v2" } }],
+  };
+  const shorterAgainTree: DesignNode = {
+    id: "root-h3",
+    type: "frame",
+    name: "body",
+    style: { width: 1440, height: 1120, display: "flex", flexDirection: "column" },
+    children: [{ id: "t1", type: "text", name: "Title", style: { fontSize: 28, foreground: "#111111" }, content: { text: "Medium v3" } }],
+  };
+  const initialAbBuilt = buildCaptureArtboards(
+    [{ path: "/", ok: true, jpegBase64: "AA", width: 1440, height: 900, tree: shortTree, losses: 0 }],
+    buildCaptureReferences([{ path: "/", imageUrl: "https://cdn/s1.jpg", width: 1440, height: 900, contentHash: "s1" }], "https://acme.vercel.app"),
+  );
+  const movedCaptureAb: ArtboardItem = {
+    ...initialAbBuilt.artboards[0]!,
+    x: 720,
+    y: 260,
+    name: "Moved Home",
+  };
+  const manualAb: ArtboardItem = {
+    ...movedCaptureAb,
+    id: "artboard-manual-keep",
+    name: "Manual Screen",
+    x: 2600,
+    y: 120,
+    height: 950,
+  };
+  const heightCanvas = {
+    ...createEmptyCanvas(),
+    items: [...initialAbBuilt.references, movedCaptureAb, manualAb],
+    variables: withRepoBaseline(fixtureAnalysis.variableStore),
+  };
+  const tallAbBuilt = buildCaptureArtboards(
+    [{ path: "/", ok: true, jpegBase64: "BB", width: 1440, height: 900, tree: tallTree, losses: 0 }],
+    buildCaptureReferences([{ path: "/", imageUrl: "https://cdn/s2.jpg", width: 1440, height: 900, contentHash: "s2" }], "https://acme.vercel.app"),
+  );
+  const tallerMerged = mergeResync(heightCanvas, {
+    variableStore: fixtureAnalysis.variableStore,
+    captured: tallAbBuilt.references,
+    artboards: tallAbBuilt.artboards,
+  });
+  const tallerAb = tallerMerged.items.find((i) => i.id === movedCaptureAb.id) as ArtboardItem;
+  assert.equal(tallerAb.height, 2240, "capture artboard height updates to match taller captured page");
+  assert.deepEqual([tallerAb.x, tallerAb.y, tallerAb.width, tallerAb.name], [720, 260, 1440, "Moved Home"], "user position, width, and custom name preserved");
+  assert.equal(tallerMerged.items.find((i) => i.id === manualAb.id), manualAb, "unrelated manual artboard untouched");
+
+  // Undo restores both the previous tree and previous height in one step.
+  const heightActions = resyncActions(heightCanvas, tallerMerged);
+  let heightEditor = createInitialReducerState(heightCanvas);
+  for (const action of heightActions) heightEditor = canvasReducer(heightEditor, action);
+  assert.equal((heightEditor.items.find((i) => i.id === movedCaptureAb.id) as ArtboardItem).height, 2240, "reducer applies updated artboard height");
+  heightEditor = canvasReducer(heightEditor, { type: "UNDO" });
+  assert.equal((heightEditor.items.find((i) => i.id === movedCaptureAb.id) as ArtboardItem).height, 900, "single undo restores previous artboard height");
+
+  // Shrinking height on a later re-sync also updates cleanly.
+  const shorterAbBuilt = buildCaptureArtboards(
+    [{ path: "/", ok: true, jpegBase64: "CC", width: 1440, height: 900, tree: shorterAgainTree, losses: 0 }],
+    buildCaptureReferences([{ path: "/", imageUrl: "https://cdn/s3.jpg", width: 1440, height: 900, contentHash: "s3" }], "https://acme.vercel.app"),
+  );
+  const shorterMerged = mergeResync(tallerMerged, {
+    variableStore: fixtureAnalysis.variableStore,
+    captured: shorterAbBuilt.references,
+    artboards: shorterAbBuilt.artboards,
+  });
+  assert.equal((shorterMerged.items.find((i) => i.id === movedCaptureAb.id) as ArtboardItem).height, 1120, "capture artboard height shrinks when page gets shorter");
+
+  // Designer-edited capture artboard keeps its height and edits.
+  const designerEditedAb = withUpdatedTree(movedCaptureAb, {
+    ...shortTree,
+    children: [{ id: "t1", type: "text", name: "Title", style: { fontSize: 28, foreground: "#111111" }, content: { text: "Designer edited" } }],
+  }) as ArtboardItem;
+  const editedHeightMerged = mergeResync(
+    { ...heightCanvas, items: [...initialAbBuilt.references, designerEditedAb] },
+    { variableStore: fixtureAnalysis.variableStore, captured: tallAbBuilt.references, artboards: tallAbBuilt.artboards },
+  );
+  assert.equal((editedHeightMerged.items.find((i) => i.id === movedCaptureAb.id) as ArtboardItem).height, 900, "designer-edited capture artboard height is not overwritten");
+
+  // 4. RepoSyncChip renders actionable recovery buttons for all error classifications.
+  assert.deepEqual(
+    resolveResyncErrorActions({ message: RESYNC_SIGN_IN_MESSAGE, action: null }, { projectId: "proj-1" }),
+    { signInHref: "/auth/login?next=%2Fproject%2Fproj-1", githubAction: null, canRetry: false, settingsHref: null },
+  );
+  assert.deepEqual(
+    resolveResyncErrorActions(repoInputError("not_found_signed_out"), { projectId: "proj-1", githubConfigured: true }),
+    { signInHref: null, githubAction: { kind: "connect_github", label: "Connect GitHub" }, canRetry: true, settingsHref: "/settings" },
+  );
+  assert.deepEqual(
+    resolveResyncErrorActions(repoInputError("no_access"), { projectId: "proj-1", githubConfigured: true }),
+    { signInHref: null, githubAction: { kind: "adjust_access", label: "Adjust GitHub access" }, canRetry: true, settingsHref: "/settings" },
+  );
+  assert.deepEqual(
+    resolveResyncErrorActions(repoInputError("no_access"), { projectId: "proj-1", githubConfigured: false }),
+    { signInHref: null, githubAction: null, canRetry: true, settingsHref: "/settings" },
+  );
+  assert.deepEqual(
+    resolveResyncErrorActions(repoInputError("rate_limited"), { projectId: "proj-1" }),
+    { signInHref: null, githubAction: null, canRetry: true, settingsHref: null },
+  );
+  assert.deepEqual(
+    resolveResyncErrorActions(repoInputError("too_large"), { projectId: "proj-1" }),
+    { signInHref: null, githubAction: null, canRetry: false, settingsHref: null },
+  );
+
+  const renderPopover = (overrides: Partial<React.ComponentProps<typeof RepoSyncErrorPopover>>) =>
+    renderToStaticMarkup(
+      React.createElement(RepoSyncErrorPopover, {
+        error: repoInputError("unknown"),
+        projectId: "proj-42",
+        githubConfigured: true,
+        unavailable: false,
+        connecting: false,
+        connectNotice: null,
+        connectError: null,
+        onRetry: () => {},
+        onConnectGithub: () => {},
+        onDismiss: () => {},
+        ...overrides,
+      }),
+    );
+
+  const retryHtml = renderPopover({ error: repoInputError("rate_limited") });
+  assert.match(retryHtml, /role="alert"/);
+  assert.match(retryHtml, />Try again<\/button>/, "retryable error renders Try again button");
+  assert.match(retryHtml, /aria-label="Dismiss re-sync error"/);
+  assert.ok(!/\sdisabled(?==|>|\s)/.test(retryHtml), "no native disabled attribute on alert buttons");
+
+  const connectHtml = renderPopover({ error: repoInputError("not_found_signed_out") });
+  assert.match(connectHtml, />Connect GitHub<\/button>/, "connect_github error renders Connect GitHub button");
+  assert.match(connectHtml, />Try again<\/button>/, "connect_github error also offers Try again");
+
+  const adjustHtml = renderPopover({ error: repoInputError("no_access") });
+  assert.match(adjustHtml, />Adjust GitHub access<\/button>/, "adjust_access error renders Adjust GitHub access button");
+  assert.match(adjustHtml, />Try again<\/button>/);
+
+  const connectingHtml = renderPopover({ error: repoInputError("no_access"), connecting: true, connectNotice: "GitHub authorization was cancelled." });
+  assert.match(connectingHtml, />Connecting…<\/button>/, "connecting state labels the GitHub button");
+  assert.match(connectingHtml, /aria-disabled="true"/);
+  assert.match(connectingHtml, /GitHub authorization was cancelled\./);
+
+  const unconfiguredHtml = renderPopover({ error: repoInputError("no_access"), githubConfigured: false });
+  assert.doesNotMatch(unconfiguredHtml, /Adjust GitHub access/);
+  assert.match(unconfiguredHtml, /href="\/settings"[^>]*>Settings<\/a>/, "unconfigured GitHub App surfaces Settings fallback link");
+  assert.match(unconfiguredHtml, />Try again<\/button>/);
+
+  const signInHtml = renderPopover({ error: { message: RESYNC_SIGN_IN_MESSAGE, action: null } });
+  assert.match(signInHtml, /href="\/auth\/login\?next=%2Fproject%2Fproj-42"[^>]*>Sign in<\/a>/, "sign-in error renders Sign in link");
+  assert.doesNotMatch(signInHtml, />Try again<\/button>/, "sign-in error never renders Try again");
+
+  const chipSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/RepoSyncChip.tsx"), "utf8");
+  assert.match(chipSrc, /useGithubConnect\(/, "RepoSyncChip wires useGithubConnect for GitHub error recovery");
+  assert.match(chipSrc, /<RepoSyncErrorPopover\b/, "RepoSyncChip renders RepoSyncErrorPopover on error");
+
+  console.log("re-sync edge-case polish (Bug #26: public branch, stand-in variable modes, artboard height, RepoSyncChip actions): passed");
+}
+
 proveDeployedSite()
   .then(proveCapturePages)
   .then(proveSetupProgress)
@@ -3304,6 +3741,7 @@ proveDeployedSite()
   .then(proveLivePageDesign)
   .then(proveConnectInstructions)
   .then(proveRepoTokenParserHardening)
+  .then(proveResyncEdgeCasePolish)
   .then(
   () => console.log("onboarding proof: all checks passed"),
   (error) => {

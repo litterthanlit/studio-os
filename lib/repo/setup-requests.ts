@@ -161,7 +161,7 @@ export function resolveResyncErrorActions(
   const signInRequired = error.action === null && error.message === RESYNC_SIGN_IN_MESSAGE;
   if (signInRequired) {
     return {
-      signInHref: `/auth/login?next=${encodeURIComponent(`/project/${opts.projectId}`)}`,
+      signInHref: `/auth/login?next=${encodeURIComponent(`/canvas?project=${encodeURIComponent(opts.projectId)}`)}`,
       githubAction: null,
       canRetry: false,
       settingsHref: null,

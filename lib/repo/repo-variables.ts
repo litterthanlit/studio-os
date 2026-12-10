@@ -75,7 +75,11 @@ export function mergeRepoVariables(current: DesignVariableStore | undefined, nex
     // Keep unedited stand-in values for canvas modes the repo still lacks in sync with the fallback
     // so a later Re-sync that introduces that mode still recognizes them as stand-ins.
     const prevFallback = prevRepoValues[next.activeModeId] ?? prevRepoValueList[0];
-    const nextFallback = repo.values[next.activeModeId] ?? Object.values(repo.values)[0];
+    const nextFallback =
+      repoValues[next.activeModeId] ??
+      Object.values(repoValues)[0] ??
+      repo.values[next.activeModeId] ??
+      Object.values(repo.values)[0];
     if (prevFallback !== undefined && nextFallback !== undefined && prevFallback !== nextFallback) {
       for (const mode of modeIds) {
         if (!(mode in repoValues) && !(mode in prevRepoValues) && values[mode] === prevFallback) {
@@ -96,11 +100,17 @@ export function mergeRepoVariables(current: DesignVariableStore | undefined, nex
   for (const repo of next.variables) {
     if (!wasInRepo || variables.length >= MAX_DESIGN_VARIABLES) break;
     if (have.has(repo.id) || have.has(repo.name.toLowerCase()) || have.has(repo.cssVar) || wasInRepo.has(repo.id)) continue;
-    const values = forModes(repo.values, repo.values[next.activeModeId] ?? Object.values(repo.values)[0]);
+    const newRepoValues = forModes(repo.values);
+    const newFallback =
+      newRepoValues[next.activeModeId] ??
+      Object.values(newRepoValues)[0] ??
+      repo.values[next.activeModeId] ??
+      Object.values(repo.values)[0];
+    const values = forModes(repo.values, newFallback);
     if (Object.keys(values).length === 0) continue;
     // The baseline is what the repo said, so only its own modes: a canvas mode the repo lacks
     // got a stand-in value, and the next Re-sync must not take that for a designer edit.
-    variables.push({ ...repo, values, repoValues: forModes(repo.values) });
+    variables.push({ ...repo, values, repoValues: newRepoValues });
   }
   return { ...current, variables, repoVariableIds: next.variables.map((variable) => variable.id) };
 }

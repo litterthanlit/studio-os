@@ -174,7 +174,7 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
     startingRef.current = true;
     try {
       let resolvedGithub = githubStatus ?? undefined;
-      if (!githubStatus) {
+      if (!githubStatus || !githubStatus.connected) {
         setCheckingGithub(true);
         try {
           resolvedGithub = (await loadGithubStatus()) ?? undefined;
@@ -197,7 +197,7 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
     })();
   }, [applyCanvas, loadGithubStatus, project, resync]);
 
-  const returnTo = `/project/${encodeURIComponent(project.id)}`;
+  const returnTo = `/canvas?project=${encodeURIComponent(project.id)}`;
   const github = useGithubConnect(onGithubChanged, returnTo);
 
   const announcement = syncing ? `Re-syncing ${repo.fullName}…` : status?.status === "synced" ? `${repo.fullName} synced just now` : "";

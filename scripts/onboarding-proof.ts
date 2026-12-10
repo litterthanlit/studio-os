@@ -3559,6 +3559,66 @@ async function proveResyncEdgeCasePolish() {
   assert.equal(withDark.variables.find((v) => v.id === "color-brand")!.values.dark, "#99CCFF", "stand-in dark mode updates when repo adds real dark token");
   assert.equal(withDark.variables.find((v) => v.id === "color-custom")!.values.dark, "#AA00AA", "designer-customized dark mode preserved when repo adds dark token");
 
+  // Canvas removed repo's activeModeId ("light") while keeping "dark" + custom "hc":
+  // stand-in fallback stays aligned with canvas-filtered repoValues ("dark"), so when repo
+  // later ships real "hc" tokens the stand-in mode still updates instead of freezing.
+  const noLightCanvas: DesignVariableStore = {
+    modes: [{ id: "dark", name: "Dark" }, { id: "hc", name: "High contrast" }],
+    activeModeId: "dark",
+    variables: [
+      {
+        id: "color-surface",
+        name: "Surface",
+        cssVar: "--color-surface",
+        type: "color",
+        scope: "color",
+        values: { dark: "#111111", hc: "#111111" },
+        repoValues: { dark: "#111111" },
+      },
+    ],
+    repoVariableIds: ["color-surface"],
+  };
+  const repoDarkChanged: DesignVariableStore = {
+    modes: [{ id: "light", name: "Light" }, { id: "dark", name: "Dark" }],
+    activeModeId: "light",
+    variables: [
+      {
+        id: "color-surface",
+        name: "Surface",
+        cssVar: "--color-surface",
+        type: "color",
+        scope: "color",
+        values: { light: "#FFFFFF", dark: "#222222" },
+      },
+    ],
+  };
+  const noLightSync1 = mergeRepoVariables(noLightCanvas, repoDarkChanged);
+  assert.equal(
+    noLightSync1.variables[0]!.values.hc,
+    "#222222",
+    "stand-in fallback prefers canvas-filtered repoValues when repo activeModeId is absent from canvas",
+  );
+  const repoDarkAndHc: DesignVariableStore = {
+    modes: [{ id: "light", name: "Light" }, { id: "dark", name: "Dark" }, { id: "hc", name: "High contrast" }],
+    activeModeId: "light",
+    variables: [
+      {
+        id: "color-surface",
+        name: "Surface",
+        cssVar: "--color-surface",
+        type: "color",
+        scope: "color",
+        values: { light: "#FFFFFF", dark: "#222222", hc: "#000000" },
+      },
+    ],
+  };
+  const noLightSync2 = mergeRepoVariables(noLightSync1, repoDarkAndHc);
+  assert.equal(
+    noLightSync2.variables[0]!.values.hc,
+    "#000000",
+    "stand-in mode still adopts real repo token on next re-sync when repo activeModeId is absent from canvas",
+  );
+
   // 3. Artboard height updated on Re-sync without clobbering user position, rename, edited artboards, or manual artboards.
   const shortTree: DesignNode = {
     id: "root-h1",
@@ -3652,7 +3712,12 @@ async function proveResyncEdgeCasePolish() {
   // 4. RepoSyncChip renders actionable recovery buttons for all error classifications.
   assert.deepEqual(
     resolveResyncErrorActions({ message: RESYNC_SIGN_IN_MESSAGE, action: null }, { projectId: "proj-1" }),
-    { signInHref: "/auth/login?next=%2Fproject%2Fproj-1", githubAction: null, canRetry: false, settingsHref: null },
+    { signInHref: "/auth/login?next=%2Fcanvas%3Fproject%3Dproj-1", githubAction: null, canRetry: false, settingsHref: null },
+  );
+  assert.equal(
+    resolveResyncErrorActions({ message: RESYNC_SIGN_IN_MESSAGE, action: null }, { projectId: "proj/1&a=b" }).signInHref,
+    `/auth/login?next=${encodeURIComponent("/canvas?project=proj%2F1%26a%3Db")}`,
+    "projectId is URI-encoded inside the /canvas?project= redirect target",
   );
   assert.deepEqual(
     resolveResyncErrorActions(repoInputError("not_found_signed_out"), { projectId: "proj-1", githubConfigured: true }),
@@ -3717,12 +3782,15 @@ async function proveResyncEdgeCasePolish() {
   assert.match(unconfiguredHtml, />Try again<\/button>/);
 
   const signInHtml = renderPopover({ error: { message: RESYNC_SIGN_IN_MESSAGE, action: null } });
-  assert.match(signInHtml, /href="\/auth\/login\?next=%2Fproject%2Fproj-42"[^>]*>Sign in<\/a>/, "sign-in error renders Sign in link");
+  assert.match(signInHtml, /href="\/auth\/login\?next=%2Fcanvas%3Fproject%3Dproj-42"[^>]*>Sign in<\/a>/, "sign-in error renders Sign in link to /canvas?project=");
   assert.doesNotMatch(signInHtml, />Try again<\/button>/, "sign-in error never renders Try again");
 
   const chipSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/RepoSyncChip.tsx"), "utf8");
   assert.match(chipSrc, /useGithubConnect\(/, "RepoSyncChip wires useGithubConnect for GitHub error recovery");
   assert.match(chipSrc, /<RepoSyncErrorPopover\b/, "RepoSyncChip renders RepoSyncErrorPopover on error");
+  assert.match(chipSrc, /const returnTo = `\/canvas\?project=\$\{encodeURIComponent\(project\.id\)\}`;/, "RepoSyncChip uses /canvas?project= for GitHub OAuth returnTo");
+  assert.ok(!chipSrc.includes("/project/"), "RepoSyncChip does not reference non-existent /project/ route");
+  assert.match(chipSrc, /if \(!githubStatus \|\| !githubStatus\.connected\)/, "RepoSyncChip refreshes GitHub status on retry when previously disconnected");
 
   console.log("re-sync edge-case polish (Bug #26: public branch, stand-in variable modes, artboard height, RepoSyncChip actions): passed");
 }

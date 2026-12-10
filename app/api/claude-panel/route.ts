@@ -4,7 +4,12 @@ import {
   agentConvexAuthFromResult,
   authorizeAgentProjectAccess,
   authorizeAgentRequest,
+  isDevAuthBypassEnabled,
 } from "@/lib/agent/agent-api-auth";
+import {
+  isAgentOAuthAccessToken,
+  isAgentPersonalAccessToken,
+} from "@/lib/agent/agent-token";
 import {
   agentRateLimitSubject,
   consumeClaudePanelDailyCaps,
@@ -126,11 +131,28 @@ function formatRepoSummary(snapshot: AgentRepoSnapshotRow): string | null {
 }
 
 export async function POST(req: NextRequest) {
+  // `/api/claude-panel` is strictly for signed-in Convex user sessions (never MCP PATs,
+  // third-party OAuth tokens, or internal service secrets). Reject non-JWT credentials
+  // before `authorizeAgentRequest` so PAT/OAuth tokens never trigger Convex resolve calls.
+  if (!isDevAuthBypassEnabled()) {
+    const providedSecret = req.headers.get("x-studio-os-service-secret")?.trim();
+    const bearerToken =
+      req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
+    if (
+      providedSecret ||
+      !bearerToken ||
+      isAgentPersonalAccessToken(bearerToken) ||
+      isAgentOAuthAccessToken(bearerToken)
+    ) {
+      return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+    }
+  }
+
   const preAuth = await authorizeAgentRequest(req);
   if (!preAuth.ok) {
     return NextResponse.json({ error: preAuth.error }, { status: preAuth.status });
   }
-  if (!preAuth.devBypass && !(preAuth.actingUserId ?? preAuth.userId)) {
+  if (!preAuth.devBypass && (preAuth.serviceSecret || !preAuth.userId)) {
     return NextResponse.json({ error: "Sign in required" }, { status: 401 });
   }
 

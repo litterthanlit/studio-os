@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "@/convex/_generated/api";
 import {
+  consumeInProcessRateLimitCoverage,
   getInProcessPreAuthContext,
-  isInProcessRateLimitCovered,
 } from "@/lib/agent/agent-api-auth";
 import { consumeServerRouteLimit, getConvexClient } from "@/lib/convex/server";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
@@ -86,7 +86,7 @@ export async function guardRequest(
       options.rateLimit.subjectKey ?? (userId ? `user:${userId}` : `ip:${getClientIp(req)}`);
     const skipDuplicate =
       !options.limiter &&
-      isInProcessRateLimitCovered(req, {
+      consumeInProcessRateLimitCoverage(req, {
         subjectKey,
         limit: options.rateLimit.limit,
         windowMs: options.rateLimit.windowMs,

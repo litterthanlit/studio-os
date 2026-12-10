@@ -115,6 +115,7 @@ const authedHandler = withMcpAuth(
         subjectKey: `user:${actingUserId}`,
         limit: MCP_RATE_LIMIT.limit,
         windowMs: MCP_RATE_LIMIT.windowMs,
+        remaining: 1,
       };
     }
     const verifiedAuth = auth ? verifiedMcpAuthByInfo.get(auth) : undefined;

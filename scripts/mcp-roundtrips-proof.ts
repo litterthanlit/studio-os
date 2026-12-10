@@ -331,6 +331,7 @@ async function main() {
   } = await import("../lib/agent/effective-design-state");
   const { POST: mcpPost } = await import("../app/api/mcp/route");
   const { POST: canvasPost } = await import("../app/api/agent/canvas/route");
+  const { POST: claudePanelPost } = await import("../app/api/claude-panel/route");
 
   // Seed an unscoped PAT and a project-bound PAT for Alice via the real mutation
   db.as(alice.userId);
@@ -393,6 +394,52 @@ async function main() {
       runRateNamespaces,
       ["mcp"],
       "agent-runs (1200/hr) covered by outer mcp (1200/hr) -> no duplicate rate-limit mutation",
+    );
+
+    // 1b-batch. JSON-RPC batch on POST /api/mcp consumes outer rate-limit coverage at most ONCE
+    resetCallLog();
+    const batchReq = new Request(`${ORIGIN}/api/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Authorization: `Bearer ${pat}`,
+      },
+      body: JSON.stringify([
+        {
+          jsonrpc: "2.0",
+          id: 101,
+          method: "tools/call",
+          params: { name: "get_run", arguments: { runId: externalRunId } },
+        },
+        {
+          jsonrpc: "2.0",
+          id: 102,
+          method: "tools/call",
+          params: { name: "get_run", arguments: { runId: externalRunId } },
+        },
+        {
+          jsonrpc: "2.0",
+          id: 103,
+          method: "tools/call",
+          params: { name: "get_run", arguments: { runId: externalRunId } },
+        },
+      ]),
+    });
+    const batchRes = await mcpPost(batchReq);
+    assert.equal(batchRes.status, 200, "batched MCP POST succeeds");
+    const batchRateNamespaces = callLog
+      .filter((c) => c.name === "providerSecurity:consumeServerRoute")
+      .map((c) => c.args.namespace);
+    assert.equal(
+      batchRateNamespaces.filter((n) => n === "mcp").length,
+      1,
+      "outer mcp rate limit ran once",
+    );
+    assert.equal(
+      batchRateNamespaces.filter((n) => n === "agent-runs").length,
+      2,
+      "2nd and 3rd batched get_run dispatches MUST hit agent-runs rate limit (no 100x batch amplification)",
     );
 
     // 1c. External HTTP request with forged headers CANNOT bypass auth
@@ -567,6 +614,69 @@ async function main() {
       false,
       "denied projectId is never added to verifiedProjectIds",
     );
+
+    // 1f. POST /api/claude-panel stays strictly Convex-JWT-only (rejects PAT, OAuth token, service secret)
+    const claudePanelBody = JSON.stringify({
+      projectId: alice.projectId,
+      messages: [{ role: "user", content: "Hello" }],
+    });
+    resetCallLog();
+    const patClaudeRes = await claudePanelPost(
+      new NextRequest(`${ORIGIN}/api/claude-panel`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${pat}`,
+        },
+        body: claudePanelBody,
+      }),
+    );
+    assert.equal(patClaudeRes.status, 401, "PAT must be rejected with 401 on /api/claude-panel");
+    assert.equal(
+      countCalls("agentTokens:resolve"),
+      0,
+      "PAT rejected before calling Convex agentTokens:resolve on /api/claude-panel",
+    );
+
+    resetCallLog();
+    const oauthClaudeRes = await claudePanelPost(
+      new NextRequest(`${ORIGIN}/api/claude-panel`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer soso_fake_oauth_access_token_123456",
+        },
+        body: claudePanelBody,
+      }),
+    );
+    assert.equal(
+      oauthClaudeRes.status,
+      401,
+      "OAuth token must be rejected with 401 on /api/claude-panel",
+    );
+    assert.equal(
+      countCalls("oauth:resolveAccessToken"),
+      0,
+      "OAuth token rejected before calling Convex oauth:resolveAccessToken on /api/claude-panel",
+    );
+
+    resetCallLog();
+    const secretClaudeRes = await claudePanelPost(
+      new NextRequest(`${ORIGIN}/api/claude-panel`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-studio-os-service-secret": process.env.CONVEX_INTERNAL_API_SECRET!,
+        },
+        body: claudePanelBody,
+      }),
+    );
+    assert.equal(
+      secretClaudeRes.status,
+      401,
+      "service secret must be rejected with 401 on /api/claude-panel",
+    );
+    assert.equal(callLog.length, 0, "service secret rejected with 0 Convex calls");
     console.log(
       "[proof:mcp-roundtrips] 1. unforgeable WeakMap pre-auth, rate-limit preservation & project scope verified",
     );
@@ -734,6 +844,45 @@ async function main() {
     assert.equal(ensureAttempts, 3, "moved-on revision was NOT cached as recorded");
     await rememberRevision(userAgentAuth, aliceProjectId, 50, null, flakyEnsure);
     assert.equal(ensureAttempts, 3, "confirmed revision IS cached on subsequent reads");
+
+    // 3e. Concurrent caller failure does NOT swallow error for a valid concurrent owner caller
+    resetRememberedRevisionsForTesting();
+    const viewerAuth = {
+      actingUserId: bob.userId,
+      serviceSecret: process.env.CONVEX_INTERNAL_API_SECRET!,
+    };
+    const concurrentCallers: string[] = [];
+    let releaseViewerFailure!: () => void;
+    const viewerGate = new Promise<void>((resolve) => {
+      releaseViewerFailure = resolve;
+    });
+    const concurrentEnsure: typeof import("../lib/agent/convex-agent-client").agentEnsureCanvasSnapshot =
+      async (authArg, _pid, rev) => {
+        concurrentCallers.push(authArg.actingUserId ?? "unknown");
+        if (authArg.actingUserId === bob.userId) {
+          await viewerGate;
+          throw new Error("PROJECT_FORBIDDEN");
+        }
+        return { revision: rev, created: true };
+      };
+
+    const viewerPromise = rememberRevision(viewerAuth, aliceProjectId, 60, null, concurrentEnsure);
+    const ownerPromise1 = rememberRevision(userAgentAuth, aliceProjectId, 60, null, concurrentEnsure);
+    const ownerPromise2 = rememberRevision(userAgentAuth, aliceProjectId, 60, null, concurrentEnsure);
+    releaseViewerFailure();
+    await Promise.all([viewerPromise, ownerPromise1, ownerPromise2]);
+    assert.deepEqual(
+      concurrentCallers,
+      [bob.userId, alice.userId],
+      "when first in-flight caller fails, waiting owner retries once (coalesced across concurrent owners)",
+    );
+    // Subsequent call at rev 60 hits cache -> 0 new calls
+    await rememberRevision(userAgentAuth, aliceProjectId, 60, null, concurrentEnsure);
+    assert.equal(
+      concurrentCallers.length,
+      2,
+      "owner retry caches revision 60 so subsequent reads issue 0 mutations",
+    );
     console.log(
       "[proof:mcp-roundtrips] 3. rememberRevision metadata/cache/in-flight dedupe & get_canvas_changes exactness verified",
     );

@@ -30,6 +30,11 @@ export type InProcessRateLimitEnvelope = {
   subjectKey: string;
   limit: number;
   windowMs: number;
+  /**
+   * Maximum number of covered inner dispatches this outer rate-limit token can cover.
+   * Defaults to 1 so batched MCP JSON-RPC requests cannot amplify 1 outer token into N inner calls.
+   */
+  remaining?: number;
 };
 
 export type InProcessPreAuthContext = {
@@ -118,22 +123,30 @@ export function getInProcessPreAuthContext(req: Request): InProcessPreAuthContex
 }
 
 /**
- * Returns true only when this in-process request already passed an outer rate-limit
- * bucket on the same HTTP request that is at least as strict as the route's bucket
- * for the exact same `subjectKey`. Never skips stricter route-specific limits.
+ * Atomically consumes one outer rate-limit credit when this in-process request
+ * already passed an outer rate-limit bucket on the same HTTP request that is at
+ * least as strict as the route's bucket for the exact same `subjectKey`.
+ *
+ * Single-use by default (`remaining ?? 1`) so batched JSON-RPC POSTs to `/api/mcp`
+ * cannot skip inner route rate limiting on 2nd+ dispatches. Never skips stricter
+ * route-specific limits.
  */
-export function isInProcessRateLimitCovered(
+export function consumeInProcessRateLimitCoverage(
   req: Request,
   rateLimit: { subjectKey?: string | null; limit: number; windowMs: number },
 ): boolean {
   const ctx = getInProcessPreAuthContext(req);
   const outer = ctx?.enforcedRateLimit;
   if (!outer || !rateLimit.subjectKey) return false;
-  return (
+  const remaining = outer.remaining ?? 1;
+  if (remaining <= 0) return false;
+  const covered =
     outer.subjectKey === rateLimit.subjectKey &&
     outer.limit <= rateLimit.limit &&
-    outer.windowMs >= rateLimit.windowMs
-  );
+    outer.windowMs >= rateLimit.windowMs;
+  if (!covered) return false;
+  outer.remaining = remaining - 1;
+  return true;
 }
 
 /**

@@ -176,7 +176,7 @@ export type CanvasSnapshotMetadata = {
 
 const MAX_RECORDED_REVISIONS = 2000;
 const recordedRevisions = new Map<string, true>();
-const inFlightRememberRevisions = new Map<string, Promise<void>>();
+const inFlightRememberRevisions = new Map<string, Promise<boolean>>();
 
 function revisionCacheKey(projectId: Id<"projects"> | string, revision: number): string {
   return `${String(projectId)}:${revision}`;
@@ -235,25 +235,40 @@ export async function rememberRevision(
 
   const existingInFlight = inFlightRememberRevisions.get(key);
   if (existingInFlight) {
-    await existingInFlight;
-    return;
+    const succeeded = await existingInFlight;
+    if (succeeded || recordedRevisions.has(key)) {
+      return;
+    }
+    const retryInFlight = inFlightRememberRevisions.get(key);
+    if (retryInFlight) {
+      const retrySucceeded = await retryInFlight;
+      if (retrySucceeded || recordedRevisions.has(key)) {
+        return;
+      }
+    }
   }
 
-  const run = (async () => {
+  const run = (async (): Promise<boolean> => {
     try {
       const result = await ensureSnapshot(convexAuth, projectId, revision);
       if (result.revision === revision) {
         markRevisionRecorded(projectId, revision);
       }
+      return true;
     } catch (error) {
       console.warn("[agent-canvas] could not store a snapshot for the served revision", error);
-    } finally {
-      inFlightRememberRevisions.delete(key);
+      return false;
     }
   })();
 
   inFlightRememberRevisions.set(key, run);
-  await run;
+  try {
+    await run;
+  } finally {
+    if (inFlightRememberRevisions.get(key) === run) {
+      inFlightRememberRevisions.delete(key);
+    }
+  }
 }
 
 export async function agentSaveCanvas(

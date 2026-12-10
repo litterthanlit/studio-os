@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
+import { acquireBodyGestureStyle } from "../hooks/gesture-body-style";
 
 export type CanvasGuide = {
   id: string;
@@ -16,7 +17,6 @@ type CanvasRulersOverlayProps = {
   measureMode: boolean;
   guides: CanvasGuide[];
   onGuidesChange: React.Dispatch<React.SetStateAction<CanvasGuide[]>>;
-  cursorCanvas: { x: number; y: number } | null;
   screenToCanvas: (screenX: number, screenY: number) => { x: number; y: number };
 };
 
@@ -39,15 +39,17 @@ function makeUid(): string {
 /**
  * Edge pixel rulers (`⇧R`), draggable snap guides (pulled from top/left rulers),
  * and freeform pixel tape measurement (active when `measureMode === true`, `R`).
+ *
+ * Pointer cursor indicators on the top/left rulers update directly via DOM refs
+ * so hovering over the canvas never triggers React re-renders.
  */
-export function CanvasRulersOverlay({
+export const CanvasRulersOverlay = React.memo(function CanvasRulersOverlay({
   viewport,
   containerRef,
   showRulers,
   measureMode,
   guides,
   onGuidesChange,
-  cursorCanvas,
   screenToCanvas,
 }: CanvasRulersOverlayProps) {
   const [size, setSize] = React.useState({ width: 1440, height: 900 });
@@ -59,17 +61,83 @@ export function CanvasRulersOverlay({
     currentY: number;
   } | null>(null);
 
+  const topCursorRef = React.useRef<HTMLDivElement>(null);
+  const leftCursorRef = React.useRef<HTMLDivElement>(null);
+  const activeGuideCleanupRef = React.useRef<(() => void) | null>(null);
+  const activeMeasureCleanupRef = React.useRef<(() => void) | null>(null);
+
   React.useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const measure = () => {
-      setSize({ width: el.clientWidth, height: el.clientHeight });
+      setSize((prev) =>
+        prev.width === el.clientWidth && prev.height === el.clientHeight
+          ? prev
+          : { width: el.clientWidth, height: el.clientHeight },
+      );
     };
     measure();
+    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, [containerRef]);
+
+  // Update top/left ruler hover hairline directly in the DOM — zero React state/re-renders.
+  React.useEffect(() => {
+    const container = containerRef.current;
+    if (!showRulers || !container) return;
+
+    const hideCursors = () => {
+      if (topCursorRef.current) topCursorRef.current.style.display = "none";
+      if (leftCursorRef.current) leftCursorRef.current.style.display = "none";
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      const screenX = e.clientX - rect.left;
+      const screenY = e.clientY - rect.top;
+
+      if (topCursorRef.current) {
+        if (screenX >= RULER_THICKNESS) {
+          topCursorRef.current.style.display = "block";
+          topCursorRef.current.style.left = `${screenX}px`;
+        } else {
+          topCursorRef.current.style.display = "none";
+        }
+      }
+      if (leftCursorRef.current) {
+        if (screenY >= RULER_THICKNESS) {
+          leftCursorRef.current.style.display = "block";
+          leftCursorRef.current.style.top = `${screenY}px`;
+        } else {
+          leftCursorRef.current.style.display = "none";
+        }
+      }
+    };
+
+    container.addEventListener("pointermove", handlePointerMove, { passive: true });
+    container.addEventListener("pointerleave", hideCursors);
+    container.addEventListener("pointercancel", hideCursors);
+    window.addEventListener("blur", hideCursors);
+    return () => {
+      container.removeEventListener("pointermove", handlePointerMove);
+      container.removeEventListener("pointerleave", hideCursors);
+      container.removeEventListener("pointercancel", hideCursors);
+      window.removeEventListener("blur", hideCursors);
+      hideCursors();
+    };
+  }, [containerRef, showRulers]);
+
+  // Ensure active guide/measure drag listeners & body styles always clean up on unmount.
+  React.useEffect(() => {
+    return () => {
+      activeGuideCleanupRef.current?.();
+      activeGuideCleanupRef.current = null;
+      activeMeasureCleanupRef.current?.();
+      activeMeasureCleanupRef.current = null;
+    };
+  }, []);
 
   const majorStep = React.useMemo(() => pickMajorStep(viewport.zoom), [viewport.zoom]);
   const minorStep = majorStep / 5;
@@ -113,6 +181,8 @@ export function CanvasRulersOverlay({
   // Begin dragging a new or existing guide
   const startGuideDrag = React.useCallback(
     (axis: "h" | "v", existingId: string | null, initialClientX: number, initialClientY: number) => {
+      activeGuideCleanupRef.current?.();
+
       const id = existingId ?? makeUid();
       const canvasPt = screenToCanvas(initialClientX, initialClientY);
       const initialPos = Math.round(axis === "h" ? canvasPt.y : canvasPt.x);
@@ -122,15 +192,38 @@ export function CanvasRulersOverlay({
       }
       setDraggingGuideId(id);
 
+      const releaseBodyStyle = acquireBodyGestureStyle({
+        cursor: axis === "h" ? "ns-resize" : "ew-resize",
+        userSelect: "none",
+      });
+
       const handleMove = (e: PointerEvent) => {
         const pt = screenToCanvas(e.clientX, e.clientY);
         const pos = Math.round(axis === "h" ? pt.y : pt.x);
         onGuidesChange((prev) => prev.map((g) => (g.id === id ? { ...g, pos } : g)));
       };
 
-      const handleUp = (e: PointerEvent) => {
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
         window.removeEventListener("pointermove", handleMove, true);
         window.removeEventListener("pointerup", handleUp, true);
+        window.removeEventListener("pointercancel", handleAbort, true);
+        window.removeEventListener("blur", handleAbort);
+        releaseBodyStyle();
+        if (activeGuideCleanupRef.current === cleanup) {
+          activeGuideCleanupRef.current = null;
+        }
+      };
+
+      const handleAbort = () => {
+        cleanup();
+        setDraggingGuideId(null);
+      };
+
+      const handleUp = (e: PointerEvent) => {
+        cleanup();
         setDraggingGuideId(null);
 
         const rect = containerRef.current?.getBoundingClientRect();
@@ -145,8 +238,11 @@ export function CanvasRulersOverlay({
         }
       };
 
+      activeGuideCleanupRef.current = cleanup;
       window.addEventListener("pointermove", handleMove, true);
       window.addEventListener("pointerup", handleUp, true);
+      window.addEventListener("pointercancel", handleAbort, true);
+      window.addEventListener("blur", handleAbort);
     },
     [containerRef, onGuidesChange, screenToCanvas],
   );
@@ -156,27 +252,53 @@ export function CanvasRulersOverlay({
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+
+    activeMeasureCleanupRef.current?.();
+
     const start = screenToCanvas(e.clientX, e.clientY);
     setMeasureBox({ startX: start.x, startY: start.y, currentX: start.x, currentY: start.y });
+
+    const releaseBodyStyle = acquireBodyGestureStyle({
+      cursor: "crosshair",
+      userSelect: "none",
+    });
 
     const onMove = (moveE: PointerEvent) => {
       const curr = screenToCanvas(moveE.clientX, moveE.clientY);
       setMeasureBox((prev) => (prev ? { ...prev, currentX: curr.x, currentY: curr.y } : null));
     };
-    const onUp = () => {
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
       window.removeEventListener("pointermove", onMove, true);
-      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointerup", onEnd, true);
+      window.removeEventListener("pointercancel", onEnd, true);
+      window.removeEventListener("blur", onEnd);
+      releaseBodyStyle();
+      if (activeMeasureCleanupRef.current === cleanup) {
+        activeMeasureCleanupRef.current = null;
+      }
     };
+
+    const onEnd = () => {
+      cleanup();
+    };
+
+    activeMeasureCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove, true);
-    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointerup", onEnd, true);
+    window.addEventListener("pointercancel", onEnd, true);
+    window.addEventListener("blur", onEnd);
   };
 
   React.useEffect(() => {
-    if (!measureMode) setMeasureBox(null);
+    if (!measureMode) {
+      activeMeasureCleanupRef.current?.();
+      setMeasureBox(null);
+    }
   }, [measureMode]);
-
-  const cursorScreenX = cursorCanvas ? cursorCanvas.x * viewport.zoom + viewport.pan.x : null;
-  const cursorScreenY = cursorCanvas ? cursorCanvas.y * viewport.zoom + viewport.pan.y : null;
 
   const measureMetrics = measureBox
     ? {
@@ -337,12 +459,12 @@ export function CanvasRulersOverlay({
                 </span>
               </div>
             ))}
-            {cursorScreenX !== null && cursorScreenX >= RULER_THICKNESS && (
-              <div
-                className="absolute top-0 bottom-0 w-px bg-[#4B57DB]"
-                style={{ left: cursorScreenX }}
-              />
-            )}
+            <div
+              ref={topCursorRef}
+              data-ruler-cursor="horizontal"
+              className="pointer-events-none absolute top-0 bottom-0 w-px bg-[#4B57DB]"
+              style={{ display: "none", left: 0 }}
+            />
           </div>
 
           {/* Vertical left ruler */}
@@ -379,15 +501,15 @@ export function CanvasRulersOverlay({
                 </span>
               </div>
             ))}
-            {cursorScreenY !== null && cursorScreenY >= RULER_THICKNESS && (
-              <div
-                className="absolute right-0 left-0 h-px bg-[#4B57DB]"
-                style={{ top: cursorScreenY }}
-              />
-            )}
+            <div
+              ref={leftCursorRef}
+              data-ruler-cursor="vertical"
+              className="pointer-events-none absolute right-0 left-0 h-px bg-[#4B57DB]"
+              style={{ display: "none", top: 0 }}
+            />
           </div>
         </div>
       )}
     </>
   );
-}
+});

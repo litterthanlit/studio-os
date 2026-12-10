@@ -302,8 +302,43 @@ export function UnifiedCanvasView({
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
   const { viewport, items } = state;
+  const viewportRef = React.useRef(viewport);
+  const pendingViewportPanRef = React.useRef<{ x: number; y: number } | null>(null);
+  const sentViewportPansRef = React.useRef(new WeakSet<{ x: number; y: number }>());
+  React.useLayoutEffect(() => {
+    const pendingPan = pendingViewportPanRef.current;
+    if (pendingPan !== null) {
+      if (viewport.pan === pendingPan) {
+        pendingViewportPanRef.current = null;
+        viewportRef.current = viewport;
+        return;
+      }
+      if (sentViewportPansRef.current.has(viewport.pan)) {
+        // Stale intermediate commit from our own rapid pan/zoom burst: do not rewind viewportRef.
+        return;
+      }
+      // External viewport change (e.g. remote apply or reset): adopt it.
+      pendingViewportPanRef.current = null;
+    }
+    viewportRef.current = viewport;
+  }, [viewport]);
+  const commitViewport = React.useCallback(
+    (next: { pan: { x: number; y: number }; zoom: number }) => {
+      viewportRef.current = next;
+      pendingViewportPanRef.current = next.pan;
+      sentViewportPansRef.current.add(next.pan);
+      dispatch({ type: "SET_VIEWPORT", pan: next.pan, zoom: next.zoom });
+    },
+    [dispatch],
+  );
   const loadingArtboards = React.useMemo(() => createLoadingArtboards(items), [items]);
-  const hasArtboards = items.some((item) => item.kind === "artboard");
+  const hasArtboards = React.useMemo(() => items.some((item) => item.kind === "artboard"), [items]);
+  const referenceCount = React.useMemo(
+    () => items.filter((item) => item.kind === "reference").length,
+    [items],
+  );
+  const hasSketches = React.useMemo(() => items.some((item) => item.kind === "sketch"), [items]);
+  const moodboardBounds = React.useMemo(() => getMoodboardBounds(items), [items]);
   // Reference X-ray (1.8): X toggles, 1–7 assign roles, Esc exits.
   const [xray] = useReferenceXray();
 
@@ -526,7 +561,6 @@ export function UnifiedCanvasView({
   const [showRulers, setShowRulers] = React.useState(false);
   const [guides, setGuides] = React.useState<CanvasGuide[]>([]);
   const [openCommentId, setOpenCommentId] = React.useState<string | null>(null);
-  const [cursorCanvas, setCursorCanvas] = React.useState<{ x: number; y: number } | null>(null);
   const [sectionLibraryInsertIndex, setSectionLibraryInsertIndex] =
     React.useState<number | null>(null);
 
@@ -617,6 +651,15 @@ export function UnifiedCanvasView({
     setIsDiscreteZoom(true);
     if (discreteZoomTimerRef.current) clearTimeout(discreteZoomTimerRef.current);
     discreteZoomTimerRef.current = setTimeout(() => setIsDiscreteZoom(false), 200);
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (discreteZoomTimerRef.current) {
+        clearTimeout(discreteZoomTimerRef.current);
+        discreteZoomTimerRef.current = null;
+      }
+    };
   }, []);
 
   // Prompt textarea ref for focus management
@@ -893,11 +936,15 @@ export function UnifiedCanvasView({
     dropTargetArtboardIdRef.current = dropTargetArtboardId;
   }, [dropTargetArtboardId]);
 
-  // Keep a ref to state.items so drag-end closures always have current item data
+  // Keep a ref to state.items & activeBreakpoint so drag/resize/marquee closures read current data
   const itemsRef = React.useRef(items);
   React.useEffect(() => {
     itemsRef.current = items;
   }, [items]);
+  const activeBreakpointRef = React.useRef(state.activeBreakpoint);
+  React.useEffect(() => {
+    activeBreakpointRef.current = state.activeBreakpoint;
+  }, [state.activeBreakpoint]);
 
   // Drag position tracking: do NOT push history on drag start so canceling or returning
   // to the starting position preserves unrelated concurrent updates (e.g. async reference
@@ -1091,20 +1138,79 @@ export function UnifiedCanvasView({
     width: number;
     height: number;
   } | null>(null);
+  const resizeHistoryPushedRef = React.useRef(false);
+  const resizeStartBoundsRef = React.useRef<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   const resizeHandlers = useResize({
     zoom: viewport.zoom,
     onResizeStart: (itemId) => {
+      const target = itemsRef.current.find((i) => i.id === itemId);
+      resizeStartBoundsRef.current = target
+        ? { x: target.x, y: target.y, width: target.width, height: target.height }
+        : null;
+      resizeHistoryPushedRef.current = false;
       setResizingId(itemId);
       setResizingBounds(null);
-      dispatch({ type: "PUSH_HISTORY", description: "Resized reference" });
     },
     onResize: (itemId, bounds) => {
       setResizingBounds(bounds);
+      const startBounds = resizeStartBoundsRef.current;
+      const hasDelta =
+        !startBounds ||
+        Math.abs(bounds.x - startBounds.x) > 0.01 ||
+        Math.abs(bounds.y - startBounds.y) > 0.01 ||
+        Math.abs(bounds.width - startBounds.width) > 0.01 ||
+        Math.abs(bounds.height - startBounds.height) > 0.01;
+      if (!resizeHistoryPushedRef.current) {
+        if (!hasDelta) return;
+        resizeHistoryPushedRef.current = true;
+        dispatch({ type: "PUSH_HISTORY", description: "Resized reference" });
+      }
       dispatch({ type: "UPDATE_ITEM", itemId, changes: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } });
     },
+    onResizeCancel: (itemId, originalBounds) => {
+      const pushed = resizeHistoryPushedRef.current;
+      resizeHistoryPushedRef.current = false;
+      resizeStartBoundsRef.current = null;
+      setResizingId(null);
+      setResizingBounds(null);
+      if (pushed) {
+        dispatch({
+          type: "UPDATE_ITEM",
+          itemId,
+          changes: {
+            x: originalBounds.x,
+            y: originalBounds.y,
+            width: originalBounds.width,
+            height: originalBounds.height,
+          },
+        });
+        dispatch({ type: "DROP_NOOP_HISTORY" });
+      }
+    },
     onResizeEnd: (itemId, bounds) => {
-      dispatch({ type: "UPDATE_ITEM", itemId, changes: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } });
+      const startBounds = resizeStartBoundsRef.current;
+      const pushed = resizeHistoryPushedRef.current;
+      resizeHistoryPushedRef.current = false;
+      resizeStartBoundsRef.current = null;
+      if (pushed) {
+        dispatch({ type: "UPDATE_ITEM", itemId, changes: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } });
+        dispatch({ type: "DROP_NOOP_HISTORY" });
+      } else if (
+        !startBounds ||
+        Math.abs(bounds.x - startBounds.x) > 0.01 ||
+        Math.abs(bounds.y - startBounds.y) > 0.01 ||
+        Math.abs(bounds.width - startBounds.width) > 0.01 ||
+        Math.abs(bounds.height - startBounds.height) > 0.01
+      ) {
+        dispatch({ type: "PUSH_HISTORY", description: "Resized reference" });
+        dispatch({ type: "UPDATE_ITEM", itemId, changes: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } });
+      }
       setResizingId(null);
       setResizingBounds(null);
     },
@@ -1182,61 +1288,79 @@ export function UnifiedCanvasView({
 
   // ── Canvas gestures (pan/zoom) ─────────────────────────────────────
 
-  const gestureHandlers = useCanvasGestures({
-    currentZoom: viewport.zoom,
-    activeTool,
-    onDiscreteZoom: triggerDiscreteZoom,
-    onPan: (delta) => {
-      dispatch({
-        type: "SET_VIEWPORT",
+  const handleGesturePan = React.useCallback(
+    (delta: { dx: number; dy: number }) => {
+      if (delta.dx === 0 && delta.dy === 0) return;
+      const current = viewportRef.current;
+      commitViewport({
         pan: {
-          x: viewport.pan.x + delta.dx,
-          y: viewport.pan.y + delta.dy,
+          x: current.pan.x + delta.dx,
+          y: current.pan.y + delta.dy,
         },
-        zoom: viewport.zoom,
+        zoom: current.zoom,
       });
     },
-    onZoom: (newZoom, center) => {
+    [commitViewport],
+  );
+
+  const handleGestureZoom = React.useCallback(
+    (newZoom: number, center: { x: number; y: number }) => {
+      const current = viewportRef.current;
+      if (newZoom === current.zoom) return;
       // Zoom centered on cursor position
-      const zoomRatio = newZoom / viewport.zoom;
-      dispatch({
-        type: "SET_VIEWPORT",
+      const zoomRatio = newZoom / current.zoom;
+      commitViewport({
         pan: {
-          x: center.x - (center.x - viewport.pan.x) * zoomRatio,
-          y: center.y - (center.y - viewport.pan.y) * zoomRatio,
+          x: center.x - (center.x - current.pan.x) * zoomRatio,
+          y: center.y - (center.y - current.pan.y) * zoomRatio,
         },
         zoom: newZoom,
       });
     },
+    [commitViewport],
+  );
+
+  const gestureHandlers = useCanvasGestures({
+    currentZoom: viewport.zoom,
+    activeTool,
+    onDiscreteZoom: triggerDiscreteZoom,
+    onPan: handleGesturePan,
+    onZoom: handleGestureZoom,
   });
   const { containerRef, handlePointerDown, spaceHeldRef, isPanningRef } = gestureHandlers;
 
+  const comfortZoomCheckedProjectRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (items.length === 0) return;
-    if (viewport.zoom <= 0.52 || viewport.zoom > 0.85) return;
+    if (comfortZoomCheckedProjectRef.current === projectId) return;
+    const current = viewportRef.current;
+    if (current.zoom <= 0.52 || current.zoom > 0.85) return;
     if (typeof window === "undefined") return;
 
     const storageKey = `studio-os:comfort-zoom-v2:${projectId}`;
-    if (window.localStorage.getItem(storageKey) === "done") return;
+    if (window.localStorage.getItem(storageKey) === "done") {
+      comfortZoomCheckedProjectRef.current = projectId;
+      return;
+    }
 
     const container = containerRef.current;
     if (!container) return;
 
     const targetZoom = 0.48;
     const center = getVisibleCanvasCenter(container);
-    const zoomRatio = targetZoom / viewport.zoom;
+    const zoomRatio = targetZoom / current.zoom;
 
+    comfortZoomCheckedProjectRef.current = projectId;
     window.localStorage.setItem(storageKey, "done");
     triggerDiscreteZoom();
-    dispatch({
-      type: "SET_VIEWPORT",
+    commitViewport({
       pan: {
-        x: center.x - (center.x - viewport.pan.x) * zoomRatio,
-        y: center.y - (center.y - viewport.pan.y) * zoomRatio,
+        x: center.x - (center.x - current.pan.x) * zoomRatio,
+        y: center.y - (center.y - current.pan.y) * zoomRatio,
       },
       zoom: targetZoom,
     });
-  }, [containerRef, dispatch, items.length, projectId, triggerDiscreteZoom, viewport.pan.x, viewport.pan.y, viewport.zoom]);
+  }, [commitViewport, containerRef, items.length, projectId, triggerDiscreteZoom, viewport.zoom]);
 
   // ── Canvas-level draw tool commit handlers ─────────────────────────
   //
@@ -1259,7 +1383,7 @@ export function UnifiedCanvasView({
 
   const handleCanvasFrameCommit = React.useCallback(
     (payload: FrameDrawCommitPayload) => {
-      const { pan, zoom } = viewport;
+      const { pan, zoom } = viewportRef.current;
       const worldX = payload.x - pan.x / zoom;
       const worldY = payload.y - pan.y / zoom;
       const worldWidth = payload.width;
@@ -1275,12 +1399,12 @@ export function UnifiedCanvasView({
       });
       setActiveTool("select");
     },
-    [viewport, dispatch, suppressNextCanvasClick],
+    [dispatch, suppressNextCanvasClick],
   );
 
   const handleCanvasTextCommit = React.useCallback(
     (payload: TextPlaceCommitPayload) => {
-      const { pan, zoom } = viewport;
+      const { pan, zoom } = viewportRef.current;
       const worldX = payload.x - pan.x / zoom;
       const worldY = payload.y - pan.y / zoom;
       const worldWidth = payload.width;
@@ -1298,7 +1422,7 @@ export function UnifiedCanvasView({
       });
       setActiveTool("select");
     },
-    [viewport, dispatch, suppressNextCanvasClick, effectiveTheme],
+    [dispatch, suppressNextCanvasClick, effectiveTheme],
   );
 
   const handleNestedDrawComplete = React.useCallback(() => {
@@ -1331,18 +1455,20 @@ export function UnifiedCanvasView({
       const container = containerRef.current;
       if (!container) return { x: 0, y: 0 };
       const rect = container.getBoundingClientRect();
+      const current = viewportRef.current;
       return {
-        x: (screenX - rect.left - viewport.pan.x) / viewport.zoom,
-        y: (screenY - rect.top - viewport.pan.y) / viewport.zoom,
+        x: (screenX - rect.left - current.pan.x) / current.zoom,
+        y: (screenY - rect.top - current.pan.y) / current.zoom,
       };
     },
-    [containerRef, viewport]
+    [containerRef]
   );
 
   // ── Zoom-to-fit: center all artboards in viewport ──────────────────
 
   const zoomToFit = React.useCallback(() => {
-    const visibleItems = items.filter((i) => i.kind !== "sketch" || i.visible !== false);
+    const currentItems = itemsRef.current;
+    const visibleItems = currentItems.filter((i) => i.kind !== "sketch" || i.visible !== false);
     const primary = visibleItems.filter((i) => i.kind === "artboard" || i.kind === "frame" || i.kind === "text");
     const targets = primary.length > 0 ? primary : visibleItems;
     if (targets.length === 0) return;
@@ -1350,7 +1476,7 @@ export function UnifiedCanvasView({
     const PADDING = 136;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const item of targets) {
-      const rect = getItemWorldRect(item, items, state.activeBreakpoint);
+      const rect = getItemWorldRect(item, currentItems, activeBreakpointRef.current);
       minX = Math.min(minX, rect.x);
       minY = Math.min(minY, rect.y);
       maxX = Math.max(maxX, rect.x + rect.width);
@@ -1368,30 +1494,31 @@ export function UnifiedCanvasView({
     );
 
     triggerDiscreteZoom();
-    dispatch({ type: "SET_VIEWPORT", pan, zoom });
-  }, [items, state.activeBreakpoint, containerRef, dispatch, triggerDiscreteZoom]);
+    commitViewport({ pan, zoom });
+  }, [commitViewport, containerRef, triggerDiscreteZoom]);
 
   // ── Zoom-to-selection: zoom to selected item or selected node ────────
 
   const zoomToSelection = React.useCallback(() => {
     const { selectedItemIds, activeItemId, selectedNodeId } = state.selection;
+    const currentItems = itemsRef.current;
 
     // Try selected canvas item first
     const selectedItemId = selectedItemIds[0];
     if (selectedItemId) {
-      const item = items.find((i) => i.id === selectedItemId);
+      const item = currentItems.find((i) => i.id === selectedItemId);
       if (item) {
         const PADDING = 124;
         const container = containerRef.current;
         if (!container) return;
         const { pan, zoom } = fitBoxInVisibleRect(
           container,
-          getItemWorldRect(item, items, state.activeBreakpoint),
+          getItemWorldRect(item, currentItems, activeBreakpointRef.current),
           PADDING,
           2.5,
         );
         triggerDiscreteZoom();
-        dispatch({ type: "SET_VIEWPORT", pan, zoom });
+        commitViewport({ pan, zoom });
         return;
       }
     }
@@ -1404,23 +1531,24 @@ export function UnifiedCanvasView({
         const containerRect = container.getBoundingClientRect();
         const nodeRect = nodeEl.getBoundingClientRect();
         const PADDING = 124;
+        const current = viewportRef.current;
         // Convert screen rect to canvas coords
         const nodeBox = {
-          x: (nodeRect.left - containerRect.left - viewport.pan.x) / viewport.zoom,
-          y: (nodeRect.top - containerRect.top - viewport.pan.y) / viewport.zoom,
-          width: nodeRect.width / viewport.zoom,
-          height: nodeRect.height / viewport.zoom,
+          x: (nodeRect.left - containerRect.left - current.pan.x) / current.zoom,
+          y: (nodeRect.top - containerRect.top - current.pan.y) / current.zoom,
+          width: nodeRect.width / current.zoom,
+          height: nodeRect.height / current.zoom,
         };
         const { pan, zoom } = fitBoxInVisibleRect(container, nodeBox, PADDING, 2.5);
         triggerDiscreteZoom();
-        dispatch({ type: "SET_VIEWPORT", pan, zoom });
+        commitViewport({ pan, zoom });
         return;
       }
     }
 
     // Nothing selected — fall back to zoom-to-fit
     zoomToFit();
-  }, [state.selection, state.activeBreakpoint, items, containerRef, viewport, dispatch, triggerDiscreteZoom, zoomToFit]);
+  }, [state.selection, containerRef, commitViewport, triggerDiscreteZoom, zoomToFit]);
 
   // Starter canvas from onboarding: fit once on first open (zoomToFit caps zoom at 1), so the
   // captured references are framed rather than under the Layers panel. Marks comfort zoom done.
@@ -1437,66 +1565,67 @@ export function UnifiedCanvasView({
   }, [zoomToFit, zoomToSelection]);
 
   const handleResetZoom = React.useCallback(() => {
-    const hasFitTargets = items.some(
+    const currentItems = itemsRef.current;
+    const current = viewportRef.current;
+    const hasFitTargets = currentItems.some(
       (i) => i.kind === "artboard" || i.kind === "frame" || i.kind === "text"
     );
-    if (Math.abs(viewport.zoom - 1) < 0.02 && hasFitTargets) {
+    if (Math.abs(current.zoom - 1) < 0.02 && hasFitTargets) {
       zoomToFit();
       return;
     }
 
     const container = containerRef.current;
-    if (!container || items.length === 0) {
+    if (!container || currentItems.length === 0) {
       triggerDiscreteZoom();
-      dispatch({ type: "SET_VIEWPORT", pan: { x: 0, y: 0 }, zoom: 1 });
+      commitViewport({ pan: { x: 0, y: 0 }, zoom: 1 });
       return;
     }
 
     const { x: centerX, y: centerY } = getVisibleCanvasCenter(container);
-    const zoomRatio = 1 / viewport.zoom;
+    const zoomRatio = 1 / current.zoom;
     triggerDiscreteZoom();
-    dispatch({
-      type: "SET_VIEWPORT",
+    commitViewport({
       pan: {
-        x: centerX - (centerX - viewport.pan.x) * zoomRatio,
-        y: centerY - (centerY - viewport.pan.y) * zoomRatio,
+        x: centerX - (centerX - current.pan.x) * zoomRatio,
+        y: centerY - (centerY - current.pan.y) * zoomRatio,
       },
       zoom: 1,
     });
-  }, [items, viewport.zoom, viewport.pan.x, viewport.pan.y, zoomToFit, containerRef, triggerDiscreteZoom, dispatch]);
+  }, [zoomToFit, containerRef, triggerDiscreteZoom, commitViewport]);
 
   const handleSetZoom = React.useCallback(
     (targetZoom: number) => {
       const clampedZoom = Math.max(0.1, Math.min(8, targetZoom));
       const container = containerRef.current;
-      if (!container || items.length === 0) {
+      const current = viewportRef.current;
+      if (!container || itemsRef.current.length === 0) {
         triggerDiscreteZoom();
-        dispatch({ type: "SET_VIEWPORT", pan: { x: 0, y: 0 }, zoom: clampedZoom });
+        commitViewport({ pan: { x: 0, y: 0 }, zoom: clampedZoom });
         return;
       }
 
       const { x: centerX, y: centerY } = getVisibleCanvasCenter(container);
-      const zoomRatio = clampedZoom / viewport.zoom;
+      const zoomRatio = clampedZoom / current.zoom;
       triggerDiscreteZoom();
-      dispatch({
-        type: "SET_VIEWPORT",
+      commitViewport({
         pan: {
-          x: centerX - (centerX - viewport.pan.x) * zoomRatio,
-          y: centerY - (centerY - viewport.pan.y) * zoomRatio,
+          x: centerX - (centerX - current.pan.x) * zoomRatio,
+          y: centerY - (centerY - current.pan.y) * zoomRatio,
         },
         zoom: clampedZoom,
       });
     },
-    [items.length, viewport.zoom, viewport.pan.x, viewport.pan.y, containerRef, triggerDiscreteZoom, dispatch]
+    [containerRef, triggerDiscreteZoom, commitViewport]
   );
 
   const handleZoomIn = React.useCallback(() => {
-    handleSetZoom(viewport.zoom * 1.25);
-  }, [handleSetZoom, viewport.zoom]);
+    handleSetZoom(viewportRef.current.zoom * 1.25);
+  }, [handleSetZoom]);
 
   const handleZoomOut = React.useCallback(() => {
-    handleSetZoom(viewport.zoom / 1.25);
-  }, [handleSetZoom, viewport.zoom]);
+    handleSetZoom(viewportRef.current.zoom / 1.25);
+  }, [handleSetZoom]);
 
   const handleZoomTo100 = React.useCallback(() => {
     handleSetZoom(1);
@@ -1595,7 +1724,7 @@ export function UnifiedCanvasView({
       let maxX = -Infinity;
       let maxY = -Infinity;
       for (const target of targets) {
-        const rect = getItemWorldRect(target, currentItems, state.activeBreakpoint);
+        const rect = getItemWorldRect(target, currentItems, activeBreakpointRef.current);
         minX = Math.min(minX, rect.x);
         minY = Math.min(minY, rect.y);
         maxX = Math.max(maxX, rect.x + rect.width);
@@ -1609,13 +1738,13 @@ export function UnifiedCanvasView({
         targets.length === 1 ? 1.5 : 1.0,
       );
       triggerDiscreteZoom();
-      dispatch({ type: "SET_VIEWPORT", pan, zoom });
+      commitViewport({ pan, zoom });
       if (targets.length === 1) {
         dispatch({ type: "SELECT_ITEM", itemId: targets[0]!.id });
       }
       return true;
     },
-    [containerRef, dispatch, state.activeBreakpoint, triggerDiscreteZoom],
+    [commitViewport, containerRef, dispatch, triggerDiscreteZoom],
   );
 
   const handleSketchOver = React.useCallback(
@@ -1804,6 +1933,11 @@ export function UnifiedCanvasView({
     }
   }, [focusCanvasItems, initialReconcileDone, isHydrated, isPanningRef, items, state.agentDirections]);
 
+  // Keep a ref in sync synchronously so fast same-frame mousemove -> mouseup reads
+  // the latest selection box without dispatching inside a state updater.
+  const dragSelectionRef = React.useRef(dragSelection);
+  const isDragSelecting = dragSelection !== null;
+
   const handleDragSelectDown = React.useCallback(
     (e: React.MouseEvent) => {
       // Only left mouse button
@@ -1818,36 +1952,35 @@ export function UnifiedCanvasView({
       if (!(e.target as HTMLElement).dataset.canvasSurface) return;
 
       const worldPos = screenToCanvas(e.clientX, e.clientY);
-      setDragSelection({
+      const initialSelection = {
         startX: worldPos.x,
         startY: worldPos.y,
         currentX: worldPos.x,
         currentY: worldPos.y,
-      });
+      };
+      dragSelectionRef.current = initialSelection;
+      setDragSelection(initialSelection);
     },
     [activeTool, spaceHeldRef, isPanningRef, screenToCanvas]
   );
 
-  // Keep a ref in sync so mouseUp can read latest value without state updater
-  const dragSelectionRef = React.useRef(dragSelection);
   React.useEffect(() => {
-    dragSelectionRef.current = dragSelection;
-  }, [dragSelection]);
-
-  React.useEffect(() => {
-    if (!dragSelection) return;
+    if (!isDragSelecting) return;
 
     const handleMouseMove = (e: MouseEvent) => {
+      const prev = dragSelectionRef.current;
+      if (!prev) return;
       const worldPos = screenToCanvas(e.clientX, e.clientY);
-      setDragSelection((prev) =>
-        prev ? { ...prev, currentX: worldPos.x, currentY: worldPos.y } : null
-      );
+      const next = { ...prev, currentX: worldPos.x, currentY: worldPos.y };
+      dragSelectionRef.current = next;
+      setDragSelection(next);
     };
 
     const handleMouseUp = () => {
       // Read from ref (always latest) — do NOT dispatch inside a state updater
       // as that triggers "Cannot update component while rendering another" errors.
       const current = dragSelectionRef.current;
+      dragSelectionRef.current = null;
       setDragSelection(null);
 
       if (!current) return;
@@ -1869,10 +2002,12 @@ export function UnifiedCanvasView({
         h: dy,
       };
 
+      const currentItems = itemsRef.current;
+      const activeBp = activeBreakpointRef.current;
       // Find all items whose bounds intersect with the selection rectangle
-      const intersecting = items.filter((item) => {
+      const intersecting = currentItems.filter((item) => {
         if (item.kind === "sketch" && item.visible === false) return false;
-        const rect = getItemWorldRect(item, items, state.activeBreakpoint);
+        const rect = getItemWorldRect(item, currentItems, activeBp);
         return (
           selBox.x < rect.x + rect.width &&
           selBox.x + selBox.w > rect.x &&
@@ -1889,13 +2024,31 @@ export function UnifiedCanvasView({
       }
     };
 
+    const handleCancel = () => {
+      dragSelectionRef.current = null;
+      setDragSelection(null);
+    };
+
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (!dragSelectionRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragSelectionRef.current = null;
+      setDragSelection(null);
+    };
+
     window.addEventListener("mousemove", handleMouseMove);
     window.addEventListener("mouseup", handleMouseUp);
+    window.addEventListener("blur", handleCancel);
+    window.addEventListener("keydown", handleEscape, true);
     return () => {
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
+      window.removeEventListener("blur", handleCancel);
+      window.removeEventListener("keydown", handleEscape, true);
     };
-  }, [dragSelection, screenToCanvas, items, state.activeBreakpoint, dispatch, suppressNextCanvasClick]);
+  }, [isDragSelecting, screenToCanvas, dispatch, suppressNextCanvasClick]);
 
   // ── File drop support ──────────────────────────────────────────────
 
@@ -2060,7 +2213,6 @@ export function UnifiedCanvasView({
   );
 
   // ── Render ─────────────────────────────────────────────────────────
-  const moodboardBounds = getMoodboardBounds(items);
   const autoMeasureHover = altHeld || activeTool === "ruler" || inspectMode;
   const selectedItemForAlt =
     autoMeasureHover && state.selection.selectedItemIds.length > 0
@@ -2141,9 +2293,6 @@ export function UnifiedCanvasView({
           handlePointerDown(e);
         }}
         onPointerMoveCapture={(e) => {
-          if (showRulers) {
-            setCursorCanvas(screenToCanvas(e.clientX, e.clientY));
-          }
           if (!altHeldRef.current && activeTool !== "ruler" && !inspectMode) return;
           const nextHoveredId =
             (e.target as HTMLElement)
@@ -2156,7 +2305,6 @@ export function UnifiedCanvasView({
           canvasTextPlace.handlePointerMove(e);
         }}
         onPointerLeave={() => {
-          setCursorCanvas(null);
           if (altHeldRef.current || activeTool === "ruler" || inspectMode) {
             setHoveredItemId(null);
           }
@@ -2242,7 +2390,7 @@ export function UnifiedCanvasView({
                 Moodboard
               </span>
               <span className="font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
-                {items.filter((i) => i.kind === "reference").length}
+                {referenceCount}
               </span>
             </div>
           </div>
@@ -2508,16 +2656,17 @@ export function UnifiedCanvasView({
       </div>
 
       {/* Edge pixel rulers, draggable guides, and freeform measure tool */}
-      <CanvasRulersOverlay
-        viewport={viewport}
-        containerRef={containerRef}
-        showRulers={showRulers}
-        measureMode={activeTool === "ruler"}
-        guides={guides}
-        onGuidesChange={setGuides}
-        cursorCanvas={cursorCanvas}
-        screenToCanvas={screenToCanvas}
-      />
+      {(showRulers || guides.length > 0 || activeTool === "ruler") && (
+        <CanvasRulersOverlay
+          viewport={viewport}
+          containerRef={containerRef}
+          showRulers={showRulers}
+          measureMode={activeTool === "ruler"}
+          guides={guides}
+          onGuidesChange={setGuides}
+          screenToCanvas={screenToCanvas}
+        />
+      )}
 
       {/* Vector Bezier Pen & Geometric Construction overlay */}
       {(activeTool === "pen" || editingVectorFrame !== null) && (
@@ -2758,7 +2907,7 @@ export function UnifiedCanvasView({
           isDarkTheme={effectiveTheme === "dark"}
           isEraser={sketchEraser}
           onToggleEraser={() => setSketchEraser((v) => !v)}
-          hasSketches={items.some((i) => i.kind === "sketch")}
+          hasSketches={hasSketches}
           onOpenBrainstorm={() => handleOpenBrainstormFromSketch()}
         />
       )}

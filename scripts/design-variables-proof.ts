@@ -1235,13 +1235,18 @@ async function main() {
   const canvasContextSrc = read("lib/canvas/canvas-context.tsx");
   assert.match(
     canvasContextSrc,
-    /computeMemoizedPersistInputs\(\{[\s\S]*?variables:\s*reducerState\.variables,[\s\S]*?\}\)/,
-    "canvas-context.tsx passes reducerState.variables into computeMemoizedPersistInputs",
+    /const persistSnapshot = useMemo<MemoizedPersistInputs>\(\s*\(\) => \(\{[\s\S]*?variables:\s*reducerState\.variables,[\s\S]*?\}\)/,
+    "canvas-context.tsx includes reducerState.variables in persistSnapshot",
+  );
+  assert.match(
+    canvasContextSrc,
+    /hashCanvasPersistState\(computeMemoizedPersistInputs\(snapshot\)\)/,
+    "canvas-context.tsx passes persistSnapshot through computeMemoizedPersistInputs before hashing",
   );
   assert.match(
     canvasContextSrc,
     /reducerState\.agentDirections,\s*reducerState\.variables,/,
-    "canvas-context.tsx includes reducerState.variables in persistHash useMemo deps",
+    "canvas-context.tsx includes reducerState.variables in persistSnapshot useMemo deps",
   );
 
   // 8b. [P2] Agent screen-design route passes variableStore to HTML and TSX exporters

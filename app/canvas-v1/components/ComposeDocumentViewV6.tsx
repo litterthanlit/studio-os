@@ -2948,6 +2948,7 @@ export function ComposeDocumentViewV6({
   // ── Drag-to-reposition for absolute-positioned nodes ────────────
   const { isDragging, draggedNodeId } = useDragDesignNode({
     tree,
+    breakpoint,
     selectedNodeId,
     selectedNodeIds,
     itemId,

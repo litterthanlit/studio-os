@@ -108,6 +108,7 @@
     "proof:agent-selection-presence": "npx tsx scripts/agent-selection-presence-proof.ts",
     "proof:studio-connect": "npx tsx scripts/studio-connect-proof.ts",
     "proof:canvas-interaction-fixes": "npx tsx scripts/canvas-interaction-fixes-proof.ts",
+    "proof:canvas-gestures-lifecycle": "npx tsx scripts/canvas-gestures-lifecycle-proof.ts",
     "proof:editor-polish": "npx tsx scripts/editor-polish-proof.ts",
     "proof:padding-merge": "npx tsx scripts/padding-merge-proof.ts",
     "proof:mobile-cover-removal": "npx tsx scripts/mobile-cover-removal-proof.ts",

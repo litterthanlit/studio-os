@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { acquireBodyGestureStyle } from "./gesture-body-style";
 
 export type HandlePosition =
   | "top-left"
@@ -12,16 +13,25 @@ export type HandlePosition =
   | "bottom-left"
   | "left";
 
+export type ResizeBounds = { x: number; y: number; width: number; height: number };
+
+const HANDLE_CURSORS: Record<HandlePosition, string> = {
+  "top-left": "nwse-resize",
+  "bottom-right": "nwse-resize",
+  "top-right": "nesw-resize",
+  "bottom-left": "nesw-resize",
+  top: "ns-resize",
+  bottom: "ns-resize",
+  left: "ew-resize",
+  right: "ew-resize",
+};
+
 type ResizeCallbacks = {
   onResizeStart: (itemId: string) => void;
-  onResize: (
-    itemId: string,
-    newBounds: { x: number; y: number; width: number; height: number }
-  ) => void;
-  onResizeEnd: (
-    itemId: string,
-    finalBounds: { x: number; y: number; width: number; height: number }
-  ) => void;
+  onResize: (itemId: string, newBounds: ResizeBounds) => void;
+  onResizeEnd: (itemId: string, finalBounds: ResizeBounds) => void;
+  /** Called when the resize is cancelled (Escape, pointercancel, or window blur). */
+  onResizeCancel?: (itemId: string, originalBounds: ResizeBounds) => void;
   zoom: number;
 };
 
@@ -47,9 +57,14 @@ const MIN_SIZE = 40;
  * - Edge handles: resize single dimension only.
  * - Converts screen deltas to canvas deltas (accounting for zoom).
  * - Adjusts x/y when dragging from top or left edges.
+ * - Cleans up all `window` listeners and body cursor/userSelect styles on
+ *   `pointerup`, `pointercancel`, `blur`, `Escape`, and unmount.
  */
 export function useResize(options: ResizeCallbacks): ResizeHandlers {
-  const { onResizeStart, onResize, onResizeEnd, zoom } = options;
+  const optionsRef = useRef(options);
+  useLayoutEffect(() => {
+    optionsRef.current = options;
+  });
 
   const resizingRef = useRef<{
     itemId: string;
@@ -62,6 +77,18 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
     startH: number;
     aspectRatio: number;
   } | null>(null);
+
+  const cleanupListenersRef = useRef<(() => void) | null>(null);
+  const cancelActiveResizeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupListenersRef.current?.();
+      cleanupListenersRef.current = null;
+      cancelActiveResizeRef.current = null;
+      resizingRef.current = null;
+    };
+  }, []);
 
   const handlePointerDown = useCallback(
     (
@@ -77,6 +104,13 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
       e.stopPropagation();
       e.preventDefault();
 
+      // Clean up (and cancel if active) any stray prior resize sequence.
+      if (cancelActiveResizeRef.current) {
+        cancelActiveResizeRef.current();
+      } else {
+        cleanupListenersRef.current?.();
+      }
+
       resizingRef.current = {
         itemId,
         handle,
@@ -89,16 +123,20 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
         aspectRatio: itemW / (itemH || 1),
       };
 
-      onResizeStart(itemId);
+      const releaseBodyStyle = acquireBodyGestureStyle({
+        cursor: HANDLE_CURSORS[handle],
+        userSelect: "none",
+      });
 
       const computeBounds = (
         screenX: number,
         screenY: number,
         shiftKey: boolean
-      ) => {
+      ): ResizeBounds => {
         const r = resizingRef.current!;
-        const dx = (screenX - r.startScreenX) / zoom;
-        const dy = (screenY - r.startScreenY) / zoom;
+        const currentZoom = optionsRef.current.zoom || 1;
+        const dx = (screenX - r.startScreenX) / currentZoom;
+        const dy = (screenY - r.startScreenY) / currentZoom;
 
         let newX = r.startX;
         let newY = r.startY;
@@ -146,33 +184,90 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
         return { x: newX, y: newY, width: newW, height: newH };
       };
 
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        resizingRef.current = null;
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", handlePointerUp);
+        window.removeEventListener("pointercancel", handlePointerCancel);
+        window.removeEventListener("blur", handleWindowBlur);
+        window.removeEventListener("keydown", handleEscapeCancel);
+        releaseBodyStyle();
+        if (cleanupListenersRef.current === cleanup) {
+          cleanupListenersRef.current = null;
+        }
+        if (cancelActiveResizeRef.current === cancelActiveResize) {
+          cancelActiveResizeRef.current = null;
+        }
+      };
+
       const handlePointerMove = (moveEvent: PointerEvent) => {
-        if (!resizingRef.current) return;
+        const r = resizingRef.current;
+        if (!r) return;
         const bounds = computeBounds(
           moveEvent.clientX,
           moveEvent.clientY,
           moveEvent.shiftKey
         );
-        onResize(resizingRef.current.itemId, bounds);
+        optionsRef.current.onResize(r.itemId, bounds);
       };
 
       const handlePointerUp = (upEvent: PointerEvent) => {
-        if (!resizingRef.current) return;
+        const r = resizingRef.current;
+        if (!r) return;
         const bounds = computeBounds(
           upEvent.clientX,
           upEvent.clientY,
           upEvent.shiftKey
         );
-        onResizeEnd(resizingRef.current.itemId, bounds);
-        resizingRef.current = null;
-        window.removeEventListener("pointermove", handlePointerMove);
-        window.removeEventListener("pointerup", handlePointerUp);
+        cleanup();
+        optionsRef.current.onResizeEnd(r.itemId, bounds);
+      };
+
+      const cancelActiveResize = () => {
+        const r = resizingRef.current;
+        if (!r) return;
+        const originalBounds: ResizeBounds = {
+          x: r.startX,
+          y: r.startY,
+          width: r.startW,
+          height: r.startH,
+        };
+        cleanup();
+        const { onResizeCancel, onResizeEnd } = optionsRef.current;
+        if (onResizeCancel) {
+          onResizeCancel(r.itemId, originalBounds);
+        } else {
+          onResizeEnd(r.itemId, originalBounds);
+        }
+      };
+
+      const handlePointerCancel = () => {
+        cancelActiveResize();
+      };
+
+      const handleWindowBlur = () => {
+        cancelActiveResize();
+      };
+
+      const handleEscapeCancel = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key !== "Escape") return;
+        cancelActiveResize();
       };
 
       window.addEventListener("pointermove", handlePointerMove);
       window.addEventListener("pointerup", handlePointerUp);
+      window.addEventListener("pointercancel", handlePointerCancel);
+      window.addEventListener("blur", handleWindowBlur);
+      window.addEventListener("keydown", handleEscapeCancel);
+      cleanupListenersRef.current = cleanup;
+      cancelActiveResizeRef.current = cancelActiveResize;
+
+      optionsRef.current.onResizeStart(itemId);
     },
-    [onResizeStart, onResize, onResizeEnd, zoom]
+    []
   );
 
   return { onHandlePointerDown: handlePointerDown };

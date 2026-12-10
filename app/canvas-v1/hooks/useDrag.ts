@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { acquireBodyGestureStyle } from "./gesture-body-style";
 
 /** Minimum pointer movement in screen pixels before a press becomes a drag. */
 export const DRAG_THRESHOLD_PX = 4;
@@ -33,7 +34,10 @@ type DragHandlers = {
  * The hook manages move/up listeners on `window` during active drag.
  */
 export function useDrag(options: DragCallbacks): DragHandlers {
-  const { onDragStart, onDragMove, onDragEnd, onDragCancel, onClick, zoom } = options;
+  const optionsRef = useRef(options);
+  useLayoutEffect(() => {
+    optionsRef.current = options;
+  });
 
   const draggingRef = useRef<{
     itemId: string;
@@ -45,11 +49,13 @@ export function useDrag(options: DragCallbacks): DragHandlers {
   } | null>(null);
 
   const cleanupListenersRef = useRef<(() => void) | null>(null);
+  const cancelActiveDragRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     return () => {
       cleanupListenersRef.current?.();
       cleanupListenersRef.current = null;
+      cancelActiveDragRef.current = null;
       draggingRef.current = null;
     };
   }, []);
@@ -65,9 +71,12 @@ export function useDrag(options: DragCallbacks): DragHandlers {
       e.stopPropagation();
       e.preventDefault();
 
-      // Clean up any stray listeners from a prior uncompleted pointer sequence
-      cleanupListenersRef.current?.();
-      cleanupListenersRef.current = null;
+      // Clean up (and cancel if started) any stray prior uncompleted pointer sequence
+      if (cancelActiveDragRef.current) {
+        cancelActiveDragRef.current();
+      } else {
+        cleanupListenersRef.current?.();
+      }
 
       draggingRef.current = {
         itemId,
@@ -78,13 +87,28 @@ export function useDrag(options: DragCallbacks): DragHandlers {
         hasStarted: false,
       };
 
+      let releaseBodyStyle: (() => void) | null = acquireBodyGestureStyle({
+        userSelect: "none",
+      });
+
+      let cleaned = false;
       const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
         draggingRef.current = null;
         window.removeEventListener("pointermove", handlePointerMove);
         window.removeEventListener("pointerup", handlePointerUp);
         window.removeEventListener("pointercancel", handlePointerCancel);
+        window.removeEventListener("blur", handleWindowBlur);
         window.removeEventListener("keydown", handleEscapeCancel);
-        cleanupListenersRef.current = null;
+        releaseBodyStyle?.();
+        releaseBodyStyle = null;
+        if (cleanupListenersRef.current === cleanup) {
+          cleanupListenersRef.current = null;
+        }
+        if (cancelActiveDragRef.current === cancelActiveDrag) {
+          cancelActiveDragRef.current = null;
+        }
       };
 
       const handlePointerMove = (moveEvent: PointerEvent) => {
@@ -99,11 +123,23 @@ export function useDrag(options: DragCallbacks): DragHandlers {
             return;
           }
           drag.hasStarted = true;
-          onDragStart(drag.itemId, { x: drag.startItemX, y: drag.startItemY });
+          // Upgrade body style to include grabbing cursor once past threshold
+          // (acquire before releasing previous token so base styles never flicker).
+          const prevRelease = releaseBodyStyle;
+          releaseBodyStyle = acquireBodyGestureStyle({
+            cursor: "grabbing",
+            userSelect: "none",
+          });
+          prevRelease?.();
+          optionsRef.current.onDragStart(drag.itemId, {
+            x: drag.startItemX,
+            y: drag.startItemY,
+          });
         }
 
-        const dx = screenDx / zoom;
-        const dy = screenDy / zoom;
+        const currentZoom = optionsRef.current.zoom || 1;
+        const dx = screenDx / currentZoom;
+        const dy = screenDy / currentZoom;
 
         let newX = drag.startItemX + dx;
         let newY = drag.startItemY + dy;
@@ -117,7 +153,7 @@ export function useDrag(options: DragCallbacks): DragHandlers {
           }
         }
 
-        onDragMove(drag.itemId, { x: newX, y: newY });
+        optionsRef.current.onDragMove(drag.itemId, { x: newX, y: newY });
       };
 
       const handlePointerUp = (upEvent: PointerEvent) => {
@@ -127,12 +163,13 @@ export function useDrag(options: DragCallbacks): DragHandlers {
         cleanup();
 
         if (!drag.hasStarted) {
-          onClick?.(drag.itemId, upEvent);
+          optionsRef.current.onClick?.(drag.itemId, upEvent);
           return;
         }
 
-        const dx = (upEvent.clientX - drag.startScreenX) / zoom;
-        const dy = (upEvent.clientY - drag.startScreenY) / zoom;
+        const currentZoom = optionsRef.current.zoom || 1;
+        const dx = (upEvent.clientX - drag.startScreenX) / currentZoom;
+        const dy = (upEvent.clientY - drag.startScreenY) / currentZoom;
 
         let finalX = drag.startItemX + dx;
         let finalY = drag.startItemY + dy;
@@ -145,7 +182,7 @@ export function useDrag(options: DragCallbacks): DragHandlers {
           }
         }
 
-        onDragEnd(drag.itemId, { x: finalX, y: finalY });
+        optionsRef.current.onDragEnd(drag.itemId, { x: finalX, y: finalY });
       };
 
       const cancelActiveDrag = () => {
@@ -160,6 +197,7 @@ export function useDrag(options: DragCallbacks): DragHandlers {
 
         // Restore item to its starting position via onDragCancel when provided
         // (avoids redundant onDragMove dispatches and drop-target side effects).
+        const { onDragCancel, onDragMove } = optionsRef.current;
         if (onDragCancel) {
           onDragCancel(drag.itemId, { x: drag.startItemX, y: drag.startItemY });
         } else {
@@ -171,6 +209,10 @@ export function useDrag(options: DragCallbacks): DragHandlers {
         cancelActiveDrag();
       };
 
+      const handleWindowBlur = () => {
+        cancelActiveDrag();
+      };
+
       const handleEscapeCancel = (keyEvent: KeyboardEvent) => {
         if (keyEvent.key !== "Escape") return;
         cancelActiveDrag();
@@ -179,10 +221,12 @@ export function useDrag(options: DragCallbacks): DragHandlers {
       window.addEventListener("pointermove", handlePointerMove);
       window.addEventListener("pointerup", handlePointerUp);
       window.addEventListener("pointercancel", handlePointerCancel);
+      window.addEventListener("blur", handleWindowBlur);
       window.addEventListener("keydown", handleEscapeCancel);
       cleanupListenersRef.current = cleanup;
+      cancelActiveDragRef.current = cancelActiveDrag;
     },
-    [onDragStart, onDragMove, onDragEnd, onDragCancel, onClick, zoom]
+    []
   );
 
   return { onPointerDown: handlePointerDown };

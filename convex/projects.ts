@@ -18,6 +18,8 @@ import {
 import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import {
   CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT,
+  MAX_CANVAS_STATE_BYTES,
+  measureCanvasStateBytes,
   shouldWriteCanvasSnapshot,
   type CanvasPersistWriter,
 } from "../lib/canvas/canvas-save-policy";
@@ -525,6 +527,17 @@ function computeNextSnapshotRevisions(
  * `writer` also stamps `lastWriter` / `lastAgentAt` / `lastAgentRevision`.
  * Content-hash no-ops do not bump revision or rewrite authorship.
  */
+function assertCanvasStateWithinLimit(state: unknown): void {
+  const bytes = measureCanvasStateBytes(state);
+  if (bytes > MAX_CANVAS_STATE_BYTES) {
+    throw new ConvexError({
+      code: "CANVAS_TOO_LARGE",
+      bytes,
+      maxBytes: MAX_CANVAS_STATE_BYTES,
+    });
+  }
+}
+
 async function persistCanvasState(
   ctx: MutationCtx,
   project: Doc<"projects">,
@@ -535,6 +548,8 @@ async function persistCanvasState(
   },
   writer: CanvasPersistWriter,
 ) {
+  assertCanvasStateWithinLimit(args.state);
+
   const existing = await ctx.db
     .query("canvasDocuments")
     .withIndex("by_project", (q) => q.eq("projectId", project._id))

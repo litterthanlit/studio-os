@@ -30,6 +30,24 @@ export const CANVAS_SNAPSHOT_MIN_INTERVAL_MS = 10 * 60 * 1000;
 export const CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT = 20;
 export const CANVAS_SNAPSHOT_PRUNE_BATCH = 200;
 
+/**
+ * Maximum UTF-8 byte size for persisted `canvasDocuments.state` / `canvasSnapshots.state`.
+ * Matches the editor's 950 KiB cloud canvas budget (`MAX_CONVEX_CANVAS_APPLY_BYTES`),
+ * leaving ~74 KiB headroom below Convex's 1 MiB document cap for wrapper fields.
+ */
+export const MAX_CANVAS_STATE_BYTES = 950 * 1024;
+
+const utf8Encoder = new TextEncoder();
+
+export function measureCanvasStateBytes(state: unknown): number {
+  if (state === undefined) return 0;
+  if (typeof state === "string") return utf8Encoder.encode(state).byteLength;
+  const serialized = JSON.stringify(state, (_key, value) =>
+    typeof value === "bigint" ? value.toString() : value,
+  );
+  return serialized === undefined ? 0 : utf8Encoder.encode(serialized).byteLength;
+}
+
 export type ConvexSaveDecisionSource = "local" | "remote-apply";
 
 export type ConvexSaveDecision = {

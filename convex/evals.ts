@@ -96,26 +96,88 @@ export const label = mutation({
   },
 });
 
+const MAX_AGREEMENT_PAIRS = 1000;
+const MAX_AGREEMENT_LABELS = 5000;
+const MAX_LABELS_PER_PAIR = 50;
+const MAX_OVERFLOW_PAIR_QUERIES = 50;
+
 /** The agreement script: every pair with its judge verdict and human labels. */
 export const agreementData = query({
-  args: { serviceSecret: v.string(), set: v.optional(v.string()) },
-  handler: async (ctx, { serviceSecret, set }) => {
+  args: {
+    serviceSecret: v.string(),
+    set: v.optional(v.string()),
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, { serviceSecret, set, limit }) => {
     assertServiceSecret(serviceSecret);
+    const pairLimit =
+      typeof limit === "number" && Number.isFinite(limit)
+        ? Math.max(0, Math.min(Math.floor(limit), MAX_AGREEMENT_PAIRS))
+        : MAX_AGREEMENT_PAIRS;
+    if (pairLimit <= 0) return [];
     const pairs = set
-      ? await ctx.db.query("evalPairs").withIndex("by_set", (q) => q.eq("set", set)).take(1000)
-      : await ctx.db.query("evalPairs").take(1000);
-    return Promise.all(
-      pairs.map(async (pair) => ({
-        pairId: pair.pairId,
-        category: pair.category,
-        aSource: pair.aSource,
-        bSource: pair.bSource,
-        judge: pair.judge ?? null,
-        labels: (await ctx.db.query("evalLabels").withIndex("by_pair", (q) => q.eq("pairId", pair.pairId)).collect()).map((label) => ({
-          choice: label.choice,
-          reason: label.reason,
-        })),
-      })),
-    );
+      ? await ctx.db.query("evalPairs").withIndex("by_set", (q) => q.eq("set", set)).take(pairLimit)
+      : await ctx.db.query("evalPairs").take(pairLimit);
+    if (pairs.length === 0) return [];
+
+    const pairIdSet = new Set<string>();
+    let minPairId = pairs[0]!.pairId;
+    let maxPairId = pairs[0]!.pairId;
+    for (const pair of pairs) {
+      pairIdSet.add(pair.pairId);
+      if (pair.pairId < minPairId) minPairId = pair.pairId;
+      if (pair.pairId > maxPairId) maxPairId = pair.pairId;
+    }
+
+    const rawLabels = await ctx.db
+      .query("evalLabels")
+      .withIndex("by_pair", (q) =>
+        minPairId === maxPairId
+          ? q.eq("pairId", minPairId)
+          : q.gte("pairId", minPairId).lte("pairId", maxPairId),
+      )
+      .take(MAX_AGREEMENT_LABELS);
+
+    const labelsByPair = new Map<string, Array<{ choice: "a" | "b" | "tie"; reason: string }>>();
+    for (const label of rawLabels) {
+      if (!pairIdSet.has(label.pairId)) continue;
+      const bucket = labelsByPair.get(label.pairId);
+      const entry = { choice: label.choice, reason: label.reason };
+      if (bucket) bucket.push(entry);
+      else labelsByPair.set(label.pairId, [entry]);
+    }
+
+    // If unrelated interleaved pairIds saturated the range cap, fetch remaining
+    // uncovered target pairIds directly (bounded) so labels past the cutoff are not dropped.
+    if (rawLabels.length === MAX_AGREEMENT_LABELS) {
+      const cutoffPairId = rawLabels[rawLabels.length - 1]!.pairId;
+      const uncoveredPairIds = [...pairIdSet].filter((id) => id >= cutoffPairId);
+      if (uncoveredPairIds.length > 0 && uncoveredPairIds.length <= MAX_OVERFLOW_PAIR_QUERIES) {
+        const fetched = await Promise.all(
+          uncoveredPairIds.map(async (pairId) => {
+            const rows = await ctx.db
+              .query("evalLabels")
+              .withIndex("by_pair", (q) => q.eq("pairId", pairId))
+              .take(MAX_LABELS_PER_PAIR);
+            return [
+              pairId,
+              rows.map((label) => ({ choice: label.choice, reason: label.reason })),
+            ] as const;
+          }),
+        );
+        for (const [pairId, entries] of fetched) {
+          labelsByPair.set(pairId, entries);
+        }
+      }
+    }
+
+    return pairs.map((pair) => ({
+      pairId: pair.pairId,
+      category: pair.category,
+      aSource: pair.aSource,
+      bSource: pair.bSource,
+      judge: pair.judge ?? null,
+      labels: labelsByPair.get(pair.pairId) ?? [],
+    }));
   },
 });

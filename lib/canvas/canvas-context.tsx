@@ -725,7 +725,8 @@ export function CanvasProvider({
       hasHydratedRef.current &&
       hydratedProjectRef.current === projectId &&
       persistChanged &&
-      pendingAdoptedHashRef.current === null
+      (pendingAdoptedHashRef.current === null ||
+        getCurrentPersistHash() !== pendingAdoptedHashRef.current)
     ) {
       localEditSeqRef.current += 1;
     }
@@ -734,7 +735,7 @@ export function CanvasProvider({
       hasHydratedRef.current = true;
       hydratedProjectRef.current = projectId;
     }
-  }, [isHydrated, persistSnapshot, projectId, reducerState]);
+  }, [getCurrentPersistHash, isHydrated, persistSnapshot, projectId, reducerState]);
 
   const flushConvexSave = useCallback(async () => {
     if (!convexSyncEnabled || !convexProjectId) return;

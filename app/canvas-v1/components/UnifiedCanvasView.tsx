@@ -1907,6 +1907,11 @@ export function UnifiedCanvasView({
     }
   }, [focusCanvasItems, initialReconcileDone, isHydrated, isPanningRef, items, state.agentDirections]);
 
+  // Keep a ref in sync synchronously so fast same-frame mousemove -> mouseup reads
+  // the latest selection box without dispatching inside a state updater.
+  const dragSelectionRef = React.useRef(dragSelection);
+  const isDragSelecting = dragSelection !== null;
+
   const handleDragSelectDown = React.useCallback(
     (e: React.MouseEvent) => {
       // Only left mouse button
@@ -1921,37 +1926,35 @@ export function UnifiedCanvasView({
       if (!(e.target as HTMLElement).dataset.canvasSurface) return;
 
       const worldPos = screenToCanvas(e.clientX, e.clientY);
-      setDragSelection({
+      const initialSelection = {
         startX: worldPos.x,
         startY: worldPos.y,
         currentX: worldPos.x,
         currentY: worldPos.y,
-      });
+      };
+      dragSelectionRef.current = initialSelection;
+      setDragSelection(initialSelection);
     },
     [activeTool, spaceHeldRef, isPanningRef, screenToCanvas]
   );
-
-  // Keep a ref in sync so mouseUp can read latest value without state updater
-  const dragSelectionRef = React.useRef(dragSelection);
-  React.useLayoutEffect(() => {
-    dragSelectionRef.current = dragSelection;
-  }, [dragSelection]);
-  const isDragSelecting = dragSelection !== null;
 
   React.useEffect(() => {
     if (!isDragSelecting) return;
 
     const handleMouseMove = (e: MouseEvent) => {
+      const prev = dragSelectionRef.current;
+      if (!prev) return;
       const worldPos = screenToCanvas(e.clientX, e.clientY);
-      setDragSelection((prev) =>
-        prev ? { ...prev, currentX: worldPos.x, currentY: worldPos.y } : null
-      );
+      const next = { ...prev, currentX: worldPos.x, currentY: worldPos.y };
+      dragSelectionRef.current = next;
+      setDragSelection(next);
     };
 
     const handleMouseUp = () => {
       // Read from ref (always latest) — do NOT dispatch inside a state updater
       // as that triggers "Cannot update component while rendering another" errors.
       const current = dragSelectionRef.current;
+      dragSelectionRef.current = null;
       setDragSelection(null);
 
       if (!current) return;
@@ -1996,11 +1999,15 @@ export function UnifiedCanvasView({
     };
 
     const handleCancel = () => {
+      dragSelectionRef.current = null;
       setDragSelection(null);
     };
 
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDragSelection(null);
+      if (e.key === "Escape") {
+        dragSelectionRef.current = null;
+        setDragSelection(null);
+      }
     };
 
     window.addEventListener("mousemove", handleMouseMove);

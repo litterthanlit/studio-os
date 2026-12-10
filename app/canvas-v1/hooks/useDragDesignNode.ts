@@ -25,6 +25,7 @@ import {
   type DesignNodeStyle,
 } from "@/lib/canvas/design-node";
 import { allAbsolute } from "@/lib/canvas/multi-select-helpers";
+import { acquireBodyGestureStyle } from "./gesture-body-style";
 
 type UseDragDesignNodeOptions = {
   /** The root DesignNode tree (to look up node styles) */
@@ -120,6 +121,7 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
   const draggingRef = useRef<DragState | null>(null);
   const [activeDraggedNodeId, setActiveDraggedNodeId] = useState<string | null>(null);
   const cleanupListenersRef = useRef<(() => void) | null>(null);
+  const releaseBodyStyleRef = useRef<(() => void) | null>(null);
   const treeRef = useRef(tree);
   const zoomRef = useRef(zoom);
   const itemIdRef = useRef(itemId);
@@ -172,6 +174,8 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
     }
     cleanupListenersRef.current?.();
     cleanupListenersRef.current = null;
+    releaseBodyStyleRef.current?.();
+    releaseBodyStyleRef.current = null;
     draggingRef.current = null;
     setActiveDraggedNodeId(null);
   }, [cancelPendingFrame]);
@@ -355,6 +359,10 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
       // Clean up any stray listeners/frames from a prior uncompleted pointer sequence.
       cleanupActiveDrag();
 
+      releaseBodyStyleRef.current = acquireBodyGestureStyle({
+        userSelect: "none",
+      });
+
       draggingRef.current = {
         nodeId,
         startTime: performance.now(),
@@ -407,6 +415,14 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
           }
           drag.hasStarted = true;
           setActiveDraggedNodeId(drag.nodeId);
+          // Upgrade body style to include grabbing cursor once past threshold
+          // (acquire before releasing previous token so base styles never flicker).
+          const prevRelease = releaseBodyStyleRef.current;
+          releaseBodyStyleRef.current = acquireBodyGestureStyle({
+            cursor: "grabbing",
+            userSelect: "none",
+          });
+          prevRelease?.();
         }
 
         drag.pendingMove = {
@@ -465,7 +481,7 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
       };
 
       const handleWindowBlur = () => {
-        cleanupActiveDrag();
+        cancelActiveDragAndRestore();
       };
 
       const handleEscapeCancel = (keyEvent: KeyboardEvent) => {

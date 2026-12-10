@@ -615,12 +615,20 @@ async function main() {
     console.log("  ok  6. [data-resize-handle] pointerdown does not hijack into node drag");
 
     // ─── Test 7: Cleanup on pointercancel, window blur, and unmount mid-drag ─────────
-    // 7a. pointercancel restores position and cleans up listeners + snap
+    // 7a. pointercancel restores position, drops no-op history, and releases body gesture style
     snapCalls.length = 0;
+    dispatchedActions.length = 0;
+    happyWindow.document.body.style.cursor = "crosshair";
+    happyWindow.document.body.style.userSelect = "text";
     await act(async () => {
       firePointerDown(abs1El, 100, 100);
+    });
+    assert.equal(happyWindow.document.body.style.userSelect, "none", "pointerdown locks body userSelect");
+    assert.equal(happyWindow.document.body.style.cursor, "crosshair", "sub-threshold pointerdown preserves base cursor");
+    await act(async () => {
       fireWindowPointer("pointermove", { clientX: 150, clientY: 160 });
     });
+    assert.equal(happyWindow.document.body.style.cursor, "grabbing", "past-threshold drag sets grabbing body cursor");
     await flushRaf();
     assert.equal(getNode("abs-1").style.x, 150);
     await act(async () => {
@@ -631,23 +639,45 @@ async function main() {
     assert.equal(activeWindowListenerCount(dragWindowEvents), 0, "pointercancel cleans up all window listeners");
     assert.equal(rafQueue.size, 0, "pointercancel cancels pending rAF");
     assert.equal(snapCalls.at(-1)?.nodeId, null, "pointercancel clears snap guides");
+    assert.equal(happyWindow.document.body.style.cursor, "crosshair", "pointercancel restores base body cursor");
+    assert.equal(happyWindow.document.body.style.userSelect, "text", "pointercancel restores base body userSelect");
 
-    // 7b. window blur cleans up listeners, pending rAF, snap guides, and isDragging
+    // 7b. window blur cancels+restores mid-drag position, drops no-op history, and cleans up listeners/rAF/body style
     snapCalls.length = 0;
+    dispatchedActions.length = 0;
+    const historyCursorBeforeBlur = latestState!.history.cursor;
+    const historyEntriesBeforeBlur = latestState!.history.entries.length;
     await act(async () => {
       firePointerDown(abs1El, 100, 100);
-      fireWindowPointer("pointermove", { clientX: 140, clientY: 140 });
+      fireWindowPointer("pointermove", { clientX: 140, clientY: 145 });
+    });
+    assert.equal(happyWindow.document.body.style.cursor, "grabbing", "active drag sets grabbing cursor before blur");
+    await flushRaf();
+    assert.equal(getNode("abs-1").style.x, 140, "node moved before blur");
+    assert.equal(getNode("abs-1").style.y, 145, "node moved before blur");
+    await act(async () => {
+      fireWindowPointer("pointermove", { clientX: 175, clientY: 185 });
     });
     assert.equal(rafQueue.size, 1, "pending rAF before blur");
     await act(async () => {
       happyWindow.dispatchEvent(new happyWindow.Event("blur"));
     });
+    assert.equal(getNode("abs-1").style.x, 100, "blur restores original x");
+    assert.equal(getNode("abs-1").style.y, 100, "blur restores original y");
+    assert.ok(
+      dispatchedActions.some((a) => a.type === "DROP_NOOP_HISTORY"),
+      "blur dispatches DROP_NOOP_HISTORY to drop uncommitted drag history entry",
+    );
+    assert.equal(latestState!.history.cursor, historyCursorBeforeBlur, "blur leaves undo history cursor unchanged");
+    assert.equal(latestState!.history.entries.length, historyEntriesBeforeBlur, "blur leaves history entries length unchanged");
     assert.equal(latestIsDragging, false, "blur clears isDragging");
     assert.equal(activeWindowListenerCount(dragWindowEvents), 0, "blur removes all window listeners");
     assert.equal(rafQueue.size, 0, "blur cancels pending rAF");
     assert.equal(snapCalls.at(-1)?.nodeId, null, "blur clears snap guides");
+    assert.equal(happyWindow.document.body.style.cursor, "crosshair", "blur restores base body cursor");
+    assert.equal(happyWindow.document.body.style.userSelect, "text", "blur restores base body userSelect");
 
-    // 7c. unmount mid-drag removes all window listeners, cancels pending rAF, clears snap guides
+    // 7c. unmount mid-drag removes all window listeners, cancels pending rAF, clears snap guides, and releases body style
     snapCalls.length = 0;
     dispatchedActions.length = 0;
     await act(async () => {
@@ -656,6 +686,7 @@ async function main() {
     });
     assert.ok(activeWindowListenerCount(dragWindowEvents) > 0, "listeners attached while dragging");
     assert.equal(rafQueue.size, 1, "pending rAF before unmount");
+    assert.equal(happyWindow.document.body.style.cursor, "grabbing", "active drag sets grabbing cursor before unmount");
 
     await act(async () => {
       root.unmount();
@@ -663,9 +694,11 @@ async function main() {
     assert.equal(activeWindowListenerCount(dragWindowEvents), 0, "unmount cleans up all window listeners");
     assert.equal(rafQueue.size, 0, "unmount cancels pending rAF");
     assert.equal(snapCalls.at(-1)?.nodeId, null, "unmount clears snap guides");
+    assert.equal(happyWindow.document.body.style.cursor, "crosshair", "unmount restores base body cursor");
+    assert.equal(happyWindow.document.body.style.userSelect, "text", "unmount restores base body userSelect");
     await flushRaf();
     assert.equal(dispatchedActions.length, 0, "no post-unmount dispatches after rAF flush");
-    console.log("  ok  7. pointercancel, window blur, and unmount mid-drag clean up listeners, rAF, and snap guides");
+    console.log("  ok  7. pointercancel, window blur, and unmount mid-drag restore/clean up listeners, rAF, snap guides, and body style");
 
     console.log("proof:canvas-drag-perf passed (7/7)");
   } finally {

@@ -18,18 +18,20 @@
 
 import { useCallback, useRef, useEffect, useState } from "react";
 import { useOptionalCanvasDispatch } from "@/lib/canvas/canvas-store";
+import { resolveEffectiveStyle } from "@/lib/canvas/breakpoint-override";
 import {
   findDesignNodeById,
   findDesignNodeParent,
   type DesignNode,
   type DesignNodeStyle,
 } from "@/lib/canvas/design-node";
-import { allAbsolute } from "@/lib/canvas/multi-select-helpers";
 import { acquireBodyGestureStyle } from "./gesture-body-style";
 
 type UseDragDesignNodeOptions = {
   /** The root DesignNode tree (to look up node styles) */
   tree: DesignNode;
+  /** Active editing breakpoint so mobile overrides are read and restored accurately. */
+  breakpoint?: "desktop" | "mobile";
   /** Currently selected node ID */
   selectedNodeId: string | null;
   /** All selected node IDs (multi-select). Primary = selectedNodeId, rest = secondary. */
@@ -101,6 +103,7 @@ const DRAG_THRESHOLD_PX = 4;
 export function useDragDesignNode(options: UseDragDesignNodeOptions) {
   const {
     tree,
+    breakpoint = "desktop",
     selectedNodeId,
     selectedNodeIds = [],
     itemId,
@@ -123,6 +126,7 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
   const cleanupListenersRef = useRef<(() => void) | null>(null);
   const releaseBodyStyleRef = useRef<(() => void) | null>(null);
   const treeRef = useRef(tree);
+  const breakpointRef = useRef<"desktop" | "mobile">(breakpoint);
   const zoomRef = useRef(zoom);
   const itemIdRef = useRef(itemId);
 
@@ -136,6 +140,7 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
 
   useEffect(() => {
     treeRef.current = tree;
+    breakpointRef.current = breakpoint;
     zoomRef.current = zoom;
     itemIdRef.current = itemId;
     dispatchRef.current = dispatch;
@@ -145,6 +150,7 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
     canvasToolRef.current = canvasTool;
     onSelectNodeRef.current = onSelectNode;
   }, [
+    breakpoint,
     canvasTool,
     dispatch,
     itemId,
@@ -242,7 +248,9 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
       primaryStyle.position = "absolute";
       primaryStyle.width = drag.breakoutWidth ?? drag.nodeWidth;
       primaryStyle.height = drag.breakoutHeight ?? drag.nodeHeight;
-      primaryStyle.zIndex = drag.zIndex ?? 1;
+      if (drag.zIndex !== undefined) {
+        primaryStyle.zIndex = drag.zIndex;
+      }
     }
 
     if (drag.peers.length > 1) {
@@ -356,8 +364,8 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
       e.stopPropagation();
       e.preventDefault();
 
-      // Clean up any stray listeners/frames from a prior uncompleted pointer sequence.
-      cleanupActiveDrag();
+      // Clean up and restore any stray prior uncompleted pointer sequence.
+      cancelActiveDragAndRestore();
 
       releaseBodyStyleRef.current = acquireBodyGestureStyle({
         userSelect: "none",
@@ -402,6 +410,35 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
         const drag = draggingRef.current;
         if (!drag) return;
         if ((moveEvent.buttons & 1) !== 1) {
+          if (drag.hasStarted) {
+            // Flush any queued rAF frame before releasing; if back at start without breakout,
+            // restore exact original styles and drop the no-op history entry.
+            if (drag.pendingMove) {
+              const target = computeTargetPosition(drag, drag.pendingMove);
+              cancelPendingFrame(drag);
+              const returned =
+                !drag.shouldBreakout &&
+                target.x === drag.startNodeX &&
+                target.y === drag.startNodeY;
+              if (returned) {
+                if (drag.historyPushed) {
+                  cancelActiveDragAndRestore();
+                  return;
+                }
+                cleanupActiveDrag();
+                return;
+              }
+              dispatchDragPosition(drag, target.x, target.y);
+            } else if (
+              drag.historyPushed &&
+              !drag.shouldBreakout &&
+              drag.lastDispatchedX === drag.startNodeX &&
+              drag.lastDispatchedY === drag.startNodeY
+            ) {
+              cancelActiveDragAndRestore();
+              return;
+            }
+          }
           cleanupActiveDrag();
           return;
         }
@@ -461,17 +498,18 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
           target.x === drag.startNodeX &&
           target.y === drag.startNodeY;
 
-        if (!drag.historyPushed && returnedToStartWithoutBreakout) {
+        if (returnedToStartWithoutBreakout) {
+          if (drag.historyPushed) {
+            // Restore exact original styles (including undefined x/y) so DROP_NOOP_HISTORY matches.
+            cancelActiveDragAndRestore();
+            return;
+          }
           // Fast flick back to exact start before any dispatch: skip history push so Redo is preserved.
           cleanupActiveDrag();
           return;
         }
 
         dispatchDragPosition(drag, target.x, target.y);
-
-        if (drag.historyPushed && returnedToStartWithoutBreakout) {
-          dispatchRef.current?.({ type: "DROP_NOOP_HISTORY" });
-        }
 
         cleanupActiveDrag();
       };
@@ -497,13 +535,13 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
       window.addEventListener("pointerup", handlePointerUp);
       window.addEventListener("pointercancel", handlePointerCancel);
       window.addEventListener("blur", handleWindowBlur);
-      window.addEventListener("keydown", handleEscapeCancel);
+      window.addEventListener("keydown", handleEscapeCancel, true);
       cleanupListenersRef.current = () => {
         window.removeEventListener("pointermove", handlePointerMove);
         window.removeEventListener("pointerup", handlePointerUp);
         window.removeEventListener("pointercancel", handlePointerCancel);
         window.removeEventListener("blur", handleWindowBlur);
-        window.removeEventListener("keydown", handleEscapeCancel);
+        window.removeEventListener("keydown", handleEscapeCancel, true);
       };
     },
     [
@@ -521,32 +559,36 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
    */
   const buildPeers = useCallback(
     (latestTree: DesignNode, currentIds: string[], currentZoom: number): PeerNodeOffset[] => {
+      const bp = breakpointRef.current;
       const peers: PeerNodeOffset[] = [];
       for (const peerId of currentIds) {
         const peerNode = findDesignNodeById(latestTree, peerId);
         if (!peerNode) continue;
+        const peerStyle = resolveEffectiveStyle(peerNode, bp);
+        const peerStoredStyle =
+          bp === "desktop" ? peerNode.style : (peerNode.responsiveOverrides?.[bp] ?? {});
         const peerEl = containerRef.current?.querySelector<HTMLElement>(
           `[data-node-id="${peerId}"]`
         );
         const peerRect = peerEl?.getBoundingClientRect();
         const pw =
-          typeof peerNode.style.width === "number"
-            ? peerNode.style.width
+          typeof peerStyle.width === "number"
+            ? peerStyle.width
             : peerRect
               ? peerRect.width / currentZoom
               : 0;
         const ph =
-          typeof peerNode.style.height === "number"
-            ? peerNode.style.height
+          typeof peerStyle.height === "number"
+            ? peerStyle.height
             : peerRect
               ? peerRect.height / currentZoom
               : 0;
         peers.push({
           id: peerId,
-          startX: peerNode.style.x ?? 0,
-          startY: peerNode.style.y ?? 0,
-          originalX: peerNode.style.x,
-          originalY: peerNode.style.y,
+          startX: peerStyle.x ?? 0,
+          startY: peerStyle.y ?? 0,
+          originalX: peerStoredStyle.x,
+          originalY: peerStoredStyle.y,
           width: pw,
           height: ph,
         });
@@ -594,34 +636,45 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
 
       if (!el || !node || !targetId) return;
 
+      const bp = breakpointRef.current;
+      const effectiveStyle = resolveEffectiveStyle(node, bp);
+      const storedStyle = bp === "desktop" ? node.style : (node.responsiveOverrides?.[bp] ?? {});
       const currentIds = selectedNodeIdsRef.current;
       const currentPrimaryId = selectedNodeIdRef.current;
       const isMultiSelect = currentIds.length > 1 && currentIds.includes(targetId);
-      const isAbsolute = node.style.position === "absolute";
+      const isAbsolute = effectiveStyle.position === "absolute";
       const isAlreadySelected = targetId === currentPrimaryId || currentIds.includes(targetId);
 
       if (!isAlreadySelected) {
         onSelectNodeRef.current?.(targetId);
       }
 
-      // Guard: disable drag for mixed (absolute + flow) selections
-      if (isMultiSelect && !allAbsolute(currentIds, latestTree)) {
+      // Guard: disable drag for mixed (absolute + flow) selections at the active breakpoint
+      if (
+        isMultiSelect &&
+        !currentIds.every((id) => {
+          const candidate = findDesignNodeById(latestTree, id);
+          return candidate !== null && resolveEffectiveStyle(candidate, bp).position === "absolute";
+        })
+      ) {
         return;
       }
 
       const currentZoom = zoomRef.current || 1;
       const rect = el.getBoundingClientRect();
       const nodeWidth =
-        typeof node.style.width === "number" ? node.style.width : rect.width / currentZoom;
+        typeof effectiveStyle.width === "number" ? effectiveStyle.width : rect.width / currentZoom;
       const nodeHeight =
-        typeof node.style.height === "number" ? node.style.height : rect.height / currentZoom;
+        typeof effectiveStyle.height === "number"
+          ? effectiveStyle.height
+          : rect.height / currentZoom;
 
-      let startX = node.style.x ?? 0;
-      let startY = node.style.y ?? 0;
+      let startX = effectiveStyle.x ?? 0;
+      let startY = effectiveStyle.y ?? 0;
       let breakout: { width: number; height: number; zIndex?: number } | undefined;
       const originalPrimaryStyle: Partial<DesignNodeStyle> = {
-        x: node.style.x,
-        y: node.style.y,
+        x: storedStyle.x,
+        y: storedStyle.y,
       };
 
       if (!isAbsolute) {
@@ -640,15 +693,18 @@ export function useDragDesignNode(options: UseDragDesignNodeOptions) {
 
         startX = Math.round((rect.left - parentRect.left) / currentZoom);
         startY = Math.round((rect.top - parentRect.top) / currentZoom);
+        const needsBreakoutZIndex = effectiveStyle.zIndex === undefined;
         breakout = {
           width: Math.round(nodeWidth),
           height: Math.round(nodeHeight),
-          zIndex: node.style.zIndex ?? 1,
+          ...(needsBreakoutZIndex ? { zIndex: 1 } : {}),
         };
-        originalPrimaryStyle.position = node.style.position;
-        originalPrimaryStyle.width = node.style.width;
-        originalPrimaryStyle.height = node.style.height;
-        originalPrimaryStyle.zIndex = node.style.zIndex;
+        originalPrimaryStyle.position = storedStyle.position;
+        originalPrimaryStyle.width = storedStyle.width;
+        originalPrimaryStyle.height = storedStyle.height;
+        if (needsBreakoutZIndex) {
+          originalPrimaryStyle.zIndex = storedStyle.zIndex;
+        }
       }
 
       // Build peer offsets for multi-drag

@@ -76,6 +76,7 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
     startW: number;
     startH: number;
     aspectRatio: number;
+    lastEmittedBounds: ResizeBounds;
   } | null>(null);
 
   const cleanupListenersRef = useRef<(() => void) | null>(null);
@@ -121,6 +122,7 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
         startW: itemW,
         startH: itemH,
         aspectRatio: itemW / (itemH || 1),
+        lastEmittedBounds: { x: itemX, y: itemY, width: itemW, height: itemH },
       };
 
       const releaseBodyStyle = acquireBodyGestureStyle({
@@ -193,7 +195,7 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
         window.removeEventListener("pointerup", handlePointerUp);
         window.removeEventListener("pointercancel", handlePointerCancel);
         window.removeEventListener("blur", handleWindowBlur);
-        window.removeEventListener("keydown", handleEscapeCancel);
+        window.removeEventListener("keydown", handleEscapeCancel, true);
         releaseBodyStyle();
         if (cleanupListenersRef.current === cleanup) {
           cleanupListenersRef.current = null;
@@ -211,6 +213,16 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
           moveEvent.clientY,
           moveEvent.shiftKey
         );
+        const prev = r.lastEmittedBounds;
+        if (
+          Math.abs(bounds.x - prev.x) <= 0.01 &&
+          Math.abs(bounds.y - prev.y) <= 0.01 &&
+          Math.abs(bounds.width - prev.width) <= 0.01 &&
+          Math.abs(bounds.height - prev.height) <= 0.01
+        ) {
+          return;
+        }
+        r.lastEmittedBounds = bounds;
         optionsRef.current.onResize(r.itemId, bounds);
       };
 
@@ -254,6 +266,9 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
 
       const handleEscapeCancel = (keyEvent: KeyboardEvent) => {
         if (keyEvent.key !== "Escape") return;
+        if (!resizingRef.current) return;
+        keyEvent.preventDefault();
+        keyEvent.stopPropagation();
         cancelActiveResize();
       };
 
@@ -261,7 +276,7 @@ export function useResize(options: ResizeCallbacks): ResizeHandlers {
       window.addEventListener("pointerup", handlePointerUp);
       window.addEventListener("pointercancel", handlePointerCancel);
       window.addEventListener("blur", handleWindowBlur);
-      window.addEventListener("keydown", handleEscapeCancel);
+      window.addEventListener("keydown", handleEscapeCancel, true);
       cleanupListenersRef.current = cleanup;
       cancelActiveResizeRef.current = cancelActiveResize;
 

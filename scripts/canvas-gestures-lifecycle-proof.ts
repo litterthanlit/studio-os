@@ -361,7 +361,83 @@ async function main() {
     });
     assert.equal(wheelRemoveCount, 1, "wheel listener cleanly removed on unmount");
     mount.remove();
-    checks.push("1. wheel listener stability + rapid pan/zoom delta accumulation");
+
+    // 1b. Stale intermediate `currentZoom` commit during rapid zoom burst must NOT rewind
+    //     `currentZoomRef.current`, while external zoom updates (e.g. Zoom-to-Fit) still adopt.
+    {
+      const emittedZooms: number[] = [];
+      let setControlledZoom: React.Dispatch<React.SetStateAction<number>> | null = null;
+      let burstEl: HTMLDivElement | null = null;
+
+      function StaleZoomHarness() {
+        const [zoom, setZoom] = React.useState(1);
+        setControlledZoom = setZoom;
+        const gestures = useCanvasGestures({
+          currentZoom: zoom,
+          activeTool: "select",
+          onPan: () => {},
+          onZoom: (nextZoom) => {
+            emittedZooms.push(nextZoom);
+          },
+        });
+        const attach = React.useCallback(
+          (node: HTMLDivElement | null) => {
+            gestures.containerRef.current = node;
+            burstEl = node;
+          },
+          [gestures.containerRef],
+        );
+        return React.createElement("div", { ref: attach, "data-testid": "stale-zoom-canvas" });
+      }
+
+      const mount2 = document.createElement("div");
+      document.body.appendChild(mount2);
+      const root2 = createRoot(mount2);
+      await act(async () => {
+        root2.render(React.createElement(StaleZoomHarness));
+      });
+      assert.ok(burstEl && setControlledZoom);
+
+      // Fire 2 rapid Cmd+wheel zoom-ins: 1 -> 1.25 -> 1.5 (prop has not caught up yet)
+      await act(async () => {
+        burstEl!.dispatchEvent(makeWheelEvent({ deltaY: -100, metaKey: true, clientX: 50, clientY: 50 }));
+        burstEl!.dispatchEvent(makeWheelEvent({ deltaY: -100, metaKey: true, clientX: 50, clientY: 50 }));
+      });
+      assert.deepEqual(emittedZooms, [1.25, 1.5], "two rapid Cmd+wheel steps advance 1 -> 1.25 -> 1.5");
+
+      // Commit ONLY the stale intermediate zoom (1.25) before dispatching a 3rd step:
+      // must NOT rewind currentZoomRef back to 1.25.
+      await act(async () => {
+        setControlledZoom!(1.25);
+      });
+      await act(async () => {
+        burstEl!.dispatchEvent(makeWheelEvent({ deltaY: -100, metaKey: true, clientX: 50, clientY: 50 }));
+      });
+      assert.deepEqual(
+        emittedZooms,
+        [1.25, 1.5, 2],
+        "stale intermediate commit (1.25) must not rewind zoom ref; 3rd step advances 1.5 -> 2",
+      );
+
+      // Final pending commit (2) clears queue, then an external zoom (0.75) adopts cleanly.
+      await act(async () => {
+        setControlledZoom!(2);
+      });
+      await act(async () => {
+        setControlledZoom!(0.75);
+      });
+      await act(async () => {
+        burstEl!.dispatchEvent(makeWheelEvent({ deltaY: -100, metaKey: true, clientX: 50, clientY: 50 }));
+      });
+      assert.equal(emittedZooms.at(-1), 1, "external zoom (0.75) adopts cleanly so next step goes 0.75 -> 1");
+
+      await act(async () => {
+        root2.unmount();
+      });
+      mount2.remove();
+    }
+
+    checks.push("1. wheel listener stability + rapid pan/zoom delta accumulation + stale commit immunity");
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -490,10 +566,16 @@ async function main() {
     assert.equal(document.body.style.userSelect, "auto", "guide drag restores body userSelect on unmount");
     assert.equal(tracker.count(), 0, `all window listeners removed after unmount (leftover: ${tracker.snapshot().join(", ")})`);
 
-    // Source verification: UnifiedCanvasView no longer stores cursorCanvas React state
+    // Source verification: UnifiedCanvasView no longer stores cursorCanvas React state,
+    // guards viewportRef against stale commits, guards 0-delta resize history, and
+    // registers marquee Escape in capture phase before useCanvasKeyboard.
     const viewSrc = readFileSync(join(repoRoot, "app/canvas-v1/components/UnifiedCanvasView.tsx"), "utf8");
     assert.doesNotMatch(viewSrc, /setCursorCanvas/, "UnifiedCanvasView must not call setCursorCanvas on pointermove");
     assert.match(viewSrc, /showRulers \|\| guides\.length > 0 \|\| activeTool === "ruler"/, "UnifiedCanvasView gates CanvasRulersOverlay");
+    assert.match(viewSrc, /pendingViewportPanRef/, "UnifiedCanvasView tracks pending pan to prevent stale commit rewind");
+    assert.match(viewSrc, /addEventListener\("keydown", handleEscape, true\)/, "UnifiedCanvasView registers marquee Escape in capture phase");
+    assert.match(viewSrc, /removeEventListener\("keydown", handleEscape, true\)/, "UnifiedCanvasView removes marquee Escape in capture phase");
+    assert.match(viewSrc, /if \(!resizeHistoryPushedRef\.current\) \{\s*if \(!hasDelta\) return;/, "UnifiedCanvasView skips 0-delta resize history push");
 
     tracker.restore();
     document.body.style.cursor = "";
@@ -795,7 +877,30 @@ async function main() {
     assert.equal(document.body.style.userSelect, "auto");
     assert.equal(canRedoState(latestState), true, "no-op drag back to origin preserves pending Redo");
 
-    // 4d. Unmount mid-drag removes all window listeners & restores body style
+    // 4d. Capture-phase Escape preemption: an earlier bubble-phase window keydown listener
+    //     (simulating useCanvasKeyboard) must NOT see an un-prevented Escape during active drag.
+    let bubbleEscapeFiredDuringDrag = 0;
+    const simulatedCanvasKeyboardDrag = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        bubbleEscapeFiredDuringDrag += 1;
+      }
+    };
+    window.addEventListener("keydown", simulatedCanvasKeyboardDrag);
+    await act(async () => {
+      dragNoteEl.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 90, clientY: 70 }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    window.removeEventListener("keydown", simulatedCanvasKeyboardDrag);
+    assert.equal(
+      bubbleEscapeFiredDuringDrag,
+      0,
+      "useDrag capture-phase Escape must preempt earlier bubble-phase window keydown listeners",
+    );
+    assert.equal((latestState.items[0] as NoteItem).x, 100, "Escape restores original x");
+    assert.equal(canRedoState(latestState), true, "Escape preserves pending Redo");
+
+    // 4e. Unmount mid-drag removes all window listeners & restores body style
     await act(async () => {
       dragNoteEl.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
       window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 80, clientY: 80 }));
@@ -1003,7 +1108,70 @@ async function main() {
     });
     assert.equal(canRedoState(latestState), true, "0px resize handle click must preserve pending Redo");
 
-    // 5f. Unmount mid-resize removes all 5 window listeners & restores body style
+    // 5f. Capture-phase Escape preemption: earlier bubble-phase window keydown listener
+    //     (simulating useCanvasKeyboard) must NOT fire un-prevented during active resize.
+    let bubbleEscapeFiredDuringResize = 0;
+    const simulatedCanvasKeyboardResize = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        bubbleEscapeFiredDuringResize += 1;
+      }
+    };
+    window.addEventListener("keydown", simulatedCanvasKeyboardResize);
+    await act(async () => {
+      handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 250, clientY: 160 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 320, clientY: 200, shiftKey: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    window.removeEventListener("keydown", simulatedCanvasKeyboardResize);
+    assert.equal(
+      bubbleEscapeFiredDuringResize,
+      0,
+      "useResize capture-phase Escape must preempt earlier bubble-phase window keydown listeners",
+    );
+    assert.equal(latestState.items[0]!.width, 200, "Escape restores original width");
+    assert.equal(latestState.items[0]!.height, 100, "Escape restores original height");
+
+    // 5g. 0-delta pointermove (exact start coords) and MIN_SIZE-clamped inward move
+    //     must NOT call onResize, push history, or truncate pending Redo.
+    // Re-seed pending Redo first (after 5f pushed+dropped history, seed a fresh undoable resize)
+    await act(async () => {
+      handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 250, clientY: 160 }));
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 330, clientY: 210, shiftKey: true }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 330, clientY: 210, shiftKey: true }));
+    });
+    await act(async () => {
+      latestDispatch!({ type: "UNDO" });
+    });
+    assert.equal(canRedoState(latestState), true, "Redo pending before 0-delta pointermove test");
+    await act(async () => {
+      handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 250, clientY: 160 }));
+      // Zero-delta pointermove (exact start coordinates)
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 250, clientY: 160, shiftKey: true }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 250, clientY: 160, shiftKey: true }));
+    });
+    assert.equal(canRedoState(latestState), true, "0-delta pointermove during resize must preserve pending Redo");
+
+    // Shrink item to MIN_SIZE (40x40), then seed pending Redo at 40x40, then drag further inward
+    await act(async () => {
+      latestDispatch!({ type: "UPDATE_ITEM", itemId: "resize-ref", changes: { width: 40, height: 40 } });
+      latestDispatch!({ type: "PUSH_HISTORY", description: "Seed redo at min size" });
+      latestDispatch!({ type: "UPDATE_ITEM", itemId: "resize-ref", changes: { width: 80, height: 80 } });
+      latestDispatch!({ type: "UNDO" });
+    });
+    assert.equal(latestState.items[0]!.width, 40);
+    assert.equal(latestState.items[0]!.height, 40);
+    assert.equal(canRedoState(latestState), true, "Redo pending at MIN_SIZE");
+    await act(async () => {
+      handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 90, clientY: 100 }));
+      // Drag further inward while already clamped at MIN_SIZE (40x40)
+      window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 60, clientY: 70, shiftKey: true }));
+      window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, clientX: 60, clientY: 70, shiftKey: true }));
+    });
+    assert.equal(latestState.items[0]!.width, 40);
+    assert.equal(latestState.items[0]!.height, 40);
+    assert.equal(canRedoState(latestState), true, "MIN_SIZE-clamped inward resize must preserve pending Redo");
+
+    // 5h. Unmount mid-resize removes all 5 window listeners & restores body style
     await act(async () => {
       handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: 250, clientY: 160 }));
       window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 300, clientY: 200, shiftKey: true }));

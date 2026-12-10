@@ -303,12 +303,30 @@ export function UnifiedCanvasView({
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
   const { viewport, items } = state;
   const viewportRef = React.useRef(viewport);
+  const pendingViewportPanRef = React.useRef<{ x: number; y: number } | null>(null);
+  const sentViewportPansRef = React.useRef(new WeakSet<{ x: number; y: number }>());
   React.useLayoutEffect(() => {
+    const pendingPan = pendingViewportPanRef.current;
+    if (pendingPan !== null) {
+      if (viewport.pan === pendingPan) {
+        pendingViewportPanRef.current = null;
+        viewportRef.current = viewport;
+        return;
+      }
+      if (sentViewportPansRef.current.has(viewport.pan)) {
+        // Stale intermediate commit from our own rapid pan/zoom burst: do not rewind viewportRef.
+        return;
+      }
+      // External viewport change (e.g. remote apply or reset): adopt it.
+      pendingViewportPanRef.current = null;
+    }
     viewportRef.current = viewport;
   }, [viewport]);
   const commitViewport = React.useCallback(
     (next: { pan: { x: number; y: number }; zoom: number }) => {
       viewportRef.current = next;
+      pendingViewportPanRef.current = next.pan;
+      sentViewportPansRef.current.add(next.pan);
       dispatch({ type: "SET_VIEWPORT", pan: next.pan, zoom: next.zoom });
     },
     [dispatch],
@@ -1141,7 +1159,15 @@ export function UnifiedCanvasView({
     },
     onResize: (itemId, bounds) => {
       setResizingBounds(bounds);
+      const startBounds = resizeStartBoundsRef.current;
+      const hasDelta =
+        !startBounds ||
+        Math.abs(bounds.x - startBounds.x) > 0.01 ||
+        Math.abs(bounds.y - startBounds.y) > 0.01 ||
+        Math.abs(bounds.width - startBounds.width) > 0.01 ||
+        Math.abs(bounds.height - startBounds.height) > 0.01;
       if (!resizeHistoryPushedRef.current) {
+        if (!hasDelta) return;
         resizeHistoryPushedRef.current = true;
         dispatch({ type: "PUSH_HISTORY", description: "Resized reference" });
       }
@@ -2004,21 +2030,23 @@ export function UnifiedCanvasView({
     };
 
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        dragSelectionRef.current = null;
-        setDragSelection(null);
-      }
+      if (e.key !== "Escape") return;
+      if (!dragSelectionRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragSelectionRef.current = null;
+      setDragSelection(null);
     };
 
     window.addEventListener("mousemove", handleMouseMove);
     window.addEventListener("mouseup", handleMouseUp);
     window.addEventListener("blur", handleCancel);
-    window.addEventListener("keydown", handleEscape);
+    window.addEventListener("keydown", handleEscape, true);
     return () => {
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
       window.removeEventListener("blur", handleCancel);
-      window.removeEventListener("keydown", handleEscape);
+      window.removeEventListener("keydown", handleEscape, true);
     };
   }, [isDragSelecting, screenToCanvas, dispatch, suppressNextCanvasClick]);
 

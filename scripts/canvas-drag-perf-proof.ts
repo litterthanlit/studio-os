@@ -80,6 +80,13 @@ function makeInitialTree(): DesignNode {
         style: { display: "flex", width: 200, height: 60 },
         children: [],
       },
+      {
+        id: "abs-undef",
+        type: "frame",
+        name: "Abs Undef",
+        style: { position: "absolute", width: 100, height: 60 },
+        children: [],
+      },
     ],
   };
 }
@@ -302,6 +309,7 @@ async function main() {
 
       const { isDragging, draggedNodeId } = useDragDesignNode({
         tree,
+        breakpoint: artboard.breakpoint === "mobile" ? "mobile" : "desktop",
         selectedNodeId: selection.primary,
         selectedNodeIds: selection.ids,
         itemId: artboard.id,
@@ -336,6 +344,7 @@ async function main() {
           React.createElement("div", { "data-node-id": "abs-3" }),
           React.createElement("div", { "data-node-id": "abs-4" }),
           React.createElement("div", { "data-node-id": "flow-1" }),
+          React.createElement("div", { "data-node-id": "abs-undef" }),
         ),
       );
     }
@@ -389,6 +398,7 @@ async function main() {
       "abs-3": makeRect(420, 180, 120, 80),
       "abs-4": makeRect(580, 220, 120, 80),
       "flow-1": makeRect(40, 320, 200, 60),
+      "abs-undef": makeRect(0, 0, 100, 60),
     };
     for (const [id, rect] of Object.entries(rectMap)) {
       const nodeEl = container.querySelector<HTMLElement>(`[data-node-id="${id}"]`);
@@ -677,10 +687,165 @@ async function main() {
     assert.equal(happyWindow.document.body.style.cursor, "crosshair", "blur restores base body cursor");
     assert.equal(happyWindow.document.body.style.userSelect, "text", "blur restores base body userSelect");
 
-    // 7c. unmount mid-drag removes all window listeners, cancels pending rAF, clears snap guides, and releases body style
+    console.log("  ok  7. pointercancel and window blur restore/clean up listeners, rAF, snap guides, and body style");
+
+    // ─── Test 8: Capture-phase Escape preemption before earlier bubble keydown listener ─
+    let bubbleEscapeFired = 0;
+    const simulatedCanvasKeyboard = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        bubbleEscapeFired += 1;
+      }
+    };
+    window.addEventListener("keydown", simulatedCanvasKeyboard);
+    await act(async () => {
+      setSelectionExternal("abs-1", ["abs-1"]);
+      firePointerDown(abs1El, 100, 100);
+      fireWindowPointer("pointermove", { clientX: 145, clientY: 135 });
+    });
+    await flushRaf();
+    assert.equal(getNode("abs-1").style.x, 145);
+    await act(async () => {
+      const esc = new happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      happyWindow.dispatchEvent(esc);
+    });
+    window.removeEventListener("keydown", simulatedCanvasKeyboard);
+    assert.equal(
+      bubbleEscapeFired,
+      0,
+      "useDragDesignNode capture-phase Escape must preempt earlier bubble-phase window keydown listeners",
+    );
+    assert.equal(getNode("abs-1").style.x, 100, "Escape restores original x");
+    assert.equal(getNode("abs-1").style.y, 100, "Escape restores original y");
+    assert.equal(activeWindowListenerCount(dragWindowEvents), 0);
+    console.log("  ok  8. Capture-phase Escape preempts earlier bubble-phase window keydown listeners");
+
+    // ─── Test 9: Return-to-start on absolute node with undefined x/y restores undefined & drops no-op history ─
+    const absUndefEl = container.querySelector<HTMLElement>('[data-node-id="abs-undef"]')!;
+    const histCursorBeforeUndef = latestState!.history.cursor;
+    const histEntriesBeforeUndef = latestState!.history.entries.length;
+    await act(async () => {
+      setSelectionExternal("abs-undef", ["abs-undef"]);
+      firePointerDown(absUndefEl, 0, 0);
+      fireWindowPointer("pointermove", { clientX: 40, clientY: 30 });
+    });
+    await flushRaf();
+    assert.equal(getNode("abs-undef").style.x, 40);
+    assert.equal(getNode("abs-undef").style.y, 30);
+    await act(async () => {
+      fireWindowPointer("pointerup", { clientX: 0, clientY: 0 });
+    });
+    assert.equal(getNode("abs-undef").style.x, undefined, "return-to-start restores undefined x");
+    assert.equal(getNode("abs-undef").style.y, undefined, "return-to-start restores undefined y");
+    assert.equal(latestState!.history.cursor, histCursorBeforeUndef, "return-to-start drops no-op history cursor");
+    assert.equal(latestState!.history.entries.length, histEntriesBeforeUndef, "return-to-start drops no-op history entry");
+    console.log("  ok  9. Return-to-start on absolute node with undefined x/y restores undefined & drops no-op history");
+
+    // ─── Test 10: Re-entry in startDrag cancels & restores prior active drag ─────────
+    const abs2El = container.querySelector<HTMLElement>('[data-node-id="abs-2"]')!;
+    await act(async () => {
+      setSelectionExternal("abs-1", ["abs-1"]);
+      firePointerDown(abs1El, 100, 100);
+      fireWindowPointer("pointermove", { clientX: 165, clientY: 155 });
+    });
+    await flushRaf();
+    assert.equal(getNode("abs-1").style.x, 165);
+    // Second pointerdown on abs-2 without prior pointerup must cancel & restore abs-1
+    await act(async () => {
+      firePointerDown(abs2El, 260, 140);
+    });
+    assert.equal(getNode("abs-1").style.x, 100, "re-entry startDrag restores interrupted prior drag x");
+    assert.equal(getNode("abs-1").style.y, 100, "re-entry startDrag restores interrupted prior drag y");
+    await act(async () => {
+      fireWindowPointer("pointerup", { clientX: 260, clientY: 140 });
+    });
+    assert.equal(activeWindowListenerCount(dragWindowEvents), 0);
+    console.log("  ok  10. Re-entry in startDrag cancels and restores prior active drag");
+
+    // ─── Test 11: Lost primary button (buttons: 0) flushes pending move & cleans up ──
+    await act(async () => {
+      setSelectionExternal("abs-1", ["abs-1"]);
+      firePointerDown(abs1El, 100, 100);
+      fireWindowPointer("pointermove", { clientX: 150, clientY: 130, buttons: 1 });
+      // Release happens off-window; next pointermove arrives with buttons: 0 before rAF runs
+      fireWindowPointer("pointermove", { clientX: 150, clientY: 130, buttons: 0 });
+    });
+    assert.equal(getNode("abs-1").style.x, 150, "lost primary button flushes pending rAF move x");
+    assert.equal(getNode("abs-1").style.y, 130, "lost primary button flushes pending rAF move y");
+    assert.equal(latestIsDragging, false);
+    assert.equal(activeWindowListenerCount(dragWindowEvents), 0);
+    assert.equal(happyWindow.document.body.style.cursor, "crosshair");
+    assert.equal(happyWindow.document.body.style.userSelect, "text");
+    // Undo back to clean baseline (abs-1 at 100, 100)
+    await act(async () => {
+      dispatchExternal({ type: "UNDO" });
+    });
+    assert.equal(getNode("abs-1").style.x, 100);
+    console.log("  ok  11. Lost primary button flushes pending move and cleans up listeners/body style");
+
+    // ─── Test 12: Mobile breakpoint drag & Escape cancel (existing override + inherited desktop) ─
+    await act(async () => {
+      dispatchExternal({ type: "UPDATE_ITEM", itemId: "ab-1", changes: { breakpoint: "mobile" } });
+    });
+    // 12a. Existing mobile override on abs-1: (40, 50) while desktop remains (100, 100)
+    await act(async () => {
+      dispatchExternal({ type: "PUSH_HISTORY", description: "Seed mobile override" });
+      dispatchExternal({ type: "UPDATE_NODE_STYLE", itemId: "ab-1", nodeId: "abs-1", style: { x: 40, y: 50 } });
+    });
+    assert.equal(getNode("abs-1").style.x, 100, "desktop x untouched by mobile override");
+    assert.equal(getNode("abs-1").responsiveOverrides?.mobile?.x, 40);
+    assert.equal(getNode("abs-1").responsiveOverrides?.mobile?.y, 50);
+
+    const histCursorBeforeMobile = latestState!.history.cursor;
+    const histEntriesBeforeMobile = latestState!.history.entries.length;
+    await act(async () => {
+      setSelectionExternal("abs-1", ["abs-1"]);
+      firePointerDown(abs1El, 40, 50);
+      fireWindowPointer("pointermove", { clientX: 70, clientY: 75 });
+    });
+    await flushRaf();
+    assert.equal(getNode("abs-1").responsiveOverrides?.mobile?.x, 70, "mobile drag starts from mobile override x");
+    assert.equal(getNode("abs-1").responsiveOverrides?.mobile?.y, 75, "mobile drag starts from mobile override y");
+    assert.equal(getNode("abs-1").style.x, 100, "desktop style x unchanged during mobile drag");
+    await act(async () => {
+      const esc = new happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      happyWindow.dispatchEvent(esc);
+    });
+    assert.equal(getNode("abs-1").responsiveOverrides?.mobile?.x, 40, "Escape restores mobile override x (not desktop)");
+    assert.equal(getNode("abs-1").responsiveOverrides?.mobile?.y, 50, "Escape restores mobile override y (not desktop)");
+    assert.equal(latestState!.history.cursor, histCursorBeforeMobile, "mobile Escape drops no-op history cursor");
+    assert.equal(latestState!.history.entries.length, histEntriesBeforeMobile, "mobile Escape drops no-op history entry");
+
+    // 12b. Mobile drag on node inheriting desktop (no mobile override yet): Escape removes override cleanly
+    assert.equal(getNode("abs-2").responsiveOverrides, undefined, "abs-2 starts inheriting desktop on mobile");
+    const histCursorBeforeInherit = latestState!.history.cursor;
+    const histEntriesBeforeInherit = latestState!.history.entries.length;
+    await act(async () => {
+      setSelectionExternal("abs-2", ["abs-2"]);
+      firePointerDown(abs2El, 260, 140);
+      fireWindowPointer("pointermove", { clientX: 290, clientY: 165 });
+    });
+    await flushRaf();
+    assert.equal(getNode("abs-2").responsiveOverrides?.mobile?.x, 290);
+    assert.equal(getNode("abs-2").responsiveOverrides?.mobile?.y, 165);
+    await act(async () => {
+      const esc = new happyWindow.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      happyWindow.dispatchEvent(esc);
+    });
+    assert.equal(getNode("abs-2").responsiveOverrides, undefined, "Escape drops temporary mobile override back to desktop inheritance");
+    assert.equal(latestState!.history.cursor, histCursorBeforeInherit, "inherited mobile Escape drops no-op history cursor");
+    assert.equal(latestState!.history.entries.length, histEntriesBeforeInherit, "inherited mobile Escape drops no-op history entry");
+
+    // Switch back to desktop before final unmount check
+    await act(async () => {
+      dispatchExternal({ type: "UPDATE_ITEM", itemId: "ab-1", changes: { breakpoint: "desktop" } });
+    });
+    console.log("  ok  12. Mobile breakpoint drag & Escape cancel preserve overrides and desktop inheritance");
+
+    // ─── Test 13: Unmount mid-drag removes all window listeners, rAF, snap guides, and body style ─
     snapCalls.length = 0;
     dispatchedActions.length = 0;
     await act(async () => {
+      setSelectionExternal("abs-1", ["abs-1"]);
       firePointerDown(abs1El, 100, 100);
       fireWindowPointer("pointermove", { clientX: 160, clientY: 170 });
     });
@@ -698,9 +863,9 @@ async function main() {
     assert.equal(happyWindow.document.body.style.userSelect, "text", "unmount restores base body userSelect");
     await flushRaf();
     assert.equal(dispatchedActions.length, 0, "no post-unmount dispatches after rAF flush");
-    console.log("  ok  7. pointercancel, window blur, and unmount mid-drag restore/clean up listeners, rAF, snap guides, and body style");
+    console.log("  ok  13. Unmount mid-drag removes all listeners, pending rAF, snap guides, and body style");
 
-    console.log("proof:canvas-drag-perf passed (7/7)");
+    console.log("proof:canvas-drag-perf passed (13/13)");
   } finally {
     for (const key of domKeys) {
       const desc = savedDescriptors.get(key);

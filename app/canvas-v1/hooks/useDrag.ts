@@ -100,7 +100,7 @@ export function useDrag(options: DragCallbacks): DragHandlers {
         window.removeEventListener("pointerup", handlePointerUp);
         window.removeEventListener("pointercancel", handlePointerCancel);
         window.removeEventListener("blur", handleWindowBlur);
-        window.removeEventListener("keydown", handleEscapeCancel);
+        window.removeEventListener("keydown", handleEscapeCancel, true);
         releaseBodyStyle?.();
         releaseBodyStyle = null;
         if (cleanupListenersRef.current === cleanup) {
@@ -215,6 +215,9 @@ export function useDrag(options: DragCallbacks): DragHandlers {
 
       const handleEscapeCancel = (keyEvent: KeyboardEvent) => {
         if (keyEvent.key !== "Escape") return;
+        if (!draggingRef.current) return;
+        keyEvent.preventDefault();
+        keyEvent.stopPropagation();
         cancelActiveDrag();
       };
 
@@ -222,7 +225,7 @@ export function useDrag(options: DragCallbacks): DragHandlers {
       window.addEventListener("pointerup", handlePointerUp);
       window.addEventListener("pointercancel", handlePointerCancel);
       window.addEventListener("blur", handleWindowBlur);
-      window.addEventListener("keydown", handleEscapeCancel);
+      window.addEventListener("keydown", handleEscapeCancel, true);
       cleanupListenersRef.current = cleanup;
       cancelActiveDragRef.current = cancelActiveDrag;
     },

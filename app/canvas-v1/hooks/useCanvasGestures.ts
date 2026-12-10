@@ -73,6 +73,7 @@ export function useCanvasGestures(options: GestureCallbacks) {
   const onZoomRef = useRef(onZoom);
   const onDiscreteZoomRef = useRef(onDiscreteZoom);
   const currentZoomRef = useRef(currentZoom);
+  const pendingZoomsRef = useRef<number[]>([]);
   const activeToolRef = useRef(activeTool);
 
   useLayoutEffect(() => {
@@ -83,6 +84,24 @@ export function useCanvasGestures(options: GestureCallbacks) {
   }, [onPan, onZoom, onDiscreteZoom, activeTool]);
 
   useLayoutEffect(() => {
+    const queue = pendingZoomsRef.current;
+    if (queue.length > 0) {
+      const latestPending = queue[queue.length - 1];
+      if (currentZoom === latestPending) {
+        queue.length = 0;
+        currentZoomRef.current = currentZoom;
+        return;
+      }
+      const matchIdx = queue.indexOf(currentZoom);
+      if (matchIdx !== -1) {
+        // Stale intermediate zoom from our own rapid wheel burst: trim up to here
+        // without rewinding `currentZoomRef.current` behind newer queued zooms.
+        queue.splice(0, matchIdx + 1);
+        return;
+      }
+      // External zoom update (e.g. Zoom-to-Fit, +/- buttons, remote apply): adopt it.
+      queue.length = 0;
+    }
     currentZoomRef.current = currentZoom;
   }, [currentZoom]);
 
@@ -265,8 +284,12 @@ export function useCanvasGestures(options: GestureCallbacks) {
       if (isPinch) {
         e.preventDefault();
         const delta = -e.deltaY * ZOOM_SENSITIVITY;
-        const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, currentZoomRef.current * (1 + delta * 10)));
+        const prevZoom = currentZoomRef.current;
+        const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prevZoom * (1 + delta * 10)));
         currentZoomRef.current = newZoom;
+        if (newZoom !== prevZoom) {
+          pendingZoomsRef.current.push(newZoom);
+        }
         const rect = container.getBoundingClientRect();
         onZoomRef.current(newZoom, {
           x: e.clientX - rect.left,
@@ -279,8 +302,12 @@ export function useCanvasGestures(options: GestureCallbacks) {
       if (isCmdWheel) {
         e.preventDefault();
         const direction = e.deltaY > 0 ? "out" : "in";
-        const newZoom = getStepZoom(currentZoomRef.current, direction);
+        const prevZoom = currentZoomRef.current;
+        const newZoom = getStepZoom(prevZoom, direction);
         currentZoomRef.current = newZoom;
+        if (newZoom !== prevZoom) {
+          pendingZoomsRef.current.push(newZoom);
+        }
         const rect = container.getBoundingClientRect();
         onDiscreteZoomRef.current?.();
         onZoomRef.current(newZoom, {

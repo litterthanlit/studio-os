@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server";
 import { guardRequest } from "../lib/security/api-guard";
 import {
+  AGENT_CANVAS_RATE_LIMITS,
+  agentCanvasRateLimitForAction,
   agentDailyCaps,
   agentRateLimitSubject,
   claudePanelDailyCaps,
@@ -240,6 +242,42 @@ async function main() {
     );
   }
   console.log(`[proof] 9. all ${routes.length} agent routes authenticate before the guard and count by subject`);
+
+  // 10. [P2 Ineff #10] /api/agent/canvas splits read vs write buckets cleanly below /api/mcp (1200/hr)
+  {
+    assert.equal(AGENT_CANVAS_RATE_LIMITS.read.namespace, "agent-canvas-read");
+    assert.equal(AGENT_CANVAS_RATE_LIMITS.write.namespace, "agent-canvas-write");
+    assert.ok(
+      AGENT_CANVAS_RATE_LIMITS.read.limit > AGENT_CANVAS_RATE_LIMITS.write.limit,
+      "canvas read limit must exceed canvas write limit",
+    );
+    assert.ok(
+      AGENT_CANVAS_RATE_LIMITS.write.limit >= 300,
+      "canvas write limit must allow normal surgical co-editing sessions",
+    );
+    assert.ok(
+      AGENT_CANVAS_RATE_LIMITS.read.limit < 1200 && AGENT_CANVAS_RATE_LIMITS.write.limit < 1200,
+      "both canvas buckets must stay strictly below /api/mcp 1200/hr so in-process batch coverage never skips them",
+    );
+    for (const readAction of ["get", "get_node", "get_code", "get_directions", "changes"]) {
+      assert.equal(
+        agentCanvasRateLimitForAction(readAction).namespace,
+        "agent-canvas-read",
+        `${readAction} routes to agent-canvas-read`,
+      );
+    }
+    for (const writeOrUnknown of ["write", "present_visual_options", "unknown", "", null, undefined]) {
+      assert.equal(
+        agentCanvasRateLimitForAction(writeOrUnknown).namespace,
+        "agent-canvas-write",
+        `${String(writeOrUnknown)} routes to stricter agent-canvas-write`,
+      );
+    }
+    const canvasSrc = readFileSync("app/api/agent/canvas/route.ts", "utf8");
+    assert.match(canvasSrc, /agentCanvasRateLimitForAction\(/);
+    assert.match(canvasSrc, /AGENT_CANVAS_RATE_LIMITS\.write/);
+  }
+  console.log("[proof] 10. /api/agent/canvas separates agent-canvas-read (900/hr) and agent-canvas-write (360/hr)");
 
   console.log("agent-rate-limit proof passed");
 }

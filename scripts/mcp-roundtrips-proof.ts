@@ -4,7 +4,7 @@
  * Verifies with real Convex handlers (`FakeConvex`) + real route handlers:
  *  1. Unforgeable WeakMap-bound in-process pre-auth propagation (`/api/mcp` -> `/api/agent/*`):
  *     - PAT resolved ONCE per MCP request (never double-resolved inside `/api/agent/*`).
- *     - Stricter route-specific rate limits (e.g. `agent-canvas` 120/hr) are PRESERVED.
+ *     - Stricter route-specific rate limits (e.g. `agent-canvas-read` 900/hr, `agent-canvas-write` 360/hr) are PRESERVED.
  *     - Duplicate identical-bucket rate limits (`agent-runs` 1200/hr covered by `mcp` 1200/hr) are skipped.
  *     - External HTTP requests with forged headers CANNOT bypass auth (`401`).
  *     - Credential mismatch or expired `expiresAt`/JWT `exp` invalidates pre-auth safely.
@@ -346,7 +346,7 @@ async function main() {
     resetRememberedRevisionsForTesting();
     resetCallLog();
 
-    // 1a. MCP get_canvas resolves PAT ONCE (never twice) and preserves stricter agent-canvas rate limit
+    // 1a. MCP get_canvas resolves PAT ONCE (never twice) and preserves stricter agent-canvas-read rate limit
     const res = await mcpToolCall(mcpPost, pat, "get_canvas", {
       projectId: alice.projectId,
     });
@@ -357,14 +357,15 @@ async function main() {
       1,
       "MCP -> in-process /api/agent/canvas must resolve PAT only ONCE (not twice)",
     );
-    const rateLimitNamespaces = callLog
-      .filter((c) => c.name === "providerSecurity:consumeServerRoute")
-      .map((c) => c.args.namespace);
+    const rateLimitCalls = callLog.filter((c) => c.name === "providerSecurity:consumeServerRoute");
+    const rateLimitNamespaces = rateLimitCalls.map((c) => c.args.namespace);
     assert.ok(rateLimitNamespaces.includes("mcp"), "outer mcp rate limit ran");
     assert.ok(
-      rateLimitNamespaces.includes("agent-canvas"),
-      "stricter route-specific agent-canvas (120/hr) rate limit must be preserved",
+      rateLimitNamespaces.includes("agent-canvas-read"),
+      "stricter route-specific agent-canvas-read (900/hr) rate limit must be preserved",
     );
+    const canvasReadLimitCall = rateLimitCalls.find((c) => c.args.namespace === "agent-canvas-read");
+    assert.equal(canvasReadLimitCall?.args.limit, 900, "agent-canvas-read runs at 900/hr");
     assert.equal(
       countCalls(/^projects:ensureCanvasSnapshot/),
       0,
@@ -1478,7 +1479,418 @@ async function main() {
     );
   }
 
-  console.log("proof:mcp-roundtrips passed (5/5)");
+  // ── 6. P2 Inefficiencies #9 (MCP payload trimming & open_canvas single projects fetch) & #10 (read/write rate-limit split) ──
+  {
+    const { POST: canvasRoute } = await import("../app/api/agent/canvas/route");
+    const { POST: screenDesignRoute } = await import("../app/api/agent/screen-design/route");
+    const { POST: submitDesignRoute } = await import("../app/api/agent/submit-design/route");
+    const { registerStudioOsMcpTools } = await import("../lib/agent/mcp-tool-registry");
+
+    // 6a. [Ineff #9a] /api/agent/canvas omits canvasState when includeState: false (body or query),
+    // preserves canvasState when omitted (existing HTTP callers) or true, and MCP get_canvas sends includeState: false by default.
+    const defaultHttpRes = await canvasRoute(
+      new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${alice.userId}`,
+        },
+        body: JSON.stringify({ action: "get", projectId: alice.projectId }),
+      }),
+    );
+    assert.equal(defaultHttpRes.status, 200);
+    const defaultHttpJson = (await defaultHttpRes.json()) as Record<string, unknown>;
+    assert.ok(defaultHttpJson.canvasState, "HTTP /api/agent/canvas omitting includeState preserves canvasState");
+    assert.ok(defaultHttpJson.summary, "HTTP /api/agent/canvas returns summary");
+
+    const omitStateBodyRes = await canvasRoute(
+      new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${alice.userId}`,
+        },
+        body: JSON.stringify({ action: "get", projectId: alice.projectId, includeState: false }),
+      }),
+    );
+    assert.equal(omitStateBodyRes.status, 200);
+    const omitStateBodyText = await omitStateBodyRes.text();
+    assert.equal(
+      omitStateBodyText.includes('"canvasState"'),
+      false,
+      "/api/agent/canvas with includeState:false must skip serializing canvasState completely",
+    );
+    const omitStateBodyJson = JSON.parse(omitStateBodyText) as Record<string, unknown>;
+    assert.ok(omitStateBodyJson.summary, "includeState:false still returns compact summary");
+
+    const omitStateQueryRes = await canvasRoute(
+      new NextRequest(`${ORIGIN}/api/agent/canvas?includeState=false`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${alice.userId}`,
+        },
+        body: JSON.stringify({ action: "get", projectId: alice.projectId }),
+      }),
+    );
+    assert.equal(omitStateQueryRes.status, 200);
+    assert.equal(
+      (await omitStateQueryRes.text()).includes('"canvasState"'),
+      false,
+      "/api/agent/canvas?includeState=false must skip serializing canvasState",
+    );
+
+    const mcpDefaultGet = await mcpToolCall(mcpPost, pat, "get_canvas", {
+      projectId: alice.projectId,
+    });
+    assert.equal(mcpDefaultGet.status, 200);
+    const mcpDefaultText = mcpDefaultGet.json.result?.content?.[0]?.text ?? "";
+    assert.equal(
+      mcpDefaultText.includes('"canvasState"'),
+      false,
+      "MCP get_canvas omits canvasState by default",
+    );
+    const mcpFullGet = await mcpToolCall(mcpPost, pat, "get_canvas", {
+      projectId: alice.projectId,
+      includeState: true,
+    });
+    assert.equal(mcpFullGet.status, 200);
+    const mcpFullParsed = JSON.parse(mcpFullGet.json.result?.content?.[0]?.text ?? "{}") as Record<string, unknown>;
+    assert.ok(mcpFullParsed.canvasState, "MCP get_canvas({ includeState: true }) returns full canvasState");
+
+    // Verify get_canvas forwards includeState: false to /api/agent/canvas via mock dispatch
+    {
+      const observed: Array<{ path: string; body: Record<string, unknown> }> = [];
+      const mockTools = new Map<string, (args: Record<string, unknown>, extra: Record<string, unknown>) => Promise<unknown>>();
+      registerStudioOsMcpTools(
+        {
+          registerTool: (name: string, _cfg: unknown, handler: (a: Record<string, unknown>, e: Record<string, unknown>) => Promise<unknown>) => {
+            mockTools.set(name, handler);
+          },
+        } as any,
+        () => ({
+          apiBase: ORIGIN,
+          headers: {},
+          defaultProjectId: alice.projectId,
+          dispatch: async (path, init) => {
+            const body = JSON.parse(init.body ?? "{}") as Record<string, unknown>;
+            observed.push({ path, body });
+            return new Response(
+              JSON.stringify({ projectId: alice.projectId, revision: 1, summary: { itemCount: 0 } }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          },
+        }),
+      );
+      await mockTools.get("get_canvas")!({}, {});
+      assert.equal(observed[0]?.path, "/api/agent/canvas");
+      assert.equal(observed[0]?.body.includeState, false, "MCP get_canvas sends includeState: false by default");
+      await mockTools.get("get_canvas")!({ includeState: true }, {});
+      assert.equal(observed[1]?.body.includeState, true, "MCP get_canvas sends includeState: true when requested");
+    }
+
+    // 6b. [Ineff #9b] get_screen_design omits full canvas summary by default and includes compact artboard metadata;
+    // submit_design returns compact artboard-scoped summary by default and full canvas summary only with includeSummary: true.
+    for (const format of ["designnode", "html", "tsx"] as const) {
+      const sdRes = await screenDesignRoute(
+        new NextRequest(`${ORIGIN}/api/agent/screen-design`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${alice.userId}`,
+          },
+          body: JSON.stringify({
+            projectId: alice.projectId,
+            artboardId: "ab-1",
+            format,
+          }),
+        }),
+      );
+      assert.equal(sdRes.status, 200, `get_screen_design (${format}) succeeds`);
+      const sdJson = (await sdRes.json()) as Record<string, unknown>;
+      assert.equal("summary" in sdJson, false, `get_screen_design (${format}) omits full canvas summary by default`);
+      assert.equal(sdJson.projectId, alice.projectId);
+      assert.equal(sdJson.artboardId, "ab-1");
+      assert.equal(typeof sdJson.revision, "number");
+      assert.equal(typeof sdJson.canvasUrl, "string");
+      assert.equal((sdJson.artboard as { id?: string } | undefined)?.id, "ab-1");
+    }
+
+    const sdFullSummaryRes = await screenDesignRoute(
+      new NextRequest(`${ORIGIN}/api/agent/screen-design`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${alice.userId}`,
+        },
+        body: JSON.stringify({
+          projectId: alice.projectId,
+          artboardId: "ab-1",
+          format: "tsx",
+          includeSummary: true,
+        }),
+      }),
+    );
+    assert.equal(sdFullSummaryRes.status, 200);
+    const sdFullSummaryJson = (await sdFullSummaryRes.json()) as {
+      summary?: { artboards?: unknown[]; items?: unknown[] };
+    };
+    assert.ok(Array.isArray(sdFullSummaryJson.summary?.artboards), "includeSummary:true includes full canvas summary");
+
+    const submitTree: DesignNode = {
+      id: "sub-root",
+      type: "frame",
+      name: "Submitted Screen",
+      style: { display: "flex", flexDirection: "column", width: 1440, background: "#ffffff" },
+      children: [
+        {
+          id: "sub-hero",
+          type: "frame",
+          name: "Hero Section",
+          style: { display: "flex", flexDirection: "column" },
+          children: [
+            {
+              id: "sub-title",
+              type: "text",
+              name: "Title",
+              style: { fontSize: 40, foreground: "#111111" },
+              content: { text: "Compact Payload" },
+            },
+          ],
+        },
+      ],
+    };
+
+    const submitDefaultRes = await submitDesignRoute(
+      new NextRequest(`${ORIGIN}/api/agent/submit-design`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${alice.userId}`,
+        },
+        body: JSON.stringify({
+          projectId: alice.projectId,
+          name: "Compact Screen",
+          tree: submitTree,
+          resolveMedia: false,
+        }),
+      }),
+    );
+    assert.equal(submitDefaultRes.status, 200);
+    const submitDefaultJson = (await submitDefaultRes.json()) as {
+      projectId: string;
+      artboardId: string;
+      revision: number;
+      warnings: string[];
+      rebased: boolean;
+      persisted: boolean;
+      canvasUrl: string;
+      summary: Record<string, unknown>;
+    };
+    assert.equal(submitDefaultJson.projectId, alice.projectId);
+    assert.ok(submitDefaultJson.artboardId);
+    assert.equal(typeof submitDefaultJson.revision, "number");
+    assert.ok(Array.isArray(submitDefaultJson.warnings));
+    assert.equal(typeof submitDefaultJson.rebased, "boolean");
+    assert.equal(submitDefaultJson.persisted, true);
+    assert.equal(typeof submitDefaultJson.canvasUrl, "string");
+    assert.equal(
+      (submitDefaultJson.summary.artboard as { id?: string; sectionNames?: string[] } | undefined)?.id,
+      submitDefaultJson.artboardId,
+      "submit_design compact summary includes submitted artboard metadata",
+    );
+    assert.deepEqual(
+      (submitDefaultJson.summary.artboard as { sectionNames?: string[] } | undefined)?.sectionNames,
+      ["Hero Section"],
+    );
+    assert.equal(
+      "references" in submitDefaultJson.summary || "items" in submitDefaultJson.summary || "artboards" in submitDefaultJson.summary,
+      false,
+      "submit_design omits full canvas dump (references/items/artboards) by default",
+    );
+
+    const submitFullRes = await submitDesignRoute(
+      new NextRequest(`${ORIGIN}/api/agent/submit-design`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${alice.userId}`,
+        },
+        body: JSON.stringify({
+          projectId: alice.projectId,
+          artboardId: submitDefaultJson.artboardId,
+          tree: submitTree,
+          resolveMedia: false,
+          includeSummary: true,
+        }),
+      }),
+    );
+    assert.equal(submitFullRes.status, 200);
+    const submitFullJson = (await submitFullRes.json()) as {
+      summary?: { artboards?: unknown[]; items?: unknown[] };
+    };
+    assert.ok(Array.isArray(submitFullJson.summary?.artboards), "submit_design includeSummary:true returns full canvas summary");
+
+    // 6c. [Ineff #9c] open_canvas never double-retries /api/agent/projects on error, non-array, or empty array
+    for (const scenario of ["error-500", "non-array", "empty-array"] as const) {
+      let projectCalls = 0;
+      const mockTools = new Map<string, (args: Record<string, unknown>, extra: Record<string, unknown>) => Promise<unknown>>();
+      registerStudioOsMcpTools(
+        {
+          registerTool: (name: string, _cfg: unknown, handler: (a: Record<string, unknown>, e: Record<string, unknown>) => Promise<unknown>) => {
+            mockTools.set(name, handler);
+          },
+        } as any,
+        () => ({
+          apiBase: ORIGIN,
+          headers: {},
+          defaultProjectId: alice.projectId,
+          dispatch: async (path) => {
+            if (path === "/api/agent/projects") {
+              projectCalls += 1;
+              if (scenario === "error-500") {
+                return new Response(JSON.stringify({ error: "projects unavailable" }), {
+                  status: 500,
+                  headers: { "Content-Type": "application/json" },
+                });
+              }
+              if (scenario === "non-array") {
+                return new Response(JSON.stringify({ ok: true }), {
+                  status: 200,
+                  headers: { "Content-Type": "application/json" },
+                });
+              }
+              return new Response(JSON.stringify({ projects: [] }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              });
+            }
+            return new Response(
+              JSON.stringify({
+                projectId: alice.projectId,
+                revision: 2,
+                canvasState: sampleCanvas(48),
+                summary: { itemCount: 1, activeBreakpoint: "desktop" },
+                canvasUrl: `${ORIGIN}/canvas?project=${alice.projectId}`,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+          },
+        }),
+      );
+      const openResult = (await mockTools.get("open_canvas")!({}, {})) as { isError?: boolean };
+      assert.notEqual(openResult.isError, true, `open_canvas (${scenario}) succeeds without error`);
+      assert.equal(
+        projectCalls,
+        1,
+        `open_canvas (${scenario}) must call /api/agent/projects at most ONCE (no double-retry)`,
+      );
+    }
+
+    // 6d. [Ineff #10] /api/agent/canvas enforces separate agent-canvas-read (900/hr) and agent-canvas-write (360/hr)
+    // buckets, charges write bucket on invalid JSON, and preserves strict per-call enforcement on batched MCP JSON-RPC.
+    resetCallLog();
+    const writeRes = await mcpToolCall(mcpPost, pat, "patch_node", {
+      projectId: alice.projectId,
+      itemId: submitDefaultJson.artboardId,
+      nodeId: "sub-title",
+      style: { fontSize: 44 },
+    });
+    assert.equal(writeRes.status, 200);
+    assert.equal(writeRes.json.result?.isError, undefined, JSON.stringify(writeRes.json));
+    const writeLimits = callLog.filter((c) => c.name === "providerSecurity:consumeServerRoute");
+    const canvasWriteLimit = writeLimits.find((c) => c.args.namespace === "agent-canvas-write");
+    assert.ok(canvasWriteLimit, "patch_node hits agent-canvas-write bucket");
+    assert.equal(canvasWriteLimit?.args.limit, 360, "agent-canvas-write runs at 360/hr");
+    assert.equal(
+      writeLimits.some((c) => c.args.namespace === "agent-canvas-read"),
+      false,
+      "write action must not consume read bucket",
+    );
+
+    // Invalid JSON still charges agent-canvas-write
+    resetCallLog();
+    const badJsonRes = await canvasRoute(
+      new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${alice.userId}`,
+        },
+        body: "{bad-json",
+      }),
+    );
+    assert.equal(badJsonRes.status, 400);
+    const badJsonLimits = callLog.filter((c) => c.name === "providerSecurity:consumeServerRoute");
+    assert.equal(badJsonLimits.length, 1);
+    assert.equal(badJsonLimits[0]?.args.namespace, "agent-canvas-write", "invalid JSON charges stricter write bucket");
+
+    // JSON-RPC batch of mixed canvas reads + writes enforces inner bucket on EVERY call (zero batch bypass)
+    resetCallLog();
+    const canvasBatchReq = new Request(`${ORIGIN}/api/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Authorization: `Bearer ${pat}`,
+      },
+      body: JSON.stringify([
+        {
+          jsonrpc: "2.0",
+          id: 201,
+          method: "tools/call",
+          params: { name: "get_canvas", arguments: { projectId: alice.projectId } },
+        },
+        {
+          jsonrpc: "2.0",
+          id: 202,
+          method: "tools/call",
+          params: {
+            name: "get_node",
+            arguments: { projectId: alice.projectId, itemId: submitDefaultJson.artboardId, nodeId: "sub-title" },
+          },
+        },
+        {
+          jsonrpc: "2.0",
+          id: 203,
+          method: "tools/call",
+          params: {
+            name: "patch_node",
+            arguments: {
+              projectId: alice.projectId,
+              itemId: submitDefaultJson.artboardId,
+              nodeId: "sub-title",
+              style: { fontSize: 48 },
+            },
+          },
+        },
+      ]),
+    });
+    const canvasBatchRes = await mcpPost(canvasBatchReq);
+    assert.equal(canvasBatchRes.status, 200);
+    const canvasBatchLimits = callLog.filter((c) => c.name === "providerSecurity:consumeServerRoute");
+    assert.equal(
+      canvasBatchLimits.filter((c) => c.args.namespace === "mcp").length,
+      1,
+      "outer mcp rate limit ran once for batch",
+    );
+    assert.equal(
+      canvasBatchLimits.filter((c) => c.args.namespace === "agent-canvas-read").length,
+      2,
+      "both batched canvas reads hit agent-canvas-read (zero batch bypass)",
+    );
+    assert.equal(
+      canvasBatchLimits.filter((c) => c.args.namespace === "agent-canvas-write").length,
+      1,
+      "batched canvas write hits agent-canvas-write (zero batch bypass)",
+    );
+
+    console.log(
+      "[proof:mcp-roundtrips] 6. P2 Inefficiencies #9 (payload trimming & single projects fetch) & #10 (read/write canvas limits + batch safety) verified",
+    );
+  }
+
+  console.log("proof:mcp-roundtrips passed (6/6)");
 }
 
 main().catch((error) => {

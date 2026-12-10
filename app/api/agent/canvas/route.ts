@@ -31,11 +31,15 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { describeDesignChanges, diffCanvasDesign } from "@/lib/canvas/design-changes";
 import type { TasteProfile } from "@/types/taste-profile";
-import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
+import {
+  AGENT_CANVAS_RATE_LIMITS,
+  agentCanvasRateLimitForAction,
+  agentRateLimitSubject,
+} from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { getConvexErrorCode, isConvexErrorCode } from "@/lib/convex/convex-error";
-import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
+import { API_LIMITS, guardRequest, readGuardedJson } from "@/lib/security/api-guard";
 
 const SURGICAL_WRITE_OPS = new Set([
   "patch_node",
@@ -69,6 +73,7 @@ export async function POST(req: NextRequest) {
   const guarded = await readGuardedJson<{
     action: "get" | "get_node" | "get_code" | "get_directions" | "present_visual_options" | "write" | "changes";
     projectId: string;
+    includeState?: boolean;
     itemId?: string;
     nodeId?: string;
     status?: unknown;
@@ -92,18 +97,43 @@ export async function POST(req: NextRequest) {
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
+  });
+  if (!guarded.ok) {
+    // Still count malformed/oversized bodies against the stricter write bucket so
+    // invalid-payload probes cannot bypass route rate limiting.
+    const rateCheck = await guardRequest(req, {
+      requireAuth: false,
+      rateLimit: {
+        ...AGENT_CANVAS_RATE_LIMITS.write,
+        subjectKey: agentRateLimitSubject(preAuth),
+      },
+    });
+    if (!rateCheck.ok) return rateCheck.response;
+    return guarded.response;
+  }
+
+  const body =
+    guarded.body && typeof guarded.body === "object" && !Array.isArray(guarded.body)
+      ? guarded.body
+      : null;
+
+  const rateCheck = await guardRequest(req, {
+    requireAuth: false,
     rateLimit: {
-      namespace: "agent-canvas",
-      limit: 120,
-      windowMs: 60 * 60 * 1000,
+      ...agentCanvasRateLimitForAction(body?.action),
       subjectKey: agentRateLimitSubject(preAuth),
     },
   });
-  if (!guarded.ok) return guarded.response;
+  if (!rateCheck.ok) return rateCheck.response;
+
+  if (!body) {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
 
   const {
     action,
     projectId,
+    includeState,
     itemId,
     nodeId,
     status,
@@ -124,7 +154,7 @@ export async function POST(req: NextRequest) {
     sketchItemIds,
     referenceItemIds,
     options,
-  } = guarded.body;
+  } = body;
 
   if (!projectId) {
     return NextResponse.json({ error: "projectId is required" }, { status: 400 });
@@ -157,10 +187,16 @@ export async function POST(req: NextRequest) {
       await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc).catch(() => undefined);
 
       // Taste + tokens: request body, else the project's stored design state, else defaults.
+      // Omit full `canvasState` when callers explicitly pass `includeState: false` (body or query)
+      // to avoid serializing up to ~1 MiB of canvas JSON that MCP `get_canvas` discards by default.
+      const shouldIncludeState =
+        typeof includeState === "boolean"
+          ? includeState
+          : req.nextUrl.searchParams.get("includeState") !== "false";
       return NextResponse.json({
         projectId,
         revision: doc?.revision ?? null,
-        canvasState,
+        ...(shouldIncludeState ? { canvasState } : {}),
         summary: buildCanvasSummary(canvasState),
         tasteProfile: design.tasteProfile,
         designTokens: design.designTokens,

@@ -95,6 +95,7 @@ export async function POST(req: NextRequest) {
     siteId?: unknown;
     screenRole?: unknown;
     screenPurpose?: unknown;
+    includeSummary?: unknown;
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
@@ -120,6 +121,7 @@ export async function POST(req: NextRequest) {
     siteId,
     screenRole,
     screenPurpose,
+    includeSummary,
   } = guarded.body ?? {};
 
   if (typeof projectId !== "string" || !projectId.trim()) {
@@ -174,6 +176,9 @@ export async function POST(req: NextRequest) {
   }
   if (screenPurpose !== undefined && typeof screenPurpose !== "string") {
     return NextResponse.json({ error: "screenPurpose must be a string" }, { status: 400 });
+  }
+  if (includeSummary !== undefined && typeof includeSummary !== "boolean") {
+    return NextResponse.json({ error: "includeSummary must be a boolean" }, { status: 400 });
   }
 
   const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
@@ -263,13 +268,14 @@ export async function POST(req: NextRequest) {
 
     await rememberRevision(convexAuth, auth.projectId!, written.save.revision);
 
+    const savedArtboard = written.state.items.find(
+      (item): item is ArtboardItem =>
+        item.kind === "artboard" && item.id === artboardIdResult,
+    );
+
     let tasteCheck: TasteCheckResult | undefined;
     if (runTasteCheck === true) {
       try {
-        const savedArtboard = written.state.items.find(
-          (item): item is ArtboardItem =>
-            item.kind === "artboard" && item.id === artboardIdResult,
-        );
         const screenId = savedArtboard
           ? screenIdForArtboard(savedArtboard, written.state.items)
           : undefined;
@@ -303,6 +309,25 @@ export async function POST(req: NextRequest) {
       itemId: artboardIdResult || null,
     });
 
+    const summary =
+      includeSummary === true
+        ? buildCanvasSummary(written.state)
+        : {
+            artboardCount: written.state.items.filter((item) => item.kind === "artboard").length,
+            itemCount: written.state.items.length,
+            artboard: savedArtboard
+              ? {
+                  id: savedArtboard.id,
+                  name: savedArtboard.name,
+                  breakpoint: savedArtboard.breakpoint,
+                  siteId: savedArtboard.siteId,
+                  screenRole: savedArtboard.screenRole ?? null,
+                  screenPurpose: savedArtboard.screenPurpose ?? null,
+                  sectionNames: (finalTree.children ?? []).map((child) => child.name || child.id),
+                }
+              : null,
+          };
+
     return NextResponse.json({
       projectId,
       artboardId: artboardIdResult,
@@ -312,7 +337,7 @@ export async function POST(req: NextRequest) {
       persisted: !written.save.unchanged,
       ...(tasteCheck ? { tasteCheck } : {}),
       canvasUrl,
-      summary: buildCanvasSummary(written.state),
+      summary,
     });
   } catch (error) {
     if (isCanvasWriteAborted(error)) {

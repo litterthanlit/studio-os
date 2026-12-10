@@ -488,6 +488,11 @@ async function testMockServerCompatAndToolDispatch() {
   assert.notEqual(openRes.isError, true);
   assert.equal(calls[0]?.path, "/api/agent/canvas");
   assert.equal(calls[0]?.body.action, "get");
+  assert.equal(
+    calls.filter((c) => c.path === "/api/agent/projects").length,
+    1,
+    "open_canvas must not double-retry /api/agent/projects when response lacks projects array",
+  );
   const expectedUrl = `https://studio-os.io/canvas?project=studio-flagship&item=ab-hero&node=hero-title&direction=${directionId}`;
   assert.ok(openRes.content[0]?.text.includes(expectedUrl), "fallback text includes deep-linked canvasUrl");
   assert.equal(openRes.structuredContent.projectName, "Studio Flagship");

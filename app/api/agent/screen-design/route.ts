@@ -33,6 +33,7 @@ export async function POST(req: NextRequest) {
     artboardId: string;
     format?: "designnode" | "html" | "tsx";
     nodeIds?: boolean;
+    includeSummary?: boolean;
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
@@ -45,9 +46,18 @@ export async function POST(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
 
-  const { projectId, artboardId, format = "designnode", nodeIds } = guarded.body;
+  const {
+    projectId,
+    artboardId,
+    format = "designnode",
+    nodeIds,
+    includeSummary,
+  } = guarded.body;
   if (!projectId || !artboardId) {
     return NextResponse.json({ error: "projectId and artboardId are required" }, { status: 400 });
+  }
+  if (includeSummary !== undefined && typeof includeSummary !== "boolean") {
+    return NextResponse.json({ error: "includeSummary must be a boolean" }, { status: 400 });
   }
 
   const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
@@ -76,6 +86,21 @@ export async function POST(req: NextRequest) {
       projectId: projectSlug ?? projectId,
       itemId: artboardId,
     });
+    const artboard = canvasState.items.find(
+      (item) => item.kind === "artboard" && item.id === artboardId,
+    );
+    const artboardSummary =
+      artboard && artboard.kind === "artboard"
+        ? {
+            id: artboard.id,
+            name: artboard.name,
+            breakpoint: artboard.breakpoint,
+            width: artboard.width,
+            height: artboard.height,
+            sectionNames: (tree.children ?? []).map((child) => child.name || child.id),
+          }
+        : undefined;
+    const extraSummary = includeSummary === true ? { summary: buildCanvasSummary(canvasState) } : {};
 
     if (format === "html") {
       const resolvedTree = resolveTree(tree, canvasState.components ?? []);
@@ -90,15 +115,13 @@ export async function POST(req: NextRequest) {
         format,
         html,
         canvasUrl,
-        summary: buildCanvasSummary(canvasState),
+        ...(artboardSummary ? { artboard: artboardSummary } : {}),
+        ...extraSummary,
       });
     }
 
     if (format === "tsx") {
       const resolvedTree = resolveTree(tree, canvasState.components ?? []);
-      const artboard = canvasState.items.find(
-        (item) => item.kind === "artboard" && item.id === artboardId,
-      );
       const componentName =
         artboard && artboard.kind === "artboard"
           ? artboard.name.replace(/[^a-zA-Z0-9]+/g, "") || "StudioExport"
@@ -119,7 +142,8 @@ export async function POST(req: NextRequest) {
         tsx,
         componentName: safeName,
         canvasUrl,
-        summary: buildCanvasSummary(canvasState),
+        ...(artboardSummary ? { artboard: artboardSummary } : {}),
+        ...extraSummary,
       });
     }
 
@@ -130,7 +154,8 @@ export async function POST(req: NextRequest) {
       format,
       pageTree: tree,
       canvasUrl,
-      summary: buildCanvasSummary(canvasState),
+      ...(artboardSummary ? { artboard: artboardSummary } : {}),
+      ...extraSummary,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to load screen design";

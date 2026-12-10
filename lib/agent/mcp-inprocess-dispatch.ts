@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  attachInProcessPreAuthContext,
+  type InProcessPreAuthContext,
+} from "@/lib/agent/agent-api-auth";
 
 export type StudioOsMcpDispatchInit = {
   method: string;
@@ -48,6 +52,7 @@ export async function dispatchStudioAgentRoute(
   path: string,
   init: StudioOsMcpDispatchInit,
   sourceRequest?: Request,
+  preAuthContext?: InProcessPreAuthContext,
 ): Promise<Response> {
   const baseOrigin = new URL(canonicalOrigin).origin;
   const targetUrl = new URL(path, baseOrigin);
@@ -82,6 +87,10 @@ export async function dispatchStudioAgentRoute(
     ...(method !== "GET" && method !== "HEAD" && init.body !== undefined ? { body: init.body } : {}),
   });
 
+  if (preAuthContext) {
+    attachInProcessPreAuthContext(nextReq, preAuthContext);
+  }
+
   const staticLoader = STATIC_POST_ROUTES[targetUrl.pathname];
   if (staticLoader) {
     if (method !== "POST") {
@@ -115,6 +124,8 @@ export async function dispatchStudioAgentRoute(
 export function createInProcessMcpDispatch(
   canonicalOrigin: string,
   sourceRequest?: Request,
+  preAuthContext?: InProcessPreAuthContext,
 ): StudioOsMcpDispatch {
-  return (path, init) => dispatchStudioAgentRoute(canonicalOrigin, path, init, sourceRequest);
+  return (path, init) =>
+    dispatchStudioAgentRoute(canonicalOrigin, path, init, sourceRequest, preAuthContext);
 }

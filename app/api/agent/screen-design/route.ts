@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
     }
 
     const revision = doc?.revision ?? null;
-    await rememberRevision(convexAuth, auth.projectId!, revision);
+    await rememberRevision(convexAuth, auth.projectId!, revision, doc);
     const canvasUrl = buildCanvasUrl(originFromRequest(req), {
       projectId: projectSlug ?? projectId,
       itemId: artboardId,

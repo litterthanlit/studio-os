@@ -3,6 +3,8 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import {
   authorizeAgentBearerToken,
   isDevAuthBypassEnabled,
+  type AgentAuthOk,
+  type InProcessPreAuthContext,
 } from "@/lib/agent/agent-api-auth";
 import {
   handleStudioOsMcpHttpRequest,
@@ -15,6 +17,18 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 type AuthedRequest = Request & { auth?: AuthInfo };
+
+/**
+ * Module-private binding from MCP `AuthInfo` to the full verified `AgentAuthOk`
+ * (including server-internal `serviceSecret` for PAT/OAuth callers) without ever
+ * exposing `serviceSecret` on `authInfo.extra` or in HTTP headers.
+ */
+const verifiedMcpAuthByInfo = new WeakMap<AuthInfo, AgentAuthOk>();
+
+const MCP_RATE_LIMIT = {
+  limit: 1200,
+  windowMs: 60 * 60 * 1000,
+} as const;
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -43,7 +57,7 @@ async function verifyMcpToken(req: Request, bearerToken?: string): Promise<AuthI
   if (bearerToken) {
     const auth = await authorizeAgentBearerToken(bearerToken);
     if (!auth.ok) return undefined;
-    return {
+    const authInfo: AuthInfo = {
       token: bearerToken,
       clientId: auth.actingUserId ?? auth.userId ?? "studio-os",
       scopes: ["studio-os"],
@@ -55,15 +69,19 @@ async function verifyMcpToken(req: Request, bearerToken?: string): Promise<AuthI
         devBypass: auth.devBypass,
       },
     };
+    verifiedMcpAuthByInfo.set(authInfo, auth);
+    return authInfo;
   }
 
   if (isDevAuthBypassEnabled()) {
-    return {
+    const authInfo: AuthInfo = {
       token: "",
       clientId: "dev-bypass",
       scopes: ["studio-os"],
       extra: { apiBase, devBypass: true },
     };
+    verifiedMcpAuthByInfo.set(authInfo, { ok: true, userId: null, devBypass: true });
+    return authInfo;
   }
 
   return undefined;
@@ -73,13 +91,14 @@ const authedHandler = withMcpAuth(
   async (req) => {
     const auth = (req as AuthedRequest).auth;
     const actingUserId = (auth?.extra as { actingUserId?: string } | undefined)?.actingUserId;
+    let enforcedRateLimit: InProcessPreAuthContext["enforcedRateLimit"];
     if (actingUserId) {
       const limited = await consumeServerRouteLimit({
         namespace: "mcp",
         route: "mcp",
         subjectKey: `user:${actingUserId}`,
-        limit: 1200,
-        windowMs: 60 * 60 * 1000,
+        limit: MCP_RATE_LIMIT.limit,
+        windowMs: MCP_RATE_LIMIT.windowMs,
         provider: "internal",
         costCategory: "standard",
       });
@@ -92,9 +111,23 @@ const authedHandler = withMcpAuth(
           },
         });
       }
+      enforcedRateLimit = {
+        subjectKey: `user:${actingUserId}`,
+        limit: MCP_RATE_LIMIT.limit,
+        windowMs: MCP_RATE_LIMIT.windowMs,
+        remaining: 1,
+      };
     }
+    const verifiedAuth = auth ? verifiedMcpAuthByInfo.get(auth) : undefined;
+    const preAuthContext: InProcessPreAuthContext | undefined = verifiedAuth
+      ? {
+          auth: verifiedAuth,
+          verifiedProjectIds: new Set<string>(),
+          ...(enforcedRateLimit ? { enforcedRateLimit } : {}),
+        }
+      : undefined;
     const requestToHandle = req.method === "POST" ? normalizeMcpAcceptHeader(req) : req;
-    return handleStudioOsMcpHttpRequest(requestToHandle, auth);
+    return handleStudioOsMcpHttpRequest(requestToHandle, auth, preAuthContext);
   },
   verifyMcpToken,
   { required: true },

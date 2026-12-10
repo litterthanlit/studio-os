@@ -20,6 +20,7 @@ export const DEFAULT_REF_MAX_WIDTH = 1024;
 export const DEFAULT_REF_MAX_HEIGHT = 1600;
 const REGION_CROP_MAX_WIDTH = 768;
 const JPEG_QUALITY = 85;
+const MAX_CONCURRENT_REFERENCE_PREPARES = MAX_MCP_REFERENCES;
 
 export type ReferenceWeight = "primary" | "default" | "muted";
 
@@ -181,9 +182,33 @@ export function computeRegionExtractRect(
   return { left, top, width, height };
 }
 
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      for (;;) {
+        const idx = nextIndex++;
+        if (idx >= items.length) return;
+        results[idx] = await worker(items[idx]!, idx);
+      }
+    }),
+  );
+
+  return results;
+}
+
 /**
  * Fetch, orient, downscale to compact JPEG, and optionally crop X-ray lasso regions
- * for up to 4 canvas references. Fails open per reference and reports skips.
+ * for up to 4 canvas references concurrently. Fails open per reference, preserves
+ * deterministic priority order, and enforces the global region crop budget.
  */
 export async function prepareAgentReferences(args: {
   items: CanvasItem[];
@@ -204,101 +229,196 @@ export async function prepareAgentReferences(args: {
     includeMuted: args.includeMuted,
   });
 
+  const includeRegions = Boolean(args.includeRegions);
+
+  type PreparedPhase1 =
+    | {
+        ok: true;
+        ref: ReferenceItem;
+        weight: ReferenceWeight;
+        baseWidth: number;
+        baseHeight: number;
+        orientedData: Buffer | null;
+        encodedWidth: number;
+        encodedHeight: number;
+        encodedBase64: string;
+      }
+    | {
+        ok: false;
+        id: string;
+        reason: string;
+      };
+
+  // Phase 1: Fetch, EXIF-orient, and downscale selected references concurrently
+  // (bounded to MAX_CONCURRENT_REFERENCE_PREPARES). Input/priority order is preserved
+  // by index and per-reference errors are isolated so one failure never blocks others.
+  const phase1 = await mapWithConcurrency<ReferenceItem, PreparedPhase1>(
+    selected,
+    MAX_CONCURRENT_REFERENCE_PREPARES,
+    async (ref) => {
+      const weight = getEffectiveReferenceWeight(ref);
+      try {
+        const fetched = await fetchImage(ref.imageUrl);
+        // Normalize EXIF orientation before resizing or cropping normalized region boxes.
+        const oriented = await sharp(fetched.body, {
+          limitInputPixels: 36_000_000,
+          sequentialRead: true,
+        })
+          .rotate()
+          .toBuffer({ resolveWithObject: true });
+        const baseWidth = oriented.info.width ?? 0;
+        const baseHeight = oriented.info.height ?? 0;
+        if (baseWidth < 1 || baseHeight < 1) {
+          return { ok: false, id: ref.id, reason: "Invalid image dimensions" };
+        }
+
+        const encoded = await sharp(oriented.data)
+          .resize({
+            width: maxWidth,
+            height: DEFAULT_REF_MAX_HEIGHT,
+            fit: "inside",
+            withoutEnlargement: true,
+          })
+          .jpeg({ quality: JPEG_QUALITY })
+          .toBuffer({ resolveWithObject: true });
+
+        const keepOrientedForCrops =
+          includeRegions && (ref.regions?.some((r) => r.role !== "ignore") ?? false);
+
+        return {
+          ok: true,
+          ref,
+          weight,
+          baseWidth,
+          baseHeight,
+          orientedData: keepOrientedForCrops ? oriented.data : null,
+          encodedWidth: encoded.info.width,
+          encodedHeight: encoded.info.height,
+          encodedBase64: encoded.data.toString("base64"),
+        };
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : "Failed to load reference image";
+        return { ok: false, id: ref.id, reason };
+      }
+    },
+  );
+
+  // Phase 2: Assign deterministic 1-based reference indices & labels in selected order,
+  // collect skipped entries, and gather valid region crop candidates up to the global budget.
   const skipped: AgentSkippedReference[] = missingIds.map((id) => ({
     id,
     reason: "Reference not found on canvas",
   }));
   const references: AgentPreparedReference[] = [];
-  let remainingRegionBudget = args.includeRegions ? MAX_MCP_REGION_CROPS : 0;
 
-  for (const ref of selected) {
-    const weight = getEffectiveReferenceWeight(ref);
-    try {
-      const fetched = await fetchImage(ref.imageUrl);
-      // Normalize EXIF orientation before resizing or cropping normalized region boxes.
-      const oriented = await sharp(fetched.body, {
-        limitInputPixels: 36_000_000,
-        sequentialRead: true,
-      })
-        .rotate()
-        .toBuffer({ resolveWithObject: true });
-      const baseWidth = oriented.info.width ?? 0;
-      const baseHeight = oriented.info.height ?? 0;
-      if (baseWidth < 1 || baseHeight < 1) {
-        skipped.push({ id: ref.id, reason: "Invalid image dimensions" });
-        continue;
+  type CropCandidate = {
+    refPos: number;
+    refIndex: number;
+    regionIndex: number;
+    role: ReferenceRole;
+    bbox: BBox;
+    rect: { left: number; top: number; width: number; height: number };
+    orientedData: Buffer;
+  };
+  const cropCandidates: CropCandidate[] = [];
+
+  for (const item of phase1) {
+    if (!item.ok) {
+      skipped.push({ id: item.id, reason: item.reason });
+      continue;
+    }
+
+    const refPos = references.length;
+    const refIndex = refPos + 1;
+    const { ref, weight } = item;
+    const roles = ref.roles ?? [];
+    const annotation = ref.annotation?.trim() || null;
+    const label = formatReferenceLabel(refIndex, ref, weight);
+    const regions = ref.regions ?? [];
+
+    references.push({
+      index: refIndex,
+      id: ref.id,
+      title: ref.title?.trim() || null,
+      weight,
+      roles,
+      annotation,
+      width: item.encodedWidth,
+      height: item.encodedHeight,
+      mimeType: "image/jpeg",
+      imageBase64: item.encodedBase64,
+      label,
+      regionCount: regions.length,
+      regionCrops: [],
+    });
+
+    if (includeRegions && item.orientedData && regions.length > 0) {
+      for (let rIdx = 0; rIdx < regions.length; rIdx++) {
+        const region = regions[rIdx]!;
+        if (region.role === "ignore") continue;
+        const rect = computeRegionExtractRect(region.bbox, item.baseWidth, item.baseHeight);
+        if (!rect) continue;
+        cropCandidates.push({
+          refPos,
+          refIndex,
+          regionIndex: rIdx + 1,
+          role: region.role,
+          bbox: region.bbox,
+          rect,
+          orientedData: item.orientedData,
+        });
       }
+    }
+  }
 
-      const encoded = await sharp(oriented.data)
-        .resize({
-          width: maxWidth,
-          height: DEFAULT_REF_MAX_HEIGHT,
-          fit: "inside",
-          withoutEnlargement: true,
-        })
-        .jpeg({ quality: JPEG_QUALITY })
-        .toBuffer({ resolveWithObject: true });
+  if (includeRegions && cropCandidates.length > 0) {
+    const runCrop = async (candidate: CropCandidate): Promise<AgentReferenceRegionCrop | null> => {
+      try {
+        const cropped = await sharp(candidate.orientedData)
+          .extract(candidate.rect)
+          .resize({
+            width: REGION_CROP_MAX_WIDTH,
+            height: REGION_CROP_MAX_WIDTH,
+            fit: "inside",
+            withoutEnlargement: true,
+          })
+          .jpeg({ quality: JPEG_QUALITY })
+          .toBuffer({ resolveWithObject: true });
 
-      const refIndex = references.length + 1;
-      const roles = ref.roles ?? [];
-      const annotation = ref.annotation?.trim() || null;
-      const label = formatReferenceLabel(refIndex, ref, weight);
-      const regions = ref.regions ?? [];
-      const regionCrops: AgentReferenceRegionCrop[] = [];
-
-      if (remainingRegionBudget > 0 && regions.length > 0) {
-        for (let rIdx = 0; rIdx < regions.length && remainingRegionBudget > 0; rIdx++) {
-          const region = regions[rIdx]!;
-          if (region.role === "ignore") continue;
-          const rect = computeRegionExtractRect(region.bbox, baseWidth, baseHeight);
-          if (!rect) continue;
-          try {
-            const cropped = await sharp(oriented.data)
-              .extract(rect)
-              .resize({
-                width: REGION_CROP_MAX_WIDTH,
-                height: REGION_CROP_MAX_WIDTH,
-                fit: "inside",
-                withoutEnlargement: true,
-              })
-              .jpeg({ quality: JPEG_QUALITY })
-              .toBuffer({ resolveWithObject: true });
-
-            regionCrops.push({
-              regionIndex: rIdx + 1,
-              role: region.role,
-              bbox: region.bbox,
-              width: cropped.info.width,
-              height: cropped.info.height,
-              mimeType: "image/jpeg",
-              imageBase64: cropped.data.toString("base64"),
-              label: `Reference ${refIndex} · region ${rIdx + 1} · role: ${region.role}`,
-            });
-            remainingRegionBudget -= 1;
-          } catch {
-            // Skip malformed region crop without failing the reference.
-          }
-        }
+        return {
+          regionIndex: candidate.regionIndex,
+          role: candidate.role,
+          bbox: candidate.bbox,
+          width: cropped.info.width,
+          height: cropped.info.height,
+          mimeType: "image/jpeg",
+          imageBase64: cropped.data.toString("base64"),
+          label: `Reference ${candidate.refIndex} · region ${candidate.regionIndex} · role: ${candidate.role}`,
+        };
+      } catch {
+        // Skip malformed region crop without failing the reference.
+        return null;
       }
+    };
 
-      references.push({
-        index: refIndex,
-        id: ref.id,
-        title: ref.title?.trim() || null,
-        weight,
-        roles,
-        annotation,
-        width: encoded.info.width,
-        height: encoded.info.height,
-        mimeType: "image/jpeg",
-        imageBase64: encoded.data.toString("base64"),
-        label,
-        regionCount: regions.length,
-        regionCrops,
-      });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : "Failed to load reference image";
-      skipped.push({ id: ref.id, reason });
+    // Execute the primary global-budget batch concurrently; backfill sequentially
+    // from overflow candidates only if a crop unexpectedly fails.
+    const primaryBatch = cropCandidates.slice(0, MAX_MCP_REGION_CROPS);
+    const primaryResults = await mapWithConcurrency(primaryBatch, MAX_MCP_REGION_CROPS, runCrop);
+    let remainingRegionBudget = MAX_MCP_REGION_CROPS;
+    for (let i = 0; i < primaryBatch.length; i++) {
+      const crop = primaryResults[i];
+      if (!crop) continue;
+      references[primaryBatch[i]!.refPos]!.regionCrops.push(crop);
+      remainingRegionBudget -= 1;
+    }
+
+    for (let i = primaryBatch.length; i < cropCandidates.length && remainingRegionBudget > 0; i++) {
+      const candidate = cropCandidates[i]!;
+      const crop = await runCrop(candidate);
+      if (!crop) continue;
+      references[candidate.refPos]!.regionCrops.push(crop);
+      remainingRegionBudget -= 1;
     }
   }
 

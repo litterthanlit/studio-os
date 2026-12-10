@@ -149,6 +149,10 @@ export type DesignMemorySnapshot = {
   tokenSets: TokenSet[];
   brief: DesignBrief | null;
   preferences: Preference[];
+  /** Owner's accepted user-scoped preferences from other projects (empty for non-owners). */
+  userPreferences?: Preference[];
+  /** Unmigrated 0.4 projectDesignState row when tasteLayers and default tokenSet are empty. */
+  legacyDesignState?: LegacyDesignStateRow | null;
   /** Cached reference analyses for legacy briefs stored before `.directives` existed. */
   referenceAnalyses?: ReferenceAnalysisRecord[];
 };

@@ -11,7 +11,13 @@ import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { CanvasItem, ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import { createDesignMemoryClient } from "@/lib/design-memory/client";
-import type { DesignMemorySnapshot, Preference, ReferenceAnalysisRecord } from "@/lib/design-memory/types";
+import {
+  DEFAULT_TOKEN_SET,
+  tasteProfileFromLayers,
+  type DesignMemorySnapshot,
+  type Preference,
+  type ReferenceAnalysisRecord,
+} from "@/lib/design-memory/types";
 import { ANALYZER_VERSION } from "@/lib/engine/types";
 import { briefToDirectives, type BriefDirective } from "@/lib/intent/brief";
 import type { ReferencePerception } from "@/lib/intent/perceive";
@@ -198,6 +204,57 @@ async function extractBriefDirectives(
   }
 }
 
+/**
+ * Derives the legacy `AgentDesignStateRow` shape directly from a Design Memory
+ * snapshot (`tasteLayers` + `default` token set, or `legacyDesignState` when
+ * returned by Convex) so `loadEffectiveAgentDesignState` avoids a separate
+ * `designState.get*` round-trip.
+ *
+ * Returns `{ resolved: false, row: null }` on pre-deploy Convex snapshots where
+ * `tasteLayers` and `default` token set are empty and `legacyDesignState` is absent,
+ * signaling the caller to fall back to `designState.get*` cleanly.
+ */
+export function designStateRowFromSnapshot(
+  snapshot: DesignMemorySnapshot | null,
+): { resolved: true; row: AgentDesignStateRow } | { resolved: false; row: null } {
+  if (!snapshot) return { resolved: false, row: null };
+  const layers = snapshot.tasteLayers ?? [];
+  const tokenSet = (snapshot.tokenSets ?? []).find((row) => row.name === DEFAULT_TOKEN_SET);
+  if (layers.length > 0 || tokenSet) {
+    const tasteLayers = layers.filter((row) => row.kind === "derived" || row.kind === "explicit");
+    const tasteUpdatedAt =
+      tasteLayers.reduce((max, row) => Math.max(max, row.updatedAt), 0) || null;
+    return {
+      resolved: true,
+      row: {
+        tasteProfile: tasteProfileFromLayers(tasteLayers),
+        designTokens: tokenSet?.tokens ?? null,
+        tasteUpdatedAt,
+        tokensUpdatedAt: tokenSet?.updatedAt ?? null,
+        updatedAt: Math.max(tasteUpdatedAt ?? 0, tokenSet?.updatedAt ?? 0),
+        tasteCacheKey: tasteLayers.find((row) => row.kind === "derived")?.cacheKey ?? null,
+      },
+    };
+  }
+  if ("legacyDesignState" in snapshot) {
+    const legacy = snapshot.legacyDesignState;
+    if (!legacy) {
+      return { resolved: true, row: null };
+    }
+    return {
+      resolved: true,
+      row: {
+        tasteProfile: legacy.tasteProfile ?? null,
+        designTokens: legacy.designTokens ?? null,
+        tasteUpdatedAt: legacy.tasteUpdatedAt ?? null,
+        tokensUpdatedAt: legacy.tokensUpdatedAt ?? null,
+        updatedAt: legacy.updatedAt,
+      },
+    };
+  }
+  return { resolved: false, row: null };
+}
+
 export async function loadEffectiveAgentDesignState(args: {
   auth: AgentConvexAuth;
   projectId: Id<"projects"> | string;
@@ -219,13 +276,16 @@ export async function loadEffectiveAgentDesignState(args: {
   const projectIdStr = String(args.projectId);
   const projectId = args.projectId as Id<"projects">;
 
-  const defaultLoadPreferences = async (pid: string): Promise<Preference[]> => {
+  const defaultLoadPreferences = async (
+    pid: string,
+    fallback: Preference[] = [],
+  ): Promise<Preference[]> => {
     try {
       return await createDesignMemoryClient(args.auth).listPreferences(pid, "accepted", {
         includeUserScope: true,
       });
     } catch {
-      return [];
+      return fallback;
     }
   };
 
@@ -248,17 +308,49 @@ export async function loadEffectiveAgentDesignState(args: {
     }
   };
 
-  const [design, rawPreferences, snapshot, resolvedReferences] = await Promise.all([
-    resolveAgentDesignState({
-      auth: args.auth,
-      projectId,
-      tasteProfile: args.tasteProfile,
-      designTokens: args.designTokens,
-      load: args.loadDesignState,
-    }),
-    (args.loadPreferences ?? defaultLoadPreferences)(projectIdStr).catch(() => [] as Preference[]),
+  const [snapshot, resolvedReferences, explicitDesign, explicitPreferences] = await Promise.all([
     (args.loadSnapshot ?? defaultLoadSnapshot)(projectIdStr).catch(() => null),
     Promise.resolve(args.references).catch(() => [] as EffectiveReferenceHint[]),
+    args.loadDesignState
+      ? resolveAgentDesignState({
+          auth: args.auth,
+          projectId,
+          tasteProfile: args.tasteProfile,
+          designTokens: args.designTokens,
+          load: args.loadDesignState,
+        })
+      : Promise.resolve(null),
+    args.loadPreferences
+      ? args.loadPreferences(projectIdStr).catch(() => [] as Preference[])
+      : Promise.resolve(null),
+  ]);
+
+  // Collapse the 3 overlapping Design Memory queries (designState.get, listPreferences,
+  // getSnapshot) into the single getSnapshot round-trip when snapshot carries the data,
+  // falling back cleanly on pre-deploy Convex skew or snapshot errors.
+  const fromSnapshot = explicitDesign ? null : designStateRowFromSnapshot(snapshot);
+  const needsDesignFallback = !explicitDesign && !fromSnapshot?.resolved;
+  const hasSnapshotPreferences =
+    explicitPreferences !== null || Boolean(snapshot && Array.isArray(snapshot.userPreferences));
+
+  const [design, rawPreferences] = await Promise.all([
+    explicitDesign
+      ? Promise.resolve(explicitDesign)
+      : resolveAgentDesignState({
+          auth: args.auth,
+          projectId,
+          tasteProfile: args.tasteProfile,
+          designTokens: args.designTokens,
+          ...(needsDesignFallback ? {} : { load: async () => fromSnapshot!.row }),
+        }),
+    explicitPreferences !== null
+      ? Promise.resolve(explicitPreferences)
+      : hasSnapshotPreferences
+        ? Promise.resolve([
+            ...(snapshot?.preferences ?? []),
+            ...(snapshot?.userPreferences ?? []),
+          ])
+        : defaultLoadPreferences(projectIdStr, snapshot?.preferences ?? []),
   ]);
 
   const learned: LearnedRule[] = rawPreferences

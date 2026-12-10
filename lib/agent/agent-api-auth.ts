@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
+import type { ConvexHttpClient } from "convex/browser";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { isMissingConvexFunctionError } from "@/lib/convex/convex-error";
 import { getConvexClient } from "@/lib/convex/server";
 import {
   hashAgentAccessToken,
@@ -8,19 +10,163 @@ import {
   isAgentPersonalAccessToken,
 } from "@/lib/agent/agent-token";
 
+export type AgentAuthOk = {
+  ok: true;
+  userId: string | null;
+  actingUserId?: string;
+  boundProjectId?: string;
+  devBypass: boolean;
+  bearerToken?: string;
+  serviceSecret?: string;
+  /** When the credential stops working (ms). Set for OAuth access tokens. */
+  expiresAt?: number;
+};
+
 export type AgentAuthResult =
-  | {
-      ok: true;
-      userId: string | null;
-      actingUserId?: string;
-      boundProjectId?: string;
-      devBypass: boolean;
-      bearerToken?: string;
-      serviceSecret?: string;
-      /** When the credential stops working (ms). Set for OAuth access tokens. */
-      expiresAt?: number;
-    }
+  | AgentAuthOk
   | { ok: false; status: number; error: string };
+
+export type InProcessRateLimitEnvelope = {
+  subjectKey: string;
+  limit: number;
+  windowMs: number;
+  /**
+   * Maximum number of covered inner dispatches this outer rate-limit token can cover.
+   * Defaults to 1 so batched MCP JSON-RPC requests cannot amplify 1 outer token into N inner calls.
+   */
+  remaining?: number;
+};
+
+export type InProcessPreAuthContext = {
+  auth: AgentAuthOk;
+  /** Project IDs whose access has already been verified for this caller during this request. */
+  verifiedProjectIds?: Set<string>;
+  /** Outer rate-limit bucket already consumed for this single HTTP request (e.g. `/api/mcp` 1200/hr). */
+  enforcedRateLimit?: InProcessRateLimitEnvelope;
+};
+
+/**
+ * Module-private registry binding pre-verified auth contexts to in-memory `Request`
+ * instances created by in-process dispatch (`/api/mcp`, `/api/claude-panel`).
+ * External HTTP callers can never populate this WeakMap or spoof it via HTTP headers.
+ */
+const inProcessPreAuthRegistry = new WeakMap<Request, InProcessPreAuthContext>();
+
+function extractJwtExpiryMs(token: string): number | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as {
+      exp?: unknown;
+    };
+    return typeof payload.exp === "number" && Number.isFinite(payload.exp)
+      ? payload.exp * 1000
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function isPreAuthExpired(auth: AgentAuthOk): boolean {
+  const now = Date.now();
+  if (typeof auth.expiresAt === "number" && auth.expiresAt <= now) {
+    return true;
+  }
+  if (
+    auth.bearerToken &&
+    !isAgentPersonalAccessToken(auth.bearerToken) &&
+    !isAgentOAuthAccessToken(auth.bearerToken)
+  ) {
+    const jwtExpMs = extractJwtExpiryMs(auth.bearerToken);
+    if (jwtExpMs !== null && jwtExpMs <= now) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function attachInProcessPreAuthContext(
+  req: Request,
+  context: InProcessPreAuthContext,
+): void {
+  inProcessPreAuthRegistry.set(req, context);
+}
+
+/**
+ * Returns the bound in-process pre-auth context for `req` if and only if `req` was
+ * registered in-memory via `attachInProcessPreAuthContext`, its credential headers
+ * still match the verified auth context, and the credential has not expired.
+ */
+export function getInProcessPreAuthContext(req: Request): InProcessPreAuthContext | null {
+  const ctx = inProcessPreAuthRegistry.get(req);
+  if (!ctx) return null;
+
+  if (isPreAuthExpired(ctx.auth)) {
+    return null;
+  }
+
+  const providedSecret = req.headers.get("x-studio-os-service-secret")?.trim() || null;
+  if (providedSecret && providedSecret !== ctx.auth.serviceSecret) {
+    return null;
+  }
+
+  const token = extractBearerToken(req);
+  if (token) {
+    if (token !== ctx.auth.bearerToken) {
+      return null;
+    }
+  } else if (!providedSecret && !ctx.auth.devBypass) {
+    return null;
+  }
+
+  return ctx;
+}
+
+/**
+ * Atomically consumes one outer rate-limit credit when this in-process request
+ * already passed an outer rate-limit bucket on the same HTTP request that is at
+ * least as strict as the route's bucket for the exact same `subjectKey`.
+ *
+ * Single-use by default (`remaining ?? 1`) so batched JSON-RPC POSTs to `/api/mcp`
+ * cannot skip inner route rate limiting on 2nd+ dispatches. Never skips stricter
+ * route-specific limits.
+ */
+export function consumeInProcessRateLimitCoverage(
+  req: Request,
+  rateLimit: { subjectKey?: string | null; limit: number; windowMs: number },
+): boolean {
+  const ctx = getInProcessPreAuthContext(req);
+  const outer = ctx?.enforcedRateLimit;
+  if (!outer || !rateLimit.subjectKey) return false;
+  const remaining = outer.remaining ?? 1;
+  if (remaining <= 0) return false;
+  const covered =
+    outer.subjectKey === rateLimit.subjectKey &&
+    outer.limit <= rateLimit.limit &&
+    outer.windowMs >= rateLimit.windowMs;
+  if (!covered) return false;
+  outer.remaining = remaining - 1;
+  return true;
+}
+
+/**
+ * Verifies signed-in owner/reader access via the lightweight `projects:assertProjectAccess`
+ * query (avoids downloading up to 1 MiB canvas JSON), falling back to `projects:loadCanvas`
+ * ONLY when Convex reports a pre-deploy missing-function skew error.
+ */
+export async function assertOwnerProjectAccessWithFallback(
+  client: ConvexHttpClient,
+  projectId: Id<"projects">,
+): Promise<void> {
+  try {
+    await client.query(api.projects.assertProjectAccess, { projectId });
+  } catch (error) {
+    if (!isMissingConvexFunctionError(error)) {
+      throw error;
+    }
+    await client.query(api.projects.loadCanvas, { projectId });
+  }
+}
 
 export function isDevAuthBypassEnabled(): boolean {
   return (
@@ -143,11 +289,13 @@ async function authorizeConvexJwt(token: string): Promise<AgentAuthResult> {
 
   client.setAuth(token);
   try {
-    const user = await client.query(api.users.current, {});
+    const [user, scope] = await Promise.all([
+      client.query(api.users.current, {}),
+      client.query(api.embedSessions.currentScope, {}),
+    ]);
     if (!user) {
       return { ok: false, status: 401, error: "Invalid auth token" };
     }
-    const scope = await client.query(api.embedSessions.currentScope, {});
     return {
       ok: true,
       userId: user._id,
@@ -184,6 +332,11 @@ export async function authorizeAgentBearerToken(token: string | null | undefined
 }
 
 export async function authorizeAgentRequest(req: NextRequest | Request): Promise<AgentAuthResult> {
+  const inProcess = getInProcessPreAuthContext(req);
+  if (inProcess) {
+    return inProcess.auth;
+  }
+
   const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
   const providedSecret = req.headers.get("x-studio-os-service-secret")?.trim();
   if (serviceSecret && providedSecret && serviceSecret === providedSecret) {
@@ -215,7 +368,8 @@ export async function authorizeAgentProjectAccess(
   projectId: string,
   preAuthorized?: AgentAuthResult,
 ): Promise<AgentAuthResult & { projectId?: Id<"projects"> }> {
-  const auth = preAuthorized ?? (await authorizeAgentRequest(req));
+  const inProcess = getInProcessPreAuthContext(req);
+  const auth = preAuthorized ?? inProcess?.auth ?? (await authorizeAgentRequest(req));
   if (!auth.ok) return auth;
 
   if (!projectId?.trim()) {
@@ -227,6 +381,10 @@ export async function authorizeAgentProjectAccess(
   }
 
   if (auth.devBypass) {
+    return { ...auth, projectId: projectId as Id<"projects"> };
+  }
+
+  if (inProcess?.verifiedProjectIds?.has(projectId)) {
     return { ...auth, projectId: projectId as Id<"projects"> };
   }
 
@@ -242,6 +400,7 @@ export async function authorizeAgentProjectAccess(
         actingUserId: auth.actingUserId as Id<"users">,
         serviceSecret: auth.serviceSecret,
       });
+      inProcess?.verifiedProjectIds?.add(projectId);
       return { ...auth, projectId: projectId as Id<"projects"> };
     } catch {
       return { ok: false, status: 403, error: "Project not found or access denied" };
@@ -254,6 +413,7 @@ export async function authorizeAgentProjectAccess(
         projectId: projectId as Id<"projects">,
         serviceSecret: auth.serviceSecret,
       });
+      inProcess?.verifiedProjectIds?.add(projectId);
       return { ...auth, projectId: projectId as Id<"projects"> };
     } catch {
       return { ok: false, status: 403, error: "Project not found or access denied" };
@@ -266,7 +426,8 @@ export async function authorizeAgentProjectAccess(
 
   client.setAuth(auth.bearerToken);
   try {
-    await client.query(api.projects.loadCanvas, { projectId: projectId as Id<"projects"> });
+    await assertOwnerProjectAccessWithFallback(client, projectId as Id<"projects">);
+    inProcess?.verifiedProjectIds?.add(projectId);
     return { ...auth, projectId: projectId as Id<"projects"> };
   } catch {
     return { ok: false, status: 403, error: "Project not found or access denied" };

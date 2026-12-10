@@ -24,6 +24,10 @@ export type AgentRunRecord = RunRecord;
 export type AgentRunPatch = RunPatch;
 export type AgentRunStore = RunStore;
 export type AgentRunProgress = RunProgress;
+export type AgentRunContext = {
+  runId: string;
+  store: AgentRunStore;
+};
 export const createConvexAgentRunStore = createConvexRunStore;
 export const createMemoryAgentRunStore = createMemoryRunStore;
 export const agentRunStoreFor = runStoreFor;
@@ -60,7 +64,7 @@ export async function executeAgentRun(args: {
   runId: string;
   projectId?: string;
   kind: AgentRunKind;
-  execute: (progress: AgentRunProgress) => Promise<AgentGenerationOutcome>;
+  execute: (progress: AgentRunProgress, context: AgentRunContext) => Promise<AgentGenerationOutcome>;
 }): Promise<AgentRunStatus> {
   const { store, runId, kind } = args;
   const progress: AgentRunProgress = async (step, detail) => {
@@ -74,7 +78,15 @@ export async function executeAgentRun(args: {
   try {
     await store.update(runId, { status: "running", step: "running" });
     // Every model call in this run is tagged with its runId.
-    const outcome = await withModelTelemetryContext({ runId, projectId: args.projectId }, () => args.execute(progress));
+    const outcome = await withModelTelemetryContext(
+      { runId, projectId: args.projectId },
+      () => args.execute(progress, { runId, store }),
+    );
+    // When the executor drove `executePipeline` directly against this run row,
+    // progress and terminal status/result have already been persisted once.
+    if (outcome.persistedRunId === runId) {
+      return outcome.persistedStatus ?? statusForOutcome(kind, outcome).status;
+    }
     const { status, missingScreenIds } = statusForOutcome(kind, outcome);
     if (status === "running") {
       await store.update(runId, {
@@ -117,10 +129,16 @@ export async function startAgentRun(args: {
   projectId: string;
   kind: AgentRunKind;
   input: Record<string, unknown>;
-  execute: (progress: AgentRunProgress) => Promise<AgentGenerationOutcome>;
+  stepKeys?: string[];
+  execute: (progress: AgentRunProgress, context: AgentRunContext) => Promise<AgentGenerationOutcome>;
   schedule: (task: () => Promise<void>) => void;
 }): Promise<{ runId: string; status: "queued" }> {
-  const runId = await args.store.create({ projectId: args.projectId, kind: args.kind, input: args.input });
+  const runId = await args.store.create({
+    projectId: args.projectId,
+    kind: args.kind,
+    input: args.input,
+    ...(args.stepKeys ? { stepKeys: args.stepKeys } : {}),
+  });
   args.schedule(async () => {
     await executeAgentRun({ store: args.store, runId, projectId: args.projectId, kind: args.kind, execute: args.execute });
   });

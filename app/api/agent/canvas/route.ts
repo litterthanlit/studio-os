@@ -154,7 +154,7 @@ export async function POST(req: NextRequest) {
         ? normalizeRemoteCanvasState(doc.state)
         : normalizeRemoteCanvasState(null);
 
-      await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
+      await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc).catch(() => undefined);
 
       // Taste + tokens: request body, else the project's stored design state, else defaults.
       return NextResponse.json({
@@ -190,7 +190,7 @@ export async function POST(req: NextRequest) {
       if (!result) {
         return NextResponse.json({ error: "Node not found" }, { status: 404 });
       }
-      await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
+      await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc).catch(() => undefined);
       return NextResponse.json({
         projectId,
         revision: doc?.revision ?? null,
@@ -221,7 +221,7 @@ export async function POST(req: NextRequest) {
       if (!item) {
         return NextResponse.json({ error: "Code item not found" }, { status: 404 });
       }
-      await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
+      await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc).catch(() => undefined);
       return NextResponse.json({
         projectId,
         revision: doc?.revision ?? null,
@@ -434,7 +434,7 @@ export async function POST(req: NextRequest) {
       ]);
       const revision = doc?.revision ?? null;
       // The revision returned here is always a valid sinceRevision for the next call.
-      await rememberRevision(convexAuth, auth.projectId!, revision);
+      await rememberRevision(convexAuth, auth.projectId!, revision, doc);
       if (revision === null || revision <= sinceRevision) {
         return NextResponse.json({ projectId, revision, sinceRevision, baseRevision: sinceRevision, exact: true, changes: [], text: "No design changes." });
       }
@@ -491,7 +491,7 @@ export async function POST(req: NextRequest) {
         : normalizeRemoteCanvasState(null);
       const canvasSummary = buildCanvasSummary(canvasState);
       const directionsResult = getCanvasDirections(canvasState, { status, kind });
-      await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
+      await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc).catch(() => undefined);
       return NextResponse.json({
         projectId,
         revision: doc?.revision ?? null,

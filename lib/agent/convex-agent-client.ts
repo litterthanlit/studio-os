@@ -1,6 +1,7 @@
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { assertOwnerProjectAccessWithFallback } from "@/lib/agent/agent-api-auth";
 import { getConvexClient } from "@/lib/convex/server";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import type { DesignNode } from "@/lib/canvas/design-node";
@@ -63,23 +64,27 @@ export async function agentLoadCanvas(
   if (!client) throw new Error("Convex is not configured");
 
   try {
+    let doc;
     if (usesOwnerScopedAgentAuth(auth)) {
-      return withDecodedCanvasState(await client.query(api.projects.loadCanvasForUserAgent, {
+      doc = withDecodedCanvasState(await client.query(api.projects.loadCanvasForUserAgent, {
         projectId,
         actingUserId: auth.actingUserId as Id<"users">,
         serviceSecret: auth.serviceSecret!,
       }));
-    }
-    if (auth.serviceSecret) {
-      return withDecodedCanvasState(await client.query(api.projects.loadCanvasForAgent, {
+    } else if (auth.serviceSecret) {
+      doc = withDecodedCanvasState(await client.query(api.projects.loadCanvasForAgent, {
         projectId,
         serviceSecret: auth.serviceSecret,
       }));
-    }
-    if (!auth.bearerToken) {
+    } else if (!auth.bearerToken) {
       throw new Error("Bearer token or service secret required");
+    } else {
+      doc = withDecodedCanvasState(await client.query(api.projects.loadCanvas, { projectId }));
     }
-    return withDecodedCanvasState(await client.query(api.projects.loadCanvas, { projectId }));
+    if (doc && typeof doc.revision === "number" && hasCanvasRevisionSnapshot(doc, doc.revision)) {
+      markRevisionRecorded(projectId, doc.revision);
+    }
+    return doc;
   } finally {
     client.clearAuth();
   }
@@ -163,16 +168,106 @@ export async function agentEnsureCanvasSnapshot(
   }
 }
 
+export type CanvasSnapshotMetadata = {
+  revision?: number | null;
+  lastSnapshotRevision?: number | null;
+  snapshotRevisions?: number[] | null;
+};
+
+const MAX_RECORDED_REVISIONS = 2000;
+const recordedRevisions = new Map<string, true>();
+const inFlightRememberRevisions = new Map<string, Promise<boolean>>();
+
+function revisionCacheKey(projectId: Id<"projects"> | string, revision: number): string {
+  return `${String(projectId)}:${revision}`;
+}
+
+function markRevisionRecorded(projectId: Id<"projects"> | string, revision: number): void {
+  const key = revisionCacheKey(projectId, revision);
+  if (recordedRevisions.has(key)) return;
+  if (recordedRevisions.size >= MAX_RECORDED_REVISIONS) {
+    const oldestKey = recordedRevisions.keys().next().value;
+    if (oldestKey !== undefined) {
+      recordedRevisions.delete(oldestKey);
+    }
+  }
+  recordedRevisions.set(key, true);
+}
+
+/**
+ * Returns true when `canvasDocuments` metadata already proves a snapshot exists
+ * for `revision` (e.g. revision 1, every agent write, or every periodic user snapshot).
+ */
+export function hasCanvasRevisionSnapshot(
+  doc: CanvasSnapshotMetadata | null | undefined,
+  revision: number,
+): boolean {
+  if (!doc || typeof revision !== "number") return false;
+  if (doc.lastSnapshotRevision === revision) return true;
+  if (Array.isArray(doc.snapshotRevisions) && doc.snapshotRevisions.includes(revision)) {
+    return true;
+  }
+  return false;
+}
+
+/** Clears the in-process remembered-revision cache (for unit proofs). */
+export function resetRememberedRevisionsForTesting(): void {
+  recordedRevisions.clear();
+  inFlightRememberRevisions.clear();
+}
+
 export async function rememberRevision(
   convexAuth: AgentConvexAuth,
   projectId: Id<"projects">,
   revision: number | null | undefined,
+  knownDoc?: CanvasSnapshotMetadata | null,
+  ensureSnapshot: typeof agentEnsureCanvasSnapshot = agentEnsureCanvasSnapshot,
 ): Promise<void> {
   if (typeof revision !== "number") return;
+
+  if (hasCanvasRevisionSnapshot(knownDoc, revision)) {
+    markRevisionRecorded(projectId, revision);
+    return;
+  }
+
+  const key = revisionCacheKey(projectId, revision);
+  if (recordedRevisions.has(key)) return;
+
+  const existingInFlight = inFlightRememberRevisions.get(key);
+  if (existingInFlight) {
+    const succeeded = await existingInFlight;
+    if (succeeded || recordedRevisions.has(key)) {
+      return;
+    }
+    const retryInFlight = inFlightRememberRevisions.get(key);
+    if (retryInFlight) {
+      const retrySucceeded = await retryInFlight;
+      if (retrySucceeded || recordedRevisions.has(key)) {
+        return;
+      }
+    }
+  }
+
+  const run = (async (): Promise<boolean> => {
+    try {
+      const result = await ensureSnapshot(convexAuth, projectId, revision);
+      if (result.revision === revision) {
+        markRevisionRecorded(projectId, revision);
+      }
+      return true;
+    } catch (error) {
+      console.warn("[agent-canvas] could not store a snapshot for the served revision", error);
+      return false;
+    }
+  })();
+
+  inFlightRememberRevisions.set(key, run);
   try {
-    await agentEnsureCanvasSnapshot(convexAuth, projectId, revision);
-  } catch (error) {
-    console.warn("[agent-canvas] could not store a snapshot for the served revision", error);
+    await run;
+  } finally {
+    if (inFlightRememberRevisions.get(key) === run) {
+      inFlightRememberRevisions.delete(key);
+    }
   }
 }
 
@@ -191,8 +286,9 @@ export async function agentSaveCanvas(
   if (!client) throw new Error("Convex is not configured");
 
   try {
+    let saved;
     if (usesOwnerScopedAgentAuth(auth)) {
-      return await client.mutation(api.projects.saveCanvasForUserAgent, {
+      saved = await client.mutation(api.projects.saveCanvasForUserAgent, {
         projectId: args.projectId,
         actingUserId: auth.actingUserId as Id<"users">,
         state: encodeStoredCanvasState(args.state),
@@ -200,26 +296,30 @@ export async function agentSaveCanvas(
         schemaVersion: args.schemaVersion,
         serviceSecret: auth.serviceSecret!,
       });
-    }
-    if (auth.serviceSecret) {
-      return await client.mutation(api.projects.saveCanvasForAgent, {
+    } else if (auth.serviceSecret) {
+      saved = await client.mutation(api.projects.saveCanvasForAgent, {
         projectId: args.projectId,
         state: encodeStoredCanvasState(args.state),
         expectedRevision: args.expectedRevision,
         schemaVersion: args.schemaVersion,
         serviceSecret: auth.serviceSecret,
       });
-    }
-    if (!auth.bearerToken) {
+    } else if (!auth.bearerToken) {
       throw new Error("Bearer token or service secret required");
+    } else {
+      saved = await client.mutation(api.projects.saveCanvas, {
+        projectId: args.projectId,
+        state: encodeStoredCanvasState(args.state),
+        expectedRevision: args.expectedRevision,
+        schemaVersion: args.schemaVersion,
+        writer: "agent",
+      });
     }
-    return await client.mutation(api.projects.saveCanvas, {
-      projectId: args.projectId,
-      state: encodeStoredCanvasState(args.state),
-      expectedRevision: args.expectedRevision,
-      schemaVersion: args.schemaVersion,
-      writer: "agent",
-    });
+    // Agent writes always insert a snapshot in persistCanvasState when !unchanged.
+    if (!saved.unchanged && typeof saved.revision === "number") {
+      markRevisionRecorded(args.projectId, saved.revision);
+    }
+    return saved;
   } finally {
     client.clearAuth();
   }
@@ -251,7 +351,7 @@ export async function agentAssertProjectAccess(
     if (!auth.bearerToken) {
       throw new Error("Bearer token or service secret required");
     }
-    await client.query(api.projects.loadCanvas, { projectId });
+    await assertOwnerProjectAccessWithFallback(client, projectId);
   } finally {
     client.clearAuth();
   }

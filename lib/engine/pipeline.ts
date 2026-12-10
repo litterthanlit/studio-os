@@ -287,6 +287,8 @@ export type PipelineOutcome = {
   errorKind: string | null;
   /** Steps executed in this invocation (resumed runs skip completed ones). */
   executed: EngineStepKey[];
+  /** False only when persisting the terminal/continuation status update failed. */
+  persisted?: boolean;
 };
 
 /**
@@ -327,7 +329,10 @@ export async function executePipeline(args: {
   const telemetryRunId = currentModelTelemetryContext().runId ?? runId;
   return withModelTelemetryContext({ runId: telemetryRunId, projectId: input.projectId }, async () => {
     try {
-      await store.update(runId, { status: "running", step: existing?.steps?.some((s) => s.status === "done") ? "resumed" : "running" });
+      const isResuming = Boolean(existing?.steps?.some((s) => s.status === "done"));
+      if (isResuming || existing?.status !== "running") {
+        await store.update(runId, { status: "running", step: isResuming ? "resumed" : "running" });
+      }
       for (const step of STEPS) {
         if ((checkpoints as Record<string, unknown>)[step.key] !== undefined) continue;
         await store.update(runId, { stepKey: step.key, stepStatus: "running" });
@@ -372,7 +377,14 @@ export async function executePipeline(args: {
         generated.kind === "screen-set"
           ? screenSetRunStatus(generated.result.plan, generated.result.screens)
           : { status: "complete" as const, missingScreenIds: [] as string[] };
-      const error = status === "partial" ? `Missing screens: ${missingScreenIds.join(", ")}` : undefined;
+      const error =
+        status === "partial"
+          ? `Missing screens: ${missingScreenIds.join(", ")}`
+          : status === "failed"
+            ? missingScreenIds.length > 0
+              ? `No screens generated (missing: ${missingScreenIds.join(", ")})`
+              : "Generation failed"
+            : undefined;
       for (const [index, ref] of (generated.kind === "screen"
         ? generated.result.variants.map((variant) => variant.id)
         : generated.result.screens.map((screen) => screen.id)
@@ -380,7 +392,7 @@ export async function executePipeline(args: {
         await store.update(runId, { output: { kind: generated.kind === "screen" ? "tree" : "screen", ref, data: { index } } }).catch(() => undefined);
       }
       await store.update(runId, { status, step: status, result, missingScreenIds, ...(error ? { error } : {}) });
-      return { status, result, error: error ?? null, failedStep: null, errorKind: null, executed };
+      return { status, result, error: error ?? null, failedStep: null, errorKind: null, executed, persisted: true };
     } catch (thrown) {
       let error: unknown = thrown;
       if (thrown instanceof ContinueRunError && continueRun && lastProgress) {
@@ -398,14 +410,14 @@ export async function executePipeline(args: {
           });
           saved = true;
           await continueRun(token);
-          return { status: "running", result: null, error: null, failedStep: null, errorKind: null, executed };
+          return { status: "running", result: null, error: null, failedStep: null, errorKind: null, executed, persisted: true };
         } catch (handoff) {
           const reason = handoff instanceof Error ? handoff.message : String(handoff);
           if (saved) {
             // The token is saved: the editor following the run continues it (e.g. Vercel's
             // 508 on deep self-invocation chains). It is not a failure yet.
             await store.update(runId, { step: "continuation-waiting", detail: reason.split("\n")[0]!.slice(0, 200) }).catch(() => undefined);
-            return { status: "running", result: null, error: null, failedStep: null, errorKind: null, executed };
+            return { status: "running", result: null, error: null, failedStep: null, errorKind: null, executed, persisted: true };
           }
           error = Object.assign(new Error(`Could not save progress for the next invocation (${reason}); resume the run to continue`), { failedStep: stepKey });
           await store.update(runId, { stepKey, stepStatus: "failed", error: (error as Error).message }).catch(() => undefined);
@@ -426,15 +438,28 @@ export async function executePipeline(args: {
       ) {
         failureResult.v6Debug = error.debug;
       }
-      await store
-        .update(runId, {
+      let persisted = true;
+      try {
+        await store.update(runId, {
           status: "failed",
           step: "failed",
           error: message,
           result: failureResult,
-        })
-        .catch(() => undefined);
-      return { status: "failed", result: null, error: message, failedStep, errorKind, executed };
+        });
+      } catch {
+        // Retry without `result` so oversized debug payloads or transient write errors
+        // never strand a unified run in `status: "running"`.
+        try {
+          await store.update(runId, {
+            status: "failed",
+            step: "failed",
+            error: message,
+          });
+        } catch {
+          persisted = false;
+        }
+      }
+      return { status: "failed", result: null, error: message, failedStep, errorKind, executed, persisted };
     } finally {
       await flushModelTelemetry();
     }

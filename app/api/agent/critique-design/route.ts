@@ -313,7 +313,7 @@ export async function POST(req: NextRequest) {
 
     const { renderedPngDataUrl, ...rest } = critiqueResult;
 
-    await rememberRevision(convexAuth, auth.projectId!, doc?.revision).catch(() => undefined);
+    await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc).catch(() => undefined);
 
     return NextResponse.json({
       projectId,

@@ -113,7 +113,7 @@ export async function POST(req: NextRequest) {
 
     const summary = buildCanvasSummary(canvasState);
 
-    await rememberRevision(convexAuth, auth.projectId!, doc?.revision);
+    await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc);
 
     const brief = buildAgentDesignBrief({
       tasteProfile: effectiveState.effectiveTaste,

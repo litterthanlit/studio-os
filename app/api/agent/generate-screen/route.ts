@@ -6,6 +6,7 @@ import {
   authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import { executeAgentGenerateScreen } from "@/lib/agent/agent-generation";
+import { ENGINE_STEPS } from "@/lib/engine/types";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
@@ -75,7 +76,7 @@ export async function POST(req: NextRequest) {
   }
 
   const convexAuth = agentConvexAuthFromResult(auth);
-  const { async: runAsync, ...runInput } = guarded.body;
+  const runAsync = guarded.body.async === true;
 
   if (runAsync) {
     try {
@@ -84,22 +85,27 @@ export async function POST(req: NextRequest) {
         store,
         projectId: auth.projectId!,
         kind: "screen",
+        stepKeys: [...ENGINE_STEPS],
         // Compact run input (taste/tokens are resolved at execution; only record whether they were passed).
         input: JSON.parse(JSON.stringify({
           prompt: prompt.trim().slice(0, 2000),
-          breakpoint: runInput.breakpoint,
-          fidelityMode: runInput.fidelityMode,
-          tasteProfilePassed: Boolean(runInput.tasteProfile),
-          designTokensPassed: Boolean(runInput.designTokens),
+          breakpoint: guarded.body.breakpoint,
+          fidelityMode: guarded.body.fidelityMode,
+          tasteProfilePassed: Boolean(guarded.body.tasteProfile),
+          designTokensPassed: Boolean(guarded.body.designTokens),
         })),
         schedule: (task) => after(task),
-        execute: (progress) =>
+        execute: (_progress, { runId }) =>
           executeAgentGenerateScreen({
-            ...runInput,
             auth: convexAuth,
             projectId: auth.projectId!,
             prompt,
-            onProgress: progress,
+            breakpoint: guarded.body.breakpoint,
+            name: guarded.body.name,
+            fidelityMode: guarded.body.fidelityMode,
+            tasteProfile: guarded.body.tasteProfile,
+            designTokens: guarded.body.designTokens,
+            existingRun: { runId, store },
           }),
       });
       return NextResponse.json({ ...started, pollWith: "get_run" }, { status: 202 });

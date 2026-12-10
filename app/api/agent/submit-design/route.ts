@@ -344,9 +344,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Request cancelled" }, { status: 499 });
     }
     const conflict = isConvexErrorCode(error, "CANVAS_REVISION_CONFLICT");
+    const tooLarge = !conflict && isConvexErrorCode(error, "CANVAS_TOO_LARGE");
     const message =
-      (conflict ? "CANVAS_REVISION_CONFLICT" : getConvexErrorCode(error)) ??
+      (conflict
+        ? "CANVAS_REVISION_CONFLICT"
+        : tooLarge
+          ? "CANVAS_TOO_LARGE"
+          : getConvexErrorCode(error)) ??
       (error instanceof Error ? error.message : "Failed to submit design");
-    return NextResponse.json({ error: message }, { status: conflict ? 409 : 502 });
+    return NextResponse.json(
+      { error: message },
+      { status: conflict ? 409 : tooLarge ? 413 : 502 },
+    );
   }
 }

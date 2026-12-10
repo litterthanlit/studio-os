@@ -147,8 +147,13 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
       if (!item.captureSourceTreeHash || prevHash !== item.captureSourceTreeHash || prevHash === nextHash) {
         continue;
       }
+      const nextHeight =
+        typeof next.height === "number" && Number.isFinite(next.height) && next.height > 0
+          ? next.height
+          : item.height;
       const updated = {
         ...(withUpdatedTree(item, nextTree) as ArtboardItem),
+        height: nextHeight,
         captureSourceRoute: key,
         captureSourceTreeHash: nextHash,
       };
@@ -406,7 +411,7 @@ export async function resolveResyncTarget(
               installationId: matched.installationId,
               fullName: matched.fullName,
               id: matched.id,
-              defaultBranch: matched.defaultBranch ?? repo.defaultBranch,
+              defaultBranch: repo.defaultBranch || matched.defaultBranch,
             },
           };
         }
@@ -419,6 +424,7 @@ export async function resolveResyncTarget(
   return {
     kind: "public",
     fullName: repo.fullName,
+    ...(repo.defaultBranch ? { branch: repo.defaultBranch } : {}),
     githubConnected: opts.github?.connected ?? false,
     githubConfigured: opts.github?.configured ?? false,
   };

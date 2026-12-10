@@ -453,8 +453,13 @@ const checks: Array<[string, () => void]> = [
         const body = src.slice(start, end === -1 ? undefined : end);
         const oauthBranch = body.indexOf("isAgentOAuthAccessToken(token)");
         const jwtFallthrough = body.indexOf("authorizeConvexJwt(token)");
+        const devBypassBranch = body.indexOf("isDevAuthBypassEnabled()");
         assert.ok(oauthBranch >= 0, `${fn} must branch on isAgentOAuthAccessToken`);
         assert.ok(jwtFallthrough > oauthBranch, `${fn} must check sos_oat_ before authorizeConvexJwt`);
+        assert.ok(
+          devBypassBranch > jwtFallthrough,
+          `${fn} must check authorizeConvexJwt before isDevAuthBypassEnabled`,
+        );
       }
       assert.match(src, /api\.oauth\.resolveAccessToken/);
     },

@@ -231,6 +231,8 @@ export async function POST(req: NextRequest) {
           name: item.name,
           language: item.language,
           content: item.content,
+          ...(item.viewMode ? { viewMode: item.viewMode } : {}),
+          ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
           x: item.x,
           y: item.y,
           width: item.width,

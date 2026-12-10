@@ -17,7 +17,7 @@ import { connect, doctor, uninstall } from "../packages/connect/src/commands";
 import { mergeJsonServer, removeJsonServer } from "../packages/connect/src/files";
 import { statePath } from "../packages/connect/src/state";
 import type { ConnectEnv } from "../packages/connect/src/types";
-import { normalizeApiUrl } from "../packages/connect/src/verify-server";
+import { normalizeApiUrl, parseMcpResponseText } from "../packages/connect/src/verify-server";
 import {
   GEMINI_EXTENSION_SOURCE_PATH,
   buildAntigravityMcpConfig,
@@ -150,10 +150,16 @@ async function startMockServer(): Promise<MockServerControl> {
                   id: parsed.id ?? 2,
                   result: {
                     tools: [
-                      { name: "get_design_brief" },
+                      {
+                        name: "get_design_brief",
+                        description: "Returns design brief metadata: palette, fonts, and references",
+                      },
                       { name: "submit_design" },
                       { name: "get_canvas" },
-                      { name: "get_render" },
+                      {
+                        name: "get_render",
+                        description: "Renders PNG image (data:image/png;base64,...) for inspection",
+                      },
                       { name: "check_taste" },
                     ],
                   },
@@ -934,13 +940,98 @@ async function runTests(mock: MockServerControl) {
       mcpServers: { "studio-os": { serverUrl: `${mock.apiUrl}/api/mcp` } },
     });
   }
+
+  // 14. Bug #30 — parseMcpResponseText handles JSON containing "data:" / "data:image/..." AND multi-line/multi-event SSE
+  {
+    const jsonWithDataUri = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      result: {
+        tools: [
+          {
+            name: "get_render",
+            description: "Returns inline preview data:image/png;base64,iVBORw0KGgo= and metadata: ok",
+          },
+        ],
+      },
+    });
+    const parsedNoCt = parseMcpResponseText(jsonWithDataUri);
+    assert.equal(parsedNoCt?.result?.tools?.[0]?.name, "get_render", "JSON containing data: parses without Content-Type");
+
+    const parsedJsonCt = parseMcpResponseText(jsonWithDataUri, "application/json; charset=utf-8");
+    assert.equal(parsedJsonCt?.result?.tools?.[0]?.name, "get_render", "JSON containing data: parses with application/json");
+
+    // Single-line SSE whose JSON payload ALSO contains "data:"
+    const sseWithDataUri = `event: message\ndata: ${jsonWithDataUri}\n\n`;
+    const parsedSse = parseMcpResponseText(sseWithDataUri, "text/event-stream; charset=utf-8");
+    assert.equal(parsedSse?.result?.tools?.[0]?.name, "get_render", "SSE containing data: inside JSON parses cleanly");
+
+    // Multi-line SSE event (pretty-printed JSON across multiple data: lines)
+    const multiLineSse = [
+      "event: message",
+      "data: {",
+      'data:   "jsonrpc": "2.0",',
+      'data:   "id": 2,',
+      'data:   "result": { "tools": [{ "name": "multi_line_tool" }] }',
+      "data: }",
+      "",
+      "",
+    ].join("\n");
+    const parsedMultiLine = parseMcpResponseText(multiLineSse, "text/event-stream");
+    assert.equal(
+      parsedMultiLine?.result?.tools?.[0]?.name,
+      "multi_line_tool",
+      "multi-line SSE event joins data: lines cleanly",
+    );
+
+    // Multi-event SSE with intermediate notification + final payload + trailing [DONE]
+    const multiEventSse = [
+      "event: message",
+      'data: {"jsonrpc":"2.0","method":"notifications/progress"}',
+      "",
+      "event: message",
+      'data: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"final_tool"}]}}',
+      "",
+      "data: [DONE]",
+      "",
+    ].join("\n");
+    const parsedMultiEvent = parseMcpResponseText(multiEventSse, "text/event-stream");
+    assert.equal(
+      parsedMultiEvent?.result?.tools?.[0]?.name,
+      "final_tool",
+      "multi-event SSE skips [DONE] and returns last JSON-RPC payload",
+    );
+
+    // Multi-event SSE where a trailing notification arrives AFTER the JSON-RPC response
+    const trailingNotifSse = [
+      "event: message",
+      'data: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"response_before_notif"}]}}',
+      "",
+      "event: message",
+      'data: {"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"done"}}',
+      "",
+    ].join("\n");
+    const parsedTrailingNotif = parseMcpResponseText(trailingNotifSse, "text/event-stream");
+    assert.equal(
+      parsedTrailingNotif?.result?.tools?.[0]?.name,
+      "response_before_notif",
+      "multi-event SSE prioritizes JSON-RPC result/error over trailing notifications",
+    );
+
+    // UTF-8 BOM-prefixed JSON payload parses cleanly
+    const parsedBomJson = parseMcpResponseText(`\uFEFF${jsonWithDataUri}`, "application/json");
+    assert.equal(parsedBomJson?.result?.tools?.[0]?.name, "get_render", "UTF-8 BOM JSON parses cleanly");
+
+    // Invalid JSON with explicit application/json returns null (does not misparse arbitrary text as SSE)
+    assert.equal(parseMcpResponseText("data: {\"result\":{}}", "application/json"), null);
+  }
 }
 
 async function main() {
   const mock = await startMockServer();
   try {
     await runTests(mock);
-    console.log("[proof:studio-connect] ok (13/13 groups passed)");
+    console.log("[proof:studio-connect] ok (14/14 groups passed)");
   } finally {
     await mock.close();
     for (const dir of tempRoots) {

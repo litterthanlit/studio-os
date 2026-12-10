@@ -59,11 +59,35 @@ export function mergeRepoVariables(current: DesignVariableStore | undefined, nex
         ? { ...variable, repoValues }
         : variable;
     }
-    const values = { ...variable.values };
-    for (const [mode, value] of Object.entries(repo.values)) {
-      if (mode in values && values[mode] === variable.repoValues[mode]) values[mode] = value;
-    }
     const repoValues = forModes(repo.values);
+    const prevRepoValues = variable.repoValues;
+    const prevRepoValueList = Object.values(prevRepoValues);
+    const prevFallback = prevRepoValues[next.activeModeId] ?? prevRepoValueList[0];
+    const values = { ...variable.values };
+    for (const [mode, value] of Object.entries(repoValues)) {
+      if (mode in prevRepoValues) {
+        if (!(mode in values) || values[mode] === prevRepoValues[mode]) values[mode] = value;
+      } else if (!(mode in values) || (prevFallback !== undefined && values[mode] === prevFallback)) {
+        // Mode was absent from `repoValues` (it held the stand-in fallback value copied from the repo):
+        // update it when real repo tokens arrive, while keeping any custom designer override
+        // (including overrides that intentionally match another mode's value).
+        values[mode] = value;
+      }
+    }
+    // Keep unedited stand-in values for canvas modes the repo still lacks in sync with the fallback
+    // so a later Re-sync that introduces that mode still recognizes them as stand-ins.
+    const nextFallback =
+      repoValues[next.activeModeId] ??
+      Object.values(repoValues)[0] ??
+      repo.values[next.activeModeId] ??
+      Object.values(repo.values)[0];
+    if (prevFallback !== undefined && nextFallback !== undefined && prevFallback !== nextFallback) {
+      for (const mode of modeIds) {
+        if (!(mode in repoValues) && !(mode in prevRepoValues) && values[mode] === prevFallback) {
+          values[mode] = nextFallback;
+        }
+      }
+    }
     if (sameValues(variable.values, values) && sameValues(variable.repoValues, repoValues)) return variable;
     return { ...variable, values, repoValues };
   });
@@ -77,11 +101,17 @@ export function mergeRepoVariables(current: DesignVariableStore | undefined, nex
   for (const repo of next.variables) {
     if (!wasInRepo || variables.length >= MAX_DESIGN_VARIABLES) break;
     if (have.has(repo.id) || have.has(repo.name.toLowerCase()) || have.has(repo.cssVar) || wasInRepo.has(repo.id)) continue;
-    const values = forModes(repo.values, repo.values[next.activeModeId] ?? Object.values(repo.values)[0]);
+    const newRepoValues = forModes(repo.values);
+    const newFallback =
+      newRepoValues[next.activeModeId] ??
+      Object.values(newRepoValues)[0] ??
+      repo.values[next.activeModeId] ??
+      Object.values(repo.values)[0];
+    const values = forModes(repo.values, newFallback);
     if (Object.keys(values).length === 0) continue;
     // The baseline is what the repo said, so only its own modes: a canvas mode the repo lacks
     // got a stand-in value, and the next Re-sync must not take that for a designer edit.
-    variables.push({ ...repo, values, repoValues: forModes(repo.values) });
+    variables.push({ ...repo, values, repoValues: newRepoValues });
   }
   return { ...current, variables, repoVariableIds: next.variables.map((variable) => variable.id) };
 }

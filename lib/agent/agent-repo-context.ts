@@ -225,7 +225,7 @@ export async function resolveReadOnlyRepoTokenForProject(input: {
   if (getGithubAuthMode() === "none") {
     throw new Error("GITHUB_APP_NOT_CONFIGURED");
   }
-  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
   const client = getConvexClient();
   if (!serviceSecret || !client || !input.ownerId) {
     throw new Error("GITHUB_INSTALLATION_UNAVAILABLE");

@@ -8,10 +8,12 @@ import { guardRequest } from "@/lib/security/api-guard";
 const RUN_ID = /^[A-Za-z0-9_-]{6,64}$/;
 const RUN_TIMEOUT_MS = 310_000;
 const RUN_TIMEOUT_ERROR = "Run timed out after 300s";
+const MAX_RUN_POLL_BODY_BYTES = 8 * 1024;
 
 /**
  * GET|POST /api/agent/runs/:id — poll an async agent run (MCP `get_run`).
- * Access is enforced by the run store (project owner / agent token scope).
+ * Access is enforced by the run store (project owner / agent token scope)
+ * and any caller-supplied or token-bound project scope.
  */
 async function handle(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const auth = await authorizeAgentRequest(req);
@@ -35,12 +37,71 @@ async function handle(req: NextRequest, context: { params: Promise<{ id: string 
     return NextResponse.json({ error: "Invalid run id" }, { status: 400 });
   }
 
+  const rawQueryProjectIds = req.nextUrl.searchParams.getAll("projectId");
+  const normalizedQueryProjectIds = new Set<string>();
+  for (const raw of rawQueryProjectIds) {
+    const trimmed = raw.trim();
+    if (trimmed.length > 0) {
+      normalizedQueryProjectIds.add(trimmed);
+    }
+  }
+  if (normalizedQueryProjectIds.size > 1) {
+    return NextResponse.json({ error: "Conflicting projectId parameters" }, { status: 400 });
+  }
+  const queryProjectId = [...normalizedQueryProjectIds][0] ?? null;
+
+  let bodyProjectId: string | null = null;
+  if (req.method === "POST") {
+    let rawBody = "";
+    try {
+      rawBody = await req.text();
+    } catch {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    if (new TextEncoder().encode(rawBody).length > MAX_RUN_POLL_BODY_BYTES) {
+      return NextResponse.json({ error: "Request body too large" }, { status: 413 });
+    }
+    if (rawBody.trim().length > 0) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawBody);
+      } catch {
+        return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+      }
+      if (parsed !== null) {
+        if (typeof parsed !== "object" || Array.isArray(parsed)) {
+          return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+        }
+        const raw = (parsed as Record<string, unknown>).projectId;
+        if (typeof raw === "string") {
+          const trimmed = raw.trim();
+          if (trimmed.length > 0) {
+            bodyProjectId = trimmed;
+          }
+        } else if (raw !== undefined && raw !== null) {
+          return NextResponse.json({ error: "Invalid projectId" }, { status: 400 });
+        }
+      }
+    }
+  }
+
+  if (queryProjectId && bodyProjectId && queryProjectId !== bodyProjectId) {
+    return NextResponse.json({ error: "Conflicting projectId parameters" }, { status: 400 });
+  }
+  const requestedProjectId = queryProjectId ?? bodyProjectId;
+  if (auth.boundProjectId && requestedProjectId && auth.boundProjectId !== requestedProjectId) {
+    return NextResponse.json({ error: "Token is scoped to a different project" }, { status: 403 });
+  }
+
   try {
     const store = agentRunStoreFor(agentConvexAuthFromResult(auth));
     const run = await store.get(id);
     if (!run) return NextResponse.json({ error: "Run not found" }, { status: 404 });
     if (auth.boundProjectId && auth.boundProjectId !== run.projectId) {
       return NextResponse.json({ error: "Token is scoped to a different project" }, { status: 403 });
+    }
+    if (requestedProjectId && requestedProjectId !== run.projectId) {
+      return NextResponse.json({ error: "Run belongs to a different project" }, { status: 403 });
     }
     const staleCutoff = Date.now() - RUN_TIMEOUT_MS;
     if ((run.status === "running" || run.status === "queued") && run.updatedAt < staleCutoff) {

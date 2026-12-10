@@ -1931,7 +1931,7 @@ export async function listUserGithubInstallationsFromConvex(
     }
   }
 
-  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+  const serviceSecret = readEnv("CONVEX_INTERNAL_API_SECRET");
   if (userId && serviceSecret) {
     const rows = await client.query(api.githubRepos.listInstallationsForServer, {
       serviceSecret,

@@ -242,7 +242,7 @@ export async function GET(req: NextRequest) {
     return respondWithStatus(origin, verified.returnTo, "cancelled", isPopup);
   }
 
-  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
   const client = getConvexClient();
   const config = getGithubAppConfig();
   if (!serviceSecret || !client || !config) {

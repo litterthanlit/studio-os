@@ -453,12 +453,22 @@ export function registerStudioOsMcpTools(
         "Poll an async generation run from generate_screen / generate_screen_set. status: queued | running | complete | partial | failed. progress lists steps; result holds the artboard ids and summary when done.",
       inputSchema: {
         runId: z.string(),
+        projectId: z.string().optional(),
       },
     },
     async (args, extra) =>
-      withContext(extra, (context) =>
-        callStudioApi(context, `/api/agent/runs/${encodeURIComponent(args.runId)}`, {}),
-      ),
+      withContext(extra, (context) => {
+        const scopedProjectId =
+          args.projectId?.trim() || context.defaultProjectId?.trim() || "";
+        const query = scopedProjectId
+          ? `?projectId=${encodeURIComponent(scopedProjectId)}`
+          : "";
+        return callStudioApi(
+          context,
+          `/api/agent/runs/${encodeURIComponent(args.runId)}${query}`,
+          scopedProjectId ? { projectId: scopedProjectId } : {},
+        );
+      }),
   );
 
   server.registerTool(
@@ -795,7 +805,8 @@ export function registerStudioOsMcpTools(
   server.registerTool(
     "get_code",
     {
-      description: "Read one code/spec canvas item (name, language, content) without loading the full canvas.",
+      description:
+        "Read one code/spec or live preview canvas item (name, language, content, viewMode, previewUrl, bounds) without loading the full canvas.",
       inputSchema: {
         projectId: z.string().optional(),
         itemId: z.string(),

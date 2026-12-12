@@ -253,6 +253,59 @@ function updateNodeInTree<T extends TreeNode>(
   return { ...node, children: updatedChildren } as T;
 }
 
+/**
+ * Apply all patches bottom-up so a selected parent keeps its edited descendants.
+ * Clone only changed paths. Geometry commands write base coordinates across a
+ * site, while inspector edits target one item at the active breakpoint.
+ */
+function updateItemStyles(
+  state: CanvasReducerState,
+  matches: (item: CanvasItem) => boolean,
+  styleFor: (nodeId: string) => Partial<DesignNodeStyle> | undefined,
+  breakpoint: Breakpoint,
+  description?: string,
+): CanvasReducerState {
+  const history = description
+    ? pushHistory(state.history, description, state.items, state.selection, state.components)
+    : state.history;
+
+  function visit<T extends TreeNode>(node: T): T {
+    let next = node;
+    if (node.children?.length) {
+      const children = node.children.map(visit);
+      if (children.some((child, i) => child !== node.children![i])) {
+        next = { ...node, children };
+      }
+    }
+
+    const patch = styleFor(node.id);
+    if (!patch) return next;
+    if (breakpoint === "desktop") return { ...next, style: { ...node.style, ...patch } };
+    return {
+      ...next,
+      responsiveOverrides: {
+        ...node.responsiveOverrides,
+        [breakpoint]: { ...node.responsiveOverrides?.[breakpoint], ...patch },
+      },
+    };
+  }
+
+  const items = state.items.map((item) => {
+    if (!matches(item)) return item;
+    const tree = getNodeTree(item);
+    if (tree) {
+      const updated = visit(tree);
+      return updated === tree ? item : withUpdatedTree(item, updated);
+    }
+    // Legacy PageNode artboards are intentionally excluded by getNodeTree.
+    if (item.kind !== "artboard") return item;
+    const pageTree = visit(item.pageTree);
+    return pageTree === item.pageTree ? item : { ...item, pageTree };
+  });
+  if (items.every((item, i) => item === state.items[i])) return state;
+  return { ...state, items, history, updatedAt: now() };
+}
+
 function reorderTopLevelSections(
   pageTree: TreeNode,
   nodeId: string,
@@ -1173,99 +1226,19 @@ export function canvasReducer(
       );
     }
 
-    case "UPDATE_NODE_STYLE": {
-      const breakpoint = getActiveBreakpoint(state);
-      const treeUpdater = <T extends TreeNode>(tree: T): T =>
-        updateNodeInTree(tree, action.nodeId, (node) => {
-          if (breakpoint === "desktop") {
-            return { ...node, style: { ...node.style, ...action.style } };
-          }
-          return {
-            ...node,
-            responsiveOverrides: {
-              ...node.responsiveOverrides,
-              [breakpoint]: {
-                ...node.responsiveOverrides?.[breakpoint],
-                ...action.style,
-              },
-            },
-          };
-        });
-
-      // Artboards: update only the active artboard (one artboard per site)
-      const targetItem = state.items.find((i) => i.id === action.itemId);
-      if (targetItem?.kind === "artboard") {
-        const nextItems = state.items.map((item) => {
-          if (item.id !== action.itemId || item.kind !== "artboard") return item;
-          const nextPageTree = treeUpdater(item.pageTree);
-          if (nextPageTree === item.pageTree) return item;
-          return { ...item, pageTree: nextPageTree };
-        });
-        return {
-          ...state,
-          items: nextItems,
-          updatedAt: now(),
-        };
-      }
-
-      // Frame / text items: single-item update via updateItemTree
-      return updateItemTree(state, action.itemId, treeUpdater);
-    }
-
+    case "UPDATE_NODE_STYLE":
     case "UPDATE_NODE_STYLE_BATCH": {
-      const breakpoint = getActiveBreakpoint(state);
-      const { nodeIds } = action;
-
-      const treeUpdater = <T extends TreeNode>(pageTree: T): T => {
-        let result = pageTree;
-        for (const nodeId of nodeIds) {
-          result = updateNodeInTree(result, nodeId, (node) => {
-            if (breakpoint === "desktop") {
-              return { ...node, style: { ...node.style, ...action.style } };
-            }
-            return {
-              ...node,
-              responsiveOverrides: {
-                ...node.responsiveOverrides,
-                [breakpoint]: {
-                  ...node.responsiveOverrides?.[breakpoint],
-                  ...action.style,
-                },
-              },
-            };
-          });
-        }
-        return result;
-      };
-
-      const historyAfterBatch = pushHistory(
-        state.history,
-        `Styled ${nodeIds.length} element${nodeIds.length === 1 ? "" : "s"}`,
-        state.items,
-        state.selection,
-        state.components
+      const ids = new Set(action.type === "UPDATE_NODE_STYLE" ? [action.nodeId] : action.nodeIds);
+      if (ids.size === 0) return state;
+      return updateItemStyles(
+        state,
+        (item) => item.id === action.itemId,
+        (id) => ids.has(id) ? action.style : undefined,
+        getActiveBreakpoint(state),
+        action.type === "UPDATE_NODE_STYLE_BATCH"
+          ? `Styled ${ids.size} element${ids.size === 1 ? "" : "s"}`
+          : undefined,
       );
-
-      // Artboards: update only the active artboard (one artboard per site)
-      const targetItem = state.items.find((i) => i.id === action.itemId);
-      if (targetItem?.kind === "artboard") {
-        const nextItems = state.items.map((item) => {
-          if (item.id !== action.itemId || item.kind !== "artboard") return item;
-          const nextPageTree = treeUpdater(item.pageTree);
-          if (nextPageTree === item.pageTree) return item;
-          return { ...item, pageTree: nextPageTree };
-        });
-        return {
-          ...state,
-          items: nextItems,
-          history: historyAfterBatch,
-          updatedAt: now(),
-        };
-      }
-
-      // Frame / text items: single-item update
-      const stateAfterUpdate = updateItemTree(state, action.itemId, treeUpdater);
-      return { ...stateAfterUpdate, history: historyAfterBatch };
     }
 
     case "UPDATE_TEXT_CONTENT_SITE": {
@@ -2060,94 +2033,27 @@ export function canvasReducer(
       };
     }
 
-    case "ALIGN_NODES": {
-      const alignArtboard = state.items.find(
-        (item): item is ArtboardItem =>
-          item.kind === "artboard" && item.id === action.itemId
-      );
-      if (!alignArtboard) return state;
-
-      const tree = alignArtboard.pageTree as DesignNode;
-      const normalized = normalizeSelection(state.selection.selectedNodeIds, tree);
-      if (normalized.length < 2) return state;
-      if (!allAbsolute(normalized, tree)) return state;
-
-      const positions = computeAlignment(normalized, tree, action.direction);
-      if (positions.size === 0) return state;
-
-      const historyAfterAlign = pushHistory(
-        state.history,
-        `Aligned nodes ${action.direction}`,
-        state.items,
-        state.selection,
-        state.components
-      );
-
-      const applyPositions = (pageTree: TreeNode): TreeNode => {
-        let result = pageTree;
-        for (const [nodeId, pos] of positions) {
-          result = updateNodeInTree(result, nodeId, (node) => ({
-            ...node,
-            style: { ...node.style, x: pos.x, y: pos.y },
-          }));
-        }
-        return result;
-      };
-
-      return {
-        ...state,
-        items: state.items.map((item) => {
-          if (item.kind !== "artboard" || item.siteId !== alignArtboard.siteId) return item;
-          return { ...item, pageTree: applyPositions(item.pageTree) };
-        }),
-        history: historyAfterAlign,
-        updatedAt: now(),
-      };
-    }
-
+    case "ALIGN_NODES":
     case "DISTRIBUTE_NODES": {
-      const distArtboard = state.items.find(
-        (item): item is ArtboardItem =>
-          item.kind === "artboard" && item.id === action.itemId
+      const artboard = state.items.find((item) => item.id === action.itemId);
+      if (artboard?.kind !== "artboard") return state;
+      const tree = getNodeTree(artboard);
+      if (!tree) return state;
+
+      const ids = state.selection.selectedNodeIds;
+      const align = action.type === "ALIGN_NODES";
+      const positions = align
+        ? computeAlignment(ids, tree, action.direction)
+        : computeDistribution(ids, tree, action.axis);
+      if (!positions.size) return state;
+
+      return updateItemStyles(
+        state,
+        (item) => item.kind === "artboard" && item.siteId === artboard.siteId,
+        (id) => positions.get(id),
+        "desktop",
+        align ? `Aligned nodes ${action.direction}` : `Distributed nodes ${action.axis}`,
       );
-      if (!distArtboard) return state;
-
-      const distTree = distArtboard.pageTree as DesignNode;
-      const distNormalized = normalizeSelection(state.selection.selectedNodeIds, distTree);
-      if (distNormalized.length < 3) return state;
-      if (!allAbsolute(distNormalized, distTree)) return state;
-
-      const distPositions = computeDistribution(distNormalized, distTree, action.axis);
-      if (distPositions.size === 0) return state;
-
-      const historyAfterDist = pushHistory(
-        state.history,
-        `Distributed nodes ${action.axis}`,
-        state.items,
-        state.selection,
-        state.components
-      );
-
-      const applyDistPositions = (pageTree: TreeNode): TreeNode => {
-        let result = pageTree;
-        for (const [nodeId, pos] of distPositions) {
-          result = updateNodeInTree(result, nodeId, (node) => ({
-            ...node,
-            style: { ...node.style, x: pos.x, y: pos.y },
-          }));
-        }
-        return result;
-      };
-
-      return {
-        ...state,
-        items: state.items.map((item) => {
-          if (item.kind !== "artboard" || item.siteId !== distArtboard.siteId) return item;
-          return { ...item, pageTree: applyDistPositions(item.pageTree) };
-        }),
-        history: historyAfterDist,
-        updatedAt: now(),
-      };
     }
 
     case "GROUP_NODES": {

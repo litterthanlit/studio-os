@@ -1,9 +1,6 @@
 /**
  * Multi-Select Helpers — pure functions for selection normalization,
  * bounding-box computation, alignment, distribution, and tree queries.
- *
- * All functions operate on DesignNode trees. They use findDesignNodeById
- * and findDesignNodeParent from design-node.ts for tree traversal.
  */
 
 import type { DesignNode } from "./design-node";
@@ -28,29 +25,60 @@ export type AlignDirection =
 
 export type DistributeAxis = "horizontal" | "vertical";
 
-// ─── normalizeSelection ─────────────────────────────────────────────────────
+type SelectedNode = {
+  node: DesignNode;
+  parent: DesignNode | null;
+  hasSelectedAncestor: boolean;
+};
 
 /**
- * Remove any node whose ancestor is also in the selection set.
- * This prevents double-counting when operating on a selection that
- * includes both a parent and its children.
+ * Look up the whole selection in one walk. Callers iterate the original IDs
+ * to preserve selection order, including ties when distributing elements.
  */
+function indexSelection(nodeIds: string[], tree: DesignNode) {
+  const wanted = new Set(nodeIds);
+  const selected = new Map<string, SelectedNode>();
+  function visit(node: DesignNode, parent: DesignNode | null, hasSelectedAncestor: boolean) {
+    const isSelected = wanted.has(node.id);
+    if (isSelected) selected.set(node.id, { node, parent, hasSelectedAncestor });
+    for (const child of node.children ?? []) {
+      visit(child, node, hasSelectedAncestor || isSelected);
+    }
+  }
+  if (wanted.size) visit(tree, null, false);
+  return selected;
+}
+
+/** Moving a selected parent already moves its selected descendants. */
 export function normalizeSelection(
   selectedNodeIds: string[],
   tree: DesignNode
 ): string[] {
-  const idSet = new Set(selectedNodeIds);
+  const selected = indexSelection(selectedNodeIds, tree);
+  return selectedNodeIds.filter((id) => !selected.get(id)?.hasSelectedAncestor);
+}
 
-  return selectedNodeIds.filter((id) => {
-    // Walk up from this node's parent; if any ancestor is in the set, exclude this node
-    let current = findDesignNodeParent(tree, id);
-    while (current) {
-      if (idSet.has(current.id)) return false;
-      if (current.id === tree.id) break;
-      current = findDesignNodeParent(tree, current.id);
+function selectedBoxes(nodeIds: string[], tree: DesignNode, mode: "bounds" | "layout") {
+  const selected = indexSelection(nodeIds, tree);
+  const boxes = [];
+  for (const id of nodeIds) {
+    const entry = selected.get(id);
+    const style = entry?.node.style;
+    if (mode === "layout") {
+      // Moving a parent moves its children. Reject mixed-flow or stale selections.
+      if (entry?.hasSelectedAncestor) continue;
+      if (style?.position !== "absolute") return [];
     }
-    return true;
-  });
+    if (!style) continue;
+    boxes.push({
+      id,
+      x: style.x ?? 0,
+      y: style.y ?? 0,
+      w: typeof style.width === "number" ? style.width : 0,
+      h: typeof style.height === "number" ? style.height : 0,
+    });
+  }
+  return boxes;
 }
 
 // ─── getSelectionBounds ─────────────────────────────────────────────────────
@@ -70,15 +98,7 @@ export function getSelectionBounds(
   let maxY = -Infinity;
   let found = false;
 
-  for (const id of nodeIds) {
-    const node = findDesignNodeById(tree, id);
-    if (!node) continue;
-
-    const x = node.style.x ?? 0;
-    const y = node.style.y ?? 0;
-    const w = typeof node.style.width === "number" ? node.style.width : 0;
-    const h = typeof node.style.height === "number" ? node.style.height : 0;
-
+  for (const { x, y, w, h } of selectedBoxes(nodeIds, tree, "bounds")) {
     if (w === 0 && h === 0) continue;
 
     found = true;
@@ -107,12 +127,8 @@ export function allAbsolute(
   nodeIds: string[],
   tree: DesignNode
 ): boolean {
-  for (const id of nodeIds) {
-    const node = findDesignNodeById(tree, id);
-    if (!node) return false;
-    if (node.style.position !== "absolute") return false;
-  }
-  return nodeIds.length > 0;
+  const selected = indexSelection(nodeIds, tree);
+  return nodeIds.length > 0 && nodeIds.every((id) => selected.get(id)?.node.style.position === "absolute");
 }
 
 // ─── allSameParent ──────────────────────────────────────────────────────────
@@ -125,16 +141,10 @@ export function allSameParent(
   tree: DesignNode
 ): DesignNode | null {
   if (nodeIds.length === 0) return null;
-
-  const firstParent = findDesignNodeParent(tree, nodeIds[0]);
-  if (!firstParent) return null;
-
-  for (let i = 1; i < nodeIds.length; i++) {
-    const parent = findDesignNodeParent(tree, nodeIds[i]);
-    if (!parent || parent.id !== firstParent.id) return null;
-  }
-
-  return firstParent;
+  const selected = indexSelection(nodeIds, tree);
+  const parent = selected.get(nodeIds[0])?.parent;
+  if (!parent) return null;
+  return nodeIds.every((id) => selected.get(id)?.parent === parent) ? parent : null;
 }
 
 // ─── findLCA ────────────────────────────────────────────────────────────────
@@ -213,7 +223,7 @@ export function getNodeDepth(
 // ─── computeAlignment ───────────────────────────────────────────────────────
 
 /**
- * Compute new x/y positions for aligning nodes along a direction.
+ * Compute new x/y positions for aligning absolute nodes along a direction.
  * Returns a map of nodeId → { x, y } with updated positions.
  * Only the axis relevant to the direction is changed.
  */
@@ -226,20 +236,7 @@ export function computeAlignment(
 
   if (nodeIds.length < 2) return result;
 
-  // Gather current bounds for each node
-  const nodes: Array<{ id: string; x: number; y: number; w: number; h: number }> = [];
-  for (const id of nodeIds) {
-    const node = findDesignNodeById(tree, id);
-    if (!node) continue;
-    nodes.push({
-      id,
-      x: node.style.x ?? 0,
-      y: node.style.y ?? 0,
-      w: typeof node.style.width === "number" ? node.style.width : 0,
-      h: typeof node.style.height === "number" ? node.style.height : 0,
-    });
-  }
-
+  const nodes = selectedBoxes(nodeIds, tree, "layout");
   if (nodes.length < 2) return result;
 
   switch (direction) {
@@ -297,7 +294,7 @@ export function computeAlignment(
 // ─── computeDistribution ────────────────────────────────────────────────────
 
 /**
- * Compute new positions for evenly distributing nodes along an axis.
+ * Compute new positions for evenly distributing absolute nodes along an axis.
  * Requires 3+ nodes. Returns a map of nodeId → { x, y }.
  */
 export function computeDistribution(
@@ -309,20 +306,7 @@ export function computeDistribution(
 
   if (nodeIds.length < 3) return result;
 
-  // Gather current positions
-  const nodes: Array<{ id: string; x: number; y: number; w: number; h: number }> = [];
-  for (const id of nodeIds) {
-    const node = findDesignNodeById(tree, id);
-    if (!node) continue;
-    nodes.push({
-      id,
-      x: node.style.x ?? 0,
-      y: node.style.y ?? 0,
-      w: typeof node.style.width === "number" ? node.style.width : 0,
-      h: typeof node.style.height === "number" ? node.style.height : 0,
-    });
-  }
-
+  const nodes = selectedBoxes(nodeIds, tree, "layout");
   if (nodes.length < 3) return result;
 
   if (axis === "horizontal") {

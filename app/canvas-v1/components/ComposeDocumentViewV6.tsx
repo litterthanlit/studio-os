@@ -278,14 +278,14 @@ function selectionOutlineStyle(
   return {};
 }
 
-/** Determine selection level for a node given primary ID and full multi-select array. */
+/** Determine selection level for a node given primary ID and selection set. */
 function getSelectionLevel(
   nodeId: string,
   selectedNodeId: string | null,
-  selectedNodeIds: string[],
+  selectedNodeIds: ReadonlySet<string>,
 ): SelectionLevel {
   if (nodeId === selectedNodeId) return "primary";
-  if (selectedNodeIds.includes(nodeId)) return "secondary";
+  if (selectedNodeIds.has(nodeId)) return "secondary";
   return "none";
 }
 
@@ -664,7 +664,7 @@ function RenderDesignNode({ node, selectedNodeId, selectedNodeIds, editingNodeId
   node: DesignNode;
   selectedNodeId: string | null;
   /** All selected node IDs for multi-select outline rendering. */
-  selectedNodeIds: string[];
+  selectedNodeIds: ReadonlySet<string>;
   editingNodeId: string | null;
   interactive: boolean;
   onSelect: (nodeId: string) => void;
@@ -1143,6 +1143,7 @@ export function ComposeDocumentViewV6({
   masterEditDirty = false,
   onOpenGallery,
 }: ComposeDocumentViewV6Props) {
+  const selectedIds = React.useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
   const [editingNodeId, setEditingNodeId] = React.useState<string | null>(null);
   const historyPushedRef = React.useRef(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -1266,7 +1267,7 @@ export function ComposeDocumentViewV6({
     if (el) {
       // Only clear the outline if React hasn't taken ownership (i.e. it's not a selected node)
       const nodeId = el.getAttribute("data-node-id");
-      if (nodeId !== selectedNodeId && !(nodeId && selectedNodeIds.includes(nodeId))) {
+      if (nodeId !== selectedNodeId && !(nodeId && selectedIds.has(nodeId))) {
         el.style.outline = "";
         el.style.outlineOffset = "";
         el.style.cursor = "";
@@ -1277,7 +1278,7 @@ export function ComposeDocumentViewV6({
       hoverLabelRef.current.style.opacity = "0";
     }
     hideMeasureGuides();
-  }, [selectedNodeId, selectedNodeIds]);
+  }, [selectedNodeId, selectedIds]);
 
   const handleHoverMove = React.useCallback(
     (e: React.MouseEvent) => {
@@ -1305,7 +1306,7 @@ export function ComposeDocumentViewV6({
       }
       const nodeId = target.getAttribute("data-node-id");
       // Selected nodes must never keep the hover chip (must run before stale same-target return)
-      if (nodeId && (nodeId === selectedNodeId || selectedNodeIds.includes(nodeId))) {
+      if (nodeId && (nodeId === selectedNodeId || selectedIds.has(nodeId))) {
         clearHoverOutline();
         return;
       }
@@ -1339,7 +1340,7 @@ export function ComposeDocumentViewV6({
 
       // ── Measurement guides: show spacing to nearest siblings ────────
       const hoveredNodeId = target.getAttribute("data-node-id");
-      if (hoveredNodeId && hoveredNodeId !== selectedNodeId && !selectedNodeIds.includes(hoveredNodeId) && measureGuidesRef.current) {
+      if (hoveredNodeId && hoveredNodeId !== selectedNodeId && !selectedIds.has(hoveredNodeId) && measureGuidesRef.current) {
         const parent = findDesignNodeParent(tree, hoveredNodeId);
         if (parent && containerRef.current) {
           const cr = containerRef.current.getBoundingClientRect();
@@ -1466,7 +1467,7 @@ export function ComposeDocumentViewV6({
         hideMeasureGuides();
       }
     },
-    [interactive, selectedNodeId, selectedNodeIds, clearHoverOutline, zoom, tree]
+    [interactive, selectedNodeId, selectedIds, clearHoverOutline, zoom, tree]
   );
 
   const handleHoverLeave = React.useCallback(() => {
@@ -1478,11 +1479,11 @@ export function ComposeDocumentViewV6({
   React.useEffect(() => {
     if (hoverElRef.current) {
       const hoveredId = hoverElRef.current.getAttribute("data-node-id");
-      if (hoveredId === selectedNodeId || (hoveredId && selectedNodeIds.includes(hoveredId))) {
+      if (hoveredId === selectedNodeId || (hoveredId && selectedIds.has(hoveredId))) {
         clearHoverOutline();
       }
     }
-  }, [selectedNodeId, selectedNodeIds, clearHoverOutline]);
+  }, [selectedNodeId, selectedIds, clearHoverOutline]);
 
   // ── Snap guides for drag alignment ──────────────────────────────
   // Track drag state at the component level so snap hook can react
@@ -2097,7 +2098,7 @@ export function ComposeDocumentViewV6({
         <RenderDesignNode
           node={resolvedTree}
           selectedNodeId={selectedNodeId}
-          selectedNodeIds={selectedNodeIds}
+          selectedNodeIds={selectedIds}
           editingNodeId={editingNodeId}
           interactive={interactive}
           onSelect={handleSelect}
@@ -2214,7 +2215,7 @@ export function ComposeDocumentViewV6({
         !editingNodeId &&
         hoverTarget &&
         hoverTarget.id !== selectedNodeId &&
-        !selectedNodeIds.includes(hoverTarget.id) && (
+        !selectedIds.has(hoverTarget.id) && (
         <NestedHoverPreview
           targetNode={hoverTarget}
           parentChain={parentChain}

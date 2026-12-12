@@ -4,6 +4,8 @@ Start here when developing Studio OS. This file owns current product direction, 
 
 **Help a builder choose a visual change to a real app, implement it with their coding agent and verify the result.** Start with builders improving existing web apps in Claude Code, Codex or Cursor.
 
+For product strategy, read the [Builder Canvas founder audit](docs/product/builder-canvas-audit.md). It explains why builders would choose Studio over pasting screenshots into their agent and where an AI design director fits. Follow the engineering handoff below for current work.
+
 ## Current focus
 
 The builder should see their current screen beside distinct alternatives, mark up a choice, then compare the running implementation with what they approved. Keep three inputs distinct. The current screen shows what exists, repo constraints say what to preserve, and inspiration says what to change.

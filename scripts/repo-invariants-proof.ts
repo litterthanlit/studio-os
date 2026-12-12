@@ -637,8 +637,9 @@ function testInspectorCssAndTextBlockParity() {
   }
 }
 
-function testNoDanglingDeletedDocLinks() {
-  const deletedDocRefs = ["SESSION.md", "CLAUDE.md", "docs/VERIFY.md", ".claude/skills/", "plans/"];
+function testDocumentationLinks() {
+  // CLAUDE.md only imports AGENTS.md. Point contributors directly to the shared guide.
+  const obsoleteEntryPoints = ["SESSION.md", "CLAUDE.md", "docs/VERIFY.md", ".claude/skills/", "plans/"];
   const docFiles = [
     ...walkFiles("extensions", (rel) => rel.endsWith(".md")),
     ...walkFiles("packages", (rel) => rel.endsWith(".md")),
@@ -649,11 +650,11 @@ function testNoDanglingDeletedDocLinks() {
   assert.ok(docFiles.length > 0, "expected shipped markdown files to check");
   for (const rel of docFiles) {
     const content = readRel(rel);
-    for (const staleRef of deletedDocRefs) {
+    for (const staleRef of obsoleteEntryPoints) {
       assert.equal(
         content.includes(staleRef),
         false,
-        `${rel} still references deleted repo-dev doc "${staleRef}"`,
+        `${rel} references an obsolete contributor entry point "${staleRef}"`,
       );
     }
 
@@ -956,7 +957,7 @@ function main() {
   testJudgeAgreementThresholdContract();
   testEslintPluginRules();
   testInspectorCssAndTextBlockParity();
-  testNoDanglingDeletedDocLinks();
+  testDocumentationLinks();
   testCursorPluginBundle();
   testDesignTokensMatchCss();
   testDarkTextContrast();

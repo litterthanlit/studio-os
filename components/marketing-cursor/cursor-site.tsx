@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { LogoMark } from "@/components/marketing-v2/logo-mark";
 import { TasteMoodboardGallery } from "@/components/marketing-cursor/taste-moodboard-gallery";
-import { WaitlistProvider, useWaitlist } from "@/components/marketing-cursor/waitlist-dialog";
+import { WaitlistProvider, useOpenWaitlist } from "@/components/marketing-cursor/waitlist-dialog";
 import { cn } from "@/lib/utils";
 
 const ease = [0.22, 1, 0.36, 1] as const;
@@ -37,7 +37,7 @@ const ctaSecondaryOnDark =
   "rounded-[6px] border border-white/[0.18] bg-transparent px-5 py-3 text-[14px] font-medium text-white/85 transition-colors hover:border-[#D1E2F6]/35 hover:bg-[#3A48B5]/15";
 
 function Nav() {
-  const { openWaitlist } = useWaitlist();
+  const openWaitlist = useOpenWaitlist();
   const links = [
     { href: "#harness", label: "Harness" },
     { href: "#editor", label: "Editor" },
@@ -1082,7 +1082,7 @@ function PricingCard({
 }
 
 function PricingSection() {
-  const { openWaitlist } = useWaitlist();
+  const openWaitlist = useOpenWaitlist();
   return (
     <section id="pricing" className="scroll-mt-24 border-t border-[#3A48B5]/10 bg-[#FAFAFA] py-20 md:py-28">
       <div className="mx-auto max-w-[1200px] px-5 md:px-10">
@@ -1257,7 +1257,7 @@ export function CursorSite() {
 }
 
 function CursorSiteContent() {
-  const { openWaitlist } = useWaitlist();
+  const openWaitlist = useOpenWaitlist();
   return (
     <div className="min-h-screen bg-[#FAFAFA] text-[#1B283D] selection:bg-[#D1E2F6] selection:text-[#1B283D]">
       {/* Hero — Linear-like: short headline, one-line subcopy, tight mockup */}

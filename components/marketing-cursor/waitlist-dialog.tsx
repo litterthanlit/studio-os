@@ -6,95 +6,108 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, X } from "lucide-react";
 
-type WaitlistContextValue = { openWaitlist: () => void };
+const WaitlistContext = createContext<(() => void) | null>(null);
 
-const WaitlistContext = createContext<WaitlistContextValue | null>(null);
-
-export function useWaitlist() {
-  const ctx = useContext(WaitlistContext);
-  if (!ctx) throw new Error("useWaitlist must be used inside <WaitlistProvider>");
-  return ctx;
+export function useOpenWaitlist() {
+  const openWaitlist = useContext(WaitlistContext);
+  if (!openWaitlist) throw new Error("useOpenWaitlist must be used inside <WaitlistProvider>");
+  return openWaitlist;
 }
-
-type SubmitState = "idle" | "loading" | "success" | "error";
 
 export function WaitlistProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const openWaitlist = useCallback(() => setOpen(true), []);
+  const closeWaitlist = useCallback(() => setOpen(false), []);
 
   return (
-    <WaitlistContext.Provider value={{ openWaitlist }}>
+    <WaitlistContext.Provider value={openWaitlist}>
       {children}
-      <WaitlistDialog open={open} onClose={() => setOpen(false)} />
+      <WaitlistDialog open={open} onClose={closeWaitlist} />
     </WaitlistContext.Provider>
   );
+}
+
+type SubmitState =
+  | { status: "idle" | "loading" }
+  | { status: "success"; alreadyRegistered: boolean }
+  | { status: "error"; message: string };
+
+const submitError = "Something went wrong. Please try again.";
+
+async function joinWaitlist(email: string, signal: AbortSignal) {
+  const response = await fetch("/api/waitlist", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+    signal,
+  });
+
+  if (response.status === 429) throw new Error("Too many attempts — please try again later.");
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : submitError);
+  if (data?.ok !== true || typeof data.alreadyRegistered !== "boolean") {
+    throw new Error(submitError);
+  }
+  return data.alreadyRegistered;
 }
 
 function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [mounted, setMounted] = useState(false);
   const [email, setEmail] = useState("");
-  const [state, setState] = useState<SubmitState>("idle");
-  const [errorMsg, setErrorMsg] = useState("");
-  const [alreadyRegistered, setAlreadyRegistered] = useState(false);
+  const [state, setState] = useState<SubmitState>({ status: "idle" });
   const inputRef = useRef<HTMLInputElement>(null);
-  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const pendingRequest = useRef<AbortController | null>(null);
   const titleId = useId();
   const descId = useId();
   const errorId = useId();
 
-  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    setMounted(true);
+    return () => pendingRequest.current?.abort();
+  }, []);
+
+  const close = useCallback(() => {
+    pendingRequest.current?.abort();
+    pendingRequest.current = null;
+    setState({ status: "idle" });
+    onClose();
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
-    restoreFocusRef.current = document.activeElement as HTMLElement | null;
+    const previousFocus = document.activeElement;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 50);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") close();
     };
     window.addEventListener("keydown", onKey);
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
-      restoreFocusRef.current?.focus();
+      if (previousFocus instanceof HTMLElement) previousFocus.focus();
     };
-  }, [open, onClose]);
-
-  // Reset a finished submission so reopening shows a fresh form.
-  useEffect(() => {
-    if (open || state !== "success") return;
-    setEmail("");
-    setState("idle");
-    setAlreadyRegistered(false);
-  }, [open, state]);
+  }, [open, close]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!email.trim() || state === "loading") return;
-    setState("loading");
-    setErrorMsg("");
+    if (!email.trim() || pendingRequest.current) return;
+    const request = new AbortController();
+    pendingRequest.current = request;
+    setState({ status: "loading" });
 
     try {
-      const res = await fetch("/api/waitlist", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(
-          res.status === 429
-            ? "Too many attempts — please try again later."
-            : (data.error as string | undefined) ?? "Something went wrong. Please try again."
-        );
-      }
-      setAlreadyRegistered(Boolean(data.alreadyRegistered));
-      setState("success");
+      const alreadyRegistered = await joinWaitlist(email, request.signal);
+      if (request.signal.aborted) return;
+      setEmail("");
+      setState({ status: "success", alreadyRegistered });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Something went wrong. Please try again.");
-      setState("error");
+      if (request.signal.aborted) return;
+      setState({ status: "error", message: err instanceof Error ? err.message : submitError });
+    } finally {
+      if (pendingRequest.current === request) pendingRequest.current = null;
     }
   }
 
@@ -110,7 +123,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
           className="fixed inset-0 z-[100] flex items-center justify-center bg-[#010206]/60 px-4"
-          onClick={onClose}
+          onClick={close}
         >
           <motion.div
             role="dialog"
@@ -126,29 +139,29 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
           >
             <button
               type="button"
-              onClick={onClose}
+              onClick={close}
               aria-label="Close"
               className="absolute right-3 top-3 rounded-[4px] p-1.5 text-[#A0A0A0] transition-colors hover:bg-[#F5F5F0] hover:text-[#1A1A1A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
             >
               <X size={16} strokeWidth={1.5} />
             </button>
 
-            {state === "success" ? (
+            {state.status === "success" ? (
               <div className="flex flex-col items-start" aria-live="polite">
                 <span className="mb-5 inline-flex h-9 w-9 items-center justify-center rounded-[4px] bg-[#EDF1FE] text-[#4B57DB]">
                   <Check size={16} strokeWidth={1.5} />
                 </span>
                 <h2 id={titleId} className="mb-2 text-[20px] font-semibold tracking-[-0.01em]">
-                  {alreadyRegistered ? "You’re already on the list." : "You’re on the list."}
+                  {state.alreadyRegistered ? "You’re already on the list." : "You’re on the list."}
                 </h2>
                 <p id={descId} className="mb-6 text-[14px] leading-relaxed text-[#6B6B6B]">
-                  {alreadyRegistered
+                  {state.alreadyRegistered
                     ? "We already have your email — we’ll reach out when your spot is ready."
                     : "Check your inbox for a confirmation. We’ll reach out personally when your spot is ready."}
                 </p>
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={close}
                   className="rounded-[4px] bg-[#4B57DB] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#3D49C7]"
                 >
                   Done
@@ -175,25 +188,26 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
                   required
                   placeholder="you@studio.com"
                   value={email}
+                  readOnly={state.status === "loading"}
                   onChange={(e) => {
                     setEmail(e.target.value);
-                    if (state === "error") setState("idle");
+                    if (state.status === "error") setState({ status: "idle" });
                   }}
-                  aria-invalid={state === "error"}
-                  aria-describedby={state === "error" ? errorId : undefined}
+                  aria-invalid={state.status === "error"}
+                  aria-describedby={state.status === "error" ? errorId : undefined}
                   className="mb-3 w-full rounded-[2px] border border-[#E5E5E0] bg-white px-3 py-2.5 text-[14px] outline-none transition-shadow placeholder:text-[#A0A0A0] focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40"
                 />
-                {state === "error" && (
+                {state.status === "error" && (
                   <p id={errorId} role="alert" className="mb-3 text-[13px] text-red-500">
-                    {errorMsg}
+                    {state.message}
                   </p>
                 )}
                 <button
                   type="submit"
-                  disabled={state === "loading" || !email.trim()}
+                  disabled={state.status === "loading" || !email.trim()}
                   className="w-full rounded-[4px] bg-[#4B57DB] py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#3D49C7] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {state === "loading" ? "Joining…" : "Join waitlist"}
+                  {state.status === "loading" ? "Joining…" : "Join waitlist"}
                 </button>
               </form>
             )}

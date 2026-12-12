@@ -2,15 +2,47 @@
 
 Manual and proof-script checks that are easy to miss in a coding session.
 
+## Repository checks
+
+`npm run verify` runs lint, TypeScript and the production build. `npm run verify:proofs` runs every `proof:*` script, the security regression suite and the canvas trust checks in separate processes. Check the output for skipped live cases. With a server running, some scripts call local routes. With provider keys and a test project configured they can also run live generation and write to that project.
+
+### Measuring editor changes
+
+```bash
+npm run proof:canvas-multi-select -- --benchmark
+npm run proof:canvas-save-throttle -- --benchmark
+```
+
+The first command measures median reducer time across nine warmed samples on 2,000 sibling frames. The second compares repeated hashing with the save queue for 100 viewport changes on a 2,500-note canvas. It excludes rendering, local storage and network time. The checks use operation counts and state assertions so slower machines can run them reliably.
+
+One local comparison against `56cbe52` on 2026-12-12 gave these results. Timings vary with machine load.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| Batch style update | 44.45 ms | 1.57 ms |
+| Align left | 110.82 ms | 0.79 ms |
+| Distribute horizontally | 115.32 ms | 1.09 ms |
+| Detect document changes during 100 viewport updates | 706.958 ms | 0.012 ms |
+| Project list reads for 20 unrelated storage events in Chromium | 80 | 0 |
+| Model calls for one agent design, mocked successful first attempt | 3 | 1 |
+
+### Integration checks
+
+- On a shared browser, switch between accounts with the same project slug. Check project rows, command history and canvas content. Signing out hides linked cloud projects. A deployment without Convex still lists offline copies.
+- On the projects page, set a color and brief, then press Enter in the name field. Expect one creation event with both fields intact. A new project must skip IDs that still have canvas data.
+- Try a signed-in request to a protected editor route and repeat it without a token. The anonymous request should return 401. Local development may bypass authentication, so use a production build with a test backend for this check.
+- Submit a new waitlist address twice with a test mail provider. Only the first durable insert schedules a notification. Delivery is best effort. A mail outage must leave the stored signup intact.
+- Run `npm run qa:launch-benchmark` before drawing conclusions about design quality. The current reference packs lack images for three scenarios and a set for `BS-05`. Full generation also requires an OpenRouter key.
+
 ## Canvas source of truth (debut track 1)
 
 Signed-in editor and agents share **one** Convex `canvasDocuments` row per project and **one** revision counter.
 
 Conflict rule (signed in, project has a Convex id):
 
-1. No remote document → seed Convex from the local cache.
+1. If no remote document exists, seed Convex from a compatible local draft at expected revision zero. A conflicting cloud ID or an unlinked positive revision disqualifies a draft.
 2. Remote revision differs from local sync meta → **remote wins**. localStorage never replaces a newer remote revision (a higher local revision is stale cache, not authority).
-3. Same revision and local `savedAt` is newer → unsynced draft of that revision; push with `expectedRevision` set to it.
+3. If the revision matches, only a locally edited draft with newer `savedAt` can push with that `expectedRevision`. An acknowledged cache with a different content hash reloads from Convex.
 4. UI `CANVAS_REVISION_CONFLICT` must **not** last-write-wins over an agent write. Toast + reload.
 
 Shared write path:

@@ -6,16 +6,11 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
-2026-09-23 — architecture review and master plan (design brain → Atlas) written; docs only, no application code changed. Next: milestone M0 (Phase 0) of the master plan.
+2026-12-12 — Repository performance and correctness review.
 
 ## Resume point
 
-**Current program:** `docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md`, built on the evidence in `docs/superpowers/plans/2026-09-22-architecture-review-design-brain.md`.
-- Execute milestone M0 (Phase 0, tasks 0.1–0.10) in the lane order of plan §3. Use one commit per task, with that task's commit message and proof gate.
-- Later milestones each need Nick's sign-off.
-- Several Phase 0 tasks were handed out as separate sessions on 2026-09-23, so check open branches and PRs before starting one.
-
-**Platform state (unchanged):** Signed-in editor and agents still share one `canvasDocuments` row and `revision` counter. The live canvas route is `UnifiedCanvasPage` → `UnifiedCanvasView` only; the unused Collect/Compose `CanvasPage` and `(canvas-view)` moodboard client are gone. Code/spec items (`kind: "code"`) live in `UnifiedCanvasState.items` with no DesignNode tree; agents use `add_code_item` / `patch_code` / `get_code`. Agent writes stamp `lastWriter: "agent"`, `lastAgentAt`, and `lastAgentRevision`; the editor’s `loadCanvas` query shows “Agent updated canvas · rev N”. Human undo cannot persist over a newer remote revision (toast + reload; `APPLY_REMOTE_STATE` resets history). Convex writes stay dirty-fingerprint only with an 8s trailing debounce; identical `contentHash` is a no-op; snapshots are agent / every-20 / 10min, keep newest 20. Proof: `npm run proof:code-on-canvas`, `npm run proof:agent-presence`, `npm run proof:canvas-save-throttle`, `npm run proof:convex-canvas-sync`, `npm run security:regression`. Open docs PR #5 is unrelated; do not regress `extensions/cursor/`.
+The editor now batches tree edits, queues revision-checked saves per project, authenticates API requests and generates only the variants callers use. The dashboard shares project subscriptions, taste extraction shares identical in-flight requests, and waitlist notifications run after storage succeeds. Run `npm run verify` and `npm run verify:proofs` and see `docs/VERIFY.md` for timings and the live checks that still need credentials. Resume M0 of `docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md` in the lane order of §3, checking open branches and PRs for parallel work first. Task 0.7 is complete and later milestones still require Nick’s sign-off.
 
 ## Product
 
@@ -44,6 +39,7 @@ Do not re-learn this from the plugin folder.
 - **V6 DesignNode** (`frame | text | image | button | divider`): `lib/canvas/design-node.ts`
 - **Canvas state + reducer:** `lib/canvas/unified-canvas-state.ts`, `lib/canvas/canvas-reducer.ts`
 - **Renderer:** `app/canvas-v1/components/ComposeDocumentViewV6.tsx`
+- **Save scheduling** lives in `lib/canvas/canvas-save-queue.ts`. Each project has one write in flight, an 8s trailing debounce for edits and a 500ms local cache timer. Remote loads reset history and conflicts block writes pending reload.
 - **Convex canvas:** `convex/schema.ts` (`canvasDocuments`), `convex/projects.ts` (`persistCanvasState` via `loadCanvas` / `saveCanvas` / agent saves), dirty-only writes in `lib/canvas/canvas-save-policy.ts`, shared write helpers in `lib/canvas/canvas-document.ts`, signed-in reconcile in `lib/canvas/canvas-convex-sync.ts`, agent presence in `lib/canvas/agent-presence.ts`
 - **Taste → gen:** `app/api/taste/extract/route.ts` → `lib/canvas/directive-compiler.ts` → `lib/canvas/design-tree-prompt.ts` → `lib/canvas/generate-design-core.ts`
 - **Plugin (product MCP, not coding-agent memory):** `extensions/cursor/README.md`
@@ -68,6 +64,7 @@ Paths the next agent should open instead of rediscovering the tree from `extensi
 - `lib/canvas/canvas-convex-sync.ts`
 - `lib/canvas/canvas-document.ts`
 - `lib/canvas/canvas-save-policy.ts`
+- `lib/canvas/canvas-save-queue.ts`
 - `lib/canvas/canvas-content-hash.ts`
 - `lib/canvas/agent-presence.ts`
 - `app/canvas-v1/components/AgentCanvasPresence.tsx`
@@ -78,6 +75,10 @@ Paths the next agent should open instead of rediscovering the tree from `extensi
 - `lib/canvas/directive-compiler.ts`
 - `lib/canvas/design-tree-prompt.ts`
 - `lib/canvas/generate-design-core.ts`
+- `lib/canvas/taste-cache.ts`
+- `lib/ai/reference-batch.ts`
+- `hooks/use-studio-api.ts`
+- `hooks/use-studio-projects.ts`
 - `lib/project-store.ts`
 - `app/canvas-v1/components/ComposeDocumentViewV6.tsx`
 - `extensions/cursor/README.md`

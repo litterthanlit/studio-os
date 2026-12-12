@@ -10,17 +10,15 @@ import {
   Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { PROJECTS, PHASE_STYLES } from "./projects-data";
-import type { Project, Phase } from "./projects-data";
+import { PROJECTS, type Project, type Phase } from "./projects-data";
+import { useNewProjectModal } from "@/components/new-project-modal";
+import { useStudioProjects } from "@/hooks/use-studio-projects";
+import { relativeProjectTime, type StudioProjectListItem } from "@/lib/studio-projects";
 import {
-  useNewProjectModal,
-  getStoredProjects,
-} from "@/components/new-project-modal";
-import {
-  PROJECTS_UPDATED_EVENT,
   deleteProject,
-  getProjectState,
+  getProjectCover,
   listProjectReferences,
+  subscribeToProjectDetails,
 } from "@/lib/project-store";
 import {
   isDemoDismissed,
@@ -41,49 +39,24 @@ import { Button } from "@/components/ui/button";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function storedToProject(sp: {
-  id: string;
-  name: string;
-  brief: string;
-  color: string;
-  createdAt: string;
-}): Project {
-  const state = getProjectState(sp.id);
-  const refs = listProjectReferences(sp.id);
-  const palette =
-    state.palette && state.palette.length > 0
-      ? state.palette
-      : ["#111111", sp.color, "#222222", "#333333", "#999999"];
+type ProjectListRow = Pick<Project, "id" | "name" | "client" | "phase" | "lastActivity" | "isDemo"> & {
+  leadImage?: string | null;
+  color?: string;
+  references?: number;
+  canDelete?: boolean;
+};
 
-  // Calculate relative time
-  const created = new Date(sp.createdAt);
-  const now = new Date();
-  const diffMs = now.getTime() - created.getTime();
-  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-  let lastActivity = "Just created";
-  if (diffDays > 7) lastActivity = `${Math.floor(diffDays / 7)}w ago`;
-  else if (diffDays > 0) lastActivity = `${diffDays}d ago`;
-  else {
-    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-    if (diffHours > 0) lastActivity = `${diffHours}h ago`;
-  }
-
+function toProjectRow(project: StudioProjectListItem): ProjectListRow {
   return {
-    id: sp.id,
-    name: sp.name,
+    id: project.id,
+    name: project.name,
     client: "—",
     phase: "Discovery",
-    progress: 0,
-    leadImage:
-      state.coverImage ?? `https://picsum.photos/seed/${sp.id}/400/300`,
-    palette,
-    lastActivity,
-    references: refs.length,
-    fontsSelected: [
-      state.typography?.headingFont,
-      state.typography?.bodyFont,
-    ].filter(Boolean).length,
-    daysActive: diffDays,
+    color: project.color,
+    lastActivity: relativeProjectTime(project.createdAt),
+    canDelete: project.source === "local" && !project.convexProjectId,
+    leadImage: project.hasLocalCopy ? getProjectCover(project.id) : null,
+    references: project.hasLocalCopy ? listProjectReferences(project.id).length : undefined,
   };
 }
 
@@ -184,27 +157,26 @@ function FilterPill({
 
 function ProjectRow({
   project,
-  canDelete,
   onDelete,
 }: {
-  project: Project;
-  canDelete: boolean;
+  project: ProjectListRow;
   onDelete: () => void;
 }) {
   return (
     <div className="group/row flex items-center gap-4 rounded-[4px] border border-transparent px-3 py-2.5 transition-all duration-150 ease-out hover:border-border hover:bg-card-bg/70">
       <Link
-        href={`/canvas?project=${project.id}`}
+        href={`/canvas?project=${encodeURIComponent(project.id)}`}
         className="flex flex-1 items-center gap-4 min-w-0"
       >
         {/* Thumbnail */}
-        <div className="thumb-halftone-placeholder h-10 w-10 shrink-0 overflow-hidden rounded-[4px] border border-border">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={project.leadImage}
-            alt={project.name}
-            className="h-full w-full object-cover"
-          />
+        <div
+          className="h-10 w-10 shrink-0 overflow-hidden rounded-[4px] border border-border"
+          style={{ backgroundColor: project.color }}
+        >
+          {project.leadImage && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={project.leadImage} alt="" loading="lazy" className="h-full w-full object-cover" />
+          )}
         </div>
 
         {/* Name + meta */}
@@ -218,7 +190,7 @@ function ProjectRow({
             ) : null}
           </span>
           <span className="text-[11px] text-text-muted">
-            {project.lastActivity} · {project.references} refs
+            {project.lastActivity}{project.references !== undefined && ` · ${project.references} refs`}
           </span>
         </div>
 
@@ -239,7 +211,7 @@ function ProjectRow({
       </Link>
 
       {/* Delete */}
-      {canDelete ? (
+      {project.canDelete ? (
         <button
           type="button"
           onClick={(e) => {
@@ -260,28 +232,25 @@ function ProjectRow({
 
 export function ProjectsPage() {
   const { openModal } = useNewProjectModal();
-  const [localProjects, setLocalProjects] = React.useState<Project[]>([]);
+  const { projects, signedIn, loading } = useStudioProjects();
+  const [rows, setRows] = React.useState<ProjectListRow[]>([]);
   const [showDemo, setShowDemo] = React.useState(false);
   const [filter, setFilter] = React.useState<FilterStatus>("All");
   const [searchQuery, setSearchQuery] = React.useState("");
-  const [projectPendingDelete, setProjectPendingDelete] =
-    React.useState<Project | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
+  const projectPendingDelete = projects.find(
+    (row) => row.id === pendingDeleteId && row.source === "local" && !row.convexProjectId
+  );
 
   React.useEffect(() => {
-    setLocalProjects(getStoredProjects().map(storedToProject));
     setShowDemo(!isDemoDismissed());
-
-    function syncProjects() {
-      setLocalProjects(getStoredProjects().map(storedToProject));
-    }
-
-    window.addEventListener(PROJECTS_UPDATED_EVENT, syncProjects);
-    window.addEventListener("storage", syncProjects);
-    return () => {
-      window.removeEventListener(PROJECTS_UPDATED_EVENT, syncProjects);
-      window.removeEventListener("storage", syncProjects);
-    };
   }, []);
+
+  React.useEffect(() => {
+    const refresh = () => setRows(projects.map(toProjectRow));
+    refresh();
+    return subscribeToProjectDetails(refresh);
+  }, [projects]);
 
   function handleDismissDemo() {
     dismissDemo();
@@ -291,14 +260,14 @@ export function ProjectsPage() {
   function handleConfirmDelete() {
     if (!projectPendingDelete) return;
     deleteProject(projectPendingDelete.id);
-    setLocalProjects((current) =>
-      current.filter((p) => p.id !== projectPendingDelete.id)
-    );
-    setProjectPendingDelete(null);
+    setPendingDeleteId(null);
   }
 
-  const allProjects = [...localProjects, ...PROJECTS];
-  const localProjectIds = new Set(localProjects.map((p) => p.id));
+  const allProjects = React.useMemo(() => {
+    if (signedIn || loading) return rows;
+    const ids = new Set(rows.map((project) => project.id));
+    return [...rows, ...PROJECTS.filter((demo) => !ids.has(demo.id))];
+  }, [rows, signedIn, loading]);
 
   // Map phase to filter status
   function phaseToFilter(phase: Phase): FilterStatus {
@@ -330,7 +299,7 @@ export function ProjectsPage() {
     ).length,
   };
 
-  const isEmpty = allProjects.length === 0 && !showDemo;
+  const isEmpty = !loading && allProjects.length === 0 && !showDemo;
 
   return (
     <>
@@ -358,7 +327,7 @@ export function ProjectsPage() {
         </div>
 
         {/* ── Filter Bar ── */}
-        {!isEmpty ? (
+        {!loading && !isEmpty ? (
           <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             {/* Status pills */}
             <div className="flex items-center gap-1.5">
@@ -393,6 +362,8 @@ export function ProjectsPage() {
           </div>
         ) : null}
 
+        {loading && <p className="text-[13px] text-text-muted">Loading projects…</p>}
+
         {/* ── Empty State ── */}
         {isEmpty ? (
           <div className="flex flex-col items-center justify-center py-24">
@@ -415,7 +386,7 @@ export function ProjectsPage() {
         ) : null}
 
         {/* ── Project List ── */}
-        {!isEmpty ? (
+        {!loading && !isEmpty ? (
           <div className="flex flex-col gap-0.5">
             {/* Demo project row */}
             <AnimatePresence>
@@ -479,8 +450,7 @@ export function ProjectsPage() {
               <ProjectRow
                 key={project.id}
                 project={project}
-                canDelete={localProjectIds.has(project.id)}
-                onDelete={() => setProjectPendingDelete(project)}
+                onDelete={() => setPendingDeleteId(project.id)}
               />
             ))}
 
@@ -512,9 +482,9 @@ export function ProjectsPage() {
 
       {/* ── Delete Confirmation Dialog ── */}
       <Dialog
-        open={projectPendingDelete !== null}
+        open={Boolean(projectPendingDelete)}
         onOpenChange={(open) => {
-          if (!open) setProjectPendingDelete(null);
+          if (!open) setPendingDeleteId(null);
         }}
       >
         <DialogContent className="max-w-[520px]">
@@ -522,7 +492,7 @@ export function ProjectsPage() {
             <DialogTitle>Delete project?</DialogTitle>
             <DialogDescription>
               {projectPendingDelete
-                ? `This will permanently remove "${projectPendingDelete.name}" from local storage, including its references, canvas state, generated variants, and tasks.`
+                ? `This will permanently remove "${projectPendingDelete.name}" from local storage, including its references, project settings, and tasks. Cached canvas drafts may remain.`
                 : "This will permanently remove the project from local storage."}
             </DialogDescription>
           </DialogHeader>
@@ -531,7 +501,7 @@ export function ProjectsPage() {
             <Button
               type="button"
               variant="secondary"
-              onClick={() => setProjectPendingDelete(null)}
+              onClick={() => setPendingDeleteId(null)}
             >
               Cancel
             </Button>

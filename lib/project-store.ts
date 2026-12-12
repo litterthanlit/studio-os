@@ -1,5 +1,6 @@
 "use client";
 
+import { CANVAS_V3_PREFIX, CANVAS_V3_SYNC_PREFIX } from "./canvas/canvas-persistence";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { ImageAnalysis } from "@/lib/canvas/analyze-images";
 import type { TasteProfile } from "@/types/taste-profile";
@@ -145,30 +146,74 @@ export function getProjects(): StoredProject[] {
   return safeParse<StoredProject[]>(storage?.getItem(PROJECTS_KEY) ?? null, []);
 }
 
+export function subscribeToProjects(onChange: () => void) {
+  function onStorage(event: StorageEvent) {
+    if (event.key === null || event.key === PROJECTS_KEY) onChange();
+  }
+
+  window.addEventListener(PROJECTS_UPDATED_EVENT, onChange);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(PROJECTS_UPDATED_EVENT, onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function subscribeToProjectDetails(onChange: () => void) {
+  function onStorage({ key }: StorageEvent) {
+    if (key?.startsWith(PROJECT_STATE_PREFIX) || key?.startsWith(REFERENCES_PREFIX)) onChange();
+  }
+
+  window.addEventListener(PROJECT_STATE_UPDATED_EVENT, onChange);
+  window.addEventListener(PROJECT_REFERENCES_UPDATED_EVENT, onChange);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(PROJECT_STATE_UPDATED_EVENT, onChange);
+    window.removeEventListener(PROJECT_REFERENCES_UPDATED_EVENT, onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
 export function getProjectById(projectId: string): StoredProject | null {
   return getProjects().find((project) => project.id === projectId) ?? null;
 }
 
-export function uniqueProjectSlug(name: string): string {
-  const base = slugify(name);
+export function uniqueProjectSlug(name: string, remoteSlugs: string[] = []): string {
+  // Convex truncates slugs to 80 characters. Reserve space for the suffix
+  // before checking uniqueness so the URL and the stored key agree.
+  const base = slugify(name).slice(0, 80).replace(/-+$/, "") || "project";
   const existing = new Set(getProjects().map((project) => project.id));
-  if (!existing.has(base)) return base;
-  let suffix = 2;
-  while (existing.has(`${base}-${suffix}`)) suffix += 1;
-  return `${base}-${suffix}`;
+  for (const slug of remoteSlugs) existing.add(slug);
+  // These slugs hydrate built-in canvases even before a card has been saved.
+  existing.add("starter-canvas");
+  existing.add("sample-project");
+  const storage = getStorage();
+  for (let index = 1; ; index++) {
+    const suffix = index === 1 ? "" : `-${index}`;
+    const candidate = base.slice(0, 80 - suffix.length).replace(/-+$/, "") + suffix;
+    if (existing.has(candidate)) continue;
+    // Deleting a project card can leave an offline draft. Check for the key
+    // without loading a potentially large document or reusing its contents.
+    if (storage && (
+      `${CANVAS_V3_PREFIX}${candidate}` in storage ||
+      `${CANVAS_V3_SYNC_PREFIX}${candidate}` in storage
+    )) continue;
+    return candidate;
+  }
 }
 
 export function saveProject(project: StoredProject) {
   const storage = getStorage();
   if (!storage) return;
-  const existing = getProjects().find((item) => item.id === project.id);
+  const projects = getProjects();
+  const existing = projects.find((item) => item.id === project.id);
   const nextProject: StoredProject = {
     ...project,
     convexProjectId: project.convexProjectId ?? existing?.convexProjectId,
   };
   const nextProjects = [
     nextProject,
-    ...getProjects().filter((existing) => existing.id !== project.id),
+    ...projects.filter((existing) => existing.id !== project.id),
   ];
   storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
   emit(PROJECTS_UPDATED_EVENT);

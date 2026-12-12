@@ -1,6 +1,5 @@
 export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
-import { generateEmbedding } from "@/lib/ai/embeddings";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 export type SearchResult = {
@@ -30,25 +29,14 @@ export async function POST(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
 
-  const { query } = guarded.body;
+  const query = guarded.body?.query;
 
-  if (!query?.trim()) {
+  if (typeof query !== "string" || !query.trim()) {
     return NextResponse.json({ error: "query is required" }, { status: 400 });
   }
 
-  const embedding = await generateEmbedding(query.trim());
-
-  if (embedding.length === 0) {
-    // OpenAI not configured — return unavailable so UI can show a hint
-    const response: SearchResponse = {
-      results: [],
-      mode: "unavailable",
-      query: query.trim(),
-    };
-    return NextResponse.json(response);
-  }
-
-  void embedding;
+  // Semantic retrieval has no backing index yet. Preserve the endpoint's
+  // unavailable response without sending the query to an embedding service.
   const response: SearchResponse = {
     results: [],
     mode: "unavailable",

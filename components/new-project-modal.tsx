@@ -5,7 +5,8 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { CloseIcon as X } from "@/components/ui/icon";
 import { AnimatePresence, motion } from "framer-motion";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
+import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
@@ -84,9 +85,10 @@ export function NewProjectModalProvider({
 
   const openModal = React.useCallback(() => setOpen(true), []);
   const closeModal = React.useCallback(() => setOpen(false), []);
+  const context = React.useMemo(() => ({ openModal, setSyncError }), [openModal]);
 
   return (
-    <NewProjectModalContext.Provider value={{ openModal, setSyncError }}>
+    <NewProjectModalContext.Provider value={context}>
       {children}
       {syncError && (
         <SyncErrorBanner message={syncError} onDismiss={() => setSyncError(null)} />
@@ -149,9 +151,8 @@ function NewProjectModalInner({
   const [brief, setBrief] = React.useState("");
   const [color, setColor] = React.useState<string>(ACCENT_COLORS[0]);
   const nameRef = React.useRef<HTMLInputElement>(null);
-  const modalRef = React.useRef<HTMLDivElement>(null);
   const convexReady = isConvexConfigured();
-  const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
+  const { projects, signedIn, loading } = useStudioProjects();
   const storeCurrent = useMutation(api.users.storeCurrent);
   const upsertProject = useMutation(api.projects.upsertBySlug);
   const [creating, setCreating] = React.useState(false);
@@ -161,61 +162,38 @@ function NewProjectModalInner({
     nameRef.current?.focus();
   }, []);
 
-  // Keyboard: Escape closes, Enter creates, Tab traps focus
-  React.useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        onClose();
-        return;
-      }
-      if (e.key === "Enter" && !(e.target instanceof HTMLTextAreaElement)) {
-        if (name.trim() && !creating) {
-          e.preventDefault();
-          void handleCreate();
-        }
-        return;
-      }
-      if (e.key === "Tab") {
-        const modal = modalRef.current;
-        if (!modal) return;
-        const focusable = modal.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input, textarea, select, [tabindex]:not([tabindex="-1"])'
-        );
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey) {
-          if (document.activeElement === first) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else {
-          if (document.activeElement === last) {
-            e.preventDefault();
-            first.focus();
-          }
-        }
-      }
+  function handleKeyDown(e: React.KeyboardEvent<HTMLFormElement>) {
+    if (e.key === "Escape") {
+      onClose();
+      return;
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name, creating, onClose]);
+    if (e.key !== "Tab") return;
+    const focusable = e.currentTarget.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input, textarea, select, [tabindex]:not([tabindex="-1"])'
+    );
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.target === (e.shiftKey ? first : last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  }
 
   async function handleCreate() {
     if (!name.trim() || creating) return;
     setFormError(null);
 
-    if (convexReady && currentUser === undefined) {
+    if (loading) {
       setFormError("Checking sign-in…");
       return;
     }
 
-    if (convexReady && !currentUser) {
+    if (convexReady && !signedIn) {
       setFormError("Sign in to create a project that agents can connect to.");
       return;
     }
 
-    const id = uniqueProjectSlug(name);
+    const id = uniqueProjectSlug(name, projects.map((project) => project.id));
     const project: StoredProject = {
       id,
       name: name.trim(),
@@ -226,7 +204,6 @@ function NewProjectModalInner({
 
     if (!convexReady) {
       saveProject(project);
-      window.dispatchEvent(new Event("projects-updated"));
       onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
       router.push(`/projects/${id}`);
@@ -243,7 +220,6 @@ function NewProjectModalInner({
         color: project.color,
       });
       saveProject({ ...project, convexProjectId });
-      window.dispatchEvent(new Event("projects-updated"));
       onClose();
       router.push(`/projects/${id}`);
     } catch (error) {
@@ -282,8 +258,12 @@ function NewProjectModalInner({
         onClick={onClose}
       >
         {/* Modal panel */}
-        <motion.div
-          ref={modalRef}
+        <motion.form
+          onKeyDown={handleKeyDown}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleCreate();
+          }}
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 16 }}
@@ -393,9 +373,8 @@ function NewProjectModalInner({
               to cancel
             </p>
             <button
-              type="button"
-              onClick={() => void handleCreate()}
-              disabled={!name.trim() || creating || Boolean(convexReady && currentUser === undefined)}
+              type="submit"
+              disabled={!name.trim() || creating || loading}
               className={cn(
                 "px-4 py-2 text-sm font-medium transition-[opacity,background-color] duration-150 rounded-[4px]",
                 name.trim() && !creating
@@ -406,7 +385,7 @@ function NewProjectModalInner({
               {creating ? "Creating…" : "Create"}
             </button>
           </div>
-        </motion.div>
+        </motion.form>
       </motion.div>
     </>
   );

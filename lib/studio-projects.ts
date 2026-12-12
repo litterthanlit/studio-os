@@ -16,6 +16,7 @@ export type StudioProjectListItem = {
   createdAt: string;
   convexProjectId?: string;
   source: "convex" | "local";
+  hasLocalCopy: boolean;
 };
 
 function toIso(value: number | string | undefined): string {
@@ -29,57 +30,39 @@ function toIso(value: number | string | undefined): string {
 export function mergeStudioProjects(
   local: StoredProject[],
   remote: RemoteStudioProject[] | undefined,
-  signedIn: boolean,
+  mode: "offline" | "signed-out" | "signed-in",
 ): StudioProjectListItem[] {
-  if (!signedIn) {
-    return local.map((project) => ({
+  if (mode !== "signed-in") {
+    // When auth is available, signing out must hide cached cloud projects.
+    const visible = mode === "offline" ? local : local.filter((row) => !row.convexProjectId);
+    return visible.map((project) => ({
       id: project.id,
       name: project.name,
       color: project.color,
       createdAt: project.createdAt,
       convexProjectId: project.convexProjectId,
       source: "local" as const,
+      hasLocalCopy: true,
     }));
   }
 
-  const byKey = new Map<string, StudioProjectListItem>();
+  // Signed-in membership comes exclusively from Convex. A shared browser may
+  // have cached projects from a different account, even under the same slug.
+  const bySlug = new Map(local.map((project) => [project.id, project]));
 
-  for (const project of remote ?? []) {
-    byKey.set(project._id, {
+  return (remote ?? []).map((project) => {
+    const cached = bySlug.get(project.slug);
+    const match = cached?.convexProjectId === project._id ? cached : undefined;
+    return {
       id: project.slug,
       name: project.name,
-      color: project.color || "#4B57DB",
-      createdAt: toIso(project.createdAt ?? project.updatedAt),
+      color: project.color || match?.color || "#4B57DB",
+      createdAt: toIso(project.createdAt ?? match?.createdAt ?? project.updatedAt),
       convexProjectId: project._id,
-      source: "convex",
-    });
-  }
-
-  for (const project of local) {
-    if (!project.convexProjectId) continue;
-    const existing = byKey.get(project.convexProjectId);
-    if (existing) {
-      byKey.set(project.convexProjectId, {
-        ...existing,
-        id: project.id || existing.id,
-        color: project.color || existing.color,
-        createdAt: project.createdAt || existing.createdAt,
-      });
-      continue;
-    }
-    byKey.set(project.convexProjectId, {
-      id: project.id,
-      name: project.name,
-      color: project.color,
-      createdAt: project.createdAt,
-      convexProjectId: project.convexProjectId,
-      source: "local",
-    });
-  }
-
-  return Array.from(byKey.values()).sort((a, b) =>
-    b.createdAt.localeCompare(a.createdAt),
-  );
+      source: "convex" as const,
+      hasLocalCopy: Boolean(match),
+    };
+  }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export function relativeProjectTime(iso: string): string {

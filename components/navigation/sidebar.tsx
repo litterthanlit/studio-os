@@ -209,7 +209,7 @@ function DashboardSidebarContent({
   const pathname = usePathname();
   const railPx = expanded ? "px-3" : "px-1.5";
   const [profileName, setProfileName] = React.useState("Nick");
-  const { projects } = useStudioProjects();
+  const { projects, loading } = useStudioProjects();
   const sidebarProjects: SidebarProject[] = projects.slice(0, 8).map((project) => ({
     id: project.id,
     name: project.name,
@@ -341,7 +341,7 @@ function DashboardSidebarContent({
         {sidebarProjects.length === 0 ? (
           expanded ? (
             <p className="px-2 py-1.5 text-[12px] text-text-muted">
-              {convexReady ? "No synced projects" : "No local projects"}
+              {loading ? "Loading projects…" : convexReady ? "No synced projects" : "No local projects"}
             </p>
           ) : null
         ) : (

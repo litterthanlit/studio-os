@@ -1,13 +1,12 @@
 "use client";
 
 import { useQuery } from "convex/react";
-import { useEffect, useMemo, useState } from "react";
+import { createContext, createElement, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import {
   getProjects,
-  PROJECTS_UPDATED_EVENT,
-  setProjectConvexId,
+  subscribeToProjects,
   type StoredProject,
 } from "@/lib/project-store";
 import {
@@ -16,49 +15,48 @@ import {
   type StudioProjectListItem,
 } from "@/lib/studio-projects";
 
-export function useStudioProjects(): {
+type StudioProjects = {
   projects: StudioProjectListItem[];
   signedIn: boolean;
   loading: boolean;
-} {
-  const configured = isConvexConfigured();
+};
+
+const StudioProjectsContext = createContext<StudioProjects | null>(null);
+
+export function StudioProjectsProvider({ children }: { children: ReactNode }) {
+  const value = useProjectList(true);
+  return createElement(StudioProjectsContext.Provider, { value }, children);
+}
+
+export function useStudioProjects(enabled = true): StudioProjects {
+  const shared = useContext(StudioProjectsContext);
+  // The canvas also hosts the command palette, outside the dashboard layout.
+  const standalone = useProjectList(enabled && !shared);
+  return shared ?? standalone;
+}
+
+function useProjectList(enabled: boolean): StudioProjects {
+  const configured = enabled && isConvexConfigured();
   const currentUser = useQuery(api.users.current, configured ? {} : "skip");
-  const remote = useQuery(
+  const signedIn = Boolean(currentUser);
+  const remote: RemoteStudioProject[] | undefined = useQuery(
     api.projects.listMine,
-    configured && currentUser ? {} : "skip",
+    signedIn ? {} : "skip",
   );
   const [local, setLocal] = useState<StoredProject[]>([]);
 
   useEffect(() => {
+    if (!enabled) return;
     const sync = () => setLocal(getProjects());
     sync();
-    window.addEventListener(PROJECTS_UPDATED_EVENT, sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener(PROJECTS_UPDATED_EVENT, sync);
-      window.removeEventListener("storage", sync);
-    };
-  }, []);
+    return subscribeToProjects(sync);
+  }, [enabled]);
 
-  const signedIn = Boolean(currentUser);
-  const projects = useMemo(
-    () => mergeStudioProjects(local, remote as RemoteStudioProject[] | undefined, signedIn),
-    [local, remote, signedIn],
-  );
-
-  useEffect(() => {
-    if (!signedIn || !remote) return;
-    for (const project of remote as RemoteStudioProject[]) {
-      const match = local.find((item) => item.id === project.slug);
-      if (match && match.convexProjectId !== project._id) {
-        setProjectConvexId(project.slug, project._id);
-      }
-    }
-  }, [local, remote, signedIn]);
-
-  return {
-    projects,
+  const loading = configured && (currentUser === undefined || (signedIn && remote === undefined));
+  const mode = !configured ? "offline" : signedIn ? "signed-in" : "signed-out";
+  return useMemo(() => ({
+    projects: loading || !enabled ? [] : mergeStudioProjects(local, remote, mode),
     signedIn,
-    loading: Boolean(configured && currentUser === undefined),
-  };
+    loading,
+  }), [enabled, loading, local, remote, mode, signedIn]);
 }

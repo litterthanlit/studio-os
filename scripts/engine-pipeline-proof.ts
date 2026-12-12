@@ -15,11 +15,16 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from "node:assert/strict";
+import { NextRequest } from "next/server";
+import { POST as generateComponent } from "../app/api/canvas/generate-component/route";
 import { readFileSync } from "node:fs";
 import { createEngineDeps } from "../lib/engine/deps";
 import { buildRunResult, encodeStepCheckpoint, executePipeline, startPipelineRun } from "../lib/engine/pipeline";
 import { createMemoryRunStore } from "../lib/engine/run-store";
 import { engineReferencesFromItems } from "../lib/engine/references";
+import { parseEngineInput } from "../lib/engine/request";
+import { resolveAssets } from "../lib/engine/steps/resolveAssets";
+import { analyzeReferences } from "../lib/engine/steps/analyzeReferences";
 import { ENGINE_STEPS, type EngineDeps, type EngineInput } from "../lib/engine/types";
 import { progressLabels, editorPayloadFromRun } from "../lib/engine/client";
 import {
@@ -28,7 +33,9 @@ import {
 } from "../lib/agent/agent-generation";
 import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
 import { createEmptyCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
-import type { GenerateV6DesignVariantsInput } from "../lib/canvas/generate-design-core";
+import { generateV6DesignVariants, type GenerateV6DesignVariantsInput } from "../lib/canvas/generate-design-core";
+import { setRouterForTesting } from "../lib/ai/model-router";
+import { buildCaptureReferences } from "../lib/repo/setup-steps";
 import type { DesignNode } from "../lib/canvas/design-node";
 import type { CompositionAnalysis } from "../types/composition-analysis";
 
@@ -324,11 +331,287 @@ function testBuildRunResultBudget() {
   console.log("[proof] 4. buildRunResult & encodeStepCheckpoint trim non-essential debug/compiledCode bloat");
 }
 
+async function testCaptureVsInspirationEngineAndSingleScreenPrompt() {
+  const capturedPaths = ["/", "/pricing", "/about", "/docs", "/blog", "/settings"];
+  const captures = buildCaptureReferences(
+    capturedPaths.map((p, i) => ({
+      path: p,
+      imageUrl: `https://cdn.example/capture-${i + 1}.jpg`,
+      contentHash: `cap${i + 1}hash000000`,
+      width: 1440,
+      height: 900,
+    })),
+    "https://acme.vercel.app",
+  );
+  const inspirations: ReferenceItem[] = [1, 2, 3].map((n) => ({
+    id: `insp-${n}`,
+    kind: "reference" as const,
+    x: 100 * n,
+    y: 500,
+    width: 240,
+    height: 180,
+    zIndex: 10 + n,
+    locked: false,
+    imageUrl: `https://cdn.example/inspiration-${n}.jpg`,
+    title: `Inspiration ${n}`,
+    weight: "default" as const,
+  }));
+
+  const combinedItems: ReferenceItem[] = [...captures, ...inspirations];
+  const engineRefs = engineReferencesFromItems(combinedItems);
+
+  // 1. Engine perception (resolveAssets → analyzeReferences): all 3 inspiration images must be perceived first
+  //    (and get type-scale measurement), with 3 captured pages kept as context.
+  const resolved = await resolveAssets.run({
+    input: { projectId: PROJECT, mode: "screen", target: "editor", prompt: PROMPT, references: engineRefs },
+    checkpoints: {},
+    deps: {},
+    progress: async () => {},
+    deadlineAtMs: Date.now() + 60_000,
+  } as unknown as Parameters<typeof resolveAssets.run>[0]);
+
+  const perceived: Array<{ id: string; measureType: boolean }> = [];
+  await analyzeReferences.run({
+    input: { projectId: PROJECT, mode: "screen", target: "editor", prompt: PROMPT, references: engineRefs },
+    checkpoints: { resolveAssets: resolved },
+    deps: {
+      perceiveReference: async (ref: { id: string; url: string }, options: { measureType?: boolean }) => {
+        perceived.push({ id: ref.id, measureType: Boolean(options.measureType) });
+        return {
+          assetId: ref.id,
+          composition: analysisFor(ref.url),
+          qualities: [],
+          measured: { grid: null, type: null },
+          mode: "unknown",
+          confidence: 0.5,
+        };
+      },
+    },
+    progress: async () => {},
+    deadlineAtMs: Date.now() + 60_000,
+  } as unknown as Parameters<typeof analyzeReferences.run>[0]);
+
+  assert.deepEqual(
+    perceived.map((p) => p.id),
+    ["insp-1", "insp-2", "insp-3", captures[0]!.id, captures[1]!.id, captures[2]!.id],
+    "engine perception sees all 3 default-weight inspirations before unpromoted captures",
+  );
+  assert.deepEqual(
+    perceived.slice(0, 3).map((p) => p.measureType),
+    [true, true, true],
+    "all 3 inspiration images receive type-scale measurement",
+  );
+
+  // 2. Existing/legacy canvas captures (ref-capture-* id, default weight, no referenceKind field) work identically.
+  const legacyEngineRefs = engineRefs.map((ref) => {
+    const copy = { ...ref } as Record<string, unknown>;
+    delete copy.referenceKind;
+    return copy as typeof ref;
+  });
+  const legacyResolved = await resolveAssets.run({
+    input: { projectId: PROJECT, mode: "screen", target: "editor", prompt: PROMPT, references: legacyEngineRefs },
+    checkpoints: {},
+    deps: {},
+    progress: async () => {},
+    deadlineAtMs: Date.now() + 60_000,
+  } as unknown as Parameters<typeof resolveAssets.run>[0]);
+  assert.deepEqual(
+    legacyResolved.assets.slice(0, 4).map((a) => a.id),
+    ["insp-1", "insp-2", "insp-3", captures[0]!.id],
+    "legacy ref-capture-* items without referenceKind still yield to default inspirations in resolveAssets",
+  );
+
+  // 3. Explicit choices in engine perception:
+  // 3a. Explicitly promoted capture (weight: "primary") comes first, followed by all 3 inspirations.
+  const promotedRefs = engineReferencesFromItems([
+    ...captures.slice(0, 2),
+    { ...captures[2]!, weight: "primary" },
+    ...captures.slice(3),
+    ...inspirations,
+  ]);
+  const promotedResolved = await resolveAssets.run({
+    input: { projectId: PROJECT, mode: "screen", target: "editor", prompt: PROMPT, references: promotedRefs },
+    checkpoints: {},
+    deps: {},
+    progress: async () => {},
+    deadlineAtMs: Date.now() + 60_000,
+  } as unknown as Parameters<typeof resolveAssets.run>[0]);
+  assert.deepEqual(
+    promotedResolved.assets.slice(0, 4).map((a) => a.id),
+    [captures[2]!.id, "insp-1", "insp-2", "insp-3"],
+    "explicit primary capture ranks first while keeping all 3 inspirations in top 4",
+  );
+
+  // 3b. Captures-only canvas (no inspiration): all 6 captured pages remain available as context.
+  const capturesOnlyResolved = await resolveAssets.run({
+    input: { projectId: PROJECT, mode: "screen", target: "editor", prompt: PROMPT, references: engineReferencesFromItems(captures) },
+    checkpoints: {},
+    deps: {},
+    progress: async () => {},
+    deadlineAtMs: Date.now() + 60_000,
+  } as unknown as Parameters<typeof resolveAssets.run>[0]);
+  assert.deepEqual(
+    capturesOnlyResolved.assets.map((a) => a.id),
+    captures.map((c) => c.id),
+    "captured pages remain available in engine when no inspiration images are present",
+  );
+
+  // 4. parseEngineInput (>12 refs: 10 captures + 3 inspirations) never drops an inspiration image at the 12-ref cap.
+  const tenCaptures = buildCaptureReferences(
+    Array.from({ length: 10 }, (_, i) => ({
+      path: `/p${i + 1}`,
+      imageUrl: `https://cdn.example/c${i + 1}.jpg`,
+      width: 1440,
+      height: 900,
+    })),
+    "https://acme.vercel.app",
+  );
+  const parsed = parseEngineInput({
+    projectId: PROJECT,
+    prompt: PROMPT,
+    references: engineReferencesFromItems([...tenCaptures, ...inspirations]),
+  });
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.input.references.length, 12);
+    assert.deepEqual(
+      parsed.input.references.slice(0, 3).map((r) => r.id),
+      ["insp-1", "insp-2", "insp-3"],
+      "parseEngineInput preserves all 3 inspiration images even with 10+ captured pages",
+    );
+  }
+
+  // 5. Full editor + agent pipeline run sees all 3 inspirations first in generateScreen.
+  const state = createEmptyCanvas();
+  state.items = [...combinedItems];
+  const agentCapture: GenerateV6DesignVariantsInput[] = [];
+  const overrides = mockedOverrides(counters(), agentCapture);
+  const agentOutcome = await executeAgentGenerateScreen(
+    { auth: {}, projectId: PROJECT as any, prompt: PROMPT },
+    {
+      ...defaultAgentGenerationDeps,
+      loadCanvas: async () => ({ state, revision: 1 }),
+      saveCanvas: async () => ({ id: "doc" as any, revision: 2, unchanged: false }),
+      loadDesignState: async () => ({ tasteProfile: storedTaste, designTokens: storedTokens, tasteUpdatedAt: 1, tokensUpdatedAt: 1, updatedAt: 1 }),
+      generateScreen: overrides.generateScreen!,
+      engine: { perceiveReference: overrides.perceiveReference!, analyzeImages: overrides.analyzeImages!, extractTaste: overrides.extractTaste! },
+    },
+  );
+  assert.equal(agentOutcome.status, 200);
+  assert.deepEqual(
+    agentCapture[0]!.referenceUrls!.slice(0, 4),
+    [
+      "https://cdn.example/inspiration-1.jpg",
+      "https://cdn.example/inspiration-2.jpg",
+      "https://cdn.example/inspiration-3.jpg",
+      "https://cdn.example/capture-1.jpg",
+    ],
+    "agent pipeline feeds all 3 inspiration URLs first plus 1 current screen to generateScreen",
+  );
+
+  // 6. Single-screen prompt (generateV6DesignVariants): even when called directly with 6 captures followed by
+  //    3 default-weight inspirations (9 total > maxReferenceUrls=8), all 3 inspiration images reach the LLM prompt.
+  const savedOpenRouter = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "proof-router-key";
+  const seenPromptImageUrls: string[] = [];
+  const seenPromptImageLabels: string[] = [];
+  let promptText = "";
+  // Equal confidence and sparse analyses exercise blueprint ties and image numbering.
+  const inputs = {
+    prompt: PROMPT,
+    tokens: storedTokens,
+    siteName: "Small Press",
+    tasteProfile: storedTaste,
+    fidelityMode: "balanced" as const,
+    referenceUrls: combinedItems.map((r) => r.imageUrl),
+    references: combinedItems.map((r) => ({ id: r.id, weight: r.weight })),
+    compositionData: [
+      { referenceIndex: 0, weight: "default" as const, analysis: analysisFor("a.png") },
+      { referenceIndex: 6, weight: "default" as const, analysis: analysisFor("b.png") },
+    ],
+    compositionContext: "Reference 1 (default): editorial",
+  };
+  function checkComposition() {
+    assert.match(promptText, /Source: photograph/, "inspiration wins a blueprint confidence tie");
+    assert.match(promptText, /Reference 1 \(default\): photograph/);
+    assert.match(promptText, /Reference 4 \(default\): editorial/);
+    assert.doesNotMatch(promptText, /Reference 1 \(default\): editorial/);
+  }
+  try {
+    setRouterForTesting({
+      chat: {
+        completions: {
+          create: async (params: any) => {
+            const content = params.messages?.[0]?.content;
+            if (Array.isArray(content) && seenPromptImageUrls.length === 0) {
+              promptText = content.map((part: any) => part.text ?? "").join("\n");
+              for (const part of content) {
+                if (part?.type === "text" && typeof part.text === "string" && part.text.startsWith("Image ")) {
+                  seenPromptImageLabels.push(part.text);
+                }
+                if (part?.type === "image_url" && typeof part.image_url?.url === "string") {
+                  seenPromptImageUrls.push(part.image_url.url);
+                }
+              }
+            }
+            const result = typeof content === "string" && content.includes("planning a multi-screen")
+              ? { screens: ["settings", "billing"].map((id) => ({
+                  id, name: id, screenRole: id, purpose: id, keyElements: ["title", "form", "save"],
+                })) }
+              : tree;
+            return {
+              model: params.model,
+              choices: [{ message: { content: JSON.stringify(result) }, finish_reason: "stop" }],
+              usage: { prompt_tokens: 10, completion_tokens: 10 },
+            };
+          },
+        },
+      },
+    } as never);
+
+    const directOut = await generateV6DesignVariants(inputs);
+    assert.equal(directOut.ok, true, "direct generateV6DesignVariants succeeds");
+    assert.deepEqual(
+      seenPromptImageUrls,
+      [
+        "https://cdn.example/inspiration-1.jpg",
+        "https://cdn.example/inspiration-2.jpg",
+        "https://cdn.example/inspiration-3.jpg",
+        "https://cdn.example/capture-1.jpg",
+      ],
+      "single-screen prompt sends all 3 inspiration images plus 1 current screen context to the model",
+    );
+    assert.ok(
+      seenPromptImageLabels[3]?.includes("current screen"),
+      `single-screen prompt labels captured page as current screen (got: ${seenPromptImageLabels[3]})`,
+    );
+    checkComposition();
+
+    const expectedUrls = seenPromptImageUrls.splice(0);
+    promptText = "";
+    const response = await generateComponent(new NextRequest("http://localhost/api/canvas/generate-component", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...inputs, mode: "screens", useDesignNode: true }),
+    }));
+    assert.equal(response.status, 200, await response.text());
+    assert.deepEqual(seenPromptImageUrls, expectedUrls, "screen-set route ranks before the URL cap");
+    checkComposition();
+  } finally {
+    setRouterForTesting(null);
+    if (savedOpenRouter === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = savedOpenRouter;
+  }
+
+  console.log("[proof] 5. 6 captured pages + 3 inspirations: engine perception, parseEngineInput, and single-screen prompt all receive all 3 inspirations first");
+}
+
 async function main() {
   const editorRun = await testEditorAndAgentMatch();
   await testResume();
   testRealProgress(editorRun);
   testBuildRunResultBudget();
+  await testCaptureVsInspirationEngineAndSingleScreenPrompt();
   for (const file of ["app/api/engine/runs/route.ts", "app/api/engine/runs/[id]/route.ts", "scripts/benchmark-harness.ts"]) {
     assert.match(readFileSync(file, "utf8"), /engine/, `${file} is on the engine`);
   }

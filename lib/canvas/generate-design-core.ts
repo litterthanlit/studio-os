@@ -50,7 +50,8 @@ import {
   scoreDesignNodeTaste,
   type DesignNodeTasteScore,
 } from "@/lib/canvas/design-node-taste-scorer";
-import { API_LIMITS, capStringArray, logSafe } from "@/lib/security/api-guard";
+import { API_LIMITS, logSafe } from "@/lib/security/api-guard";
+import { prioritizePromptReferenceInputs } from "@/lib/canvas/reference-selection";
 import {
   guardDerivedVariantVisualScore,
   runVisualRefineLoop,
@@ -332,14 +333,20 @@ export async function generateV6DesignVariants(
   const remainingMs = () => deadlineAtMs - Date.now();
 
   const resolvedSiteName = siteName || inferSiteName(prompt);
-  const cappedReferenceUrls = capStringArray(referenceUrls, API_LIMITS.maxReferenceUrls);
+  const prioritizedRefs = prioritizePromptReferenceInputs({
+    referenceUrls,
+    references,
+    compositionData,
+    compositionContext,
+    maxUrls: API_LIMITS.maxReferenceUrls,
+  });
+  const cappedReferenceUrls = prioritizedRefs.referenceUrls;
+  const effectiveReferences = prioritizedRefs.references;
   const cappedCompositionContext =
-    typeof compositionContext === "string" && compositionContext.trim().length > 0
-      ? compositionContext.trim().slice(0, 8000)
+    typeof prioritizedRefs.compositionContext === "string" && prioritizedRefs.compositionContext.trim().length > 0
+      ? prioritizedRefs.compositionContext.trim().slice(0, 8000)
       : undefined;
-  const cappedCompositionData = Array.isArray(compositionData)
-    ? compositionData.slice(0, API_LIMITS.maxReferenceUrls)
-    : undefined;
+  const cappedCompositionData = prioritizedRefs.compositionData;
   const v6Budgets = getV6TokenBudgets();
   const strictV6Mode = Boolean(strictV6) || process.env.STUDIO_OS_STRICT_V6_QA === "true";
 
@@ -386,7 +393,7 @@ export async function generateV6DesignVariants(
     siteType,
     classification: intentClassification,
     references: buildIntentReferences({
-      references,
+      references: effectiveReferences,
       referenceUrls: cappedReferenceUrls,
       compositionData: cappedCompositionData,
     }),
@@ -432,7 +439,7 @@ export async function generateV6DesignVariants(
 
   logSafe("[V6-GEN] Prompt built", { promptLength: designPrompt.length });
 
-  const referenceImageBlocks = labeledReferenceBlocks(cappedReferenceUrls.slice(0, 4), references);
+  const referenceImageBlocks = labeledReferenceBlocks(cappedReferenceUrls.slice(0, 4), effectiveReferences);
 
   let baseTree: DesignNode | null = null;
   let baseTasteGate: V6TasteGate | null = null;

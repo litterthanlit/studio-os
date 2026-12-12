@@ -27,6 +27,7 @@ import { buildCanvasSummary } from "../lib/agent/canvas-agent-ops";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
 import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import { createEmptyCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
+import { buildCaptureReferences } from "../lib/repo/setup-steps";
 
 const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
 const ROOT = process.cwd();
@@ -403,9 +404,121 @@ function testRouteSecurityWiring() {
   console.log("  ✓ /api/agent/references security & rate-limit wiring verified");
 }
 
+async function testCaptureVsInspirationSelection() {
+  const captureImg = await makePngDataUrl(400, 300, { r: 245, g: 245, b: 245 });
+  const inspImg = await makePngDataUrl(400, 300, { r: 18, g: 24, b: 42 });
+
+  const capturedPaths = ["/", "/pricing", "/about", "/docs", "/blog", "/settings"];
+  const captures = buildCaptureReferences(
+    capturedPaths.map((p, i) => ({
+      path: p,
+      imageUrl: captureImg,
+      contentHash: `cap${i + 1}hash000000`,
+      width: 1440,
+      height: 900,
+    })),
+    "https://acme.vercel.app",
+  );
+  const inspirations: ReferenceItem[] = [
+    makeRef("insp-1", { title: "Inspiration 1", imageUrl: inspImg, weight: "default" }),
+    makeRef("insp-2", { title: "Inspiration 2", imageUrl: inspImg, weight: "default" }),
+    makeRef("insp-3", { title: "Inspiration 3", imageUrl: inspImg, weight: "default" }),
+  ];
+
+  // 1. Default selection: 6 captured pages followed by 3 default-weight inspiration images.
+  // All 3 inspiration images must be selected first, with 1 captured page kept as current-screen context.
+  const combined: ReferenceItem[] = [...captures, ...inspirations];
+  const selectedDefault = selectReferencesForAgent(combined);
+  assert.equal(selectedDefault.totalReferences, 9);
+  assert.deepEqual(
+    selectedDefault.selected.map((r) => r.id),
+    ["insp-1", "insp-2", "insp-3", captures[0]!.id],
+    "default MCP selection puts all 3 inspiration images ahead of unpromoted captured pages and keeps 1 current screen as context",
+  );
+
+  // 2. Existing/legacy canvas captures (ref-capture-* id, default weight, no new provenance field).
+  const legacyCaptures: ReferenceItem[] = captures.map((ref) => {
+    const legacy = { ...ref } as Record<string, unknown>;
+    delete legacy.referenceKind;
+    return legacy as ReferenceItem;
+  });
+  const selectedLegacy = selectReferencesForAgent([...legacyCaptures, ...inspirations]);
+  assert.deepEqual(
+    selectedLegacy.selected.map((r) => r.id),
+    ["insp-1", "insp-2", "insp-3", legacyCaptures[0]!.id],
+    "existing canvases without explicit referenceKind still prioritize inspiration over ref-capture-* items",
+  );
+
+  // 3. Explicit choices are preserved:
+  // 3a. Explicitly promoting a captured page to primary puts it first while still keeping all 3 inspirations.
+  const promotedCapture = { ...captures[2]!, weight: "primary" as const };
+  const withPromoted = [...captures.slice(0, 2), promotedCapture, ...captures.slice(3), ...inspirations];
+  assert.deepEqual(
+    selectReferencesForAgent(withPromoted).selected.map((r) => r.id),
+    [promotedCapture.id, "insp-1", "insp-2", "insp-3"],
+    "explicit primary weight on a captured page outranks default inspirations",
+  );
+
+  // 3b. Explicitly annotating or assigning roles to a captured page chooses it for the context slot ahead of untouched captures.
+  const annotatedCapture = { ...captures[4]!, annotation: "Redesign this layout" };
+  const withAnnotated = [...captures.slice(0, 4), annotatedCapture, captures[5]!, ...inspirations];
+  assert.deepEqual(
+    selectReferencesForAgent(withAnnotated).selected.map((r) => r.id),
+    ["insp-1", "insp-2", "insp-3", annotatedCapture.id],
+    "annotated captured page fills the current-screen context slot ahead of untouched captures without crowding out inspiration",
+  );
+
+  // 3c. Explicit referenceIds preserve caller order even when targeting captured pages.
+  const explicitCaptures = selectReferencesForAgent(combined, {
+    referenceIds: [captures[3]!.id, captures[1]!.id],
+  });
+  assert.deepEqual(
+    explicitCaptures.selected.map((r) => r.id),
+    [captures[3]!.id, captures[1]!.id],
+    "explicit referenceIds for captured pages preserve caller order",
+  );
+
+  // 3d. Muting or ignoring an inspiration image still excludes it.
+  const withMutedInsp = [
+    ...captures,
+    inspirations[0]!,
+    { ...inspirations[1]!, weight: "muted" as const },
+    inspirations[2]!,
+  ];
+  assert.deepEqual(
+    selectReferencesForAgent(withMutedInsp).selected.map((r) => r.id),
+    ["insp-1", "insp-3", captures[0]!.id, captures[1]!.id],
+    "muted inspiration image is excluded and remaining slots fill with current screens",
+  );
+
+  // 4. Current screens remain available as context when there are no inspiration images.
+  const capturesOnly = selectReferencesForAgent(captures);
+  assert.deepEqual(
+    capturesOnly.selected.map((r) => r.id),
+    captures.slice(0, 4).map((r) => r.id),
+    "captured pages remain available as context when no inspiration images are present",
+  );
+
+  // 5. prepareAgentReferences returns all 3 inspiration images first plus 1 captured page labeled as current screen.
+  const prepared = await prepareAgentReferences({ items: combined, maxWidth: 400 });
+  assert.equal(prepared.totalReferences, 9);
+  assert.equal(prepared.returnedCount, 4);
+  assert.deepEqual(
+    prepared.references.map((r) => r.id),
+    ["insp-1", "insp-2", "insp-3", captures[0]!.id],
+  );
+  assert.ok(
+    prepared.references[3]!.label.includes("current screen"),
+    `captured page label identifies current-screen context (got: ${prepared.references[3]!.label})`,
+  );
+
+  console.log("  ✓ 6 captured pages + 3 default-weight inspirations: MCP prioritizes inspiration while keeping current screens & explicit choices");
+}
+
 async function main() {
   console.log("Running agent-references proof...");
   testSelectionOrdering();
+  await testCaptureVsInspirationSelection();
   await testPrepareAndRegionsAndSsrf();
   await testConcurrentPrepareAndOrderPreservation();
   testBriefAndSummaryMetadata();

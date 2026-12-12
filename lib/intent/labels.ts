@@ -4,12 +4,14 @@
 
 import type OpenAI from "openai";
 import { imageUrlBlock } from "@/lib/ai/model-router";
+import { isCapturedPageReference, type ReferenceKind } from "@/lib/canvas/reference-selection";
 
 export type LabeledImageRef = {
   id: string;
   url: string;
   weight?: "primary" | "default" | "muted";
   roles?: string[];
+  referenceKind?: ReferenceKind;
 };
 
 export function imageLabel(ref: Omit<LabeledImageRef, "url">, index: number): string {
@@ -18,6 +20,7 @@ export function imageLabel(ref: Omit<LabeledImageRef, "url">, index: number): st
     `Image ${index + 1}`,
     ref.id,
     ref.weight ?? "default",
+    ...(isCapturedPageReference(ref) ? ["current screen"] : []),
     ...(roles.length > 0 ? [`role: ${roles.join(", ")}`] : []),
   ].join(" · ");
 }
@@ -40,7 +43,7 @@ export function labeledImageBlocks(
  */
 export function labeledReferenceBlocks(
   urls: string[],
-  references: Array<{ id?: string; weight?: LabeledImageRef["weight"]; roles?: string[] }> = [],
+  references: Array<{ id?: string; weight?: LabeledImageRef["weight"]; roles?: string[]; referenceKind?: ReferenceKind }> = [],
   detail: "low" | "high" | "auto" = "low",
 ): OpenAI.Chat.Completions.ChatCompletionContentPart[] {
   return labeledImageBlocks(
@@ -49,6 +52,7 @@ export function labeledReferenceBlocks(
       url,
       weight: references[index]?.weight,
       roles: references[index]?.roles,
+      referenceKind: references[index]?.referenceKind,
     })),
     () => detail,
   );

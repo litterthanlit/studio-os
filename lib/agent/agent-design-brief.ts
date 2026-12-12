@@ -27,6 +27,7 @@ export type AgentDesignBriefReference = {
   id: string;
   title?: string | null;
   weight?: string;
+  referenceKind?: "inspiration" | "current-screen";
   imageUrl?: string;
   annotation?: string | null;
   roles?: string[];

@@ -4,6 +4,7 @@
 
 import type { AgentConvexAuth } from "@/lib/agent/convex-agent-client";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { getReferenceKind, sortReferencesByPriority } from "@/lib/canvas/reference-selection";
 import type { EngineInput, EngineReference } from "./types";
 
 const CONVEX_ID = /^[a-z0-9]{16,40}$/;
@@ -31,27 +32,36 @@ export function parseEngineInput(body: EngineRunRequestBody): { ok: true; input:
   const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 4000) : "";
   if (!projectId || !prompt) return { ok: false, error: "projectId and prompt are required" };
 
-  const references: EngineReference[] = (Array.isArray(body.references) ? body.references : [])
+  const normalizedReferences: EngineReference[] = (Array.isArray(body.references) ? body.references : [])
     .filter((ref): ref is Partial<EngineReference> & { url: string } => Boolean(ref) && typeof ref.url === "string" && ref.url.length > 0)
-    .slice(0, 12)
-    .map((ref, index) => ({
-      id: typeof ref.id === "string" && ref.id ? ref.id.slice(0, 120) : `reference-${index + 1}`,
-      url: ref.url.slice(0, 4096),
-      weight: ref.weight === "primary" || ref.weight === "muted" ? ref.weight : "default",
-      ...(typeof ref.annotation === "string" && ref.annotation.trim() ? { annotation: ref.annotation.trim().slice(0, 500) } : {}),
-      ...(typeof ref.contentHash === "string" ? { contentHash: ref.contentHash.slice(0, 64) } : {}),
-      ...(Array.isArray(ref.roles) && ref.roles.some((role) => ROLES.has(role))
-        ? { roles: [...new Set(ref.roles.filter((role) => ROLES.has(role)))].slice(0, 3) as EngineReference["roles"] }
-        : {}),
-      ...(Array.isArray(ref.regions)
-        ? (() => {
-            const regions = ref.regions
-              .filter((region) => region && ROLES.has(region.role) && Array.isArray(region.bbox) && region.bbox.length === 4 && region.bbox.every((n) => typeof n === "number" && n >= 0 && n <= 1))
-              .slice(0, 8);
-            return regions.length > 0 ? { regions } : {};
-          })()
-        : {}),
-    }));
+    .map((ref, index) => {
+      const id = typeof ref.id === "string" && ref.id ? ref.id.slice(0, 120) : `reference-${index + 1}`;
+      const referenceKind =
+        ref.referenceKind === "current-screen" || ref.referenceKind === "inspiration"
+          ? ref.referenceKind
+          : getReferenceKind({ id });
+      return {
+        id,
+        url: ref.url.slice(0, 4096),
+        weight: ref.weight === "primary" || ref.weight === "muted" ? ref.weight : "default",
+        referenceKind,
+        ...(ref.isStyleRef === true ? { isStyleRef: true } : {}),
+        ...(typeof ref.annotation === "string" && ref.annotation.trim() ? { annotation: ref.annotation.trim().slice(0, 500) } : {}),
+        ...(typeof ref.contentHash === "string" ? { contentHash: ref.contentHash.slice(0, 64) } : {}),
+        ...(Array.isArray(ref.roles) && ref.roles.some((role) => ROLES.has(role))
+          ? { roles: [...new Set(ref.roles.filter((role) => ROLES.has(role)))].slice(0, 3) as EngineReference["roles"] }
+          : {}),
+        ...(Array.isArray(ref.regions)
+          ? (() => {
+              const regions = ref.regions
+                .filter((region) => region && ROLES.has(region.role) && Array.isArray(region.bbox) && region.bbox.length === 4 && region.bbox.every((n) => typeof n === "number" && n >= 0 && n <= 1))
+                .slice(0, 8);
+              return regions.length > 0 ? { regions } : {};
+            })()
+          : {}),
+      };
+    });
+  const references = sortReferencesByPriority(normalizedReferences, (ref) => ref).slice(0, 12);
   const answers = Object.fromEntries(
     Object.entries(body.answers && typeof body.answers === "object" ? body.answers : {})
       .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[0].length <= 80)

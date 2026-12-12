@@ -11,6 +11,7 @@ import {
   type ArtboardItem,
   type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
+import { CAPTURE_REFERENCE_ID_PREFIX } from "@/lib/canvas/reference-selection";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { capturablePaths, capturePageUrl } from "@/lib/repo/capture-paths";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
@@ -238,7 +239,7 @@ export function buildCaptureReferences(uploads: UploadedCapture[], baseUrl: stri
   return onSite.map(({ upload, sourceUrl }, index) => {
     const size = getMoodboardReferenceSize(upload.width, upload.height, "default");
     const item: ReferenceItem = {
-      id: `ref-capture-${index + 1}-${(upload.contentHash ?? upload.path).replace(/[^a-z0-9]/gi, "").slice(0, 12)}`,
+      id: `${CAPTURE_REFERENCE_ID_PREFIX}${index + 1}-${(upload.contentHash ?? upload.path).replace(/[^a-z0-9]/gi, "").slice(0, 12)}`,
       kind: "reference",
       x,
       y: ROW_Y,
@@ -251,6 +252,7 @@ export function buildCaptureReferences(uploads: UploadedCapture[], baseUrl: stri
       source: "url",
       sourceUrl,
       weight: "default",
+      referenceKind: "current-screen",
       ...(upload.storageId ? { storageId: upload.storageId, contentHash: upload.contentHash } : {}),
     };
     x += size.width + ROW_GAP;

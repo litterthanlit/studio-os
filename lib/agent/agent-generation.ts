@@ -22,6 +22,7 @@ import {
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { ReferenceItem, UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import { getEffectiveReferenceWeight } from "@/lib/canvas/unified-canvas-state";
+import { getReferenceKind, sortReferencesByPriority } from "@/lib/canvas/reference-selection";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { createEngineDeps } from "@/lib/engine/deps";
 import { executePipeline, engineInputHash, RUN_STEP_BUDGET_MS } from "@/lib/engine/pipeline";
@@ -101,17 +102,13 @@ export type AgentGenerateScreenInput = {
 export type AgentGenerateScreenSetInput = Omit<AgentGenerateScreenInput, "name">;
 
 function nonMutedReferences(state: UnifiedCanvasState): ReferenceItem[] {
-  return state.items
+  const active = state.items
     .filter((item): item is ReferenceItem => item.kind === "reference" && Boolean(item.imageUrl))
-    .filter((item) => getEffectiveReferenceWeight(item) !== "muted")
-    .sort(
-      (a, b) =>
-        (getEffectiveReferenceWeight(a) === "primary" ? 0 : 1) -
-        (getEffectiveReferenceWeight(b) === "primary" ? 0 : 1),
-    );
+    .filter((item) => getEffectiveReferenceWeight(item) !== "muted" && !item.roles?.includes("ignore"));
+  return sortReferencesByPriority(active, (ref) => ref, (ref) => getEffectiveReferenceWeight(ref));
 }
 
-/** Non-muted references, primary first — the same ordering the editor sends. */
+/** Non-muted references, ordered by priority — the same ordering the engine sends. */
 export function extractReferenceInputs(state: UnifiedCanvasState): {
   referenceUrls: string[];
   references: IntentReferenceInput[];
@@ -122,6 +119,8 @@ export function extractReferenceInputs(state: UnifiedCanvasState): {
     references: refs.map((ref) => ({
       id: ref.id,
       weight: getEffectiveReferenceWeight(ref),
+      referenceKind: getReferenceKind(ref),
+      ...(ref.isStyleRef ? { isStyleRef: true } : {}),
       annotation: ref.annotation?.trim() || undefined,
     })),
   };

@@ -34,6 +34,7 @@ import {
   sanitizeAgentDirections,
   sanitizeDirectionMessage,
 } from "@/lib/canvas/agent-direction";
+import { getReferenceKind, sortReferencesByPriority } from "@/lib/canvas/reference-selection";
 import {
   clampCodeContent,
   createCodeItem,
@@ -799,6 +800,7 @@ export function buildCanvasSummary(state: UnifiedCanvasState) {
       title: reference.title ?? null,
       imageUrl: reference.imageUrl.startsWith("data:") ? "[inline-image]" : reference.imageUrl,
       weight: reference.weight ?? "default",
+      referenceKind: getReferenceKind(reference),
       ...(reference.annotation?.trim() ? { annotation: reference.annotation.trim() } : {}),
       ...(reference.roles && reference.roles.length > 0 ? { roles: reference.roles } : {}),
       ...(reference.regions && reference.regions.length > 0 ? { regionCount: reference.regions.length } : {}),
@@ -2622,18 +2624,16 @@ export function getArtboardTree(state: UnifiedCanvasState, artboardId: string): 
 }
 
 export function extractReferenceUrls(state: UnifiedCanvasState): string[] {
-  const activeRefs = state.items
-    .filter(
+  const activeRefs = sortReferencesByPriority(
+    state.items.filter(
       (item): item is ReferenceItem =>
         item.kind === "reference" &&
         Boolean(item.imageUrl?.trim()) &&
         getEffectiveReferenceWeight(item) !== "muted" &&
         !item.roles?.includes("ignore"),
-    )
-    .sort((a, b) => {
-      const rank = (ref: ReferenceItem) =>
-        getEffectiveReferenceWeight(ref) === "primary" ? 0 : 1;
-      return rank(a) - rank(b);
-    });
+    ),
+    (ref) => ref,
+    (ref) => getEffectiveReferenceWeight(ref),
+  );
   return activeRefs.map((item) => item.imageUrl);
 }

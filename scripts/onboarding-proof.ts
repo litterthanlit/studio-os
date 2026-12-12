@@ -98,6 +98,10 @@ import { mergeDesignVariables } from "../lib/canvas/canvas-merge";
 import { createHistoryStack, pushHistory, rebaseHistoryStack } from "../lib/canvas/history";
 import type { ArtboardItem, UnifiedCanvasState } from "../lib/canvas/unified-canvas-state";
 import type { DesignVariableStore } from "../lib/canvas/design-variables";
+import { selectReferencesForAgent } from "../lib/agent/agent-references";
+import { engineReferencesFromItems } from "../lib/engine/references";
+import { resolveAssets } from "../lib/engine/steps/resolveAssets";
+import { analyzeReferences } from "../lib/engine/steps/analyzeReferences";
 
 assert.deepEqual(parseRepoQuery("https://github.com/litterthanlit/studio-os.git"), { kind: "url", fullName: "litterthanlit/studio-os" });
 assert.deepEqual(parseRepoQuery("  Studio  "), { kind: "search", term: "studio" });
@@ -3806,6 +3810,151 @@ async function proveResyncEdgeCasePolish() {
   console.log("re-sync edge-case polish (Bug #26: public branch, stand-in variable modes, artboard height, RepoSyncChip actions): passed");
 }
 
+async function proveCaptureReferencePriorityAndResync() {
+  const routes = ["/", "/pricing", "/about", "/docs", "/blog", "/settings"];
+  // Simulate an existing pre-fix canvas: 6 ref-capture-* items with default weight and no referenceKind field.
+  const existingCaptures: ReferenceItem[] = buildCaptureReferences(
+    routes.map((p, i) => ({
+      path: p,
+      imageUrl: `https://cdn.convex.cloud/v1-cap-${i + 1}.jpg`,
+      storageId: `st_v1_${i + 1}`,
+      contentHash: `v1cap${i + 1}000000`,
+      width: 1440,
+      height: 900,
+    })),
+    "https://acme.vercel.app",
+  ).map((ref) => {
+    const legacy = { ...ref } as Record<string, unknown>;
+    delete legacy.referenceKind;
+    return legacy as ReferenceItem;
+  });
+
+  const inspirations: ReferenceItem[] = [1, 2, 3].map((n) => ({
+    id: `ref-insp-${n}`,
+    kind: "reference" as const,
+    x: 100 * n,
+    y: 540,
+    width: 240,
+    height: 180,
+    zIndex: 10 + n,
+    locked: false,
+    imageUrl: `https://cdn.convex.cloud/insp-${n}.jpg`,
+    title: `Inspiration ${n}`,
+    source: "upload" as const,
+    weight: "default" as const,
+  }));
+
+  const existingCanvas = createEmptyCanvas();
+  existingCanvas.items = [...existingCaptures, ...inspirations];
+  existingCanvas.variables = withRepoBaseline(fixtureAnalysis.variableStore);
+
+  // 1. Existing canvas: all 3 inspirations reach MCP selector and engine perception ahead of the 6 captures.
+  const mcpBefore = selectReferencesForAgent(existingCanvas.items);
+  assert.deepEqual(
+    mcpBefore.selected.map((r) => r.id),
+    ["ref-insp-1", "ref-insp-2", "ref-insp-3", existingCaptures[0]!.id],
+    "existing canvas: MCP selects all 3 inspirations plus 1 current screen",
+  );
+
+  const engineRefsBefore = engineReferencesFromItems(
+    existingCanvas.items.filter((i): i is ReferenceItem => i.kind === "reference"),
+  );
+  const resolvedBefore = await resolveAssets.run({
+    input: { projectId: "proj-onb", mode: "screen", target: "editor", prompt: "Redesign pricing", references: engineRefsBefore },
+    checkpoints: {},
+    deps: {},
+    progress: async () => {},
+    deadlineAtMs: Date.now() + 60_000,
+  } as unknown as Parameters<typeof resolveAssets.run>[0]);
+  const perceivedBefore: string[] = [];
+  await analyzeReferences.run({
+    input: { projectId: "proj-onb", mode: "screen", target: "editor", prompt: "Redesign pricing", references: engineRefsBefore },
+    checkpoints: { resolveAssets: resolvedBefore },
+    deps: {
+      perceiveReference: async (ref: { id: string }) => {
+        perceivedBefore.push(ref.id);
+        return { assetId: ref.id, composition: null, qualities: [], measured: { grid: null, type: null }, mode: "unknown", confidence: 0.5 };
+      },
+    },
+    progress: async () => {},
+    deadlineAtMs: Date.now() + 60_000,
+  } as unknown as Parameters<typeof analyzeReferences.run>[0]);
+  assert.deepEqual(
+    perceivedBefore,
+    ["ref-insp-1", "ref-insp-2", "ref-insp-3", existingCaptures[0]!.id, existingCaptures[1]!.id, existingCaptures[2]!.id],
+    "existing canvas: engine perception sees all 3 inspirations first and keeps 3 captures as context",
+  );
+
+  // 2. Re-sync refreshes all 6 captures in place AND appends a 7th captured page (/billing),
+  //    while preserving explicit designer choices (primary weight on /pricing, annotation on /blog).
+  const editedCanvas: UnifiedCanvasState = {
+    ...existingCanvas,
+    items: existingCanvas.items.map((item) => {
+      if (item.id === existingCaptures[1]!.id) return { ...item, weight: "primary" as const };
+      if (item.id === existingCaptures[4]!.id) return { ...item, annotation: "Keep this card rhythm" };
+      return item;
+    }),
+  };
+  const refreshedCaptures = buildCaptureReferences(
+    [...routes, "/billing"].map((p, i) => ({
+      path: p,
+      imageUrl: `https://cdn.convex.cloud/v2-cap-${i + 1}.jpg`,
+      storageId: `st_v2_${i + 1}`,
+      contentHash: `v2cap${i + 1}000000`,
+      width: 1440,
+      height: 900,
+    })),
+    "https://acme.vercel.app",
+  );
+  const resynced = mergeResync(editedCanvas, {
+    variableStore: fixtureAnalysis.variableStore,
+    captured: refreshedCaptures,
+  });
+
+  // Explicit choices survive re-sync, and all 3 inspirations still reach MCP & engine perception.
+  const pricingAfter = resynced.items.find((i) => i.id === existingCaptures[1]!.id) as ReferenceItem;
+  const blogAfter = resynced.items.find((i) => i.id === existingCaptures[4]!.id) as ReferenceItem;
+  assert.equal(pricingAfter.weight, "primary", "re-sync preserves explicit primary weight on captured page");
+  assert.equal(blogAfter.annotation, "Keep this card rhythm", "re-sync preserves annotation on captured page");
+  assert.equal(pricingAfter.imageUrl, "https://cdn.convex.cloud/v2-cap-2.jpg", "re-sync refreshes capture image in place");
+
+  const mcpAfterPromoted = selectReferencesForAgent(resynced.items);
+  assert.deepEqual(
+    mcpAfterPromoted.selected.map((r) => r.id),
+    [existingCaptures[1]!.id, "ref-insp-1", "ref-insp-2", "ref-insp-3"],
+    "after re-sync: explicit primary capture ranks first and all 3 inspirations remain selected",
+  );
+
+  // When /pricing returns to default weight, all 3 inspirations come first and annotated /blog fills the 4th context slot.
+  const demotedItems = resynced.items.map((item) =>
+    item.id === existingCaptures[1]!.id ? { ...item, weight: "default" as const } : item,
+  );
+  const mcpAfterDemoted = selectReferencesForAgent(demotedItems);
+  assert.deepEqual(
+    mcpAfterDemoted.selected.map((r) => r.id),
+    ["ref-insp-1", "ref-insp-2", "ref-insp-3", existingCaptures[4]!.id],
+    "after re-sync with default weights: all 3 inspirations come first and annotated capture fills the context slot",
+  );
+
+  const engineRefsAfter = engineReferencesFromItems(
+    demotedItems.filter((i): i is ReferenceItem => i.kind === "reference"),
+  );
+  const resolvedAfter = await resolveAssets.run({
+    input: { projectId: "proj-onb", mode: "screen", target: "editor", prompt: "Redesign pricing", references: engineRefsAfter },
+    checkpoints: {},
+    deps: {},
+    progress: async () => {},
+    deadlineAtMs: Date.now() + 60_000,
+  } as unknown as Parameters<typeof resolveAssets.run>[0]);
+  assert.deepEqual(
+    resolvedAfter.assets.slice(0, 4).map((a) => a.id),
+    ["ref-insp-1", "ref-insp-2", "ref-insp-3", existingCaptures[4]!.id],
+    "after re-sync (including 7th new capture): engine still puts all 3 inspirations first",
+  );
+
+  console.log("capture reference priority on existing canvases and after re-sync: passed");
+}
+
 proveDeployedSite()
   .then(proveCapturePages)
   .then(proveSetupProgress)
@@ -3821,6 +3970,7 @@ proveDeployedSite()
   .then(proveConnectInstructions)
   .then(proveRepoTokenParserHardening)
   .then(proveResyncEdgeCasePolish)
+  .then(proveCaptureReferencePriorityAndResync)
   .then(
   () => console.log("onboarding proof: all checks passed"),
   (error) => {

@@ -223,6 +223,8 @@ export type ReferenceItem = BaseCanvasItem & {
   regions?: import("@/lib/intent/reference-actions").ReferenceRegion[];
   /** Compact measured + perceived facts from the last run, for the X-ray overlay (1.8). */
   perception?: import("@/lib/intent/reference-actions").PerceptionSummary;
+  /** Semantic origin: inspiration image vs captured current screen context. */
+  referenceKind?: import("@/lib/canvas/reference-selection").ReferenceKind;
 };
 
 export type ArtboardItem = BaseCanvasItem & {

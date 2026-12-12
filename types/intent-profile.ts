@@ -67,6 +67,10 @@ export type IntentReferenceInput = {
   weight?: "primary" | "default" | "muted";
   /** Brief roles (1.4), used to label images in model calls. */
   roles?: string[];
+  /** Semantic origin: inspiration image vs captured current screen context. */
+  referenceKind?: "inspiration" | "current-screen";
+  /** Explicit style-reference flag set by the designer. */
+  isStyleRef?: boolean;
 };
 
 export type IntentAlternative = {

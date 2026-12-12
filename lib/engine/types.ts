@@ -25,6 +25,7 @@ import type { LabeledImageRef } from "@/lib/intent/labels";
 import type { ReferencePerception } from "@/lib/intent/perceive";
 import type { ClassifyIntentArgs } from "@/lib/canvas/intent-classifier";
 import type { LayeredTaste, LearnedRule } from "@/lib/taste/compile";
+import { getReferenceKind, type ReferenceKind } from "@/lib/canvas/reference-selection";
 import type { RunStore } from "./run-store";
 
 export const ENGINE_STEPS = [
@@ -51,6 +52,10 @@ export type EngineReference = {
   /** Roles the designer assigned (role chips); win over annotation and inference. */
   roles?: ReferenceRole[];
   regions?: BriefReference["regions"];
+  /** Semantic origin: inspiration image vs captured current screen context. */
+  referenceKind?: ReferenceKind;
+  /** Explicit style-reference flag set by the designer. */
+  isStyleRef?: boolean;
 };
 
 export type EngineInput = {
@@ -215,6 +220,8 @@ export function intentReferencesFor(assets: ResolvedAsset[], rolesById?: Map<str
       id: asset.id,
       weight: asset.weight,
       annotation: asset.annotation,
+      referenceKind: getReferenceKind(asset),
+      ...(asset.isStyleRef ? { isStyleRef: true } : {}),
       ...(rolesById?.get(asset.id) ? { roles: rolesById.get(asset.id) } : {}),
     }));
 }

@@ -12,6 +12,7 @@ import {
   CreditCard, Layers, Image as ImageIcon, StickyNote, Minus, Diamond, X, Square, Code,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useStudioApi } from "@/hooks/use-studio-api";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { PageNode } from "@/lib/canvas/compose";
@@ -736,6 +737,7 @@ export function LayersPanelV3({
   embedded?: boolean;
 }) {
   const { state, dispatch } = useCanvas();
+  const studioApi = useStudioApi();
   const activeBreakpoint = state.activeBreakpoint ?? "desktop";
   const { items, selection, components } = state;
   const masterEditDirty = Boolean(state.masterEditSession?.dirty);
@@ -872,7 +874,7 @@ export function LayersPanelV3({
         );
 
         // Call generation API
-        const res = await fetch("/api/canvas/generate-component", {
+        const res = await studioApi("/api/canvas/generate-component", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -908,7 +910,7 @@ export function LayersPanelV3({
         console.error("[Section Regen]", err);
       }
     },
-    [state.items, dispatch, projectId],
+    [state.items, dispatch, projectId, studioApi],
   );
 
   // ── Use as Reference ──

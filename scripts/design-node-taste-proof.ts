@@ -1,3 +1,10 @@
+import assert from "node:assert/strict";
+import { mock } from "node:test";
+import { NextRequest } from "next/server";
+import { POST as generateComponent } from "@/app/api/canvas/generate-component/route";
+import { getRouter } from "@/lib/ai/model-router";
+import { defaultDesignTokens } from "@/lib/agent/default-design-tokens";
+import { generateV6DesignVariants } from "@/lib/canvas/generate-design-core";
 import type { IntentProfile } from "@/types/intent-profile";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { DesignNode } from "@/lib/canvas/design-node";
@@ -337,3 +344,78 @@ for (const check of metaChecks) {
 }
 
 if (failed) process.exit(1);
+
+async function checkRequestedVariants() {
+  // Exercise the real route, prompt builders and taste gates with no external services.
+  delete process.env.NEXT_PUBLIC_CONVEX_URL;
+  delete process.env.LUMMI_API_KEY;
+  process.env.STUDIO_OS_DEV_AUTH_BYPASS = "true";
+  process.env.STUDIO_OS_STRICT_V6_QA = "false";
+  process.env.OPENROUTER_API_KEY = "mock";
+  const tree = editorialGood();
+  for (const section of tree.children ?? []) {
+    if (section.style.coverImage) section.style.coverImage = "https://example.test/cover.jpg";
+  }
+  const input = {
+    prompt: "Create an editorial design",
+    tokens: defaultDesignTokens(),
+    tasteProfile: editorialTaste,
+  };
+  const calls: string[] = [];
+  let failPushed = false;
+  type Request = { messages: Array<{ content: string | unknown[] }> };
+  mock.method(getRouter().chat.completions, "create", async ({ messages }: Request) => {
+    const content = messages[0].content;
+    const kind = Array.isArray(content) ? "base" : content.includes("## Transformation") ? "pushed" : "restructured";
+    calls.push(kind);
+    if (failPushed && kind === "pushed") throw new Error("mock failure");
+    const json = JSON.stringify({ ...tree, id: kind });
+    return { choices: [{ finish_reason: "stop", message: { content: json } }] };
+  });
+
+  const request = (variantCount?: unknown) => generateComponent(new NextRequest(
+    "https://example.test/api/canvas/generate-component",
+    {
+      method: "POST",
+      body: JSON.stringify({ ...input, mode: "variants", useDesignNode: true, variantCount }),
+    }
+  ));
+  for (const count of [0, -1, 1.5, 4, "2", null]) {
+    assert.equal((await request(count)).status, 400);
+  }
+  assert.deepEqual(calls, [], "invalid counts must be rejected before generation");
+
+  const single = await generateV6DesignVariants({ ...input, variantCount: 1 });
+  assert.ok(single.ok);
+  assert.deepEqual(calls, ["base"]);
+  assert.deepEqual(single.variants.map((v) => v.strategy), ["safe"]);
+
+  for (const count of [1, 2, 3, undefined]) {
+    calls.length = 0;
+    const response = await request(count);
+    assert.equal(response.status, 200);
+    const { variants } = await response.json();
+    assert.deepEqual(calls, ["base", "pushed", "restructured"].slice(0, count));
+    assert.deepEqual(variants.map((v: { strategy: string }) => v.strategy),
+      ["safe", "creative", "alternative"].slice(0, count));
+  }
+
+  failPushed = true;
+  const partial = await generateV6DesignVariants(input);
+  assert.ok(partial.ok);
+  const [base, pushed, restructured] = partial.variants;
+  assert.deepEqual(pushed.pageTree, base.pageTree);
+  assert.notEqual(pushed.pageTree.children, base.pageTree.children);
+  assert.equal(restructured.pageTree.id, "restructured", "one failure must not discard a sibling");
+
+  delete process.env.OPENROUTER_API_KEY;
+  const fallback = await (await request(2)).json();
+  assert.equal(fallback.fallbackUsed, true);
+  assert.equal(fallback.variants.length, 2);
+  console.log("PASS requested variant counts, model calls, independent fallback and template fallback");
+}
+
+checkRequestedVariants().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

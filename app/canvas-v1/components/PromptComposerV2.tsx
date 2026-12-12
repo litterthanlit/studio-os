@@ -10,7 +10,10 @@
 
 import * as React from "react";
 import { ArrowRight, RefreshCw } from "lucide-react";
+import { useStudioApi } from "@/hooks/use-studio-api";
+import { mapReferenceBatch } from "@/lib/ai/reference-batch";
 import { useCanvas } from "@/lib/canvas/canvas-context";
+import type { CanvasAction } from "@/lib/canvas/canvas-reducer";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { SITE_TYPE_OPTIONS } from "@/lib/canvas/templates";
@@ -45,7 +48,7 @@ import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { isDesignNodeTree } from "@/lib/canvas/compose";
 import { buildSectionContext } from "@/lib/canvas/section-context-builder";
 import { buildDesignTreeSectionPrompt } from "@/lib/canvas/design-tree-prompt";
-import { summarizeCompositionsForTaste } from "@/lib/canvas/composition-blueprint";
+import { summarizeCompositionsForTaste, type CompositionInput } from "@/lib/canvas/composition-blueprint";
 import type { CompositionAnalysis } from "@/types/composition-analysis";
 import { extractIntentProfile } from "@/types/intent-profile";
 
@@ -53,6 +56,78 @@ import { extractIntentProfile } from "@/types/intent-profile";
 
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+const MAX_TASTE_REFERENCES = 8;
+const MAX_GENERATION_REFERENCES = 6;
+
+function activeReferences(refs: ReferenceItem[]) {
+  const active = refs.filter((ref) => ref.imageUrl?.trim() && getEffectiveReferenceWeight(ref) !== "muted");
+  return active.sort((a, b) =>
+    Number(getEffectiveReferenceWeight(b) === "primary") - Number(getEffectiveReferenceWeight(a) === "primary")
+  );
+}
+
+function referenceWeightsForTaste(refs: ReferenceItem[]) {
+  // Primary references come first, so a duplicate URL must not dilute their weight.
+  const weights = new Map<string, CompositionInput["weight"]>();
+  for (const ref of refs) {
+    if (!weights.has(ref.imageUrl)) weights.set(ref.imageUrl, getEffectiveReferenceWeight(ref));
+  }
+  return Object.fromEntries(weights);
+}
+
+async function prepareGenerationReferences(
+  weightedReferenceItems: ReferenceItem[],
+  studioApi: ReturnType<typeof useStudioApi>,
+  dispatch: React.Dispatch<CanvasAction>,
+) {
+  const candidates = weightedReferenceItems.slice(0, MAX_GENERATION_REFERENCES);
+  if (candidates.length) {
+    dispatch({ type: "SET_PROMPT_STATUS", agentSteps: ["Analyzing references..."] });
+  }
+  const analyzedRefs = await mapReferenceBatch(candidates, async (ref) => {
+    if (ref.compositionAnalysis) return ref;
+    try {
+      const response = await studioApi("/api/taste/analyze-composition", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageUrl: ref.imageUrl }),
+      });
+      if (!response.ok) return ref;
+      const analysis: CompositionAnalysis = await response.json();
+      const analyzed = { ...ref, compositionAnalysis: analysis };
+      const weight = getEffectiveReferenceWeight(analyzed);
+      const resize = !ref.weight && weight !== "default";
+      dispatch({
+        type: "UPDATE_ITEM",
+        itemId: ref.id,
+        changes: {
+          compositionAnalysis: analysis,
+          ...(resize ? getMoodboardReferenceSize(ref.width, ref.height, weight) : {}),
+        } as Partial<ReferenceItem>,
+      });
+      return analyzed;
+    } catch (error) {
+      console.warn("[COMPOSITION] Failed to analyze reference", ref.id, error);
+      return ref;
+    }
+  });
+
+  // Recompute indices after auto-muting or promoting newly analyzed references.
+  const generationRefs = activeReferences(analyzedRefs);
+  const imageUrls = generationRefs.map((ref) => ref.imageUrl);
+  const compositionData: CompositionInput[] = [];
+  generationRefs.forEach((ref, referenceIndex) => {
+    if (!ref.compositionAnalysis) return;
+    compositionData.push({
+      analysis: ref.compositionAnalysis,
+      weight: getEffectiveReferenceWeight(ref),
+      referenceIndex,
+    });
+  });
+  const compositionContext = summarizeCompositionsForTaste(compositionData);
+  return { generationRefs, imageUrls, compositionData, compositionContext };
 }
 
 function artboardHeight(breakpoint: Breakpoint): number {
@@ -387,6 +462,7 @@ export function PromptComposerV2({
   retryRef,
 }: PromptComposerV2Props) {
   const { state, dispatch } = useCanvas();
+  const studioApi = useStudioApi();
   const { prompt, items, selection } = state;
   const agentSteps = prompt.agentSteps ?? [];
   const isGenerating = prompt.isGenerating ?? false;
@@ -418,8 +494,6 @@ export function PromptComposerV2({
     if (!item) return null;
     const tree = getNodeTree(item);
     if (!tree?.children) return null;
-    const isDirectChild = tree.children.some((c) => c.id === selection.selectedNodeId);
-    if (!isDirectChild) return null;
     const node = tree.children.find((c) => c.id === selection.selectedNodeId);
     return node ? { id: node.id, name: node.name || "Section", itemId: item.id } : null;
   }, [selection.activeItemId, selection.selectedNodeId, items]);
@@ -437,28 +511,17 @@ export function PromptComposerV2({
 
   // Reference context: selected references, or all references if none selected
   const referenceItems = React.useMemo(() => {
-    const selectedRefs = items.filter(
-      (item): item is ReferenceItem =>
-        item.kind === "reference" &&
-        selection.selectedItemIds.includes(item.id)
-    );
-    if (selectedRefs.length > 0) return selectedRefs;
-    return items.filter(
-      (item): item is ReferenceItem => item.kind === "reference"
-    );
+    const refs = items.filter((item): item is ReferenceItem => item.kind === "reference");
+    if (!selection.selectedItemIds.length) return refs;
+    const selectedIds = new Set(selection.selectedItemIds);
+    const selectedRefs = refs.filter((ref) => selectedIds.has(ref.id));
+    return selectedRefs.length ? selectedRefs : refs;
   }, [items, selection.selectedItemIds]);
 
   // Weight-filtered and sorted references: muted excluded, primary first
-  const weightedReferenceItems = React.useMemo(() => {
-    const active = referenceItems.filter(
-      (ref) => getEffectiveReferenceWeight(ref) !== "muted"
-    );
-    return active.sort((a, b) => {
-      const wa = getEffectiveReferenceWeight(a) === "primary" ? 0 : 1;
-      const wb = getEffectiveReferenceWeight(b) === "primary" ? 0 : 1;
-      return wa - wb;
-    });
-  }, [referenceItems]);
+  const weightedReferenceItems = React.useMemo(() =>
+    activeReferences(referenceItems).slice(0, MAX_TASTE_REFERENCES), [referenceItems]
+  );
 
   // Taste feedback loop state
   const [showTasteFeedback, setShowTasteFeedback] = React.useState(false);
@@ -502,40 +565,29 @@ export function PromptComposerV2({
   const [isRefreshingTaste, setIsRefreshingTaste] = React.useState(false);
   const [refreshError, setRefreshError] = React.useState(false);
 
-  // Count references with actual usable image URLs
-  const usableRefCount = React.useMemo(
-    () => referenceItems.filter((r) => r.imageUrl).length,
-    [referenceItems]
-  );
-
   const handleRefreshTaste = React.useCallback(async () => {
-    if (isRefreshingTaste || usableRefCount === 0 || !projectId) return;
+    if (isRefreshingTaste || !weightedReferenceItems.length || !projectId) return;
     setIsRefreshingTaste(true);
     setRefreshError(false);
     try {
-      const imageUrls = weightedReferenceItems
-        .map((r) => r.imageUrl)
-        .filter(Boolean);
-
-      const referenceWeights = weightedReferenceItems.reduce<Record<string, string>>((acc, ref) => {
-        acc[ref.imageUrl] = getEffectiveReferenceWeight(ref);
-        return acc;
-      }, {});
-
-      const res = await fetch("/api/taste/extract", {
+      const res = await studioApi("/api/taste/extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           projectId,
-          referenceUrls: imageUrls,
-          referenceWeights,
+          forceRefresh: true,
+          referenceUrls: weightedReferenceItems.map((ref) => ref.imageUrl),
+          referenceWeights: referenceWeightsForTaste(weightedReferenceItems),
           prompt: prompt.value?.trim() || undefined,
         }),
       });
       if (!res.ok) throw new Error("Taste extraction failed");
       const data = await res.json();
       if (data && typeof data === "object" && data.summary) {
-        const profile = data as TasteProfile;
+        // Keep corrections made while the extraction request was in flight.
+        const userOverrides = getProjectState(projectId).canvas?.tasteProfile?.userOverrides
+          ?? tasteProfile?.userOverrides;
+        const profile: TasteProfile = { ...data, userOverrides };
         setTasteProfile(profile);
         upsertProjectState(projectId, { canvas: { tasteProfile: profile } });
       }
@@ -546,7 +598,7 @@ export function PromptComposerV2({
     } finally {
       setIsRefreshingTaste(false);
     }
-  }, [isRefreshingTaste, usableRefCount, weightedReferenceItems, projectId, prompt.value]);
+  }, [isRefreshingTaste, weightedReferenceItems, projectId, prompt.value, tasteProfile, studioApi]);
 
   const hasArtboards = items.some((i) => i.kind === "artboard");
   const chips = getSuggestionChips(selectedNode, hasArtboards);
@@ -639,7 +691,7 @@ export function PromptComposerV2({
           }
         );
 
-        const res = await fetch("/api/canvas/generate-component", {
+        const res = await studioApi("/api/canvas/generate-component", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -695,18 +747,17 @@ export function PromptComposerV2({
     });
 
     try {
-      const imageUrls = weightedReferenceItems.slice(0, 6).map((ref) => ref.imageUrl);
+      // Resolve weights before sending references to token, taste and generation APIs.
+      // Failed analyses leave the original reference available with its existing weight.
+      const { generationRefs, imageUrls, compositionData, compositionContext } =
+        await prepareGenerationReferences(weightedReferenceItems, studioApi, dispatch);
       let tokens = buildFallbackTokens(projectTokens);
 
       // Keep generation working in local/demo environments by falling back to
       // project/default tokens whenever remote image analysis is unavailable.
       if (imageUrls.length > 0) {
-        dispatch({
-          type: "SET_PROMPT_STATUS",
-          agentSteps: ["Analyzing references..."],
-        });
         try {
-          const analyzeRes = await fetch("/api/canvas/analyze", {
+          const analyzeRes = await studioApi("/api/canvas/analyze", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ images: imageUrls }),
@@ -723,7 +774,7 @@ export function PromptComposerV2({
             agentSteps: ["Analyzing references...", "Extracting design tokens..."],
           });
 
-          const systemRes = await fetch("/api/canvas/generate-system", {
+          const systemRes = await studioApi("/api/canvas/generate-system", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ analysis: analyzeData.analysis, mode: "auto" }),
@@ -759,90 +810,21 @@ export function PromptComposerV2({
         upsertProjectState(projectId, { canvas: { designTokens: tokens } });
       }
 
-      // Step 2.5a: Analyze compositions for weighted references (cached per reference item)
-      const compositionData: Array<{
-        analysis: CompositionAnalysis;
-        weight: "primary" | "default" | "muted";
-        referenceIndex: number;
-      }> = [];
-
-      for (let i = 0; i < weightedReferenceItems.length && i < 6; i++) {
-        const ref = weightedReferenceItems[i];
-
-        // Use cached analysis if available
-        if (ref.compositionAnalysis) {
-          compositionData.push({
-            analysis: ref.compositionAnalysis,
-            weight: getEffectiveReferenceWeight(ref),
-            referenceIndex: i,
-          });
-          continue;
-        }
-
-        // Analyze uncached reference — fail open on any error
-        try {
-          const compRes = await fetch("/api/taste/analyze-composition", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ imageUrl: ref.imageUrl }),
-          });
-          if (compRes.ok) {
-            const analysis: CompositionAnalysis = await compRes.json();
-            const effectiveWeight = getEffectiveReferenceWeight({
-              ...ref,
-              compositionAnalysis: analysis,
-            });
-            const moodboardSize = getMoodboardReferenceSize(
-              ref.width,
-              ref.height,
-              effectiveWeight
-            );
-            // Cache analysis and let high-confidence references take more visual space.
-            dispatch({
-              type: "UPDATE_ITEM",
-              itemId: ref.id,
-              changes: {
-                compositionAnalysis: analysis,
-                ...(!ref.weight && effectiveWeight !== "default" ? moodboardSize : {}),
-              } as Partial<ReferenceItem>,
-            });
-            compositionData.push({
-              analysis,
-              weight: effectiveWeight,
-              referenceIndex: i,
-            });
-          }
-        } catch (compErr) {
-          console.warn("[COMPOSITION] Failed to analyze reference", ref.id, compErr);
-          // Continue without this reference's composition — fail open
-        }
-      }
-
-      const compositionContext = summarizeCompositionsForTaste(compositionData);
-
       // Step 2.5: Extract taste profile if we have references but no taste profile yet
       let resolvedTaste = tasteProfile;
-      console.log("[TASTE DEBUG] tasteProfile source:", resolvedTaste ? "project-state (cached)" : "will-extract");
-      console.log("[TASTE DEBUG] tasteProfile archetype:", resolvedTaste?.archetypeMatch ?? "none");
-      console.log("[TASTE DEBUG] tasteProfile avoid:", resolvedTaste?.avoid?.length ?? 0, "items");
       if (!resolvedTaste && imageUrls.length > 0 && projectId) {
         dispatch({
           type: "SET_PROMPT_STATUS",
           agentSteps: ["Analyzing references...", "Extracting taste profile..."],
         });
         try {
-          const referenceWeights = weightedReferenceItems.reduce<Record<string, string>>((acc, ref) => {
-            acc[ref.imageUrl] = getEffectiveReferenceWeight(ref);
-            return acc;
-          }, {});
-
-          const tasteRes = await fetch("/api/taste/extract", {
+          const tasteRes = await studioApi("/api/taste/extract", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               projectId,
               referenceUrls: imageUrls,
-              referenceWeights,
+              referenceWeights: referenceWeightsForTaste(generationRefs),
               existingTokens: tokens,
               prompt: prompt.value?.trim() || undefined,
               compositionContext: compositionContext || undefined,
@@ -887,11 +869,13 @@ export function PromptComposerV2({
         });
       }, 10_000);
 
-      const generateRes = await fetch("/api/canvas/generate-component", {
+      const generateRes = await studioApi("/api/canvas/generate-component", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: generationMode,
+          // The carousel only displays Faithful and Pushed. Screen sets use their own plan.
+          variantCount: generationMode === "variants" ? 2 : undefined,
           prompt: prompt.value.trim(),
           tokens,
           referenceUrls: imageUrls,
@@ -903,9 +887,7 @@ export function PromptComposerV2({
           compositionData: compositionData.length > 0 ? compositionData : undefined,
           compositionContext: compositionContext || undefined,
         }),
-      });
-
-      clearTimeout(creatingTimer);
+      }).finally(() => clearTimeout(creatingTimer));
 
       const generateData = await generateRes.json();
       if (!generateRes.ok) {
@@ -951,7 +933,7 @@ export function PromptComposerV2({
           createdAt: new Date().toISOString(),
           prompt: prompt.value.trim(),
           siteType: prompt.siteType,
-          referenceItemIds: referenceItems.map((ref) => ref.id),
+          referenceItemIds: generationRefs.map((ref) => ref.id),
           siteId,
           label: `${variants.length} screens — ${prompt.value.trim().slice(0, 30)}`,
           artboards: snapshotArtboards(artboards),
@@ -983,17 +965,6 @@ export function PromptComposerV2({
       );
       const chosenVariant = safeVariant ?? variants[0];
 
-      // Debug: log what the generation returned
-      console.log("[GEN DEBUG] Chosen variant:", {
-        strategy: chosenVariant.strategy,
-        pageTreeSource: chosenVariant.pageTreeSource,
-        previewSource: chosenVariant.previewSource,
-        previewFallbackReason: chosenVariant.previewFallbackReason,
-        pageTreeType: chosenVariant.pageTree?.type,
-        pageTreeChildCount: chosenVariant.pageTree?.children?.length,
-        pageTreeChildNames: chosenVariant.pageTree?.children?.map((c: { name?: string }) => c.name),
-      });
-
       if (!chosenVariant.pageTree) {
         throw new Error("Chosen variant has no page tree");
       }
@@ -1012,7 +983,7 @@ export function PromptComposerV2({
         createdAt: new Date().toISOString(),
         prompt: prompt.value.trim(),
         siteType: prompt.siteType,
-        referenceItemIds: referenceItems.map((ref) => ref.id),
+        referenceItemIds: generationRefs.map((ref) => ref.id),
         siteId,
         label: prompt.value.trim().length > 40
           ? prompt.value.trim().slice(0, 40) + "..."
@@ -1034,8 +1005,6 @@ export function PromptComposerV2({
       }
 
       // ── Variant carousel: set up Base + Pushed preview (V6 DesignNode only) ──
-      // The route returns 3 variants (safe=base, creative=pushed, alternative=restructured).
-      // We show Base + Pushed on the desktop artboard via the carousel.
       const desktopArtboard = artboards.find((a) => a.breakpoint === "desktop");
       const pushedVariant = variants.find(
         (v: { strategy?: string }) => v.strategy === "creative"
@@ -1089,7 +1058,7 @@ export function PromptComposerV2({
         agentSteps: [],
       });
     }
-  }, [dispatch, projectId, projectTokens, tasteProfile, fidelityMode, prompt.siteType, prompt.value, referenceItems, weightedReferenceItems, selection.selectedNodeId, selectedSection, items, state.generatedTreeSnapshot]);
+  }, [dispatch, projectId, projectTokens, tasteProfile, fidelityMode, prompt.siteType, prompt.value, weightedReferenceItems, selection.selectedNodeId, selectedSection, items, state.generatedTreeSnapshot, studioApi]);
 
   // Expose handleGenerate to parent via ref for retry wiring
   React.useEffect(() => {
@@ -1212,7 +1181,7 @@ export function PromptComposerV2({
               onRefresh={handleRefreshTaste}
               isRefreshing={isRefreshingTaste}
               refreshError={refreshError}
-              hasReferences={usableRefCount > 0}
+              hasReferences={weightedReferenceItems.length > 0}
             />
           </div>
           <div className="border-b border-[#E5E5E0] dark:border-[#333333]">

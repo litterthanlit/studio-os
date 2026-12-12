@@ -225,7 +225,7 @@ export async function POST(req: NextRequest) {
       siteName?: string;
       tasteProfile?: TasteProfile | null;
       referenceUrls?: string[];
-      variantStrategy?: VariantMode;
+      variantCount?: unknown;
       regenerationIntent?: "more-like-this" | "different-approach";
       fidelityMode?: FidelityMode;
       useDesignNode?: boolean;
@@ -254,7 +254,7 @@ export async function POST(req: NextRequest) {
       siteName,
       tasteProfile,
       referenceUrls,
-      variantStrategy,
+      variantCount = 3,
       regenerationIntent,
       fidelityMode,
       useDesignNode,
@@ -280,20 +280,6 @@ export async function POST(req: NextRequest) {
       strictV6: strictV6Mode,
       v6TokenBudgets: v6Budgets,
     });
-    if (tasteProfile) {
-      const debugDirectives = compileTasteToDirectives(tasteProfile, fidelityMode ?? "balanced");
-      logSafe("[TASTE DEBUG] Taste profile metadata", {
-        archetype: tasteProfile.archetypeMatch,
-        confidence: tasteProfile.archetypeConfidence,
-        sectionFlow: tasteProfile.layoutBias?.sectionFlow,
-        hero: tasteProfile.layoutBias?.heroStyle,
-        hardDirectiveCount: debugDirectives.hard.length,
-        softDirectiveCount: debugDirectives.soft.length,
-        avoidDirectiveCount: debugDirectives.avoid.length,
-      });
-    } else {
-      logSafe("[TASTE DEBUG] No tasteProfile received");
-    }
 
     if (!prompt || !tokens) {
       return NextResponse.json(
@@ -314,6 +300,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (mode === "variants") {
+      if (variantCount !== 1 && variantCount !== 2 && variantCount !== 3) {
+        return NextResponse.json({ error: "variantCount must be 1, 2, or 3" }, { status: 400 });
+      }
+
       const resolvedSiteName = siteName || inferSiteName(prompt);
       let v6Debug: V6GenerationDebug | null = null;
       let v6Failure: ModelFailureInfo | null = null;
@@ -322,6 +312,7 @@ export async function POST(req: NextRequest) {
       if (useDesignNode) {
         const v6Result = await generateV6DesignVariants({
           prompt,
+          variantCount,
           tokens,
           siteName,
           siteType,
@@ -372,7 +363,7 @@ export async function POST(req: NextRequest) {
         siteType ?? "auto",
         resolvedSiteName,
         tasteProfile ?? null,
-        ["safe", "creative", "alternative"] as VariantMode[]
+        VARIANT_STRATEGIES.slice(0, variantCount).map(({ key }) => key)
       );
       const fallbackTrees = fallbackVariants.map((v) => v.pageTree);
 
@@ -615,9 +606,8 @@ export async function POST(req: NextRequest) {
         }
 
         // ── Step 5: Derive pushed + restructured variants in parallel ──
-        if (baseTreeSource !== "template" && tasteProfile) {
+        if (baseTreeSource !== "template" && tasteProfile && variantCount > 1) {
           const pushedPrompt = buildPushedVariantPrompt(baseTree, tasteProfile, compiledDirectives);
-          const restructuredPrompt = buildRestructuredVariantPrompt(baseTree, tasteProfile, compiledDirectives);
 
           const [pushedResult, restructuredResult] = await Promise.allSettled([
             callModel({
@@ -627,13 +617,13 @@ export async function POST(req: NextRequest) {
               temperature: 0.4,
               jsonMode: true,
             }),
-            callModel({
+            variantCount === 3 ? callModel({
               model: SONNET_4_6,
-              messages: [{ role: "user", content: restructuredPrompt }],
+              messages: [{ role: "user", content: buildRestructuredVariantPrompt(baseTree, tasteProfile, compiledDirectives) }],
               maxTokens: 16000,
               temperature: 0.5,
               jsonMode: true,
-            }),
+            }) : null,
           ]);
 
           // Parse pushed variant
@@ -688,7 +678,7 @@ export async function POST(req: NextRequest) {
           }
 
           // Parse restructured variant
-          if (restructuredResult.status === "fulfilled") {
+          if (restructuredResult.status === "fulfilled" && restructuredResult.value !== null) {
             try {
               const rawRestructured = restructuredResult.value;
               const jsonMatch = rawRestructured.match(/\{[\s\S]*\}/);
@@ -734,7 +724,7 @@ export async function POST(req: NextRequest) {
             } catch (err) {
               console.error(`[GEN DEBUG] RESTRUCTURED variant parse failed:`, err instanceof Error ? err.message : err);
             }
-          } else {
+          } else if (restructuredResult.status === "rejected") {
             console.error(`[GEN DEBUG] RESTRUCTURED variant call failed:`, restructuredResult.reason instanceof Error ? restructuredResult.reason.message : restructuredResult.reason);
           }
         } else {
@@ -743,7 +733,6 @@ export async function POST(req: NextRequest) {
       }
 
       // ── Assemble final variants ──
-      // TSX is on-demand only (compilePageTreeToTSX runs at export time, not here)
       const variants = [
         {
           ...fallbackVariants[0],
@@ -755,10 +744,7 @@ export async function POST(req: NextRequest) {
           tasteTags: ["closest to references"],
           sourcePrompt: baseSourcePrompt,
           description: "Stays closest to your reference signal and protects the strongest taste cues.",
-          previewImage: createVariantPreviewImage("Faithful", tokens),
-          compiledCode: compilePageTreeToTSX(baseTree, tokens, "Faithful"),
-          previewSource: "fallback" as const,
-          previewFallbackReason: null,
+          label: "Faithful",
         },
         {
           ...fallbackVariants[1],
@@ -770,10 +756,7 @@ export async function POST(req: NextRequest) {
           tasteTags: ["tighter spacing", "bolder CTAs", "more editorial"],
           sourcePrompt: baseSourcePrompt,
           description: "Pushes the visual interpretation while staying grounded in your references.",
-          previewImage: createVariantPreviewImage("Pushed", tokens),
-          compiledCode: compilePageTreeToTSX(pushedTree, tokens, "Pushed"),
-          previewSource: "fallback" as const,
-          previewFallbackReason: null,
+          label: "Pushed",
         },
         {
           ...fallbackVariants[2],
@@ -785,12 +768,15 @@ export async function POST(req: NextRequest) {
           tasteTags: ["different layout", "same palette", "reordered sections"],
           sourcePrompt: baseSourcePrompt,
           description: "Keeps the same taste but explores a different layout direction.",
-          previewImage: createVariantPreviewImage("Restructured", tokens),
-          compiledCode: compilePageTreeToTSX(restructuredTree, tokens, "Restructured"),
-          previewSource: "fallback" as const,
-          previewFallbackReason: null,
+          label: "Restructured",
         },
-      ];
+      ].slice(0, variantCount).map(({ label, ...variant }) => ({
+        ...variant,
+        previewImage: createVariantPreviewImage(label, tokens),
+        compiledCode: compilePageTreeToTSX(variant.pageTree, tokens, label),
+        previewSource: "fallback" as const,
+        previewFallbackReason: null,
+      }));
 
       logSafe(`[GEN DEBUG] Final variants: base=${baseTreeSource}, pushed=${pushedTreeSource}, restructured=${restructuredTreeSource}`);
 

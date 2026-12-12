@@ -15,6 +15,7 @@
 import * as React from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Loader2 } from "lucide-react";
+import { useStudioApi } from "@/hooks/use-studio-api";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { SITE_TYPE_OPTIONS } from "@/lib/canvas/templates";
@@ -76,6 +77,7 @@ function createArtboardItems(
 
 export function PromptPanel() {
   const { state, dispatch } = useCanvas();
+  const studioApi = useStudioApi();
   const { prompt, items, selection } = state;
 
   const [loading, setLoading] = React.useState(false);
@@ -118,10 +120,9 @@ export function PromptPanel() {
       const imageUrls = referenceItems.slice(0, 6).map((ref) => ref.imageUrl);
 
       let tokens = null;
-      let markdown = "";
 
       if (imageUrls.length > 0) {
-        const analyzeRes = await fetch("/api/canvas/analyze", {
+        const analyzeRes = await studioApi("/api/canvas/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ images: imageUrls }),
@@ -135,7 +136,7 @@ export function PromptPanel() {
         const analyzeData = await analyzeRes.json();
 
         // Step 2: Generate design system from analysis
-        const systemRes = await fetch("/api/canvas/generate-system", {
+        const systemRes = await studioApi("/api/canvas/generate-system", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ analysis: analyzeData.analysis, mode: "auto" }),
@@ -144,12 +145,11 @@ export function PromptPanel() {
         if (systemRes.ok) {
           const systemData = await systemRes.json();
           tokens = systemData.tokens;
-          markdown = systemData.markdown ?? "";
         }
       }
 
       // Step 3: Generate component/site
-      const generateRes = await fetch("/api/canvas/generate-component", {
+      const generateRes = await studioApi("/api/canvas/generate-component", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -212,7 +212,7 @@ export function PromptPanel() {
     } finally {
       setLoading(false);
     }
-  }, [prompt.value, prompt.siteType, referenceItems, dispatch]);
+  }, [prompt.value, prompt.siteType, referenceItems, items, dispatch, studioApi]);
 
   // ── Restore from history ───────────────────────────────────────────
 

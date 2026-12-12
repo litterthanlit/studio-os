@@ -49,6 +49,34 @@ export type IntentProfile = {
   warnings: string[];
 };
 
+// Route by the requested artifact first. A landing page advertising an app
+// should never start a multi-screen generation run.
+function classifyOutput(text: string, siteType?: string): IntentOutputType {
+  if (siteType && siteType !== "auto") return "marketing-site";
+  if (/\b(landing page|marketing site|home ?page|website|waitlist page|portfolio|documentation)\b/.test(text)) {
+    return "marketing-site";
+  }
+  if (/\b(component gallery|components)\b/.test(text)) return "component-gallery";
+  if (/\bcomponent\b/.test(text)) return "component";
+
+  const app = /\b(apps?|application|dashboard|interface)\b/.test(text);
+  const screen = /\b(screens?|flow|onboarding|checkout|ui)\b/.test(text);
+  const mobile = /\b(mobile|phone)\b/.test(text) && (app || screen);
+  if (mobile || /\b(ios|iphone|android|tab bar|375px)\b/.test(text)) return "mobile-app-ui";
+  return app ? "web-app-ui" : "marketing-site";
+}
+
+function classifyGoal(text: string, output: IntentOutputType): IntentBusinessGoal {
+  if (output === "web-app-ui" || output === "mobile-app-ui") return "app-ui";
+  if (/\b(portfolio|work|case stud(?:y|ies))\b/.test(text)) return "portfolio";
+  if (/\b(launch|waitlist|coming soon)\b/.test(text)) return "launch";
+  if (/\b(shop|shopping|e?commerce|buy|collections?)\b/.test(text)) return "commerce";
+  if (/\b(docs|documentation|guides?)\b/.test(text)) return "documentation";
+  if (/\b(editorial|magazine|issue|story|stories|blog)\b/.test(text)) return "editorial";
+  if (/\b(convert|sign ?up|trial|leads?)\b/.test(text)) return "conversion";
+  return "unknown";
+}
+
 export function extractIntentProfile(args: {
   prompt: string;
   siteType?: string;
@@ -59,41 +87,20 @@ export function extractIntentProfile(args: {
     weight?: "primary" | "default" | "muted";
   }>;
 }): IntentProfile {
-  const text = [args.prompt, args.siteType, args.projectBrief].filter(Boolean).join(" ").toLowerCase();
-  const has = (words: string[]) => words.some((word) => text.includes(word));
-
-  const businessGoal: IntentBusinessGoal = has(["portfolio", "work", "case study"])
-    ? "portfolio"
-    : has(["launch", "waitlist", "coming soon"])
-      ? "launch"
-      : has(["shop", "commerce", "buy", "collection"])
-        ? "commerce"
-        : has(["docs", "documentation", "guide"])
-          ? "documentation"
-          : has(["app", "dashboard", "interface"])
-            ? "app-ui"
-            : has(["editorial", "magazine", "issue", "story"])
-              ? "editorial"
-              : has(["convert", "signup", "trial", "lead"])
-                ? "conversion"
-                : "unknown";
-
-  const outputType: IntentOutputType = has(["mobile app", "ios screen", "android", "tab bar", "375px", "phone ui"])
-    ? "mobile-app-ui"
-    : businessGoal === "app-ui"
-      ? "web-app-ui"
-      : has(["component gallery", "components"])
-        ? "component-gallery"
-        : has(["component"])
-          ? "component"
-          : "marketing-site";
+  const text = [args.prompt, args.siteType, args.projectBrief]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+    .replace(/[-_\s]+/g, " ");
+  const outputType = classifyOutput(text, args.siteType);
+  const businessGoal = classifyGoal(text, outputType);
 
   const contentPriority = [
-    has(["portfolio", "work", "case study"]) ? "work samples" : "",
-    has(["pricing"]) ? "pricing" : "",
-    has(["waitlist", "signup", "trial"]) ? "primary CTA" : "",
-    has(["story", "editorial", "magazine"]) ? "editorial narrative" : "",
-    has(["product", "feature"]) ? "product value" : "",
+    businessGoal === "portfolio" ? "work samples" : "",
+    /\bpricing\b/.test(text) ? "pricing" : "",
+    /\b(waitlist|sign ?up|trial)\b/.test(text) ? "primary CTA" : "",
+    /\b(story|stories|editorial|magazine)\b/.test(text) ? "editorial narrative" : "",
+    /\b(products?|features?)\b/.test(text) ? "product value" : "",
   ].filter(Boolean);
 
   const mustAvoid = [

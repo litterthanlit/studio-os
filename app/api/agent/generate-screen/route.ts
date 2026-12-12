@@ -72,6 +72,7 @@ export async function POST(req: NextRequest) {
 
     const generation = await generateV6DesignVariants({
       prompt: prompt.trim(),
+      variantCount: 1,
       tokens,
       siteName: name ?? inferSiteName(prompt),
       tasteProfile: tasteProfile ?? null,

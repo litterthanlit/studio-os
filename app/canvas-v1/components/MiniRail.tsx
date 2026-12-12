@@ -17,9 +17,9 @@ import { cn } from "@/lib/utils";
 import {
   IconDesktopDevice,
   IconExport,
-  IconHelp,
+  IconKeyboard,
   IconMobileDevice,
-  IconMonitorMinimal,
+  IconSystemTheme,
   IconMoonMinimal,
   IconPanelLeft,
   IconPanelRight,
@@ -121,13 +121,11 @@ function RailButton({
   active,
   onClick,
   title,
-  className,
   children,
 }: {
   active?: boolean;
   onClick: () => void;
   title: string;
-  className?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -138,11 +136,13 @@ function RailButton({
       aria-label={title}
       aria-pressed={active}
       className={cn(
-        "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border-none transition-colors duration-100",
+        "shrink-0 cursor-pointer items-center justify-center transition-colors duration-100",
+        active === undefined
+          ? "hidden size-8 rounded-full text-[var(--ed-text-secondary)] sm:flex"
+          : "flex h-[26px] w-7 rounded-[6px] text-[var(--ed-text-muted)] first:rounded-l-[50%] last:rounded-r-[50%]",
         active
-          ? "bg-[var(--ed-group)] text-[var(--ed-text)]"
-          : "bg-transparent text-[var(--ed-icon)] hover:bg-[var(--ed-group)] hover:text-[var(--ed-text)]",
-        className
+          ? "bg-[var(--ed-chip-border)] text-[var(--ed-text)]"
+          : "hover:bg-[var(--ed-group)] hover:text-[var(--ed-text)]"
       )}
     >
       {children}
@@ -226,7 +226,7 @@ export function MiniRail({
       ? IconSunMinimal
       : editorThemePreference === "dark"
         ? IconMoonMinimal
-        : IconMonitorMinimal;
+        : IconSystemTheme;
 
   const { projects } = useStudioProjects();
   const convexReady = isConvexCanvasSyncConfigured();
@@ -523,44 +523,26 @@ export function MiniRail({
       <div className="pointer-events-none flex flex-1 shrink-0 items-center justify-end">
         <div className="pointer-events-auto relative flex h-9 items-center gap-2">
           {hasArtboards && onBreakpointChange && (
-            <>
-              <div
-                role="group"
-                aria-label="Viewport breakpoint"
-                className="editor-chip flex h-8 shrink-0 items-center gap-[2px] p-[3px]"
+            <div
+              role="group"
+              aria-label="Viewport breakpoint"
+              className="editor-chip flex h-8 shrink-0 items-center gap-1 p-[2px]"
+            >
+              <RailButton
+                title="Desktop breakpoint"
+                active={activeBreakpoint === "desktop"}
+                onClick={() => onBreakpointChange("desktop")}
               >
-                <button
-                  type="button"
-                  title="Desktop breakpoint"
-                  aria-label="Desktop breakpoint"
-                  aria-pressed={activeBreakpoint === "desktop"}
-                  onClick={() => onBreakpointChange("desktop")}
-                  className={cn(
-                    "flex h-[26px] w-7 cursor-pointer items-center justify-center rounded-[6px] transition-colors",
-                    activeBreakpoint === "desktop"
-                      ? "bg-[var(--ed-group)] text-[var(--ed-text)]"
-                      : "bg-transparent text-[var(--ed-icon)] hover:text-[var(--ed-text)]"
-                  )}
-                >
-                  <IconDesktopDevice size={14} strokeWidth={1.15} />
-                </button>
-                <button
-                  type="button"
-                  title="Mobile breakpoint"
-                  aria-label="Mobile breakpoint"
-                  aria-pressed={activeBreakpoint === "mobile"}
-                  onClick={() => onBreakpointChange("mobile")}
-                  className={cn(
-                    "flex h-[26px] w-7 cursor-pointer items-center justify-center rounded-[6px] transition-colors",
-                    activeBreakpoint === "mobile"
-                      ? "bg-[var(--ed-group)] text-[var(--ed-text)]"
-                      : "bg-transparent text-[var(--ed-icon)] hover:text-[var(--ed-text)]"
-                  )}
-                >
-                  <IconMobileDevice size={14} strokeWidth={1.15} />
-                </button>
-              </div>
-            </>
+                <IconDesktopDevice size={14} strokeWidth={1.15} />
+              </RailButton>
+              <RailButton
+                title="Mobile breakpoint"
+                active={activeBreakpoint === "mobile"}
+                onClick={() => onBreakpointChange("mobile")}
+              >
+                <IconMobileDevice size={14} strokeWidth={1.15} />
+              </RailButton>
+            </div>
           )}
 
           <div ref={zoomMenuRef} className="relative">
@@ -825,7 +807,6 @@ export function MiniRail({
             <RailButton
               onClick={onCycleEditorTheme}
               title={`Theme: ${editorThemePreference} (click to cycle)`}
-              className="editor-chip hidden size-8 !rounded-full sm:flex"
             >
               <ThemeIcon size={16} strokeWidth={1.15} />
             </RailButton>
@@ -835,9 +816,8 @@ export function MiniRail({
             <RailButton
               onClick={onOpenShortcuts}
               title="Keyboard shortcuts (?)"
-              className="editor-chip hidden size-8 !rounded-full sm:flex"
             >
-              <IconHelp size={16} strokeWidth={1.15} />
+              <IconKeyboard size={17} strokeWidth={1} />
             </RailButton>
           )}
         </div>

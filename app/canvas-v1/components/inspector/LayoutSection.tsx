@@ -42,12 +42,10 @@ import {
 } from "@/lib/canvas/alignment-grid";
 import {
   IconAlignStretch,
-  IconFlowColumn,
-  IconFlowGrid,
-  IconFlowRow,
-  IconMinus,
   IconGapColumn,
   IconGapRow,
+  IconGrid4,
+  IconMinus,
   IconPadBottom,
   IconPadLeft,
   IconPadRight,
@@ -55,6 +53,8 @@ import {
   IconPaddingSides,
   IconPlus,
   IconSpaceBetween,
+  IconStackH,
+  IconStackV,
   IconTemplates,
   IconWrap,
 } from "../EditorIcons";
@@ -121,9 +121,9 @@ export type LayoutSectionProps = {
 const SECTION_BODY = "flex flex-col gap-2 px-3 pb-3";
 
 const MODE_OPTIONS: Array<{ value: LayoutMode; icon: React.ReactNode; label: string }> = [
-  { value: "column", icon: <IconFlowColumn />, label: "Vertical stack" },
-  { value: "row", icon: <IconFlowRow />, label: "Horizontal stack" },
-  { value: "grid", icon: <IconFlowGrid />, label: "Grid" },
+  { value: "column", icon: <IconStackV size={15} />, label: "Vertical stack" },
+  { value: "row", icon: <IconStackH size={15} />, label: "Horizontal stack" },
+  { value: "grid", icon: <IconGrid4 size={15} />, label: "Grid" },
 ];
 
 const SIDES: Array<{ side: Side; label: string; icon: React.ReactNode; field: TasteField }> = [
@@ -730,6 +730,7 @@ export function LayoutSection({
           <>
             <InspectorIconSegmented
               ariaLabel="Layout mode"
+              activeClassName="border border-[var(--ed-focus-ring)] bg-[var(--ed-accent-tint)] text-[var(--accent-text)]"
               value={mode}
               options={MODE_OPTIONS}
               disabled={modeForbidden}

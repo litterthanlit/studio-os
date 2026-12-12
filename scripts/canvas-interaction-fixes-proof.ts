@@ -21,7 +21,6 @@ import { isModalDialogOpen, planMultiSelectReorder } from "../app/canvas-v1/hook
 import {
   createEmptyCanvas,
   getEffectiveReferenceWeight,
-  nextCycledReferenceWeight,
   loadUnifiedCanvas,
   saveUnifiedCanvas,
   type ArtboardItem,
@@ -562,10 +561,7 @@ function testDuplicatedArtboardDoesNotBreakResponsivePair() {
   console.log("  ok  DUPLICATE_ITEM: an artboard copy leaves its desktop/mobile pair syncing");
 }
 
-function testReferenceCardWeightCycleAlwaysChangesAndUndoes() {
-  // The canvas card's weight button cycles the effective weight default → primary → muted →
-  // default. An automatic weight (referenceConfidence) must not swallow a click: clearing the
-  // explicit weight on an auto-muted ref would resolve to muted again.
+async function testReferenceCardWeightSelectionAndUndo() {
   const ref = (confidence?: "high" | "low"): ReferenceItem => ({
     id: "ref-1",
     kind: "reference",
@@ -587,35 +583,86 @@ function testReferenceCardWeightCycleAlwaysChangesAndUndoes() {
         }
       : {}),
   });
-  const cycle = (start: ReferenceItem) => {
-    const seen = [getEffectiveReferenceWeight(start)];
-    let state = createInitialReducerState({ ...createEmptyCanvas(), items: [start] });
-    for (let click = 0; click < 3; click += 1) {
-      const current = state.items[0] as ReferenceItem;
-      // What CanvasReference.handleWeightToggle dispatches.
-      state = canvasReducer(state, { type: "PUSH_HISTORY", description: "Updated reference weight" });
-      state = canvasReducer(state, { type: "UPDATE_ITEM", itemId: current.id, changes: { weight: nextCycledReferenceWeight(current) } });
-      seen.push(getEffectiveReferenceWeight(state.items[0] as ReferenceItem));
-    }
-    return { seen, state };
+  const React = await import("react");
+  const { act, createElement } = React;
+  const { createRoot } = await import("react-dom/client");
+  const { CanvasStoreProvider } = await import("../lib/canvas/canvas-store");
+  const { CanvasReference } = await import("../app/canvas-v1/components/CanvasReference");
+  const { createStarterCanvasProject } = await import("../lib/canvas/starter-canvas");
+  const starter = createStarterCanvasProject().canvasState.items.find(
+    (item): item is ReferenceItem => item.kind === "reference" && !!item.isStyleRef,
+  );
+  assert.ok(starter, "the starter canvas includes a style reference");
+  assert.doesNotMatch(decodeURIComponent(starter.imageUrl), /STYLE REF/, "the artwork must not repeat the style badge");
+  const host = document.createElement("div");
+  host.className = "editor-shell";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const options = () => [...host.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+  const key = (key: string) => act(async () => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key }));
+  });
+  let state = createInitialReducerState(createEmptyCanvas());
+  let drags = 0;
+  const dispatch = (action: Parameters<typeof canvasReducer>[1]) => {
+    state = canvasReducer(state, action);
   };
+  for (const item of [ref(), ref("low"), ref("high"), { ...ref(), weight: "muted" as const }, starter]) {
+    const initial = getEffectiveReferenceWeight(item);
+    state = createInitialReducerState({ ...createEmptyCanvas(), items: [item] });
+    await act(async () => {
+      root.render(createElement(
+        CanvasStoreProvider,
+        { state, dispatch },
+        createElement(CanvasReference, { item, onPointerDown: () => { drags += 1; } }),
+      ));
+    });
+    if (item.isStyleRef) {
+      assert.match(host.textContent, /Style/);
+      assert.doesNotMatch(host.querySelector(".canvas-reference")!.textContent, /Style/, "the badge sits outside the image");
+    }
+    const button = host.querySelector<HTMLButtonElement>("button[aria-haspopup=menu]")!;
+    const open = () => act(async () => {
+      button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      button.click();
+    });
+    await open();
+    assert.equal(drags, 0, "opening a menu must not start a drag");
+    assert.deepEqual(options().map((option) => option.textContent), ["Default", "Primary", "Muted"]);
+    const selected = options().find((option) => option.getAttribute("aria-checked") === "true");
+    assert.equal(selected?.textContent?.toLowerCase(), initial);
+    assert.ok(selected === document.activeElement, "opening focuses the effective weight");
+    await key("ArrowDown");
+    assert.ok(selected !== document.activeElement);
+    await key("Escape");
+    assert.equal(options().length, 0);
+    assert.ok(button === document.activeElement, "Escape returns focus to the trigger");
+    assert.equal(state.history.entries.length, 0, "opening and dismissing must not change weight");
 
-  assert.deepEqual(cycle(ref()).seen, ["default", "primary", "muted", "default"], "plain reference cycles");
-  assert.equal((cycle(ref()).state.items[0] as ReferenceItem).weight, undefined, "plain reference ends with no stored weight");
-  assert.deepEqual(cycle(ref("low")).seen, ["muted", "default", "primary", "muted"], "auto-muted reference: first click unmutes");
-  assert.deepEqual(cycle(ref("high")).seen, ["primary", "muted", "default", "primary"], "auto-primary reference cycles");
-
-  // Each click is one undo step.
-  let { state } = cycle(ref("low"));
-  state = canvasReducer(state, { type: "UNDO" });
-  assert.equal(getEffectiveReferenceWeight(state.items[0] as ReferenceItem), "primary", "undo reverts the last click");
-  state = canvasReducer(state, { type: "UNDO" });
-  state = canvasReducer(state, { type: "UNDO" });
-  assert.equal(getEffectiveReferenceWeight(state.items[0] as ReferenceItem), "muted", "undo back to the auto weight");
-
-  const src = read("app/canvas-v1/components/CanvasReference.tsx");
-  assert.match(src, /PUSH_HISTORY[\s\S]{0,200}UPDATE_ITEM[\s\S]{0,120}nextCycledReferenceWeight\(item\)/, "the card pushes history, then writes the cycled weight");
-  console.log("  ok  reference card: weight cycle never no-ops on an auto weight; each click undoes");
+    for (const choice of ["default", "primary", "muted"] as const) {
+      await open();
+      await act(async () => {
+        const option = options().find((option) => option.textContent?.toLowerCase() === choice)!;
+        option.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        option.click();
+      });
+      assert.equal(drags, 0, "choosing a weight must not start a drag");
+      assert.equal(options().length, 0);
+      assert.equal(getEffectiveReferenceWeight(state.items[0] as ReferenceItem), choice, `${initial} → ${choice}`);
+      assert.equal(canUndoState(state), initial !== choice, "only an actual change pushes history");
+      if (choice === "default" && !item.compositionAnalysis) {
+        assert.equal((state.items[0] as ReferenceItem).weight, undefined, "plain references clear redundant defaults");
+      }
+      if (choice !== initial) {
+        dispatch({ type: "UNDO" });
+        assert.equal((state.items[0] as ReferenceItem).weight, item.weight, "one undo restores the previous weight");
+        assert.equal(canUndoState(state), false);
+      }
+    }
+  }
+  await act(async () => { root.unmount(); });
+  host.remove();
+  console.log("  ok  reference card: explicit choices override automatic weights and undo in one step");
 }
 
 function testModalDialogBlocksCanvasKeysSpacePanAndPaste() {
@@ -858,7 +905,7 @@ function testP1Bug14LoadStateResetsHistory() {
   console.log("  ok  P1-14a: LOAD_STATE resets undo/redo history so Undo cannot restore pre-remote state");
 }
 
-async function testP1Bug14UseDragThresholdAndCancelNoNoopHistory() {
+async function withCanvasDom(run: () => Promise<void>) {
   const happyWindow = new Window({ url: "http://localhost:3000/canvas-v1" });
   const globalKeys = [
     "window",
@@ -900,6 +947,21 @@ async function testP1Bug14UseDragThresholdAndCancelNoNoopHistory() {
   });
 
   try {
+    await run();
+  } finally {
+    for (const [key, desc] of savedGlobals) {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete (globalThis as Record<string, unknown>)[key];
+      }
+    }
+    happyWindow.close();
+  }
+}
+
+async function testP1Bug14UseDragThresholdAndCancelNoNoopHistory() {
+  await withCanvasDom(async () => {
     const React = await import("react");
     const { act } = React;
     const { createRoot } = await import("react-dom/client");
@@ -1255,16 +1317,7 @@ async function testP1Bug14UseDragThresholdAndCancelNoNoopHistory() {
       root.unmount();
     });
     container.remove();
-  } finally {
-    for (const [key, desc] of savedGlobals) {
-      if (desc) {
-        Object.defineProperty(globalThis, key, desc);
-      } else {
-        delete (globalThis as Record<string, unknown>)[key];
-      }
-    }
-    happyWindow.close();
-  }
+  });
 
   // Verify UnifiedCanvasView defers drag history to commit (SET_ITEM_POSITIONS on cancel,
   // COMMIT_ITEM_DRAG on end) and never pushes/reverts history snapshots inside useDrag.
@@ -1648,7 +1701,7 @@ async function main() {
   testScreenSetDeleteAndDuplicateSectionStayOnOneScreen();
   testResponsivePairPasteSyncsAndSkipsMissingAnchor();
   testDuplicatedArtboardDoesNotBreakResponsivePair();
-  testReferenceCardWeightCycleAlwaysChangesAndUndoes();
+  await withCanvasDom(testReferenceCardWeightSelectionAndUndo);
   testModalDialogBlocksCanvasKeysSpacePanAndPaste();
   testGroupSkipsCounterpartWhereSelectionIsInvalid();
   testKeyboardReorderOnFrameItemPushesNoHistory();

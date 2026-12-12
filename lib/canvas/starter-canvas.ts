@@ -120,8 +120,6 @@ function referenceSvg(kind: "landing" | "type" | "system" | "product"): string {
       <rect x="82" y="602" width="86" height="8" fill="${C.primary}" opacity="0.72"/>
       <rect x="212" y="602" width="86" height="8" fill="${C.primary}" opacity="0.72"/>
       <rect x="342" y="602" width="86" height="8" fill="${C.primary}" opacity="0.72"/>
-      <rect x="38" y="36" width="92" height="24" rx="3" fill="${C.accent}"/>
-      <text x="50" y="52" ${mono} font-size="10" fill="${C.surface}">STYLE REF</text>
     </svg>`);
   }
 

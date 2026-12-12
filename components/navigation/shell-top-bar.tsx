@@ -9,7 +9,7 @@ import { useUserDisplayProfile } from "@/lib/profile-store";
 import { cn } from "@/lib/utils";
 
 const ICON_BUTTON =
-  "flex h-11 w-11 shrink-0 items-center justify-center rounded-panel text-shell-secondary transition-colors duration-(--duration-fast) hover:bg-shell-hover hover:text-shell-text shell-focus sm:h-9 sm:w-9";
+  "flex h-11 w-11 shrink-0 items-center justify-center rounded-panel text-shell-text transition-colors duration-(--duration-fast) hover:bg-shell-hover shell-focus sm:h-9 sm:w-9";
 
 function openCommandPalette() {
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }));
@@ -22,6 +22,7 @@ export function ShellTopBar() {
   const [mounted, setMounted] = React.useState(false);
   React.useEffect(() => setMounted(true), []);
   const dark = mounted && resolvedTheme === "dark";
+  const ThemeIcon = dark ? Moon : Sun;
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-3 px-4 sm:h-16 sm:px-8">
@@ -41,10 +42,10 @@ export function ShellTopBar() {
           aria-label="Search (⌘K)"
           className={cn(
             ICON_BUTTON,
-            "sm:h-9 sm:w-auto sm:gap-2 sm:bg-shell-input sm:px-3 sm:text-[13px]",
+            "sm:h-9 sm:w-auto sm:gap-2 sm:bg-shell-input sm:px-3 sm:text-[13px] sm:hover:bg-shell-hairline",
           )}
         >
-          <Search size={15} strokeWidth={1.5} aria-hidden="true" />
+          <Search size={16} strokeWidth={1.8} aria-hidden="true" />
           <span className="hidden sm:inline">Search</span>
           <kbd className="hidden font-sans text-[12px] sm:inline">⌘K</kbd>
         </button>
@@ -54,10 +55,10 @@ export function ShellTopBar() {
           aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
           className={ICON_BUTTON}
         >
-          {dark ? <Moon size={16} strokeWidth={1.5} aria-hidden="true" /> : <Sun size={16} strokeWidth={1.5} aria-hidden="true" />}
+          <ThemeIcon size={17} strokeWidth={1.8} aria-hidden="true" />
         </button>
         <Link href="/settings" aria-label="Settings" className={ICON_BUTTON}>
-          <Settings size={16} strokeWidth={1.5} aria-hidden="true" />
+          <Settings size={17} strokeWidth={1.8} aria-hidden="true" />
         </Link>
         <Link
           href="/settings"

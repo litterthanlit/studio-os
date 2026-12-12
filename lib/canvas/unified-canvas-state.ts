@@ -577,15 +577,12 @@ export function getEffectiveReferenceWeight(ref: ReferenceItem): "primary" | "de
   return "default";
 }
 
-/**
- * The weight the reference card's cycle button stores: effective default → primary → muted →
- * default. Clearing the weight falls back to the automatic one (referenceConfidence), so the
- * step back to default stores an explicit "default" when the automatic weight is not default.
- */
-export function nextCycledReferenceWeight(ref: ReferenceItem): ReferenceItem["weight"] {
-  const current = getEffectiveReferenceWeight(ref);
-  if (current === "default") return "primary";
-  if (current === "primary") return "muted";
+/** Clear a redundant default, but explicitly override an automatic primary or muted weight. */
+export function referenceWeightForSelection(
+  ref: ReferenceItem,
+  selection: NonNullable<ReferenceItem["weight"]>,
+): ReferenceItem["weight"] {
+  if (selection !== "default") return selection;
   return getEffectiveReferenceWeight({ ...ref, weight: undefined }) === "default" ? undefined : "default";
 }
 

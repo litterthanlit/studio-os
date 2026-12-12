@@ -12,11 +12,12 @@ import {
   IconArtboardFrame,
   IconButtonCapsule,
   IconCursorArrow,
+  IconDesktopDevice,
   IconDividerLine,
-  IconFrameBox,
   IconGrid4,
   IconImageHorizon,
   IconInputField,
+  IconMobileDevice,
   IconPrompt,
   IconSketchBrush,
   IconStackH,
@@ -90,7 +91,7 @@ function getSelectionSummaryIcon(
       if (style?.display === "flex" || Boolean(style?.flexDirection)) {
         return style?.flexDirection === "row" ? IconStackH : IconStackV;
       }
-      return IconFrameBox;
+      return IconArtboardFrame;
     case "text":
       return IconTextSerif;
     case "image":
@@ -112,7 +113,7 @@ function getSelectionSummaryIcon(
     case "sketch":
       return IconSketchBrush;
     case "artboard":
-      return IconArtboardFrame;
+      return item?.kind === "artboard" && item.breakpoint === "mobile" ? IconMobileDevice : IconDesktopDevice;
     default:
       return IconCursorArrow;
   }

@@ -1,12 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { EyeOff, Star } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
-import { getEffectiveReferenceWeight, nextCycledReferenceWeight } from "@/lib/canvas/unified-canvas-state";
+import { getEffectiveReferenceWeight, referenceWeightForSelection } from "@/lib/canvas/unified-canvas-state";
 import type { ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { HandlePosition } from "../hooks/useResize";
+import { ReferenceWeightMenu } from "./ReferenceWeightMenu";
 import { ResizeHandles } from "./ResizeHandles";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
 import { ReferenceXray } from "./intent/ReferenceXray";
@@ -72,13 +72,12 @@ export const CanvasReference = React.memo(function CanvasReference({
   const currentWeight = getEffectiveReferenceWeight(item);
   const isAutoWeighted = !item.weight && currentWeight !== "default";
 
-  const handleWeightToggle = (e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handleWeightChange = (weight: NonNullable<ReferenceItem["weight"]>) => {
     dispatch({ type: "PUSH_HISTORY", description: "Updated reference weight" });
     dispatch({
       type: "UPDATE_ITEM",
       itemId: item.id,
-      changes: { weight: nextCycledReferenceWeight(item) },
+      changes: { weight: referenceWeightForSelection(item, weight) },
     });
   };
 
@@ -95,13 +94,12 @@ export const CanvasReference = React.memo(function CanvasReference({
     () => ({
       width: item.width,
       height: item.height,
-      opacity: currentWeight === "muted" ? 0.4 : 1,
       boxShadow:
         isDragging || isResizing
           ? "var(--float-shadow)"
           : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 8px 20px rgba(0,0,0,0.08))",
     }),
-    [item.width, item.height, currentWeight, isDragging, isResizing]
+    [item.width, item.height, isDragging, isResizing]
   );
 
   const xrayBox = React.useMemo(
@@ -131,12 +129,20 @@ export const CanvasReference = React.memo(function CanvasReference({
       className="absolute"
       style={wrapperStyle}
     >
+      {/* Keep the label in the 20-unit gap above the artwork as the canvas zooms. */}
+      {(item.isStyleRef || isAutoWeighted) && (
+        <div className="pointer-events-none absolute bottom-full left-0 mb-1 select-none rounded-sm bg-accent px-1.5 py-0.5 text-[8.5px] leading-3 uppercase tracking-[0.06em] text-white">
+          {item.isStyleRef ? "Style" : "AI"}
+        </div>
+      )}
+
       {/* Reference card */}
       <div
         className={cn(
-          "canvas-reference group relative cursor-pointer overflow-hidden rounded-[4px] border bg-[var(--card-bg)] transition-[border-color,box-shadow,opacity] duration-150",
+          "canvas-reference group relative cursor-pointer overflow-hidden rounded-[4px] border bg-[var(--card-bg)] transition-[border-color,box-shadow] duration-150",
           isSelected ? "border-[#4B57DB]" : "border-[var(--border-control)]"
         )}
+        data-selected={isSelected}
         style={cardStyle}
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
@@ -154,7 +160,7 @@ export const CanvasReference = React.memo(function CanvasReference({
         <img
           src={item.imageUrl}
           alt={item.title || "Reference"}
-          className="h-full w-full object-cover"
+          className={cn("h-full w-full object-cover transition-opacity", currentWeight === "muted" && "opacity-40")}
           draggable={false}
           onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
         />
@@ -198,45 +204,13 @@ export const CanvasReference = React.memo(function CanvasReference({
           <div className="absolute top-2 left-2 h-2 w-2 rounded-full bg-[#4B57DB] opacity-70 animate-pulse" />
         )}
 
-        {/* Style ref badge — moved to top-left to avoid overlap with weight toggle */}
-        {(item.isStyleRef || isAutoWeighted) && (
-          <div className="absolute top-2 left-2 rounded-[2px] bg-[#4B57DB] px-1.5 py-0.5 font-mono text-[8.5px] uppercase tracking-[0.06em] text-white">
-            {item.isStyleRef ? "Style" : "AI"}
-          </div>
-        )}
-
-        {/* Weight toggle — subtle star badge in top-right corner */}
-        <button
-          type="button"
-          onClick={handleWeightToggle}
-          className={cn(
-            "absolute flex h-5 w-5 cursor-pointer items-center justify-center rounded-[4px] border border-white/15 transition-opacity",
-            currentWeight === "default" ? "opacity-0 group-hover:opacity-100" : "opacity-100"
-          )}
-          style={{
-            top: 6 * invZoom,
-            right: 6 * invZoom,
-            transform: `scale(${invZoom})`,
-            transformOrigin: "top right",
-            background:
-              currentWeight === "primary"
-                ? "#4B57DB"
-                : currentWeight === "muted"
-                  ? "rgba(17,17,19,0.72)"
-                  : "rgba(17,17,19,0.58)",
-          }}
-          title={
-            currentWeight === "primary"
-              ? "Primary reference (click to mute)"
-              : currentWeight === "muted"
-                ? "Muted (click to reset)"
-                : "Click to star as primary"
-          }
-        >
-          {currentWeight === "primary" && <Star size={11} fill="#FFFFFF" stroke="none" />}
-          {currentWeight === "default" && <Star size={11} stroke="#FFFFFF" strokeWidth={1.6} fill="none" />}
-          {currentWeight === "muted" && <EyeOff size={10} strokeWidth={1.6} className="text-white" aria-hidden />}
-        </button>
+        <ReferenceWeightMenu
+          name={displayName}
+          weight={currentWeight}
+          invZoom={invZoom}
+          compact={item.width / invZoom < 100}
+          onChange={handleWeightChange}
+        />
       </div>
 
       {/* Resize handles — visible only when selected */}

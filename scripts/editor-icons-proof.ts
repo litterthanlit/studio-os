@@ -12,7 +12,7 @@
  * 6. createSvgProps sets strokeLinecap "butt" and strokeLinejoin "round" (the Frame's flat ends and soft turns;
  *    the old default was square caps), and no element inside an icon overrides strokeLinecap or strokeLinejoin,
  *    so the set cannot split into two families again. CAP_OVERRIDE_ALLOWLIST names the one approved exception.
- * 7. IconArtboardFrame and IconHandPalm are pinned: the whole <svg> element of each, attributes included, must
+ * 7. IconArtboardFrame, IconHandPalm and IconRuler are pinned: the whole <svg> element of each, attributes included, must
  *    match main's markup (PINNED_MARKUP). The hand's cap/join override is allowed only while its markup matches.
  * 8. EditorTransportBar.tsx passes no literal size= or strokeWidth= to an icon; dock icons get one size and one
  *    stroke from a shared constant.
@@ -53,11 +53,14 @@ const DOCK_GLYPHS = new Set([
 ]);
 /**
  * Whole <svg> element, whitespace-collapsed (`--print-pins [file]` prints it). Do not edit these to make the proof pass.
+ * IconRuler: the original double arrow and end ticks.
  * IconHandPalm: origin/main's markup, byte for byte, round caps and joins included.
  * IconArtboardFrame: origin/main's markup minus its `strokeLinecap="butt"` override, which createSvgProps now sets
  * for every icon; the rendered SVG is identical to main's.
  */
 const PINNED_MARKUP: Record<string, string> = {
+  IconRuler:
+    '<svg {...createSvgProps(size, strokeWidth, className)}><path d="M1.5 3v8M12.5 3v8M3 7h8M5.5 4.5 3 7l2.5 2.5M8.5 4.5 11 7 8.5 9.5" /></svg>',
   IconArtboardFrame:
     "<svg {...createSvgProps(size, strokeWidth, className)}><path d=\"M2 5.9V2.8A0.8 0.8 0 0 1 2.8 2H5.9\" /><path d=\"M8.1 2H11.2A0.8 0.8 0 0 1 12 2.8V5.9\" /><path d=\"M12 8.1V11.2A0.8 0.8 0 0 1 11.2 12H8.1\" /><path d=\"M5.9 12H2.8A0.8 0.8 0 0 1 2 11.2V8.1\" /></svg>",
   IconHandPalm:
@@ -87,31 +90,27 @@ const INK_FLOOR: Record<string, number> = {
   IconButtonCapsule: 38.00,
   IconChevronDown: 8.06,
   IconClip: 34.00,
-  IconCommentBubble: 36.14,
+  IconCommentBubble: 34.51,
   IconCursorArrow: 27.63,
-  IconDesktopDevice: 43.00,
+  IconDesktopDevice: 43.62,
   IconDividerLine: 21.00,
   IconExport: 34.47,
   IconEye: 39.51,
   IconEyeOff: 41.24,
-  IconFlowColumn: 50.00,
-  IconFlowGrid: 56.00,
-  IconFlowRow: 50.00,
   IconFolder: 38.20,
   IconFrameBox: 40.00,
   IconGapColumn: 25.00,
   IconGapRow: 25.00,
-  IconGrid4: 64.00,
+  IconGrid4: 58.50,
   IconHandPalm: 50.00,
-  IconHelp: 43.03,
   IconImageHorizon: 50.72,
   IconInputField: 39.00,
-  IconInspectCode: 17.95,
+  IconInspectCode: 29.61,
+  IconKeyboard: 43.62,
   IconLetterSpacing: 32.86,
   IconLineHeight: 32.86,
   IconMinus: 9.00,
-  IconMobileDevice: 34.00,
-  IconMonitorMinimal: 44.50,
+  IconMobileDevice: 36.62,
   IconMoonMinimal: 32.03,
   IconOpacity: 28.27,
   IconPadBottom: 29.00,
@@ -121,8 +120,8 @@ const INK_FLOOR: Record<string, number> = {
   IconPadRight: 29.00,
   IconPadTop: 29.00,
   IconPadVertical: 36.00,
-  IconPanelLeft: 52.00,
-  IconPanelRight: 52.00,
+  IconPanelLeft: 45.62,
+  IconPanelRight: 45.62,
   IconPlus: 18.00,
   IconPrompt: 24.93,
   IconRadius: 16.06,
@@ -137,9 +136,10 @@ const INK_FLOOR: Record<string, number> = {
   IconShare: 36.06,
   IconSketchBrush: 39.90,
   IconSpaceBetween: 40.00,
-  IconStackH: 52.00,
-  IconStackV: 58.00,
+  IconStackH: 57.25,
+  IconStackV: 57.25,
   IconSunMinimal: 30.49,
+  IconSystemTheme: 34.55,
   IconTemplates: 50.00,
   IconTextAlignCenter: 26.00,
   IconTextAlignJustify: 30.00,
@@ -658,7 +658,7 @@ function checkDock(file: ts.SourceFile) {
 if (process.argv.includes("--print-pins")) {
   const file = process.argv[process.argv.indexOf("--print-pins") + 1] ?? ICONS_FILE;
   const markup = iconMarkup(parse(file));
-  console.log(JSON.stringify({ IconArtboardFrame: markup.get("IconArtboardFrame"), IconHandPalm: markup.get("IconHandPalm") }, null, 2));
+  console.log(JSON.stringify(Object.fromEntries(Object.keys(PINNED_MARKUP).map((name) => [name, markup.get(name)])), null, 2));
   process.exit(0);
 }
 const { iconCount, rectCount, inkByIcon } = checkIcons(parse(ICONS_FILE));

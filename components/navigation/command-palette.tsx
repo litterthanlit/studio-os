@@ -5,10 +5,15 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
-  IconFolder,
-  IconPrompt,
-  IconSearch,
-} from "@/app/canvas-v1/components/EditorIcons";
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  Moon,
+  Search,
+  Settings,
+  Sun,
+  type LucideIcon,
+} from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useNewProjectModal } from "@/components/new-project-modal";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
@@ -26,6 +31,7 @@ type CommandAction =
 
 type CommandItem = {
   id: string;
+  icon: LucideIcon;
   title: string;
   subtitle?: string;
   category: ItemCategory;
@@ -38,15 +44,6 @@ const CATEGORY_LABELS: Record<ItemCategory, string> = {
   recent: "Recent",
   projects: "Projects",
   actions: "Actions",
-};
-
-const CATEGORY_ICONS: Record<
-  ItemCategory,
-  React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>
-> = {
-  recent: IconSearch,
-  projects: IconFolder,
-  actions: IconPrompt,
 };
 
 function fuzzyScore(input: string, q: string): number {
@@ -114,6 +111,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
     () => [
       {
         id: "action-create-project",
+        icon: FolderPlus,
         title: "Create project",
         subtitle: "Open project creation modal",
         category: "actions",
@@ -121,6 +119,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
       },
       {
         id: "action-go-projects",
+        icon: FolderOpen,
         title: "Projects",
         subtitle: "Open Projects workspace",
         category: "actions",
@@ -128,6 +127,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
       },
       {
         id: "action-settings",
+        icon: Settings,
         title: "Settings",
         subtitle: "Profile, theme, and connections",
         category: "actions",
@@ -135,6 +135,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
       },
       {
         id: "action-toggle-theme",
+        icon: resolvedTheme === "dark" ? Sun : Moon,
         title: "Toggle theme",
         subtitle:
           resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme",
@@ -149,6 +150,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
     () =>
       projects.map((project) => ({
         id: `project-${project.convexProjectId ?? project.id}`,
+        icon: Folder,
         title: project.name,
         subtitle: `${relativeProjectTime(project.createdAt)}${
           !project.convexProjectId && convexReady && signedIn ? " · Local" : ""
@@ -317,7 +319,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
           aria-label="Search (⌘K)"
           className="flex items-center justify-start gap-2 rounded-[4px] border border-border bg-card-bg px-2.5 py-1.5 text-text-muted transition-[border-color,color] duration-200 ease-out hover:border-border-hover hover:text-text-primary"
         >
-          <IconSearch size={14} strokeWidth={1.1} className="shrink-0" />
+          <Search size={16} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
           <kbd className="rounded-[2px] border border-border bg-surface-hover px-1.5 py-0.5 font-mono text-[9px] text-text-muted">
             ⌘K
           </kbd>
@@ -361,9 +363,10 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
                     }}
                   >
                     <div className="flex items-center gap-2 border-b border-border px-3.5">
-                      <IconSearch
-                        size={15}
-                        strokeWidth={1.1}
+                      <Search
+                        size={16}
+                        strokeWidth={1.8}
+                        aria-hidden="true"
                         className="shrink-0 text-text-muted"
                       />
                       <input
@@ -389,7 +392,6 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
                         </div>
                       ) : (
                         groups.map((group) => {
-                          const Icon = CATEGORY_ICONS[group.category];
                           return (
                             <motion.div
                               key={group.category}
@@ -401,6 +403,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
                               </div>
                               <motion.div variants={staggerContainer}>
                                 {group.items.map((item) => {
+                                  const Icon = item.icon;
                                   const isSelected = selectedKey === item.id;
                                   return (
                                     <motion.button
@@ -417,10 +420,11 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
                                       }`}
                                     >
                                       <Icon
-                                        size={15}
-                                        strokeWidth={1.1}
+                                        size={16}
+                                        strokeWidth={1.8}
+                                        aria-hidden="true"
                                         className={`shrink-0 transition-colors duration-100 ${
-                                          isSelected ? "text-accent" : "text-text-muted"
+                                          isSelected ? "text-accent-text" : "text-text-primary"
                                         }`}
                                       />
                                       <div className="min-w-0 flex-1">

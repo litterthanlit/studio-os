@@ -28,6 +28,7 @@ One local comparison against `56cbe52` on 2026-12-12 gave these results. Timings
 
 ### Integration checks
 
+- On a fresh canvas click **+ Add code** as soon as it appears. Type in the inspector, pause for one second and reload. The code item should still contain the edit. The initial local load must finish before the editor accepts the first click.
 - On a shared browser, switch between accounts with the same project slug. Check project rows, command history and canvas content. Signing out hides linked cloud projects. A deployment without Convex still lists offline copies.
 - On the projects page, set a color and brief, then press Enter in the name field. Expect one creation event with both fields intact. A new project must skip IDs that still have canvas data.
 - Try a signed-in request to a protected editor route and repeat it without a token. The anonymous request should return 401. Local development may bypass authentication, so use a production build with a test backend for this check.

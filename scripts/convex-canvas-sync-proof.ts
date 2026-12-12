@@ -11,6 +11,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ConvexProvider, ConvexReactClient } from "convex/react";
+import { UnifiedCanvasPage } from "../app/canvas-v1/canvas-client";
 import {
   decideSignedInCanvasSource,
   isValidRemoteCanvasState,
@@ -310,7 +314,26 @@ function testSharedConvexPersistPath() {
   assert.match(verify, /npm run proof:convex-canvas-sync/);
 }
 
+function testInitialCanvasIsReadOnly() {
+  // Even offline the editor must wait for the local draft. A button rendered
+  // on the server can otherwise receive clicks before LOAD_STATE runs.
+  const previous = process.env.NEXT_PUBLIC_CONVEX_URL;
+  delete process.env.NEXT_PUBLIC_CONVEX_URL;
+  const client = new ConvexReactClient("https://placeholder.convex.cloud");
+  try {
+    const canvas = createElement(UnifiedCanvasPage, { projectId: "draft" });
+    const html = renderToStaticMarkup(createElement(ConvexProvider, { client }, canvas));
+    assert.doesNotMatch(html, /<button/);
+    assert.match(html, /role="status"/);
+  } finally {
+    void client.close();
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
+    else process.env.NEXT_PUBLIC_CONVEX_URL = previous;
+  }
+}
+
 function main() {
+  testInitialCanvasIsReadOnly();
   testStripCanvasForPersistence();
   testRemoteWinsWhenNewer();
   testNewerRemoteRevisionWinsDespiteNewerLocalClock();
@@ -323,7 +346,7 @@ function main() {
   testNormalizeRemoteCanvasState();
   testSharedSavePayloadForUiAndAgent();
   testSharedConvexPersistPath();
-  console.log("proof:convex-canvas-sync passed (12/12)");
+  console.log("proof:convex-canvas-sync passed (13/13)");
 }
 
 main();

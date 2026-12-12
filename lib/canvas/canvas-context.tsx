@@ -81,11 +81,19 @@ export const CanvasContext = createContext<CanvasContextValue | null>(null);
 
 type CanvasProviderProps = { projectId: string; children: React.ReactNode };
 
+function LoadingCanvas() {
+  return (
+    <div role="status" className="grid h-full w-full place-items-center text-sm text-text-muted">
+      Loading canvas…
+    </div>
+  );
+}
+
 export function CanvasProvider(props: CanvasProviderProps) {
   const configured = isConvexCanvasSyncConfigured();
   const currentUser = useQuery(api.users.current, configured ? {} : "skip");
   const convexProjectId = useConvexProjectId(props.projectId, configured && Boolean(currentUser));
-  if ((configured && currentUser === undefined) || convexProjectId === undefined) return null;
+  if ((configured && currentUser === undefined) || convexProjectId === undefined) return <LoadingCanvas />;
 
   // History, local timers and outstanding writes belong to one project and owner.
   return (
@@ -330,6 +338,8 @@ function ProjectCanvasProvider({
     [dispatchGuarded, reducerState, state],
   );
 
+  // An action on the empty placeholder would be discarded by LOAD_STATE.
+  if (!hydrated) return <LoadingCanvas />;
   return (
     <CanvasContext.Provider value={contextValue}>
       {children}

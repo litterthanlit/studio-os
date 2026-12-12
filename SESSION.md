@@ -39,7 +39,7 @@ Do not re-learn this from the plugin folder.
 - **V6 DesignNode** (`frame | text | image | button | divider`): `lib/canvas/design-node.ts`
 - **Canvas state + reducer:** `lib/canvas/unified-canvas-state.ts`, `lib/canvas/canvas-reducer.ts`
 - **Renderer:** `app/canvas-v1/components/ComposeDocumentViewV6.tsx`
-- **Save scheduling** lives in `lib/canvas/canvas-save-queue.ts`. Each project has one write in flight, an 8s trailing debounce for edits and a 500ms local cache timer. Remote loads reset history and conflicts block writes pending reload.
+- **Save scheduling** lives in `lib/canvas/canvas-save-queue.ts`. The editor waits for the initial local load before enabling edits. Each project has at most one write in flight, an 8s trailing debounce for edits and a 500ms local cache timer. Remote loads reset history and conflicts block writes pending reload.
 - **Convex canvas:** `convex/schema.ts` (`canvasDocuments`), `convex/projects.ts` (`persistCanvasState` via `loadCanvas` / `saveCanvas` / agent saves), dirty-only writes in `lib/canvas/canvas-save-policy.ts`, shared write helpers in `lib/canvas/canvas-document.ts`, signed-in reconcile in `lib/canvas/canvas-convex-sync.ts`, agent presence in `lib/canvas/agent-presence.ts`
 - **Taste → gen:** `app/api/taste/extract/route.ts` → `lib/canvas/directive-compiler.ts` → `lib/canvas/design-tree-prompt.ts` → `lib/canvas/generate-design-core.ts`
 - **Plugin (product MCP, not coding-agent memory):** `extensions/cursor/README.md`

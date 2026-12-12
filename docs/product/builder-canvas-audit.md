@@ -1,6 +1,8 @@
 # The Builder Canvas · Founder and product architecture audit
 
-Filed 12 December 2026. This is an edited record of the review of [PR #155 at `dafb073`](https://github.com/litterthanlit/studio-os/commit/dafb073), with a follow-up through [PR #160 at `14b06780`](https://github.com/litterthanlit/studio-os/commit/14b06780). [AGENTS.md](../../AGENTS.md) owns current priorities and engineering instructions. Use this review to understand the decisions behind them.
+**Build software visually — with the coding agent you already love.**
+
+Filed 12 December 2026. This review preserves the findings at [PR #155, `dafb073`](https://github.com/litterthanlit/studio-os/commit/dafb073) and explains the product decisions through [PR #161, `e61f1bd`](https://github.com/litterthanlit/studio-os/commit/e61f1bd). [AGENTS.md](../../AGENTS.md) is the sole engineering handoff.
 
 ## Who the builder is
 
@@ -8,7 +10,16 @@ Our first customer already has a working web app, a repo and a coding agent. The
 
 Consider a founder improving a signed-in billing dashboard. Customers miss overdue invoices. The founder wants to see whether to emphasize a table, a summary or a split view. They need all three to use the same data and keep the existing permissions and filters. Reviewing each version separately means losing sight of the previous one.
 
-**Studio earns its place when the builder can see the alternatives together, point to the parts worth keeping and check the result in their own app.** The builder owns the decision. Studio brings visual judgment and a record of what was approved. The coding agent owns the source changes.
+**The visual decision is the fundamental unit of Studio OS.** The builder decides what should ship. Their coding agent changes the source. Four layers should work from the same decision.
+
+| Layer | What it should do for the billing dashboard |
+| --- | --- |
+| Builder Canvas | Show the current screen beside alternatives. Let the builder combine B’s summary with A’s filter and approve the result. |
+| AI Design Director | Explain why putting overdue invoices first helps collections staff and how much space that costs the cash forecast. |
+| Design Memory | Retain the approved version and the builder’s reasons under their control. A future agent should know why the table stayed dense. |
+| Verification | Compare the running implementation with that exact approval using the same account state, data and viewport. Flag any behavior that still needs testing. |
+
+A builder can inspect one change inside a compatible agent or open the full canvas to combine options across screens. Both surfaces should preserve the same decision and show whether the agent acknowledged it.
 
 ## 1. What the builder loop actually did at PR #155
 
@@ -59,11 +70,15 @@ Implementation review was worth bringing forward. In the proof, a missing button
 
 [Screen export](../../app/api/agent/screen-design/route.ts) · [Implementation review](../../lib/verify/impl-review.ts) · [Missing-control proof](../../scripts/impl-review-proof.ts)
 
+### What remained open at PR #161
+
+[PR #161](https://github.com/litterthanlit/studio-os/pull/161) improved canvas layout performance, save reliability and reference batching. A saved pick can still point to editable content. Review still reads the [current artboard](../../app/api/agent/review-implementation/route.ts). If the builder edits it tomorrow, the team needs a way to recover exactly what they approved today.
+
 ## 2. Why open Studio instead of pasting three screenshots?
 
 For a one-off styling change, pasting them into the coding agent may be faster. Studio has to earn the extra step on decisions where comparison matters.
 
-**The first promise is to help a builder choose and ship one better screen in their real product.** Show the current state and alternatives at the same viewport with comparable data. Preserve the builder’s annotations and choice. Bring the changed app back beside the approval so the builder can accept it or point out what drifted.
+**The first promise is to help a builder choose and ship one better screen in their real product.** The difference becomes clear when the builder says “B, but with A’s filter.” The proposed handoff is **Selected → Approved → Implemented → Verified**. Selecting B invites refinement. Approval freezes the visible combination, annotations and a description of the screen state. The agent links its code revision to that approval. A fresh capture shows whether the running result matches. A stale baseline or incomplete coverage of the approved area leaves verification open.
 
 The [November 7 benchmark](../../benchmark-results/v2-2026-11-07-all/report.md) reported five Studio wins, seven raw HTML wins and two ties across 14 briefs. Its 43% score counted ties as half. Ten raw JSON failures distorted the separate DesignNode comparison. This small, historical, model-judged study did not test a builder using their usual agent on their own app.
 
@@ -71,7 +86,7 @@ The [November 7 benchmark](../../benchmark-results/v2-2026-11-07-all/report.md) 
 
 Models will improve at generating layouts and interpreting screenshots. The durable opportunity is a visual history of real application states, the tradeoffs the builder accepted and the revisions that implemented them. A new agent should be able to recover why the billing table stayed dense, which mobile behavior was approved and which screens a shared component change affected.
 
-An AI design director belongs inside that workflow. It should identify a problem on the actual screen, explain the evidence, propose distinct alternatives and recommend one with a tradeoff. For the billing example, it might recommend putting overdue invoices first because collections staff act on them daily, while acknowledging the loss of space for cash forecasts. The builder can challenge that assumption. A rejected option may have been too expensive to implement. Treat the reason as evidence before learning a permanent taste preference.
+The Director should ask before generalizing from a choice. The builder might have selected B because it was cheaper to implement. A letter alone tells us nothing about their taste in typography.
 
 Studio already has a [visual repair loop](../../lib/canvas/visual-loop-v3.ts) for generated screens. An external agent can [present options](../../app/api/agent/canvas/route.ts) without going through it. Test whether critique improves a real decision across those paths before investing in another generation system. An embedded comparison may be enough for some decisions. Time spent on an infinite canvas is a poor success measure.
 
@@ -83,8 +98,9 @@ Keep investing in reliability, responsive fidelity, capture and agent interopera
 
 ## 5. How to test the bet
 
-1. **Watch ten builders** improve a screen they already intend to ship. Compare their usual agent workflow with Studio. Record the first point they need help, lose context or go back to the terminal. Include signed-in and local apps.
-2. **Make the running state repeatable.** Capture a user-approved screen locally, retain route and viewport context and recapture after the agent changes the code. Keep credentials local. A faithful screenshot is useful even when editable reconstruction fails.
-3. **Measure voluntary repeat use.** Count builders who complete two distinct decisions in 14 days. Each requires a real screen, at least two alternatives, a pick, a code change and a confirming screenshot. The second use must be self-initiated. Four of ten was a proposed threshold for another investment cycle. No pilot result was established by this audit.
+Recruit ten builders now. After the trust and capture fixes land, watch them work on real localhost and signed-in screens. Keep credentials local and let builders review each capture before sharing. Compare Studio with their usual workflow, including browser-capable agents. Record the first point each builder needs help. Count embedded and full-canvas sessions equally.
+
+- **Explore → choose → implement → verify.** Start with a real screen and at least two alternatives. Follow the choice through approval, code change and confirming capture. The provisional threshold is four of ten builders returning voluntarily for a second distinct, completed decision within 14 days of their first session.
+- **Implement → inspect → verify.** Start with a change the agent already made. Inspect one result against an existing approval, or capture the builder’s first review as a new baseline. A new baseline alone cannot prove a match. Track completed reviews and voluntary repeats separately from the exploration threshold.
 
 The original review combined source inspection, 15 targeted proof suites and controlled fixtures. It did not include a live authenticated production session with a coding agent, a new paid-model benchmark or evidence of customer retention.

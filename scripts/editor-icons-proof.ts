@@ -1,5 +1,5 @@
 /**
- * Proof: the bespoke editor icon set follows the rules in CLAUDE.md "### Icons".
+ * Check the geometry and rendering conventions of the bespoke editor icon set.
  *
  * Parses app/canvas-v1/components/EditorIcons.tsx with the TypeScript compiler API and checks:
  * 1. createSvgProps uses viewBox "0 0 14 14" and stroke "currentColor".

@@ -1,8 +1,6 @@
 /**
- * Proof gate — coding-agent session continuity lives in-repo.
- *
- * The next agent must be able to start from SESSION.md without rediscovering
- * architecture from extensions/cursor/. This gate fails when that contract drifts.
+ * Keep AGENTS.md as the shared entry point for repository work.
+ * Shipped plugin instructions cover the live MCP surface.
  *
  * Run: npm run proof:session-continuity
  */
@@ -18,87 +16,36 @@ function readRepoFile(relPath: string): string {
   return readFileSync(abs, "utf8");
 }
 
-function sectionBodyIfPresent(md: string, heading: string): string | null {
-  const lines = md.split(/\r?\n/);
-  const start = lines.findIndex((line) => line.trim() === `## ${heading}`);
-  if (start === -1) return null;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^##\s+\S/.test(lines[i] ?? "")) {
-      end = i;
-      break;
-    }
-  }
-  return lines.slice(start + 1, end).join("\n");
-}
-
-function canonicalPaths(md: string): string[] {
-  const body = sectionBodyIfPresent(md, "Canonical paths");
-  if (!body) return [];
-  const paths = [...body.matchAll(/`([^`]+)`/g)]
-    .map((match) => match[1])
-    .filter((value): value is string => Boolean(value))
-    .filter((value) => value.endsWith(".md") || value.endsWith(".ts") || value.endsWith(".tsx") || value.endsWith(".json"));
-  return [...new Set(paths)];
-}
-
 function testEntryDocsPointWithoutStaleLinks() {
-  if (existsSync(path.join(ROOT, "SESSION.md"))) {
-    const session = readRepoFile("SESSION.md");
-    for (const relPath of canonicalPaths(session)) {
-      assert.ok(existsSync(path.join(ROOT, relPath)), `canonical path listed in SESSION.md does not exist: ${relPath}`);
-    }
+  const guide = readRepoFile("AGENTS.md");
+  assert.equal(readRepoFile("CLAUDE.md").trim(), "@AGENTS.md", "Claude Code should import the shared guide");
+  assert.ok(!guide.includes("HANDOFF-CHECKPOINT.md"), "AGENTS.md requires a deleted checkpoint");
+  const scripts = JSON.parse(readRepoFile("package.json")).scripts;
+  for (const command of ["verify", "proof:all", "proof:session-continuity", "proof:repo-invariants"]) {
+    assert.ok(guide.includes(`npm run ${command}`), `AGENTS.md is missing npm run ${command}`);
+    assert.ok(Object.hasOwn(scripts, command), `missing npm script: ${command}`);
   }
-
-  if (existsSync(path.join(ROOT, "AGENTS.md"))) {
-    const agents = readRepoFile("AGENTS.md");
-    assert.ok(
-      !agents.includes("HANDOFF-CHECKPOINT.md"),
-      "AGENTS.md still requires HANDOFF-CHECKPOINT.md — that file does not exist",
-    );
-    assert.ok(
-      !agents.includes("studio-os/CLAUDE.md"),
-      "AGENTS.md still uses nested studio-os/CLAUDE.md path; CLAUDE.md is at repo root",
-    );
-  }
-
   const readme = readRepoFile("README.md");
-  const agentsSection = readme.split("## For AI Agents")[1] ?? "";
-  assert.ok(agentsSection.includes("extensions/cursor"), "README For AI Agents must warn not to start from extensions/cursor");
+  const agentsSection = readme.split("## For AI Agents")[1]?.split("\n## ")[0] ?? "";
+  assert.ok(agentsSection.includes("](AGENTS.md)"), "README must link to the shared guide");
+  assert.ok(agentsSection.includes("extensions/cursor"), "README must distinguish the shipped plugin");
 }
 
 function testPluginIsNotArchitectureSource() {
-  const pointsAtRootDoc = (text: string) => text.includes("SESSION.md") || text.includes("AGENTS.md");
-
-  const pluginReadme = readRepoFile("extensions/cursor/README.md");
-  assert.ok(
-    pointsAtRootDoc(pluginReadme),
-    "plugin README must send coding agents to SESSION.md or AGENTS.md",
-  );
-  assert.ok(
-    pluginReadme.includes("live") || pluginReadme.includes("MCP"),
-    "plugin README should still describe the live MCP",
-  );
-  const claudeReadme = readRepoFile("extensions/claude/README.md");
-  assert.ok(
-    claudeReadme.includes("Do not start here") && pointsAtRootDoc(claudeReadme),
-    "Claude plugin README must say not to start here and point to SESSION.md or AGENTS.md",
-  );
-  const antigravityReadme = readRepoFile("extensions/antigravity/README.md");
-  assert.ok(
-    antigravityReadme.includes("Do not start here") && pointsAtRootDoc(antigravityReadme),
-    "Antigravity plugin README must say not to start here and point to SESSION.md or AGENTS.md",
-  );
-
-  const skill = readRepoFile("extensions/cursor/skills/studio-canvas/SKILL.md");
-  assert.ok(
-    skill.includes("studio-os.io/api/mcp"),
-    "plugin skill is MCP canvas editing — keep that, do not turn it into the repo architecture guide",
-  );
-  assert.ok(
-    pointsAtRootDoc(skill),
-    "plugin skill must send coding agents to SESSION.md or AGENTS.md instead of becoming the architecture guide",
-  );
+  for (const client of ["cursor", "claude", "antigravity", "gemini"]) {
+    const readme = readRepoFile(`extensions/${client}/README.md`);
+    const skill = readRepoFile(`extensions/${client}/skills/studio-canvas/SKILL.md`);
+    for (const doc of [readme, skill]) {
+      assert.ok(doc.includes("AGENTS.md"), `${client} must direct contributors to AGENTS.md`);
+    }
+    if (client === "claude" || client === "antigravity") {
+      assert.ok(readme.includes("Do not start here"), `${client} README must redirect contributors`);
+    }
+    if (client === "cursor") {
+      assert.match(readme, /live|MCP/);
+      assert.ok(skill.includes("studio-os.io/api/mcp"), "Cursor skill must describe live canvas editing");
+    }
+  }
 }
 
 function testProductInvariantsStillHold() {
@@ -118,16 +65,9 @@ function testProductInvariantsStillHold() {
 }
 
 function testEntryDocsMatchCode() {
-  if (existsSync(path.join(ROOT, "CLAUDE.md"))) {
-    const claude = readRepoFile("CLAUDE.md");
-    for (const stale of [
-      "Delta +4",
-      "No automated test suite",
-      "ignoreBuildErrors: true",
-      "TS errors ignored",
-    ]) {
-      assert.ok(!claude.includes(stale), `CLAUDE.md states something the code contradicts: "${stale}"`);
-    }
+  const guide = readRepoFile("AGENTS.md");
+  for (const stale of ["Delta +4", "No automated test suite", "ignoreBuildErrors: true", "TS errors ignored"]) {
+    assert.ok(!guide.includes(stale), `AGENTS.md states something the code contradicts: "${stale}"`);
   }
   const nextConfig = readRepoFile("next.config.ts");
   assert.ok(!nextConfig.includes("ignoreBuildErrors"), "next.config.ts ignores build errors; update caveat if intended");

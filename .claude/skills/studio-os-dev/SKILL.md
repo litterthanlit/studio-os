@@ -37,9 +37,9 @@ description: Use this skill when modifying any Studio OS canvas component, panel
 - The migration layer (`migrateToV3`) must be error-tolerant — wrap each step in try/catch, drop malformed subsections rather than failing the whole project.
 
 ### Design System
-- Blue `#1E5DF2` is the ONLY accent color. Everything else is grayscale. No exceptions.
+- Use `#4B57DB` as the sole accent, with `#3D49C7` on hover and `#D1E4FC` for focus.
 - Bespoke Serif is for display headings ONLY — never body copy, never UI labels, never buttons.
-- Panel chrome is always `bg-white/95 backdrop-blur-sm border-[#E5E5E0]`. No dither inside panels.
+- Use solid, opaque panel chrome with a 0.5px `#EFEFEC` border. Keep blur and dither out of panels.
 - The halftone dot grid (`app-shell::before`) uses `3.5px` spacing for the app shell. The canvas uses `20px` spacing for the pin-board feel. These are different and intentional.
 - Use hex values directly in V2/V3 components (`#1A1A1A`, `#E5E5E0`), not CSS variable tokens (`var(--text-primary)`).
 - Form inputs: `border border-[#E5E5E0] rounded-[2px]`. Cards/buttons: `rounded-[4px]`. No `rounded-xl`, no pills.
@@ -102,7 +102,7 @@ grep -rn '"Geist Mono"' app/ components/ --include="*.tsx" --include="*.ts"
 ### Selection Outline Audit
 ```bash
 # Verify selection uses inline styles not Tailwind (to avoid conflicts with generated site styles)
-grep -rn "outline.*1E5DF2\|outline.*D1E4FC" \
+grep -rn "outline.*4B57DB\|outline.*D1E4FC" \
   app/canvas-v1/components/ComposeDocumentView.tsx \
   app/canvas-v1/components/CanvasArtboard.tsx
 ```

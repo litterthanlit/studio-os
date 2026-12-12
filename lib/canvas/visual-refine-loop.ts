@@ -223,7 +223,8 @@ export async function runVisualRefineLoop(
     iterations: [],
   });
 
-  if (referenceUrls.length === 0 || !process.env.OPENROUTER_API_KEY) {
+  const fullyMocked = scoreScreenshot && regenerateFromCritique;
+  if (referenceUrls.length === 0 || (!fullyMocked && !process.env.OPENROUTER_API_KEY)) {
     return emptyResult(tree);
   }
 

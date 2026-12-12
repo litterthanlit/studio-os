@@ -25,6 +25,10 @@ PROVIDER_TOKEN_ENCRYPTION_KEY=
 
 Convex is the backend boundary for user data, admin functions, public shares, and durable provider limits. Optional keys for full features: `OPENROUTER_API_KEY` (AI generation), `LUMMI_API_KEY` (stock photos), `OPENAI_API_KEY` (embeddings), `RESEND_API_KEY` (waitlist email).
 
+## Verification
+
+Run `npm run verify` for lint, type checking and a production build. Run `npm run verify:proofs` for regression checks. See [verification notes](./docs/VERIFY.md) for editor benchmarks and checks that use live services.
+
 ## For AI Agents
 
 Read these before writing code. Do not start from `extensions/cursor/` — that folder is the live MCP plugin, not session memory.
@@ -41,7 +45,7 @@ Read these before writing code. Do not start from `extensions/cursor/` — that 
 - **Canvas:** Infinite canvas with V6 DesignNode renderer (5 node types, live HTML/CSS)
 - **State:** `useReducer` with 50+ actions, snapshot undo/redo
 - **Storage:** Convex for backend data and durable limits; localStorage is only a local cache/draft fallback
-- **AI:** Multi-model via OpenRouter (Claude Sonnet 4.6, Gemini Flash)
+- **AI:** OpenRouter models configured in [model routes](./lib/ai/model-router.ts)
 - **Taste Engine:** Reference extraction → directive compilation → constrained generation → feedback loop
 
 ## Marketing Images

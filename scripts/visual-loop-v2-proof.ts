@@ -170,8 +170,6 @@ async function main() {
   assert.equal(failFailPass.tree.id, "refined-2");
   assert.equal(failFailPass.visualScore?.overall, 8);
 
-  delete process.env.STUDIO_OS_VISUAL_REFINE_MAX_ITERATIONS;
-
   const failRegress = await runMockedLoop({
     scores: [5, 4],
     refinedTrees: [frame("refined-regress")],
@@ -185,8 +183,10 @@ async function main() {
     scores: [5, 7, 6],
     refinedTrees: [frame("better"), frame("worse")],
   });
+  assert.equal(bestTreeWins.iterations.length, 3);
   assert.equal(bestTreeWins.tree.id, "better");
   assert.equal(bestTreeWins.visualScore?.overall, 7);
+  delete process.env.STUDIO_OS_VISUAL_REFINE_MAX_ITERATIONS;
 
   console.log("visual-loop-v2 proof passed");
 }

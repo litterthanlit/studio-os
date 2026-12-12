@@ -1,0 +1,814 @@
+:root {
+  color-scheme: light;
+  --sos-font-sans: var(--font-sans, "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
+  --sos-font-mono: var(--font-mono, "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+
+  --sos-accent: #4B57DB;
+  --sos-accent-hover: #3D49C7;
+  --sos-accent-subtle: rgba(75, 87, 219, 0.11);
+  --sos-accent-border: rgba(75, 87, 219, 0.42);
+  --sos-accent-text: #4B57DB;
+
+  --sos-canvas-bg: var(--color-background-secondary, #E8E8E4);
+  --sos-surface: var(--color-background-primary, #FFFFFF);
+  --sos-surface-muted: #F3F3EF;
+  --sos-surface-hover: #EAEAE4;
+  --sos-card-bg: #FFFFFF;
+
+  --sos-text-primary: var(--color-text-primary, #161618);
+  --sos-text-secondary: var(--color-text-secondary, #585860);
+  --sos-text-muted: var(--color-text-tertiary, #6E6E68);
+
+  --sos-border: var(--color-border-primary, rgba(20, 20, 20, 0.1));
+  --sos-border-strong: rgba(20, 20, 20, 0.16);
+  --sos-divider: rgba(20, 20, 20, 0.08);
+
+  --sos-shadow-pill: 0 8px 24px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --sos-shadow-card: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 14px 34px rgba(0, 0, 0, 0.08);
+  --sos-redline: #DC2626;
+  --sos-success: #059669;
+  --sos-warning: #D97706;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --sos-accent-text: #ACB5FF;
+    --sos-accent-subtle: rgba(75, 87, 219, 0.22);
+    --sos-accent-border: rgba(75, 87, 219, 0.55);
+
+    --sos-canvas-bg: var(--color-background-secondary, #161619);
+    --sos-surface: var(--color-background-primary, #24242A);
+    --sos-surface-muted: #1F1F25;
+    --sos-surface-hover: #30303A;
+    --sos-card-bg: #1F1F25;
+
+    --sos-text-primary: var(--color-text-primary, #F0F0F2);
+    --sos-text-secondary: var(--color-text-secondary, #B4B4C0);
+    --sos-text-muted: var(--color-text-tertiary, #9393A0);
+
+    --sos-border: var(--color-border-primary, rgba(255, 255, 255, 0.1));
+    --sos-border-strong: rgba(255, 255, 255, 0.18);
+    --sos-divider: rgba(255, 255, 255, 0.08);
+
+    --sos-shadow-pill: 0 12px 30px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --sos-shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 18px 46px rgba(0, 0, 0, 0.52);
+  }
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --sos-accent-text: #ACB5FF;
+  --sos-accent-subtle: rgba(75, 87, 219, 0.22);
+  --sos-accent-border: rgba(75, 87, 219, 0.55);
+
+  --sos-canvas-bg: var(--color-background-secondary, #161619);
+  --sos-surface: var(--color-background-primary, #24242A);
+  --sos-surface-muted: #1F1F25;
+  --sos-surface-hover: #30303A;
+  --sos-card-bg: #1F1F25;
+
+  --sos-text-primary: var(--color-text-primary, #F0F0F2);
+  --sos-text-secondary: var(--color-text-secondary, #B4B4C0);
+  --sos-text-muted: var(--color-text-tertiary, #9393A0);
+
+  --sos-border: var(--color-border-primary, rgba(255, 255, 255, 0.1));
+  --sos-border-strong: rgba(255, 255, 255, 0.18);
+  --sos-divider: rgba(255, 255, 255, 0.08);
+
+  --sos-shadow-pill: 0 12px 30px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --sos-shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 18px 46px rgba(0, 0, 0, 0.52);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--sos-canvas-bg);
+  color: var(--sos-text-primary);
+  font-family: var(--sos-font-sans);
+  font-size: 12px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.sos-app-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 520px;
+  background: var(--sos-canvas-bg);
+  color: var(--sos-text-primary);
+  user-select: none;
+}
+
+.sos-app-shell[data-display-mode="fullscreen"] {
+  min-height: 100vh;
+}
+
+/* ─── Top Toolbar ─────────────────────────────────────────────────────────── */
+
+.sos-toolbar {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--sos-surface);
+  border-bottom: 1px solid var(--sos-border);
+  flex-shrink: 0;
+}
+
+.sos-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sos-brand-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--sos-accent);
+  flex-shrink: 0;
+}
+
+.sos-project-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sos-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.sos-project-select {
+  height: 26px;
+  max-width: 190px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--sos-border);
+  background: var(--sos-surface-muted);
+  color: var(--sos-text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.sos-project-select:hover:not(:disabled) {
+  background: var(--sos-surface-hover);
+  border-color: var(--sos-border-strong);
+}
+
+.sos-project-select:focus-visible {
+  outline: 2px solid var(--sos-accent);
+  outline-offset: 1px;
+  border-color: var(--sos-accent);
+}
+
+.sos-project-select:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.sos-project-select option {
+  background: var(--sos-surface);
+  color: var(--sos-text-primary);
+}
+
+.sos-sep {
+  color: var(--sos-text-muted);
+  opacity: 0.6;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.sos-vbar {
+  width: 1px;
+  height: 16px;
+  background: var(--sos-divider);
+  flex-shrink: 0;
+}
+
+.sos-zoom-btn,
+.sos-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--sos-border);
+  background: var(--sos-surface-muted);
+  color: var(--sos-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.sos-zoom-btn {
+  font-family: var(--sos-font-mono);
+  font-variant-numeric: tabular-nums;
+  min-width: 48px;
+}
+
+.sos-zoom-btn:hover,
+.sos-btn:hover:not(:disabled) {
+  background: var(--sos-surface-hover);
+  color: var(--sos-text-primary);
+  border-color: var(--sos-border-strong);
+}
+
+.sos-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sos-btn-primary {
+  background: var(--sos-accent);
+  border-color: var(--sos-accent);
+  color: #FFFFFF;
+}
+
+.sos-btn-primary:hover:not(:disabled) {
+  background: var(--sos-accent-hover);
+  border-color: var(--sos-accent-hover);
+  color: #FFFFFF;
+}
+
+.sos-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--sos-surface-muted);
+  border: 1px solid var(--sos-border);
+}
+
+.sos-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sos-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sos-seg-btn:hover {
+  color: var(--sos-text-primary);
+  background: var(--sos-surface-hover);
+}
+
+.sos-seg-btn[data-active="true"] {
+  background: var(--sos-accent);
+  color: #FFFFFF;
+}
+
+/* ─── Stage Viewport ──────────────────────────────────────────────────────── */
+
+.sos-stage {
+  position: relative;
+  flex: 1;
+  min-height: 360px;
+  overflow: hidden;
+  background: var(--sos-canvas-bg);
+  touch-action: none;
+}
+
+.sos-stage[data-mode="select"] {
+  cursor: grab;
+}
+
+.sos-stage[data-mode="select"][data-panning="true"] {
+  cursor: grabbing;
+}
+
+.sos-stage[data-mode="comment"],
+.sos-stage[data-mode="sketch"] {
+  cursor: crosshair;
+}
+
+.sos-live-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--sos-canvas-bg);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.sos-live-frame[data-ready="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sos-live-frame {
+    transition: none;
+  }
+}
+
+.sos-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+/* ─── Canvas Items ────────────────────────────────────────────────────────── */
+
+.sos-item {
+  position: absolute;
+  border-radius: 6px;
+  background: var(--sos-card-bg);
+  box-shadow: var(--sos-shadow-card);
+  transition: opacity 150ms ease;
+}
+
+.sos-item[data-selected="true"] {
+  outline: 2px solid var(--sos-accent);
+  outline-offset: 1px;
+}
+
+.sos-item[data-dimmed="true"] {
+  opacity: 0.62;
+}
+
+.sos-item-header {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  transform-origin: bottom left;
+  white-space: nowrap;
+}
+
+.sos-item-title {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--sos-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.sos-item-meta {
+  font-family: var(--sos-font-mono);
+  font-size: 10px;
+  color: var(--sos-text-muted);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--sos-surface);
+  border: 1px solid var(--sos-border);
+}
+
+.sos-item-body {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #FFFFFF;
+}
+
+.sos-item-body-dark {
+  background: var(--sos-card-bg);
+}
+
+.sos-render-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.sos-preview-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #FFFFFF;
+}
+
+/* ─── DesignNode Structured Tree Fallback ─────────────────────────────────── */
+
+.sos-tree-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #FFFFFF;
+  color: #161618;
+}
+
+.sos-node-box {
+  position: relative;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: outline-color 100ms ease;
+}
+
+.sos-node-box:hover {
+  outline: 1px dashed rgba(75, 87, 219, 0.55);
+  outline-offset: -1px;
+}
+
+.sos-node-box[data-node-selected="true"] {
+  outline: 2px solid var(--sos-accent);
+  outline-offset: -2px;
+}
+
+.sos-section-wireframe {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  height: 100%;
+  background: var(--sos-card-bg);
+  color: var(--sos-text-primary);
+  overflow: auto;
+}
+
+.sos-section-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--sos-border);
+  background: var(--sos-surface-muted);
+  font-size: 11px;
+  color: var(--sos-text-secondary);
+}
+
+/* ─── Code Card ───────────────────────────────────────────────────────────── */
+
+.sos-code-preview {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: #18181D;
+  color: #E4E4EC;
+  font-family: var(--sos-font-mono);
+  font-size: 11px;
+}
+
+.sos-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: #9393A0;
+  font-size: 10px;
+}
+
+.sos-code-pre {
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  flex: 1;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.45;
+}
+
+/* ─── Brainstorm Option Bar & Standalone Cards ────────────────────────────── */
+
+.sos-option-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--sos-surface);
+  border: 1px solid var(--sos-border);
+  box-shadow: var(--sos-shadow-pill);
+}
+
+.sos-option-bar[data-picked="true"] {
+  border-color: var(--sos-accent);
+}
+
+.sos-option-label {
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-family: var(--sos-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--sos-accent-subtle);
+  color: var(--sos-accent-text);
+}
+
+.sos-option-bar[data-picked="true"] .sos-option-label {
+  background: var(--sos-accent);
+  color: #FFFFFF;
+}
+
+.sos-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--sos-border-strong);
+  background: var(--sos-card-bg);
+  color: var(--sos-text-primary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sos-pick-btn:hover:not(:disabled) {
+  border-color: var(--sos-accent);
+  color: var(--sos-accent-text);
+}
+
+.sos-pick-btn[data-picked="true"] {
+  background: var(--sos-accent);
+  border-color: var(--sos-accent);
+  color: #FFFFFF;
+}
+
+.sos-option-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px;
+  width: 100%;
+  height: 100%;
+  background: var(--sos-card-bg);
+  color: var(--sos-text-primary);
+}
+
+.sos-option-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.sos-option-card-summary {
+  font-size: 11.5px;
+  color: var(--sos-text-secondary);
+  margin: 0;
+  line-height: 1.45;
+}
+
+.sos-option-card-tradeoffs {
+  font-size: 10.5px;
+  color: var(--sos-text-muted);
+  padding-top: 8px;
+  border-top: 1px solid var(--sos-divider);
+  margin: 0;
+}
+
+/* ─── Pinned Comments & Redlines ──────────────────────────────────────────── */
+
+.sos-comment-pin {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px 6px 6px 2px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: var(--sos-accent);
+  color: #FFFFFF;
+  font-family: var(--sos-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  box-shadow: var(--sos-shadow-pill);
+  cursor: pointer;
+}
+
+.sos-comment-pin[data-resolved="true"] {
+  background: var(--sos-surface-muted);
+  color: var(--sos-text-muted);
+  border-color: var(--sos-border-strong);
+}
+
+.sos-comment-popover {
+  position: absolute;
+  left: 0;
+  top: 8px;
+  z-index: 25;
+  width: 230px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--sos-surface);
+  border: 1px solid var(--sos-border-strong);
+  box-shadow: var(--sos-shadow-pill);
+  color: var(--sos-text-primary);
+}
+
+.sos-comment-author {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--sos-text-secondary);
+  margin-bottom: 4px;
+}
+
+.sos-comment-text {
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sos-comment-replies {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--sos-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sos-comment-reply {
+  font-size: 11px;
+  color: var(--sos-text-secondary);
+}
+
+.sos-sketch-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* ─── Redline & Comment Overlay Controls ──────────────────────────────────── */
+
+.sos-redline-subbar {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--sos-surface);
+  border: 1px solid var(--sos-border-strong);
+  box-shadow: var(--sos-shadow-pill);
+}
+
+.sos-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  padding: 0;
+}
+
+.sos-swatch[data-active="true"] {
+  outline: 2px solid var(--sos-accent);
+  outline-offset: 1px;
+}
+
+.sos-comment-composer {
+  position: absolute;
+  z-index: 28;
+  width: 240px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--sos-surface);
+  border: 1px solid var(--sos-border-strong);
+  box-shadow: var(--sos-shadow-pill);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sos-textarea {
+  width: 100%;
+  min-height: 58px;
+  padding: 7px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--sos-border-strong);
+  background: var(--sos-surface-muted);
+  color: var(--sos-text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  resize: vertical;
+  outline: none;
+}
+
+.sos-textarea:focus {
+  border-color: var(--sos-accent);
+}
+
+/* ─── HUD & Status ────────────────────────────────────────────────────────── */
+
+.sos-hud-bottom-right {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sos-status-pill {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 340px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--sos-surface);
+  border: 1px solid var(--sos-border);
+  box-shadow: var(--sos-shadow-pill);
+  color: var(--sos-text-secondary);
+  font-size: 11px;
+}
+
+.sos-status-pill[data-tone="error"] {
+  border-color: var(--sos-redline);
+  color: var(--sos-redline);
+}
+
+.sos-empty-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  color: var(--sos-text-secondary);
+}
+
+.sos-empty-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sos-text-primary);
+}
+
+.sos-empty-sub {
+  font-size: 11.5px;
+  max-width: 340px;
+  color: var(--sos-text-muted);
+}

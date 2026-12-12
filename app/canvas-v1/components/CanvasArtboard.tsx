@@ -1,17 +1,31 @@
 "use client";
 
+import { LiveBuildPreview } from "./live-build/LiveBuildPreview";
+import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
 import * as React from "react";
+import { RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasSelector, useCanvasStateGetter } from "@/lib/canvas/canvas-store";
 import { ComposeDocumentView, exitAnyActiveTextEditing } from "./ComposeDocumentView";
-import { ComposeDocumentViewV6, exitAnyActiveTextEditingV6 } from "./ComposeDocumentViewV6";
+import { artboardBreakpoint, resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
+import {
+  ComposeDocumentViewV6,
+  dispatchMotionReplay,
+  exitAnyActiveTextEditingV6,
+  treeHasReplayableMotion,
+} from "./ComposeDocumentViewV6";
 import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree } from "@/lib/canvas/compose";
 import type { ArtboardItem, GenerationResult } from "@/lib/canvas/unified-canvas-state";
-import type { DesignNode } from "@/lib/canvas/design-node";
+import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
+import { findDesignNodeById, type DesignNode, type TextSpan } from "@/lib/canvas/design-node";
+import { splitCompositeId } from "@/lib/canvas/component-resolver";
 import { getGenerationStage } from "@/lib/canvas/unified-canvas-state";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { GenerationAnimation } from "./GenerationAnimation";
 import { VariantCarousel } from "./VariantCarousel";
+import { VerificationStrip } from "./verify/VerificationStrip";
+import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
+import { BrainstormOptionBadge, useBrainstormOptionForItem } from "./BrainstormOptionBadge";
 
 type CanvasArtboardProps = {
   item: ArtboardItem;
@@ -20,6 +34,8 @@ type CanvasArtboardProps = {
   activeTool?: string;
   isDragging?: boolean;
   isGenerating?: boolean;
+  /** Live Build (1.9): sections streamed in so far for the running generation. */
+  liveSections?: import("@/lib/canvas/design-node").DesignNode[];
   agentSteps?: string[];
   generationResult?: GenerationResult;
   onPointerDown?: (e: React.PointerEvent, itemId: string, x: number, y: number) => void;
@@ -28,27 +44,109 @@ type CanvasArtboardProps = {
   onOpenComponentGallery?: () => void;
   onFocusPromptWithPrefill?: (prefill: string) => void;
   onRetry?: () => void;
+  onDrawComplete?: () => void;
+  onSketchOver?: (itemId: string, directionId?: string) => void;
 };
 
-export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging, isGenerating, agentSteps, generationResult, onPointerDown, onOpenSectionLibrary, onOpenComponentGallery, onFocusPromptWithPrefill, onRetry }: CanvasArtboardProps) {
-  const { state, dispatch } = useCanvas();
-  const isSelected = state.selection.selectedItemIds.includes(item.id);
-  const isActiveArtboard = state.selection.activeItemId === item.id;
+const EMPTY_SELECTED_NODE_IDS: string[] = [];
+const NOOP = () => {};
+/** On-screen px reserved in the artboard header for the counter-scaled checks pill row. */
+const VERIFICATION_PILL_RESERVE = 112;
+const TEMPLATE_BADGE_STYLE: React.CSSProperties = {
+  background: "#F59E0B",
+  fontSize: 10,
+  fontFamily: "var(--font-geist-sans), sans-serif",
+  textTransform: "uppercase",
+  letterSpacing: "0.06em",
+  color: "#FFFFFF",
+  borderRadius: 4,
+};
+
+function handleContentClickCapture(e: React.MouseEvent<HTMLDivElement>) {
+  const target = e.target as HTMLElement;
+  const link = target.closest("a");
+  const button = target.closest("button");
+  if (link || button) {
+    e.preventDefault();
+  }
+}
+
+export const CanvasArtboard = React.memo(function CanvasArtboard({
+  item,
+  tokens,
+  activeTool = "select",
+  isDragging,
+  isGenerating,
+  liveSections,
+  agentSteps,
+  generationResult,
+  onPointerDown,
+  onOpenSectionLibrary,
+  onOpenComponentGallery,
+  onFocusPromptWithPrefill,
+  onRetry,
+  onDrawComplete,
+  onSketchOver,
+}: CanvasArtboardProps) {
+  const dispatch = useCanvasDispatch();
+  const getCanvasState = useCanvasStateGetter();
+  const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
+  const isActiveArtboard = useCanvasSelector((s) => s.selection.activeItemId === item.id);
+  const brainstormMatch = useBrainstormOptionForItem(item.id);
+  const contentRef = React.useRef<HTMLDivElement>(null);
 
   // Variant preview: if this artboard is showing variants, display the active variant tree
-  const variantPreview = state.variantPreview?.itemId === item.id ? state.variantPreview : null;
+  const variantPreview = useCanvasSelector((s) =>
+    s.variantPreview?.itemId === item.id ? s.variantPreview : null
+  );
   const displayTree = variantPreview
     ? (variantPreview.variants[variantPreview.activeIndex]?.tree ?? item.pageTree)
     : item.pageTree;
 
   /** V6 renderer is driven by tree shape, not tokens — sample / pre-analysis projects have DesignNode trees but null tokens. */
   const usesV6Renderer = isDesignNodeTree(displayTree);
-  const rendererMode = usesV6Renderer ? "v6" : tokens ? "legacy" : "no-tokens";
 
-  const activeBreakpoint = state.activeBreakpoint ?? "desktop";
-  const breakpointWidth = BREAKPOINT_WIDTHS[activeBreakpoint];
-  const label = `${activeBreakpoint.toUpperCase()} · ${breakpointWidth}PX`;
-  const isDesktop = activeBreakpoint === "desktop";
+  // Mobile artboards are mobile-native: they keep their own width and label.
+  // Desktop artboards follow the editor's breakpoint toggle.
+  const editorBreakpoint = useCanvasSelector((s) => s.activeBreakpoint);
+  const activeBreakpoint = artboardBreakpoint(item, editorBreakpoint);
+  const zoom = useCanvasSelector((s) => s.viewport.zoom);
+  const invZoom = 1 / Math.max(zoom, 0.25);
+  const components = useCanvasSelector((s) => s.components);
+  const masterEditDirty = useCanvasSelector((s) => Boolean(s.masterEditSession?.dirty));
+  const variableStore = useCanvasSelector((s) => s.variables ?? null);
+  // Node selection only matters to the active artboard outside variant preview; the others
+  // select constants and skip node-selection changes.
+  const editsNodes = isActiveArtboard && !variantPreview;
+  const selectedNodeId = useCanvasSelector((s) => (editsNodes ? s.selection.selectedNodeId : null));
+  const selectedNodeIds = useCanvasSelector((s) =>
+    editsNodes ? s.selection.selectedNodeIds : EMPTY_SELECTED_NODE_IDS
+  );
+  const activeInteractionState = useCanvasSelector((s) =>
+    editsNodes ? (s.activeInteractionState ?? "default") : "default"
+  );
+  // What the artboard shows at this breakpoint: mobile overrides applied, as in the export.
+  const renderTree = React.useMemo(
+    () => (isDesignNodeTree(displayTree) ? resolveBreakpointTree(displayTree as DesignNode, activeBreakpoint) : displayTree),
+    [displayTree, activeBreakpoint],
+  );
+  const breakpointWidth =
+    (item.breakpoint ?? "desktop") === activeBreakpoint &&
+    item.width > 0 &&
+    (activeBreakpoint === "desktop" || item.width !== BREAKPOINT_WIDTHS.desktop)
+      ? Math.round(item.width)
+      : BREAKPOINT_WIDTHS[activeBreakpoint];
+  const breakpointHeight = Math.round(
+    item.height || (activeBreakpoint === "mobile" ? 812 : 900)
+  );
+  const artboardName =
+    item.name?.trim() || `${activeBreakpoint.charAt(0).toUpperCase()}${activeBreakpoint.slice(1)}`;
+
+  const hasReplayableMotion = React.useMemo(
+    () => !isGenerating && isDesignNodeTree(displayTree) &&
+      treeHasReplayableMotion(displayTree as DesignNode, activeBreakpoint, components),
+    [isGenerating, displayTree, activeBreakpoint, components],
+  );
 
   // ── Handoff sequence state ─────────────────────────────────────────
   // Tracks the transition from animation → real content
@@ -112,6 +210,49 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
     [dispatch, item.id]
   );
 
+  const handleToggleNodeSelection = React.useCallback(
+    (nodeId: string) => {
+      dispatch({ type: "TOGGLE_NODE_SELECTION", itemId: item.id, nodeId });
+    },
+    [dispatch, item.id]
+  );
+
+  const handleSetSelectedNodes = React.useCallback(
+    (nodeIds: string[]) => {
+      dispatch({ type: "SET_SELECTED_NODES", itemId: item.id, nodeIds });
+    },
+    [dispatch, item.id]
+  );
+
+  const handlePushHistory = React.useCallback(
+    (desc: string, coalesceKey?: symbol) => {
+      dispatch({
+        type: "PUSH_HISTORY",
+        description: desc,
+        ...(coalesceKey ? { coalesceKey } : {}),
+      });
+    },
+    [dispatch]
+  );
+
+  const handleRevertHistorySession = React.useCallback(
+    (coalesceKey: symbol) => {
+      dispatch({ type: "REVERT_HISTORY_SESSION", coalesceKey });
+    },
+    [dispatch]
+  );
+
+  const handleDropNoopHistory = React.useCallback(() => {
+    dispatch({ type: "DROP_NOOP_HISTORY" });
+  }, [dispatch]);
+
+  const handleDiscardTextEdit = React.useCallback(
+    (nodeId: string) => {
+      dispatch({ type: "DELETE_SECTION", itemId: item.id, nodeId });
+    },
+    [dispatch, item.id]
+  );
+
   const handleSectionReorder = React.useCallback(
     (nodeId: string, newIndex: number) => {
       dispatch({
@@ -126,6 +267,18 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
 
   const handleNodeContentUpdate = React.useCallback(
     (nodeId: string, key: string, value: string) => {
+      if (nodeId.includes("::")) {
+        const [instanceId, masterNodeId] = splitCompositeId(nodeId);
+        dispatch({
+          type: "UPDATE_INSTANCE_OVERRIDE",
+          itemId: item.id,
+          instanceId,
+          masterNodeId,
+          override: { content: { [key]: value } },
+        });
+        return;
+      }
+
       if (key === "text") {
         dispatch({
           type: "UPDATE_TEXT_CONTENT_SITE",
@@ -136,16 +289,73 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
         return;
       }
 
+      const existingNode = isDesignNodeTree(item.pageTree)
+        ? findDesignNodeById(item.pageTree as DesignNode, nodeId)
+        : findNodeById(item.pageTree, nodeId);
+      const existingContent = existingNode?.content ?? {};
+      const patch =
+        key === "label"
+          ? {
+              label: value,
+              ...(existingContent.text !== undefined ? { text: value } : {}),
+            }
+          : { [key]: value };
+
       dispatch({
         type: "UPDATE_NODE",
         itemId: item.id,
         nodeId,
         changes: {
           content: {
-            ...(findNodeById(item.pageTree, nodeId)?.content ?? {}),
-            [key]: value,
+            ...existingContent,
+            ...patch,
           },
         },
+        siteContentPatch: patch,
+      });
+    },
+    [dispatch, item.id, item.pageTree]
+  );
+
+  const handleNodeRichTextUpdate = React.useCallback(
+    (nodeId: string, text: string, richText: TextSpan[] | undefined) => {
+      const contentPatch = { text, richText };
+      if (nodeId.includes("::")) {
+        const [instanceId, masterNodeId] = splitCompositeId(nodeId);
+        dispatch({
+          type: "UPDATE_INSTANCE_OVERRIDE",
+          itemId: item.id,
+          instanceId,
+          masterNodeId,
+          override: {
+            content: {
+              text,
+              richText: richText && richText.length > 0 ? richText : [],
+            },
+          },
+        });
+        return;
+      }
+
+      const existingNode = isDesignNodeTree(item.pageTree)
+        ? findDesignNodeById(item.pageTree as DesignNode, nodeId)
+        : findNodeById(item.pageTree, nodeId);
+      const existingContent = (existingNode?.content ?? {}) as Record<string, unknown>;
+      const nextContent: Record<string, unknown> = { ...existingContent, text };
+      if (richText && richText.length > 0) {
+        nextContent.richText = richText;
+      } else {
+        delete nextContent.richText;
+      }
+
+      dispatch({
+        type: "UPDATE_NODE",
+        itemId: item.id,
+        nodeId,
+        changes: {
+          content: nextContent,
+        },
+        siteContentPatch: contentPatch,
       });
     },
     [dispatch, item.id, item.pageTree]
@@ -176,19 +386,19 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
     [dispatch, item.id]
   );
 
+  const imageUploader = useCanvasImageUploader();
   const handleReplaceNodeImage = React.useCallback(
     (nodeId: string, file: File) => {
-      const reader = new FileReader();
-
-      reader.onload = () => {
-        const mediaUrl = typeof reader.result === "string" ? reader.result : null;
-        if (!mediaUrl) return;
-        const syncedArtboardIds = state.items
-          .filter(
-            (canvasItem): canvasItem is ArtboardItem =>
-              canvasItem.kind === "artboard" && canvasItem.siteId === item.siteId
-          )
-          .map((canvasItem) => canvasItem.id);
+      const applyMediaUrl = (mediaUrl: string) => {
+        // Read at upload completion, not render: the site's artboards may have changed meanwhile.
+        const liveItems = getCanvasState().items;
+        const liveSource = liveItems.find(
+          (canvasItem): canvasItem is ArtboardItem =>
+            canvasItem.kind === "artboard" && canvasItem.id === item.id
+        );
+        const syncedArtboardIds = liveSource
+          ? [...responsiveSyncArtboardIds(liveItems, liveSource)]
+          : [item.id];
 
         dispatch({ type: "PUSH_HISTORY", description: "Replaced image" });
         syncedArtboardIds.forEach((itemId) => {
@@ -207,72 +417,216 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
         });
       };
 
+      // Signed in: file storage URL (downscaled), so the canvas document never stores the bytes.
+      if (imageUploader) {
+        void imageUploader
+          .upload(file)
+          .then((asset) => applyMediaUrl(asset.imageUrl))
+          .catch((error) => console.warn("[artboard] Image upload failed:", error));
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") applyMediaUrl(reader.result);
+      };
       reader.readAsDataURL(file);
     },
-    [dispatch, item.pageTree, item.siteId, state.items]
+    [dispatch, getCanvasState, imageUploader, item.pageTree, item.siteId]
   );
+
+  const wrapperStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      left: item.x,
+      top: item.y,
+      width: breakpointWidth,
+      transition: "width 200ms ease-out",
+      zIndex: item.zIndex,
+    }),
+    [item.x, item.y, breakpointWidth, item.zIndex]
+  );
+
+  const bodyStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      background: warmBg ? "#F5F5F4" : "#FFFFFF",
+      borderRadius: 2,
+      boxShadow: isDragging
+        ? "var(--float-shadow)"
+        : "var(--artboard-shadow, 0 1px 2px rgba(0,0,0,0.06), 0 12px 32px rgba(0,0,0,0.08))",
+      transition: handoffState === "normalizing" ? "background 150ms ease" : "none",
+    }),
+    [warmBg, isDragging, handoffState]
+  );
+
+  const contentFadeStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      opacity: contentOpacity,
+      transition: handoffState === "revealing" ? "opacity 400ms ease-out" : "none",
+    }),
+    [contentOpacity, handoffState]
+  );
+
+  const emptyTokensStyle = React.useMemo<React.CSSProperties>(
+    () => ({ width: breakpointWidth, minHeight: 400 }),
+    [breakpointWidth]
+  );
+
+  const handleWrapperPointerDown = React.useCallback(
+    (e: React.PointerEvent) => {
+      // When frame/text draw tool is active, don't start artboard drag —
+      // let the event bubble to V6's mergedPointerDown handler instead.
+      if (activeTool === "frame" || activeTool === "text") return;
+      onPointerDown?.(e, item.id, item.x, item.y);
+    },
+    [activeTool, item.id, item.x, item.y, onPointerDown]
+  );
+
+  const handleBodyClick = React.useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (!(e.target as HTMLElement).closest("[data-node-id]")) {
+        exitAnyActiveTextEditing();
+        exitAnyActiveTextEditingV6();
+        dispatch({ type: "SELECT_ITEM", itemId: item.id });
+      }
+    },
+    [dispatch, item.id]
+  );
+
+  // At the 375px mobile width the counter-scaled pill row would cover the (unscaled) variant
+  // carousel at low zoom, so it hides during Base/Pushed comparison there. At 1440px they only
+  // meet below the 0.1 minimum zoom.
+  const variantCarouselCrowded = Boolean(variantPreview) && activeBreakpoint !== "desktop";
+  const showVerification =
+    usesV6Renderer && !isGenerating && (isSelected || isActiveArtboard) && !variantCarouselCrowded;
+  const headerReserve = showVerification ? VERIFICATION_PILL_RESERVE / Math.max(zoom, 0.05) : 0;
+  const artboardHeaderStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      transform: `scale(${invZoom})`,
+      transformOrigin: "bottom left",
+      maxWidth: Math.max(40, Math.floor((breakpointWidth - headerReserve) / invZoom)),
+    }),
+    [invZoom, breakpointWidth, headerReserve]
+  );
+  const templateBadgeStyle = React.useMemo<React.CSSProperties>(
+    () => ({
+      ...TEMPLATE_BADGE_STYLE,
+      transform: `scale(${invZoom})`,
+      transformOrigin: "top left",
+    }),
+    [invZoom]
+  );
+
+  const headerVisualH = hasReplayableMotion || showVerification ? 22 : 14;
+  const badgeOffsetY =
+    Math.ceil(headerVisualH * Math.max(0, 1 - 1 / invZoom)) +
+    8 +
+    (variantPreview ? 44 : 0);
 
   return (
     <div
       data-canvas-item-id={item.id}
-      className={cn("absolute", isDragging && "shadow-md")}
-      style={{
-        left: item.x,
-        top: item.y,
-        width: breakpointWidth,
-        transition: "width 200ms ease-out",
-        zIndex: item.zIndex,
-      }}
-      onPointerDown={(e) => {
-        // When frame/text draw tool is active, don't start artboard drag —
-        // let the event bubble to V6's mergedPointerDown handler instead.
-        if (activeTool === "frame" || activeTool === "text") return;
-        onPointerDown?.(e, item.id, item.x, item.y);
-      }}
+      className={cn(
+        "absolute",
+        brainstormMatch?.isUnpickedInPickedRound &&
+          "opacity-55 hover:opacity-100 transition-opacity",
+      )}
+      style={wrapperStyle}
+      onPointerDown={handleWrapperPointerDown}
     >
+      {brainstormMatch && (
+        <BrainstormOptionBadge
+          itemId={item.id}
+          direction={brainstormMatch.direction}
+          option={brainstormMatch.option}
+          optionMessageId={brainstormMatch.messageId}
+          isPicked={brainstormMatch.isPicked}
+          offsetY={badgeOffsetY}
+          onSketchOver={onSketchOver}
+        />
+      )}
       {/* Artboard header */}
-      <div className="mb-2 font-mono text-[10px] uppercase tracking-[1px] text-[var(--text-muted)] relative">
-        {label}
+      <div
+        className="relative flex items-end justify-between gap-2 select-none"
+        style={{ marginBottom: 8 * invZoom }}
+      >
+        {/* The checks pill row sits absolutely at the header's right end, counter-scaled;
+            reserve its on-screen width so it never covers the name. */}
+        <div
+          className="flex min-w-0 items-center gap-2"
+          style={artboardHeaderStyle}
+        >
+          <span
+            className={cn(
+              "truncate text-[12px] leading-none transition-colors",
+              isSelected || isActiveArtboard
+                ? "text-[var(--accent-text)]"
+                : "text-[var(--text-secondary)]"
+            )}
+          >
+            {artboardName}
+          </span>
+          <span className="shrink-0 text-[12px] tabular-nums leading-none text-[var(--text-muted)]">
+            {breakpointWidth} × {breakpointHeight}
+          </span>
+          {hasReplayableMotion && (
+            <button
+              type="button"
+              data-motion-replay-btn="true"
+              aria-label="Replay motion"
+              title="Replay animations"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                dispatchMotionReplay(item.id);
+              }}
+              className="inline-flex h-[18px] shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--card-bg)] px-1.5 font-sans text-[10px] font-medium leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)]"
+            >
+              <RotateCcw size={10} strokeWidth={1.75} aria-hidden />
+              <span>Replay</span>
+            </button>
+          )}
+        </div>
+        {showVerification ? (
+          <VerificationStrip
+            itemId={item.id}
+            tree={renderTree as DesignNode}
+            breakpoint={activeBreakpoint}
+            width={breakpointWidth}
+            zoom={zoom}
+            tokens={tokens}
+            contentRef={contentRef}
+            dispatch={dispatch}
+            fixesDisabledReason={variantPreview ? "Pick a variant to apply fixes" : null}
+          />
+        ) : null}
         {/* Variant carousel — floats above the artboard header */}
         {variantPreview && <VariantCarousel itemId={item.id} />}
       </div>
 
       {/* Artboard body */}
       <div
+        data-canvas-artboard-body="true"
         className={cn(
           "canvas-artboard relative",
-          isDesktop ? "border-t border-t-[rgba(59,130,246,0.72)]" : "border-t border-t-[var(--border-primary)]",
-          isSelected && "outline outline-1 outline-[rgba(59,130,246,0.78)]",
-          isActiveArtboard && "editing",
-          // Template fallback: persistent amber border
-          isTemplateFallback && !isGenerating && "outline outline-2 outline-[#F59E0B]"
+          isActiveArtboard && "editing"
         )}
-        style={{
-          background: warmBg ? "#F5F5F4" : "#FFFFFF",
-          transition: handoffState === "normalizing" ? "background 150ms ease" : "none",
-        }}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (!(e.target as HTMLElement).closest("[data-node-id]")) {
-            exitAnyActiveTextEditing();
-            exitAnyActiveTextEditingV6();
-            dispatch({ type: "SELECT_ITEM", itemId: item.id });
-          }
-        }}
+        style={bodyStyle}
+        onClick={handleBodyClick}
       >
+        {(isTemplateFallback && !isGenerating) || isSelected || isActiveArtboard ? (
+          <SelectionOutlineOverlay
+            color={isTemplateFallback && !isGenerating ? "#F59E0B" : "#4B57DB"}
+            strokeWidth={isTemplateFallback && !isGenerating ? 1.5 : 1}
+            zoom={zoom}
+          />
+        ) : null}
         {/* Template fallback badge */}
         {isTemplateFallback && !isGenerating && (
           <div
+            data-editor-overlay="true"
             className="absolute top-0 left-0 z-10 px-1.5 py-0.5"
-            style={{
-              background: "#F59E0B",
-              fontSize: 10,
-              fontFamily: "var(--font-geist-sans), sans-serif",
-              textTransform: "uppercase",
-              letterSpacing: "0.06em",
-              color: "#FFFFFF",
-              borderRadius: 4,
-            }}
+            style={templateBadgeStyle}
           >
             TEMPLATE
           </div>
@@ -280,18 +634,14 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
 
         {/* Click-intercepting overlay for point-and-edit selection */}
         <div
+          ref={contentRef}
           className="relative"
-          onClickCapture={(e) => {
-            const target = e.target as HTMLElement;
-            const link = target.closest("a");
-            const button = target.closest("button");
-            if (link || button) {
-              e.preventDefault();
-            }
-          }}
+          onClickCapture={handleContentClickCapture}
         >
           {/* Show animation during generation or during handoff collapse */}
-          {(isGenerating || handoffState === "collapsing") ? (
+          {isGenerating && item.breakpoint !== "mobile" && liveSections && liveSections.length > 0 ? (
+            <LiveBuildPreview sections={liveSections} width={breakpointWidth} />
+          ) : (isGenerating || handoffState === "collapsing") ? (
             <GenerationAnimation
               stage={isGenerating ? getGenerationStage(agentSteps ?? []) : "building"}
               width={breakpointWidth}
@@ -301,45 +651,34 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
               onRetry={onRetry}
             />
           ) : (
-            <div
-              style={{
-                opacity: contentOpacity,
-                transition: handoffState === "revealing"
-                  ? "opacity 400ms ease-out"
-                  : "none",
-              }}
-            >
-              {isDesignNodeTree(displayTree) ? (
+            <div style={contentFadeStyle}>
+              {usesV6Renderer ? (
                 <ComposeDocumentViewV6
-                  tree={displayTree as import("@/lib/canvas/design-node").DesignNode}
-                  components={state.components}
-                  masterEditDirty={Boolean(state.masterEditSession?.dirty)}
-                  selectedNodeId={isActiveArtboard && !variantPreview ? state.selection.selectedNodeId : null}
-                  selectedNodeIds={isActiveArtboard && !variantPreview ? state.selection.selectedNodeIds : []}
-                  onSelectNode={variantPreview ? () => {} : handleNodeSelect}
-                  onToggleNodeSelection={(nodeId) => {
-                    if (variantPreview) return;
-                    dispatch({ type: "TOGGLE_NODE_SELECTION", itemId: item.id, nodeId });
-                  }}
-                  onSetSelectedNodes={(nodeIds) => {
-                    if (variantPreview) return;
-                    dispatch({ type: "SET_SELECTED_NODES", itemId: item.id, nodeIds });
-                  }}
-                  onUpdateContent={variantPreview ? () => {} : handleNodeContentUpdate}
-                  onUpdateNodeStyle={variantPreview ? () => {} : handleNodeStyleUpdate}
-                  onPushHistory={(desc) => dispatch({ type: "PUSH_HISTORY", description: desc })}
-                  onDiscardTextEdit={
-                    variantPreview
-                      ? undefined
-                      : (nodeId) => {
-                          dispatch({ type: "DELETE_SECTION", itemId: item.id, nodeId });
-                        }
-                  }
+                  tree={renderTree as DesignNode}
+                  breakpoint={activeBreakpoint}
+                  components={components}
+                  masterEditDirty={masterEditDirty}
+                  selectedNodeId={selectedNodeId}
+                  selectedNodeIds={selectedNodeIds}
+                  onSelectNode={variantPreview ? NOOP : handleNodeSelect}
+                  onToggleNodeSelection={variantPreview ? NOOP : handleToggleNodeSelection}
+                  onSetSelectedNodes={variantPreview ? NOOP : handleSetSelectedNodes}
+                  onUpdateContent={variantPreview ? NOOP : handleNodeContentUpdate}
+                  onUpdateRichText={variantPreview ? NOOP : handleNodeRichTextUpdate}
+                  onUpdateNodeStyle={variantPreview ? NOOP : handleNodeStyleUpdate}
+                  onPushHistory={handlePushHistory}
+                  onRevertHistorySession={variantPreview ? undefined : handleRevertHistorySession}
+                  onDropNoopHistory={variantPreview ? undefined : handleDropNoopHistory}
+                  onDiscardTextEdit={variantPreview ? undefined : handleDiscardTextEdit}
                   itemId={item.id}
-                  zoom={state.viewport.zoom}
+                  zoom={zoom}
                   canvasTool={variantPreview ? "select" : activeTool}
-                  onInsertSection={variantPreview ? () => {} : handleInsertSectionV6}
+                  onInsertSection={variantPreview ? NOOP : handleInsertSectionV6}
                   onOpenGallery={variantPreview ? undefined : onOpenComponentGallery}
+                  onDrawComplete={variantPreview ? undefined : onDrawComplete}
+                  isItemDragging={isDragging}
+                  variableStore={variableStore}
+                  activeInteractionState={activeInteractionState}
                   interactive={!variantPreview}
                 />
               ) : tokens ? (
@@ -347,10 +686,10 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
                   pageTree={displayTree}
                   tokens={tokens}
                   breakpoint={item.breakpoint}
-                  selectedNodeId={isActiveArtboard && !variantPreview ? state.selection.selectedNodeId : null}
-                  onSelectNode={variantPreview ? () => {} : handleNodeSelect}
-                  onUpdateContent={variantPreview ? () => {} : handleNodeContentUpdate}
-                  onReorderSection={variantPreview ? () => {} : handleSectionReorder}
+                  selectedNodeId={selectedNodeId}
+                  onSelectNode={variantPreview ? NOOP : handleNodeSelect}
+                  onUpdateContent={variantPreview ? NOOP : handleNodeContentUpdate}
+                  onReorderSection={variantPreview ? NOOP : handleSectionReorder}
                   onOpenSectionLibrary={variantPreview ? undefined : onOpenSectionLibrary}
                   onFocusPromptWithPrefill={variantPreview ? undefined : onFocusPromptWithPrefill}
                   onReplaceImage={variantPreview ? undefined : handleReplaceNodeImage}
@@ -358,8 +697,8 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
                 />
               ) : (
                 <div
-                  className="flex items-center justify-center bg-[#F5F5F0] text-[13px] text-[#A0A0A0]"
-                  style={{ width: breakpointWidth, minHeight: 400 }}
+                  className="flex items-center justify-center bg-[var(--inspector-control-bg)] text-[12px] text-[var(--text-muted)]"
+                  style={emptyTokensStyle}
                 >
                   No design tokens available
                 </div>
@@ -370,4 +709,4 @@ export function CanvasArtboard({ item, tokens, activeTool = "select", isDragging
       </div>
     </div>
   );
-}
+});

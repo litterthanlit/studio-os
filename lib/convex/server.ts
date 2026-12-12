@@ -9,6 +9,11 @@ export function getConvexClient() {
   return new ConvexHttpClient(url);
 }
 
+export function getConvexInternalApiSecret(): string | null {
+  const secret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
+  return secret ? secret : null;
+}
+
 export async function consumeServerRouteLimit(input: {
   namespace: string;
   subjectKey: string;
@@ -20,7 +25,7 @@ export async function consumeServerRouteLimit(input: {
   costUnits?: number;
 }) {
   const client = getConvexClient();
-  const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+  const serviceSecret = getConvexInternalApiSecret();
   if (!client || !serviceSecret) {
     return {
       configured: false,

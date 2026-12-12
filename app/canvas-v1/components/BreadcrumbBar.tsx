@@ -44,9 +44,13 @@ export function BreadcrumbBar({
 
   return (
     <div className="absolute bottom-12 left-1/2 z-30 -translate-x-1/2">
-      <div className="flex items-center gap-1 rounded-[4px] border-[0.5px] border-[#EFEFEC] bg-white px-2 py-1 shadow-sm text-[11px] dark:bg-[#1A1A1A] dark:border-[#333333]">
+      <div
+        className="flex items-center gap-1 editor-menu px-2.5 py-1 text-[11px]"
+      >
         {/* Breakpoint label as the root segment */}
-        <span className="text-[#A0A0A0] select-none dark:text-[#666666]">{breakpointLabel}</span>
+        <span className="select-none text-[12px] text-[var(--text-muted)]">
+          {breakpointLabel}
+        </span>
 
         {path.map((node, index) => {
           const isLast = index === path.length - 1;
@@ -54,16 +58,22 @@ export function BreadcrumbBar({
 
           return (
             <React.Fragment key={node.id}>
-              <ChevronRight size={10} className="text-[#E5E5E0] shrink-0 dark:text-[#555555]" strokeWidth={1.5} />
+              <ChevronRight
+                size={10}
+                className="shrink-0 text-[var(--text-muted)] opacity-60"
+                strokeWidth={1.5}
+              />
               <button
                 type="button"
                 className={
                   isLast
-                    ? `text-[#1A1A1A] whitespace-nowrap select-none dark:text-[#FFFFFF] ${isHovered ? "underline decoration-[#4B57DB] underline-offset-2" : ""}`
-                    : `whitespace-nowrap cursor-pointer transition-colors select-none ${
+                    ? `select-none whitespace-nowrap font-medium text-[var(--text-primary)] ${
+                        isHovered ? "underline decoration-[var(--accent)] underline-offset-2" : ""
+                      }`
+                    : `cursor-pointer select-none whitespace-nowrap transition-colors ${
                         isHovered
-                          ? "text-[#4B57DB] underline decoration-[#4B57DB] underline-offset-2"
-                          : "text-[#A0A0A0] hover:text-[#6B6B6B] dark:text-[#666666] dark:hover:text-[#D0D0D0]"
+                          ? "text-[var(--accent-text)] underline decoration-[var(--accent)] underline-offset-2"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
                       }`
                 }
                 onMouseEnter={() => {
@@ -95,10 +105,12 @@ export function BreadcrumbBar({
 
       {/* Cmd+click hint tooltip */}
       {showCmdHint && hoveredBreadcrumbId && (
-        <div className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-1 bg-[#1A1A1A] text-white text-[10px] rounded-[4px] whitespace-nowrap dark:bg-[#333333]">
+        <div
+          className="absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-[4px] border border-[var(--border-control)] bg-[var(--topbar-bg)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-secondary)]"
+          style={{ boxShadow: "var(--float-shadow)" }}
+        >
           <span className="hidden sm:inline">Cmd+click to add to selection</span>
           <span className="sm:hidden">⌘+click to add</span>
-          <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-[#1A1A1A] rotate-45 dark:bg-[#333333]" />
         </div>
       )}
     </div>

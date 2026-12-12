@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Off-Palette Backdrop</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: #DC2626; color: #1A1A1A; font-family: "Arial", sans-serif; }
+    .page { background: transparent; }
+    .band { padding: 80px 48px; }
+    h1 { margin: 0 0 16px; font-family: "Georgia", serif; font-size: 40px; color: #FFFFFF; }
+    h2 { margin: 0 0 16px; font-family: "Georgia", serif; font-size: 32px; color: #FFFFFF; }
+    p { margin: 0; font-family: "Arial", sans-serif; font-size: 16px; line-height: 1.5; color: #FFFFFF; }
+  </style>
+</head>
+<body>
+  <div id="root" class="page">
+    <main>
+      <section class="band">
+        <h1>Red body backdrop</h1>
+        <p>The root container is transparent so body supplies the page backdrop.</p>
+      </section>
+      <section class="band">
+        <h2>Second band</h2>
+        <p>Backdrop detection should flag body with an off-palette fill issue.</p>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

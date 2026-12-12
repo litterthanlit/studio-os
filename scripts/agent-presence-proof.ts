@@ -166,7 +166,7 @@ function testSchemaAndPersistWiring() {
   assert.match(projects, /parseCanvasWriter\(args\.writer\) \?\? "user"/);
   assert.match(projects, /persistCanvasState\(ctx, project, args, writer\)/);
   assert.match(projects, /persistCanvasState\(ctx, project, args, "agent"\)/);
-  assert.match(projects, /hashCanvasPersistState/);
+  assert.match(projects, /hashStoredCanvasState/);
   assert.match(projects, /unchanged: true/);
   assert.equal(
     (projects.match(/return await persistCanvasState/g) ?? []).length,
@@ -183,10 +183,8 @@ function testSchemaAndPersistWiring() {
   assert.match(context, /AgentCanvasPresence/);
   assert.match(context, /dispatchGuarded/);
   assert.match(context, /agentPresence/);
-  assert.match(context, /new CanvasSaveQueue/);
-  const queue = read("lib/canvas/canvas-save-queue.ts");
-  assert.match(queue, /CONVEX_SAVE_DEBOUNCE_MS/);
-  assert.match(queue, /this\.blocked \|\| this\.inFlight \|\| !this\.dirty/);
+  assert.match(context, /decideConvexSaveAfterStateChange/);
+  assert.match(context, /CONVEX_SAVE_DEBOUNCE_MS/);
   assert.doesNotMatch(context, /CONVEX_SAVE_THROTTLE_MS\s*=\s*3500/);
   assert.doesNotMatch(context, /forceLastWriteWins/);
 
@@ -203,11 +201,11 @@ function testSchemaAndPersistWiring() {
   assert.doesNotMatch(presenceUi, /rounded-xl/);
   assert.doesNotMatch(presenceUi, /rounded-lg/);
 
-  const verify = read("docs/VERIFY.md");
-  assert.match(verify, /Agent presence/);
-  assert.match(verify, /npm run proof:agent-presence/);
-  assert.match(verify, /Human undo/);
-  assert.match(verify, /agentPresence=1/);
+  const ctx = read("lib/canvas/canvas-context.tsx");
+  assert.match(ctx, /get\("agentPresence"\)/);
+  assert.match(ctx, /value === "1"/);
+  const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
+  assert.ok(pkg.scripts?.["proof:agent-presence"], "package.json must register proof:agent-presence");
 }
 
 function main() {

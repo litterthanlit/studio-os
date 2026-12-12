@@ -3,6 +3,7 @@
 // Used by the welcome overlay to give first-time users something real to explore.
 
 import { createTemplateById } from "./design-component-library";
+import { BREAKPOINT_WIDTHS } from "./compose";
 import type { DesignNode } from "./design-node";
 import type { ArtboardItem, ReferenceItem, UnifiedCanvasState } from "./unified-canvas-state";
 import { createEmptyCanvas } from "./unified-canvas-state";
@@ -19,9 +20,9 @@ const SAMPLE_LAYOUT_LS_KEY = "studio-os:sample-canvas-layout-version";
 
 const ARTBOARD_X = 1200;
 const ARTBOARD_Y = 100;
-const DESKTOP_WIDTH = 1440;
+const DESKTOP_WIDTH = BREAKPOINT_WIDTHS.desktop;
 const DESKTOP_HEIGHT = 1780;
-const MOBILE_WIDTH = 375;
+const MOBILE_WIDTH = BREAKPOINT_WIDTHS.mobile;
 const MOBILE_HEIGHT = 1320;
 const ARTBOARD_GAP = 200;
 const ROW_GAP = 160;

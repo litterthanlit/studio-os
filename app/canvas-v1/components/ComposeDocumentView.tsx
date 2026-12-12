@@ -17,9 +17,10 @@ import {
   isNodeHidden,
 } from "@/lib/canvas/compose";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasSelector, useCanvasStateGetter } from "@/lib/canvas/canvas-store";
 // NodeFormatToolbar removed — text formatting now handled entirely by inspector panel
 import { SectionActionRail } from "./SectionActionRail";
+import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
 import { ContextMenu } from "./ContextMenu";
 import { InsertionBar } from "./InsertionBar";
 import {
@@ -407,8 +408,8 @@ function SectionSelectionControls({
   onDragPointerDown?: (event: React.PointerEvent<HTMLButtonElement>) => void;
   dragging?: boolean;
 }) {
-  const { state, dispatch } = useCanvas();
-  const itemId = state.selection.activeItemId;
+  const dispatch = useCanvasDispatch();
+  const itemId = useCanvasSelector((s) => s.selection.activeItemId);
 
   if (!itemId) return null;
 
@@ -469,11 +470,11 @@ function Selectable({
   className?: string;
   children: React.ReactNode;
 }) {
-  const { state: canvasState, dispatch } = useCanvas();
+  const dispatch = useCanvasDispatch();
   const { onOpenContextMenu, onDismissContextMenu } = React.useContext(
     ContextMenuControllerContext
   );
-  const activeItemId = canvasState.selection.activeItemId;
+  const activeItemId = useCanvasSelector((s) => s.selection.activeItemId);
   const selected = interactive && node.id === selectedNodeId;
   const [hovered, setHovered] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
@@ -1522,7 +1523,8 @@ export function ComposeDocumentView({
   interactive = false,
   scale = 1,
 }: ComposeDocumentViewProps) {
-  const { state: canvasState, dispatch } = useCanvas();
+  const dispatch = useCanvasDispatch();
+  const getCanvasState = useCanvasStateGetter();
   const rootRef = React.useRef<HTMLDivElement>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   // Stable mutable map for section element registrations (callback refs).
@@ -1549,7 +1551,7 @@ export function ComposeDocumentView({
   );
   const canReorderSections =
     interactive && Boolean(onReorderSection) && topLevelSectionIds.length > 1;
-  const activeItemId = canvasState.selection.activeItemId;
+  const activeItemId = useCanvasSelector((s) => s.selection.activeItemId);
   const contextMenuMeta = React.useMemo(
     () =>
       contextMenuState
@@ -1756,17 +1758,13 @@ export function ComposeDocumentView({
       const duplicate = cloneNodeWithNewIds(node);
       const nextChildren = [...siblings];
       nextChildren.splice(index + 1, 0, duplicate);
-      const sourceArtboard = canvasState.items.find(
-        (item): item is typeof canvasState.items[number] & { kind: "artboard"; siteId: string } =>
+      const liveItems = getCanvasState().items;
+      const sourceArtboard = liveItems.find(
+        (item): item is (typeof liveItems)[number] & { kind: "artboard"; siteId: string } =>
           item.kind === "artboard" && item.id === activeItemId
       );
       const syncedArtboardIds = sourceArtboard
-        ? canvasState.items
-            .filter(
-              (item): item is typeof canvasState.items[number] & { kind: "artboard"; id: string; siteId: string } =>
-                item.kind === "artboard" && item.siteId === sourceArtboard.siteId
-            )
-            .map((item) => item.id)
+        ? [...responsiveSyncArtboardIds(liveItems, sourceArtboard)]
         : [activeItemId];
 
       dispatch({ type: "PUSH_HISTORY", description: "Duplicated element" });
@@ -1780,7 +1778,7 @@ export function ComposeDocumentView({
       });
       dispatch({ type: "SELECT_NODE", itemId: activeItemId, nodeId: duplicate.id });
     },
-    [activeItemId, canvasState.items, dispatch, pageTree]
+    [activeItemId, dispatch, getCanvasState, pageTree]
   );
 
   const handleDeleteNode = React.useCallback(
@@ -1798,17 +1796,13 @@ export function ComposeDocumentView({
       }
 
       if (!parent?.children) return;
-      const sourceArtboard = canvasState.items.find(
-        (item): item is typeof canvasState.items[number] & { kind: "artboard"; siteId: string } =>
+      const liveItems = getCanvasState().items;
+      const sourceArtboard = liveItems.find(
+        (item): item is (typeof liveItems)[number] & { kind: "artboard"; siteId: string } =>
           item.kind === "artboard" && item.id === activeItemId
       );
       const syncedArtboardIds = sourceArtboard
-        ? canvasState.items
-            .filter(
-              (item): item is typeof canvasState.items[number] & { kind: "artboard"; id: string; siteId: string } =>
-                item.kind === "artboard" && item.siteId === sourceArtboard.siteId
-            )
-            .map((item) => item.id)
+        ? [...responsiveSyncArtboardIds(liveItems, sourceArtboard)]
         : [activeItemId];
 
       dispatch({ type: "PUSH_HISTORY", description: "Removed element" });
@@ -1824,7 +1818,7 @@ export function ComposeDocumentView({
       });
       dispatch({ type: "SELECT_NODE", itemId: activeItemId, nodeId: parent.id });
     },
-    [activeItemId, canvasState.items, dispatch, pageTree]
+    [activeItemId, dispatch, getCanvasState, pageTree]
   );
 
   const handleMoveNode = React.useCallback(

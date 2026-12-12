@@ -15,14 +15,15 @@ export function useOpenWaitlist() {
 }
 
 export function WaitlistProvider({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const openWaitlist = useCallback(() => setOpen(true), []);
-  const closeWaitlist = useCallback(() => setOpen(false), []);
+  // Mount the portal on first interaction, then keep it for exit animations.
+  const [dialog, setDialog] = useState<"unmounted" | "open" | "closed">("unmounted");
+  const openWaitlist = useCallback(() => setDialog("open"), []);
+  const closeWaitlist = useCallback(() => setDialog("closed"), []);
 
   return (
     <WaitlistContext.Provider value={openWaitlist}>
       {children}
-      <WaitlistDialog open={open} onClose={closeWaitlist} />
+      {dialog !== "unmounted" && <WaitlistDialog open={dialog === "open"} onClose={closeWaitlist} />}
     </WaitlistContext.Provider>
   );
 }
@@ -52,7 +53,6 @@ async function joinWaitlist(email: string, signal: AbortSignal) {
 }
 
 function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [mounted, setMounted] = useState(false);
   const [email, setEmail] = useState("");
   const [state, setState] = useState<SubmitState>({ status: "idle" });
   const inputRef = useRef<HTMLInputElement>(null);
@@ -62,7 +62,6 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
   const errorId = useId();
 
   useEffect(() => {
-    setMounted(true);
     return () => pendingRequest.current?.abort();
   }, []);
 
@@ -111,8 +110,6 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
     }
   }
 
-  if (!mounted) return null;
-
   return createPortal(
     <AnimatePresence>
       {open && (
@@ -141,7 +138,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
               type="button"
               onClick={close}
               aria-label="Close"
-              className="absolute right-3 top-3 rounded-[4px] p-1.5 text-[#A0A0A0] transition-colors hover:bg-[#F5F5F0] hover:text-[#1A1A1A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
+              className="absolute right-3 top-3 rounded-[4px] p-1.5 text-text-muted transition-colors hover:bg-[#F5F5F0] hover:text-[#1A1A1A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]"
             >
               <X size={16} strokeWidth={1.5} />
             </button>
@@ -169,7 +166,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
               </div>
             ) : (
               <form onSubmit={handleSubmit} noValidate>
-                <p className="mb-3 font-mono text-[10px] uppercase tracking-[1px] text-[#A0A0A0]">Early access</p>
+                <p className="mb-3 font-mono text-[10px] uppercase tracking-[1px] text-text-muted">Early access</p>
                 <h2 id={titleId} className="mb-2 text-[20px] font-semibold tracking-[-0.01em]">
                   Join the Studio OS waitlist
                 </h2>

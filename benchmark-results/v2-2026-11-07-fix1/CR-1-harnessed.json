@@ -1,0 +1,1154 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "Root",
+ "style": {
+  "width": "fill",
+  "height": "hug",
+  "background": "#FAFAFA",
+  "foreground": "#111111",
+  "display": "flex",
+  "flexDirection": "column",
+  "gap": 0
+ },
+ "children": [
+  {
+   "id": "frame-nav",
+   "type": "frame",
+   "name": "Nav",
+   "style": {
+    "width": "fill",
+    "height": "hug",
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "padding": {
+     "top": 24,
+     "right": 64,
+     "bottom": 24,
+     "left": 64
+    },
+    "background": "#FAFAFA",
+    "borderColor": "#E8E8E8",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 16,
+      "right": 20,
+      "bottom": 16,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-navlogo",
+     "type": "text",
+     "name": "Logo",
+     "content": {
+      "text": "WONDER LAB"
+     },
+     "style": {
+      "fontFamily": "Inter, Helvetica Neue, sans-serif",
+      "fontSize": 15,
+      "fontWeight": 700,
+      "letterSpacing": 0.18,
+      "foreground": "#111111"
+     }
+    },
+    {
+     "id": "frame-navlinks",
+     "type": "frame",
+     "name": "Nav Links",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "gap": 40,
+      "alignItems": "center"
+     },
+     "children": [
+      {
+       "id": "text-navlink1",
+       "type": "text",
+       "name": "Nav Link Exhibits",
+       "content": {
+        "text": "Exhibits"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "text-navlink2",
+       "type": "text",
+       "name": "Nav Link Visit",
+       "content": {
+        "text": "Visit"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "text-navlink3",
+       "type": "text",
+       "name": "Nav Link Programs",
+       "content": {
+        "text": "Programs"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "button-navtickets",
+       "type": "button",
+       "name": "Nav CTA",
+       "content": {
+        "text": "Get Tickets",
+        "href": "/tickets"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 13,
+        "fontWeight": 600,
+        "letterSpacing": 0.06,
+        "background": "#3B5EFC",
+        "foreground": "#FAFAFA",
+        "borderRadius": 4,
+        "padding": {
+         "top": 12,
+         "right": 20,
+         "bottom": 12,
+         "left": 20
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-hero",
+   "type": "frame",
+   "name": "Hero",
+   "style": {
+    "width": "fill",
+    "height": 680,
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "flex-start",
+    "justifyContent": "center",
+    "padding": {
+     "top": 0,
+     "right": 64,
+     "bottom": 80,
+     "left": 64
+    },
+    "background": "#FAFAFA",
+    "overflow": "hidden"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "height": 560,
+     "padding": {
+      "top": 0,
+      "right": 20,
+      "bottom": 48,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "image-hero-tl",
+     "type": "image",
+     "name": "Hero Orbit Image TL",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmPcTNEufHQyqjeqwyydsMQUcgY14HxNRKBXBmjzra3ojr?auto=format&w=1500&h=1500",
+      "alt": "Child with kaleidoscope"
+     },
+     "style": {
+      "position": "absolute",
+      "width": 148,
+      "height": 180,
+      "objectFit": "cover",
+      "borderRadius": 4,
+      "opacity": 0.92
+     }
+    },
+    {
+     "id": "image-hero-tr",
+     "type": "image",
+     "name": "Hero Orbit Image TR",
+     "content": {
+      "alt": "Hero Orbit Image TR"
+     },
+     "style": {
+      "position": "absolute",
+      "width": 136,
+      "height": 160,
+      "objectFit": "cover",
+      "borderRadius": 4,
+      "opacity": 0.88
+     }
+    },
+    {
+     "id": "image-hero-br",
+     "type": "image",
+     "name": "Hero Orbit Image BR",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmZ6mE3vJzfgbFAjPbJn63hHWqEpUmnhMnhHrxAi9UdPzz?auto=format&w=1500&h=1500",
+      "alt": "Science experiment"
+     },
+     "style": {
+      "position": "absolute",
+      "width": 152,
+      "height": 140,
+      "objectFit": "cover",
+      "borderRadius": 4,
+      "opacity": 0.9
+     }
+    },
+    {
+     "id": "frame-hero-content",
+     "type": "frame",
+     "name": "Hero Content",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 28,
+      "alignItems": "flex-start",
+      "maxWidth": 680
+     },
+     "children": [
+      {
+       "id": "text-hero-kicker",
+       "type": "text",
+       "name": "Hero Kicker",
+       "content": {
+        "text": "OPEN DAILY · DOWNTOWN"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 12,
+        "fontWeight": 500,
+        "letterSpacing": 0.18,
+        "foreground": "#3B5EFC"
+       }
+      },
+      {
+       "id": "text-hero-headline",
+       "type": "text",
+       "name": "Hero Headline",
+       "content": {
+        "text": "Where Curiosity\nBecomes Science."
+       },
+       "style": {
+        "fontFamily": "Inter, Helvetica Neue, sans-serif",
+        "fontSize": 72,
+        "fontWeight": 700,
+        "lineHeight": 1.05,
+        "letterSpacing": -0.02,
+        "foreground": "#111111",
+        "maxWidth": 640
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 40,
+         "lineHeight": 1.1
+        }
+       }
+      },
+      {
+       "id": "text-hero-body",
+       "type": "text",
+       "name": "Hero Body",
+       "content": {
+        "text": "Hands-on exhibits, live experiments, and 40,000 sq ft of discovery — built for minds that never stop asking why."
+       },
+       "style": {
+        "fontFamily": "DM Sans, sans-serif",
+        "fontSize": 18,
+        "fontWeight": 400,
+        "lineHeight": 1.6,
+        "foreground": "#111111",
+        "maxWidth": 480
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 16
+        }
+       }
+      },
+      {
+       "id": "frame-hero-ctas",
+       "type": "frame",
+       "name": "Hero CTAs",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "gap": 16,
+        "alignItems": "center"
+       },
+       "children": [
+        {
+         "id": "button-hero-primary",
+         "type": "button",
+         "name": "Hero Primary CTA",
+         "content": {
+          "text": "Plan Your Visit",
+          "href": "/visit"
+         },
+         "style": {
+          "fontFamily": "Space Grotesk, sans-serif",
+          "fontSize": 13,
+          "fontWeight": 600,
+          "letterSpacing": 0.04,
+          "background": "#3B5EFC",
+          "foreground": "#FAFAFA",
+          "borderRadius": 4,
+          "padding": {
+           "top": 16,
+           "right": 28,
+           "bottom": 16,
+           "left": 28
+          }
+         }
+        },
+        {
+         "id": "button-hero-secondary",
+         "type": "button",
+         "name": "Hero Secondary CTA",
+         "content": {
+          "text": "Explore Exhibits →",
+          "href": "/exhibits"
+         },
+         "style": {
+          "fontFamily": "Space Grotesk, sans-serif",
+          "fontSize": 15,
+          "fontWeight": 500,
+          "foreground": "#111111",
+          "background": "transparent",
+          "padding": {
+           "top": 16,
+           "right": 0,
+           "bottom": 16,
+           "left": 0
+          }
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-fullbleed-photo",
+   "type": "frame",
+   "name": "Full Bleed Photo Break",
+   "style": {
+    "width": "fill",
+    "height": 520,
+    "overflow": "hidden",
+    "coverImage": "https://www.lummi.ai/api/pro/image/cd8c019a-0719-4b41-ad5b-0c657e41d6d5?asset=original&auto=format&w=1500&h=1500&cb=xWM4bZ",
+    "coverSize": "cover",
+    "coverPosition": "center 40%",
+    "coverScrim": "linear-gradient(to right, rgba(0,0,0,0.45), transparent)",
+    "display": "flex",
+    "flexDirection": "column",
+    "justifyContent": "flex-end",
+    "padding": {
+     "top": 0,
+     "right": 64,
+     "bottom": 64,
+     "left": 64
+    },
+    "foreground": "#FAFAFA"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "height": 380,
+     "padding": {
+      "top": 0,
+      "right": 20,
+      "bottom": 40,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-photo-label",
+     "type": "text",
+     "name": "Photo Label",
+     "content": {
+      "text": "THE MUSEUM FLOOR"
+     },
+     "style": {
+      "fontFamily": "Space Grotesk, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 500,
+      "letterSpacing": 0.2,
+      "foreground": "rgba(255,255,255,0.6)"
+     }
+    },
+    {
+     "id": "text-photo-caption",
+     "type": "text",
+     "name": "Photo Caption Headline",
+     "content": {
+      "text": "40,000 sq ft of\npure discovery."
+     },
+     "style": {
+      "fontFamily": "Inter, Helvetica Neue, sans-serif",
+      "fontSize": 48,
+      "fontWeight": 700,
+      "lineHeight": 1.1,
+      "letterSpacing": -0.01,
+      "foreground": "#FAFAFA",
+      "maxWidth": 520
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 30
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-exhibit-feature",
+   "type": "frame",
+   "name": "Exhibit Feature",
+   "style": {
+    "width": "fill",
+    "height": "hug",
+    "display": "grid",
+    "gridTemplate": "3fr 2fr",
+    "gap": 0,
+    "background": "#F5F5F5"
+   },
+   "children": [
+    {
+     "id": "frame-exhibit-image-col",
+     "type": "frame",
+     "name": "Exhibit Image Column",
+     "style": {
+      "width": "fill",
+      "height": 560,
+      "overflow": "hidden",
+      "coverImage": "https://assets.lummi.ai/assets/QmRdBCX7rPinvHnJcnTsGVBHggWaYWo5s1AodxkCZq7gFQ?auto=format&w=1500&h=1500",
+      "coverSize": "cover",
+      "coverPosition": "center"
+     }
+    },
+    {
+     "id": "frame-exhibit-text-col",
+     "type": "frame",
+     "name": "Exhibit Text Column",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "justifyContent": "center",
+      "gap": 24,
+      "padding": {
+       "top": 64,
+       "right": 56,
+       "bottom": 64,
+       "left": 56
+      },
+      "background": "#F5F5F5"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "padding": {
+        "top": 40,
+        "right": 24,
+        "bottom": 40,
+        "left": 24
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "text-exhibit-number",
+       "type": "text",
+       "name": "Exhibit Number",
+       "content": {
+        "text": "01"
+       },
+       "style": {
+        "fontFamily": "Inter, Helvetica Neue, sans-serif",
+        "fontSize": 11,
+        "fontWeight": 700,
+        "letterSpacing": 0.16,
+        "foreground": "#3B5EFC"
+       }
+      },
+      {
+       "id": "text-exhibit-heading",
+       "type": "text",
+       "name": "Exhibit Heading",
+       "content": {
+        "text": "The Body\nLab"
+       },
+       "style": {
+        "fontFamily": "Inter, Helvetica Neue, sans-serif",
+        "fontSize": 42,
+        "fontWeight": 700,
+        "lineHeight": 1.08,
+        "letterSpacing": -0.01,
+        "foreground": "#111111"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 32
+        }
+       }
+      },
+      {
+       "id": "text-exhibit-body",
+       "type": "text",
+       "name": "Exhibit Body",
+       "content": {
+        "text": "Step inside the human body. Touch a beating heart, trace a nerve signal, and watch lungs expand in real time. Our most visited exhibit — and for good reason."
+       },
+       "style": {
+        "fontFamily": "DM Sans, sans-serif",
+        "fontSize": 17,
+        "fontWeight": 400,
+        "lineHeight": 1.65,
+        "foreground": "#111111",
+        "maxWidth": 320
+       }
+      },
+      {
+       "id": "divider-exhibit",
+       "type": "divider",
+       "name": "Exhibit Divider",
+       "style": {
+        "width": "fill",
+        "borderColor": "#E8E8E8",
+        "borderWidth": 1
+       }
+      },
+      {
+       "id": "text-exhibit-meta",
+       "type": "text",
+       "name": "Exhibit Meta",
+       "content": {
+        "text": "Ages 4 – 14 · All Skill Levels"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 13,
+        "fontWeight": 400,
+        "letterSpacing": 0.04,
+        "foreground": "#6F6F6B"
+       }
+      }
+     ]
+    }
+   ],
+   "responsiveOverrides": {
+    "mobile": {
+     "gridTemplate": "repeat(2, 1fr)",
+     "flexDirection": "column"
+    }
+   }
+  },
+  {
+   "id": "frame-pullquote",
+   "type": "frame",
+   "name": "Pullquote Dark",
+   "style": {
+    "width": "fill",
+    "height": "hug",
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "flex-start",
+    "justifyContent": "center",
+    "padding": {
+     "top": 100,
+     "right": 120,
+     "bottom": 100,
+     "left": 120
+    },
+    "background": "#111111",
+    "foreground": "#FAFAFA"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 60,
+      "right": 24,
+      "bottom": 60,
+      "left": 24
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-pullquote-label",
+     "type": "text",
+     "name": "Pullquote Label",
+     "content": {
+      "text": "OUR MISSION"
+     },
+     "style": {
+      "fontFamily": "Space Grotesk, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 500,
+      "letterSpacing": 0.2,
+      "foreground": "#4A72FF"
+     }
+    },
+    {
+     "id": "text-pullquote-main",
+     "type": "text",
+     "name": "Pullquote Main",
+     "content": {
+      "text": "Science isn't a subject.\nIt's a way of seeing the world."
+     },
+     "style": {
+      "fontFamily": "Inter, Helvetica Neue, sans-serif",
+      "fontSize": 52,
+      "fontWeight": 700,
+      "lineHeight": 1.1,
+      "letterSpacing": -0.015,
+      "foreground": "#FAFAFA",
+      "maxWidth": 760
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 30,
+       "lineHeight": 1.15
+      }
+     }
+    },
+    {
+     "id": "text-pullquote-sub",
+     "type": "text",
+     "name": "Pullquote Sub",
+     "content": {
+      "text": "Wonder Lab was built on the belief that every child is already a scientist. We just give them the tools."
+     },
+     "style": {
+      "fontFamily": "DM Sans, sans-serif",
+      "fontSize": 17,
+      "fontWeight": 400,
+      "lineHeight": 1.6,
+      "foreground": "#AAAAAA",
+      "maxWidth": 480
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 15
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-programs",
+   "type": "frame",
+   "name": "Programs Section",
+   "style": {
+    "width": "fill",
+    "height": "hug",
+    "display": "grid",
+    "gridTemplate": "2fr 1fr",
+    "gap": 0,
+    "background": "#FAFAFA"
+   },
+   "children": [
+    {
+     "id": "frame-programs-text",
+     "type": "frame",
+     "name": "Programs Text",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 32,
+      "padding": {
+       "top": 96,
+       "right": 80,
+       "bottom": 96,
+       "left": 64
+      },
+      "justifyContent": "center"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "padding": {
+        "top": 56,
+        "right": 24,
+        "bottom": 48,
+        "left": 24
+       }
+      }
+     },
+     "children": [
+      {
+       "id": "text-programs-kicker",
+       "type": "text",
+       "name": "Programs Kicker",
+       "content": {
+        "text": "PROGRAMS + EVENTS"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 11,
+        "fontWeight": 500,
+        "letterSpacing": 0.2,
+        "foreground": "#3B5EFC"
+       }
+      },
+      {
+       "id": "text-programs-heading",
+       "type": "text",
+       "name": "Programs Heading",
+       "content": {
+        "text": "Learning that\nhappens by doing."
+       },
+       "style": {
+        "fontFamily": "Inter, Helvetica Neue, sans-serif",
+        "fontSize": 44,
+        "fontWeight": 700,
+        "lineHeight": 1.1,
+        "letterSpacing": -0.01,
+        "foreground": "#111111",
+        "maxWidth": 480
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 30
+        }
+       }
+      },
+      {
+       "id": "frame-programs-list",
+       "type": "frame",
+       "name": "Programs List",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 0,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-prog-item1",
+         "type": "frame",
+         "name": "Program Item 1",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "justifyContent": "space-between",
+          "padding": {
+           "top": 20,
+           "right": 0,
+           "bottom": 20,
+           "left": 0
+          },
+          "borderColor": "#E8E8E8",
+          "borderWidth": 1,
+          "width": "fill"
+         },
+         "children": [
+          {
+           "id": "text-prog1-num",
+           "type": "text",
+           "name": "Prog 1 Num",
+           "content": {
+            "text": "01."
+           },
+           "style": {
+            "fontFamily": "Space Grotesk, sans-serif",
+            "fontSize": 13,
+            "fontWeight": 500,
+            "foreground": "#3B5EFC"
+           }
+          },
+          {
+           "id": "text-prog1-title",
+           "type": "text",
+           "name": "Prog 1 Title",
+           "content": {
+            "text": "Weekend Science Lab"
+           },
+           "style": {
+            "fontFamily": "Inter, Helvetica Neue, sans-serif",
+            "fontSize": 20,
+            "fontWeight": 600,
+            "foreground": "#111111",
+            "flexGrow": 1
+           }
+          },
+          {
+           "id": "text-prog1-age",
+           "type": "text",
+           "name": "Prog 1 Age",
+           "content": {
+            "text": "Ages 6–10"
+           },
+           "style": {
+            "fontFamily": "DM Sans, sans-serif",
+            "fontSize": 13,
+            "fontWeight": 400,
+            "foreground": "#72726E"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-prog-item2",
+         "type": "frame",
+         "name": "Program Item 2",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "justifyContent": "space-between",
+          "padding": {
+           "top": 20,
+           "right": 0,
+           "bottom": 20,
+           "left": 0
+          },
+          "borderColor": "#E8E8E8",
+          "borderWidth": 1,
+          "width": "fill"
+         },
+         "children": [
+          {
+           "id": "text-prog2-num",
+           "type": "text",
+           "name": "Prog 2 Num",
+           "content": {
+            "text": "02."
+           },
+           "style": {
+            "fontFamily": "Space Grotesk, sans-serif",
+            "fontSize": 13,
+            "fontWeight": 500,
+            "foreground": "#3B5EFC"
+           }
+          },
+          {
+           "id": "text-prog2-title",
+           "type": "text",
+           "name": "Prog 2 Title",
+           "content": {
+            "text": "Night at the Museum"
+           },
+           "style": {
+            "fontFamily": "Inter, Helvetica Neue, sans-serif",
+            "fontSize": 20,
+            "fontWeight": 600,
+            "foreground": "#111111",
+            "flexGrow": 1
+           }
+          },
+          {
+           "id": "text-prog2-age",
+           "type": "text",
+           "name": "Prog 2 Age",
+           "content": {
+            "text": "Family"
+           },
+           "style": {
+            "fontFamily": "DM Sans, sans-serif",
+            "fontSize": 13,
+            "fontWeight": 400,
+            "foreground": "#72726E"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-prog-item3",
+         "type": "frame",
+         "name": "Program Item 3",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "justifyContent": "space-between",
+          "padding": {
+           "top": 20,
+           "right": 0,
+           "bottom": 20,
+           "left": 0
+          },
+          "borderColor": "#E8E8E8",
+          "borderWidth": 1,
+          "width": "fill"
+         },
+         "children": [
+          {
+           "id": "text-prog3-num",
+           "type": "text",
+           "name": "Prog 3 Num",
+           "content": {
+            "text": "03."
+           },
+           "style": {
+            "fontFamily": "Space Grotesk, sans-serif",
+            "fontSize": 13,
+            "fontWeight": 500,
+            "foreground": "#3B5EFC"
+           }
+          },
+          {
+           "id": "text-prog3-title",
+           "type": "text",
+           "name": "Prog 3 Title",
+           "content": {
+            "text": "School Field Trips"
+           },
+           "style": {
+            "fontFamily": "Inter, Helvetica Neue, sans-serif",
+            "fontSize": 20,
+            "fontWeight": 600,
+            "foreground": "#111111",
+            "flexGrow": 1
+           }
+          },
+          {
+           "id": "text-prog3-age",
+           "type": "text",
+           "name": "Prog 3 Age",
+           "content": {
+            "text": "K – 8"
+           },
+           "style": {
+            "fontFamily": "DM Sans, sans-serif",
+            "fontSize": 13,
+            "fontWeight": 400,
+            "foreground": "#72726E"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "button-programs-cta",
+       "type": "button",
+       "name": "Programs CTA",
+       "content": {
+        "text": "See All Programs",
+        "href": "/programs"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 14,
+        "fontWeight": 600,
+        "letterSpacing": 0.04,
+        "background": "#111111",
+        "foreground": "#FAFAFA",
+        "borderRadius": 4,
+        "padding": {
+         "top": 12,
+         "right": 24,
+         "bottom": 12,
+         "left": 24
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-programs-image",
+     "type": "frame",
+     "name": "Programs Image",
+     "style": {
+      "width": "fill",
+      "height": "fill",
+      "overflow": "hidden",
+      "coverImage": "https://assets.lummi.ai/assets/QmZ6mE3vJzfgbFAjPbJn63hHWqEpUmnhMnhHrxAi9UdPzz?auto=format&w=1500&h=1500",
+      "coverSize": "cover",
+      "coverPosition": "center"
+     }
+    }
+   ],
+   "responsiveOverrides": {
+    "mobile": {
+     "flexDirection": "column"
+    }
+   }
+  },
+  {
+   "id": "frame-footer",
+   "type": "frame",
+   "name": "Footer",
+   "style": {
+    "width": "fill",
+    "height": "hug",
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "flex-end",
+    "justifyContent": "space-between",
+    "padding": {
+     "top": 48,
+     "right": 64,
+     "bottom": 48,
+     "left": 64
+    },
+    "background": "#F5F5F5",
+    "borderColor": "#E8E8E8",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "flexDirection": "column",
+     "alignItems": "flex-start",
+     "gap": 32,
+     "padding": {
+      "top": 40,
+      "right": 20,
+      "bottom": 40,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "frame-footer-left",
+     "type": "frame",
+     "name": "Footer Left",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 12
+     },
+     "children": [
+      {
+       "id": "text-footer-logo",
+       "type": "text",
+       "name": "Footer Logo",
+       "content": {
+        "text": "WONDER LAB"
+       },
+       "style": {
+        "fontFamily": "Inter, Helvetica Neue, sans-serif",
+        "fontSize": 15,
+        "fontWeight": 700,
+        "letterSpacing": 0.16,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "text-footer-address",
+       "type": "text",
+       "name": "Footer Address",
+       "content": {
+        "text": "142 Science Blvd, Downtown · Open Daily 9am – 6pm"
+       },
+       "style": {
+        "fontFamily": "DM Sans, sans-serif",
+        "fontSize": 13,
+        "fontWeight": 400,
+        "foreground": "#6F6F6B"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-footer-right",
+     "type": "frame",
+     "name": "Footer Right",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "gap": 32,
+      "alignItems": "center"
+     },
+     "children": [
+      {
+       "id": "text-footer-link1",
+       "type": "text",
+       "name": "Footer Link 1",
+       "content": {
+        "text": "Exhibits"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 13,
+        "fontWeight": 400,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "text-footer-link2",
+       "type": "text",
+       "name": "Footer Link 2",
+       "content": {
+        "text": "Visit"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 13,
+        "fontWeight": 400,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "text-footer-link3",
+       "type": "text",
+       "name": "Footer Link 3",
+       "content": {
+        "text": "Programs"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 13,
+        "fontWeight": 400,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "button-footer-cta",
+       "type": "button",
+       "name": "Footer CTA",
+       "content": {
+        "text": "Get Tickets",
+        "href": "/tickets"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 13,
+        "fontWeight": 600,
+        "background": "#3B5EFC",
+        "foreground": "#FAFAFA",
+        "borderRadius": 4,
+        "padding": {
+         "top": 12,
+         "right": 20,
+         "bottom": 12,
+         "left": 20
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

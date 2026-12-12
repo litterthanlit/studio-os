@@ -1,28 +1,27 @@
 /**
- * Canvas artboard selection chrome — soft sky blue (Framer-like thin outline + label).
- * Separate from app UI accent (#4B57DB) used in inspector and panels.
+ * Canvas selection chrome — unified #4B57DB accent across frames, text, handles, and marquee.
  */
 
-/** Primary outline — keep light (Framer-like), not saturated */
-export const CANVAS_SEL_PRIMARY = "rgba(59, 130, 246, 0.48)";
-export const CANVAS_SEL_SECONDARY = "rgba(59, 130, 246, 0.28)";
-export const CANVAS_SEL_LIVE = "rgba(59, 130, 246, 0.18)";
+/** Primary outline */
+export const CANVAS_SEL_PRIMARY = "#4B57DB";
+export const CANVAS_SEL_SECONDARY = "rgba(75, 87, 219, 0.55)";
+export const CANVAS_SEL_LIVE = "rgba(75, 87, 219, 0.28)";
 
-export const CANVAS_SEL_TEXT_PRIMARY = "rgba(59, 130, 246, 0.36)";
-export const CANVAS_SEL_TEXT_SECONDARY = "rgba(59, 130, 246, 0.26)";
-export const CANVAS_SEL_TEXT_LIVE = "rgba(59, 130, 246, 0.16)";
+export const CANVAS_SEL_TEXT_PRIMARY = "rgba(75, 87, 219, 0.72)";
+export const CANVAS_SEL_TEXT_SECONDARY = "rgba(75, 87, 219, 0.42)";
+export const CANVAS_SEL_TEXT_LIVE = "rgba(75, 87, 219, 0.24)";
 
 /** Floating label above selection (text only — no heavy filled badge) */
-export const CANVAS_SEL_LABEL = "rgba(37, 99, 235, 0.78)";
+export const CANVAS_SEL_LABEL = "#4B57DB";
 
-export const CANVAS_SEL_HANDLE_STROKE = "rgba(59, 130, 250, 0.52)";
-export const CANVAS_SEL_HANDLE_HOVER = "rgba(59, 130, 250, 0.16)";
+export const CANVAS_SEL_HANDLE_STROKE = "#4B57DB";
+export const CANVAS_SEL_HANDLE_HOVER = "rgba(75, 87, 219, 0.18)";
 
-export const CANVAS_SEL_FILL_SOFT = "rgba(191, 219, 254, 0.22)";
-export const CANVAS_SEL_MARQUEE_BORDER = "rgba(59, 130, 246, 0.28)";
-export const CANVAS_SEL_MARQUEE_FILL = "rgba(191, 219, 254, 0.08)";
+export const CANVAS_SEL_FILL_SOFT = "rgba(75, 87, 219, 0.08)";
+export const CANVAS_SEL_MARQUEE_BORDER = "rgba(75, 87, 219, 0.55)";
+export const CANVAS_SEL_MARQUEE_FILL = "rgba(75, 87, 219, 0.06)";
 
-export const CANVAS_SEL_CARET = "rgb(59, 130, 250)";
+export const CANVAS_SEL_CARET = "#4B57DB";
 
 /** Selection outline while dragging (dimmed) */
-export const CANVAS_SEL_DRAG_DIM = "rgba(59, 130, 246, 0.3)";
+export const CANVAS_SEL_DRAG_DIM = "rgba(75, 87, 219, 0.4)";

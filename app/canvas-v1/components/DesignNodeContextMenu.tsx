@@ -55,29 +55,41 @@ function MenuItem({
   return (
     <button
       type="button"
+      role="menuitem"
       onClick={(e) => {
         e.stopPropagation();
         if (!disabled) onClick();
       }}
       disabled={disabled}
       className={cn(
-        "flex w-full items-center gap-2.5 px-3 py-1.5 text-[12px] text-left transition-colors",
+        "flex h-7 w-full items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] transition-colors focus-visible:outline-none focus-visible:ring-1",
         disabled
-          ? "text-[#A0A0A0] cursor-default"
+          ? "cursor-default text-[var(--text-muted)] opacity-45"
           : danger
-            ? "text-red-500 hover:bg-red-50"
-            : "text-[#1A1A1A] hover:bg-[#F5F5F0]"
+            ? "cursor-pointer text-[var(--destructive)] hover:bg-[var(--destructive)]/10 focus-visible:ring-[var(--destructive)]/40"
+            : "cursor-pointer text-[var(--text-primary)] hover:bg-[var(--surface-hover)] focus-visible:ring-[var(--accent)]/50"
       )}
     >
-      {icon}
-      <span className="flex-1">{label}</span>
-      {shortcut && <span className="ml-auto text-[10px] text-[#A0A0A0]">{shortcut}</span>}
+      <span
+        className={cn(
+          "flex shrink-0 items-center",
+          danger ? "text-[var(--destructive)]" : "text-[var(--text-muted)]"
+        )}
+      >
+        {icon}
+      </span>
+      <span className="flex-1 truncate">{label}</span>
+      {shortcut && (
+        <span className="ml-auto font-mono text-[10px] text-[var(--text-muted)]">
+          {shortcut}
+        </span>
+      )}
     </button>
   );
 }
 
 function Divider() {
-  return <div className="h-px bg-[#E5E5E0] my-1" />;
+  return <div role="separator" className="my-1 h-px bg-[var(--border-subtle)]" />;
 }
 
 export function DesignNodeContextMenu({
@@ -144,7 +156,7 @@ export function DesignNodeContextMenu({
     };
   }, [onDismiss]);
 
-  const iconProps = { size: 14, strokeWidth: 1.5 } as const;
+  const iconProps = { size: 13, strokeWidth: 1.5 } as const;
 
   // Compute selection navigation state
   const parent = selectedNodeId ? getParent({ id: selectedNodeId } as DesignNode, rootNode) : null;
@@ -153,14 +165,23 @@ export function DesignNodeContextMenu({
   // Check if the node is a direct child of the root (section-level)
   const isRootChild = rootNode?.children?.some((c) => c.id === node.id) ?? false;
 
+  const portalTarget =
+    typeof document !== "undefined"
+      ? (document.querySelector(".editor-shell") ?? document.body)
+      : null;
+
+  if (!portalTarget) return null;
+
   return ReactDOM.createPortal(
     <div
       ref={menuRef}
-      className="fixed z-[9999] min-w-[180px] rounded-[4px] border border-[#E5E5E0] bg-white py-1 shadow-lg"
+      role="menu"
+      data-studio-context-menu-open="true"
+      className="fixed z-[9999] min-w-[204px] editor-menu p-1"
       style={{ left: position.x, top: position.y }}
     >
       {/* Type label */}
-      <div className="px-3 py-1 text-[10px] font-mono uppercase tracking-wider text-[#A0A0A0]">
+      <div className="max-w-[220px] truncate px-2 py-1 text-[12px] text-[var(--text-muted)]">
         {node.type} · {node.name}
       </div>
       <Divider />
@@ -268,7 +289,7 @@ export function DesignNodeContextMenu({
       {/* Regenerate (root-level frame sections only) */}
       {isRootChild && node.type === "frame" && onRegenerateSimilar && (
         <>
-          <div style={{ height: 1, background: "rgba(255,255,255,0.08)", margin: "4px 0" }} />
+          <Divider />
           <MenuItem
             icon={<RefreshCw {...iconProps} />}
             label="Regenerate — similar"
@@ -297,7 +318,7 @@ export function DesignNodeContextMenu({
       {onSaveToLibrary && (
         <>
           {saveMode ? (
-            <div className="px-3 py-1.5 flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 px-1.5 py-1">
               <input
                 type="text"
                 value={saveName}
@@ -307,7 +328,7 @@ export function DesignNodeContextMenu({
                     onSaveToLibrary(saveName.trim());
                   }
                 }}
-                className="flex-1 border border-[#E5E5E0] rounded-[2px] bg-[#FAFAF8] px-2 py-1 text-[12px] outline-none focus:border-[#D1E4FC]"
+                className="h-7 flex-1 rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] px-2 text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                 autoFocus
                 placeholder="Component name"
               />
@@ -318,7 +339,7 @@ export function DesignNodeContextMenu({
                     onSaveToLibrary(saveName.trim());
                   }
                 }}
-                className="text-[12px] text-[#4B57DB] font-medium shrink-0 px-1"
+                className="h-7 shrink-0 cursor-pointer rounded-[4px] px-2 text-[11.5px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-subtle)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
               >
                 Save
               </button>
@@ -366,6 +387,6 @@ export function DesignNodeContextMenu({
         danger
       />
     </div>,
-    document.body
+    portalTarget
   );
 }

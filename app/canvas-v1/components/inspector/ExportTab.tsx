@@ -2,10 +2,9 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { nanoid } from "nanoid";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { InspectorSegmented } from "./InspectorSegmented";
+import { InspectorSegmentedControl } from "./InspectorField";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "@/lib/canvas/design-node-to-tsx";
 import {
@@ -13,10 +12,12 @@ import {
   buildTokensCss,
 } from "@/lib/canvas/design-tokens-export";
 import { isDesignNodeTree } from "@/lib/canvas/compose";
+import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
 import type { ArtboardItem } from "@/lib/canvas/unified-canvas-state";
 import type { ComponentMaster, DesignNode } from "@/lib/canvas/design-node";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import { resolveTree } from "@/lib/canvas/component-resolver";
+import { resolveBreakpointTree } from "@/lib/canvas/responsive-tree";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { TasteProfile } from "@/types/taste-profile";
 import {
@@ -26,8 +27,9 @@ import {
 } from "@/lib/canvas/export-options";
 import { runExportPreflight } from "@/lib/canvas/export-preflight";
 import { buildExportZipBlob } from "@/lib/canvas/build-export-zip";
+import { CanvasContext } from "@/lib/canvas/canvas-context";
+import type { DesignVariableStore } from "@/lib/canvas/design-variables";
 import { OnboardingHint } from "../OnboardingHint";
-import { StudioButton } from "@/components/ui/studio-button";
 
 type ExportTabProps = {
   artboard: ArtboardItem | null;
@@ -37,6 +39,7 @@ type ExportTabProps = {
   selectedNodeId: string | null;
   designTokens?: DesignSystemTokens | null;
   tasteProfile?: TasteProfile | null;
+  variableStore?: DesignVariableStore | null;
 };
 
 export function ExportTab({
@@ -46,39 +49,150 @@ export function ExportTab({
   selectedNodeId,
   designTokens = null,
   tasteProfile = null,
+  variableStore,
 }: ExportTabProps) {
-  const [opts, setOpts] = React.useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
+  const canvasCtx = React.useContext(CanvasContext);
+  const resolvedVariableStore = variableStore ?? canvasCtx?.state.variables ?? null;
+  const [opts, setOpts] = React.useState<ExportOptions>(() => ({
+    ...DEFAULT_EXPORT_OPTIONS,
+    breakpointSource: artboard?.breakpoint === "mobile" ? "active" : DEFAULT_EXPORT_OPTIONS.breakpointSource,
+  }));
   const [copied, setCopied] = React.useState(false);
   const [clipboardError, setClipboardError] = React.useState<string | null>(null);
   const [zipLoading, setZipLoading] = React.useState(false);
   const [publishLoading, setPublishLoading] = React.useState(false);
+  const [unpublishingId, setUnpublishingId] = React.useState<string | null>(null);
   const [publishError, setPublishError] = React.useState<string | null>(null);
   const [publishNeedsSignIn, setPublishNeedsSignIn] = React.useState(false);
-  const [publishUrl, setPublishUrl] = React.useState<string | null>(null);
-  const [linkCopied, setLinkCopied] = React.useState(false);
+  const [recentPublicIds, setRecentPublicIds] = React.useState<string[]>([]);
+  const [unpublishedIds, setUnpublishedIds] = React.useState<Set<string>>(() => new Set());
+  const [copiedPublicId, setCopiedPublicId] = React.useState<string | null>(null);
+  const [olderPublishedIds, setOlderPublishedIds] = React.useState<string[]>([]);
+  const [olderCursor, setOlderCursor] = React.useState<{
+    createdAt: number;
+    publicId: string;
+  } | null>(null);
   const publishExport = useMutation(api.publicContent.publishExport);
-
-  const desktopArtboard = React.useMemo(
-    () => artboards.find((a) => a.breakpoint === "desktop") ?? null,
-    [artboards]
+  const unpublishExport = useMutation(api.publicContent.unpublishExport);
+  const remoteActiveExports = useQuery(api.publicContent.listOwnerExports, {
+    limit: 20,
+  });
+  const olderExportsPage = useQuery(
+    api.publicContent.listOwnerExports,
+    olderCursor !== null
+      ? {
+          limit: 50,
+          beforeCreatedAt: olderCursor.createdAt,
+          beforePublicId: olderCursor.publicId,
+        }
+      : "skip",
   );
+
+  React.useEffect(() => {
+    if (!olderExportsPage || olderCursor === null) return;
+    setOlderPublishedIds((prev) => {
+      const seen = new Set(prev);
+      const next = [...prev];
+      for (const row of olderExportsPage.items) {
+        if (!seen.has(row.publicId)) {
+          seen.add(row.publicId);
+          next.push(row.publicId);
+        }
+      }
+      return next;
+    });
+  }, [olderCursor, olderExportsPage]);
+
+  const lastArtboardIdRef = React.useRef<string | null>(artboard?.id ?? null);
+  React.useEffect(() => {
+    const currentId = artboard?.id ?? null;
+    if (currentId === lastArtboardIdRef.current) return;
+    lastArtboardIdRef.current = currentId;
+    if (!artboard) return;
+    setOpts((prev) => ({
+      ...prev,
+      breakpointSource: artboard.breakpoint === "mobile" ? "active" : "desktop",
+    }));
+    setPublishError(null);
+  }, [artboard]);
+
+  const activePublishedIds = React.useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const id of recentPublicIds) {
+      if (!unpublishedIds.has(id) && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+    for (const row of remoteActiveExports?.items ?? []) {
+      if (!unpublishedIds.has(row.publicId) && !seen.has(row.publicId)) {
+        seen.add(row.publicId);
+        ids.push(row.publicId);
+      }
+    }
+    for (const id of olderPublishedIds) {
+      if (!unpublishedIds.has(id) && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+    return ids;
+  }, [olderPublishedIds, recentPublicIds, remoteActiveExports, unpublishedIds]);
+
+  const hasMoreExports =
+    olderCursor !== null
+      ? Boolean(olderExportsPage?.hasMore)
+      : Boolean(remoteActiveExports?.hasMore);
+  const nextExportCursor =
+    olderCursor !== null
+      ? (olderExportsPage?.nextCursor ?? null)
+      : (remoteActiveExports?.nextCursor ?? null);
+
+  const pairedDesktopArtboard = React.useMemo(() => {
+    if (!artboard) {
+      return artboards.find((a) => a.breakpoint === "desktop") ?? artboards[0] ?? null;
+    }
+    if (artboard.breakpoint === "desktop") {
+      return artboard;
+    }
+    const syncIds = responsiveSyncArtboardIds(artboards, artboard);
+    return artboards.find((a) => a.breakpoint === "desktop" && syncIds.has(a.id)) ?? artboard;
+  }, [artboard, artboards]);
 
   const sourceArtboard = React.useMemo(() => {
     if (opts.breakpointSource === "desktop") {
-      return desktopArtboard ?? artboard;
+      return pairedDesktopArtboard ?? artboard;
     }
-    return artboard;
-  }, [opts.breakpointSource, desktopArtboard, artboard]);
+    return artboard ?? pairedDesktopArtboard;
+  }, [opts.breakpointSource, pairedDesktopArtboard, artboard]);
 
   const rawTree =
     sourceArtboard && isDesignNodeTree(sourceArtboard.pageTree)
       ? (sourceArtboard.pageTree as DesignNode)
       : null;
 
-  const resolvedTree = React.useMemo(
-    () => (rawTree ? resolveTree(rawTree, components) : null),
-    [rawTree, components]
-  );
+  // A mobile artboard is always drawn with its mobile overrides applied. Export it the same way,
+  // at any page width. A desktop artboard keeps them as rules for narrow screens.
+  // Component instances first, then breakpoint overrides: expanded component children get their
+  // mobile overrides and hidden state resolved before mobile stripOverrides runs.
+  const sourceIsMobile = sourceArtboard?.breakpoint === "mobile";
+  const resolvedTree = React.useMemo(() => {
+    if (!rawTree) return null;
+    const stripOverrides = (n: DesignNode): DesignNode => {
+      const { responsiveOverrides: _dropped, ...rest } = n;
+      void _dropped;
+      return {
+        ...rest,
+        ...(n.children ? { children: n.children.map(stripOverrides) } : {}),
+      };
+    };
+    const tree = resolveBreakpointTree(
+      resolveTree(rawTree, components),
+      sourceIsMobile ? "mobile" : "desktop"
+    );
+    return sourceIsMobile ? stripOverrides(tree) : tree;
+  }, [rawTree, components, sourceIsMobile]);
 
   const exportRoot = React.useMemo(() => {
     if (!resolvedTree) return null;
@@ -97,9 +211,12 @@ export function ExportTab({
   const htmlString = React.useMemo(
     () =>
       exportRoot && opts.format === "html"
-        ? designNodeToHTML(exportRoot, { outputMode: opts.outputMode })
+        ? designNodeToHTML(exportRoot, {
+            outputMode: opts.outputMode,
+            variableStore: resolvedVariableStore,
+          })
         : "",
-    [exportRoot, opts.outputMode, opts.format],
+    [exportRoot, opts.outputMode, opts.format, resolvedVariableStore],
   );
 
   const tsxString = React.useMemo(() => {
@@ -109,8 +226,11 @@ export function ExportTab({
     const safeName = /^[A-Z]/.test(componentName)
       ? componentName
       : `Studio${componentName}`;
-    return designNodeToTSX(exportRoot, { componentName: safeName });
-  }, [exportRoot, opts.format, sourceArtboard?.name]);
+    return designNodeToTSX(exportRoot, {
+      componentName: safeName,
+      variableStore: resolvedVariableStore,
+    });
+  }, [exportRoot, opts.format, sourceArtboard?.name, resolvedVariableStore]);
 
   const exportPreview = opts.format === "react-tailwind" ? tsxString : htmlString;
   const hasExportContent = Boolean(exportPreview);
@@ -124,11 +244,12 @@ export function ExportTab({
     [exportRoot]
   );
 
-  const v6ArtboardCount = React.useMemo(
-    () => artboards.filter((a) => isDesignNodeTree(a.pageTree)).length,
-    [artboards]
-  );
-  const showBreakpointRow = v6ArtboardCount > 1;
+  const showBreakpointRow = React.useMemo(() => {
+    if (artboard) {
+      return responsiveSyncArtboardIds(artboards, artboard).size > 1;
+    }
+    return artboards.filter((a) => isDesignNodeTree(a.pageTree)).length > 1;
+  }, [artboard, artboards]);
 
   const handleCopy = React.useCallback(async () => {
     if (!exportPreview) return;
@@ -148,20 +269,25 @@ export function ExportTab({
     if (!exportRoot) return;
     setZipLoading(true);
     try {
-      const htmlForZip =
-        htmlString ||
-        designNodeToHTML(exportRoot, {
-          outputMode: opts.outputMode === "document" ? "document" : "fragment",
-        });
+      // index.html opens standalone, so it is always a full document (font links included).
+      const htmlForZip = designNodeToHTML(exportRoot, {
+        outputMode: "document",
+        variableStore: resolvedVariableStore,
+      });
       const zipContents =
         opts.format === "react-tailwind" && tsxString
           ? {
               html: htmlForZip,
               tsx: tsxString,
-              tokensCss: buildTokensCss({ tokens: designTokens, tasteProfile }),
+              tokensCss: buildTokensCss({
+                tokens: designTokens,
+                tasteProfile,
+                variableStore: resolvedVariableStore,
+              }),
               tailwindTokensJs: buildTailwindTokensJs({
                 tokens: designTokens,
                 tasteProfile,
+                variableStore: resolvedVariableStore,
               }),
               componentFileName: "Component.tsx",
             }
@@ -178,59 +304,88 @@ export function ExportTab({
     }
   }, [
     exportRoot,
-    htmlString,
     tsxString,
     opts.format,
-    opts.outputMode,
     designTokens,
     tasteProfile,
+    resolvedVariableStore,
   ]);
 
   const handlePublish = React.useCallback(async () => {
-    const publishHtml =
-      htmlString ||
-      (exportRoot
-        ? designNodeToHTML(exportRoot, {
-            outputMode: opts.outputMode === "document" ? "document" : "fragment",
-          })
-        : "");
+    // Published pages are served standalone, so always publish a full document (font links included).
+    const publishHtml = exportRoot
+      ? designNodeToHTML(exportRoot, {
+          outputMode: "document",
+          variableStore: resolvedVariableStore,
+        })
+      : "";
     if (!publishHtml) return;
     setPublishLoading(true);
     setPublishError(null);
     setPublishNeedsSignIn(false);
     try {
-      const publicId = nanoid(12);
-      await publishExport({
-        publicId,
-        html: publishHtml,
+      const res = await publishExport({ html: publishHtml });
+      setRecentPublicIds((prev) => [res.publicId, ...prev.filter((id) => id !== res.publicId)]);
+      setUnpublishedIds((prev) => {
+        if (!prev.has(res.publicId)) return prev;
+        const next = new Set(prev);
+        next.delete(res.publicId);
+        return next;
       });
-      setPublishUrl(`${window.location.origin}/published/${publicId}`);
     } catch (error) {
-      if (String(error).includes("UNAUTHENTICATED")) {
+      const msg = String(error);
+      if (msg.includes("UNAUTHENTICATED")) {
         setPublishNeedsSignIn(true);
+      } else if (msg.includes("HTML_TOO_LARGE")) {
+        setPublishError("Export exceeds 768 KB publish limit — Download ZIP instead.");
+      } else if (msg.includes("RATE_LIMITED")) {
+        setPublishError("Publish rate limit reached (20 per hour).");
       } else {
         setPublishError("Publish failed.");
       }
     } finally {
       setPublishLoading(false);
     }
-  }, [htmlString, exportRoot, opts.outputMode, publishExport]);
+  }, [exportRoot, publishExport, resolvedVariableStore]);
 
-  const handleCopyPublishUrl = React.useCallback(async () => {
-    if (!publishUrl) return;
+  const handleUnpublish = React.useCallback(
+    async (publicId: string) => {
+      if (!publicId) return;
+      setUnpublishingId(publicId);
+      setPublishError(null);
+      try {
+        await unpublishExport({ publicId });
+        setRecentPublicIds((prev) => prev.filter((id) => id !== publicId));
+        setUnpublishedIds((prev) => {
+          const next = new Set(prev);
+          next.add(publicId);
+          return next;
+        });
+        setCopiedPublicId((prev) => (prev === publicId ? null : prev));
+      } catch {
+        setPublishError("Could not unpublish link.");
+      } finally {
+        setUnpublishingId(null);
+      }
+    },
+    [unpublishExport],
+  );
+
+  const handleCopyPublishUrl = React.useCallback(async (publicId: string, url: string) => {
+    if (!url) return;
     try {
-      await navigator.clipboard.writeText(publishUrl);
-      setLinkCopied(true);
-      setTimeout(() => setLinkCopied(false), 1500);
+      await navigator.clipboard.writeText(url);
+      setCopiedPublicId(publicId);
+      setTimeout(() => setCopiedPublicId((prev) => (prev === publicId ? null : prev)), 1500);
     } catch {
       setPublishError("Could not copy link — copy manually.");
     }
-  }, [publishUrl]);
+  }, []);
 
   if (!rawTree) {
     return (
-      <div className="px-4 py-4">
-        <p className="text-[11px] text-text-muted">
+      <div className="p-3">
+        <p className="text-[11px] leading-[1.5] text-[var(--text-muted)]">
           Export is available for V6 layouts. Generate a new site to use this feature.
         </p>
       </div>
@@ -238,21 +393,22 @@ export function ExportTab({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 px-4 py-4">
+    <div className="flex h-full min-h-0 flex-col gap-3 p-3">
       <OnboardingHint
         hintKey="export-seen"
         text="Copy HTML or React + Tailwind, download a ZIP, or publish a read-only link (sign-in required)"
       />
 
       <div>
-        <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999] mb-1 block">
+        <span className="mono-kicker mb-1.5 block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
           Format
         </span>
-        <InspectorSegmented
+        <InspectorSegmentedControl
+          ariaLabel="Export format"
           value={opts.format}
           options={[
-            { value: "html", label: "HTML" },
             { value: "react-tailwind", label: "React + Tailwind" },
+            { value: "html", label: "HTML" },
           ]}
           onChange={(v) =>
             setOpts((o) => ({ ...o, format: v as ExportOptions["format"] }))
@@ -261,10 +417,11 @@ export function ExportTab({
       </div>
 
       <div>
-        <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999] mb-1 block">
+        <span className="mono-kicker mb-1.5 block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
           Scope
         </span>
-        <InspectorSegmented
+        <InspectorSegmentedControl
+          ariaLabel="Export scope"
           value={opts.scope}
           options={[
             { value: "full", label: "Full page" },
@@ -278,14 +435,15 @@ export function ExportTab({
 
       {opts.format === "html" && (
         <div>
-          <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999] mb-1 block">
+          <span className="mono-kicker mb-1.5 block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
             Output
           </span>
-          <InspectorSegmented
+          <InspectorSegmentedControl
+            ariaLabel="HTML output mode"
             value={opts.outputMode}
             options={[
-              { value: "fragment", label: "HTML fragment" },
-              { value: "document", label: "HTML document" },
+              { value: "fragment", label: "Fragment" },
+              { value: "document", label: "Document" },
             ]}
             onChange={(v) =>
               setOpts((o) => ({ ...o, outputMode: v as ExportOptions["outputMode"] }))
@@ -296,14 +454,15 @@ export function ExportTab({
 
       {showBreakpointRow && (
         <div>
-          <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999] mb-1 block">
-            Breakpoint source
+          <span className="mono-kicker mb-1.5 block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
+            Breakpoint
           </span>
-          <InspectorSegmented
+          <InspectorSegmentedControl
+            ariaLabel="Breakpoint source"
             value={opts.breakpointSource}
             options={[
               { value: "desktop", label: "Desktop" },
-              { value: "active", label: "Active artboard" },
+              { value: "active", label: "Active" },
             ]}
             onChange={(v) =>
               setOpts((o) => ({
@@ -317,7 +476,7 @@ export function ExportTab({
 
       {externalImageCount > 0 && (
         <p
-          className="text-[11px] text-amber-800 dark:text-amber-200/90 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/50 rounded-[4px] px-2 py-2"
+          className="rounded-[4px] border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] leading-snug text-amber-600 dark:text-amber-300"
           role="status"
         >
           This export references {externalImageCount} external{" "}
@@ -326,35 +485,41 @@ export function ExportTab({
         </p>
       )}
 
-      <div className="rounded-[4px] border border-[var(--border-primary)] bg-[var(--surface-secondary)] px-2.5 py-2">
+      <div className="rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2.5 py-2">
         <div className="mb-1 flex items-center justify-between gap-2">
-          <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999]">
+          <span className="mono-kicker text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
             Publish preflight
           </span>
-          <span className={preflight.ready ? "text-[10px] text-emerald-600 dark:text-emerald-400" : "text-[10px] text-amber-700 dark:text-amber-300"}>
+          <span
+            className={
+              preflight.ready
+                ? "font-mono text-[9.5px] text-[#22C55E]"
+                : "font-mono text-[9.5px] text-amber-500"
+            }
+          >
             {preflight.ready ? "Ready" : "Needs review"}
           </span>
         </div>
         {preflight.issues.length === 0 ? (
-          <p className="text-[11px] text-text-muted">
+          <p className="text-[10.5px] leading-[1.45] text-[var(--text-muted)]">
             No blocking issues found. Preview the page before sending it to a client.
           </p>
         ) : (
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {preflight.issues.slice(0, 4).map((issue) => (
-              <div key={issue.id} className="text-[11px] leading-snug">
+              <div key={issue.id} className="text-[10.5px] leading-snug">
                 <span
                   className={
                     issue.severity === "error"
-                      ? "text-red-600 dark:text-red-400"
+                      ? "text-[var(--destructive)]"
                       : issue.severity === "warning"
-                        ? "text-amber-700 dark:text-amber-300"
-                        : "text-text-muted"
+                        ? "text-amber-500"
+                        : "text-[var(--text-muted)]"
                   }
                 >
                   {issue.label}
                 </span>
-                <span className="text-text-muted"> — {issue.detail}</span>
+                <span className="text-[var(--text-muted)]"> — {issue.detail}</span>
               </div>
             ))}
           </div>
@@ -362,7 +527,7 @@ export function ExportTab({
       </div>
 
       {selectionNotOnSourceTree && (
-        <p className="text-[11px] text-text-muted">
+        <p className="text-[11px] leading-[1.45] text-[var(--text-muted)]">
           This selection is not on the{" "}
           {opts.breakpointSource === "desktop" ? "desktop" : "active"} artboard
           tree. Switch to Full page, change breakpoint source, or select a node
@@ -371,67 +536,65 @@ export function ExportTab({
       )}
 
       {opts.scope === "selection" && !selectedNodeId && !selectionNotOnSourceTree ? (
-        <p className="text-[11px] text-text-muted">Select a node to export</p>
+        <p className="text-[11px] text-[var(--text-muted)]">Select a node to export</p>
       ) : hasExportContent && !selectionNotOnSourceTree ? (
         <>
-          <pre
-            className="text-[11px] text-[#6B6B6B] dark:text-[#D0D0D0] bg-[#F5F5F0] dark:bg-[#222222] rounded-[4px] p-3 overflow-x-auto whitespace-pre-wrap break-all overflow-y-auto flex-1 min-h-0"
-            style={{ fontFamily: "'IBM Plex Mono', monospace" }}
-          >
+          <pre className="min-h-[96px] flex-1 overflow-x-auto overflow-y-auto whitespace-pre-wrap break-all rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-2.5 font-mono text-[10px] leading-[1.55] text-[var(--text-secondary)]">
             {exportPreview}
           </pre>
 
           {clipboardError && (
-            <p className="text-[11px] text-red-600 dark:text-red-400">{clipboardError}</p>
+            <p className="text-[11px] text-[var(--destructive)]">{clipboardError}</p>
           )}
 
-          <StudioButton
-            type="button"
-            variant="primary"
-            className="w-full shrink-0 text-[12px]"
-            onClick={handleCopy}
-          >
-            {copied
-              ? "Copied!"
-              : opts.format === "react-tailwind"
-                ? "Copy TSX"
-                : "Copy HTML"}
-          </StudioButton>
+          <div className="shrink-0 space-y-1.5">
+            <button
+              type="button"
+              className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] bg-[#4B57DB] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[#3D49C7]"
+              onClick={handleCopy}
+            >
+              {copied
+                ? "Copied!"
+                : opts.format === "react-tailwind"
+                  ? "Copy TSX"
+                  : "Copy HTML"}
+            </button>
 
-          <StudioButton
-            type="button"
-            variant="secondary"
-            className="w-full shrink-0 text-[12px]"
-            onClick={handleDownloadZip}
-            disabled={zipLoading || publishLoading}
-          >
-            {zipLoading ? "Building ZIP…" : "Download ZIP"}
-          </StudioButton>
+            <button
+              type="button"
+              className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)] disabled:pointer-events-none disabled:opacity-50"
+              onClick={handleDownloadZip}
+              disabled={zipLoading || publishLoading}
+            >
+              {zipLoading
+                ? "Building ZIP…"
+                : opts.format === "react-tailwind"
+                  ? "Download ZIP + Tokens"
+                  : "Download ZIP"}
+            </button>
+          </div>
 
-          <div className="border-t border-[var(--border-primary)] pt-3 mt-1 space-y-2">
-            <span className="text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999] block">
+          <div className="shrink-0 space-y-1.5 pt-2.5">
+            <span className="mono-kicker block text-[9.5px] tracking-[0.1em] text-[var(--text-muted)]">
               Publish
             </span>
-            {opts.format === "html" && opts.outputMode === "fragment" && (
-              <p className="text-[10px] text-text-muted leading-snug">
-                Tip: switch Output to &quot;HTML document&quot; for a full page when
-                sharing in the browser.
-              </p>
-            )}
-            <StudioButton
+            <button
               type="button"
-              variant="secondary"
-              className="w-full shrink-0 text-[12px]"
+              className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50"
               onClick={handlePublish}
-              disabled={publishLoading || zipLoading || !preflight.ready}
+              disabled={publishLoading || Boolean(unpublishingId) || zipLoading || !preflight.ready}
             >
               {publishLoading ? "Publishing…" : "Publish link"}
-            </StudioButton>
+            </button>
             {publishNeedsSignIn && (
-              <p className="text-[11px] text-text-muted">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 <Link
-                  href="/auth/login"
-                  className="text-[#4B57DB] dark:text-[#7B8CFF] underline underline-offset-2"
+                  href={
+                    typeof window !== "undefined"
+                      ? `/auth/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`
+                      : "/auth/login"
+                  }
+                  className="text-[var(--accent-text,var(--accent))] underline underline-offset-2"
                 >
                   Sign in
                 </Link>{" "}
@@ -439,35 +602,59 @@ export function ExportTab({
               </p>
             )}
             {publishError && !publishNeedsSignIn && (
-              <p className="text-[11px] text-red-600 dark:text-red-400 break-words">
+              <p className="break-words text-[11px] text-[var(--destructive)]">
                 {publishError}
               </p>
             )}
-            {publishUrl && (
+            {activePublishedIds.length > 0 && (
               <div className="space-y-2">
-                <p className="text-[10px] text-text-muted font-mono break-all">
-                  {publishUrl}
-                </p>
-                <div className="flex gap-2">
-                  <StudioButton
+                {activePublishedIds.map((publicId) => {
+                  const origin = typeof window !== "undefined" ? window.location.origin : "";
+                  const url = `${origin}/published/${publicId}`;
+                  const isUnpublishing = unpublishingId === publicId;
+                  return (
+                    <div key={publicId} className="space-y-1.5">
+                      <p className="break-all rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[10px] text-[var(--text-secondary)]">
+                        {url}
+                      </p>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-1.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
+                          onClick={() => handleCopyPublishUrl(publicId, url)}
+                        >
+                          {copiedPublicId === publicId ? "Copied!" : "Copy"}
+                        </button>
+                        <button
+                          type="button"
+                          className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--destructive)] disabled:pointer-events-none disabled:opacity-50"
+                          onClick={() => handleUnpublish(publicId)}
+                          disabled={isUnpublishing || publishLoading}
+                        >
+                          {isUnpublishing ? "…" : "Unpublish"}
+                        </button>
+                        <button
+                          type="button"
+                          className="flex h-7 cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-1.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                          onClick={() =>
+                            window.open(url, "_blank", "noopener,noreferrer")
+                          }
+                        >
+                          Open
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {hasMoreExports && nextExportCursor !== null && (
+                  <button
                     type="button"
-                    variant="secondary"
-                    className="flex-1 text-[12px]"
-                    onClick={handleCopyPublishUrl}
+                    className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-transparent px-2 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-control-bg)] hover:text-[var(--text-primary)]"
+                    onClick={() => setOlderCursor(nextExportCursor)}
                   >
-                    {linkCopied ? "Copied!" : "Copy link"}
-                  </StudioButton>
-                  <StudioButton
-                    type="button"
-                    variant="ghost"
-                    className="flex-1 text-[12px]"
-                    onClick={() =>
-                      window.open(publishUrl, "_blank", "noopener,noreferrer")
-                    }
-                  >
-                    Open
-                  </StudioButton>
-                </div>
+                    Show older links
+                  </button>
+                )}
               </div>
             )}
           </div>

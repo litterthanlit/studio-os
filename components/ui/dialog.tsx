@@ -25,6 +25,18 @@ export function Dialog({ open, onOpenChange, children }: DialogProps) {
     setMounted(true);
   }, []);
 
+  React.useEffect(() => {
+    if (!open) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
+      if (event.key === "Escape") {
+        onOpenChange?.(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, onOpenChange]);
+
   if (!mounted) return null;
 
   return createPortal(
@@ -68,7 +80,7 @@ export function DialogContent({ className, ...props }: DialogContentProps) {
       role="dialog"
       aria-modal="true"
       className={cn(
-        "w-full max-w-[640px] border border-card-border bg-card-bg px-4 py-3 md:px-6 md:py-4 rounded-md",
+        "w-full max-w-[640px] surface-overlay rounded-dialog px-4 py-3 text-text-primary md:px-6 md:py-4",
         className
       )}
       onClick={(e) => e.stopPropagation()}
@@ -115,7 +127,7 @@ export function DialogDescription({
 }: DialogDescriptionProps) {
   return (
     <p
-      className={cn("text-xs text-gray-400 leading-relaxed", className)}
+      className={cn("text-xs text-text-secondary leading-relaxed", className)}
       {...props}
     />
   );

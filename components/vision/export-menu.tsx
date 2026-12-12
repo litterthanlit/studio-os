@@ -180,7 +180,7 @@ export function ExportMenu({
         <div
           className={cn(
             "absolute right-0 top-[calc(100%+6px)] z-50 min-w-[220px]",
-            "border border-border-primary bg-bg-secondary p-2 shadow-2xl"
+            "surface-overlay rounded-dialog p-2"
           )}
         >
           <p className="mb-1 px-3 py-1 text-[10px] font-medium uppercase tracking-[0.15em] text-gray-600">

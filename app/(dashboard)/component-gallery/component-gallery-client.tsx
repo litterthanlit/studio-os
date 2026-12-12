@@ -67,43 +67,43 @@ function GalleryLightbox({
       role="presentation"
       onClick={onClose}
     >
-      <div className="absolute inset-0 bg-[#1A1A1A]/55" aria-hidden />
+      <div className="absolute inset-0 bg-black/55" aria-hidden />
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="gallery-lightbox-title"
         className={cn(
-          "relative z-10 flex w-full max-w-[min(1120px,calc(100vw-24px))] max-h-[min(92vh,880px)] flex-col overflow-hidden rounded-[8px] border border-[#E5E5E0] bg-white shadow-[0_24px_80px_rgba(0,0,0,0.18)]"
+          "relative z-10 flex w-full max-w-[min(1120px,calc(100vw-24px))] max-h-[min(92vh,880px)] flex-col overflow-hidden surface-overlay rounded-dialog"
         )}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E5E5E0] px-4 py-3">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
           <div className="min-w-0 pr-2">
-            <h2 id="gallery-lightbox-title" className="truncate text-[16px] font-medium tracking-[-0.02em] text-[#1A1A1A]">
+            <h2 id="gallery-lightbox-title" className="truncate text-[16px] font-medium tracking-[-0.02em] text-[var(--text-primary)]">
               {entry.name}
             </h2>
-            <p className="mt-0.5 text-[11px] font-mono uppercase tracking-[0.06em] text-[#A0A0A0]">{entry.category}</p>
+            <p className="mt-0.5 text-[11px] font-mono uppercase tracking-[0.06em] text-[var(--text-muted)]">{entry.category}</p>
           </div>
           <button
             ref={closeRef}
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] text-[#A0A0A0] transition-colors hover:bg-[#F5F5F0] hover:text-[#1A1A1A]"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
             aria-label="Close preview"
           >
             <X size={18} strokeWidth={1.5} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto bg-[#EEEEF0] p-4 sm:p-5">
+        <div className="min-h-0 flex-1 overflow-auto bg-[var(--page-bg,var(--bg-secondary))] p-4 sm:p-5">
           <DesignNodeIframePreview
             node={entry.node}
             height={isSection ? 520 : 380}
             contentWidth={isSection ? 1200 : 800}
             contentHeight={isSection ? 620 : 420}
             title={`Preview: ${entry.name}`}
-            className="mx-auto max-w-full border border-[#E5E5E0] bg-[#FAFAF8] shadow-sm"
+            className="mx-auto max-w-full border border-[var(--border-subtle)] bg-[var(--bg-primary)] shadow-sm"
           />
-          <p className="mx-auto mt-3 max-w-2xl text-center text-[12px] text-[#6B6B6B]">
+          <p className="mx-auto mt-3 max-w-2xl text-center text-[12px] text-[var(--text-secondary)]">
             Click outside or press Escape to close.
           </p>
         </div>
@@ -170,20 +170,20 @@ export function ComponentGalleryPageClient() {
   }
 
   const cardInteractive =
-    "cursor-pointer transition-[border-color,box-shadow] hover:border-[#D1E4FC] hover:shadow-[0_8px_30px_rgba(75,87,219,0.08)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4B57DB]";
+    "cursor-pointer transition-[border-color,box-shadow] hover:border-[var(--border-hover)] hover:shadow-[0_8px_30px_rgba(75,87,219,0.08)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#4B57DB]";
 
   return (
     <div className="max-w-6xl">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between mb-8">
+      <div className="mb-8 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-[22px] font-medium tracking-[-0.02em] text-[#1A1A1A]">Component gallery</h1>
-          <p className="text-[13px] text-[#6B6B6B] mt-1 max-w-xl">
+          <h1 className="text-[22px] font-medium tracking-[-0.02em] text-[var(--text-primary)]">Component gallery</h1>
+          <p className="mt-1 max-w-xl text-[13px] text-[var(--text-secondary)]">
             Visual catalog of built-in section templates and UI primitives. Insert them from the canvas component library or the + bar between sections.
           </p>
         </div>
         <Link
           href="/canvas-v1"
-          className="inline-flex items-center justify-center rounded-[4px] bg-[#4B57DB] text-white text-[12px] font-medium px-4 py-2 hover:opacity-95 transition-opacity shrink-0"
+          className="inline-flex shrink-0 items-center justify-center rounded-[4px] bg-[#4B57DB] px-4 py-2 text-[12px] font-medium text-white transition-colors hover:bg-[#3D49C7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#4B57DB]"
         >
           Open canvas
         </Link>
@@ -195,7 +195,7 @@ export function ComponentGalleryPageClient() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search by name…"
-          className="w-full max-w-md border border-[#E5E5E0] rounded-[4px] bg-white px-3 py-2 text-[14px] focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40 outline-none"
+          className="w-full max-w-md rounded-[4px] border border-[var(--border-control,var(--border-primary))] bg-[var(--bg-input)] px-3 py-2 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[#4B57DB] focus:ring-2 focus:ring-[#4B57DB]/20"
         />
       </div>
 
@@ -210,7 +210,7 @@ export function ComponentGalleryPageClient() {
                 role="button"
                 tabIndex={0}
                 className={cn(
-                  "border border-[#E5E5E0] rounded-[6px] bg-white overflow-hidden flex flex-col",
+                  "flex flex-col overflow-hidden rounded-[6px] border border-[var(--border-control,var(--border-primary))] bg-[var(--card-bg)]",
                   cardInteractive
                 )}
                 onClick={() => openBuiltin(m)}
@@ -228,14 +228,14 @@ export function ComponentGalleryPageClient() {
                   contentWidth={1200}
                   contentHeight={480}
                   title={`Preview: ${m.name}`}
-                  className="rounded-none border-0 border-b border-[#E5E5E0] pointer-events-none"
+                  className="pointer-events-none rounded-none border-0 border-b border-[var(--border-subtle)] bg-[var(--bg-primary)]"
                 />
-                <div className="p-4 flex items-start gap-3">
-                  <Icon size={18} strokeWidth={1.5} className="text-[#A0A0A0] mt-0.5 shrink-0" />
+                <div className="flex items-start gap-3 p-4">
+                  <Icon size={18} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[var(--text-muted)]" />
                   <div className="min-w-0">
-                    <div className="text-[15px] font-medium text-[#1A1A1A]">{m.name}</div>
-                    <div className="text-[11px] text-[#A0A0A0] font-mono uppercase mt-1">{m.category}</div>
-                    <div className="text-[11px] text-[#4B57DB] mt-2 font-medium">Click to enlarge</div>
+                    <div className="text-[15px] font-medium text-[var(--text-primary)]">{m.name}</div>
+                    <div className="mt-1 font-mono text-[11px] uppercase text-[var(--text-muted)]">{m.category}</div>
+                    <div className="mt-2 text-[11px] font-medium text-[var(--button-secondary-text)]">Click to enlarge</div>
                   </div>
                 </div>
               </article>
@@ -243,7 +243,7 @@ export function ComponentGalleryPageClient() {
           })}
         </div>
         {filteredBuiltins.length === 0 && (
-          <p className="text-[13px] text-[#A0A0A0] py-8">No templates match your search.</p>
+          <p className="py-8 text-[13px] text-[var(--text-muted)]">No templates match your search.</p>
         )}
       </section>
 
@@ -256,7 +256,7 @@ export function ComponentGalleryPageClient() {
               role="button"
               tabIndex={0}
               className={cn(
-                "border border-[#E5E5E0] rounded-[6px] bg-white overflow-hidden flex flex-col",
+                "flex flex-col overflow-hidden rounded-[6px] border border-[var(--border-control,var(--border-primary))] bg-[var(--card-bg)]",
                 cardInteractive
               )}
               onClick={() => openPrimitive(t)}
@@ -274,21 +274,21 @@ export function ComponentGalleryPageClient() {
                 contentWidth={720}
                 contentHeight={260}
                 title={`Preview: ${t.name}`}
-                className={cn("rounded-none border-0 border-b border-[#E5E5E0] pointer-events-none")}
+                className="pointer-events-none rounded-none border-0 border-b border-[var(--border-subtle)] bg-[var(--bg-primary)]"
               />
-              <div className="p-4 flex items-start gap-3">
-                <Box size={18} strokeWidth={1.5} className="text-[#A0A0A0] mt-0.5 shrink-0" />
+              <div className="flex items-start gap-3 p-4">
+                <Box size={18} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[var(--text-muted)]" />
                 <div className="min-w-0">
-                  <div className="text-[15px] font-medium text-[#1A1A1A]">{t.name}</div>
-                  <div className="text-[11px] text-[#A0A0A0] font-mono uppercase mt-1">{t.category}</div>
-                  <div className="text-[11px] text-[#4B57DB] mt-2 font-medium">Click to enlarge</div>
+                  <div className="text-[15px] font-medium text-[var(--text-primary)]">{t.name}</div>
+                  <div className="mt-1 font-mono text-[11px] uppercase text-[var(--text-muted)]">{t.category}</div>
+                  <div className="mt-2 text-[11px] font-medium text-[var(--button-secondary-text)]">Click to enlarge</div>
                 </div>
               </div>
             </article>
           ))}
         </div>
         {filteredPrimitives.length === 0 && (
-          <p className="text-[13px] text-[#A0A0A0] py-8">No primitives match your search.</p>
+          <p className="py-8 text-[13px] text-[var(--text-muted)]">No primitives match your search.</p>
         )}
       </section>
 

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Off Palette</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; color: #1A1A1A; font-family: "Arial", sans-serif; }
+    .site-header { display: flex; justify-content: space-between; align-items: center; padding: 20px 48px; background: #FAFAF8; }
+    .brand { font-family: "Georgia", serif; font-size: 20px; color: #1A1A1A; }
+    .nav { display: flex; gap: 24px; }
+    .nav a { color: #1A1A1A; text-decoration: none; font-family: "Arial", sans-serif; font-size: 14px; }
+    main { background: #FDE68A; }
+    .band { padding: 80px 48px; }
+    h1 { margin: 0 0 16px; font-family: "Georgia", serif; font-size: 44px; line-height: 1.15; color: #1A1A1A; }
+    h2 { margin: 0 0 16px; font-family: "Georgia", serif; font-size: 32px; line-height: 1.2; color: #1A1A1A; }
+    h3 { margin: 0 0 8px; font-family: "Georgia", serif; font-size: 20px; line-height: 1.3; color: #1A1A1A; }
+    p { margin: 0; font-family: "Arial", sans-serif; font-size: 16px; line-height: 1.5; color: #1A1A1A; }
+    .cta-row { margin-top: 24px; }
+    .cta { background: #4B57DB; color: #FFFFFF; border: none; border-radius: 6px; padding: 12px 24px; font-family: "Arial", sans-serif; font-size: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 24px; margin-top: 24px; }
+    .card { background: #FFFFFF; border: 1px solid #1A1A1A; border-radius: 8px; padding: 24px; }
+    .card-warm { background: #FDE68A; border: 1px solid #1A1A1A; border-radius: 8px; padding: 24px; }
+    .site-footer { padding: 24px 48px; background: #FAFAF8; }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <header class="site-header">
+      <span class="brand">Studio Atlas</span>
+      <nav class="nav">
+        <a href="/work">Work</a>
+        <a href="/notes">Notes</a>
+      </nav>
+    </header>
+    <main>
+      <section class="band">
+        <h1>Calm systems for clear interfaces</h1>
+        <p>Every surface and type choice stays anchored to one deliberate specification.</p>
+        <div class="cta-row">
+          <button type="button" class="cta">Start project</button>
+        </div>
+      </section>
+      <section class="band">
+        <h2>Measured foundations</h2>
+        <div class="grid">
+          <article class="card-warm">
+            <h3>Palette discipline</h3>
+            <p>Four grounded tones keep attention on hierarchy.</p>
+          </article>
+          <article class="card-warm">
+            <h3>Readable type</h3>
+            <p>Editorial serif headings paired with clean sans copy.</p>
+          </article>
+          <article class="card">
+            <h3>Generous cadence</h3>
+            <p>Consistent vertical space lets each section breathe.</p>
+          </article>
+        </div>
+      </section>
+      <section class="band">
+        <h2>Built for repeatable checks</h2>
+        <p>Inspect computed colours, font families, section padding, and corners without guesswork.</p>
+      </section>
+      <section class="band">
+        <h2>Ready for handoff</h2>
+        <p>Every rule maps cleanly from design tokens to production CSS.</p>
+      </section>
+    </main>
+    <footer class="site-footer">
+      <p>Studio Atlas specification</p>
+    </footer>
+  </div>
+</body>
+</html>

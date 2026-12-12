@@ -1,0 +1,946 @@
+{
+ "id": "root-page",
+ "type": "frame",
+ "name": "Root Page",
+ "style": {
+  "display": "flex",
+  "flexDirection": "column",
+  "width": "fill",
+  "background": "#FAFAFA"
+ },
+ "children": [
+  {
+   "id": "frame-nav1",
+   "type": "frame",
+   "name": "Navigation",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 28,
+     "right": 60,
+     "bottom": 28,
+     "left": 60
+    },
+    "background": "#FAFAFA",
+    "borderColor": "#E8E8E8",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 20,
+      "right": 24,
+      "bottom": 20,
+      "left": 24
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-navissue",
+     "type": "text",
+     "name": "Issue Label",
+     "content": {
+      "text": "No. 12 — 2025"
+     },
+     "style": {
+      "fontFamily": "Space Grotesk, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 400,
+      "letterSpacing": 0.12,
+      "foreground": "#111111"
+     }
+    },
+    {
+     "id": "text-navlogo",
+     "type": "text",
+     "name": "Magazine Name",
+     "content": {
+      "text": "FORME"
+     },
+     "style": {
+      "fontFamily": "Inter, Helvetica Neue, sans-serif",
+      "fontSize": 18,
+      "fontWeight": 700,
+      "letterSpacing": 0.18,
+      "foreground": "#111111"
+     }
+    },
+    {
+     "id": "text-navlinks",
+     "type": "text",
+     "name": "Nav Links",
+     "content": {
+      "text": "Archive   About   Subscribe"
+     },
+     "style": {
+      "fontFamily": "Space Grotesk, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 400,
+      "letterSpacing": 0.1,
+      "foreground": "#111111"
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-hero1",
+   "type": "frame",
+   "name": "Hero — Constellation",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "center",
+    "justifyContent": "center",
+    "width": "fill",
+    "height": 720,
+    "background": "#F5F5F5",
+    "overflow": "hidden",
+    "position": "relative"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "height": 560
+    }
+   },
+   "children": [
+    {
+     "id": "image-hero-tl",
+     "type": "image",
+     "name": "Orbit Image Top Left",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmbKjQyqJW2tDFERXzWByXcHn3zXcNMTfb858QFd5hQhwX?auto=format&w=1500&h=1500",
+      "alt": "Editorial portrait"
+     },
+     "style": {
+      "position": "absolute",
+      "width": 148,
+      "height": 192,
+      "objectFit": "cover",
+      "borderRadius": 4,
+      "top": 60,
+      "left": 80
+     },
+     "hidden": {
+      "mobile": true
+     }
+    },
+    {
+     "id": "image-hero-tr",
+     "type": "image",
+     "name": "Orbit Image Top Right",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmUb17Ztwot9Y1waFd63pT5pyQzw8u65E7m8kJAxHb9mKK?auto=format&w=1500&h=1500",
+      "alt": "Street fashion editorial"
+     },
+     "style": {
+      "position": "absolute",
+      "width": 136,
+      "height": 176,
+      "objectFit": "cover",
+      "borderRadius": 4,
+      "top": 40,
+      "right": 120
+     },
+     "hidden": {
+      "mobile": true
+     }
+    },
+    {
+     "id": "image-hero-bl",
+     "type": "image",
+     "name": "Orbit Image Bottom Left",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmV2u9zXoYRsgpqvuMB4aE8UaRgrJYfjQ3atKkDNVwRE8P?auto=format&w=1500&h=1500",
+      "alt": "Fabric detail"
+     },
+     "style": {
+      "position": "absolute",
+      "width": 120,
+      "height": 152,
+      "objectFit": "cover",
+      "borderRadius": 4,
+      "bottom": 80,
+      "left": 200
+     },
+     "hidden": {
+      "mobile": true
+     }
+    },
+    {
+     "id": "image-hero-br",
+     "type": "image",
+     "name": "Orbit Image Bottom Right",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmUUWV8UvGDtUAYe7z5M5DBcKp4U9HVPrUYa9hNzWryz2h?auto=format&w=1500&h=1500",
+      "alt": "Studio fashion editorial"
+     },
+     "style": {
+      "position": "absolute",
+      "width": 160,
+      "height": 200,
+      "objectFit": "cover",
+      "borderRadius": 4,
+      "bottom": 60,
+      "right": 80
+     },
+     "hidden": {
+      "mobile": true
+     }
+    },
+    {
+     "id": "frame-hero-center",
+     "type": "frame",
+     "name": "Hero Center Text",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 24,
+      "width": "hug",
+      "height": "hug",
+      "padding": {
+       "top": 0,
+       "right": 0,
+       "bottom": 0,
+       "left": 0
+      }
+     },
+     "children": [
+      {
+       "id": "text-hero-kicker",
+       "type": "text",
+       "name": "Hero Kicker",
+       "content": {
+        "text": "INDEPENDENT FASHION MAGAZINE"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 10,
+        "fontWeight": 500,
+        "letterSpacing": 0.2,
+        "foreground": "#111111",
+        "textAlign": "center"
+       }
+      },
+      {
+       "id": "text-hero-headline",
+       "type": "text",
+       "name": "Hero Headline",
+       "content": {
+        "text": "Dress like\nyou mean it."
+       },
+       "style": {
+        "fontFamily": "Inter, Helvetica Neue, sans-serif",
+        "fontSize": 72,
+        "fontWeight": 700,
+        "lineHeight": 1,
+        "letterSpacing": -0.02,
+        "foreground": "#111111",
+        "textAlign": "center",
+        "maxWidth": 640
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 44,
+         "maxWidth": 320
+        }
+       }
+      },
+      {
+       "id": "text-hero-sub",
+       "type": "text",
+       "name": "Hero Subline",
+       "content": {
+        "text": "A quarterly journal of fashion, identity, and the clothes that carry both."
+       },
+       "style": {
+        "fontFamily": "DM Sans, sans-serif",
+        "fontSize": 16,
+        "fontWeight": 400,
+        "lineHeight": 1.6,
+        "foreground": "#111111",
+        "textAlign": "center",
+        "maxWidth": 380
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 14,
+         "maxWidth": 280
+        }
+       }
+      },
+      {
+       "id": "button-hero-cta",
+       "type": "button",
+       "name": "Hero CTA",
+       "content": {
+        "text": "Read Issue 12",
+        "href": "#"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 12,
+        "fontWeight": 600,
+        "letterSpacing": 0.1,
+        "foreground": "#FAFAFA",
+        "background": "#111111",
+        "borderRadius": 4,
+        "padding": {
+         "top": 14,
+         "right": 32,
+         "bottom": 14,
+         "left": 32
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-spread1",
+   "type": "frame",
+   "name": "Feature Spread — Asymmetric",
+   "style": {
+    "display": "grid",
+    "gridTemplate": "3fr 2fr",
+    "width": "fill",
+    "height": 600,
+    "background": "#FAFAFA",
+    "overflow": "hidden"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "display": "flex",
+     "flexDirection": "column",
+     "height": "hug"
+    }
+   },
+   "children": [
+    {
+     "id": "image-spread1-photo",
+     "type": "image",
+     "name": "Feature Photo Left",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmYYRqLwQRY8WUYFsRMK8fXrqb3kSQqKzyAfRtKer64Mhc?auto=format&w=1500&h=1500",
+      "alt": "Deconstructed tailoring editorial"
+     },
+     "style": {
+      "width": "fill",
+      "height": "fill",
+      "objectFit": "cover"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "height": 360
+      }
+     }
+    },
+    {
+     "id": "frame-spread1-text",
+     "type": "frame",
+     "name": "Feature Text Right",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "justifyContent": "flex-end",
+      "gap": 20,
+      "width": "fill",
+      "height": "fill",
+      "padding": {
+       "top": 80,
+       "right": 60,
+       "bottom": 80,
+       "left": 60
+      },
+      "background": "#F5F5F5"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "padding": {
+        "top": 48,
+        "right": 28,
+        "bottom": 48,
+        "left": 28
+       },
+       "gap": 16
+      }
+     },
+     "children": [
+      {
+       "id": "text-spread1-issue",
+       "type": "text",
+       "name": "Section Label",
+       "content": {
+        "text": "COVER STORY"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 10,
+        "fontWeight": 500,
+        "letterSpacing": 0.18,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "text-spread1-headline",
+       "type": "text",
+       "name": "Feature Headline",
+       "content": {
+        "text": "The Architecture of Undress"
+       },
+       "style": {
+        "fontFamily": "Inter, Helvetica Neue, sans-serif",
+        "fontSize": 36,
+        "fontWeight": 700,
+        "lineHeight": 1.1,
+        "letterSpacing": -0.01,
+        "foreground": "#111111",
+        "maxWidth": 300
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 26
+        }
+       }
+      },
+      {
+       "id": "text-spread1-body",
+       "type": "text",
+       "name": "Feature Body",
+       "content": {
+        "text": "When Lena Kovač dismantled her wardrobe last winter, she wasn't minimising — she was excavating. A conversation about structure, skin, and what we reveal when we stop performing."
+       },
+       "style": {
+        "fontFamily": "DM Sans, sans-serif",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "lineHeight": 1.7,
+        "foreground": "#111111",
+        "maxWidth": 280
+       }
+      },
+      {
+       "id": "text-spread1-byline",
+       "type": "text",
+       "name": "Byline",
+       "content": {
+        "text": "By Mara Solís — Photography by Elias Vorn"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 11,
+        "fontWeight": 400,
+        "letterSpacing": 0.06,
+        "foreground": "#8a8a8a"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-manifesto",
+   "type": "frame",
+   "name": "Manifesto Pullquote",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "alignItems": "flex-start",
+    "justifyContent": "center",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 120,
+     "right": 120,
+     "bottom": 120,
+     "left": 120
+    },
+    "background": "#111111",
+    "gap": 32
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 72,
+      "right": 28,
+      "bottom": 72,
+      "left": 28
+     },
+     "gap": 20
+    }
+   },
+   "children": [
+    {
+     "id": "text-manifesto-label",
+     "type": "text",
+     "name": "Manifesto Label",
+     "content": {
+      "text": "EDITORIAL STATEMENT"
+     },
+     "style": {
+      "fontFamily": "Space Grotesk, sans-serif",
+      "fontSize": 10,
+      "fontWeight": 500,
+      "letterSpacing": 0.2,
+      "foreground": "#8a8a8a"
+     }
+    },
+    {
+     "id": "text-manifesto-quote",
+     "type": "text",
+     "name": "Manifesto Quote",
+     "content": {
+      "text": "Fashion is not decoration.\nIt is declaration."
+     },
+     "style": {
+      "fontFamily": "Inter, Helvetica Neue, sans-serif",
+      "fontSize": 56,
+      "fontWeight": 700,
+      "lineHeight": 1.05,
+      "letterSpacing": -0.02,
+      "foreground": "#FAFAFA",
+      "maxWidth": 800
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 34,
+       "maxWidth": 320
+      }
+     }
+    },
+    {
+     "id": "text-manifesto-body",
+     "type": "text",
+     "name": "Manifesto Body",
+     "content": {
+      "text": "FORME exists for those who understand that what you wear is an argument. We publish four times a year. We never explain ourselves twice."
+     },
+     "style": {
+      "fontFamily": "DM Sans, sans-serif",
+      "fontSize": 16,
+      "fontWeight": 400,
+      "lineHeight": 1.7,
+      "foreground": "#AAAAAA",
+      "maxWidth": 480
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "fontSize": 14,
+       "maxWidth": 320
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-editorial-pair",
+   "type": "frame",
+   "name": "Editorial Image Pair",
+   "style": {
+    "display": "grid",
+    "gridTemplate": "1fr 2fr",
+    "width": "fill",
+    "height": 560,
+    "background": "#FAFAFA",
+    "overflow": "hidden"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "display": "flex",
+     "flexDirection": "column",
+     "height": "hug"
+    }
+   },
+   "children": [
+    {
+     "id": "frame-pair-text",
+     "type": "frame",
+     "name": "Pair Text Left",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "justifyContent": "center",
+      "gap": 24,
+      "width": "fill",
+      "height": "fill",
+      "padding": {
+       "top": 80,
+       "right": 60,
+       "bottom": 80,
+       "left": 60
+      },
+      "background": "#E8E8E8"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "padding": {
+        "top": 48,
+        "right": 28,
+        "bottom": 48,
+        "left": 28
+       },
+       "gap": 16
+      }
+     },
+     "children": [
+      {
+       "id": "text-pair-label",
+       "type": "text",
+       "name": "Section Label",
+       "content": {
+        "text": "THIS ISSUE"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 10,
+        "fontWeight": 500,
+        "letterSpacing": 0.18,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "text-pair-headline",
+       "type": "text",
+       "name": "Pair Headline",
+       "content": {
+        "text": "Silence as a\nDesign Choice"
+       },
+       "style": {
+        "fontFamily": "Inter, Helvetica Neue, sans-serif",
+        "fontSize": 32,
+        "fontWeight": 700,
+        "lineHeight": 1.1,
+        "letterSpacing": -0.01,
+        "foreground": "#111111"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 24
+        }
+       }
+      },
+      {
+       "id": "text-pair-body",
+       "type": "text",
+       "name": "Pair Body",
+       "content": {
+        "text": "The quietest collections of the season say the most. We trace the lineage of restraint — from Kawakubo to the new guard refusing loudness."
+       },
+       "style": {
+        "fontFamily": "DM Sans, sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "lineHeight": 1.7,
+        "foreground": "#111111",
+        "maxWidth": 260
+       }
+      },
+      {
+       "id": "divider-pair",
+       "type": "divider",
+       "name": "Pair Divider",
+       "style": {
+        "width": "fill",
+        "borderColor": "#111111",
+        "borderWidth": 1,
+        "opacity": 0.2
+       }
+      },
+      {
+       "id": "text-pair-meta",
+       "type": "text",
+       "name": "Pair Meta",
+       "content": {
+        "text": "Essay — 8 min read"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 11,
+        "fontWeight": 400,
+        "letterSpacing": 0.08,
+        "foreground": "#8a8a8a"
+       }
+      }
+     ]
+    },
+    {
+     "id": "image-pair-photo",
+     "type": "image",
+     "name": "Pair Photo Right",
+     "content": {
+      "src": "https://assets.lummi.ai/assets/QmbsEfsGvhUzjWQd46aPLbnczEHDBPGyWjsF1ELts7PoQu?auto=format&w=1500&h=1500",
+      "alt": "Architectural fashion editorial"
+     },
+     "style": {
+      "width": "fill",
+      "height": "fill",
+      "objectFit": "cover"
+     },
+     "responsiveOverrides": {
+      "mobile": {
+       "height": 320
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-subscribe",
+   "type": "frame",
+   "name": "Subscribe Section",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 100,
+     "right": 120,
+     "bottom": 100,
+     "left": 120
+    },
+    "background": "#FAFAFA",
+    "gap": 60
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "flexDirection": "column",
+     "padding": {
+      "top": 64,
+      "right": 28,
+      "bottom": 64,
+      "left": 28
+     },
+     "gap": 32,
+     "alignItems": "flex-start"
+    }
+   },
+   "children": [
+    {
+     "id": "frame-sub-left",
+     "type": "frame",
+     "name": "Subscribe Left",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 16,
+      "width": "hug",
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "text-sub-label",
+       "type": "text",
+       "name": "Subscribe Label",
+       "content": {
+        "text": "SUBSCRIBE"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 10,
+        "fontWeight": 500,
+        "letterSpacing": 0.2,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "text-sub-headline",
+       "type": "text",
+       "name": "Subscribe Headline",
+       "content": {
+        "text": "Four issues.\nNo algorithm."
+       },
+       "style": {
+        "fontFamily": "Inter, Helvetica Neue, sans-serif",
+        "fontSize": 48,
+        "fontWeight": 700,
+        "lineHeight": 1.05,
+        "letterSpacing": -0.02,
+        "foreground": "#111111"
+       },
+       "responsiveOverrides": {
+        "mobile": {
+         "fontSize": 32
+        }
+       }
+      },
+      {
+       "id": "text-sub-body",
+       "type": "text",
+       "name": "Subscribe Body",
+       "content": {
+        "text": "Delivered to your door, quarterly. Printed on uncoated stock. Designed to be kept."
+       },
+       "style": {
+        "fontFamily": "DM Sans, sans-serif",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "lineHeight": 1.65,
+        "foreground": "#111111",
+        "maxWidth": 360
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-sub-right",
+     "type": "frame",
+     "name": "Subscribe Right",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 16,
+      "alignItems": "flex-start",
+      "width": "hug",
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "text-sub-price",
+       "type": "text",
+       "name": "Price",
+       "content": {
+        "text": "£48 / year"
+       },
+       "style": {
+        "fontFamily": "Inter, Helvetica Neue, sans-serif",
+        "fontSize": 28,
+        "fontWeight": 700,
+        "letterSpacing": -0.01,
+        "foreground": "#111111"
+       }
+      },
+      {
+       "id": "text-sub-note",
+       "type": "text",
+       "name": "Price Note",
+       "content": {
+        "text": "Includes digital archive access"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "foreground": "#8a8a8a"
+       }
+      },
+      {
+       "id": "button-sub-cta",
+       "type": "button",
+       "name": "Subscribe CTA",
+       "content": {
+        "text": "Subscribe Now",
+        "href": "#"
+       },
+       "style": {
+        "fontFamily": "Space Grotesk, sans-serif",
+        "fontSize": 12,
+        "fontWeight": 600,
+        "letterSpacing": 0.08,
+        "foreground": "#FAFAFA",
+        "background": "#111111",
+        "borderRadius": 4,
+        "padding": {
+         "top": 16,
+         "right": 36,
+         "bottom": 16,
+         "left": 36
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-footer1",
+   "type": "frame",
+   "name": "Footer",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 28,
+     "right": 60,
+     "bottom": 28,
+     "left": 60
+    },
+    "background": "#111111",
+    "borderColor": "#E8E8E8",
+    "borderWidth": 0
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "flexDirection": "column",
+     "alignItems": "flex-start",
+     "gap": 12,
+     "padding": {
+      "top": 28,
+      "right": 24,
+      "bottom": 28,
+      "left": 24
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-footer-logo",
+     "type": "text",
+     "name": "Footer Logo",
+     "content": {
+      "text": "FORME"
+     },
+     "style": {
+      "fontFamily": "Inter, Helvetica Neue, sans-serif",
+      "fontSize": 14,
+      "fontWeight": 700,
+      "letterSpacing": 0.16,
+      "foreground": "#FAFAFA"
+     }
+    },
+    {
+     "id": "text-footer-copy",
+     "type": "text",
+     "name": "Footer Copyright",
+     "content": {
+      "text": "© 2025 FORME Magazine. All rights reserved."
+     },
+     "style": {
+      "fontFamily": "Space Grotesk, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 400,
+      "foreground": "#8a8a8a"
+     }
+    },
+    {
+     "id": "text-footer-links",
+     "type": "text",
+     "name": "Footer Links",
+     "content": {
+      "text": "Privacy   Contact   Instagram"
+     },
+     "style": {
+      "fontFamily": "Space Grotesk, sans-serif",
+      "fontSize": 11,
+      "fontWeight": 400,
+      "letterSpacing": 0.06,
+      "foreground": "#8a8a8a"
+     }
+    }
+   ]
+  }
+ ]
+}

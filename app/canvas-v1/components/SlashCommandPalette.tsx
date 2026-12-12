@@ -129,12 +129,20 @@ export function SlashCommandPalette({
 
   if (!pos) return null;
 
+  const portalTarget =
+    typeof document !== "undefined"
+      ? (document.querySelector(".editor-shell") ?? document.body)
+      : null;
+
+  if (!portalTarget) return null;
+
   return ReactDOM.createPortal(
     <motion.div
       ref={menuRef}
-      initial={{ opacity: 0, scale: 0.95, y: -4 }}
+      role="listbox"
+      initial={{ opacity: 0, scale: 0.96, y: -3 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.95, y: -4 }}
+      exit={{ opacity: 0, scale: 0.96, y: -3 }}
       transition={{ duration: 0.1 }}
       style={{
         position: "fixed",
@@ -142,7 +150,7 @@ export function SlashCommandPalette({
         left: pos.left,
         zIndex: 50,
       }}
-      className="min-w-[220px] max-w-[280px] bg-white border border-[#E5E5E0] rounded-[4px] shadow-md overflow-hidden"
+      className="min-w-[232px] max-w-[280px] overflow-hidden editor-menu"
     >
       {/* Search input */}
       <input
@@ -154,14 +162,14 @@ export function SlashCommandPalette({
           setQuery(val.startsWith("/") ? val.slice(1) : val);
         }}
         onKeyDown={handleKeyDown}
-        className="px-3 py-2 text-[12px] text-[#1A1A1A] border-b border-[#E5E5E0] w-full outline-none bg-transparent"
+        className="h-8 w-full bg-[var(--inspector-control-bg)] px-2.5 font-mono text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
         placeholder="/section name..."
       />
 
       {/* Template rows */}
-      <div className="py-1 max-h-[260px] overflow-y-auto">
+      <div className="max-h-[260px] overflow-y-auto p-1">
         {filtered.length === 0 && (
-          <div className="px-3 py-2 text-[12px] text-[#A0A0A0]">
+          <div className="px-2 py-2 text-[11.5px] text-[var(--text-muted)]">
             No matching sections
           </div>
         )}
@@ -170,33 +178,40 @@ export function SlashCommandPalette({
           <button
             key={template.id}
             type="button"
+            role="option"
+            aria-selected={highlightIndex === i}
             className={cn(
-              "px-3 py-2 text-[12px] text-[#1A1A1A] cursor-pointer flex items-center gap-2 w-full text-left transition-colors",
-              highlightIndex === i ? "bg-[#F5F5F0]" : "hover:bg-[#F5F5F0]"
+              "flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-primary)] transition-colors",
+              highlightIndex === i
+                ? "bg-[var(--surface-hover)]"
+                : "hover:bg-[var(--surface-hover)]"
             )}
             onMouseEnter={() => setHighlightIndex(i)}
             onClick={() => handleSelect(i)}
           >
-            <Plus size={14} className="text-[#A0A0A0] shrink-0" strokeWidth={1.5} />
-            <span>{template.name}</span>
+            <Plus size={13} className="shrink-0 text-[var(--text-muted)]" strokeWidth={1.5} />
+            <span className="truncate">{template.name}</span>
           </button>
         ))}
-
       </div>
 
       {/* Separator + footer actions */}
-      <div className="border-t border-[#E5E5E0] py-1">
+      <div className="p-1">
         {/* Browse All */}
         <button
           type="button"
+          role="option"
+          aria-selected={highlightIndex === filtered.length}
           className={cn(
-            "px-3 py-2 text-[12px] text-[#1A1A1A] cursor-pointer flex items-center gap-2 w-full text-left transition-colors",
-            highlightIndex === filtered.length ? "bg-[#F5F5F0]" : "hover:bg-[#F5F5F0]"
+            "flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-primary)] transition-colors",
+            highlightIndex === filtered.length
+              ? "bg-[var(--surface-hover)]"
+              : "hover:bg-[var(--surface-hover)]"
           )}
           onMouseEnter={() => setHighlightIndex(filtered.length)}
           onClick={() => handleSelect(filtered.length)}
         >
-          <LayoutGrid size={14} className="text-[#A0A0A0] shrink-0" strokeWidth={1.5} />
+          <LayoutGrid size={13} className="shrink-0 text-[var(--text-muted)]" strokeWidth={1.5} />
           <span>Browse All...</span>
         </button>
 
@@ -204,13 +219,13 @@ export function SlashCommandPalette({
         <button
           type="button"
           disabled
-          className="px-3 py-2 text-[12px] text-[#A0A0A0] cursor-default flex items-center gap-2 w-full text-left"
+          className="flex h-7 w-full cursor-default items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-muted)] opacity-55"
         >
-          <Sparkles size={14} className="text-[#A0A0A0] shrink-0" strokeWidth={1.5} />
+          <Sparkles size={13} className="shrink-0 text-[var(--text-muted)]" strokeWidth={1.5} />
           <span>Generate...</span>
         </button>
       </div>
     </motion.div>,
-    document.body
+    portalTarget
   );
 }

@@ -1,0 +1,54 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:Arial,sans-serif;color:#1A1A1A}
+.band{display:flex;flex-direction:column;align-items:center}
+.wrap{width:1100px;padding:0 32px;display:flex;flex-direction:column}
+.nav{display:flex;justify-content:space-between;align-items:center;padding:20px 0}
+.links{display:flex;gap:28px}
+.links span{font-size:14px;line-height:1.2;color:#6B6B6B}
+.rule{height:1px;background:#EFEFEC}
+.hero{background:#EDF1FE;padding:96px 0 72px}
+.badge{font-size:12px;line-height:1.2;padding:4px 10px;border:1px solid #D1E4FC;border-radius:4px;color:#4B57DB;background:#fff}
+h1{font-size:64px;line-height:1.05;margin:0;width:820px;font-weight:700;letter-spacing:-1px;text-align:center}
+.lede{font-size:18px;line-height:1.6;color:#6B6B6B;width:560px;margin:0;text-align:center}
+.cta{display:flex;gap:12px}
+.btn{background:#4B57DB;color:#fff;padding:12px 20px;border-radius:4px;font-size:15px;line-height:1.2;text-decoration:none}
+.btn.ghost{background:transparent;color:#1A1A1A;border:1px solid #E5E5E0}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:center;padding:72px 0}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font-size:13px;line-height:1.2;padding:6px 10px;background:#F5F5F0;border-radius:4px}
+.item{font-size:15px;line-height:1.6;padding:8px 0}
+.shot{height:320px;border-radius:6px;background:#D1E4FC;display:flex;justify-content:flex-end;align-items:flex-start;padding:16px}
+.pin{background:#1A1A1A;color:#fff;font-size:12px;line-height:1.2;padding:4px 8px;border-radius:4px}
+</style></head><body><div id="root" style="background:#FAFAF8;display:flex;flex-direction:column">
+<div class="band"><div class="wrap">
+  <div class="nav"><div style="font-size:16px;line-height:1.2;font-weight:700">Studio</div><div class="links"><span>Work</span><span>Pricing</span><span>Journal</span></div></div>
+  <div class="rule"></div>
+</div></div>
+<div class="band hero"><div class="wrap" style="align-items:center;gap:32px">
+  <div style="display:flex;flex-direction:column;align-items:center;gap:16px">
+    <div style="display:flex;flex-direction:column;align-items:center;gap:20px">
+      <div class="badge">New in 2.0</div>
+      <h1>Design with your own agent.</h1>
+    </div>
+    <p class="lede">Bring references. Get screens that match your taste, checked before you see them.</p>
+  </div>
+  <div class="cta"><a class="btn" href="#">Start free</a><a class="btn ghost" href="#">See how it works</a></div>
+</div></div>
+<div class="band"><div class="wrap"><div class="split">
+  <div style="display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;flex-direction:column;gap:20px">
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <h2 style="font-size:32px;line-height:1.2;margin:0">References, understood.</h2>
+        <p style="font-size:16px;line-height:1.6;color:#6B6B6B;margin:0">Palette, type and grid are measured, not guessed.</p>
+      </div>
+      <div class="chips"><div class="chip">Palette</div><div class="chip">Type scale</div><div class="chip">Grid</div><div class="chip">Spacing</div></div>
+    </div>
+    <div style="display:flex;flex-direction:column">
+      <div class="rule"></div><div class="item">Measured from pixels</div>
+      <div class="rule"></div><div class="item">Checked for contrast</div>
+      <div class="rule"></div><div class="item">Yours to override</div>
+    </div>
+  </div>
+  <div class="shot"><div class="pin">Live</div></div>
+</div></div></div>
+</div></body></html>

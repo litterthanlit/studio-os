@@ -26,22 +26,9 @@ export function SizingModeToast({ axes, onDismiss }: SizingModeToastProps) {
 
   return (
     <div
-      style={{
-        position: "fixed",
-        bottom: 48,
-        left: "50%",
-        transform: "translateX(-50%)",
-        backgroundColor: "#1A1A1A",
-        color: "#FFFFFF",
-        fontSize: 12,
-        borderRadius: 4,
-        padding: "6px 12px",
-        zIndex: 9999,
-        pointerEvents: "none",
-        opacity: 1,
-        transition: "opacity 200ms ease",
-        whiteSpace: "nowrap",
-      }}
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed bottom-[68px] left-1/2 z-[9999] -translate-x-1/2 whitespace-nowrap editor-menu px-3 py-1.5 text-[11.5px] font-medium text-[var(--text-primary)] transition-opacity duration-200"
     >
       {label} converted to Fixed · ⌘Z to undo
     </div>

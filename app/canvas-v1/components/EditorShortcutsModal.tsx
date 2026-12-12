@@ -5,24 +5,29 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const ROWS: { keys: string; action: string }[] = [
-  { keys: "V / H / F / T / K", action: "Select / Hand / Frame / Text / Prompt tools" },
+  { keys: "V / H / F / T", action: "Select / Hand / Frame / Text tools" },
+  { keys: "P / B / R / C", action: "Pen (Bezier) / Sketch & Redline / Ruler & Measure / Comment pin tools" },
+  { keys: "E (in Sketch)", action: "Toggle Eraser in Sketch mode" },
+  { keys: "⇧ R / ⇧ D / K", action: "Toggle Edge Rulers / Inspect Dev Mode / Direction drawer" },
   { keys: "Space + drag", action: "Pan canvas" },
-  { keys: "⌘ 0 / ⌘ 1", action: "Zoom to fit / selection" },
+  { keys: "⌘ + / ⌘ - / ⌘ 0", action: "Zoom in / Zoom out / Zoom to 100%" },
+  { keys: "⇧ 1 / ⌘ 1", action: "Fit to view / Zoom to selection" },
   { keys: "⇧ + Click", action: "Add to selection (multi-select)" },
   { keys: "Select (V)", action: "Drag on empty area to box-select; ⇧ adds to selection" },
   { keys: "Frame (F)", action: "Drag on a frame background to draw a nested frame (absolute)" },
   { keys: "Text (T)", action: "Click or drag on a frame background to place a text layer" },
   { keys: "⌥ drag", action: "Drag selected layer onto another frame to reparent (drop ring while moving)" },
-  { keys: "⌘C / ⌘V", action: "Copy / paste V6 layers; paste into selection (container or sibling); syncs across artboards" },
+  { keys: "⌘C / ⌘V / ⌘D", action: "Copy / paste / duplicate V6 layers (any depth); syncs across artboards" },
   { keys: "⌘ + Click", action: "Cycle nested selection depth" },
   { keys: "⌘ ⇧ + Click", action: "Cycle siblings at depth" },
-  { keys: "⌘ [ / ]", action: "Previous / next sibling" },
+  { keys: "⌘ [ / ]", action: "Send backward / bring forward (⇧ for back / front)" },
+  { keys: "⌘ ← / →", action: "Previous / next sibling" },
   { keys: "⌘ ↑ / ↓", action: "Parent / child in hierarchy" },
   { keys: "⇧ Esc", action: "Jump to root selection" },
   { keys: "⌘ G / ⌘ ⇧ G", action: "Group / Ungroup" },
   { keys: "⌘ A", action: "Select all (canvas) / all text in edit mode" },
   { keys: "L / I", action: "Toggle Layers / Inspector" },
-  { keys: "C", action: "Add a code/spec item on the canvas" },
+  { keys: "⇧ C", action: "Add a code/live preview item on the canvas" },
   { keys: "Layers tree", action: "Drag a row to reparent (top / middle / bottom zones)" },
   { keys: "Selection", action: "Resize handles; flex frames show gap & padding handles" },
   { keys: "Inspector", action: "Design · CSS · Export — Copy HTML on Export tab" },
@@ -56,11 +61,11 @@ export function EditorShortcutsModal({ open, onClose }: EditorShortcutsModalProp
     >
       <div
         className={cn(
-          "max-h-[85vh] w-full max-w-md overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--card-bg)] shadow-lg"
+          "max-h-[85vh] w-full max-w-md overflow-hidden editor-dialog"
         )}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
+        <div className="flex items-center justify-between px-4 py-3">
           <h2 id="editor-shortcuts-title" className="text-[14px] font-semibold text-[var(--text-primary)]">
             Keyboard shortcuts
           </h2>
@@ -80,7 +85,7 @@ export function EditorShortcutsModal({ open, onClose }: EditorShortcutsModalProp
           <table className="w-full text-left text-[12px]">
             <tbody>
               {ROWS.map((row) => (
-                <tr key={row.keys} className="border-b border-[var(--border-subtle)] last:border-0">
+                <tr key={row.keys} className="last:border-0">
                   <td className="py-2 pr-3 font-mono text-[11px] text-[var(--accent)] whitespace-nowrap">
                     {row.keys}
                   </td>

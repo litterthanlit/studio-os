@@ -3,7 +3,7 @@
 export function Footer() {
   return (
     <footer className="px-10 py-8 flex justify-between items-center max-w-[1120px] mx-auto">
-      <div className="flex items-center gap-2 text-[12px] text-[#A0A0A0]">
+      <div className="flex items-center gap-2 text-[12px] text-text-muted">
         <svg
           width="18"
           height="12"
@@ -38,13 +38,13 @@ export function Footer() {
       <div className="flex gap-5">
         <a
           href="/privacy"
-          className="text-[12px] text-[#A0A0A0] no-underline transition-colors duration-150 hover:text-[#1A1A1A]"
+          className="text-[12px] text-text-muted no-underline transition-colors duration-150 hover:text-[#1A1A1A]"
         >
           Privacy
         </a>
         <a
           href="https://twitter.com"
-          className="text-[12px] text-[#A0A0A0] no-underline transition-colors duration-150 hover:text-[#1A1A1A]"
+          className="text-[12px] text-text-muted no-underline transition-colors duration-150 hover:text-[#1A1A1A]"
         >
           Twitter
         </a>

@@ -3,79 +3,58 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { CloseIcon as X } from "@/components/ui/icon";
 import { AnimatePresence, motion } from "framer-motion";
-import { useMutation } from "convex/react";
-import { useStudioProjects } from "@/hooks/use-studio-projects";
+import { useConvex, useMutation, useQuery } from "convex/react";
+import { FolderUp, Loader2, Lock } from "lucide-react";
+import { CloseIcon as X } from "@/components/ui/icon";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
-import { ColorPicker } from "@/components/color-picker";
-import {
-  getProjects,
-  saveProject,
-  getProjectCover as readProjectCover,
-  setProjectCover as writeProjectCover,
-  uniqueProjectSlug,
-  type StoredProject,
-} from "@/lib/project-store";
+import { useGithubConnect } from "@/components/github/useGithubConnect";
+import { LogoMark } from "@/components/navigation/logo-mark";
+import { RepoPicker } from "@/components/new-project/RepoPicker";
+import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
+import { useDialogFocus } from "@/components/new-project/useDialogFocus";
+import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
+import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
+import { saveProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
+import { normalizeRootPath } from "@/lib/repo/repo-types";
+import { REPO_MAX_FILES, REPO_MAX_FILE_BYTES } from "@/lib/repo/repo-file-filter";
+import { readFolderSelection } from "@/lib/repo/read-folder-selection";
+import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 
-// ─── Re-exports for existing callers ─────────────────────────────────────────
-
-export type { StoredProject } from "@/lib/project-store";
-
-// ─── Constants ────────────────────────────────────────────────────────────────
-
-export const ACCENT_COLORS = [
-  "#2430AD",
-  "#7928CA",
-  "#FF0080",
-  "#F5A623",
-  "#50E3C2",
-  "#EE0000",
-  "#79FFE1",
-  "#999999",
-] as const;
+export const ACCENT_COLORS = ["#4B57DB", "#0F172A", "#0D9488", "#D97706", "#DC2626", "#7C3AED", "#2563EB", "#64748B"] as const;
 
 export type AccentColor = (typeof ACCENT_COLORS)[number];
+/** "github" is the default: the modal opens on the repo picker. Blank and folder are reached from its footer. */
+export type NewProjectSource = "blank" | "github" | "folder";
+type View = "pick" | "setup" | "blank" | "folder";
+type OpenOptions = { hintRepoKey?: string | null };
 
-export function getStoredProjects(): StoredProject[] {
-  return getProjects();
-}
-
-export function getProjectCover(projectId: string): string | null {
-  return readProjectCover(projectId);
-}
-
-export function setProjectCover(projectId: string, imageUrl: string): void {
-  writeProjectCover(projectId, imageUrl);
-}
+const FOCUS = "shell-focus";
+const INPUT = "shell-field w-full px-3.5 py-3 text-[14px] outline-none placeholder:text-shell-secondary";
+const LABEL = "text-[13px] font-medium text-shell-text";
+const TITLE = "outline-none text-[22px] font-medium leading-tight text-shell-text";
+const PRIMARY_BUTTON = "shell-button-primary inline-flex h-11 items-center justify-center gap-2 px-5 text-[14px]";
 
 // ─── Context ──────────────────────────────────────────────────────────────────
 
 type NewProjectModalContextValue = {
-  openModal: () => void;
+  openModal: (initialSource?: NewProjectSource | React.MouseEvent<HTMLElement>, options?: OpenOptions) => void;
   setSyncError: (msg: string | null) => void;
 };
 
-const NewProjectModalContext =
-  React.createContext<NewProjectModalContextValue>({
-    openModal: () => {},
-    setSyncError: () => {},
-  });
+const NewProjectModalContext = React.createContext<NewProjectModalContextValue>({
+  openModal: () => {},
+  setSyncError: () => {},
+});
 
 export function useNewProjectModal() {
   return React.useContext(NewProjectModalContext);
 }
 
-// ─── Provider ─────────────────────────────────────────────────────────────────
-
-export function NewProjectModalProvider({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = React.useState(false);
+export function NewProjectModalProvider({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = React.useState<{ view: View; hintRepoKey: string | null } | null>(null);
   const [mounted, setMounted] = React.useState(false);
   const [syncError, setSyncError] = React.useState<string | null>(null);
 
@@ -83,53 +62,50 @@ export function NewProjectModalProvider({
     setMounted(true);
   }, []);
 
-  const openModal = React.useCallback(() => setOpen(true), []);
-  const closeModal = React.useCallback(() => setOpen(false), []);
-  const context = React.useMemo(() => ({ openModal, setSyncError }), [openModal]);
+  const openModal = React.useCallback(
+    (sourceArg?: NewProjectSource | React.MouseEvent<HTMLElement>, options?: OpenOptions) => {
+      const view: View = sourceArg === "blank" ? "blank" : sourceArg === "folder" ? "folder" : "pick";
+      setOpen({ view, hintRepoKey: options?.hintRepoKey ?? null });
+    },
+    [],
+  );
+  const closeModal = React.useCallback(() => setOpen(null), []);
 
   return (
-    <NewProjectModalContext.Provider value={context}>
+    <NewProjectModalContext.Provider value={{ openModal, setSyncError }}>
       {children}
-      {syncError && (
-        <SyncErrorBanner message={syncError} onDismiss={() => setSyncError(null)} />
-      )}
+      {syncError && <SyncErrorBanner message={syncError} onDismiss={() => setSyncError(null)} />}
       {mounted &&
         typeof document !== "undefined" &&
         createPortal(
           <AnimatePresence>
             {open && (
-            <NewProjectModalInner
-              onClose={closeModal}
-              onSyncError={setSyncError}
-            />
-          )}
+              <NewProjectModalInner
+                initialView={open.view}
+                hintRepoKey={open.hintRepoKey}
+                onClose={closeModal}
+                onSyncError={setSyncError}
+              />
+            )}
           </AnimatePresence>,
-          document.body
+          document.body,
         )}
     </NewProjectModalContext.Provider>
   );
 }
 
-// ─── Sync error banner ────────────────────────────────────────────────────────
-
-function SyncErrorBanner({
-  message,
-  onDismiss,
-}: {
-  message: string;
-  onDismiss: () => void;
-}) {
+function SyncErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
   return (
     <div
       role="alert"
-      className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 flex items-center gap-3 border border-amber-500/40 bg-amber-950/90 px-4 py-2.5 text-sm text-amber-200 shadow-lg"
+      className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 flex items-center gap-3 border border-amber-500/40 bg-amber-950/90 px-4 py-2.5 text-sm text-amber-200 shadow-lg rounded-[6px]"
     >
       <span>{message}</span>
       <button
         type="button"
         onClick={onDismiss}
         aria-label="Dismiss"
-        className="rounded p-0.5 text-amber-400 hover:bg-amber-800/50 hover:text-amber-100"
+        className="rounded-[4px] p-0.5 text-amber-400 hover:bg-amber-800/50 hover:text-amber-100"
       >
         <X className="h-4 w-4" />
       </button>
@@ -137,76 +113,150 @@ function SyncErrorBanner({
   );
 }
 
-// ─── Modal Inner ──────────────────────────────────────────────────────────────
+function BackLink({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn("flex min-h-11 items-center self-start rounded-panel px-1 text-[13px] text-shell-secondary hover:text-shell-text", FOCUS)}
+    >
+      ← Back to repos
+    </button>
+  );
+}
+
+// ─── Modal ────────────────────────────────────────────────────────────────────
 
 function NewProjectModalInner({
+  initialView,
+  hintRepoKey,
   onClose,
   onSyncError,
 }: {
+  initialView: View;
+  hintRepoKey: string | null;
   onClose: () => void;
   onSyncError: (msg: string | null) => void;
 }) {
   const router = useRouter();
+  const convex = useConvex();
+  const convexReady = isConvexConfigured();
+  const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
+  const storeCurrent = useMutation(api.users.storeCurrent);
+  const upsertProject = useMutation(api.projects.upsertBySlug);
+
+  const [view, setView] = React.useState<View>(initialView);
+  const modalRef = React.useRef<HTMLDivElement>(null);
+  const headingRef = React.useRef<HTMLHeadingElement>(null);
+  const [connectOpen, setConnectOpen] = React.useState(false);
+  const setup = useRepoSetup({
+    convex,
+    convexReady,
+    currentUser,
+    openCanvas: (projectId) => {
+      if (!convexReady) onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
+      onClose();
+      router.push(`/canvas?project=${encodeURIComponent(projectId)}&welcome=1`);
+    },
+  });
+  // The setup view's phases (Which app?, progress, error) each move focus to the heading.
+  const focusKey = view === "setup" ? `setup:${setup.phase}` : view;
+  const trapTab = useDialogFocus(modalRef, headingRef, focusKey);
+  const folderInputRef = React.useRef<HTMLInputElement>(null);
+
+  // Blank project form
   const [name, setName] = React.useState("");
   const [brief, setBrief] = React.useState("");
   const [color, setColor] = React.useState<string>(ACCENT_COLORS[0]);
-  const nameRef = React.useRef<HTMLInputElement>(null);
-  const convexReady = isConvexConfigured();
-  const { projects, signedIn, loading } = useStudioProjects();
-  const storeCurrent = useMutation(api.users.storeCurrent);
-  const upsertProject = useMutation(api.projects.upsertBySlug);
   const [creating, setCreating] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    nameRef.current?.focus();
-  }, []);
+  // Folder upload
+  const [rootPath, setRootPath] = React.useState("");
+  const [readingFolder, setReadingFolder] = React.useState(false);
+  const [folderError, setFolderError] = React.useState<string | null>(null);
+  const folderReadGenRef = React.useRef(0);
 
-  function handleKeyDown(e: React.KeyboardEvent<HTMLFormElement>) {
-    if (e.key === "Escape") {
-      onClose();
-      return;
-    }
-    if (e.key !== "Tab") return;
-    const focusable = e.currentTarget.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), [href], input, textarea, select, [tabindex]:not([tabindex="-1"])'
-    );
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (e.target === (e.shiftKey ? first : last)) {
-      e.preventDefault();
-      (e.shiftKey ? last : first).focus();
+  React.useEffect(
+    () => () => {
+      folderReadGenRef.current += 1;
+    },
+    [],
+  );
+
+  React.useEffect(() => {
+    const el = folderInputRef.current;
+    if (!el) return;
+    el.setAttribute("webkitdirectory", "");
+    el.setAttribute("directory", "");
+  }, [view]);
+
+  const github = useGithubConnect(() => setView("pick"));
+
+  // Aborted on close, on Back and when a new setup starts, so a dismissed pick or folder read never creates a project.
+  function cancelSetup() {
+    setup.cancel();
+    folderReadGenRef.current += 1;
+    setReadingFolder(false);
+    setConnectOpen(false);
+  }
+
+  function close() {
+    cancelSetup();
+    onClose();
+  }
+
+  function backToRepos() {
+    cancelSetup();
+    setView("pick");
+  }
+
+  function startSetup(target: Parameters<typeof setup.start>[0]) {
+    cancelSetup();
+    setView("setup");
+    void setup.start(target);
+  }
+
+  async function handleFolderFilesChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const fileList = event.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const gen = ++folderReadGenRef.current;
+    setReadingFolder(true);
+    setFolderError(null);
+    const normalizedRoot = normalizeRootPath(rootPath);
+    try {
+      const payload = await readFolderSelection(fileList, normalizedRoot);
+      if (folderReadGenRef.current !== gen) return;
+      startSetup({ kind: "folder", payload, rootPath: normalizedRoot });
+    } catch (err) {
+      if (folderReadGenRef.current !== gen) return;
+      setFolderError(err instanceof Error ? err.message : "Could not read selected folder.");
+    } finally {
+      if (folderReadGenRef.current === gen) setReadingFolder(false);
+      event.target.value = "";
     }
   }
 
-  async function handleCreate() {
+  async function handleCreateBlank() {
     if (!name.trim() || creating) return;
     setFormError(null);
-
-    if (loading) {
+    if (convexReady && currentUser === undefined) {
       setFormError("Checking sign-in…");
       return;
     }
-
-    if (convexReady && !signedIn) {
-      setFormError("Sign in to create a project that agents can connect to.");
+    if (convexReady && !currentUser) {
+      setFormError(SIGN_IN_MESSAGE);
       return;
     }
-
-    const id = uniqueProjectSlug(name, projects.map((project) => project.id));
-    const project: StoredProject = {
-      id,
-      name: name.trim(),
-      brief: brief.trim(),
-      color,
-      createdAt: new Date().toISOString(),
-    };
+    const id = uniqueProjectSlug(name);
+    const project: StoredProject = { id, name: name.trim(), brief: brief.trim(), color, createdAt: new Date().toISOString() };
 
     if (!convexReady) {
       saveProject(project);
+      window.dispatchEvent(new Event("projects-updated"));
       onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
-      router.push(`/projects/${id}`);
+      router.push(`/canvas?project=${encodeURIComponent(id)}`);
       return;
     }
 
@@ -220,173 +270,265 @@ function NewProjectModalInner({
         color: project.color,
       });
       saveProject({ ...project, convexProjectId });
+      window.dispatchEvent(new Event("projects-updated"));
       onClose();
-      router.push(`/projects/${id}`);
+      router.push(`/canvas?project=${encodeURIComponent(id)}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
-      if (message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED")) {
-        setFormError("Sign in to create a project that agents can connect to.");
-      } else {
-        setFormError(message || "Couldn’t create the cloud project. Try again.");
-      }
+      setFormError(
+        message.includes("UNAUTHENTICATED") || message.includes("UNAUTHORIZED")
+          ? SIGN_IN_MESSAGE
+          : message || "Couldn’t create the cloud project. Try again.",
+      );
     } finally {
       setCreating(false);
     }
   }
 
+  // Keyboard: Escape closes, Enter creates in the blank form, Tab stays inside the dialog.
+  React.useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        close();
+        return;
+      }
+      if (
+        e.key === "Enter" &&
+        view === "blank" &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        !(e.target instanceof HTMLButtonElement) &&
+        !(e.target instanceof HTMLAnchorElement) &&
+        !(e.target instanceof HTMLInputElement && e.target.dataset.preventModalEnter === "true")
+      ) {
+        e.preventDefault();
+        void handleCreateBlank();
+        return;
+      }
+      if (e.key === "Tab") trapTab(e);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, name, brief, color, creating, currentUser, onClose]);
+
+  // Installed repos imply a configured GitHub integration; folders never offer a GitHub action.
+  const target = setup.target;
+  const githubConfigured = target?.kind === "installed" || (target?.kind === "public" && target.githubConfigured);
+  const setupLabel =
+    target?.kind === "installed" ? target.repo.fullName : target?.kind === "public" ? target.fullName : target?.payload.folderName ?? "";
+  const branch = target?.kind === "installed" ? target.repo.defaultBranch : setup.analysis?.linkedRepo.defaultBranch;
+  const setupError = setup.error;
+
+  const wide = view === "setup" && setup.phase !== "choose";
+  // A click on the page behind the card closes the dialog; a click inside it never does.
+  const closeOnBackdrop = (e: React.MouseEvent) => {
+    if (e.target === e.currentTarget) close();
+  };
+
   return (
-    <>
-      {/* Overlay */}
-      <motion.div
-        key="new-project-overlay"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.2, ease: "easeOut" }}
-        className="fixed inset-0 z-40 bg-black/60"
-        onClick={onClose}
-      />
-
-      {/* Centering wrapper */}
-      <motion.div
-        key="new-project-wrapper"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.2, ease: "easeOut" }}
-        className="fixed inset-0 z-50 flex items-center justify-center px-4"
-        onClick={onClose}
-      >
-        {/* Modal panel */}
-        <motion.form
-          onKeyDown={handleKeyDown}
-          onSubmit={(event) => {
-            event.preventDefault();
-            void handleCreate();
-          }}
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 16 }}
-          transition={{ type: "spring", stiffness: 400, damping: 30, duration: 0.25 }}
-          className="w-full max-w-[480px] border border-card-border bg-card-bg shadow-2xl rounded-lg"
-          role="dialog"
-          aria-modal="true"
-          aria-label="New Project"
-          onClick={(e) => e.stopPropagation()}
+    <motion.div
+      key="new-project-wrapper"
+      ref={modalRef}
+      data-surface="shell"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2, ease: "easeOut" }}
+      className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-shell-page text-shell-text"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="new-project-title"
+      onClick={closeOnBackdrop}
+    >
+      <header className="flex h-14 shrink-0 items-center justify-between px-4 sm:h-16 sm:px-8" onClick={closeOnBackdrop}>
+        <span className="flex items-center gap-2.5">
+          <LogoMark size={26} />
+          <span className="text-[14px] font-medium">Studio OS</span>
+        </span>
+        <button
+          type="button"
+          onClick={close}
+          className={cn("flex h-11 items-center rounded-panel bg-shell-input px-4 text-[13px] text-shell-text transition-opacity hover:opacity-80 sm:h-9", FOCUS)}
         >
-          {/* Header */}
-          <div className="flex items-center justify-between border-b border-card-border px-5 py-4">
-            <span className="text-[9px] font-medium uppercase tracking-[0.15em] text-accent">
-              New Project
-            </span>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="rounded p-0.5 text-text-tertiary transition-colors duration-150 hover:text-text-primary"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          Exit
+        </button>
+      </header>
 
-          {/* Body */}
-          <div className="space-y-5 px-5 py-5">
-            {/* Project Name */}
-            <div className="space-y-1.5">
-              <label className="text-[10px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
-                Project Name
-              </label>
-              <input
-                ref={nameRef}
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Project name"
-                className="w-full border border-border-secondary bg-bg-input px-3 py-2.5 text-sm text-text-primary placeholder:text-text-placeholder outline-none transition-[border-color] duration-150 focus:border-border-hover rounded-lg"
-              />
-            </div>
-
-            {/* Brief */}
-            <div className="space-y-1.5">
-              <label className="text-[10px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
-                Brief
-              </label>
-              <textarea
-                value={brief}
-                onChange={(e) => setBrief(e.target.value)}
-                placeholder="What's this project about? A few words is fine."
-                rows={3}
-                className="w-full resize-none border border-border-secondary bg-bg-input px-3 py-2.5 text-sm leading-relaxed text-text-primary placeholder:text-text-placeholder outline-none transition-[border-color] duration-150 focus:border-border-hover rounded-lg"
-              />
-            </div>
-
-            {/* Color */}
-            <div className="space-y-2">
-              <label className="text-[10px] font-medium uppercase tracking-[0.12em] text-text-tertiary">
-                Accent Color
-              </label>
-              <div className="flex items-center gap-2.5">
-                {ACCENT_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setColor(c)}
-                    aria-label={`Select color ${c}`}
-                    className={cn(
-                      "h-6 w-6 rounded-full transition-[box-shadow,transform,opacity] duration-150",
-                      color.toUpperCase() === c.toUpperCase()
-                        ? "scale-110 ring-2 ring-button-primary-bg ring-offset-2 ring-offset-bg-tertiary"
-                        : "opacity-60 hover:scale-110 hover:opacity-100"
-                    )}
-                    style={{ backgroundColor: c }}
-                  />
-                ))}
-                {/* Divider */}
-                <div className="h-4 w-px bg-border-primary" />
-                {/* Custom color trigger */}
-                <ColorPicker value={color} onChange={setColor} />
+      <div className={cn("flex flex-1 flex-col items-center justify-center gap-6 px-4 pt-2", wide ? "pb-6 md:pb-28" : "pb-10 sm:pb-16")} onClick={closeOnBackdrop}>
+        <div
+          className={cn(
+            "w-full rounded-sheet bg-shell-surface shadow-shell-panel",
+            wide ? "max-w-[1080px] overflow-hidden" : "max-w-[520px] p-6 sm:p-10",
+          )}
+        >
+          {view === "pick" ? (
+            <div className="flex flex-col gap-6">
+              <div className="flex flex-col gap-1.5">
+                <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
+                  Start a project
+                </h2>
+                <p className="text-[14px] text-shell-secondary">Pick a repo and we’ll read its design for you.</p>
               </div>
-            </div>
-          </div>
-
-          {formError ? (
-            <div className="px-5 pb-2 text-[12px] text-red-500">
-              {formError}{" "}
-              {formError.includes("Sign in") ? (
-                <a href="/auth/login?next=/home" className="text-[#4B57DB] hover:underline">
-                  Sign in
-                </a>
-              ) : null}
+              <RepoPicker
+                hintRepoKey={hintRepoKey}
+                onPick={startSetup}
+                onStartBlank={() => setView("blank")}
+                onUploadFolder={() => setView("folder")}
+              />
             </div>
           ) : null}
 
-          {/* Footer */}
-          <div className="flex items-center justify-between border-t border-card-border px-5 py-4">
-            <p className="text-[10px] text-text-muted">
-              <kbd className="rounded border border-border-primary bg-bg-tertiary px-1 py-0.5 font-mono text-[9px]">
-                ↵
-              </kbd>{" "}
-              to create,{" "}
-              <kbd className="rounded border border-border-primary bg-bg-tertiary px-1 py-0.5 font-mono text-[9px]">
-                Esc
-              </kbd>{" "}
-              to cancel
-            </p>
-            <button
-              type="submit"
-              disabled={!name.trim() || creating || loading}
-              className={cn(
-                "px-4 py-2 text-sm font-medium transition-[opacity,background-color] duration-150 rounded-[4px]",
-                name.trim() && !creating
-                  ? "cursor-pointer bg-button-primary-bg text-button-primary-text hover:opacity-90"
-                  : "cursor-not-allowed bg-bg-tertiary text-text-muted"
-              )}
-            >
-              {creating ? "Creating…" : "Create"}
-            </button>
-          </div>
-        </motion.form>
-      </motion.div>
-    </>
+          {view === "setup" ? (
+            <RepoSetupProgress
+              heading={
+                <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
+                  {setupError ? "That didn’t work." : setup.phase === "choose" ? "Which app?" : `Reading ${setupLabel.split("/").pop()}`}
+                </h2>
+              }
+              repoLabel={setupLabel}
+              repoHost={target?.kind === "folder" ? null : "github.com/"}
+              onCancel={backToRepos}
+              phase={setup.phase}
+              state={setup.state}
+              analysis={setup.analysis}
+              stepStartedAt={setup.stepStartedAt}
+              captureWaitMs={CAPTURE_WAIT_MS}
+              readyProjectId={setup.readyProjectId}
+              onOpenCanvas={() => setup.holdCanvas(false)}
+              onChooseRoot={setup.chooseRoot}
+              connectOpen={connectOpen}
+              onToggleConnect={() => {
+                setup.holdCanvas(!connectOpen);
+                setConnectOpen(!connectOpen);
+              }}
+              error={setupError}
+              onRetry={setupError?.action === "retry" ? setup.retry : null}
+              githubAction={
+                setupError?.action && setupError.action !== "retry" && githubConfigured
+                  ? {
+                      label: setupError.action === "connect_github" ? "Connect GitHub" : "Adjust GitHub access",
+                      busy: github.connecting,
+                      onClick: () => void github.connect(),
+                    }
+                  : null
+              }
+              notice={github.notice}
+              connectError={github.error}
+              back={<BackLink onClick={backToRepos} />}
+            />
+          ) : null}
+
+          {view === "blank" ? (
+            <div className="flex flex-col gap-6">
+              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
+                Start blank
+              </h2>
+              <div className="flex flex-col gap-5">
+                <BlankProjectFields
+                  name={name}
+                  brief={brief}
+                  color={color}
+                  colors={ACCENT_COLORS}
+                  onName={setName}
+                  onBrief={setBrief}
+                  onColor={setColor}
+                />
+                {formError ? (
+                  <p role="alert" className="text-[13px] text-text-primary">
+                    {formError}{" "}
+                    {formError.includes("Sign in") ? (
+                      <a href="/auth/login?next=/home" className="text-accent-text hover:underline">
+                        Sign in
+                      </a>
+                    ) : null}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex items-center justify-between">
+                <BackLink onClick={() => setView("pick")} />
+                <button
+                  type="button"
+                  onClick={() => void handleCreateBlank()}
+                  disabled={!name.trim() || creating || (convexReady && currentUser === undefined)}
+                  className={PRIMARY_BUTTON}
+                >
+                  {creating ? "Creating…" : "Create"}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {view === "folder" ? (
+            <div className="flex flex-col gap-6">
+              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
+                Upload a folder
+              </h2>
+              <div className="flex flex-col gap-4">
+                <div className="flex items-center gap-2 text-[13px] text-text-muted">
+                  <Lock size={16} strokeWidth={1.5} className="shrink-0 text-accent" aria-hidden="true" />
+                  <span>
+                    Filtered locally before reading. <code className="font-mono text-[12px]">node_modules</code>,{" "}
+                    <code className="font-mono text-[12px]">.git</code> and <code className="font-mono text-[12px]">.env</code> secrets
+                    are never read.
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="new-project-subfolder" className={LABEL}>
+                    Monorepo subfolder (optional)
+                  </label>
+                  <input
+                    id="new-project-subfolder"
+                    type="text"
+                    data-prevent-modal-enter="true"
+                    value={rootPath}
+                    onChange={(e) => setRootPath(e.target.value)}
+                    placeholder="apps/web"
+                    className={cn(INPUT, "font-mono text-[13px]")}
+                  />
+                </div>
+                <input
+                  ref={folderInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  onChange={(e) => void handleFolderFilesChange(e)}
+                />
+                <button
+                  type="button"
+                  onClick={() => folderInputRef.current?.click()}
+                  disabled={readingFolder}
+                  className={cn(
+                    "group flex w-full flex-col items-center justify-center gap-2 rounded-card border border-dashed border-shell-disabled px-4 py-7 text-center transition-colors hover:border-accent disabled:opacity-60",
+                    FOCUS,
+                  )}
+                >
+                  {readingFolder ? (
+                    <Loader2 size={16} strokeWidth={1.5} className="animate-spin text-accent" aria-hidden="true" />
+                  ) : (
+                    <FolderUp size={16} strokeWidth={1.5} className="text-text-muted group-hover:text-accent" aria-hidden="true" />
+                  )}
+                  <span className="text-[14px] font-medium">{readingFolder ? "Filtering folder…" : "Choose a project folder"}</span>
+                  <span className="text-[13px] text-text-muted">
+                    Up to {REPO_MAX_FILES} config, CSS, layout and component files (max {Math.round(REPO_MAX_FILE_BYTES / 1024)} KiB
+                    each)
+                  </span>
+                </button>
+                {folderError ? (
+                  <p role="alert" className="text-[13px] text-text-primary">
+                    {folderError}
+                  </p>
+                ) : null}
+              </div>
+              <BackLink onClick={() => setView("pick")} />
+            </div>
+          ) : null}
+        </div>
+        {view === "pick" ? (
+          <p className="text-center text-[13px] text-shell-secondary">Read-only access. Studio OS never writes to your repo.</p>
+        ) : null}
+      </div>
+    </motion.div>
   );
 }

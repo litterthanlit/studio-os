@@ -7,18 +7,18 @@
  */
 
 import * as React from "react";
-import { persistStarterCanvas } from "@/lib/canvas/starter-canvas";
+import { persistStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
 const ONBOARDING_KEY = "studio-os:onboarding-seen";
 
 const STEPS = [
-  { num: "1", text: "Add references", desc: "drop 3-4 screenshots, sites, or moodboards that define the direction" },
+  { num: "1", text: "Add references", desc: "drop 3–4 screenshots, sites, or moodboards that define the direction" },
   { num: "2", text: "Review the Taste Brief", desc: "see the typography, spacing, color, density, and mood Studio OS extracted" },
   { num: "3", text: "Generate an editable site", desc: "turn the brief into real sections you can select, drag, resize, and restyle" },
   { num: "4", text: "Refine one section", desc: "tighten spacing, make it more premium, or push it closer to a reference" },
-  { num: "5", text: "Publish or export", desc: "run preflight, share a clean link, or copy the handoff code" },
+  { num: "5", text: "Export or connect via MCP", desc: "publish a clean link, copy React + Tailwind code, or connect your coding agent via MCP" },
 ];
 
 // ── Hook ─────────────────────────────────────────────────────────────────────
@@ -56,20 +56,21 @@ export function useWelcomeOverlay() {
 type WelcomeOverlayProps = {
   visible: boolean;
   onDismiss: () => void;
+  projectId?: string;
 };
 
-export function WelcomeOverlay({ visible, onDismiss }: WelcomeOverlayProps) {
-  // Handle Escape key
-  React.useEffect(() => {
-    if (!visible) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onDismiss();
-      }
-    };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [visible, onDismiss]);
+export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlayProps) {
+  const isStarter = projectId === STARTER_CANVAS_PROJECT_ID;
+  const dialogRef = React.useRef<HTMLDialogElement>(null);
+  const primaryRef = React.useRef<HTMLButtonElement>(null);
+
+  React.useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!visible || !dialog) return;
+    dialog.showModal();
+    primaryRef.current?.focus({ preventScroll: true });
+    return () => dialog.close();
+  }, [visible]);
 
   if (!visible) return null;
 
@@ -79,61 +80,67 @@ export function WelcomeOverlay({ visible, onDismiss }: WelcomeOverlayProps) {
     }
   };
 
-  const handleOpenStarter = () => {
-    const projectId = persistStarterCanvas();
+  const handlePrimary = () => {
+    if (isStarter) {
+      onDismiss();
+      return;
+    }
+    const starterId = persistStarterCanvas();
     onDismiss();
     // Navigate to the starter canvas
-    window.location.href = `/canvas?project=${encodeURIComponent(projectId)}`;
+    window.location.href = `/canvas?project=${encodeURIComponent(starterId)}`;
   };
 
   const handleStartScratch = () => {
     onDismiss();
+    // New projects are created through the dashboard's modal, so on the
+    // starter canvas this button routes back to the projects list.
+    if (isStarter) window.location.href = "/home";
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center"
-      style={{ backgroundColor: "rgba(0, 0, 0, 0.4)" }}
+    <dialog
+      ref={dialogRef}
+      className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none border-0 bg-transparent p-4 backdrop:bg-black/45 open:flex open:items-center open:justify-center"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="welcome-title"
       onClick={handleBackdropClick}
+      onCancel={(event) => {
+        event.preventDefault();
+        onDismiss();
+      }}
     >
       <div
-        className="bg-[#FFFFFF] border border-[#E5E5E0] rounded-[4px] w-full max-w-[480px] mx-4 shadow-lg"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="welcome-title"
+        className="flex max-h-full w-full max-w-[480px] flex-col overflow-hidden editor-dialog"
       >
         {/* Content */}
-        <div className="px-8 pt-8 pb-6">
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-7 pt-7 pb-5">
+          <p className="mb-1.5 text-[12px] text-[var(--text-muted)]">
+            Studio OS
+          </p>
           <h2
             id="welcome-title"
-            className="text-[22px] font-semibold text-[#1A1A1A] mb-2"
-            style={{ fontFamily: "var(--font-geist-sans), system-ui, sans-serif" }}
+            className="mb-2 text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]"
           >
             Turn references into an editable site
           </h2>
-          <p
-            className="text-[13px] leading-[1.5] text-[#6B6B6B] mb-6"
-            style={{ fontFamily: "var(--font-geist-sans), system-ui, sans-serif" }}
-          >
-            Studio OS is strongest when it learns your taste first, then gives you a generated direction you can actually edit and ship.
+          <p className="mb-5 text-[13px] leading-[1.55] text-[var(--text-secondary)]">
+            {isStarter
+              ? "This starter canvas shows the loop end to end. Look around, then try the steps below with your own references."
+              : "Studio OS learns your taste first, generates an editable direction, and syncs live with your coding agent over MCP."}
           </p>
 
           {/* Steps */}
-          <ol className="space-y-3.5 mb-0 list-none p-0 m-0">
+          <ol className="m-0 list-none space-y-3 p-0">
             {STEPS.map((step) => (
-              <li key={step.num} className="flex gap-3 items-baseline">
-                <span
-                  className="text-[14px] font-medium text-[#1A1A1A] tabular-nums shrink-0"
-                  style={{ fontFamily: "var(--font-geist-sans), system-ui, sans-serif" }}
-                >
-                  {step.num}.
+              <li key={step.num} className="flex items-baseline gap-2.5">
+                <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-[var(--accent-text)]">
+                  0{step.num}
                 </span>
-                <span
-                  className="text-[14px] text-[#1A1A1A]"
-                  style={{ fontFamily: "var(--font-geist-sans), system-ui, sans-serif" }}
-                >
+                <span className="text-[13px] leading-[1.45] text-[var(--text-primary)]">
                   <span className="font-medium">{step.text}</span>
-                  <span className="text-[#6B6B6B]"> — {step.desc}</span>
+                  <span className="text-[var(--text-secondary)]"> — {step.desc}</span>
                 </span>
               </li>
             ))}
@@ -141,25 +148,24 @@ export function WelcomeOverlay({ visible, onDismiss }: WelcomeOverlayProps) {
         </div>
 
         {/* CTAs */}
-        <div className="px-8 pb-8 pt-2 flex gap-3">
+        <div className="flex shrink-0 gap-2.5 px-4 py-4 sm:px-7">
           <button
+            ref={primaryRef}
             type="button"
-            onClick={handleOpenStarter}
-            className="flex-1 h-10 rounded-[4px] bg-[#4B57DB] text-white text-[14px] font-medium cursor-pointer border-none transition-colors duration-150 hover:bg-[#3D49C7]"
-            style={{ fontFamily: "var(--font-geist-sans), system-ui, sans-serif" }}
+            onClick={handlePrimary}
+            className="h-9 flex-1 cursor-pointer rounded-[4px] border-none bg-[var(--accent)] text-[13px] font-medium text-white transition-colors duration-150 hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60"
           >
-            Open starter canvas
+            {isStarter ? "Explore the canvas" : "Open starter canvas"}
           </button>
           <button
             type="button"
             onClick={handleStartScratch}
-            className="flex-1 h-10 rounded-[4px] border border-[#E5E5E0] bg-transparent text-[#6B6B6B] text-[14px] font-medium cursor-pointer transition-colors duration-150 hover:border-[#D1E4FC] hover:text-[#4B57DB]"
-            style={{ fontFamily: "var(--font-geist-sans), system-ui, sans-serif" }}
+            className="h-9 flex-1 cursor-pointer rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] text-[13px] font-medium text-[var(--text-secondary)] transition-colors duration-150 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/60"
           >
-            Start from scratch
+            {isStarter ? "Back to projects" : "Start from scratch"}
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

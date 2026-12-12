@@ -1,8 +1,8 @@
 // lib/ai/image-scorer.ts
 // Gemini 2.5 Flash via OpenRouter for scoring inspiration images
 
-import { getRouter, GEMINI_FLASH, imageUrlBlock } from "@/lib/ai/model-router";
-import { mapReferenceBatch } from "./reference-batch";
+import { imageUrlBlock, tracedCompletion, modelFor } from "@/lib/ai/model-router";
+import { mapReferenceBatch } from "@/lib/ai/reference-batch";
 
 export interface ImageScore {
   composition: number;
@@ -118,10 +118,8 @@ function normalizeGeminiResponse(raw: Record<string, unknown>): ImageAnalysis {
 }
 
 export async function scoreImage(imageUrl: string): Promise<ImageAnalysis> {
-  const router = getRouter();
-
-  const response = await router.chat.completions.create({
-    model: GEMINI_FLASH,
+  const response = await tracedCompletion("taste.score-image", {
+    model: modelFor("judgeRealtime"),
     max_tokens: 500,
     temperature: 0.3,
     response_format: { type: "json_object" },

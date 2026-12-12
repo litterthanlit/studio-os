@@ -6,9 +6,12 @@
  * `composeDocument`, and `canvasSession` legacy stores.
  */
 
+import type { GenerationBaseline } from "./taste-edit-tracker";
 import type { PageNode } from "./compose";
 import type { DesignNode, ComponentMaster, DesignNodeStyle, DesignNodeContent, ComponentInstanceRef } from "./design-node";
+import type { EditorInteractionState } from "./interaction-states";
 import type { TasteEdit } from "./taste-edit-tracker";
+import type { DesignSignal } from "@/lib/taste/preferences";
 import type { CompositionAnalysis } from "@/types/composition-analysis";
 
 // ─── Variant Preview ─────────────────────────────────────────────────────────
@@ -36,10 +39,25 @@ import type { ComposeDocument, ComposeOverlay, GeneratedVariant } from "./compos
 import { BREAKPOINT_WIDTHS } from "./compose";
 import { runAutoToHugMigration } from "./design-node-migration";
 import {
-  CANVAS_V3_PREFIX,
+  clearCanvasSyncMetadata,
+  saveCanvasSyncMetadata,
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
+  type CanvasSyncMetadata,
 } from "./canvas-persistence";
+import { hashCanvasPersistState } from "./canvas-content-hash";
+import { sanitizeAgentDirections } from "./agent-direction";
+import {
+  sanitizeDesignVariableStore,
+  type DesignVariableStore,
+} from "./design-variables";
+import {
+  enforceCanvasSketchByteBudget,
+  type SketchStroke,
+} from "./sketch-path";
+
+export { MAX_AGENT_DIRECTIONS } from "./agent-direction";
+export type { SketchStroke, SketchToolStyle } from "./sketch-path";
 
 // ─── Core Types ──────────────────────────────────────────────────────────────
 
@@ -70,12 +88,74 @@ export type MasterEditSession = {
   returnTo: MasterEditReturnTarget | null;
 };
 
+export type AgentDirectionKind = "direction" | "brainstorm";
+
+export type AgentDirectionStatus =
+  | "pending"
+  | "in_progress"
+  | "options_ready"
+  | "picked"
+  | "done"
+  | "dismissed";
+
+export type DirectionMessageRole = "user" | "agent" | "assistant";
+
+export type BrainstormOption = {
+  id: string;
+  label: string;
+  title: string;
+  summary: string;
+  tradeoffs?: string;
+  targetOutput?: "designnode" | "code-preview" | "both";
+  artifactItemId?: string | null;
+};
+
+export type DirectionArtifactRef = {
+  itemId: string;
+  kind: "artboard" | "frame" | "code" | "sketch" | "reference";
+  label: string;
+};
+
+export type DirectionMessage = {
+  id: string;
+  role: DirectionMessageRole;
+  authorLabel?: string | null;
+  text: string;
+  understanding?: string | null;
+  questions?: string[];
+  options?: BrainstormOption[];
+  artifacts?: DirectionArtifactRef[];
+  createdAt: string;
+};
+
+export type AgentDirection = {
+  id: string;
+  prompt: string;
+  status: AgentDirectionStatus;
+  createdAt: string;
+  updatedAt: string;
+  kind?: AgentDirectionKind;
+  targetItemId?: string | null;
+  targetNodeId?: string | null;
+  targetName?: string | null;
+  commentIds?: string[];
+  sketchItemIds?: string[];
+  referenceItemIds?: string[];
+  pickedOptionId?: string | null;
+  pickedOptionMessageId?: string | null;
+  messages?: DirectionMessage[];
+  agentNote?: string | null;
+  actorLabel?: string | null;
+};
+
 export type UnifiedCanvasState = {
   schemaVersion: 4;
   viewport: { pan: { x: number; y: number }; zoom: number };
   items: CanvasItem[];
   components: ComponentMaster[];  // NEW — Track 3
   activeBreakpoint: Breakpoint;
+  /** Active editor interaction state ("default" | "hover" | "active" | "focus"). Session-transient — NOT persisted. */
+  activeInteractionState?: EditorInteractionState;
   selection: {
     selectedItemIds: string[];
     activeItemId: string | null;
@@ -91,7 +171,13 @@ export type UnifiedCanvasState = {
     isGenerating: boolean;
     agentSteps: string[];
     generationResult: GenerationResult;
+    /** Live Build (1.9): top-level sections that have streamed in for the running generation. Transient — NOT persisted. */
+    liveSections?: DesignNode[];
   };
+  /** Queued designer instructions for connected MCP agents (synced via Convex). */
+  agentDirections?: AgentDirection[];
+  /** Project-scoped live design variables and theme modes (synced via Convex). */
+  variables?: DesignVariableStore;
   aiPreview: AIPreviewSession | null;
   masterEditSession: MasterEditSession | null;  // Track 3 — isolated master editing
   exportArtifact: ExportArtifact | null;
@@ -100,12 +186,14 @@ export type UnifiedCanvasState = {
   generatedTreeSnapshot?: Record<string, DesignNode>;
   /** Taste edits detected at generation boundary, pending user confirmation. Session-transient — NOT persisted. */
   pendingTasteEdits?: TasteEdit[];
+  /** Design actions queued for preference learning (1.6). Session-transient — NOT persisted. */
+  designSignals?: DesignSignal[];
   updatedAt: string;
 };
 
 export type BaseCanvasItem = {
   id: string;
-  kind: "reference" | "artboard" | "note" | "arrow" | "frame" | "text" | "code";
+  kind: "reference" | "artboard" | "note" | "arrow" | "frame" | "text" | "code" | "sketch";
   x: number;
   y: number;
   width: number;
@@ -125,6 +213,18 @@ export type ReferenceItem = BaseCanvasItem & {
   isStyleRef?: boolean;
   weight?: "primary" | "default" | "muted";
   compositionAnalysis?: CompositionAnalysis;  // cached composition data
+  /** Convex file-storage id when `imageUrl` is an uploaded asset (not a data URL). */
+  storageId?: string;
+  /** SHA-256 of the uploaded (downscaled) bytes. */
+  contentHash?: string;
+  /** Roles the designer assigned with role chips (1.8); win over annotation and inference. */
+  roles?: import("@/lib/design-memory/types").ReferenceRole[];
+  /** Lasso regions with their own role, normalized [x, y, w, h] image coordinates (1.8). */
+  regions?: import("@/lib/intent/reference-actions").ReferenceRegion[];
+  /** Compact measured + perceived facts from the last run, for the X-ray overlay (1.8). */
+  perception?: import("@/lib/intent/reference-actions").PerceptionSummary;
+  /** Semantic origin: inspiration image vs captured current screen context. */
+  referenceKind?: import("@/lib/canvas/reference-selection").ReferenceKind;
 };
 
 export type ArtboardItem = BaseCanvasItem & {
@@ -138,12 +238,33 @@ export type ArtboardItem = BaseCanvasItem & {
   screenRole?: string;
   /** Screen purpose summary from screen-set plan (Phase 6). */
   screenPurpose?: string;
+  /** Compact record of what generation produced — persisted so taste-edit detection survives reloads. */
+  generationBaseline?: GenerationBaseline;
+  /** Normalized route path this artboard was captured from (preserved when the designer renames `name`). */
+  captureSourceRoute?: string;
+  /** Deterministic hash of the last imported DesignNode tree so Re-sync never overwrites designer edits. */
+  captureSourceTreeHash?: string;
+};
+
+export type CommentReply = {
+  id: string;
+  author: string;
+  text: string;
+  createdAt: number;
 };
 
 export type NoteItem = BaseCanvasItem & {
   kind: "note";
   text: string;
   color: string;
+  /** "sticky" (default legacy yellow card) or "comment" (numbered canvas pin thread). */
+  variant?: "sticky" | "comment";
+  author?: string;
+  createdAt?: number;
+  resolved?: boolean;
+  replies?: CommentReply[];
+  targetItemId?: string;
+  targetNodeId?: string;
 };
 
 export type ArrowItem = BaseCanvasItem & {
@@ -171,12 +292,27 @@ export type TextItem = BaseCanvasItem & {
   hidden?: Partial<Record<Breakpoint, boolean>>;
 };
 
-/** Code/spec surface on the canvas. Sibling of notes — no DesignNode tree. */
+export type CodeViewMode = "code" | "preview";
+
+/** Code/spec or live preview surface on the canvas. Sibling of notes — no DesignNode tree. */
 export type CodeItem = BaseCanvasItem & {
   kind: "code";
   name: string;
   language: string;
   content: string;
+  viewMode?: CodeViewMode;
+  previewUrl?: string;
+};
+
+/** Freehand thinking/redline layer on canvas. Never enters DesignNode trees or exports. */
+export type SketchItem = BaseCanvasItem & {
+  kind: "sketch";
+  name: string;
+  strokes: SketchStroke[];
+  /** When set, x and y are stored relative to the target item's (x, y). */
+  targetItemId?: string | null;
+  label?: string;
+  visible?: boolean;
 };
 
 export type CanvasItem =
@@ -186,23 +322,82 @@ export type CanvasItem =
   | ArrowItem
   | FrameItem
   | TextItem
-  | CodeItem;
+  | CodeItem
+  | SketchItem;
 
+export function isSketchItem(item: CanvasItem): item is SketchItem {
+  return item.kind === "sketch";
+}
+
+export const CODE_ITEM_DEFAULT_X = 340;
+export const CODE_ITEM_DEFAULT_Y = 120;
 export const CODE_ITEM_DEFAULT_WIDTH = 480;
 export const CODE_ITEM_DEFAULT_HEIGHT = 280;
+export const CODE_PREVIEW_DEFAULT_WIDTH = 640;
+export const CODE_PREVIEW_DEFAULT_HEIGHT = 420;
 export const CODE_CONTENT_MAX_CHARS = 100_000;
 export const CODE_LANGUAGES = [
-  "typescript",
-  "javascript",
-  "tsx",
-  "css",
   "html",
+  "tsx",
+  "jsx",
+  "svg",
+  "css",
+  "javascript",
+  "typescript",
   "json",
   "markdown",
   "spec",
   "python",
   "plaintext",
 ] as const;
+
+const PREVIEWABLE_CODE_LANGUAGES = new Set([
+  "html",
+  "tsx",
+  "jsx",
+  "svg",
+  "javascript",
+  "typescript",
+  "css",
+]);
+
+const DEFAULT_PREVIEW_LANGUAGES = new Set(["html", "tsx", "jsx", "svg"]);
+
+export function isPreviewableCodeLanguage(language: string | undefined): boolean {
+  return PREVIEWABLE_CODE_LANGUAGES.has(normalizeCodeLanguage(language));
+}
+
+export function sanitizePreviewUrl(raw: string | undefined): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.username || parsed.password) return undefined;
+  if (parsed.protocol === "https:") {
+    return parsed.toString();
+  }
+  if (parsed.protocol === "http:") {
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") {
+      return parsed.toString();
+    }
+  }
+  return undefined;
+}
+
+export function defaultCodeViewMode(
+  language: string | undefined,
+  previewUrl?: string
+): CodeViewMode {
+  if (sanitizePreviewUrl(previewUrl)) return "preview";
+  if (DEFAULT_PREVIEW_LANGUAGES.has(normalizeCodeLanguage(language))) return "preview";
+  return "code";
+}
 
 export function normalizeCodeLanguage(raw: string | undefined): string {
   const value = (raw ?? "typescript").trim().toLowerCase().slice(0, 32);
@@ -231,6 +426,8 @@ export function createCodeItem(input: {
   name?: string;
   language?: string;
   content?: string;
+  viewMode?: CodeViewMode;
+  previewUrl?: string;
   existingItems?: CanvasItem[];
 }): CodeItem {
   const existing = input.existingItems ?? [];
@@ -238,18 +435,29 @@ export function createCodeItem(input: {
   const maxZ = existing.reduce((max, item) => Math.max(max, item.zIndex), 0);
   const last = codes[codes.length - 1];
   const name = input.name?.trim() || "Code";
+  const language = normalizeCodeLanguage(input.language);
+  const previewUrl = sanitizePreviewUrl(input.previewUrl);
+  const effectiveViewMode = input.viewMode ?? defaultCodeViewMode(language, previewUrl);
+  const defaultWidth =
+    effectiveViewMode === "preview" ? CODE_PREVIEW_DEFAULT_WIDTH : CODE_ITEM_DEFAULT_WIDTH;
+  const defaultHeight =
+    effectiveViewMode === "preview" ? CODE_PREVIEW_DEFAULT_HEIGHT : CODE_ITEM_DEFAULT_HEIGHT;
   return {
     id: input.id ?? uid("code"),
     kind: "code",
-    x: input.x ?? (last ? last.x + 32 : 80),
-    y: input.y ?? (last ? last.y + 32 : 80),
-    width: Math.max(120, input.width ?? CODE_ITEM_DEFAULT_WIDTH),
-    height: Math.max(80, input.height ?? CODE_ITEM_DEFAULT_HEIGHT),
+    x: input.x ?? (last ? last.x + 32 : CODE_ITEM_DEFAULT_X),
+    y: input.y ?? (last ? last.y + 32 : CODE_ITEM_DEFAULT_Y),
+    width: Math.max(120, input.width ?? defaultWidth),
+    height: Math.max(80, input.height ?? defaultHeight),
     zIndex: input.zIndex ?? maxZ + 1,
     locked: false,
     name,
-    language: normalizeCodeLanguage(input.language),
+    language,
     content: clampCodeContent(input.content),
+    ...(input.viewMode !== undefined || effectiveViewMode === "preview"
+      ? { viewMode: effectiveViewMode }
+      : {}),
+    ...(previewUrl ? { previewUrl } : {}),
   };
 }
 
@@ -261,7 +469,10 @@ export type PromptRun = {
   referenceItemIds: string[];
   siteId: string;
   label: string;
+  /** Artboard snapshots embedded when the resulting canvas fits the Convex size budget; preserved on load/save. */
   artboards?: PromptRunArtboard[];
+  /** What the run understood, so the Intent Card survives a reload. */
+  brief?: import("@/lib/intent/reference-actions").IntentCardBrief;
 };
 
 export type PromptRunArtboard = Pick<
@@ -296,6 +507,10 @@ export function getGenerationStage(agentSteps: string[]): GenerationStage {
   if (last === "Building artboards...") return "building";
   if (last === "Creating variations...") return "creating";
   if (last === "Composing layout...") return "composing";
+  // Engine run labels (lib/engine/client.ts STEP_LABELS).
+  if (last === "Generating design...") return "composing";
+  if (last === "Building sections..." || last === "Planning screens..." || last === "Building screens...") return "building";
+  if (last === "Checking the output..." || last === "Writing to canvas..." || last === "Merging with your latest edits...") return "building";
   // "Preparing generation...", "Analyzing references...", "Extracting design tokens...",
   // "Extracting taste profile...", "Using local design defaults..."
   return "analyzing";
@@ -341,6 +556,7 @@ const ARTBOARD_GAP = 80;
  * overlapping references when many or large references are present.
  */
 export function getArtboardStartX(items: CanvasItem[]): number {
+  const MIN_START_X = 1200; // minimum, even with no references
   const BUFFER = 120; // gap between reference cluster and first artboard
 
   let maxRefRight = 0;
@@ -351,7 +567,7 @@ export function getArtboardStartX(items: CanvasItem[]): number {
     }
   }
 
-  return Math.max(ARTBOARD_START_X, maxRefRight + BUFFER);
+  return Math.max(MIN_START_X, maxRefRight + BUFFER);
 }
 
 export function getEffectiveReferenceWeight(ref: ReferenceItem): "primary" | "default" | "muted" {
@@ -359,6 +575,18 @@ export function getEffectiveReferenceWeight(ref: ReferenceItem): "primary" | "de
   if (ref.compositionAnalysis?.referenceConfidence === "high") return "primary";
   if (ref.compositionAnalysis?.referenceConfidence === "low") return "muted";
   return "default";
+}
+
+/**
+ * The weight the reference card's cycle button stores: effective default → primary → muted →
+ * default. Clearing the weight falls back to the automatic one (referenceConfidence), so the
+ * step back to default stores an explicit "default" when the automatic weight is not default.
+ */
+export function nextCycledReferenceWeight(ref: ReferenceItem): ReferenceItem["weight"] {
+  const current = getEffectiveReferenceWeight(ref);
+  if (current === "default") return "primary";
+  if (current === "primary") return "muted";
+  return getEffectiveReferenceWeight({ ...ref, weight: undefined }) === "default" ? undefined : "default";
 }
 
 export function getMoodboardReferenceSize(
@@ -466,10 +694,11 @@ function artboardHeight(breakpoint: Breakpoint): number {
 export function createEmptyCanvas(): UnifiedCanvasState {
   return {
     schemaVersion: 4,
-    viewport: { pan: { x: 0, y: 0 }, zoom: 0.42 },
+    viewport: { pan: { x: 0, y: 0 }, zoom: 1 },
     items: [],
     components: [],
     activeBreakpoint: "desktop",
+    activeInteractionState: "default",
     selection: { selectedItemIds: [], activeItemId: null, selectedNodeId: null, selectedNodeIds: [] },
     prompt: {
       value: "",
@@ -486,6 +715,7 @@ export function createEmptyCanvas(): UnifiedCanvasState {
     variantPreview: null,
     generatedTreeSnapshot: undefined,
     pendingTasteEdits: undefined,
+    designSignals: undefined,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -533,6 +763,12 @@ function computeArtboardX(startX: number): Record<Breakpoint, number> {
     mobile: startX + BREAKPOINT_WIDTHS.desktop + ARTBOARD_GAP,
   };
 }
+
+/**
+ * Fixed artboard x-positions for V3 layout (used during migration when no
+ * dynamic reference context is available).
+ */
+const V3_ARTBOARD_X: Record<Breakpoint, number> = computeArtboardX(ARTBOARD_START_X);
 
 /**
  * Converts ComposeDocument artboards to ArtboardItems at V3 positions.
@@ -703,7 +939,13 @@ export function migrateToV3(projectId: string): UnifiedCanvasState {
       if (parsed && (parsed.schemaVersion === 3 || parsed.schemaVersion === 4) && Array.isArray(parsed.items)) {
         const migrated = parsed as UnifiedCanvasState;
         migrated.activeBreakpoint ??= "desktop";
-        return { ...migrated, schemaVersion: 4 };
+        const { variables, ...migratedWithoutVariables } = migrated;
+        const normalizedVariables = sanitizeDesignVariableStore(variables);
+        return {
+          ...migratedWithoutVariables,
+          ...(normalizedVariables ? { variables: normalizedVariables } : {}),
+          schemaVersion: 4,
+        };
       }
     }
   } catch {
@@ -789,13 +1031,13 @@ export function migrateToV3(projectId: string): UnifiedCanvasState {
     if (composeDoc) {
       state.viewport = {
         pan: composeDoc.pan || { x: 0, y: 0 },
-        zoom: composeDoc.zoom || 0.42,
+        zoom: composeDoc.zoom || 1,
       };
     } else {
-      state.viewport = { pan: { x: 0, y: 0 }, zoom: 0.42 };
+      state.viewport = { pan: { x: 0, y: 0 }, zoom: 1 };
     }
   } catch {
-    state.viewport = { pan: { x: 0, y: 0 }, zoom: 0.42 };
+    state.viewport = { pan: { x: 0, y: 0 }, zoom: 1 };
   }
 
   // Migrate prompt state
@@ -842,6 +1084,8 @@ export function migrateToV3(projectId: string): UnifiedCanvasState {
 
 // ─── Persistence ─────────────────────────────────────────────────────────────
 
+const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
+
 /**
  * Persist unified canvas state to localStorage (cache / offline draft).
  *
@@ -854,25 +1098,89 @@ export function migrateToV3(projectId: string): UnifiedCanvasState {
  * - Save exportArtifact.code only if already present
  * - Sync reference items back to legacy reference list for project cards/counts
  */
+function isInlineDataUrl(value: unknown): boolean {
+  return typeof value === "string" && /^data:/i.test(value.trim());
+}
+
+function normalizeLegacyReferenceSource(
+  source: ReferenceItem["source"],
+): StoredReference["source"] {
+  if (
+    source === "upload" ||
+    source === "arena" ||
+    source === "pinterest" ||
+    source === "url"
+  ) {
+    return source;
+  }
+  return "url";
+}
+
+function syncLegacyProjectReferencesIfChanged(
+  projectId: string,
+  items: UnifiedCanvasState["items"],
+): void {
+  const existingRefs = listProjectReferences(projectId);
+  const existingById = new Map(existingRefs.map((ref) => [ref.id, ref]));
+  const nextRefs: StoredReference[] = [];
+
+  for (const item of items) {
+    if (item.kind !== "reference") continue;
+    if (typeof item.imageUrl !== "string" || item.imageUrl.length === 0) continue;
+    // Never duplicate inline base64 data: URLs into the legacy references mirror;
+    // the canvas document itself holds them and home-client counts canvas items too.
+    if (isInlineDataUrl(item.imageUrl)) continue;
+    if (typeof item.id !== "string" || item.id.length === 0) continue;
+
+    const prev = existingById.get(item.id);
+    nextRefs.push({
+      id: item.id,
+      imageUrl: item.imageUrl,
+      source: normalizeLegacyReferenceSource(item.source),
+      sourceUrl: item.sourceUrl,
+      title: typeof item.title === "string" ? item.title : "Reference",
+      addedAt: prev?.addedAt ?? new Date().toISOString(),
+      projectId,
+    });
+  }
+
+  const changed =
+    existingRefs.length !== nextRefs.length ||
+    nextRefs.some((next, index) => {
+      const prev = existingRefs[index];
+      return (
+        !prev ||
+        prev.id !== next.id ||
+        prev.imageUrl !== next.imageUrl ||
+        prev.source !== next.source ||
+        (prev.sourceUrl ?? undefined) !== (next.sourceUrl ?? undefined) ||
+        prev.title !== next.title ||
+        prev.projectId !== next.projectId
+      );
+    });
+
+  if (changed) {
+    setProjectReferences(projectId, nextRefs);
+  }
+}
+
 export function saveUnifiedCanvas(
   projectId: string,
   state: UnifiedCanvasState,
   options?: { touchSyncMeta?: boolean },
 ): boolean {
   if (typeof window === "undefined") return false;
-  let complete = true;
 
   const toSave = stripCanvasForPersistence(state);
 
+  let savedPayload: UnifiedCanvasState | null = null;
   try {
     window.localStorage.setItem(
       `${CANVAS_V3_PREFIX}${projectId}`,
       JSON.stringify(toSave)
     );
+    savedPayload = toSave;
   } catch {
-    // A partial copy cannot be identified as the same document revision.
-    if (options?.touchSyncMeta === false) return false;
-    complete = false;
     // Quota exceeded — try without export artifact code
     try {
       const fallback = {
@@ -885,47 +1193,103 @@ export function saveUnifiedCanvas(
         `${CANVAS_V3_PREFIX}${projectId}`,
         JSON.stringify(fallback)
       );
+      savedPayload = fallback;
     } catch {
-      // Nothing more we can do
+      // Nothing more we can do; leave sync metadata untouched so stale cache
+      // is never stamped as newer than Convex.
     }
   }
 
-  // Sync reference items back to legacy storage so project cards/counts still work
+  if (!savedPayload) return false;
+
+  // Sync non-inline reference items back to legacy storage only when they actually change
   try {
-    const referenceItems = state.items.filter(
-      (item): item is ReferenceItem => item.kind === "reference"
-    );
-    const storedRefs: StoredReference[] = referenceItems.map((item) => ({
-      id: item.id,
-      imageUrl: item.imageUrl,
-      source: item.source || "url",
-      sourceUrl: item.sourceUrl,
-      title: item.title,
-      addedAt: new Date().toISOString(),
-      projectId,
-    }));
-    setProjectReferences(projectId, storedRefs);
+    syncLegacyProjectReferencesIfChanged(projectId, state.items);
   } catch {
     // Non-critical — legacy sync failure shouldn't block save
   }
 
-  if (complete && options?.touchSyncMeta !== false) {
-    touchLocalCanvasSyncMetadata(projectId);
+  if (options?.touchSyncMeta !== false) {
+    touchLocalCanvasSyncMetadata(projectId, hashCanvasPersistState(savedPayload));
   }
-  return complete;
+  return true;
 }
 
 /**
- * Load unified canvas state from localStorage.
- * Falls back to migrateToV3() if no V3 data exists or it's malformed.
+ * Remove the cached canvas body and sync metadata for `projectId` from localStorage.
+ * Used after a confirmed Convex save/adoption when localStorage cannot fit the
+ * authoritative canvas body, so a stale cached copy cannot remain and overwrite Convex.
  */
-export function loadUnifiedCanvas(projectId: string): UnifiedCanvasState {
-  if (typeof window === "undefined") return createEmptyCanvas();
+export function clearLocalCanvasCache(projectId: string): void {
+  if (typeof window === "undefined") return;
   try {
-    runAutoToHugMigration();
+    window.localStorage.removeItem(`${CANVAS_V3_PREFIX}${projectId}`);
   } catch {
-    // A read-only cache may reject the migration marker. Still try loading it.
+    // Non-critical cache cleanup failure.
   }
+  clearCanvasSyncMetadata(projectId);
+}
+
+/**
+ * Return the persist hash of the canvas body currently stored in localStorage
+ * for `projectId`, or `null` if no valid canvas body is cached.
+ */
+export function getSavedUnifiedCanvasHash(projectId: string): string | null {
+  const saved = loadSavedUnifiedCanvas(projectId);
+  return saved ? hashCanvasPersistState(saved) : null;
+}
+
+/**
+ * Persist `state` to localStorage and stamp `meta` ONLY when the matching canvas body
+ * (`expectedHash`) is actually stored in localStorage.
+ *
+ * When localStorage cannot store the matching body (e.g. `QuotaExceededError` or an
+ * export-artifact fallback mismatch), avoids stamping the new revision onto a stale
+ * cached body and (by default) clears the stale local cache + sync metadata so reload
+ * adopts the authoritative Convex document cleanly.
+ */
+export function syncLocalCanvasCache(
+  projectId: string,
+  state: UnifiedCanvasState,
+  meta: Omit<CanvasSyncMetadata, "contentHash">,
+  options?: { expectedHash?: string; clearOnFailure?: boolean },
+): boolean {
+  const expectedHash =
+    options?.expectedHash ?? hashCanvasPersistState(stripCanvasForPersistence(state));
+  let storedHash = getSavedUnifiedCanvasHash(projectId);
+
+  if (storedHash !== expectedHash) {
+    const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: false });
+    storedHash = saved ? getSavedUnifiedCanvasHash(projectId) : null;
+  }
+
+  if (storedHash !== expectedHash) {
+    if (options?.clearOnFailure !== false) {
+      clearLocalCanvasCache(projectId);
+    }
+    return false;
+  }
+
+  const metaSaved = saveCanvasSyncMetadata(
+    projectId,
+    {
+      ...meta,
+      contentHash: expectedHash,
+    },
+    { allowSessionFallback: meta.source === "local" && options?.clearOnFailure === false },
+  );
+  if (!metaSaved) {
+    if (options?.clearOnFailure !== false) {
+      clearLocalCanvasCache(projectId);
+    }
+    return false;
+  }
+  return true;
+}
+
+/** Read a saved canvas, including an intentionally empty one. */
+export function loadSavedUnifiedCanvas(projectId: string): UnifiedCanvasState | null {
+  if (typeof window === "undefined") return null;
 
   try {
     const raw = window.localStorage.getItem(`${CANVAS_V3_PREFIX}${projectId}`);
@@ -934,10 +1298,17 @@ export function loadUnifiedCanvas(projectId: string): UnifiedCanvasState {
       if (parsed && (parsed.schemaVersion === 3 || parsed.schemaVersion === 4) && Array.isArray(parsed.items)) {
         const loadedState = parsed as UnifiedCanvasState;
         loadedState.components ??= [];
+        const { agentDirections, variables, ...loadedWithoutDirections } = loadedState;
+        const normalizedDirections = sanitizeAgentDirections(agentDirections);
+        const normalizedVariables = sanitizeDesignVariableStore(variables);
+        const normalizedItems = enforceCanvasSketchByteBudget(loadedState.items);
         return {
-          ...loadedState,
+          ...loadedWithoutDirections,
+          items: normalizedItems,
           schemaVersion: 4,
           activeBreakpoint: loadedState.activeBreakpoint ?? "desktop",
+          ...(normalizedDirections ? { agentDirections: normalizedDirections } : {}),
+          ...(normalizedVariables ? { variables: normalizedVariables } : {}),
           selection: {
             ...loadedState.selection,
             selectedNodeIds: loadedState.selection.selectedNodeIds ?? [],
@@ -954,12 +1325,25 @@ export function loadUnifiedCanvas(projectId: string): UnifiedCanvasState {
           variantPreview: null,
           generatedTreeSnapshot: undefined,
           pendingTasteEdits: undefined,
+          designSignals: undefined,
         };
       }
     }
   } catch {
-    // Malformed data — fall through to migration
+    // Malformed data — let the caller fall back to migration or a fresh canvas.
   }
+  return null;
+}
+
+/**
+ * Load unified canvas state from localStorage.
+ * Falls back to migrateToV3() if no V3 data exists or it's malformed.
+ */
+export function loadUnifiedCanvas(projectId: string): UnifiedCanvasState {
+  runAutoToHugMigration();
+  if (typeof window === "undefined") return createEmptyCanvas();
+  const saved = loadSavedUnifiedCanvas(projectId);
+  if (saved) return saved;
 
   // No valid V3 state — run migration from legacy data
   try {

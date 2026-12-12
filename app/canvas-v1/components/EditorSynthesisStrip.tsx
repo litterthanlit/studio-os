@@ -43,7 +43,7 @@ function Step({
       </div>
       <span
         className={cn(
-          "w-full truncate text-center font-mono text-[8px] uppercase tracking-[0.08em]",
+          "w-full truncate text-center text-[8px]",
           active ? "text-[var(--text-primary)] font-medium" : "text-[var(--text-muted)]"
         )}
       >
@@ -100,7 +100,7 @@ export function EditorSynthesisStrip({ projectId, onRefineWithTaste }: EditorSyn
     <div className="shrink-0 border-b-[0.5px] border-[var(--border-subtle)] bg-[var(--card-bg)] px-2 py-2.5">
       <div className="mb-2 flex items-center gap-1.5 px-0.5">
         <Sparkles size={12} strokeWidth={1.5} className="shrink-0 text-[var(--accent)]" />
-        <span className="font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-[var(--section-label)]">
+        <span className="text-[12px] font-medium text-[var(--section-label)]">
           Taste loop
         </span>
       </div>
@@ -147,7 +147,7 @@ export function EditorSynthesisStrip({ projectId, onRefineWithTaste }: EditorSyn
           <button
             type="button"
             onClick={handleRefine}
-            className="shrink-0 rounded-[4px] border-[0.5px] border-[var(--accent)]/40 bg-[var(--accent)]/10 px-2 py-1 font-mono text-[8px] font-medium uppercase tracking-[0.06em] text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/18"
+            className="shrink-0 rounded-[4px] border-[0.5px] border-[var(--accent)]/40 bg-[var(--accent)]/10 px-2 py-1 text-[8px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/18"
           >
             Refine w/ taste
           </button>

@@ -1,0 +1,353 @@
+import type { ConvexReactClient } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import {
+  deleteProject as deleteLocalProject,
+  saveProject,
+  uniqueProjectSlug,
+  upsertProjectState,
+  type StoredProject,
+} from "@/lib/project-store";
+import {
+  createEmptyCanvas,
+  loadSavedUnifiedCanvas,
+  saveUnifiedCanvas,
+  type ArtboardItem,
+  type ReferenceItem,
+} from "@/lib/canvas/unified-canvas-state";
+import { markFitOnOpen } from "@/lib/canvas/fit-on-open";
+import type { DesignVariableStore } from "@/lib/canvas/design-variables";
+import { sanitizeConvexValue, serializeDtcgForConvex } from "@/lib/convex/sanitize-value";
+import { capExtractedCssVars } from "./analyze-repo";
+import { mergeIntoRemoteCanvas } from "./remote-canvas";
+import { withRepoBaseline } from "./repo-variables";
+import { MAX_MERGED_CANVAS_BYTES, utf8ByteLength } from "./setup-steps";
+import type { TasteProfile } from "@/types/taste-profile";
+import type { RepoAnalysisResult } from "./repo-types";
+
+const DEFAULT_PROJECT_COLOR = "#4B57DB";
+const HEX_COLOR = /^#[0-9a-f]{3,8}$/i;
+const MAX_SLUG_COLLISION_RETRIES = 25;
+
+function createAbortError(): Error {
+  const err = new Error("Project creation was aborted.");
+  err.name = "AbortError";
+  return err;
+}
+
+function isProjectSlugExistsError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const data = (err as { data?: unknown }).data;
+  if (data && typeof data === "object" && (data as { code?: unknown }).code === "PROJECT_SLUG_EXISTS") {
+    return true;
+  }
+  if (err instanceof Error && err.message.includes("PROJECT_SLUG_EXISTS")) {
+    return true;
+  }
+  return false;
+}
+
+function isUnsupportedFailIfExistsError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = err instanceof Error ? err.name : String((err as { name?: unknown }).name ?? "");
+  const msg = err instanceof Error ? err.message : String((err as { message?: unknown }).message ?? "");
+  if (!msg.includes("failIfExists")) return false;
+  return (
+    /ArgumentValidationError/i.test(name) ||
+    /ArgumentValidationError|extra field|not in the validator|unexpected field/i.test(msg)
+  );
+}
+
+function nextCandidateSlug(name: string, baseSlug: string, attempt: number, takenSlugs: Set<string>): string {
+  if (attempt < 20) {
+    return uniqueProjectSlug(name, takenSlugs);
+  }
+  const rand = Math.random().toString(36).slice(2, 8);
+  const base = baseSlug.slice(0, 70).replace(/-+$/g, "") || "project";
+  return `${base}-${rand}`;
+}
+
+/**
+ * Creates a project from a repo analysis: the project row (Convex when a client is
+ * given, else local only), the repo bootstrap, and a starter canvas carrying the
+ * repo's variables plus any references. Does not navigate.
+ *
+ * `references` may be a function: it runs once the Convex project exists (its id, or null when
+ * local only), so captured pages can be uploaded to that project's storage before the canvas is saved.
+ */
+export async function createProjectFromAnalysis(
+  analysis: RepoAnalysisResult,
+  opts: {
+    name?: string;
+    references?: ReferenceItem[] | ((convexProjectId: Id<"projects"> | null) => Promise<ReferenceItem[]>);
+    artboards?: ArtboardItem[];
+    capturedItems?: (convexProjectId: Id<"projects"> | null) => Promise<{ references: ReferenceItem[]; artboards: ArtboardItem[] }>;
+    convex?: ConvexReactClient | null;
+    signal?: AbortSignal;
+    treeTruncated?: boolean;
+    warnings?: string[];
+  } = {},
+): Promise<{ projectId: string }> {
+  const { signal } = opts;
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
+  const name = opts.name?.trim() || analysis.suggestedName?.trim() || "Untitled Project";
+  const accent = analysis.designTokens?.colors?.accent;
+  const takenSlugs = new Set<string>();
+  let id = uniqueProjectSlug(name, takenSlugs);
+  const project: StoredProject = {
+    id,
+    name,
+    brief: (analysis.suggestedBrief ?? "").trim(),
+    color: accent && HEX_COLOR.test(accent) ? accent : DEFAULT_PROJECT_COLOR,
+    createdAt: new Date().toISOString(),
+    linkedRepo: analysis.linkedRepo,
+    linkedRepoKey: analysis.linkedRepo.repoKey,
+  };
+
+  const convex = opts.convex ?? null;
+  let convexProjectId: Id<"projects"> | null = null;
+  let createdConvexProject = false;
+  let localProjectSaved = false;
+
+  const cleanupAbortedProject = async () => {
+    if (convex && convexProjectId && createdConvexProject) {
+      try {
+        await convex.mutation(api.projects.deleteProject, { projectId: convexProjectId });
+      } catch {
+        // Best-effort cleanup of an aborted ghost project.
+      }
+      convexProjectId = null;
+      createdConvexProject = false;
+    }
+    if (localProjectSaved) {
+      try {
+        deleteLocalProject(id);
+      } catch {
+        // Best-effort cleanup of local storage entry.
+      }
+      localProjectSaved = false;
+    }
+  };
+
+  const throwIfAborted = async () => {
+    if (!signal?.aborted) return;
+    await cleanupAbortedProject();
+    throw createAbortError();
+  };
+
+  try {
+    if (convex) {
+      await convex.mutation(api.users.storeCurrent, {});
+      await throwIfAborted();
+      const baseSlug = id;
+      let candidateSlug = id;
+      let useLegacySlugLookup = false;
+      for (let attempt = 0; attempt < MAX_SLUG_COLLISION_RETRIES; attempt += 1) {
+        await throwIfAborted();
+        if (useLegacySlugLookup) {
+          const existing = await convex.query(api.projects.getBySlug, { slug: candidateSlug });
+          await throwIfAborted();
+          if (existing) {
+            if (attempt + 1 >= MAX_SLUG_COLLISION_RETRIES) {
+              throw new Error("Could not allocate a unique project slug.");
+            }
+            takenSlugs.add(candidateSlug);
+            candidateSlug = nextCandidateSlug(name, baseSlug, attempt, takenSlugs);
+            continue;
+          }
+          convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
+            slug: candidateSlug,
+            name: project.name,
+            brief: project.brief || undefined,
+            color: project.color,
+            linkedRepo: analysis.linkedRepo,
+            linkedRepoKey: analysis.linkedRepo.repoKey,
+          });
+          id = candidateSlug;
+          project.id = candidateSlug;
+          // Legacy pre-deploy fallback lacks atomic failIfExists, so never delete on abort
+          // in case another tab won the slug between getBySlug and upsertBySlug.
+          createdConvexProject = false;
+          break;
+        }
+        try {
+          convexProjectId = await convex.mutation(api.projects.upsertBySlug, {
+            slug: candidateSlug,
+            name: project.name,
+            brief: project.brief || undefined,
+            color: project.color,
+            linkedRepo: analysis.linkedRepo,
+            linkedRepoKey: analysis.linkedRepo.repoKey,
+            failIfExists: true,
+          });
+          id = candidateSlug;
+          project.id = candidateSlug;
+          createdConvexProject = true;
+          break;
+        } catch (err) {
+          if (isUnsupportedFailIfExistsError(err)) {
+            useLegacySlugLookup = true;
+            attempt -= 1;
+            continue;
+          }
+          if (!isProjectSlugExistsError(err) || attempt + 1 >= MAX_SLUG_COLLISION_RETRIES) {
+            throw err;
+          }
+          await throwIfAborted();
+          takenSlugs.add(candidateSlug);
+          candidateSlug = nextCandidateSlug(name, baseSlug, attempt, takenSlugs);
+        }
+      }
+      await throwIfAborted();
+      if (!convexProjectId) {
+        throw new Error("Could not allocate a unique project slug.");
+      }
+      await saveRepoBootstrap(convex, convexProjectId, analysis, analysis.variableStore, {
+        treeTruncated: opts.treeTruncated,
+        warnings: opts.warnings,
+      });
+      await throwIfAborted();
+      saveProject({ ...project, convexProjectId });
+      localProjectSaved = true;
+    } else {
+      await throwIfAborted();
+      saveProject(project);
+      localProjectSaved = true;
+    }
+
+    await throwIfAborted();
+
+    const { colors } = analysis.designTokens;
+    upsertProjectState(id, {
+      palette: Array.from(
+        new Set([colors.accent, colors.primary, colors.background, colors.surface].filter(Boolean)),
+      ),
+      canvas: {
+        designTokens: analysis.designTokens,
+        tasteProfile: analysis.tasteProfile as unknown as TasteProfile,
+      },
+    });
+
+    if (!loadSavedUnifiedCanvas(id)) {
+      await throwIfAborted();
+      const resolved = opts.capturedItems
+        ? await opts.capturedItems(convexProjectId)
+        : {
+            references:
+              typeof opts.references === "function" ? await opts.references(convexProjectId) : (opts.references ?? []),
+            artboards: opts.artboards ?? [],
+          };
+      await throwIfAborted();
+      const { references, artboards } = resolved;
+      const addedItems = [...references, ...artboards];
+      const canvas = createEmptyCanvas();
+      // Each token remembers what the repo said, so a later Re-sync can tell the designer's edits apart.
+      const variables = withRepoBaseline(analysis.variableStore);
+      canvas.variables = variables;
+      const baseItems = canvas.items;
+      canvas.items = [...baseItems, ...addedItems];
+      saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+      let kept = addedItems;
+      if (!loadSavedUnifiedCanvas(id) && addedItems.length > 0) {
+        // Over the localStorage quota (local-only captures are data URLs): drop inline capture
+        // images first so editable artboards and variables still land, then drop artboards only if
+        // still over quota. Only here; saveUnifiedCanvas itself never drops content.
+        const withoutInlineData = [...references.filter((ref) => !ref.imageUrl.startsWith("data:")), ...artboards];
+        kept = withoutInlineData;
+        canvas.items = [...baseItems, ...kept];
+        saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+        if (!loadSavedUnifiedCanvas(id) && artboards.length > 0) {
+          kept = references.filter((ref) => !ref.imageUrl.startsWith("data:"));
+          canvas.items = [...baseItems, ...kept];
+          saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+        }
+      }
+      let fit = kept.length > 0 && loadSavedUnifiedCanvas(id) !== null;
+      if (convex && convexProjectId) {
+        await throwIfAborted();
+        // Signed in, the Convex document is the canvas: the bootstrap seeded it without captures,
+        // and the editor adopts it on open. Put the captures, artboards and token baseline there too.
+        try {
+          await mergeIntoRemoteCanvas(convex, convexProjectId, (remote) => {
+            const have = new Set(remote.items.map((item) => item.id));
+            const mergedItems = [...remote.items, ...references.filter((item) => !have.has(item.id))];
+            for (const ab of artboards) {
+              if (have.has(ab.id)) continue;
+              const trial = [...mergedItems, ab];
+              if (utf8ByteLength(JSON.stringify({ ...remote, items: trial, variables })) <= MAX_MERGED_CANVAS_BYTES) {
+                mergedItems.push(ab);
+              }
+            }
+            return { ...remote, items: mergedItems, variables };
+          });
+          fit = addedItems.length > 0;
+        } catch (error) {
+          if (!signal?.aborted) {
+            console.warn("[onboarding] could not add the captures to the canvas document:", error);
+          }
+        }
+        await throwIfAborted();
+      }
+      // First open frames the references and artboards (zoom at most 1) instead of the default viewport.
+      if (fit) markFitOnOpen(id);
+    }
+
+    await throwIfAborted();
+  } catch (err) {
+    if (signal?.aborted) {
+      await cleanupAbortedProject();
+      throw createAbortError();
+    }
+    throw err;
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("projects-updated"));
+  }
+  return { projectId: id };
+}
+
+/**
+ * Stores the analysis on the Convex project: the repo link, a fresh repo snapshot, the default token
+ * set and the derived taste layer (and a starter canvas when there is none). Onboarding and Re-sync
+ * both save through this. Onboarding then adds its captures to that canvas (`mergeIntoRemoteCanvas`).
+ */
+export async function saveRepoBootstrap(
+  convex: ConvexReactClient,
+  convexProjectId: Id<"projects">,
+  analysis: RepoAnalysisResult,
+  /** Re-sync sends the merged canvas variables, so design memory shows the designer's edits. */
+  variableStore: DesignVariableStore = analysis.variableStore,
+  meta?: {
+    treeTruncated?: boolean;
+    warnings?: string[];
+  },
+): Promise<void> {
+  const cleanWarnings = (meta?.warnings ?? []).filter((w) => w.trim().length > 0);
+  await convex.mutation(api.githubRepos.saveProjectRepoBootstrap, {
+    projectId: convexProjectId,
+    linkedRepo: analysis.linkedRepo,
+    analysis: {
+      analyzerVersion: analysis.analyzerVersion,
+      ref: analysis.linkedRepo.lastSyncedRef || "upload",
+      framework: analysis.framework,
+      tailwindVersion: analysis.tailwindVersion,
+      fonts: analysis.fonts,
+      routes: analysis.routes,
+      components: analysis.components,
+      extractedCssVars: capExtractedCssVars(sanitizeConvexValue(analysis.extractedCssVars)),
+      designTokens: sanitizeConvexValue(analysis.designTokens),
+      variableStore: sanitizeConvexValue(variableStore),
+      dtcg: serializeDtcgForConvex(analysis.dtcg) ?? "{}",
+      tasteProfile: sanitizeConvexValue(analysis.tasteProfile),
+      summary: sanitizeConvexValue({
+        uiLibraries: analysis.uiLibraries,
+        stats: analysis.stats,
+        ...(meta?.treeTruncated ? { treeTruncated: true } : {}),
+        ...(cleanWarnings.length > 0 ? { warnings: cleanWarnings } : {}),
+      }),
+    },
+  });
+}

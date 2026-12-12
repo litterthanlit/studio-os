@@ -109,21 +109,30 @@ export function ContextMenu({
   }, [onDismiss]);
 
   const rowClass =
-    "px-3 py-2 text-[12px] text-[#1A1A1A] hover:bg-[#F5F5F0] cursor-pointer flex items-center gap-2 w-full text-left transition-colors";
-  const shortcutClass = "ml-auto text-[11px] text-[#A0A0A0]";
-  const iconProps = { size: 14, className: "text-[#A0A0A0]", strokeWidth: 1.5 };
+    "flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50";
+  const shortcutClass = "ml-auto font-mono text-[10px] text-[var(--text-muted)]";
+  const iconProps = { size: 13, className: "shrink-0 text-[var(--text-muted)]", strokeWidth: 1.5 };
 
   const runAction = (action: () => void) => () => {
     action();
     onDismiss();
   };
 
+  const portalTarget =
+    typeof document !== "undefined"
+      ? (document.querySelector(".editor-shell") ?? document.body)
+      : null;
+
+  if (!portalTarget) return null;
+
   return ReactDOM.createPortal(
     <motion.div
       ref={menuRef}
-      initial={{ opacity: 0, scale: 0.95, y: -4 }}
+      role="menu"
+      data-studio-context-menu-open="true"
+      initial={{ opacity: 0, scale: 0.96, y: -3 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.95, y: -4 }}
+      exit={{ opacity: 0, scale: 0.96, y: -3 }}
       transition={{ duration: 0.1 }}
       style={{
         position: "fixed",
@@ -131,29 +140,39 @@ export function ContextMenu({
         top: clampedPosition.y,
         zIndex: 50,
       }}
-      className="min-w-[180px] max-w-[240px] rounded-[4px] border border-[#E5E5E0] bg-white shadow-md py-1"
+      className="min-w-[192px] max-w-[240px] editor-menu p-1"
     >
       {textNode ? (
-        <button type="button" className={rowClass} onClick={runAction(onEditText ?? (() => {}))}>
+        <button
+          type="button"
+          role="menuitem"
+          className={rowClass}
+          onClick={runAction(onEditText ?? (() => {}))}
+        >
           <Type {...iconProps} />
           Edit Text
           <span className={shortcutClass}>Enter</span>
         </button>
       ) : mediaNode ? (
-        <button type="button" className={rowClass} onClick={runAction(onReplaceImage ?? (() => {}))}>
+        <button
+          type="button"
+          role="menuitem"
+          className={rowClass}
+          onClick={runAction(onReplaceImage ?? (() => {}))}
+        >
           <ImageUp {...iconProps} />
           Replace Image
         </button>
       ) : null}
 
-      <button type="button" className={rowClass} onClick={runAction(onEditWithAI)}>
+      <button type="button" role="menuitem" className={rowClass} onClick={runAction(onEditWithAI)}>
         <Sparkles {...iconProps} />
         Edit With AI
       </button>
 
-      <div className="my-1 border-t border-[#E5E5E0]" />
+      <div role="separator" className="my-1 h-px bg-[var(--border-subtle)]" />
 
-      <button type="button" className={rowClass} onClick={runAction(onDuplicate)}>
+      <button type="button" role="menuitem" className={rowClass} onClick={runAction(onDuplicate)}>
         <Copy {...iconProps} />
         Duplicate
         <span className={shortcutClass}>⌘D</span>
@@ -162,47 +181,48 @@ export function ContextMenu({
       {!textNode && !mediaNode ? (
         <>
           {!isFirstSection && onMoveUp ? (
-            <button type="button" className={rowClass} onClick={runAction(onMoveUp)}>
+            <button type="button" role="menuitem" className={rowClass} onClick={runAction(onMoveUp)}>
               <ChevronUp {...iconProps} />
               Move Up
               <span className={shortcutClass}>⌘[</span>
             </button>
           ) : null}
           {!isLastSection && onMoveDown ? (
-            <button type="button" className={rowClass} onClick={runAction(onMoveDown)}>
+            <button type="button" role="menuitem" className={rowClass} onClick={runAction(onMoveDown)}>
               <ChevronDown {...iconProps} />
               Move Down
               <span className={shortcutClass}>⌘]</span>
             </button>
           ) : null}
-          <div className="my-1 border-t border-[#E5E5E0]" />
+          <div role="separator" className="my-1 h-px bg-[var(--border-subtle)]" />
         </>
       ) : null}
 
-      <button type="button" className={rowClass} onClick={runAction(onCopyStyle)}>
+      <button type="button" role="menuitem" className={rowClass} onClick={runAction(onCopyStyle)}>
         <Clipboard {...iconProps} />
         Copy Style
         <span className={shortcutClass}>⌥⌘C</span>
       </button>
 
-      <button type="button" className={rowClass} onClick={runAction(onPasteStyle)}>
+      <button type="button" role="menuitem" className={rowClass} onClick={runAction(onPasteStyle)}>
         <ClipboardPaste {...iconProps} />
         Paste Style
         <span className={shortcutClass}>⌥⌘V</span>
       </button>
 
-      <div className="my-1 border-t border-[#E5E5E0]" />
+      <div role="separator" className="my-1 h-px bg-[var(--border-subtle)]" />
 
       <button
         type="button"
-        className="px-3 py-2 text-[12px] text-red-500 hover:bg-[#F5F5F0] hover:text-red-600 cursor-pointer flex items-center gap-2 w-full text-left transition-colors"
+        role="menuitem"
+        className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--destructive)] transition-colors hover:bg-[var(--destructive)]/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--destructive)]/40"
         onClick={runAction(onDelete)}
       >
-        <Trash2 size={14} strokeWidth={1.5} className="text-red-400" />
+        <Trash2 size={13} strokeWidth={1.5} className="shrink-0 text-[var(--destructive)]" />
         Delete
-        <span className="ml-auto text-[11px] text-[#A0A0A0]">⌫</span>
+        <span className="ml-auto font-mono text-[10px] text-[var(--destructive)]/70">⌫</span>
       </button>
     </motion.div>,
-    document.body
+    portalTarget
   );
 }

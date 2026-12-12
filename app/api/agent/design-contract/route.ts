@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolveDesignStateForOptionalProject } from "@/lib/agent/agent-design-state-route";
 import {
   buildDesignContract,
   formatDesignContractMarkdown,
@@ -8,6 +9,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { ProjectContext } from "@/types/agent-design-harness";
 import { authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 export async function POST(req: NextRequest) {
@@ -27,7 +29,12 @@ export async function POST(req: NextRequest) {
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
-    rateLimit: { namespace: "agent-design-contract", limit: 60, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-design-contract",
+      limit: 60,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(auth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 
@@ -41,7 +48,18 @@ export async function POST(req: NextRequest) {
     format = "both",
   } = guarded.body;
 
-  if (!projectId || !projectName || !canvasState) {
+  const design = await resolveDesignStateForOptionalProject(
+    req,
+    projectId,
+    { tasteProfile, designTokens },
+    auth,
+  );
+  if (!design.ok) {
+    return NextResponse.json({ error: design.error }, { status: design.status });
+  }
+  const resolvedProjectId = design.projectId ?? "";
+
+  if (!resolvedProjectId || !projectName || !canvasState) {
     return NextResponse.json(
       { error: "projectId, projectName, and canvasState are required" },
       { status: 400 },
@@ -49,11 +67,11 @@ export async function POST(req: NextRequest) {
   }
 
   const contract = buildDesignContract({
-    projectId,
+    projectId: resolvedProjectId,
     projectName,
     state: canvasState,
-    tasteProfile: tasteProfile ?? null,
-    designTokens: designTokens ?? null,
+    tasteProfile: design.tasteProfile,
+    designTokens: design.designTokens,
     projectContext: projectContext ?? null,
   });
 

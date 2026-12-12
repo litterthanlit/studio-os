@@ -1,0 +1,309 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "Checkout Page Root",
+ "style": {
+  "display": "flex",
+  "flexDirection": "column",
+  "width": "fill",
+  "height": "hug",
+  "background": "#F5F0E8",
+  "foreground": "#1C1410",
+  "muted": "#7A6A58",
+  "accent": "#C4622D"
+ },
+ "children": [
+  {
+   "id": "frame-nav",
+   "type": "frame",
+   "name": "Nav Bar",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 20,
+     "right": 48,
+     "bottom": 20,
+     "left": 48
+    },
+    "background": "#1C1410",
+    "foreground": "#F5F0E8"
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 16,
+      "right": 20,
+      "bottom": 16,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "text-logo",
+     "type": "text",
+     "name": "Logo",
+     "content": {
+      "text": "GROVE & GRIND"
+     },
+     "style": {
+      "fontFamily": "Georgia, serif",
+      "fontSize": 18,
+      "fontWeight": 700,
+      "letterSpacing": 0.14,
+      "foreground": "#F5F0E8"
+     }
+    },
+    {
+     "id": "text-nav-step",
+     "type": "text",
+     "name": "Step Indicator",
+     "content": {
+      "text": "Secure Checkout"
+     },
+     "style": {
+      "fontFamily": "system-ui, sans-serif",
+      "fontSize": 13,
+      "fontWeight": 400,
+      "letterSpacing": 0.06,
+      "foreground": "#A89880"
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-progress",
+   "type": "frame",
+   "name": "Progress Bar",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "center",
+    "gap": 0,
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 16,
+     "right": 48,
+     "bottom": 16,
+     "left": 48
+    },
+    "background": "#EDE7D9",
+    "borderColor": "#D9CFC0",
+    "borderWidth": 1
+   },
+   "responsiveOverrides": {
+    "mobile": {
+     "padding": {
+      "top": 12,
+      "right": 20,
+      "bottom": 12,
+      "left": 20
+     }
+    }
+   },
+   "children": [
+    {
+     "id": "frame-step1",
+     "type": "frame",
+     "name": "Step 1",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 8,
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "frame-step1-dot",
+       "type": "frame",
+       "name": "Step 1 Dot",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 12,
+        "background": "#C4622D",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-step1-num",
+         "type": "text",
+         "name": "Step 1 Number",
+         "content": {
+          "text": "✓"
+         },
+         "style": {
+          "fontFamily": "system-ui, sans-serif",
+          "fontSize": 11,
+          "fontWeight": 700,
+          "foreground": "#FFFFFF"
+         }
+        }
+       ]
+      },
+      {
+       "id": "text-step1-label",
+       "type": "text",
+       "name": "Step 1 Label",
+       "content": {
+        "text": "Cart"
+       },
+       "style": {
+        "fontFamily": "system-ui, sans-serif",
+        "fontSize": 13,
+        "fontWeight": 500,
+        "foreground": "#C4622D"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-step-line1",
+     "type": "frame",
+     "name": "Step Line 1",
+     "style": {
+      "width": 48,
+      "height": 1,
+      "background": "#C4622D"
+     }
+    },
+    {
+     "id": "frame-step2",
+     "type": "frame",
+     "name": "Step 2",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 8,
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "frame-step2-dot",
+       "type": "frame",
+       "name": "Step 2 Dot",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 12,
+        "background": "#C4622D",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-step2-num",
+         "type": "text",
+         "name": "Step 2 Number",
+         "content": {
+          "text": "2"
+         },
+         "style": {
+          "fontFamily": "system-ui, sans-serif",
+          "fontSize": 11,
+          "fontWeight": 700,
+          "foreground": "#FFFFFF"
+         }
+        }
+       ]
+      },
+      {
+       "id": "text-step2-label",
+       "type": "text",
+       "name": "Step 2 Label",
+       "content": {
+        "text": "Shipping"
+       },
+       "style": {
+        "fontFamily": "system-ui, sans-serif",
+        "fontSize": 13,
+        "fontWeight": 600,
+        "foreground": "#1C1410"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-step-line2",
+     "type": "frame",
+     "name": "Step Line 2",
+     "style": {
+      "width": 48,
+      "height": 1,
+      "background": "#C9BEA8"
+     }
+    },
+    {
+     "id": "frame-step3",
+     "type": "frame",
+     "name": "Step 3",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 8,
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "frame-step3-dot",
+       "type": "frame",
+       "name": "Step 3 Dot",
+       "style": {
+        "width": 24,
+        "height": 24,
+        "borderRadius": 12,
+        "background": "#D9CFC0",
+        "display": "flex",
+        "alignItems": "center",
+        "justifyContent": "center"
+       },
+       "children": [
+        {
+         "id": "text-step3-num",
+         "type": "text",
+         "name": "Step 3 Number",
+         "content": {
+          "text": "3"
+         },
+         "style": {
+          "fontFamily": "system-ui, sans-serif",
+          "fontSize": 11,
+          "fontWeight": 700,
+          "foreground": "#7A6A58"
+         }
+        }
+       ]
+      },
+      {
+       "id": "text-step3-label",
+       "type": "text",
+       "name": "Step 3 Label",
+       "content": {
+        "text": "Payment"
+       },
+       "style": {
+        "fontFamily": "system-ui, sans-serif",
+        "fontSize": 13,
+        "fontWeight": 400,
+        "foreground": "#7A6A58"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

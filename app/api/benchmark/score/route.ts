@@ -4,6 +4,7 @@ import { scoreDesignRealtimeFidelity } from "@/lib/canvas/design-taste-evaluator
 import type { PageNode } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import type { TasteProfile } from "@/types/taste-profile";
+import { guardBenchmarkRoute } from "@/lib/benchmark/route-gate";
 import { API_LIMITS, logSafe, readGuardedJson, warnSafe } from "@/lib/security/api-guard";
 
 /**
@@ -17,16 +18,20 @@ import { API_LIMITS, logSafe, readGuardedJson, warnSafe } from "@/lib/security/a
  * PageNode trees have `type: "page"` or other legacy types.
  *
  * Used by the benchmark harness to score RAW (no-taste) outputs
- * against the reference taste profile for comparison.
+ * against the reference taste profile for comparison. Admin-only and off unless
+ * STUDIO_OS_BENCHMARK_ROUTES=true, like the other benchmark routes (it spends a model call).
  */
 
-const DESIGN_NODE_TYPES = new Set(["frame", "text", "image", "button", "divider"]);
+const DESIGN_NODE_TYPES = new Set(["frame", "text", "image", "button", "divider", "icon", "input", "svg"]);
 
 function isDesignNode(tree: Record<string, unknown>): boolean {
   return typeof tree.type === "string" && DESIGN_NODE_TYPES.has(tree.type) && tree.type !== "page";
 }
 
 export async function POST(req: NextRequest) {
+  // Flag (404) and admin (401 / 403) before the body, the rate limiter or the model.
+  const gate = await guardBenchmarkRoute(req);
+  if (!gate.ok) return gate.response;
   try {
     const guarded = await readGuardedJson<{
       pageTree: Record<string, unknown>;

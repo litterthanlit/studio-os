@@ -62,51 +62,52 @@ export function SectionLibraryPanel({
       animate={{ x: 0 }}
       exit={{ x: -320 }}
       transition={{ type: "spring", stiffness: 400, damping: 30 }}
-      className="fixed left-0 top-0 bottom-0 w-80 bg-white border-r border-[#E5E5E0] z-40 flex flex-col"
+      className="fixed left-0 top-0 bottom-0 z-40 flex w-80 flex-col border-r border-[var(--border-subtle)] bg-[var(--topbar-bg)]"
+      style={{ boxShadow: "var(--float-shadow)" }}
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-4 pt-4 pb-2">
-        <span
-          className="text-[10px] uppercase tracking-[1px] text-[#A0A0A0]"
-          style={{ fontFamily: "'IBM Plex Mono', monospace" }}
-        >
+      <div className="flex shrink-0 items-center justify-between px-3.5 py-2.5">
+        <span className="text-[12px] text-[var(--text-muted)]">
           Add Section
         </span>
         <button
+          type="button"
           onClick={onClose}
-          className="text-[#A0A0A0] hover:text-[#1A1A1A] transition-colors"
+          aria-label="Close section library"
+          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
         >
-          <X size={14} strokeWidth={1.5} />
+          <X size={13} strokeWidth={1.5} />
         </button>
       </div>
 
       {/* Search */}
-      <div className="px-4 pb-3">
+      <div className="shrink-0 px-3.5 pt-2.5 pb-2.5">
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search sections..."
-          className="border border-[#E5E5E0] rounded-[2px] bg-white px-3 py-2 text-[13px] focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40 w-full outline-none"
+          className="h-7 w-full rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] px-2.5 text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[var(--accent)]"
           autoFocus
         />
       </div>
 
       {/* Template cards */}
-      <div className="flex-1 overflow-y-auto px-4 pb-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3.5 pb-4">
         <div className="flex flex-col gap-2">
           {filtered.map((template) => {
             const Icon = ICON_MAP[template.icon] ?? Layout;
             return (
               <button
                 key={template.id}
+                type="button"
                 onClick={() => handleInsert(template.id)}
-                className="border border-[#E5E5E0] rounded-[4px] p-3 hover:border-[#D1E4FC] cursor-pointer transition-colors flex items-start gap-2.5 w-full text-left"
+                className="flex w-full cursor-pointer items-start gap-2.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-2.5 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface-hover)]"
               >
-                <Icon size={16} strokeWidth={1.5} className="text-[#A0A0A0] mt-0.5 shrink-0" />
-                <div>
-                  <div className="text-[13px] font-medium text-[#1A1A1A]">{template.name}</div>
-                  <div className="text-[11px] text-[#A0A0A0] mt-0.5">{template.description}</div>
+                <Icon size={15} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[var(--text-muted)]" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12px] font-medium text-[var(--text-primary)]">{template.name}</div>
+                  <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">{template.description}</div>
                 </div>
               </button>
             );

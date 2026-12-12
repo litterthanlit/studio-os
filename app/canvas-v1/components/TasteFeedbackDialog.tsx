@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { createPortal } from "react-dom";
 import type { TasteEdit } from "@/lib/canvas/taste-edit-tracker";
 
 interface TasteFeedbackDialogProps {
@@ -11,115 +12,113 @@ interface TasteFeedbackDialogProps {
 }
 
 export function TasteFeedbackDialog({ edits, onApplyAll, onSkip, onDismiss }: TasteFeedbackDialogProps) {
-  return (
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  // Take focus so Escape reaches this dialog rather than the prompt textarea behind it.
+  // On close, hand focus back to whatever had it before the dialog opened.
+  React.useEffect(() => {
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    panelRef.current?.focus();
+    return () => {
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
+    };
+  }, []);
+
+  // Keep Tab inside the dialog: wrap from the last button to the first and back.
+  const trapTab = (e: React.KeyboardEvent) => {
+    if (e.key !== "Tab" || !panelRef.current) return;
+    const focusable = Array.from(
+      panelRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    );
+    if (focusable.length === 0) {
+      e.preventDefault();
+      return;
+    }
+    const first = focusable[0]!;
+    const last = focusable[focusable.length - 1]!;
+    const active = document.activeElement;
+    const inside = active instanceof Node && panelRef.current.contains(active);
+    if (e.shiftKey && (active === first || active === panelRef.current || !inside)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !inside)) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
+  // Portaled to .editor-shell (falling back to body): the Direction drawer has a transform
+  // and overflow-hidden, which would clip a position:fixed overlay, and .editor-shell
+  // provides semantic Light/Dark CSS variables.
+  if (typeof document === "undefined") return null;
+  const portalTarget = document.querySelector(".editor-shell") ?? document.body;
+  return createPortal(
     <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 99999,
-        background: "rgba(0,0,0,0.5)",
+      role="dialog"
+      aria-modal="true"
+      aria-label="Taste changes detected"
+      onKeyDown={(e) => {
+        if (e.key === "Tab") {
+          trapTab(e);
+          return;
+        }
+        if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+        // Handled here: React events bubble through the portal to the drawer, so mark it.
+        e.preventDefault();
+        e.stopPropagation();
+        onDismiss();
       }}
+      className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/50 p-4"
       onClick={onDismiss}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        style={{
-          background: "#1A1A1A",
-          border: "1px solid rgba(255,255,255,0.1)",
-          borderRadius: 8,
-          padding: 24,
-          maxWidth: 440,
-          width: "100%",
-          color: "#E5E5E0",
-        }}
+        className="w-full max-w-[440px] editor-dialog p-5 text-[var(--text-primary)] outline-none"
       >
-        <h3 style={{
-          fontSize: 14,
-          fontWeight: 600,
-          marginBottom: 4,
-          fontFamily: "var(--font-geist-sans)",
-          margin: "0 0 4px 0",
-        }}>
+        <h3 className="mb-1 text-[14px] font-semibold text-[var(--text-primary)]">
           Taste changes detected
         </h3>
-        <p style={{
-          fontSize: 12,
-          color: "#6B6B6B",
-          marginBottom: 16,
-          fontFamily: "var(--font-geist-sans)",
-          margin: "0 0 16px 0",
-        }}>
+        <p className="mb-4 text-[12px] leading-[1.45] text-[var(--text-secondary)]">
           Since your last generation, you made {edits.length} change{edits.length !== 1 ? "s" : ""} that differ from what was generated:
         </p>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 20 }}>
+        <div className="mb-5 flex flex-col gap-2">
           {edits.map((edit, i) => (
             <div
               key={i}
-              style={{
-                fontSize: 12,
-                fontFamily: "var(--font-geist-mono)",
-                color: "#A0A0A0",
-                padding: "6px 10px",
-                background: "rgba(255,255,255,0.04)",
-                borderRadius: 4,
-              }}
+              className="rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-secondary)]"
             >
               {edit.description}
             </div>
           ))}
         </div>
 
-        <p style={{
-          fontSize: 12,
-          color: "#6B6B6B",
-          marginBottom: 16,
-          fontFamily: "var(--font-geist-sans)",
-          margin: "0 0 16px 0",
-        }}>
+        <p className="mb-4 text-[12px] text-[var(--text-secondary)]">
           Apply to future generations?
         </p>
 
-        <div style={{ display: "flex", gap: 8 }}>
+        <div className="flex gap-2">
           <button
+            type="button"
             onClick={onApplyAll}
-            style={{
-              flex: 1,
-              padding: "8px 16px",
-              fontSize: 12,
-              fontFamily: "var(--font-geist-sans)",
-              fontWeight: 500,
-              background: "#4B57DB",
-              color: "#FFF",
-              border: "none",
-              borderRadius: 4,
-              cursor: "pointer",
-            }}
+            className="flex-1 cursor-pointer rounded-[4px] bg-[#4B57DB] px-4 py-2 text-[12px] font-medium text-white transition-colors hover:bg-[#3D49C7] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
           >
             Apply All
           </button>
           <button
+            type="button"
             onClick={onSkip}
-            style={{
-              flex: 1,
-              padding: "8px 16px",
-              fontSize: 12,
-              fontFamily: "var(--font-geist-sans)",
-              fontWeight: 500,
-              background: "transparent",
-              color: "#A0A0A0",
-              border: "1px solid rgba(255,255,255,0.1)",
-              borderRadius: 4,
-              cursor: "pointer",
-            }}
+            className="flex-1 cursor-pointer rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-4 py-2 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
           >
             Skip
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    portalTarget,
   );
 }

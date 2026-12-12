@@ -1,6 +1,30 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
+import {
+  MAX_AGENT_DIRECTION_LABEL_CHARS,
+  MAX_AGENT_DIRECTION_NOTE_CHARS,
+  MAX_AGENT_DIRECTION_PROMPT_CHARS,
+  MAX_BRAINSTORM_OPTIONS,
+  MAX_DIRECTION_ARTIFACTS,
+  MAX_DIRECTION_LINKED_IDS,
+  MAX_DIRECTION_QUESTION_CHARS,
+  MAX_DIRECTION_QUESTIONS,
+  MAX_DIRECTION_UNDERSTANDING_CHARS,
+  MAX_OPTION_SUMMARY_CHARS,
+  MAX_OPTION_TITLE_CHARS,
+} from "@/lib/canvas/agent-direction";
+import { authoringSubsetText } from "@/lib/import/authoring-subset";
+import { canonicalOriginFromRequest } from "@/lib/security/origin";
+import {
+  buildEmptyProjectsOpenCanvasResult,
+  buildOpenCanvasResult,
+  buildPresentVisualOptionsMcpResult,
+  registerStudioOsMcpAppTools,
+  STUDIO_CANVAS_OPEN_UI_META,
+  STUDIO_CANVAS_UI_META,
+  type OpenCanvasProjectSummary,
+} from "@/lib/agent/mcp-app-tools";
 
 export type McpToolExtra = {
   authInfo?: AuthInfo;
@@ -10,7 +34,29 @@ export type StudioOsMcpContext = {
   apiBase: string;
   headers: Record<string, string>;
   defaultProjectId?: string;
+  dispatch?: (
+    path: string,
+    init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
+  ) => Promise<Response>;
 };
+
+export const STUDIO_OS_MCP_INSTRUCTIONS = [
+  "Studio OS is a shared web-native design canvas for co-editing with the designer.",
+  "Follow this workflow:",
+  "1. Project discovery: omit projectId when your token is already bound to a project; otherwise call list_projects first. Call open_canvas at any time to open the interactive Studio OS canvas (or get a deep-linked canvasUrl with itemId/nodeId/directionId).",
+  "2. Read taste, constraints, and visual references first: call get_design_brief (or check_taste with targetsOnly: true) and, when the project has references, call get_references so you see the actual reference pixels, weights, roles, and designer annotations before designing. Also check get_directions (or pendingDirections in get_canvas / get_design_brief) for designer instructions and brainstorm threads queued from the canvas Direction (K) drawer, and call update_direction (in_progress -> options_ready / done with reply or agentNote and optional resolveComments: true) as you work.",
+  "3. Visual brainstorming: when brainstorming or exploring directions with the user, read taste & references first (get_design_brief, get_references, and get_render with sketchId for any freehand sketches), then call present_visual_options to place 2-4 taste-calibrated visual options side-by-side on the canvas. Immediately open (using an open / browser tool when available) and print the returned canvasUrl (&direction=...) so the designer can visually compare, pick, or sketch over.",
+  "4. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make surgical co-edits with patch_node (supports breakpoint: \"mobile\", null style clears, and hidden), insert_node, delete_node, move_node, or write_canvas.",
+  "5. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render (automatically overlays visible redline sketches on artboards, and accepts sketchId or region to inspect freehand sketches, redlined references, and spatial Eyes context) and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
+  "6. Linked repository components & source: when a project is linked to a GitHub repo, call get_repo_index (filterable by query/group, optional includeTree: true) and get_repo_file to inspect the exact components, worlds, routes, and CSS tokens at Studio OS's synced commit (lastSyncedRef) instead of guessing from a local working tree, then place them on the canvas with submit_design, import_html, or add_code_item.",
+  "7. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
+].join("\n");
+
+export const MCP_TOOL_COUNTS = {
+  total: 40,
+  modelFacing: 37,
+  appOnly: 3,
+} as const;
 
 type JsonRecord = Record<string, unknown>;
 
@@ -32,14 +78,17 @@ async function callStudioApi<T>(
   path: string,
   body: unknown,
 ): Promise<T> {
-  const response = await fetch(`${context.apiBase}${path}`, {
+  const init = {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       ...context.headers,
     },
     body: JSON.stringify(body),
-  });
+  };
+  const response = context.dispatch
+    ? await context.dispatch(path, init)
+    : await fetch(`${context.apiBase}${path}`, init);
   const data = (await response.json()) as T & { error?: string };
   if (!response.ok) {
     const message = typeof data?.error === "string" ? data.error : `HTTP ${response.status}`;
@@ -59,9 +108,77 @@ function resolveProjectId(
   return resolved;
 }
 
+function normalizeOpenCanvasProjects(raw: unknown): OpenCanvasProjectSummary[] {
+  if (!Array.isArray(raw)) return [];
+  const projects: OpenCanvasProjectSummary[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : null;
+    if (!id) continue;
+    const name =
+      typeof rec.name === "string" && rec.name.trim()
+        ? rec.name.trim()
+        : `Project ${id.slice(0, 8)}`;
+    const slug =
+      typeof rec.slug === "string" && rec.slug.trim() ? rec.slug.trim() : undefined;
+    const updatedAt =
+      typeof rec.updatedAt === "number" && Number.isFinite(rec.updatedAt)
+        ? rec.updatedAt
+        : undefined;
+    projects.push({
+      id,
+      name,
+      ...(slug ? { slug } : {}),
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+    });
+  }
+  return projects;
+}
+
+function pickMostRecentlyUpdatedProject(
+  projects: readonly OpenCanvasProjectSummary[],
+): OpenCanvasProjectSummary | null {
+  if (projects.length === 0) return null;
+  let best = projects[0]!;
+  let bestUpdatedAt =
+    typeof best.updatedAt === "number" ? best.updatedAt : Number.NEGATIVE_INFINITY;
+  for (let i = 1; i < projects.length; i += 1) {
+    const candidate = projects[i]!;
+    const candidateUpdatedAt =
+      typeof candidate.updatedAt === "number"
+        ? candidate.updatedAt
+        : Number.NEGATIVE_INFINITY;
+    if (candidateUpdatedAt > bestUpdatedAt) {
+      best = candidate;
+      bestUpdatedAt = candidateUpdatedAt;
+    }
+  }
+  return best;
+}
+
+async function fetchOpenCanvasProjectsBestEffort(
+  context: StudioOsMcpContext,
+): Promise<OpenCanvasProjectSummary[] | undefined> {
+  try {
+    const projectsResponse = await callStudioApi<JsonRecord>(
+      context,
+      "/api/agent/projects",
+      {},
+    );
+    if (!Array.isArray(projectsResponse.projects)) {
+      return undefined;
+    }
+    return normalizeOpenCanvasProjects(projectsResponse.projects);
+  } catch {
+    return undefined;
+  }
+}
+
 export function registerStudioOsMcpTools(
   server: McpServer,
   resolveContext: (extra: McpToolExtra) => StudioOsMcpContext,
+  options?: { resourceOrigin?: string },
 ) {
   const withContext = async <T>(
     extra: McpToolExtra,
@@ -78,17 +195,71 @@ export function registerStudioOsMcpTools(
   server.registerTool(
     "list_projects",
     {
-      description: "List Convex projects for the authenticated user.",
-      inputSchema: {},
+      description:
+        "List Convex projects for the authenticated user. Optionally pass repo (owner/repo or git remote URL) and rootPath to auto-match a linked project.",
+      inputSchema: {
+        repo: z
+          .string()
+          .optional()
+          .describe(
+            "Optional repository identifier (e.g. owner/repo or git remote URL) to match a linked Studio OS project.",
+          ),
+        rootPath: z
+          .string()
+          .optional()
+          .describe(
+            "Optional monorepo subfolder path (e.g. apps/web) to break ties when multiple projects link the same repo.",
+          ),
+      },
     },
-    async (_args, extra) => withContext(extra, (context) => callStudioApi(context, "/api/agent/projects", {})),
+    async (args, extra) =>
+      withContext(extra, async (context) => {
+        const payload: JsonRecord = {};
+        if (typeof args.repo === "string" && args.repo.trim()) {
+          payload.repo = args.repo.trim();
+        }
+        if (typeof args.rootPath === "string" && args.rootPath.trim()) {
+          payload.rootPath = args.rootPath.trim();
+        }
+        const res = await callStudioApi<{
+          projects?: Array<
+            JsonRecord & {
+              id?: string;
+              linkedRepo?: { fullName?: string } | null;
+            }
+          >;
+          matchedProjectId?: string | null;
+          matchedRepoKey?: string | null;
+          note?: string;
+        }>(context, "/api/agent/projects", payload);
+
+        const formattedProjects = Array.isArray(res.projects)
+          ? res.projects.map((p) => ({
+              ...p,
+              ...(p.linkedRepo?.fullName ? { linkedRepoName: p.linkedRepo.fullName } : {}),
+            }))
+          : [];
+
+        return {
+          projects: formattedProjects,
+          matchedProjectId: res.matchedProjectId ?? null,
+          matchedRepoKey: res.matchedRepoKey ?? null,
+          ...(res.matchedProjectId
+            ? {
+                matchedProject:
+                  formattedProjects.find((p) => p.id === res.matchedProjectId) ?? null,
+              }
+            : {}),
+          ...(res.note ? { note: res.note } : {}),
+        };
+      }),
   );
 
   server.registerTool(
     "get_canvas",
     {
       description:
-        "Load a project canvas. Returns a compact summary by default. Set includeState true for the full canvas JSON.",
+        "Load a project canvas. Returns a compact summary plus the project's stored taste profile and design tokens by default. Set includeState true for the full canvas JSON.",
       inputSchema: {
         projectId: z.string().optional(),
         includeState: z.boolean().optional(),
@@ -128,13 +299,39 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
+    "get_canvas_changes",
+    {
+      description:
+        "What changed on the canvas since a revision you were given by get_canvas, get_screen_design or the last get_canvas_changes call: a short list of CSS-level changes, each with the item name, the node's name path, its node id in square brackets, and the text it had. Use it after the designer edits, to make the same change in code without re-reading the whole design. After your own write, keep passing the revision from your last read (the answer then includes your own change): a write is applied on top of the latest canvas, so its revision can already contain designer edits you have not seen. If exact is false, the comparison started from an older stored state.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        sinceRevision: z.number().int().nonnegative(),
+        includeJson: z.boolean().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, async (context) => {
+        const result = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+          action: "changes",
+          projectId: resolveProjectId(context, args.projectId),
+          sinceRevision: args.sinceRevision,
+        });
+        if (args.includeJson) return result;
+        const { changes: _changes, ...rest } = result;
+        return rest;
+      }),
+  );
+
+  server.registerTool(
     "get_screen_design",
     {
-      description: "Get a screen artboard as DesignNode JSON, rendered HTML, or React + Tailwind TSX.",
+      description:
+        "Get a screen artboard as DesignNode JSON, rendered HTML, or React + Tailwind TSX. Set nodeIds true to get data-node-id on every element, so changes from get_canvas_changes can be matched to this code. The result carries the revision to pass as sinceRevision.",
       inputSchema: {
         projectId: z.string().optional(),
         artboardId: z.string(),
         format: z.enum(["designnode", "html", "tsx"]).optional(),
+        nodeIds: z.boolean().optional(),
       },
     },
     async (args, extra) =>
@@ -147,10 +344,66 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
+    "get_render",
+    {
+      description:
+        "Render an artboard, frame, sketch, or arbitrary canvas region as a PNG image so you can visually inspect your work and designer redlines. Automatically overlays visible redline sketches on artboards (set includeSketches: false to hide them). Pass sketchId or region to inspect freehand sketches, redlined references/previews, and spatial Eyes context (references, comments, taste summary). Omit artboardId/itemId/sketchId/region to render the first artboard on the canvas. Pass nodeId to crop to one section or element. Also returns a canvasUrl deep link the designer can open.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        artboardId: z.string().optional(),
+        itemId: z.string().optional(),
+        nodeId: z.string().optional(),
+        width: z.number().int().min(320).max(2560).optional(),
+        sketchId: z.string().optional(),
+        region: z
+          .object({
+            x: z.number(),
+            y: z.number(),
+            width: z.number(),
+            height: z.number(),
+          })
+          .optional(),
+        includeSketches: z.boolean().optional(),
+        includeEyesContext: z.boolean().optional(),
+      },
+      _meta: STUDIO_CANVAS_UI_META,
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const result = await callStudioApi<{
+          imageBase64: string;
+          mimeType?: string;
+          [key: string]: unknown;
+        }>(context, "/api/agent/render", {
+          projectId: resolveProjectId(context, args.projectId),
+          artboardId: args.artboardId,
+          itemId: args.itemId,
+          nodeId: args.nodeId,
+          width: args.width,
+          sketchId: args.sketchId,
+          region: args.region,
+          includeSketches: args.includeSketches,
+          includeEyesContext: args.includeEyesContext,
+        });
+        const { imageBase64, ...meta } = result;
+        return {
+          content: [
+            { type: "image" as const, data: imageBase64, mimeType: "image/png" as const },
+            { type: "text" as const, text: JSON.stringify(meta, null, 2) },
+          ],
+        };
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
+  );
+
+  server.registerTool(
     "generate_screen",
     {
       description:
-        "Generate a taste-calibrated screen from project context and write it to the canvas.",
+        "Generate a taste-calibrated screen from project context (stored taste profile, tokens and references) and write it to the canvas. Returns { runId, status: \"queued\" } immediately; poll get_run until status is complete or failed.",
       inputSchema: {
         projectId: z.string().optional(),
         prompt: z.string(),
@@ -158,12 +411,14 @@ export function registerStudioOsMcpTools(
         name: z.string().optional(),
         fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
       },
+      _meta: STUDIO_CANVAS_UI_META,
     },
     async (args, extra) =>
       withContext(extra, (context) =>
         callStudioApi(context, "/api/agent/generate-screen", {
           ...args,
           projectId: resolveProjectId(context, args.projectId),
+          async: true,
         }),
       ),
   );
@@ -172,32 +427,61 @@ export function registerStudioOsMcpTools(
     "generate_screen_set",
     {
       description:
-        "Plan and generate multiple app screens (settings, billing, etc.) with shared shell context.",
+        "Plan and generate multiple app screens (settings, billing, etc.) with shared shell context. Returns { runId, status: \"queued\" } immediately; poll get_run until status is complete, partial (missingScreenIds lists what did not land) or failed.",
       inputSchema: {
         projectId: z.string().optional(),
         prompt: z.string(),
         breakpoint: z.enum(["desktop", "mobile"]).optional(),
         fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
       },
+      _meta: STUDIO_CANVAS_UI_META,
     },
     async (args, extra) =>
       withContext(extra, (context) =>
         callStudioApi(context, "/api/agent/generate-screen-set", {
           ...args,
           projectId: resolveProjectId(context, args.projectId),
+          async: true,
         }),
       ),
+  );
+
+  server.registerTool(
+    "get_run",
+    {
+      description:
+        "Poll an async generation run from generate_screen / generate_screen_set. status: queued | running | complete | partial | failed. progress lists steps; result holds the artboard ids and summary when done.",
+      inputSchema: {
+        runId: z.string(),
+        projectId: z.string().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) => {
+        const scopedProjectId =
+          args.projectId?.trim() || context.defaultProjectId?.trim() || "";
+        const query = scopedProjectId
+          ? `?projectId=${encodeURIComponent(scopedProjectId)}`
+          : "";
+        return callStudioApi(
+          context,
+          `/api/agent/runs/${encodeURIComponent(args.runId)}${query}`,
+          scopedProjectId ? { projectId: scopedProjectId } : {},
+        );
+      }),
   );
 
   server.registerTool(
     "review_implementation",
     {
       description:
-        "Score an implementation screenshot against the project's stored references and canvas.",
+        "Review an implementation screenshot against the approved artboard: pixel and per-control diff at the screenshot's viewport, an independent judge on design intent, and a stale flag. Returns implementationReview.verdict (pass | fail), issues (missing-control, drift, intent, stale) and approvedHash; send approvedHash back as expectedArtboardHash on the next review. A failure during the review comes back as HTTP 200 with ok: false and an error message (the response streams keep-alive bytes first), so check ok, not the status code.",
       inputSchema: {
         projectId: z.string().optional(),
         artboardId: z.string(),
         screenshotDataUrl: z.string(),
+        viewportWidth: z.number().int().min(320).max(2560).optional(),
+        expectedArtboardHash: z.string().optional(),
         projectName: z.string().optional(),
         tasteProfile: z.record(z.string(), z.unknown()).optional(),
       },
@@ -215,11 +499,12 @@ export function registerStudioOsMcpTools(
     "write_canvas",
     {
       description:
-        "Apply validated canvas operations (patch_node, patch_code, add_code_item, move_item, set_selection, delete_item, rename_item, add_artboard, replace_artboard_tree, add_reference).",
+        "Apply validated canvas operations (patch_node, insert_node, delete_node, move_node, patch_code, add_code_item, move_item, set_selection, delete_item, rename_item, add_artboard, replace_artboard_tree, add_reference). Surgical-only writes omit the full canvas summary unless includeSummary is true.",
       inputSchema: {
         projectId: z.string().optional(),
         operations: z.array(z.record(z.string(), z.unknown())),
         expectedRevision: z.number().optional(),
+        includeSummary: z.boolean().optional(),
       },
     },
     async (args, extra) =>
@@ -229,6 +514,7 @@ export function registerStudioOsMcpTools(
           projectId: resolveProjectId(context, args.projectId),
           operations: args.operations,
           expectedRevision: args.expectedRevision,
+          includeSummary: args.includeSummary,
         }),
       ),
   );
@@ -236,14 +522,24 @@ export function registerStudioOsMcpTools(
   server.registerTool(
     "patch_node",
     {
-      description: "Merge style, text content, and/or name on one node inside an artboard, frame, or text item.",
+      description:
+        "Surgically update style, text/primitive content, visibility (hidden), and/or name on one DesignNode inside an artboard, frame, or text item. Set breakpoint to \"mobile\" to write node.responsiveOverrides.mobile without mutating desktop style (default \"desktop\"). Pass null for any style key (e.g. { maxWidth: null, gradient: null } or { padding: { top: null } }) to clear it: on \"desktop\", null deletes the key from node.style; on \"mobile\", null clears an inherited desktop property using Studio OS's breakpoint clear sentinel (or drops a mobile-only key). Pass unsetStyleKeys (e.g. [\"background\"]) to delete keys directly (on \"mobile\", reverting them to desktop). Pass hidden ({ desktop?: boolean, mobile?: boolean } or null) to toggle per-breakpoint visibility.",
       inputSchema: {
         projectId: z.string().optional(),
         itemId: z.string(),
         nodeId: z.string(),
+        breakpoint: z.enum(["desktop", "mobile"]).optional(),
         style: z.record(z.string(), z.unknown()).optional(),
+        unsetStyleKeys: z.array(z.string()).optional(),
         content: z.record(z.string(), z.unknown()).optional(),
         name: z.string().optional(),
+        hidden: z
+          .object({
+            desktop: z.boolean().optional(),
+            mobile: z.boolean().optional(),
+          })
+          .nullable()
+          .optional(),
       },
     },
     async (args, extra) =>
@@ -256,9 +552,101 @@ export function registerStudioOsMcpTools(
               type: "patch_node",
               itemId: args.itemId,
               nodeId: args.nodeId,
+              breakpoint: args.breakpoint,
               style: args.style,
+              unsetStyleKeys: args.unsetStyleKeys,
               content: args.content,
               name: args.name,
+              hidden: args.hidden,
+            },
+          ],
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "insert_node",
+    {
+      description:
+        "Insert a validated IR v7 DesignNode (or subtree) into parentId.children inside an artboard or frame at index (appends when index is omitted). Sanitizes styles, enforces tree depth limits, deduplicates colliding node ids against the existing tree, and returns { insertedNodeId, warnings, revision, canvasUrl }.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        itemId: z.string(),
+        parentId: z.string(),
+        index: z.number().int().nonnegative().optional(),
+        node: z.record(z.string(), z.unknown()),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "write",
+          projectId: resolveProjectId(context, args.projectId),
+          operations: [
+            {
+              type: "insert_node",
+              itemId: args.itemId,
+              parentId: args.parentId,
+              index: args.index,
+              node: args.node,
+            },
+          ],
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "delete_node",
+    {
+      description:
+        "Delete one non-root DesignNode (and its descendants) from an artboard or frame without resending the whole tree. Refuses to delete the root frame itself (use delete_item to remove an entire artboard or item).",
+      inputSchema: {
+        projectId: z.string().optional(),
+        itemId: z.string(),
+        nodeId: z.string(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "write",
+          projectId: resolveProjectId(context, args.projectId),
+          operations: [
+            {
+              type: "delete_node",
+              itemId: args.itemId,
+              nodeId: args.nodeId,
+            },
+          ],
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "move_node",
+    {
+      description:
+        "Move or reorder an existing non-root DesignNode to newParentId at index (appends when index is omitted). Refuses moving the root frame or moving a node into itself or its own descendant.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        itemId: z.string(),
+        nodeId: z.string(),
+        newParentId: z.string(),
+        index: z.number().int().nonnegative().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "write",
+          projectId: resolveProjectId(context, args.projectId),
+          operations: [
+            {
+              type: "move_node",
+              itemId: args.itemId,
+              nodeId: args.nodeId,
+              newParentId: args.newParentId,
+              index: args.index,
             },
           ],
         }),
@@ -287,29 +675,49 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
-    "select_on_canvas",
+    "get_selection",
     {
-      description: "Set the open editor selection (active item and node ids).",
+      description:
+        "Read what the designer currently has selected on the open canvas (active item, selected node ids, compact item/node context, tree path, and canvasUrl). Call this when the designer says 'this' or 'the selected element'. Returns selection: null when no live editor selection is active.",
       inputSchema: {
         projectId: z.string().optional(),
-        activeItemId: z.string().nullable().optional(),
-        selectedNodeId: z.string().nullable().optional(),
-        selectedNodeIds: z.array(z.string()).optional(),
       },
     },
     async (args, extra) =>
       withContext(extra, (context) =>
-        callStudioApi(context, "/api/agent/canvas", {
-          action: "write",
+        callStudioApi(context, "/api/agent/presence", {
+          action: "get_selection",
           projectId: resolveProjectId(context, args.projectId),
-          operations: [
-            {
-              type: "set_selection",
-              activeItemId: args.activeItemId,
-              selectedNodeId: args.selectedNodeId,
-              selectedNodeIds: args.selectedNodeIds,
-            },
-          ],
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "select_on_canvas",
+    {
+      description:
+        "Highlight an item or node(s) on the designer's open canvas via live presence (dashed #4B57DB outline + label). Pass null/empty ids to clear. Does not modify the canvas document or bump revision. Reports selection.persisted: true and returns a canvasUrl deep link.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        activeItemId: z.string().nullable().optional(),
+        selectedNodeId: z.string().nullable().optional(),
+        itemId: z.string().nullable().optional(),
+        nodeId: z.string().nullable().optional(),
+        selectedNodeIds: z.array(z.string()).optional(),
+        selectedItemIds: z.array(z.string()).optional(),
+        actorLabel: z.string().max(80).optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/presence", {
+          action: "select_on_canvas",
+          projectId: resolveProjectId(context, args.projectId),
+          activeItemId: args.activeItemId !== undefined ? args.activeItemId : args.itemId,
+          selectedNodeId: args.selectedNodeId !== undefined ? args.selectedNodeId : args.nodeId,
+          selectedNodeIds: args.selectedNodeIds,
+          selectedItemIds: args.selectedItemIds,
+          actorLabel: args.actorLabel,
         }),
       ),
   );
@@ -318,12 +726,14 @@ export function registerStudioOsMcpTools(
     "add_code_item",
     {
       description:
-        "Create a code/spec item on the canvas (no DesignNode tree). Persists on the same Convex document as other items.",
+        "Create a live sandboxed preview or code/spec item on the canvas (no DesignNode tree). Supports viewMode='preview' for animated HTML/CSS/JS, React/TSX (Framer Motion / motion / Lucide / Tailwind / GSAP / Three.js / ESM packages), SVG, or a live https:// / localhost previewUrl.",
       inputSchema: {
         projectId: z.string().optional(),
         name: z.string().optional(),
         language: z.string().optional(),
         content: z.string().optional(),
+        viewMode: z.enum(["preview", "code"]).optional(),
+        previewUrl: z.string().optional(),
         x: z.number().optional(),
         y: z.number().optional(),
         width: z.number().optional(),
@@ -341,6 +751,8 @@ export function registerStudioOsMcpTools(
               name: args.name,
               language: args.language,
               content: args.content,
+              viewMode: args.viewMode,
+              previewUrl: args.previewUrl,
               x: args.x,
               y: args.y,
               width: args.width,
@@ -354,13 +766,18 @@ export function registerStudioOsMcpTools(
   server.registerTool(
     "patch_code",
     {
-      description: "Update content, language, and/or label on a canvas code item.",
+      description:
+        "Update content, language, label, viewMode ('preview'|'code'), live previewUrl, or viewport width/height on a canvas code/preview item.",
       inputSchema: {
         projectId: z.string().optional(),
         itemId: z.string(),
         content: z.string().optional(),
         language: z.string().optional(),
         name: z.string().optional(),
+        viewMode: z.enum(["preview", "code"]).optional(),
+        previewUrl: z.string().nullable().optional(),
+        width: z.number().optional(),
+        height: z.number().optional(),
       },
     },
     async (args, extra) =>
@@ -375,6 +792,10 @@ export function registerStudioOsMcpTools(
               content: args.content,
               language: args.language,
               name: args.name,
+              viewMode: args.viewMode,
+              previewUrl: args.previewUrl,
+              width: args.width,
+              height: args.height,
             },
           ],
         }),
@@ -384,7 +805,8 @@ export function registerStudioOsMcpTools(
   server.registerTool(
     "get_code",
     {
-      description: "Read one code/spec canvas item (name, language, content) without loading the full canvas.",
+      description:
+        "Read one code/spec or live preview canvas item (name, language, content, viewMode, previewUrl, bounds) without loading the full canvas.",
       inputSchema: {
         projectId: z.string().optional(),
         itemId: z.string(),
@@ -444,13 +866,340 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
+    "import_html",
+    {
+      description:
+        "Turn a page you wrote into an editable Studio OS design. The page must follow the authoring rules (call with rulesOnly true to read them): one #root, flex or grid containers, gap and padding instead of margins, plain CSS, no scripts, svg, forms, tables or pseudo-elements. Desktop width only. Returns fidelity exact, with-losses, or a refusal. Every loss names the element and the rule that avoids it; a refusal also says where the result differs. Anything that moves layout when dropped gets the page refused, so remove it and call again until fidelity is exact. Set write true to add the result to the canvas as an artboard.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        html: z.string().optional(),
+        rootSelector: z.string().optional(),
+        artboardName: z.string().optional(),
+        write: z.boolean().optional(),
+        includeImage: z.boolean().optional(),
+        rulesOnly: z.boolean().optional(),
+      },
+    },
+    async (args, extra) => {
+      // The rules need no route call.
+      if (args.rulesOnly) return { content: [{ type: "text" as const, text: authoringSubsetText() }] };
+      return withContext(extra, async (context) => {
+        if (typeof args.html !== "string" || !args.html.trim()) {
+          throw new Error("html is required (or set rulesOnly true to read the authoring rules)");
+        }
+        const result = await callStudioApi<JsonRecord>(context, "/api/agent/import-html", {
+          projectId: resolveProjectId(context, args.projectId),
+          html: args.html,
+          rootSelector: args.rootSelector,
+          artboardName: args.artboardName,
+          write: args.write,
+          includeImage: args.includeImage,
+        });
+        // A written design is on the canvas: leave the tree out. The re-render only when asked for.
+        const { tree, ...rest } = result;
+        const answer: JsonRecord = args.write === true ? rest : { ...rest, ...(tree === undefined ? {} : { tree }) };
+        if (!args.includeImage && answer.check && typeof answer.check === "object") {
+          const { png: _png, ...check } = answer.check as JsonRecord;
+          answer.check = check;
+        }
+        return answer;
+      });
+    },
+  );
+
+  server.registerTool(
+    "check_taste",
+    {
+      description:
+        "Check a page or a canvas design against this project's taste profile. Send html (a static page with its CSS inline; scripts do not run) or artboardId. Returns a verdict (on-taste, close or off-taste), one plain reading for each of colours, fonts, section spacing and shape, the problems in order of how much of the page each affects, the elements involved, and a fix for each: CSS for a page (change the rule that sets the value), a patch_node style for a canvas design. Apply the fixes and call again with previousIssueIds to see which are resolved. Call with targetsOnly true to read the palette, fonts, section spacing and corner radius before you design. The same input always gives the same answer. There is no numeric grade.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        html: z.string().optional(),
+        artboardId: z.string().optional(),
+        rootSelector: z.string().optional(),
+        widths: z.array(z.number().int().min(320).max(2560)).min(1).max(4).optional(),
+        previousIssueIds: z.array(z.string()).optional(),
+        targetsOnly: z.boolean().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/check-taste", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "get_design_brief",
+    {
+      description:
+        "Read the stored design brief without running analysis. Check referenceAnalysis for the taste source, freshness and active image coverage. Includes taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference, artboard, and sketch summaries, linked repo summary (repoContext), and the IR v7 DesignNode authoring guide.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
+        appScreen: z.boolean().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/design-brief", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "get_repo_index",
+    {
+      description:
+        "List the project's linked GitHub repository component catalog (with inferred group/world tags), routes, fonts, extracted CSS token variables, and linkedRepo metadata (rootPath, lastSyncedRef). Supports filtering by query and group/world, and optional includeTree: true to search non-secret file paths directly at the synced commit on GitHub. Surfaces a clear warning if the linked repo has 0 indexed routes and 0 indexed components.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        query: z.string().optional(),
+        group: z.string().optional(),
+        limit: z.number().int().positive().max(200).optional(),
+        includeTree: z.boolean().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/repo-index", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "get_repo_file",
+    {
+      description:
+        "Read up to 8 safe, non-secret source, token, or config files from the project's linked GitHub repository at Studio OS's synced commit (lastSyncedRef, or an explicit ref). Use this after get_repo_index to inspect exact component implementations and CSS tokens before placing them on the canvas with submit_design, import_html, or add_code_item.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        path: z.string().optional(),
+        paths: z.array(z.string()).min(1).max(8).optional(),
+        ref: z.string().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/repo-file", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "submit_design",
+    {
+      description:
+        "Validate, sanitize, optionally resolve photo: media intents, and persist an agent-authored IR v7 DesignNode tree onto the canvas (creates a new artboard or replaces an existing artboardId). Returns { projectId, artboardId, revision, warnings, rebased, persisted, tasteCheck?, summary }.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        name: z.string().optional(),
+        breakpoint: z.enum(["desktop", "mobile"]).optional(),
+        tree: z.record(z.string(), z.unknown()),
+        artboardId: z.string().optional(),
+        resolveMedia: z.boolean().optional(),
+        runTasteCheck: z.boolean().optional(),
+        x: z.number().optional(),
+        y: z.number().optional(),
+        siteId: z.string().optional(),
+        screenRole: z.string().optional(),
+        screenPurpose: z.string().optional(),
+      },
+      _meta: STUDIO_CANVAS_UI_META,
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/submit-design", {
+          ...args,
+          projectId: resolveProjectId(context, args.projectId),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "get_references",
+    {
+      description:
+        "Visually inspect the project's moodboard reference images as native MCP image content (up to 4 non-muted references, primary first) with their labels, weights, roles, designer annotations, and optional X-ray lasso region crops. Call this alongside get_design_brief before designing so you see the actual reference pixels.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        referenceIds: z.array(z.string()).min(1).max(4).optional(),
+        includeMuted: z.boolean().optional(),
+        maxWidth: z.number().int().min(320).max(1280).optional(),
+        includeRegions: z.boolean().optional(),
+      },
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const result = await callStudioApi<{
+          projectId: string;
+          revision: number | null;
+          totalReferences: number;
+          returnedCount: number;
+          canvasUrl: string;
+          skipped: Array<{ id: string; reason: string }>;
+          references: Array<{
+            index: number;
+            id: string;
+            title: string | null;
+            weight: string;
+            referenceKind?: "inspiration" | "current-screen";
+            roles: string[];
+            annotation: string | null;
+            width: number;
+            height: number;
+            mimeType: string;
+            imageBase64: string;
+            label: string;
+            regionCount: number;
+            regionCrops: Array<{
+              regionIndex: number;
+              role: string;
+              bbox: [number, number, number, number];
+              width: number;
+              height: number;
+              mimeType: string;
+              imageBase64: string;
+              label: string;
+            }>;
+          }>;
+        }>(context, "/api/agent/references", {
+          projectId: resolveProjectId(context, args.projectId),
+          referenceIds: args.referenceIds,
+          includeMuted: args.includeMuted,
+          maxWidth: args.maxWidth,
+          includeRegions: args.includeRegions,
+        });
+
+        const metadata = {
+          projectId: result.projectId,
+          revision: result.revision,
+          totalReferences: result.totalReferences,
+          returnedCount: result.returnedCount,
+          skipped: result.skipped,
+          canvasUrl: result.canvasUrl,
+          references: result.references.map((ref) => ({
+            index: ref.index,
+            id: ref.id,
+            title: ref.title,
+            weight: ref.weight,
+            ...(ref.referenceKind ? { referenceKind: ref.referenceKind } : {}),
+            roles: ref.roles,
+            annotation: ref.annotation,
+            width: ref.width,
+            height: ref.height,
+            mimeType: ref.mimeType,
+            label: ref.label,
+            regionCount: ref.regionCount,
+            regions: ref.regionCrops.map((crop) => ({
+              regionIndex: crop.regionIndex,
+              role: crop.role,
+              bbox: crop.bbox,
+              width: crop.width,
+              height: crop.height,
+              mimeType: crop.mimeType,
+              label: crop.label,
+            })),
+          })),
+        };
+
+        const content: Array<
+          | { type: "text"; text: string }
+          | { type: "image"; data: string; mimeType: string }
+        > = [{ type: "text", text: JSON.stringify(metadata, null, 2) }];
+
+        for (const ref of result.references) {
+          content.push({ type: "text", text: ref.label });
+          content.push({
+            type: "image",
+            data: ref.imageBase64,
+            mimeType: ref.mimeType || "image/jpeg",
+          });
+          for (const crop of ref.regionCrops) {
+            content.push({ type: "text", text: crop.label });
+            content.push({
+              type: "image",
+              data: crop.imageBase64,
+              mimeType: crop.mimeType || "image/jpeg",
+            });
+          }
+        }
+
+        return { content };
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
+  );
+
+  server.registerTool(
+    "critique_design",
+    {
+      description:
+        "Render an artboard or frame and run deterministic layout, accessibility, and taste checks. Supply the design author's actual model or provider in authorModel (e.g. 'anthropic', 'openai', or 'google') to also request a visual critique from a different model family against project references and directives. Visual issues include mapped sectionIds and nodeIds. When authorModel is missing or unknown, only deterministic checks run.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        artboardId: z.string().optional(),
+        itemId: z.string().optional(),
+        prompt: z.string().optional(),
+        authorModel: z.string().describe("The design author's model or provider, such as openai/gpt-5. Required for a cross-family visual critique.").optional(),
+        width: z.number().int().min(320).max(2560).optional(),
+        fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
+        includeImage: z.boolean().optional(),
+      },
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const result = await callStudioApi<{
+          imageBase64?: string;
+          mimeType?: string;
+          [key: string]: unknown;
+        }>(context, "/api/agent/critique-design", {
+          projectId: resolveProjectId(context, args.projectId),
+          artboardId: args.artboardId,
+          itemId: args.itemId,
+          prompt: args.prompt,
+          authorModel: args.authorModel?.trim() || undefined,
+          width: args.width,
+          fidelityMode: args.fidelityMode,
+          includeImage: args.includeImage,
+        });
+
+        const { imageBase64, mimeType, ...meta } = result;
+        if (args.includeImage && typeof imageBase64 === "string" && imageBase64.length > 0) {
+          return {
+            content: [
+              { type: "image" as const, data: imageBase64, mimeType: mimeType || "image/png" },
+              { type: "text" as const, text: JSON.stringify(meta, null, 2) },
+            ],
+          };
+        }
+        return textResult(meta);
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
+  );
+
+  server.registerTool(
     "request_design",
     {
       description:
-        "Request a taste-calibrated V6 design generation (returns DesignNode variant trees).",
+        "Request a taste-calibrated V6 design generation (returns DesignNode variant trees). With a projectId, the project's stored taste profile and tokens are used when not passed.",
       inputSchema: {
+        projectId: z.string().optional(),
         prompt: z.string(),
-        tokens: z.record(z.string(), z.unknown()),
+        tokens: z.record(z.string(), z.unknown()).optional(),
         tasteProfile: z.record(z.string(), z.unknown()).optional(),
         referenceUrls: z.array(z.string()).optional(),
         siteType: z.string().optional(),
@@ -461,7 +1210,12 @@ export function registerStudioOsMcpTools(
       },
     },
     async (args, extra) =>
-      withContext(extra, (context) => callStudioApi(context, "/api/agent/request-design", args)),
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/request-design", {
+          ...args,
+          projectId: args.projectId?.trim() || context.defaultProjectId?.trim() || undefined,
+        }),
+      ),
   );
 
   server.registerTool(
@@ -473,7 +1227,7 @@ export function registerStudioOsMcpTools(
         projectId: z.string().optional(),
         projectName: z.string(),
         canvasState: z.record(z.string(), z.unknown()),
-        tasteProfile: z.record(z.string(), z.unknown()),
+        tasteProfile: z.record(z.string(), z.unknown()).optional(),
         screenId: z.string(),
         screenshotDataUrl: z.string(),
         referenceUrls: z.array(z.string()),
@@ -489,6 +1243,318 @@ export function registerStudioOsMcpTools(
         }),
       ),
   );
+
+  server.registerTool(
+    "get_directions",
+    {
+      description:
+        "Read designer instructions and visual brainstorm threads queued in the Studio OS Direction (K) drawer, including active selection target, linked sketches/references, multi-turn thread messages, picked options, and linked canvas comment threads. Defaults to open (pending, in_progress, options_ready, picked) directions.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        status: z
+          .enum(["open", "all", "pending", "in_progress", "options_ready", "picked", "done", "dismissed"])
+          .optional(),
+        kind: z.enum(["direction", "brainstorm"]).optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "get_directions",
+          projectId: resolveProjectId(context, args.projectId),
+          ...(args.status ? { status: args.status } : {}),
+          ...(args.kind ? { kind: args.kind } : {}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "update_direction",
+    {
+      description:
+        "Update the status (pending, in_progress, options_ready, picked, done, or dismissed), optional response note, and/or append a structured agent reply message on a queued designer direction or brainstorm thread from the Direction (K) drawer. Set resolveComments: true when marking done to also resolve linked pinned comments.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        directionId: z.string(),
+        status: z.enum(["pending", "in_progress", "options_ready", "picked", "done", "dismissed"]),
+        agentNote: z.string().trim().max(MAX_AGENT_DIRECTION_NOTE_CHARS).nullable().optional(),
+        actorLabel: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).nullable().optional(),
+        resolveComments: z.boolean().optional(),
+        reply: z
+          .object({
+            id: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).optional(),
+            text: z.string().trim().min(1).max(MAX_AGENT_DIRECTION_PROMPT_CHARS),
+            understanding: z.string().trim().max(MAX_DIRECTION_UNDERSTANDING_CHARS).nullable().optional(),
+            questions: z
+              .array(z.string().trim().min(1).max(MAX_DIRECTION_QUESTION_CHARS))
+              .max(MAX_DIRECTION_QUESTIONS)
+              .optional(),
+            artifacts: z
+              .array(
+                z.object({
+                  itemId: z.string().trim().min(1).max(MAX_AGENT_DIRECTION_LABEL_CHARS),
+                  kind: z.enum(["artboard", "frame", "code", "sketch", "reference"]),
+                  label: z.string().trim().min(1).max(MAX_AGENT_DIRECTION_LABEL_CHARS),
+                }),
+              )
+              .max(MAX_DIRECTION_ARTIFACTS)
+              .optional(),
+          })
+          .optional(),
+        expectedRevision: z.number().int().nonnegative().optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) =>
+        callStudioApi(context, "/api/agent/canvas", {
+          action: "write",
+          projectId: resolveProjectId(context, args.projectId),
+          ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
+          operations: [
+            {
+              type: "update_direction",
+              directionId: args.directionId,
+              status: args.status,
+              ...(args.agentNote !== undefined ? { agentNote: args.agentNote } : {}),
+              ...(args.actorLabel !== undefined ? { actorLabel: args.actorLabel } : {}),
+              ...(args.resolveComments !== undefined ? { resolveComments: args.resolveComments } : {}),
+              ...(args.reply !== undefined ? { reply: args.reply } : {}),
+            },
+          ],
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "present_visual_options",
+    {
+      description:
+        "Atomically place 1 to 4 (typically 2 to 4) taste-calibrated visual options side-by-side on the Studio OS canvas (each either a validated IR v7 DesignNode artboard tree or a live interactive CodeItem preview), create or update a brainstorm direction thread with status 'options_ready', and return { directionId, status, optionItems, canvasUrl } where canvasUrl deep-links to &direction=<id>. Before calling this, inspect taste, references, and any sketches (get_design_brief, get_references, get_render). Immediately open (when an open/browser tool is available) and share canvasUrl so the designer can visually compare, pick, or sketch over.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        directionId: z.string().optional(),
+        prompt: z.string().trim().max(MAX_AGENT_DIRECTION_PROMPT_CHARS).optional(),
+        title: z.string().trim().max(MAX_OPTION_TITLE_CHARS).optional(),
+        understanding: z.string().trim().max(MAX_DIRECTION_UNDERSTANDING_CHARS).optional(),
+        summary: z.string().trim().max(MAX_AGENT_DIRECTION_PROMPT_CHARS).optional(),
+        questions: z
+          .array(z.string().trim().min(1).max(MAX_DIRECTION_QUESTION_CHARS))
+          .max(MAX_DIRECTION_QUESTIONS)
+          .optional(),
+        actorLabel: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).optional(),
+        sketchItemIds: z.array(z.string().trim().min(1)).max(MAX_DIRECTION_LINKED_IDS).optional(),
+        referenceItemIds: z.array(z.string().trim().min(1)).max(MAX_DIRECTION_LINKED_IDS).optional(),
+        options: z
+          .array(
+            z.object({
+              id: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).optional(),
+              label: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).optional(),
+              title: z.string().trim().min(1).max(MAX_OPTION_TITLE_CHARS),
+              summary: z.string().trim().min(1).max(MAX_OPTION_SUMMARY_CHARS),
+              tradeoffs: z.string().trim().max(MAX_OPTION_SUMMARY_CHARS).optional(),
+              targetOutput: z.enum(["designnode", "code-preview", "both"]).optional(),
+              tree: z.record(z.string(), z.unknown()).optional(),
+              breakpoint: z.enum(["desktop", "mobile"]).optional(),
+              code: z
+                .object({
+                  language: z.string().optional(),
+                  content: z.string(),
+                  width: z.number().optional(),
+                  height: z.number().optional(),
+                  previewUrl: z.string().optional(),
+                })
+                .optional(),
+            }),
+          )
+          .min(1)
+          .max(MAX_BRAINSTORM_OPTIONS),
+        expectedRevision: z.number().int().nonnegative().optional(),
+      },
+      _meta: STUDIO_CANVAS_UI_META,
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const resolvedProjectId = resolveProjectId(context, args.projectId);
+        const apiResult = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+          action: "present_visual_options",
+          projectId: resolvedProjectId,
+          ...(args.directionId !== undefined ? { directionId: args.directionId } : {}),
+          ...(args.prompt !== undefined ? { prompt: args.prompt } : {}),
+          ...(args.title !== undefined ? { title: args.title } : {}),
+          ...(args.understanding !== undefined ? { understanding: args.understanding } : {}),
+          ...(args.summary !== undefined ? { summary: args.summary } : {}),
+          ...(args.questions !== undefined ? { questions: args.questions } : {}),
+          ...(args.actorLabel !== undefined ? { actorLabel: args.actorLabel } : {}),
+          ...(args.sketchItemIds !== undefined ? { sketchItemIds: args.sketchItemIds } : {}),
+          ...(args.referenceItemIds !== undefined ? { referenceItemIds: args.referenceItemIds } : {}),
+          options: args.options,
+          ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
+        });
+        return buildPresentVisualOptionsMcpResult({
+          apiResult,
+          options: args.options,
+          prompt: args.prompt ?? args.title,
+          resolvedProjectId,
+        });
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
+  );
+
+  server.registerTool(
+    "open_canvas",
+    {
+      description:
+        "Open or inspect the Studio OS visual canvas. Loads current canvas items, active brainstorm options, pending directions, selection focus, and a deep-linked canvasUrl. In MCP Apps-capable hosts, renders the interactive Studio OS canvas inline; in text clients, returns a compact summary and canvasUrl.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        repo: z
+          .string()
+          .optional()
+          .describe(
+            "Optional repository identifier (e.g. owner/repo or git remote URL) to auto-select a linked project when projectId is omitted.",
+          ),
+        rootPath: z
+          .string()
+          .optional()
+          .describe(
+            "Optional monorepo subfolder path (e.g. apps/web) to break ties across projects linked to the same repo.",
+          ),
+        itemId: z.string().optional(),
+        nodeId: z.string().optional(),
+        directionId: z.string().optional(),
+        mode: z.enum(["canvas", "brainstorm", "inspect"]).optional(),
+      },
+      _meta: STUDIO_CANVAS_OPEN_UI_META,
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const explicitProjectId = args.projectId?.trim() || "";
+        const boundProjectId = context.defaultProjectId?.trim() || "";
+        const hasRepoArg = typeof args.repo === "string" && args.repo.trim().length > 0;
+        const hasRootArg = typeof args.rootPath === "string" && args.rootPath.trim().length > 0;
+
+        let resolvedProjectId = explicitProjectId || (hasRepoArg ? "" : boundProjectId);
+        let projects: OpenCanvasProjectSummary[] | undefined;
+        const rawLinkedRepoById = new Map<string, JsonRecord>();
+        let canvasResponse: JsonRecord;
+
+        const collectLinkedRepos = (raw: unknown) => {
+          if (!Array.isArray(raw)) return;
+          for (const entry of raw) {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+            const rec = entry as JsonRecord;
+            const id = typeof rec.id === "string" ? rec.id.trim() : "";
+            if (id && rec.linkedRepo && typeof rec.linkedRepo === "object" && !Array.isArray(rec.linkedRepo)) {
+              rawLinkedRepoById.set(id, rec.linkedRepo as JsonRecord);
+            }
+          }
+        };
+
+        if (!resolvedProjectId) {
+          const projectsPayload: JsonRecord = {};
+          if (hasRepoArg) projectsPayload.repo = args.repo!.trim();
+          if (hasRootArg) projectsPayload.rootPath = args.rootPath!.trim();
+
+          const projectsResponse = await callStudioApi<JsonRecord>(
+            context,
+            "/api/agent/projects",
+            projectsPayload,
+          );
+          collectLinkedRepos(projectsResponse.projects);
+          projects = normalizeOpenCanvasProjects(projectsResponse.projects);
+
+          const matchedProjectId =
+            typeof projectsResponse.matchedProjectId === "string" &&
+            projectsResponse.matchedProjectId.trim()
+              ? projectsResponse.matchedProjectId.trim()
+              : "";
+          const selectedProject = pickMostRecentlyUpdatedProject(projects);
+
+          if (matchedProjectId) {
+            resolvedProjectId = matchedProjectId;
+          } else if (boundProjectId) {
+            resolvedProjectId = boundProjectId;
+          } else if (selectedProject) {
+            resolvedProjectId = selectedProject.id;
+          } else {
+            return buildEmptyProjectsOpenCanvasResult(context.apiBase);
+          }
+
+          canvasResponse = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+            action: "get",
+            projectId: resolvedProjectId,
+          });
+        } else {
+          let rawProjects: JsonRecord | undefined;
+          [canvasResponse, rawProjects] = await Promise.all([
+            callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+              action: "get",
+              projectId: resolvedProjectId,
+            }),
+            callStudioApi<JsonRecord>(context, "/api/agent/projects", {}).catch(() => undefined),
+          ]);
+          if (rawProjects && Array.isArray(rawProjects.projects)) {
+            collectLinkedRepos(rawProjects.projects);
+            projects = normalizeOpenCanvasProjects(rawProjects.projects);
+          } else {
+            projects = await fetchOpenCanvasProjectsBestEffort(context);
+          }
+        }
+
+        const matchedProject = projects?.find((p) => p.id === resolvedProjectId);
+        const openResult = buildOpenCanvasResult({
+          canvasResponse,
+          resolvedProjectId,
+          apiBase: context.apiBase,
+          projectName: matchedProject?.name,
+          projects,
+          itemId: args.itemId,
+          nodeId: args.nodeId,
+          directionId: args.directionId,
+          mode: args.mode,
+        });
+
+        const linkedRepo =
+          rawLinkedRepoById.get(resolvedProjectId) ??
+          (canvasResponse.linkedRepo &&
+          typeof canvasResponse.linkedRepo === "object" &&
+          !Array.isArray(canvasResponse.linkedRepo)
+            ? (canvasResponse.linkedRepo as JsonRecord)
+            : undefined);
+
+        if (linkedRepo) {
+          openResult.structuredContent = {
+            ...openResult.structuredContent,
+            linkedRepo,
+          };
+        }
+
+        return openResult;
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
+  );
+
+  let resolvedResourceOrigin = options?.resourceOrigin;
+  if (!resolvedResourceOrigin) {
+    try {
+      resolvedResourceOrigin = resolveContext({}).apiBase;
+    } catch {
+      resolvedResourceOrigin = undefined;
+    }
+  }
+
+  registerStudioOsMcpAppTools(server, {
+    callStudioApi,
+    resolveProjectId,
+    resourceOrigin: resolvedResourceOrigin,
+    withContext,
+  });
 }
 
 export function studioOsMcpContextFromEnv(): StudioOsMcpContext {
@@ -506,13 +1572,14 @@ export function studioOsMcpContextFromEnv(): StudioOsMcpContext {
 }
 
 export function originFromRequest(req: Request): string {
-  const url = new URL(req.url);
-  const proto = req.headers.get("x-forwarded-proto") ?? url.protocol.replace(":", "");
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? url.host;
-  return `${proto}://${host}`;
+  return canonicalOriginFromRequest(req);
 }
 
-export function studioOsMcpContextFromAuth(extra: McpToolExtra, fallbackOrigin: string): StudioOsMcpContext {
+export function studioOsMcpContextFromAuth(
+  extra: McpToolExtra,
+  fallbackOrigin: string,
+  dispatch?: StudioOsMcpContext["dispatch"],
+): StudioOsMcpContext {
   const auth = extra.authInfo;
   const extraData = (auth?.extra ?? {}) as {
     apiBase?: string;
@@ -525,5 +1592,6 @@ export function studioOsMcpContextFromAuth(extra: McpToolExtra, fallbackOrigin: 
     apiBase: extraData.apiBase || fallbackOrigin,
     headers,
     defaultProjectId: extraData.boundProjectId,
+    ...(dispatch ? { dispatch } : {}),
   };
 }

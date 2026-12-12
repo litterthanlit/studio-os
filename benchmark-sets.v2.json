@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "created": "2026-11-06",
+  "note": "Benchmark v2 (master plan 2.5): raw frontier model vs Studio OS harness, judged pairwise by an independent model family. References are local files uploaded through the editor like a designer would.",
+  "cases": [
+    { "id": "ED-1", "category": "editorial", "breakpoint": "desktop", "references": ["benchmark-refs/BS-01/ref-01.jpg", "benchmark-refs/BS-01/ref-02.jpg", "benchmark-refs/BS-01/ref-03.jpg"], "prompt": "A landing page for an independent fashion magazine: typography-forward, photography as the primary visual, generous whitespace." },
+    { "id": "ED-2", "category": "editorial", "breakpoint": "desktop", "references": [], "prompt": "A long-read article page for a design quarterly, with a strong opening spread, pull quotes and an author byline." },
+    { "id": "SM-1", "category": "saas-marketing", "breakpoint": "desktop", "references": [], "prompt": "A marketing homepage for an invoicing tool for freelancers: clear value proposition, product screenshot, pricing teaser." },
+    { "id": "SM-2", "category": "saas-marketing", "breakpoint": "desktop", "references": [], "prompt": "A pricing page for a developer analytics platform with three plans, a feature comparison and an FAQ." },
+    { "id": "DD-1", "category": "dense-dashboard", "breakpoint": "desktop", "references": [], "prompt": "An operations dashboard for a logistics company: KPIs, a shipments table with status, and alerts in a sidebar." },
+    { "id": "DD-2", "category": "dense-dashboard", "breakpoint": "desktop", "references": [], "prompt": "A billing dashboard for a SaaS admin: MRR chart, invoices table, failed payments and plan breakdown." },
+    { "id": "CF-1", "category": "crud-forms", "breakpoint": "desktop", "references": [], "prompt": "A settings screen for a team workspace: profile, members with roles, notification preferences, danger zone." },
+    { "id": "CF-2", "category": "crud-forms", "breakpoint": "desktop", "references": [], "prompt": "A create-project form with name, client, budget, dates, team assignment and validation errors shown inline." },
+    { "id": "CC-1", "category": "commerce-checkout", "breakpoint": "desktop", "references": [], "prompt": "A checkout page for a specialty coffee shop: cart summary, shipping address, delivery options and payment." },
+    { "id": "CC-2", "category": "commerce-checkout", "breakpoint": "desktop", "references": [], "prompt": "A product detail page for a ceramic planter: gallery, variants, price, delivery estimate and reviews." },
+    { "id": "MA-1", "category": "mobile-app", "breakpoint": "mobile", "references": [], "prompt": "A mobile banking app home screen: balance, quick actions, recent transactions and a tab bar." },
+    { "id": "MA-2", "category": "mobile-app", "breakpoint": "mobile", "references": [], "prompt": "A mobile habit tracker today screen: streaks, today's habits with check-off and a weekly summary." },
+    { "id": "CR-1", "category": "conflicting-references", "breakpoint": "desktop", "references": ["benchmark-refs/BS-01/ref-01.jpg", "benchmark-refs/BS-01/ref-04.jpg"], "prompt": "A playful, colorful landing page for a children's science museum (the references are a moody editorial magazine)." },
+    { "id": "AS-1", "category": "adverse-state", "breakpoint": "desktop", "references": [], "prompt": "An empty state for a project list after a failed sync: an error banner with retry, no projects yet, and a create action." }
+  ]
+}

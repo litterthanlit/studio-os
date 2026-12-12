@@ -1,8 +1,8 @@
 import type OpenAI from "openai";
-import { imageUrlBlock, SONNET_4_6 } from "@/lib/ai/model-router";
+import { imageUrlBlock, tracedCompletion, hasModelKeyFor, modelFor, type ChatClient } from "@/lib/ai/model-router";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { DesignNode } from "./design-node";
-import { renderDesignNodeScreenshotDataUrl } from "./design-node-screenshot";
+import { tryRenderDesignTree } from "@/lib/render/render";
 import {
   scoreDesignBenchmarkFidelity,
   type TasteFidelityScore,
@@ -10,6 +10,7 @@ import {
 import { validateAndNormalizeDesignTree } from "./design-tree-validator";
 import { resolveDesignMediaUrls } from "./design-media-resolver";
 import type { FidelityMode } from "./directive-compiler";
+import { BREAKPOINT_WIDTHS } from "./compose";
 
 export type VisualRefineIteration = {
   iteration: number;
@@ -30,8 +31,8 @@ export type VisualRefineLoopArgs = {
   tasteProfile: TasteProfile;
   referenceUrls: string[];
   designPrompt: string;
-  referenceImageBlocks: ReturnType<typeof imageUrlBlock>[];
-  router: OpenAI;
+  referenceImageBlocks: OpenAI.Chat.Completions.ChatCompletionContentPart[];
+  router: ChatClient;
   retryMaxTokens: number;
   fidelityMode: FidelityMode;
   parseDesignNodeResponse: (raw: string, finishReason?: string | null) => unknown;
@@ -42,9 +43,26 @@ export type VisualRefineLoopArgs = {
     content: OpenAI.Chat.Completions.ChatCompletionContentPart[],
   ) => Promise<DesignNode | null>;
   startedAtMs?: number;
+  /** Artboard width for the screenshot viewport (1440 desktop / 375 mobile). */
+  viewportWidth?: number;
+  /**
+   * Epoch ms the caller must return by. A screenshot score starts only with
+   * SCORE_MIN_REMAINING_MS left, a critique regeneration only with REGENERATE_MIN_REMAINING_MS.
+   */
+  deadlineAtMs?: number;
 };
 
 const VISUAL_REFINE_MAX_ELAPSED_MS = 40_000;
+/** Render + vision score. */
+const SCORE_MIN_REMAINING_MS = 30_000;
+/**
+ * A regeneration (60-80 s measured on Vercel) plus the score that decides whether to keep it
+ * (SCORE_MIN_REMAINING_MS). Starting one with less left wastes it: QA saw a 77 s regeneration
+ * start with 106 s left and finish with 29 s, too late to score, so the base was kept.
+ */
+const REGENERATE_MIN_REMAINING_MS = 120_000;
+/** One variant model call plus a re-score. */
+const VARIANT_REDERIVE_MIN_REMAINING_MS = 75_000;
 const CATASTROPHIC_VARIANT_GAP = 2.0;
 
 export function getVisualRefineMaxIterations(): number {
@@ -90,7 +108,7 @@ export function buildVisualCritiqueRetryPrompt(
 export function buildVisualRefineRegenerationContent(args: {
   designPrompt: string;
   critiquePrompt: string;
-  referenceImageBlocks: ReturnType<typeof imageUrlBlock>[];
+  referenceImageBlocks: OpenAI.Chat.Completions.ChatCompletionContentPart[];
   screenshotDataUrl: string;
   referenceCount: number;
   score: TasteFidelityScore;
@@ -110,6 +128,7 @@ export function buildVisualRefineRegenerationContent(args: {
   return [
     { type: "text", text: `${args.designPrompt}\n\n${args.critiquePrompt}\n\n${instruction}` },
     ...args.referenceImageBlocks,
+    { type: "text" as const, text: "Generated output (screenshot)" },
     imageUrlBlock(args.screenshotDataUrl, "high"),
   ];
 }
@@ -125,10 +144,11 @@ async function scoreTreeScreenshot(
   referenceUrls: string[],
   tasteProfile: TasteProfile,
   scoreScreenshot?: VisualRefineLoopArgs["scoreScreenshot"],
+  viewportWidth: number = BREAKPOINT_WIDTHS.desktop,
 ): Promise<ScoredTree | null> {
   const screenshotDataUrl = scoreScreenshot
     ? `data:image/png;base64,mock-${tree.id}`
-    : await renderDesignNodeScreenshotDataUrl(tree);
+    : (await tryRenderDesignTree(tree, { width: viewportWidth }))?.png ?? null;
   if (!screenshotDataUrl) return null;
 
   try {
@@ -151,10 +171,10 @@ async function regenerateTreeFromCritique(args: {
   designPrompt: string;
   visualScore: TasteFidelityScore;
   tasteProfile: TasteProfile;
-  referenceImageBlocks: ReturnType<typeof imageUrlBlock>[];
+  referenceImageBlocks: OpenAI.Chat.Completions.ChatCompletionContentPart[];
   screenshotDataUrl: string;
   referenceUrls: string[];
-  router: OpenAI;
+  router: ChatClient;
   retryMaxTokens: number;
   parseDesignNodeResponse: VisualRefineLoopArgs["parseDesignNodeResponse"];
   regenerateFromCritique?: VisualRefineLoopArgs["regenerateFromCritique"];
@@ -174,13 +194,17 @@ async function regenerateTreeFromCritique(args: {
       return await args.regenerateFromCritique(content);
     }
 
-    const retryResponse = await args.router.chat.completions.create({
-      model: SONNET_4_6,
-      messages: [{ role: "user", content }],
-      max_tokens: args.retryMaxTokens,
-      temperature: 0.4,
-      response_format: { type: "json_object" },
-    });
+    const retryResponse = await tracedCompletion(
+      "visual-refine.regenerate",
+      {
+        model: modelFor("generate"),
+        messages: [{ role: "user", content }],
+        max_tokens: args.retryMaxTokens,
+        temperature: 0.4,
+        response_format: { type: "json_object" },
+      },
+      { router: args.router },
+    );
 
     const retryRaw = retryResponse.choices[0]?.message?.content ?? "";
     const retryParsed = args.parseDesignNodeResponse(
@@ -213,7 +237,10 @@ export async function runVisualRefineLoop(
     scoreScreenshot,
     regenerateFromCritique,
     startedAtMs = Date.now(),
+    viewportWidth = BREAKPOINT_WIDTHS.desktop,
+    deadlineAtMs = Number.POSITIVE_INFINITY,
   } = args;
+  const remainingMs = () => deadlineAtMs - Date.now();
 
   const emptyResult = (current: DesignNode): VisualRefineLoopResult => ({
     tree: current,
@@ -223,8 +250,8 @@ export async function runVisualRefineLoop(
     iterations: [],
   });
 
-  const fullyMocked = scoreScreenshot && regenerateFromCritique;
-  if (referenceUrls.length === 0 || (!fullyMocked && !process.env.OPENROUTER_API_KEY)) {
+  // The key is only needed for real vision scoring; injected scorers (proofs) run without it.
+  if (referenceUrls.length === 0 || (!hasModelKeyFor("judgeRealtime") && !scoreScreenshot)) {
     return emptyResult(tree);
   }
 
@@ -240,8 +267,10 @@ export async function runVisualRefineLoop(
   let refined = false;
 
   for (let iteration = 0; iteration < maxIterations; iteration++) {
-    if (Date.now() - startedAtMs > VISUAL_REFINE_MAX_ELAPSED_MS) {
-      console.warn("[visual-refine] Elapsed time cap reached; returning best tree");
+    // The elapsed cap limits starting a regeneration (below), not scoring one that already ran:
+    // an unscored regeneration is discarded, wasting the 60-80 s it took.
+    if (remainingMs() < SCORE_MIN_REMAINING_MS) {
+      console.warn("[visual-refine] Run deadline near; returning best tree");
       break;
     }
 
@@ -250,6 +279,7 @@ export async function runVisualRefineLoop(
       referenceUrls,
       tasteProfile,
       scoreScreenshot,
+      viewportWidth,
     );
     if (!scored) {
       if (iteration === 0) return emptyResult(tree);
@@ -282,7 +312,7 @@ export async function runVisualRefineLoop(
       break;
     }
 
-    if (Date.now() - startedAtMs > VISUAL_REFINE_MAX_ELAPSED_MS) {
+    if (Date.now() - startedAtMs > VISUAL_REFINE_MAX_ELAPSED_MS || remainingMs() < REGENERATE_MIN_REMAINING_MS) {
       break;
     }
 
@@ -323,8 +353,9 @@ export async function scoreDesignNodeVisualFidelity(args: {
   tree: DesignNode;
   referenceUrls: string[];
   tasteProfile: TasteProfile;
+  viewportWidth?: number;
 }): Promise<TasteFidelityScore | null> {
-  if (args.referenceUrls.length === 0 || !process.env.OPENROUTER_API_KEY) {
+  if (args.referenceUrls.length === 0 || !hasModelKeyFor("judgeRealtime")) {
     return null;
   }
 
@@ -332,6 +363,8 @@ export async function scoreDesignNodeVisualFidelity(args: {
     args.tree,
     args.referenceUrls,
     args.tasteProfile,
+    undefined,
+    args.viewportWidth,
   );
   return scored?.score ?? null;
 }
@@ -343,12 +376,16 @@ export async function guardDerivedVariantVisualScore(args: {
   referenceUrls: string[];
   tasteProfile: TasteProfile;
   rederive: () => Promise<DesignNode | null>;
+  /** Epoch ms the caller must return by; the guard skips work that would not fit. */
+  deadlineAtMs?: number;
 }): Promise<{
   tree: DesignNode;
   visualScore: number | null;
   rederived: boolean;
 }> {
   let tree = args.tree;
+  const remainingMs = () => (args.deadlineAtMs ?? Number.POSITIVE_INFINITY) - Date.now();
+  if (remainingMs() < SCORE_MIN_REMAINING_MS) return { tree, visualScore: null, rederived: false };
   let visualScore = (await scoreDesignNodeVisualFidelity({
     tree,
     referenceUrls: args.referenceUrls,
@@ -358,7 +395,8 @@ export async function guardDerivedVariantVisualScore(args: {
   let rederived = false;
   if (
     visualScore !== null &&
-    args.baseVisualScore - visualScore > CATASTROPHIC_VARIANT_GAP
+    args.baseVisualScore - visualScore > CATASTROPHIC_VARIANT_GAP &&
+    remainingMs() >= VARIANT_REDERIVE_MIN_REMAINING_MS
   ) {
     const replacement = await args.rederive();
     if (replacement) {

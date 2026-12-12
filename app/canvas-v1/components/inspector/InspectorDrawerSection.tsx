@@ -2,55 +2,109 @@
 
 /**
  * Compact inspector sections: flat stacked rows with divider lines.
+ *
+ * Header row: a disclosure button (12px medium title + chevron, aria-expanded) and, beside it,
+ * optional action buttons. The actions are siblings of the disclosure button, not nested in it,
+ * so each is its own tab stop with its own accessible name.
+ *
+ * An `empty` section is a single row: the title and its actions (usually a `+`), with no
+ * disclosure and no body. Shadow, Effects and the fill sections use it until they hold a value.
  */
 
 import * as React from "react";
-import { Minus, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { IconChevronDown } from "../EditorIcons";
 
 export function InspectorDrawerSection({
   title,
   defaultOpen = true,
+  empty = false,
+  onEmptyClick,
+  emptyDisabled = false,
+  actions,
   children,
   className,
 }: {
   title: string;
   defaultOpen?: boolean;
-  children: React.ReactNode;
+  /** Collapsed to its header row: nothing to disclose yet. */
+  empty?: boolean;
+  /** Click handler when clicking the title of an empty section (matches the + button action). */
+  onEmptyClick?: () => void;
+  /** Disables clicking the empty section header title when controlled/forbidden. */
+  emptyDisabled?: boolean;
+  /** Header buttons (e.g. a `+` that reveals more fields). */
+  actions?: React.ReactNode;
+  children?: React.ReactNode;
   className?: string;
 }) {
   const [open, setOpen] = React.useState(defaultOpen);
+  const bodyId = React.useId();
+
+  if (empty) {
+    return (
+      <div
+        data-inspector-section={title}
+        data-section-empty="true"
+        className={cn("editor-group mx-1.5 mb-1.5", className)}
+      >
+        <div
+          className={cn(
+            "flex min-h-9 items-center gap-0.5 pl-3 pr-2 transition-colors",
+            onEmptyClick && !emptyDisabled && "hover:bg-[var(--ed-field)]"
+          )}
+        >
+          {onEmptyClick ? (
+            <h3 className="flex min-w-0 flex-1">
+              <button
+                type="button"
+                disabled={emptyDisabled}
+                onClick={onEmptyClick}
+                className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center rounded-[4px] text-left text-[13px] font-medium tracking-normal text-[var(--ed-text-secondary)] hover:text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ed-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {title}
+              </button>
+            </h3>
+          ) : (
+            <h3 className="min-w-0 flex-1 text-[13px] font-medium tracking-normal text-[var(--ed-text-secondary)]">{title}</h3>
+          )}
+          {actions != null && <div className="flex items-center gap-0.5">{actions}</div>}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <details
-      className={cn(
-        "overflow-hidden border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)]",
-        className
-      )}
-      open={open}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
+    <div
+      data-inspector-section={title}
+      className={cn("editor-group mx-1.5 mb-1.5", className)}
     >
-      <summary
-        className={cn(
-          "list-none cursor-pointer flex items-center justify-between gap-2 select-none [&::-webkit-details-marker]:hidden",
-          "min-h-8 px-4 py-2",
-          "hover:bg-[var(--inspector-surface-hover)]"
-        )}
-      >
-        <h3 className="text-[11px] font-semibold tracking-normal text-[var(--text-primary)]">
-          {title}
+      <div className="flex min-h-9 items-center gap-0.5 pl-3 pr-2">
+        <h3 className="flex min-w-0 flex-1">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => setOpen((v) => !v)}
+            className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center rounded-[4px] text-left text-[13px] font-medium tracking-normal text-[var(--ed-text-secondary)] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ed-focus-ring)]"
+          >
+            {title}
+          </button>
         </h3>
-        <span className="text-[#6B6B6B] dark:text-[#999999] shrink-0" aria-hidden>
-          {open ? (
-            <Minus className="h-3.5 w-3.5" strokeWidth={2} />
-          ) : (
-            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
-          )}
-        </span>
-      </summary>
-      <div className="bg-[var(--inspector-bg)]">
+        {actions != null && <div className="flex items-center gap-0.5">{actions}</div>}
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden
+          onClick={() => setOpen((v) => !v)}
+          className="flex h-6 w-4 cursor-pointer items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        >
+          <IconChevronDown size={12} className={cn("transition-transform", !open && "-rotate-90")} />
+        </button>
+      </div>
+      <div id={bodyId} hidden={!open} className="pb-1">
         {children}
       </div>
-    </details>
+    </div>
   );
 }

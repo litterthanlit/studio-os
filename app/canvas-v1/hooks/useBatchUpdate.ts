@@ -45,6 +45,8 @@ export function useBatchUpdate(
           itemId,
           nodeIds,
           style,
+          // The inspector, this hook's only caller, pushes history itself (once per edit or burst).
+          historyPushed: true,
         });
       } else {
         dispatch({

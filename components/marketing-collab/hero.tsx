@@ -22,7 +22,7 @@ export function Hero({ primaryCta = "Start designing" }: HeroProps) {
       <div className="w-full max-w-[1440px] mx-auto relative z-10 flex flex-col md:flex-row pointer-events-auto">
         {/* Left: white */}
         <div className="w-full md:w-1/2 py-20 px-5 md:pl-[60px] md:pr-[40px] lg:pl-[80px] lg:pr-[60px] flex flex-col justify-center relative">
-          <div className="inline-flex items-center gap-2 px-3.5 py-[5px] rounded-full border border-[#EFEFEC] bg-[#FAFAF8] font-mono text-[10px] uppercase tracking-[1px] text-[#A0A0A0] mb-6 w-fit">
+          <div className="inline-flex items-center gap-2 px-3.5 py-[5px] rounded-full border border-[#EFEFEC] bg-[#FAFAF8] font-mono text-[10px] uppercase tracking-[1px] text-text-muted mb-6 w-fit">
             <div className="w-[5px] h-[5px] rounded-full bg-[#4B57DB] animate-pulse" />
             Now in early access
           </div>
@@ -53,7 +53,7 @@ export function Hero({ primaryCta = "Start designing" }: HeroProps) {
             <div className="w-2 h-2 rounded-full bg-[#FF5F56]" />
             <div className="w-2 h-2 rounded-full bg-[#FEBC2E]" />
             <div className="w-2 h-2 rounded-full bg-[#27C840]" />
-            <div className="ml-2.5 flex items-center gap-1.5 bg-white border border-black/[0.06] rounded-[3px] px-2 py-[2px] font-mono text-[9px] text-[#A0A0A0]">
+            <div className="ml-2.5 flex items-center gap-1.5 bg-white border border-black/[0.06] rounded-[3px] px-2 py-[2px] font-mono text-[9px] text-text-muted">
               <div className="w-1 h-1 rounded-full bg-[#4B57DB]" />
               studio-os.app
             </div>

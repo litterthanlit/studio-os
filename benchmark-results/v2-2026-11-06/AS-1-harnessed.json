@@ -1,0 +1,1069 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "App Shell – Project List Sync Error",
+ "style": {
+  "width": 1440,
+  "height": 900,
+  "display": "flex",
+  "flexDirection": "row",
+  "background": "#FAFAF8"
+ },
+ "children": [
+  {
+   "id": "frame-sidebar",
+   "type": "frame",
+   "name": "Sidebar",
+   "style": {
+    "width": 240,
+    "height": "fill",
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 2,
+    "padding": {
+     "top": 20,
+     "right": 12,
+     "bottom": 20,
+     "left": 12
+    },
+    "background": "#FFFFFF",
+    "borderColor": "#E5E5E0",
+    "borderWidth": 1
+   },
+   "children": [
+    {
+     "id": "text-logo",
+     "type": "text",
+     "name": "Product Name",
+     "style": {
+      "fontSize": 15,
+      "fontWeight": 700,
+      "fontFamily": "Geist Sans",
+      "foreground": "#111111",
+      "padding": {
+       "top": 0,
+       "right": 0,
+       "bottom": 20,
+       "left": 8
+      }
+     },
+     "content": {
+      "text": "Fieldwork"
+     }
+    },
+    {
+     "id": "frame-nav-projects",
+     "type": "frame",
+     "name": "Nav – Projects (active)",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5,
+      "background": "#D1E4FC"
+     },
+     "children": [
+      {
+       "id": "frame-nav-projects-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#A8C8F8"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-projects",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 600,
+        "foreground": "#1A3A6B"
+       },
+       "content": {
+        "text": "Projects"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-syncing",
+     "type": "frame",
+     "name": "Nav – Syncing",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-syncing-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-syncing",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Sync Status"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-settings",
+     "type": "frame",
+     "name": "Nav – Sync Settings",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-settings-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-settings",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Settings"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-members",
+     "type": "frame",
+     "name": "Nav – Members",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-members-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-members",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Members"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-analytics",
+     "type": "frame",
+     "name": "Nav – Analytics",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-analytics-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-analytics",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Analytics"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav-billing",
+     "type": "frame",
+     "name": "Nav – Billing",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 8,
+       "right": 8,
+       "bottom": 8,
+       "left": 8
+      },
+      "borderRadius": 5
+     },
+     "children": [
+      {
+       "id": "frame-nav-billing-icon",
+       "type": "frame",
+       "name": "Icon",
+       "style": {
+        "width": 22,
+        "height": 22,
+        "borderRadius": 4,
+        "background": "#EFEFEC"
+       },
+       "children": []
+      },
+      {
+       "id": "text-nav-billing",
+       "type": "text",
+       "name": "Label",
+       "style": {
+        "fontSize": 14,
+        "fontWeight": 500,
+        "foreground": "#6B6B6B"
+       },
+       "content": {
+        "text": "Billing"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-sidebar-footer",
+     "type": "frame",
+     "name": "Sidebar Footer",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "flex-end",
+      "gap": 10,
+      "padding": {
+       "top": 12,
+       "right": 8,
+       "bottom": 0,
+       "left": 8
+      },
+      "flexGrow": 1,
+      "justifyContent": "flex-end"
+     },
+     "children": [
+      {
+       "id": "frame-avatar",
+       "type": "frame",
+       "name": "User Avatar",
+       "style": {
+        "width": 30,
+        "height": 30,
+        "borderRadius": 15,
+        "background": "#D1D5F0",
+        "overflow": "hidden"
+       },
+       "children": []
+      },
+      {
+       "id": "frame-user-info",
+       "type": "frame",
+       "name": "User Info",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 2
+       },
+       "children": [
+        {
+         "id": "text-user-name",
+         "type": "text",
+         "name": "User Name",
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#111111"
+         },
+         "content": {
+          "text": "Mara Lindqvist"
+         }
+        },
+        {
+         "id": "text-user-role",
+         "type": "text",
+         "name": "User Role",
+         "style": {
+          "fontSize": 11,
+          "foreground": "#6B6B6B"
+         },
+         "content": {
+          "text": "Admin"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-main",
+   "type": "frame",
+   "name": "Main Column",
+   "style": {
+    "width": "fill",
+    "height": "fill",
+    "display": "flex",
+    "flexDirection": "column"
+   },
+   "children": [
+    {
+     "id": "frame-topbar",
+     "type": "frame",
+     "name": "Top Bar",
+     "style": {
+      "width": "fill",
+      "height": 56,
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "padding": {
+       "top": 0,
+       "right": 24,
+       "bottom": 0,
+       "left": 24
+      },
+      "background": "#FFFFFF",
+      "borderColor": "#E5E5E0",
+      "borderWidth": 1
+     },
+     "children": [
+      {
+       "id": "text-topbar-title",
+       "type": "text",
+       "name": "Page Title",
+       "style": {
+        "fontSize": 17,
+        "fontWeight": 600,
+        "fontFamily": "Geist Sans",
+        "foreground": "#111111"
+       },
+       "content": {
+        "text": "Projects"
+       }
+      },
+      {
+       "id": "frame-topbar-actions",
+       "type": "frame",
+       "name": "Top Bar Actions",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 8
+       },
+       "children": [
+        {
+         "id": "btn-topbar-settings",
+         "type": "button",
+         "name": "Sync Settings Button",
+         "style": {
+          "background": "transparent",
+          "foreground": "#6B6B6B",
+          "borderWidth": 1,
+          "borderColor": "#E5E5E0",
+          "borderRadius": 5,
+          "padding": {
+           "top": 8,
+           "right": 14,
+           "bottom": 8,
+           "left": 14
+          },
+          "fontSize": 13,
+          "fontWeight": 500
+         },
+         "content": {
+          "text": "Sync Settings",
+          "href": "/sync-settings"
+         }
+        },
+        {
+         "id": "btn-topbar-create",
+         "type": "button",
+         "name": "Create Project Button",
+         "style": {
+          "background": "#111111",
+          "foreground": "#FFFFFF",
+          "borderRadius": 5,
+          "padding": {
+           "top": 8,
+           "right": 16,
+           "bottom": 8,
+           "left": 16
+          },
+          "fontSize": 13,
+          "fontWeight": 600
+         },
+         "content": {
+          "text": "+ New Project",
+          "href": "/projects/new"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-content",
+     "type": "frame",
+     "name": "Content Area",
+     "style": {
+      "width": "fill",
+      "height": "fill",
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 20,
+      "padding": {
+       "top": 24,
+       "right": 32,
+       "bottom": 32,
+       "left": 32
+      }
+     },
+     "children": [
+      {
+       "id": "frame-error-banner",
+       "type": "frame",
+       "name": "Status: danger · Sync failed",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "justifyContent": "space-between",
+        "padding": {
+         "top": 12,
+         "right": 16,
+         "bottom": 12,
+         "left": 16
+        },
+        "background": "#FEF2F2",
+        "borderColor": "#F5C2C2",
+        "borderWidth": 1,
+        "borderRadius": 6,
+        "effects": [
+         {
+          "id": "eff-banner-shadow",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 1,
+          "blur": 4,
+          "spread": 0,
+          "color": "rgba(209,67,67,0.08)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-error-left",
+         "type": "frame",
+         "name": "Error Left",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "flex-start",
+          "gap": 12
+         },
+         "children": [
+          {
+           "id": "frame-error-icon",
+           "type": "frame",
+           "name": "Error Icon",
+           "style": {
+            "width": 18,
+            "height": 18,
+            "borderRadius": 9,
+            "background": "#D14343",
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": []
+          },
+          {
+           "id": "frame-error-text",
+           "type": "frame",
+           "name": "Error Text Group",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 2
+           },
+           "children": [
+            {
+             "id": "text-error-title",
+             "type": "text",
+             "name": "Error Title",
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 600,
+              "foreground": "#7A1A1A"
+             },
+             "content": {
+              "text": "Sync failed — could not reach workspace"
+             }
+            },
+            {
+             "id": "text-error-detail",
+             "type": "text",
+             "name": "Error Detail",
+             "style": {
+              "fontSize": 12,
+              "foreground": "#A33030"
+             },
+             "content": {
+              "text": "Last attempted: today at 9:14 AM · Connection timed out (ERR_SYNC_TIMEOUT)"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-error-actions",
+         "type": "frame",
+         "name": "Error Actions",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 8
+         },
+         "children": [
+          {
+           "id": "btn-retry",
+           "type": "button",
+           "name": "Retry Sync Button",
+           "style": {
+            "background": "#D14343",
+            "foreground": "#FFFFFF",
+            "borderRadius": 5,
+            "padding": {
+             "top": 7,
+             "right": 14,
+             "bottom": 7,
+             "left": 14
+            },
+            "fontSize": 12,
+            "fontWeight": 600
+           },
+           "content": {
+            "text": "Retry Sync",
+            "href": "#retry"
+           }
+          },
+          {
+           "id": "btn-dismiss",
+           "type": "button",
+           "name": "Dismiss Banner",
+           "style": {
+            "background": "transparent",
+            "foreground": "#A33030",
+            "borderWidth": 0,
+            "padding": {
+             "top": 7,
+             "right": 10,
+             "bottom": 7,
+             "left": 10
+            },
+            "fontSize": 12,
+            "fontWeight": 500
+           },
+           "content": {
+            "text": "Dismiss"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-toolbar",
+       "type": "frame",
+       "name": "Search & Filter Bar (disabled)",
+       "style": {
+        "width": "fill",
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "opacity": 0.45
+       },
+       "children": [
+        {
+         "id": "frame-search-input",
+         "type": "frame",
+         "name": "Search Input",
+         "style": {
+          "width": "fill",
+          "height": 36,
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "padding": {
+           "top": 0,
+           "right": 12,
+           "bottom": 0,
+           "left": 12
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 5,
+          "gap": 8
+         },
+         "children": [
+          {
+           "id": "frame-search-icon",
+           "type": "frame",
+           "name": "Search Icon",
+           "style": {
+            "width": 14,
+            "height": 14,
+            "borderRadius": 7,
+            "background": "#C8C8C0"
+           },
+           "children": []
+          },
+          {
+           "id": "text-search-placeholder",
+           "type": "text",
+           "name": "Search Placeholder",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#B0B0A8"
+           },
+           "content": {
+            "text": "Search projects…"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-filter-btn",
+         "type": "frame",
+         "name": "Filter Button",
+         "style": {
+          "height": 36,
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "padding": {
+           "top": 0,
+           "right": 14,
+           "bottom": 0,
+           "left": 14
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 5,
+          "gap": 6
+         },
+         "children": [
+          {
+           "id": "text-filter-label",
+           "type": "text",
+           "name": "Filter Label",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#B0B0A8"
+           },
+           "content": {
+            "text": "Filter"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-sort-btn",
+         "type": "frame",
+         "name": "Sort Button",
+         "style": {
+          "height": 36,
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "padding": {
+           "top": 0,
+           "right": 14,
+           "bottom": 0,
+           "left": 14
+          },
+          "background": "#FFFFFF",
+          "borderColor": "#E5E5E0",
+          "borderWidth": 1,
+          "borderRadius": 5,
+          "gap": 6
+         },
+         "children": [
+          {
+           "id": "text-sort-label",
+           "type": "text",
+           "name": "Sort Label",
+           "style": {
+            "fontSize": 13,
+            "foreground": "#B0B0A8"
+           },
+           "content": {
+            "text": "Sort: Last modified"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-empty-state",
+       "type": "frame",
+       "name": "Empty State",
+       "style": {
+        "width": "fill",
+        "height": "fill",
+        "display": "flex",
+        "flexDirection": "column",
+        "alignItems": "center",
+        "justifyContent": "center",
+        "gap": 20,
+        "padding": {
+         "top": 0,
+         "right": 0,
+         "bottom": 48,
+         "left": 0
+        }
+       },
+       "children": [
+        {
+         "id": "frame-empty-illustration",
+         "type": "frame",
+         "name": "Empty State Illustration",
+         "style": {
+          "width": 96,
+          "height": 96,
+          "borderRadius": 16,
+          "background": "#F0F1FB",
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center",
+          "effects": [
+           {
+            "id": "eff-illus-shadow",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(75,87,219,0.10)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-illus-inner",
+           "type": "frame",
+           "name": "Illustration Inner",
+           "style": {
+            "width": 48,
+            "height": 48,
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 6,
+            "alignItems": "center",
+            "justifyContent": "center"
+           },
+           "children": [
+            {
+             "id": "frame-illus-folder",
+             "type": "frame",
+             "name": "Folder Shape",
+             "style": {
+              "width": 40,
+              "height": 32,
+              "borderRadius": 4,
+              "background": "#C5CAF0"
+             },
+             "children": []
+            },
+            {
+             "id": "frame-illus-line",
+             "type": "frame",
+             "name": "Folder Tab",
+             "style": {
+              "width": 18,
+              "height": 6,
+              "borderRadius": 3,
+              "background": "#A8B0E8",
+              "position": "absolute"
+             },
+             "children": []
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-empty-copy",
+         "type": "frame",
+         "name": "Empty State Copy",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "alignItems": "center",
+          "gap": 8
+         },
+         "children": [
+          {
+           "id": "text-empty-headline",
+           "type": "text",
+           "name": "Empty State Headline",
+           "style": {
+            "fontSize": 18,
+            "fontWeight": 600,
+            "fontFamily": "Geist Sans",
+            "foreground": "#111111",
+            "textAlign": "center"
+           },
+           "content": {
+            "text": "No projects yet"
+           }
+          },
+          {
+           "id": "text-empty-subtext",
+           "type": "text",
+           "name": "Empty State Subtext",
+           "style": {
+            "fontSize": 14,
+            "foreground": "#6B6B6B",
+            "textAlign": "center",
+            "maxWidth": 380,
+            "lineHeight": 1.5
+           },
+           "content": {
+            "text": "Your workspace couldn't be reached, so no projects were loaded. You can create a project locally and it will sync once the connection is restored."
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-empty-actions",
+         "type": "frame",
+         "name": "Empty State Actions",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 10
+         },
+         "children": [
+          {
+           "id": "btn-create-project",
+           "type": "button",
+           "name": "Create New Project CTA",
+           "style": {
+            "background": "#111111",
+            "foreground": "#FFFFFF",
+            "borderRadius": 5,
+            "padding": {
+             "top": 10,
+             "right": 20,
+             "bottom": 10,
+             "left": 20
+            },
+            "fontSize": 14,
+            "fontWeight": 600,
+            "effects": [
+             {
+              "id": "eff-cta-shadow",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 8,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.14)"
+             }
+            ]
+           },
+           "content": {
+            "text": "Create new project",
+            "href": "/projects/new"
+           }
+          },
+          {
+           "id": "btn-retry-empty",
+           "type": "button",
+           "name": "Retry Sync Secondary",
+           "style": {
+            "background": "transparent",
+            "foreground": "#4B57DB",
+            "borderWidth": 1,
+            "borderColor": "#C5CAF0",
+            "borderRadius": 5,
+            "padding": {
+             "top": 10,
+             "right": 20,
+             "bottom": 10,
+             "left": 20
+            },
+            "fontSize": 14,
+            "fontWeight": 500
+           },
+           "content": {
+            "text": "Retry sync",
+            "href": "#retry"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-sync-timestamp",
+         "type": "frame",
+         "name": "Sync Timestamp",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 6,
+          "padding": {
+           "top": 8,
+           "right": 0,
+           "bottom": 0,
+           "left": 0
+          }
+         },
+         "children": [
+          {
+           "id": "frame-sync-dot",
+           "type": "frame",
+           "name": "Sync Status Dot",
+           "style": {
+            "width": 7,
+            "height": 7,
+            "borderRadius": 4,
+            "background": "#D14343"
+           },
+           "children": []
+          },
+          {
+           "id": "text-sync-timestamp",
+           "type": "text",
+           "name": "Sync Timestamp Text",
+           "style": {
+            "fontSize": 12,
+            "foreground": "#9B9B90"
+           },
+           "content": {
+            "text": "Last successful sync: Jun 10, 2025 at 8:47 AM"
+           }
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

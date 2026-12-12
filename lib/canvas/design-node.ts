@@ -1,8 +1,67 @@
 // lib/canvas/design-node.ts
-// V6 node model — 5 universal types with expanded CSS style properties.
-// Replaces the 16-type PageNode system for richer editorial composition.
+// V6/V7 node model — universal layout, media, UI, and vector primitives with expanded CSS properties.
+// Replaces the 16-type PageNode system for richer editorial and app-UI composition.
 
-export type DesignNodeType = "frame" | "text" | "image" | "button" | "divider";
+import type { TextSpan } from "./rich-text";
+import type { VectorDocumentData } from "./vector-types";
+import type { BindableStyleKey, TokenBindings } from "./design-variables";
+import {
+  cloneShaderFillValue,
+  type ShaderColorSlot,
+  type ShaderFillValue,
+  type ShaderPresetId,
+} from "./shader-utils";
+import {
+  cloneInteractionStates,
+  type EditorInteractionState,
+  type InteractionState,
+  type InteractionStatesMap,
+  type InteractionStyleOverride,
+} from "./interaction-states";
+
+import type {
+  HorizontalConstraint,
+  VerticalConstraint,
+  NodeConstraints,
+} from "./constraints";
+
+export type { BindableStyleKey, TokenBindings, ShaderColorSlot, ShaderFillValue, ShaderPresetId };
+export type {
+  EditorInteractionState,
+  InteractionState,
+  InteractionStatesMap,
+  InteractionStyleOverride,
+};
+export type { HorizontalConstraint, VerticalConstraint, NodeConstraints };
+
+export type { TextSpan } from "./rich-text";
+
+export type DesignNodeType =
+  | "frame"
+  | "text"
+  | "image"
+  | "button"
+  | "divider"
+  | "icon"
+  | "input"
+  | "svg";
+
+export type SvgPrimitiveTag =
+  | "path"
+  | "circle"
+  | "rect"
+  | "line"
+  | "polyline"
+  | "polygon"
+  | "ellipse";
+
+export type SvgPrimitiveElement = {
+  tag: SvgPrimitiveTag;
+  attrs: Record<string, string | number>;
+};
+
+export type DesignInputType = "text" | "search" | "email" | "password" | "select" | "toggle";
+export type DesignInputState = "default" | "focus" | "error" | "disabled";
 
 export type Breakpoint = "desktop" | "mobile";
 
@@ -51,9 +110,9 @@ export type GradientStop = {
 };
 
 export type GradientValue = {
-  type: "linear" | "radial";
-  angle?: number;                          // linear only, degrees
-  position?: { x: number; y: number };     // radial only, center %. defaults 50/50
+  type: "linear" | "radial" | "conic";
+  angle?: number;                          // linear & conic, degrees
+  position?: { x: number; y: number };     // radial & conic, center %. defaults 50/50
   stops: GradientStop[];
   interpolation?: "srgb" | "oklch";        // default "srgb"
 };
@@ -78,32 +137,102 @@ export type TransformValue = {
   };
 };
 
+// === Motion & Transition Types (Track B) ===
+
+export type MotionPreset =
+  | "fadeIn"
+  | "fadeUp"
+  | "fadeDown"
+  | "slideLeft"
+  | "slideRight"
+  | "scaleIn"
+  | "blurIn"
+  | "float"
+  | "pulse"
+  | "spin";
+
+export type MotionEasing =
+  | "ease"
+  | "ease-in"
+  | "ease-out"
+  | "ease-in-out"
+  | "linear"
+  | "spring";
+
+export type MotionTrigger = "mount" | "hover" | "loop";
+
+export type MotionValue = {
+  preset: MotionPreset;
+  trigger?: MotionTrigger;
+  durationMs?: number;
+  delayMs?: number;
+  easing?: MotionEasing;
+  distancePx?: number;
+  iterations?: number | "infinite";
+};
+
+export type TransitionProperty =
+  | "all"
+  | "transform"
+  | "opacity"
+  | "colors"
+  | "shadow";
+
+export type TransitionValue = {
+  property?: TransitionProperty;
+  durationMs?: number;
+  easing?: MotionEasing;
+  hoverScale?: number;
+  hoverTranslateY?: number;
+  hoverOpacity?: number;
+};
+
 // === Component System Types (Track 3) ===
 
 export type AllowedStyleOverride = Pick<DesignNodeStyle,
-  | "background" | "gradient" | "foreground" | "muted" | "accent"
+  | "background" | "gradient" | "shader" | "foreground" | "textGradient" | "muted" | "accent"
   | "borderColor" | "borderWidth" | "borderRadius"
+  | "outlineColor" | "outlineWidth" | "outlineOffset"
   | "opacity" | "shadow" | "blur" | "effects"
   | "fontFamily" | "fontSize" | "fontWeight" | "lineHeight"
-  | "letterSpacing" | "fontStyle" | "textDecoration" | "textAlign"
+  | "letterSpacing" | "fontStyle" | "textDecoration" | "textTransform" | "fontVariantNumeric" | "textAlign"
   | "padding"
   | "coverImage" | "coverSize" | "coverPosition"
   | "transform" | "transformOrigin"
   | "blendMode"
   | "clipPath"
+  | "motion" | "transition"
+  | "tokenBindings"
+  | "states"
 >;
 
+export const TYPOGRAPHY_STYLE_FIELDS = [
+  "fontFamily",
+  "fontSize",
+  "fontWeight",
+  "lineHeight",
+  "letterSpacing",
+  "fontStyle",
+  "textDecoration",
+  "textTransform",
+  "fontVariantNumeric",
+  "textAlign",
+] as const;
+
 export const ALLOWED_STYLE_FIELDS = new Set<string>([
-  "background", "gradient", "foreground", "muted", "accent",
+  "background", "gradient", "shader", "foreground", "textGradient", "muted", "accent",
   "borderColor", "borderWidth", "borderRadius",
+  "outlineColor", "outlineWidth", "outlineOffset",
   "opacity", "shadow", "blur", "effects",
-  "fontFamily", "fontSize", "fontWeight", "lineHeight",
-  "letterSpacing", "fontStyle", "textDecoration", "textAlign",
+  ...TYPOGRAPHY_STYLE_FIELDS,
   "padding",
   "coverImage", "coverSize", "coverPosition",
   "transform", "transformOrigin",
   "blendMode",
   "clipPath",
+  "motion", "transition",
+  "tokenBindings",
+  "states",
 ]);
 
 export type NodeOverride = {
@@ -144,6 +273,7 @@ export type ComponentMaster = {
 
 export type DesignNodeContent = {
   text?: string;
+  richText?: TextSpan[];
   subtext?: string;
   kicker?: string;
   label?: string;
@@ -151,6 +281,18 @@ export type DesignNodeContent = {
   src?: string;
   alt?: string;
   icon?: string;
+  // IR v7 primitives: icon, input, constrained svg
+  iconName?: string;
+  strokeWidth?: number;
+  inputType?: DesignInputType;
+  placeholder?: string;
+  value?: string;
+  checked?: boolean;
+  inputState?: DesignInputState;
+  svgViewBox?: string;
+  svgElements?: SvgPrimitiveElement[];
+  svgMarkup?: string;
+  vectorData?: VectorDocumentData;
   // Transitional — preserved from PageNode for migration, not the final model
   price?: string;
   badge?: string;
@@ -165,6 +307,7 @@ export type DesignNodeStyle = {
   y?: number;           // top offset — only when absolute
   width?: number | "hug" | "fill";
   height?: number | "hug" | "fill";
+  constraints?: NodeConstraints;
   zIndex?: number;
   overflow?: "visible" | "hidden";
   transform?: TransformValue;
@@ -204,12 +347,17 @@ export type DesignNodeStyle = {
   lineHeight?: number;
   letterSpacing?: number;
   fontStyle?: "normal" | "italic";
-  textDecoration?: "none" | "underline";
+  textDecoration?: "none" | "underline" | "line-through";
+  textTransform?: "none" | "uppercase" | "lowercase" | "capitalize";
+  fontVariantNumeric?: "normal" | "tabular-nums";
   textAlign?: "left" | "center" | "right" | "justify";
 
   // ── Visual ──
   background?: string;
   gradient?: GradientValue;
+  textGradient?: GradientValue;
+  /** Native WebGL shader fill. A null override disables an inherited desktop shader on mobile. */
+  shader?: ShaderFillValue | null;
   coverImage?: string;       // Raw URL — rendered as positioned <img>, NOT CSS background-image
   coverSize?: "cover" | "contain";
   coverPosition?: string;
@@ -219,6 +367,9 @@ export type DesignNodeStyle = {
   borderColor?: string;
   borderWidth?: number;
   borderRadius?: number | string;
+  outlineColor?: string;
+  outlineWidth?: number;
+  outlineOffset?: number;
   opacity?: number;
   shadow?: string;           // Raw CSS box-shadow value
   scrimEnabled?: boolean;    // undefined = auto (light foreground detection), true = always, false = never
@@ -228,10 +379,23 @@ export type DesignNodeStyle = {
   effects?: EffectEntry[];   // Ordered Figma-like effects stack
   objectFit?: "cover" | "contain" | "fill";
   maxWidth?: number | string; // number=px, string=CSS value
+  maxHeight?: number | string;
   minWidth?: number | string;
   minHeight?: number | string;
   blendMode?: "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten" | "color-dodge" | "color-burn" | "hard-light" | "soft-light" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity";
   clipPath?: ClipPathValue;
+
+  // ── Motion & Transitions ──
+  /** A null override disables the inherited preset. */
+  motion?: MotionValue | null;
+  /** A null override disables the inherited transition. */
+  transition?: TransitionValue | null;
+
+  // ── Live Design Variable Bindings ──
+  tokenBindings?: TokenBindings;
+
+  // ── Interactive States (`hover` | `active` | `focus`) ──
+  states?: InteractionStatesMap;
 };
 
 // ── Helpers ──
@@ -283,6 +447,14 @@ export function cloneDesignNode(node: DesignNode): DesignNode {
   };
 }
 
+function cloneGradientValue(gradient: GradientValue): GradientValue {
+  return {
+    ...gradient,
+    ...(gradient.position ? { position: { ...gradient.position } } : {}),
+    stops: gradient.stops.map((stop) => ({ ...stop })),
+  };
+}
+
 /**
  * Deep-clone a DesignNode tree, remapping every node ID using the provided function.
  * Returns the cloned tree and a mapping from original IDs to new IDs.
@@ -296,15 +468,60 @@ export function cloneDesignNodeWithIdMap(
   function cloneNode(n: DesignNode): DesignNode {
     const newId = mapId(n.id);
     idMap[n.id] = newId;
+    const clonedStates = cloneInteractionStates(n.style.states);
     return {
       ...n,
       id: newId,
-      style: { ...n.style, padding: n.style.padding ? { ...n.style.padding } : undefined },
-      content: n.content ? { ...n.content } : undefined,
+      style: {
+        ...n.style,
+        padding: n.style.padding ? { ...n.style.padding } : undefined,
+        ...(n.style.constraints ? { constraints: { ...n.style.constraints } } : {}),
+        ...(n.style.gradient ? { gradient: cloneGradientValue(n.style.gradient) } : {}),
+        ...(n.style.textGradient ? { textGradient: cloneGradientValue(n.style.textGradient) } : {}),
+        ...(n.style.shader !== undefined ? { shader: cloneShaderFillValue(n.style.shader) } : {}),
+        ...(n.style.motion ? { motion: { ...n.style.motion } } : {}),
+        ...(n.style.transition ? { transition: { ...n.style.transition } } : {}),
+        ...(n.style.tokenBindings ? { tokenBindings: { ...n.style.tokenBindings } } : {}),
+        ...(clonedStates ? { states: clonedStates } : {}),
+      },
+      content: n.content
+        ? {
+            ...n.content,
+            ...(n.content.richText
+              ? { richText: n.content.richText.map((span) => ({ ...span })) }
+              : {}),
+          }
+        : undefined,
       children: n.children?.map(cloneNode),
       responsiveOverrides: n.responsiveOverrides
         ? Object.fromEntries(
-            Object.entries(n.responsiveOverrides).map(([bp, style]) => [bp, { ...style }])
+            Object.entries(n.responsiveOverrides).map(([bp, style]) => [
+              bp,
+              style
+                ? {
+                    ...style,
+                    ...(style.constraints ? { constraints: { ...style.constraints } } : {}),
+                    ...(style.gradient ? { gradient: cloneGradientValue(style.gradient) } : {}),
+                    ...(style.textGradient
+                      ? { textGradient: cloneGradientValue(style.textGradient) }
+                      : {}),
+                    ...(style.shader !== undefined
+                      ? { shader: cloneShaderFillValue(style.shader) }
+                      : {}),
+                    ...(style.motion ? { motion: { ...style.motion } } : {}),
+                    ...(style.transition ? { transition: { ...style.transition } } : {}),
+                    ...(style.tokenBindings ? { tokenBindings: { ...style.tokenBindings } } : {}),
+                    ...(style.states !== undefined
+                      ? {
+                          states:
+                            Object.keys(style.states).length === 0
+                              ? {}
+                              : cloneInteractionStates(style.states),
+                        }
+                      : {}),
+                  }
+                : style,
+            ])
           ) as DesignNode["responsiveOverrides"]
         : undefined,
       hidden: n.hidden ? { ...n.hidden } : undefined,

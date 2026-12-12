@@ -172,6 +172,13 @@ export function TextInlineToolbar({
 
   if (!pos) return null;
 
+  const portalTarget =
+    typeof document !== "undefined"
+      ? (document.querySelector(".editor-shell") ?? document.body)
+      : null;
+
+  if (!portalTarget) return null;
+
   return ReactDOM.createPortal(
     <motion.div
       ref={toolbarRef}
@@ -179,71 +186,83 @@ export function TextInlineToolbar({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 4 }}
       transition={{ duration: 0.15 }}
-      style={{ position: "fixed", top: pos.top, left: pos.left, zIndex: 50 }}
-      className="bg-white border border-[#E5E5E0] rounded-[4px] shadow-sm flex items-center h-8"
+      style={{
+        position: "fixed",
+        top: pos.top,
+        left: pos.left,
+        zIndex: 50,
+      }}
+      className="flex h-8 items-center gap-0.5 editor-menu px-1"
       onMouseDown={(e) => e.stopPropagation()}
     >
       {/* Bold toggle */}
-      <div className="flex items-center px-1 border-r border-[#E5E5E0]">
-        <button
-          className={cn(
-            "w-7 h-7 flex items-center justify-center rounded-[2px] text-[13px] font-semibold transition-colors",
-            isBold
-              ? "bg-[#D1E4FC]/40 text-[#4B57DB]"
-              : "text-[#6B6B6B] hover:bg-[#F5F5F0] hover:text-[#1A1A1A]"
-          )}
-          style={{ fontWeight: 700 }}
-          onClick={() =>
-            updateNodeStyle({ fontWeight: isBold ? 400 : 700 }, "Toggled bold")
-          }
-          title="Bold"
-        >
-          B
-        </button>
-      </div>
+      <button
+        type="button"
+        className={cn(
+          "flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+          isBold
+            ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+            : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+        )}
+        style={{ fontWeight: 700 }}
+        onClick={() =>
+          updateNodeStyle({ fontWeight: isBold ? 400 : 700 }, "Toggled bold")
+        }
+        title="Bold"
+        aria-label="Bold"
+        aria-pressed={isBold}
+      >
+        B
+      </button>
 
       {/* Italic toggle */}
-      <div className="flex items-center px-1 border-r border-[#E5E5E0]">
-        <button
-          className={cn(
-            "w-7 h-7 flex items-center justify-center rounded-[2px] text-[13px] font-semibold transition-colors",
-            isItalic
-              ? "bg-[#D1E4FC]/40 text-[#4B57DB]"
-              : "text-[#6B6B6B] hover:bg-[#F5F5F0] hover:text-[#1A1A1A]"
-          )}
-          style={{ fontStyle: "italic" }}
-          onClick={() =>
-            updateNodeStyle(
-              { fontStyle: isItalic ? "normal" : "italic" },
-              "Toggled italic"
-            )
-          }
-          title="Italic"
-        >
-          I
-        </button>
-      </div>
+      <button
+        type="button"
+        className={cn(
+          "flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] text-[12px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50",
+          isItalic
+            ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+            : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+        )}
+        style={{ fontStyle: "italic" }}
+        onClick={() =>
+          updateNodeStyle(
+            { fontStyle: isItalic ? "normal" : "italic" },
+            "Toggled italic"
+          )
+        }
+        title="Italic"
+        aria-label="Italic"
+        aria-pressed={isItalic}
+      >
+        I
+      </button>
+
+      <div className="mx-0.5 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
 
       {/* Font size dropdown */}
-      <div className="px-1">
-        <select
-          value={currentFontSize}
-          onChange={(e) =>
-            updateNodeStyle(
-              { fontSize: parseInt(e.target.value, 10) },
-              "Changed font size"
-            )
-          }
-          className="h-7 px-2 text-[11px] text-[#6B6B6B] bg-transparent border-none outline-none cursor-pointer hover:text-[#1A1A1A] min-w-[50px]"
-        >
-          {FONT_SIZES.map((size) => (
-            <option key={size} value={size}>
-              {size}
-            </option>
-          ))}
-        </select>
-      </div>
+      <select
+        value={currentFontSize}
+        aria-label="Font size"
+        onChange={(e) =>
+          updateNodeStyle(
+            { fontSize: parseInt(e.target.value, 10) },
+            "Changed font size"
+          )
+        }
+        className="h-6 min-w-[52px] cursor-pointer rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[11px] tabular-nums text-[var(--text-primary)] outline-none transition-colors hover:border-[var(--accent)] focus:border-[var(--accent)]"
+      >
+        {FONT_SIZES.map((size) => (
+          <option
+            key={size}
+            value={size}
+            className="bg-[var(--card-bg)] text-[var(--text-primary)]"
+          >
+            {size}
+          </option>
+        ))}
+      </select>
     </motion.div>,
-    document.body
+    portalTarget
   );
 }

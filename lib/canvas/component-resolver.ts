@@ -1,12 +1,22 @@
 import {
   type DesignNode,
   type ComponentMaster,
+  type DesignNodeStyle,
   type NodeOverride,
   ALLOWED_STYLE_FIELDS,
   findDesignNodeById,
   cloneDesignNodeWithIdMap,
 } from "./design-node";
+import { mergeTokenBindings } from "./breakpoint-override";
 import { getBuiltinMaster } from "./component-builtins";
+import {
+  INTERACTION_STATES,
+  INTERACTION_STATE_STYLE_KEYS,
+  mergeInteractionStates,
+  type InteractionStatesMap,
+  type InteractionStyleOverride,
+} from "./interaction-states";
+import { hasRichFormatting, spansToPlainText } from "./rich-text";
 
 // --- ID helpers ---
 
@@ -28,11 +38,59 @@ export function makeCompositeId(instanceId: string, masterNodeId: string): strin
 
 // --- Override filtering ---
 
+function filterAllowedInteractionStates(raw: unknown): InteractionStatesMap | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (Object.keys(record).length === 0) {
+    // Preserve full clear tombstone `{}`
+    return {};
+  }
+  const out: InteractionStatesMap = {};
+  let hasAny = false;
+  for (const state of INTERACTION_STATES) {
+    if (!Object.prototype.hasOwnProperty.call(record, state)) continue;
+    const rawOv = record[state];
+    if (rawOv === undefined) {
+      out[state] = undefined;
+      hasAny = true;
+      continue;
+    }
+    if (!rawOv || typeof rawOv !== "object" || Array.isArray(rawOv)) continue;
+    const ovRecord = rawOv as Record<string, unknown>;
+    if (Object.keys(ovRecord).length === 0) {
+      // Preserve per-state clear tombstone `{}`
+      out[state] = {};
+      hasAny = true;
+      continue;
+    }
+    const cleanOv: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(ovRecord)) {
+      if (INTERACTION_STATE_STYLE_KEYS.has(k)) {
+        cleanOv[k] = v;
+      } else {
+        console.warn(`[Track3] Rejected state override for forbidden field: ${state}.${k}`);
+      }
+    }
+    if (Object.keys(cleanOv).length > 0) {
+      out[state] = cleanOv as InteractionStyleOverride;
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
 export function filterAllowedOverrides(override: NodeOverride): NodeOverride {
   const result: NodeOverride = {};
   if (override.style) {
     const filtered: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(override.style)) {
+      if (key === "states") {
+        const cleanStates = filterAllowedInteractionStates(value);
+        if (cleanStates !== undefined) {
+          filtered.states = cleanStates;
+        }
+        continue;
+      }
       if (ALLOWED_STYLE_FIELDS.has(key)) {
         filtered[key] = value;
       } else {
@@ -104,10 +162,41 @@ export function resolveInstance(
     const target = findDesignNodeById(clone, resolvedId);
     if (!target) continue; // orphaned override — skip silently
     if (override.style) {
-      target.style = { ...target.style, ...override.style };
+      const mergedStyle: DesignNodeStyle = { ...target.style, ...override.style };
+      if (target.style.tokenBindings !== undefined || override.style.tokenBindings !== undefined) {
+        const mergedBindings = mergeTokenBindings(
+          target.style.tokenBindings,
+          override.style.tokenBindings,
+        );
+        if (mergedBindings) mergedStyle.tokenBindings = mergedBindings;
+        else delete mergedStyle.tokenBindings;
+      }
+      if (target.style.states !== undefined || override.style.states !== undefined) {
+        const mergedStates = mergeInteractionStates(target.style.states, override.style.states);
+        if (mergedStates) mergedStyle.states = mergedStates;
+        else delete mergedStyle.states;
+      }
+      target.style = mergedStyle;
     }
     if (override.content) {
-      target.content = { ...(target.content ?? {}), ...override.content };
+      const mergedContent = { ...(target.content ?? {}), ...override.content };
+      if (
+        "richText" in override.content &&
+        (override.content.richText === undefined ||
+          override.content.richText === null ||
+          (Array.isArray(override.content.richText) &&
+            !hasRichFormatting(override.content.richText)))
+      ) {
+        delete mergedContent.richText;
+      } else if (
+        typeof override.content.text === "string" &&
+        !("richText" in override.content) &&
+        mergedContent.richText &&
+        spansToPlainText(mergedContent.richText) !== override.content.text
+      ) {
+        delete mergedContent.richText;
+      }
+      target.content = mergedContent;
     }
     if (override.hidden) {
       target.hidden = { ...target.hidden, ...override.hidden };
@@ -129,8 +218,10 @@ export function resolveTree(
   if (tree.componentRef) {
     const master = findMaster(components, tree.componentRef.masterId);
     if (!master) {
-      // Missing master — return a placeholder
-      return { ...tree, name: `${tree.name} (missing component)` };
+      // Missing master — return a placeholder (idempotent across repeated passes)
+      const suffix = " (missing component)";
+      const baseName = typeof tree.name === "string" ? tree.name : "";
+      return baseName.endsWith(suffix) ? tree : { ...tree, name: `${baseName}${suffix}` };
     }
     return resolveInstance(tree, master);
   }

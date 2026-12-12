@@ -1,6 +1,5 @@
 "use client";
 
-import { CANVAS_V3_PREFIX, CANVAS_V3_SYNC_PREFIX } from "./canvas/canvas-persistence";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { ImageAnalysis } from "@/lib/canvas/analyze-images";
 import type { TasteProfile } from "@/types/taste-profile";
@@ -11,6 +10,7 @@ import type {
   GeneratedVariant,
 } from "@/lib/canvas/compose";
 import type { SiteType } from "@/lib/canvas/templates";
+import type { LinkedRepoInfo } from "@/lib/repo/repo-types";
 
 export type StoredProject = {
   id: string;
@@ -19,6 +19,8 @@ export type StoredProject = {
   color: string;
   createdAt: string;
   convexProjectId?: string;
+  linkedRepo?: LinkedRepoInfo;
+  linkedRepoKey?: string;
 };
 
 export type StoredProjectFont = {
@@ -95,12 +97,17 @@ export const PROJECT_TASKS_UPDATED_EVENT = "project-tasks-updated";
 
 const PROJECTS_KEY = "studio-os:projects";
 const TASKS_KEY = "studio-os-tasks";
+const EDITOR_THEME_PREFERENCE_KEY = "studio-os:editor-theme-preference";
+const PROFILE_UPDATED_EVENT_NAME = "studio-os:profile-updated";
 const REFERENCES_PREFIX = "studio-os:references:";
 const PROJECT_STATE_PREFIX = "studio-os:project-state:";
 const LEGACY_COVER_PREFIX = "studio-os:cover:";
 const LEGACY_CANVAS_SYSTEM_PREFIX = "studio-os:canvas-system:";
 const COMPOSE_WORKSPACE_PREFIX = "studio-os:compose-workspace:";
 const CANVAS_SESSION_PREFIX = "studio-os:canvas-session:";
+const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
+const CANVAS_V3_SYNC_PREFIX = "studio-os:canvas-v3-sync:";
+const CANVAS_CONFLICT_BACKUP_PREFIX = "studio-os:canvas-conflict-backup:";
 
 function getStorage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -133,12 +140,16 @@ function legacyCoverKey(projectId: string) {
   return `${LEGACY_COVER_PREFIX}${projectId}`;
 }
 
+export const MAX_PROJECT_SLUG_LENGTH = 80;
+
 export function slugify(name: string): string {
   return name
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+    .replace(/^-|-$/g, "")
+    .slice(0, MAX_PROJECT_SLUG_LENGTH)
+    .replace(/-+$/g, "");
 }
 
 export function getProjects(): StoredProject[] {
@@ -147,8 +158,9 @@ export function getProjects(): StoredProject[] {
 }
 
 export function subscribeToProjects(onChange: () => void) {
-  function onStorage(event: StorageEvent) {
-    if (event.key === null || event.key === PROJECTS_KEY) onChange();
+  function onStorage({ key }: StorageEvent) {
+    // A null key means another tab cleared all of localStorage.
+    if (key === PROJECTS_KEY || key === null) onChange();
   }
 
   window.addEventListener(PROJECTS_UPDATED_EVENT, onChange);
@@ -159,46 +171,25 @@ export function subscribeToProjects(onChange: () => void) {
   };
 }
 
-export function subscribeToProjectDetails(onChange: () => void) {
-  function onStorage({ key }: StorageEvent) {
-    if (key?.startsWith(PROJECT_STATE_PREFIX) || key?.startsWith(REFERENCES_PREFIX)) onChange();
-  }
-
-  window.addEventListener(PROJECT_STATE_UPDATED_EVENT, onChange);
-  window.addEventListener(PROJECT_REFERENCES_UPDATED_EVENT, onChange);
-  window.addEventListener("storage", onStorage);
-  return () => {
-    window.removeEventListener(PROJECT_STATE_UPDATED_EVENT, onChange);
-    window.removeEventListener(PROJECT_REFERENCES_UPDATED_EVENT, onChange);
-    window.removeEventListener("storage", onStorage);
-  };
-}
-
 export function getProjectById(projectId: string): StoredProject | null {
   return getProjects().find((project) => project.id === projectId) ?? null;
 }
 
-export function uniqueProjectSlug(name: string, remoteSlugs: string[] = []): string {
-  // Convex truncates slugs to 80 characters. Reserve space for the suffix
-  // before checking uniqueness so the URL and the stored key agree.
-  const base = slugify(name).slice(0, 80).replace(/-+$/, "") || "project";
+export function uniqueProjectSlug(name: string, extraTaken?: Iterable<string>): string {
+  const base = slugify(name) || "project";
   const existing = new Set(getProjects().map((project) => project.id));
-  for (const slug of remoteSlugs) existing.add(slug);
-  // These slugs hydrate built-in canvases even before a card has been saved.
-  existing.add("starter-canvas");
-  existing.add("sample-project");
-  const storage = getStorage();
-  for (let index = 1; ; index++) {
-    const suffix = index === 1 ? "" : `-${index}`;
-    const candidate = base.slice(0, 80 - suffix.length).replace(/-+$/, "") + suffix;
-    if (existing.has(candidate)) continue;
-    // Deleting a project card can leave an offline draft. Check for the key
-    // without loading a potentially large document or reusing its contents.
-    if (storage && (
-      `${CANVAS_V3_PREFIX}${candidate}` in storage ||
-      `${CANVAS_V3_SYNC_PREFIX}${candidate}` in storage
-    )) continue;
-    return candidate;
+  if (extraTaken) {
+    for (const slug of extraTaken) existing.add(slug);
+  }
+  if (!existing.has(base)) return base;
+  let suffix = 2;
+  while (true) {
+    const tail = `-${suffix}`;
+    const trimmedBase =
+      base.slice(0, Math.max(1, MAX_PROJECT_SLUG_LENGTH - tail.length)).replace(/-+$/g, "") || "p";
+    const candidate = `${trimmedBase}${tail}`;
+    if (!existing.has(candidate)) return candidate;
+    suffix += 1;
   }
 }
 
@@ -210,10 +201,12 @@ export function saveProject(project: StoredProject) {
   const nextProject: StoredProject = {
     ...project,
     convexProjectId: project.convexProjectId ?? existing?.convexProjectId,
+    linkedRepo: project.linkedRepo ?? existing?.linkedRepo,
+    linkedRepoKey: project.linkedRepoKey ?? existing?.linkedRepoKey,
   };
   const nextProjects = [
     nextProject,
-    ...projects.filter((existing) => existing.id !== project.id),
+    ...projects.filter((item) => item.id !== project.id),
   ];
   storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
   emit(PROJECTS_UPDATED_EVENT);
@@ -225,27 +218,94 @@ export function setProjectConvexId(projectId: string, convexProjectId: string) {
   saveProject({ ...project, convexProjectId });
 }
 
+export function clearProjectConvexId(projectId: string) {
+  const storage = getStorage();
+  if (!storage) return;
+  const projects = getProjects();
+  let changed = false;
+  const nextProjects = projects.map((project) => {
+    if (project.id !== projectId || !project.convexProjectId) return project;
+    changed = true;
+    const next = { ...project };
+    delete next.convexProjectId;
+    return next;
+  });
+  if (!changed) return;
+  storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
+  emit(PROJECTS_UPDATED_EVENT);
+}
+
 export function deleteProject(projectId: string) {
   const storage = getStorage();
   if (!storage) return;
 
-  const nextProjects = getProjects().filter((project) => project.id !== projectId);
+  const existingProjects = getProjects();
+  const matchedProjects = existingProjects.filter(
+    (project) => project.id === projectId || project.convexProjectId === projectId
+  );
+  const nextProjects = existingProjects.filter(
+    (project) => project.id !== projectId && project.convexProjectId !== projectId
+  );
   storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
 
-  storage.removeItem(referencesKey(projectId));
-  storage.removeItem(projectStateKey(projectId));
-  storage.removeItem(legacyCoverKey(projectId));
-  storage.removeItem(`${LEGACY_CANVAS_SYSTEM_PREFIX}${projectId}`);
-  storage.removeItem(`${COMPOSE_WORKSPACE_PREFIX}${projectId}`);
-  storage.removeItem(`${CANVAS_SESSION_PREFIX}${projectId}`);
+  const targetIds = new Set<string>([projectId]);
+  for (const matched of matchedProjects) {
+    if (matched.id) targetIds.add(matched.id);
+    if (matched.convexProjectId) targetIds.add(matched.convexProjectId);
+  }
 
-  const otherTasks = getAllTasks().filter((task) => task.projectId !== projectId);
+  for (const id of targetIds) {
+    storage.removeItem(referencesKey(id));
+    storage.removeItem(projectStateKey(id));
+    storage.removeItem(legacyCoverKey(id));
+    storage.removeItem(`${LEGACY_CANVAS_SYSTEM_PREFIX}${id}`);
+    storage.removeItem(`${COMPOSE_WORKSPACE_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_SESSION_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_V3_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_V3_SYNC_PREFIX}${id}`);
+    storage.removeItem(`${CANVAS_CONFLICT_BACKUP_PREFIX}${id}`);
+  }
+
+  const otherTasks = getAllTasks().filter((task) => !targetIds.has(task.projectId));
   storage.setItem(TASKS_KEY, JSON.stringify(otherTasks));
 
   emit(PROJECTS_UPDATED_EVENT);
   emit(PROJECT_REFERENCES_UPDATED_EVENT);
   emit(PROJECT_STATE_UPDATED_EVENT);
   emit(PROJECT_TASKS_UPDATED_EVENT);
+}
+
+export function clearUserSessionStorage() {
+  const storage = getStorage();
+  if (!storage) return;
+
+  const keysToRemove = new Set<string>();
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i);
+    if (key && key.startsWith("studio-os") && key !== EDITOR_THEME_PREFERENCE_KEY) {
+      keysToRemove.add(key);
+    }
+  }
+  for (const key of Object.keys(storage)) {
+    if (key.startsWith("studio-os") && key !== EDITOR_THEME_PREFERENCE_KEY) {
+      keysToRemove.add(key);
+    }
+  }
+  for (const key of keysToRemove) {
+    storage.removeItem(key);
+  }
+
+  emit(PROJECTS_UPDATED_EVENT);
+  emit(PROJECT_REFERENCES_UPDATED_EVENT);
+  emit(PROJECT_STATE_UPDATED_EVENT);
+  emit(PROJECT_TASKS_UPDATED_EVENT);
+  if (typeof window !== "undefined") {
+    if (typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent(PROFILE_UPDATED_EVENT_NAME, { detail: { name: "" } }));
+    } else {
+      window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT_NAME));
+    }
+  }
 }
 
 function normalizeReference(

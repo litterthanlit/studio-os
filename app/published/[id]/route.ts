@@ -3,7 +3,7 @@ import { api } from "@/convex/_generated/api";
 import { convexQuery } from "@/lib/convex/server";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 
-const ID_RE = /^[a-zA-Z0-9_-]{8,24}$/;
+const ID_RE = /^[a-zA-Z0-9_-]{8,32}$/;
 const PUBLISHED_EXPORT_CSP = [
   "default-src 'none'",
   "base-uri 'none'",
@@ -11,7 +11,8 @@ const PUBLISHED_EXPORT_CSP = [
   "frame-ancestors 'none'",
   "object-src 'none'",
   "script-src 'none'",
-  "style-src 'unsafe-inline'",
+  // Font stylesheets emitted by lib/canvas/font-links.ts
+  "style-src 'unsafe-inline' https://fonts.googleapis.com https://api.fontshare.com",
   "img-src https: data: blob:",
   "font-src https: data:",
   "connect-src 'none'",

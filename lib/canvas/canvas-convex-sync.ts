@@ -8,6 +8,9 @@
  */
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 import { createEmptyCanvas } from "./unified-canvas-state";
+import { sanitizeAgentDirections } from "./agent-direction";
+import { sanitizeDesignVariableStore } from "./design-variables";
+import { enforceCanvasSketchByteBudget } from "./sketch-path";
 import type { CanvasSyncMetadata } from "./canvas-persistence";
 import { hashCanvasPersistState } from "./canvas-content-hash";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
@@ -15,7 +18,6 @@ import { isConvexConfigured } from "@/lib/convex/is-configured";
 export type RemoteCanvasDocument = {
   revision: number;
   state: unknown;
-  contentHash?: string;
   lastSavedAt: number;
   updatedAt: number;
   lastWriter?: "user" | "agent" | null;
@@ -32,12 +34,15 @@ export type ReconcileResult = {
 };
 
 export {
+  CANVAS_SYNC_METADATA_SLOT_CHARS,
   CANVAS_V3_SYNC_PREFIX,
+  clearCanvasSyncMetadata,
   loadCanvasSyncMetadata,
   saveCanvasSyncMetadata,
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
   type CanvasSyncMetadata,
+  type SaveCanvasSyncMetadataOptions,
 } from "./canvas-persistence";
 
 export function isValidRemoteCanvasState(value: unknown): value is UnifiedCanvasState {
@@ -55,14 +60,25 @@ export function normalizeRemoteCanvasState(value: unknown): UnifiedCanvasState {
   }
 
   const loadedState = value;
+  loadedState.components ??= [];
   const empty = createEmptyCanvas();
+  const normalizedDirections = sanitizeAgentDirections(loadedState.agentDirections);
+  const normalizedVariables = sanitizeDesignVariableStore(loadedState.variables);
+  const normalizedItems = enforceCanvasSketchByteBudget(loadedState.items);
+  const {
+    agentDirections: _rawDirections,
+    variables: _rawVariables,
+    ...loadedWithoutDirections
+  } = loadedState;
 
   return {
     ...empty,
-    ...loadedState,
+    ...loadedWithoutDirections,
+    items: normalizedItems,
     schemaVersion: 4,
-    components: loadedState.components ?? [],
     activeBreakpoint: loadedState.activeBreakpoint ?? "desktop",
+    ...(normalizedDirections ? { agentDirections: normalizedDirections } : {}),
+    ...(normalizedVariables ? { variables: normalizedVariables } : {}),
     selection: {
       ...empty.selection,
       ...loadedState.selection,
@@ -74,12 +90,14 @@ export function normalizeRemoteCanvasState(value: unknown): UnifiedCanvasState {
       isGenerating: false,
       agentSteps: [],
       generationResult: null,
+      liveSections: undefined,
     },
     aiPreview: null,
     masterEditSession: null,
     variantPreview: null,
     generatedTreeSnapshot: undefined,
     pendingTasteEdits: undefined,
+    designSignals: undefined,
   };
 }
 
@@ -102,9 +120,14 @@ export type SignedInCanvasDecision =
  * 3. `remote.revision !== local.revision` → adopt remote. localStorage NEVER
  *    wins over a newer remote revision, and a higher local revision is treated
  *    as stale cache metadata, not authority.
- * 4. Same revision and a locally edited draft has a newer `savedAt` → pending edits
- *    can be pushed with `expectedRevision = that revision`.
- * 5. Otherwise keep local only if its content matches the remote fingerprint.
+ * 4. Stored body hash mismatch (`localMeta.contentHash !== localStateHash`) →
+ *    adopt remote. Sync metadata does not match the cached canvas body.
+ * 5. Same revision, `localMeta.source === "local"`, and local `savedAt` is newer →
+ *    unsynced draft of the revision we last pulled; keep local and push with
+ *    `expectedRevision = that revision`.
+ * 6. Same revision and either `source === "remote"` (already synced with Convex,
+ *    even if the client clock is ahead of the server clock) or local is not newer →
+ *    already in sync; keep local, do not push.
  *
  * This function is the signed-in rule only. Offline (no Convex auth / no
  * project id) never calls it; localStorage is the working copy until sign-in.
@@ -112,9 +135,11 @@ export type SignedInCanvasDecision =
 export function decideSignedInCanvasSource({
   localMeta,
   remoteDoc,
+  localStateHash,
 }: {
   localMeta: CanvasSyncMetadata | null;
   remoteDoc: RemoteCanvasDocument | null | undefined;
+  localStateHash?: string | null;
 }): SignedInCanvasDecision {
   if (!remoteDoc || !isValidRemoteCanvasState(remoteDoc.state)) {
     return "seed-local";
@@ -123,6 +148,13 @@ export function decideSignedInCanvasSource({
     return "adopt-remote";
   }
   if (remoteDoc.revision !== localMeta.revision) {
+    return "adopt-remote";
+  }
+  if (
+    localMeta.contentHash &&
+    localStateHash &&
+    localMeta.contentHash !== localStateHash
+  ) {
     return "adopt-remote";
   }
   const remoteTimestamp = remoteDoc.lastSavedAt || remoteDoc.updatedAt;
@@ -136,15 +168,24 @@ export function reconcileCanvasSources({
   localState,
   localMeta,
   remoteDoc,
+  cachedLocalHash,
 }: {
   localState: UnifiedCanvasState;
   localMeta: CanvasSyncMetadata | null;
   remoteDoc: RemoteCanvasDocument | null | undefined;
+  /** Persist hash of the baseline localStorage body described by `localMeta`. */
+  cachedLocalHash?: string | null;
 }): ReconcileResult {
   const now = Date.now();
-  const decision = decideSignedInCanvasSource({ localMeta, remoteDoc });
+  const localStateHash =
+    cachedLocalHash !== undefined
+      ? cachedLocalHash
+      : localMeta?.contentHash
+        ? hashCanvasPersistState(localState)
+        : undefined;
+  const decision = decideSignedInCanvasSource({ localMeta, remoteDoc, localStateHash });
 
-  if (!remoteDoc || decision === "seed-local") {
+  if (decision === "seed-local") {
     return {
       state: localState,
       meta: localMeta ?? {
@@ -152,24 +193,20 @@ export function reconcileCanvasSources({
         savedAt: parseStateUpdatedAt(localState) || now,
         source: "local",
       },
-      // A concurrent first write must conflict, never overwrite a new document.
-      appliedRevision: 0,
+      appliedRevision: localMeta?.revision ?? null,
       shouldReplaceLocal: false,
       pushLocalToRemote: true,
     };
   }
 
-  const remoteTimestamp = remoteDoc.lastSavedAt || remoteDoc.updatedAt;
+  const remoteState = normalizeRemoteCanvasState(remoteDoc!.state);
+  const remoteTimestamp = remoteDoc!.lastSavedAt || remoteDoc!.updatedAt;
 
-  // A quota failure or interrupted cache write can leave a body and revision
-  // out of sync. Do not treat that body as an authored draft.
-  const staleCache = decision === "keep-local-in-sync" && remoteDoc.contentHash &&
-    hashCanvasPersistState(localState) !== remoteDoc.contentHash;
-  if (decision === "adopt-remote" || staleCache) {
+  if (decision === "adopt-remote") {
     return {
-      state: normalizeRemoteCanvasState(remoteDoc.state),
-      meta: { revision: remoteDoc.revision, savedAt: remoteTimestamp, source: "remote" },
-      appliedRevision: remoteDoc.revision,
+      state: remoteState,
+      meta: { revision: remoteDoc!.revision, savedAt: remoteTimestamp, source: "remote" },
+      appliedRevision: remoteDoc!.revision,
       shouldReplaceLocal: true,
       pushLocalToRemote: false,
     };
@@ -178,8 +215,8 @@ export function reconcileCanvasSources({
   if (decision === "keep-local-push-unsynced") {
     return {
       state: localState,
-      meta: localMeta ?? { revision: remoteDoc.revision, savedAt: now, source: "local" },
-      appliedRevision: remoteDoc.revision,
+      meta: localMeta ?? { revision: remoteDoc!.revision, savedAt: now, source: "local" },
+      appliedRevision: remoteDoc!.revision,
       shouldReplaceLocal: false,
       pushLocalToRemote: true,
     };
@@ -187,8 +224,8 @@ export function reconcileCanvasSources({
 
   return {
     state: localState,
-    meta: { revision: remoteDoc.revision, savedAt: remoteTimestamp, source: "remote" },
-    appliedRevision: remoteDoc.revision,
+    meta: { revision: remoteDoc!.revision, savedAt: remoteTimestamp, source: "remote" },
+    appliedRevision: remoteDoc!.revision,
     shouldReplaceLocal: false,
     pushLocalToRemote: false,
   };

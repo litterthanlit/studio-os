@@ -150,8 +150,10 @@ export type ComposeDocument = {
 
 export const BREAKPOINT_WIDTHS: Record<Breakpoint, number> = {
   desktop: 1440,
-  mobile: 375,
+  mobile: 390,
 };
+
+export const MOBILE_MEDIA_MAX_WIDTH = 767;
 
 export const COMPOSE_ARTBOARD_GAP = 200;
 
@@ -181,7 +183,10 @@ export function isDesignNodeTree(tree: PageNode | DesignNode): tree is DesignNod
     tree.type === "text" ||
     tree.type === "image" ||
     tree.type === "button" ||
-    tree.type === "divider"
+    tree.type === "divider" ||
+    tree.type === "icon" ||
+    tree.type === "input" ||
+    tree.type === "svg"
   );
 }
 
@@ -1015,7 +1020,8 @@ function sanitizeComposeDocument(value: unknown): ComposeDocument | null {
       if (artboard.breakpoint === "desktop" || artboard.breakpoint === "mobile") {
         return artboard;
       }
-      const inferred: Breakpoint = artboard.name === "Mobile 375" ? "mobile" : "desktop";
+      const inferred: Breakpoint =
+        artboard.name === "Mobile 375" || artboard.name === "Mobile 390" ? "mobile" : "desktop";
       return { ...artboard, breakpoint: inferred };
     });
 

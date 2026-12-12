@@ -1,0 +1,21 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "studio-os",
+  "displayName": "Studio OS",
+  "version": "0.1.0",
+  "description": "Co-design on a live Studio OS canvas: read taste briefs and selections, author or patch screens, run visual checks, and sync React + Tailwind code.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Read my current Studio OS selection and explain its layout and taste rules",
+    "Pull my latest Studio OS canvas edits into the matching React components",
+    "Check this page against our Studio OS taste profile and fix any drift"
+  ],
+  "author": {
+    "name": "Studio OS",
+    "url": "https://studio-os.io"
+  },
+  "homepage": "https://studio-os.io",
+  "repository": "https://github.com/litterthanlit/studio-os",
+  "license": "MIT",
+  "keywords": ["studio-os", "design", "canvas", "mcp", "ui", "tailwind"]
+}

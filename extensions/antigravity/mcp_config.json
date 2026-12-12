@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "canvas": {
+      "serverUrl": "https://studio-os.io/api/mcp",
+      "tools": {
+        "get_selection": { "eager": true },
+        "get_canvas": { "eager": true },
+        "open_canvas": { "eager": true },
+        "get_design_brief": { "eager": true },
+        "get_references": { "eager": true },
+        "submit_design": { "eager": true },
+        "patch_node": { "eager": true },
+        "insert_node": { "eager": true },
+        "delete_node": { "eager": true },
+        "move_node": { "eager": true },
+        "critique_design": { "eager": true },
+        "check_taste": { "eager": true },
+        "get_render": { "eager": true },
+        "get_canvas_changes": { "eager": true },
+        "get_screen_design": { "eager": true }
+      }
+    }
+  }
+}

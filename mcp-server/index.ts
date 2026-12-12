@@ -12,13 +12,19 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   registerStudioOsMcpTools,
+  STUDIO_OS_MCP_INSTRUCTIONS,
   studioOsMcpContextFromEnv,
 } from "../lib/agent/mcp-tool-registry";
 
-const mcpServer = new McpServer({
-  name: "studio-os",
-  version: "0.3.0",
-});
+const mcpServer = new McpServer(
+  {
+    name: "studio-os",
+    version: "0.4.0",
+  },
+  {
+    instructions: STUDIO_OS_MCP_INSTRUCTIONS,
+  },
+);
 
 const envContext = studioOsMcpContextFromEnv();
 registerStudioOsMcpTools(mcpServer, () => envContext);

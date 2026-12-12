@@ -26,9 +26,7 @@ import React, {
 } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import type { Id } from "@/convex/_generated/dataModel";
-import { getProjectById } from "@/lib/project-store";
-import { canReplaceCanvasCache, type CanvasSyncMetadata } from "./canvas-persistence";
+import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import {
   canvasReducer,
   createInitialReducerState,
@@ -39,24 +37,50 @@ import {
 } from "./canvas-reducer";
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 import {
+  clearLocalCanvasCache,
+  createEmptyCanvas,
+  getSavedUnifiedCanvasHash,
   loadUnifiedCanvas,
   saveUnifiedCanvas,
-  createEmptyCanvas,
+  syncLocalCanvasCache,
 } from "./unified-canvas-state";
+import { sanitizeAgentDirections } from "./agent-direction";
+import { sanitizeDesignVariableStore } from "./design-variables";
 import { hydrateSampleProjectCanvas } from "./sample-project";
 import { hydrateStarterCanvas } from "./starter-canvas";
 import { migrateToSingleArtboard } from "./migrate-responsive";
 import {
   isConvexCanvasSyncConfigured,
   loadCanvasSyncMetadata,
-  normalizeRemoteCanvasState,
   reconcileCanvasSources,
   saveCanvasSyncMetadata,
   shouldPromptExternalReload,
+  stripCanvasForPersistence,
+  type CanvasSyncMetadata,
+  type RemoteCanvasDocument,
 } from "./canvas-convex-sync";
-import { LOCAL_CANVAS_SAVE_DEBOUNCE_MS } from "./canvas-save-policy";
-import { CanvasSaveQueue, samePersistInputs } from "./canvas-save-queue";
+import { prepareCanvasDocumentSave } from "./canvas-document";
+import {
+  conflictBackupEntry,
+  createGestureHold,
+  decideRemoteApply,
+  describeMergeConflicts,
+  initialSyncDecision,
+  keepLocalViewState,
+  mergeCanvasStates,
+  nextConflictBackupValue,
+  syncedBaseFromRemote,
+  type CanvasMergeConflict,
+  type GestureHold,
+} from "./canvas-merge";
+import {
+  CONVEX_SAVE_DEBOUNCE_MS,
+  LOCAL_CANVAS_SAVE_DEBOUNCE_MS,
+  decideConvexSaveAfterStateChange,
+  hashCanvasPersistState,
+} from "./canvas-save-policy";
 import { useConvexProjectId } from "./use-convex-project-id";
+import { CanvasStoreProvider } from "./canvas-store";
 import { ExternalCanvasUpdateToast } from "@/app/canvas-v1/components/ExternalCanvasUpdateToast";
 import { AgentCanvasPresence } from "@/app/canvas-v1/components/AgentCanvasPresence";
 import {
@@ -68,259 +92,1634 @@ import {
 
 // ─── Context ─────────────────────────────────────────────────────────────────
 
+export type AgentPresenceSelection = {
+  projectId: string;
+  actor: "agent";
+  actorLabel?: string;
+  activeItemId?: string;
+  selectedNodeId?: string;
+  selectedNodeIds?: string[];
+  selectedItemIds?: string[];
+  updatedAt: number;
+  expiresAt: number;
+};
+
+const DESIGNER_SELECTION_DEBOUNCE_MS = 250;
+
 type CanvasContextValue = {
   state: UnifiedCanvasState;
   dispatch: React.Dispatch<CanvasAction>;
   canUndo: boolean;
   canRedo: boolean;
+  agentPresence: AgentPresenceSelection | null;
+  isHydrated?: boolean;
+  initialReconcileDone?: boolean;
 };
 
 export const CanvasContext = createContext<CanvasContextValue | null>(null);
 
+export type MemoizedPersistInputs = Pick<
+  UnifiedCanvasState,
+  | "schemaVersion"
+  | "items"
+  | "components"
+  | "exportArtifact"
+  | "activeBreakpoint"
+  | "agentDirections"
+  | "variables"
+> & {
+  prompt: Pick<UnifiedCanvasState["prompt"], "value" | "siteType" | "history">;
+};
+
+/**
+ * Extract only the persisted canvas slices that feed `hashCanvasPersistState`
+ * (U-01: never depends on viewport, selection, liveSections, or history).
+ */
+export function computeMemoizedPersistInputs(
+  state: MemoizedPersistInputs,
+): MemoizedPersistInputs {
+  const variables = sanitizeDesignVariableStore(state.variables);
+  return {
+    schemaVersion: state.schemaVersion,
+    items: state.items,
+    components: state.components,
+    exportArtifact: state.exportArtifact,
+    activeBreakpoint: state.activeBreakpoint,
+    agentDirections: sanitizeAgentDirections(state.agentDirections),
+    ...(variables ? { variables } : {}),
+    prompt: {
+      value: state.prompt.value,
+      siteType: state.prompt.siteType,
+      history: state.prompt.history,
+    },
+  };
+}
+
+const PERMANENT_CANVAS_SAVE_ERROR_RE =
+  /\b(PROJECT_FORBIDDEN|FORBIDDEN|PROJECT_NOT_FOUND|UNAUTHENTICATED|UNAUTHORIZED|CANVAS_TOO_LARGE|INVALID_CANVAS_STATE|PAYLOAD_TOO_LARGE)\b/;
+
+const REVISION_CONFLICT_ERROR_RE = /\bCANVAS_REVISION_CONFLICT\b/;
+
+export const CANVAS_SAVE_MAX_RETRIES = 5;
+export const CANVAS_SAVE_RETRY_BASE_MS = 1_500;
+export const CANVAS_SAVE_RETRY_MAX_MS = 30_000;
+
+function extractCanvasSaveErrorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  if (
+    error &&
+    typeof error === "object" &&
+    "message" in error &&
+    typeof (error as { message?: unknown }).message === "string"
+  ) {
+    return (error as { message: string }).message;
+  }
+  return String(error ?? "");
+}
+
+/**
+ * Extract the structured application error code from a `ConvexError` (`err.data`
+ * as `{ code: string }` or plain string), which survives production Convex error
+ * message redaction (`"Server Error"`).
+ */
+export function extractCanvasSaveErrorCode(error: unknown): string | null {
+  if (!error || typeof error !== "object" || !("data" in error)) return null;
+  const data = (error as { data?: unknown }).data;
+  if (typeof data === "string") {
+    const trimmed = data.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (data && typeof data === "object") {
+    const code = (data as { code?: unknown }).code;
+    if (typeof code === "string") {
+      const trimmed = code.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+  }
+  return null;
+}
+
+export function isCanvasRevisionConflictError(error: unknown): boolean {
+  const code = extractCanvasSaveErrorCode(error);
+  if (code && (code === "CANVAS_REVISION_CONFLICT" || REVISION_CONFLICT_ERROR_RE.test(code))) {
+    return true;
+  }
+  return REVISION_CONFLICT_ERROR_RE.test(extractCanvasSaveErrorMessage(error));
+}
+
+export function isPermanentCanvasSaveError(error: unknown): boolean {
+  const code = extractCanvasSaveErrorCode(error);
+  if (code && PERMANENT_CANVAS_SAVE_ERROR_RE.test(code)) {
+    return true;
+  }
+  return PERMANENT_CANVAS_SAVE_ERROR_RE.test(extractCanvasSaveErrorMessage(error));
+}
+
+/**
+ * Bounded exponential backoff delay for transient Convex save failures.
+ * Returns `null` once `attempt` exceeds `CANVAS_SAVE_MAX_RETRIES`.
+ */
+export function computeCanvasSaveRetryDelayMs(attempt: number): number | null {
+  if (!Number.isInteger(attempt) || attempt < 1 || attempt > CANVAS_SAVE_MAX_RETRIES) {
+    return null;
+  }
+  return Math.min(
+    CANVAS_SAVE_RETRY_MAX_MS,
+    CANVAS_SAVE_RETRY_BASE_MS * 2 ** (attempt - 1),
+  );
+}
+
+export type InitialReconcileRebase = {
+  baseItems: UnifiedCanvasState["items"];
+  remoteItems: UnifiedCanvasState["items"];
+  baseComponents: UnifiedCanvasState["components"];
+  remoteComponents: UnifiedCanvasState["components"];
+  baseVariables: UnifiedCanvasState["variables"];
+  remoteVariables: UnifiedCanvasState["variables"];
+};
+
+export type InitialReconcileResolution =
+  | {
+      action: "replace-local";
+      nextState: UnifiedCanvasState;
+      meta: CanvasSyncMetadata;
+      appliedRevision: number | null;
+      syncedState: UnifiedCanvasState | null;
+      syncedHash: string | null;
+      needsSave: boolean;
+      conflicts: CanvasMergeConflict[];
+      rebase: InitialReconcileRebase | null;
+    }
+  | {
+      action: "push-on-load" | "keep-local-dirty" | "in-sync";
+      nextState: UnifiedCanvasState;
+      meta: CanvasSyncMetadata;
+      appliedRevision: number | null;
+      syncedState: UnifiedCanvasState | null;
+      syncedHash: string | null;
+      needsSave: boolean;
+      conflicts: CanvasMergeConflict[];
+      rebase: null;
+    };
+
+const NON_EDIT_CANVAS_ACTIONS = new Set<CanvasAction["type"]>([
+  "LOAD_STATE",
+  "APPLY_REMOTE_STATE",
+  "SELECT_ITEM",
+  "SELECT_NODE",
+  "DESELECT_ALL",
+  "ESCAPE",
+  "TOGGLE_NODE_SELECTION",
+  "SET_SELECTED_NODES",
+  "CLEAR_MULTI_SELECTION",
+  "SET_VIEWPORT",
+  "PUSH_HISTORY",
+  "DROP_NOOP_HISTORY",
+  "TOGGLE_PROMPT_PANEL",
+  "SET_SPLIT_RATIO",
+  "SET_PROMPT_STATUS",
+  "START_AI_PREVIEW",
+  "RESTORE_AI_PREVIEW",
+  "ENTER_MASTER_EDIT",
+  "CANCEL_MASTER_EDIT",
+  "SET_GENERATED_SNAPSHOT",
+  "SET_PENDING_TASTE_EDITS",
+  "RECORD_DESIGN_SIGNAL",
+  "CLEAR_DESIGN_SIGNALS",
+  "SET_VARIANT_PREVIEW",
+  "SET_ACTIVE_VARIANT",
+  "SET_INTERACTION_STATE",
+]);
+
+/** Returns true only for actions that represent a genuine user edit to persisted canvas state. */
+export function isCanvasUserEditAction(action: CanvasAction): boolean {
+  return !NON_EDIT_CANVAS_ACTIONS.has(action.type);
+}
+
+/**
+ * Pure initial reconciliation decision between the live in-memory canvas state
+ * (`liveLocalState`, which may include edits made between mount and `remoteDoc`
+ * resolving), the baseline localStorage state loaded on mount (`initialLocalState`),
+ * local sync metadata, and the resolved Convex document.
+ */
+export function resolveInitialReconcile(args: {
+  liveLocalState: UnifiedCanvasState;
+  initialLocalState: UnifiedCanvasState;
+  localMeta: CanvasSyncMetadata | null;
+  remoteDoc: RemoteCanvasDocument | null;
+  hasPreReconcileUserEdit?: boolean;
+}): InitialReconcileResolution {
+  const {
+    liveLocalState,
+    initialLocalState,
+    localMeta,
+    remoteDoc,
+    hasPreReconcileUserEdit,
+  } = args;
+  const liveLocalHash = hashCanvasPersistState(liveLocalState);
+  const initialLocalHash = hashCanvasPersistState(initialLocalState);
+  const result = reconcileCanvasSources({
+    localState: liveLocalState,
+    localMeta,
+    remoteDoc,
+    cachedLocalHash: initialLocalHash,
+  });
+  const initial = initialSyncDecision({ remoteDoc, reconcile: result });
+  const synced = syncedBaseFromRemote(remoteDoc);
+  const hasPreReconcileEdits =
+    hasPreReconcileUserEdit !== undefined
+      ? hasPreReconcileUserEdit && liveLocalHash !== initialLocalHash
+      : liveLocalHash !== initialLocalHash;
+
+  if (result.shouldReplaceLocal) {
+    const remoteState = result.state;
+    if (hasPreReconcileEdits) {
+      const merged = mergeCanvasStates({
+        base: initialLocalState,
+        local: liveLocalState,
+        remote: remoteState,
+      });
+      const nextState = keepLocalViewState(merged.state, liveLocalState);
+      const needsSave =
+        synced.syncedHash == null || hashCanvasPersistState(nextState) !== synced.syncedHash;
+      return {
+        action: "replace-local",
+        nextState,
+        meta: result.meta,
+        appliedRevision: initial.appliedRevision,
+        syncedState: synced.syncedState,
+        syncedHash: synced.syncedHash,
+        needsSave,
+        conflicts: merged.conflicts,
+        rebase: {
+          baseItems: initialLocalState.items,
+          remoteItems: remoteState.items,
+          baseComponents: initialLocalState.components,
+          remoteComponents: remoteState.components,
+          baseVariables: initialLocalState.variables,
+          remoteVariables: remoteState.variables,
+        },
+      };
+    }
+
+    return {
+      action: "replace-local",
+      nextState: remoteState,
+      meta: result.meta,
+      appliedRevision: initial.appliedRevision,
+      syncedState: synced.syncedState,
+      syncedHash: synced.syncedHash,
+      needsSave: false,
+      conflicts: [],
+      rebase: null,
+    };
+  }
+
+  if (initial.pushOnLoad) {
+    return {
+      action: "push-on-load",
+      nextState: result.state,
+      meta: result.meta,
+      appliedRevision: initial.appliedRevision,
+      syncedState: synced.syncedState,
+      syncedHash: synced.syncedHash,
+      needsSave: true,
+      conflicts: [],
+      rebase: null,
+    };
+  }
+
+  if (result.pushLocalToRemote) {
+    // A document exists but this client cannot read it: do not push the cache over it on
+    // load. Only real pre-reconcile edits queue a save.
+    return {
+      action: hasPreReconcileEdits ? "keep-local-dirty" : "in-sync",
+      nextState: result.state,
+      meta: result.meta,
+      appliedRevision: initial.appliedRevision,
+      syncedState: synced.syncedState,
+      syncedHash: synced.syncedHash,
+      needsSave: hasPreReconcileEdits,
+      conflicts: [],
+      rebase: null,
+    };
+  }
+
+  if (hasPreReconcileEdits) {
+    if (synced.syncedState && synced.syncedHash != null && initialLocalHash !== synced.syncedHash) {
+      const merged = mergeCanvasStates({
+        base: initialLocalState,
+        local: liveLocalState,
+        remote: synced.syncedState,
+      });
+      const nextState = keepLocalViewState(merged.state, liveLocalState);
+      const needsSave = hashCanvasPersistState(nextState) !== synced.syncedHash;
+      return {
+        action: "replace-local",
+        nextState,
+        meta: result.meta,
+        appliedRevision: initial.appliedRevision,
+        syncedState: synced.syncedState,
+        syncedHash: synced.syncedHash,
+        needsSave,
+        conflicts: merged.conflicts,
+        rebase: {
+          baseItems: initialLocalState.items,
+          remoteItems: synced.syncedState.items,
+          baseComponents: initialLocalState.components,
+          remoteComponents: synced.syncedState.components,
+          baseVariables: initialLocalState.variables,
+          remoteVariables: synced.syncedState.variables,
+        },
+      };
+    }
+
+    return {
+      action: "keep-local-dirty",
+      nextState: result.state,
+      meta: result.meta,
+      appliedRevision: initial.appliedRevision,
+      syncedState: synced.syncedState,
+      syncedHash: synced.syncedHash,
+      needsSave: true,
+      conflicts: [],
+      rebase: null,
+    };
+  }
+
+  if (
+    synced.syncedState != null &&
+    synced.syncedHash != null &&
+    liveLocalHash !== synced.syncedHash
+  ) {
+    // Metadata says already synced with no unsynced draft and no pre-reconcile user edit,
+    // yet browser cache drifted from Convex (e.g. a failed localStorage write). Adopt the
+    // authoritative remote copy cleanly and do NOT queue an upload.
+    return {
+      action: "replace-local",
+      nextState: keepLocalViewState(synced.syncedState, liveLocalState),
+      meta: result.meta,
+      appliedRevision: initial.appliedRevision,
+      syncedState: synced.syncedState,
+      syncedHash: synced.syncedHash,
+      needsSave: false,
+      conflicts: [],
+      rebase: null,
+    };
+  }
+
+  return {
+    action: "in-sync",
+    nextState: result.state,
+    meta: result.meta,
+    appliedRevision: initial.appliedRevision,
+    syncedState: synced.syncedState,
+    syncedHash: synced.syncedHash,
+    needsSave: false,
+    conflicts: [],
+    rebase: null,
+  };
+}
+
 // ─── Provider ────────────────────────────────────────────────────────────────
 
-type CanvasProviderProps = { projectId: string; children: React.ReactNode };
-
-function LoadingCanvas() {
-  return (
-    <div role="status" className="grid h-full w-full place-items-center text-sm text-text-muted">
-      Loading canvas…
-    </div>
+export function CanvasProvider({
+  projectId,
+  children,
+}: {
+  projectId: string;
+  children: React.ReactNode;
+}) {
+  const [reducerState, dispatch] = useReducer(
+    canvasReducer,
+    createEmptyCanvas(),
+    (initial) => createInitialReducerState(initial)
   );
-}
-
-export function CanvasProvider(props: CanvasProviderProps) {
-  const configured = isConvexCanvasSyncConfigured();
-  const currentUser = useQuery(api.users.current, configured ? {} : "skip");
-  const convexProjectId = useConvexProjectId(props.projectId, configured && Boolean(currentUser));
-  if ((configured && currentUser === undefined) || convexProjectId === undefined) return <LoadingCanvas />;
-
-  // History, local timers and outstanding writes belong to one project and owner.
-  return (
-    <ProjectCanvasProvider
-      key={convexProjectId ?? props.projectId}
-      {...props}
-      convexProjectId={convexProjectId}
-    />
-  );
-}
-
-function ProjectCanvasProvider({
-  projectId, children, convexProjectId,
-}: CanvasProviderProps & { convexProjectId: Id<"projects"> | null }) {
-  const [placeholder] = useState(() => createInitialReducerState(createEmptyCanvas()));
-  const [reducerState, dispatch] = useReducer(canvasReducer, placeholder);
-  const state = useMemo(() => extractCanvasState(reducerState), [reducerState]);
-  // An empty document is a valid edit, including deletion of the last item.
-  const hydrated = reducerState !== placeholder;
-  const cachedRef = useRef<UnifiedCanvasState | null>(null);
-  const latestRef = useRef<UnifiedCanvasState | null>(null);
-  const queueRef = useRef<CanvasSaveQueue | null>(null);
-  const metaRef = useRef<CanvasSyncMetadata | null>(null);
-  const ownsCacheRef = useRef(true);
-  const editedBeforeSyncRef = useRef(false);
   const [externalUpdateVisible, setExternalUpdateVisible] = useState(false);
+  // Conflicts where the agent's version replaced a designer edit since the designer last clicked OK.
+  const [mergeConflicts, setMergeConflicts] = useState<{
+    conflicts: CanvasMergeConflict[];
+    backupFailed: boolean;
+  }>({ conflicts: [], backupFailed: false });
+
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const convexSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const convexRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const convexSaveInFlightRef = useRef(false);
+  const convexRetryPendingRef = useRef(false);
+  const convexRetryCountRef = useRef(0);
+  const convexRetryExhaustedRef = useRef(false);
+  const convexWriteBlockedRef = useRef(false);
+  /**
+   * Hash of a remote-adopted state whose `LOAD_STATE` / `APPLY_REMOTE_STATE` dispatch has not yet
+   * committed to React state. Saves stay paused until `persistHash` matches this hash (or a real
+   * user edit clears it), so a stale pre-commit render can never consume the skip flag early.
+   */
+  const pendingAdoptedHashRef = useRef<string | null>(null);
+  const suppressUnmodifiedCacheSaveRef = useRef(false);
+  const isUnmountedRef = useRef(false);
+  const syncSessionRef = useRef(0);
+  const designerSelectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastPublishedSelectionKeyRef = useRef<string | null>(null);
+
+  const hasHydratedRef = useRef(false);
+  const hydratedProjectRef = useRef<string | null>(null);
+  const [hydratedProjectId, setHydratedProjectId] = useState<string | null>(null);
+  const [initialReconciledProjectId, setInitialReconciledProjectId] = useState<string | null>(null);
+  const [remoteApplySeq, setRemoteApplySeq] = useState(0);
+  const hasInitialReconciledRef = useRef(false);
+  const hasPreReconcileUserEditRef = useRef(false);
+  const initialLocalStateRef = useRef<UnifiedCanvasState | null>(null);
+  const initialLocalHashRef = useRef<string | null>(null);
+  const appliedRemoteRevisionRef = useRef<number | null>(null);
+  const convexRevisionRef = useRef<number | null>(null);
+  const pendingConvexStateRef = useRef<UnifiedCanvasState | null>(null);
+  const pendingConvexEditSeqRef = useRef(0);
+  const localEditSeqRef = useRef(0);
+  const persistedLocalEditSeqRef = useRef(0);
+  const lastSavedHashRef = useRef<string | null>(null);
+  const remoteRevisionRef = useRef<number | null>(null);
+  const latestStateRef = useRef(reducerState);
+  /** The state last known to be in Convex: the base of a three-way merge with a newer remote revision. */
+  const lastSyncedStateRef = useRef<UnifiedCanvasState | null>(null);
+  const lastCleanPersistSnapshotRef = useRef<MemoizedPersistInputs | null>(null);
+  const cachedPersistHashRef = useRef<{
+    snapshot: MemoizedPersistInputs | null;
+    hash: string | null;
+  }>({ snapshot: null, hash: null });
+  const remoteDocRef = useRef<typeof remoteDoc>(undefined);
+  /** `flushConvexSave` is declared before `applyNewerRemote`, so it calls it through this ref. */
+  const applyNewerRemoteRef = useRef<() => boolean>(() => false);
+  const gestureHoldRef = useRef<GestureHold>(createGestureHold({ now: Date.now }));
+  const heldApplyTimerRef = useRef<number | null>(null);
   const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
-  const [presencePreview, setPresencePreview] = useState<"chip" | "toast" | null>(() => {
-    if (process.env.NODE_ENV === "production" || typeof window === "undefined") return null;
-    const value = new URLSearchParams(window.location.search).get("agentPresence");
-    return value === "1" ? "chip" : value === "conflict" ? "toast" : null;
-  });
+  const [selectionPresenceNowMs, setSelectionPresenceNowMs] = useState(() => Date.now());
+  const [presencePreview, setPresencePreview] = useState<"chip" | "toast" | null>(null);
 
-  const remoteDoc = useQuery(
+  const clearConvexRetryTimer = useCallback(() => {
+    if (convexRetryTimerRef.current) {
+      clearTimeout(convexRetryTimerRef.current);
+      convexRetryTimerRef.current = null;
+    }
+    convexRetryPendingRef.current = false;
+  }, []);
+
+  const resetConvexRetryState = useCallback(() => {
+    clearConvexRetryTimer();
+    convexRetryCountRef.current = 0;
+    convexRetryExhaustedRef.current = false;
+  }, [clearConvexRetryTimer]);
+
+  const currentUser = useQuery(api.users.current, isConvexCanvasSyncConfigured() ? {} : "skip");
+  const convexSyncEnabled = isConvexCanvasSyncConfigured() && Boolean(currentUser);
+  const convexProjectId = useConvexProjectId(projectId, convexSyncEnabled);
+  const storedRemoteDoc = useQuery(
     api.projects.loadCanvas,
-    convexProjectId ? { projectId: convexProjectId } : "skip"
+    convexSyncEnabled && convexProjectId ? { projectId: convexProjectId } : "skip"
   );
+  const remoteDoc = useMemo(() => withDecodedCanvasState(storedRemoteDoc), [storedRemoteDoc]);
   const saveCanvasMutation = useMutation(api.projects.saveCanvas);
+  const canvasPresence = useQuery(
+    api.canvasPresence.getForProject,
+    convexSyncEnabled && convexProjectId ? { projectId: convexProjectId } : "skip"
+  );
+  const upsertDesignerSelectionMutation = useMutation(api.canvasPresence.upsertDesignerSelection);
 
   useEffect(() => {
-    const meta = loadCanvasSyncMetadata(projectId);
-    // Older drafts recorded the cloud ID only on the project card.
-    let cachedId = meta?.convexProjectId;
-    if (!cachedId) {
-      try {
-        cachedId = getProjectById(projectId)?.convexProjectId;
-      } catch {
-        // Storage can be unavailable in private browsing.
-      }
-    }
-    // An unlinked legacy revision cannot prove which account created it.
-    // Revision zero is an offline draft that has never been synced.
-    ownsCacheRef.current = !isConvexCanvasSyncConfigured() ||
-      (cachedId ? cachedId === convexProjectId : !meta?.revision);
-    let loaded = createEmptyCanvas();
-    if (ownsCacheRef.current) {
-      loaded = migrateToSingleArtboard(loadUnifiedCanvas(projectId));
-      try {
-        loaded = hydrateSampleProjectCanvas(projectId, loaded);
-        loaded = hydrateStarterCanvas(projectId, loaded);
-      } catch {
-        // These helpers persist layout versions even when the cache is read-only.
-      }
-      metaRef.current = meta;
-    }
-    cachedRef.current = loaded;
-    dispatch({ type: "LOAD_STATE", state: loaded });
-  }, [projectId, convexProjectId]);
-
-  const cacheLatest = useCallback((queue = queueRef.current) => {
-    const latest = latestRef.current;
-    const cached = cachedRef.current;
-    if (!latest || !cached || queue?.blocked || !ownsCacheRef.current) return;
-    const previous = metaRef.current;
-    if (latest === cached && (!queue || previous?.revision === queue.revision)) return;
-
-    const dirty = queue?.dirty ?? !samePersistInputs(cached, latest);
-    const meta: CanvasSyncMetadata | null = queue || dirty ? {
-      convexProjectId: convexProjectId ?? previous?.convexProjectId,
-      revision: queue?.revision ?? previous?.revision ?? 0,
-      savedAt: Date.now(),
-      source: dirty ? "local" : "remote",
-    } : previous;
-    cachedRef.current = latest;
-    metaRef.current = meta;
-    // Never pair this tab's canvas with a newer revision read from another tab.
-    if (!canReplaceCanvasCache(previous, loadCanvasSyncMetadata(projectId), meta)) return;
-    if (saveUnifiedCanvas(projectId, latest, { touchSyncMeta: false }) && meta) {
-      saveCanvasSyncMetadata(projectId, meta);
-    }
-  }, [convexProjectId, projectId]);
-
-  // Viewport and selection changes are cached locally, independently of Convex.
-  useEffect(() => {
-    if (!hydrated) return;
-    latestRef.current = state;
-    if (!queueRef.current && cachedRef.current && !samePersistInputs(cachedRef.current, state)) {
-      editedBeforeSyncRef.current = true;
-    }
-    queueRef.current?.update(state);
-    const timer = setTimeout(cacheLatest, LOCAL_CANVAS_SAVE_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [cacheLatest, hydrated, state]);
-
-  useEffect(() => {
-    const onPageHide = () => {
-      cacheLatest();
-      void queueRef.current?.flush();
-    };
-    window.addEventListener("pagehide", onPageHide);
+    isUnmountedRef.current = false;
     return () => {
-      window.removeEventListener("pagehide", onPageHide);
-      cacheLatest();
-      queueRef.current?.close();
-      queueRef.current = null;
+      isUnmountedRef.current = true;
+      clearConvexRetryTimer();
     };
-  }, [cacheLatest]);
-
-  const replaceLocal = useCallback((next: UnifiedCanvasState) => {
-    if (latestRef.current?.masterEditSession) dispatch({ type: "CANCEL_MASTER_EDIT" });
-    dispatch({ type: "APPLY_REMOTE_STATE", state: next });
-    latestRef.current = next;
-    cacheLatest();
-  }, [cacheLatest]);
-
-  const handleExternalReload = useCallback(() => {
-    const queue = queueRef.current;
-    if (!remoteDoc?.state || !queue) return;
-    const next = normalizeRemoteCanvasState(remoteDoc.state);
-    queue.adopt(next, remoteDoc.revision);
-    replaceLocal(next);
-  }, [remoteDoc, replaceLocal]);
+  }, [clearConvexRetryTimer]);
 
   useEffect(() => {
-    if (!hydrated || !convexProjectId || remoteDoc === undefined) return;
-    const latest = latestRef.current;
-    const cached = cachedRef.current;
-    if (!latest || !cached) return;
+    convexWriteBlockedRef.current = false;
+    resetConvexRetryState();
+  }, [convexProjectId, convexSyncEnabled, resetConvexRetryState]);
 
-    const active = queueRef.current;
-    if (active) {
-      if (!remoteDoc || !shouldPromptExternalReload(active.revision, remoteDoc.revision)) return;
-      if (active.isAcknowledgement(remoteDoc)) return;
-      if (active.blocked || active.pending || latest.masterEditSession || !remoteDoc.state) {
-        active.block();
-      } else {
-        handleExternalReload();
-      }
-      return;
-    }
-
-    const result = reconcileCanvasSources({
-      localState: cached,
-      localMeta: metaRef.current,
-      remoteDoc,
-    });
-    const queue = new CanvasSaveQueue(result, remoteDoc, {
-      save: (payload, expectedRevision) => saveCanvasMutation({
-        projectId: convexProjectId,
-        state: payload.state,
-        schemaVersion: payload.schemaVersion,
-        expectedRevision,
-      }),
-      onSaved: () => cacheLatest(queue),
-      onConflict: () => {
-        // A newer remote is source of truth; not overwriting it on retry or undo.
-        if (queueRef.current === queue) setExternalUpdateVisible(true);
-      },
-    });
-    queueRef.current = queue;
-    if (result.shouldReplaceLocal) {
-      if (editedBeforeSyncRef.current) queue.block();
-      else replaceLocal(result.state);
-      return;
-    }
-
-    // Include edits made while waiting for the first subscription result.
-    if (!ownsCacheRef.current && !remoteDoc) queue.adopt(cached, 0);
-    queue.update(latest);
-    if (result.pushLocalToRemote) void queue.flush();
-  }, [
-    cacheLatest,
-    convexProjectId,
-    handleExternalReload,
-    hydrated,
-    projectId,
-    remoteDoc,
-    replaceLocal,
-    saveCanvasMutation,
-  ]);
-
-  const hasRemoteConflict = useCallback(() => {
-    const queue = queueRef.current;
-    if (queue?.blocked) return true;
-    return queue && remoteDoc && !queue.isAcknowledgement(remoteDoc) &&
-      shouldBlockLocalPersistForNewerRemote({
-        localAppliedRevision: queue.revision,
-        remoteRevision: remoteDoc.revision,
-      });
+  useEffect(() => {
+    remoteRevisionRef.current = remoteDoc?.revision ?? null;
+    remoteDocRef.current = remoteDoc;
   }, [remoteDoc]);
 
   useEffect(() => {
-    if (!convexProjectId) return;
-    function onFocus() {
-      if (hasRemoteConflict()) setExternalUpdateVisible(true);
+    if (process.env.NODE_ENV === "production") return;
+    const value = new URLSearchParams(window.location.search).get("agentPresence");
+    if (value === "1") setPresencePreview("chip");
+    else if (value === "conflict") setPresencePreview("toast");
+  }, []);
+
+  const loadLocalCanvasState = useCallback((): UnifiedCanvasState => {
+    let loaded = loadUnifiedCanvas(projectId);
+    loaded = migrateToSingleArtboard(loaded);
+    loaded = hydrateSampleProjectCanvas(projectId, loaded);
+    loaded = hydrateStarterCanvas(projectId, loaded);
+    return loaded;
+  }, [projectId]);
+
+  const applyLoadedState = useCallback((state: UnifiedCanvasState) => {
+    dispatch({ type: "LOAD_STATE", state });
+  }, []);
+
+  // On mount: load persisted local state synchronously.
+  useEffect(() => {
+    syncSessionRef.current += 1;
+    hasHydratedRef.current = false;
+    hydratedProjectRef.current = null;
+    hasInitialReconciledRef.current = false;
+    hasPreReconcileUserEditRef.current = false;
+    setInitialReconciledProjectId(null);
+    appliedRemoteRevisionRef.current = null;
+    convexRevisionRef.current = null;
+    convexSaveInFlightRef.current = false;
+    resetConvexRetryState();
+    convexWriteBlockedRef.current = false;
+    pendingAdoptedHashRef.current = null;
+    suppressUnmodifiedCacheSaveRef.current = false;
+    pendingConvexStateRef.current = null;
+    pendingConvexEditSeqRef.current = 0;
+    localEditSeqRef.current = 0;
+    persistedLocalEditSeqRef.current = 0;
+    lastSavedHashRef.current = null;
+    lastSyncedStateRef.current = null;
+    lastCleanPersistSnapshotRef.current = null;
+    cachedPersistHashRef.current = { snapshot: null, hash: null };
+    remoteRevisionRef.current = null;
+    if (convexSaveTimerRef.current) {
+      clearTimeout(convexSaveTimerRef.current);
+      convexSaveTimerRef.current = null;
     }
+    gestureHoldRef.current.release();
+    if (heldApplyTimerRef.current != null) {
+      window.clearTimeout(heldApplyTimerRef.current);
+      heldApplyTimerRef.current = null;
+    }
+    setExternalUpdateVisible(false);
+    setMergeConflicts({ conflicts: [], backupFailed: false });
+
+    const loadedLocal = loadLocalCanvasState();
+    initialLocalStateRef.current = loadedLocal;
+    initialLocalHashRef.current = null;
+    applyLoadedState(loadedLocal);
+    setHydratedProjectId(projectId);
+  }, [applyLoadedState, loadLocalCanvasState, projectId, resetConvexRetryState]);
+
+  // U-01 / Perf #3: Track persisted slice identity strictly over persisted slices
+  // (never viewport, selection, prompt.isGenerating, prompt.liveSections, or history)
+  // WITHOUT running synchronous full-canvas `stableSerialize` + hashing during render.
+  // Content hashing is computed lazily on debounced save, reconcile, remote-adoption,
+  // and flush boundaries via `getCurrentPersistHash`.
+  const persistSnapshot = useMemo<MemoizedPersistInputs>(
+    () => ({
+      schemaVersion: reducerState.schemaVersion,
+      items: reducerState.items,
+      components: reducerState.components,
+      exportArtifact: reducerState.exportArtifact,
+      activeBreakpoint: reducerState.activeBreakpoint,
+      agentDirections: reducerState.agentDirections,
+      variables: reducerState.variables,
+      prompt: {
+        value: reducerState.prompt.value,
+        siteType: reducerState.prompt.siteType,
+        history: reducerState.prompt.history,
+      },
+    }),
+    [
+      reducerState.schemaVersion,
+      reducerState.items,
+      reducerState.components,
+      reducerState.exportArtifact,
+      reducerState.activeBreakpoint,
+      reducerState.agentDirections,
+      reducerState.variables,
+      reducerState.prompt.value,
+      reducerState.prompt.siteType,
+      reducerState.prompt.history,
+    ],
+  );
+  const latestPersistSnapshotRef = useRef<MemoizedPersistInputs>(persistSnapshot);
+  const prevPersistSnapshotRef = useRef<MemoizedPersistInputs>(persistSnapshot);
+
+  const getCurrentPersistHash = useCallback((): string => {
+    const snapshot = latestPersistSnapshotRef.current;
+    const cached = cachedPersistHashRef.current;
+    if (cached.snapshot === snapshot && cached.hash !== null) {
+      return cached.hash;
+    }
+    const hash = hashCanvasPersistState(computeMemoizedPersistInputs(snapshot));
+    cachedPersistHashRef.current = { snapshot, hash };
+    return hash;
+  }, []);
+
+  // B-08: Hydration is gated on explicit load commit for `projectId`, NOT on
+  // `items.length > 0`, so deleting down to 0 items still persists cleanly.
+  const isHydrated = hydratedProjectId === projectId;
+
+  useEffect(() => {
+    latestStateRef.current = reducerState;
+    latestPersistSnapshotRef.current = persistSnapshot;
+    const persistChanged = persistSnapshot !== prevPersistSnapshotRef.current;
+    if (
+      hasHydratedRef.current &&
+      hydratedProjectRef.current === projectId &&
+      persistChanged &&
+      (pendingAdoptedHashRef.current === null ||
+        getCurrentPersistHash() !== pendingAdoptedHashRef.current)
+    ) {
+      localEditSeqRef.current += 1;
+    }
+    prevPersistSnapshotRef.current = persistSnapshot;
+    if (isHydrated) {
+      hasHydratedRef.current = true;
+      hydratedProjectRef.current = projectId;
+    }
+  }, [getCurrentPersistHash, isHydrated, persistSnapshot, projectId, reducerState]);
+
+  const flushConvexSave = useCallback(async () => {
+    if (!convexSyncEnabled || !convexProjectId) return;
+    if (!hasInitialReconciledRef.current) return;
+    if (convexWriteBlockedRef.current) return;
+    if (pendingAdoptedHashRef.current !== null) return;
+    const state = pendingConvexStateRef.current;
+    if (!state || convexSaveInFlightRef.current) return;
+    const savedEditSeq = pendingConvexEditSeqRef.current;
+
+    const payload = prepareCanvasDocumentSave(state);
+    if (payload.contentHash === lastSavedHashRef.current) {
+      pendingConvexStateRef.current = null;
+      return;
+    }
+
+    if (
+      shouldBlockLocalPersistForNewerRemote({
+        localAppliedRevision: convexRevisionRef.current,
+        remoteRevision: remoteRevisionRef.current,
+      })
+    ) {
+      if (!applyNewerRemoteRef.current()) {
+        convexWriteBlockedRef.current = true;
+        setExternalUpdateVisible(true);
+      }
+      return;
+    }
+
+    // Everything that happens while this save is on the wire is decided below, by its own
+    // result: `applyNewerRemote` refuses to run while `convexSaveInFlightRef` is set.
+    const sentRevision = convexRevisionRef.current;
+    const session = syncSessionRef.current;
+    convexSaveInFlightRef.current = true;
+
+    try {
+      const result = await saveCanvasMutation({
+        projectId: convexProjectId,
+        state: encodeStoredCanvasState(payload.state),
+        expectedRevision: sentRevision ?? undefined,
+        schemaVersion: payload.schemaVersion,
+      });
+      if (syncSessionRef.current !== session) return;
+      convexSaveInFlightRef.current = false;
+
+      lastSavedHashRef.current = payload.contentHash;
+      lastSyncedStateRef.current = state;
+      // Keep a newer state the designer made while this save was on the wire.
+      if (pendingConvexStateRef.current === state) {
+        pendingConvexStateRef.current = null;
+        if (convexSaveTimerRef.current) {
+          clearTimeout(convexSaveTimerRef.current);
+          convexSaveTimerRef.current = null;
+        }
+      }
+      convexRevisionRef.current = result.revision;
+      appliedRemoteRevisionRef.current = result.revision;
+      const remoteServerTs =
+        remoteDocRef.current?.revision === result.revision
+          ? (remoteDocRef.current.lastSavedAt || remoteDocRef.current.updatedAt || 0)
+          : 0;
+      const syncedAt = Math.max(Date.now(), remoteServerTs);
+      const latestState = extractCanvasState(latestStateRef.current);
+      const latestEditSeq = localEditSeqRef.current;
+      const latestHash = getCurrentPersistHash();
+      const pendingAfterAck = pendingConvexStateRef.current;
+      const pendingAfterAckHash = pendingAfterAck
+        ? hashCanvasPersistState(stripCanvasForPersistence(pendingAfterAck))
+        : null;
+      const newerDraftState =
+        latestHash !== payload.contentHash
+          ? latestState
+          : pendingAfterAck && pendingAfterAckHash && pendingAfterAckHash !== payload.contentHash
+            ? pendingAfterAck
+            : null;
+      const newerDraftHash =
+        newerDraftState === latestState
+          ? latestHash
+          : newerDraftState
+            ? pendingAfterAckHash
+            : null;
+      const newerDraftEditSeq =
+        newerDraftState === latestState
+          ? latestEditSeq
+          : newerDraftState
+            ? pendingConvexEditSeqRef.current
+            : savedEditSeq;
+
+      if (newerDraftState && newerDraftHash) {
+        // Designer edited while this save was on the wire. NEVER overwrite a newer local
+        // draft in localStorage with the older acknowledged `state`: first try to store the
+        // newest in-memory draft directly; if storage is full, preserve any already-cached
+        // draft newer than `savedEditSeq` instead of replacing or clearing it.
+        const existingMeta = loadCanvasSyncMetadata(projectId);
+        const draftSavedAt = Math.max(Date.now(), existingMeta?.savedAt ?? 0, syncedAt + 1);
+        const storedHashBefore = getSavedUnifiedCanvasHash(projectId);
+        let persistedNewerDraft = false;
+
+        if (storedHashBefore === newerDraftHash) {
+          persistedNewerDraft = saveCanvasSyncMetadata(
+            projectId,
+            {
+              revision: result.revision,
+              savedAt: draftSavedAt,
+              source: "local",
+              contentHash: newerDraftHash,
+            },
+            { allowSessionFallback: true },
+          );
+          if (persistedNewerDraft) {
+            persistedLocalEditSeqRef.current = Math.max(
+              persistedLocalEditSeqRef.current,
+              newerDraftEditSeq,
+            );
+          }
+        } else {
+          const savedNewer = saveUnifiedCanvas(projectId, newerDraftState, { touchSyncMeta: false });
+          const storedHashAfter = savedNewer ? getSavedUnifiedCanvasHash(projectId) : null;
+          if (savedNewer && storedHashAfter && storedHashAfter !== payload.contentHash) {
+            persistedLocalEditSeqRef.current = Math.max(
+              persistedLocalEditSeqRef.current,
+              newerDraftEditSeq,
+            );
+            persistedNewerDraft = saveCanvasSyncMetadata(
+              projectId,
+              {
+                revision: result.revision,
+                savedAt: draftSavedAt,
+                source: "local",
+                contentHash: storedHashAfter,
+              },
+              { allowSessionFallback: true },
+            );
+          }
+        }
+
+        if (!persistedNewerDraft) {
+          const storedHashNow = getSavedUnifiedCanvasHash(projectId);
+          if (
+            (storedHashNow === newerDraftHash || persistedLocalEditSeqRef.current > savedEditSeq) &&
+            storedHashNow !== null &&
+            storedHashNow !== payload.contentHash
+          ) {
+            // Preserve the cached draft that is strictly newer than the acknowledged edit
+            // (e.g. Edit 2 while Edit 3 hit quota). Advance its sync metadata to this
+            // confirmed revision if storage allows (including sessionStorage fallback);
+            // if metadata write still fails, leave the cached draft untouched.
+            saveCanvasSyncMetadata(
+              projectId,
+              {
+                revision: result.revision,
+                savedAt: draftSavedAt,
+                source: "local",
+                contentHash: storedHashNow,
+              },
+              { allowSessionFallback: true },
+            );
+          } else if (storedHashNow === payload.contentHash) {
+            const stamped = saveCanvasSyncMetadata(projectId, {
+              revision: result.revision,
+              savedAt: syncedAt,
+              source: "remote",
+              contentHash: payload.contentHash,
+            });
+            if (!stamped) {
+              clearLocalCanvasCache(projectId);
+              persistedLocalEditSeqRef.current = 0;
+            }
+          } else {
+            // Whatever remains in localStorage predates the confirmed Convex edit (stale
+            // cache from before Edit 1). Clear it so reload adopts Convex's confirmed state.
+            clearLocalCanvasCache(projectId);
+            persistedLocalEditSeqRef.current = 0;
+          }
+        }
+      } else {
+        lastCleanPersistSnapshotRef.current = latestPersistSnapshotRef.current;
+        pendingConvexStateRef.current = null;
+        if (convexSaveTimerRef.current) {
+          clearTimeout(convexSaveTimerRef.current);
+          convexSaveTimerRef.current = null;
+        }
+        const syncedCache = syncLocalCanvasCache(
+          projectId,
+          state,
+          { revision: result.revision, savedAt: syncedAt, source: "remote" },
+          { expectedHash: payload.contentHash, clearOnFailure: true },
+        );
+        if (syncedCache) {
+          persistedLocalEditSeqRef.current = Math.max(
+            persistedLocalEditSeqRef.current,
+            savedEditSeq,
+          );
+        } else {
+          persistedLocalEditSeqRef.current = 0;
+        }
+      }
+      resetConvexRetryState();
+      // The save landed, so nothing is waiting behind it. An undo or redo while it was on the
+      // wire may have blocked saving because of this save's own echo; that block is stale now.
+      // A real newer revision is applied just below.
+      convexWriteBlockedRef.current = false;
+      // An agent revision delivered while the save was on the wire: the auto-apply effect
+      // skipped it then and will not run again for the same document, so apply it here.
+      if (
+        !isUnmountedRef.current &&
+        shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)
+      ) {
+        applyNewerRemoteRef.current();
+      }
+    } catch (error) {
+      if (syncSessionRef.current !== session) return;
+      convexSaveInFlightRef.current = false;
+      const message = extractCanvasSaveErrorMessage(error);
+      const code = extractCanvasSaveErrorCode(error);
+      if (isCanvasRevisionConflictError(error)) {
+        // Signed-in SoT: never overwrite a newer remote revision (an agent write). Three cases:
+        // 1. The newer document has been delivered: applyNewerRemote merges the unsaved local
+        //    edits into it; the save effect then saves the merge on top of the new revision.
+        // 2. The newer revision was already applied (the remote revision is newer than the one
+        //    this save expected, but not newer than the applied one): reschedule the save,
+        //    which now expects the applied revision. Defensive: not reachable in normal
+        //    operation, because the applied revision only changes in the initial reconcile, in
+        //    applyNewerRemote (which refuses while a save is in flight) and in this save's own
+        //    success path.
+        // 3. The newer document has not been delivered yet, or it cannot be applied now
+        //    (master edit open): block saving and show the toast. The auto-apply effect, or
+        //    the effect that runs when the master edit ends, applies it and unblocks.
+        resetConvexRetryState();
+        console.warn(
+          "[canvas] Convex revision conflict — remote is source of truth; not overwriting",
+          { projectId, code }
+        );
+        if (!isUnmountedRef.current && !applyNewerRemoteRef.current()) {
+          const remoteRevision = remoteRevisionRef.current;
+          const alreadyApplied =
+            !shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevision) &&
+            remoteRevision != null &&
+            sentRevision != null &&
+            remoteRevision > sentRevision;
+          if (alreadyApplied) {
+            if (!pendingConvexStateRef.current) {
+              pendingConvexStateRef.current = extractCanvasState(latestStateRef.current);
+              pendingConvexEditSeqRef.current = localEditSeqRef.current;
+            }
+          } else {
+            convexWriteBlockedRef.current = true;
+            setExternalUpdateVisible(true);
+          }
+        }
+      } else if (isPermanentCanvasSaveError(error)) {
+        console.warn("[canvas] Convex save permanently blocked", { projectId, code, message });
+        convexWriteBlockedRef.current = true;
+        resetConvexRetryState();
+        if (convexSaveTimerRef.current) {
+          clearTimeout(convexSaveTimerRef.current);
+          convexSaveTimerRef.current = null;
+        }
+      } else if (!isUnmountedRef.current) {
+        if (convexSaveTimerRef.current) {
+          clearTimeout(convexSaveTimerRef.current);
+          convexSaveTimerRef.current = null;
+        }
+        const nextAttempt = convexRetryCountRef.current + 1;
+        const retryDelayMs = computeCanvasSaveRetryDelayMs(nextAttempt);
+        if (retryDelayMs == null) {
+          console.warn("[canvas] Convex save retry cap reached; pausing retries until next edit", {
+            projectId,
+            attempts: convexRetryCountRef.current,
+            code,
+            message,
+          });
+          convexRetryExhaustedRef.current = true;
+          clearConvexRetryTimer();
+        } else {
+          convexRetryCountRef.current = nextAttempt;
+          convexRetryExhaustedRef.current = false;
+          console.warn("[canvas] Convex save failed; scheduling retry", {
+            projectId,
+            attempt: nextAttempt,
+            retryDelayMs,
+            code,
+            message,
+          });
+          if (!convexRetryPendingRef.current) {
+            convexRetryPendingRef.current = true;
+            convexRetryTimerRef.current = setTimeout(() => {
+              convexRetryTimerRef.current = null;
+              convexRetryPendingRef.current = false;
+              if (!isUnmountedRef.current && syncSessionRef.current === session) {
+                void flushConvexSave();
+              }
+            }, retryDelayMs);
+          }
+        }
+      }
+    } finally {
+      if (syncSessionRef.current === session) {
+        convexSaveInFlightRef.current = false;
+        // A state still waiting to be saved (made during the save, or re-queued above) gets its timer.
+        const pending = pendingConvexStateRef.current;
+        if (
+          !isUnmountedRef.current &&
+          pendingAdoptedHashRef.current === null &&
+          pending &&
+          hashCanvasPersistState(pending) !== lastSavedHashRef.current &&
+          !convexWriteBlockedRef.current &&
+          !convexRetryPendingRef.current &&
+          !convexRetryExhaustedRef.current
+        ) {
+          if (convexSaveTimerRef.current) {
+            clearTimeout(convexSaveTimerRef.current);
+          }
+          convexSaveTimerRef.current = setTimeout(() => {
+            convexSaveTimerRef.current = null;
+            void flushConvexSave();
+          }, CONVEX_SAVE_DEBOUNCE_MS);
+        }
+      }
+    }
+  }, [clearConvexRetryTimer, convexProjectId, convexSyncEnabled, getCurrentPersistHash, projectId, resetConvexRetryState, saveCanvasMutation]);
+
+  // Initial reconciliation once local hydration is committed and remote canvas is available.
+  useEffect(() => {
+    if (!isHydrated) return;
+    if (!convexSyncEnabled || !convexProjectId || remoteDoc === undefined) return;
+    if (hasInitialReconciledRef.current) return;
+
+    const liveLocalState =
+      hasHydratedRef.current && hydratedProjectRef.current === projectId
+        ? extractCanvasState(latestStateRef.current)
+        : (initialLocalStateRef.current ?? loadLocalCanvasState());
+    const initialLocalState = initialLocalStateRef.current ?? liveLocalState;
+    const localMeta = loadCanvasSyncMetadata(projectId);
+    const remote = remoteDoc
+      ? {
+          revision: remoteDoc.revision,
+          state: remoteDoc.state,
+          lastSavedAt: remoteDoc.lastSavedAt,
+          updatedAt: remoteDoc.updatedAt,
+        }
+      : null;
+
+    const resolved = resolveInitialReconcile({
+      liveLocalState,
+      initialLocalState,
+      localMeta,
+      remoteDoc: remote,
+      hasPreReconcileUserEdit: hasPreReconcileUserEditRef.current,
+    });
+
+    hasInitialReconciledRef.current = true;
+    setInitialReconciledProjectId(projectId);
+    // A missing Convex document always seeds at revision 0, even with cached metadata.
+    appliedRemoteRevisionRef.current = resolved.appliedRevision;
+    convexRevisionRef.current = resolved.appliedRevision;
+    // The refs describe what is in Convex, never the local cache: an unsynced draft kept
+    // from the cache must stay dirty, so it is pushed and merged against the right base.
+    lastSavedHashRef.current = resolved.syncedHash;
+    lastSyncedStateRef.current = resolved.syncedState;
+
+    if (resolved.action === "replace-local") {
+      const targetHash = hashCanvasPersistState(resolved.nextState);
+      pendingAdoptedHashRef.current = resolved.needsSave ? null : targetHash;
+      lastCleanPersistSnapshotRef.current = null;
+      suppressUnmodifiedCacheSaveRef.current = false;
+      pendingConvexStateRef.current = resolved.needsSave ? resolved.nextState : null;
+      pendingConvexEditSeqRef.current = resolved.needsSave ? localEditSeqRef.current : 0;
+      resetConvexRetryState();
+      if (convexSaveTimerRef.current) {
+        clearTimeout(convexSaveTimerRef.current);
+        convexSaveTimerRef.current = null;
+      }
+      if (resolved.rebase && !latestStateRef.current.masterEditSession) {
+        dispatch({
+          type: "APPLY_REMOTE_STATE",
+          state: resolved.nextState,
+          rebase: resolved.rebase,
+        });
+      } else {
+        applyLoadedState(resolved.nextState);
+      }
+      setHydratedProjectId(projectId);
+      setRemoteApplySeq((seq) => seq + 1);
+      // Persist the matching body first and stamp sync metadata ONLY when the stored cache
+      // matches; when storage is full, clear the stale cache so reload adopts Convex cleanly.
+      const nextHash = hashCanvasPersistState(stripCanvasForPersistence(resolved.nextState));
+      const syncedCache = syncLocalCanvasCache(
+        projectId,
+        resolved.nextState,
+        resolved.needsSave
+          ? {
+              revision: resolved.meta.revision,
+              savedAt: Math.max(Date.now(), resolved.meta.savedAt + 1),
+              source: "local",
+            }
+          : {
+              revision: resolved.meta.revision,
+              savedAt: resolved.meta.savedAt,
+              source: resolved.meta.source,
+            },
+        { expectedHash: nextHash, clearOnFailure: true },
+      );
+      persistedLocalEditSeqRef.current = syncedCache ? localEditSeqRef.current : 0;
+      const replaced = resolved.conflicts.filter((conflict) => conflict.kind === "both-edited");
+      if (replaced.length > 0 && remote) {
+        const backedUp = backupConflictItems(projectId, remote.revision, replaced);
+        setMergeConflicts((current) => ({
+          conflicts: [...current.conflicts, ...replaced],
+          backupFailed: current.backupFailed || !backedUp,
+        }));
+      }
+    } else if (resolved.action === "push-on-load") {
+      pendingAdoptedHashRef.current = null;
+      suppressUnmodifiedCacheSaveRef.current = false;
+      pendingConvexStateRef.current = resolved.nextState;
+      pendingConvexEditSeqRef.current = localEditSeqRef.current;
+      void flushConvexSave();
+    } else if (resolved.action === "keep-local-dirty") {
+      // Preserve pre-reconcile edits in pendingConvexStateRef and mark local sync metadata
+      // dirty; the Convex save effect (keyed on initialReconciledProjectId) schedules the save.
+      pendingAdoptedHashRef.current = null;
+      suppressUnmodifiedCacheSaveRef.current = false;
+      pendingConvexStateRef.current = resolved.nextState;
+      pendingConvexEditSeqRef.current = localEditSeqRef.current;
+      if (resolved.syncedHash != null) {
+        const nextHash = hashCanvasPersistState(stripCanvasForPersistence(resolved.nextState));
+        const syncedCache = syncLocalCanvasCache(
+          projectId,
+          resolved.nextState,
+          {
+            revision: resolved.meta.revision,
+            savedAt: Math.max(Date.now(), resolved.meta.savedAt + 1),
+            source: "local",
+          },
+          { expectedHash: nextHash, clearOnFailure: false },
+        );
+        if (syncedCache) {
+          persistedLocalEditSeqRef.current = Math.max(
+            persistedLocalEditSeqRef.current,
+            localEditSeqRef.current,
+          );
+        }
+      }
+    } else {
+      pendingAdoptedHashRef.current = null;
+      pendingConvexStateRef.current = null;
+      resetConvexRetryState();
+      if (convexSaveTimerRef.current) {
+        clearTimeout(convexSaveTimerRef.current);
+        convexSaveTimerRef.current = null;
+      }
+      if (resolved.syncedHash != null) {
+        suppressUnmodifiedCacheSaveRef.current = false;
+        lastCleanPersistSnapshotRef.current = latestPersistSnapshotRef.current;
+        if (getSavedUnifiedCanvasHash(projectId) === resolved.syncedHash) {
+          saveCanvasSyncMetadata(projectId, {
+            ...resolved.meta,
+            contentHash: resolved.syncedHash,
+          });
+        }
+      } else {
+        // Unreadable remote doc with no pre-reconcile edits: do not push cache on load;
+        // the first real edit saves as before.
+        initialLocalHashRef.current = hashCanvasPersistState(initialLocalState);
+        suppressUnmodifiedCacheSaveRef.current = true;
+      }
+    }
+  }, [
+    applyLoadedState,
+    convexProjectId,
+    convexSyncEnabled,
+    flushConvexSave,
+    isHydrated,
+    loadLocalCanvasState,
+    projectId,
+    remoteDoc,
+    resetConvexRetryState,
+  ]);
+
+  // Debounced localStorage cache. Viewport/selection still persist locally without
+  // re-hashing during render; dirty detection runs lazily on the debounced write boundary.
+  useEffect(() => {
+    if (!isHydrated) return;
+
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      if (pendingAdoptedHashRef.current !== null) return;
+      const nextState = extractCanvasState(latestStateRef.current);
+      const stateEditSeq = localEditSeqRef.current;
+      let persistDirty = false;
+      if (hasInitialReconciledRef.current) {
+        const currentHash = getCurrentPersistHash();
+        const suppressUnmodifiedCache =
+          suppressUnmodifiedCacheSaveRef.current &&
+          lastSavedHashRef.current == null &&
+          currentHash === initialLocalHashRef.current;
+        persistDirty = !suppressUnmodifiedCache && currentHash !== lastSavedHashRef.current;
+        if (!persistDirty && lastSavedHashRef.current != null && currentHash === lastSavedHashRef.current) {
+          lastCleanPersistSnapshotRef.current = latestPersistSnapshotRef.current;
+          pendingConvexStateRef.current = null;
+          if (convexSaveTimerRef.current) {
+            clearTimeout(convexSaveTimerRef.current);
+            convexSaveTimerRef.current = null;
+          }
+        }
+      }
+      if (saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: persistDirty })) {
+        persistedLocalEditSeqRef.current = Math.max(
+          persistedLocalEditSeqRef.current,
+          stateEditSeq,
+        );
+      }
+    }, LOCAL_CANVAS_SAVE_DEBOUNCE_MS);
+
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [
+    getCurrentPersistHash,
+    isHydrated,
+    persistSnapshot,
+    projectId,
+    reducerState.viewport,
+    reducerState.selection,
+    reducerState.prompt.isOpen,
+    reducerState.prompt.splitRatio,
+  ]);
+
+  // Convex save: dirty-fingerprint only, trailing debounce, never on remote apply.
+  // U-01 / Perf #3: Depends on O(1) `persistSnapshot` (NOT full `reducerState`, viewport,
+  // or selection) and defers full-canvas `hashCanvasPersistState` until debounce/flush
+  // boundaries so drag/resize/typing frames run zero synchronous serialization.
+  useEffect(() => {
+    if (!isHydrated) return;
+
+    const pendingAdoptedHash = pendingAdoptedHashRef.current;
+    if (pendingAdoptedHash !== null) {
+      const currentHash = getCurrentPersistHash();
+      if (currentHash !== pendingAdoptedHash) {
+        // Adopted remote state has not committed to React state yet; keep saves paused
+        // without consuming `pendingAdoptedHashRef` on the stale render.
+        pendingConvexStateRef.current = null;
+        if (convexSaveTimerRef.current) {
+          clearTimeout(convexSaveTimerRef.current);
+          convexSaveTimerRef.current = null;
+        }
+        return;
+      }
+
+      // Adopted remote state has committed; clear the gate, sync lastSavedHashRef,
+      // cancel any queued save/retry, and return without scheduling a save.
+      pendingAdoptedHashRef.current = null;
+      decideConvexSaveAfterStateChange({
+        source: "remote-apply",
+        persistHash: currentHash,
+        lastSavedHash: lastSavedHashRef.current,
+      });
+      lastSavedHashRef.current = currentHash;
+      lastCleanPersistSnapshotRef.current = persistSnapshot;
+      pendingConvexStateRef.current = null;
+      resetConvexRetryState();
+      if (convexSaveTimerRef.current) {
+        clearTimeout(convexSaveTimerRef.current);
+        convexSaveTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (
+      suppressUnmodifiedCacheSaveRef.current &&
+      lastSavedHashRef.current == null
+    ) {
+      const currentHash = getCurrentPersistHash();
+      if (currentHash === initialLocalHashRef.current) {
+        pendingConvexStateRef.current = null;
+        if (convexSaveTimerRef.current) {
+          clearTimeout(convexSaveTimerRef.current);
+          convexSaveTimerRef.current = null;
+        }
+        return;
+      }
+    }
+    suppressUnmodifiedCacheSaveRef.current = false;
+
+    if (
+      persistSnapshot === lastCleanPersistSnapshotRef.current &&
+      pendingConvexStateRef.current === null
+    ) {
+      return;
+    }
+
+    const nextState = extractCanvasState(latestStateRef.current);
+    pendingConvexStateRef.current = nextState;
+    pendingConvexEditSeqRef.current = localEditSeqRef.current;
+
+    if (!convexSyncEnabled || !hasInitialReconciledRef.current) {
+      return;
+    }
+
+    // A fresh local edit (or newly reconciled dirty state) resets transient retry backoff.
+    resetConvexRetryState();
+
+    if (convexSaveTimerRef.current) {
+      clearTimeout(convexSaveTimerRef.current);
+    }
+    convexSaveTimerRef.current = setTimeout(() => {
+      convexSaveTimerRef.current = null;
+      const currentHash = getCurrentPersistHash();
+      const decision = decideConvexSaveAfterStateChange({
+        source: "local",
+        persistHash: currentHash,
+        lastSavedHash: lastSavedHashRef.current,
+      });
+      if (!decision.schedule) {
+        if (lastSavedHashRef.current != null && currentHash === lastSavedHashRef.current) {
+          lastCleanPersistSnapshotRef.current = latestPersistSnapshotRef.current;
+          pendingConvexStateRef.current = null;
+        }
+        return;
+      }
+      void flushConvexSave();
+    }, CONVEX_SAVE_DEBOUNCE_MS);
+  }, [
+    convexSyncEnabled,
+    flushConvexSave,
+    getCurrentPersistHash,
+    initialReconciledProjectId,
+    isHydrated,
+    persistSnapshot,
+    projectId,
+    remoteApplySeq,
+    resetConvexRetryState,
+  ]);
+
+  const flushLocalAndConvexNow = useCallback(
+    (forceLocalWrite = false) => {
+      if (!hasHydratedRef.current || hydratedProjectRef.current !== projectId) return;
+
+      const hadPendingLocalSave = saveTimerRef.current !== null;
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (convexSaveTimerRef.current) {
+        clearTimeout(convexSaveTimerRef.current);
+        convexSaveTimerRef.current = null;
+      }
+      clearConvexRetryTimer();
+
+      // A remote adoption is still waiting to commit to React state; the adopted state was
+      // already written synchronously to localStorage and must not be overwritten with stale state.
+      if (pendingAdoptedHashRef.current !== null) return;
+
+      const nextState = extractCanvasState(latestStateRef.current);
+      const stateEditSeq = localEditSeqRef.current;
+      let persistDirty = false;
+      if (hasInitialReconciledRef.current) {
+        const currentHash = getCurrentPersistHash();
+        const suppressUnmodifiedCache =
+          suppressUnmodifiedCacheSaveRef.current &&
+          lastSavedHashRef.current == null &&
+          currentHash === initialLocalHashRef.current;
+        persistDirty = !suppressUnmodifiedCache && currentHash !== lastSavedHashRef.current;
+      }
+
+      if (forceLocalWrite || hadPendingLocalSave || persistDirty) {
+        if (saveUnifiedCanvas(projectId, nextState, { touchSyncMeta: persistDirty })) {
+          persistedLocalEditSeqRef.current = Math.max(
+            persistedLocalEditSeqRef.current,
+            stateEditSeq,
+          );
+        }
+      }
+
+      if (
+        persistDirty &&
+        convexSyncEnabled &&
+        convexProjectId &&
+        hasInitialReconciledRef.current
+      ) {
+        pendingConvexStateRef.current = nextState;
+        pendingConvexEditSeqRef.current = stateEditSeq;
+        void flushConvexSave();
+      }
+    },
+    [
+      clearConvexRetryTimer,
+      convexProjectId,
+      convexSyncEnabled,
+      flushConvexSave,
+      getCurrentPersistHash,
+      projectId,
+    ],
+  );
+
+  // Flush pending dirty save on unmount (HMR, navigation) so state is never lost.
+  useEffect(() => {
+    return () => {
+      flushLocalAndConvexNow(true);
+    };
+  }, [flushLocalAndConvexNow]);
+
+  // B-08: Synchronously flush pending localStorage/Convex writes on pagehide or tab hide
+  // so deletions or edits made right before closing the tab are never lost.
+  useEffect(() => {
+    const handlePageHide = () => {
+      flushLocalAndConvexNow();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushLocalAndConvexNow();
+      }
+    };
+    window.addEventListener("pagehide", handlePageHide);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [flushLocalAndConvexNow]);
+
+  // A pointer gesture or inline text edit ended, or a release was missed.
+  // Apply a remote change that was waiting for it.
+  const applyHeldRemote = useCallback((options?: { fromPointerRelease?: boolean }) => {
+    const hold = gestureHoldRef.current;
+    const wasWaiting = options?.fromPointerRelease
+      ? hold.release()
+      : !hold.active() && hold.consumeWaiting();
+    if (!wasWaiting) return;
+    if (heldApplyTimerRef.current != null) window.clearTimeout(heldApplyTimerRef.current);
+    // Let the gesture's own pointer-up or blur handler, and the render it causes, finish first.
+    heldApplyTimerRef.current = window.setTimeout(() => {
+      heldApplyTimerRef.current = null;
+      // Another path may have applied it meanwhile. Applying twice would hide a conflict toast.
+      if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
+        applyNewerRemoteRef.current();
+      }
+    }, 50);
+  }, []);
+
+  // Apply the newest remote revision. With unsaved local edits, merge per canvas item and
+  // per node (`mergeCanvasStates`) against the state in Convex, so an agent write never
+  // discards them. Returns true when it applied or queued something. `decideRemoteApply` says
+  // when it must not run: no newer document, a save on the wire (its result path decides), or
+  // a master edit open (the reducer ignores a remote apply then; recording the revision as
+  // applied would let the next save overwrite the agent's write).
+  const applyNewerRemote = useCallback((): boolean => {
+    if (!hasInitialReconciledRef.current) return false;
+    const doc = remoteDocRef.current;
+    if (!doc?.state) return false;
+    if (appliedRemoteRevisionRef.current != null && doc.revision <= appliedRemoteRevisionRef.current) {
+      return false;
+    }
+    if (convexSaveInFlightRef.current) return false;
+    if (latestStateRef.current.masterEditSession) return false;
+    // Never apply in the middle of a drag, resize, marquee, or inline text edit.
+    // applyHeldRemote applies it once the interaction ends.
+    if (gestureHoldRef.current.active() || isEditingContentEditable()) {
+      gestureHoldRef.current.hold();
+      return true;
+    }
+
+    const base = lastSyncedStateRef.current;
+    const localState = extractCanvasState(latestStateRef.current);
+    const decision = decideRemoteApply({
+      remoteDoc: doc,
+      appliedRevision: appliedRemoteRevisionRef.current,
+      saveInFlight: convexSaveInFlightRef.current,
+      masterEditOpen: latestStateRef.current.masterEditSession != null,
+      localState,
+      base,
+      lastSavedHash: lastSavedHashRef.current,
+    });
+    if (!decision.apply) return false;
+    const { conflicts, needsSave, remoteState, remoteHash } = decision;
+    const nextState = keepLocalViewState(decision.nextState, localState);
+
+    convexWriteBlockedRef.current = false;
+    resetConvexRetryState();
+    lastSavedHashRef.current = remoteHash;
+    lastSyncedStateRef.current = remoteState;
+    pendingConvexStateRef.current = null;
+    if (convexSaveTimerRef.current) {
+      clearTimeout(convexSaveTimerRef.current);
+      convexSaveTimerRef.current = null;
+    }
+    appliedRemoteRevisionRef.current = doc.revision;
+    convexRevisionRef.current = doc.revision;
+    suppressUnmodifiedCacheSaveRef.current = false;
+    // Skip the echo save only when nothing local is left to send, gated by target hash commit.
+    pendingAdoptedHashRef.current = needsSave ? null : hashCanvasPersistState(nextState);
+    lastCleanPersistSnapshotRef.current = null;
+    setRemoteApplySeq((seq) => seq + 1);
+    dispatch({
+      type: "APPLY_REMOTE_STATE",
+      state: nextState,
+      rebase: base
+        ? {
+            baseItems: base.items,
+            remoteItems: remoteState.items,
+            baseComponents: base.components,
+            remoteComponents: remoteState.components,
+            baseVariables: base.variables,
+            remoteVariables: remoteState.variables,
+          }
+        : undefined,
+    });
+    // Persist the matching body first and stamp sync metadata ONLY when the stored cache
+    // matches; when storage is full, clear the stale cache so reload adopts Convex cleanly.
+    const remoteTimestamp = doc.lastSavedAt || doc.updatedAt;
+    const nextHash = hashCanvasPersistState(stripCanvasForPersistence(nextState));
+    const syncedCache = syncLocalCanvasCache(
+      projectId,
+      nextState,
+      needsSave
+        ? {
+            revision: doc.revision,
+            savedAt: Math.max(Date.now(), remoteTimestamp + 1),
+            source: "local",
+          }
+        : {
+            revision: doc.revision,
+            savedAt: remoteTimestamp,
+            source: "remote",
+          },
+      { expectedHash: nextHash, clearOnFailure: true },
+    );
+    persistedLocalEditSeqRef.current = syncedCache ? localEditSeqRef.current : 0;
+
+    // Only items that now show the agent's version are reported; for
+    // `remote-deleted-local-edited` the designer's version is the one kept.
+    const replaced = conflicts.filter((conflict) => conflict.kind === "both-edited");
+    if (replaced.length > 0) {
+      const backedUp = backupConflictItems(projectId, doc.revision, replaced);
+      setMergeConflicts((current) => ({
+        conflicts: [...current.conflicts, ...replaced],
+        backupFailed: current.backupFailed || !backedUp,
+      }));
+    }
+    setExternalUpdateVisible(false);
+    return true;
+  }, [projectId, resetConvexRetryState]);
+
+  useEffect(() => {
+    applyNewerRemoteRef.current = applyNewerRemote;
+  }, [applyNewerRemote]);
+
+  // Feed pointer and focusout events to the gesture hold, and apply a waiting remote change
+  // once the drag, resize, marquee, or inline text edit finishes.
+  useEffect(() => {
+    const hold = gestureHoldRef.current;
+    const press = () => hold.press();
+    const move = (event: PointerEvent) => {
+      if (!hold.isDown()) return;
+      // Moving with no button held means the release happened where this window could not see it.
+      if (event.buttons === 0) applyHeldRemote({ fromPointerRelease: true });
+      else hold.touch();
+    };
+    const release = () => applyHeldRemote({ fromPointerRelease: true });
+    const focusOut = () => {
+      if (hold.isWaiting()) applyHeldRemote();
+    };
+    window.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    window.addEventListener("blur", release);
+    window.addEventListener("focusout", focusOut, true);
+    // A release or blur that was never seen: once the hold has gone quiet, apply.
+    const quietCheck = window.setInterval(() => {
+      if (hold.isDown() && !hold.active()) {
+        applyHeldRemote({ fromPointerRelease: true });
+      } else if (hold.isWaiting() && !hold.active() && !isEditingContentEditable()) {
+        applyHeldRemote();
+      }
+    }, 2000);
+    return () => {
+      window.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+      window.removeEventListener("blur", release);
+      window.removeEventListener("focusout", focusOut, true);
+      window.clearInterval(quietCheck);
+      if (heldApplyTimerRef.current != null) window.clearTimeout(heldApplyTimerRef.current);
+    };
+  }, [applyHeldRemote]);
+
+  // When a master-edit session ends, apply the remote revision that waited for it.
+  // Declared after the effects that keep latestStateRef and applyNewerRemoteRef current.
+  const masterEditActive = reducerState.masterEditSession != null;
+  useEffect(() => {
+    if (masterEditActive || !hasInitialReconciledRef.current) return;
+    if (shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current)) {
+      applyNewerRemoteRef.current();
+    }
+  }, [masterEditActive]);
+
+  // Auto-apply newer Convex revisions from agents, merging unsaved local edits.
+  // Toast only when master-edit would make an apply unsafe or the merge hit a conflict.
+  useEffect(() => {
+    if (!convexSyncEnabled || !remoteDoc || !hasInitialReconciledRef.current) return;
+    if (!shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteDoc.revision)) {
+      return;
+    }
+
+    // A save is on the wire: its result decides. The conflict branch calls applyNewerRemote.
+    if (convexSaveInFlightRef.current) return;
+    // Applying mid master-edit would close the session; ask first.
+    if (latestStateRef.current.masterEditSession) {
+      setExternalUpdateVisible(true);
+      return;
+    }
+    if (!applyNewerRemote()) setExternalUpdateVisible(true);
+  }, [applyNewerRemote, convexSyncEnabled, projectId, remoteDoc, remoteDoc?.revision]);
+
+  useEffect(() => {
+    if (!convexSyncEnabled || !convexProjectId) return;
+
+    function onFocus() {
+      if (
+        remoteDoc &&
+        shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteDoc.revision)
+      ) {
+        setExternalUpdateVisible(true);
+      }
+    }
+
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [convexProjectId, hasRemoteConflict]);
+  }, [convexProjectId, convexSyncEnabled, remoteDoc, remoteDoc?.revision]);
+
+  const handleExternalReload = useCallback(() => {
+    // Nothing can be applied during a master-edit session. Keep the toast, so the designer
+    // still sees that a change is waiting. It is applied when the session ends.
+    if (latestStateRef.current.masterEditSession) return;
+    if (!applyNewerRemote()) setExternalUpdateVisible(false);
+  }, [applyNewerRemote]);
 
   const dispatchGuarded = useCallback((action: CanvasAction) => {
-    if ((action.type === "UNDO" || action.type === "REDO") && hasRemoteConflict()) {
-      queueRef.current?.block();
+    if (isCanvasUserEditAction(action)) {
+      pendingAdoptedHashRef.current = null;
+      suppressUnmodifiedCacheSaveRef.current = false;
+      if (hasHydratedRef.current && !hasInitialReconciledRef.current) {
+        hasPreReconcileUserEditRef.current = true;
+      }
+    }
+    if (action.type === "UNDO" || action.type === "REDO") {
+      if (
+        shouldBlockLocalPersistForNewerRemote({
+          localAppliedRevision: appliedRemoteRevisionRef.current,
+          remoteRevision: remoteRevisionRef.current,
+        })
+      ) {
+        convexWriteBlockedRef.current = true;
+        setExternalUpdateVisible(true);
+      }
     }
     dispatch(action);
-  }, [hasRemoteConflict]);
+  }, []);
 
   const authorship = authorshipFromCanvasDocument(remoteDoc);
   const livePresence = formatAgentPresence(authorship, presenceNowMs);
   const presence =
-    hydrated && presencePreview === "chip" && !livePresence.visible
+    presencePreview === "chip" && !livePresence.visible
       ? { visible: true, headline: "Agent updated canvas", meta: "rev 12 · just now" }
       : livePresence;
-  const toastMessage = externalUpdateToastCopy(
-    authorship.lastWriter ?? (presencePreview === "toast" ? "agent" : null),
-  );
-  const toastVisible = externalUpdateVisible || (hydrated && presencePreview === "toast");
+  // Toast rule: while conflicts are present the toast reports the merge, with "OK".
+  // Otherwise it says a newer revision is waiting (`externalUpdateVisible`), with "Reload".
+  const showMergeConflicts = mergeConflicts.conflicts.length > 0;
+  const toastMessage = showMergeConflicts
+    ? describeMergeConflicts(mergeConflicts.conflicts, !mergeConflicts.backupFailed)
+    : externalUpdateToastCopy(
+        authorship.lastWriter ?? (presencePreview === "toast" ? "agent" : null),
+      );
+  const toastVisible = showMergeConflicts || externalUpdateVisible || presencePreview === "toast";
 
   useEffect(() => {
     if (!presence.visible) return;
@@ -328,40 +1727,145 @@ function ProjectCanvasProvider({
     return () => window.clearInterval(id);
   }, [presence.visible, authorship.lastAgentAt]);
 
+  // Reset designer selection dedupe key whenever the active Convex project changes.
+  useEffect(() => {
+    lastPublishedSelectionKeyRef.current = null;
+    if (designerSelectionTimerRef.current) {
+      clearTimeout(designerSelectionTimerRef.current);
+      designerSelectionTimerRef.current = null;
+    }
+  }, [convexProjectId, projectId]);
+
+  // Debounce-publish the designer's selection to canvasPresence (never writes canvasDocuments).
+  useEffect(() => {
+    if (!convexSyncEnabled || !convexProjectId) return;
+
+    const activeItemId = reducerState.selection.activeItemId ?? null;
+    const selectedNodeId = reducerState.selection.selectedNodeId ?? null;
+    const selectedNodeIds = reducerState.selection.selectedNodeIds ?? [];
+    const selectedItemIds = reducerState.selection.selectedItemIds ?? [];
+    const key = JSON.stringify({
+      activeItemId,
+      selectedNodeId,
+      selectedNodeIds,
+      selectedItemIds,
+    });
+    if (key === lastPublishedSelectionKeyRef.current) return;
+
+    if (designerSelectionTimerRef.current) {
+      clearTimeout(designerSelectionTimerRef.current);
+    }
+
+    designerSelectionTimerRef.current = setTimeout(() => {
+      designerSelectionTimerRef.current = null;
+      lastPublishedSelectionKeyRef.current = key;
+      void upsertDesignerSelectionMutation({
+        projectId: convexProjectId,
+        activeItemId,
+        selectedNodeId,
+        selectedNodeIds,
+        selectedItemIds,
+      }).catch(() => {
+        if (lastPublishedSelectionKeyRef.current === key) {
+          lastPublishedSelectionKeyRef.current = null;
+        }
+      });
+    }, DESIGNER_SELECTION_DEBOUNCE_MS);
+
+    return () => {
+      if (designerSelectionTimerRef.current) {
+        clearTimeout(designerSelectionTimerRef.current);
+        designerSelectionTimerRef.current = null;
+      }
+    };
+  }, [
+    convexProjectId,
+    convexSyncEnabled,
+    reducerState.selection,
+    upsertDesignerSelectionMutation,
+  ]);
+
+  const rawAgentPresence = (canvasPresence?.agent ?? null) as AgentPresenceSelection | null;
+
+  // Schedule a single wake-up when the current agent presence row expires.
+  useEffect(() => {
+    if (!rawAgentPresence) return;
+    const nowMs = Date.now();
+    setSelectionPresenceNowMs(nowMs);
+    const remainingMs = rawAgentPresence.expiresAt - nowMs;
+    if (remainingMs <= 0) return;
+    const timer = window.setTimeout(() => {
+      setSelectionPresenceNowMs(Date.now());
+    }, remainingMs + 50);
+    return () => window.clearTimeout(timer);
+  }, [rawAgentPresence]);
+
+  const agentPresence = useMemo<AgentPresenceSelection | null>(() => {
+    if (!rawAgentPresence) return null;
+    if (rawAgentPresence.expiresAt <= selectionPresenceNowMs) return null;
+    const hasTarget = Boolean(
+      rawAgentPresence.activeItemId ||
+        rawAgentPresence.selectedNodeId ||
+        (rawAgentPresence.selectedNodeIds && rawAgentPresence.selectedNodeIds.length > 0) ||
+        (rawAgentPresence.selectedItemIds && rawAgentPresence.selectedItemIds.length > 0),
+    );
+    return hasTarget ? rawAgentPresence : null;
+  }, [rawAgentPresence, selectionPresenceNowMs]);
+
+  const canvasState = useMemo(() => extractCanvasState(reducerState), [reducerState]);
+
+  const initialReconcileDone = initialReconciledProjectId === projectId;
+
   const contextValue: CanvasContextValue = useMemo(
     () => ({
-      state,
+      state: canvasState,
       dispatch: dispatchGuarded,
       canUndo: canUndoState(reducerState),
       canRedo: canRedoState(reducerState),
+      agentPresence,
+      isHydrated,
+      initialReconcileDone,
     }),
-    [dispatchGuarded, reducerState, state],
+    [agentPresence, canvasState, dispatchGuarded, initialReconcileDone, isHydrated, reducerState],
   );
 
-  // An action on the empty placeholder would be discarded by LOAD_STATE.
-  if (!hydrated) return <LoadingCanvas />;
   return (
-    <CanvasContext.Provider value={contextValue}>
-      {children}
-      <AgentCanvasPresence
-        visible={presence.visible}
-        headline={presence.headline}
-        meta={presence.meta}
-      />
-      <ExternalCanvasUpdateToast
-        visible={toastVisible}
-        message={toastMessage}
-        onReload={() => {
-          setPresencePreview((current) => (current === "toast" ? null : current));
-          setExternalUpdateVisible(false);
-          handleExternalReload();
-        }}
-        onDismiss={() => {
-          setPresencePreview((current) => (current === "toast" ? null : current));
-          setExternalUpdateVisible(false);
-        }}
-      />
-    </CanvasContext.Provider>
+    <CanvasStoreProvider state={canvasState} dispatch={dispatchGuarded}>
+      <CanvasContext.Provider value={contextValue}>
+        {children}
+        <AgentCanvasPresence
+          visible={presence.visible}
+          headline={presence.headline}
+          meta={presence.meta}
+        />
+        <ExternalCanvasUpdateToast
+          visible={toastVisible}
+          message={toastMessage}
+          actionLabel={showMergeConflicts ? "OK" : "Reload"}
+          onReload={() => {
+            setPresencePreview((current) => (current === "toast" ? null : current));
+            if (showMergeConflicts) {
+              // OK acknowledges the merge. A newer revision that is still waiting (master edit
+              // open, or saving blocked) keeps the standard toast up; otherwise it hides.
+              setMergeConflicts({ conflicts: [], backupFailed: false });
+              setExternalUpdateVisible(
+                convexWriteBlockedRef.current ||
+                  shouldPromptExternalReload(appliedRemoteRevisionRef.current, remoteRevisionRef.current),
+              );
+              return;
+            }
+            handleExternalReload();
+          }}
+          onDismiss={() => {
+            setPresencePreview((current) => (current === "toast" ? null : current));
+            // A dismissed toast must never leave the tab unable to save.
+            if (convexWriteBlockedRef.current) applyNewerRemote();
+            setMergeConflicts({ conflicts: [], backupFailed: false });
+            setExternalUpdateVisible(false);
+          }}
+        />
+      </CanvasContext.Provider>
+    </CanvasStoreProvider>
   );
 }
 
@@ -377,8 +1881,39 @@ export function useCanvas(): CanvasContextValue {
 
 // ─── Internal ────────────────────────────────────────────────────────────────
 
+function isEditingContentEditable(): boolean {
+  if (typeof document === "undefined") return false;
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active.isContentEditable;
+}
+
+/**
+ * Append the designer's versions of items the agent also changed to the project's backup list
+ * (newest CONFLICT_BACKUP_KEEP entries). On a storage error, retry once with only this entry.
+ * Returns false when nothing could be written. Nothing reads the backup back yet.
+ */
+function backupConflictItems(
+  projectId: string,
+  remoteRevision: number,
+  conflicts: CanvasMergeConflict[],
+): boolean {
+  const key = `studio-os:canvas-conflict-backup:${projectId}`;
+  try {
+    const entry = conflictBackupEntry(remoteRevision, conflicts, Date.now());
+    const previous = window.localStorage.getItem(key);
+    try {
+      window.localStorage.setItem(key, JSON.stringify(nextConflictBackupValue(previous, entry)));
+    } catch {
+      // Storage full: drop the older entries and keep this one.
+      window.localStorage.setItem(key, JSON.stringify(nextConflictBackupValue(previous, entry, 1)));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function extractCanvasState(state: CanvasReducerState): UnifiedCanvasState {
-  const { history, ...canvasState } = state;
-  void history;
+  const { history: _, ...canvasState } = state;
   return canvasState;
 }

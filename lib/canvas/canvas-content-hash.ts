@@ -39,6 +39,10 @@ export function meaningfulCanvasPersistPayload(state: unknown): unknown {
     components: record.components ?? [],
     exportArtifact: record.exportArtifact ?? null,
     activeBreakpoint: record.activeBreakpoint ?? null,
+    ...(Array.isArray(record.agentDirections) && record.agentDirections.length > 0
+      ? { agentDirections: record.agentDirections }
+      : {}),
+    ...(record.variables ? { variables: record.variables } : {}),
     prompt: {
       value: prompt.value ?? "",
       siteType: prompt.siteType ?? null,
@@ -79,4 +83,18 @@ export function hashString(value: string): string {
 
 export function hashCanvasPersistState(state: unknown): string {
   return hashString(stableSerialize(meaningfulCanvasPersistPayload(state)));
+}
+
+/**
+ * Hash of a canvas state as stored in Convex. The stored value is a JSON
+ * string (see canvas-state-codec.ts) or, for legacy documents, an object.
+ * Both must produce the same hash as the decoded object in the browser.
+ */
+export function hashStoredCanvasState(stored: unknown): string {
+  if (typeof stored !== "string") return hashCanvasPersistState(stored);
+  try {
+    return hashCanvasPersistState(JSON.parse(stored));
+  } catch {
+    return hashCanvasPersistState(stored);
+  }
 }

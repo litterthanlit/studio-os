@@ -1,6 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { isModalDialogOpen } from "./useCanvasKeyboard";
+import { shouldCanvasHandleKey } from "./canvas-keyboard-scope";
+import { acquireBodyGestureStyle } from "./gesture-body-style";
 
 type GestureCallbacks = {
   onPan: (delta: { dx: number; dy: number }) => void;
@@ -36,6 +39,12 @@ function getStepZoom(currentZoom: number, direction: "in" | "out"): number {
   }
 }
 
+function resolveIdleContainerCursor(tool: string | undefined, spaceHeld: boolean): string {
+  if (spaceHeld || tool === "hand") return "grab";
+  if (tool === "frame" || tool === "text") return "crosshair";
+  return "default";
+}
+
 /**
  * Hook for canvas pan/zoom gestures.
  *
@@ -56,12 +65,45 @@ export function useCanvasGestures(options: GestureCallbacks) {
   const isPanningRef = useRef(false);
   const panStartRef = useRef<{ x: number; y: number } | null>(null);
   const cursorRef = useRef<string>("default");
+  const activePanCleanupRef = useRef<(() => void) | null>(null);
 
-  // Keep a ref to onPan so drag-move handlers always call the latest callback
-  // without needing to re-create startPan (which would re-register listeners
-  // and break an in-progress drag due to stale closures).
+  // Keep latest callbacks and viewport zoom in refs so neither wheel nor active pan
+  // listeners need to tear down and re-attach on every pan/zoom frame.
   const onPanRef = useRef(onPan);
-  onPanRef.current = onPan;
+  const onZoomRef = useRef(onZoom);
+  const onDiscreteZoomRef = useRef(onDiscreteZoom);
+  const currentZoomRef = useRef(currentZoom);
+  const pendingZoomsRef = useRef<number[]>([]);
+  const activeToolRef = useRef(activeTool);
+
+  useLayoutEffect(() => {
+    onPanRef.current = onPan;
+    onZoomRef.current = onZoom;
+    onDiscreteZoomRef.current = onDiscreteZoom;
+    activeToolRef.current = activeTool;
+  }, [onPan, onZoom, onDiscreteZoom, activeTool]);
+
+  useLayoutEffect(() => {
+    const queue = pendingZoomsRef.current;
+    if (queue.length > 0) {
+      const latestPending = queue[queue.length - 1];
+      if (currentZoom === latestPending) {
+        queue.length = 0;
+        currentZoomRef.current = currentZoom;
+        return;
+      }
+      const matchIdx = queue.indexOf(currentZoom);
+      if (matchIdx !== -1) {
+        // Stale intermediate zoom from our own rapid wheel burst: trim up to here
+        // without rewinding `currentZoomRef.current` behind newer queued zooms.
+        queue.splice(0, matchIdx + 1);
+        return;
+      }
+      // External zoom update (e.g. Zoom-to-Fit, +/- buttons, remote apply): adopt it.
+      queue.length = 0;
+    }
+    currentZoomRef.current = currentZoom;
+  }, [currentZoom]);
 
   const startPan = useCallback(
     (
@@ -72,14 +114,20 @@ export function useCanvasGestures(options: GestureCallbacks) {
     ) => {
       startEvent.preventDefault();
       startEvent.stopPropagation();
+
+      // Clean up any stray pan session before starting a new one.
+      activePanCleanupRef.current?.();
+
       isPanningRef.current = true;
       panStartRef.current = { x: startEvent.clientX, y: startEvent.clientY };
 
       if (containerRef.current) {
         containerRef.current.style.cursor = "grabbing";
       }
-      document.body.style.cursor = "grabbing";
-      document.body.style.userSelect = "none";
+      const releaseBodyStyle = acquireBodyGestureStyle({
+        cursor: "grabbing",
+        userSelect: "none",
+      });
 
       const handlePanMove = (moveEvent: PointerEvent | MouseEvent) => {
         if (!panStartRef.current) return;
@@ -90,22 +138,31 @@ export function useCanvasGestures(options: GestureCallbacks) {
         onPanRef.current({ dx, dy });
       };
 
+      let cleaned = false;
       const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
         isPanningRef.current = false;
         panStartRef.current = null;
 
         if (containerRef.current) {
-          const tool = activeToolRef.current;
-          const isGrab = spaceHeldRef.current || tool === "hand";
-          containerRef.current.style.cursor = isGrab ? "grab" : (tool === "frame" || tool === "text") ? "crosshair" : "default";
+          containerRef.current.style.cursor = resolveIdleContainerCursor(
+            activeToolRef.current,
+            spaceHeldRef.current,
+          );
         }
-        document.body.style.cursor = "";
-        document.body.style.userSelect = "";
+        releaseBodyStyle();
 
         window.removeEventListener("pointermove", handlePointerMove);
         window.removeEventListener("pointerup", handlePointerUp);
+        window.removeEventListener("pointercancel", handlePointerCancel);
         window.removeEventListener("mousemove", handleMouseMove, true);
         window.removeEventListener("mouseup", handleMouseUp, true);
+        window.removeEventListener("blur", handleWindowBlur);
+
+        if (activePanCleanupRef.current === cleanup) {
+          activePanCleanupRef.current = null;
+        }
       };
 
       const handlePointerMove = (moveEvent: PointerEvent) => {
@@ -113,6 +170,10 @@ export function useCanvasGestures(options: GestureCallbacks) {
       };
 
       const handlePointerUp = () => {
+        cleanup();
+      };
+
+      const handlePointerCancel = () => {
         cleanup();
       };
 
@@ -128,6 +189,13 @@ export function useCanvasGestures(options: GestureCallbacks) {
         cleanup();
       };
 
+      const handleWindowBlur = () => {
+        cleanup();
+      };
+
+      activePanCleanupRef.current = cleanup;
+      window.addEventListener("blur", handleWindowBlur);
+
       if (mode === "mouse") {
         window.addEventListener("mousemove", handleMouseMove, true);
         window.addEventListener("mouseup", handleMouseUp, true);
@@ -136,18 +204,28 @@ export function useCanvasGestures(options: GestureCallbacks) {
 
       window.addEventListener("pointermove", handlePointerMove);
       window.addEventListener("pointerup", handlePointerUp);
+      window.addEventListener("pointercancel", handlePointerCancel);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- stable: reads onPan via ref, not closure
     []
   );
+
+  // Ensure any in-progress pan listeners and body cursor/userSelect overrides clean up on unmount.
+  useEffect(() => {
+    return () => {
+      activePanCleanupRef.current?.();
+      activePanCleanupRef.current = null;
+    };
+  }, []);
 
   // ── Space key tracking ──────────────────────────────────────────────
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space" && !e.repeat) {
-        const tag = (e.target as HTMLElement)?.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable) return;
+        // Space belongs to text fields, the inspector and keyboard-focused controls, not the canvas.
+        if (!shouldCanvasHandleKey(e)) return;
+        // A modal dialog owns the keyboard: Space activates its focused button, it does not pan.
+        if (isModalDialogOpen(document)) return;
         e.preventDefault();
         spaceHeldRef.current = true;
         if (containerRef.current) {
@@ -160,34 +238,38 @@ export function useCanvasGestures(options: GestureCallbacks) {
       if (e.code === "Space") {
         spaceHeldRef.current = false;
         if (!isPanningRef.current && containerRef.current) {
-          const tool = activeToolRef.current;
-          containerRef.current.style.cursor = tool === "hand" ? "grab" : (tool === "frame" || tool === "text") ? "crosshair" : "default";
+          containerRef.current.style.cursor = resolveIdleContainerCursor(activeToolRef.current, false);
+        }
+      }
+    };
+
+    const handleBlur = () => {
+      if (spaceHeldRef.current) {
+        spaceHeldRef.current = false;
+        if (!isPanningRef.current && containerRef.current) {
+          containerRef.current.style.cursor = resolveIdleContainerCursor(activeToolRef.current, false);
         }
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", handleBlur);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", handleBlur);
     };
   }, []);
 
   // ── Hand tool cursor ────────────────────────────────────────────────
 
   useEffect(() => {
-    if (!containerRef.current) return;
-    if (activeTool === "hand") {
-      containerRef.current.style.cursor = "grab";
-    } else if (activeTool === "frame" || activeTool === "text") {
-      containerRef.current.style.cursor = "crosshair";
-    } else if (!spaceHeldRef.current && !isPanningRef.current) {
-      containerRef.current.style.cursor = "default";
-    }
+    if (!containerRef.current || isPanningRef.current) return;
+    containerRef.current.style.cursor = resolveIdleContainerCursor(activeTool, spaceHeldRef.current);
   }, [activeTool]);
 
-  // ── Wheel zoom ──────────────────────────────────────────────────────
+  // ── Wheel zoom & pan (attached once; reads latest zoom/callbacks via refs) ──
 
   useEffect(() => {
     const container = containerRef.current;
@@ -202,9 +284,14 @@ export function useCanvasGestures(options: GestureCallbacks) {
       if (isPinch) {
         e.preventDefault();
         const delta = -e.deltaY * ZOOM_SENSITIVITY;
-        const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, currentZoom * (1 + delta * 10)));
+        const prevZoom = currentZoomRef.current;
+        const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prevZoom * (1 + delta * 10)));
+        currentZoomRef.current = newZoom;
+        if (newZoom !== prevZoom) {
+          pendingZoomsRef.current.push(newZoom);
+        }
         const rect = container.getBoundingClientRect();
-        onZoom(newZoom, {
+        onZoomRef.current(newZoom, {
           x: e.clientX - rect.left,
           y: e.clientY - rect.top,
         });
@@ -215,10 +302,15 @@ export function useCanvasGestures(options: GestureCallbacks) {
       if (isCmdWheel) {
         e.preventDefault();
         const direction = e.deltaY > 0 ? "out" : "in";
-        const newZoom = getStepZoom(currentZoom, direction);
+        const prevZoom = currentZoomRef.current;
+        const newZoom = getStepZoom(prevZoom, direction);
+        currentZoomRef.current = newZoom;
+        if (newZoom !== prevZoom) {
+          pendingZoomsRef.current.push(newZoom);
+        }
         const rect = container.getBoundingClientRect();
-        onDiscreteZoom?.();
-        onZoom(newZoom, {
+        onDiscreteZoomRef.current?.();
+        onZoomRef.current(newZoom, {
           x: e.clientX - rect.left,
           y: e.clientY - rect.top,
         });
@@ -227,7 +319,7 @@ export function useCanvasGestures(options: GestureCallbacks) {
 
       // Regular wheel scroll pans the canvas like page scrolling.
       e.preventDefault();
-      onPan({
+      onPanRef.current({
         dx: -e.deltaX,
         dy: -e.deltaY,
       });
@@ -235,7 +327,7 @@ export function useCanvasGestures(options: GestureCallbacks) {
 
     container.addEventListener("wheel", handleWheel, { passive: false });
     return () => container.removeEventListener("wheel", handleWheel);
-  }, [currentZoom, onPan, onZoom, onDiscreteZoom]);
+  }, []);
 
   // ── Native middle-mouse pan ────────────────────────────────────────
 
@@ -263,11 +355,7 @@ export function useCanvasGestures(options: GestureCallbacks) {
     };
   }, [startPan]);
 
-  // ── Pointer pan (Space+drag or middle mouse) ────────────────────────
-
-  // Keep activeTool in a ref so handlePointerDown doesn't re-create on every tool change
-  const activeToolRef = useRef(activeTool);
-  activeToolRef.current = activeTool;
+  // ── Pointer pan (Space+drag or hand tool) ───────────────────────────
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent) => {

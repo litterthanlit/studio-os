@@ -1,73 +1,295 @@
+import {
+  sanitizeAgentDirections,
+} from "./agent-direction";
+import { sanitizeDesignVariableStore } from "./design-variables";
+import { enforceCanvasSketchByteBudget } from "./sketch-path";
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 
-export const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
 export const CANVAS_V3_SYNC_PREFIX = "studio-os:canvas-v3-sync:";
+const CANVAS_V3_BODY_PREFIX = "studio-os:canvas-v3:";
+/**
+ * Fixed minimum UTF-16 code-unit slot reserved for serialized sync metadata.
+ * Keeping the slot constant-width with trailing JSON whitespace ensures
+ * in-place metadata updates (e.g. revision `9 -> 10` or `99 -> 100`,
+ * timestamp digit rollover, or adding `contentHash`) consume 0 additional
+ * bytes in `localStorage`.
+ */
+export const CANVAS_SYNC_METADATA_SLOT_CHARS = 256;
 
 export type CanvasSyncMetadata = {
-  convexProjectId?: string;
   revision: number;
   savedAt: number;
   source: "local" | "remote";
+  /** Persist hash of the canvas body stored in localStorage alongside this metadata. */
+  contentHash?: string;
 };
 
-/** A delayed timer or acknowledgement cannot tag its edits with another tab's revision. */
-export function canReplaceCanvasCache(
-  observed: CanvasSyncMetadata | null,
-  stored: CanvasSyncMetadata | null,
-  next: CanvasSyncMetadata | null,
-): boolean {
-  if (!stored) return true;
-  if (stored.convexProjectId && stored.convexProjectId !== next?.convexProjectId) return false;
-  if (next && next.revision > stored.revision) return true;
-  return observed?.revision === stored.revision &&
-    observed.savedAt === stored.savedAt &&
-    observed.source === stored.source &&
-    observed.convexProjectId === stored.convexProjectId;
+export type SaveCanvasSyncMetadataOptions = {
+  /**
+   * When true, mirror the metadata to `window.sessionStorage` if `localStorage`
+   * rejects all write attempts (including compact / eviction fallbacks). Used
+   * when preserving a newer unsynced local draft so reload in the same tab
+   * still sees the confirmed revision.
+   */
+  allowSessionFallback?: boolean;
+};
+
+function normalizeSyncMetadata(meta: CanvasSyncMetadata): CanvasSyncMetadata {
+  const normalized: CanvasSyncMetadata = {
+    revision: meta.revision,
+    savedAt: meta.savedAt,
+    source: meta.source,
+  };
+  if (typeof meta.contentHash === "string" && meta.contentHash.length > 0) {
+    normalized.contentHash = meta.contentHash;
+  }
+  return normalized;
 }
 
-/**
- * Cache / offline-draft metadata. `revision` is copied from Convex after a
- * successful remote save; this helper must not increment it. A newer local
- * `savedAt` at the *same* revision is how signed-in reconcile detects an
- * unsynced draft. A different remote revision always wins — see
- * `decideSignedInCanvasSource` in canvas-convex-sync.ts.
- */
-export function loadCanvasSyncMetadata(projectId: string): CanvasSyncMetadata | null {
-  if (typeof window === "undefined") return null;
+function parseCanvasSyncMetadata(raw: string | null): CanvasSyncMetadata | null {
+  if (!raw) return null;
   try {
-    const raw = window.localStorage.getItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CanvasSyncMetadata>;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+
+    const revision =
+      typeof parsed.revision === "number"
+        ? parsed.revision
+        : typeof parsed.r === "number"
+          ? parsed.r
+          : null;
+    const savedAt =
+      typeof parsed.savedAt === "number"
+        ? parsed.savedAt
+        : typeof parsed.t === "number"
+          ? parsed.t
+          : null;
+    const rawSource = parsed.source ?? (parsed.s === "l" ? "local" : parsed.s === "r" ? "remote" : null);
     if (
-      typeof parsed.revision !== "number" ||
-      typeof parsed.savedAt !== "number" ||
-      (parsed.source !== "local" && parsed.source !== "remote")
+      revision === null ||
+      savedAt === null ||
+      (rawSource !== "local" && rawSource !== "remote")
     ) {
       return null;
     }
-    return parsed as CanvasSyncMetadata;
+
+    const meta: CanvasSyncMetadata = {
+      revision,
+      savedAt,
+      source: rawSource,
+    };
+    const rawHash = typeof parsed.contentHash === "string" ? parsed.contentHash : typeof parsed.h === "string" ? parsed.h : "";
+    if (rawHash.length > 0) {
+      meta.contentHash = rawHash;
+    }
+    return meta;
   } catch {
     return null;
   }
 }
 
-export function saveCanvasSyncMetadata(projectId: string, meta: CanvasSyncMetadata): void {
-  if (typeof window === "undefined") return;
+function serializeUltraCompactSyncMetadata(meta: CanvasSyncMetadata): string {
+  return JSON.stringify({
+    r: meta.revision,
+    t: meta.savedAt,
+    s: meta.source === "local" ? "l" : "r",
+    ...(meta.contentHash ? { h: meta.contentHash } : {}),
+  });
+}
+
+function getSessionStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
   try {
-    window.localStorage.setItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`, JSON.stringify(meta));
+    return window.sessionStorage ?? null;
   } catch {
-    // Non-critical metadata write failure.
+    return null;
   }
 }
 
-export function touchLocalCanvasSyncMetadata(projectId: string): void {
+function clearSessionSyncMetadata(projectId: string): void {
+  const session = getSessionStorage();
+  if (!session) return;
+  try {
+    session.removeItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`);
+  } catch {
+    // Non-critical sessionStorage cleanup failure.
+  }
+}
+
+function tryWriteLocalSyncMetadata(key: string, meta: CanvasSyncMetadata): boolean {
+  const compact = JSON.stringify(meta);
+  const padded =
+    compact.length < CANVAS_SYNC_METADATA_SLOT_CHARS
+      ? compact.padEnd(CANVAS_SYNC_METADATA_SLOT_CHARS, " ")
+      : compact;
+
+  try {
+    window.localStorage.setItem(key, padded);
+    return true;
+  } catch {
+    // Fall through to compact encodings.
+  }
+
+  if (compact !== padded) {
+    try {
+      window.localStorage.setItem(key, compact);
+      return true;
+    } catch {
+      // Fall through to ultra-compact encoding.
+    }
+  }
+
+  const ultraCompact = serializeUltraCompactSyncMetadata(meta);
+  let existingLen = 0;
+  try {
+    existingLen = window.localStorage.getItem(key)?.length ?? 0;
+  } catch {
+    existingLen = 0;
+  }
+  if (existingLen > ultraCompact.length && existingLen < CANVAS_SYNC_METADATA_SLOT_CHARS) {
+    try {
+      window.localStorage.setItem(key, ultraCompact.padEnd(existingLen, " "));
+      return true;
+    } catch {
+      // Fall through to unpadded ultra-compact.
+    }
+  }
+
+  try {
+    window.localStorage.setItem(key, ultraCompact);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function evictNonEssentialLocalKeys(projectId: string): boolean {
+  const evictableKeys = [
+    `studio-os:references:${projectId}`,
+    `studio-os:canvas-session:${projectId}`,
+    `studio-os:compose-workspace:${projectId}`,
+    `studio-os:comfort-zoom-v2:${projectId}`,
+  ];
+  let evictedAny = false;
+  for (const candidate of evictableKeys) {
+    try {
+      if (window.localStorage.getItem(candidate) !== null) {
+        window.localStorage.removeItem(candidate);
+        evictedAny = true;
+      }
+    } catch {
+      // Ignore individual key eviction errors.
+    }
+  }
+  return evictedAny;
+}
+
+/**
+ * Cache / offline-draft metadata. `revision` is copied from Convex after a
+ * successful remote save; this helper must not increment it. A newer local
+ * `savedAt` (`source: "local"`) at the *same* revision is how signed-in
+ * reconcile detects an unsynced draft. A different remote revision always
+ * wins — see `decideSignedInCanvasSource` in canvas-convex-sync.ts.
+ */
+export function loadCanvasSyncMetadata(projectId: string): CanvasSyncMetadata | null {
+  if (typeof window === "undefined") return null;
+  const key = `${CANVAS_V3_SYNC_PREFIX}${projectId}`;
+
+  let localMeta: CanvasSyncMetadata | null = null;
+  let hasLocalCanvasBody = false;
+  try {
+    localMeta = parseCanvasSyncMetadata(window.localStorage.getItem(key));
+    hasLocalCanvasBody = window.localStorage.getItem(`${CANVAS_V3_BODY_PREFIX}${projectId}`) !== null;
+  } catch {
+    localMeta = null;
+  }
+
+  let sessionMeta: CanvasSyncMetadata | null = null;
+  const session = getSessionStorage();
+  if (session) {
+    try {
+      sessionMeta = parseCanvasSyncMetadata(session.getItem(key));
+    } catch {
+      sessionMeta = null;
+    }
+  }
+
+  if (sessionMeta && !localMeta && !hasLocalCanvasBody) {
+    // localStorage cache was cleared externally (e.g. project delete or storage reset);
+    // drop the orphaned session fallback so it cannot resurrect stale metadata.
+    clearSessionSyncMetadata(projectId);
+    return null;
+  }
+
+  if (localMeta && sessionMeta) {
+    if (
+      sessionMeta.revision > localMeta.revision ||
+      (sessionMeta.revision === localMeta.revision && sessionMeta.savedAt >= localMeta.savedAt)
+    ) {
+      return sessionMeta;
+    }
+    return localMeta;
+  }
+
+  return sessionMeta ?? localMeta;
+}
+
+export function saveCanvasSyncMetadata(
+  projectId: string,
+  meta: CanvasSyncMetadata,
+  options?: SaveCanvasSyncMetadataOptions,
+): boolean {
+  if (typeof window === "undefined") return false;
+  const key = `${CANVAS_V3_SYNC_PREFIX}${projectId}`;
+  const normalized = normalizeSyncMetadata(meta);
+
+  if (tryWriteLocalSyncMetadata(key, normalized)) {
+    clearSessionSyncMetadata(projectId);
+    return true;
+  }
+
+  if (evictNonEssentialLocalKeys(projectId) && tryWriteLocalSyncMetadata(key, normalized)) {
+    clearSessionSyncMetadata(projectId);
+    return true;
+  }
+
+  if (options?.allowSessionFallback) {
+    const session = getSessionStorage();
+    if (session) {
+      try {
+        session.setItem(key, JSON.stringify(normalized));
+        return true;
+      } catch {
+        // Non-critical sessionStorage fallback failure.
+      }
+    }
+  }
+
+  return false;
+}
+
+export function clearCanvasSyncMetadata(projectId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`);
+  } catch {
+    // Non-critical metadata cleanup failure.
+  }
+  clearSessionSyncMetadata(projectId);
+}
+
+export function touchLocalCanvasSyncMetadata(projectId: string, contentHash?: string): void {
   const existing = loadCanvasSyncMetadata(projectId);
-  saveCanvasSyncMetadata(projectId, {
-    convexProjectId: existing?.convexProjectId,
-    revision: existing?.revision ?? 0,
-    savedAt: Date.now(),
-    source: "local",
-  });
+  saveCanvasSyncMetadata(
+    projectId,
+    {
+      revision: existing?.revision ?? 0,
+      savedAt: Math.max(Date.now(), existing?.savedAt ?? 0),
+      source: "local",
+      ...(contentHash ? { contentHash } : {}),
+    },
+    { allowSessionFallback: true },
+  );
 }
 
 /**
@@ -75,26 +297,41 @@ export function touchLocalCanvasSyncMetadata(projectId: string): void {
  * Shared serializer used by `prepareCanvasDocumentSave` (UI + agent writes).
  */
 export function stripCanvasForPersistence(state: UnifiedCanvasState): UnifiedCanvasState {
-  const strippedItems = state.items.map((item) => {
-    if (item.kind === "artboard" && item.compiledCode) {
-      return { ...item, compiledCode: null };
-    }
-    return item;
-  });
+  const strippedItems = enforceCanvasSketchByteBudget(
+    state.items.map((item) => {
+      if (item.kind === "artboard" && item.compiledCode) {
+        return { ...item, compiledCode: null };
+      }
+      return item;
+    }),
+  );
+
+  const persistedDirections = sanitizeAgentDirections(state.agentDirections);
+  const persistedVariables = sanitizeDesignVariableStore(state.variables);
+  const {
+    agentDirections: _ignoredDirections,
+    variables: _ignoredVariables,
+    activeInteractionState: _ignoredInteractionState,
+    ...rest
+  } = state;
 
   return {
-    ...state,
+    ...rest,
     items: strippedItems,
+    ...(persistedDirections ? { agentDirections: persistedDirections } : {}),
+    ...(persistedVariables ? { variables: persistedVariables } : {}),
     prompt: {
       ...state.prompt,
       isGenerating: false,
       agentSteps: [],
       generationResult: null,
+      liveSections: undefined,
     },
     aiPreview: null,
     masterEditSession: null,
     variantPreview: null,
     generatedTreeSnapshot: undefined,
     pendingTasteEdits: undefined,
+    designSignals: undefined,
   };
 }

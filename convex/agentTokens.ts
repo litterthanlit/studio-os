@@ -1,11 +1,16 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { now, requireUser, writeAuditLog } from "./auth";
+import { assertServiceSecret, now, requireUnscopedUser, writeAuditLog } from "./authHelpers";
 
 const MAX_TOKENS_PER_USER = 20;
+const MAX_TOKEN_QUERY_LIMIT = 200;
 const MAX_NAME_LENGTH = 60;
 const AGENT_PAT_PREFIX = "sos_live_";
+const DEFAULT_TOKEN_DAYS = 90;
+const MAX_TOKEN_DAYS = 365;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const LAST_USED_STAMP_MS = 60 * 1000;
 
 const tokenListItem = v.object({
   _id: v.id("agentTokens"),
@@ -14,12 +19,8 @@ const tokenListItem = v.object({
   projectId: v.optional(v.id("projects")),
   createdAt: v.number(),
   lastUsedAt: v.optional(v.number()),
+  expiresAt: v.optional(v.number()),
 });
-
-function assertServiceSecret(value: string) {
-  const expected = process.env.CONVEX_INTERNAL_API_SECRET;
-  if (!expected || value !== expected) throw new Error("FORBIDDEN");
-}
 
 async function sha256Hex(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
@@ -38,11 +39,12 @@ export const listMine = query({
   args: {},
   returns: v.array(tokenListItem),
   handler: async (ctx) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     const rows = await ctx.db
       .query("agentTokens")
       .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .collect();
+      .order("desc")
+      .take(MAX_TOKEN_QUERY_LIMIT);
     return rows
       .filter((row) => row.revokedAt == null)
       .sort((a, b) => b.createdAt - a.createdAt)
@@ -53,6 +55,7 @@ export const listMine = query({
         projectId: row.projectId,
         createdAt: row.createdAt,
         lastUsedAt: row.lastUsedAt,
+        expiresAt: row.expiresAt,
       }));
   },
 });
@@ -61,6 +64,7 @@ export const create = mutation({
   args: {
     name: v.string(),
     projectId: v.optional(v.id("projects")),
+    expiresInDays: v.optional(v.number()),
   },
   returns: v.object({
     id: v.id("agentTokens"),
@@ -68,9 +72,10 @@ export const create = mutation({
     prefix: v.string(),
     name: v.string(),
     projectId: v.optional(v.id("projects")),
+    expiresAt: v.number(),
   }),
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     const name = args.name.trim().slice(0, MAX_NAME_LENGTH) || "Agent token";
 
     if (args.projectId) {
@@ -82,16 +87,28 @@ export const create = mutation({
     const existing = await ctx.db
       .query("agentTokens")
       .withIndex("by_user", (q) => q.eq("userId", user._id))
-      .collect();
-    const activeCount = existing.filter((row) => row.revokedAt == null).length;
+      .order("desc")
+      .take(MAX_TOKEN_QUERY_LIMIT);
+    const time = now();
+    const activeCount = existing.filter(
+      (row) => row.revokedAt == null && (row.expiresAt == null || row.expiresAt > time),
+    ).length;
     if (activeCount >= MAX_TOKENS_PER_USER) {
       throw new Error("TOKEN_LIMIT_REACHED");
     }
 
+    // A value that is not a finite number (NaN, Infinity) falls back to the default. Without this
+    // check NaN would produce a token whose expiry comparison is always false, so it would never expire.
+    const requestedDays =
+      typeof args.expiresInDays === "number" && Number.isFinite(args.expiresInDays)
+        ? args.expiresInDays
+        : DEFAULT_TOKEN_DAYS;
+    const days = Math.min(MAX_TOKEN_DAYS, Math.max(1, Math.round(requestedDays)));
+    const expiresAt = time + days * DAY_MS;
+
     const token = generatePlaintextToken();
     const tokenHash = await sha256Hex(token);
     const prefix = token.slice(0, 16);
-    const time = now();
     const id = await ctx.db.insert("agentTokens", {
       userId: user._id,
       name,
@@ -99,6 +116,7 @@ export const create = mutation({
       prefix,
       projectId: args.projectId,
       createdAt: time,
+      expiresAt,
     });
 
     await writeAuditLog(ctx, {
@@ -106,10 +124,10 @@ export const create = mutation({
       action: "agentTokens.create",
       targetTable: "agentTokens",
       targetId: id,
-      metadata: { prefix, projectId: args.projectId ?? null },
+      metadata: { prefix, projectId: args.projectId ?? null, expiresAt },
     });
 
-    return { id, token, prefix, name, projectId: args.projectId };
+    return { id, token, prefix, name, projectId: args.projectId, expiresAt };
   },
 });
 
@@ -117,7 +135,7 @@ export const revoke = mutation({
   args: { tokenId: v.id("agentTokens") },
   returns: v.object({ ok: v.literal(true) }),
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const user = await requireUnscopedUser(ctx);
     const row = await ctx.db.get(args.tokenId);
     if (!row || row.userId !== user._id) throw new Error("TOKEN_NOT_FOUND");
     if (row.revokedAt) return { ok: true as const };
@@ -143,6 +161,7 @@ export const resolve = mutation({
       userId: v.id("users"),
       projectId: v.optional(v.id("projects")),
     }),
+    v.object({ expired: v.literal(true) }),
   ),
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret);
@@ -153,11 +172,15 @@ export const resolve = mutation({
       .withIndex("by_hash", (q) => q.eq("tokenHash", args.tokenHash))
       .unique();
     if (!row || row.revokedAt) return null;
+    if (row.expiresAt != null && row.expiresAt <= now()) return { expired: true as const };
 
     const user = await ctx.db.get(row.userId);
     if (!user || user.status !== "active") return null;
 
-    await ctx.db.patch(row._id, { lastUsedAt: now() });
+    const time = now();
+    if (row.lastUsedAt == null || time - row.lastUsedAt >= LAST_USED_STAMP_MS) {
+      await ctx.db.patch(row._id, { lastUsedAt: time });
+    }
     return {
       userId: row.userId as Id<"users">,
       projectId: row.projectId,

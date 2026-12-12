@@ -3,10 +3,10 @@
 /**
  * V3 Canvas Keyboard Shortcuts — all keyboard shortcuts for the unified canvas.
  *
- * Shortcuts don't fire when a text input/textarea/contentEditable is focused.
+ * Which keys reach the canvas depends on the focused element: see canvas-keyboard-scope.ts.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { CanvasAction } from "@/lib/canvas/canvas-reducer";
 import type { ArtboardItem, CanvasItem, UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import {
@@ -14,9 +14,23 @@ import {
   findNodeById,
   findNodePath,
   findParentNode,
-  type PageNodeStyle,
 } from "@/lib/canvas/compose";
-import { findDesignNodeById, findDesignNodeParent, cloneDesignNode, type DesignNode, type DesignNodeStyle } from "@/lib/canvas/design-node";
+import {
+  findDesignNodeById,
+  findDesignNodeParent,
+  cloneDesignNode,
+  type DesignNode,
+  type DesignNodeStyle,
+  type GradientValue,
+  type ShaderFillValue,
+} from "@/lib/canvas/design-node";
+import { cloneShaderFillValue } from "@/lib/canvas/shader-utils";
+import {
+  cloneInteractionStates,
+  type InteractionStatesMap,
+} from "@/lib/canvas/interaction-states";
+import { resolveTree } from "@/lib/canvas/component-resolver";
+import { artboardBreakpoint } from "@/lib/canvas/responsive-tree";
 import {
   serializeDesignNodesForClipboard,
   setMemoryDesignClip,
@@ -30,6 +44,7 @@ import {
   isEditableItem,
 } from "@/lib/canvas/canvas-item-conversion";
 import type { FrameItem, TextItem } from "@/lib/canvas/unified-canvas-state";
+import { isVectorFrameItem, unwrapVectorFrameToSvgNode } from "@/lib/canvas/pen-path";
 import { computeDesignPasteTarget } from "@/lib/canvas/design-paste-target";
 import { normalizeSelection, allSameParent } from "@/lib/canvas/multi-select-helpers";
 import {
@@ -37,6 +52,7 @@ import {
   getParent,
   cycleSiblingSelection,
 } from "@/lib/canvas/nested-selection";
+import { installFocusModalityTracking, shouldCanvasHandleKey } from "./canvas-keyboard-scope";
 
 export const ENTER_TEXT_EDIT_MODE_EVENT = "studio:enter-edit-mode";
 export const FLASH_NODE_OUTLINES_EVENT = "studio:flash-node-outlines";
@@ -51,12 +67,112 @@ type FlashNodeOutlinesEventDetail = {
   nodeIds: string[];
 };
 
-const STYLE_COPY_KEYS: Array<keyof PageNodeStyle> = [
+/** True while a modal dialog (`role="dialog"` + `aria-modal="true"`) is mounted. */
+export function isModalDialogOpen(doc: Pick<Document, "querySelector">): boolean {
+  return doc.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+}
+
+export type MultiSelectReorderPlan = {
+  parentNodeId: string | undefined;
+  moves: Array<{ nodeId: string; newIndex: number }>;
+};
+
+/**
+ * Cmd+[ / Cmd+] with several nodes selected: the REORDER_NODE moves to dispatch, or
+ * null when nothing would change. REORDER_NODE only reorders artboard trees, so any
+ * other item kind returns null (no history entry for a no-op).
+ */
+export function planMultiSelectReorder(
+  item: CanvasItem,
+  selectedNodeIds: string[],
+  { isForward, isExtreme }: { isForward: boolean; isExtreme: boolean }
+): MultiSelectReorderPlan | null {
+  if (item.kind !== "artboard") return null;
+  const tree = getNodeTree(item);
+  if (!tree) return null;
+
+  const normalized = normalizeSelection(selectedNodeIds, tree);
+  if (normalized.length === 0) return null;
+
+  const parent = allSameParent(normalized, tree);
+  if (!parent) return null; // cross-parent — z-order disabled
+
+  const siblings = parent.children ?? [];
+  const selectedSet = new Set(normalized);
+  const selectedIndices = siblings
+    .map((child, idx) => ({ id: child.id, idx }))
+    .filter((entry) => selectedSet.has(entry.id));
+
+  if (selectedIndices.length === 0) return null;
+
+  const parentNodeId = parent.id !== tree.id ? parent.id : undefined;
+  const moves: Array<{ nodeId: string; newIndex: number }> = [];
+
+  if (isExtreme) {
+    // Bring to Front / Send to Back
+    if (isForward) {
+      const alreadyAtEnd = selectedIndices.every(
+        (entry, i) => entry.idx === siblings.length - selectedIndices.length + i
+      );
+      if (!alreadyAtEnd) {
+        // Move all selected to end, preserving relative order (process from lowest index)
+        const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
+        for (const entry of sorted) {
+          moves.push({ nodeId: entry.id, newIndex: siblings.length - 1 });
+        }
+      }
+    } else {
+      const alreadyAtStart = selectedIndices.every((entry, i) => entry.idx === i);
+      if (!alreadyAtStart) {
+        // Move all selected to start, preserving relative order (process from highest index)
+        const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
+        for (const entry of sorted) {
+          moves.push({ nodeId: entry.id, newIndex: 0 });
+        }
+      }
+    }
+  } else if (isForward) {
+    // Bring Forward by one position (highest index first to avoid collisions)
+    const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
+    let maxAllowedIndex = siblings.length - 1;
+    for (const entry of sorted) {
+      if (entry.idx < maxAllowedIndex) {
+        moves.push({ nodeId: entry.id, newIndex: entry.idx + 1 });
+        maxAllowedIndex = entry.idx;
+      } else {
+        maxAllowedIndex = entry.idx - 1;
+      }
+    }
+  } else {
+    // Send Backward by one position (lowest index first to avoid collisions)
+    const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
+    let minAllowedIndex = 0;
+    for (const entry of sorted) {
+      if (entry.idx > minAllowedIndex) {
+        moves.push({ nodeId: entry.id, newIndex: entry.idx - 1 });
+        minAllowedIndex = entry.idx;
+      } else {
+        minAllowedIndex = entry.idx + 1;
+      }
+    }
+  }
+
+  if (moves.length === 0) return null;
+  return { parentNodeId, moves };
+}
+
+const STYLE_COPY_KEYS: Array<keyof DesignNodeStyle> = [
   "background",
+  "gradient",
+  "shader",
   "foreground",
+  "textGradient",
   "muted",
   "accent",
   "borderColor",
+  "outlineColor",
+  "outlineWidth",
+  "outlineOffset",
   "fontFamily",
   "fontSize",
   "fontWeight",
@@ -64,13 +180,80 @@ const STYLE_COPY_KEYS: Array<keyof PageNodeStyle> = [
   "letterSpacing",
   "fontStyle",
   "textDecoration",
+  "textTransform",
+  "fontVariantNumeric",
   "borderRadius",
   "opacity",
   "blur",
   "shadow",
+  "states",
 ];
 
-let copiedStyleClipboard: Partial<PageNodeStyle> | null = null;
+function cloneGradientValue(gradient: GradientValue): GradientValue {
+  return {
+    ...gradient,
+    ...(gradient.position ? { position: { ...gradient.position } } : {}),
+    stops: gradient.stops.map((stop) => ({ ...stop })),
+  };
+}
+
+/**
+ * Extracts copyable V6 DesignNodeStyle properties for Cmd+Option+C / Cmd+Option+V.
+ * Deep-clones `textGradient` / `gradient` / `shader` / `states` and includes complementary clearing so pasting
+ * a solid `foreground` over gradient text clears `textGradient` (and vice versa for fills).
+ */
+export function extractCopyableDesignStyle(
+  style: Partial<DesignNodeStyle> | undefined
+): Partial<DesignNodeStyle> | null {
+  if (!style) return null;
+  const nextClipboard: Partial<DesignNodeStyle> = {};
+  const record = nextClipboard as Record<string, unknown>;
+
+  for (const key of STYLE_COPY_KEYS) {
+    const value = style[key];
+    if (value === undefined) continue;
+    if ((key === "textGradient" || key === "gradient") && value && typeof value === "object") {
+      const g = value as GradientValue;
+      if (Array.isArray(g.stops) && g.stops.length >= 2) {
+        record[key] = cloneGradientValue(g);
+      }
+    } else if (key === "shader") {
+      if (value && typeof value === "object") {
+        const clonedShader = cloneShaderFillValue(value as ShaderFillValue);
+        if (clonedShader) {
+          record[key] = clonedShader;
+        }
+      }
+    } else if (key === "states" && value && typeof value === "object") {
+      const clonedStates = cloneInteractionStates(value as InteractionStatesMap);
+      if (clonedStates) {
+        record[key] = clonedStates;
+      }
+    } else {
+      record[key] = value;
+    }
+  }
+
+  if (nextClipboard.foreground !== undefined && nextClipboard.textGradient === undefined) {
+    nextClipboard.textGradient = undefined;
+  }
+  if (
+    nextClipboard.background !== undefined &&
+    nextClipboard.gradient === undefined &&
+    nextClipboard.shader === undefined
+  ) {
+    nextClipboard.gradient = undefined;
+    nextClipboard.shader = undefined;
+  } else if (nextClipboard.gradient !== undefined && nextClipboard.shader === undefined) {
+    nextClipboard.shader = undefined;
+  } else if (nextClipboard.shader !== undefined && nextClipboard.gradient === undefined) {
+    nextClipboard.gradient = undefined;
+  }
+
+  return Object.keys(nextClipboard).length > 0 ? nextClipboard : null;
+}
+
+let copiedStyleClipboard: Partial<DesignNodeStyle> | null = null;
 
 export type ClipboardEntry = {
   node: DesignNode;
@@ -83,10 +266,17 @@ export type ClipboardEntry = {
 type KeyboardOptions = {
   state: UnifiedCanvasState;
   dispatch: React.Dispatch<CanvasAction>;
+  activeTool?: string;
   onToggleLayers: () => void;
   onToggleInspector: () => void;
   onFocusPrompt: () => void;
   onSetActiveTool?: (tool: string) => void;
+  onToggleSketchEraser?: () => void;
+  onToggleRulers?: () => void;
+  onToggleInspect?: () => void;
+  zoomIn?: () => void;
+  zoomOut?: () => void;
+  zoomTo100?: () => void;
   zoomToFit?: () => void;
   zoomToSelection?: () => void;
   clipboard?: ClipboardEntry | null;
@@ -96,15 +286,33 @@ type KeyboardOptions = {
 export function useCanvasKeyboard({
   state,
   dispatch,
+  activeTool,
   onToggleLayers,
   onToggleInspector,
   onFocusPrompt,
   onSetActiveTool,
+  onToggleSketchEraser,
+  onToggleRulers,
+  onToggleInspect,
+  zoomIn,
+  zoomOut,
+  zoomTo100,
   zoomToFit,
   zoomToSelection,
   clipboard: clipboardState,
   setClipboard,
 }: KeyboardOptions) {
+  const nudgeGroupRef = useRef<{
+    key: symbol;
+    at: number;
+    selection: UnifiedCanvasState["selection"];
+    breakpoint: UnifiedCanvasState["activeBreakpoint"];
+  } | null>(null);
+
+  // Separate from the handler effect below, which re-runs on every state change: re-installing
+  // there would drop the record of which element was focused by a pointer.
+  useEffect(() => installFocusModalityTracking(document), []);
+
   useEffect(() => {
     const getActiveItem = (): CanvasItem | null =>
       state.selection.activeItemId
@@ -145,32 +353,43 @@ export function useCanvasKeyboard({
       const metadata = getSelectedNodeMetadata();
       if (!metadata) return;
 
-      const nextClipboard: Partial<PageNodeStyle> = {};
-      for (const key of STYLE_COPY_KEYS) {
-        const value = metadata.node.style?.[key];
-        if (value !== undefined) {
-          (
-            nextClipboard as Record<
-              keyof PageNodeStyle,
-              PageNodeStyle[keyof PageNodeStyle]
-            >
-          )[key] = value as PageNodeStyle[keyof PageNodeStyle];
-        }
-      }
-
-      copiedStyleClipboard = Object.keys(nextClipboard).length > 0 ? nextClipboard : null;
+      copiedStyleClipboard = extractCopyableDesignStyle(
+        metadata.node.style as Partial<DesignNodeStyle> | undefined
+      );
     };
 
     const pasteSelectedNodeStyle = () => {
       const metadata = getSelectedNodeMetadata();
       if (!metadata || !copiedStyleClipboard) return;
 
+      const isFrameTarget = metadata.node.type === "frame";
+      const clonedStates = copiedStyleClipboard.states
+        ? cloneInteractionStates(copiedStyleClipboard.states)
+        : undefined;
+      const styleToPaste: Partial<DesignNodeStyle> = {
+        ...copiedStyleClipboard,
+        ...(copiedStyleClipboard.textGradient
+          ? { textGradient: cloneGradientValue(copiedStyleClipboard.textGradient) }
+          : {}),
+        ...(copiedStyleClipboard.gradient
+          ? { gradient: cloneGradientValue(copiedStyleClipboard.gradient) }
+          : {}),
+        ...(clonedStates ? { states: clonedStates } : {}),
+      };
+      if (isFrameTarget) {
+        if (copiedStyleClipboard.shader) {
+          styleToPaste.shader = cloneShaderFillValue(copiedStyleClipboard.shader);
+        }
+      } else {
+        delete styleToPaste.shader;
+      }
+
       dispatch({ type: "PUSH_HISTORY", description: "Pasted style" });
       dispatch({
         type: "UPDATE_NODE_STYLE",
         itemId: metadata.activeItem.id,
         nodeId: metadata.node.id,
-        style: copiedStyleClipboard,
+        style: styleToPaste,
       });
     };
 
@@ -187,35 +406,70 @@ export function useCanvasKeyboard({
       );
     };
 
-    const isEditingText = () => {
-      const activeElement = document.activeElement as HTMLElement | null;
-      return (
-        activeElement?.getAttribute("contenteditable") === "true" ||
-        activeElement?.tagName === "INPUT" ||
-        activeElement?.tagName === "TEXTAREA"
-      );
-    };
-
     const hasBlockingPopoverOpen = () =>
       Boolean(document.querySelector("[data-studio-context-menu-open='true']"));
 
+    const pushNudgeHistory = () => {
+      const at = Date.now();
+      const { selection, activeBreakpoint: breakpoint } = state;
+      const previous = nudgeGroupRef.current;
+      const key = previous && at - previous.at <= 350 &&
+        previous.selection === selection && previous.breakpoint === breakpoint
+        ? previous.key
+        : Symbol("Nudge");
+      nudgeGroupRef.current = { key, at, selection, breakpoint };
+      dispatch({ type: "PUSH_HISTORY", description: "Nudge", coalesceKey: key });
+    };
+
     const handler = (e: KeyboardEvent) => {
       const isMeta = e.metaKey || e.ctrlKey;
-      const isEditing = isEditingText();
 
-      if (isEditing) {
+      // Text fields, menus and dialogs own every key; the inspector passes only undo/redo; other
+      // buttons and tabs keep Escape/Tab/Enter/Space/arrows. See canvas-keyboard-scope.ts.
+      if (!shouldCanvasHandleKey(e)) {
         return;
       }
 
-      // Cmd+0 — Zoom to fit all artboards
-      if (isMeta && e.key === "0") {
+      // A modal dialog owns the keyboard: Delete, undo and tool keys must not edit the
+      // canvas behind it. Each modal handles its own Escape with its own listener.
+      if (isModalDialogOpen(document)) {
+        return;
+      }
+
+      // Cmd++ / Cmd+= — Zoom in
+      if (isMeta && !e.altKey && (e.key === "+" || e.key === "=")) {
+        e.preventDefault();
+        zoomIn?.();
+        return;
+      }
+
+      // Cmd+- — Zoom out
+      if (isMeta && !e.altKey && (e.key === "-" || e.key === "_")) {
+        e.preventDefault();
+        zoomOut?.();
+        return;
+      }
+
+      // Cmd+0 — Zoom to 100% (falls back to zoomToFit if zoomTo100 not provided)
+      if (isMeta && !e.altKey && e.key === "0") {
+        e.preventDefault();
+        if (zoomTo100) {
+          zoomTo100();
+        } else {
+          zoomToFit?.();
+        }
+        return;
+      }
+
+      // Shift+1 — Fit to view
+      if (!isMeta && !e.altKey && e.shiftKey && (e.key === "1" || e.key === "!" || e.code === "Digit1")) {
         e.preventDefault();
         zoomToFit?.();
         return;
       }
 
       // Cmd+1 — Zoom to selection (falls back to zoom-to-fit if nothing selected)
-      if (isMeta && e.key === "1") {
+      if (isMeta && !e.shiftKey && !e.altKey && e.key === "1") {
         e.preventDefault();
         zoomToSelection?.();
         return;
@@ -237,10 +491,28 @@ export function useCanvasKeyboard({
       if (isMeta && (e.key === "d" || e.key === "D")) {
         e.preventDefault();
         if (state.selection.selectedNodeId && state.selection.activeItemId) {
-          dispatch({ type: "DUPLICATE_SECTION", itemId: state.selection.activeItemId, nodeId: state.selection.selectedNodeId });
-        } else {
-          for (const itemId of state.selection.selectedItemIds) {
+          const activeItem = getActiveItem();
+          const activeTree = activeItem ? getNodeTree(activeItem) : null;
+          if (
+            activeItem &&
+            (isVectorFrameItem(activeItem) ||
+              ((activeItem.kind === "frame" || activeItem.kind === "text") &&
+                activeTree?.id === state.selection.selectedNodeId))
+          ) {
             dispatch({ type: "PUSH_HISTORY", description: "Duplicated item" });
+            dispatch({ type: "DUPLICATE_ITEM", itemId: activeItem.id });
+          } else {
+            dispatch({ type: "DUPLICATE_SECTION", itemId: state.selection.activeItemId, nodeId: state.selection.selectedNodeId });
+          }
+        } else if (state.selection.selectedItemIds.length > 0) {
+          dispatch({
+            type: "PUSH_HISTORY",
+            description:
+              state.selection.selectedItemIds.length === 1
+                ? "Duplicated item"
+                : "Duplicated items",
+          });
+          for (const itemId of state.selection.selectedItemIds) {
             dispatch({ type: "DUPLICATE_ITEM", itemId });
           }
         }
@@ -249,13 +521,24 @@ export function useCanvasKeyboard({
 
       // Cmd+C — Copy selected DesignNode subtrees (V6) + canvas-level items
       if (isMeta && (e.key === "c" || e.key === "C") && !e.shiftKey && !e.altKey) {
-        // Canvas-level item selected (no active item drilled into)
-        if (!state.selection.activeItemId && state.selection.selectedItemIds.length === 1) {
+        // Canvas-level item selected (no inner node drilled into — note SELECT_ITEM sets activeItemId for frame/text items)
+        const isCanvasRootSelected =
+          state.selection.selectedItemIds.length === 1 &&
+          state.selection.selectedNodeIds.length === 0 &&
+          !state.selection.selectedNodeId &&
+          (!state.selection.activeItemId ||
+            state.selection.activeItemId === state.selection.selectedItemIds[0]);
+        if (isCanvasRootSelected) {
           const item = state.items.find((i) => i.id === state.selection.selectedItemIds[0]);
           if (item && (item.kind === "frame" || item.kind === "text")) {
-            const node = canvasItemToDesignNode(item as FrameItem | TextItem);
+            const node =
+              item.kind === "frame" && isVectorFrameItem(item)
+                ? unwrapVectorFrameToSvgNode(item)
+                : canvasItemToDesignNode(item as FrameItem | TextItem);
+            const clonedNode = cloneDesignNode(node);
+            setMemoryDesignClip([clonedNode]);
             setClipboard?.({
-              node: cloneDesignNode(node),
+              node: clonedNode,
               source: "canvas",
               canvasX: item.x,
               canvasY: item.y,
@@ -283,7 +566,9 @@ export function useCanvasKeyboard({
           if (nodes.length > 0) {
             e.preventDefault();
             setMemoryDesignClip(nodes);
-            void navigator.clipboard.writeText(serializeDesignNodesForClipboard(nodes));
+            if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+              void navigator.clipboard.writeText(serializeDesignNodesForClipboard(nodes));
+            }
             // Also write to cross-context clipboard (single node — use first)
             setClipboard?.({
               node: cloneDesignNode(nodes[0]),
@@ -299,13 +584,24 @@ export function useCanvasKeyboard({
 
       // Cmd+X — Cut selected canvas-level item or DesignNode
       if (isMeta && (e.key === "x" || e.key === "X") && !e.shiftKey && !e.altKey) {
-        // Canvas-level item selected (no active item drilled into)
-        if (!state.selection.activeItemId && state.selection.selectedItemIds.length === 1) {
+        // Canvas-level item selected (no inner node drilled into)
+        const isCanvasRootSelected =
+          state.selection.selectedItemIds.length === 1 &&
+          state.selection.selectedNodeIds.length === 0 &&
+          !state.selection.selectedNodeId &&
+          (!state.selection.activeItemId ||
+            state.selection.activeItemId === state.selection.selectedItemIds[0]);
+        if (isCanvasRootSelected) {
           const item = state.items.find((i) => i.id === state.selection.selectedItemIds[0]);
           if (item && (item.kind === "frame" || item.kind === "text")) {
-            const node = canvasItemToDesignNode(item as FrameItem | TextItem);
+            const node =
+              item.kind === "frame" && isVectorFrameItem(item)
+                ? unwrapVectorFrameToSvgNode(item)
+                : canvasItemToDesignNode(item as FrameItem | TextItem);
+            const clonedNode = cloneDesignNode(node);
+            setMemoryDesignClip([clonedNode]);
             setClipboard?.({
-              node: cloneDesignNode(node),
+              node: clonedNode,
               source: "canvas",
               canvasX: item.x,
               canvasY: item.y,
@@ -318,7 +614,7 @@ export function useCanvasKeyboard({
           }
         }
 
-        // Node inside active artboard
+        // Node inside active artboard / container frame
         if (state.selection.activeItemId && state.selection.selectedNodeId) {
           const activeItem = getActiveItem();
           const cutTree = activeItem ? getNodeTree(activeItem) : null;
@@ -326,8 +622,10 @@ export function useCanvasKeyboard({
             const tree = cutTree;
             const node = findDesignNodeById(tree, state.selection.selectedNodeId);
             if (node) {
+              const clonedNode = cloneDesignNode(node);
+              setMemoryDesignClip([clonedNode]);
               setClipboard?.({
-                node: cloneDesignNode(node),
+                node: clonedNode,
                 source: "artboard",
                 canvasX: activeItem.x,
                 canvasY: activeItem.y,
@@ -345,14 +643,15 @@ export function useCanvasKeyboard({
       if (isMeta && (e.key === "v" || e.key === "V") && !e.shiftKey && !e.altKey) {
         const mem = getMemoryDesignClip();
         const activeItem = getActiveItem();
-        const pasteTree = activeItem ? getNodeTree(activeItem) : null;
+        const activeIsVector = Boolean(activeItem && isVectorFrameItem(activeItem));
+        const pasteTree = activeItem && !activeIsVector ? getNodeTree(activeItem) : null;
 
-        // Cross-context paste: use clipboard state if no same-session memory clip in an artboard
-        if (clipboardState && !(mem && mem.length > 0 && state.selection.activeItemId && activeItem && pasteTree)) {
+        // Cross-context paste: use clipboard state if no same-session memory clip in an editable container
+        if (clipboardState && !(mem && mem.length > 0 && state.selection.activeItemId && activeItem && !activeIsVector && pasteTree)) {
           const cloned = cloneDesignNode(clipboardState.node);
 
-          // Case 1: Active editable item — paste into its tree
-          if (state.selection.activeItemId && activeItem && isEditableItem(activeItem) && pasteTree) {
+          // Case 1: Active editable container — paste into its tree
+          if (state.selection.activeItemId && activeItem && !activeIsVector && isEditableItem(activeItem) && pasteTree) {
             const tree = pasteTree;
             const pasteTarget = computeDesignPasteTarget(tree, state.selection.selectedNodeId);
             e.preventDefault();
@@ -366,13 +665,25 @@ export function useCanvasKeyboard({
             return;
           }
 
-          // Case 2: No active item — paste onto canvas surface
-          const offsetX = (clipboardState.canvasX ?? 100) + 20;
-          const offsetY = (clipboardState.canvasY ?? 100) + 20;
-          const maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
-          const newItem = designNodeToCanvasItem(cloned, offsetX, offsetY, maxZ + 1);
-          dispatch({ type: "PUSH_HISTORY", description: "Pasted item" });
-          dispatch({ type: "ADD_ITEM", item: newItem });
+          // Case 2: No active container (canvas surface or atomic vector selected) — paste onto canvas surface
+          const nodesToPaste = mem && mem.length > 1 ? mem : [clipboardState.node];
+          const baseX = activeIsVector && activeItem ? activeItem.x : (clipboardState.canvasX ?? 100);
+          const baseY = activeIsVector && activeItem ? activeItem.y : (clipboardState.canvasY ?? 100);
+          let maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
+          dispatch({
+            type: "PUSH_HISTORY",
+            description: nodesToPaste.length === 1 ? "Pasted item" : "Pasted items",
+          });
+          for (let i = 0; i < nodesToPaste.length; i++) {
+            const clonedNode = cloneDesignNode(nodesToPaste[i]!);
+            const newItem = designNodeToCanvasItem(
+              clonedNode,
+              baseX + 20 * (i + 1),
+              baseY + 20 * (i + 1),
+              ++maxZ,
+            );
+            dispatch({ type: "ADD_ITEM", item: newItem });
+          }
           e.preventDefault();
           return;
         }
@@ -382,6 +693,7 @@ export function useCanvasKeyboard({
           mem.length > 0 &&
           state.selection.activeItemId &&
           activeItem &&
+          !activeIsVector &&
           pasteTree
         ) {
           e.preventDefault();
@@ -400,6 +712,21 @@ export function useCanvasKeyboard({
                 : pasteTarget.insertAfterId,
             parentNodeId: pasteTarget.parentNodeId,
           });
+          return;
+        }
+
+        // Memory-only fallback when an atomic vector or canvas surface is selected without clipboardState
+        if (mem && mem.length > 0 && (!state.selection.activeItemId || activeIsVector)) {
+          const baseX = activeIsVector && activeItem ? activeItem.x : 100;
+          const baseY = activeIsVector && activeItem ? activeItem.y : 100;
+          let maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
+          dispatch({ type: "PUSH_HISTORY", description: mem.length === 1 ? "Pasted item" : "Pasted items" });
+          for (let i = 0; i < mem.length; i++) {
+            const cloned = cloneDesignNode(mem[i]!);
+            const newItem = designNodeToCanvasItem(cloned, baseX + 20 * (i + 1), baseY + 20 * (i + 1), ++maxZ);
+            dispatch({ type: "ADD_ITEM", item: newItem });
+          }
+          e.preventDefault();
           return;
         }
       }
@@ -455,83 +782,22 @@ export function useCanvasKeyboard({
           state.selection.activeItemId &&
           reorderTree
         ) {
-          const tree = reorderTree;
-          const normalized = normalizeSelection(state.selection.selectedNodeIds, tree);
-          if (normalized.length === 0) return;
-
-          const parent = allSameParent(normalized, tree);
-          if (!parent) return; // cross-parent — z-order disabled
-
-          const siblings = parent.children ?? [];
-          const selectedSet = new Set(normalized);
-          const selectedIndices = siblings
-            .map((child, idx) => ({ id: child.id, idx }))
-            .filter((entry) => selectedSet.has(entry.id));
-
-          if (selectedIndices.length === 0) return;
+          const plan = planMultiSelectReorder(activeItem, state.selection.selectedNodeIds, {
+            isForward,
+            isExtreme,
+          });
+          if (!plan) return;
 
           dispatch({ type: "PUSH_HISTORY", description: "Reordered elements" });
-
-          const parentNodeId = parent.id !== tree.id ? parent.id : undefined;
-
-          if (isExtreme) {
-            // Bring to Front / Send to Back
-            if (isForward) {
-              // Move all selected to end, preserving relative order (process from lowest index)
-              const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
-              for (const entry of sorted) {
-                dispatch({
-                  type: "REORDER_NODE",
-                  itemId: activeItem.id,
-                  nodeId: entry.id,
-                  newIndex: siblings.length - 1,
-                  parentNodeId,
-                });
-              }
-            } else {
-              // Move all selected to start, preserving relative order (process from highest index)
-              const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
-              for (const entry of sorted) {
-                dispatch({
-                  type: "REORDER_NODE",
-                  itemId: activeItem.id,
-                  nodeId: entry.id,
-                  newIndex: 0,
-                  parentNodeId,
-                });
-              }
-            }
-          } else {
-            // Bring Forward / Send Backward by one position
-            if (isForward) {
-              // Process from highest index first to avoid collisions
-              const sorted = [...selectedIndices].sort((a, b) => b.idx - a.idx);
-              for (const entry of sorted) {
-                const newIndex = entry.idx + 1;
-                if (newIndex >= siblings.length) continue;
-                dispatch({
-                  type: "REORDER_NODE",
-                  itemId: activeItem.id,
-                  nodeId: entry.id,
-                  newIndex,
-                  parentNodeId,
-                });
-              }
-            } else {
-              // Process from lowest index first to avoid collisions
-              const sorted = [...selectedIndices].sort((a, b) => a.idx - b.idx);
-              for (const entry of sorted) {
-                const newIndex = entry.idx - 1;
-                if (newIndex < 0) continue;
-                dispatch({
-                  type: "REORDER_NODE",
-                  itemId: activeItem.id,
-                  nodeId: entry.id,
-                  newIndex,
-                  parentNodeId,
-                });
-              }
-            }
+          for (const move of plan.moves) {
+            dispatch({
+              type: "REORDER_NODE",
+              itemId: activeItem.id,
+              nodeId: move.nodeId,
+              newIndex: move.newIndex,
+              parentNodeId: plan.parentNodeId,
+              skipHistory: true,
+            });
           }
           return;
         }
@@ -603,13 +869,22 @@ export function useCanvasKeyboard({
       if (e.key === "Delete" || e.key === "Backspace") {
         if (state.selection.selectedNodeId && state.selection.activeItemId) {
           e.preventDefault();
-          dispatch({ type: "DELETE_SECTION", itemId: state.selection.activeItemId, nodeId: state.selection.selectedNodeId });
+          const activeItem = getActiveItem();
+          const activeTree = activeItem ? getNodeTree(activeItem) : null;
+          if (
+            activeItem &&
+            (activeItem.kind === "frame" || activeItem.kind === "text") &&
+            activeTree?.id === state.selection.selectedNodeId
+          ) {
+            dispatch({ type: "PUSH_HISTORY", description: "Deleted item" });
+            dispatch({ type: "REMOVE_ITEM", itemId: activeItem.id });
+          } else {
+            dispatch({ type: "DELETE_SECTION", itemId: state.selection.activeItemId, nodeId: state.selection.selectedNodeId });
+          }
         } else if (state.selection.selectedItemIds.length > 0) {
           e.preventDefault();
           dispatch({ type: "PUSH_HISTORY", description: "Deleted items" });
-          for (const itemId of state.selection.selectedItemIds) {
-            dispatch({ type: "REMOVE_ITEM", itemId });
-          }
+          dispatch({ type: "REMOVE_ITEMS", itemIds: state.selection.selectedItemIds });
         }
         return;
       }
@@ -687,54 +962,6 @@ export function useCanvasKeyboard({
           itemId: metadata.activeItem.id,
           nodeId: metadata.siblings[nextIndex].id,
         });
-        return;
-      }
-
-      // Cmd+[ - Previous sibling
-      if (isMeta && e.key === "[") {
-        e.preventDefault();
-        const activeItem = getActiveItem();
-        const prevSibTree = activeItem ? getNodeTree(activeItem) : null;
-        if (activeItem && state.selection.selectedNodeId && prevSibTree) {
-          const parent = getParent(
-            { id: state.selection.selectedNodeId } as DesignNode,
-            prevSibTree
-          );
-          if (parent) {
-            const prevSiblingId = cycleSiblingSelection(state.selection.selectedNodeId, parent, "previous");
-            if (prevSiblingId) {
-              dispatch({
-                type: "SELECT_NODE",
-                itemId: activeItem.id,
-                nodeId: prevSiblingId,
-              });
-            }
-          }
-        }
-        return;
-      }
-
-      // Cmd+] - Next sibling
-      if (isMeta && e.key === "]") {
-        e.preventDefault();
-        const activeItem = getActiveItem();
-        const nextSibTree = activeItem ? getNodeTree(activeItem) : null;
-        if (activeItem && state.selection.selectedNodeId && nextSibTree) {
-          const parent = getParent(
-            { id: state.selection.selectedNodeId } as DesignNode,
-            nextSibTree
-          );
-          if (parent) {
-            const nextSiblingId = cycleSiblingSelection(state.selection.selectedNodeId, parent, "next");
-            if (nextSiblingId) {
-              dispatch({
-                type: "SELECT_NODE",
-                itemId: activeItem.id,
-                nodeId: nextSiblingId,
-              });
-            }
-          }
-        }
         return;
       }
 
@@ -907,6 +1134,59 @@ export function useCanvasKeyboard({
 
       // Single key shortcuts (no modifier)
       if (!isMeta && !e.altKey) {
+        if (
+          (e.key === "ArrowUp" ||
+            e.key === "ArrowDown" ||
+            e.key === "ArrowLeft" ||
+            e.key === "ArrowRight") &&
+          !hasBlockingPopoverOpen()
+        ) {
+          const step = e.shiftKey ? 10 : 1;
+          const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+          const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+
+          const activeItem = getActiveItem();
+          const rootTree = activeItem ? getNodeTree(activeItem) : null;
+          const { activeItemId, selectedNodeId, selectedItemIds } = state.selection;
+
+          // Case A: inner non-root DesignNode selected (only nudge absolute-positioned nodes)
+          if (activeItemId && activeItem && selectedNodeId && rootTree && selectedNodeId !== rootTree.id) {
+            const node = findDesignNodeById(rootTree, selectedNodeId);
+            if (!node) return;
+            const breakpoint = artboardBreakpoint(activeItem.kind === "artboard" ? activeItem : null, state.activeBreakpoint);
+            const style = breakpoint === "desktop" ? node.style : { ...node.style, ...node.responsiveOverrides?.[breakpoint] };
+            if (style.position === "absolute") {
+              e.preventDefault();
+              pushNudgeHistory();
+              dispatch({
+                type: "UPDATE_NODE_STYLE",
+                itemId: activeItem.id,
+                nodeId: node.id,
+                style: dx ? { x: (style.x ?? 0) + dx } : { y: (style.y ?? 0) + dy },
+              });
+            }
+            return;
+          }
+
+          // Case B: canvas-level selection (no active item, no inner node, or root node selected)
+          if (selectedItemIds.length > 0 && (!activeItemId || !selectedNodeId || selectedNodeId === rootTree?.id)) {
+            const unlockedItems = state.items.filter(
+              (item) => selectedItemIds.includes(item.id) && !item.locked
+            );
+            if (unlockedItems.length > 0) {
+              e.preventDefault();
+              pushNudgeHistory();
+              dispatch({
+                type: "MOVE_ITEMS",
+                itemIds: unlockedItems.map((item) => item.id),
+                dx,
+                dy,
+              });
+            }
+            return;
+          }
+        }
+
         if (e.key === "Enter") {
           if (hasBlockingPopoverOpen()) return;
 
@@ -916,10 +1196,14 @@ export function useCanvasKeyboard({
 
           if (state.selection.selectedNodeId) {
             if (enterEditTree) {
-              const selectedNode = findDesignNodeById(
-                enterEditTree,
-                state.selection.selectedNodeId
-              );
+              const selectedNode =
+                findDesignNodeById(enterEditTree, state.selection.selectedNodeId) ??
+                (state.selection.selectedNodeId.includes("::") || (state.components?.length ?? 0) > 0
+                  ? findDesignNodeById(
+                      resolveTree(enterEditTree, state.components ?? []),
+                      state.selection.selectedNodeId
+                    )
+                  : null);
 
               if (
                 selectedNode &&
@@ -969,14 +1253,56 @@ export function useCanvasKeyboard({
           }
         }
 
-        // V/H/F/T/K — Tool palette shortcuts
-        if (onSetActiveTool) {
+        // Shift+R (toggle edge rulers), Shift+D (Inspect / Dev Mode), Shift+C (add code item)
+        if (!isMeta && !e.altKey && e.shiftKey) {
+          if (e.key === "R" || e.key === "r") {
+            if (onToggleRulers) {
+              e.preventDefault();
+              onToggleRulers();
+              return;
+            }
+          }
+          if (e.key === "D" || e.key === "d") {
+            if (onToggleInspect) {
+              e.preventDefault();
+              onToggleInspect();
+              return;
+            }
+          }
+          if (e.key === "C" || e.key === "c") {
+            e.preventDefault();
+            dispatch({ type: "PUSH_HISTORY", description: "Add code" });
+            dispatch({ type: "ADD_CODE" });
+            return;
+          }
+        }
+
+        // E — Toggle Eraser strictly while Sketch tool is active (never stolen globally)
+        if (
+          activeTool === "sketch" &&
+          onToggleSketchEraser &&
+          !isMeta &&
+          !e.altKey &&
+          !e.shiftKey &&
+          (e.key === "e" || e.key === "E")
+        ) {
+          e.preventDefault();
+          onToggleSketchEraser();
+          return;
+        }
+
+        // V/H/F/T/P/B/R/C/K — Tool palette shortcuts
+        if (onSetActiveTool && !isMeta && !e.altKey && !e.shiftKey) {
           const toolMap: Record<string, string> = {
             v: "select", V: "select",
             h: "hand", H: "hand",
-            k: "prompt", K: "prompt",
             f: "frame", F: "frame",
             t: "text", T: "text",
+            p: "pen", P: "pen",
+            b: "sketch", B: "sketch",
+            r: "ruler", R: "ruler",
+            c: "comment", C: "comment",
+            k: "prompt", K: "prompt",
           };
           const tool = toolMap[e.key];
           if (tool) {
@@ -986,16 +1312,16 @@ export function useCanvasKeyboard({
           }
         }
 
-        // C — Add a code/spec item (not a draw tool)
-        if (!isMeta && (e.key === "c" || e.key === "C")) {
+        // C (without onSetActiveTool, e.g. standalone keyboard harness) — Add code/spec item
+        if (!isMeta && !e.shiftKey && !e.altKey && (e.key === "c" || e.key === "C")) {
           e.preventDefault();
           dispatch({ type: "PUSH_HISTORY", description: "Add code" });
           dispatch({ type: "ADD_CODE" });
           return;
         }
 
-        // P — Focus prompt (opens inspector if hidden, expands prompt section, focuses textarea)
-        if (e.key === "p" || e.key === "P") {
+        // P (without onSetActiveTool) — Focus prompt
+        if (!isMeta && !e.shiftKey && !e.altKey && (e.key === "p" || e.key === "P")) {
           e.preventDefault();
           onFocusPrompt();
           return;
@@ -1019,5 +1345,5 @@ export function useCanvasKeyboard({
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [state, dispatch, onToggleLayers, onToggleInspector, onFocusPrompt, onSetActiveTool, zoomToFit, zoomToSelection, clipboardState, setClipboard]);
+  }, [state, dispatch, activeTool, onToggleLayers, onToggleInspector, onFocusPrompt, onSetActiveTool, onToggleSketchEraser, onToggleRulers, onToggleInspect, zoomIn, zoomOut, zoomTo100, zoomToFit, zoomToSelection, clipboardState, setClipboard]);
 }

@@ -6,6 +6,10 @@ const nextConfig: NextConfig = {
   distDir: distDir || ".next",
   // @react-pdf/renderer requires transpilation in Next.js App Router
   transpilePackages: ["@react-pdf/renderer"],
+  // Vercel runs glibc Linux; sharp's musl (Alpine) binaries are dead weight in every function using sharp.
+  outputFileTracingExcludes: {
+    "*": ["node_modules/@img/sharp-libvips-linuxmusl-*/**", "node_modules/@img/sharp-linuxmusl-*/**"],
+  },
   images: {
     remotePatterns: [
       {
@@ -15,11 +19,6 @@ const nextConfig: NextConfig = {
       {
         protocol: "https",
         hostname: "*.unsplash.com",
-      },
-      {
-        protocol: "https",
-        hostname: "*.cloudfront.net",
-        pathname: "/**",
       },
       {
         protocol: "https",
@@ -55,6 +54,53 @@ const nextConfig: NextConfig = {
         pathname: "/**",
       },
     ],
+  },
+  async headers() {
+    const isProd = process.env.NODE_ENV === "production";
+    const embedFrameAncestors = [
+      "vscode-webview:",
+      "vscode-file:",
+      "https://*.vscode-cdn.net",
+      "https://*.cursor.sh",
+      "https://*.antigravity.google",
+      "https://claude.ai",
+      "https://*.claudemcpcontent.com",
+      "https://chatgpt.com",
+      "https://*.web-sandbox.oaiusercontent.com",
+      ...(isProd ? [] : ["http://localhost:*", "http://127.0.0.1:*"]),
+    ].join(" ");
+
+    return [
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
+        ],
+      },
+      {
+        // /embed/* must be frameable by IDE webviews and MCP App hosts; all other routes remain DENY.
+        source: "/((?!embed/|embed$).*)",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+        ],
+      },
+      {
+        // /published/:id sets its own sandboxed CSP; /embed/* uses the host allowlist below.
+        source: "/((?!published/|published$|embed/|embed$).*)",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        ],
+      },
+      {
+        source: "/embed/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: `frame-ancestors ${embedFrameAncestors}` },
+        ],
+      },
+    ];
   },
 };
 

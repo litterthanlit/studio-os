@@ -256,11 +256,10 @@ export function LayoutHandlesOverlay({
       pointerY: 0,
     });
     
-    // Defer the dispatch to avoid "setState during render" error
-    React.startTransition(() => {
-      onUpdateNodeStyle(selectedNodeId, { gap: finalValue });
-      onPushHistory(`Adjusted gap to ${Math.round(finalValue)}px`);
-    });
+    // History first (it records the state before the change), then the style update. Not in a
+    // transition: canvas dispatches must render at blocking priority (see canvas-store.tsx).
+    onPushHistory(`Adjusted gap to ${Math.round(finalValue)}px`);
+    onUpdateNodeStyle(selectedNodeId, { gap: finalValue });
   }, [dragState, selectedNodeId, onUpdateNodeStyle, onPushHistory]);
   
   const handlePaddingDragStart = React.useCallback((side: "top" | "right" | "bottom" | "left", pointerEvent: React.PointerEvent) => {
@@ -340,12 +339,10 @@ export function LayoutHandlesOverlay({
       modifiers: { shift: false, option: false },
     });
     
-    // Defer the dispatch to avoid "setState during render" error
-    React.startTransition(() => {
-      // CRITICAL: Emit full merged padding object (prevents shallow-merge bug)
-      onUpdateNodeStyle(selectedNodeId, { padding: finalPadding });
-      onPushHistory(description);
-    });
+    // History first, then the style update; not in a transition (see the gap handler above).
+    onPushHistory(description);
+    // CRITICAL: Emit full merged padding object (prevents shallow-merge bug)
+    onUpdateNodeStyle(selectedNodeId, { padding: finalPadding });
   }, [paddingDragState, selectedNodeId, selectedNode, onUpdateNodeStyle, onPushHistory]);
   
   // Handle keyboard cancel

@@ -1,0 +1,2234 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "App Shell",
+ "style": {
+  "display": "flex",
+  "flexDirection": "row",
+  "width": 1440,
+  "height": 900,
+  "background": "#F5F4F0",
+  "overflow": "hidden"
+ },
+ "children": [
+  {
+   "id": "frame-sidebar",
+   "type": "frame",
+   "name": "Sidebar",
+   "style": {
+    "width": 232,
+    "height": "fill",
+    "background": "#FFFFFF",
+    "borderColor": "#E2E1DC",
+    "borderWidth": 1,
+    "display": "flex",
+    "flexDirection": "column",
+    "gap": 4,
+    "padding": {
+     "top": 24,
+     "right": 12,
+     "bottom": 24,
+     "left": 12
+    }
+   },
+   "children": [
+    {
+     "id": "frame-logo",
+     "type": "frame",
+     "name": "Logo",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 0,
+       "right": 8,
+       "bottom": 16,
+       "left": 8
+      }
+     },
+     "children": [
+      {
+       "id": "frame-logomark",
+       "type": "frame",
+       "name": "Logomark",
+       "style": {
+        "width": 28,
+        "height": 28,
+        "borderRadius": 6,
+        "background": "#1A3A2A"
+       },
+       "children": []
+      },
+      {
+       "id": "text-logoname",
+       "type": "text",
+       "name": "Product Name",
+       "content": {
+        "text": "Ledger"
+       },
+       "style": {
+        "fontFamily": "Georgia, serif",
+        "fontSize": 17,
+        "fontWeight": 700,
+        "foreground": "#1A3A2A",
+        "letterSpacing": 0.02
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-nav",
+     "type": "frame",
+     "name": "Nav Items",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 2,
+      "width": "fill"
+     },
+     "children": [
+      {
+       "id": "frame-nav-overview",
+       "type": "frame",
+       "name": "Nav: Overview (active)",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 8,
+         "right": 12,
+         "bottom": 8,
+         "left": 12
+        },
+        "borderRadius": 6,
+        "background": "#E6F0E9",
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-icon-ov",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 16,
+          "height": 16,
+          "background": "#2E7D52",
+          "borderRadius": 3
+         }
+        },
+        {
+         "id": "text-nav-ov",
+         "type": "text",
+         "name": "Nav Label",
+         "content": {
+          "text": "Overview"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 600,
+          "foreground": "#1A3A2A"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav-invoices",
+       "type": "frame",
+       "name": "Nav: Invoices",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 8,
+         "right": 12,
+         "bottom": 8,
+         "left": 12
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-icon-inv",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 16,
+          "height": 16,
+          "background": "#B0AFA8",
+          "borderRadius": 3
+         }
+        },
+        {
+         "id": "text-nav-inv",
+         "type": "text",
+         "name": "Nav Label",
+         "content": {
+          "text": "Invoices"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 400,
+          "foreground": "#6B6A63"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav-failed",
+       "type": "frame",
+       "name": "Nav: Failed Payments",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 8,
+         "right": 12,
+         "bottom": 8,
+         "left": 12
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-icon-fp",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 16,
+          "height": 16,
+          "background": "#B0AFA8",
+          "borderRadius": 3
+         }
+        },
+        {
+         "id": "text-nav-fp",
+         "type": "text",
+         "name": "Nav Label",
+         "content": {
+          "text": "Failed Payments"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 400,
+          "foreground": "#6B6A63"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav-plans",
+       "type": "frame",
+       "name": "Nav: Plan Breakdown",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 8,
+         "right": 12,
+         "bottom": 8,
+         "left": 12
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-icon-pb",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 16,
+          "height": 16,
+          "background": "#B0AFA8",
+          "borderRadius": 3
+         }
+        },
+        {
+         "id": "text-nav-pb",
+         "type": "text",
+         "name": "Nav Label",
+         "content": {
+          "text": "Plan Breakdown"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 400,
+          "foreground": "#6B6A63"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-nav-settings",
+       "type": "frame",
+       "name": "Nav: Settings",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 10,
+        "padding": {
+         "top": 8,
+         "right": 12,
+         "bottom": 8,
+         "left": 12
+        },
+        "borderRadius": 6,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-icon-st",
+         "type": "frame",
+         "name": "Icon",
+         "style": {
+          "width": 16,
+          "height": 16,
+          "background": "#B0AFA8",
+          "borderRadius": 3
+         }
+        },
+        {
+         "id": "text-nav-st",
+         "type": "text",
+         "name": "Nav Label",
+         "content": {
+          "text": "Settings"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 400,
+          "foreground": "#6B6A63"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-sidebar-footer",
+     "type": "frame",
+     "name": "Sidebar Footer",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "gap": 10,
+      "padding": {
+       "top": 12,
+       "right": 8,
+       "bottom": 0,
+       "left": 8
+      },
+      "flexGrow": 1,
+      "alignSelf": "flex-end"
+     },
+     "children": [
+      {
+       "id": "frame-avatar",
+       "type": "frame",
+       "name": "Avatar",
+       "style": {
+        "width": 28,
+        "height": 28,
+        "borderRadius": 14,
+        "background": "#1A3A2A"
+       },
+       "children": [
+        {
+         "id": "text-avatar-init",
+         "type": "text",
+         "name": "Initials",
+         "content": {
+          "text": "MK"
+         },
+         "style": {
+          "fontSize": 10,
+          "fontWeight": 700,
+          "foreground": "#FFFFFF",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-user-info",
+       "type": "frame",
+       "name": "User Info",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 1
+       },
+       "children": [
+        {
+         "id": "text-username",
+         "type": "text",
+         "name": "Username",
+         "content": {
+          "text": "Maya Kim"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 600,
+          "foreground": "#1A3A2A"
+         }
+        },
+        {
+         "id": "text-userrole",
+         "type": "text",
+         "name": "User Role",
+         "content": {
+          "text": "Billing Admin"
+         },
+         "style": {
+          "fontSize": 11,
+          "foreground": "#6B6A63"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-main",
+   "type": "frame",
+   "name": "Main Column",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "flexGrow": 1,
+    "height": "fill",
+    "overflow": "hidden"
+   },
+   "children": [
+    {
+     "id": "frame-topbar",
+     "type": "frame",
+     "name": "Top Bar",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "width": "fill",
+      "height": 56,
+      "padding": {
+       "top": 0,
+       "right": 32,
+       "bottom": 0,
+       "left": 28
+      },
+      "background": "#FFFFFF",
+      "borderColor": "#E2E1DC",
+      "borderWidth": 1
+     },
+     "children": [
+      {
+       "id": "frame-topbar-left",
+       "type": "frame",
+       "name": "Title Group",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 1
+       },
+       "children": [
+        {
+         "id": "text-pagetitle",
+         "type": "text",
+         "name": "Page Title",
+         "content": {
+          "text": "Billing Overview"
+         },
+         "style": {
+          "fontFamily": "Georgia, serif",
+          "fontSize": 18,
+          "fontWeight": 700,
+          "foreground": "#1A3A2A"
+         }
+        },
+        {
+         "id": "text-pagesubtitle",
+         "type": "text",
+         "name": "Page Subtitle",
+         "content": {
+          "text": "Last updated: Jun 15, 2025 · 09:42 AM"
+         },
+         "style": {
+          "fontSize": 11,
+          "foreground": "#6B6A63"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-topbar-actions",
+       "type": "frame",
+       "name": "Top Bar Actions",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 8
+       },
+       "children": [
+        {
+         "id": "btn-refresh",
+         "type": "button",
+         "name": "Refresh",
+         "content": {
+          "text": "↻  Refresh"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "#3A3A33",
+          "background": "#FFFFFF",
+          "borderColor": "#D4D3CC",
+          "borderWidth": 1,
+          "borderRadius": 6,
+          "padding": {
+           "top": 7,
+           "right": 14,
+           "bottom": 7,
+           "left": 14
+          }
+         }
+        },
+        {
+         "id": "btn-export",
+         "type": "button",
+         "name": "Export",
+         "content": {
+          "text": "↓  Export CSV"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 600,
+          "foreground": "#FFFFFF",
+          "background": "#1A3A2A",
+          "borderRadius": 6,
+          "padding": {
+           "top": 7,
+           "right": 16,
+           "bottom": 7,
+           "left": 16
+          }
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "frame-content",
+     "type": "frame",
+     "name": "Content Area",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "gap": 24,
+      "padding": {
+       "top": 28,
+       "right": 32,
+       "bottom": 28,
+       "left": 28
+      },
+      "width": "fill",
+      "flexGrow": 1,
+      "overflow": "hidden"
+     },
+     "children": [
+      {
+       "id": "frame-toolbar",
+       "type": "frame",
+       "name": "Filter Toolbar",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "justifyContent": "space-between",
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-period-selector",
+         "type": "frame",
+         "name": "Period Selector",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 2,
+          "background": "#EBEBЕ6",
+          "borderRadius": 7,
+          "padding": {
+           "top": 3,
+           "right": 3,
+           "bottom": 3,
+           "left": 3
+          }
+         },
+         "children": [
+          {
+           "id": "btn-period-3m",
+           "type": "button",
+           "name": "Period: 3M",
+           "content": {
+            "text": "3M"
+           },
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 500,
+            "foreground": "#6B6A63",
+            "background": "transparent",
+            "borderRadius": 5,
+            "padding": {
+             "top": 5,
+             "right": 12,
+             "bottom": 5,
+             "left": 12
+            }
+           }
+          },
+          {
+           "id": "btn-period-6m",
+           "type": "button",
+           "name": "Period: 6M (active)",
+           "content": {
+            "text": "6M"
+           },
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 600,
+            "foreground": "#1A3A2A",
+            "background": "#FFFFFF",
+            "borderRadius": 5,
+            "padding": {
+             "top": 5,
+             "right": 12,
+             "bottom": 5,
+             "left": 12
+            },
+            "effects": [
+             {
+              "id": "eff-period",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 1,
+              "blur": 4,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.10)"
+             }
+            ]
+           }
+          },
+          {
+           "id": "btn-period-1y",
+           "type": "button",
+           "name": "Period: 1Y",
+           "content": {
+            "text": "1Y"
+           },
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 500,
+            "foreground": "#6B6A63",
+            "background": "transparent",
+            "borderRadius": 5,
+            "padding": {
+             "top": 5,
+             "right": 12,
+             "bottom": 5,
+             "left": 12
+            }
+           }
+          },
+          {
+           "id": "btn-period-all",
+           "type": "button",
+           "name": "Period: All",
+           "content": {
+            "text": "All"
+           },
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 500,
+            "foreground": "#6B6A63",
+            "background": "transparent",
+            "borderRadius": 5,
+            "padding": {
+             "top": 5,
+             "right": 12,
+             "bottom": 5,
+             "left": 12
+            }
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-daterange",
+         "type": "frame",
+         "name": "Date Range",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "gap": 8,
+          "background": "#FFFFFF",
+          "borderColor": "#D4D3CC",
+          "borderWidth": 1,
+          "borderRadius": 6,
+          "padding": {
+           "top": 7,
+           "right": 14,
+           "bottom": 7,
+           "left": 14
+          }
+         },
+         "children": [
+          {
+           "id": "text-daterange",
+           "type": "text",
+           "name": "Date Range Label",
+           "content": {
+            "text": "Jan 1, 2025 — Jun 15, 2025"
+           },
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 500,
+            "foreground": "#3A3A33"
+           }
+          },
+          {
+           "id": "text-daterange-icon",
+           "type": "text",
+           "name": "Calendar Icon",
+           "content": {
+            "text": "⌄"
+           },
+           "style": {
+            "fontSize": 12,
+            "foreground": "#6B6A63"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-kpi-row",
+       "type": "frame",
+       "name": "KPI Cards Row",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "repeat(4, 1fr)",
+        "gap": 16,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-kpi-mrr",
+         "type": "frame",
+         "name": "KPI: MRR",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 8,
+          "background": "#FFFFFF",
+          "borderRadius": 10,
+          "padding": {
+           "top": 20,
+           "right": 20,
+           "bottom": 20,
+           "left": 20
+          },
+          "borderColor": "#E2E1DC",
+          "borderWidth": 1,
+          "effects": [
+           {
+            "id": "eff-mrr",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.05)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-mrr-label",
+           "type": "text",
+           "name": "KPI Label",
+           "content": {
+            "text": "Monthly Recurring Revenue"
+           },
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 600,
+            "foreground": "#6B6A63",
+            "letterSpacing": 0.06
+           }
+          },
+          {
+           "id": "text-mrr-value",
+           "type": "text",
+           "name": "KPI Value",
+           "content": {
+            "text": "$84,320"
+           },
+           "style": {
+            "fontFamily": "Georgia, serif",
+            "fontSize": 28,
+            "fontWeight": 700,
+            "foreground": "#1A3A2A"
+           }
+          },
+          {
+           "id": "frame-mrr-trend",
+           "type": "frame",
+           "name": "Trend Badge",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 4
+           },
+           "children": [
+            {
+             "id": "frame-badge-mrr",
+             "type": "frame",
+             "name": "Status: success · +12.4%",
+             "style": {
+              "background": "#E6F4ED",
+              "borderRadius": 4,
+              "padding": {
+               "top": 2,
+               "right": 7,
+               "bottom": 2,
+               "left": 7
+              }
+             },
+             "children": [
+              {
+               "id": "text-badge-mrr",
+               "type": "text",
+               "name": "Badge Text",
+               "content": {
+                "text": "↑ 12.4%"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#2E9A63"
+               }
+              }
+             ]
+            },
+            {
+             "id": "text-mrr-vs",
+             "type": "text",
+             "name": "vs Prior Period",
+             "content": {
+              "text": "vs last 6M"
+             },
+             "style": {
+              "fontSize": 11,
+              "foreground": "#9B9A93"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-kpi-newrev",
+         "type": "frame",
+         "name": "KPI: New Revenue",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 8,
+          "background": "#FFFFFF",
+          "borderRadius": 10,
+          "padding": {
+           "top": 20,
+           "right": 20,
+           "bottom": 20,
+           "left": 20
+          },
+          "borderColor": "#E2E1DC",
+          "borderWidth": 1,
+          "effects": [
+           {
+            "id": "eff-nr",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.05)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-nr-label",
+           "type": "text",
+           "name": "KPI Label",
+           "content": {
+            "text": "New Revenue"
+           },
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 600,
+            "foreground": "#6B6A63",
+            "letterSpacing": 0.06
+           }
+          },
+          {
+           "id": "text-nr-value",
+           "type": "text",
+           "name": "KPI Value",
+           "content": {
+            "text": "$11,840"
+           },
+           "style": {
+            "fontFamily": "Georgia, serif",
+            "fontSize": 28,
+            "fontWeight": 700,
+            "foreground": "#1A3A2A"
+           }
+          },
+          {
+           "id": "frame-nr-trend",
+           "type": "frame",
+           "name": "Trend Row",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 4
+           },
+           "children": [
+            {
+             "id": "frame-badge-nr",
+             "type": "frame",
+             "name": "Status: success · +8.1%",
+             "style": {
+              "background": "#E6F4ED",
+              "borderRadius": 4,
+              "padding": {
+               "top": 2,
+               "right": 7,
+               "bottom": 2,
+               "left": 7
+              }
+             },
+             "children": [
+              {
+               "id": "text-badge-nr",
+               "type": "text",
+               "name": "Badge Text",
+               "content": {
+                "text": "↑ 8.1%"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#2E9A63"
+               }
+              }
+             ]
+            },
+            {
+             "id": "text-nr-vs",
+             "type": "text",
+             "name": "vs Prior Period",
+             "content": {
+              "text": "vs last 6M"
+             },
+             "style": {
+              "fontSize": 11,
+              "foreground": "#9B9A93"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-kpi-churn",
+         "type": "frame",
+         "name": "KPI: Churn Revenue",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 8,
+          "background": "#FFFFFF",
+          "borderRadius": 10,
+          "padding": {
+           "top": 20,
+           "right": 20,
+           "bottom": 20,
+           "left": 20
+          },
+          "borderColor": "#E2E1DC",
+          "borderWidth": 1,
+          "effects": [
+           {
+            "id": "eff-ch",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.05)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-ch-label",
+           "type": "text",
+           "name": "KPI Label",
+           "content": {
+            "text": "Churned Revenue"
+           },
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 600,
+            "foreground": "#6B6A63",
+            "letterSpacing": 0.06
+           }
+          },
+          {
+           "id": "text-ch-value",
+           "type": "text",
+           "name": "KPI Value",
+           "content": {
+            "text": "$2,190"
+           },
+           "style": {
+            "fontFamily": "Georgia, serif",
+            "fontSize": 28,
+            "fontWeight": 700,
+            "foreground": "#1A3A2A"
+           }
+          },
+          {
+           "id": "frame-ch-trend",
+           "type": "frame",
+           "name": "Trend Row",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 4
+           },
+           "children": [
+            {
+             "id": "frame-badge-ch",
+             "type": "frame",
+             "name": "Status: warning · -2.6%",
+             "style": {
+              "background": "#FDF3E0",
+              "borderRadius": 4,
+              "padding": {
+               "top": 2,
+               "right": 7,
+               "bottom": 2,
+               "left": 7
+              }
+             },
+             "children": [
+              {
+               "id": "text-badge-ch",
+               "type": "text",
+               "name": "Badge Text",
+               "content": {
+                "text": "↓ 2.6%"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#E09B1A"
+               }
+              }
+             ]
+            },
+            {
+             "id": "text-ch-vs",
+             "type": "text",
+             "name": "vs Prior Period",
+             "content": {
+              "text": "churn rate"
+             },
+             "style": {
+              "fontSize": 11,
+              "foreground": "#9B9A93"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-kpi-active",
+         "type": "frame",
+         "name": "KPI: Active Subscriptions",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 8,
+          "background": "#FFFFFF",
+          "borderRadius": 10,
+          "padding": {
+           "top": 20,
+           "right": 20,
+           "bottom": 20,
+           "left": 20
+          },
+          "borderColor": "#E2E1DC",
+          "borderWidth": 1,
+          "effects": [
+           {
+            "id": "eff-ac",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.05)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-ac-label",
+           "type": "text",
+           "name": "KPI Label",
+           "content": {
+            "text": "Active Subscriptions"
+           },
+           "style": {
+            "fontSize": 11,
+            "fontWeight": 600,
+            "foreground": "#6B6A63",
+            "letterSpacing": 0.06
+           }
+          },
+          {
+           "id": "text-ac-value",
+           "type": "text",
+           "name": "KPI Value",
+           "content": {
+            "text": "1,284"
+           },
+           "style": {
+            "fontFamily": "Georgia, serif",
+            "fontSize": 28,
+            "fontWeight": 700,
+            "foreground": "#1A3A2A"
+           }
+          },
+          {
+           "id": "frame-ac-trend",
+           "type": "frame",
+           "name": "Trend Row",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 4
+           },
+           "children": [
+            {
+             "id": "frame-badge-ac",
+             "type": "frame",
+             "name": "Status: success · +94 net new",
+             "style": {
+              "background": "#E6F4ED",
+              "borderRadius": 4,
+              "padding": {
+               "top": 2,
+               "right": 7,
+               "bottom": 2,
+               "left": 7
+              }
+             },
+             "children": [
+              {
+               "id": "text-badge-ac",
+               "type": "text",
+               "name": "Badge Text",
+               "content": {
+                "text": "+94 net new"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#2E9A63"
+               }
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-chart-section",
+       "type": "frame",
+       "name": "MRR Chart Card",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 16,
+        "background": "#FFFFFF",
+        "borderRadius": 10,
+        "padding": {
+         "top": 24,
+         "right": 24,
+         "bottom": 24,
+         "left": 24
+        },
+        "borderColor": "#E2E1DC",
+        "borderWidth": 1,
+        "width": "fill",
+        "effects": [
+         {
+          "id": "eff-chart",
+          "type": "dropShadow",
+          "enabled": true,
+          "x": 0,
+          "y": 2,
+          "blur": 8,
+          "spread": 0,
+          "color": "rgba(0,0,0,0.05)"
+         }
+        ]
+       },
+       "children": [
+        {
+         "id": "frame-chart-header",
+         "type": "frame",
+         "name": "Chart Header",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "alignItems": "center",
+          "justifyContent": "space-between",
+          "width": "fill"
+         },
+         "children": [
+          {
+           "id": "frame-chart-title-group",
+           "type": "frame",
+           "name": "Chart Title Group",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 2
+           },
+           "children": [
+            {
+             "id": "text-chart-title",
+             "type": "text",
+             "name": "Chart Title",
+             "content": {
+              "text": "MRR Growth"
+             },
+             "style": {
+              "fontFamily": "Georgia, serif",
+              "fontSize": 15,
+              "fontWeight": 700,
+              "foreground": "#1A3A2A"
+             }
+            },
+            {
+             "id": "text-chart-sub",
+             "type": "text",
+             "name": "Chart Subtitle",
+             "content": {
+              "text": "Jan – Jun 2025 · Monthly"
+             },
+             "style": {
+              "fontSize": 11,
+              "foreground": "#6B6A63"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-chart-legend",
+           "type": "frame",
+           "name": "Chart Legend",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 16
+           },
+           "children": [
+            {
+             "id": "frame-legend-mrr",
+             "type": "frame",
+             "name": "Legend: MRR",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "gap": 6
+             },
+             "children": [
+              {
+               "id": "frame-legend-dot-mrr",
+               "type": "frame",
+               "name": "Legend Dot",
+               "style": {
+                "width": 8,
+                "height": 8,
+                "borderRadius": 4,
+                "background": "#2E7D52"
+               }
+              },
+              {
+               "id": "text-legend-mrr",
+               "type": "text",
+               "name": "Legend Label",
+               "content": {
+                "text": "MRR"
+               },
+               "style": {
+                "fontSize": 11,
+                "foreground": "#6B6A63"
+               }
+              }
+             ]
+            },
+            {
+             "id": "frame-legend-new",
+             "type": "frame",
+             "name": "Legend: New Revenue",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "gap": 6
+             },
+             "children": [
+              {
+               "id": "frame-legend-dot-new",
+               "type": "frame",
+               "name": "Legend Dot",
+               "style": {
+                "width": 8,
+                "height": 8,
+                "borderRadius": 4,
+                "background": "#A3C4A8"
+               }
+              },
+              {
+               "id": "text-legend-new",
+               "type": "text",
+               "name": "Legend Label",
+               "content": {
+                "text": "New Revenue"
+               },
+               "style": {
+                "fontSize": 11,
+                "foreground": "#6B6A63"
+               }
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-chart-area",
+         "type": "frame",
+         "name": "Chart Area",
+         "style": {
+          "width": "fill",
+          "height": 220,
+          "borderRadius": 6,
+          "overflow": "hidden",
+          "position": "relative"
+         },
+         "children": [
+          {
+           "id": "image-chart",
+           "type": "image",
+           "name": "MRR Line Chart",
+           "content": {
+            "src": "https://assets.lummi.ai/assets/QmagjcRLQ7QEtbzGJ1Lo8D9opxVtu7R6GCzGsLrNWPrgSA?auto=format&w=1500&h=1500",
+            "alt": "MRR growth chart Jan–Jun 2025"
+           },
+           "style": {
+            "width": "fill",
+            "height": "fill",
+            "objectFit": "fill"
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-chart-xaxis",
+         "type": "frame",
+         "name": "X Axis Labels",
+         "style": {
+          "display": "flex",
+          "flexDirection": "row",
+          "justifyContent": "space-between",
+          "width": "fill",
+          "padding": {
+           "top": 0,
+           "right": 4,
+           "bottom": 0,
+           "left": 4
+          }
+         },
+         "children": [
+          {
+           "id": "text-x1",
+           "type": "text",
+           "name": "Month",
+           "content": {
+            "text": "Jan"
+           },
+           "style": {
+            "fontSize": 10,
+            "foreground": "#9B9A93"
+           }
+          },
+          {
+           "id": "text-x2",
+           "type": "text",
+           "name": "Month",
+           "content": {
+            "text": "Feb"
+           },
+           "style": {
+            "fontSize": 10,
+            "foreground": "#9B9A93"
+           }
+          },
+          {
+           "id": "text-x3",
+           "type": "text",
+           "name": "Month",
+           "content": {
+            "text": "Mar"
+           },
+           "style": {
+            "fontSize": 10,
+            "foreground": "#9B9A93"
+           }
+          },
+          {
+           "id": "text-x4",
+           "type": "text",
+           "name": "Month",
+           "content": {
+            "text": "Apr"
+           },
+           "style": {
+            "fontSize": 10,
+            "foreground": "#9B9A93"
+           }
+          },
+          {
+           "id": "text-x5",
+           "type": "text",
+           "name": "Month",
+           "content": {
+            "text": "May"
+           },
+           "style": {
+            "fontSize": 10,
+            "foreground": "#9B9A93"
+           }
+          },
+          {
+           "id": "text-x6",
+           "type": "text",
+           "name": "Month",
+           "content": {
+            "text": "Jun"
+           },
+           "style": {
+            "fontSize": 10,
+            "foreground": "#9B9A93"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "frame-bottom-row",
+       "type": "frame",
+       "name": "Bottom Row",
+       "style": {
+        "display": "grid",
+        "gridTemplate": "2fr 1fr",
+        "gap": 16,
+        "width": "fill"
+       },
+       "children": [
+        {
+         "id": "frame-recent-invoices",
+         "type": "frame",
+         "name": "Recent Invoices",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "background": "#FFFFFF",
+          "borderRadius": 10,
+          "borderColor": "#E2E1DC",
+          "borderWidth": 1,
+          "overflow": "hidden",
+          "effects": [
+           {
+            "id": "eff-ri",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 8,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.05)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "frame-ri-header",
+           "type": "frame",
+           "name": "Section Header",
+           "style": {
+            "display": "flex",
+            "flexDirection": "row",
+            "alignItems": "center",
+            "justifyContent": "space-between",
+            "padding": {
+             "top": 16,
+             "right": 20,
+             "bottom": 16,
+             "left": 20
+            },
+            "borderColor": "#E2E1DC",
+            "borderWidth": 1
+           },
+           "children": [
+            {
+             "id": "text-ri-title",
+             "type": "text",
+             "name": "Section Title",
+             "content": {
+              "text": "Recent Invoices"
+             },
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 700,
+              "foreground": "#1A3A2A"
+             }
+            },
+            {
+             "id": "btn-ri-viewall",
+             "type": "button",
+             "name": "View All",
+             "content": {
+              "text": "View all →"
+             },
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 500,
+              "foreground": "#2E7D52",
+              "background": "transparent"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-ri-table-head",
+           "type": "frame",
+           "name": "Table Header Row",
+           "style": {
+            "display": "grid",
+            "gridTemplate": "2fr 1fr 1fr 1fr",
+            "padding": {
+             "top": 8,
+             "right": 20,
+             "bottom": 8,
+             "left": 20
+            },
+            "background": "#F8F7F4",
+            "borderColor": "#E2E1DC",
+            "borderWidth": 1
+           },
+           "children": [
+            {
+             "id": "text-th-cust",
+             "type": "text",
+             "name": "TH Customer",
+             "content": {
+              "text": "CUSTOMER"
+             },
+             "style": {
+              "fontSize": 10,
+              "fontWeight": 600,
+              "foreground": "#9B9A93",
+              "letterSpacing": 0.08
+             }
+            },
+            {
+             "id": "text-th-date",
+             "type": "text",
+             "name": "TH Date",
+             "content": {
+              "text": "DATE"
+             },
+             "style": {
+              "fontSize": 10,
+              "fontWeight": 600,
+              "foreground": "#9B9A93",
+              "letterSpacing": 0.08
+             }
+            },
+            {
+             "id": "text-th-amt",
+             "type": "text",
+             "name": "TH Amount",
+             "content": {
+              "text": "AMOUNT"
+             },
+             "style": {
+              "fontSize": 10,
+              "fontWeight": 600,
+              "foreground": "#9B9A93",
+              "letterSpacing": 0.08,
+              "textAlign": "right"
+             }
+            },
+            {
+             "id": "text-th-status",
+             "type": "text",
+             "name": "TH Status",
+             "content": {
+              "text": "STATUS"
+             },
+             "style": {
+              "fontSize": 10,
+              "fontWeight": 600,
+              "foreground": "#9B9A93",
+              "letterSpacing": 0.08
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-ri-row1",
+           "type": "frame",
+           "name": "Invoice Row",
+           "style": {
+            "display": "grid",
+            "gridTemplate": "2fr 1fr 1fr 1fr",
+            "alignItems": "center",
+            "padding": {
+             "top": 12,
+             "right": 20,
+             "bottom": 12,
+             "left": 20
+            },
+            "borderColor": "#E2E1DC",
+            "borderWidth": 1
+           },
+           "children": [
+            {
+             "id": "text-r1-cust",
+             "type": "text",
+             "name": "Customer",
+             "content": {
+              "text": "Acme Corp"
+             },
+             "style": {
+              "fontSize": 13,
+              "foreground": "#1A3A2A"
+             }
+            },
+            {
+             "id": "text-r1-date",
+             "type": "text",
+             "name": "Date",
+             "content": {
+              "text": "Jun 12, 2025"
+             },
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6A63"
+             }
+            },
+            {
+             "id": "text-r1-amt",
+             "type": "text",
+             "name": "Amount",
+             "content": {
+              "text": "$1,200.00"
+             },
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 500,
+              "foreground": "#1A3A2A",
+              "textAlign": "right"
+             }
+            },
+            {
+             "id": "frame-r1-status",
+             "type": "frame",
+             "name": "Status: success · Paid",
+             "style": {
+              "background": "#E6F4ED",
+              "borderRadius": 4,
+              "padding": {
+               "top": 2,
+               "right": 8,
+               "bottom": 2,
+               "left": 8
+              },
+              "width": "hug"
+             },
+             "children": [
+              {
+               "id": "text-r1-st",
+               "type": "text",
+               "name": "Status Label",
+               "content": {
+                "text": "Paid"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#2E9A63"
+               }
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "frame-ri-row2",
+           "type": "frame",
+           "name": "Invoice Row",
+           "style": {
+            "display": "grid",
+            "gridTemplate": "2fr 1fr 1fr 1fr",
+            "alignItems": "center",
+            "padding": {
+             "top": 12,
+             "right": 20,
+             "bottom": 12,
+             "left": 20
+            },
+            "borderColor": "#E2E1DC",
+            "borderWidth": 1
+           },
+           "children": [
+            {
+             "id": "text-r2-cust",
+             "type": "text",
+             "name": "Customer",
+             "content": {
+              "text": "Brightfield Labs"
+             },
+             "style": {
+              "fontSize": 13,
+              "foreground": "#1A3A2A"
+             }
+            },
+            {
+             "id": "text-r2-date",
+             "type": "text",
+             "name": "Date",
+             "content": {
+              "text": "Jun 10, 2025"
+             },
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6A63"
+             }
+            },
+            {
+             "id": "text-r2-amt",
+             "type": "text",
+             "name": "Amount",
+             "content": {
+              "text": "$3,600.00"
+             },
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 500,
+              "foreground": "#1A3A2A",
+              "textAlign": "right"
+             }
+            },
+            {
+             "id": "frame-r2-status",
+             "type": "frame",
+             "name": "Status: success · Paid",
+             "style": {
+              "background": "#E6F4ED",
+              "borderRadius": 4,
+              "padding": {
+               "top": 2,
+               "right": 8,
+               "bottom": 2,
+               "left": 8
+              },
+              "width": "hug"
+             },
+             "children": [
+              {
+               "id": "text-r2-st",
+               "type": "text",
+               "name": "Status Label",
+               "content": {
+                "text": "Paid"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#2E9A63"
+               }
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "frame-ri-row3",
+           "type": "frame",
+           "name": "Invoice Row",
+           "style": {
+            "display": "grid",
+            "gridTemplate": "2fr 1fr 1fr 1fr",
+            "alignItems": "center",
+            "padding": {
+             "top": 12,
+             "right": 20,
+             "bottom": 12,
+             "left": 20
+            },
+            "borderColor": "#E2E1DC",
+            "borderWidth": 1
+           },
+           "children": [
+            {
+             "id": "text-r3-cust",
+             "type": "text",
+             "name": "Customer",
+             "content": {
+              "text": "Orion Systems"
+             },
+             "style": {
+              "fontSize": 13,
+              "foreground": "#1A3A2A"
+             }
+            },
+            {
+             "id": "text-r3-date",
+             "type": "text",
+             "name": "Date",
+             "content": {
+              "text": "Jun 8, 2025"
+             },
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6A63"
+             }
+            },
+            {
+             "id": "text-r3-amt",
+             "type": "text",
+             "name": "Amount",
+             "content": {
+              "text": "$840.00"
+             },
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 500,
+              "foreground": "#1A3A2A",
+              "textAlign": "right"
+             }
+            },
+            {
+             "id": "frame-r3-status",
+             "type": "frame",
+             "name": "Status: warning · Overdue",
+             "style": {
+              "background": "#FDF3E0",
+              "borderRadius": 4,
+              "padding": {
+               "top": 2,
+               "right": 8,
+               "bottom": 2,
+               "left": 8
+              },
+              "width": "hug"
+             },
+             "children": [
+              {
+               "id": "text-r3-st",
+               "type": "text",
+               "name": "Status Label",
+               "content": {
+                "text": "Overdue"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#E09B1A"
+               }
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "id": "frame-ri-row4",
+           "type": "frame",
+           "name": "Invoice Row",
+           "style": {
+            "display": "grid",
+            "gridTemplate": "2fr 1fr 1fr 1fr",
+            "alignItems": "center",
+            "padding": {
+             "top": 12,
+             "right": 20,
+             "bottom": 12,
+             "left": 20
+            },
+            "borderColor": "#E2E1DC",
+            "borderWidth": 1
+           },
+           "children": [
+            {
+             "id": "text-r4-cust",
+             "type": "text",
+             "name": "Customer",
+             "content": {
+              "text": "Veldt Analytics"
+             },
+             "style": {
+              "fontSize": 13,
+              "foreground": "#1A3A2A"
+             }
+            },
+            {
+             "id": "text-r4-date",
+             "type": "text",
+             "name": "Date",
+             "content": {
+              "text": "Jun 5, 2025"
+             },
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6A63"
+             }
+            },
+            {
+             "id": "text-r4-amt",
+             "type": "text",
+             "name": "Amount",
+             "content": {
+              "text": "$2,400.00"
+             },
+             "style": {
+              "fontSize": 13,
+              "fontWeight": 500,
+              "foreground": "#1A3A2A",
+              "textAlign": "right"
+             }
+            },
+            {
+             "id": "frame-r4-status",
+             "type": "frame",
+             "name": "Status: danger · Failed",
+             "style": {
+              "background": "#FDEAEA",
+              "borderRadius": 4,
+              "padding": {
+               "top": 2,
+               "right": 8,
+               "bottom": 2,
+               "left": 8
+              },
+              "width": "hug"
+             },
+             "children": [
+              {
+               "id": "text-r4-st",
+               "type": "text",
+               "name": "Status Label",
+               "content": {
+                "text": "Failed"
+               },
+               "style": {
+                "fontSize": 11,
+                "fontWeight": 600,
+                "foreground": "#D14343"
+               }
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "id": "frame-alerts-col",
+         "type": "frame",
+         "name": "Alerts Column",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 12
+         },
+         "children": [
+          {
+           "id": "frame-failed-alert",
+           "type": "frame",
+           "name": "Status: danger · Failed Payments",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 10,
+            "background": "#FFFFFF",
+            "borderRadius": 10,
+            "padding": {
+             "top": 18,
+             "right": 18,
+             "bottom": 18,
+             "left": 18
+            },
+            "borderColor": "#F0C4C4",
+            "borderWidth": 1,
+            "effects": [
+             {
+              "id": "eff-fa",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 8,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.05)"
+             }
+            ]
+           },
+           "children": [
+            {
+             "id": "frame-fa-titlerow",
+             "type": "frame",
+             "name": "Alert Title Row",
+             "style": {
+              "display": "flex",
+              "flexDirection": "row",
+              "alignItems": "center",
+              "justifyContent": "space-between"
+             },
+             "children": [
+              {
+               "id": "text-fa-title",
+               "type": "text",
+               "name": "Alert Title",
+               "content": {
+                "text": "Failed Payments"
+               },
+               "style": {
+                "fontSize": 13,
+                "fontWeight": 700,
+                "foreground": "#D14343"
+               }
+              },
+              {
+               "id": "frame-fa-count",
+               "type": "frame",
+               "name": "Status: danger · 7 failed",
+               "style": {
+                "background": "#FDEAEA",
+                "borderRadius": 10,
+                "padding": {
+                 "top": 2,
+                 "right": 8,
+                 "bottom": 2,
+                 "left": 8
+                }
+               },
+               "children": [
+                {
+                 "id": "text-fa-count",
+                 "type": "text",
+                 "name": "Count",
+                 "content": {
+                  "text": "7"
+                 },
+                 "style": {
+                  "fontSize": 11,
+                  "fontWeight": 700,
+                  "foreground": "#D14343"
+                 }
+                }
+               ]
+              }
+             ]
+            },
+            {
+             "id": "text-fa-body",
+             "type": "text",
+             "name": "Alert Body",
+             "content": {
+              "text": "7 payments failed in the last 7 days totalling $9,840. Retry or contact customers."
+             },
+             "style": {
+              "fontSize": 12,
+              "foreground": "#6B6A63",
+              "lineHeight": 1.5
+             }
+            },
+            {
+             "id": "btn-fa-review",
+             "type": "button",
+             "name": "Review Failed",
+             "content": {
+              "text": "Review Failed Payments"
+             },
+             "style": {
+              "fontSize": 12,
+              "fontWeight": 600,
+              "foreground": "#D14343",
+              "background": "#FDEAEA",
+              "borderRadius": 6,
+              "padding": {
+               "top": 7,
+               "right": 14,
+               "bottom": 7,
+               "left": 14
+              },
+              "width": "fill",
+              "textAlign": "center"
+             }
+            }
+           ]
+          },
+          {
+           "id": "frame-growth-card",
+           "type": "frame",
+           "name": "Revenue Growth Card",
+           "style": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": 10,
+            "background": "#1A3A2A",
+            "borderRadius": 10,
+            "padding": {
+             "top": 18,
+             "right": 18,
+             "bottom": 18,
+             "left": 18
+            },
+            "effects": [
+             {
+              "id": "eff-gc",
+              "type": "dropShadow",
+              "enabled": true,
+              "x": 0,
+              "y": 2,
+              "blur": 8,
+              "spread": 0,
+              "color": "rgba(0,0,0,0.10)"
+             }
+            ]
+           },
+           "children": [
+            {
+             "id": "text-gc-label",
+             "type": "text",
+             "name": "Growth Label",
+             "content": {
+              "text": "6-Month Growth"
+             },
+             "style": {
+              "fontSize": 11,
+              "fontWeight": 600,
+              "foreground": "#A3C4A8",
+              "letterSpacing": 0.06
+             }
+            },
+            {
+             "id": "text-gc-value",
+             "type": "text",
+             "name": "Growth Value",
+             "content": {
+              "text": "+45.4%"
+             },
+             "style": {
+              "fontFamily": "Georgia, serif",
+              "fontSize": 36,
+              "fontWeight": 700,
+              "foreground": "#FFFFFF"
+             }
+            },
+            {
+             "id": "text-gc-sub",
+             "type": "text",
+             "name": "Growth Subtext",
+             "content": {
+              "text": "$58,320 → $84,320 MRR since Jan 2025"
+             },
+             "style": {
+              "fontSize": 11,
+              "foreground": "#A3C4A8",
+              "lineHeight": 1.4
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

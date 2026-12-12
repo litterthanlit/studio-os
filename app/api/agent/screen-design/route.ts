@@ -2,15 +2,20 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   agentConvexAuthFromResult,
   authorizeAgentProjectAccess,
+  authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import {
   buildCanvasSummary,
   getArtboardTree,
 } from "@/lib/agent/canvas-agent-ops";
-import { agentLoadCanvas } from "@/lib/agent/convex-agent-client";
+import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
+import { resolveTree } from "@/lib/canvas/component-resolver";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "@/lib/canvas/design-node-to-tsx";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
+import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
+import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
+import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 /**
@@ -18,29 +23,45 @@ import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
  * Returns a screen's DesignNode tree or rendered HTML.
  */
 export async function POST(req: NextRequest) {
+  const preAuth = await authorizeAgentRequest(req);
+  if (!preAuth.ok) {
+    return NextResponse.json({ error: preAuth.error }, { status: preAuth.status });
+  }
+
   const guarded = await readGuardedJson<{
     projectId: string;
     artboardId: string;
     format?: "designnode" | "html" | "tsx";
+    nodeIds?: boolean;
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
-    rateLimit: { namespace: "agent-screen-design", limit: 120, windowMs: 60 * 60 * 1000 },
+    rateLimit: {
+      namespace: "agent-screen-design",
+      limit: 120,
+      windowMs: 60 * 60 * 1000,
+      subjectKey: agentRateLimitSubject(preAuth),
+    },
   });
   if (!guarded.ok) return guarded.response;
 
-  const { projectId, artboardId, format = "designnode" } = guarded.body;
+  const { projectId, artboardId, format = "designnode", nodeIds } = guarded.body;
   if (!projectId || !artboardId) {
     return NextResponse.json({ error: "projectId and artboardId are required" }, { status: 400 });
   }
 
-  const auth = await authorizeAgentProjectAccess(req, projectId);
+  const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
+  const convexAuth = agentConvexAuthFromResult(auth);
+
   try {
-    const doc = await agentLoadCanvas(agentConvexAuthFromResult(auth), auth.projectId!);
+    const [doc, projectSlug] = await Promise.all([
+      agentLoadCanvas(convexAuth, auth.projectId!),
+      resolveProjectSlug(convexAuth, auth.projectId!),
+    ]);
     const canvasState = doc?.state
       ? normalizeRemoteCanvasState(doc.state)
       : normalizeRemoteCanvasState(null);
@@ -49,18 +70,32 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Artboard not found or not a DesignNode tree" }, { status: 404 });
     }
 
+    const revision = doc?.revision ?? null;
+    await rememberRevision(convexAuth, auth.projectId!, revision, doc);
+    const canvasUrl = buildCanvasUrl(originFromRequest(req), {
+      projectId: projectSlug ?? projectId,
+      itemId: artboardId,
+    });
+
     if (format === "html") {
-      const html = designNodeToHTML(tree);
+      const resolvedTree = resolveTree(tree, canvasState.components ?? []);
+      const html = designNodeToHTML(resolvedTree, {
+        ...(nodeIds ? { nodeIdAttributes: true } : {}),
+        variableStore: canvasState.variables ?? null,
+      });
       return NextResponse.json({
         projectId,
         artboardId,
+        revision,
         format,
         html,
+        canvasUrl,
         summary: buildCanvasSummary(canvasState),
       });
     }
 
     if (format === "tsx") {
+      const resolvedTree = resolveTree(tree, canvasState.components ?? []);
       const artboard = canvasState.items.find(
         (item) => item.kind === "artboard" && item.id === artboardId,
       );
@@ -71,13 +106,19 @@ export async function POST(req: NextRequest) {
       const safeName = /^[A-Z]/.test(componentName)
         ? componentName
         : `Studio${componentName}`;
-      const tsx = designNodeToTSX(tree, { componentName: safeName });
+      const tsx = designNodeToTSX(resolvedTree, {
+        componentName: safeName,
+        ...(nodeIds ? { nodeIdAttributes: true } : {}),
+        variableStore: canvasState.variables ?? null,
+      });
       return NextResponse.json({
         projectId,
         artboardId,
+        revision,
         format,
         tsx,
         componentName: safeName,
+        canvasUrl,
         summary: buildCanvasSummary(canvasState),
       });
     }
@@ -85,8 +126,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       projectId,
       artboardId,
+      revision,
       format,
       pageTree: tree,
+      canvasUrl,
       summary: buildCanvasSummary(canvasState),
     });
   } catch (error) {

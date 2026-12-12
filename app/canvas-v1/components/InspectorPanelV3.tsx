@@ -1,40 +1,43 @@
 "use client";
 
 /**
- * V3 Inspector Panel — tabbed right rail (Inspector | Notes | Export).
+ * V3 Inspector Panel — pure right-rail Design inspector.
  */
 
 import * as React from "react";
+import { useRailResize } from "../hooks/useRailResize";
 import { AnimatePresence } from "framer-motion";
+import { Code, StickyNote } from "lucide-react";
 import {
-  AlignCenter,
-  AlignJustify,
-  AlignLeft,
-  AlignRight,
-  ArrowRight,
-  BarChart3,
-  Code,
-  FileText,
-  Frame,
-  ImageIcon,
-  Images,
-  MessageSquareText,
-  Minus,
-  MousePointer2,
-  RectangleHorizontal,
-  Sparkles,
-  SlidersHorizontal,
-  StickyNote,
-  SwatchBook,
-  Type,
-} from "lucide-react";
+  IconArtboardFrame,
+  IconButtonCapsule,
+  IconCursorArrow,
+  IconDividerLine,
+  IconFrameBox,
+  IconGrid4,
+  IconImageHorizon,
+  IconInputField,
+  IconPrompt,
+  IconSketchBrush,
+  IconStackH,
+  IconStackV,
+  IconTextSerif,
+  IconVectorPen,
+} from "./EditorIcons";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { findNodeById, BREAKPOINT_WIDTHS, isDesignNodeTree } from "@/lib/canvas/compose";
-import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
+import { resolveTree } from "@/lib/canvas/component-resolver";
+import { resolveEffectiveStyle } from "@/lib/canvas/breakpoint-override";
+import { artboardBreakpoint as resolveArtboardBreakpoint } from "@/lib/canvas/responsive-tree";
+import { useProjectDesignState } from "@/lib/canvas/use-project-design-state";
+import type { TasteProfile } from "@/types/taste-profile";
 import { findDesignNodeById } from "@/lib/canvas/design-node";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { DesignNodeInspector } from "./inspector/DesignNodeInspector";
-import { getProjectState, getProjectById } from "@/lib/project-store";
+import { InspectDevPanel } from "./inspector/InspectDevPanel";
+import { STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
+import { useStudioProjects } from "@/hooks/use-studio-projects";
+import { getProjectById, PROJECTS_UPDATED_EVENT } from "@/lib/project-store";
 import {
   InspectorSection,
   InspectorLabel,
@@ -44,13 +47,11 @@ import {
   InspectorDivider,
 } from "./inspector/InspectorField";
 import { AIPreviewBar } from "./AIPreviewBar";
-import { InspectorTabs, type InspectorTabId } from "./inspector/InspectorTabs";
 import { BreakpointBadge } from "./inspector/BreakpointBadge";
-import { ExportTab } from "./inspector/ExportTab";
-import { AgentDesignHarnessPanel } from "./AgentDesignHarnessPanel";
 import { InspectorSkeleton } from "./inspector/InspectorSkeleton";
 import { MultiSelectActionBar } from "./MultiSelectActionBar";
 import { CodeItemInspector } from "./inspector/CodeItemInspector";
+import { SketchItemInspector } from "./inspector/SketchItemInspector";
 import type {
   CanvasItem,
   ReferenceItem,
@@ -59,12 +60,15 @@ import type {
   TextItem,
 } from "@/lib/canvas/unified-canvas-state";
 import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
+import { getCanvasItemDisplayBounds } from "@/lib/canvas/multi-select-helpers";
+import { isEditableVectorFrame } from "@/lib/canvas/pen-path";
+import { STUDIO_INSPECTOR_ROOT_PROPS } from "../hooks/canvas-keyboard-scope";
 import type { PageNode } from "@/lib/canvas/compose";
 
 // ─── Shared classes ──────────────────────────────────────────────────────────
 
 const ghostBtnCls =
-  "border border-[var(--border-primary)] rounded-[4px] px-3 py-2 text-[12px] text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--accent)] transition-colors";
+  "h-7 inline-flex items-center justify-center cursor-pointer border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] rounded-[4px] px-2 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)] transition-colors";
 
 type SummaryIcon = React.ComponentType<{
   size?: number;
@@ -72,63 +76,155 @@ type SummaryIcon = React.ComponentType<{
   className?: string;
 }>;
 
-function getSelectionSummaryIcon(kind?: string): SummaryIcon {
+function getSelectionSummaryIcon(
+  kind?: string,
+  style?: Pick<DesignNode["style"], "display" | "flexDirection">,
+  item?: CanvasItem | null
+): SummaryIcon {
+  if (isEditableVectorFrame(item)) {
+    return IconVectorPen;
+  }
   switch (kind) {
     case "frame":
-      return Frame;
+      if (style?.display === "grid") return IconGrid4;
+      if (style?.display === "flex" || Boolean(style?.flexDirection)) {
+        return style?.flexDirection === "row" ? IconStackH : IconStackV;
+      }
+      return IconFrameBox;
     case "text":
-      return Type;
+      return IconTextSerif;
     case "image":
     case "reference":
-      return ImageIcon;
+      return IconImageHorizon;
     case "button":
-      return RectangleHorizontal;
+      return IconButtonCapsule;
     case "divider":
-      return Minus;
+      return IconDividerLine;
+    case "icon":
+    case "svg":
+      return IconVectorPen;
+    case "input":
+      return IconInputField;
     case "note":
       return StickyNote;
     case "code":
       return Code;
+    case "sketch":
+      return IconSketchBrush;
     case "artboard":
-      return Frame;
+      return IconArtboardFrame;
     default:
-      return MousePointer2;
+      return IconCursorArrow;
   }
 }
 
 type InspectorSelectionSummaryProps = {
-  sectionTitle: string;
   title: string;
   meta: string;
   icon: SummaryIcon;
   showTasteAction: boolean;
   onRefineWithTaste: () => void;
+  onRename?: (nextName: string) => void;
 };
 
+function sentenceCase(text: string): string {
+  const lower = text.toLowerCase();
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
 function InspectorSelectionSummary({
-  sectionTitle,
   title,
   meta,
   icon: Icon,
   showTasteAction,
   onRefineWithTaste,
+  onRename,
 }: InspectorSelectionSummaryProps) {
+  const [isEditing, setIsEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState(title);
+  const [syncedTitle, setSyncedTitle] = React.useState(title);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const skipBlurCommitRef = React.useRef(false);
+
+  if (syncedTitle !== title) {
+    setSyncedTitle(title);
+    setIsEditing(false);
+    setDraft(title);
+  }
+
+  React.useEffect(() => {
+    if (!isEditing) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [isEditing]);
+
+  const startEdit = () => {
+    if (!onRename) return;
+    skipBlurCommitRef.current = false;
+    setDraft(title);
+    setIsEditing(true);
+  };
+
+  const commitRename = () => {
+    if (skipBlurCommitRef.current) {
+      skipBlurCommitRef.current = false;
+      return;
+    }
+    const trimmed = draft.trim();
+    setIsEditing(false);
+    if (trimmed && trimmed !== title) {
+      onRename?.(trimmed);
+    } else {
+      setDraft(title);
+    }
+  };
+
   return (
-    <div className="shrink-0 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-4 py-3.5">
-      <div className="mb-3 text-[12px] font-semibold tracking-normal text-[var(--text-primary)]">
-        {sectionTitle}
-      </div>
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[var(--accent)]">
-          <Icon size={15} strokeWidth={1.5} />
-        </div>
+    <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5 pt-3">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="editor-chip flex h-7 shrink-0 items-center gap-1.5 px-2.5 text-[12.5px]">
+          <Icon size={14} strokeWidth={1.15} className="shrink-0 text-[var(--ed-icon)]" />
+          <span className="truncate">{sentenceCase(meta)}</span>
+        </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">
-            {title}
-          </div>
-          <div className="mt-1 text-pretty text-[11px] leading-snug text-[var(--text-muted)]">
-            {meta}
-          </div>
+          {isEditing && onRename ? (
+            <input
+              ref={inputRef}
+              type="text"
+              aria-label="Rename selection"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  commitRename();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  skipBlurCommitRef.current = true;
+                  setDraft(title);
+                  setIsEditing(false);
+                }
+              }}
+              className="h-7 w-full min-w-0 rounded-full border border-[var(--accent)] bg-[var(--ed-field)] px-2.5 text-[12.5px] leading-tight text-[var(--text-primary)] outline-none"
+            />
+          ) : onRename ? (
+            <button
+              type="button"
+              onClick={startEdit}
+              onDoubleClick={startEdit}
+              title="Click to rename"
+              className="editor-chip block h-7 max-w-full cursor-text truncate px-2.5 text-left text-[12.5px] leading-tight transition-colors hover:bg-[var(--ed-group)]"
+            >
+              {title}
+            </button>
+          ) : (
+            <div className="editor-chip flex h-7 max-w-full items-center truncate px-2.5 text-[12.5px] leading-tight">
+              {title}
+            </div>
+          )}
         </div>
       </div>
 
@@ -136,176 +232,16 @@ function InspectorSelectionSummary({
         <button
           type="button"
           onClick={onRefineWithTaste}
-          className="mt-3 flex h-8 w-full items-center justify-between rounded-[4px] border border-[var(--accent)]/35 bg-[var(--accent-subtle)] px-3 text-[11px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-light)]"
+          className="editor-chip flex h-7 shrink-0 cursor-pointer items-center gap-1 px-2.5 text-[12px] font-medium transition-colors hover:bg-[var(--ed-group)] hover:text-[var(--text-primary)]"
         >
-          <span className="flex items-center gap-2">
-            <Sparkles size={14} strokeWidth={1.5} />
-            Refine with taste
-          </span>
-          <ArrowRight size={14} strokeWidth={1.5} />
+          <IconPrompt
+            size={10}
+            strokeWidth={1.1}
+            className="text-[var(--ed-icon)]"
+          />
+          Refine
         </button>
       )}
-    </div>
-  );
-}
-
-function InspectorControlStrip() {
-  const controls = [
-    { label: "Align left", icon: AlignLeft },
-    { label: "Align center", icon: AlignCenter },
-    { label: "Align right", icon: AlignRight },
-    { label: "Distribute", icon: AlignJustify },
-    { label: "Tune", icon: SlidersHorizontal },
-    { label: "Metrics", icon: BarChart3 },
-  ];
-
-  return (
-    <div className="grid h-10 shrink-0 grid-cols-6 border-b border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-4 py-2">
-      {controls.map(({ label, icon: Icon }) => (
-        <button
-          key={label}
-          type="button"
-          title={label}
-          className="flex h-7 items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--inspector-surface-hover)] hover:text-[var(--text-primary)]"
-        >
-          <Icon size={14} strokeWidth={1.8} />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function HandoffReadinessPanel({
-  artboardCount,
-  referenceCount,
-  hasTokens,
-}: {
-  artboardCount: number;
-  referenceCount: number;
-  hasTokens: boolean;
-}) {
-  const rows = [
-    {
-      label: "Specs",
-      value: artboardCount > 0 ? "Complete" : "Missing",
-      ready: artboardCount > 0,
-      icon: FileText,
-    },
-    {
-      label: "Tokens",
-      value: hasTokens ? "Synced" : "Pending",
-      ready: hasTokens,
-      icon: SwatchBook,
-    },
-    {
-      label: "Assets",
-      value: referenceCount > 0 ? "Ready" : "Add refs",
-      ready: referenceCount > 0,
-      icon: Images,
-    },
-  ];
-
-  return (
-    <div className="border-t border-[var(--inspector-border)] px-4 py-4">
-      <div className="mb-3 text-[11px] font-semibold tracking-normal text-[var(--text-muted)]">
-        Handoff readiness
-      </div>
-      <div className="space-y-2">
-        {rows.map((row) => {
-          const Icon = row.icon;
-          return (
-            <div key={row.label} className="flex items-center justify-between gap-3 text-[11px]">
-              <span className="flex min-w-0 items-center gap-2.5 text-[var(--text-secondary)]">
-                <span
-                  className={
-                    row.ready
-                      ? "flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--accent-subtle)] text-[var(--accent)]"
-                      : "flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-[var(--inspector-control-bg)] text-[var(--text-muted)]"
-                  }
-                >
-                  <Icon size={13} strokeWidth={1.5} />
-                </span>
-                {row.label}
-              </span>
-              <span className={row.ready ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}>
-                {row.value}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      <button
-        type="button"
-        className="mt-3.5 h-8 w-full rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--inspector-surface-hover)]"
-      >
-        Open handoff spec
-      </button>
-    </div>
-  );
-}
-
-function InspectorNotesPanel({
-  selectionTitle,
-  selectionMeta,
-}: {
-  selectionTitle: string;
-  selectionMeta: string;
-}) {
-  const [draft, setDraft] = React.useState("");
-  const notes = [
-    {
-      id: "spacing",
-      author: "Alex R.",
-      body: "Consider refining token naming for spacing scale before handoff.",
-      time: "Today, 9:15 AM",
-    },
-    {
-      id: "taste",
-      author: "Studio OS",
-      body: "Taste alignment is strong. Typography and layout tokens are ready to consolidate.",
-      time: "System note",
-    },
-  ];
-
-  return (
-    <div className="px-4 py-4">
-      <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold tracking-normal text-[var(--text-muted)]">
-        <MessageSquareText size={14} strokeWidth={1.5} />
-        Context notes
-      </div>
-      <div className="mb-3 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-surface)] px-3 py-2.5">
-        <div className="text-[12px] font-medium text-[var(--text-primary)]">{selectionTitle}</div>
-        <div className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">{selectionMeta}</div>
-      </div>
-
-      <div className="space-y-2">
-        {notes.map((note) => (
-          <div
-            key={note.id}
-            className="rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-bg)] px-3 py-2.5"
-          >
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[var(--text-primary)]">{note.author}</span>
-              <span className="text-[10px] text-[var(--text-muted)]">{note.time}</span>
-            </div>
-            <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">{note.body}</p>
-          </div>
-        ))}
-      </div>
-
-      <textarea
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        placeholder="Add selection note..."
-        className="mt-3 min-h-[72px] w-full resize-none rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-3 py-2.5 text-[11px] text-[var(--inspector-control-text)] outline-none placeholder:text-[var(--text-placeholder)] focus:border-[var(--accent)]"
-      />
-      <button
-        type="button"
-        className="mt-2 h-8 w-full rounded-[4px] bg-[var(--accent)] text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
-        disabled={!draft.trim()}
-      >
-        Add note
-      </button>
     </div>
   );
 }
@@ -359,84 +295,136 @@ function dedupeDocumentColors(colors: string[]): string[] {
   return [...uniqueColors.values()];
 }
 
+function deriveOverviewSwatches(
+  tasteProfile: TasteProfile | null | undefined,
+  documentColors: string[]
+): string[] {
+  const candidates: string[] = [];
+
+  if (tasteProfile?.userOverrides?.palette?.length) {
+    candidates.push(...tasteProfile.userOverrides.palette);
+  }
+  const suggested = tasteProfile?.colorBehavior?.suggestedColors;
+  if (suggested) {
+    if (suggested.text) candidates.push(suggested.text);
+    if (suggested.background) candidates.push(suggested.background);
+    if (suggested.surface) candidates.push(suggested.surface);
+    if (suggested.accent) candidates.push(suggested.accent);
+    if (suggested.secondary) candidates.push(suggested.secondary);
+  }
+  if (documentColors.length > 0) {
+    candidates.push(...documentColors);
+  }
+
+  const deduped = dedupeDocumentColors(candidates);
+  return deduped.slice(0, 4);
+}
+
 
 // ─── Inspector Sub-panels ────────────────────────────────────────────────────
 
-function EmptySelection({ projectId }: { projectId?: string }) {
+function EmptySelection({
+  projectId,
+  tasteProfile,
+  documentColors,
+}: {
+  projectId?: string;
+  tasteProfile?: TasteProfile | null;
+  documentColors: string[];
+}) {
   const { state, dispatch } = useCanvas();
-  const [projectName, setProjectName] = React.useState("Project");
+  const { projects } = useStudioProjects();
+  const [localProjectName, setLocalProjectName] = React.useState<string | null>(null);
   const refCount = state.items.filter((i) => i.kind === "reference").length;
   const artboardCount = state.items.filter((i) => i.kind === "artboard").length;
-  const noteCount = state.items.filter((i) => i.kind === "note").length;
-  const codeCount = state.items.filter((i) => i.kind === "code").length;
-  const zoom = Math.round(state.viewport.zoom * 100);
 
   React.useEffect(() => {
-    setProjectName(projectId ? (getProjectById(projectId)?.name ?? "Project") : "Project");
+    const syncName = () => {
+      setLocalProjectName(projectId ? (getProjectById(projectId)?.name ?? null) : null);
+    };
+    syncName();
+    window.addEventListener(PROJECTS_UPDATED_EVENT, syncName);
+    window.addEventListener("storage", syncName);
+    return () => {
+      window.removeEventListener(PROJECTS_UPDATED_EVENT, syncName);
+      window.removeEventListener("storage", syncName);
+    };
   }, [projectId]);
 
+  const projectName = React.useMemo(() => {
+    if (!projectId) return "Untitled";
+    if (localProjectName?.trim()) return localProjectName.trim();
+    if (projectId === STARTER_CANVAS_PROJECT_ID) return "Studio OS Demo";
+    const remoteMatch = projects.find(
+      (p) => p.id === projectId || p.convexProjectId === projectId,
+    );
+    return remoteMatch?.name?.trim() || "Untitled";
+  }, [localProjectName, projectId, projects]);
+
+  const paletteSwatches = React.useMemo(
+    () => deriveOverviewSwatches(tasteProfile, documentColors),
+    [tasteProfile, documentColors]
+  );
+
   return (
-    <div className="px-4 py-4">
-      <div className="space-y-4">
-        <div>
-          <InspectorLabel>Project</InspectorLabel>
-          <div className="text-[12px] text-text-primary">{projectName}</div>
+    <div className="space-y-3.5 p-3">
+      <div>
+        <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
+          Canvas
         </div>
-
-        <div>
-          <InspectorLabel>Items</InspectorLabel>
-          <div className="text-pretty text-[12px] leading-snug text-text-secondary">
-            {refCount} reference{refCount !== 1 ? "s" : ""} · {artboardCount} artboard{artboardCount !== 1 ? "s" : ""} · {noteCount} note{noteCount !== 1 ? "s" : ""} · {codeCount} code
+        <div className="space-y-1.5 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] p-2.5">
+          <div className="flex items-center justify-between gap-2 text-[12px]">
+            <span className="truncate font-medium text-[var(--text-primary)]">
+              {projectName}
+            </span>
+            <span className="shrink-0 font-mono tabular-nums text-[10.5px] text-[var(--text-muted)]">
+              {artboardCount} {artboardCount === 1 ? "screen" : "screens"} · {refCount}{" "}
+              {refCount === 1 ? "ref" : "refs"}
+            </span>
           </div>
+          {paletteSwatches.length > 0 && (
+            <div className="flex items-center gap-1 pt-1">
+              {paletteSwatches.map((swatch, idx) => (
+                <span
+                  key={`${swatch}-${idx}`}
+                  title={swatch}
+                  className="h-3 flex-1 rounded-[2px] border border-[var(--inspector-border)]"
+                  style={{ backgroundColor: swatch }}
+                />
+              ))}
+            </div>
+          )}
         </div>
+      </div>
 
+      {tasteProfile?.summary && (
         <div>
-          <InspectorLabel>Zoom</InspectorLabel>
-          <div className="flex flex-wrap items-center gap-2">
-            <InspectorNumberInput
-              value={zoom}
-              onChange={(e) => {
-                const pct = Number((e.target as HTMLInputElement).value);
-                if (pct > 0) {
-                  dispatch({
-                    type: "SET_VIEWPORT",
-                    pan: state.viewport.pan,
-                    zoom: pct / 100,
-                  });
-                }
-              }}
-              className="w-[64px]"
-            />
-            <button
-              type="button"
-              className={ghostBtnCls}
-              onClick={() => {
-                dispatch({
-                  type: "SET_VIEWPORT",
-                  pan: { x: 0, y: 0 },
-                  zoom: 0.42,
-                });
-              }}
-            >
-              Fit to View
-            </button>
+          <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
+            Taste Profile
           </div>
+          <p className="text-[12px] leading-[1.5] text-[var(--text-secondary)]">
+            {tasteProfile.summary}
+          </p>
         </div>
+      )}
 
-        <div>
-          <InspectorLabel>Code</InspectorLabel>
+      {state.items.length > 0 && (
+        <div className="pt-0.5">
           <button
             type="button"
             className={ghostBtnCls + " w-full"}
             onClick={() => {
-              dispatch({ type: "PUSH_HISTORY", description: "Add code" });
-              dispatch({ type: "ADD_CODE" });
+              dispatch({
+                type: "SET_VIEWPORT",
+                pan: { x: 0, y: 0 },
+                zoom: 1,
+              });
             }}
           >
-            Add code
+            Fit view
           </button>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -454,15 +442,15 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
   }, 400);
 
   return (
-    <div className="px-4 pb-4">
+    <div className="px-3 pb-3">
       <InspectorSection label="Reference">
         {/* Image preview */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={item.imageUrl}
           alt={item.title || "Reference"}
-          className="w-full rounded-[2px] border border-[#E5E5E0] object-cover"
-          style={{ maxHeight: 180 }}
+          className="w-full rounded-[2px] border border-[var(--border-subtle)] object-cover"
+          style={{ maxHeight: 160 }}
         />
       </InspectorSection>
 
@@ -482,18 +470,19 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
       {item.extracted && (
         <InspectorSection label="Extracted">
           {item.extracted.colors.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 mb-2">
+            <div className="mb-2 flex flex-wrap gap-1.5">
               {item.extracted.colors.map((color, i) => (
                 <div
                   key={`${color}-${i}`}
-                  className="h-4 w-4 rounded-full border border-[#E5E5E0]"
+                  className="size-4 rounded-[2px] border border-[var(--border-subtle)]"
                   style={{ backgroundColor: color }}
+                  title={color}
                 />
               ))}
             </div>
           )}
           {item.extracted.fonts.length > 0 && (
-            <div className="text-[11px] font-mono text-[#6B6B6B] mb-1">
+            <div className="mb-1 font-mono text-[11px] text-[var(--text-secondary)]">
               {item.extracted.fonts.join(" · ")}
             </div>
           )}
@@ -502,7 +491,7 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
               {item.extracted.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="rounded-[2px] bg-[#F5F5F0] px-2 py-0.5 text-[10px] text-[#6B6B6B]"
+                  className="rounded-[2px] bg-[var(--surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-secondary)]"
                 >
                   {tag}
                 </span>
@@ -561,7 +550,7 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
           <button
             type="button"
             onClick={() => setLocked((v) => !v)}
-            className="mb-1 flex h-6 w-6 items-center justify-center rounded-[2px] text-[#A0A0A0] hover:text-[#4B57DB] hover:bg-[#F5F5F0] transition-colors"
+            className="mb-1 flex h-6 w-6 cursor-pointer items-center justify-center rounded-[2px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--accent)]"
             title={locked ? "Unlock aspect ratio" : "Lock aspect ratio"}
           >
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round">
@@ -600,9 +589,14 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
 
       {/* Actions */}
       <InspectorDivider />
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         <button
-          className={ghostBtnCls + " w-full" + (item.isStyleRef ? " border-[#4B57DB] text-[#4B57DB]" : "")}
+          type="button"
+          className={
+            ghostBtnCls +
+            " w-full" +
+            (item.isStyleRef ? " border-[var(--accent)] text-[var(--accent)]" : "")
+          }
           onClick={() => {
             dispatch({
               type: "UPDATE_ITEM",
@@ -614,7 +608,8 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
           {item.isStyleRef ? "Remove style reference" : "Use as style reference"}
         </button>
         <button
-          className="w-full text-[12px] text-red-500 hover:text-red-600"
+          type="button"
+          className="h-7 w-full cursor-pointer rounded-[4px] text-[12px] font-medium text-[var(--destructive)] transition-colors hover:bg-[var(--surface-hover)]"
           onClick={() => {
             dispatch({ type: "PUSH_HISTORY", description: "Removed reference" });
             dispatch({ type: "REMOVE_ITEM", itemId: item.id });
@@ -627,16 +622,17 @@ function ReferenceInspector({ item }: { item: ReferenceItem }) {
   );
 }
 
-function ArtboardInspector({ item }: { item: ArtboardItem }) {
+function ArtboardInspector({
+  item,
+}: {
+  item: ArtboardItem;
+}) {
   const { dispatch } = useCanvas();
 
   return (
-    <div className="px-4 pb-4">
+    <div className="px-3 pb-3">
       <InspectorSection label={`Artboard · ${item.breakpoint.charAt(0).toUpperCase() + item.breakpoint.slice(1)}`}>
-        <div className="text-[12px] text-[#6B6B6B] space-y-0.5">
-          <div>{item.name}</div>
-          <div className="font-mono text-[10px]">Site: {item.siteId.slice(0, 12)}…</div>
-        </div>
+        <div className="text-[12px] text-[var(--text-primary)]">{item.name}</div>
       </InspectorSection>
 
       <InspectorSection label="Position">
@@ -670,17 +666,75 @@ function ArtboardInspector({ item }: { item: ArtboardItem }) {
         <InspectorRow>
           <div>
             <InspectorLabel>Width</InspectorLabel>
-            <InspectorNumberInput value={BREAKPOINT_WIDTHS[item.breakpoint]} className="w-full" readOnly />
+            <InspectorNumberInput
+              value={item.width > 0 ? Math.round(item.width) : BREAKPOINT_WIDTHS[item.breakpoint]}
+              className="w-full"
+              readOnly
+            />
           </div>
           <div />
         </InspectorRow>
       </InspectorSection>
+    </div>
+  );
+}
 
-      <InspectorDivider />
-      <div className="flex gap-2">
-        <button className={ghostBtnCls + " flex-1"}>View Code</button>
-        <button className={ghostBtnCls + " flex-1"}>Export</button>
+
+function getCanvasItemDisplayName(item: CanvasItem): string {
+  if ("name" in item && item.name) return item.name;
+  if (item.kind === "reference" && item.title) return item.title;
+  return formatNodeType(item.kind);
+}
+
+function MultiItemSelectionList({ items }: { items: CanvasItem[] }) {
+  const { state, dispatch } = useCanvas();
+  const activeBreakpoint = state.activeBreakpoint ?? "desktop";
+
+  return (
+    <div className="space-y-2 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="mono-kicker text-[10.5px] tracking-[0.1em] text-[var(--text-muted)]">
+          Selected items
+        </span>
+        <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
+          {items.length}
+        </span>
       </div>
+      <ul
+        aria-label="Selected canvas items"
+        className="max-h-56 space-y-1 overflow-y-auto"
+      >
+        {items.map((item) => {
+          const Icon = getSelectionSummaryIcon(item.kind, undefined, item);
+          const name = getCanvasItemDisplayName(item);
+          const bounds = getCanvasItemDisplayBounds(item, activeBreakpoint);
+          return (
+            <li key={item.id}>
+              <button
+                type="button"
+                onClick={() => dispatch({ type: "SELECT_ITEM", itemId: item.id })}
+                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5 text-left transition-colors hover:border-[var(--inspector-control-border)] hover:bg-[var(--inspector-surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <Icon
+                    size={12}
+                    strokeWidth={1.3}
+                    className="shrink-0 text-[var(--text-muted)]"
+                  />
+                  <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
+                    {name}
+                  </span>
+                </span>
+                <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+                  {item.locked
+                    ? "Locked"
+                    : `${Math.round(bounds.width)} × ${Math.round(bounds.height)}`}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -699,41 +753,40 @@ function formatNodeType(type: string): string {
 
 type InspectorPanelV3Props = {
   projectId?: string;
+  inspectMode?: boolean;
+  onExitInspect?: () => void;
+  onOpenExport?: (trigger: HTMLButtonElement) => void;
   onOpenGenerate?: () => void;
-  /** Bumps PromptComposerV2 vary signal in the left Direction panel (AI preview vary). */
+  /** Bumps PromptComposerV2 vary signal in the Direction drawer (AI preview vary). */
   onBumpPromptVary?: () => void;
+  onContinueSketching?: (sketchId: string) => void;
+  onOpenBrainstorm?: (sketchId: string) => void;
+  onEditVector?: (itemId: string) => void;
 };
 
 export function InspectorPanelV3({
   projectId,
+  inspectMode = false,
+  onExitInspect,
   onOpenGenerate,
   onBumpPromptVary,
+  onContinueSketching,
+  onOpenBrainstorm,
+  onEditVector,
 }: InspectorPanelV3Props) {
   const { state, dispatch } = useCanvas();
   const { selection, items, prompt } = state;
-  const [projectTokens, setProjectTokens] = React.useState<DesignSystemTokens | null>(null);
-  const [projectTasteProfile, setProjectTasteProfile] = React.useState<
-    import("@/types/taste-profile").TasteProfile | null
-  >(null);
-
-  React.useEffect(() => {
-    if (!projectId) {
-      setProjectTokens(null);
-      setProjectTasteProfile(null);
-      return;
-    }
-    const projectState = getProjectState(projectId);
-    setProjectTokens(projectState.canvas?.designTokens ?? null);
-    setProjectTasteProfile(projectState.canvas?.tasteProfile ?? null);
-  }, [projectId]);
+  const { tasteProfile: projectTasteProfile, designTokens: projectTokens } =
+    useProjectDesignState(projectId);
 
   const containerRef = React.useRef<HTMLDivElement>(null);
-
-  // ── Tab state ──────────────────────────────────────────────────────
-  const [activeTab, setActiveTab] = React.useState<InspectorTabId>("design");
-  const handleTabChange = React.useCallback((tab: InspectorTabId) => {
-    setActiveTab(tab);
-  }, []);
+  const { width: panelWidth, resizing: isResizing, handleProps: resizeHandleProps } = useRailResize({
+    side: "right",
+    storageKey: "studio-os:right-panel-width",
+    defaultWidth: 268,
+    minWidth: 240,
+    maxWidth: 380,
+  });
 
   // ── Inspector content logic ────────────────────────────────────────
 
@@ -750,27 +803,30 @@ export function InspectorPanelV3({
     return dedupeDocumentColors(colors);
   }, [items, projectTokens]);
 
-  const selectedItems = items.filter((item) =>
-    selection.selectedItemIds.includes(item.id)
+  const selectedItems = React.useMemo(
+    () => items.filter((item) => selection.selectedItemIds.includes(item.id)),
+    [items, selection.selectedItemIds]
   );
   const singleSelected: CanvasItem | null =
     selectedItems.length === 1 ? selectedItems[0] : null;
-
-  const artboardItems = React.useMemo(
-    () => items.filter((item): item is ArtboardItem => item.kind === "artboard"),
-    [items]
-  );
-  const referenceCount = React.useMemo(
-    () => items.filter((item) => item.kind === "reference").length,
-    [items]
-  );
+  const activeNodeItem: CanvasItem | null = React.useMemo(() => {
+    if (singleSelected) return singleSelected;
+    if (
+      selectedItems.length === 0 &&
+      selection.selectedNodeIds.length > 0 &&
+      selection.activeItemId
+    ) {
+      return items.find((item) => item.id === selection.activeItemId) ?? null;
+    }
+    return null;
+  }, [singleSelected, selectedItems.length, selection.selectedNodeIds.length, selection.activeItemId, items]);
 
   // For canvas-level frame/text items, synthesize a minimal ArtboardItem so
   // DesignNodeInspector can handle them without any changes to that component.
   const activeArtboard: ArtboardItem | null = React.useMemo(() => {
-    if (singleSelected?.kind === "artboard") return singleSelected as ArtboardItem;
-    if (singleSelected?.kind === "frame" || singleSelected?.kind === "text") {
-      const item = singleSelected as FrameItem | TextItem;
+    if (activeNodeItem?.kind === "artboard") return activeNodeItem as ArtboardItem;
+    if (activeNodeItem?.kind === "frame" || activeNodeItem?.kind === "text") {
+      const item = activeNodeItem as FrameItem | TextItem;
       const designNode = canvasItemToDesignNode(item);
       return {
         id: item.id,
@@ -789,7 +845,7 @@ export function InspectorPanelV3({
       } as ArtboardItem;
     }
     return null;
-  }, [singleSelected]);
+  }, [activeNodeItem]);
 
   const isV6Tree = activeArtboard ? isDesignNodeTree(activeArtboard.pageTree) : false;
 
@@ -798,21 +854,39 @@ export function InspectorPanelV3({
       ? findNodeById(activeArtboard.pageTree as PageNode, selection.selectedNodeId)
       : null;
 
-  // Get all selected DesignNodes for multi-select support.
+  // Get all selected DesignNodes for multi-select support (including component instance children).
   // For canvas-level frame/text items with no inner node selected, show the item root.
   const selectedDesignNodes: DesignNode[] = React.useMemo(() => {
     if (!activeArtboard || !isV6Tree) return [];
     const tree = activeArtboard.pageTree as unknown as DesignNode;
+    let resolvedTreeCache: DesignNode | null = null;
+    const getResolvedTree = () => {
+      if (!resolvedTreeCache) {
+        resolvedTreeCache = resolveTree(tree, state.components ?? []);
+      }
+      return resolvedTreeCache;
+    };
+    const lookupNode = (id: string): DesignNode | null => {
+      if (!id.includes("::")) {
+        const direct = findDesignNodeById(tree, id);
+        if (direct) return direct;
+      }
+      if (id.includes("::") || (state.components?.length ?? 0) > 0) {
+        return findDesignNodeById(getResolvedTree(), id);
+      }
+      return null;
+    };
+
     // If an inner node is selected, resolve it; otherwise show the root node itself.
     if (selection.selectedNodeIds.length > 0) {
       const resolved = selection.selectedNodeIds
-        .map((id) => findDesignNodeById(tree, id))
+        .map(lookupNode)
         .filter((n): n is DesignNode => n !== null);
       if (resolved.length > 0) return resolved;
     }
     // Primary id without multi-select ids (or stale ids above) — still resolve single selection.
     if (selection.selectedNodeId) {
-      const one = findDesignNodeById(tree, selection.selectedNodeId);
+      const one = lookupNode(selection.selectedNodeId);
       if (one) return [one];
     }
     // No inner selection — show the item root node (frame/text canvas items)
@@ -822,86 +896,227 @@ export function InspectorPanelV3({
       return [tree];
     }
     return [];
-  }, [activeArtboard, isV6Tree, selection.selectedNodeIds, selection.selectedNodeId, singleSelected]);
+  }, [activeArtboard, isV6Tree, selection.selectedNodeIds, selection.selectedNodeId, singleSelected, state.components]);
 
   // ── Breakpoint badge ───────────────────────────────────────────────
-  const artboardBreakpoint = activeArtboard?.breakpoint ?? "desktop";
+  const artboardBreakpoint = resolveArtboardBreakpoint(activeArtboard, state.activeBreakpoint);
   const showBreakpointBadge = artboardBreakpoint !== "desktop";
+  const breakpointBadgeWidth =
+    activeArtboard &&
+    (activeArtboard.breakpoint ?? "desktop") === artboardBreakpoint &&
+    activeArtboard.width > 0 &&
+    (artboardBreakpoint === "desktop" || activeArtboard.width !== BREAKPOINT_WIDTHS.desktop)
+      ? Math.round(activeArtboard.width)
+      : BREAKPOINT_WIDTHS[artboardBreakpoint];
+
+  const isCanvasRootItem =
+    singleSelected?.kind === "frame" || singleSelected?.kind === "text";
+
+  const isBlankCanvasFrame =
+    singleSelected?.kind === "frame" && (singleSelected.children?.length ?? 0) === 0;
+
+  const handleMoveCanvasItem = React.useCallback(
+    (x: number, y: number) => {
+      if (!singleSelected) return;
+      dispatch({ type: "MOVE_ITEM", itemId: singleSelected.id, x, y });
+    },
+    [dispatch, singleSelected]
+  );
 
   const selectionSummary = React.useMemo(() => {
     if (selectedDesignNodes.length > 1) {
+      const firstNode = selectedDesignNodes[0];
+      const firstEffectiveStyle = firstNode
+        ? resolveEffectiveStyle(firstNode, artboardBreakpoint)
+        : undefined;
       return {
-        sectionTitle: "Selection",
-        title: `${selectedDesignNodes.length} nodes selected`,
-        meta: activeArtboard ? `${activeArtboard.name} · ${artboardBreakpoint}` : "Multi-edit",
-        icon: getSelectionSummaryIcon(selectedDesignNodes[0]?.type),
+        title: `${selectedDesignNodes.length} layers`,
+        meta: activeArtboard ? `MULTI · ${artboardBreakpoint.toUpperCase()}` : "MULTI-EDIT",
+        icon: getSelectionSummaryIcon(firstNode?.type, firstEffectiveStyle),
         canRefine: true,
+        onRename: undefined,
       };
     }
 
     if (selectedDesignNodes.length === 1) {
       const node = selectedDesignNodes[0];
-      const nodeTitle = node.name || node.type;
-      const context =
-        activeArtboard && activeArtboard.name !== nodeTitle
-          ? `${activeArtboard.name} · editable layer`
-          : "editable layer";
+      const effectiveNodeStyle = resolveEffectiveStyle(node, artboardBreakpoint);
+      const nodeTitle = node.name || formatNodeType(node.type);
+      const isSelectedVectorFrame = Boolean(
+        singleSelected &&
+          node.id === singleSelected.id &&
+          isEditableVectorFrame(singleSelected)
+      );
+      const kindMeta = isSelectedVectorFrame
+        ? "VECTOR"
+        : node.type === "frame"
+          ? effectiveNodeStyle.display === "grid"
+            ? "GRID"
+            : effectiveNodeStyle.display === "flex" || Boolean(effectiveNodeStyle.flexDirection)
+              ? "STACK"
+              : "FRAME"
+          : formatNodeType(node.type).toUpperCase();
+      const onRename =
+        isCanvasRootItem && singleSelected && node.id === singleSelected.id
+          ? (nextName: string) => {
+              dispatch({ type: "PUSH_HISTORY", description: "Renamed item" });
+              dispatch({
+                type: "UPDATE_ITEM",
+                itemId: singleSelected.id,
+                changes: { name: nextName } as Partial<FrameItem | TextItem>,
+              });
+            }
+          : activeArtboard && !node.id.includes("::")
+            ? (nextName: string) => {
+                dispatch({ type: "PUSH_HISTORY", description: "Renamed layer" });
+                dispatch({
+                  type: "UPDATE_NODE",
+                  itemId: activeArtboard.id,
+                  nodeId: node.id,
+                  changes: { name: nextName },
+                });
+              }
+            : undefined;
       return {
-        sectionTitle: formatNodeType(node.type),
         title: nodeTitle,
-        meta: context,
-        icon: getSelectionSummaryIcon(node.type),
-        canRefine: true,
+        meta: `${kindMeta} · ${artboardBreakpoint.toUpperCase()}`,
+        icon: getSelectionSummaryIcon(
+          node.type,
+          effectiveNodeStyle,
+          isSelectedVectorFrame ? singleSelected : undefined
+        ),
+        canRefine: !isBlankCanvasFrame && node.type !== "text" && singleSelected?.kind !== "text",
+        onRename,
       };
     }
 
     if (selectedNode) {
       const nodeTitle = selectedNode.name || formatNodeType(selectedNode.type);
-      const context =
-        activeArtboard && activeArtboard.name !== nodeTitle
-          ? `${activeArtboard.name} · ${artboardBreakpoint}`
-          : artboardBreakpoint;
       return {
-        sectionTitle: formatNodeType(selectedNode.type),
         title: nodeTitle,
-        meta: activeArtboard ? context : "Page node",
+        meta: `${formatNodeType(selectedNode.type).toUpperCase()} · ${artboardBreakpoint.toUpperCase()}`,
         icon: getSelectionSummaryIcon(selectedNode.type),
-        canRefine: true,
+        canRefine: selectedNode.type !== "heading" && selectedNode.type !== "paragraph",
+        onRename: activeArtboard
+          ? (nextName: string) => {
+              dispatch({ type: "PUSH_HISTORY", description: "Renamed layer" });
+              dispatch({
+                type: "UPDATE_NODE",
+                itemId: activeArtboard.id,
+                nodeId: selectedNode.id,
+                changes: { name: nextName },
+              });
+            }
+          : undefined,
       };
     }
 
     if (singleSelected) {
-      const sectionTitle = formatNodeType(singleSelected.kind);
+      const kindLabel = isEditableVectorFrame(singleSelected)
+        ? "VECTOR"
+        : formatNodeType(singleSelected.kind).toUpperCase();
+      const onRename =
+        singleSelected.kind === "reference"
+          ? (nextName: string) => {
+              dispatch({ type: "PUSH_HISTORY", description: "Renamed reference" });
+              dispatch({
+                type: "UPDATE_ITEM",
+                itemId: singleSelected.id,
+                changes: { title: nextName } as Partial<ReferenceItem>,
+              });
+            }
+          : singleSelected.kind === "sketch"
+            ? (nextName: string) => {
+                dispatch({ type: "PUSH_HISTORY", description: "Renamed sketch" });
+                dispatch({
+                  type: "UPDATE_SKETCH",
+                  sketchId: singleSelected.id,
+                  patch: { name: nextName },
+                });
+              }
+            : "name" in singleSelected
+              ? (nextName: string) => {
+                  dispatch({ type: "PUSH_HISTORY", description: "Renamed item" });
+                  dispatch({
+                    type: "UPDATE_ITEM",
+                    itemId: singleSelected.id,
+                    changes: { name: nextName } as Partial<CanvasItem>,
+                  });
+                }
+              : undefined;
       return {
-        sectionTitle,
-        title: "name" in singleSelected && singleSelected.name ? singleSelected.name : formatNodeType(singleSelected.kind),
-        meta: `${Math.round(singleSelected.width)} x ${Math.round(singleSelected.height)} · canvas object`,
-        icon: getSelectionSummaryIcon(singleSelected.kind),
-        canRefine: singleSelected.kind === "artboard" || singleSelected.kind === "frame" || singleSelected.kind === "text",
+        title:
+          "name" in singleSelected && singleSelected.name
+            ? singleSelected.name
+            : singleSelected.kind === "reference" && singleSelected.title
+              ? singleSelected.title
+              : formatNodeType(singleSelected.kind),
+        meta:
+          singleSelected.kind === "sketch"
+            ? `${kindLabel} · ${singleSelected.strokes.length} ${singleSelected.strokes.length === 1 ? "STROKE" : "STROKES"}`
+            : `${kindLabel} · ${Math.round(singleSelected.width)} × ${Math.round(singleSelected.height)}`,
+        icon: getSelectionSummaryIcon(singleSelected.kind, undefined, singleSelected),
+        canRefine:
+          !isBlankCanvasFrame &&
+          (singleSelected.kind === "artboard" ||
+            singleSelected.kind === "frame"),
+        onRename,
       };
     }
 
-    return {
-      sectionTitle: "Canvas",
-      title: "No selection",
-      meta: "Select an object to inspect and refine",
-      icon: getSelectionSummaryIcon(),
-      canRefine: false,
-    };
-  }, [activeArtboard, artboardBreakpoint, selectedDesignNodes, selectedNode, singleSelected]);
+    if (selectedItems.length > 1) {
+      return {
+        title: `${selectedItems.length} items`,
+        meta: "CANVAS SELECTION",
+        icon: IconGrid4,
+        canRefine: false,
+        onRename: undefined,
+      };
+    }
+
+    return null;
+  }, [
+    activeArtboard,
+    artboardBreakpoint,
+    dispatch,
+    isBlankCanvasFrame,
+    isCanvasRootItem,
+    selectedDesignNodes,
+    selectedItems.length,
+    selectedNode,
+    singleSelected,
+  ]);
 
   const handleRefineWithTaste = React.useCallback(() => {
-    const target = selectionSummary.title === "No selection" ? "the current canvas" : selectionSummary.title;
-    dispatch({
-      type: "SET_PROMPT",
-      value: `Refine ${target} with the active taste profile. Preserve the intent, tighten hierarchy, improve spacing, and make the result feel more Studio OS: precise, editorial, and production-ready.`,
-    });
+    const target = selectionSummary?.title ?? "the current canvas";
+    if (!prompt.value.trim()) {
+      dispatch({
+        type: "SET_PROMPT",
+        value: `Refine ${target} with the active taste profile. Preserve the intent, tighten hierarchy, improve spacing, and make the result feel more Studio OS: precise, editorial, and production-ready.`,
+      });
+    }
     onOpenGenerate?.();
-  }, [dispatch, onOpenGenerate, selectionSummary.title]);
+  }, [dispatch, onOpenGenerate, prompt.value, selectionSummary?.title]);
 
   let inspectorContent: React.ReactNode;
 
-  if (selectedDesignNodes.length > 0 && activeArtboard) {
+  if (inspectMode) {
+    const inspectNode = selectedDesignNodes[0] ?? null;
+    const inspectEffectiveStyle = inspectNode
+      ? resolveEffectiveStyle(inspectNode, artboardBreakpoint)
+      : null;
+    inspectorContent = (
+      <InspectDevPanel
+        node={inspectNode}
+        effectiveStyle={inspectEffectiveStyle}
+        canvasItem={singleSelected}
+        measuredSize={
+          singleSelected ? { width: singleSelected.width, height: singleSelected.height } : null
+        }
+        onExit={() => onExitInspect?.()}
+      />
+    );
+  } else if (selectedDesignNodes.length > 0 && activeArtboard) {
     inspectorContent = (
       <>
         {selection.selectedNodeIds.length > 1 && <MultiSelectActionBar />}
@@ -909,6 +1124,14 @@ export function InspectorPanelV3({
           artboard={activeArtboard}
           nodes={selectedDesignNodes}
           documentColors={documentColors}
+          tasteProfile={projectTasteProfile}
+          designTokens={projectTokens}
+          isCanvasRootItem={isCanvasRootItem}
+          canvasPosition={
+            singleSelected ? { x: singleSelected.x, y: singleSelected.y } : undefined
+          }
+          onMoveCanvasItem={isCanvasRootItem ? handleMoveCanvasItem : undefined}
+          onEditVector={onEditVector}
         />
       </>
     );
@@ -921,13 +1144,37 @@ export function InspectorPanelV3({
       />
     );
   } else if (singleSelected?.kind === "reference") {
-    inspectorContent = <ReferenceInspector item={singleSelected} />;
+    inspectorContent = <ReferenceInspector key={singleSelected.id} item={singleSelected} />;
   } else if (singleSelected?.kind === "code") {
     inspectorContent = <CodeItemInspector key={singleSelected.id} item={singleSelected} />;
+  } else if (singleSelected?.kind === "sketch") {
+    inspectorContent = (
+      <SketchItemInspector
+        key={singleSelected.id}
+        item={singleSelected}
+        onContinueSketching={onContinueSketching}
+        onOpenBrainstorm={onOpenBrainstorm}
+      />
+    );
   } else if (singleSelected?.kind === "artboard") {
-    inspectorContent = <ArtboardInspector item={singleSelected} />;
+    inspectorContent = (
+      <ArtboardInspector item={singleSelected} />
+    );
+  } else if (selectedItems.length > 1) {
+    inspectorContent = (
+      <>
+        <MultiSelectActionBar />
+        <MultiItemSelectionList items={selectedItems} />
+      </>
+    );
   } else {
-    inspectorContent = <EmptySelection projectId={projectId} />;
+    inspectorContent = (
+      <EmptySelection
+        projectId={projectId}
+        tasteProfile={projectTasteProfile}
+        documentColors={documentColors}
+      />
+    );
   }
 
   // ── Scroll-to on node selection ──────────────────────────────────────
@@ -963,88 +1210,63 @@ export function InspectorPanelV3({
   // ── Render ─────────────────────────────────────────────────────────
 
   return (
-    <div
+    <aside
       ref={containerRef}
-      className="editor-inspector relative z-20 flex h-full min-h-0 w-[260px] min-w-[260px] max-w-[260px] shrink-0 flex-col border-l border-[var(--sidebar-border)] bg-[var(--inspector-bg)] 2xl:w-[300px] 2xl:min-w-[300px] 2xl:max-w-[300px]"
-      style={{
-        position: "fixed",
-        top: 48,
-        right: "var(--editor-viewport-right-inset, 0px)",
-        bottom: 0,
-        height: "auto",
-        zIndex: 40,
-      }}
+      {...STUDIO_INSPECTOR_ROOT_PROPS}
+      className="editor-inspector editor-panel absolute top-[68px] right-3 z-20 flex max-h-[calc(100%-80px)] flex-col overflow-hidden"
+      style={{ width: panelWidth }}
     >
-      {/* Tabs — shrink-0, never participates in flex distribution */}
-      <InspectorTabs activeTab={activeTab} onTabChange={handleTabChange} />
-      {activeTab === "design" && (selectedDesignNodes.length > 1 || selectedItems.length > 1) && (
-        <InspectorControlStrip />
-      )}
-
-      {activeTab !== "agent" && (
+      {/* Left-edge resize handle */}
+      <div
+        {...resizeHandleProps}
+        aria-label="Resize inspector panel"
+        className="group absolute top-0 bottom-0 left-0 z-30 w-1.5 cursor-col-resize touch-none select-none"
+      >
+        <span
+          className={`pointer-events-none absolute top-0 bottom-0 left-0 w-px transition-colors ${
+            isResizing ? "bg-[var(--accent)]" : "bg-transparent group-hover:bg-[var(--accent)]/60 group-focus-visible:bg-[var(--accent)]"
+          }`}
+        />
+      </div>
+      {selectionSummary && (
         <InspectorSelectionSummary
-          sectionTitle={selectionSummary.sectionTitle}
           title={selectionSummary.title}
           meta={selectionSummary.meta}
           icon={selectionSummary.icon}
-          showTasteAction={activeTab === "design" && selectionSummary.canRefine}
+          showTasteAction={selectionSummary.canRefine}
           onRefineWithTaste={handleRefineWithTaste}
+          onRename={selectionSummary.onRename}
         />
       )}
 
-      {/* Breakpoint badge (below tabs, non-desktop only) — shrink-0 */}
-      {activeTab === "design" && showBreakpointBadge && activeArtboard && (
+      {/* Breakpoint badge (below header, non-desktop only) — shrink-0 */}
+      {showBreakpointBadge && activeArtboard && (
         <div className="shrink-0">
           <BreakpointBadge
             breakpoint={artboardBreakpoint as "mobile"}
-            width={BREAKPOINT_WIDTHS[artboardBreakpoint]}
+            width={breakpointBadgeWidth}
           />
         </div>
       )}
 
-      {/* ── Single content area — flex-1 min-h-0, one mode at a time ── */}
+      {/* Content area: hugs its content; scrolls once the panel hits its max height. */}
       <div
         ref={inspectorScrollRef}
-        className="flex-1 min-h-0 overflow-y-auto"
+        className="min-h-0 flex-initial overflow-y-auto overscroll-contain"
       >
-        {activeTab === "design" ? (
-          <>
-            {/* AI Preview bar */}
-            <AnimatePresence>
-              {state.aiPreview?.active && !prompt.isGenerating && (
-                <AIPreviewBar
-                  onAccept={handleAcceptPreview}
-                  onReject={handleRejectPreview}
-                  onVary={handleVaryPreview}
-                />
-              )}
-            </AnimatePresence>
-
-            <div>{inspectorContent}</div>
-            <HandoffReadinessPanel
-              artboardCount={artboardItems.length}
-              referenceCount={referenceCount}
-              hasTokens={Boolean(projectTokens)}
+        {/* AI Preview bar */}
+        <AnimatePresence>
+          {state.aiPreview?.active && !prompt.isGenerating && (
+            <AIPreviewBar
+              onAccept={handleAcceptPreview}
+              onReject={handleRejectPreview}
+              onVary={handleVaryPreview}
             />
-          </>
-        ) : activeTab === "export" ? (
-          <ExportTab
-            artboard={activeArtboard}
-            artboards={artboardItems}
-            components={state.components}
-            selectedNodeId={selection.selectedNodeId}
-            designTokens={projectTokens}
-            tasteProfile={projectTasteProfile}
-          />
-        ) : activeTab === "agent" ? (
-          <AgentDesignHarnessPanel projectId={projectId} />
-        ) : (
-          <InspectorNotesPanel
-            selectionTitle={selectionSummary.title}
-            selectionMeta={selectionSummary.meta}
-          />
-        )}
+          )}
+        </AnimatePresence>
+
+        <div>{inspectorContent}</div>
       </div>
-    </div>
+    </aside>
   );
 }

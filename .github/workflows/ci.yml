@@ -1,0 +1,166 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      convex: ${{ steps.scope.outputs.convex }}
+      chromium: ${{ steps.scope.outputs.chromium }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Both parents of GitHub's PR merge commit, including the exact base.
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Select checks
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git diff --no-renames --name-only -z "$BASE_SHA" HEAD -- | node scripts/ci-scope.mjs | tee -a "$GITHUB_OUTPUT"
+          else
+            node scripts/ci-scope.mjs </dev/null | tee -a "$GITHUB_OUTPUT"
+          fi
+      - run: node --test scripts/ci-scope.test.mjs
+      - run: npm ci
+      - name: Dependency advisories
+        run: npm audit --omit=dev --audit-level=critical
+      - name: Build Connect CLI
+        if: steps.scope.outputs.mode != 'docs'
+        run: npm --prefix packages/connect run build && node packages/connect/dist/cli.js --help > /dev/null
+      - run: npm run lint
+        if: steps.scope.outputs.mode != 'docs'
+      - run: npm run typecheck
+        if: steps.scope.outputs.mode != 'docs'
+      - name: Targeted checks
+        if: steps.scope.outputs.mode != 'full'
+        env:
+          CHECKS: ${{ steps.scope.outputs.checks }}
+          STUDIO_OS_DISABLE_SCREENSHOT: "true"
+        run: |
+          for check in $CHECKS; do
+            npm run "$check"
+          done
+      - name: Proof scripts
+        if: steps.scope.outputs.mode == 'full'
+        run: npm run proof:all
+        env:
+          STUDIO_OS_DISABLE_SCREENSHOT: "true"
+      - name: Build
+        if: steps.scope.outputs.mode == 'full'
+        run: npm run build
+
+  convex-codegen:
+    needs: verify
+    if: needs.verify.outputs.convex == 'true'
+    # convex/_generated is committed real codegen output. Regenerate it against a
+    # throwaway local deployment and fail if the committed files are stale.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Regenerate convex/_generated
+        run: npx convex dev --once
+        env:
+          CONVEX_AGENT_MODE: anonymous
+      - name: Committed codegen is up to date
+        run: |
+          if [ -n "$(git status --porcelain -- convex/_generated)" ]; then
+            git status --porcelain -- convex/_generated
+            git --no-pager diff -- convex/_generated
+            echo "convex/_generated is stale: run 'npx convex dev --once' and commit the result." >&2
+            exit 1
+          fi
+      - run: npm run typecheck
+
+  chromium-smoke:
+    needs: verify
+    if: needs.verify.outputs.chromium == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Resolve Chromium
+        run: |
+          for bin in /usr/bin/google-chrome /usr/bin/chromium-browser /usr/bin/chromium; do
+            if [ -x "$bin" ]; then
+              echo "PUPPETEER_EXECUTABLE_PATH=$bin" >> "$GITHUB_ENV"
+              echo "Using system Chromium: $bin"
+              exit 0
+            fi
+          done
+          npx playwright install --with-deps chromium
+          BIN=$(node -e 'console.log(require("playwright").chromium.executablePath())')
+          if [ ! -x "$BIN" ]; then
+            echo "No Chromium executable found" >&2
+            exit 1
+          fi
+          echo "PUPPETEER_EXECUTABLE_PATH=$BIN" >> "$GITHUB_ENV"
+          echo "Using Playwright Chromium: $BIN"
+      - name: Render, layout, and lockdown proofs (real Chromium)
+        run: |
+          set -euo pipefail
+          if [ -z "${PUPPETEER_EXECUTABLE_PATH:-}" ] || [ ! -x "$PUPPETEER_EXECUTABLE_PATH" ]; then
+            echo "PUPPETEER_EXECUTABLE_PATH is not executable: ${PUPPETEER_EXECUTABLE_PATH:-<empty>}" >&2
+            exit 1
+          fi
+          run_no_skip() {
+            local script="$1"
+            local out
+            local status=0
+            out=$(npm run "$script" 2>&1) || status=$?
+            printf '%s\n' "$out"
+            if (( status != 0 )); then
+              echo "::error::Chromium proof $script failed with exit code $status" >&2
+              return "$status"
+            fi
+            if grep -Eq '(^|[[:space:]])SKIP([[:space:]:]|$)' <<< "$out"; then
+              echo "::error::Chromium proof $script printed SKIP in chromium-smoke" >&2
+              exit 1
+            fi
+          }
+          for proof in \
+            proof:render-fonts \
+            proof:flex-grow \
+            proof:responsive-export \
+            proof:render-lockdown \
+            proof:render-parity \
+            proof:taste-check \
+            proof:verify-checks \
+            proof:agent-render \
+            proof:html-import \
+            proof:impl-review \
+            proof:inspector-taste \
+            proof:mcp-surgical-connect \
+            proof:onboarding; do
+            run_no_skip "$proof"
+          done

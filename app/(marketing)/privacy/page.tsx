@@ -30,7 +30,7 @@ export default function PrivacyPage() {
           <section>
             <h2 className="mb-4 text-base font-medium text-white">1. Introduction</h2>
             <p>
-              Studio OS (&quot;we,&quot; &quot;our,&quot; or &quot;us&quot;) operates a design workspace application at studio-os.app and related services (collectively, the &quot;Service&quot;). This Privacy Policy explains how we collect, use, disclose, and protect information about you when you use our Service.
+              Studio OS (&quot;we,&quot; &quot;our,&quot; or &quot;us&quot;) operates a design workspace application at studio-os.io and related services (collectively, the &quot;Service&quot;). This Privacy Policy explains how we collect, use, disclose, and protect information about you when you use our Service.
             </p>
             <p className="mt-3">
               By using Studio OS, you agree to the collection and use of information in accordance with this policy. If you do not agree with the terms of this policy, please do not access the Service.
@@ -90,7 +90,7 @@ export default function PrivacyPage() {
               We do not sell, rent, or trade your personal information to third parties. We may share your information in the following limited circumstances:
             </p>
             <ul className="mt-3 space-y-1.5 pl-5 list-disc text-neutral-400">
-              <li><strong className="text-neutral-300">Service providers:</strong> We work with third-party vendors who assist in operating the Service (e.g., backend hosting via Convex, AI inference via OpenAI). These providers are contractually bound to keep your data confidential and may only use it to provide services to us.</li>
+              <li><strong className="text-neutral-300">Service providers:</strong> We work with third-party vendors who assist in operating the Service (e.g., backend hosting via Convex, AI inference via Anthropic, Google, and OpenAI). These providers are contractually bound to keep your data confidential and may only use it to provide services to us.</li>
               <li><strong className="text-neutral-300">Legal requirements:</strong> We may disclose your information if required to do so by law or in response to valid requests by public authorities.</li>
               <li><strong className="text-neutral-300">Business transfers:</strong> In the event of a merger, acquisition, or sale of assets, your information may be transferred. We will notify you before your data is transferred and becomes subject to a different privacy policy.</li>
               <li><strong className="text-neutral-300">With your consent:</strong> We may share your information with third parties when you have given us explicit consent to do so.</li>
@@ -107,7 +107,7 @@ export default function PrivacyPage() {
               <li>Pinterest data is used solely to display and import content you have explicitly selected.</li>
               <li>We do not use Pinterest data for advertising, profiling, or any purpose unrelated to the import feature.</li>
               <li>You can revoke Studio OS access to your Pinterest account at any time through your Pinterest account settings.</li>
-              <li>Upon revocation, we will stop accessing new Pinterest data. You may request deletion of previously imported Pinterest content by contacting us at privacy@studio-os.app.</li>
+              <li>Upon revocation, we will stop accessing new Pinterest data. You may request deletion of previously imported Pinterest content by contacting us at privacy@studio-os.io.</li>
             </ul>
           </section>
 
@@ -133,7 +133,7 @@ export default function PrivacyPage() {
               <li><strong className="text-neutral-300">Opt-out of marketing:</strong> You can opt out of promotional emails by clicking &quot;unsubscribe&quot; in any such email or by contacting us.</li>
             </ul>
             <p className="mt-4">
-              To exercise any of these rights, please contact us at privacy@studio-os.app. We will respond within 30 days.
+              To exercise any of these rights, please contact us at privacy@studio-os.io. We will respond within 30 days.
             </p>
           </section>
 
@@ -165,7 +165,7 @@ export default function PrivacyPage() {
           <section>
             <h2 className="mb-4 text-base font-medium text-white">10. Children&apos;s Privacy</h2>
             <p>
-              Studio OS is not directed to children under the age of 13. We do not knowingly collect personal information from children under 13. If we discover that a child under 13 has provided us with personal information, we will promptly delete it. If you believe we may have collected information from a child under 13, please contact us at privacy@studio-os.app.
+              Studio OS is not directed to children under the age of 13. We do not knowingly collect personal information from children under 13. If we discover that a child under 13 has provided us with personal information, we will promptly delete it. If you believe we may have collected information from a child under 13, please contact us at privacy@studio-os.io.
             </p>
           </section>
 
@@ -179,7 +179,7 @@ export default function PrivacyPage() {
           <section>
             <h2 className="mb-4 text-base font-medium text-white">12. California Privacy Rights (CCPA)</h2>
             <p>
-              If you are a California resident, you have additional rights under the California Consumer Privacy Act (CCPA), including the right to know what personal information we collect, the right to request deletion, and the right to opt out of any sale of personal information. We do not sell personal information. To exercise your CCPA rights, contact us at privacy@studio-os.app.
+              If you are a California resident, you have additional rights under the California Consumer Privacy Act (CCPA), including the right to know what personal information we collect, the right to request deletion, and the right to opt out of any sale of personal information. We do not sell personal information. To exercise your CCPA rights, contact us at privacy@studio-os.io.
             </p>
           </section>
 
@@ -205,14 +205,14 @@ export default function PrivacyPage() {
             <p>
               If you have any questions about this Privacy Policy or our data practices, please contact us:
             </p>
-            <div className="mt-4 border border-neutral-800 bg-[#141414] p-5 rounded-lg">
+            <div className="mt-4 border border-neutral-800 bg-[#141414] p-5 rounded-[6px]">
               <p className="text-neutral-300">Studio OS</p>
               <p className="mt-1">
-                <a href="mailto:privacy@studio-os.app" className="text-blue-400 hover:text-blue-300 transition-colors">
-                  privacy@studio-os.app
+                <a href="mailto:privacy@studio-os.io" className="text-blue-400 hover:text-blue-300 transition-colors">
+                  privacy@studio-os.io
                 </a>
               </p>
-              <p className="mt-1 text-neutral-500">studio-os.app</p>
+              <p className="mt-1 text-neutral-500">studio-os.io</p>
             </div>
           </section>
 

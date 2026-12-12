@@ -1,156 +1,190 @@
 "use client";
 
 import * as React from "react";
-import { Layers, MessageSquareText, ImageIcon, Monitor, Smartphone } from "lucide-react";
+import { useRailResize } from "../hooks/useRailResize";
+import { Star, EyeOff, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
-import { findNodeById, isDesignNodeTree } from "@/lib/canvas/compose";
-import { findDesignNodeById } from "@/lib/canvas/design-node";
-import type { DesignNode } from "@/lib/canvas/design-node";
-import type { PageNode } from "@/lib/canvas/compose";
-import type { ArtboardItem, FrameItem, ReferenceItem, TextItem } from "@/lib/canvas/unified-canvas-state";
-import { canvasItemToDesignNode } from "@/lib/canvas/canvas-item-conversion";
+import {
+  createMoodboardReferenceItem,
+  getEffectiveReferenceWeight,
+  type ReferenceItem,
+} from "@/lib/canvas/unified-canvas-state";
+import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
+import { withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
+import { IconPlus } from "./EditorIcons";
 import { LayersPanelV3 } from "./LayersPanelV3";
-import { PromptComposerV2 } from "./PromptComposerV2";
-import { EditorSynthesisStrip } from "./EditorSynthesisStrip";
+import { VariablesPanel } from "./VariablesPanel";
 
-export type EditorLeftTabId = "layers" | "prompt" | "sources";
+export type EditorLeftTabId = "layers" | "sources" | "tokens";
 
 type EditorLeftPanelProps = {
   projectId: string;
   activeTab: EditorLeftTabId;
   onTabChange: (tab: EditorLeftTabId) => void;
-  promptTextareaRef: React.RefObject<HTMLTextAreaElement | null>;
-  promptVarySignal: number;
-  promptRetryRef: React.MutableRefObject<(() => void) | null>;
-  onRefineWithTastePrefill: (prefill: string) => void;
 };
 
-function usePromptSelectedNode(): DesignNode | PageNode | null {
-  const { state } = useCanvas();
-  const { selection, items } = state;
-  const selectedIds = selection.selectedItemIds ?? [];
+const REF_IMAGE_MAX_DIM = 400;
+const REF_IMAGE_FALLBACK = 200;
 
-  const singleSelected = React.useMemo(() => {
-    const selected = items.filter((item) => selectedIds.includes(item.id));
-    return selected.length === 1 ? selected[0] : null;
-  }, [items, selectedIds]);
-
-  const activeArtboard: ArtboardItem | null = React.useMemo(() => {
-    if (singleSelected?.kind === "artboard") return singleSelected as ArtboardItem;
-    if (singleSelected?.kind === "frame" || singleSelected?.kind === "text") {
-      const item = singleSelected as FrameItem | TextItem;
-      const designNode = canvasItemToDesignNode(item);
-      return {
-        id: item.id,
-        kind: "artboard" as const,
-        x: item.x,
-        y: item.y,
-        width: item.width,
-        height: item.height,
-        zIndex: item.zIndex,
-        locked: item.locked,
-        siteId: item.id,
-        breakpoint: "desktop" as const,
-        name: item.name,
-        pageTree: designNode,
-        compiledCode: null,
-      } as ArtboardItem;
-    }
-    return null;
-  }, [singleSelected]);
-
-  const isV6Tree = activeArtboard ? isDesignNodeTree(activeArtboard.pageTree) : false;
-
-  const selectedNode: PageNode | null =
-    activeArtboard && selection.selectedNodeId && !isV6Tree
-      ? findNodeById(activeArtboard.pageTree as PageNode, selection.selectedNodeId)
-      : null;
-
-  const selectedDesignNode: DesignNode | null =
-    activeArtboard && selection.selectedNodeId && isV6Tree
-      ? findDesignNodeById(activeArtboard.pageTree as unknown as DesignNode, selection.selectedNodeId)
-      : null;
-
-  return selectedNode ?? selectedDesignNode;
+function referenceDisplaySize(width: number, height: number): { width: number; height: number } {
+  if (width <= 0 || height <= 0) return { width: REF_IMAGE_FALLBACK, height: REF_IMAGE_FALLBACK };
+  const longest = Math.max(width, height);
+  const scale = longest > REF_IMAGE_MAX_DIM ? REF_IMAGE_MAX_DIM / longest : 1;
+  return { width: Math.round(width * scale), height: Math.round(height * scale) };
 }
 
-function LeftTabButton({
-  active,
-  onClick,
-  title,
-  children,
+function uid(prefix: string): string {
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function SourcesTab({
+  onAddClick,
+  isUploading,
+  canUpload,
 }: {
-  active: boolean;
-  onClick: () => void;
-  title: string;
-  children: React.ReactNode;
+  onAddClick: () => void;
+  isUploading: boolean;
+  canUpload: boolean;
 }) {
-  return (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      onClick={onClick}
-      className={cn(
-        "flex size-9 items-center justify-center rounded-[6px] transition-colors 2xl:size-10",
-        active
-          ? "bg-[var(--accent)]/15 text-[var(--accent)]"
-          : "text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-secondary)]"
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-function SourcesTab() {
   const { state, dispatch } = useCanvas();
-  const refs = state.items.filter((i): i is ReferenceItem => i.kind === "reference");
+
+  const refs = React.useMemo(
+    () => state.items.filter((i): i is ReferenceItem => i.kind === "reference"),
+    [state.items]
+  );
+
+  const toggleWeight = React.useCallback(
+    (refItem: ReferenceItem, target: "primary" | "muted") => {
+      const current = getEffectiveReferenceWeight(refItem);
+      // Clearing an explicit weight can fall back to an automatic one (from
+      // referenceConfidence), so turning off an automatic weight writes "default".
+      const nextWeight =
+        refItem.weight === target ? undefined : current === target ? "default" : target;
+      dispatch({ type: "PUSH_HISTORY", description: "Updated reference weight" });
+      dispatch({
+        type: "UPDATE_ITEM",
+        itemId: refItem.id,
+        changes: { weight: nextWeight },
+      });
+    },
+    [dispatch]
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 border-b-[0.5px] border-[var(--border-subtle)] px-4 py-3">
-        <p className="font-mono text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--section-label)]">
-          Sources
-        </p>
-        <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">
-          References on the canvas. Star items in the inspector to weight taste extraction.
-        </p>
-      </div>
+      {/* Reference list */}
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {refs.length === 0 ? (
-          <p className="px-2 py-6 text-center text-[12px] text-[var(--text-muted)]">
-            No references yet — drop images onto the canvas.
-          </p>
+          <div className="flex flex-col items-center justify-center rounded-[4px] border border-dashed border-[var(--border-subtle)] px-3 py-6 text-center">
+            <Upload size={15} strokeWidth={1.5} className="mb-2 text-[var(--text-muted)]" />
+            <p className="text-[12px] font-medium text-[var(--text-secondary)]">
+              No references yet
+            </p>
+            <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
+              Drop or paste images on the canvas to anchor taste.
+            </p>
+            <button
+              type="button"
+              onClick={onAddClick}
+              disabled={!canUpload || isUploading}
+              className="mt-3 flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <IconPlus size={12} strokeWidth={1.1} />
+              <span>{isUploading ? "Adding…" : "Add images"}</span>
+            </button>
+          </div>
         ) : (
-          <div className="grid grid-cols-2 gap-2">
-            {refs.map((r) => {
-              const selected = state.selection.selectedItemIds.includes(r.id);
+          <div className="space-y-1.5">
+            {refs.map((refItem) => {
+              const selected = state.selection.selectedItemIds.includes(refItem.id);
+              const weight = getEffectiveReferenceWeight(refItem);
+              const isPrimary = weight === "primary";
+              const isMuted = weight === "muted";
+
               return (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => dispatch({ type: "SELECT_ITEM", itemId: r.id })}
+                <div
+                  key={refItem.id}
                   className={cn(
-                    "group relative aspect-square overflow-hidden rounded-[4px] border-[0.5px] transition-colors",
+                    "group flex items-center gap-2 rounded-[4px] border p-1.5 transition-colors focus-within:ring-1 focus-within:ring-[var(--accent)]/50",
                     selected
-                      ? "border-[var(--accent)] ring-1 ring-[var(--accent)]/30"
-                      : "border-[var(--border-subtle)] hover:border-[var(--border-hover)]"
+                      ? "border-[var(--accent)] bg-[var(--accent-subtle)]"
+                      : isPrimary
+                        ? "border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] hover:border-[var(--border-control)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface)] hover:border-[var(--border-control)] hover:bg-[var(--inspector-control-bg)]",
+                    isMuted && "opacity-60"
                   )}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={r.imageUrl}
-                    alt={r.title || "Reference"}
-                    className="h-full w-full object-cover"
-                  />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/55 to-transparent px-1.5 py-1">
-                    <span className="line-clamp-2 text-left text-[9px] font-medium text-white/95">
-                      {r.title || "Untitled"}
-                    </span>
+                  <button
+                    type="button"
+                    onClick={() => dispatch({ type: "SELECT_ITEM", itemId: refItem.id })}
+                    aria-current={selected || undefined}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[4px] bg-transparent p-0 text-left focus-visible:outline-none"
+                  >
+                  {/* 28px swatch/thumb */}
+                  <div className="size-7 shrink-0 overflow-hidden rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={refItem.imageUrl}
+                      alt={refItem.title || "Reference"}
+                      className="h-full w-full object-cover"
+                    />
                   </div>
-                </button>
+
+                  {/* Metadata */}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12px] font-medium leading-tight text-[var(--text-primary)]">
+                      {refItem.title || "Untitled"}
+                    </div>
+                    <div
+                      className={cn(
+                        "mt-0.5 truncate font-mono text-[10.5px] tabular-nums",
+                        isPrimary ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"
+                      )}
+                    >
+                      {isPrimary ? "2x · Primary" : isMuted ? "Muted" : "1x · Active"}
+                    </div>
+                  </div>
+                  </button>
+
+                  {/* Subtle star / mute weight controls */}
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      title={isPrimary ? "Remove star weight" : "Star as primary reference (2x)"}
+                      aria-label={isPrimary ? "Remove star weight" : "Star as primary reference"}
+                      aria-pressed={isPrimary}
+                      onClick={() => toggleWeight(refItem, "primary")}
+                      className={cn(
+                        "flex size-[22px] cursor-pointer items-center justify-center rounded-[4px] transition-colors",
+                        isPrimary
+                          ? "bg-[var(--ed-group)] text-[var(--text-primary)]"
+                          : "text-[var(--text-muted)] opacity-55 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+                      )}
+                    >
+                      <Star
+                        size={12}
+                        strokeWidth={1.6}
+                        className={isPrimary ? "fill-current" : undefined}
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      title={isMuted ? "Unmute reference" : "Mute reference from taste (0x)"}
+                      aria-label={isMuted ? "Unmute reference" : "Mute reference"}
+                      aria-pressed={isMuted}
+                      onClick={() => toggleWeight(refItem, "muted")}
+                      className={cn(
+                        "flex size-[22px] cursor-pointer items-center justify-center rounded-[4px] transition-colors",
+                        isMuted
+                          ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                          : "text-[var(--text-muted)] opacity-55 hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] group-hover:opacity-100 focus-visible:opacity-100"
+                      )}
+                    >
+                      <EyeOff size={12} strokeWidth={1.6} />
+                    </button>
+                  </div>
+                </div>
               );
             })}
           </div>
@@ -164,114 +198,186 @@ export function EditorLeftPanel({
   projectId,
   activeTab,
   onTabChange,
-  promptTextareaRef,
-  promptVarySignal,
-  promptRetryRef,
-  onRefineWithTastePrefill,
 }: EditorLeftPanelProps) {
   const { state, dispatch } = useCanvas();
-  const activeBreakpoint = state.activeBreakpoint ?? "desktop";
-  const selectedNode = usePromptSelectedNode();
+  const imageUploader = useCanvasImageUploader();
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const [isUploading, setIsUploading] = React.useState(false);
+  const [uploadError, setUploadError] = React.useState<string | null>(null);
+  const { width: panelWidth, resizing: isResizing, handleProps: resizeHandleProps } = useRailResize({
+    side: "left",
+    storageKey: "studio-os:left-panel-width",
+    defaultWidth: 240,
+    minWidth: 200,
+    maxWidth: 360,
+  });
+
+  const refCount = React.useMemo(
+    () => state.items.filter((i) => i.kind === "reference").length,
+    [state.items]
+  );
+
+  const handleFilesSelected = React.useCallback(
+    async (fileList: FileList | null) => {
+      if (!fileList || !imageUploader) return;
+      const files = Array.from(fileList).filter((f) => f.type.startsWith("image/"));
+      if (files.length === 0) return;
+
+      setIsUploading(true);
+      setUploadError(null);
+      let failed = 0;
+      let pushedHistory = false;
+      try {
+        const pendingRefs: ReferenceItem[] = [];
+        for (let i = 0; i < files.length; i++) {
+          try {
+            const asset = await imageUploader.upload(files[i]);
+            const dims = referenceDisplaySize(asset.width, asset.height);
+            const refItem = createMoodboardReferenceItem({
+              id: uid("ref"),
+              imageUrl: asset.imageUrl,
+              title: files[i].name,
+              source: "upload",
+              naturalWidth: dims.width,
+              naturalHeight: dims.height,
+              existingItems: [...state.items, ...pendingRefs],
+              zIndex: state.items.length + i,
+            });
+            const storedRef = withAssetIdentity(refItem, asset);
+            pendingRefs.push(storedRef);
+            if (!pushedHistory) {
+              dispatch({ type: "PUSH_HISTORY", description: "Added references" });
+              pushedHistory = true;
+            }
+            dispatch({ type: "ADD_ITEM", item: storedRef });
+          } catch {
+            failed += 1;
+          }
+        }
+        if (failed > 0) {
+          setUploadError(
+            failed === files.length
+              ? "Upload failed. Try again."
+              : `${failed} of ${files.length} images failed to upload.`
+          );
+        }
+      } finally {
+        setIsUploading(false);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
+    },
+    [dispatch, imageUploader, state.items]
+  );
+
+  const triggerUpload = React.useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
 
   return (
-    <div className="editor-left-panel relative z-20 flex h-full min-h-0 w-[260px] min-w-[260px] max-w-[260px] shrink-0 border-r-[0.5px] border-[var(--sidebar-border)] bg-[var(--sidebar-bg)] 2xl:w-[300px] 2xl:min-w-[300px] 2xl:max-w-[300px]">
-      {/* Icon rail */}
-      <nav
-        className="flex w-11 shrink-0 flex-col items-center gap-1.5 border-r-[0.5px] border-[var(--sidebar-border)] py-2.5 2xl:w-12"
-        aria-label="Editor modes"
-      >
-        <LeftTabButton
-          active={activeTab === "layers"}
-          onClick={() => onTabChange("layers")}
-          title="Layers"
+    <aside
+      className="editor-left-panel editor-panel absolute top-[68px] left-3 bottom-3 z-20 flex flex-col overflow-hidden"
+      style={{ width: panelWidth }}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => void handleFilesSelected(e.target.files)}
+      />
+
+      {/* Single crisp header row: recessed segmented tabs (Layers | Sources | Tokens) + Add (when on Sources) */}
+      <div className="flex shrink-0 items-center justify-between gap-1 px-1.5 pb-1 pt-1.5">
+        <div
+          className="flex min-w-0 flex-1 items-center gap-[2px] rounded-[10px] bg-[var(--ed-group)] p-1"
+          role="tablist"
+          aria-label="Left sidebar"
         >
-          <Layers size={18} strokeWidth={1.5} />
-        </LeftTabButton>
-        <LeftTabButton
-          active={activeTab === "prompt"}
-          onClick={() => onTabChange("prompt")}
-          title="Prompt — direction & generation"
+          {(
+            [
+              { id: "layers" as const, label: "Layers", count: null },
+              { id: "sources" as const, label: "Sources", count: refCount > 0 ? refCount : null },
+              { id: "tokens" as const, label: "Tokens", count: null },
+            ] as const
+          ).map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => onTabChange(tab.id)}
+                className={cn(
+                  "flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1 rounded-[4px] px-1.5 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/40",
+                  isActive
+                    ? "bg-[var(--ed-field)] text-[var(--ed-text)] shadow-[var(--ed-shadow-row)]"
+                    : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                )}
+              >
+                <span className="truncate">{tab.label}</span>
+                {tab.count !== null && (
+                  <span className="shrink-0 text-[12px] tabular-nums opacity-80">
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {activeTab === "sources" && (
+          <button
+            type="button"
+            onClick={triggerUpload}
+            disabled={!imageUploader || isUploading}
+            title="Add reference images"
+            className="flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded-[4px] px-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--ed-group)] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+          >
+            <IconPlus size={12} strokeWidth={1.1} />
+            <span>{isUploading ? "Adding…" : "Add"}</span>
+          </button>
+        )}
+      </div>
+
+      {uploadError && (
+        <div
+          role="alert"
+          className="shrink-0 px-2 py-1.5 text-[11px] leading-snug text-[var(--text-secondary)]"
         >
-          <MessageSquareText size={18} strokeWidth={1.5} />
-        </LeftTabButton>
-        <LeftTabButton
-          active={activeTab === "sources"}
-          onClick={() => onTabChange("sources")}
-          title="Sources — reference thumbnails"
-        >
-          <ImageIcon size={18} strokeWidth={1.5} />
-        </LeftTabButton>
-      </nav>
+          {uploadError}
+        </div>
+      )}
 
       {/* Mode content */}
-      <div className="editor-left-panel-content flex min-w-0 flex-1 flex-col">
-        {activeTab === "layers" && (
-          <>
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-[var(--border-subtle)] px-4 py-2.5">
-              <span className="font-mono text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--section-label)]">
-                Layers
-              </span>
-              <div className="flex h-[22px] overflow-hidden rounded-[2px] border border-[var(--border-control)]">
-                <button
-                  type="button"
-                  title="Desktop"
-                  onClick={() => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "desktop" })}
-                  className={cn(
-                    "flex w-7 items-center justify-center transition-colors",
-                    activeBreakpoint === "desktop"
-                      ? "bg-[var(--accent)]/18 text-[var(--accent)]"
-                      : "bg-[var(--card-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  )}
-                >
-                  <Monitor size={12} strokeWidth={1.5} />
-                </button>
-                <button
-                  type="button"
-                  title="Mobile"
-                  onClick={() => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: "mobile" })}
-                  className={cn(
-                    "flex w-7 items-center justify-center border-l border-[var(--border-control)] transition-colors",
-                    activeBreakpoint === "mobile"
-                      ? "bg-[var(--accent)]/18 text-[var(--accent)]"
-                      : "bg-[var(--card-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  )}
-                >
-                  <Smartphone size={12} strokeWidth={1.5} />
-                </button>
-              </div>
-            </div>
-            <LayersPanelV3 projectId={projectId} embedded />
-          </>
+      <div className="editor-left-panel-content flex min-h-0 min-w-0 flex-1 flex-col">
+        {activeTab === "layers" && <LayersPanelV3 projectId={projectId} embedded />}
+
+        {activeTab === "sources" && (
+          <SourcesTab
+            onAddClick={triggerUpload}
+            isUploading={isUploading}
+            canUpload={Boolean(imageUploader)}
+          />
         )}
 
-        {activeTab === "prompt" && (
-          <div className="flex min-h-0 flex-1 flex-col">
-            <div className="flex shrink-0 items-center justify-between border-b-[0.5px] border-[var(--border-subtle)] px-3 py-2">
-              <div>
-                <span className="font-mono text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--section-label)]">
-                  Direction
-                </span>
-                <p className="text-[10px] text-[var(--text-muted)]">Critique, regen, site synthesis</p>
-              </div>
-            </div>
-            <EditorSynthesisStrip
-              projectId={projectId}
-              onRefineWithTaste={onRefineWithTastePrefill}
-            />
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <PromptComposerV2
-                textareaRef={promptTextareaRef}
-                selectedNode={selectedNode}
-                projectId={projectId}
-                varySignal={promptVarySignal}
-                retryRef={promptRetryRef}
-              />
-            </div>
-          </div>
-        )}
-
-        {activeTab === "sources" && <SourcesTab />}
+        {activeTab === "tokens" && <VariablesPanel projectId={projectId} />}
       </div>
-    </div>
+
+      {/* Right-edge resize handle */}
+      <div
+        {...resizeHandleProps}
+        aria-label="Resize left panel"
+        className="group absolute top-0 right-0 bottom-0 z-30 w-1.5 cursor-col-resize touch-none select-none [@media(max-width:920px)]:hidden"
+      >
+        <span
+          className={cn(
+            "pointer-events-none absolute top-0 right-0 bottom-0 w-px transition-colors",
+            isResizing ? "bg-[var(--accent)]" : "bg-transparent group-hover:bg-[var(--accent)]/60 group-focus-visible:bg-[var(--accent)]"
+          )}
+        />
+      </div>
+    </aside>
   );
 }

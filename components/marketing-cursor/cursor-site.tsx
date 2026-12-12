@@ -77,6 +77,12 @@ function Nav() {
                 </a>
               ))}
             </nav>
+            <Link
+              href="/auth/login"
+              className="rounded-[4px] px-2.5 py-1.5 text-[13px] font-medium text-white/65 transition-colors hover:bg-white/[0.04] hover:text-white"
+            >
+              Sign in
+            </Link>
             <button type="button" onClick={openWaitlist} className={`ml-1 ${ctaPrimaryOnDarkNav}`}>
               Join waitlist
             </button>
@@ -421,7 +427,7 @@ function HeroEditorMockup() {
               type="button"
               title="Cycle zoom"
               onClick={cycleZoom}
-              className="pr-0.5 font-mono text-[7px] tabular-nums text-[#A0A0A0] hover:text-[#D1E2F6] md:text-[8px]"
+              className="pr-0.5 font-mono text-[7px] tabular-nums text-text-muted hover:text-[#D1E2F6] md:text-[8px]"
             >
               {HERO_ZOOM_LEVELS[zoomIdx]}%
             </button>

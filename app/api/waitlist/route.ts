@@ -1,24 +1,32 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { api } from "@/convex/_generated/api";
-import { consumeServerRouteLimit, getConvexClient } from "@/lib/convex/server";
+import { consumeServerRouteLimit, getConvexClient, getConvexInternalApiSecret } from "@/lib/convex/server";
+import { getClientIp, readGuardedJson } from "@/lib/security/api-guard";
 import { notifyWaitlistSignup } from "./notifications";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
-  const body = await req.json().catch(() => null);
-  if (typeof body?.email !== "string" || !body.email) {
-    return NextResponse.json({ error: "Email is required" }, { status: 400 });
-  }
-
-  const email = body.email.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return NextResponse.json({ error: "Invalid email address" }, { status: 400 });
-  }
-
   try {
+    const guarded = await readGuardedJson<{ email?: unknown }>(req, {
+      requireAuth: false,
+      maxBytes: 8 * 1024,
+    });
+    if (!guarded.ok) return guarded.response;
+    const { email } = guarded.body ?? {};
+
+    if (!email || typeof email !== "string") {
+      return NextResponse.json({ error: "Email is required" }, { status: 400 });
+    }
+
+    const normalised = email.trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(normalised)) {
+      return NextResponse.json({ error: "Invalid email address" }, { status: 400 });
+    }
+
     const convex = getConvexClient();
-    const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET;
+    const serviceSecret = getConvexInternalApiSecret();
     if (!convex || !serviceSecret) {
       return NextResponse.json({ error: "Waitlist storage is not configured" }, { status: 503 });
     }
@@ -42,13 +50,13 @@ export async function POST(req: NextRequest) {
 
     const stored = await convex.mutation(api.waitlist.add, {
       serviceSecret,
-      email,
+      email: normalised,
       source: "next-api",
       ipHash: subjectKey,
     });
 
     if (stored.ok && !stored.alreadyRegistered) {
-      after(() => notifyWaitlistSignup(email));
+      after(() => notifyWaitlistSignup(normalised));
     }
 
     return NextResponse.json(stored);
@@ -58,14 +66,10 @@ export async function POST(req: NextRequest) {
   }
 }
 
+// ─── GET /api/waitlist — count only ─────────────────────────────────────────
 export async function GET() {
   const convex = getConvexClient();
   if (!convex) return NextResponse.json({ count: 0 });
   const count = await convex.query(api.waitlist.count, {});
   return NextResponse.json({ count });
-}
-
-function getClientIp(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || req.headers.get("x-real-ip") || "local";
 }

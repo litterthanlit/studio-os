@@ -175,40 +175,45 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
       animate={{ x: 0 }}
       exit={{ x: 320 }}
       transition={{ type: "spring", stiffness: 400, damping: 30 }}
-      className="fixed right-0 top-0 bottom-0 w-80 bg-white border-l border-[#E5E5E0] z-40 flex flex-col"
-      style={{ contain: "strict" }}
+      className="fixed right-0 top-0 bottom-0 z-40 flex w-80 flex-col border-l border-[var(--border-subtle)] bg-[var(--topbar-bg)]"
+      style={{ contain: "strict", boxShadow: "var(--float-shadow)" }}
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-4 pt-4 pb-2 shrink-0 gap-2">
-        <span className="text-[10px] uppercase tracking-[1px] text-[#A0A0A0]" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 py-2.5">
+        <span className="text-[12px] text-[var(--text-muted)]">
           Component Library
         </span>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex shrink-0 items-center gap-2">
           <Link
             href="/component-gallery"
-            className="text-[10px] uppercase tracking-[1px] text-[#4B57DB] hover:underline whitespace-nowrap"
-            style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+            className="whitespace-nowrap text-[12px] text-[var(--accent-text)] hover:underline"
             onClick={onClose}
           >
             Full page
           </Link>
-          <button type="button" onClick={onClose} className="text-[#A0A0A0] hover:text-[#1A1A1A] transition-colors">
-            <X size={14} strokeWidth={1.5} />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close component library"
+            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+          >
+            <X size={13} strokeWidth={1.5} />
           </button>
         </div>
       </div>
 
       {/* Filter tabs */}
-      <div className="flex gap-1 px-4 pb-2 shrink-0 flex-wrap">
+      <div className="flex shrink-0 flex-wrap gap-1 px-3.5 pt-2.5 pb-2">
         {(["all", "templates", "project", "legacy"] as FilterTab[]).map((tab) => (
           <button
             key={tab}
+            type="button"
             onClick={() => setFilter(tab)}
             className={cn(
-              "px-2.5 py-1 rounded-[4px] text-[11px] font-medium transition-colors capitalize",
+              "h-6 cursor-pointer rounded-[4px] px-2 text-[11px] font-medium capitalize transition-colors",
               filter === tab
-                ? "bg-[#4B57DB] text-white"
-                : "bg-[#F5F5F0] text-[#6B6B6B] hover:bg-[#E5E5E0]"
+                ? "bg-[var(--accent)] text-white"
+                : "bg-[var(--inspector-control-bg)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
             )}
           >
             {tab}
@@ -217,24 +222,24 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
       </div>
 
       {/* Search */}
-      <div className="px-4 pb-3 shrink-0">
+      <div className="shrink-0 px-3.5 pb-2.5">
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search components..."
-          className="border border-[#E5E5E0] rounded-[2px] bg-white px-3 py-2 text-[13px] focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40 w-full outline-none"
+          className="h-7 w-full rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] px-2.5 text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none transition-colors focus:border-[var(--accent)]"
         />
       </div>
 
       {/* Sections */}
-      <div className="flex-1 overflow-y-auto px-4 pb-4 min-h-0">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3.5 pb-4">
         <div className="flex flex-col gap-4">
 
           {/* ── Templates (built-in masters) ── */}
           {showTemplates && (
             <div>
-              <div className="text-[10px] uppercase tracking-[1px] text-[#A0A0A0] mb-1.5" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+              <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
                 Templates
               </div>
               <div className="flex flex-col gap-2">
@@ -247,7 +252,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
                         key={m.id}
                         type="button"
                         onClick={() => handleInsertMaster(m.id)}
-                        className="border border-[#E5E5E0] rounded-[4px] p-2 hover:border-[#D1E4FC] cursor-pointer transition-colors flex flex-col gap-2 w-full text-left"
+                        className="flex w-full cursor-pointer flex-col gap-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-2 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface-hover)]"
                       >
                         <DesignNodeIframePreview
                           node={m.tree}
@@ -256,24 +261,24 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
                           contentHeight={420}
                           title={`Preview: ${m.name}`}
                         />
-                        <div className="flex items-start gap-2.5 px-1">
-                          <Icon size={16} strokeWidth={1.5} className="text-[#A0A0A0] mt-0.5 shrink-0" />
-                          <div className="flex-1 min-w-0">
-                            <div className="text-[13px] font-medium text-[#1A1A1A]">{m.name}</div>
-                            <div className="text-[10px] text-[#A0A0A0] font-mono uppercase mt-0.5">{m.category}</div>
+                        <div className="flex items-start gap-2 px-1">
+                          <Icon size={14} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[var(--text-muted)]" />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[12px] font-medium text-[var(--text-primary)]">{m.name}</div>
+                            <div className="mt-0.5 text-[12px] text-[var(--text-muted)]">{m.category}</div>
                           </div>
                         </div>
                       </button>
                     );
                   })}
                 {builtinMasters.filter((m) => matchSearch(m.name)).length === 0 && search && (
-                  <p className="text-[11px] text-[#A0A0A0] py-2 text-center">No templates match &ldquo;{search}&rdquo;</p>
+                  <p className="py-2 text-center text-[11px] text-[var(--text-muted)]">No templates match &ldquo;{search}&rdquo;</p>
                 )}
               </div>
 
               {staticPrimitiveTemplates.some((t) => matchSearch(t.name)) && (
                 <div className="mt-4">
-                  <div className="text-[10px] uppercase tracking-[1px] text-[#A0A0A0] mb-1.5" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+                  <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
                     Primitives
                   </div>
                   <div className="flex flex-col gap-2">
@@ -284,7 +289,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
                           key={t.id}
                           type="button"
                           onClick={() => handleInsertDesignTemplate(t.id)}
-                          className="border border-[#E5E5E0] rounded-[4px] p-2 hover:border-[#D1E4FC] cursor-pointer transition-colors flex flex-col gap-2 w-full text-left"
+                          className="flex w-full cursor-pointer flex-col gap-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-2 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--surface-hover)]"
                         >
                           <DesignNodeIframePreview
                             node={t.node}
@@ -293,11 +298,11 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
                             contentHeight={220}
                             title={`Preview: ${t.name}`}
                           />
-                          <div className="flex items-start gap-2.5 px-1">
-                            <Box size={16} strokeWidth={1.5} className="text-[#A0A0A0] mt-0.5 shrink-0" />
-                            <div className="flex-1 min-w-0">
-                              <div className="text-[13px] font-medium text-[#1A1A1A]">{t.name}</div>
-                              <div className="text-[10px] text-[#A0A0A0] font-mono uppercase mt-0.5">{t.category}</div>
+                          <div className="flex items-start gap-2 px-1">
+                            <Box size={14} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[var(--text-muted)]" />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[12px] font-medium text-[var(--text-primary)]">{t.name}</div>
+                              <div className="mt-0.5 text-[12px] text-[var(--text-muted)]">{t.category}</div>
                             </div>
                           </div>
                         </button>
@@ -311,7 +316,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
           {/* ── Project Components (user masters) ── */}
           {showProject && (
             <div>
-              <div className="text-[10px] uppercase tracking-[1px] text-[#A0A0A0] mb-1.5" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+              <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
                 Project Components
               </div>
               <div className="flex flex-col gap-2">
@@ -323,14 +328,15 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
                     return (
                       <div
                         key={m.id}
-                        className="border border-[#E5E5E0] rounded-[4px] p-3 hover:border-[#D1E4FC] transition-colors flex items-start gap-2.5 group relative"
+                        className="group relative flex items-start gap-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-2.5 transition-colors hover:border-[var(--accent)]"
                       >
                         <button
+                          type="button"
                           onClick={() => handleInsertMaster(m.id)}
-                          className="flex items-start gap-2.5 flex-1 min-w-0 text-left"
+                          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
                         >
-                          <Layout size={16} strokeWidth={1.5} className="text-[#A0A0A0] mt-0.5 shrink-0" />
-                          <div className="flex-1 min-w-0">
+                          <Layout size={14} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[var(--text-muted)]" />
+                          <div className="min-w-0 flex-1">
                             {isRenaming ? (
                               <input
                                 type="text"
@@ -343,46 +349,51 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
                                 onBlur={() => handleCommitRename(m.id)}
                                 autoFocus
                                 onClick={(e) => e.stopPropagation()}
-                                className="w-full border border-[#D1E4FC] rounded-[2px] bg-[#FAFAF8] px-1.5 py-0.5 text-[13px] outline-none"
+                                className="h-6 w-full rounded-[2px] border border-[var(--accent)] bg-[var(--inspector-control-bg)] px-1.5 text-[12px] text-[var(--text-primary)] outline-none"
                               />
                             ) : (
-                              <div className="text-[13px] font-medium text-[#1A1A1A] truncate">{m.name}</div>
+                              <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">{m.name}</div>
                             )}
-                            <div className="text-[10px] text-[#A0A0A0] font-mono uppercase mt-0.5">{m.category}</div>
+                            <div className="mt-0.5 text-[12px] text-[var(--text-muted)]">{m.category}</div>
                           </div>
                         </button>
 
                         {/* Action buttons — visible on hover */}
-                        <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
                           {/* Edit master */}
                           <button
+                            type="button"
                             onClick={(e) => { e.stopPropagation(); handleEditMaster(m.id); }}
-                            className="text-[#A0A0A0] hover:text-[#4B57DB] transition-colors"
+                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--accent-text)]"
                             title="Edit master"
                           >
-                            <Pencil size={13} strokeWidth={1.5} />
+                            <Pencil size={12} strokeWidth={1.5} />
                           </button>
                           {/* Rename */}
                           <button
+                            type="button"
                             onClick={(e) => { e.stopPropagation(); handleStartRename(m); }}
-                            className="text-[#A0A0A0] hover:text-[#4B57DB] transition-colors text-[10px] font-mono"
+                            className="flex h-6 cursor-pointer items-center justify-center rounded-[4px] px-1 font-mono text-[10px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--accent-text)]"
                             title="Rename"
                           >
                             Aa
                           </button>
                           {/* Delete */}
                           <button
+                            type="button"
                             onClick={(e) => { e.stopPropagation(); handleDeleteMaster(m.id); }}
                             className={cn(
-                              "shrink-0 transition-colors text-[10px]",
-                              isConfirming ? "text-red-500" : "text-[#A0A0A0] hover:text-red-500"
+                              "flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] px-1 text-[10px] transition-colors",
+                              isConfirming
+                                ? "bg-red-500/10 text-red-500"
+                                : "text-[var(--text-muted)] hover:bg-red-500/10 hover:text-red-500"
                             )}
                             title={isConfirming ? "Click again to confirm" : "Delete"}
                           >
                             {isConfirming ? (
                               <span className="font-mono text-[10px]">Confirm?</span>
                             ) : (
-                              <Trash2 size={13} strokeWidth={1.5} />
+                              <Trash2 size={12} strokeWidth={1.5} />
                             )}
                           </button>
                         </div>
@@ -390,7 +401,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
                     );
                   })}
                 {userMasters.filter((m) => matchSearch(m.name)).length === 0 && search && (
-                  <p className="text-[11px] text-[#A0A0A0] py-2 text-center">No project components match &ldquo;{search}&rdquo;</p>
+                  <p className="py-2 text-center text-[11px] text-[var(--text-muted)]">No project components match &ldquo;{search}&rdquo;</p>
                 )}
               </div>
             </div>
@@ -399,7 +410,7 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
           {/* ── Legacy Library (localStorage) ── */}
           {showLegacy && (
             <div>
-              <div className="text-[10px] uppercase tracking-[1px] text-[#A0A0A0] mb-1.5" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
+              <div className="mb-1.5 text-[12px] text-[var(--text-muted)]">
                 Legacy Library
               </div>
               <div className="flex flex-col gap-2">
@@ -410,32 +421,36 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
                     return (
                       <div
                         key={s.id}
-                        className="border border-[#E5E5E0] rounded-[4px] p-3 hover:border-[#D1E4FC] transition-colors flex items-start gap-2.5 group relative"
+                        className="group relative flex items-start gap-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-2.5 transition-colors hover:border-[var(--accent)]"
                       >
                         <button
+                          type="button"
                           onClick={() => handleLegacyInsert(s)}
-                          className="flex items-start gap-2.5 flex-1 min-w-0 text-left"
+                          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left"
                         >
-                          <Layout size={16} strokeWidth={1.5} className="text-[#A0A0A0] mt-0.5 shrink-0" />
-                          <div className="flex-1 min-w-0">
-                            <div className="text-[13px] font-medium text-[#1A1A1A]">{s.name}</div>
+                          <Layout size={14} strokeWidth={1.5} className="mt-0.5 shrink-0 text-[var(--text-muted)]" />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">{s.name}</div>
                             {s.projectName && (
-                              <div className="text-[10px] text-[#A0A0A0] font-mono mt-0.5 truncate">{s.projectName}</div>
+                              <div className="mt-0.5 truncate font-mono text-[10px] text-[var(--text-muted)]">{s.projectName}</div>
                             )}
                           </div>
                         </button>
                         <button
+                          type="button"
                           onClick={(e) => { e.stopPropagation(); handleDeleteLegacy(s.id); }}
                           className={cn(
-                            "shrink-0 transition-colors text-[10px] opacity-0 group-hover:opacity-100",
-                            isConfirming ? "!opacity-100 text-red-500" : "text-[#A0A0A0] hover:text-red-500"
+                            "flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] px-1 text-[10px] opacity-0 transition-colors group-hover:opacity-100",
+                            isConfirming
+                              ? "!opacity-100 bg-red-500/10 text-red-500"
+                              : "text-[var(--text-muted)] hover:bg-red-500/10 hover:text-red-500"
                           )}
                           title={isConfirming ? "Click again to confirm" : "Delete"}
                         >
                           {isConfirming ? (
                             <span className="font-mono">Confirm?</span>
                           ) : (
-                            <Trash2 size={14} strokeWidth={1.5} />
+                            <Trash2 size={12} strokeWidth={1.5} />
                           )}
                         </button>
                       </div>
@@ -447,19 +462,19 @@ export function ComponentGalleryPanel({ isOpen, onClose }: ComponentGalleryPanel
 
           {/* ── Empty states ── */}
           {(filter === "project") && userMasters.length === 0 && (
-            <p className="text-[11px] text-[#A0A0A0] py-4 text-center">
+            <p className="py-4 text-center text-[11px] text-[var(--text-muted)]">
               Right-click any section and choose &ldquo;Save to Library&rdquo; to create project components.
             </p>
           )}
           {(filter === "legacy") && legacy.length === 0 && (
-            <p className="text-[11px] text-[#A0A0A0] py-4 text-center">
+            <p className="py-4 text-center text-[11px] text-[var(--text-muted)]">
               No legacy saved components found.
             </p>
           )}
           {filter === "all" && builtinMasters.filter((m) => matchSearch(m.name)).length === 0 &&
             userMasters.filter((m) => matchSearch(m.name)).length === 0 &&
             legacy.filter((s) => matchSearch(s.name)).length === 0 && search && (
-            <p className="text-[11px] text-[#A0A0A0] py-4 text-center">
+            <p className="py-4 text-center text-[11px] text-[var(--text-muted)]">
               No results for &ldquo;{search}&rdquo;
             </p>
           )}

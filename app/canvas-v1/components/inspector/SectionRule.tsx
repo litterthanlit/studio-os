@@ -6,7 +6,7 @@
 
 export function SectionRule({ label }: { label: string }) {
   return (
-    <div className="px-4">
+    <div className="px-3">
       <span className="text-[11px] font-medium tracking-normal text-[var(--text-muted)]">
         {label}
       </span>

@@ -7,6 +7,7 @@ import type { DesignSystemTokens } from "./generate-system";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { IntentProfile } from "@/types/intent-profile";
 import type { DesignNode } from "./design-node";
+import { compileLayeredDirectives, layeredKnobOptions, type LayeredTaste } from "@/lib/taste/compile";
 import {
   compileTasteToDirectives,
   directivesToPromptText,
@@ -14,6 +15,7 @@ import {
 } from "./directive-compiler";
 import { getArchetypeBanDescriptions } from "./design-archetype-bans";
 import { PRODUCT_PRIMITIVE_STYLE_TOKENS as PRIM } from "./design-component-library";
+import { isDefaultDesignTokens } from "@/lib/agent/default-design-tokens";
 import { deriveDesignKnobs, serializeDesignKnobsForPrompt, type DesignKnobVector } from "./design-knobs";
 
 // Re-export for consumers
@@ -60,25 +62,138 @@ export function resolveEffectiveArchetype(args: {
   return tasteArchetype ?? "premium-saas";
 }
 
+interface GrammarTokenRefs {
+  canvas: string;
+  surface: string;
+  border: string;
+  borderSubtle: string;
+  text: string;
+  muted: string;
+  accent: string;
+  accentLight: string;
+  exCanvas: string;
+  exSurface: string;
+  exBorder: string;
+  exBorderSubtle: string;
+  exText: string;
+  exMuted: string;
+  exAccent: string;
+  exAccentLight: string;
+}
+
+function grammarTokenRefs(tokens?: DesignSystemTokens): GrammarTokenRefs {
+  const useDefault = !tokens || isDefaultDesignTokens(tokens);
+  if (useDefault) {
+    return {
+      canvas: "tokens.background",
+      surface: "tokens.surface",
+      border: "tokens.border",
+      borderSubtle: "subtle neutral surface",
+      text: "tokens.text",
+      muted: "tokens.textMuted",
+      accent: "tokens.accent",
+      accentLight: "subtle accent tint",
+      exCanvas: "#FAFAFA",
+      exSurface: "#FFFFFF",
+      exBorder: "#E4E4E7",
+      exBorderSubtle: "#F4F4F5",
+      exText: "#18181B",
+      exMuted: "#71717A",
+      exAccent: "#18181B",
+      exAccentLight: "#F4F4F5",
+    };
+  }
+  return {
+    canvas: tokens.colors.background,
+    surface: tokens.colors.surface,
+    border: tokens.colors.border,
+    borderSubtle: tokens.colors.surface,
+    text: tokens.colors.text,
+    muted: tokens.colors.textMuted,
+    accent: tokens.colors.accent,
+    accentLight: "subtle accent tint",
+    exCanvas: tokens.colors.background,
+    exSurface: tokens.colors.surface,
+    exBorder: tokens.colors.border,
+    exBorderSubtle: tokens.colors.surface,
+    exText: tokens.colors.text,
+    exMuted: tokens.colors.textMuted,
+    exAccent: tokens.colors.accent,
+    exAccentLight: tokens.colors.surface,
+  };
+}
+
 /** Phase 4A — prompt-only accent mapping; no runtime merge of insertable library. */
 function buildProductPrimitiveAccentMapping4A(tokens: DesignSystemTokens): string {
+  const useDefault = isDefaultDesignTokens(tokens);
+  const tokenFallback = useDefault
+    ? "(2) Else choose a coherent brand accent (`tokens.accent`) that fits the brief (do NOT default to Studio OS violet-blue unless the brief asks for it)."
+    : `(2) Else use **Design Tokens** accent: ${tokens.colors.accent}.`;
+  const neutralGuidance = useDefault
+    ? "Prefer taste-listed background, surface, text, and border from HARD **[palette]** (`tokens.background`, `tokens.surface`, `tokens.text`, `tokens.border`) for **section** backgrounds and page-level type when listed; otherwise use clean neutral grays (`#FFFFFF`, `#F4F4F5`, `#E4E4E7`, `#71717A`, `#18181B`)."
+    : `Prefer taste-listed background, surface, text, and border from HARD **[palette]** for **section** backgrounds and page-level type when listed. For **card**, **input**, and **divider** primitives, keep ${tokens.colors.border}, ${tokens.colors.textMuted}, ${tokens.colors.surface} unless the palette explicitly replaces them.`;
+  const contrastFallback = useDefault ? "#18181B" : tokens.colors.text;
+
   return `## PRODUCT PRIMITIVE ACCENT — TASTE / TOKENS (approach 4A)
 
 When generating this **product / SaaS** page, map **accent color** to interactive primitives as follows. Do **not** change radii or padding bands.
 
-**Priority for accent hex:** (1) If **Compiled Design Directives** include **HARD CONSTRAINTS [palette]** with listed colors, use the palette's **accent** (the vivid / CTA color among those hexes) for interactive fills and outlines. (2) Else use **Design Tokens** accent: ${tokens.colors.accent}. (3) Only if neither applies, fall back to default kit accent ${PRIM.accent}.
+**Priority for accent hex:** (1) If **Compiled Design Directives** include **HARD CONSTRAINTS [palette]** with listed colors, use the palette's **accent** (the vivid / CTA color among those hexes) for interactive fills and outlines. ${tokenFallback}
 
-**Apply that accent to:** **primary** button background; **outline** button borderColor and foreground; **link CTA** (**text** node with underline) foreground; **badge** pill text color; **icon + label row** — small square tile background = a pale tint of the same accent (similar lightness to ${PRIM.accentLight} but hue from the chosen accent).
+**Apply that accent to:** **primary** button background; **outline** button borderColor and foreground; **link CTA** (**text** node with underline) foreground; **badge** pill text color; **icon + label row** — **icon** node (\`type: "icon"\`, \`content.iconName\`) foreground = the chosen accent (or wrap in a subtle pale tint of the same accent).
 
-**Neutrals:** Prefer taste-listed background, surface, text, and border from HARD **[palette]** for **section** backgrounds and page-level type when listed. For **card**, **input**, and **divider** primitives, keep ${PRIM.border}, ${PRIM.muted}, ${PRIM.surface} unless the palette explicitly replaces them.
+**Neutrals:** ${neutralGuidance}
 
-**Primary button label:** Use **#FFFFFF** on primary unless the accent is very light (near white); then use **${PRIM.text}** for button text for contrast.
+**Primary button label:** Use **#FFFFFF** on primary unless the accent is very light (near white); then use **${contrastFallback}** for button text for contrast.
 `;
 }
 
 // ─── Archetype Composition Grammars ──────────────────────────────────────────
 
-function getDesignArchetypeGrammar(archetype: string | undefined): string {
+/**
+ * Prompt-only runs (harness fix 4): no references, no taste, no measured or learned rules. The
+ * archetype is only a guess from the brief, so its grammar becomes patterns to draw on: the
+ * example page and "adapt this composition" (a template) are dropped, and the product grammar's
+ * Studio OS primitive recipes (fixed hex and radii) give way to the brief.
+ */
+export function looseArchetypeGrammar(archetype: string | undefined): string {
+  const effective = archetype ?? "premium-saas";
+  const grammar = getDesignArchetypeGrammar(archetype);
+  const isProduct = !["editorial-brand", "minimal-tech", "creative-portfolio", "culture-brand", "culture-event", "experimental", "app-dashboard", "app-mobile"].includes(effective);
+  const body = isProduct
+    ? `
+## SECTION GRAMMAR — PRODUCT (patterns to draw on)
+
+Product pages often use: a hero with headline, subtext and a primary action; feature sections; social proof; pricing when relevant; a closing call to action; a footer. Use only what this brief needs, in the order that tells its story. A logo strip, a 3-up card grid and a pricing table are not required.
+
+SECTION COUNT: 4-8 sections, sized by content.
+`
+    : grammar
+        // The example tree and the instruction to adapt it are a template.
+        .replace(/\n## [A-Z -]*COMPOSITION EXAMPLE[^\n]*\n[\s\S]*?(?=\n## |\n[A-Z][A-Z ]+:|$)/g, "\n")
+        .replace(/\nAdapt (this composition|shell nav labels|tabs, rows, and copy)[\s\S]*?(?=\n## |\n\n[A-Z]|$)/g, "\n");
+  return `
+## STARTING POINT (a guess from the brief, not a template)
+The brief reads as **${effective}**. No references or taste were given, so treat the grammar below as patterns to draw on. Invent the composition this brief needs.
+${body}`;
+}
+
+/** Prompt-only runs: the model chooses the palette and type instead of inheriting editor chrome. */
+function openPaletteSection(): string {
+  return `## Palette and Type (your choice)
+No references, taste or design tokens were given. Choose an original palette (background, surface, text, muted text, border, one accent) and a heading/body type pairing that fit this brief and its audience. Body text must reach 4.5:1 contrast on its surface. Do not default to a blue accent on an off-white page with a geometric sans: pick colors and type that make this brief recognizable.`;
+}
+
+/** Prompt-only runs: what keeps quality up while the rules loosen. */
+function originalitySection(): string {
+  return `
+## Originality With Craft
+Make at least one distinctive decision that comes from this brief (a type choice, a color, a layout move or an image treatment) instead of a generic template. Craft stays non-negotiable: consistent alignment and spacing rhythm, clear hierarchy, readable contrast, real copy.
+`;
+}
+
+function getDesignArchetypeGrammar(archetype: string | undefined, tokens?: DesignSystemTokens): string {
+  const t = grammarTokenRefs(tokens);
   switch (archetype) {
     case "editorial-brand":
       return `
@@ -363,9 +478,9 @@ SECTION COUNT: 3-6 sections. Break expectations.
       return `
 ## SECTION GRAMMAR — APP DASHBOARD (DESKTOP SHELL)
 
-You are generating an IN-APP screen — NOT a marketing landing page.
+You are generating an IN-APP screen — NOT a marketing page.
 
-DO NOT USE these landing-page patterns:
+DO NOT USE these marketing-page patterns:
 - Marketing hero with headline + subtext + dual CTA
 - Logo strip / social proof bar
 - Pricing tiers or "Start free trial" bands
@@ -373,10 +488,10 @@ DO NOT USE these landing-page patterns:
 - Full-bleed coverImage heroes
 
 USE this app shell structure instead:
-1. **App shell root** — horizontal flex row, width fill, height fill (~900px), background ${PRIM.canvas}
-2. **Sidebar** — fixed-width frame (~240px), background ${PRIM.surface}, borderRight 1px ${PRIM.border}, vertical column:
+1. **App shell root** — horizontal flex row, width fill, height fill (~900px), background ${t.canvas}
+2. **Sidebar** — fixed-width frame (~240px), background ${t.surface}, borderRight 1px ${t.border}, vertical column:
    - Logo / product name text at top
-   - Nav items as icon+label rows (small square tile + text label) — 5-7 items, one active state with ${PRIM.accentLight} background
+   - Nav items as icon+label rows (**icon** node with \`content.iconName\` + text label) — 5-7 items, one active state with ${t.accentLight} background
 3. **Main column** — flex column fill:
    - **Top bar** — horizontal row, height ~56px, padding 16/24, borderBottom 1px, space-between: page title text + trailing actions (ghost button + primary button)
    - **Content area** — padding 24/32, flex column gap 24
@@ -384,8 +499,8 @@ USE this app shell structure instead:
 Content patterns inside the shell:
 - **Stat cards row** — grid repeat(3-4, 1fr), each cell = Stat Card primitive (label + big value + optional trend)
 - **Data table** — column frame: header row frame (grid columns, fontWeight 600, borderBottom) + 4-6 repeated row frames with same grid template
-- **Empty state** — centered column: muted icon frame + title text + body text + primary button
-- **Form sections** — label text + input-styled frame rows inside a card surface
+- **Empty state** — centered column: muted **icon** node (\`type: "icon"\`, \`content: { iconName: "inbox" }\`) + title text + body text + primary button
+- **Form sections** — label text + **input** nodes (\`type: "input"\`, \`content: { inputType: "text" | "email" | "select" | "toggle" }\`) inside a card surface
 
 Screen types: dashboard overview, settings, billing, members/team, analytics, profile.
 
@@ -393,7 +508,7 @@ COPY TONE: Product UI microcopy — concise labels, not marketing headlines.
 
 ## APP DASHBOARD COMPOSITION EXAMPLE (study structure, generate fresh IDs and copy)
 
-[{"id":"app-root","type":"frame","name":"App Shell","style":{"width":"fill","height":900,"display":"flex","flexDirection":"row","background":"${PRIM.canvas}"},"children":[{"id":"sidebar","type":"frame","name":"Sidebar","style":{"width":240,"height":"fill","display":"flex","flexDirection":"column","gap":4,"padding":{"top":20,"right":12,"bottom":20,"left":12},"background":"${PRIM.surface}","borderColor":"${PRIM.border}","borderWidth":1},"children":[{"id":"sb-logo","type":"text","name":"Product","style":{"fontSize":15,"fontWeight":700,"padding":{"top":0,"right":0,"bottom":16,"left":8}},"content":{"text":"FitTrack"}},{"id":"nav-1","type":"frame","name":"Nav Dashboard","style":{"display":"flex","flexDirection":"row","alignItems":"center","gap":10,"padding":{"top":8,"right":8,"bottom":8,"left":8},"borderRadius":4,"background":"${PRIM.accentLight}"},"children":[{"id":"nav-1-icon","type":"frame","name":"Icon","style":{"width":22,"height":22,"borderRadius":4,"background":"${PRIM.accentLight}"},"children":[]},{"id":"nav-1-label","type":"text","name":"Label","style":{"fontSize":14,"fontWeight":500,"foreground":"${PRIM.text}"},"content":{"text":"Dashboard"}}]},{"id":"nav-2","type":"frame","name":"Nav Settings","style":{"display":"flex","flexDirection":"row","alignItems":"center","gap":10,"padding":{"top":8,"right":8,"bottom":8,"left":8},"borderRadius":4},"children":[{"id":"nav-2-icon","type":"frame","name":"Icon","style":{"width":22,"height":22,"borderRadius":4,"background":"${PRIM.borderSubtle}"},"children":[]},{"id":"nav-2-label","type":"text","name":"Label","style":{"fontSize":14,"fontWeight":500,"foreground":"${PRIM.muted}"},"content":{"text":"Settings"}}]}]},{"id":"main","type":"frame","name":"Main","style":{"width":"fill","height":"fill","display":"flex","flexDirection":"column"},"children":[{"id":"topbar","type":"frame","name":"Top Bar","style":{"width":"fill","display":"flex","flexDirection":"row","justifyContent":"space-between","alignItems":"center","padding":{"top":16,"right":24,"bottom":16,"left":24},"background":"${PRIM.surface}","borderColor":"${PRIM.border}","borderWidth":1},"children":[{"id":"tb-title","type":"text","name":"Title","style":{"fontSize":18,"fontWeight":600},"content":{"text":"Analytics"}},{"id":"tb-actions","type":"frame","name":"Actions","style":{"display":"flex","flexDirection":"row","gap":8},"children":[{"id":"tb-export","type":"button","name":"Export","style":{"background":"transparent","foreground":"${PRIM.muted}","borderWidth":0,"padding":{"top":8,"right":12,"bottom":8,"left":12},"fontSize":14},"content":{"text":"Export"}}]}]},{"id":"content","type":"frame","name":"Content","style":{"width":"fill","display":"flex","flexDirection":"column","gap":24,"padding":{"top":24,"right":32,"bottom":32,"left":32}},"children":[{"id":"stats","type":"frame","name":"Stats","style":{"display":"grid","gridTemplate":"repeat(3, 1fr)","gap":16},"children":[{"id":"stat-1","type":"frame","name":"Stat Card","style":{"display":"flex","flexDirection":"column","gap":4,"padding":20,"background":"${PRIM.surface}","borderColor":"${PRIM.border}","borderWidth":1,"borderRadius":6},"children":[{"id":"s1-l","type":"text","name":"Label","style":{"fontSize":12,"foreground":"${PRIM.muted}"},"content":{"text":"Active users"}},{"id":"s1-v","type":"text","name":"Value","style":{"fontSize":36,"fontWeight":700},"content":{"text":"12,847"}}]}]}]}]}]}]
+[{"id":"app-root","type":"frame","name":"App Shell","style":{"width":"fill","height":900,"display":"flex","flexDirection":"row","background":"${t.exCanvas}"},"children":[{"id":"sidebar","type":"frame","name":"Sidebar","style":{"width":240,"height":"fill","display":"flex","flexDirection":"column","gap":4,"padding":{"top":20,"right":12,"bottom":20,"left":12},"background":"${t.exSurface}","borderColor":"${t.exBorder}","borderWidth":1},"children":[{"id":"sb-logo","type":"text","name":"Product","style":{"fontSize":15,"fontWeight":700,"padding":{"top":0,"right":0,"bottom":16,"left":8}},"content":{"text":"FitTrack"}},{"id":"nav-1","type":"frame","name":"Nav Dashboard","style":{"display":"flex","flexDirection":"row","alignItems":"center","gap":10,"padding":{"top":8,"right":8,"bottom":8,"left":8},"borderRadius":4,"background":"${t.exAccentLight}"},"children":[{"id":"nav-1-icon","type":"icon","name":"Icon","style":{"width":18,"height":18,"foreground":"${t.exText}"},"content":{"iconName":"layout-dashboard"}},{"id":"nav-1-label","type":"text","name":"Label","style":{"fontSize":14,"fontWeight":500,"foreground":"${t.exText}"},"content":{"text":"Dashboard"}}]},{"id":"nav-2","type":"frame","name":"Nav Settings","style":{"display":"flex","flexDirection":"row","alignItems":"center","gap":10,"padding":{"top":8,"right":8,"bottom":8,"left":8},"borderRadius":4},"children":[{"id":"nav-2-icon","type":"icon","name":"Icon","style":{"width":18,"height":18,"foreground":"${t.exMuted}"},"content":{"iconName":"settings"}},{"id":"nav-2-label","type":"text","name":"Label","style":{"fontSize":14,"fontWeight":500,"foreground":"${t.exMuted}"},"content":{"text":"Settings"}}]}]},{"id":"main","type":"frame","name":"Main","style":{"width":"fill","height":"fill","display":"flex","flexDirection":"column"},"children":[{"id":"topbar","type":"frame","name":"Top Bar","style":{"width":"fill","display":"flex","flexDirection":"row","justifyContent":"space-between","alignItems":"center","padding":{"top":16,"right":24,"bottom":16,"left":24},"background":"${t.exSurface}","borderColor":"${t.exBorder}","borderWidth":1},"children":[{"id":"tb-title","type":"text","name":"Title","style":{"fontSize":18,"fontWeight":600},"content":{"text":"Analytics"}},{"id":"tb-actions","type":"frame","name":"Actions","style":{"display":"flex","flexDirection":"row","gap":8},"children":[{"id":"tb-export","type":"button","name":"Export","style":{"background":"transparent","foreground":"${t.exMuted}","borderWidth":0,"padding":{"top":8,"right":12,"bottom":8,"left":12},"fontSize":14},"content":{"text":"Export"}}]}]},{"id":"content","type":"frame","name":"Content","style":{"width":"fill","display":"flex","flexDirection":"column","gap":24,"padding":{"top":24,"right":32,"bottom":32,"left":32}},"children":[{"id":"stats","type":"frame","name":"Stats","style":{"display":"grid","gridTemplate":"repeat(3, 1fr)","gap":16},"children":[{"id":"stat-1","type":"frame","name":"Stat Card","style":{"display":"flex","flexDirection":"column","gap":4,"padding":{"top":20,"right":20,"bottom":20,"left":20},"background":"${t.exSurface}","borderColor":"${t.exBorder}","borderWidth":1,"borderRadius":6},"children":[{"id":"s1-l","type":"text","name":"Label","style":{"fontSize":12,"foreground":"${t.exMuted}"},"content":{"text":"Active users"}},{"id":"s1-v","type":"text","name":"Value","style":{"fontSize":36,"fontWeight":700},"content":{"text":"12,847"}}]}]}]}]}]}]
 
 Adapt shell nav labels and content to the brief. Keep sidebar + topbar + content area structure.
 `;
@@ -412,23 +527,23 @@ DO NOT USE:
 - Pricing comparison tables
 
 USE this mobile shell:
-1. **Screen root** — flex column, width 375, height ~812, background ${PRIM.canvas}
+1. **Screen root** — flex column, width 375, height ~812, background ${t.canvas}
 2. **Status-safe top** — padding top 48px (safe area), horizontal padding 16px
-3. **Screen header** — row: back chevron text or empty + screen title (fontSize 17, fontWeight 600) + optional action
+3. **Screen header** — row: back chevron **icon** or empty + screen title (fontSize 17, fontWeight 600) + optional action
 4. **Scrollable body** — flex column gap 16, padding 16, flexGrow 1
-5. **Bottom tab bar** — fixed bottom frame, height 56, borderTop 1px, flex row space-around, 4-5 tab items (icon square + label text, fontSize 10)
+5. **Bottom tab bar** — fixed bottom frame, height 56, borderTop 1px, flex row space-around, 4-5 tab items (**icon** node with \`content.iconName\` + label text, fontSize 10)
 
 Body patterns:
-- **List rows** — card or flat row frames: leading icon square + title + subtitle + trailing chevron text
-- **Form field** — column: label text (fontSize 12, muted) + input frame (height 44, border, borderRadius 2)
+- **List rows** — card or flat row frames: leading **icon** node (\`type: "icon"\`, \`content: { iconName: "..." }\`) + title + subtitle + trailing chevron **icon** (\`iconName: "chevron-right"\`)
+- **Form field** — column: label text (fontSize 12, muted) + **input** node (\`type: "input"\`, \`content: { inputType: "text" | "email" | "password" | "search" }\`, height 44, border, borderRadius 6)
 - **Primary action** — full-width primary button pinned above tab bar or at bottom of form
-- **Empty state** — centered icon + message + button
+- **Empty state** — centered **icon** node + message + button
 
 COPY TONE: Mobile product UI — short labels, action-oriented.
 
 ## MOBILE APP COMPOSITION EXAMPLE (375px — study structure)
 
-[{"id":"mob-root","type":"frame","name":"Mobile Screen","style":{"width":375,"height":812,"display":"flex","flexDirection":"column","background":"${PRIM.canvas}"},"children":[{"id":"mob-header","type":"frame","name":"Header","style":{"width":"fill","display":"flex","flexDirection":"row","alignItems":"center","justifyContent":"center","padding":{"top":48,"right":16,"bottom":12,"left":16}},"children":[{"id":"mob-title","type":"text","name":"Title","style":{"fontSize":17,"fontWeight":600},"content":{"text":"Settings"}}]},{"id":"mob-body","type":"frame","name":"Body","style":{"width":"fill","display":"flex","flexDirection":"column","gap":12,"padding":{"top":8,"right":16,"bottom":16,"left":16},"flexGrow":1},"children":[{"id":"row-1","type":"frame","name":"List Row","style":{"display":"flex","flexDirection":"row","alignItems":"center","gap":12,"padding":16,"background":"${PRIM.surface}","borderColor":"${PRIM.border}","borderWidth":1,"borderRadius":6},"children":[{"id":"r1-t","type":"text","name":"Label","style":{"fontSize":15,"fontWeight":500,"flexGrow":1},"content":{"text":"Account"}},{"id":"r1-c","type":"text","name":"Chevron","style":{"fontSize":14,"foreground":"${PRIM.muted}"},"content":{"text":"›"}}]}]},{"id":"mob-tabs","type":"frame","name":"Tab Bar","style":{"width":"fill","display":"flex","flexDirection":"row","justifyContent":"space-around","alignItems":"center","height":56,"padding":{"top":8,"right":0,"bottom":8,"left":0},"background":"${PRIM.surface}","borderColor":"${PRIM.border}","borderWidth":1},"children":[{"id":"tab-1","type":"frame","name":"Tab Home","style":{"display":"flex","flexDirection":"column","alignItems":"center","gap":4},"children":[{"id":"t1-i","type":"frame","name":"Icon","style":{"width":24,"height":24,"borderRadius":4,"background":"${PRIM.accentLight}"},"children":[]},{"id":"t1-l","type":"text","name":"Label","style":{"fontSize":10,"foreground":"${PRIM.accent}"},"content":{"text":"Home"}}]}]}]}]
+[{"id":"mob-root","type":"frame","name":"Mobile Screen","style":{"width":375,"height":812,"display":"flex","flexDirection":"column","background":"${t.exCanvas}"},"children":[{"id":"mob-header","type":"frame","name":"Header","style":{"width":"fill","display":"flex","flexDirection":"row","alignItems":"center","justifyContent":"center","padding":{"top":48,"right":16,"bottom":12,"left":16}},"children":[{"id":"mob-title","type":"text","name":"Title","style":{"fontSize":17,"fontWeight":600},"content":{"text":"Settings"}}]},{"id":"mob-body","type":"frame","name":"Body","style":{"width":"fill","display":"flex","flexDirection":"column","gap":12,"padding":{"top":8,"right":16,"bottom":16,"left":16},"flexGrow":1},"children":[{"id":"row-1","type":"frame","name":"List Row","style":{"display":"flex","flexDirection":"row","alignItems":"center","gap":12,"padding":{"top":16,"right":16,"bottom":16,"left":16},"background":"${t.exSurface}","borderColor":"${t.exBorder}","borderWidth":1,"borderRadius":6},"children":[{"id":"r1-t","type":"text","name":"Label","style":{"fontSize":15,"fontWeight":500,"flexGrow":1},"content":{"text":"Account"}},{"id":"r1-c","type":"icon","name":"Chevron","style":{"width":16,"height":16,"foreground":"${t.exMuted}"},"content":{"iconName":"chevron-right"}}]}]},{"id":"mob-tabs","type":"frame","name":"Tab Bar","style":{"width":"fill","display":"flex","flexDirection":"row","justifyContent":"space-around","alignItems":"center","height":56,"padding":{"top":8,"right":0,"bottom":8,"left":0},"background":"${t.exSurface}","borderColor":"${t.exBorder}","borderWidth":1},"children":[{"id":"tab-1","type":"frame","name":"Tab Home","style":{"display":"flex","flexDirection":"column","alignItems":"center","gap":4},"children":[{"id":"t1-i","type":"icon","name":"Icon","style":{"width":20,"height":20,"foreground":"${t.exAccent}"},"content":{"iconName":"home"}},{"id":"t1-l","type":"text","name":"Label","style":{"fontSize":10,"foreground":"${t.exAccent}"},"content":{"text":"Home"}}]}]}]}]
 
 Adapt tabs, rows, and copy to the brief. Keep header + body + tab bar structure.
 `;
@@ -449,50 +564,50 @@ SECTION COUNT: 5-8 sections. Structured and scannable.
 
 ## PRODUCT UI PRIMITIVES (Geist / shadcn-like)
 
-Use these recipes for buttons, badges, cards, fields, and dividers so output matches the Studio OS primitive library (same hex and radii).
+Use these recipes for buttons, badges, cards, fields, and dividers so output uses consistent radii, hierarchy, and token roles.
 
-**Token roles:** accent ${PRIM.accent}, accentLight ${PRIM.accentLight}, text ${PRIM.text}, muted ${PRIM.muted}, border ${PRIM.border}, surface ${PRIM.surface}, canvas ${PRIM.canvas}, destructive ${PRIM.destructive}, destructiveSurface ${PRIM.destructiveSurface}, success ${PRIM.success}, successSurface ${PRIM.successSurface}, warning ${PRIM.warning}, warningSurface ${PRIM.warningSurface}, info ${PRIM.info}, infoSurface ${PRIM.infoSurface}.
+**Token roles:** accent ${t.accent}, accentLight ${t.accentLight}, text ${t.text}, muted ${t.muted}, border ${t.border}, surface ${t.surface}, canvas ${t.canvas}, destructive ${PRIM.destructive}, destructiveSurface ${PRIM.destructiveSurface}, success ${PRIM.success}, successSurface ${PRIM.successSurface}, warning ${PRIM.warning}, warningSurface ${PRIM.warningSurface}, info ${PRIM.info}, infoSurface ${PRIM.infoSurface}.
 
-**Primary button** (type "button"): background ${PRIM.accent}, foreground #FFFFFF, borderRadius 4, padding ~10px 20px vertical/horizontal, fontSize 14, fontWeight 600. Put the label in content.text.
+**Primary button** (type "button"): background ${t.accent}, foreground #FFFFFF, borderRadius 4, padding ~10px 20px vertical/horizontal, fontSize 14, fontWeight 600. Put the label in content.text.
 
-**Outline button**: background transparent, borderWidth 1, borderColor ${PRIM.accent}, foreground ${PRIM.accent}, borderRadius 4, same padding/font as primary.
+**Outline button**: background transparent, borderWidth 1, borderColor ${t.accent}, foreground ${t.accent}, borderRadius 4, same padding/font as primary.
 
-**Ghost button**: background transparent, no border, foreground ${PRIM.muted}, fontSize 14, fontWeight 500, padding ~10px 12px.
+**Ghost button**: background transparent, no border, foreground ${t.muted}, fontSize 14, fontWeight 500, padding ~10px 12px.
 
 **Destructive button**: background ${PRIM.destructiveSurface}, foreground ${PRIM.destructive}, borderColor ${PRIM.destructive}, borderWidth 1, borderRadius 4, fontSize 14, fontWeight 600.
 
-**Secondary button** (type "button"): background ${PRIM.borderSubtle}, foreground ${PRIM.text}, borderWidth 1, borderColor ${PRIM.border}, borderRadius 4, padding ~10px 20px, fontSize 14, fontWeight 600. Use for the less prominent action next to primary.
+**Secondary button** (type "button"): background ${t.borderSubtle}, foreground ${t.text}, borderWidth 1, borderColor ${t.border}, borderRadius 4, padding ~10px 20px, fontSize 14, fontWeight 600. Use for the less prominent action next to primary.
 
 **Link CTA** (type "text", not button): fontSize 14, fontWeight 500, foreground = accent role, textDecoration "underline". For in-flow actions ("Learn more →", "View docs") beside or below button rows.
 
-**Icon + label row**: horizontal **frame** (flexDirection row, alignItems center, gap ~10). Child 1: small **frame** ~22×22px, borderRadius 4, background = pale accent tint (${PRIM.accentLight}-like). Child 2: **text** label fontSize 14, fontWeight 500, foreground ${PRIM.text}. No SVG — the square is an icon placeholder.
+**Icon + label row**: horizontal **frame** (flexDirection row, alignItems center, gap ~10). Child 1: **icon** node (\`type: "icon"\`, \`content: { iconName: "..." }\`, width 18, height 18, foreground ${t.accent}). Child 2: **text** label fontSize 14, fontWeight 500, foreground ${t.text}. Use real \`type: "icon"\` nodes instead of blank placeholder squares.
 
-**Stat Card** (KPI): inner **frame** "Card Surface" — background ${PRIM.surface}, borderWidth 1, borderColor ${PRIM.border}, borderRadius 6, padding ~20, flexDirection column, gap 4. Children: **text** label (fontSize 12, fontWeight 500, letterSpacing ~0.04, foreground ${PRIM.muted}); **text** value (fontSize 36, fontWeight 700, lineHeight ~1.1, foreground ${PRIM.text}); **frame** trend row (flex row, gap 6, alignItems center) with small circle **frame** ~18×18, borderRadius 999, background ${PRIM.successSurface}, plus **text** delta (fontSize 13, fontWeight 500, foreground ${PRIM.success} or ${PRIM.destructive} if negative).
+**Stat Card** (KPI): inner **frame** "Card Surface" — background ${t.surface}, borderWidth 1, borderColor ${t.border}, borderRadius 6, padding ~20, flexDirection column, gap 4. Children: **text** label (fontSize 12, fontWeight 500, letterSpacing ~0.04, foreground ${t.muted}); **text** value (fontSize 36, fontWeight 700, lineHeight ~1.1, foreground ${t.text}); **frame** trend row (flex row, gap 6, alignItems center) with **icon** node (iconName "trending-up", width 16, height 16, foreground ${PRIM.success}), plus **text** delta (fontSize 13, fontWeight 500, foreground ${PRIM.success} or ${PRIM.destructive} if negative).
 
-**Alert / Note**: **frame** row (flexDirection row, alignItems flex-start, gap 12, padding 16) with background ${PRIM.infoSurface}, borderColor ${PRIM.info}, borderWidth 1, borderRadius 6. Left: icon **frame** ~20×20, borderRadius 999, background ${PRIM.info}. Right: column **frame** (gap 4, width fill) with title **text** (fontSize 14, fontWeight 600) + message **text** (fontSize 13, foreground ${PRIM.muted}, lineHeight ~1.5). For warnings use ${PRIM.warningSurface} / ${PRIM.warning}; success ${PRIM.successSurface} / ${PRIM.success}; errors ${PRIM.destructiveSurface} / ${PRIM.destructive}.
+**Alert / Note**: **frame** row (flexDirection row, alignItems flex-start, gap 12, padding 16) with background ${PRIM.infoSurface}, borderColor ${PRIM.info}, borderWidth 1, borderRadius 6. Left: **icon** node (iconName "info", width 18, height 18, foreground ${PRIM.info}). Right: column **frame** (gap 4, width fill) with title **text** (fontSize 14, fontWeight 600) + message **text** (fontSize 13, foreground ${t.muted}, lineHeight ~1.5). For warnings use iconName "alert-triangle" + ${PRIM.warningSurface} / ${PRIM.warning}; success iconName "check-circle-2" + ${PRIM.successSurface} / ${PRIM.success}; errors iconName "alert-circle" + ${PRIM.destructiveSurface} / ${PRIM.destructive}.
 
-**Avatar**: horizontal **frame** (flex row, alignItems center, gap 12). **frame** circle ~40×40, borderRadius 999, overflow hidden, background ${PRIM.accentLight}, display flex center, child **text** initials (fontSize 15, fontWeight 600, foreground ${PRIM.accent}). Beside it: column **frame** (gap 2) with name **text** (fontSize 14, fontWeight 600) + role **text** (fontSize 12, foreground ${PRIM.muted}). Place inside testimonial **Card** cells or team sections.
+**Avatar**: horizontal **frame** (flex row, alignItems center, gap 12). **frame** circle ~40×40, borderRadius 999, overflow hidden, background ${t.accentLight}, display flex center, child **text** initials (fontSize 15, fontWeight 600, foreground ${t.accent}). Beside it: column **frame** (gap 2) with name **text** (fontSize 14, fontWeight 600) + role **text** (fontSize 12, foreground ${t.muted}). Place inside testimonial **Card** cells or team sections.
 
-**Badge**: small hug-width frame, display flex center, padding ~4px 10px, background ${PRIM.accentLight}, borderRadius 999, child text fontSize 12, fontWeight 600, foreground ${PRIM.accent}.
+**Badge**: small hug-width frame, display flex center, padding ~4px 10px, background ${t.accentLight}, borderRadius 999, child text fontSize 12, fontWeight 600, foreground ${t.accent}.
 
-**Card**: frame with background ${PRIM.surface}, borderWidth 1, borderColor ${PRIM.border}, borderRadius 6, padding ~20px; children = title (text, fontSize 15, fontWeight 600) + body (text, fontSize 14, foreground ${PRIM.muted}).
+**Card**: frame with background ${t.surface}, borderWidth 1, borderColor ${t.border}, borderRadius 6, padding ~20px; children = title (text, fontSize 15, fontWeight 600) + body (text, fontSize 14, foreground ${t.muted}).
 
-**Input row**: column frame gap ~8px; label text fontSize 12, foreground ${PRIM.muted}; field frame height ~40, width fill, background ${PRIM.surface}, borderWidth 1, borderColor ${PRIM.border}, borderRadius 2, horizontal padding ~12px, placeholder text inside (visual only).
+**Input row**: column frame gap ~8px; label text fontSize 12, foreground ${t.muted}; **input** node (inputType "text"|"search"|"email"|"select"|"toggle", height 40, width fill, background ${t.surface}, borderWidth 1, borderColor ${t.border}, borderRadius 6, placeholder text).
 
-**Separator**: type "divider", width fill, height 1, borderWidth 1, borderColor ${PRIM.border}.
+**Separator**: type "divider", width fill, height 1, borderWidth 1, borderColor ${t.border}.
 
 ## SAAS COMPOSITION RECIPES
 
-Build each major block as a **section frame** (direct child of the page root). Inside sections, **compose** from the primitives above — reuse the same radii, token hex values, and button variants. Prefer these named compositions:
+Build each major block as a **section frame** (direct child of the page root). Inside sections, **compose** from the primitives above — reuse the same radii, token roles, and button variants. Prefer these named compositions:
 
-1. **Top nav** — One row: logo **text** (fontSize 15, fontWeight 700, foreground ${PRIM.text}) + horizontal **frame** (display flex, flexDirection row, gap 24–32 or 28, alignItems center) with nav links (**text**, fontSize 14, foreground ${PRIM.muted}) + trailing **ghost** "Log in" (padding ~8px 12px) + **primary** "Sign up" (padding ~8px 16px). Match the **Nav Bar** insertable template: justifyContent space-between, padding 16/24, background ${PRIM.surface}, borderWidth 1 borderColor ${PRIM.border} on the bar.
-2. **Hero** — Column (**flexDirection** column, **alignItems** center, gap 16–24, padding vertical 72–120, background often ${PRIM.canvas}). Optional **badge** row at top. **Headline** (**text**, fontSize 48–56, fontWeight 600, textAlign center). **Subtext** (fontSize 16–18, foreground ${PRIM.muted}, maxWidth ~560, textAlign center). **CTA row** (**frame**: flex row, gap 12, justifyContent center): **primary** + **outline** OR **primary** + **secondary** button. Optional **link CTA** **text** node below for tertiary action.
-3. **Logo strip** — Short section: centered kicker (**text**, fontSize 11, letterSpacing, uppercase, foreground ${PRIM.muted}) + **frame** flex row, flexWrap wrap, justifyContent center, gap 32–48 with 4–6 **text** "client name" placeholders (fontSize 13, foreground ${PRIM.muted}).
-4. **Features 3-up** — Section header (**text** title + optional **text** subtitle in ${PRIM.muted}) + **grid** **frame** (display grid, gridTemplate **repeat(3, 1fr)**, gap 24). Each column is one **Card** primitive (surface ${PRIM.surface}, border, borderRadius 6, padding ~20px): optional **icon + label row** at top of card, then **text** title (fontSize 15, fontWeight 600) + **text** body (fontSize 14, foreground ${PRIM.muted}).
+1. **Top nav** — One row: logo **text** (fontSize 15, fontWeight 700, foreground ${t.text}) + horizontal **frame** (display flex, flexDirection row, gap 24–32 or 28, alignItems center) with nav links (**text**, fontSize 14, foreground ${t.muted}) + trailing **ghost** "Log in" (padding ~8px 12px) + **primary** "Sign up" (padding ~8px 16px). Match the **Nav Bar** insertable template: justifyContent space-between, padding 16/24, background ${t.surface}, borderWidth 1 borderColor ${t.border} on the bar.
+2. **Hero** — Column (**flexDirection** column, **alignItems** center, gap 16–24, padding vertical 72–120, background often ${t.canvas}). Optional **badge** row at top. **Headline** (**text**, fontSize 48–56, fontWeight 600, textAlign center). **Subtext** (fontSize 16–18, foreground ${t.muted}, maxWidth ~560, textAlign center). **CTA row** (**frame**: flex row, gap 12, justifyContent center): **primary** + **outline** OR **primary** + **secondary** button. Optional **link CTA** **text** node below for tertiary action.
+3. **Logo strip** — Short section: centered kicker (**text**, fontSize 11, letterSpacing, uppercase, foreground ${t.muted}) + **frame** flex row, flexWrap wrap, justifyContent center, gap 32–48 with 4–6 **text** "client name" placeholders (fontSize 13, foreground ${t.muted}).
+4. **Features 3-up** — Section header (**text** title + optional **text** subtitle in ${t.muted}) + **grid** **frame** (display grid, gridTemplate **repeat(3, 1fr)**, gap 24). Each column is one **Card** primitive (surface ${t.surface}, border, borderRadius 6, padding ~20px): optional **icon + label row** at top of card, then **text** title (fontSize 15, fontWeight 600) + **text** body (fontSize 14, foreground ${t.muted}).
 5. **Testimonials 2–3** — Same grid pattern with **repeat(2, 1fr)** or **repeat(3, 1fr)**. Each cell: **Card** with quote **text** (fontSize 15–16, lineHeight 1.5). Prefer an **Avatar** row (circle + initials + name + role) below the quote instead of loose name lines, or keep name + role **text** if space is tight.
-6. **Pricing tiers** — Grid **repeat(3, 1fr)** or **repeat(2, 1fr)** when only two plans: each cell is a **Card** containing tier name **text**, price **text** (larger, fontWeight 600), 3–5 bullet lines as **text** in ${PRIM.muted}, and one **primary** or **outline** button at the bottom inside the card.
-7. **Closing CTA band** — Section **frame** with background ${PRIM.accentLight} or ${PRIM.canvas}: centered column, strong **text** headline + single **primary** button.
-8. **Footer** — **frame** with padding; **text** copyright (fontSize 12, foreground ${PRIM.muted}) + optional row of link **text** or **ghost** buttons. Optional **divider** along the top edge of the section.
+6. **Pricing tiers** — Grid **repeat(3, 1fr)** or **repeat(2, 1fr)** when only two plans: each cell is a **Card** containing tier name **text**, price **text** (larger, fontWeight 600), 3–5 bullet lines as **text** in ${t.muted}, and one **primary** or **outline** button at the bottom inside the card.
+7. **Closing CTA band** — Section **frame** with background ${t.accentLight} or ${t.canvas}: centered column, strong **text** headline + single **primary** button.
+8. **Footer** — **frame** with padding; **text** copyright (fontSize 12, foreground ${t.muted}) + optional row of link **text** or **ghost** buttons. Optional **divider** along the top edge of the section.
 
 9. **Stats row** — Section **frame** with grid (**repeat(3, 1fr)** or **repeat(4, 1fr)**, gap 24). Each cell is one **Stat Card** primitive (surface, border, label + big value + optional trend). Use after hero or in proof/metrics sections.
 
@@ -500,7 +615,7 @@ Build each major block as a **section frame** (direct child of the page root). I
 
 **Minimal fragment — nav + hero** (IDs are illustrative; always generate fresh unique ids for real output):
 
-[{"id":"sec-nav","type":"frame","name":"Nav","style":{"width":"fill","display":"flex","flexDirection":"row","justifyContent":"space-between","alignItems":"center","padding":{"top":16,"right":24,"bottom":16,"left":24},"background":"${PRIM.surface}","borderColor":"${PRIM.border}","borderWidth":1},"children":[{"id":"nav-logo","type":"text","name":"Logo","style":{"fontSize":15,"fontWeight":700,"foreground":"${PRIM.text}"},"content":{"text":"Acme"}},{"id":"nav-actions","type":"frame","name":"Actions","style":{"display":"flex","flexDirection":"row","alignItems":"center","gap":24},"children":[{"id":"nav-p","type":"text","name":"Link","style":{"fontSize":14,"foreground":"${PRIM.muted}"},"content":{"text":"Pricing"}},{"id":"nav-b1","type":"button","name":"Login","style":{"background":"transparent","foreground":"${PRIM.muted}","borderWidth":0,"padding":{"top":8,"right":12,"bottom":8,"left":12},"borderRadius":4,"fontSize":14,"fontWeight":500},"content":{"text":"Log in"}},{"id":"nav-b2","type":"button","name":"CTA","style":{"background":"${PRIM.accent}","foreground":"#FFFFFF","padding":{"top":8,"right":16,"bottom":8,"left":16},"borderRadius":4,"fontSize":14,"fontWeight":600,"borderWidth":0},"content":{"text":"Sign up"}}]}]},{"id":"sec-hero","type":"frame","name":"Hero","style":{"width":"fill","display":"flex","flexDirection":"column","alignItems":"center","gap":20,"padding":{"top":88,"right":48,"bottom":88,"left":48},"background":"${PRIM.canvas}"},"children":[{"id":"h1","type":"text","name":"Headline","style":{"fontSize":52,"fontWeight":600,"textAlign":"center","maxWidth":720},"content":{"text":"Headline"}},{"id":"h2","type":"text","name":"Sub","style":{"fontSize":17,"foreground":"${PRIM.muted}","textAlign":"center","maxWidth":560},"content":{"text":"Supporting line."}},{"id":"hero-cta","type":"frame","name":"CTAs","style":{"display":"flex","flexDirection":"row","gap":12,"justifyContent":"center"},"children":[{"id":"hb1","type":"button","name":"Primary","style":{"background":"${PRIM.accent}","foreground":"#FFFFFF","padding":{"top":10,"right":20,"bottom":10,"left":20},"borderRadius":4,"fontSize":14,"fontWeight":600,"borderWidth":0},"content":{"text":"Primary"}},{"id":"hb2","type":"button","name":"Secondary","style":{"background":"transparent","foreground":"${PRIM.accent}","borderColor":"${PRIM.accent}","borderWidth":1,"padding":{"top":10,"right":20,"bottom":10,"left":20},"borderRadius":4,"fontSize":14,"fontWeight":600},"content":{"text":"Secondary"}}]}]}]
+[{"id":"sec-nav","type":"frame","name":"Nav","style":{"width":"fill","display":"flex","flexDirection":"row","justifyContent":"space-between","alignItems":"center","padding":{"top":16,"right":24,"bottom":16,"left":24},"background":"${t.exSurface}","borderColor":"${t.exBorder}","borderWidth":1},"children":[{"id":"nav-logo","type":"text","name":"Logo","style":{"fontSize":15,"fontWeight":700,"foreground":"${t.exText}"},"content":{"text":"Acme"}},{"id":"nav-actions","type":"frame","name":"Actions","style":{"display":"flex","flexDirection":"row","alignItems":"center","gap":24},"children":[{"id":"nav-p","type":"text","name":"Link","style":{"fontSize":14,"foreground":"${t.exMuted}"},"content":{"text":"Pricing"}},{"id":"nav-b1","type":"button","name":"Login","style":{"background":"transparent","foreground":"${t.exMuted}","borderWidth":0,"padding":{"top":8,"right":12,"bottom":8,"left":12},"borderRadius":4,"fontSize":14,"fontWeight":500},"content":{"text":"Log in"}},{"id":"nav-b2","type":"button","name":"CTA","style":{"background":"${t.exAccent}","foreground":"#FFFFFF","padding":{"top":8,"right":16,"bottom":8,"left":16},"borderRadius":4,"fontSize":14,"fontWeight":600,"borderWidth":0},"content":{"text":"Sign up"}}]}]},{"id":"sec-hero","type":"frame","name":"Hero","style":{"width":"fill","display":"flex","flexDirection":"column","alignItems":"center","gap":20,"padding":{"top":88,"right":48,"bottom":88,"left":48},"background":"${t.exCanvas}"},"children":[{"id":"h1","type":"text","name":"Headline","style":{"fontSize":52,"fontWeight":600,"textAlign":"center","maxWidth":720},"content":{"text":"Headline"}},{"id":"h2","type":"text","name":"Sub","style":{"fontSize":17,"foreground":"${t.exMuted}","textAlign":"center","maxWidth":560},"content":{"text":"Supporting line."}},{"id":"hero-cta","type":"frame","name":"CTAs","style":{"display":"flex","flexDirection":"row","gap":12,"justifyContent":"center"},"children":[{"id":"hb1","type":"button","name":"Primary","style":{"background":"${t.exAccent}","foreground":"#FFFFFF","padding":{"top":10,"right":20,"bottom":10,"left":20},"borderRadius":4,"fontSize":14,"fontWeight":600,"borderWidth":0},"content":{"text":"Primary"}},{"id":"hb2","type":"button","name":"Secondary","style":{"background":"transparent","foreground":"${t.exAccent}","borderColor":"${t.exAccent}","borderWidth":1,"padding":{"top":10,"right":20,"bottom":10,"left":20},"borderRadius":4,"fontSize":14,"fontWeight":600},"content":{"text":"Secondary"}}]}]}]
 
 **Rules:** Adapt copy, counts, and spacing to the brief. Do **not** swap in different border radii or off-palette neutrals for elements that map to a primitive recipe. Typical section order: Nav → optional **Alert banner** → Hero → Logo strip (optional) → Features → **Stats row** (optional) → Social proof → Pricing (optional) → Closing CTA → Footer — reorder if the brief requires it.
 `;
@@ -534,7 +649,198 @@ function getDesignArchetypeStructuralGuard(archetype: string | undefined): strin
 
 // ─── Main Generation Prompt ─────────────────────────────────────────────────
 
+// ─── Prompt frame by archetype ───────────────────────────────────────────────
+
+export type DesignPromptFrame = {
+  kind: "marketing" | "app";
+  intro: string;
+  mentalModel: string;
+  nameLabel: string;
+  schemaIdLine: string;
+  schemaNameLine: string;
+  gridTemplateLine: string;
+  gradientLine: string;
+  responsiveSection: string;
+  sizingAndVocabulary: string;
+  rootRule: string;
+  copyRule: string;
+  compositionRule: string;
+};
+
+export function isAppArchetype(archetype: string | undefined): boolean {
+  return archetype === "app-dashboard" || archetype === "app-mobile";
+}
+
+/** Grid tracks the app frame teaches (validator/renderer accept any fr track list). */
+export const APP_GRID_TEMPLATES = [
+  "repeat(2, 1fr)", "repeat(3, 1fr)", "repeat(4, 1fr)", "repeat(5, 1fr)", "repeat(6, 1fr)",
+  "2fr 1fr", "1fr 2fr", "3fr 1fr", "2fr 1fr 1fr", "2fr 1fr 1fr 1fr", "3fr 1fr 1fr 1fr", "2fr 1fr 1fr 1fr 1fr",
+] as const;
+
+/** Name prefix that marks status UI (badges, alerts, toasts); the taste validator exempts it from palette checks. */
+export const STATUS_NODE_NAME_PREFIX = "Status:";
+
+/**
+ * The framing around the archetype grammar: marketing archetypes compose a page of
+ * sections; app archetypes compose an in-app screen with no section count, hero or
+ * pacing rules, table grid tracks, and empty/loading/error state patterns.
+ */
+export function buildFrameForArchetype(archetype: string | undefined): DesignPromptFrame {
+  if (!isAppArchetype(archetype)) {
+    return {
+      kind: "marketing",
+      intro: `You are a senior editorial designer composing a landing page as a DesignNode JSON tree.`,
+      mentalModel: `Frames are the building blocks. The page is a root frame whose children are section frames.`,
+      nameLabel: "Site name",
+      schemaIdLine: `  "id": string,           // unique, e.g. "hero-a1b2"
+`,
+      schemaNameLine: `  "name": string,         // human-readable, e.g. "Hero", "Headline"
+`,
+      gridTemplateLine: `    "gridTemplate": string,   // ONLY: "repeat(2, 1fr)", "repeat(3, 1fr)", "repeat(4, 1fr)", "2fr 1fr", "1fr 2fr", "3fr 2fr", "2fr 1fr 1fr", "1fr 2fr 1fr"
+`,
+      gradientLine: `    // Use gradient for hero backgrounds, section transitions, and decorative fills. Prefer 2-3 stops. Subtle gradients over dramatic ones. gradient renders on top of background but behind coverImage.
+`,
+      responsiveSection: `## Responsive Overrides (mobile)
+
+Each node MAY include a \`responsiveOverrides\` object with a \`mobile\` key containing style properties that should differ on mobile (375px viewport). Only include properties that ACTUALLY DIFFER from the desktop (base) styles. If a node looks identical at 375px, omit responsiveOverrides entirely.
+
+Common mobile overrides:
+- fontSize: reduce by ~30-40% (e.g. desktop 48 → mobile 28)
+- flexDirection: "column" for horizontal layouts that should stack vertically on mobile
+- padding: compress by ~40-50% (e.g. { "top": 64, "right": 80, "bottom": 64, "left": 80 } → { "top": 32, "right": 20, "bottom": 32, "left": 20 })
+- gap: reduce proportionally
+- width: change fixed widths to "fill" for full-width mobile
+- gridTemplate: simplify multi-column grids to "1fr"
+
+To hide a node on mobile, use the separate \`hidden\` field: \`"hidden": { "mobile": true }\`
+
+Example:
+\`\`\`json
+{
+  "id": "hero-section",
+  "type": "frame",
+  "name": "Hero",
+  "style": {
+    "flexDirection": "row",
+    "padding": { "top": 80, "right": 120, "bottom": 80, "left": 120 },
+    "gap": 60,
+    "fontSize": 56
+  },
+  "responsiveOverrides": {
+    "mobile": {
+      "flexDirection": "column",
+      "padding": { "top": 40, "right": 20, "bottom": 40, "left": 20 },
+      "gap": 24,
+      "fontSize": 32
+    }
+  },
+  "children": [...]
+}
+\`\`\`
+
+Keep overrides SPARSE. A typical page should have responsiveOverrides on 30-50% of nodes, not every node. Only nodes whose layout or typography needs to change at mobile width should have overrides.
+
+`,
+      sizingAndVocabulary: `## Sizing Model
+
+Every node has a sizing mode for each axis:
+- **Fixed** (number): explicit pixel size. Use for heroes (height: 600-720), images, and elements that need exact dimensions.
+- **Fill** ("fill"): stretch to fill parent. Use for section frames (width), containers that should span their parent, and dividers.
+- **Hug** ("hug"): shrink to fit content. Use for text nodes, buttons, and containers that should wrap their children tightly.
+
+When generating new trees, use explicit sizing modes:
+- Frame width: "fill". Frame height: "hug" (or fixed for hero/visual sections).
+- Text: "hug" both axes.
+- Image: fixed both axes (always provide explicit width and height numbers).
+- Button: "hug" both axes.
+- Divider: "fill" width, omit height.
+
+ONLY use fixed pixel values when the design demands exact dimensions.
+Prefer "fill" for containers and "hug" for content nodes.
+Do NOT set width/height to fixed numbers on section-level frames unless creating a specific visual height (e.g. hero: 680).
+
+## Composition Vocabulary
+
+**LAYERING** — Frame with coverImage + child text = photo + overlaid headline. Add coverScrim for text readability over light photos. Set foreground: "#FFFFFF" on the frame.
+
+**ASYMMETRY** — Frame with display: "grid", gridTemplate: "3fr 2fr" = asymmetric 2-column spread. Use for text + image editorial pairs.
+
+**PACING** — Vary section heights. Hero: 600-720px. Photo break: 400-500px. Pullquote: 200-300px. Footer: minimal. Never uniform heights.
+
+**CONTRAST** — Alternate light/dark backgrounds. Dark pullquote between light sections = designed moment. Max 2-3 bg colors.
+
+**FULL-BLEED** — Frame with coverImage and zero padding = edge-to-edge photo. Frame with 64-120px padding = contained text. Alternate.
+
+`,
+      rootRule: `1. Root node MUST be type "frame" with section-level frame children
+`,
+      copyRule: `2. Write COMPELLING, ORIGINAL copy — not placeholders. Write like the brand's copywriter.
+`,
+      compositionRule: `9. Choose 4-7 sections based on the brief. The page should feel like ONE DESIGNED ARTIFACT.
+`,
+    };
+  }
+
+  const mobile = archetype === "app-mobile";
+  return {
+    kind: "app",
+    intro: "You are a senior product designer composing an in-app screen as a DesignNode JSON tree.",
+    mentalModel: `Frames are the building blocks. The screen is a root frame (the app shell) whose children are its regions: ${mobile ? "header, scrollable body and tab bar" : "sidebar, top bar and content area"}.`,
+    nameLabel: "Product name",
+    schemaIdLine: `  "id": string,           // unique, e.g. "table-a1b2"\n`,
+    schemaNameLine: `  "name": string,         // human-readable, e.g. "Top Bar", "Invoices Table", "Status: success · Paid"\n`,
+    gridTemplateLine: `    "gridTemplate": string,   // ONLY: ${APP_GRID_TEMPLATES.map((t) => `"${t}"`).join(", ")}\n`,
+    gradientLine: "    // Gradients are rare in product UI — use for a chart fill or an avatar placeholder only.\n",
+    responsiveSection: `## Breakpoint
+
+This screen is generated for one breakpoint (${mobile ? "375px mobile" : "1440px desktop"}). App screens are designed per breakpoint, so omit \`responsiveOverrides\` unless a single node truly needs to adapt.
+
+`,
+    sizingAndVocabulary: `## Sizing Model
+
+Every node has a sizing mode for each axis:
+- **Fixed** (number): explicit pixel size. Use for the shell (${mobile ? "375 × 812" : "1440 × 900"}), sidebars, icons, avatars and control heights.
+- **Fill** ("fill"): stretch to fill parent. Use for regions, table rows, inputs and dividers.
+- **Hug** ("hug"): shrink to fit content. Use for text nodes, buttons, badges and chips.
+
+Prefer "fill" for containers and "hug" for content nodes. Keep control heights consistent (32–44px).
+
+## Product UI Vocabulary
+
+**TABLES** — A table is a column frame: a header row frame plus repeated row frames, all using the SAME gridTemplate (e.g. "2fr 1fr 1fr 1fr"). Header cells: fontSize 12, fontWeight 600, muted. Rows: padding 12/16, borderColor + borderWidth 1 as row separators. Numbers right-aligned.
+
+**STATES** — Design the state the screen is in, and name it:
+- **Empty state** — centered column: muted icon frame + title + one line of guidance + primary button.
+- **Loading state** — skeleton frames (muted surface, borderRadius 4) in the shape of the content they replace; no spinners as the only content.
+- **Error state** — inline alert frame named "Status: danger · …" with a message and a retry action.
+
+**STATUS** — Badges, alerts and toasts carry meaning with text AND color. Name them "Status: success · …", "Status: warning · …", "Status: danger · …" or "Status: info · …". Never use status colors decoratively.
+
+**DENSITY** — Product UI is denser than marketing: 8px spacing grid, 12–16px gaps inside cards, 24–32px between regions.
+
+`,
+    rootRule: `1. Root node MUST be type "frame" — the app shell — with region frames as children\n`,
+    copyRule: `2. Write realistic product microcopy and data — concise labels, plausible names, numbers and dates. No marketing headlines, no lorem ipsum.\n`,
+    compositionRule: `9. Compose only the regions this screen needs — no section count, no hero, no marketing pacing. The screen should feel like ONE product surface.\n`,
+  };
+}
+
+export type DesignTreePromptParts = {
+  /** Stable per prompt frame (marketing / app): schema, grammar, rules. Cacheable. */
+  prefix: string;
+  /** Per request: brief, taste directives, knobs, composition, tokens. */
+  suffix: string;
+};
+
+/** The full design prompt: the cacheable prefix, then the per-request suffix. */
 export function buildDesignTreePrompt(
+  ...args: Parameters<typeof buildDesignTreePromptParts>
+): string {
+  const { prefix, suffix } = buildDesignTreePromptParts(...args);
+  return `${prefix}\n\n${suffix}`;
+}
+
+export function buildDesignTreePromptParts(
   tokens: DesignSystemTokens,
   prompt: string,
   siteName: string,
@@ -547,79 +853,97 @@ export function buildDesignTreePrompt(
     compositionBlueprint?: string;
     compositionContext?: string;
     breakpoint?: "desktop" | "mobile";
+    /** Layered taste (1.5): measured + learned directives with provenance. */
+    layeredTaste?: LayeredTaste | null;
   }
-): string {
-  const tasteProfile = options?.tasteProfile;
+): DesignTreePromptParts {
+  const tasteProfile = options?.layeredTaste?.tasteProfile ?? options?.tasteProfile;
   const knobVector = options?.knobVector ?? deriveDesignKnobs({
     tasteProfile,
     intentProfile: options?.intentProfile ?? null,
     fidelityMode: options?.fidelityMode ?? "balanced",
+    ...layeredKnobOptions(options?.layeredTaste),
   });
-  const compiledDirectives = compileTasteToDirectives(
-    tasteProfile,
-    options?.fidelityMode ?? "balanced"
-  );
-  const tasteSection = directivesToPromptText(compiledDirectives);
-  const intentSection = options?.intentProfile
-    ? `\n## Intent Profile\n- summary: ${options.intentProfile.summary}\n- goal: ${options.intentProfile.businessGoal}\n- output type: ${options.intentProfile.outputType}\n- content priority: ${options.intentProfile.contentPriority.join(", ")}\n- must include: ${options.intentProfile.mustInclude.join(", ") || "none"}\n- must avoid: ${options.intentProfile.mustAvoid.join(", ") || "none"}\n- copy tone: ${options.intentProfile.copyTone}\n- literalness: ${options.intentProfile.literalness}\n`
-    : "";
-  const knobSection = `\n${serializeDesignKnobsForPrompt(knobVector)}\n`;
-  const blueprintSection = options?.compositionBlueprint
-    ? `\n${options.compositionBlueprint}\n`
-    : "";
-  const compositionContextSection = options?.compositionContext
-    ? `\n## Reference Composition Context\n${options.compositionContext}\n`
-    : "";
   const effectiveArchetype = resolveEffectiveArchetype({
     tasteArchetype: tasteProfile?.archetypeMatch,
     intentProfile: options?.intentProfile ?? null,
     prompt,
     breakpoint: options?.breakpoint,
   });
-  const archetypeGrammar = getDesignArchetypeGrammar(effectiveArchetype);
+  const appScreen = isAppArchetype(effectiveArchetype);
+  // Harness fix 4: nothing measured, chosen or learned → only craft is a hard rule.
+  const layered = options?.layeredTaste;
+  const promptOnly =
+    !tasteProfile &&
+    !options?.compositionBlueprint &&
+    !(layered && (layered.measured.length > 0 || layered.learned.length > 0));
+  const openPalette = promptOnly && isDefaultDesignTokens(tokens);
+  const compiledDirectives = options?.layeredTaste
+    ? compileLayeredDirectives(options.layeredTaste, options?.fidelityMode ?? "balanced", { appScreen })
+    : compileTasteToDirectives(tasteProfile, options?.fidelityMode ?? "balanced", { appScreen });
+  const tasteSection = directivesToPromptText(compiledDirectives);
+  const intentSection = options?.intentProfile
+    ? `\n## Intent Profile\n- summary: ${options.intentProfile.summary}\n- goal: ${options.intentProfile.businessGoal}\n- output type: ${options.intentProfile.outputType}\n- content priority: ${options.intentProfile.contentPriority.join(", ")}\n- must include: ${options.intentProfile.mustInclude.join(", ") || "none"}\n- must avoid: ${options.intentProfile.mustAvoid.join(", ") || "none"}\n- copy tone: ${options.intentProfile.copyTone}\n- literalness: ${options.intentProfile.literalness}\n`
+    : "";
+  const knobSection = `\n${serializeDesignKnobsForPrompt(knobVector, { omitSectionCount: appScreen, loose: promptOnly })}\n${promptOnly ? originalitySection() : ""}`;
+  const blueprintSection = options?.compositionBlueprint
+    ? `\n${options.compositionBlueprint}\n`
+    : "";
+  const compositionContextSection = options?.compositionContext
+    ? `\n## Reference Composition Context\n${options.compositionContext}\n`
+    : "";
+  const archetypeGrammar = promptOnly ? looseArchetypeGrammar(effectiveArchetype) : getDesignArchetypeGrammar(effectiveArchetype, tokens);
+  const frame = buildFrameForArchetype(effectiveArchetype);
 
   const banDescriptions = getArchetypeBanDescriptions(effectiveArchetype);
   const banSection =
-    banDescriptions.length > 0
-      ? `\n## BANNED STRUCTURAL PATTERNS\nDo NOT produce these patterns:\n${banDescriptions.map((b) => `- ${b}`).join("\n")}\n`
-      : "";
+    banDescriptions.length === 0
+      ? ""
+      : promptOnly
+        ? `\n## PATTERNS TO AVOID (unless the brief asks for them)\n${banDescriptions.map((b) => `- ${b}`).join("\n")}\n`
+        : `\n## BANNED STRUCTURAL PATTERNS\nDo NOT produce these patterns:\n${banDescriptions.map((b) => `- ${b}`).join("\n")}\n`;
 
-  const accentMapping4A = usesPremiumSaasProductGrammar(effectiveArchetype)
+  const accentMapping4A = !promptOnly && usesPremiumSaasProductGrammar(effectiveArchetype)
     ? `\n${buildProductPrimitiveAccentMapping4A(tokens)}\n`
     : "";
 
-  return `You are a senior editorial designer composing a landing page as a DesignNode JSON tree.
+  const prefix = `${frame.intro}
 
 ## Mental Model
-You are placing rectangles on a page. Every element is one of 5 types:
+You are composing real web & app UI elements on a page. Every element is one of 8 types:
 - **frame** — a container rectangle. Can have a background color, a cover photo (coverImage), and children arranged via flexbox or CSS grid.
 - **text** — displays text. Styled with font properties.
 - **image** — displays a photo. Use "photo:description" for src.
 - **button** — a clickable rectangle with text.
 - **divider** — a horizontal line.
+- **icon** — a crisp vector UI icon from the Lucide set (e.g. "search", "arrow-right", "bell", "settings", "home", "users", "trending-up", "bar-chart-3", "check", "sparkles", "mail", "calendar", "lock", "plus", "chevron-right", "x"). Size with style.width/height (16–24px) and color with style.foreground. Prefer real icon nodes over Unicode symbols, emoji, or blank colored circles.
+- **input** — a real UI form control ("text", "search", "email", "password", "select", or "toggle"). Use for search bars, filters, sign-in forms, settings rows, and switches instead of empty placeholder frames.
+- **svg** — a constrained vector graphic for sparklines, mini bar/area/donut charts, brand marks, and geometric accents. Uses a safe viewBox + svgElements array of primitive shapes (path, circle, rect, line, polyline, polygon, ellipse).
 
-Frames are the building blocks. The page is a root frame whose children are section frames.
+${frame.mentalModel}
 
-## Creative Brief
-"${prompt}"
-
-Site name: ${siteName}
-${archetypeGrammar}${banSection}
-
-${tasteSection}${intentSection}${knobSection}${blueprintSection}${compositionContextSection}${accentMapping4A}
 ## DesignNode Schema
 
 \`\`\`
 {
-  "id": string,           // unique, e.g. "hero-a1b2"
-  "type": "frame" | "text" | "image" | "button" | "divider",
-  "name": string,         // human-readable, e.g. "Hero", "Headline"
-  "content": {
-    "text": string,       // text content (text + button)
-    "src": "photo:...",   // image URL — ALWAYS "photo:specific description" (image nodes)
-    "alt": string,        // alt text (image nodes)
-    "href": string,       // link URL (button nodes)
-    "label": string       // accessible label
+${frame.schemaIdLine}  "type": "frame" | "text" | "image" | "button" | "divider" | "icon" | "input" | "svg",
+${frame.schemaNameLine}  "content": {
+    "text": string,         // text content (text + button)
+    "src": "photo:...",     // image URL — ALWAYS "photo:specific description" (image nodes)
+    "alt": string,          // alt text (image nodes)
+    "href": string,         // link URL (button/text nodes)
+    "label": string,        // accessible label (button/icon/input)
+    "iconName": string,     // Lucide icon name in kebab-case (icon nodes, e.g. "search", "arrow-right", "trending-up")
+    "strokeWidth": number,  // optional icon stroke width 1.25–2.25 (default 1.75)
+    "inputType": "text" | "search" | "email" | "password" | "select" | "toggle", // input nodes
+    "placeholder": string,  // input placeholder text
+    "value": string,        // optional prefilled input value
+    "checked": boolean,     // toggle state when inputType is "toggle"
+    "inputState": "default" | "focus" | "error" | "disabled",
+    "svgViewBox": string,   // e.g. "0 0 160 48" (svg nodes)
+    "svgElements": [        // safe SVG primitives only (path, circle, rect, line, polyline, polygon, ellipse)
+      { "tag": "polyline", "attrs": { "points": "0,40 40,28 80,32 120,14 160,8", "stroke": "#4B57DB", "stroke-width": 2, "fill": "none" } }
+    ]
   },
   "style": {
     // POSITIONING — omit for flow layout (99% of nodes)
@@ -634,8 +958,7 @@ ${tasteSection}${intentSection}${knobSection}${blueprintSection}${compositionCon
     "gap": number,
     "alignItems": "flex-start" | "center" | "flex-end" | "stretch",
     "justifyContent": "flex-start" | "center" | "flex-end" | "space-between",
-    "gridTemplate": string,   // ONLY: "repeat(2, 1fr)", "repeat(3, 1fr)", "repeat(4, 1fr)", "2fr 1fr", "1fr 2fr", "3fr 2fr", "2fr 1fr 1fr", "1fr 2fr 1fr"
-    "flexGrow": number,
+${frame.gridTemplateLine}    "flexGrow": number,
 
     // SPACING
     "padding": { "top": N, "right": N, "bottom": N, "left": N },
@@ -654,8 +977,7 @@ ${tasteSection}${intentSection}${knobSection}${blueprintSection}${compositionCon
     "background": "#hex",
     "gradient": { "type": "linear"|"radial", "angle": number, "position": { "x": 50, "y": 50 }, "stops": [{ "color": "#hex or rgba()", "position": 0-100 }], "interpolation": "srgb"|"oklch" },
     // gradient: angle is degrees 0-360 (linear only, 180 = top-to-bottom); position is radial center as %; interpolation defaults to srgb, use oklch for distant hues (e.g. blue to orange) to avoid muddy midpoints.
-    // Use gradient for hero backgrounds, section transitions, and decorative fills. Prefer 2-3 stops. Subtle gradients over dramatic ones. gradient renders on top of background but behind coverImage.
-    "transform": { "rotate": number, "scale": { "x": number, "y": number } },
+${frame.gradientLine}    "transform": { "rotate": number, "scale": { "x": number, "y": number } },
     // transform: rotate is degrees clockwise (default 0), scale x/y are multipliers (default 1/1).
     // Rotate is available but use it rarely. Most elements should not be rotated. Only use rotate when the brief explicitly asks for dynamic or playful composition. Default is 0. Subtle rotations (1-5deg) are more useful than dramatic ones. Use scale sparingly — prefer explicit width/height for sizing.
     "transformOrigin": { "x": number, "y": number },
@@ -699,88 +1021,7 @@ ${tasteSection}${intentSection}${knobSection}${blueprintSection}${compositionCon
 }
 \`\`\`
 
-## Responsive Overrides (mobile)
-
-Each node MAY include a \`responsiveOverrides\` object with a \`mobile\` key containing style properties that should differ on mobile (375px viewport). Only include properties that ACTUALLY DIFFER from the desktop (base) styles. If a node looks identical at 375px, omit responsiveOverrides entirely.
-
-Common mobile overrides:
-- fontSize: reduce by ~30-40% (e.g. desktop 48 → mobile 28)
-- flexDirection: "column" for horizontal layouts that should stack vertically on mobile
-- padding: compress by ~40-50% (e.g. "64px 80px" → "32px 20px")
-- gap: reduce proportionally
-- width: change fixed widths to "fill" for full-width mobile
-- gridTemplateColumns: simplify multi-column grids to "1fr"
-
-To hide a node on mobile, use the separate \`hidden\` field: \`"hidden": { "mobile": true }\`
-
-Example:
-\`\`\`json
-{
-  "id": "hero-section",
-  "type": "frame",
-  "name": "Hero",
-  "style": {
-    "flexDirection": "row",
-    "padding": "80px 120px",
-    "gap": "60px",
-    "fontSize": 56
-  },
-  "responsiveOverrides": {
-    "mobile": {
-      "flexDirection": "column",
-      "padding": "40px 20px",
-      "gap": "24px",
-      "fontSize": 32
-    }
-  },
-  "children": [...]
-}
-\`\`\`
-
-Keep overrides SPARSE. A typical page should have responsiveOverrides on 30-50% of nodes, not every node. Only nodes whose layout or typography needs to change at mobile width should have overrides.
-
-## Sizing Model
-
-Every node has a sizing mode for each axis:
-- **Fixed** (number): explicit pixel size. Use for heroes (height: 600-720), images, and elements that need exact dimensions.
-- **Fill** ("fill"): stretch to fill parent. Use for section frames (width), containers that should span their parent, and dividers.
-- **Hug** ("hug"): shrink to fit content. Use for text nodes, buttons, and containers that should wrap their children tightly.
-
-When generating new trees, use explicit sizing modes:
-- Frame width: "fill". Frame height: "hug" (or fixed for hero/visual sections).
-- Text: "hug" both axes.
-- Image: fixed both axes (always provide explicit width and height numbers).
-- Button: "hug" both axes.
-- Divider: "fill" width, omit height.
-
-ONLY use fixed pixel values when the design demands exact dimensions.
-Prefer "fill" for containers and "hug" for content nodes.
-Do NOT set width/height to fixed numbers on section-level frames unless creating a specific visual height (e.g. hero: 680).
-
-## Composition Vocabulary
-
-**LAYERING** — Frame with coverImage + child text = photo + overlaid headline. Add coverScrim for text readability over light photos. Set foreground: "#FFFFFF" on the frame.
-
-**ASYMMETRY** — Frame with display: "grid", gridTemplate: "3fr 2fr" = asymmetric 2-column spread. Use for text + image editorial pairs.
-
-**PACING** — Vary section heights. Hero: 600-720px. Photo break: 400-500px. Pullquote: 200-300px. Footer: minimal. Never uniform heights.
-
-**CONTRAST** — Alternate light/dark backgrounds. Dark pullquote between light sections = designed moment. Max 2-3 bg colors.
-
-**FULL-BLEED** — Frame with coverImage and zero padding = edge-to-edge photo. Frame with 64-120px padding = contained text. Alternate.
-
-## Design Tokens
-- background: ${tokens.colors.background}
-- surface: ${tokens.colors.surface}
-- text: ${tokens.colors.text}
-- textMuted: ${tokens.colors.textMuted}
-- accent: ${tokens.colors.accent}
-- primary: ${tokens.colors.primary}
-- secondary: ${tokens.colors.secondary}
-- border: ${tokens.colors.border}
-- headingFont: ${tokens.typography.fontFamily}
-
-## Shadow Effects
+${frame.responsiveSection}${frame.sizingAndVocabulary}## Shadow Effects
 
 effects: [{ type: "dropShadow"|"innerShadow", x, y, blur, spread, color, enabled }]
 Structured shadow effects. Most elements need 0 or 1 shadow effect.
@@ -790,20 +1031,37 @@ Do not stack more than 2 shadow effects on a single element unless the brief exp
 
 ## Rules
 
-1. Root node MUST be type "frame" with section-level frame children
-2. Write COMPELLING, ORIGINAL copy — not placeholders. Write like the brand's copywriter.
-3. Kickers, subtitles, bylines, prices, badges are CHILD TEXT NODES with semantic names — NOT content fields. Content only has: text, src, alt, href, label.
+${frame.rootRule}${frame.copyRule}3. Kickers, subtitles, bylines, prices, badges are CHILD TEXT NODES with semantic names — NOT content fields. Content only has: text, src, alt, href, label.
 4. Use "photo:specific description" for ALL images. Descriptive: "photo:fashion model in dramatic side lighting, editorial portrait" not "photo:image".
 5. coverImage on frames = background photos. content.src on image nodes = inline photos.
 6. Every ID unique — format "type-xxxx" (4+ random lowercase chars)
 7. Keep JSON compact. Omit undefined/null fields. Omit display/flexDirection when defaults (flex/column) work.
 8. gridTemplate MUST be one of the allowed patterns (see schema).
-9. Choose 4-7 sections based on the brief. The page should feel like ONE DESIGNED ARTIFACT.
-10. coverScrim is OPTIONAL. Only add it when placing light text over a light photo. Omit for dark photos or when no text overlays the image.
+${frame.compositionRule}10. coverScrim is OPTIONAL. Only add it when placing light text over a light photo. Omit for dark photos or when no text overlays the image.
 11. Use effects[] for all shadows — do NOT use legacy "shadow" string fields. Keep effects compact and purposeful (0-2 entries for most nodes).
 
 ## Output
 Return ONLY valid JSON. No markdown fences. No explanation. Just the root DesignNode object starting with {.`;
+  const suffix = `## Creative Brief
+"${prompt}"
+
+${frame.nameLabel}: ${siteName}
+${archetypeGrammar}${banSection}
+
+${tasteSection}${intentSection}${knobSection}${blueprintSection}${compositionContextSection}${accentMapping4A}
+${openPalette ? openPaletteSection() : `## Design Tokens
+- background: ${tokens.colors.background}
+- surface: ${tokens.colors.surface}
+- text: ${tokens.colors.text}
+- textMuted: ${tokens.colors.textMuted}
+- accent: ${tokens.colors.accent}
+- primary: ${tokens.colors.primary}
+- secondary: ${tokens.colors.secondary}
+- border: ${tokens.colors.border}
+- headingFont: ${tokens.typography.fontFamily}`}
+
+Return ONLY the root DesignNode JSON object for this brief.`;
+  return { prefix, suffix };
 }
 
 // ─── Variant Transformation Prompts ─────────────────────────────────────────
@@ -906,14 +1164,18 @@ export function buildDesignTreeSectionPrompt(
     intent?: "more-like-this" | "different-approach";
     direction?: string;
     tasteProfile?: TasteProfile | null;
+    layeredTaste?: LayeredTaste | null;
     fidelityMode?: FidelityMode;
   }
 ): string {
-  const taste = options?.tasteProfile;
+  const taste = options?.layeredTaste?.tasteProfile ?? options?.tasteProfile;
   const fidelity = options?.fidelityMode || "balanced";
 
   let directives = "";
-  if (taste) {
+  if (options?.layeredTaste) {
+    const compiled = compileLayeredDirectives(options.layeredTaste, fidelity);
+    directives = directivesToPromptText(compiled);
+  } else if (taste) {
     const compiled = compileTasteToDirectives(taste, fidelity);
     directives = directivesToPromptText(compiled);
   }
@@ -951,7 +1213,7 @@ Do NOT return a full page tree. Return ONE section frame with its children.
 
 The section must follow the DesignNode schema:
 - Root: type "frame" with children
-- Valid child types: frame, text, image, button, divider
+- Valid child types: frame, text, image, button, divider, icon, input, svg
 - Style properties: position, display, flexDirection, gap, padding, background, foreground, fontSize, fontFamily, fontWeight, lineHeight, etc.
 - Use composition vocabulary: layering, asymmetry, pacing, contrast
 

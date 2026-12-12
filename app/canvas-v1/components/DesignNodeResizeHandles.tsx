@@ -17,9 +17,10 @@
  */
 
 import * as React from "react";
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { DesignNode, DesignNodeStyle } from "@/lib/canvas/design-node";
 import { CANVAS_SEL_HANDLE_HOVER, CANVAS_SEL_HANDLE_STROKE } from "@/app/canvas-v1/canvas-selection-tokens";
+import { DimensionPill } from "./DimensionPill";
 
 // ── Handle Types ─────────────────────────────────────────────────────
 
@@ -35,41 +36,23 @@ type HandlePosition =
 
 // ── Constants ────────────────────────────────────────────────────────
 
-const HANDLE_SIZE = 8;
-const TEXT_HANDLE_SIZE = 5;
-const HIT_TARGET_SIZE = 18;
-const HALF = HANDLE_SIZE / 2;
+const CORNER_SIZE = 7;
+const CORNER_HIT_SIZE = 16;
+const EDGE_HIT_THICKNESS = 8;
+const TEXT_HANDLE_WIDTH = 5;
+const TEXT_HIT_SIZE = 16;
 const MIN_SIZE = 20;
 
 /** Positions for text — width-focused, no corner handles (Framer-like). */
 const TEXT_HANDLE_POSITIONS = new Set<HandlePosition>(["left", "right"]);
 
-function getHandlePositionStyle(
-  position: HandlePosition,
-  w: number,
-  h: number,
-  half: number,
-): React.CSSProperties {
-  switch (position) {
-    case "top-left":
-      return { top: -half, left: -half };
-    case "top":
-      return { top: -half, left: w / 2 - half };
-    case "top-right":
-      return { top: -half, left: w - half };
-    case "right":
-      return { top: h / 2 - half, left: w - half };
-    case "bottom-right":
-      return { top: h - half, left: w - half };
-    case "bottom":
-      return { top: h - half, left: w / 2 - half };
-    case "bottom-left":
-      return { top: h - half, left: -half };
-    case "left":
-      return { top: h / 2 - half, left: -half };
-    default:
-      return { top: 0, left: 0 };
-  }
+function isCornerPosition(position: HandlePosition): boolean {
+  return (
+    position === "top-left" ||
+    position === "top-right" ||
+    position === "bottom-right" ||
+    position === "bottom-left"
+  );
 }
 
 // ── Handle Definitions ───────────────────────────────────────────────
@@ -77,48 +60,15 @@ function getHandlePositionStyle(
 const HANDLES: Array<{
   position: HandlePosition;
   cursor: string;
-  getStyle: (w: number, h: number) => React.CSSProperties;
 }> = [
-  {
-    position: "top-left",
-    cursor: "nwse-resize",
-    getStyle: () => ({ top: -HALF, left: -HALF }),
-  },
-  {
-    position: "top",
-    cursor: "ns-resize",
-    getStyle: (w) => ({ top: -HALF, left: w / 2 - HALF }),
-  },
-  {
-    position: "top-right",
-    cursor: "nesw-resize",
-    getStyle: (w) => ({ top: -HALF, left: w - HALF }),
-  },
-  {
-    position: "right",
-    cursor: "ew-resize",
-    getStyle: (w, h) => ({ top: h / 2 - HALF, left: w - HALF }),
-  },
-  {
-    position: "bottom-right",
-    cursor: "nwse-resize",
-    getStyle: (w, h) => ({ top: h - HALF, left: w - HALF }),
-  },
-  {
-    position: "bottom",
-    cursor: "ns-resize",
-    getStyle: (w, h) => ({ top: h - HALF, left: w / 2 - HALF }),
-  },
-  {
-    position: "bottom-left",
-    cursor: "nesw-resize",
-    getStyle: (_, h) => ({ top: h - HALF, left: -HALF }),
-  },
-  {
-    position: "left",
-    cursor: "ew-resize",
-    getStyle: (_, h) => ({ top: h / 2 - HALF, left: -HALF }),
-  },
+  { position: "top-left", cursor: "nwse-resize" },
+  { position: "top", cursor: "ns-resize" },
+  { position: "top-right", cursor: "nesw-resize" },
+  { position: "right", cursor: "ew-resize" },
+  { position: "bottom-right", cursor: "nwse-resize" },
+  { position: "bottom", cursor: "ns-resize" },
+  { position: "bottom-left", cursor: "nesw-resize" },
+  { position: "left", cursor: "ew-resize" },
 ];
 
 // ── Props ────────────────────────────────────────────────────────────
@@ -157,6 +107,7 @@ export function DesignNodeResizeHandles({
   onSizingModeChanged,
   getBreakoutOrigin,
 }: DesignNodeResizeHandlesProps) {
+  const [liveSize, setLiveSize] = useState<{ width: number; height: number } | null>(null);
   const resizingRef = useRef<{
     handle: HandlePosition;
     startScreenX: number;
@@ -205,8 +156,7 @@ export function DesignNodeResizeHandles({
   });
 
   const isTextNode = node.type === "text";
-  const handleSize = isTextNode ? TEXT_HANDLE_SIZE : HANDLE_SIZE;
-  const half = handleSize / 2;
+  const invZoom = 1 / Math.max(zoom, 0.25);
   const handlesToRender = isTextNode
     ? enabledHandles.filter((h) => TEXT_HANDLE_POSITIONS.has(h.position))
     : enabledHandles;
@@ -412,6 +362,10 @@ export function DesignNodeResizeHandles({
           resizingRef.current.historyCaptured = true;
         }
         resizingRef.current.lastUpdateKey = updateKey;
+        setLiveSize({
+          width: typeof update.width === "number" ? update.width : resizingRef.current.startW,
+          height: typeof update.height === "number" ? update.height : resizingRef.current.startH,
+        });
         onResize(update);
       };
 
@@ -425,6 +379,7 @@ export function DesignNodeResizeHandles({
           }
         }
         resizingRef.current = null;
+        setLiveSize(null);
         onResizeDone?.();
         window.removeEventListener("pointermove", handlePointerMove);
         window.removeEventListener("pointerup", handlePointerUp);
@@ -494,53 +449,194 @@ export function DesignNodeResizeHandles({
   const borderColor = CANVAS_SEL_HANDLE_STROKE;
   const hoverBg = CANVAS_SEL_HANDLE_HOVER;
 
-  return (
-    <>
-      {handlesToRender.map(({ position, cursor }) => (
-        <div
-          key={position}
-          data-resize-handle={position}
-          style={{
-            position: "absolute",
-            width: HIT_TARGET_SIZE,
-            height: HIT_TARGET_SIZE,
-            borderRadius: 9999,
-            backgroundColor: "transparent",
-            cursor,
-            zIndex: 10,
-            transform: `translate(${-(HIT_TARGET_SIZE - handleSize) / 2}px, ${-(HIT_TARGET_SIZE - handleSize) / 2}px)`,
-            ...getHandlePositionStyle(position, w, h, half),
-          }}
-          onPointerDown={(e) => handlePointerDown(e, position)}
-          onMouseEnter={(e) => {
-            const dot = (e.currentTarget as HTMLElement).firstElementChild as HTMLElement | null;
-            if (!dot) return;
-            dot.style.backgroundColor = hoverBg;
-            dot.style.transform = isTextNode ? "scale(1.08)" : "scale(1.12)";
-          }}
-          onMouseLeave={(e) => {
-            const dot = (e.currentTarget as HTMLElement).firstElementChild as HTMLElement | null;
-            if (!dot) return;
-            dot.style.backgroundColor = "white";
-            dot.style.transform = "scale(1)";
-          }}
-        >
+  if (isTextNode) {
+    const textHitSize = TEXT_HIT_SIZE * invZoom;
+    const textHitHalf = textHitSize / 2;
+    const visualW = TEXT_HANDLE_WIDTH * invZoom;
+    const visualH = Math.min(Math.max(h * 0.5, 8 * invZoom), 14 * invZoom);
+    const strokeW = 1.25 * invZoom;
+
+    return (
+      <>
+        {handlesToRender.map(({ position, cursor }) => (
           <div
+            key={position}
+            data-resize-handle={position}
             style={{
               position: "absolute",
-              top: (HIT_TARGET_SIZE - handleSize) / 2,
-              left: (HIT_TARGET_SIZE - handleSize) / 2,
-              width: handleSize,
-              height: handleSize,
-              borderRadius: 9999,
-              border: `1px solid ${borderColor}`,
-              backgroundColor: "white",
-              pointerEvents: "none",
-              transition: "transform 100ms ease, background-color 100ms ease",
+              top: h / 2 - textHitHalf,
+              left: position === "left" ? -textHitHalf : w - textHitHalf,
+              width: textHitSize,
+              height: textHitSize,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: "transparent",
+              cursor,
+              zIndex: 11,
             }}
+            onPointerDown={(e) => handlePointerDown(e, position)}
+            onMouseEnter={(e) => {
+              const handle = (e.currentTarget as HTMLElement).firstElementChild as HTMLElement | null;
+              if (!handle) return;
+              handle.style.backgroundColor = hoverBg;
+              handle.style.transform = "scale(1.08)";
+            }}
+            onMouseLeave={(e) => {
+              const handle = (e.currentTarget as HTMLElement).firstElementChild as HTMLElement | null;
+              if (!handle) return;
+              handle.style.backgroundColor = "#FFFFFF";
+              handle.style.transform = "scale(1)";
+            }}
+          >
+            <div
+              style={{
+                width: visualW,
+                height: visualH,
+                borderRadius: 1.5 * invZoom,
+                border: `${strokeW}px solid ${borderColor}`,
+                backgroundColor: "#FFFFFF",
+                boxSizing: "border-box",
+                pointerEvents: "none",
+                transition: "transform 100ms ease, background-color 100ms ease",
+              }}
+            />
+          </div>
+        ))}
+        {liveSize && (
+          <DimensionPill width={liveSize.width} height={liveSize.height} zoom={zoom} />
+        )}
+      </>
+    );
+  }
+
+  const cornerHitSize = CORNER_HIT_SIZE * invZoom;
+  const cornerHitHalf = cornerHitSize / 2;
+  const cornerVisualSize = CORNER_SIZE * invZoom;
+  const cornerStrokeW = 1.25 * invZoom;
+  const edgeThickness = EDGE_HIT_THICKNESS * invZoom;
+  const edgeHalf = edgeThickness / 2;
+  const edgeInsetH = Math.min(cornerHitHalf, w / 4);
+  const edgeInsetV = Math.min(cornerHitHalf, h / 4);
+
+  const getCornerHitBox = (position: HandlePosition): React.CSSProperties => {
+    switch (position) {
+      case "top-left":
+        return { top: -cornerHitHalf, left: -cornerHitHalf };
+      case "top-right":
+        return { top: -cornerHitHalf, left: w - cornerHitHalf };
+      case "bottom-right":
+        return { top: h - cornerHitHalf, left: w - cornerHitHalf };
+      case "bottom-left":
+        return { top: h - cornerHitHalf, left: -cornerHitHalf };
+      default:
+        return {};
+    }
+  };
+
+  const getEdgeStripBox = (position: HandlePosition): React.CSSProperties => {
+    switch (position) {
+      case "top":
+        return {
+          top: -edgeHalf,
+          left: edgeInsetH,
+          width: Math.max(0, w - edgeInsetH * 2),
+          height: edgeThickness,
+        };
+      case "bottom":
+        return {
+          top: h - edgeHalf,
+          left: edgeInsetH,
+          width: Math.max(0, w - edgeInsetH * 2),
+          height: edgeThickness,
+        };
+      case "left":
+        return {
+          top: edgeInsetV,
+          left: -edgeHalf,
+          width: edgeThickness,
+          height: Math.max(0, h - edgeInsetV * 2),
+        };
+      case "right":
+        return {
+          top: edgeInsetV,
+          left: w - edgeHalf,
+          width: edgeThickness,
+          height: Math.max(0, h - edgeInsetV * 2),
+        };
+      default:
+        return {};
+    }
+  };
+
+  return (
+    <>
+      {handlesToRender.map(({ position, cursor }) => {
+        if (isCornerPosition(position)) {
+          return (
+            <div
+              key={position}
+              data-resize-handle={position}
+              style={{
+                position: "absolute",
+                width: cornerHitSize,
+                height: cornerHitSize,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: "transparent",
+                cursor,
+                zIndex: 11,
+                ...getCornerHitBox(position),
+              }}
+              onPointerDown={(e) => handlePointerDown(e, position)}
+              onMouseEnter={(e) => {
+                const square = (e.currentTarget as HTMLElement).firstElementChild as HTMLElement | null;
+                if (!square) return;
+                square.style.backgroundColor = hoverBg;
+                square.style.transform = "scale(1.12)";
+              }}
+              onMouseLeave={(e) => {
+                const square = (e.currentTarget as HTMLElement).firstElementChild as HTMLElement | null;
+                if (!square) return;
+                square.style.backgroundColor = "#FFFFFF";
+                square.style.transform = "scale(1)";
+              }}
+            >
+              <div
+                style={{
+                  width: cornerVisualSize,
+                  height: cornerVisualSize,
+                  borderRadius: 1 * invZoom,
+                  border: `${cornerStrokeW}px solid ${borderColor}`,
+                  backgroundColor: "#FFFFFF",
+                  boxSizing: "border-box",
+                  pointerEvents: "none",
+                  transition: "transform 100ms ease, background-color 100ms ease",
+                }}
+              />
+            </div>
+          );
+        }
+
+        return (
+          <div
+            key={position}
+            data-resize-handle={position}
+            style={{
+              position: "absolute",
+              backgroundColor: "transparent",
+              cursor,
+              zIndex: 10,
+              ...getEdgeStripBox(position),
+            }}
+            onPointerDown={(e) => handlePointerDown(e, position)}
           />
-        </div>
-      ))}
+        );
+      })}
+      {liveSize && (
+        <DimensionPill width={liveSize.width} height={liveSize.height} zoom={zoom} />
+      )}
     </>
   );
 }

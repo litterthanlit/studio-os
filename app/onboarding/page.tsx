@@ -1,11 +1,5 @@
-import type { Metadata } from "next";
-import { OnboardingClient } from "./onboarding-client";
-
-export const metadata: Metadata = {
-  title: "Welcome — Studio OS",
-  description: "Set up your studio in under two minutes.",
-};
+import { redirect } from "next/navigation";
 
 export default function OnboardingPage() {
-  return <OnboardingClient />;
+  redirect("/auth/login?next=%2Fcanvas%3Fproject%3Dstarter-canvas");
 }

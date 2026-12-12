@@ -1,4 +1,5 @@
 import type { StoredProject } from "@/lib/project-store";
+import type { LinkedRepoInfo } from "@/lib/repo/repo-types";
 
 export type RemoteStudioProject = {
   _id: string;
@@ -7,6 +8,8 @@ export type RemoteStudioProject = {
   color?: string;
   createdAt?: number;
   updatedAt?: number;
+  linkedRepo?: LinkedRepoInfo;
+  linkedRepoKey?: string;
 };
 
 export type StudioProjectListItem = {
@@ -16,7 +19,8 @@ export type StudioProjectListItem = {
   createdAt: string;
   convexProjectId?: string;
   source: "convex" | "local";
-  hasLocalCopy: boolean;
+  linkedRepo?: LinkedRepoInfo;
+  linkedRepoKey?: string;
 };
 
 function toIso(value: number | string | undefined): string {
@@ -30,39 +34,94 @@ function toIso(value: number | string | undefined): string {
 export function mergeStudioProjects(
   local: StoredProject[],
   remote: RemoteStudioProject[] | undefined,
-  mode: "offline" | "signed-out" | "signed-in",
+  signedIn: boolean,
 ): StudioProjectListItem[] {
-  if (mode !== "signed-in") {
-    // When auth is available, signing out must hide cached cloud projects.
-    const visible = mode === "offline" ? local : local.filter((row) => !row.convexProjectId);
-    return visible.map((project) => ({
+  if (!signedIn) {
+    return local.map((project) => ({
       id: project.id,
       name: project.name,
       color: project.color,
       createdAt: project.createdAt,
       convexProjectId: project.convexProjectId,
       source: "local" as const,
-      hasLocalCopy: true,
+      linkedRepo: project.linkedRepo,
+      linkedRepoKey: project.linkedRepoKey,
     }));
   }
 
-  // Signed-in membership comes exclusively from Convex. A shared browser may
-  // have cached projects from a different account, even under the same slug.
-  const bySlug = new Map(local.map((project) => [project.id, project]));
+  const byKey = new Map<string, StudioProjectListItem>();
 
-  return (remote ?? []).map((project) => {
-    const cached = bySlug.get(project.slug);
-    const match = cached?.convexProjectId === project._id ? cached : undefined;
-    return {
+  for (const project of remote ?? []) {
+    byKey.set(project._id, {
       id: project.slug,
       name: project.name,
-      color: project.color || match?.color || "#4B57DB",
-      createdAt: toIso(project.createdAt ?? match?.createdAt ?? project.updatedAt),
+      color: project.color || "#4B57DB",
+      createdAt: toIso(project.createdAt ?? project.updatedAt),
       convexProjectId: project._id,
-      source: "convex" as const,
-      hasLocalCopy: Boolean(match),
-    };
-  }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      source: "convex",
+      linkedRepo: project.linkedRepo,
+      linkedRepoKey: project.linkedRepoKey,
+    });
+  }
+
+  for (const project of local) {
+    if (!project.convexProjectId) continue;
+    const existing = byKey.get(project.convexProjectId);
+    if (existing) {
+      byKey.set(project.convexProjectId, {
+        ...existing,
+        id: project.id || existing.id,
+        color: project.color || existing.color,
+        createdAt: project.createdAt || existing.createdAt,
+        linkedRepo: existing.linkedRepo ?? project.linkedRepo,
+        linkedRepoKey: existing.linkedRepoKey ?? project.linkedRepoKey,
+      });
+      continue;
+    }
+    if (remote !== undefined) continue;
+    byKey.set(project.convexProjectId, {
+      id: project.id,
+      name: project.name,
+      color: project.color,
+      createdAt: project.createdAt,
+      convexProjectId: project.convexProjectId,
+      source: "local",
+      linkedRepo: project.linkedRepo,
+      linkedRepoKey: project.linkedRepoKey,
+    });
+  }
+
+  return Array.from(byKey.values()).sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
+}
+
+export function resolveStudioProjectTitle(
+  projectId: string | undefined,
+  localProject: { name?: string | null } | null | undefined,
+  projects: StudioProjectListItem[],
+): string {
+  if (!projectId) return "Untitled";
+  const localName = localProject?.name?.trim();
+  if (localName) return localName;
+  if (projectId === "starter-canvas") return "Studio OS Demo";
+  const matched = projects.find(
+    (p) => p.id === projectId || p.convexProjectId === projectId,
+  );
+  if (matched?.name?.trim()) return matched.name.trim();
+  return "Untitled";
+}
+
+/** "today", "yesterday", "3 days ago", "2 weeks ago", "3 months ago": the long form for card meta lines. */
+export function describeProjectAge(iso: string): string {
+  const created = new Date(iso).getTime();
+  if (!Number.isFinite(created) || created <= 0) return "recently";
+  const days = Math.floor((Date.now() - created) / 86_400_000);
+  if (days < 1) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 14) return `${days} days ago`;
+  if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
+  return `${Math.floor(days / 30)} months ago`;
 }
 
 export function relativeProjectTime(iso: string): string {

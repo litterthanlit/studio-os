@@ -41,9 +41,9 @@ export type DesignNodeTasteMetrics = {
   layoutModes: { flex: number; grid: number; absolute: number };
 };
 
-type ColorRole = "background" | "surface" | "text" | "accent" | "border";
+export type ColorRole = "background" | "surface" | "text" | "accent" | "border";
 
-type ColorObservation = {
+export type ColorObservation = {
   color: string;
   role: ColorRole;
   major: boolean;
@@ -56,6 +56,25 @@ export type DesignTasteValidationResult = {
   repairable: boolean;
   metrics: DesignNodeTasteMetrics;
 };
+
+/** Nodes named "Status: success|warning|danger|error|info …" mark status UI. */
+const STATUS_NODE_NAME = /^\s*status\s*:\s*(success|warning|danger|error|info)\b/i;
+
+export function isStatusNode(node: DesignNode): boolean {
+  return STATUS_NODE_NAME.test(node.name ?? "");
+}
+
+/** Ids of status-tagged nodes and all their descendants. */
+export function collectStatusNodeIds(tree: DesignNode): Set<string> {
+  const ids = new Set<string>();
+  const visit = (node: DesignNode, inStatus: boolean) => {
+    const status = inStatus || isStatusNode(node);
+    if (status) ids.add(node.id);
+    node.children?.forEach((child) => visit(child, status));
+  };
+  visit(tree, false);
+  return ids;
+}
 
 export function computeDesignNodeTasteMetrics(tree: DesignNode, palette: string[] = []): DesignNodeTasteMetrics {
   const sections = tree.children ?? [];
@@ -94,8 +113,10 @@ export function computeDesignNodeTasteMetrics(tree: DesignNode, palette: string[
     if (isIconRow(section)) iconRowCount++;
   }
 
+  const statusNodeIds = collectStatusNodeIds(tree);
   walkDesignTree(tree, (node) => {
-    collectStyleColors(node, colors, colorObservations);
+    // Status UI (badges, alerts, toasts) may use status colors; keep it out of palette checks.
+    collectStyleColors(node, colors, statusNodeIds.has(node.id) ? [] : colorObservations);
     if (node.type === "image") imageNodeCount++;
     if (node.type === "button") buttonCount++;
     if (node.type === "text" && (node.style.textDecoration === "underline" || /→|learn more|view|read|contact/i.test(node.content?.text ?? ""))) textLinkCount++;
@@ -113,7 +134,7 @@ export function computeDesignNodeTasteMetrics(tree: DesignNode, palette: string[
   });
 
   const colorPaletteUsed = Array.from(colors);
-  const normalizedPalette = palette.map(normalizeColor).filter(Boolean);
+  const normalizedPalette = palette.map(expandHex).filter(Boolean);
   const offPaletteObservations = normalizedPalette.length > 0
     ? colorObservations.filter((entry) => !isAllowedPaletteException(entry) && !normalizedPalette.includes(normalizeColor(entry.color)))
     : [];
@@ -154,6 +175,59 @@ export function computeDesignNodeTasteMetrics(tree: DesignNode, palette: string[
   };
 }
 
+/** Hex colours in a palette value (an array, or a string listing them), deduplicated. */
+export function extractHexList(value: unknown): string[] {
+  const raw = Array.isArray(value)
+    ? value.map((v) => String(v))
+    : typeof value === "string"
+      ? (value.match(/#[0-9a-f]{3,8}\b/gi) ?? [])
+      : [];
+  const unique: string[] = [];
+  for (const hex of raw) {
+    const trimmed = hex.trim();
+    if (/^#[0-9a-f]{3,8}$/i.test(trimmed) && !unique.some((u) => u.toLowerCase() === trimmed.toLowerCase())) {
+      unique.push(trimmed);
+    }
+  }
+  return unique;
+}
+
+/**
+ * Palette used by the taste gate and palette repair (R-04): explicit designer
+ * override > learned/measured palette from compiled directives > guessed
+ * `knobVector.color.palette`.
+ */
+export function resolveEffectivePalette(
+  directives: CompiledDirectives,
+  knobVector: DesignKnobVector,
+  tasteProfile?: TasteProfile | null,
+): string[] {
+  const explicit = extractHexList(tasteProfile?.userOverrides?.palette);
+  if (explicit.length > 0) return explicit;
+
+  const fromDirectives = (list: CompiledDirectives["hard"], sources: Set<string>): string[] => {
+    for (const dir of list) {
+      if (dir.dimension !== "palette") continue;
+      const src = dir.provenance?.source;
+      if (!src || !sources.has(src)) continue;
+      const hexes = extractHexList(dir.value);
+      if (hexes.length > 0) return hexes;
+    }
+    return [];
+  };
+
+  const explicitDir = fromDirectives(directives.hard, new Set(["explicit"]));
+  if (explicitDir.length > 0) return explicitDir;
+
+  const hardLearnedOrMeasured = fromDirectives(directives.hard, new Set(["learned", "measured"]));
+  if (hardLearnedOrMeasured.length > 0) return hardLearnedOrMeasured;
+
+  const softLearned = fromDirectives(directives.soft, new Set(["learned"]));
+  if (softLearned.length > 0) return softLearned;
+
+  return knobVector.color.palette;
+}
+
 export function validateDesignNodeTaste(args: {
   tree: DesignNode;
   tasteProfile: TasteProfile | null;
@@ -162,7 +236,7 @@ export function validateDesignNodeTaste(args: {
   directives: CompiledDirectives;
   fidelityMode: FidelityMode;
 }): DesignTasteValidationResult {
-  const palette = args.knobVector.color.palette;
+  const palette = resolveEffectivePalette(args.directives, args.knobVector, args.tasteProfile);
   const metrics = computeDesignNodeTasteMetrics(args.tree, palette);
   const violations: DesignTasteViolation[] = [];
   const hardAvoids = [...(args.tasteProfile?.avoid ?? []), ...(args.intentProfile?.mustAvoid ?? []), ...args.directives.avoid.map((d) => String(d.value))].join(" ").toLowerCase();
@@ -265,16 +339,49 @@ export function validateDesignNodeTaste(args: {
 
 export function repairDesignNodeTaste(tree: DesignNode, result: DesignTasteValidationResult, palette: string[]): DesignNode {
   const next = structuredClone(tree);
+  const shouldReplaceColors = result.violations.some((v) => v.repair === "replace-with-nearest-palette");
   const shouldReduceChrome = result.violations.some((v) => v.repair === "reduce-chrome");
   const shouldConvertButtons = result.violations.some((v) => v.repair === "convert-secondary-buttons-to-links");
   const shouldAdjustSpacing = result.violations.some((v) => v.repair === "adjust-spacing");
+  const normalizedPaletteSet = new Set(
+    palette.map((c) => normalizeColor(expandHex(c))).filter(Boolean),
+  );
+  const needsPaletteRepair = (color: string, role: ColorObservation): boolean =>
+    !normalizedPaletteSet.has(normalizeColor(expandHex(color))) &&
+    !isAllowedPaletteException(role);
+  const statusNodeIds = collectStatusNodeIds(next);
   walkDesignTree(next, (node) => {
-    if (palette.length > 0) {
-      if (node.style.background) node.style.background = nearestPaletteColor(node.style.background, palette, node.type === "button" ? "accent" : "background");
-      if (node.style.foreground) node.style.foreground = nearestPaletteColor(node.style.foreground, palette, "text");
-      if (node.style.borderColor) node.style.borderColor = nearestPaletteColor(node.style.borderColor, palette, "border");
-      if (node.style.accent) node.style.accent = nearestPaletteColor(node.style.accent, palette, "accent");
-      if (node.style.muted) node.style.muted = nearestPaletteColor(node.style.muted, palette, "surface");
+    if (shouldReplaceColors && palette.length > 0 && !statusNodeIds.has(node.id)) {
+      if (
+        node.style.background &&
+        needsPaletteRepair(node.style.background, { color: node.style.background, ...styleColorRole(node.type, "background") })
+      ) {
+        node.style.background = nearestPaletteColor(node.style.background, palette, node.type === "button" ? "accent" : "background");
+      }
+      if (
+        node.style.foreground &&
+        needsPaletteRepair(node.style.foreground, { color: node.style.foreground, ...styleColorRole(node.type, "foreground") })
+      ) {
+        node.style.foreground = nearestPaletteColor(node.style.foreground, palette, "text");
+      }
+      if (
+        node.style.borderColor &&
+        needsPaletteRepair(node.style.borderColor, { color: node.style.borderColor, ...styleColorRole(node.type, "borderColor") })
+      ) {
+        node.style.borderColor = nearestPaletteColor(node.style.borderColor, palette, "border");
+      }
+      if (
+        node.style.accent &&
+        needsPaletteRepair(node.style.accent, { color: node.style.accent, ...styleColorRole(node.type, "accent") })
+      ) {
+        node.style.accent = nearestPaletteColor(node.style.accent, palette, "accent");
+      }
+      if (
+        node.style.muted &&
+        needsPaletteRepair(node.style.muted, { color: node.style.muted, ...styleColorRole(node.type, "muted") })
+      ) {
+        node.style.muted = nearestPaletteColor(node.style.muted, palette, "surface");
+      }
     }
     if (shouldReduceChrome) {
       delete node.style.shadow;
@@ -283,6 +390,9 @@ export function repairDesignNodeTaste(tree: DesignNode, result: DesignTasteValid
     }
     if (shouldConvertButtons && node.type === "button" && !/primary|hero/i.test(node.name)) {
       node.type = "text";
+      if (!node.content?.text && node.content?.label) {
+        node.content = { ...node.content, text: node.content.label };
+      }
       node.style.background = "transparent";
       node.style.borderWidth = 0;
       node.style.textDecoration = "underline";
@@ -341,15 +451,30 @@ function nodeSearchText(node: DesignNode): string {
   return parts.join(" ");
 }
 
+export type StyleColorKey = "background" | "foreground" | "borderColor" | "accent" | "muted";
+
+/** The role and weight the palette check gives a colour slot on a node type. */
+export function styleColorRole(nodeType: DesignNode["type"], key: StyleColorKey): { role: ColorRole; major: boolean } {
+  switch (key) {
+    case "background":
+      return { role: nodeType === "button" ? "accent" : "background", major: nodeType === "frame" || nodeType === "button" };
+    case "foreground":
+      return { role: "text", major: nodeType === "text" || nodeType === "button" };
+    case "borderColor":
+      return { role: "border", major: false };
+    case "accent":
+      return { role: "accent", major: true };
+    case "muted":
+      return { role: "surface", major: false };
+  }
+}
+
 function collectStyleColors(node: DesignNode, colors: Set<string>, observations: ColorObservation[]): void {
   const style = node.style;
-  const entries: Array<{ value: string | undefined; role: ColorRole; major: boolean }> = [
-    { value: style.background, role: node.type === "button" ? "accent" : "background", major: node.type === "frame" || node.type === "button" },
-    { value: style.foreground, role: "text", major: node.type === "text" || node.type === "button" },
-    { value: style.borderColor, role: "border", major: false },
-    { value: style.accent, role: "accent", major: true },
-    { value: style.muted, role: "surface", major: false },
-  ];
+  const entries = (["background", "foreground", "borderColor", "accent", "muted"] as const).map((key) => ({
+    value: style[key],
+    ...styleColorRole(node.type, key),
+  }));
   for (const entry of entries) {
     if (typeof entry.value === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(entry.value)) {
       const color = expandHex(entry.value).toLowerCase();
@@ -399,7 +524,21 @@ function nearestPaletteColor(color: string, palette: string[], role: ColorRole =
   if (!/^#/.test(color)) return color;
   const source = parseHexColor(color);
   if (!source) return color;
-  const candidates = paletteCandidatesForRole(palette, role);
+  const expanded = palette.map(expandHex).filter((candidate) => Boolean(parseHexColor(candidate)));
+  const candidates =
+    role === "accent"
+      ? paletteCandidatesForRole(palette, role)
+      : (() => {
+          const sourceLum = relativeLuminance(source);
+          if (sourceLum < 0.25) {
+            const dark = expanded.filter((c) => relativeLuminance(parseHexColor(c)!) < 0.35);
+            if (dark.length > 0) return dark;
+          } else if (sourceLum > 0.65) {
+            const light = expanded.filter((c) => relativeLuminance(parseHexColor(c)!) > 0.5);
+            if (light.length > 0) return light;
+          }
+          return expanded.length > 0 ? expanded : palette;
+        })();
   let best = candidates[0] ?? palette[0] ?? color;
   let bestDistance = Number.POSITIVE_INFINITY;
   for (const candidate of candidates.length > 0 ? candidates : palette) {
@@ -428,24 +567,25 @@ function stringDirective(directives: Array<{ dimension: string; value: string | 
   return typeof value === "string" ? value : null;
 }
 
-function fontMatches(actual: string, expected: string): boolean {
+export function fontMatches(actual: string, expected: string): boolean {
   return actual.toLowerCase().includes(expected.toLowerCase()) || expected.toLowerCase().includes(actual.toLowerCase());
 }
 
-function targetPaddingForDensity(density: number): { min: number; max: number } {
+export function targetPaddingForDensity(density: number): { min: number; max: number } {
   if (density >= 0.68) return { min: 56, max: 180 };
   if (density <= 0.32) return { min: 16, max: 72 };
   return { min: 32, max: 120 };
 }
 
-function targetRadiusForKnob(radius: number): { min: number; max: number } {
+export function targetRadiusForKnob(radius: number): { min: number; max: number } {
   if (radius <= 0.1) return { min: 0, max: 8 };
   if (radius <= 0.35) return { min: 0, max: 12 };
   if (radius <= 0.7) return { min: 6, max: 24 };
   return { min: 18, max: 999 };
 }
 
-function isAllowedPaletteException(entry: ColorObservation): boolean {
+/** Colours the palette check lets through (white/black text, light neutrals on minor roles). */
+export function isAllowedPaletteException(entry: ColorObservation): boolean {
   const color = normalizeColor(expandHex(entry.color));
   if (entry.role === "text" && (color === "#ffffff" || color === "#000000")) return true;
   if (entry.major) return false;

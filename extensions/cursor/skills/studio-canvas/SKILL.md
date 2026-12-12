@@ -7,7 +7,7 @@ description: Edit a live Studio OS canvas from Cursor. Use when connecting an ag
 
 Wrap the live Studio OS MCP at `https://studio-os.io/api/mcp`. Do not invent projects, canvas trees, or node ids. Do not reimplement the server.
 
-Coding this repository? Read `SESSION.md` at the repo root first. This skill is live canvas MCP only.
+Coding this repository? Read `AGENTS.md` at the repo root first. This skill is live canvas MCP only.
 
 ## Data shape
 
@@ -28,14 +28,24 @@ Organize every call around these records. Treat extra fields as opaque; do not f
 ## Steps
 
 1. **Ensure the token is configured.** The user mints a **project-bound** `sos_live_…` token from canvas **Agent → Connect Cursor** (Convex `agentTokens.create`, name Cursor). Settings → Agent connections is for list/revoke. Set `STUDIO_OS_API_TOKEN` in the environment or paste it into Plugins → Configure. Never invent or commit a token.
-2. **Resolve the project.** If the token is unbound, call `list_projects` and use `Project.id`. If the token is bound, skip `projectId` on every tool.
-3. **Read compact canvas.** Call `get_canvas` (omit `includeState` unless the full JSON is required). Use `Canvas.summary` item ids / artboard ids; keep `revision` for later writes.
-4. **Edit nodes, not guesses.** Call `get_node` with `itemId` + `nodeId` from the summary. Change only returned fields via `patch_node` (`style`, `content`, `name`) or `write_canvas` operations (`patch_node`, `move_item`, `select_on_canvas`, `delete_item`, …).
-5. **Bound token = omit `projectId`.** The MCP fills it from the token. Unbound tokens must pass `projectId` from step 2.
+2. **Resolve the project.** If the token is unbound, call `list_projects` and use `Project.id`. Both `list_projects` and `open_canvas` accept optional `repo` (e.g. `owner/repo` or git remote URL) and `rootPath` to auto-match a Studio OS project linked to the current repository (especially helpful in Cloud Agents without `.studio-os.json`). If the token is bound, skip `projectId` on every tool.
+3. **Read compact canvas (or open the interactive MCP App view).** Call `open_canvas` to open the interactive `ui://studio-os/canvas` MCP App view (in MCP Apps hosts) or get a deep-linked `canvasUrl`, and call `get_canvas` (omit `includeState` unless the full JSON is required) and `get_references` when the project has references. Use `Canvas.summary` item ids / artboard ids; keep `revision` for later writes.
+4. **Edit nodes surgically, not whole artboards.** Call `get_node` with `itemId` + `nodeId` from the summary. Update properties via `patch_node` (`style` with `null` values to clear keys, `breakpoint: "mobile"` for mobile overrides, `unsetStyleKeys`, `hidden`, `content`, `name`), add/remove/reparent subtrees via `insert_node`, `delete_node`, and `move_node`, or batch edits in `write_canvas` (`patch_node`, `insert_node`, `delete_node`, `move_node`, `move_item`, `set_selection`, `delete_item`, …).
+5. **Bound connection = omit `projectId`.** Project-bound tokens and project-scoped OAuth grants fill `projectId` automatically. Unbound connections must pass `projectId` from step 2.
+6. **Generation is async.** `generate_screen` and `generate_screen_set` return `{ runId, status: "queued" }` right away. Poll `get_run` with that `runId` every few seconds until `status` is `complete`, `partial` or `failed`. When it is `partial`, `missingScreenIds` names the screens that did not land. Read `result` for the new artboard ids, then `get_canvas`. The project's stored taste profile and tokens are applied automatically.
 
 ## Constraints
 
 - Never invent canvas data, node ids, or project ids.
 - Bound tokens skip `projectId`; unbound tokens require it.
 - Default to compact `get_canvas`. Full `canvasState` is opt-in.
-- Tools already registered on the live server (do not add local stubs): `list_projects`, `get_canvas`, `get_node`, `get_screen_design`, `generate_screen`, `generate_screen_set`, `review_implementation`, `write_canvas`, `patch_node`, `move_item`, `select_on_canvas`, `delete_item`, `get_design_contract`, `request_design`, `submit_screenshot_for_review`.
+- Never treat a queued run as finished. Poll `get_run`, and never re-issue a generation that is still running.
+- Tools already registered on the live server (do not add local stubs): `list_projects`, `open_canvas`, `get_canvas`, `get_node`, `get_directions`, `update_direction`, `present_visual_options`, `get_canvas_changes`, `get_screen_design`, `get_render`, `get_design_brief`, `get_repo_index`, `get_repo_file`, `get_references`, `submit_design`, `critique_design`, `generate_screen`, `generate_screen_set`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `insert_node`, `delete_node`, `move_node`, `move_item`, `get_selection`, `select_on_canvas`, `add_code_item`, `patch_code`, `get_code`, `delete_item`, `get_design_contract`, `request_design`, `submit_screenshot_for_review`, `import_html`, `check_taste`.
+- MCP Apps support: `open_canvas`, `present_visual_options`, `submit_design`, `generate_screen`, `generate_screen_set`, and `get_render` attach the `ui://studio-os/canvas` MCP App UI resource for inline canvas viewing, option picking, and redline annotations in MCP Apps-capable hosts.
+- Visual brainstorming: inspect taste, references, and any freehand sketches first (`get_design_brief`, `get_references`, `get_render` with `sketchId`), then call `present_visual_options` to place 2–4 taste-calibrated visual options side-by-side on the canvas and immediately open/share the returned `canvasUrl` (`&direction=...`) so the designer can compare, pick, or sketch over.
+- Authoring designs directly: call `get_design_brief` first to read the project's taste directives, tokens, and IR v7 DesignNode authoring guide, and call `get_references` (when the project has references) to visually inspect the reference images, roles, and annotations; then write your authored tree with `submit_design` (pass `artboardId` to replace an existing artboard, or `runTasteCheck: true` to check taste in one call).
+- Inspecting renders and critique. Call `critique_design` for deterministic checks and pass the design author's actual model or provider in `authorModel` to request visual critique from a different model family (pass `width: 390` for mobile critique). Call `get_render` to inspect a rendered PNG of an artboard, frame, or single `nodeId` (automatically overlays visible redline sketches; pass `sketchId` or `region` to inspect freehand sketches, redlined references/previews, and spatial Eyes context) with its canvas deep link (`canvasUrl`).
+- Co-editing & live selection: call `get_selection` to see what the designer currently has selected on the canvas (with target item/node context), and `select_on_canvas` to highlight an item or node live without bumping the canvas revision.
+- Importing a page you wrote: call `import_html` with `rulesOnly: true` to read the authoring rules, write the page to them, call `import_html` with `html`, fix the page from the losses (and, on a refusal, the regions) and call again until `fidelity` is `exact`, then call once more with `write: true` to add it as an artboard. Desktop width only; it converts pages written to the rules, not arbitrary HTML.
+- Checking taste: call `check_taste` with `targetsOnly: true` to read the targets, design, check your page or artboard, apply the returned fixes, and check again with `previousIssueIds` until `verdict` is `on-taste`.
+- Reading designer edits: keep the `revision` from `get_canvas`, `get_node`, `get_render`, `critique_design`, `get_references`, or `get_screen_design`, and call `get_canvas_changes` with it before editing code after the designer has worked on the canvas.

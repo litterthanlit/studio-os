@@ -12,7 +12,7 @@ import {
 import { cloneDesignNode } from "@/lib/canvas/design-node";
 import { getBuiltinMasters } from "@/lib/canvas/component-builtins";
 import type { ComponentMaster } from "@/lib/canvas/design-node";
-import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 
 const BUILTIN_ICONS: Record<string, React.ElementType> = {
   "builtin-hero": Layout,
@@ -38,12 +38,14 @@ export function ComponentQuickPicker({
   onDismiss,
   onInsert,
 }: ComponentQuickPickerProps) {
-  const { state, dispatch } = useCanvas();
+  const dispatch = useCanvasDispatch();
+  const components = useCanvasSelector((s) => s.components);
+  const itemId = useCanvasSelector((s) => s.selection.activeItemId);
   const menuRef = React.useRef<HTMLDivElement>(null);
 
   const builtinMasters: ComponentMaster[] = getBuiltinMasters();
   // Recent user masters (last 3, newest first)
-  const recentUserMasters: ComponentMaster[] = state.components
+  const recentUserMasters: ComponentMaster[] = components
     .filter((c) => c.source === "user")
     .slice(-3)
     .reverse();
@@ -53,7 +55,6 @@ export function ComponentQuickPicker({
     []
   );
 
-  const itemId = state.selection.activeItemId;
 
   // Position below anchor, centered
   const left = Math.max(8, anchorRect.left + anchorRect.width / 2 - 110);
@@ -118,15 +119,25 @@ export function ComponentQuickPicker({
     onDismiss();
   }
 
+  const portalTarget =
+    typeof document !== "undefined"
+      ? (document.querySelector(".editor-shell") ?? document.body)
+      : null;
+
+  if (!portalTarget) return null;
+
   return ReactDOM.createPortal(
     <div
       ref={menuRef}
-      className="fixed z-[9999] w-[248px] rounded-[4px] border border-[#E5E5E0] bg-white py-1 shadow-lg"
+      role="menu"
+      className="fixed z-[9999] w-[248px] editor-menu p-1"
       style={{ left, top }}
     >
       {/* Built-in Templates */}
-      <div className="px-3 py-1">
-        <span className="text-[11px] uppercase tracking-wide text-[#8A8A8A] font-mono">Templates</span>
+      <div className="px-2 py-1">
+        <span className="text-[12px] text-[var(--text-muted)]">
+          Templates
+        </span>
       </div>
       {builtinMasters.map((m) => {
         const Icon = BUILTIN_ICONS[m.id] ?? Layout;
@@ -134,12 +145,15 @@ export function ComponentQuickPicker({
           <button
             key={m.id}
             type="button"
+            role="menuitem"
             onClick={() => handleMasterClick(m.id)}
-            className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-[#1A1A1A] hover:bg-[#F5F5F0] transition-colors text-left"
+            className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
           >
-            <Icon size={14} strokeWidth={1.5} className="text-[#A0A0A0] shrink-0" />
+            <Icon size={13} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
             <span className="flex-1 truncate">{m.name}</span>
-            <span className="text-[10px] text-[#8A8A8A] font-mono uppercase">{m.category}</span>
+            <span className="text-[12px] text-[var(--text-muted)]">
+              {m.category}
+            </span>
           </button>
         );
       })}
@@ -147,20 +161,25 @@ export function ComponentQuickPicker({
       {/* Recent user masters */}
       {recentUserMasters.length > 0 && (
         <>
-          <div className="h-px bg-[#E5E5E0] my-1" />
-          <div className="px-3 py-1">
-            <span className="text-[11px] uppercase tracking-wide text-[#8A8A8A] font-mono">Project</span>
+          <div role="separator" className="my-1 h-px bg-[var(--border-subtle)]" />
+          <div className="px-2 py-1">
+            <span className="text-[12px] text-[var(--text-muted)]">
+              Project
+            </span>
           </div>
           {recentUserMasters.map((m) => (
             <button
               key={m.id}
               type="button"
+              role="menuitem"
               onClick={() => handleMasterClick(m.id)}
-              className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-[#1A1A1A] hover:bg-[#F5F5F0] transition-colors text-left"
+              className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
             >
-              <Layout size={14} strokeWidth={1.5} className="text-[#A0A0A0] shrink-0" />
+              <Layout size={13} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
               <span className="flex-1 truncate">{m.name}</span>
-              <span className="text-[10px] text-[#8A8A8A] font-mono uppercase">{m.category}</span>
+              <span className="text-[12px] text-[var(--text-muted)]">
+                {m.category}
+              </span>
             </button>
           ))}
         </>
@@ -169,21 +188,26 @@ export function ComponentQuickPicker({
       {/* Legacy saved components */}
       {legacySaved.length > 0 && (
         <>
-          <div className="h-px bg-[#E5E5E0] my-1" />
-          <div className="px-3 py-1">
-            <span className="text-[11px] uppercase tracking-wide text-[#8A8A8A] font-mono">Saved</span>
+          <div role="separator" className="my-1 h-px bg-[var(--border-subtle)]" />
+          <div className="px-2 py-1">
+            <span className="text-[12px] text-[var(--text-muted)]">
+              Saved
+            </span>
           </div>
           {legacySaved.map((s) => (
             <button
               key={s.id}
               type="button"
+              role="menuitem"
               onClick={() => handleLegacyClick(s)}
-              className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-[#1A1A1A] hover:bg-[#F5F5F0] transition-colors text-left"
+              className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
             >
-              <Layout size={14} strokeWidth={1.5} className="text-[#A0A0A0] shrink-0" />
+              <Layout size={13} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
               <span className="flex-1 truncate">{s.name}</span>
               {s.projectName && (
-                <span className="text-[10px] text-[#8A8A8A] font-mono truncate max-w-[60px]">{s.projectName}</span>
+                <span className="max-w-[60px] truncate font-mono text-[10px] text-[var(--text-muted)]">
+                  {s.projectName}
+                </span>
               )}
             </button>
           ))}
@@ -191,15 +215,16 @@ export function ComponentQuickPicker({
       )}
 
       {/* Browse All */}
-      <div className="h-px bg-[#E5E5E0] my-1" />
+      <div role="separator" className="my-1 h-px bg-[var(--border-subtle)]" />
       <button
         type="button"
+        role="menuitem"
         onClick={() => { onBrowseAll(); onDismiss(); }}
-        className="flex w-full items-center justify-center px-3 py-2 text-[13px] text-[#6B6B6B] hover:text-[#4B57DB] transition-colors"
+        className="flex h-7 w-full cursor-pointer items-center justify-center rounded-[4px] px-2 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
       >
         Browse All...
       </button>
     </div>,
-    document.body
+    portalTarget
   );
 }

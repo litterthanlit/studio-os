@@ -1,107 +1,195 @@
 "use client";
 
 /**
- * EditorTransportBar — floating bottom toolbar for canvas tools.
+ * EditorTransportBar — quiet floating bottom dock for canvas tools and Direction (K).
  */
 
 import * as React from "react";
-import {
-  MousePointer2,
-  Hand,
-  Frame,
-  Type,
-  Sparkles,
-} from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  IconArtboardFrame,
+  IconCommentBubble,
+  IconCursorArrow,
+  IconHandPalm,
+  IconInspectCode,
+  IconPrompt,
+  IconRuler,
+  IconSketchBrush,
+  IconTextSerif,
+  IconVectorPen,
+  type EditorIconProps,
+} from "./EditorIcons";
 
-const TOOL_GROUPS: Array<
-  Array<{
-    id: string;
-    label: string;
-    shortcut: string;
-    icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
-  }>
-> = [
+/** One size and one stroke for every dock glyph. 1.15 on the 14-unit grid renders at about 1.5px at 18px, the Frame's weight. */
+const DOCK_ICON_SIZE = 18;
+const DOCK_ICON_STROKE = 1.15;
+
+function DockIcon({ icon: Icon, className }: { icon: React.ComponentType<EditorIconProps>; className?: string }) {
+  return <Icon size={DOCK_ICON_SIZE} strokeWidth={DOCK_ICON_STROKE} className={cn("shrink-0", className)} />;
+}
+
+/**
+ * Shared cell style: 36px tall, 6px radius. The active tool is filled with the editor ink (black in
+ * light, near-white in dark). At rest the glyph is the gray icon token; the global editor focus
+ * ring draws the 2px soft accent ring.
+ */
+function dockCellClass(active: boolean) {
+  return cn(
+    "flex h-9 cursor-pointer items-center justify-center rounded-[6px] transition-colors duration-100",
+    active
+      ? "bg-[var(--ed-ink)] text-[var(--ed-ink-text)]"
+      : "text-[var(--ed-icon)] hover:bg-[var(--ed-group)] hover:text-[var(--ed-text)]"
+  );
+}
+
+function DockDivider() {
+  return <div className="mx-0.5 h-5 w-0 shrink-0" aria-hidden="true" />;
+}
+
+type CanvasToolDef = {
+  id: string;
+  label: string;
+  shortcut: string;
+  title?: string;
+  icon: React.ComponentType<EditorIconProps>;
+};
+
+/** Navigate | Create | Annotate. Inspect closes the Annotate group; Direction follows. */
+const TOOL_GROUPS: CanvasToolDef[][] = [
   [
-    { id: "select", label: "Cursor", shortcut: "V", icon: MousePointer2 },
-    { id: "hand", label: "Hand", shortcut: "H", icon: Hand },
+    { id: "select", label: "Select", shortcut: "V", icon: IconCursorArrow },
+    { id: "hand", label: "Hand", shortcut: "H", icon: IconHandPalm },
   ],
   [
-    { id: "frame", label: "Frame", shortcut: "F", icon: Frame },
-    { id: "text", label: "Text", shortcut: "T", icon: Type },
+    { id: "frame", label: "Frame", shortcut: "F", icon: IconArtboardFrame },
+    { id: "text", label: "Text", shortcut: "T", icon: IconTextSerif },
+    { id: "pen", label: "Pen", shortcut: "P", icon: IconVectorPen },
+    {
+      id: "sketch",
+      label: "Sketch",
+      shortcut: "B",
+      title: "Sketch & Redline (B · E eraser)",
+      icon: IconSketchBrush,
+    },
   ],
-  [{ id: "prompt", label: "Direction", shortcut: "K", icon: Sparkles }],
+  [
+    {
+      id: "ruler",
+      label: "Ruler",
+      shortcut: "R",
+      title: "Ruler & Measure (R · ⇧R edge rulers)",
+      icon: IconRuler,
+    },
+    { id: "comment", label: "Comment", shortcut: "C", icon: IconCommentBubble },
+  ],
 ];
 
 type EditorTransportBarProps = {
   activeTool: string;
   onToolChange: (tool: string) => void;
+  inspectMode?: boolean;
+  onToggleInspect?: () => void;
+  promptOpen: boolean;
+  onTogglePrompt: () => void;
+  unresolvedCommentCount?: number;
+  pendingDirectionCount?: number;
 };
 
 export function EditorTransportBar({
   activeTool,
   onToolChange,
+  inspectMode = false,
+  onToggleInspect,
+  promptOpen,
+  onTogglePrompt,
+  unresolvedCommentCount = 0,
+  pendingDirectionCount = 0,
 }: EditorTransportBarProps) {
+  const dockBadgeCount = pendingDirectionCount > 0 ? pendingDirectionCount : unresolvedCommentCount;
+  const dockBadgeTitle = [
+    pendingDirectionCount > 0
+      ? `${pendingDirectionCount} queued agent direction${pendingDirectionCount === 1 ? "" : "s"}`
+      : null,
+    unresolvedCommentCount > 0
+      ? `${unresolvedCommentCount} open canvas comment${unresolvedCommentCount === 1 ? "" : "s"}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const renderTool = (tool: CanvasToolDef) => {
+    const isActive = activeTool === tool.id;
+    return (
+      <button
+        key={tool.id}
+        type="button"
+        aria-pressed={isActive}
+        aria-label={`${tool.label} (${tool.shortcut})`}
+        title={tool.title ?? `${tool.label} (${tool.shortcut})`}
+        onClick={() => onToolChange(tool.id)}
+        className={cn(dockCellClass(isActive), "w-9")}
+      >
+        <DockIcon icon={tool.icon} />
+      </button>
+    );
+  };
+
   return (
     <div
-      className="absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-[6px] border-[0.5px] border-border-subtle bg-card-bg px-2 py-1.5 shadow-sm 2xl:bottom-7 2xl:px-2.5 2xl:py-2"
-      style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+      className="absolute bottom-3 left-1/2 z-30 flex h-12 -translate-x-1/2 items-center gap-0.5 rounded-[10px] bg-[var(--ed-panel)] px-1.5 shadow-[var(--ed-shadow-panel)]"
+      role="toolbar"
+      aria-label="Canvas tools"
     >
-      <div
-        className="flex flex-row items-center gap-1"
-        role="toolbar"
-        aria-label="Canvas tools"
-      >
-        {TOOL_GROUPS.map((group, groupIndex) => (
-          <React.Fragment key={group.map((tool) => tool.id).join("-")}>
-            {groupIndex > 0 && (
-              <div
-                className="mx-1 h-5 w-px shrink-0 bg-border-subtle 2xl:mx-1.5"
-                aria-hidden="true"
-              />
-            )}
-            {group.map((tool) => (
-              <TransportToolButton
-                key={tool.id}
-                tool={tool}
-                isActive={activeTool === tool.id}
-                onClick={() => onToolChange(tool.id)}
-              />
-            ))}
-          </React.Fragment>
-        ))}
-      </div>
-    </div>
-  );
-}
+      {/* Navigate | Create */}
+      {TOOL_GROUPS.slice(0, 2).map((group, index) => (
+        <React.Fragment key={index}>
+          {group.map(renderTool)}
+          <DockDivider />
+        </React.Fragment>
+      ))}
 
-function TransportToolButton({
-  tool,
-  isActive,
-  onClick,
-}: {
-  tool: (typeof TOOL_GROUPS)[number][number];
-  isActive: boolean;
-  onClick: () => void;
-}) {
-  const Icon = tool.icon;
-  const title = tool.shortcut ? `${tool.label} (${tool.shortcut})` : tool.label;
-
-  return (
-    <button
-      type="button"
-      aria-pressed={isActive}
-      aria-label={tool.label}
-      className={cn(
-        "flex size-9 items-center justify-center rounded-[4px] transition-colors 2xl:size-10",
-        isActive
-          ? "bg-accent-subtle text-accent"
-          : "text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+      {/* Annotate: Ruler, Comment, Inspect / Dev Mode */}
+      {TOOL_GROUPS[2].map(renderTool)}
+      {onToggleInspect && (
+        <button
+          type="button"
+          aria-pressed={inspectMode}
+          aria-label="Inspect (⇧D)"
+          title="Inspect / Dev Mode (⇧D)"
+          onClick={onToggleInspect}
+          className={cn(dockCellClass(inspectMode), "w-9")}
+        >
+          <DockIcon icon={IconInspectCode} />
+        </button>
       )}
-      title={title}
-      onClick={onClick}
-    >
-      <Icon size={18} strokeWidth={1.5} />
-    </button>
+
+      <DockDivider />
+
+      {/* Direction / Prompt Drawer toggle (K) */}
+      <button
+        type="button"
+        aria-pressed={promptOpen}
+        aria-label="Direction (K)"
+        title="Toggle Direction & Taste Prompt (K)"
+        onClick={onTogglePrompt}
+        className={cn(dockCellClass(promptOpen), "gap-2 pl-2.5 pr-3 text-[13px] font-medium")}
+      >
+        <DockIcon icon={IconPrompt} />
+        <span>Direction</span>
+        {dockBadgeCount > 0 && (
+          <span
+            data-testid="direction-dock-badge"
+            className={cn(
+              "rounded-[4px] px-1.5 py-[3px] text-[12px] leading-none tabular-nums",
+              pendingDirectionCount > 0 || promptOpen
+                ? "bg-[var(--ed-panel)] text-[var(--ed-text)] shadow-[var(--ed-shadow-row)]"
+                : "bg-[var(--ed-group)] text-[var(--ed-text)]"
+            )}
+            title={dockBadgeTitle}
+          >
+            {dockBadgeCount}
+          </span>
+        )}
+      </button>
+    </div>
   );
 }

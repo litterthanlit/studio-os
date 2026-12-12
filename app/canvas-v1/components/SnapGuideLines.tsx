@@ -26,10 +26,13 @@ type SnapGuideLinesProps = {
   guides: SnapGuide[];
   containerWidth: number;
   containerHeight: number;
+  zoom?: number;
 };
 
-export function SnapGuideLines({ guides, containerWidth, containerHeight }: SnapGuideLinesProps) {
+export function SnapGuideLines({ guides, containerWidth, containerHeight, zoom = 1 }: SnapGuideLinesProps) {
   if (guides.length === 0) return null;
+
+  const stroke = 1 / Math.max(zoom, 0.25);
 
   return (
     <>
@@ -43,12 +46,11 @@ export function SnapGuideLines({ guides, containerWidth, containerHeight }: Snap
                 position: "absolute",
                 left: Math.max(0, Math.min(containerWidth, Math.round(guide.position))),
                 top: 0,
-                width: 1,
+                width: stroke,
                 height: containerHeight,
-                background: "rgba(255, 0, 102, 0.7)",
+                background: "rgba(244, 63, 94, 0.85)",
                 pointerEvents: "none",
                 zIndex: 9999,
-                animation: "snapFlash 150ms ease-out forwards",
               }}
             />
           );
@@ -61,12 +63,11 @@ export function SnapGuideLines({ guides, containerWidth, containerHeight }: Snap
               position: "absolute",
               top: Math.max(0, Math.min(containerHeight, Math.round(guide.position))),
               left: 0,
-              height: 1,
+              height: stroke,
               width: containerWidth,
-              background: "rgba(255, 0, 102, 0.7)",
+              background: "rgba(244, 63, 94, 0.85)",
               pointerEvents: "none",
               zIndex: 9999,
-              animation: "snapFlash 150ms ease-out forwards",
             }}
           />
         );

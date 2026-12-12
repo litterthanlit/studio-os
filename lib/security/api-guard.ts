@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { api } from "@/convex/_generated/api";
+import {
+  consumeInProcessRateLimitCoverage,
+  getInProcessPreAuthContext,
+} from "@/lib/agent/agent-api-auth";
 import { consumeServerRouteLimit, getConvexClient } from "@/lib/convex/server";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 
@@ -10,7 +14,10 @@ type GuardOptions = {
     limit: number;
     windowMs: number;
     namespace: string;
+    /** Overrides the default subject (signed-in user, else client IP). */
+    subjectKey?: string | null;
   };
+  limiter?: typeof consumeServerRouteLimit;
 };
 
 type RequestGuardOptions = Omit<GuardOptions, "maxBytes">;
@@ -58,40 +65,59 @@ export async function guardRequest(
   let userId: string | null = null;
   const devBypass = isDevAuthBypassEnabled();
   if (options.requireAuth && !devBypass) {
-    const user = await getUserFromAuthorizationHeader(req);
-    if (!user) {
-      return {
-        ok: false,
-        response: NextResponse.json({ error: "Sign in required" }, { status: 401 }),
-      };
+    const inProcess = getInProcessPreAuthContext(req);
+    // `requireAuth: true` mirrors `getUserFromAuthorizationHeader` (signed-in Convex JWT
+    // sessions only — never PATs, OAuth tokens, or internal service secrets).
+    const inProcessUserId =
+      inProcess && !inProcess.auth.serviceSecret ? (inProcess.auth.userId ?? null) : null;
+    if (inProcessUserId) {
+      userId = inProcessUserId;
+    } else {
+      const user = await getUserFromAuthorizationHeader(req);
+      if (!user) {
+        return {
+          ok: false,
+          response: NextResponse.json({ error: "Sign in required" }, { status: 401 }),
+        };
+      }
+      userId = user._id;
     }
-    userId = user._id;
   }
 
   if (options.rateLimit) {
-    const subjectKey = userId ? `user:${userId}` : `ip:${getClientIp(req)}`;
-    const limited = await consumeServerRouteLimit({
-      namespace: options.rateLimit.namespace,
-      subjectKey,
-      limit: options.rateLimit.limit,
-      windowMs: options.rateLimit.windowMs,
-      provider: routeProvider(options.rateLimit.namespace),
-      route: options.rateLimit.namespace,
-      costCategory: options.rateLimit.limit <= 30 ? "expensive" : "standard",
-    });
-    if (!limited.allowed) {
-      return {
-        ok: false,
-        response: NextResponse.json(
-          { error: "Too many requests" },
-          {
-            status: 429,
-            headers: {
-              "Retry-After": String(Math.ceil(limited.retryAfterMs / 1000)),
-            },
-          }
-        ),
-      };
+    const subjectKey =
+      options.rateLimit.subjectKey ?? (userId ? `user:${userId}` : `ip:${getClientIp(req)}`);
+    const skipDuplicate =
+      !options.limiter &&
+      consumeInProcessRateLimitCoverage(req, {
+        subjectKey,
+        limit: options.rateLimit.limit,
+        windowMs: options.rateLimit.windowMs,
+      });
+    if (!skipDuplicate) {
+      const limited = await (options.limiter ?? consumeServerRouteLimit)({
+        namespace: options.rateLimit.namespace,
+        subjectKey,
+        limit: options.rateLimit.limit,
+        windowMs: options.rateLimit.windowMs,
+        provider: routeProvider(options.rateLimit.namespace),
+        route: options.rateLimit.namespace,
+        costCategory: options.rateLimit.limit <= 30 ? "expensive" : "standard",
+      });
+      if (!limited.allowed) {
+        return {
+          ok: false,
+          response: NextResponse.json(
+            { error: "Too many requests" },
+            {
+              status: 429,
+              headers: {
+                "Retry-After": String(Math.ceil(limited.retryAfterMs / 1000)),
+              },
+            }
+          ),
+        };
+      }
     }
   }
 
@@ -114,6 +140,7 @@ export async function readGuardedJson<T>(
   const guarded = await guardRequest(req, {
     requireAuth: options.requireAuth,
     rateLimit: options.rateLimit,
+    limiter: options.limiter,
   });
   if (!guarded.ok) return guarded;
 
@@ -162,9 +189,13 @@ export function warnSafe(message: string, metadata?: unknown): void {
   else console.warn(message);
 }
 
-function getClientIp(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || req.headers.get("x-real-ip") || "local";
+export function getClientIp(req: NextRequest | Request): string {
+  return (
+    req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() ||
+    req.headers.get("x-real-ip")?.trim() ||
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "local"
+  );
 }
 
 function byteLength(value: string): number {

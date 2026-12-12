@@ -118,9 +118,9 @@ export default async function SharePage({
           {references.map((ref) => (
             <div
               key={ref.id}
-              className="mb-3 break-inside-avoid overflow-hidden rounded-lg"
+              className="mb-3 break-inside-avoid overflow-hidden rounded-[6px]"
             >
-              <div className="relative w-full overflow-hidden rounded-lg bg-[#f4f4f4]">
+              <div className="relative w-full overflow-hidden rounded-[6px] bg-[#f4f4f4]">
                 <Image
                   src={ref.imageUrl}
                   alt={ref.notes ?? ref.board}
@@ -167,7 +167,7 @@ export default async function SharePage({
           <p className="text-xs text-text-primary">
             Made with{" "}
             <a
-              href="https://studioos.app"
+              href="https://studio-os.io"
               target="_blank"
               rel="noopener noreferrer"
               className="text-[#aaaaaa] underline-offset-2 hover:underline"

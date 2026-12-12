@@ -1,0 +1,1448 @@
+{
+ "id": "frame-root",
+ "type": "frame",
+ "name": "Mobile Banking Home",
+ "style": {
+  "display": "flex",
+  "flexDirection": "column",
+  "width": 375,
+  "height": "hug",
+  "background": "#F2F4F8",
+  "foreground": "#0D1117"
+ },
+ "children": [
+  {
+   "id": "frame-statusbar",
+   "type": "frame",
+   "name": "Status Bar",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "height": 44,
+    "padding": {
+     "top": 12,
+     "right": 20,
+     "bottom": 0,
+     "left": 20
+    },
+    "background": "#1A1F36"
+   },
+   "children": [
+    {
+     "id": "text-time",
+     "type": "text",
+     "name": "Time",
+     "content": {
+      "text": "9:41"
+     },
+     "style": {
+      "fontSize": 14,
+      "fontWeight": 600,
+      "foreground": "#FFFFFF",
+      "letterSpacing": 0.02
+     }
+    },
+    {
+     "id": "text-statusicons",
+     "type": "text",
+     "name": "Status Icons",
+     "content": {
+      "text": "●●● ▌▌ 🔋"
+     },
+     "style": {
+      "fontSize": 12,
+      "fontWeight": 500,
+      "foreground": "#FFFFFF"
+     }
+    }
+   ]
+  },
+  {
+   "id": "frame-header",
+   "type": "frame",
+   "name": "Header",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 28,
+     "right": 20,
+     "bottom": 32,
+     "left": 20
+    },
+    "background": "#1A1F36",
+    "gap": 24
+   },
+   "children": [
+    {
+     "id": "frame-greeting-row",
+     "type": "frame",
+     "name": "Greeting Row",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "width": "fill",
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "frame-greeting-text",
+       "type": "frame",
+       "name": "Greeting Text Group",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "gap": 2,
+        "height": "hug"
+       },
+       "children": [
+        {
+         "id": "text-greeting-label",
+         "type": "text",
+         "name": "Greeting Label",
+         "content": {
+          "text": "Good morning"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 400,
+          "foreground": "#8A91B4",
+          "letterSpacing": 0.02
+         }
+        },
+        {
+         "id": "text-greeting-name",
+         "type": "text",
+         "name": "User Name",
+         "content": {
+          "text": "Jordan Rivera"
+         },
+         "style": {
+          "fontSize": 20,
+          "fontWeight": 700,
+          "foreground": "#FFFFFF"
+         }
+        }
+       ]
+      },
+      {
+       "id": "image-avatar",
+       "type": "image",
+       "name": "User Avatar",
+       "content": {
+        "src": "https://assets.lummi.ai/assets/QmQ4rHRBhFxu919pDmjiApqL5L6Tj37PHD9e4v6ym1Hp74?auto=format&w=1500&h=1500",
+        "alt": "Jordan Rivera profile photo"
+       },
+       "style": {
+        "width": 44,
+        "height": 44,
+        "borderRadius": 22,
+        "objectFit": "cover",
+        "borderWidth": 2,
+        "borderColor": "#3D4A8A"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-balance-card",
+     "type": "frame",
+     "name": "Balance Card",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "width": "fill",
+      "height": "hug",
+      "padding": {
+       "top": 24,
+       "right": 24,
+       "bottom": 24,
+       "left": 24
+      },
+      "borderRadius": 20,
+      "gap": 6,
+      "gradient": {
+       "type": "linear",
+       "angle": 135,
+       "stops": [
+        {
+         "color": "#3D5AFE",
+         "position": 0
+        },
+        {
+         "color": "#7C4DFF",
+         "position": 100
+        }
+       ],
+       "interpolation": "oklch"
+      },
+      "effects": [
+       {
+        "id": "fx-card-shadow",
+        "type": "dropShadow",
+        "enabled": true,
+        "x": 0,
+        "y": 12,
+        "blur": 32,
+        "spread": 0,
+        "color": "rgba(61,90,254,0.35)"
+       }
+      ]
+     },
+     "children": [
+      {
+       "id": "text-balance-label",
+       "type": "text",
+       "name": "Balance Label",
+       "content": {
+        "text": "Total Balance"
+       },
+       "style": {
+        "fontSize": 12,
+        "fontWeight": 500,
+        "foreground": "rgba(255,255,255,0.65)",
+        "letterSpacing": 0.08
+       }
+      },
+      {
+       "id": "text-balance-amount",
+       "type": "text",
+       "name": "Balance Amount",
+       "content": {
+        "text": "$24,381.50"
+       },
+       "style": {
+        "fontSize": 38,
+        "fontWeight": 700,
+        "foreground": "#FFFFFF",
+        "letterSpacing": -0.02
+       }
+      },
+      {
+       "id": "frame-balance-meta",
+       "type": "frame",
+       "name": "Balance Meta Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 8,
+        "height": "hug",
+        "padding": {
+         "top": 8,
+         "right": 0,
+         "bottom": 0,
+         "left": 0
+        }
+       },
+       "children": [
+        {
+         "id": "text-change-badge",
+         "type": "text",
+         "name": "Change Badge",
+         "content": {
+          "text": "▲ 2.4%"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 600,
+          "foreground": "#69FFBA",
+          "background": "rgba(105,255,186,0.15)",
+          "padding": {
+           "top": 3,
+           "right": 8,
+           "bottom": 3,
+           "left": 8
+          },
+          "borderRadius": 20
+         }
+        },
+        {
+         "id": "text-change-period",
+         "type": "text",
+         "name": "Change Period",
+         "content": {
+          "text": "vs. last month"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 400,
+          "foreground": "rgba(255,255,255,0.55)"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-card-number-row",
+       "type": "frame",
+       "name": "Card Number Row",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "justifyContent": "space-between",
+        "width": "fill",
+        "height": "hug",
+        "padding": {
+         "top": 16,
+         "right": 0,
+         "bottom": 0,
+         "left": 0
+        }
+       },
+       "children": [
+        {
+         "id": "text-card-number",
+         "type": "text",
+         "name": "Card Number",
+         "content": {
+          "text": "•••• •••• •••• 4821"
+         },
+         "style": {
+          "fontSize": 13,
+          "fontWeight": 500,
+          "foreground": "rgba(255,255,255,0.7)",
+          "letterSpacing": 0.1
+         }
+        },
+        {
+         "id": "text-card-expiry",
+         "type": "text",
+         "name": "Card Expiry",
+         "content": {
+          "text": "Exp 09/27"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 400,
+          "foreground": "rgba(255,255,255,0.5)"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-quick-actions",
+   "type": "frame",
+   "name": "Quick Actions",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 24,
+     "right": 20,
+     "bottom": 8,
+     "left": 20
+    },
+    "gap": 16,
+    "background": "#F2F4F8"
+   },
+   "children": [
+    {
+     "id": "text-actions-label",
+     "type": "text",
+     "name": "Quick Actions Label",
+     "content": {
+      "text": "Quick Actions"
+     },
+     "style": {
+      "fontSize": 16,
+      "fontWeight": 700,
+      "foreground": "#0D1117"
+     }
+    },
+    {
+     "id": "frame-actions-row",
+     "type": "frame",
+     "name": "Actions Row",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "flex-start",
+      "justifyContent": "space-between",
+      "width": "fill",
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "frame-action-send",
+       "type": "frame",
+       "name": "Action Send",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "alignItems": "center",
+        "gap": 8,
+        "height": "hug"
+       },
+       "children": [
+        {
+         "id": "frame-action-icon-send",
+         "type": "frame",
+         "name": "Send Icon Container",
+         "style": {
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center",
+          "width": 56,
+          "height": 56,
+          "borderRadius": 16,
+          "background": "#FFFFFF",
+          "effects": [
+           {
+            "id": "fx-action-shadow",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 10,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.07)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-icon-send",
+           "type": "text",
+           "name": "Send Icon",
+           "content": {
+            "text": "↑"
+           },
+           "style": {
+            "fontSize": 22,
+            "foreground": "#3D5AFE",
+            "fontWeight": 600,
+            "textAlign": "center"
+           }
+          }
+         ]
+        },
+        {
+         "id": "text-action-send-label",
+         "type": "text",
+         "name": "Send Label",
+         "content": {
+          "text": "Send"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 500,
+          "foreground": "#4A5270",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-action-receive",
+       "type": "frame",
+       "name": "Action Receive",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "alignItems": "center",
+        "gap": 8,
+        "height": "hug"
+       },
+       "children": [
+        {
+         "id": "frame-action-icon-receive",
+         "type": "frame",
+         "name": "Receive Icon Container",
+         "style": {
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center",
+          "width": 56,
+          "height": 56,
+          "borderRadius": 16,
+          "background": "#FFFFFF",
+          "effects": [
+           {
+            "id": "fx-receive-shadow",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 10,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.07)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-icon-receive",
+           "type": "text",
+           "name": "Receive Icon",
+           "content": {
+            "text": "↓"
+           },
+           "style": {
+            "fontSize": 22,
+            "foreground": "#00C896",
+            "fontWeight": 600,
+            "textAlign": "center"
+           }
+          }
+         ]
+        },
+        {
+         "id": "text-action-receive-label",
+         "type": "text",
+         "name": "Receive Label",
+         "content": {
+          "text": "Receive"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 500,
+          "foreground": "#4A5270",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-action-topup",
+       "type": "frame",
+       "name": "Action Top Up",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "alignItems": "center",
+        "gap": 8,
+        "height": "hug"
+       },
+       "children": [
+        {
+         "id": "frame-action-icon-topup",
+         "type": "frame",
+         "name": "Top Up Icon Container",
+         "style": {
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center",
+          "width": 56,
+          "height": 56,
+          "borderRadius": 16,
+          "background": "#FFFFFF",
+          "effects": [
+           {
+            "id": "fx-topup-shadow",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 10,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.07)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-icon-topup",
+           "type": "text",
+           "name": "Top Up Icon",
+           "content": {
+            "text": "+"
+           },
+           "style": {
+            "fontSize": 24,
+            "foreground": "#7C4DFF",
+            "fontWeight": 600,
+            "textAlign": "center"
+           }
+          }
+         ]
+        },
+        {
+         "id": "text-action-topup-label",
+         "type": "text",
+         "name": "Top Up Label",
+         "content": {
+          "text": "Top Up"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 500,
+          "foreground": "#4A5270",
+          "textAlign": "center"
+         }
+        }
+       ]
+      },
+      {
+       "id": "frame-action-pay",
+       "type": "frame",
+       "name": "Action Pay",
+       "style": {
+        "display": "flex",
+        "flexDirection": "column",
+        "alignItems": "center",
+        "gap": 8,
+        "height": "hug"
+       },
+       "children": [
+        {
+         "id": "frame-action-icon-pay",
+         "type": "frame",
+         "name": "Pay Icon Container",
+         "style": {
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center",
+          "width": 56,
+          "height": 56,
+          "borderRadius": 16,
+          "background": "#FFFFFF",
+          "effects": [
+           {
+            "id": "fx-pay-shadow",
+            "type": "dropShadow",
+            "enabled": true,
+            "x": 0,
+            "y": 2,
+            "blur": 10,
+            "spread": 0,
+            "color": "rgba(0,0,0,0.07)"
+           }
+          ]
+         },
+         "children": [
+          {
+           "id": "text-icon-pay",
+           "type": "text",
+           "name": "Pay Icon",
+           "content": {
+            "text": "⊙"
+           },
+           "style": {
+            "fontSize": 22,
+            "foreground": "#FF6B35",
+            "fontWeight": 600,
+            "textAlign": "center"
+           }
+          }
+         ]
+        },
+        {
+         "id": "text-action-pay-label",
+         "type": "text",
+         "name": "Pay Label",
+         "content": {
+          "text": "Pay"
+         },
+         "style": {
+          "fontSize": 12,
+          "fontWeight": 500,
+          "foreground": "#4A5270",
+          "textAlign": "center"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-transactions",
+   "type": "frame",
+   "name": "Recent Transactions",
+   "style": {
+    "display": "flex",
+    "flexDirection": "column",
+    "width": "fill",
+    "height": "hug",
+    "padding": {
+     "top": 20,
+     "right": 20,
+     "bottom": 20,
+     "left": 20
+    },
+    "gap": 12,
+    "background": "#F2F4F8"
+   },
+   "children": [
+    {
+     "id": "frame-transactions-header",
+     "type": "frame",
+     "name": "Transactions Header Row",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "width": "fill",
+      "height": "hug",
+      "padding": {
+       "top": 0,
+       "right": 0,
+       "bottom": 4,
+       "left": 0
+      }
+     },
+     "children": [
+      {
+       "id": "text-transactions-title",
+       "type": "text",
+       "name": "Transactions Title",
+       "content": {
+        "text": "Recent Transactions"
+       },
+       "style": {
+        "fontSize": 16,
+        "fontWeight": 700,
+        "foreground": "#0D1117"
+       }
+      },
+      {
+       "id": "text-see-all",
+       "type": "text",
+       "name": "See All Link",
+       "content": {
+        "text": "See all"
+       },
+       "style": {
+        "fontSize": 13,
+        "fontWeight": 500,
+        "foreground": "#3D5AFE"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-txn-1",
+     "type": "frame",
+     "name": "Transaction 1",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "width": "fill",
+      "height": "hug",
+      "padding": {
+       "top": 14,
+       "right": 16,
+       "bottom": 14,
+       "left": 16
+      },
+      "background": "#FFFFFF",
+      "borderRadius": 14,
+      "effects": [
+       {
+        "id": "fx-txn1-shadow",
+        "type": "dropShadow",
+        "enabled": true,
+        "x": 0,
+        "y": 1,
+        "blur": 6,
+        "spread": 0,
+        "color": "rgba(0,0,0,0.05)"
+       }
+      ]
+     },
+     "children": [
+      {
+       "id": "frame-txn1-left",
+       "type": "frame",
+       "name": "Txn 1 Left",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 12,
+        "height": "hug"
+       },
+       "children": [
+        {
+         "id": "frame-txn1-icon",
+         "type": "frame",
+         "name": "Txn 1 Icon",
+         "style": {
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center",
+          "width": 42,
+          "height": 42,
+          "borderRadius": 12,
+          "background": "#FFF0EB"
+         },
+         "children": [
+          {
+           "id": "text-txn1-emoji",
+           "type": "text",
+           "name": "Txn 1 Emoji",
+           "content": {
+            "text": "🛒"
+           },
+           "style": {
+            "fontSize": 18
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-txn1-info",
+         "type": "frame",
+         "name": "Txn 1 Info",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 2,
+          "height": "hug"
+         },
+         "children": [
+          {
+           "id": "text-txn1-name",
+           "type": "text",
+           "name": "Txn 1 Name",
+           "content": {
+            "text": "Whole Foods Market"
+           },
+           "style": {
+            "fontSize": 14,
+            "fontWeight": 600,
+            "foreground": "#0D1117"
+           }
+          },
+          {
+           "id": "text-txn1-date",
+           "type": "text",
+           "name": "Txn 1 Date",
+           "content": {
+            "text": "Today, 10:24 AM"
+           },
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 400,
+            "foreground": "#8A91B4"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "text-txn1-amount",
+       "type": "text",
+       "name": "Txn 1 Amount",
+       "content": {
+        "text": "−$84.30"
+       },
+       "style": {
+        "fontSize": 15,
+        "fontWeight": 700,
+        "foreground": "#0D1117"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-txn-2",
+     "type": "frame",
+     "name": "Transaction 2",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "width": "fill",
+      "height": "hug",
+      "padding": {
+       "top": 14,
+       "right": 16,
+       "bottom": 14,
+       "left": 16
+      },
+      "background": "#FFFFFF",
+      "borderRadius": 14,
+      "effects": [
+       {
+        "id": "fx-txn2-shadow",
+        "type": "dropShadow",
+        "enabled": true,
+        "x": 0,
+        "y": 1,
+        "blur": 6,
+        "spread": 0,
+        "color": "rgba(0,0,0,0.05)"
+       }
+      ]
+     },
+     "children": [
+      {
+       "id": "frame-txn2-left",
+       "type": "frame",
+       "name": "Txn 2 Left",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 12,
+        "height": "hug"
+       },
+       "children": [
+        {
+         "id": "frame-txn2-icon",
+         "type": "frame",
+         "name": "Txn 2 Icon",
+         "style": {
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center",
+          "width": 42,
+          "height": 42,
+          "borderRadius": 12,
+          "background": "#EAF0FF"
+         },
+         "children": [
+          {
+           "id": "text-txn2-emoji",
+           "type": "text",
+           "name": "Txn 2 Emoji",
+           "content": {
+            "text": "💸"
+           },
+           "style": {
+            "fontSize": 18
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-txn2-info",
+         "type": "frame",
+         "name": "Txn 2 Info",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 2,
+          "height": "hug"
+         },
+         "children": [
+          {
+           "id": "text-txn2-name",
+           "type": "text",
+           "name": "Txn 2 Name",
+           "content": {
+            "text": "Transfer from Alex"
+           },
+           "style": {
+            "fontSize": 14,
+            "fontWeight": 600,
+            "foreground": "#0D1117"
+           }
+          },
+          {
+           "id": "text-txn2-date",
+           "type": "text",
+           "name": "Txn 2 Date",
+           "content": {
+            "text": "Yesterday, 3:15 PM"
+           },
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 400,
+            "foreground": "#8A91B4"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "text-txn2-amount",
+       "type": "text",
+       "name": "Txn 2 Amount",
+       "content": {
+        "text": "+$500.00"
+       },
+       "style": {
+        "fontSize": 15,
+        "fontWeight": 700,
+        "foreground": "#00C896"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-txn-3",
+     "type": "frame",
+     "name": "Transaction 3",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "width": "fill",
+      "height": "hug",
+      "padding": {
+       "top": 14,
+       "right": 16,
+       "bottom": 14,
+       "left": 16
+      },
+      "background": "#FFFFFF",
+      "borderRadius": 14,
+      "effects": [
+       {
+        "id": "fx-txn3-shadow",
+        "type": "dropShadow",
+        "enabled": true,
+        "x": 0,
+        "y": 1,
+        "blur": 6,
+        "spread": 0,
+        "color": "rgba(0,0,0,0.05)"
+       }
+      ]
+     },
+     "children": [
+      {
+       "id": "frame-txn3-left",
+       "type": "frame",
+       "name": "Txn 3 Left",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 12,
+        "height": "hug"
+       },
+       "children": [
+        {
+         "id": "frame-txn3-icon",
+         "type": "frame",
+         "name": "Txn 3 Icon",
+         "style": {
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center",
+          "width": 42,
+          "height": 42,
+          "borderRadius": 12,
+          "background": "#F0EAFF"
+         },
+         "children": [
+          {
+           "id": "text-txn3-emoji",
+           "type": "text",
+           "name": "Txn 3 Emoji",
+           "content": {
+            "text": "🎬"
+           },
+           "style": {
+            "fontSize": 18
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-txn3-info",
+         "type": "frame",
+         "name": "Txn 3 Info",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 2,
+          "height": "hug"
+         },
+         "children": [
+          {
+           "id": "text-txn3-name",
+           "type": "text",
+           "name": "Txn 3 Name",
+           "content": {
+            "text": "Netflix Subscription"
+           },
+           "style": {
+            "fontSize": 14,
+            "fontWeight": 600,
+            "foreground": "#0D1117"
+           }
+          },
+          {
+           "id": "text-txn3-date",
+           "type": "text",
+           "name": "Txn 3 Date",
+           "content": {
+            "text": "Jun 12, 12:00 AM"
+           },
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 400,
+            "foreground": "#8A91B4"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "text-txn3-amount",
+       "type": "text",
+       "name": "Txn 3 Amount",
+       "content": {
+        "text": "−$17.99"
+       },
+       "style": {
+        "fontSize": 15,
+        "fontWeight": 700,
+        "foreground": "#0D1117"
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-txn-4",
+     "type": "frame",
+     "name": "Transaction 4",
+     "style": {
+      "display": "flex",
+      "flexDirection": "row",
+      "alignItems": "center",
+      "justifyContent": "space-between",
+      "width": "fill",
+      "height": "hug",
+      "padding": {
+       "top": 14,
+       "right": 16,
+       "bottom": 14,
+       "left": 16
+      },
+      "background": "#FFFFFF",
+      "borderRadius": 14,
+      "effects": [
+       {
+        "id": "fx-txn4-shadow",
+        "type": "dropShadow",
+        "enabled": true,
+        "x": 0,
+        "y": 1,
+        "blur": 6,
+        "spread": 0,
+        "color": "rgba(0,0,0,0.05)"
+       }
+      ]
+     },
+     "children": [
+      {
+       "id": "frame-txn4-left",
+       "type": "frame",
+       "name": "Txn 4 Left",
+       "style": {
+        "display": "flex",
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 12,
+        "height": "hug"
+       },
+       "children": [
+        {
+         "id": "frame-txn4-icon",
+         "type": "frame",
+         "name": "Txn 4 Icon",
+         "style": {
+          "display": "flex",
+          "alignItems": "center",
+          "justifyContent": "center",
+          "width": 42,
+          "height": 42,
+          "borderRadius": 12,
+          "background": "#E8FFF6"
+         },
+         "children": [
+          {
+           "id": "text-txn4-emoji",
+           "type": "text",
+           "name": "Txn 4 Emoji",
+           "content": {
+            "text": "☕"
+           },
+           "style": {
+            "fontSize": 18
+           }
+          }
+         ]
+        },
+        {
+         "id": "frame-txn4-info",
+         "type": "frame",
+         "name": "Txn 4 Info",
+         "style": {
+          "display": "flex",
+          "flexDirection": "column",
+          "gap": 2,
+          "height": "hug"
+         },
+         "children": [
+          {
+           "id": "text-txn4-name",
+           "type": "text",
+           "name": "Txn 4 Name",
+           "content": {
+            "text": "Blue Bottle Coffee"
+           },
+           "style": {
+            "fontSize": 14,
+            "fontWeight": 600,
+            "foreground": "#0D1117"
+           }
+          },
+          {
+           "id": "text-txn4-date",
+           "type": "text",
+           "name": "Txn 4 Date",
+           "content": {
+            "text": "Jun 11, 8:45 AM"
+           },
+           "style": {
+            "fontSize": 12,
+            "fontWeight": 400,
+            "foreground": "#8A91B4"
+           }
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "id": "text-txn4-amount",
+       "type": "text",
+       "name": "Txn 4 Amount",
+       "content": {
+        "text": "−$6.50"
+       },
+       "style": {
+        "fontSize": 15,
+        "fontWeight": 700,
+        "foreground": "#0D1117"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "frame-tabbar",
+   "type": "frame",
+   "name": "Tab Bar",
+   "style": {
+    "display": "flex",
+    "flexDirection": "row",
+    "alignItems": "center",
+    "justifyContent": "space-between",
+    "width": "fill",
+    "height": 80,
+    "padding": {
+     "top": 10,
+     "right": 28,
+     "bottom": 20,
+     "left": 28
+    },
+    "background": "#FFFFFF",
+    "borderWidth": 1,
+    "borderColor": "#E8EAEF",
+    "effects": [
+     {
+      "id": "fx-tabbar-shadow",
+      "type": "dropShadow",
+      "enabled": true,
+      "x": 0,
+      "y": -4,
+      "blur": 16,
+      "spread": 0,
+      "color": "rgba(0,0,0,0.06)"
+     }
+    ]
+   },
+   "children": [
+    {
+     "id": "frame-tab-home",
+     "type": "frame",
+     "name": "Tab Home",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 4,
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "text-tab-home-icon",
+       "type": "text",
+       "name": "Home Tab Icon",
+       "content": {
+        "text": "⌂"
+       },
+       "style": {
+        "fontSize": 22,
+        "foreground": "#3D5AFE",
+        "textAlign": "center"
+       }
+      },
+      {
+       "id": "text-tab-home-label",
+       "type": "text",
+       "name": "Home Tab Label",
+       "content": {
+        "text": "Home"
+       },
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 600,
+        "foreground": "#3D5AFE",
+        "textAlign": "center",
+        "letterSpacing": 0.04
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-tab-analytics",
+     "type": "frame",
+     "name": "Tab Analytics",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 4,
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "text-tab-analytics-icon",
+       "type": "text",
+       "name": "Analytics Tab Icon",
+       "content": {
+        "text": "↗"
+       },
+       "style": {
+        "fontSize": 22,
+        "foreground": "#8A91B4",
+        "textAlign": "center"
+       }
+      },
+      {
+       "id": "text-tab-analytics-label",
+       "type": "text",
+       "name": "Analytics Tab Label",
+       "content": {
+        "text": "Analytics"
+       },
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 500,
+        "foreground": "#8A91B4",
+        "textAlign": "center",
+        "letterSpacing": 0.04
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-tab-cards",
+     "type": "frame",
+     "name": "Tab Cards",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 4,
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "text-tab-cards-icon",
+       "type": "text",
+       "name": "Cards Tab Icon",
+       "content": {
+        "text": "▭"
+       },
+       "style": {
+        "fontSize": 22,
+        "foreground": "#8A91B4",
+        "textAlign": "center"
+       }
+      },
+      {
+       "id": "text-tab-cards-label",
+       "type": "text",
+       "name": "Cards Tab Label",
+       "content": {
+        "text": "Cards"
+       },
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 500,
+        "foreground": "#8A91B4",
+        "textAlign": "center",
+        "letterSpacing": 0.04
+       }
+      }
+     ]
+    },
+    {
+     "id": "frame-tab-profile",
+     "type": "frame",
+     "name": "Tab Profile",
+     "style": {
+      "display": "flex",
+      "flexDirection": "column",
+      "alignItems": "center",
+      "gap": 4,
+      "height": "hug"
+     },
+     "children": [
+      {
+       "id": "text-tab-profile-icon",
+       "type": "text",
+       "name": "Profile Tab Icon",
+       "content": {
+        "text": "◯"
+       },
+       "style": {
+        "fontSize": 22,
+        "foreground": "#8A91B4",
+        "textAlign": "center"
+       }
+      },
+      {
+       "id": "text-tab-profile-label",
+       "type": "text",
+       "name": "Profile Tab Label",
+       "content": {
+        "text": "Profile"
+       },
+       "style": {
+        "fontSize": 10,
+        "fontWeight": 500,
+        "foreground": "#8A91B4",
+        "textAlign": "center",
+        "letterSpacing": 0.04
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -20,6 +20,7 @@
 
 # production
 /build
+/packages/*/dist/
 
 # misc
 .DS_Store
@@ -80,3 +81,4 @@ public/marketing/*.webp
 !/extensions/cursor/skills/
 !/extensions/cursor/skills/**
 .gstack/
+qa-screenshots/

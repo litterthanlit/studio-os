@@ -31,10 +31,9 @@ export function scoreDesignNodeTaste(args: {
     args.intentProfile?.businessGoal === "editorial" ||
     args.intentProfile?.businessGoal === "portfolio" ||
     args.tasteProfile?.archetypeMatch === "editorial-brand" ||
-    args.tasteProfile?.archetypeMatch === "creative-portfolio";
-  const structureLeakage = structureSensitive
-    ? structureLeakageRaw
-    : m.pricingPatternCount + m.testimonialPatternCount;
+    args.tasteProfile?.archetypeMatch === "creative-portfolio" ||
+    args.tasteProfile?.archetypeMatch === "minimal-tech";
+  const structureLeakage = structureSensitive ? structureLeakageRaw : 0;
   const fullBleedTarget = args.knobVector.layout.fullBleedRatio;
   const fullBleedActual = m.sectionCount > 0 ? m.fullBleedSectionCount / m.sectionCount : 0;
 

@@ -5,8 +5,87 @@
 import type { DesignNodeStyle } from "./design-node";
 import type { CSSProperties } from "react";
 import { blurEffectsToCss, normalizeLegacyEffects, shadowEffectsToCss } from "./design-effects";
+import { gradientToCss } from "./gradient-utils";
+import { shaderToFallbackCss } from "./shader-utils";
+import {
+  BINDABLE_STYLE_KEYS,
+  SCOPE_FOR_STYLE_KEY,
+  findVariableById,
+  formatVariableCssRef,
+  isSafeCssVarName,
+  isSafeVariableColor,
+  normalizeCssVarName,
+  resolveVariableValue,
+  type BindableStyleKey,
+  type DesignVariableStore,
+} from "./design-variables";
+import { isSafeOutlineColor } from "./interaction-states";
 
-export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
+export type DesignStyleToCSSOptions = {
+  variableStore?: DesignVariableStore | null;
+  emitUnresolvedVar?: boolean;
+};
+
+function sanitizeCssFallback(raw: string | number | undefined): string | number | undefined {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : undefined;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed && isSafeVariableColor(trimmed) ? trimmed : undefined;
+  }
+  return undefined;
+}
+
+function rawFallbackForBindableKey(
+  style: DesignNodeStyle,
+  key: BindableStyleKey,
+): string | number | undefined {
+  switch (key) {
+    case "background":
+      return typeof style.background === "string" && style.background ? style.background : undefined;
+    case "foreground":
+      return typeof style.foreground === "string" && style.foreground ? style.foreground : undefined;
+    case "borderColor":
+      return typeof style.borderColor === "string" && style.borderColor ? style.borderColor : undefined;
+    case "borderRadius":
+      return typeof style.borderRadius === "number" || typeof style.borderRadius === "string"
+        ? style.borderRadius
+        : undefined;
+    case "gap":
+      return typeof style.gap === "number" || typeof style.gap === "string" ? style.gap : undefined;
+    case "padding": {
+      const rawPad = style.padding as unknown;
+      if (typeof rawPad === "number" && Number.isFinite(rawPad)) return rawPad;
+      if (typeof rawPad === "string" && rawPad.trim()) return rawPad.trim();
+      if (rawPad && typeof rawPad === "object") {
+        const p = rawPad as { top?: number; right?: number; bottom?: number; left?: number };
+        const candidate = p.top ?? p.right ?? p.bottom ?? p.left;
+        if (typeof candidate === "number" && Number.isFinite(candidate)) return candidate;
+      }
+      return undefined;
+    }
+  }
+}
+
+function formatBorderRadiusValue(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes("(")) return trimmed;
+  return trimmed
+    .split(/\s+/)
+    .map((token) => {
+      if (/^(?:\d+\.?\d*|\.\d+)$/.test(token)) {
+        return Number(token) === 0 ? "0" : `${token}px`;
+      }
+      return token;
+    })
+    .join(" ");
+}
+
+export function designStyleToCSS(
+  style: DesignNodeStyle,
+  options?: DesignStyleToCSSOptions,
+): CSSProperties {
   const css: CSSProperties = {};
 
   // ── Positioning ──
@@ -35,9 +114,13 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
   // ── Layout ──
   // IMPORTANT: Only set display when explicitly defined in style.
   // Leaf nodes (text, image, button, divider) should NOT get display: flex.
+  const rawRecord = style as Record<string, unknown>;
   if (style.display === "grid") {
     css.display = "grid";
-    if (style.gridTemplate) css.gridTemplateColumns = style.gridTemplate;
+    const gridTemplate =
+      style.gridTemplate ??
+      (typeof rawRecord.gridTemplateColumns === "string" ? rawRecord.gridTemplateColumns : undefined);
+    if (gridTemplate) css.gridTemplateColumns = gridTemplate;
     if (style.gridTemplateRows) css.gridTemplateRows = style.gridTemplateRows;
   } else if (style.display === "flex" || style.flexDirection) {
     css.display = "flex";
@@ -49,27 +132,56 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
     if (typeof style.gap === "string") {
       const parts = String(style.gap).trim().split(/\s+/);
       if (parts.length === 2) {
-        css.rowGap = Number(parts[0]);
-        css.columnGap = Number(parts[1]);
+        const rg = parseFloat(parts[0]!);
+        const cg = parseFloat(parts[1]!);
+        if (Number.isFinite(rg)) css.rowGap = rg;
+        if (Number.isFinite(cg)) css.columnGap = cg;
       } else {
-        css.gap = style.gap;
+        const single = parseFloat(parts[0] ?? "");
+        css.gap = Number.isFinite(single) && /^\d+(?:\.\d+)?(?:px)?$/i.test(parts[0] ?? "") ? single : style.gap;
       }
     } else {
       css.gap = style.gap;
     }
   }
+  if (rawRecord.rowGap != null) {
+    const rg = typeof rawRecord.rowGap === "number" ? rawRecord.rowGap : parseFloat(String(rawRecord.rowGap));
+    if (Number.isFinite(rg)) css.rowGap = rg;
+  }
+  if (rawRecord.columnGap != null) {
+    const cg = typeof rawRecord.columnGap === "number" ? rawRecord.columnGap : parseFloat(String(rawRecord.columnGap));
+    if (Number.isFinite(cg)) css.columnGap = cg;
+  }
   if (style.alignItems) css.alignItems = style.alignItems;
   if (style.justifyContent) css.justifyContent = style.justifyContent;
   if (style.flexGrow != null) css.flexGrow = style.flexGrow;
   if (style.flexShrink != null) css.flexShrink = style.flexShrink;
-  if (style.aspectRatio != null) css.aspectRatio = style.aspectRatio;
+  if (style.aspectRatio != null) {
+    if (typeof style.aspectRatio === "number") {
+      if (Number.isFinite(style.aspectRatio) && style.aspectRatio > 0) {
+        css.aspectRatio = String(style.aspectRatio);
+      }
+    } else if (style.aspectRatio.trim()) {
+      css.aspectRatio = style.aspectRatio.trim();
+    }
+  }
 
   // ── Spacing ──
-  if (style.padding) {
-    if (style.padding.top != null) css.paddingTop = style.padding.top;
-    if (style.padding.right != null) css.paddingRight = style.padding.right;
-    if (style.padding.bottom != null) css.paddingBottom = style.padding.bottom;
-    if (style.padding.left != null) css.paddingLeft = style.padding.left;
+  if (style.padding != null) {
+    const rawPad = style.padding as unknown;
+    if (typeof rawPad === "number" && Number.isFinite(rawPad)) {
+      css.paddingTop = rawPad;
+      css.paddingRight = rawPad;
+      css.paddingBottom = rawPad;
+      css.paddingLeft = rawPad;
+    } else if (typeof rawPad === "string") {
+      css.padding = rawPad;
+    } else if (typeof rawPad === "object") {
+      if (style.padding.top != null) css.paddingTop = style.padding.top;
+      if (style.padding.right != null) css.paddingRight = style.padding.right;
+      if (style.padding.bottom != null) css.paddingBottom = style.padding.bottom;
+      if (style.padding.left != null) css.paddingLeft = style.padding.left;
+    }
   }
 
   // ── Typography ──
@@ -80,25 +192,19 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
   if (style.letterSpacing != null) css.letterSpacing = `${style.letterSpacing}em`;
   if (style.fontStyle) css.fontStyle = style.fontStyle;
   if (style.textDecoration) css.textDecoration = style.textDecoration;
+  if (style.textTransform) css.textTransform = style.textTransform;
+  if (style.fontVariantNumeric) css.fontVariantNumeric = style.fontVariantNumeric;
   if (style.textAlign) css.textAlign = style.textAlign;
 
   // ── Visual ──
   if (style.background) css.backgroundColor = style.background;
   if (style.gradient && style.gradient.stops.length >= 2) {
-    const g = style.gradient;
-    const interp = g.interpolation === "oklch" ? "in oklch shorter hue, " : "";
-    const stops = g.stops
-      .map((stop) => `${stop.color} ${stop.position}%`)
-      .join(", ");
-
-    if (g.type === "linear") {
-      const angle = g.angle ?? 180; // default top-to-bottom
-      css.background = `linear-gradient(${interp}${angle}deg, ${stops})`;
-    } else if (g.type === "radial") {
-      const cx = g.position?.x ?? 50;
-      const cy = g.position?.y ?? 50;
-      css.background = `radial-gradient(${interp}circle at ${cx}% ${cy}%, ${stops})`;
-    }
+    const background = gradientToCss(style.gradient);
+    if (background) css.background = background;
+  }
+  if (style.shader) {
+    const shaderFallback = shaderToFallbackCss(style.shader, options?.variableStore);
+    if (shaderFallback) css.background = shaderFallback;
   }
   if (style.foreground) css.color = style.foreground;
   if (style.borderColor) css.borderColor = style.borderColor;
@@ -106,14 +212,27 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
     css.borderWidth = style.borderWidth;
     css.borderStyle = "solid";
   }
+  const hasOutlineWidth =
+    typeof style.outlineWidth === "number" && Number.isFinite(style.outlineWidth);
+  const clampedOutlineWidth = hasOutlineWidth
+    ? Math.min(16, Math.max(0, style.outlineWidth!))
+    : undefined;
+  if (clampedOutlineWidth === 0) {
+    css.outline = "none";
+  } else if (style.outlineColor || (clampedOutlineWidth !== undefined && clampedOutlineWidth > 0)) {
+    const c = style.outlineColor ? style.outlineColor.trim() : "currentColor";
+    if (isSafeOutlineColor(c)) {
+      const w = clampedOutlineWidth ?? 2;
+      css.outline = `${w}px solid ${c}`;
+    }
+  }
+  if (typeof style.outlineOffset === "number" && Number.isFinite(style.outlineOffset)) {
+    const clampedOffset = Math.min(32, Math.max(-16, style.outlineOffset));
+    css.outlineOffset = `${clampedOffset}px`;
+  }
   if (style.borderRadius != null) {
     if (typeof style.borderRadius === "string") {
-      const parts = String(style.borderRadius).trim().split(/\s+/);
-      if (parts.length === 4) {
-        css.borderRadius = parts.map((v) => v.includes("%") ? v : `${v}px`).join(" ");
-      } else {
-        css.borderRadius = style.borderRadius;
-      }
+      css.borderRadius = formatBorderRadiusValue(style.borderRadius);
     } else {
       css.borderRadius = style.borderRadius;
     }
@@ -124,6 +243,7 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
     const boxShadow = shadowEffectsToCss(normalizedEffects);
     const { filter, backdropFilter } = blurEffectsToCss(normalizedEffects);
     if (boxShadow) css.boxShadow = boxShadow;
+    else if (!Array.isArray(style.effects) && style.shadow) css.boxShadow = style.shadow;
     if (filter) css.filter = filter;
     if (backdropFilter) {
       css.backdropFilter = backdropFilter;
@@ -137,6 +257,7 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
   if (style.maxWidth != null) {
     css.maxWidth = typeof style.maxWidth === "number" ? style.maxWidth : style.maxWidth;
   }
+  if (style.maxHeight != null) css.maxHeight = style.maxHeight;
   if (style.minWidth != null) {
     css.minWidth = typeof style.minWidth === "number" ? style.minWidth : style.minWidth;
   }
@@ -198,6 +319,75 @@ export function designStyleToCSS(style: DesignNodeStyle): CSSProperties {
     if (clipValue) {
       css.clipPath = clipValue;
       (css as Record<string, unknown>)["WebkitClipPath"] = clipValue;
+    }
+  }
+
+  // ── Live Design Variable Token Bindings ──
+  if (style.tokenBindings) {
+    const store = options?.variableStore;
+    const emitUnresolved = Boolean(options?.emitUnresolvedVar);
+    if (store || emitUnresolved) {
+      for (const key of BINDABLE_STYLE_KEYS) {
+        const variableId = style.tokenBindings[key];
+        if (!variableId) continue;
+
+        let varRef: string | undefined;
+        if (store) {
+          const variable = findVariableById(store, variableId);
+          if (!variable || !isSafeCssVarName(variable.cssVar)) continue;
+          const resolvedFallback = sanitizeCssFallback(
+            resolveVariableValue(store, variableId) ?? rawFallbackForBindableKey(style, key),
+          );
+          varRef = formatVariableCssRef(variable, resolvedFallback);
+        } else if (emitUnresolved) {
+          const scope = SCOPE_FOR_STYLE_KEY[key];
+          const cssVar = normalizeCssVarName(variableId, scope);
+          if (!isSafeCssVarName(cssVar)) continue;
+          const rawFallback = sanitizeCssFallback(rawFallbackForBindableKey(style, key));
+          if (rawFallback === undefined || rawFallback === "") {
+            varRef = `var(${cssVar})`;
+          } else {
+            const fallbackStr =
+              typeof rawFallback === "number"
+                ? `${rawFallback}px`
+                : scope !== "color" && /^\d+(?:\.\d+)?$/.test(rawFallback)
+                  ? `${rawFallback}px`
+                  : rawFallback;
+            varRef = `var(${cssVar}, ${fallbackStr})`;
+          }
+        }
+
+        if (!varRef) continue;
+
+        switch (key) {
+          case "background":
+            if (!(style.gradient && style.gradient.stops.length >= 2) && !style.shader) {
+              css.backgroundColor = varRef;
+            }
+            break;
+          case "foreground":
+            css.color = varRef;
+            break;
+          case "borderColor":
+            css.borderColor = varRef;
+            break;
+          case "borderRadius":
+            css.borderRadius = varRef;
+            break;
+          case "gap":
+            delete css.rowGap;
+            delete css.columnGap;
+            css.gap = varRef;
+            break;
+          case "padding":
+            delete css.paddingTop;
+            delete css.paddingRight;
+            delete css.paddingBottom;
+            delete css.paddingLeft;
+            css.padding = varRef;
+            break;
+        }
+      }
     }
   }
 

@@ -1,0 +1,45 @@
+export type ClientId = "gemini" | "antigravity" | "cursor" | "claude" | "codex";
+
+export const CLIENT_IDS: ClientId[] = [
+  "gemini",
+  "antigravity",
+  "cursor",
+  "claude",
+  "codex",
+];
+
+export const CLIENT_LABELS: Record<ClientId, string> = {
+  gemini: "Gemini CLI",
+  antigravity: "Antigravity",
+  cursor: "Cursor",
+  claude: "Claude Code",
+  codex: "Codex",
+};
+
+/**
+ * "file": the token is written into the tool's configuration.
+ * "env": the configuration refers to the STUDIO_OS_API_TOKEN environment variable.
+ * "oauth": token-free config; the client signs in via browser OAuth (CIMD/DCR).
+ */
+export type TokenMode = "file" | "env" | "oauth";
+
+export type WriteOutcome = "created" | "updated" | "unchanged";
+
+/**
+ * Everything commands interact with, injected explicitly so tests and proofs
+ * always run against a temporary home directory and local mock server.
+ */
+export type ConnectEnv = {
+  /** User home directory. Tests MUST pass a temporary directory. */
+  home: string;
+  /** Working directory where the command was invoked. */
+  cwd: string;
+  fetch: typeof fetch;
+  /** Run a program and capture stdout (used only for client version detection). */
+  run: (command: string, args: string[]) => Promise<{ code: number; stdout: string }>;
+  /** Read an environment variable. */
+  getEnv: (name: string) => string | undefined;
+  now: () => number;
+  log: (line: string) => void;
+  platform: NodeJS.Platform;
+};

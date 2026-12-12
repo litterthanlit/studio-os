@@ -1,14 +1,12 @@
 "use client";
 
 /**
- * Shared inspector field primitives — Framer-style V3.
+ * Shared inspector field primitives — Paper / Linear / Framer precision.
  *
  * Design system:
- * - Two-column layout: label left (Geist Sans 11px #6B6B6B), value right (Geist Mono 11px #1A1A1A)
- * - compact 28px row height; rows grow for multi-line controls (e.g. grid template picker)
- * - tight section rhythm, 12px section padding
- * - Inputs: Framer-like bg #F3F3F3, border #E8E8E8, radius 6px; swatches 6px
- * - Accent: #4B57DB
+ * - Two-column layout: label left (10.5px muted, 54px column), value right (mono tabular-nums 11px)
+ * - Crisp 26px control height, 4px outer radius, 3px inner segmented thumb
+ * - Semantic editor CSS variables throughout (dark & light chrome)
  */
 
 import * as React from "react";
@@ -35,18 +33,22 @@ export function InspectorFieldRow({
 }) {
   return (
     <div
-      className={cn("flex items-start min-h-7 gap-2.5 py-0.5 text-[11px]", className)}
+      className={cn("flex items-start min-h-7 gap-2 py-0.5 text-[12px]", className)}
       title={disabled ? "Controlled by master component" : undefined}
     >
-      <span className={cn(
-        "w-14 shrink-0 pt-1 text-[11px] font-normal flex items-start gap-1.5",
-        disabled ? "text-[#A0A0A0]" : "text-[#6B6B6B] dark:text-[#999999]"
-      )}>
+      <span
+        className={cn(
+          "w-[54px] shrink-0 pt-[6px] text-[11px] font-normal leading-tight flex items-center gap-1.5",
+          disabled
+            ? "text-[var(--text-placeholder)] opacity-60"
+            : "text-[var(--text-muted)]"
+        )}
+      >
         {hasOverride && !disabled && (
           <button
             type="button"
             title="Overridden — click to reset to desktop"
-            className="w-1.5 h-1.5 rounded-full bg-[#4B57DB] shrink-0 hover:ring-2 hover:ring-[#D1E4FC] dark:hover:ring-[#222244] transition-shadow"
+            className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0 hover:ring-2 hover:ring-[var(--accent-subtle)] transition-shadow"
             onClick={(e) => {
               e.stopPropagation();
               onResetOverride?.();
@@ -78,7 +80,7 @@ export function InspectorLabel({
   return (
     <span
       className={cn(
-        "mb-1.5 flex items-center gap-1.5 text-[11px] tracking-normal text-[#6B6B6B] dark:text-[#999999]",
+        "mb-1.5 flex items-center gap-1.5 text-[11px] tracking-normal text-[var(--text-muted)]",
         className
       )}
     >
@@ -86,7 +88,7 @@ export function InspectorLabel({
         <button
           type="button"
           title="Overridden — click to reset to desktop"
-          className="w-1.5 h-1.5 rounded-full bg-[#4B57DB] shrink-0 hover:ring-2 hover:ring-[#D1E4FC] dark:hover:ring-[#222244] transition-shadow"
+          className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0 hover:ring-2 hover:ring-[var(--accent-subtle)] transition-shadow"
           onClick={(e) => {
             e.stopPropagation();
             onResetOverride?.();
@@ -109,7 +111,7 @@ export function InspectorTextInput({
       type="text"
       {...props}
       className={cn(
-        "w-full min-h-6 border border-[#E8E8E8] dark:border-[#333333] rounded-md bg-[#F3F3F3] dark:bg-[#2A2A2A] px-2 py-0 font-mono text-[11px] text-[#1A1A1A] dark:text-[#D0D0D0] placeholder:text-[#A0A0A0] dark:placeholder:text-[#555555] outline-none transition-colors focus:border-[#4B57DB] focus:ring-1 focus:ring-[#4B57DB]/20",
+        "w-full h-7 border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
         className
       )}
     />
@@ -144,7 +146,7 @@ export function InspectorTextarea({
         props.onInput?.(e);
       }}
       className={cn(
-        "w-full border border-[#E8E8E8] dark:border-[#333333] rounded-md bg-[#F3F3F3] dark:bg-[#2A2A2A] px-2 py-1 font-mono text-[11px] text-[#1A1A1A] dark:text-[#D0D0D0] placeholder:text-[#A0A0A0] dark:placeholder:text-[#555555] outline-none transition-colors resize-none min-h-[56px] focus:border-[#4B57DB] focus:ring-1 focus:ring-[#4B57DB]/20",
+        "w-full border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-2 py-1.5 font-mono text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors resize-none min-h-[56px] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
         className
       )}
     />
@@ -164,8 +166,17 @@ export function InspectorNumberInput({
   onChange,
   value,
   placeholder,
+  bare,
+  scrubOrigin,
   ...props
-}: React.InputHTMLAttributes<HTMLInputElement> & { unit?: string; mixed?: boolean }) {
+}: React.InputHTMLAttributes<HTMLInputElement> & {
+  unit?: string;
+  mixed?: boolean;
+  /** Borderless input that fills a field shell (InspectorGlyphField supplies the box). */
+  bare?: boolean;
+  /** Start value for a scrub when the input is empty (e.g. a measured size for Hug/Fill). */
+  scrubOrigin?: () => number;
+}) {
   const inputRef = React.useRef<HTMLInputElement>(null);
   const [focused, setFocused] = React.useState(false);
   const valueOnFocusRef = React.useRef<string>("");
@@ -219,7 +230,7 @@ export function InspectorNumberInput({
 
     const startX = e.clientX;
     const rawStart = inputRef.current?.value ?? "";
-    const startValue = rawStart === "" ? 0 : Number(rawStart);
+    const startValue = rawStart === "" ? (scrubOrigin?.() ?? 0) : Number(rawStart);
     const safeStart = Number.isFinite(startValue) ? startValue : 0;
     let hasDragged = false;
 
@@ -302,6 +313,29 @@ export function InspectorNumberInput({
   const displayValue = isMixed ? "" : value;
   const displayPlaceholder = isMixed ? "—" : placeholder;
 
+  if (bare) {
+    return (
+      <input
+        ref={inputRef}
+        type="number"
+        {...props}
+        value={displayValue}
+        placeholder={displayPlaceholder}
+        onMouseDown={handleMouseDown}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+        onKeyDown={handleKeyDown}
+        onChange={handleChange}
+        className={cn(
+          "h-full w-full min-w-0 flex-1 border-0 bg-transparent p-0 text-left text-[12px] tabular-nums text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none",
+          focused ? "cursor-text" : "cursor-ew-resize",
+          isMixed && "placeholder:text-[var(--text-muted)]",
+          className
+        )}
+      />
+    );
+  }
+
   return (
     <div className="relative flex items-center">
       <input
@@ -316,14 +350,15 @@ export function InspectorNumberInput({
         onKeyDown={handleKeyDown}
         onChange={handleChange}
         className={cn(
-          "w-full min-h-6 text-left border border-[#E8E8E8] dark:border-[#333333] rounded-md bg-[#F3F3F3] dark:bg-[#2A2A2A] px-2 py-0 pr-6 font-mono text-[11px] text-[#1A1A1A] dark:text-[#D0D0D0] outline-none transition-colors focus:border-[#4B57DB] focus:ring-1 focus:ring-[#4B57DB]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none",
+          "w-full h-7 text-left border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none",
+          unit && "pr-6",
           focused ? "cursor-text" : "cursor-ew-resize",
-          isMixed && "placeholder:text-[#8A8A8A] dark:placeholder:text-[#666666]",
+          isMixed && "placeholder:text-[var(--text-muted)]",
           className
         )}
       />
       {unit && (
-        <span className="absolute right-2 text-[11px] font-mono text-[#A0A0A0] dark:text-[#666666] pointer-events-none">
+        <span className="absolute right-2 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)] pointer-events-none">
           {unit}
         </span>
       )}
@@ -343,7 +378,7 @@ export function InspectorSelect({
       <select
         {...props}
         className={cn(
-          "w-full min-h-6 appearance-none border border-[#E8E8E8] dark:border-[#333333] rounded-md bg-[#F3F3F3] dark:bg-[#2A2A2A] px-2 py-0 pr-7 font-mono text-[11px] text-[#1A1A1A] dark:text-[#D0D0D0] outline-none transition-colors cursor-pointer focus:border-[#4B57DB] focus:ring-1 focus:ring-[#4B57DB]/20",
+          "w-full h-7 appearance-none border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 pr-6 font-mono text-[12px] text-[var(--inspector-control-text)] outline-none transition-colors cursor-pointer focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
           className
         )}
       >
@@ -351,7 +386,7 @@ export function InspectorSelect({
       </select>
       <ChevronDown
         size={10}
-        className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#8A8A8A] dark:text-[#555555]"
+        className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
       />
     </div>
   );
@@ -496,26 +531,26 @@ export function InspectorColorField({
     : { backgroundColor: color };
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-1.5">
       {/* Swatch */}
       <div className="relative shrink-0">
         <button
           ref={setSwatchEl}
           type="button"
           className={cn(
-            "h-6 w-6 rounded-md border shrink-0",
+            "h-7 w-7 rounded-[4px] border shrink-0 cursor-pointer",
             isMixed
-              ? "border-[#E5E5E0] dark:border-[#333333]"
+              ? "border-[var(--inspector-control-border)]"
               : isEmpty
-              ? "border-dashed border-[#E5E5E0] dark:border-[#333333] bg-[#F3F3F3] dark:bg-[#2A2A2A]"
-              : "border-[#E5E5E0] dark:border-[#333333]"
+              ? "border-dashed border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)]"
+              : "border-[var(--inspector-control-border)]"
           )}
           style={checkerboardStyle}
           onClick={() => setOpen(!open)}
         />
         <ColorPickerPopover
           open={open}
-          value={color || "#FFFFFF"}
+          value={isMixed ? "" : color}
           anchorEl={swatchEl}
           documentColors={documentColors}
           onSelect={(c) => {
@@ -547,8 +582,8 @@ export function InspectorColorField({
           }
         }}
         className={cn(
-          "flex-1 min-h-6 border border-[#E8E8E8] dark:border-[#333333] rounded-md bg-[#F3F3F3] dark:bg-[#2A2A2A] px-2 py-0 font-mono text-[11px] text-[#1A1A1A] dark:text-[#D0D0D0] outline-none transition-colors focus:border-[#4B57DB] focus:ring-1 focus:ring-[#4B57DB]/20",
-          isMixed && "bg-[#F0F0EC] dark:bg-[#252525] text-[#8A8A8A] dark:text-[#666666] cursor-not-allowed"
+          "flex-1 min-w-0 h-7 border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-[7px] py-0 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] placeholder:text-[var(--text-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20",
+          isMixed && "opacity-60 text-[var(--text-muted)] cursor-not-allowed"
         )}
       />
 
@@ -565,9 +600,9 @@ export function InspectorColorField({
             setOpacityFocused(false);
             onCommit?.();
           }}
-          className="w-full min-h-6 border border-[#E8E8E8] dark:border-[#333333] rounded-md bg-[#F3F3F3] dark:bg-[#2A2A2A] px-2 py-0 pr-4 font-mono text-[11px] text-[#1A1A1A] dark:text-[#D0D0D0] outline-none transition-colors focus:border-[#4B57DB] focus:ring-1 focus:ring-[#4B57DB]/20 text-right"
+          className="w-full h-7 border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-1.5 py-0 pr-4 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 text-right [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
         />
-        <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#A0A0A0] dark:text-[#666666]">%</span>
+        <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10.5px] font-mono tabular-nums text-[var(--text-muted)]">%</span>
       </div>
     </div>
   );
@@ -583,7 +618,7 @@ export function InspectorRow({
   className?: string;
 }) {
   return (
-    <div className={cn("grid grid-cols-2 gap-2", className)}>
+    <div className={cn("grid grid-cols-2 gap-1.5", className)}>
       {children}
     </div>
   );
@@ -592,7 +627,7 @@ export function InspectorRow({
 // ─── InspectorDivider ────────────────────────────────────────────────────────
 
 export function InspectorDivider() {
-  return <div className="h-px bg-[#E5E5E0] dark:bg-[#333333] my-4" />;
+  return <div className="h-px bg-[var(--inspector-border)] my-3" />;
 }
 
 // ─── InspectorSliderField — Legacy (kept for compatibility) ──────────────────
@@ -763,30 +798,92 @@ export function InspectorSliderField({
           onBlur={handleNumberBlur}
           onKeyDown={handleNumberKeyDown}
           className={cn(
-            "w-[52px] h-6 text-center border border-[#E8E8E8] dark:border-[#333333] rounded-md bg-[#F3F3F3] dark:bg-[#2A2A2A] px-1.5 font-mono text-[11px] text-[#1A1A1A] dark:text-[#D0D0D0] outline-none transition-colors focus:border-[#4B57DB] focus:ring-1 focus:ring-[#4B57DB]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none shrink-0",
+            "w-[52px] h-7 text-center border border-[var(--inspector-control-border)] rounded-[4px] bg-[var(--inspector-control-bg)] px-1.5 font-mono tabular-nums text-[12px] text-[var(--inspector-control-text)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]/20 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none shrink-0",
             isFocused ? "cursor-text" : "cursor-ew-resize"
           )}
         />
         {showPercent && (
-          <span className="text-[11px] text-[#8A8A8A] dark:text-[#666666] font-mono shrink-0">%</span>
+          <span className="text-[10.5px] text-[var(--text-muted)] font-mono tabular-nums shrink-0">%</span>
         )}
       </div>
     </div>
   );
 }
 
-// ─── InspectorSection — Legacy section primitive ─────────────────────────────
+// ─── InspectorSegmentedControl — Crisp 26px outer / 20px inner toggle group ──
+
+export type InspectorSegmentedOption<T extends string = string> = {
+  value: T;
+  label: React.ReactNode;
+  title?: string;
+};
+
+export function InspectorSegmentedControl<T extends string = string>({
+  value,
+  options,
+  onChange,
+  className,
+  buttonClassName,
+  ariaLabel,
+}: {
+  value: T;
+  options: Array<InspectorSegmentedOption<T>>;
+  onChange: (value: T) => void;
+  className?: string;
+  buttonClassName?: string;
+  ariaLabel?: string;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className={cn(
+        "grid w-full h-7 items-center rounded-[4px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] p-[2px] gap-[2px]",
+        className
+      )}
+      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+    >
+      {options.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            title={opt.title}
+            aria-pressed={active}
+            onClick={() => onChange(opt.value)}
+            className={cn(
+              "h-[22px] min-w-0 rounded-[4px] px-1.5 text-[11px] font-medium flex items-center justify-center truncate cursor-pointer transition-colors",
+              active
+                ? "bg-[var(--seg-active-bg,var(--inspector-surface-hover))] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+              buttonClassName
+            )}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// ─── InspectorSection — Compact section primitive ────────────────────────────
 
 export function InspectorSection({
   label,
   children,
+  className,
 }: {
   label: string;
   children: React.ReactNode;
+  className?: string;
 }) {
   return (
-    <div className="mt-5 first:mt-0">
-      <span className="mono-kicker mb-2.5 block">{label}</span>
+    <div className={cn("mt-4 first:mt-0", className)}>
+      <span className="mono-kicker mb-1.5 block text-[10.5px] tracking-[0.1em] text-[var(--text-muted)]">
+        {label}
+      </span>
       {children}
     </div>
   );

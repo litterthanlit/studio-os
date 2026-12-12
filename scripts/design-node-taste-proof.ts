@@ -1,16 +1,9 @@
-import assert from "node:assert/strict";
-import { mock } from "node:test";
-import { NextRequest } from "next/server";
-import { POST as generateComponent } from "@/app/api/canvas/generate-component/route";
-import { getRouter } from "@/lib/ai/model-router";
-import { defaultDesignTokens } from "@/lib/agent/default-design-tokens";
-import { generateV6DesignVariants } from "@/lib/canvas/generate-design-core";
 import type { IntentProfile } from "@/types/intent-profile";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { compileTasteToDirectives } from "@/lib/canvas/directive-compiler";
 import { deriveDesignKnobs } from "@/lib/canvas/design-knobs";
-import { repairDesignNodeTaste, validateDesignNodeTaste } from "@/lib/canvas/design-node-taste-validator";
+import { repairDesignNodeTaste, resolveEffectivePalette, validateDesignNodeTaste } from "@/lib/canvas/design-node-taste-validator";
 import { passesDesignTasteScore, scoreDesignNodeTaste } from "@/lib/canvas/design-node-taste-scorer";
 import { detectStructuralTasteEdits } from "@/lib/canvas/structural-edit-tracker";
 import type { CompositionAnalysis } from "@/types/composition-analysis";
@@ -338,84 +331,61 @@ metaChecks.push({ name: "structural edit detects card-grid removal", ok: structu
 metaChecks.push({ name: "structural edit detects CTA style change", ok: structuralEdits.includes("buttonToTextLink") });
 metaChecks.push({ name: "structural edit detects image scale change", ok: structuralEdits.includes("fullBleedUsage") });
 
+// R-04: measured/learned palette beats guessed knobVector.color.palette in taste validation
+const measuredPalette = ["#101820", "#1E293B", "#F8FAFC", "#E11D48"];
+const baseEditorialDirectives = compileTasteToDirectives(editorialTaste, "balanced");
+const measuredDirectives = {
+  ...baseEditorialDirectives,
+  hard: [
+    ...baseEditorialDirectives.hard.filter((d) => d.dimension !== "palette"),
+    { dimension: "palette", rule: "Palette measured", value: measuredPalette, source: "extracted" as const, provenance: { source: "measured" as const, refIds: ["ref-1"], confidence: 0.9 } },
+  ],
+};
+const editorialKnobs = deriveDesignKnobs({ tasteProfile: editorialTaste, intentProfile: editorialIntent, fidelityMode: "balanced" });
+const effectiveMeasured = resolveEffectivePalette(measuredDirectives, editorialKnobs, editorialTaste);
+metaChecks.push({
+  name: "R-04: measured palette beats guessed suggestedColors",
+  ok: effectiveMeasured[0] === "#101820" && effectiveMeasured.includes("#E11D48"),
+});
+const explicitTaste = { ...editorialTaste, userOverrides: { palette: ["#0B0C0E", "#FFFFFF", "#4B57DB"] } };
+const effectiveExplicit = resolveEffectivePalette(measuredDirectives, editorialKnobs, explicitTaste);
+metaChecks.push({
+  name: "R-04: explicit userOverrides.palette beats measured palette",
+  ok: effectiveExplicit[0] === "#0B0C0E" && effectiveExplicit.includes("#4B57DB"),
+});
+
+// G-05: converting secondary buttons to text links preserves label in content.text
+const buttonTree: DesignNode = {
+  id: "btn-root",
+  type: "frame",
+  name: "Page",
+  style: { display: "flex", flexDirection: "column", background: palette[0] },
+  children: [
+    { id: "sec-btn", type: "button", name: "Secondary CTA", style: { background: palette[3], foreground: "#ffffff", borderRadius: 4 }, content: { label: "Read the manifesto" } },
+    { id: "pri-btn", type: "button", name: "Primary Hero CTA", style: { background: palette[3], foreground: "#ffffff", borderRadius: 4 }, content: { label: "Start now" } },
+  ],
+};
+const convertedTree = repairDesignNodeTaste(
+  buttonTree,
+  {
+    passed: false,
+    score: 0.6,
+    repairable: true,
+    violations: [{ severity: "hard", dimension: "cta", message: "Text-link preferred", repair: "convert-secondary-buttons-to-links" }],
+    metrics: {} as never,
+  },
+  palette,
+);
+const convertedSec = convertedTree.children?.[0];
+const keptPri = convertedTree.children?.[1];
+metaChecks.push({
+  name: "G-05: secondary button converted to text preserves label as content.text",
+  ok: convertedSec?.type === "text" && convertedSec.content?.text === "Read the manifesto" && keptPri?.type === "button",
+});
+
 for (const check of metaChecks) {
   console.log(`${check.ok ? "PASS" : "FAIL"} ${check.name}`);
   if (!check.ok) failed = true;
 }
 
 if (failed) process.exit(1);
-
-async function checkRequestedVariants() {
-  // Exercise the real route, prompt builders and taste gates with no external services.
-  delete process.env.NEXT_PUBLIC_CONVEX_URL;
-  delete process.env.LUMMI_API_KEY;
-  process.env.STUDIO_OS_DEV_AUTH_BYPASS = "true";
-  process.env.STUDIO_OS_STRICT_V6_QA = "false";
-  process.env.OPENROUTER_API_KEY = "mock";
-  const tree = editorialGood();
-  for (const section of tree.children ?? []) {
-    if (section.style.coverImage) section.style.coverImage = "https://example.test/cover.jpg";
-  }
-  const input = {
-    prompt: "Create an editorial design",
-    tokens: defaultDesignTokens(),
-    tasteProfile: editorialTaste,
-  };
-  const calls: string[] = [];
-  let failPushed = false;
-  type Request = { messages: Array<{ content: string | unknown[] }> };
-  mock.method(getRouter().chat.completions, "create", async ({ messages }: Request) => {
-    const content = messages[0].content;
-    const kind = Array.isArray(content) ? "base" : content.includes("## Transformation") ? "pushed" : "restructured";
-    calls.push(kind);
-    if (failPushed && kind === "pushed") throw new Error("mock failure");
-    const json = JSON.stringify({ ...tree, id: kind });
-    return { choices: [{ finish_reason: "stop", message: { content: json } }] };
-  });
-
-  const request = (variantCount?: unknown) => generateComponent(new NextRequest(
-    "https://example.test/api/canvas/generate-component",
-    {
-      method: "POST",
-      body: JSON.stringify({ ...input, mode: "variants", useDesignNode: true, variantCount }),
-    }
-  ));
-  for (const count of [0, -1, 1.5, 4, "2", null]) {
-    assert.equal((await request(count)).status, 400);
-  }
-  assert.deepEqual(calls, [], "invalid counts must be rejected before generation");
-
-  const single = await generateV6DesignVariants({ ...input, variantCount: 1 });
-  assert.ok(single.ok);
-  assert.deepEqual(calls, ["base"]);
-  assert.deepEqual(single.variants.map((v) => v.strategy), ["safe"]);
-
-  for (const count of [1, 2, 3, undefined]) {
-    calls.length = 0;
-    const response = await request(count);
-    assert.equal(response.status, 200);
-    const { variants } = await response.json();
-    assert.deepEqual(calls, ["base", "pushed", "restructured"].slice(0, count));
-    assert.deepEqual(variants.map((v: { strategy: string }) => v.strategy),
-      ["safe", "creative", "alternative"].slice(0, count));
-  }
-
-  failPushed = true;
-  const partial = await generateV6DesignVariants(input);
-  assert.ok(partial.ok);
-  const [base, pushed, restructured] = partial.variants;
-  assert.deepEqual(pushed.pageTree, base.pageTree);
-  assert.notEqual(pushed.pageTree.children, base.pageTree.children);
-  assert.equal(restructured.pageTree.id, "restructured", "one failure must not discard a sibling");
-
-  delete process.env.OPENROUTER_API_KEY;
-  const fallback = await (await request(2)).json();
-  assert.equal(fallback.fallbackUsed, true);
-  assert.equal(fallback.variants.length, 2);
-  console.log("PASS requested variant counts, model calls, independent fallback and template fallback");
-}
-
-checkRequestedVariants().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});

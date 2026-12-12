@@ -20,15 +20,18 @@ import {
 import type { SiteType } from "@/lib/canvas/templates";
 import { resolveMediaUrls } from "@/lib/canvas/media-resolver";
 import type { TasteProfile } from "@/types/taste-profile";
-import { extractIntentProfile } from "@/types/intent-profile";
+import type { IntentReferenceInput } from "@/types/intent-profile";
+import { buildIntentReferences, resolveIntentProfile } from "@/lib/canvas/intent-classifier";
 import {
   callModel,
   describeModelFailure,
   getRouter,
   getV6TokenBudgets,
-  SONNET_4_6,
   imageUrlBlock,
+  hasModelKeyFor,
   type ModelFailureInfo,
+  MISSING_MODEL_KEY,
+  modelFor,
 } from "@/lib/ai/model-router";
 import { scoreRealtimeFidelity, type TasteFidelityScore } from "@/lib/canvas/taste-evaluator";
 import { validateAndNormalizeDesignSectionTree } from "@/lib/canvas/design-tree-validator";
@@ -225,7 +228,7 @@ export async function POST(req: NextRequest) {
       siteName?: string;
       tasteProfile?: TasteProfile | null;
       referenceUrls?: string[];
-      variantCount?: unknown;
+      variantStrategy?: VariantMode;
       regenerationIntent?: "more-like-this" | "different-approach";
       fidelityMode?: FidelityMode;
       useDesignNode?: boolean;
@@ -236,6 +239,12 @@ export async function POST(req: NextRequest) {
         referenceIndex: number;
       }>;
       compositionContext?: string;
+      /** Real reference ids / weights / annotations, index-aligned with referenceUrls. */
+      references?: IntentReferenceInput[];
+      /** Classification the editor routed on (screens vs variants). */
+      intentClassification?: unknown;
+      /** Artboard breakpoint for screen sets (mobile for mobile-app-ui). */
+      breakpoint?: "desktop" | "mobile";
     }>(req, {
       requireAuth: true,
       maxBytes: API_LIMITS.aiRequestBytes,
@@ -254,13 +263,16 @@ export async function POST(req: NextRequest) {
       siteName,
       tasteProfile,
       referenceUrls,
-      variantCount = 3,
+      variantStrategy,
       regenerationIntent,
       fidelityMode,
       useDesignNode,
       strictV6,
       compositionData,
       compositionContext,
+      references,
+      intentClassification,
+      breakpoint,
     } = body;
 
     const cappedReferenceUrls = capStringArray(referenceUrls, API_LIMITS.maxReferenceUrls);
@@ -275,11 +287,25 @@ export async function POST(req: NextRequest) {
       hasPrompt: Boolean(prompt),
       hasTasteProfile: Boolean(tasteProfile),
       referenceCount: cappedReferenceUrls.length,
-      hasOpenRouterKey: Boolean(process.env.OPENROUTER_API_KEY),
+      hasModelKey: hasModelKeyFor("generate"),
       authBypass: guarded.devBypass,
       strictV6: strictV6Mode,
       v6TokenBudgets: v6Budgets,
     });
+    if (tasteProfile) {
+      const debugDirectives = compileTasteToDirectives(tasteProfile, fidelityMode ?? "balanced");
+      logSafe("[TASTE DEBUG] Taste profile metadata", {
+        archetype: tasteProfile.archetypeMatch,
+        confidence: tasteProfile.archetypeConfidence,
+        sectionFlow: tasteProfile.layoutBias?.sectionFlow,
+        hero: tasteProfile.layoutBias?.heroStyle,
+        hardDirectiveCount: debugDirectives.hard.length,
+        softDirectiveCount: debugDirectives.soft.length,
+        avoidDirectiveCount: debugDirectives.avoid.length,
+      });
+    } else {
+      logSafe("[TASTE DEBUG] No tasteProfile received");
+    }
 
     if (!prompt || !tokens) {
       return NextResponse.json(
@@ -300,10 +326,6 @@ export async function POST(req: NextRequest) {
     }
 
     if (mode === "variants") {
-      if (variantCount !== 1 && variantCount !== 2 && variantCount !== 3) {
-        return NextResponse.json({ error: "variantCount must be 1, 2, or 3" }, { status: 400 });
-      }
-
       const resolvedSiteName = siteName || inferSiteName(prompt);
       let v6Debug: V6GenerationDebug | null = null;
       let v6Failure: ModelFailureInfo | null = null;
@@ -312,7 +334,6 @@ export async function POST(req: NextRequest) {
       if (useDesignNode) {
         const v6Result = await generateV6DesignVariants({
           prompt,
-          variantCount,
           tokens,
           siteName,
           siteType,
@@ -322,6 +343,8 @@ export async function POST(req: NextRequest) {
           strictV6,
           compositionData,
           compositionContext,
+          references,
+          intentClassification,
         });
 
         if (v6Result.ok) {
@@ -363,7 +386,7 @@ export async function POST(req: NextRequest) {
         siteType ?? "auto",
         resolvedSiteName,
         tasteProfile ?? null,
-        VARIANT_STRATEGIES.slice(0, variantCount).map(({ key }) => key)
+        ["safe", "creative", "alternative"] as VariantMode[]
       );
       const fallbackTrees = fallbackVariants.map((v) => v.pageTree);
 
@@ -386,7 +409,7 @@ export async function POST(req: NextRequest) {
       // Total: 3-4 Sonnet calls (down from 6)
       // TSX generation eliminated — on-demand export only
 
-      const apiKey = process.env.OPENROUTER_API_KEY;
+      const apiKey = hasModelKeyFor("generate");
       let baseTree: PageNode = fallbackTrees[0];
       let baseTreeSource: "ai" | "template" | "repaired" = "template";
       let baseValidationScore: number | undefined;
@@ -427,7 +450,7 @@ export async function POST(req: NextRequest) {
 
             const router = getRouter();
             const response = await router.chat.completions.create({
-              model: SONNET_4_6,
+              model: modelFor("generate"),
               messages: [{
                 role: "user",
                 content: [
@@ -606,24 +629,25 @@ export async function POST(req: NextRequest) {
         }
 
         // ── Step 5: Derive pushed + restructured variants in parallel ──
-        if (baseTreeSource !== "template" && tasteProfile && variantCount > 1) {
+        if (baseTreeSource !== "template" && tasteProfile) {
           const pushedPrompt = buildPushedVariantPrompt(baseTree, tasteProfile, compiledDirectives);
+          const restructuredPrompt = buildRestructuredVariantPrompt(baseTree, tasteProfile, compiledDirectives);
 
           const [pushedResult, restructuredResult] = await Promise.allSettled([
             callModel({
-              model: SONNET_4_6,
+              model: modelFor("variant"),
               messages: [{ role: "user", content: pushedPrompt }],
               maxTokens: 16000,
               temperature: 0.4,
               jsonMode: true,
             }),
-            variantCount === 3 ? callModel({
-              model: SONNET_4_6,
-              messages: [{ role: "user", content: buildRestructuredVariantPrompt(baseTree, tasteProfile, compiledDirectives) }],
+            callModel({
+              model: modelFor("variant"),
+              messages: [{ role: "user", content: restructuredPrompt }],
               maxTokens: 16000,
               temperature: 0.5,
               jsonMode: true,
-            }) : null,
+            }),
           ]);
 
           // Parse pushed variant
@@ -678,7 +702,7 @@ export async function POST(req: NextRequest) {
           }
 
           // Parse restructured variant
-          if (restructuredResult.status === "fulfilled" && restructuredResult.value !== null) {
+          if (restructuredResult.status === "fulfilled") {
             try {
               const rawRestructured = restructuredResult.value;
               const jsonMatch = rawRestructured.match(/\{[\s\S]*\}/);
@@ -724,7 +748,7 @@ export async function POST(req: NextRequest) {
             } catch (err) {
               console.error(`[GEN DEBUG] RESTRUCTURED variant parse failed:`, err instanceof Error ? err.message : err);
             }
-          } else if (restructuredResult.status === "rejected") {
+          } else {
             console.error(`[GEN DEBUG] RESTRUCTURED variant call failed:`, restructuredResult.reason instanceof Error ? restructuredResult.reason.message : restructuredResult.reason);
           }
         } else {
@@ -733,6 +757,7 @@ export async function POST(req: NextRequest) {
       }
 
       // ── Assemble final variants ──
+      // TSX is on-demand only (compilePageTreeToTSX runs at export time, not here)
       const variants = [
         {
           ...fallbackVariants[0],
@@ -744,7 +769,10 @@ export async function POST(req: NextRequest) {
           tasteTags: ["closest to references"],
           sourcePrompt: baseSourcePrompt,
           description: "Stays closest to your reference signal and protects the strongest taste cues.",
-          label: "Faithful",
+          previewImage: createVariantPreviewImage("Faithful", tokens),
+          compiledCode: compilePageTreeToTSX(baseTree, tokens, "Faithful"),
+          previewSource: "fallback" as const,
+          previewFallbackReason: null,
         },
         {
           ...fallbackVariants[1],
@@ -756,7 +784,10 @@ export async function POST(req: NextRequest) {
           tasteTags: ["tighter spacing", "bolder CTAs", "more editorial"],
           sourcePrompt: baseSourcePrompt,
           description: "Pushes the visual interpretation while staying grounded in your references.",
-          label: "Pushed",
+          previewImage: createVariantPreviewImage("Pushed", tokens),
+          compiledCode: compilePageTreeToTSX(pushedTree, tokens, "Pushed"),
+          previewSource: "fallback" as const,
+          previewFallbackReason: null,
         },
         {
           ...fallbackVariants[2],
@@ -768,15 +799,12 @@ export async function POST(req: NextRequest) {
           tasteTags: ["different layout", "same palette", "reordered sections"],
           sourcePrompt: baseSourcePrompt,
           description: "Keeps the same taste but explores a different layout direction.",
-          label: "Restructured",
+          previewImage: createVariantPreviewImage("Restructured", tokens),
+          compiledCode: compilePageTreeToTSX(restructuredTree, tokens, "Restructured"),
+          previewSource: "fallback" as const,
+          previewFallbackReason: null,
         },
-      ].slice(0, variantCount).map(({ label, ...variant }) => ({
-        ...variant,
-        previewImage: createVariantPreviewImage(label, tokens),
-        compiledCode: compilePageTreeToTSX(variant.pageTree, tokens, label),
-        previewSource: "fallback" as const,
-        previewFallbackReason: null,
-      }));
+      ];
 
       logSafe(`[GEN DEBUG] Final variants: base=${baseTreeSource}, pushed=${pushedTreeSource}, restructured=${restructuredTreeSource}`);
 
@@ -798,10 +826,13 @@ export async function POST(req: NextRequest) {
         siteName,
         siteType,
         tasteProfile,
-        referenceUrls: cappedReferenceUrls,
+        referenceUrls,
         fidelityMode,
-        compositionData: cappedCompositionData,
+        breakpoint: breakpoint === "mobile" ? "mobile" : "desktop",
+        compositionData,
         compositionContext,
+        references,
+        intentClassification,
       });
 
       if (!screenSetResult.ok) {
@@ -845,21 +876,23 @@ export async function POST(req: NextRequest) {
 
     // ── V6 single-tree path (section regen) ──────────────────────────────────
     if (useDesignNode) {
-      if (!process.env.OPENROUTER_API_KEY) {
+      if (!hasModelKeyFor("generate")) {
         return NextResponse.json(
-          { error: "OPENROUTER_API_KEY not configured. Add it to your .env.local file." },
+          { error: `${MISSING_MODEL_KEY}. Add it to your .env.local file.` },
           { status: 500 }
         );
       }
 
       const resolvedFidelityMode = fidelityMode ?? "balanced";
-      const intentProfile = extractIntentProfile({
+      const intentProfile = await resolveIntentProfile({
         prompt,
         siteType,
-        references: cappedReferenceUrls.map((url, index) => ({
-          id: `reference-${index + 1}`,
-          annotation: url,
-        })),
+        classification: intentClassification,
+        references: buildIntentReferences({
+          references,
+          referenceUrls: cappedReferenceUrls,
+          compositionData: cappedCompositionData,
+        }),
       });
       let compositionBlueprint = "";
       if (cappedCompositionData && cappedCompositionData.length > 0) {
@@ -890,7 +923,7 @@ export async function POST(req: NextRequest) {
       try {
         const router = getRouter();
         const response = await router.chat.completions.create({
-          model: SONNET_4_6,
+          model: modelFor("generate"),
           messages: [{
             role: "user",
             content: [
@@ -945,7 +978,7 @@ export async function POST(req: NextRequest) {
             attempts = 2;
             const retryPrompt = `${designPrompt}\n\n${buildTasteRetryPrompt(gate.validation)}`;
             const retryResponse = await router.chat.completions.create({
-              model: SONNET_4_6,
+              model: modelFor("generate"),
               messages: [{
                 role: "user",
                 content: [
@@ -1030,10 +1063,9 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Legacy TSX single section / full-page generation ─────────────────────
-    const apiKey = process.env.OPENROUTER_API_KEY;
-    if (!apiKey) {
+    if (!hasModelKeyFor("generate")) {
       return NextResponse.json(
-        { error: "OPENROUTER_API_KEY not configured. Add it to your .env.local file." },
+        { error: `${MISSING_MODEL_KEY}. Add it to your .env.local file.` },
         { status: 500 }
       );
     }
@@ -1048,7 +1080,7 @@ export async function POST(req: NextRequest) {
       .map((url) => imageUrlBlock(url, "low"));
 
     const response = await router.chat.completions.create({
-      model: SONNET_4_6,
+      model: modelFor("generate"),
       messages: [
         {
           role: "user",

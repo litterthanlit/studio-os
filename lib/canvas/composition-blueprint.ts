@@ -361,12 +361,12 @@ export function summarizeCompositionsForTaste(
 
   return compositions
     .filter((c) => c.weight !== "muted")
-    .map((c, i) => {
+    .map((c) => {
       const a = c.analysis;
       const weightLabel = c.weight === "primary" ? "(primary)" : "(default)";
       const parts: string[] = [];
 
-      parts.push(`Reference ${i + 1} ${weightLabel}: ${a.referenceType}`);
+      parts.push(`Reference ${c.referenceIndex + 1} ${weightLabel}: ${a.referenceType}`);
 
       if (a.screenshot) {
         const sections = a.screenshot.sectionInventory?.map((s) => s.type).join(", ");

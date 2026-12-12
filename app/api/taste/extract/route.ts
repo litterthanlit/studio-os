@@ -1,15 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRouter, SONNET_4_6, imageUrlBlock } from "@/lib/ai/model-router";
-import { scoreImagesBatch } from "@/lib/ai/image-scorer";
-import { API_LIMITS, capStringArray, logSafe, readGuardedJson, warnSafe } from "@/lib/security/api-guard";
+import { scoreImagesBatch, type ImageAnalysis } from "@/lib/ai/image-scorer";
+import { API_LIMITS, logSafe, readGuardedJson, warnSafe } from "@/lib/security/api-guard";
 import type { TasteProfile } from "@/types/taste-profile";
 import { deriveTasteStructureFromCompositions, type CompositionInput } from "@/lib/canvas/composition-blueprint";
-// Skill context is now inlined — no file system reads needed
-
-type CachedTasteProfile = {
-  signature: string;
-  profile: TasteProfile;
-};
+import { TasteCache, tasteCacheKey } from "@/lib/canvas/taste-cache";
 
 type TasteExtractBody = {
   projectId?: string;
@@ -19,12 +14,13 @@ type TasteExtractBody = {
   prompt?: string;
   compositionContext?: string;
   compositionData?: CompositionInput[];
+  forceRefresh?: boolean;
 };
 
-const tasteCache = new Map<string, CachedTasteProfile>();
+const tasteCache = new TasteCache();
 
 // Bump this whenever getSkillContext() changes — forces cache invalidation
-const TASTE_CONTEXT_VERSION = 4;
+const TASTE_CONTEXT_VERSION = 5;
 
 // ── Inline skill context (condensed — previously loaded 10+ markdown files at ~700K tokens) ──
 
@@ -242,47 +238,49 @@ function inferArchetypeHintsFromScores(
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value);
+// Use the same ordered references and summaries for caching and extraction.
+// Composition indices refer to the original request, before filtering.
+function prepareTasteInputs(body: TasteExtractBody) {
+  const references: { url: string; weight: "primary" | "default" }[] = [];
+  const compositions: CompositionInput[] = [];
+  const analyses = Array.isArray(body.compositionData)
+    ? body.compositionData.slice(0, API_LIMITS.maxReferenceUrls)
+    : [];
+  const urls = Array.isArray(body.referenceUrls) ? body.referenceUrls : [];
+  for (const [index, url] of urls.entries()) {
+    if (typeof url !== "string" || !url.trim()) continue;
+    const composition = analyses.find((entry) => entry?.referenceIndex === index);
+    const requestedWeight = body.referenceWeights?.[url] ?? composition?.weight;
+    if (requestedWeight === "muted") continue;
+    const weight = requestedWeight === "primary" ? "primary" : "default";
+    if (composition?.analysis) {
+      compositions.push({ analysis: composition.analysis, weight, referenceIndex: references.length });
+    }
+    references.push({ url, weight });
+    if (references.length === API_LIMITS.maxReferenceUrls) break;
   }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>).sort(
-    ([a], [b]) => a.localeCompare(b)
-  );
-  return `{${entries
-    .map(([key, entryValue]) => `${JSON.stringify(key)}:${stableStringify(entryValue)}`)
-    .join(",")}}`;
+
+  return {
+    references,
+    userPrompt: typeof body.prompt === "string" ? body.prompt.trim() : "",
+    existingTokenSummary: summarizeExistingTokens(body.existingTokens),
+    compositionContext: typeof body.compositionContext === "string" ? body.compositionContext : "",
+    structure: deriveTasteStructureFromCompositions(compositions),
+  };
 }
 
-function buildSignature(
-  referenceUrls: string[],
-  existingTokens?: unknown,
-  compositionContext?: string,
-  compositionData?: CompositionInput[]
-) {
-  return stableStringify({
-    contextVersion: TASTE_CONTEXT_VERSION,
-    referenceUrls: [...referenceUrls].sort(),
-    existingTokens: existingTokens ?? null,
-    compositionContext: compositionContext ?? null,
-    compositionData: compositionData?.map((entry) => ({
-      referenceIndex: entry.referenceIndex,
-      weight: entry.weight,
-      referenceType: entry.analysis.referenceType,
-      spacingSystem: entry.analysis.spacingSystem,
-      headingToBodyRatio: entry.analysis.headingToBodyRatio,
-      density: entry.analysis.density,
-    })) ?? null,
-  });
-}
+const fallbackScore = {
+  scores: { composition: 65, color: 65, mood: 65, uniqueness: 65, overall: 65 },
+  tags: ["curated", "reference"],
+  colors: [],
+  mood: "refined",
+  style: "editorial",
+};
 
-function computeConfidence(
-  referenceCount: number,
-  scores: Array<{ scores: { overall: number }; style: string; mood: string }>
-) {
+type ScoredReference = Omit<ImageAnalysis, "reasoning">;
+
+function computeConfidence(scores: ScoredReference[]) {
+  const referenceCount = scores.length;
   const countScore = referenceCount >= 6 ? 0.34 : referenceCount >= 3 ? 0.26 : 0.16;
   const averageOverall =
     scores.length > 0
@@ -312,7 +310,8 @@ function computeConfidence(
   );
 }
 
-function fallbackTasteProfile(confidence = 0.42): TasteProfile {
+function fallbackTasteProfile(scores: ScoredReference[]): TasteProfile {
+  const confidence = computeConfidence(scores);
   // Generic fallback — intentionally neutral, not biased toward any archetype.
   // Archetype-specific defaults in ARCHETYPE_DEFAULTS handle the gap-filling
   // when Sonnet classifies correctly but omits some fields.
@@ -374,7 +373,7 @@ function fallbackTasteProfile(confidence = 0.42): TasteProfile {
       "blue-purple startup color palette",
     ],
     confidence,
-    referenceCount: 0,
+    referenceCount: scores.length,
     dominantReferenceType: "mixed",
     warnings: ["Low reference count — profile may lack specificity"],
   };
@@ -623,8 +622,7 @@ const ARCHETYPE_DEFAULTS: Record<string, {
 
 function normalizeTasteProfile(
   raw: Partial<TasteProfile>,
-  fallback: TasteProfile,
-  confidence: number
+  fallback: TasteProfile
 ): TasteProfile {
   // Use archetype-aware defaults when available, otherwise fall back to generic
   const archetype = raw.archetypeMatch ?? fallback.archetypeMatch;
@@ -714,9 +712,8 @@ function normalizeTasteProfile(
     confidence:
       typeof raw.confidence === "number"
         ? Math.max(0, Math.min(1, raw.confidence))
-        : confidence,
-    referenceCount:
-      typeof raw.referenceCount === "number" ? raw.referenceCount : fallback.referenceCount,
+        : fallback.confidence,
+    referenceCount: fallback.referenceCount,
     dominantReferenceType: raw.dominantReferenceType ?? fallback.dominantReferenceType,
     warnings: raw.warnings ?? [],
     spacingSystem: raw.spacingSystem ?? fallback.spacingSystem,
@@ -735,114 +732,62 @@ export async function POST(req: NextRequest) {
     });
     if (!guarded.ok) return guarded.response;
 
-    logSafe("[taste/extract] request", {
-      hasOpenRouterKey: Boolean(process.env.OPENROUTER_API_KEY),
-      contextVersion: TASTE_CONTEXT_VERSION,
-      authBypass: guarded.devBypass,
-    });
-
     const body = guarded.body;
-    const projectId = body.projectId?.trim();
-    const referenceUrls = capStringArray(body.referenceUrls, API_LIMITS.maxReferenceUrls);
-    const referenceWeights = body.referenceWeights ?? {};
-    const existingTokens = body.existingTokens ?? null;
-    const userPrompt = body.prompt?.trim() || undefined;
-    const compositionContext = body.compositionContext;
-    const compositionData = Array.isArray(body.compositionData)
-      ? body.compositionData.slice(0, API_LIMITS.maxReferenceUrls)
-      : undefined;
-
+    const projectId = typeof body?.projectId === "string" ? body.projectId.trim() : "";
     if (!projectId) {
       return NextResponse.json({ error: "projectId is required" }, { status: 400 });
     }
-    if (referenceUrls.length === 0) {
+    const inputs = prepareTasteInputs(body);
+    if (!inputs.references.length) {
       return NextResponse.json({ error: "referenceUrls are required" }, { status: 400 });
     }
 
-    const signature = buildSignature(referenceUrls, existingTokens, compositionContext, compositionData);
-    const cached = tasteCache.get(projectId);
-    logSafe("[TASTE DEBUG] Cache check", {
-      projectId,
-      hit: Boolean(cached && cached.signature === signature),
-      cacheExists: Boolean(cached),
-      signatureMatches: cached ? cached.signature === signature : null,
-    });
-    if (cached && cached.signature === signature) {
-      logSafe("[TASTE DEBUG] Returning cached profile", {
-        projectId,
-        archetype: cached.profile.archetypeMatch,
-      });
-      return NextResponse.json(cached.profile);
+    if (!process.env.OPENROUTER_API_KEY) {
+      return NextResponse.json(fallbackTasteProfile(inputs.references.map(() => fallbackScore)));
     }
-    logSafe("[TASTE DEBUG] Cache miss", { projectId });
+    const key = tasteCacheKey(guarded.userId, projectId, TASTE_CONTEXT_VERSION, inputs);
+    const profile = await tasteCache.getOrLoad(key, () => extractTaste(inputs), body.forceRefresh === true);
+    return NextResponse.json(profile);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Taste profile extraction failed";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
 
-    const scoredMap = await scoreImagesBatch(
-      referenceUrls.map((url, index) => ({ id: `${index}`, url })),
-      { delayMs: 0 }
-    );
-    const scoredImages = referenceUrls.map((url, index) => ({
-      url,
-      ...(scoredMap.get(`${index}`) ?? {
-        scores: { composition: 65, color: 65, mood: 65, uniqueness: 65, overall: 65 },
-        tags: ["curated", "reference"],
-        colors: [],
-        mood: "refined",
-        style: "editorial",
-        reasoning: "Fallback analysis used.",
-      }),
-    }));
+async function extractTaste(inputs: ReturnType<typeof prepareTasteInputs>) {
+  const { references, userPrompt, existingTokenSummary, compositionContext, structure } = inputs;
+  const scoredMap = await scoreImagesBatch(
+    references.map(({ url }, index) => ({ id: String(index), url })),
+    { delayMs: 0 },
+  );
+  const scoredImages = references.map((_, index) => scoredMap.get(String(index)) ?? fallbackScore);
+  const fallback = fallbackTasteProfile(scoredImages);
 
-    const derivedConfidence = computeConfidence(referenceUrls.length, scoredImages);
-    const fallback = fallbackTasteProfile(derivedConfidence);
+  const imageContent = references.flatMap(({ url, weight }, index) => [
+    { type: "text" as const, text: `Reference ${index + 1} (${weight})` },
+    imageUrlBlock(url, weight === "primary" ? "high" : "low"),
+  ]);
 
-    const apiKey = process.env.OPENROUTER_API_KEY;
-    if (!apiKey) {
-      tasteCache.set(projectId, { signature, profile: fallback });
-      return NextResponse.json(fallback);
-    }
+  // Never send image URLs or inline base64 as prompt text.
+  const scoredSummary = scoredImages.map(({ scores, tags, colors, mood, style }, index) => ({
+    reference: index + 1, scores, tags, colors, mood, style,
+  }));
+  const promptHints = detectPromptArchetypeHints(userPrompt);
+  const scorerHints = inferArchetypeHintsFromScores(scoredImages);
+  const weightContext = references.some((ref) => ref.weight === "primary")
+    ? "Weight the palette, typography, spacing and layout of each primary reference twice as heavily as default references. Prefer the primary signal where they conflict."
+    : "";
+  const systemPrompt = buildSystemPrompt();
 
-    const router = getRouter();
+  const compositionPrefix = compositionContext
+    ? `\n## Reference Composition Analysis\nThe following structural analysis was performed on the reference images:\n${compositionContext}\n\nUse this analysis to inform your archetype detection and layout bias decisions. If the analysis identifies a reference as editorial with full-bleed photography, that is strong evidence for editorial-brand archetype. If it identifies a SaaS screenshot with rounded components, that suggests premium-saas.\n\n`
+    : "";
 
-    const imageContent = referenceUrls.slice(0, 5).map((url) => imageUrlBlock(url));
-
-    // Strip URLs from scored data to avoid sending base64 data as text
-    // (the images are already sent as vision blocks below)
-    const scoredSummary = scoredImages.map((img, i) => ({
-      index: i,
-      scores: img.scores,
-      tags: img.tags,
-      colors: img.colors,
-      mood: img.mood,
-      style: img.style,
-    }));
-
-    const existingTokenSummary = summarizeExistingTokens(existingTokens);
-
-    // Build prompt-aware archetype hints
-    const promptHints = detectPromptArchetypeHints(userPrompt);
-    const scorerHints = inferArchetypeHintsFromScores(scoredImages);
-
-    // Build weight context for the model
-    let weightContext = "";
-    if (referenceWeights && Object.keys(referenceWeights).length > 0) {
-      const primaryCount = Object.values(referenceWeights).filter((w) => w === "primary").length;
-      if (primaryCount > 0) {
-        weightContext = `\n\nIMPORTANT — Reference Weighting:\nThe designer has starred ${primaryCount} reference(s) as primary inspiration. These starred references should dominate your taste analysis — weight their palette, typography, spacing, and layout signals 2x more heavily than unstarred references. If starred and unstarred references conflict on a dimension (e.g., different palettes), prefer the starred reference's signal.\n`;
-      }
-    }
-
-    const systemPrompt = buildSystemPrompt();
-
-    const compositionPrefix = compositionContext
-      ? `\n## Reference Composition Analysis\nThe following structural analysis was performed on the reference images:\n${compositionContext}\n\nUse this analysis to inform your archetype detection and layout bias decisions. If the analysis identifies a reference as editorial with full-bleed photography, that is strong evidence for editorial-brand archetype. If it identifies a SaaS screenshot with rounded components, that suggests premium-saas.\n\n`
-      : "";
-
-    const userMessageText = `${compositionPrefix}Analyze these ${referenceUrls.length} visual references and return a compact TasteProfile JSON.
+  const userMessageText = `${compositionPrefix}Analyze these ${references.length} visual references and return a compact TasteProfile JSON.
 
 IMPORTANT: Base your archetype classification primarily on what you SEE in the images. The scored image summary below is from a generic quality scorer — its style/mood labels are NOT archetype classifications. Look at the actual images.
 
-Project ID: ${projectId}
-Reference count: ${referenceUrls.length}
+Reference count: ${references.length}
 ${userPrompt ? `User prompt: "${userPrompt}"` : ""}
 
 Scored image summary (generic quality scores — do NOT use style/mood fields for archetype classification):
@@ -854,97 +799,55 @@ ${existingTokenSummary ? `Existing token summary:\n${JSON.stringify(existingToke
 ${weightContext}
 Return compact JSON only. Do not pretty-print. Fill every field, but keep strings tight and specific.`;
 
-    // ── Debug logging ──────────────────────────────────────────────
-    logSafe("[TASTE DEBUG] Prompt metadata", {
-      systemPromptLength: systemPrompt.length,
-      hasEditorialContext: systemPrompt.includes("editorial-brand"),
-      hasDetectionSignals: systemPrompt.includes("Detection signals"),
-      hasDisambiguation: systemPrompt.includes("Archetype Disambiguation"),
-      hasScorerBiasWarning: systemPrompt.includes("Ignore Scorer Bias"),
-      hasUserPrompt: Boolean(userPrompt),
-      hasPromptHints: Boolean(promptHints),
-      hasScorerHints: Boolean(scorerHints),
-      imageCount: imageContent.length,
-      userMessageLength: userMessageText.length,
-    });
+  const response = await getRouter().chat.completions.create({
+    model: SONNET_4_6,
+    max_tokens: 2600,
+    temperature: 0.4,
+    response_format: { type: "json_object" },
+    messages: [
+      {
+        role: "system",
+        content: systemPrompt,
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: userMessageText,
+          },
+          ...imageContent,
+        ],
+      },
+    ],
+  });
 
-    const response = await router.chat.completions.create({
-      model: SONNET_4_6,
-      max_tokens: 2600,
-      temperature: 0.4,
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "system",
-          content: systemPrompt,
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: userMessageText,
-            },
-            ...imageContent,
-          ],
-        },
-      ],
-    });
+  const text = response.choices[0]?.message?.content ?? "";
+  const finishReason = response.choices[0]?.finish_reason;
+  logSafe("[taste/extract] Sonnet responded", {
+    responseLength: text.length,
+    finishReason,
+  });
 
-    const text = response.choices[0]?.message?.content ?? "";
-    const finishReason = response.choices[0]?.finish_reason;
-    logSafe("[taste/extract] Sonnet responded", {
-      responseLength: text.length,
-      finishReason,
-    });
-
-    if (finishReason === "length") {
-      warnSafe("[taste/extract] Sonnet hit max_tokens — response likely truncated");
-    }
-
-    let raw: Partial<TasteProfile> = {};
-    try {
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        raw = JSON.parse(jsonMatch[0]) as Partial<TasteProfile>;
-      } else {
-        logSafe("[taste/extract] No JSON found in response", { responsePreview: text.slice(0, 300) });
-      }
-    } catch (parseErr) {
-      warnSafe("[taste/extract] JSON parse failed", {
-        message: parseErr instanceof Error ? parseErr.message : String(parseErr),
-      });
-      logSafe("[taste/extract] Response tail", { responseTail: text.slice(-200) });
-      // Fall through to normalization with empty raw — will use fallback values
-    }
-
-    logSafe("[TASTE DEBUG] Raw model summary", {
-      archetype: raw.archetypeMatch ?? "(missing)",
-      confidence: raw.archetypeConfidence ?? "(missing)",
-      sectionFlow: raw.layoutBias?.sectionFlow ?? "(missing)",
-      imageTreatment: raw.imageTreatment?.style ?? "(missing)",
-    });
-
-    const profile = {
-      ...normalizeTasteProfile(raw, fallback, derivedConfidence),
-      ...(compositionData?.length ? deriveTasteStructureFromCompositions(compositionData) : {}),
-    };
-
-    logSafe("[TASTE DEBUG] Final profile summary", {
-      archetype: profile.archetypeMatch,
-      confidence: profile.archetypeConfidence,
-      sectionFlow: profile.layoutBias?.sectionFlow,
-      hero: profile.layoutBias?.heroStyle,
-      density: profile.layoutBias?.density,
-      imageTreatment: profile.imageTreatment?.style,
-      imageSizing: profile.imageTreatment?.sizing,
-    });
-
-    tasteCache.set(projectId, { signature, profile });
-    return NextResponse.json(profile);
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Taste profile extraction failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+  if (finishReason === "length") {
+    warnSafe("[taste/extract] Sonnet hit max_tokens — response likely truncated");
   }
+
+  let raw: Partial<TasteProfile> = {};
+  try {
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      raw = JSON.parse(jsonMatch[0]) as Partial<TasteProfile>;
+    } else {
+      warnSafe("[taste/extract] No JSON found in response");
+    }
+  } catch {
+    warnSafe("[taste/extract] JSON parse failed");
+  }
+
+  const profile = {
+    ...normalizeTasteProfile(raw, fallback),
+    ...structure,
+  };
+  return { profile, cacheable: finishReason !== "length" && Boolean(raw.summary) };
 }

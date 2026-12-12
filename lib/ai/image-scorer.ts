@@ -2,6 +2,7 @@
 // Gemini 2.5 Flash via OpenRouter for scoring inspiration images
 
 import { getRouter, GEMINI_FLASH, imageUrlBlock } from "@/lib/ai/model-router";
+import { mapReferenceBatch } from "./reference-batch";
 
 export interface ImageScore {
   composition: number;
@@ -156,24 +157,21 @@ export async function scoreImagesBatch(
   options: { delayMs?: number; onProgress?: (completed: number, total: number) => void } = {}
 ): Promise<Map<string, ImageAnalysis>> {
   const { delayMs = 100, onProgress } = options;
-  const results = new Map<string, ImageAnalysis>();
-
-  for (let i = 0; i < images.length; i++) {
-    const { id, url } = images[i];
-
+  let completed = 0;
+  const scores = await mapReferenceBatch(images, async ({ id, url }) => {
     try {
-      const analysis = await scoreImage(url);
-      results.set(id, analysis);
+      return await scoreImage(url);
     } catch (error) {
       console.error(`[image-scorer] Failed to score image ${id}:`, error);
+    } finally {
+      completed++;
+      onProgress?.(completed, images.length);
     }
+  }, delayMs);
 
-    onProgress?.(i + 1, images.length);
-
-    if (i < images.length - 1 && delayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  }
-
+  const results = new Map<string, ImageAnalysis>();
+  scores.forEach((score, i) => {
+    if (score) results.set(images[i].id, score);
+  });
   return results;
 }

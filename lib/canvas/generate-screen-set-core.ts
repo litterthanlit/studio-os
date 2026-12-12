@@ -273,6 +273,7 @@ export async function generateAppScreenSet(
     referenceUrls,
     references,
     compositionData,
+    compositionContext,
     maxUrls: API_LIMITS.maxReferenceUrls,
   });
   const cappedReferenceUrls = prioritizedRefs.referenceUrls;
@@ -384,7 +385,7 @@ export async function generateAppScreenSet(
       knobVector,
       fidelityMode: resolvedFidelityMode,
       compositionBlueprint,
-      compositionContext,
+      compositionContext: prioritizedRefs.compositionContext,
       breakpoint,
     });
     const retryNote = retryNoteFor(progress.failures[nextId]);

@@ -15,6 +15,8 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from "node:assert/strict";
+import { NextRequest } from "next/server";
+import { POST as generateComponent } from "../app/api/canvas/generate-component/route";
 import { readFileSync } from "node:fs";
 import { createEngineDeps } from "../lib/engine/deps";
 import { buildRunResult, encodeStepCheckpoint, executePipeline, startPipelineRun } from "../lib/engine/pipeline";
@@ -513,6 +515,28 @@ async function testCaptureVsInspirationEngineAndSingleScreenPrompt() {
   process.env.OPENROUTER_API_KEY = "proof-router-key";
   const seenPromptImageUrls: string[] = [];
   const seenPromptImageLabels: string[] = [];
+  let promptText = "";
+  // Equal confidence and sparse analyses exercise blueprint ties and image numbering.
+  const inputs = {
+    prompt: PROMPT,
+    tokens: storedTokens,
+    siteName: "Small Press",
+    tasteProfile: storedTaste,
+    fidelityMode: "balanced" as const,
+    referenceUrls: combinedItems.map((r) => r.imageUrl),
+    references: combinedItems.map((r) => ({ id: r.id, weight: r.weight })),
+    compositionData: [
+      { referenceIndex: 0, weight: "default" as const, analysis: analysisFor("a.png") },
+      { referenceIndex: 6, weight: "default" as const, analysis: analysisFor("b.png") },
+    ],
+    compositionContext: "Reference 1 (default): editorial",
+  };
+  function checkComposition() {
+    assert.match(promptText, /Source: photograph/, "inspiration wins a blueprint confidence tie");
+    assert.match(promptText, /Reference 1 \(default\): photograph/);
+    assert.match(promptText, /Reference 4 \(default\): editorial/);
+    assert.doesNotMatch(promptText, /Reference 1 \(default\): editorial/);
+  }
   try {
     setRouterForTesting({
       chat: {
@@ -520,6 +544,7 @@ async function testCaptureVsInspirationEngineAndSingleScreenPrompt() {
           create: async (params: any) => {
             const content = params.messages?.[0]?.content;
             if (Array.isArray(content) && seenPromptImageUrls.length === 0) {
+              promptText = content.map((part: any) => part.text ?? "").join("\n");
               for (const part of content) {
                 if (part?.type === "text" && typeof part.text === "string" && part.text.startsWith("Image ")) {
                   seenPromptImageLabels.push(part.text);
@@ -529,9 +554,14 @@ async function testCaptureVsInspirationEngineAndSingleScreenPrompt() {
                 }
               }
             }
+            const result = typeof content === "string" && content.includes("planning a multi-screen")
+              ? { screens: ["settings", "billing"].map((id) => ({
+                  id, name: id, screenRole: id, purpose: id, keyElements: ["title", "form", "save"],
+                })) }
+              : tree;
             return {
               model: params.model,
-              choices: [{ message: { content: JSON.stringify(tree) }, finish_reason: "stop" }],
+              choices: [{ message: { content: JSON.stringify(result) }, finish_reason: "stop" }],
               usage: { prompt_tokens: 10, completion_tokens: 10 },
             };
           },
@@ -539,15 +569,7 @@ async function testCaptureVsInspirationEngineAndSingleScreenPrompt() {
       },
     } as never);
 
-    const directOut = await generateV6DesignVariants({
-      prompt: PROMPT,
-      tokens: storedTokens,
-      siteName: "Small Press",
-      tasteProfile: storedTaste,
-      fidelityMode: "balanced",
-      referenceUrls: combinedItems.map((r) => r.imageUrl),
-      references: combinedItems.map((r) => ({ id: r.id, weight: r.weight })),
-    });
+    const directOut = await generateV6DesignVariants(inputs);
     assert.equal(directOut.ok, true, "direct generateV6DesignVariants succeeds");
     assert.deepEqual(
       seenPromptImageUrls,
@@ -563,6 +585,18 @@ async function testCaptureVsInspirationEngineAndSingleScreenPrompt() {
       seenPromptImageLabels[3]?.includes("current screen"),
       `single-screen prompt labels captured page as current screen (got: ${seenPromptImageLabels[3]})`,
     );
+    checkComposition();
+
+    const expectedUrls = seenPromptImageUrls.splice(0);
+    promptText = "";
+    const response = await generateComponent(new NextRequest("http://localhost/api/canvas/generate-component", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...inputs, mode: "screens", useDesignNode: true }),
+    }));
+    assert.equal(response.status, 200, await response.text());
+    assert.deepEqual(seenPromptImageUrls, expectedUrls, "screen-set route ranks before the URL cap");
+    checkComposition();
   } finally {
     setRouterForTesting(null);
     if (savedOpenRouter === undefined) delete process.env.OPENROUTER_API_KEY;

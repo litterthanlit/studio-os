@@ -5,6 +5,7 @@
 // explicit user choices (explicit ids, primary weight, mute/ignore, annotations/roles)
 // and keeping captured current screens available as context.
 
+import { summarizeCompositionsForTaste, type CompositionInput } from "./composition-blueprint";
 import type { IntentReferenceInput } from "@/types/intent-profile";
 
 /** Prefix `buildCaptureReferences` assigns to deployed page captures (including legacy canvases). */
@@ -101,15 +102,17 @@ export function sortReferencesByPriority<T>(
  * capping to `maxUrls` and slicing for vision prompts. Ensures default-weight inspiration
  * images are never crowded out by captured pages even when called directly outside the engine.
  */
-export function prioritizePromptReferenceInputs<TComposition extends { referenceIndex: number }>(args: {
+export function prioritizePromptReferenceInputs(args: {
   referenceUrls?: string[];
   references?: IntentReferenceInput[];
-  compositionData?: TComposition[];
+  compositionData?: CompositionInput[];
+  compositionContext?: string;
   maxUrls: number;
 }): {
   referenceUrls: string[];
   references: IntentReferenceInput[] | undefined;
-  compositionData: TComposition[] | undefined;
+  compositionData: CompositionInput[] | undefined;
+  compositionContext: string | undefined;
 } {
   const rawUrls = Array.isArray(args.referenceUrls) ? args.referenceUrls : [];
   const rawRefs = Array.isArray(args.references) ? args.references : undefined;
@@ -119,6 +122,7 @@ export function prioritizePromptReferenceInputs<TComposition extends { reference
     return {
       referenceUrls: [],
       references: rawRefs,
+      compositionContext: args.compositionContext,
       compositionData: rawComp ? rawComp.slice(0, args.maxUrls) : undefined,
     };
   }
@@ -165,12 +169,21 @@ export function prioritizePromptReferenceInputs<TComposition extends { reference
           const mapped = nextIndexByOriginal.get(entry.referenceIndex);
           return mapped !== undefined ? [{ ...entry, referenceIndex: mapped }] : [];
         })
+        .sort((a, b) => a.referenceIndex - b.referenceIndex)
         .slice(0, args.maxUrls)
     : undefined;
+
+  // A preformatted summary uses the original image numbers. Keep caller-provided
+  // context when the numbering is unchanged, otherwise rebuild from kept analyses.
+  const changed = kept.length !== rawUrls.length || kept.some((entry, i) => entry.originalIndex !== i);
+  const compositionContext = changed && args.compositionContext
+    ? summarizeCompositionsForTaste(prioritizedComp ?? []) || undefined
+    : args.compositionContext;
 
   return {
     referenceUrls: prioritizedUrls,
     references: prioritizedRefs,
     compositionData: prioritizedComp,
+    compositionContext,
   };
 }

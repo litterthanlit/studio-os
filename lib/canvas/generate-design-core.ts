@@ -337,13 +337,14 @@ export async function generateV6DesignVariants(
     referenceUrls,
     references,
     compositionData,
+    compositionContext,
     maxUrls: API_LIMITS.maxReferenceUrls,
   });
   const cappedReferenceUrls = prioritizedRefs.referenceUrls;
   const effectiveReferences = prioritizedRefs.references;
   const cappedCompositionContext =
-    typeof compositionContext === "string" && compositionContext.trim().length > 0
-      ? compositionContext.trim().slice(0, 8000)
+    typeof prioritizedRefs.compositionContext === "string" && prioritizedRefs.compositionContext.trim().length > 0
+      ? prioritizedRefs.compositionContext.trim().slice(0, 8000)
       : undefined;
   const cappedCompositionData = prioritizedRefs.compositionData;
   const v6Budgets = getV6TokenBudgets();

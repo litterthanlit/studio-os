@@ -184,6 +184,10 @@ function testSameRevisionInSyncKeepsLocalWithoutPush() {
   assert.equal(result.shouldReplaceLocal, false);
   assert.equal(result.pushLocalToRemote, false);
   assert.equal(result.appliedRevision, 4);
+  assert.equal(decideSignedInCanvasSource({
+    localMeta: { revision: 4, savedAt: 6_000, source: "remote" },
+    remoteDoc: makeRemoteDoc(4, 5_000, remoteState),
+  }), "keep-local-in-sync", "a later cache write is not a local edit");
 }
 
 function testRemoteUsedWhenNoLocalMeta() {
@@ -284,8 +288,11 @@ function testSharedConvexPersistPath() {
   );
 
   const context = read("lib/canvas/canvas-context.tsx");
-  assert.match(context, /prepareCanvasDocumentSave/);
-  assert.match(context, /hasInitialReconciledRef\.current/);
+  assert.match(context, /reconcileCanvasSources\(/);
+  assert.match(context, /new CanvasSaveQueue\(result, remoteDoc/);
+  const queue = read("lib/canvas/canvas-save-queue.ts");
+  assert.match(queue, /prepareCanvasDocumentSave\(this\.latest\)/);
+  assert.match(queue, /this\.callbacks\.save\(sent, this\.revision\)/);
   assert.match(context, /remote is source of truth; not overwriting/);
   assert.doesNotMatch(context, /forceLastWriteWins/);
   assert.doesNotMatch(context, /retrying with last-write-wins/);

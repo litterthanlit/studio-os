@@ -1,12 +1,29 @@
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 
+export const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
 export const CANVAS_V3_SYNC_PREFIX = "studio-os:canvas-v3-sync:";
 
 export type CanvasSyncMetadata = {
+  convexProjectId?: string;
   revision: number;
   savedAt: number;
   source: "local" | "remote";
 };
+
+/** A delayed timer or acknowledgement cannot tag its edits with another tab's revision. */
+export function canReplaceCanvasCache(
+  observed: CanvasSyncMetadata | null,
+  stored: CanvasSyncMetadata | null,
+  next: CanvasSyncMetadata | null,
+): boolean {
+  if (!stored) return true;
+  if (stored.convexProjectId && stored.convexProjectId !== next?.convexProjectId) return false;
+  if (next && next.revision > stored.revision) return true;
+  return observed?.revision === stored.revision &&
+    observed.savedAt === stored.savedAt &&
+    observed.source === stored.source &&
+    observed.convexProjectId === stored.convexProjectId;
+}
 
 /**
  * Cache / offline-draft metadata. `revision` is copied from Convex after a
@@ -46,6 +63,7 @@ export function saveCanvasSyncMetadata(projectId: string, meta: CanvasSyncMetada
 export function touchLocalCanvasSyncMetadata(projectId: string): void {
   const existing = loadCanvasSyncMetadata(projectId);
   saveCanvasSyncMetadata(projectId, {
+    convexProjectId: existing?.convexProjectId,
     revision: existing?.revision ?? 0,
     savedAt: Date.now(),
     source: "local",

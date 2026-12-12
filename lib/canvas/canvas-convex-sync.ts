@@ -9,11 +9,13 @@
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 import { createEmptyCanvas } from "./unified-canvas-state";
 import type { CanvasSyncMetadata } from "./canvas-persistence";
+import { hashCanvasPersistState } from "./canvas-content-hash";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 
 export type RemoteCanvasDocument = {
   revision: number;
   state: unknown;
+  contentHash?: string;
   lastSavedAt: number;
   updatedAt: number;
   lastWriter?: "user" | "agent" | null;
@@ -53,13 +55,13 @@ export function normalizeRemoteCanvasState(value: unknown): UnifiedCanvasState {
   }
 
   const loadedState = value;
-  loadedState.components ??= [];
   const empty = createEmptyCanvas();
 
   return {
     ...empty,
     ...loadedState,
     schemaVersion: 4,
+    components: loadedState.components ?? [],
     activeBreakpoint: loadedState.activeBreakpoint ?? "desktop",
     selection: {
       ...empty.selection,
@@ -100,9 +102,9 @@ export type SignedInCanvasDecision =
  * 3. `remote.revision !== local.revision` → adopt remote. localStorage NEVER
  *    wins over a newer remote revision, and a higher local revision is treated
  *    as stale cache metadata, not authority.
- * 4. Same revision and local `savedAt` is newer → unsynced draft of the revision
- *    we last pulled; keep local and push with `expectedRevision = that revision`.
- * 5. Same revision and local is not newer → already in sync; keep local, do not push.
+ * 4. Same revision and a locally edited draft has a newer `savedAt` → pending edits
+ *    can be pushed with `expectedRevision = that revision`.
+ * 5. Otherwise keep local only if its content matches the remote fingerprint.
  *
  * This function is the signed-in rule only. Offline (no Convex auth / no
  * project id) never calls it; localStorage is the working copy until sign-in.
@@ -124,7 +126,7 @@ export function decideSignedInCanvasSource({
     return "adopt-remote";
   }
   const remoteTimestamp = remoteDoc.lastSavedAt || remoteDoc.updatedAt;
-  if (localMeta.savedAt > remoteTimestamp) {
+  if (localMeta.source === "local" && localMeta.savedAt > remoteTimestamp) {
     return "keep-local-push-unsynced";
   }
   return "keep-local-in-sync";
@@ -142,7 +144,7 @@ export function reconcileCanvasSources({
   const now = Date.now();
   const decision = decideSignedInCanvasSource({ localMeta, remoteDoc });
 
-  if (decision === "seed-local") {
+  if (!remoteDoc || decision === "seed-local") {
     return {
       state: localState,
       meta: localMeta ?? {
@@ -150,20 +152,24 @@ export function reconcileCanvasSources({
         savedAt: parseStateUpdatedAt(localState) || now,
         source: "local",
       },
-      appliedRevision: localMeta?.revision ?? null,
+      // A concurrent first write must conflict, never overwrite a new document.
+      appliedRevision: 0,
       shouldReplaceLocal: false,
       pushLocalToRemote: true,
     };
   }
 
-  const remoteState = normalizeRemoteCanvasState(remoteDoc!.state);
-  const remoteTimestamp = remoteDoc!.lastSavedAt || remoteDoc!.updatedAt;
+  const remoteTimestamp = remoteDoc.lastSavedAt || remoteDoc.updatedAt;
 
-  if (decision === "adopt-remote") {
+  // A quota failure or interrupted cache write can leave a body and revision
+  // out of sync. Do not treat that body as an authored draft.
+  const staleCache = decision === "keep-local-in-sync" && remoteDoc.contentHash &&
+    hashCanvasPersistState(localState) !== remoteDoc.contentHash;
+  if (decision === "adopt-remote" || staleCache) {
     return {
-      state: remoteState,
-      meta: { revision: remoteDoc!.revision, savedAt: remoteTimestamp, source: "remote" },
-      appliedRevision: remoteDoc!.revision,
+      state: normalizeRemoteCanvasState(remoteDoc.state),
+      meta: { revision: remoteDoc.revision, savedAt: remoteTimestamp, source: "remote" },
+      appliedRevision: remoteDoc.revision,
       shouldReplaceLocal: true,
       pushLocalToRemote: false,
     };
@@ -172,8 +178,8 @@ export function reconcileCanvasSources({
   if (decision === "keep-local-push-unsynced") {
     return {
       state: localState,
-      meta: localMeta ?? { revision: remoteDoc!.revision, savedAt: now, source: "local" },
-      appliedRevision: remoteDoc!.revision,
+      meta: localMeta ?? { revision: remoteDoc.revision, savedAt: now, source: "local" },
+      appliedRevision: remoteDoc.revision,
       shouldReplaceLocal: false,
       pushLocalToRemote: true,
     };
@@ -181,8 +187,8 @@ export function reconcileCanvasSources({
 
   return {
     state: localState,
-    meta: { revision: remoteDoc!.revision, savedAt: remoteTimestamp, source: "remote" },
-    appliedRevision: remoteDoc!.revision,
+    meta: { revision: remoteDoc.revision, savedAt: remoteTimestamp, source: "remote" },
+    appliedRevision: remoteDoc.revision,
     shouldReplaceLocal: false,
     pushLocalToRemote: false,
   };

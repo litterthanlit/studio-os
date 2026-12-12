@@ -36,6 +36,7 @@ import type { ComposeDocument, ComposeOverlay, GeneratedVariant } from "./compos
 import { BREAKPOINT_WIDTHS } from "./compose";
 import { runAutoToHugMigration } from "./design-node-migration";
 import {
+  CANVAS_V3_PREFIX,
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
 } from "./canvas-persistence";
@@ -340,7 +341,6 @@ const ARTBOARD_GAP = 80;
  * overlapping references when many or large references are present.
  */
 export function getArtboardStartX(items: CanvasItem[]): number {
-  const MIN_START_X = 1200; // minimum, even with no references
   const BUFFER = 120; // gap between reference cluster and first artboard
 
   let maxRefRight = 0;
@@ -351,7 +351,7 @@ export function getArtboardStartX(items: CanvasItem[]): number {
     }
   }
 
-  return Math.max(MIN_START_X, maxRefRight + BUFFER);
+  return Math.max(ARTBOARD_START_X, maxRefRight + BUFFER);
 }
 
 export function getEffectiveReferenceWeight(ref: ReferenceItem): "primary" | "default" | "muted" {
@@ -533,12 +533,6 @@ function computeArtboardX(startX: number): Record<Breakpoint, number> {
     mobile: startX + BREAKPOINT_WIDTHS.desktop + ARTBOARD_GAP,
   };
 }
-
-/**
- * Fixed artboard x-positions for V3 layout (used during migration when no
- * dynamic reference context is available).
- */
-const V3_ARTBOARD_X: Record<Breakpoint, number> = computeArtboardX(ARTBOARD_START_X);
 
 /**
  * Converts ComposeDocument artboards to ArtboardItems at V3 positions.
@@ -848,8 +842,6 @@ export function migrateToV3(projectId: string): UnifiedCanvasState {
 
 // ─── Persistence ─────────────────────────────────────────────────────────────
 
-const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
-
 /**
  * Persist unified canvas state to localStorage (cache / offline draft).
  *
@@ -866,8 +858,9 @@ export function saveUnifiedCanvas(
   projectId: string,
   state: UnifiedCanvasState,
   options?: { touchSyncMeta?: boolean },
-): void {
-  if (typeof window === "undefined") return;
+): boolean {
+  if (typeof window === "undefined") return false;
+  let complete = true;
 
   const toSave = stripCanvasForPersistence(state);
 
@@ -877,6 +870,9 @@ export function saveUnifiedCanvas(
       JSON.stringify(toSave)
     );
   } catch {
+    // A partial copy cannot be identified as the same document revision.
+    if (options?.touchSyncMeta === false) return false;
+    complete = false;
     // Quota exceeded — try without export artifact code
     try {
       const fallback = {
@@ -913,9 +909,10 @@ export function saveUnifiedCanvas(
     // Non-critical — legacy sync failure shouldn't block save
   }
 
-  if (options?.touchSyncMeta !== false) {
+  if (complete && options?.touchSyncMeta !== false) {
     touchLocalCanvasSyncMetadata(projectId);
   }
+  return complete;
 }
 
 /**
@@ -923,8 +920,12 @@ export function saveUnifiedCanvas(
  * Falls back to migrateToV3() if no V3 data exists or it's malformed.
  */
 export function loadUnifiedCanvas(projectId: string): UnifiedCanvasState {
-  runAutoToHugMigration();
   if (typeof window === "undefined") return createEmptyCanvas();
+  try {
+    runAutoToHugMigration();
+  } catch {
+    // A read-only cache may reject the migration marker. Still try loading it.
+  }
 
   try {
     const raw = window.localStorage.getItem(`${CANVAS_V3_PREFIX}${projectId}`);

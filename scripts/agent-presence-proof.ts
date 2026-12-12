@@ -183,8 +183,10 @@ function testSchemaAndPersistWiring() {
   assert.match(context, /AgentCanvasPresence/);
   assert.match(context, /dispatchGuarded/);
   assert.match(context, /agentPresence/);
-  assert.match(context, /decideConvexSaveAfterStateChange/);
-  assert.match(context, /CONVEX_SAVE_DEBOUNCE_MS/);
+  assert.match(context, /new CanvasSaveQueue/);
+  const queue = read("lib/canvas/canvas-save-queue.ts");
+  assert.match(queue, /CONVEX_SAVE_DEBOUNCE_MS/);
+  assert.match(queue, /this\.blocked \|\| this\.inFlight \|\| !this\.dirty/);
   assert.doesNotMatch(context, /CONVEX_SAVE_THROTTLE_MS\s*=\s*3500/);
   assert.doesNotMatch(context, /forceLastWriteWins/);
 

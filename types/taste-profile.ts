@@ -1,6 +1,10 @@
 import type { DeepPartial, DesignKnobVector } from "@/lib/canvas/design-knobs";
 
 export type TasteProfile = {
+  /** Repo analysis supplies defaults before any reference images have been read. */
+  origin?: "repo-seed";
+  /** A reference fingerprint for profiles cached by the editor or manually refreshed. */
+  referenceCacheKey?: string;
   // Core identity
   summary: string;
   adjectives: string[];

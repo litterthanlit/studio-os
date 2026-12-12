@@ -419,16 +419,6 @@ export function resolvePromptRunRestoreArtboards(
   return null;
 }
 
-/** Ordered references (primary first) with identity, weight and annotation for taste extraction. */
-function toTasteExtractReferences(refs: ReferenceItem[]) {
-  return refs.map((ref) => ({
-    id: ref.id,
-    url: ref.imageUrl,
-    weight: getEffectiveReferenceWeight(ref),
-    annotation: ref.annotation?.trim() || undefined,
-  }));
-}
-
 /** Attach a persisted generation baseline to each generated V6 artboard. */
 function withGenerationBaselines(artboards: ArtboardItem[]): ArtboardItem[] {
   return artboards.map((artboard) =>
@@ -821,18 +811,6 @@ export function PromptComposerV2({
     );
   }, [items, selection.selectedItemIds]);
 
-  // Weight-filtered and sorted references: muted excluded, primary first
-  const weightedReferenceItems = React.useMemo(() => {
-    const active = referenceItems.filter(
-      (ref) => getEffectiveReferenceWeight(ref) !== "muted"
-    );
-    return active.sort((a, b) => {
-      const wa = getEffectiveReferenceWeight(a) === "primary" ? 0 : 1;
-      const wb = getEffectiveReferenceWeight(b) === "primary" ? 0 : 1;
-      return wa - wb;
-    });
-  }, [referenceItems]);
-
   // Taste feedback loop state
   const [showTasteFeedback, setShowTasteFeedback] = React.useState(false);
   // The host hiding the composer cancels the pending generation, like Escape in the dialog.
@@ -878,7 +856,7 @@ export function PromptComposerV2({
 
   // Count references with actual usable image URLs
   const usableRefCount = React.useMemo(
-    () => referenceItems.filter((r) => r.imageUrl).length,
+    () => referenceItems.filter((r) => r.imageUrl && getEffectiveReferenceWeight(r) !== "muted" && !r.roles?.includes("ignore")).length,
     [referenceItems]
   );
 
@@ -892,7 +870,7 @@ export function PromptComposerV2({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           projectId,
-          references: toTasteExtractReferences(weightedReferenceItems.filter((ref) => ref.imageUrl)),
+          canvasReferences: engineReferencesFromItems(referenceItems),
           prompt: prompt.value?.trim() || undefined,
         }),
       });
@@ -911,7 +889,7 @@ export function PromptComposerV2({
     } finally {
       setIsRefreshingTaste(false);
     }
-  }, [isRefreshingTaste, usableRefCount, weightedReferenceItems, projectId, prompt.value, tasteProfile, persistDesignState]);
+  }, [isRefreshingTaste, usableRefCount, referenceItems, projectId, prompt.value, tasteProfile, persistDesignState]);
 
   const hasArtboards = items.some((i) => i.kind === "artboard");
 

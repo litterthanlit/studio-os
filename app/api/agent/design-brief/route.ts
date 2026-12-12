@@ -4,6 +4,8 @@ import {
   authorizeAgentProjectAccess,
   authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
+import { referenceTasteStatus } from "@/lib/engine/reference-taste";
+import { engineReferencesFromCanvas } from "@/lib/engine/references";
 import { buildAgentDesignBrief } from "@/lib/agent/agent-design-brief";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasSummary } from "@/lib/agent/canvas-agent-ops";
@@ -117,6 +119,7 @@ export async function POST(req: NextRequest) {
 
     const brief = buildAgentDesignBrief({
       tasteProfile: effectiveState.effectiveTaste,
+      referenceAnalysis: referenceTasteStatus(engineReferencesFromCanvas(canvasState), effectiveState.design),
       designTokens: effectiveState.effectiveTokens,
       tokensAlreadyLayered: true,
       layeredTaste: effectiveState.layeredTaste,

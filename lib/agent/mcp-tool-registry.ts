@@ -935,7 +935,7 @@ export function registerStudioOsMcpTools(
     "get_design_brief",
     {
       description:
-        "Load the project's compiled design brief before authoring a screen: taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference, artboard, and sketch summaries, linked repo summary (repoContext), and the IR v7 DesignNode authoring guide.",
+        "Read the stored design brief without running analysis. Check referenceAnalysis for the taste source, freshness and active image coverage. Includes taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference, artboard, and sketch summaries, linked repo summary (repoContext), and the IR v7 DesignNode authoring guide.",
       inputSchema: {
         projectId: z.string().optional(),
         fidelityMode: z.enum(["close", "balanced", "push"]).optional(),

@@ -1,9 +1,9 @@
+import { MAX_TASTE_REFERENCES } from "../reference-taste";
 import { hasModelKeyFor } from "@/lib/ai/model-router";
 import { getReferenceKind, sortReferencesByPriority } from "@/lib/canvas/reference-selection";
 import type { ReferencePerception } from "@/lib/intent/perceive";
 import { ANALYZER_VERSION, type EngineStep, type ReferenceAnalysisEntry } from "../types";
 
-const MAX_ANALYZED = 6;
 const MAX_TYPE_SCALE_REFS = 4;
 
 /**
@@ -24,7 +24,7 @@ export const analyzeReferences: EngineStep<"analyzeReferences"> = {
       (asset) => asset,
     );
     const analyses: ReferenceAnalysisEntry[] = [];
-    for (let index = 0; index < Math.min(assets.length, MAX_ANALYZED); index++) {
+    for (let index = 0; index < Math.min(assets.length, MAX_TASTE_REFERENCES); index++) {
       const asset = assets[index]!;
       const base = { referenceId: asset.id, hash: asset.hash, referenceIndex: index, weight: asset.weight };
       // Region measurements depend on the regions drawn now, so they are computed

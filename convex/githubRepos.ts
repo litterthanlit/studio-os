@@ -11,7 +11,8 @@ import {
   requireUser,
   writeAuditLog,
 } from "./authHelpers";
-import { upsertTasteLayer, upsertTokenSet } from "./designMemory";
+import { listTasteLayers, upsertTasteLayer, upsertTokenSet } from "./designMemory";
+import { isRepoSeedLayer } from "../lib/design-memory/types";
 import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 
@@ -506,12 +507,16 @@ export const saveProjectRepoBootstrap = mutation({
       updatedAt: time,
     });
 
-    await upsertTasteLayer(ctx, access, {
-      kind: "derived",
-      data: args.analysis.tasteProfile,
-      provenance: [{ source: "measured", confidence: 0.85 }],
-      updatedAt: time,
-    });
+    // Re-sync can refresh a seed, but must not overwrite extracted or designer-set taste.
+    const previous = (await listTasteLayers(ctx, project._id)).find((layer) => layer.kind === "derived");
+    if (!previous || isRepoSeedLayer(previous)) {
+      await upsertTasteLayer(ctx, access, {
+        kind: "derived",
+        data: { ...args.analysis.tasteProfile, origin: "repo-seed", referenceCount: 0 },
+        provenance: [{ source: "measured", confidence: 0.85 }],
+        updatedAt: time,
+      });
+    }
 
     const existingCanvas = await ctx.db
       .query("canvasDocuments")

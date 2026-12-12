@@ -15,13 +15,17 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from "node:assert/strict";
+import { POST as refreshTaste } from "../app/api/taste/extract/route";
 import { NextRequest } from "next/server";
 import { POST as generateComponent } from "../app/api/canvas/generate-component/route";
 import { readFileSync } from "node:fs";
 import { createEngineDeps } from "../lib/engine/deps";
 import { buildRunResult, encodeStepCheckpoint, executePipeline, startPipelineRun } from "../lib/engine/pipeline";
 import { createMemoryRunStore } from "../lib/engine/run-store";
-import { engineReferencesFromItems } from "../lib/engine/references";
+import { referenceTasteStatus } from "../lib/engine/reference-taste";
+import { loadEffectiveAgentDesignState } from "../lib/agent/effective-design-state";
+import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
+import { engineReferencesFromCanvas, engineReferencesFromItems } from "../lib/engine/references";
 import { parseEngineInput } from "../lib/engine/request";
 import { resolveAssets } from "../lib/engine/steps/resolveAssets";
 import { analyzeReferences } from "../lib/engine/steps/analyzeReferences";
@@ -606,8 +610,189 @@ async function testCaptureVsInspirationEngineAndSingleScreenPrompt() {
   console.log("[proof] 5. 6 captured pages + 3 inspirations: engine perception, parseEngineInput, and single-screen prompt all receive all 3 inspirations first");
 }
 
+async function testFirstUseTaste() {
+  const { FakeConvex, installConvexAuthStub, seedOwner } = await import("./lib/fake-convex");
+  installConvexAuthStub();
+  const { saveProjectRepoBootstrap } = await import("../convex/githubRepos");
+  const memory = await import("../convex/designMemory");
+  const designState = await import("../convex/designState");
+  const db = new FakeConvex();
+  const { userId, projectId } = seedOwner(db, "first-use");
+  db.as(userId);
+  const bootstrap = () => db.run(saveProjectRepoBootstrap, {
+    projectId,
+    linkedRepo: { source: "github", fullName: "studio/proof" },
+    analysis: {
+      analyzerVersion: "1", ref: "main", framework: "next", tailwindVersion: "none",
+      fonts: [], routes: [], components: [], extractedCssVars: {}, summary: {},
+      designTokens: storedTokens, variableStore: {}, dtcg: "{}",
+      tasteProfile: { ...storedTaste, summary: "Repo defaults" },
+    },
+  });
+  await bootstrap();
+  const state = createEmptyCanvas();
+  const ref = { ...canvasWithReferences().items.find((i): i is ReferenceItem => i.kind === "reference")!,
+    id: "inspiration", imageUrl: "https://cdn.example/a.png", weight: "default" as const };
+  state.items = [ref];
+  const load = () => db.run(designState.get, { projectId });
+  const capture: GenerateV6DesignVariantsInput[] = [];
+  const overrides = mockedOverrides(counters(), capture);
+  let extractions = 0;
+  let unavailable = true;
+  const readBrief = async () => {
+    const effective = await loadEffectiveAgentDesignState({
+      projectId, auth: {}, loadSnapshot: () => db.run(memory.getSnapshot, { projectId }),
+    });
+    return buildAgentDesignBrief({
+      tasteProfile: effective.effectiveTaste, designTokens: effective.effectiveTokens,
+      referenceAnalysis: referenceTasteStatus(engineReferencesFromCanvas(state), effective.design),
+    }).referenceAnalysis!;
+  };
+  const generate = async () => {
+    const result = await executeAgentGenerateScreen(
+      { auth: {}, projectId: projectId as any, prompt: PROMPT },
+      {
+        ...defaultAgentGenerationDeps,
+        loadCanvas: async () => ({ state, revision: 1 }),
+        saveCanvas: async () => ({ id: "doc" as any, revision: 2, unchanged: false }),
+        loadDesignState: load,
+        generateScreen: overrides.generateScreen!,
+        engine: {
+          perceiveReference: overrides.perceiveReference,
+          analyzeImages: overrides.analyzeImages,
+          extractTaste: async () => {
+            extractions++;
+            if (unavailable) return { ok: true, cached: false, fallback: true, profile: storedTaste };
+            return { ok: true, cached: false, profile: { ...storedTaste, summary: "From inspiration" } };
+          },
+          saveDerivedTaste: async (data, cacheKey) => {
+            await db.run(memory.saveTasteLayer, { projectId, kind: "derived", data, cacheKey, provenance: [] });
+          },
+        },
+      },
+    );
+    assert.equal(result.status, 200);
+    return capture.at(-1)!.tasteProfile;
+  };
+  assert.deepEqual(await readBrief(), {
+    source: "repo-seed", status: "not-analyzed", activeCount: 1, analyzedCount: 0,
+  });
+  assert.equal(extractions, 0, "reading the MCP brief never starts extraction");
+  assert.equal((await generate())?.summary, "Repo defaults", "unavailable extraction keeps the repo fallback");
+  assert.equal(extractions, 1, "first agent generation extracts despite a freshly linked repo seed");
+  assert.equal((await readBrief()).status, "not-analyzed", "a fallback is not a successful analysis");
+  assert.equal((await load()).tasteCacheKey, null);
+  // A project linked before the origin marker uses the original bootstrap provenance.
+  await db.run(memory.saveTasteLayer, {
+    projectId, kind: "derived", data: { ...storedTaste, summary: "Repo defaults" },
+    provenance: [{ source: "measured", confidence: 0.85 }],
+  });
+  assert.equal((await readBrief()).source, "repo-seed");
+  unavailable = false;
+  await generate();
+  assert.equal(extractions, 2, "retry after fallback");
+  assert.deepEqual(await readBrief(), {
+    source: "references", status: "current", activeCount: 1, analyzedCount: 1,
+  });
+  assert.equal((await load()).tasteProfile.summary, "From inspiration");
+  await generate();
+  assert.equal(extractions, 2, "unchanged inputs reuse the stored extraction");
+  const userOverrides = { density: "dense" };
+  await db.run(designState.save, { projectId, tasteProfile: { ...(await load()).tasteProfile, userOverrides } });
+  assert.equal((await readBrief()).status, "current", "editing overrides keeps the cache identity");
+  await bootstrap();
+  assert.equal((await load()).tasteProfile.summary, "From inspiration", "re-sync keeps extracted taste");
+  ref.imageUrl = "https://cdn.example/new-a.png";
+  assert.equal((await readBrief()).status, "stale");
+  assert.deepEqual((await generate())?.userOverrides, userOverrides);
+  assert.equal(extractions, 3, "replacing pixels at the same id invalidates taste");
+  ref.contentHash = "a".repeat(64);
+  await generate();
+  ref.imageUrl += "?renewed";
+  assert.equal((await readBrief()).status, "current", "URL rotation preserves an unchanged content hash");
+  ref.contentHash = "b".repeat(64);
+  assert.equal((await readBrief()).status, "stale", "a new hash invalidates the same URL");
+  await generate();
+  assert.equal(extractions, 5);
+  assert.deepEqual((await load()).tasteProfile.userOverrides, userOverrides);
+  state.items = [{ ...ref, weight: "muted" }];
+  assert.equal((await readBrief()).status, "no-references");
+  await generate();
+  assert.equal(extractions, 5, "no model call for muted images");
+  state.items = Array.from({ length: 7 }, (_, i) => ({ ...ref, id: "image-" + i }));
+  await generate();
+  assert.deepEqual(await readBrief(), {
+    source: "references", status: "partial", activeCount: 7, analyzedCount: 6,
+  });
+  await db.run(designState.save, { projectId, tasteProfile: { ...storedTaste, summary: "Designer choice" } });
+  await bootstrap();
+  assert.equal((await generate())?.summary, "Designer choice", "re-sync preserves designer-set taste");
+  assert.equal(extractions, 6);
+  assert.equal((await readBrief()).status, "unverified");
+  console.log("[proof] first-use taste, fallback, content changes, preferences, coverage and re-sync passed");
+}
+
+async function testTasteRefresh() {
+  const priorKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "proof-router-key";
+  let succeed = false;
+  let calls = 0;
+  const seen: string[] = [];
+  const ref = { id: "inspiration", url: "https://cdn.example/a.png", weight: "default" as const, contentHash: "a".repeat(64) };
+  const refresh = () => refreshTaste(new NextRequest("http://localhost/api/taste/extract", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      projectId: "manual-refresh",
+      canvasReferences: [
+        { id: "ref-capture-1", url: "https://cdn.example/capture.png", weight: "default" },
+        { id: "ignored", url: "https://cdn.example/ignored.png", roles: ["ignore"] },
+        ref,
+      ],
+    }),
+  }));
+  try {
+    setRouterForTesting({ chat: { completions: {
+      create: async (params: any) => {
+        if (params.messages[0]?.role === "system") {
+          calls++;
+          const parts = params.messages[1].content;
+          for (const part of parts) if (part.type === "image_url") seen.push(part.image_url.url);
+        }
+        return {
+          model: params.model,
+          choices: [{ message: { content: JSON.stringify(succeed ? storedTaste : {}) }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 10 },
+        };
+      },
+    } } } as never);
+    assert.equal((await refresh()).status, 503, "failed refresh cannot overwrite the saved profile");
+    succeed = true;
+    seen.length = 0;
+    const response = await refresh();
+    assert.equal(response.status, 200);
+    const profile = await response.json();
+    assert.deepEqual(seen, [ref.url, "https://cdn.example/capture.png"]);
+    const inputs = [ref, { id: "ref-capture-1", url: seen[1]!, weight: "default" as const }];
+    assert.equal(referenceTasteStatus(inputs, { tasteProfile: profile }).status, "current");
+    const previousCalls = calls;
+    await refresh();
+    assert.equal(calls, previousCalls, "identical manual refresh hits the extraction cache");
+    ref.contentHash = "b".repeat(64);
+    assert.equal(referenceTasteStatus(inputs, { tasteProfile: profile }).status, "stale");
+    await refresh();
+    assert.equal(calls, previousCalls + 1, "same URL with changed bytes misses the extraction cache");
+  } finally {
+    setRouterForTesting(null);
+    if (priorKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = priorKey;
+  }
+}
+
 async function main() {
   const editorRun = await testEditorAndAgentMatch();
+  await testFirstUseTaste();
+  await testTasteRefresh();
   await testResume();
   testRealProgress(editorRun);
   testBuildRunResultBudget();

@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+function scope(...paths) {
+  const output = execFileSync(process.execPath, ["scripts/ci-scope.mjs"], {
+    input: paths.join("\0") + (paths.length ? "\0" : ""),
+    encoding: "utf8",
+  });
+  const result = Object.fromEntries(output.trim().split("\n").map((line) => line.split("=")));
+  const checks = result.checks ? result.checks.split(" ") : [];
+  for (const check of checks) assert.ok(Object.hasOwn(scripts, check), check);
+  return { ...result, checks };
+}
+
+test("main, manual, CI and dependency changes run all jobs", () => {
+  for (const files of [[], [".github/workflows/ci.yml"], ["package-lock.json"], ["scripts/ci-scope.mjs"]]) {
+    assert.deepEqual(scope(...files), { mode: "full", chromium: "true", convex: "true", checks: [] });
+  }
+});
+
+test("only documentation gets the short path, including filenames with spaces", () => {
+  assert.deepEqual(scope("README.md", "docs/new guide.md"), {
+    mode: "docs", chromium: "false", convex: "false", checks: ["proof:session-continuity", "proof:repo-invariants"],
+  });
+  const mixed = scope("docs/a.md", "app/api/oauth/example/route.ts");
+  assert.equal(mixed.mode, "targeted");
+  assert.equal(mixed.chromium, "false");
+  assert.ok(mixed.checks.includes("security:regression"));
+  assert.ok(mixed.checks.includes("proof:api-oauth-security"));
+});
+
+test("Convex and browser jobs are independent and combine on mixed changes", () => {
+  const backend = scope("convex/githubRepos.ts");
+  assert.equal(backend.convex, "true");
+  assert.equal(backend.chromium, "false");
+  assert.ok(backend.checks.includes("proof:convex-security"));
+  const ui = scope("app/canvas-v1/page.tsx");
+  assert.equal(ui.chromium, "true");
+  assert.equal(ui.convex, "false");
+  const mixed = scope("convex.json", "lib/agent/agent-generation.ts");
+  assert.equal(mixed.chromium, "true");
+  assert.equal(mixed.convex, "true");
+  assert.ok(mixed.checks.includes("proof:agent-references"));
+  assert.ok(mixed.checks.includes("proof:engine-pipeline"));
+});
+
+test("run edited proofs once and keep arbitrary filenames out of workflow outputs", () => {
+  const result = scope("scripts/taste-compile-proof.ts", "lib/engine/request.ts", "docs/x\nconvex=true.md");
+  assert.equal(result.convex, "false");
+  assert.equal(result.checks.filter((name) => name === "proof:taste-compile").length, 1);
+  assert.ok(scope("scripts/editor-icons-proof.ts").checks.includes("proof:editor-icons"));
+});

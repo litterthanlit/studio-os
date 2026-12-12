@@ -35,9 +35,8 @@ import {
   PAIR_STRIDE_GAP,
   utf8ByteLength,
 } from "@/lib/repo/setup-steps";
+import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 
-/** Ids `buildCaptureReferences` gives page captures; references the designer added never have it. */
-const CAPTURE_ID_PREFIX = "ref-capture-";
 const ROW_GAP = 20;
 /** Space between a new capture row and the items already on the canvas (getArtboardStartX's buffer). */
 const ROW_BUFFER = 120;
@@ -57,7 +56,7 @@ export type ResyncInput = {
 };
 
 export function isCaptureReference(item: CanvasItem): item is ReferenceItem {
-  return item.kind === "reference" && item.id.startsWith(CAPTURE_ID_PREFIX);
+  return item.kind === "reference" && isCapturedPageReference(item);
 }
 
 export function isCaptureArtboard(item: CanvasItem): item is ArtboardItem {
@@ -127,6 +126,9 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
         sourceUrl: next.sourceUrl,
         storageId: next.storageId,
         contentHash: next.contentHash,
+        ...(item.referenceKind ?? next.referenceKind
+          ? { referenceKind: item.referenceKind ?? next.referenceKind }
+          : {}),
         extracted: undefined,
         compositionAnalysis: undefined,
         perception: undefined,

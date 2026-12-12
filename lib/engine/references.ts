@@ -5,6 +5,7 @@
 
 import type { ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import { getEffectiveReferenceWeight } from "@/lib/canvas/unified-canvas-state";
+import { getReferenceKind } from "@/lib/canvas/reference-selection";
 import type { EngineReference } from "./types";
 
 export function engineReferencesFromItems(items: ReferenceItem[]): EngineReference[] {
@@ -14,6 +15,8 @@ export function engineReferencesFromItems(items: ReferenceItem[]): EngineReferen
       id: ref.id,
       url: ref.imageUrl,
       weight: getEffectiveReferenceWeight(ref),
+      referenceKind: getReferenceKind(ref),
+      ...(ref.isStyleRef ? { isStyleRef: true } : {}),
       ...(ref.annotation?.trim() ? { annotation: ref.annotation.trim() } : {}),
       ...(ref.contentHash ? { contentHash: ref.contentHash } : {}),
       ...(ref.roles && ref.roles.length > 0 ? { roles: ref.roles } : {}),

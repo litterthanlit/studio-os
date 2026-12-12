@@ -1052,6 +1052,7 @@ export function registerStudioOsMcpTools(
             id: string;
             title: string | null;
             weight: string;
+            referenceKind?: "inspiration" | "current-screen";
             roles: string[];
             annotation: string | null;
             width: number;
@@ -1091,6 +1092,7 @@ export function registerStudioOsMcpTools(
             id: ref.id,
             title: ref.title,
             weight: ref.weight,
+            ...(ref.referenceKind ? { referenceKind: ref.referenceKind } : {}),
             roles: ref.roles,
             annotation: ref.annotation,
             width: ref.width,

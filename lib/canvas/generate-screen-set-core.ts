@@ -38,7 +38,8 @@ import {
   summarizeScreenTree,
   type AppScreenPlanItem,
 } from "@/lib/canvas/screen-context-builder";
-import { API_LIMITS, capStringArray, logSafe, warnSafe } from "@/lib/security/api-guard";
+import { API_LIMITS, logSafe, warnSafe } from "@/lib/security/api-guard";
+import { prioritizePromptReferenceInputs } from "@/lib/canvas/reference-selection";
 import type { Breakpoint } from "@/lib/canvas/unified-canvas-state";
 
 export type { AppScreenPlanItem } from "@/lib/canvas/screen-context-builder";
@@ -268,13 +269,21 @@ export async function generateAppScreenSet(
     };
   }
 
-  const cappedReferenceUrls = capStringArray(referenceUrls, API_LIMITS.maxReferenceUrls);
+  const prioritizedRefs = prioritizePromptReferenceInputs({
+    referenceUrls,
+    references,
+    compositionData,
+    maxUrls: API_LIMITS.maxReferenceUrls,
+  });
+  const cappedReferenceUrls = prioritizedRefs.referenceUrls;
+  const effectiveReferences = prioritizedRefs.references;
+  const effectiveCompositionData = prioritizedRefs.compositionData;
   const resolvedFidelityMode = fidelityMode ?? "balanced";
 
   let compositionBlueprint = "";
-  if (compositionData && compositionData.length > 0) {
+  if (effectiveCompositionData && effectiveCompositionData.length > 0) {
     compositionBlueprint = buildCompositionBlueprint({
-      compositions: compositionData,
+      compositions: effectiveCompositionData,
       fidelityMode: resolvedFidelityMode,
     });
   }
@@ -289,9 +298,9 @@ export async function generateAppScreenSet(
       siteType,
       classification: intentClassification,
       references: buildIntentReferences({
-        references,
+        references: effectiveReferences,
         referenceUrls: cappedReferenceUrls,
-        compositionData: compositionData,
+        compositionData: effectiveCompositionData,
       }),
     });
 
@@ -306,7 +315,7 @@ export async function generateAppScreenSet(
       tasteProfile: tasteProfile ?? null,
       ...layeredKnobOptions(layeredTaste),
       intentProfile,
-      compositionData,
+      compositionData: effectiveCompositionData,
       compositionBlueprint,
       fidelityMode: resolvedFidelityMode,
     });
@@ -340,7 +349,7 @@ export async function generateAppScreenSet(
   const { plan, intentProfile, designKnobs: knobVector, effectiveArchetype } = progress;
   const resolvedSiteName = progress.siteName;
   const v6Budgets = getV6TokenBudgets();
-  const referenceImageBlocks = labeledReferenceBlocks(cappedReferenceUrls.slice(0, 4), references);
+  const referenceImageBlocks = labeledReferenceBlocks(cappedReferenceUrls.slice(0, 4), effectiveReferences);
 
   let attemptedThisCall = 0;
   for (;;) {

@@ -25,6 +25,7 @@ import {
   type CanvasItem,
   type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
+import { sortReferencesByPriority } from "@/lib/canvas/reference-selection";
 import {
   MIN_REGION_SIZE,
   buildCanvasComposite,
@@ -118,19 +119,16 @@ async function resolveReferenceImagesForStage(
   stageItems: readonly CanvasItem[],
 ): Promise<Map<string, string>> {
   const result = new Map<string, string>();
-  const candidates = stageItems
-    .filter(
+  const candidates = sortReferencesByPriority(
+    stageItems.filter(
       (item): item is ReferenceItem =>
         item.kind === "reference" &&
         !isIgnoredOrMutedReference(item) &&
         Boolean(item.imageUrl?.trim()),
-    )
-    .sort((a, b) => {
-      const rank = (ref: ReferenceItem) =>
-        getEffectiveReferenceWeight(ref) === "primary" ? 0 : 1;
-      return rank(a) - rank(b);
-    })
-    .slice(0, MAX_STAGE_REFERENCE_IMAGES);
+    ),
+    (ref) => ref,
+    (ref) => getEffectiveReferenceWeight(ref),
+  ).slice(0, MAX_STAGE_REFERENCE_IMAGES);
 
   await Promise.all(
     candidates.map(async (ref) => {

@@ -10,6 +10,12 @@ import {
   type CanvasItem,
   type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
+import {
+  getReferenceKind,
+  isCapturedPageReference,
+  sortReferencesByPriority,
+  type ReferenceKind,
+} from "@/lib/canvas/reference-selection";
 import { fetchPublicImage, type PublicImageFetchOptions, type PublicImageResult } from "@/lib/security/fetch-public-image";
 
 export const MAX_MCP_REFERENCES = 4;
@@ -40,6 +46,7 @@ export type AgentPreparedReference = {
   id: string;
   title: string | null;
   weight: ReferenceWeight;
+  referenceKind: ReferenceKind;
   roles: ReferenceRole[];
   annotation: string | null;
   width: number;
@@ -81,7 +88,10 @@ export function isIgnoredOrMutedReference(ref: ReferenceItem): boolean {
 /**
  * Select up to `limit` canvas references for an agent.
  * - Explicit `referenceIds` preserve caller order (deduped, capped at `limit`) and report unknown ids.
- * - Otherwise excludes muted / ignore-role refs (unless `includeMuted` is true) and sorts primary first.
+ * - Otherwise excludes muted / ignore-role refs (unless `includeMuted` is true) and sorts by priority:
+ *   explicit primary references first, then default-weight inspiration images, then captured current screens
+ *   (prioritizing annotated/roled captures ahead of untouched captures) so current screens stay available
+ *   as context without crowding out inspiration.
  */
 export function selectReferencesForAgent(
   items: CanvasItem[],
@@ -128,14 +138,11 @@ export function selectReferencesForAgent(
     ? allRefs
     : allRefs.filter((ref) => !isIgnoredOrMutedReference(ref));
 
-  const rank = (ref: ReferenceItem): number => {
-    const w = getEffectiveReferenceWeight(ref);
-    if (w === "primary") return 0;
-    if (w === "default") return 1;
-    return 2;
-  };
-
-  const ordered = [...filtered].sort((a, b) => rank(a) - rank(b));
+  const ordered = sortReferencesByPriority(
+    filtered,
+    (ref) => ref,
+    (ref) => getEffectiveReferenceWeight(ref),
+  );
   return {
     selected: ordered.slice(0, limit),
     totalReferences,
@@ -145,10 +152,13 @@ export function selectReferencesForAgent(
 
 export function formatReferenceLabel(
   index: number,
-  ref: Pick<ReferenceItem, "id" | "title" | "annotation" | "roles">,
+  ref: Pick<ReferenceItem, "id" | "title" | "annotation" | "roles" | "referenceKind">,
   weight: ReferenceWeight,
 ): string {
   const parts: string[] = [`Reference ${index}`, ref.id, weight];
+  if (isCapturedPageReference(ref)) {
+    parts.push("current screen");
+  }
   if (ref.title?.trim()) {
     parts.push(ref.title.trim().slice(0, 80));
   }
@@ -341,6 +351,7 @@ export async function prepareAgentReferences(args: {
       id: ref.id,
       title: ref.title?.trim() || null,
       weight,
+      referenceKind: getReferenceKind(ref),
       roles,
       annotation,
       width: item.encodedWidth,

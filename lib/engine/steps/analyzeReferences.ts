@@ -1,4 +1,5 @@
 import { hasModelKeyFor } from "@/lib/ai/model-router";
+import { getReferenceKind, sortReferencesByPriority } from "@/lib/canvas/reference-selection";
 import type { ReferencePerception } from "@/lib/intent/perceive";
 import { ANALYZER_VERSION, type EngineStep, type ReferenceAnalysisEntry } from "../types";
 
@@ -16,8 +17,11 @@ const MAX_TYPE_SCALE_REFS = 4;
 export const analyzeReferences: EngineStep<"analyzeReferences"> = {
   key: "analyzeReferences",
   async run({ deps, checkpoints, progress }) {
-    const assets = (checkpoints.resolveAssets?.assets ?? []).filter(
-      (asset) => asset.weight !== "muted" && !asset.roles?.includes("ignore"),
+    const assets = sortReferencesByPriority(
+      (checkpoints.resolveAssets?.assets ?? []).filter(
+        (asset) => asset.weight !== "muted" && !asset.roles?.includes("ignore"),
+      ),
+      (asset) => asset,
     );
     const analyses: ReferenceAnalysisEntry[] = [];
     for (let index = 0; index < Math.min(assets.length, MAX_ANALYZED); index++) {
@@ -50,7 +54,13 @@ export const analyzeReferences: EngineStep<"analyzeReferences"> = {
       await progress("analyzing-reference", asset.id);
       try {
         const perception = await deps.perceiveReference(
-          { id: asset.id, url: asset.url, weight: asset.weight, roles: asset.roles },
+          {
+            id: asset.id,
+            url: asset.url,
+            weight: asset.weight,
+            roles: asset.roles,
+            referenceKind: getReferenceKind(asset),
+          },
           { measureType },
         );
         if (perception.composition) {

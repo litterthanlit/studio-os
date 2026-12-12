@@ -41,6 +41,7 @@ import {
   type ReferenceItem,
   type SketchItem,
 } from "@/lib/canvas/unified-canvas-state";
+import { referenceSelectionRank } from "@/lib/canvas/reference-selection";
 import { compileLayeredDirectives } from "@/lib/taste/compile";
 import { tasteTargets } from "@/lib/taste-check/targets";
 import { BASE_FONT_FAMILY, DETERMINISM_CSS, renderCspMetaTag } from "./render";
@@ -1145,12 +1146,8 @@ export function buildSpatialEyesContext(args: {
         : {}),
     }));
 
-  const weightRank = (ref: ReferenceItem): number => {
-    const w = getEffectiveReferenceWeight(ref);
-    if (w === "primary") return 0;
-    if (w === "default") return 1;
-    return 2;
-  };
+  const weightRank = (ref: ReferenceItem): number =>
+    referenceSelectionRank(ref, getEffectiveReferenceWeight(ref));
 
   const activeReferences: SpatialActiveReference[] = items
     .filter(

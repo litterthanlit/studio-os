@@ -44,6 +44,18 @@ Optional keys enable additional services.
 - `RESEND_API_KEY` — waitlist and transactional email
 - `STUDIO_OS_AGENT_DAILY_GENERATIONS` / `STUDIO_OS_AGENT_DAILY_CRITIQUES` — per-user daily agent caps (default `100` each)
 
+## Continuous integration
+
+Pull requests run the dependency audit and repository checks. Code changes also build the Connect CLI, run lint, type checks and security checks, and select proofs by changed path. Convex and Chromium jobs start after verification succeeds when the change affects those areas. For the exact rules, see [the selector](scripts/ci-scope.mjs).
+
+Changes to CI, root dependencies or build configuration select the full suite. Every push to `main` also runs it. To request full verification on a feature branch, choose **Actions → CI → Run workflow** and select that branch.
+
+Preview the checks for your committed changes locally after fetching `origin/main`.
+
+```bash
+git diff --no-renames --name-only -z origin/main...HEAD -- | node scripts/ci-scope.mjs
+```
+
 ## For AI Agents
 
 Start with [AGENTS.md](AGENTS.md) for product direction, code paths and verification. The material in `extensions/cursor/` and the other extension folders is for agents working on a live canvas.

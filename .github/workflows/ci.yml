@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -9,34 +10,68 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      convex: ${{ steps.scope.outputs.convex }}
+      chromium: ${{ steps.scope.outputs.chromium }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Both parents of GitHub's PR merge commit, including the exact base.
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - name: Select checks
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git diff --no-renames --name-only -z "$BASE_SHA" HEAD -- | node scripts/ci-scope.mjs | tee -a "$GITHUB_OUTPUT"
+          else
+            node scripts/ci-scope.mjs </dev/null | tee -a "$GITHUB_OUTPUT"
+          fi
+      - run: node --test scripts/ci-scope.test.mjs
       - run: npm ci
       - name: Dependency advisories
         run: npm audit --omit=dev --audit-level=critical
       - name: Build Connect CLI
+        if: steps.scope.outputs.mode != 'docs'
         run: npm --prefix packages/connect run build && node packages/connect/dist/cli.js --help > /dev/null
       - run: npm run lint
+        if: steps.scope.outputs.mode != 'docs'
       - run: npm run typecheck
+        if: steps.scope.outputs.mode != 'docs'
+      - name: Targeted checks
+        if: steps.scope.outputs.mode != 'full'
+        env:
+          CHECKS: ${{ steps.scope.outputs.checks }}
+          STUDIO_OS_DISABLE_SCREENSHOT: "true"
+        run: |
+          for check in $CHECKS; do
+            npm run "$check"
+          done
       - name: Proof scripts
+        if: steps.scope.outputs.mode == 'full'
         run: npm run proof:all
         env:
           STUDIO_OS_DISABLE_SCREENSHOT: "true"
       - name: Build
+        if: steps.scope.outputs.mode == 'full'
         run: npm run build
 
   convex-codegen:
+    needs: verify
+    if: needs.verify.outputs.convex == 'true'
     # convex/_generated is committed real codegen output. Regenerate it against a
     # throwaway local deployment and fail if the committed files are stale.
     runs-on: ubuntu-latest
@@ -63,6 +98,8 @@ jobs:
       - run: npm run typecheck
 
   chromium-smoke:
+    needs: verify
+    if: needs.verify.outputs.chromium == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

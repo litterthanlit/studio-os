@@ -12,6 +12,7 @@ import {
   type LiveFrameSpec,
 } from "./CanvasStage";
 import type { CommentCommitInput, SketchCommitInput } from "./RedlineOverlay";
+import { OptionPicker, type SavedOptionPick } from "./option-picks";
 import { Toolbar } from "./Toolbar";
 import {
   normalizeToolPayload,
@@ -26,6 +27,7 @@ import "./styles.css";
 
 const EMPTY_PAYLOAD: NormalizedCanvasPayload = {
   projectId: null,
+  revision: null,
   projectName: "Studio OS Canvas",
   projects: [],
   canvasUrl: null,
@@ -162,7 +164,8 @@ function StudioCanvasApp() {
   const [selection, setSelection] = useState<SelectionState>({ itemId: null, nodeId: null });
   const [localComments, setLocalComments] = useState<CanvasCommentPin[]>([]);
   const [localSketches, setLocalSketches] = useState<CanvasSketchLayer[]>([]);
-  const [pickedOptionIds, setPickedOptionIds] = useState<Record<string, string>>({});
+  const [picker] = useState(() => new OptionPicker());
+  const [savedPicks, setSavedPicks] = useState<Record<string, SavedOptionPick>>({});
 
   const [hostConnected, setHostConnected] = useState<boolean>(false);
   const [hostTheme, setHostTheme] = useState<"light" | "dark">(() =>
@@ -228,6 +231,8 @@ function StudioCanvasApp() {
     };
 
     app.ontoolinput = () => {
+      picker.cancel();
+      setPickingOptionId(null);
       setStatus({ text: "Loading canvas...", tone: "info" });
     };
 
@@ -243,7 +248,9 @@ function StudioCanvasApp() {
       setSelection(normalized.selection);
       setLocalComments([]);
       setLocalSketches([]);
-      setPickedOptionIds({});
+      picker.open(normalized.projectId, normalized.revision);
+      setPickingOptionId(null);
+      setSavedPicks({});
       setStatus(null);
       if (normalized.projectId && normalized.projectId === liveProjectIdRef.current) {
         if (
@@ -269,6 +276,8 @@ function StudioCanvasApp() {
     };
 
     app.ontoolcancelled = (params) => {
+      picker.cancel();
+      setPickingOptionId(null);
       setStatus({
         text: params.reason ? `Cancelled: ${params.reason}` : "Cancelled",
         tone: "info",
@@ -293,9 +302,10 @@ function StudioCanvasApp() {
 
     return () => {
       active = false;
+      picker.cancel();
       void app.close().catch(() => undefined);
     };
-  }, [fitPayloadInView]);
+  }, [fitPayloadInView, picker]);
 
   useEffect(() => {
     const projectId = payload.projectId;
@@ -351,22 +361,23 @@ function StudioCanvasApp() {
   ]);
 
   const effectiveItems = useMemo(() => {
-    if (Object.keys(pickedOptionIds).length === 0) return payload.items;
+    if (Object.keys(savedPicks).length === 0) return payload.items;
     return payload.items.map((item) => {
       if (!item.option) return item;
-      const pickedForDir = pickedOptionIds[item.option.directionId];
+      const pickedForDir = savedPicks[item.option.directionId];
       if (!pickedForDir) return item;
-      const isPicked = item.option.id === pickedForDir;
+      const sameRound = item.option.optionMessageId === pickedForDir.pickedOptionMessageId;
+      const isPicked = sameRound && item.option.id === pickedForDir.optionId;
       return {
         ...item,
         option: {
           ...item.option,
           isPicked,
-          isDimmed: !isPicked,
+          isDimmed: sameRound && !isPicked,
         },
       };
     });
-  }, [payload.items, pickedOptionIds]);
+  }, [payload.items, savedPicks]);
 
   const effectiveComments = useMemo(
     () => [...payload.comments, ...localComments],
@@ -425,49 +436,20 @@ function StudioCanvasApp() {
 
   const handlePickOption = useCallback(
     async (option: BrainstormOptionModel) => {
-      const app = appRef.current;
-      const projectId = payload.projectId;
+      if (isSwitchingProject) return;
       setPickingOptionId(option.id);
-      setPickedOptionIds((prev) => ({ ...prev, [option.directionId]: option.id }));
+      setStatus({ text: "Saving selection…", tone: "info" });
+      const confirmed = await picker.save(appRef.current, option);
+      if (confirmed === undefined) return; // A newer selection or payload owns the UI.
+      setPickingOptionId(null);
+      if (!confirmed) {
+        setStatus({ text: "Could not confirm selection. Refresh the canvas and retry.", tone: "error" });
+        return;
+      }
+      setSavedPicks((prev) => ({ ...prev, [option.directionId]: confirmed }));
       setStatus({ text: `Picked ${option.label}: ${option.title}`, tone: "info" });
-
-      try {
-        if (app && projectId && app.getHostCapabilities()) {
-          const res = await app.callServerTool({
-            name: "app_pick_brainstorm_option",
-            arguments: {
-              projectId,
-              directionId: option.directionId,
-              optionId: option.id,
-            },
-          });
-          if (res.isError) {
-            setStatus({ text: "Failed to save picked option", tone: "error" });
-          }
-        }
-      } catch {
-        setStatus({ text: "Failed to save picked option", tone: "error" });
-      } finally {
-        setPickingOptionId(null);
-      }
-
-      try {
-        if (app && app.getHostCapabilities()?.message) {
-          await app.sendMessage({
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: `I picked brainstorm option ${option.label} (${option.title}) for direction ${option.directionId}.`,
-              },
-            ],
-          });
-        }
-      } catch {
-        // Ignore if message capability is unavailable (e.g. global view)
-      }
     },
-    [payload.projectId],
+    [isSwitchingProject, picker],
   );
 
   const handleCommitSketch = useCallback(
@@ -507,6 +489,7 @@ function StudioCanvasApp() {
         if (res.isError) {
           setStatus({ text: "Failed to save redline sketch", tone: "error" });
         } else {
+          picker.noteAnnotation(res);
           setStatus({ text: "Redline saved to canvas", tone: "info" });
         }
       } catch {
@@ -515,7 +498,7 @@ function StudioCanvasApp() {
         setIsSubmittingAnnotation(false);
       }
     },
-    [payload.projectId],
+    [payload.projectId, picker],
   );
 
   const handleCommitComment = useCallback(
@@ -550,6 +533,7 @@ function StudioCanvasApp() {
         if (res.isError) {
           setStatus({ text: "Failed to post comment", tone: "error" });
         } else {
+          picker.noteAnnotation(res);
           setStatus({ text: "Comment pinned to canvas", tone: "info" });
         }
       } catch {
@@ -558,7 +542,7 @@ function StudioCanvasApp() {
         setIsSubmittingAnnotation(false);
       }
     },
-    [payload.projectId],
+    [payload.projectId, picker],
   );
 
   const handleSelectProject = useCallback(
@@ -569,6 +553,8 @@ function StudioCanvasApp() {
         return;
       }
 
+      picker.cancel();
+      setPickingOptionId(null);
       setIsSwitchingProject(true);
       setStatus({ text: "Switching project...", tone: "info" });
       try {
@@ -594,7 +580,9 @@ function StudioCanvasApp() {
         setSelection(next.selection);
         setLocalComments([]);
         setLocalSketches([]);
-        setPickedOptionIds({});
+        picker.open(next.projectId, next.revision);
+        setPickingOptionId(null);
+        setSavedPicks({});
         setStatus(null);
         didInitialFitRef.current = true;
         requestAnimationFrame(() => fitPayloadInView(next));
@@ -604,7 +592,7 @@ function StudioCanvasApp() {
         setIsSwitchingProject(false);
       }
     },
-    [fitPayloadInView, payload.projectId, payload.projects],
+    [fitPayloadInView, payload.projectId, payload.projects, picker],
   );
 
   const handleToggleFullscreen = useCallback(async () => {
@@ -687,27 +675,9 @@ function StudioCanvasApp() {
     [payload.projectId],
   );
 
-  const handleLiveFrameOptionPicked = useCallback(async (pick: LiveFrameOptionPick) => {
-    const app = appRef.current;
-    if (!app || !app.getHostCapabilities()?.message) return;
-    const summary =
-      pick.label && pick.title
-        ? `${pick.label} (${pick.title})`
-        : pick.title || pick.label || pick.optionId;
-    try {
-      await app.sendMessage({
-        role: "user",
-        content: [
-          {
-            type: "text",
-            text: `I picked brainstorm option ${summary} for direction ${pick.directionId}.`,
-          },
-        ],
-      });
-    } catch {
-      // Ignore if message capability is unavailable
-    }
-  }, []);
+  const handleLiveFrameOptionPicked = useCallback((pick: LiveFrameOptionPick) => {
+    picker.confirm(appRef.current, pick);
+  }, [picker]);
 
   return (
     <div

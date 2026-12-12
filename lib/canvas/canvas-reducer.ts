@@ -64,11 +64,12 @@ import type {
   ComponentMaster, ComponentInstanceRef, NodeOverride,
 } from "./design-node";
 import {
+  trimDirectionMessages,
   canQueueAgentDirection,
   isOpenAgentDirection,
   isValidAgentDirectionStatus,
   MAX_DIRECTION_LINKED_IDS,
-  MAX_DIRECTION_MESSAGES,
+  resolveBrainstormPickChange,
   resolvePickedBrainstormOption,
   sanitizeAgentDirections,
   sanitizeDirectionMessage,
@@ -4876,12 +4877,15 @@ function canvasReducerInner(
       const existing = state.agentDirections ?? [];
       const idx = existing.findIndex((entry) => entry.id === action.directionId);
       if (idx === -1) return state;
+      const pickChange = resolveBrainstormPickChange(existing[idx]!, action.changes);
+      if (!pickChange) return state;
+      const next = { ...existing[idx]!, ...action.changes, ...pickChange };
+      if (next.status === "picked" && !resolvePickedBrainstormOption(next)) return state;
       const timestamp = now();
       const updated = existing.map((entry) =>
         entry.id === action.directionId
           ? {
-              ...entry,
-              ...action.changes,
+              ...next,
               updatedAt: timestamp,
             }
           : entry
@@ -4929,7 +4933,7 @@ function canvasReducerInner(
       const alreadyExists = existingMessages.some((msg) => msg.id === sanitizedMsg.id);
       const nextMessages = alreadyExists
         ? existingMessages
-        : [...existingMessages, sanitizedMsg].slice(-MAX_DIRECTION_MESSAGES);
+        : trimDirectionMessages([...existingMessages, sanitizedMsg], target.pickedOptionMessageId);
 
       const mergeIdLists = (current: string[] | undefined, incoming: string[] | undefined) => {
         if (!incoming || incoming.length === 0) return current;
@@ -4983,40 +4987,23 @@ function canvasReducerInner(
       if (!target) return state;
 
       const messages = target.messages ?? [];
-      const explicitOptionMessageId = action.optionMessageId?.trim();
-      let pickedOption: NonNullable<DirectionMessage["options"]>[number] | undefined;
-      let pickedOptionMessageId: string | undefined;
-
-      if (explicitOptionMessageId) {
-        const roundMessage = messages.find((msg) => msg.id === explicitOptionMessageId);
-        const match = roundMessage?.options?.find((opt) => opt.id === action.optionId);
-        if (roundMessage && match) {
-          pickedOption = match;
-          pickedOptionMessageId = roundMessage.id;
-        }
-      } else {
-        for (let i = messages.length - 1; i >= 0; i -= 1) {
-          const msg = messages[i];
-          const match = msg?.options?.find((opt) => opt.id === action.optionId);
-          if (msg && match) {
-            pickedOption = match;
-            pickedOptionMessageId = msg.id;
-            break;
-          }
-        }
-      }
-      if (!pickedOption || !pickedOptionMessageId) return state;
+      const match = resolvePickedBrainstormOption({
+        messages,
+        pickedOptionId: action.optionId,
+        pickedOptionMessageId: action.optionMessageId,
+      });
+      if (!match) return state;
+      const { option: pickedOption, messageId: pickedOptionMessageId } = match;
 
       const trimmedNote = action.note?.trim();
       const explicitMessageId = action.messageId?.trim();
       const alreadyLogged = Boolean(
         explicitMessageId && messages.some((msg) => msg.id === explicitMessageId),
       );
-      const currentResolvedPick = resolvePickedBrainstormOption(target);
       if (
         target.status === "picked" &&
-        currentResolvedPick?.option.id === pickedOption.id &&
-        currentResolvedPick?.messageId === pickedOptionMessageId &&
+        target.pickedOptionId === pickedOption.id &&
+        target.pickedOptionMessageId === pickedOptionMessageId &&
         (!trimmedNote || alreadyLogged)
       ) {
         return state;
@@ -5036,7 +5023,7 @@ function canvasReducerInner(
       const nextMessages =
         alreadyLogged || !confirmMsg
           ? messages
-          : [...messages, confirmMsg].slice(-MAX_DIRECTION_MESSAGES);
+          : trimDirectionMessages([...messages, confirmMsg], pickedOptionMessageId);
 
       const updatedList = existing.map((entry) =>
         entry.id === action.directionId

@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useNotifyEmbedOptionPicked } from "@/lib/embed/embed-bridge-context";
+import { useFailedEmbedPick, useQueueEmbedOptionPick } from "@/lib/embed/embed-bridge-context";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import {
   canQueueAgentDirection,
@@ -176,7 +176,7 @@ export function BrainstormPanel({
   onClose,
 }: BrainstormPanelProps) {
   const { state, dispatch, agentPresence } = useCanvas();
-  const notifyEmbedOptionPicked = useNotifyEmbedOptionPicked();
+  const queueEmbedOptionPick = useQueueEmbedOptionPick();
   const { convexProjectId } = useProjectDesignState(projectId);
   const { items, selection } = state;
   const agentDirections = React.useMemo(
@@ -288,6 +288,7 @@ export function BrainstormPanel({
     [canvasSketches, effectiveAttachedSketchIds],
   );
 
+  const failedPick = useFailedEmbedPick(activeDirection?.id);
   const pickedRound = React.useMemo(
     () => (activeDirection ? resolvePickedBrainstormOption(activeDirection) : null),
     [activeDirection],
@@ -434,33 +435,16 @@ export function BrainstormPanel({
   }, []);
 
   const handlePickOption = React.useCallback(
-    (directionId: string, optionId: string, optionMessageId?: string) => {
+    (directionId: string, optionId: string, optionMessageId: string) => {
       dispatch({
         type: "PICK_BRAINSTORM_OPTION",
         directionId,
         optionId,
-        ...(optionMessageId ? { optionMessageId } : {}),
+        optionMessageId,
+        messageId: queueEmbedOptionPick?.({ directionId, optionId, pickedOptionMessageId: optionMessageId }),
       });
-      if (notifyEmbedOptionPicked) {
-        const dir = agentDirections.find((d) => d.id === directionId);
-        const msgOpts =
-          optionMessageId && dir?.messages
-            ? dir.messages.find((m) => m.id === optionMessageId)?.options
-            : undefined;
-        const pickedOpt =
-          msgOpts?.find((o) => o.id === optionId) ??
-          dir?.messages
-            ?.flatMap((m) => m.options ?? [])
-            .find((o) => o.id === optionId);
-        notifyEmbedOptionPicked({
-          directionId,
-          optionId,
-          ...(pickedOpt?.label ? { label: pickedOpt.label } : {}),
-          ...(pickedOpt?.title ? { title: pickedOpt.title } : {}),
-        });
-      }
     },
-    [agentDirections, dispatch, notifyEmbedOptionPicked],
+    [dispatch, queueEmbedOptionPick],
   );
 
   const handleCleanupUnpicked = React.useCallback(() => {
@@ -783,8 +767,9 @@ export function BrainstormPanel({
                   {msg.options && msg.options.length > 0 && (
                     <div className="mt-2 space-y-1.5">
                       {msg.options.map((opt) => {
+                        const failed = failedPick?.pickedOptionMessageId === msg.id && failedPick.optionId === opt.id;
                         const isPicked = Boolean(
-                          pickedRound &&
+                          !failed && pickedRound &&
                             pickedRound.messageId === msg.id &&
                             pickedRound.option.id === opt.id,
                         );
@@ -861,7 +846,7 @@ export function BrainstormPanel({
                                 {isPicked && (
                                   <Check size={10} strokeWidth={2} aria-hidden="true" />
                                 )}
-                                <span>{isPicked ? "Picked" : "Pick this"}</span>
+                                <span aria-live="polite">{failed ? "Save failed · agent not notified · retry" : isPicked ? "Picked" : "Pick this"}</span>
                               </button>
 
                               {hasCanvasItem &&
@@ -914,7 +899,7 @@ export function BrainstormPanel({
             })}
 
             {/* Keep only picked cleanup */}
-            {hasUnpickedArtifacts && (
+            {hasUnpickedArtifacts && !failedPick && (
               <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-surface)] px-2.5 py-1.5">
                 <span className="text-[11px] text-[var(--text-secondary)]">
                   Unpicked options are still on the canvas.

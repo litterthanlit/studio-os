@@ -19,8 +19,8 @@
  */
 
 import {
+  trimDirectionMessages,
   MAX_DIRECTION_LINKED_IDS,
-  MAX_DIRECTION_MESSAGES,
   trimAgentDirectionHistory,
 } from "./agent-direction";
 import { hashCanvasPersistState, stableSerialize } from "./canvas-content-hash";
@@ -867,6 +867,7 @@ function mergeDirectionMessages(
   localList: readonly DirectionMessage[] | undefined,
   remoteList: readonly DirectionMessage[] | undefined,
   preferLocal: boolean,
+  pickedOptionMessageId?: string | null,
 ): DirectionMessage[] | undefined {
   const bArr = baseList ?? [];
   const lArr = localList ?? [];
@@ -899,12 +900,13 @@ function mergeDirectionMessages(
       surviving.push(r);
       continue;
     }
+    // A concurrent reply may have trimmed the round just picked on the other side.
     if (b && !l && r) {
-      if (!equal(r, b)) surviving.push(r);
+      if (id === pickedOptionMessageId || !equal(r, b)) surviving.push(r);
       continue;
     }
     if (b && l && !r) {
-      if (!equal(l, b)) surviving.push(l);
+      if (id === pickedOptionMessageId || !equal(l, b)) surviving.push(l);
       continue;
     }
     if (!l || !r) continue;
@@ -928,9 +930,7 @@ function mergeDirectionMessages(
     return (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0);
   });
 
-  return surviving.length > MAX_DIRECTION_MESSAGES
-    ? surviving.slice(-MAX_DIRECTION_MESSAGES)
-    : surviving;
+  return trimDirectionMessages(surviving, pickedOptionMessageId);
 }
 
 function mergeDirectionIdList(
@@ -1002,19 +1002,6 @@ function mergeConcurrentDirectionEdits(
     applyField(key);
   }
 
-  // True 3-way merge of brainstorm/direction messages by message.id.
-  const mergedMessages = mergeDirectionMessages(
-    base?.messages,
-    local.messages,
-    remote.messages,
-    preferLocal,
-  );
-  if (mergedMessages && mergedMessages.length > 0) {
-    merged.messages = mergedMessages;
-  } else {
-    delete merged.messages;
-  }
-
   // 3-way union merge of linked ID arrays.
   const mergedSketchIds = mergeDirectionIdList(
     base?.sketchItemIds,
@@ -1073,6 +1060,13 @@ function mergeConcurrentDirectionEdits(
   } else {
     copyPickFields(preferred);
   }
+
+  // Resolve the winning pick before applying the message cap.
+  const messages = mergeDirectionMessages(
+    base?.messages, local.messages, remote.messages, preferLocal, merged.pickedOptionMessageId,
+  );
+  if (messages) merged.messages = messages;
+  else delete merged.messages;
 
   return merged;
 }

@@ -259,7 +259,7 @@ export function sanitizeDirectionMessage(raw: unknown): DirectionMessage | null 
   };
 }
 
-function sanitizeDirectionMessages(value: unknown): DirectionMessage[] | undefined {
+function sanitizeDirectionMessages(value: unknown, pickedOptionMessageId?: string | null): DirectionMessage[] | undefined {
   if (!Array.isArray(value) || value.length === 0) return undefined;
   const seen = new Set<string>();
   const sanitized: DirectionMessage[] = [];
@@ -270,9 +270,7 @@ function sanitizeDirectionMessages(value: unknown): DirectionMessage[] | undefin
     sanitized.push(msg);
   }
   if (sanitized.length === 0) return undefined;
-  return sanitized.length > MAX_DIRECTION_MESSAGES
-    ? sanitized.slice(-MAX_DIRECTION_MESSAGES)
-    : sanitized;
+  return trimDirectionMessages(sanitized, pickedOptionMessageId);
 }
 
 /**
@@ -346,7 +344,7 @@ export function sanitizeAgentDirections(value: unknown): AgentDirection[] | unde
         : entry.pickedOptionMessageId === null
           ? null
           : undefined;
-    const messages = sanitizeDirectionMessages(entry.messages);
+    const messages = sanitizeDirectionMessages(entry.messages, pickedOptionMessageId);
     const agentNote =
       typeof entry.agentNote === "string" && entry.agentNote.trim()
         ? entry.agentNote.trim().slice(0, MAX_AGENT_DIRECTION_NOTE_CHARS)
@@ -404,39 +402,60 @@ export function getLatestBrainstormOptions(direction: AgentDirection): Brainstor
   return getLatestBrainstormRound(direction)?.options ?? [];
 }
 
+type ResolvedBrainstormOption = { messageId: string; option: BrainstormOption; options: BrainstormOption[] };
+
 /**
- * Resolve the currently picked brainstorm option along with its owning round message.
- * When `pickedOptionMessageId` is recorded, matches strictly within that round so
- * reused option IDs across rounds never collide; legacy state without
- * `pickedOptionMessageId` falls back to newest-first matching.
+ * A round ID binds the option to that exact message. Older clients may omit
+ * the round only when exactly one option matches across the entire thread.
  */
 export function resolvePickedBrainstormOption(
-  direction: AgentDirection,
-): { messageId: string; option: BrainstormOption; options: BrainstormOption[] } | null {
-  const pickedOptionId = direction.pickedOptionId;
+  direction: Pick<AgentDirection, "messages" | "pickedOptionId" | "pickedOptionMessageId">,
+): ResolvedBrainstormOption | null {
+  const { pickedOptionId, pickedOptionMessageId } = direction;
   if (!pickedOptionId) return null;
-  const messages = direction.messages;
-  if (!messages || messages.length === 0) return null;
-
-  const pinnedMessageId = direction.pickedOptionMessageId?.trim();
-  if (pinnedMessageId) {
-    const msg = messages.find((entry) => entry.id === pinnedMessageId);
-    const opts = msg?.options;
-    if (!msg || !opts || opts.length === 0) return null;
-    const match = opts.find((opt) => opt.id === pickedOptionId);
-    return match ? { messageId: msg.id, option: match, options: opts } : null;
-  }
-
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const msg = messages[i];
-    const opts = msg?.options;
-    if (!msg || !opts || opts.length === 0) continue;
-    const match = opts.find((opt) => opt.id === pickedOptionId);
-    if (match) {
-      return { messageId: msg.id, option: match, options: opts };
+  const round = pickedOptionMessageId?.trim();
+  let match: ResolvedBrainstormOption | null = null;
+  for (const msg of direction.messages ?? []) {
+    if (round != null && msg.id !== round) continue;
+    if (!msg.options) continue;
+    for (const option of msg.options) {
+      if (option.id !== pickedOptionId) continue;
+      if (match) return null;
+      match = { messageId: msg.id, option, options: msg.options };
     }
   }
-  return null;
+  return match;
+}
+
+/** Set or clear both identifiers together. A round-only patch can silently retarget a pick. */
+export function resolveBrainstormPickChange(
+  direction: AgentDirection,
+  change: Pick<AgentDirection, "pickedOptionId" | "pickedOptionMessageId">,
+) {
+  if (change.pickedOptionId === undefined) {
+    return change.pickedOptionMessageId === undefined ? {} : null;
+  }
+  if (change.pickedOptionId === null) {
+    return change.pickedOptionMessageId == null ? { pickedOptionId: null, pickedOptionMessageId: null } : null;
+  }
+  const match = resolvePickedBrainstormOption({
+    messages: direction.messages,
+    pickedOptionId: change.pickedOptionId.trim(),
+    pickedOptionMessageId: change.pickedOptionMessageId,
+  });
+  return match ? { pickedOptionId: match.option.id, pickedOptionMessageId: match.messageId } : null;
+}
+
+/** Preserve the selected option round when the oldest messages would otherwise fall off. */
+export function trimDirectionMessages(
+  messages: DirectionMessage[],
+  pickedOptionMessageId?: string | null,
+): DirectionMessage[] {
+  if (messages.length <= MAX_DIRECTION_MESSAGES) return messages;
+  const recent = messages.slice(-MAX_DIRECTION_MESSAGES);
+  const selected = pickedOptionMessageId && messages.find((entry) => entry.id === pickedOptionMessageId);
+  if (selected && !recent.includes(selected)) recent[0] = selected;
+  return recent;
 }
 
 /**
@@ -561,11 +580,11 @@ export function formatAgentDirectionBrief(args: {
     );
   }
   if (direction.pickedOptionId) {
-    const pickedOpt = resolvePickedBrainstormOption(direction)?.option;
+    const picked = resolvePickedBrainstormOption(direction);
     lines.push(
-      pickedOpt
-        ? `- **Picked Option:** ${pickedOpt.label} — ${pickedOpt.title} (\`${direction.pickedOptionId}\`)`
-        : `- **Picked Option:** \`${direction.pickedOptionId}\``,
+      picked
+        ? `- **Picked Option:** ${picked.option.label} — ${picked.option.title} (\`${picked.option.id}\`) in round \`${picked.messageId}\``
+        : "- **Unresolved selection.** Ask the builder to select the option again before implementing.",
     );
   }
 

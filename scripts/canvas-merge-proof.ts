@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { trimDirectionMessages, MAX_DIRECTION_MESSAGES, resolvePickedBrainstormOption } from "../lib/canvas/agent-direction";
 import { hashCanvasPersistState, stableSerialize } from "../lib/canvas/canvas-content-hash";
 import { reconcileCanvasSources } from "../lib/canvas/canvas-convex-sync";
 import { getNodeTree } from "../lib/canvas/canvas-item-conversion";
@@ -25,6 +26,7 @@ import {
   flattenTree,
   initialSyncDecision,
   keepLocalViewState,
+  mergeAgentDirections,
   mergeCanvasItems,
   mergeCanvasStates,
   mergeDesignTrees,
@@ -43,8 +45,10 @@ import {
 import { createHistoryStack, pushHistory, rebaseHistoryStack } from "../lib/canvas/history";
 import {
   createEmptyCanvas,
+  type AgentDirection,
   type ArtboardItem,
   type CanvasItem,
+  type DirectionMessage,
   type FrameItem,
   type NoteItem,
   type PromptRun,
@@ -1547,6 +1551,32 @@ proofCase("49. [P022-11/12/13] gesture hold, inline-text wait, provider/reducer 
     state: canvas([]),
   });
   assert.equal(afterMaster, sMaster);
+});
+
+proofCase("50. Concurrent replies at the message limit preserve the winning pick's round", () => {
+  const message = (i: number): DirectionMessage => ({
+    id: String(i), role: "agent", text: "Reply", createdAt: new Date(i * 1000).toISOString(),
+  });
+  const messages = Array.from({ length: MAX_DIRECTION_MESSAGES }, (_, i) => message(i));
+  messages[0]!.options = [{ id: "B", label: "B", title: "Original", summary: "First round" }];
+  const picked = { status: "picked", pickedOptionId: "B", pickedOptionMessageId: "0" } as const;
+  for (const alreadyPicked of [true, false]) {
+    const base: AgentDirection = {
+      id: "billing", kind: "brainstorm", prompt: "Choose", messages,
+      createdAt: messages[0]!.createdAt, updatedAt: messages.at(-1)!.createdAt,
+      ...(alreadyPicked ? picked : { status: "options_ready" }),
+    };
+    const localReply = message(MAX_DIRECTION_MESSAGES);
+    const remoteReply = message(MAX_DIRECTION_MESSAGES + 1);
+    const local = { ...base, ...picked, updatedAt: localReply.createdAt,
+      messages: trimDirectionMessages([...messages, localReply], picked.pickedOptionMessageId) };
+    const remote = { ...base, updatedAt: remoteReply.createdAt,
+      messages: trimDirectionMessages([...messages, remoteReply], base.pickedOptionMessageId) };
+    const merged = mergeAgentDirections({ base: [base], local: [local], remote: [remote] }).directions![0]!;
+    assert.equal(merged.messages?.length, MAX_DIRECTION_MESSAGES);
+    assert.deepEqual(merged.messages?.slice(-2), [localReply, remoteReply]);
+    assert.equal(resolvePickedBrainstormOption(merged)?.messageId, "0");
+  }
 });
 
 function main() {

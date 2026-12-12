@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useNotifyEmbedOptionPicked } from "@/lib/embed/embed-bridge-context";
+import { useFailedEmbedPick, useQueueEmbedOptionPick } from "@/lib/embed/embed-bridge-context";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { findActiveBrainstormOptionForItem } from "@/lib/canvas/agent-direction";
 import type { AgentDirection, BrainstormOption } from "@/lib/canvas/unified-canvas-state";
@@ -43,7 +43,7 @@ export type BrainstormOptionBadgeProps = {
   itemId: string;
   direction: AgentDirection;
   option: BrainstormOption;
-  optionMessageId?: string;
+  optionMessageId: string;
   isPicked: boolean;
   /** Screen-px gap between the badge bottom and the container top edge. */
   offsetY?: number;
@@ -59,12 +59,15 @@ export const BrainstormOptionBadge = React.memo(function BrainstormOptionBadge({
   direction,
   option,
   optionMessageId,
-  isPicked,
+  isPicked: selected,
   offsetY = 8,
   onSketchOver,
 }: BrainstormOptionBadgeProps) {
   const dispatch = useCanvasDispatch();
-  const notifyEmbedOptionPicked = useNotifyEmbedOptionPicked();
+  const queueEmbedOptionPick = useQueueEmbedOptionPick();
+  const failedPick = useFailedEmbedPick(direction.id);
+  const failed = failedPick?.pickedOptionMessageId === optionMessageId && failedPick.optionId === option.id;
+  const isPicked = selected && !failed;
   const zoom = useCanvasSelector((s) => s.viewport.zoom);
   const invZoom = 1 / Math.max(zoom, 0.25);
 
@@ -82,16 +85,15 @@ export const BrainstormOptionBadge = React.memo(function BrainstormOptionBadge({
         type: "PICK_BRAINSTORM_OPTION",
         directionId: direction.id,
         optionId: option.id,
-        ...(optionMessageId ? { optionMessageId } : {}),
-      });
-      notifyEmbedOptionPicked?.({
-        directionId: direction.id,
-        optionId: option.id,
-        ...(option.label ? { label: option.label } : {}),
-        ...(option.title ? { title: option.title } : {}),
+        optionMessageId,
+        messageId: queueEmbedOptionPick?.({
+          directionId: direction.id,
+          optionId: option.id,
+          pickedOptionMessageId: optionMessageId,
+        }),
       });
     },
-    [direction.id, dispatch, notifyEmbedOptionPicked, option.id, option.label, option.title, optionMessageId],
+    [direction.id, dispatch, queueEmbedOptionPick, option.id, optionMessageId],
   );
 
   const handleSketchOver = React.useCallback(
@@ -151,7 +153,7 @@ export const BrainstormOptionBadge = React.memo(function BrainstormOptionBadge({
         type="button"
         aria-pressed={isPicked}
         onClick={handlePick}
-        title={isPicked ? "Selected direction" : `Pick ${option.label}`}
+        title={failed ? "Retry save" : isPicked ? "Selected direction" : `Pick ${option.label}`}
         className={cn(
           "inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[10.5px] font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]",
           isPicked
@@ -160,7 +162,7 @@ export const BrainstormOptionBadge = React.memo(function BrainstormOptionBadge({
         )}
       >
         {isPicked && <Check size={10.5} strokeWidth={2} aria-hidden="true" />}
-        <span>{isPicked ? "Picked" : "Pick this"}</span>
+        <span aria-live="polite">{failed ? "Save failed · agent not notified · retry" : isPicked ? "Picked" : "Pick this"}</span>
       </button>
 
       {onSketchOver && (

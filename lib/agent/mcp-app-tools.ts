@@ -351,19 +351,19 @@ function compactCanvasItemForApp(raw: unknown): JsonRecord | null {
   };
 }
 
-function extractLatestOptionsFromDirection(dir: JsonRecord): JsonRecord[] {
-  if (Array.isArray(dir.options) && dir.options.length > 0) {
-    return dir.options.filter(isRecord);
-  }
+function latestOptionRound(dir: JsonRecord) {
   if (Array.isArray(dir.messages)) {
     for (let i = dir.messages.length - 1; i >= 0; i -= 1) {
       const msg = dir.messages[i];
       if (isRecord(msg) && Array.isArray(msg.options) && msg.options.length > 0) {
-        return msg.options.filter(isRecord);
+        return { optionMessageId: readString(msg.id), options: msg.options.filter(isRecord) };
       }
     }
   }
-  return [];
+  return {
+    optionMessageId: readString(dir.optionMessageId),
+    options: Array.isArray(dir.options) ? dir.options.filter(isRecord) : [],
+  };
 }
 
 export function buildOpenCanvasResult(args: {
@@ -451,7 +451,7 @@ export function buildOpenCanvasResult(args: {
         d.kind === "brainstorm" ||
         d.status === "options_ready" ||
         d.status === "picked" ||
-        extractLatestOptionsFromDirection(d).length > 0,
+        latestOptionRound(d).options.length > 0,
     ) ??
     null;
 
@@ -462,7 +462,7 @@ export function buildOpenCanvasResult(args: {
         status: readString(targetDirection.status),
         pickedOptionId: readString(targetDirection.pickedOptionId),
         pickedOptionMessageId: readString(targetDirection.pickedOptionMessageId),
-        options: extractLatestOptionsFromDirection(targetDirection),
+        ...latestOptionRound(targetDirection),
       }
     : null;
 
@@ -583,6 +583,7 @@ export function buildPresentVisualOptionsMcpResult(args: {
   const projectId = readString(apiResult.projectId) ?? resolvedProjectId;
   const revision = typeof apiResult.revision === "number" ? apiResult.revision : null;
   const directionId = readString(apiResult.directionId) ?? null;
+  const optionMessageId = readString(apiResult.optionMessageId);
   const status = readString(apiResult.status) ?? "options_ready";
   const canvasUrl = readString(apiResult.canvasUrl) ?? null;
   const prompt = readString(args.prompt) ?? readString(apiResult.prompt) ?? null;
@@ -673,6 +674,7 @@ export function buildPresentVisualOptionsMcpResult(args: {
         id: directionId,
         prompt,
         status,
+        optionMessageId,
         options: brainstormOptions,
       }
     : null;
@@ -683,6 +685,7 @@ export function buildPresentVisualOptionsMcpResult(args: {
     directionId,
     status,
     canvasUrl,
+    optionMessageId,
     optionItems: rawOptionItems,
     activeBrainstorm,
     // Populate agentDirections so normalizeToolPayload attaches full option metadata (summary/tradeoffs) to items.
@@ -799,9 +802,10 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
         "App-only tool invoked by the Studio OS Canvas MCP App when the user picks a visual brainstorm option.",
       inputSchema: {
         projectId: z.string().optional(),
+        expectedRevision: z.number().int().nonnegative().optional(),
         directionId: z.string().min(1),
         optionId: z.string().min(1),
-        pickedOptionMessageId: z.string().optional(),
+        pickedOptionMessageId: z.string().trim().min(1).optional(),
         actorLabel: z.string().max(120).optional(),
       },
       _meta: {
@@ -815,6 +819,7 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
         callStudioApi(context, "/api/agent/canvas", {
           action: "write",
           projectId: resolveProjectId(context, args.projectId),
+          ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
           operations: [
             {
               type: "update_direction",

@@ -18,6 +18,7 @@ import {
 } from "@/lib/canvas/design-tree-validator";
 import { getNodeTree, withUpdatedTree } from "@/lib/canvas/canvas-item-conversion";
 import {
+  trimDirectionMessages,
   canQueueAgentDirection,
   isOpenAgentDirection,
   isValidAgentDirectionKind,
@@ -28,9 +29,10 @@ import {
   MAX_AGENT_DIRECTION_PROMPT_CHARS,
   MAX_BRAINSTORM_OPTIONS,
   MAX_DIRECTION_LINKED_IDS,
-  MAX_DIRECTION_MESSAGES,
   MAX_OPTION_SUMMARY_CHARS,
   MAX_OPTION_TITLE_CHARS,
+  resolveBrainstormPickChange,
+  resolvePickedBrainstormOption,
   sanitizeAgentDirections,
   sanitizeDirectionMessage,
 } from "@/lib/canvas/agent-direction";
@@ -113,6 +115,7 @@ export type PresentVisualOptionInput = {
 
 export type PresentVisualOptionsResult = {
   directionId: string;
+  optionMessageId: string;
   status: "options_ready";
   optionItems: Array<{
     optionId: string;
@@ -149,6 +152,7 @@ export type CanvasAgentOperation =
       imageUrl: string;
       title?: string;
       source?: ReferenceItem["source"];
+      referenceKind?: ReferenceItem["referenceKind"];
     }
   | {
       type: "add_code_item";
@@ -1048,6 +1052,21 @@ export function getCanvasNode(
   };
 }
 
+/** Match a single pick against the document accepted by the save, including unchanged retries. */
+export function getSavedBrainstormPick(state: UnifiedCanvasState, operations: CanvasAgentOperation[]) {
+  const [op] = operations;
+  if (operations.length !== 1 || op?.type !== "update_direction" || op.status !== "picked" || !op.pickedOptionId) return null;
+  const dir = state.agentDirections?.find((entry) => entry.id === op.directionId.trim());
+  if (dir?.status !== "picked" || !dir.pickedOptionMessageId) return null;
+  const match = resolvePickedBrainstormOption({
+    messages: dir.messages,
+    pickedOptionId: op.pickedOptionId.trim(),
+    pickedOptionMessageId: op.pickedOptionMessageId,
+  });
+  if (!match || match.option.id !== dir.pickedOptionId || match.messageId !== dir.pickedOptionMessageId) return null;
+  return { directionId: dir.id, pickedOptionMessageId: match.messageId, optionId: match.option.id };
+}
+
 export function applyCanvasAgentOperations(
   inputState: UnifiedCanvasState | null,
   operations: CanvasAgentOperation[],
@@ -1135,6 +1154,11 @@ export function applyCanvasAgentOperations(
     }
 
     if (operation.type === "add_reference") {
+      const { referenceKind } = operation;
+      if (referenceKind !== undefined && referenceKind !== "inspiration" && referenceKind !== "current-screen") {
+        errors.push("add_reference: referenceKind must be inspiration or current-screen");
+        continue;
+      }
       const maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
       const reference: ReferenceItem = {
         id: uid("reference"),
@@ -1148,6 +1172,7 @@ export function applyCanvasAgentOperations(
         imageUrl: operation.imageUrl,
         title: operation.title,
         source: operation.source ?? "url",
+        ...(referenceKind ? { referenceKind } : {}),
       };
       state.items.push(reference);
       applied.push(`add_reference:${reference.id}`);
@@ -1877,46 +1902,15 @@ export function applyCanvasAgentOperations(
       const nextNote = agentNote === undefined ? existing.agentNote : agentNote?.trim() || null;
       const nextActor = actorLabel === undefined ? existing.actorLabel : actorLabel?.trim() || null;
 
-      let nextPickedOptionId = existing.pickedOptionId;
-      let nextPickedOptionMessageId = existing.pickedOptionMessageId;
-      if (pickedOptionId !== undefined) {
-        if (pickedOptionId === null) {
-          nextPickedOptionId = null;
-          nextPickedOptionMessageId = null;
-        } else {
-          const cleanOptionId = pickedOptionId.trim();
-          const messages = existing.messages ?? [];
-          const messagesWithOptions = messages.filter((msg) => (msg.options?.length ?? 0) > 0);
-          let matchedMessageId: string | null = null;
-          if (messagesWithOptions.length > 0) {
-            const explicitMsgId = pickedOptionMessageId?.trim();
-            if (explicitMsgId) {
-              const targetMsg = messagesWithOptions.find((m) => m.id === explicitMsgId);
-              if (targetMsg?.options?.some((opt) => opt.id === cleanOptionId)) {
-                matchedMessageId = targetMsg.id;
-              }
-            } else {
-              for (let i = messages.length - 1; i >= 0; i -= 1) {
-                const msg = messages[i];
-                if (msg?.options?.some((opt) => opt.id === cleanOptionId)) {
-                  matchedMessageId = msg.id;
-                  break;
-                }
-              }
-            }
-            if (!matchedMessageId) {
-              errors.push(`update_direction: option ${cleanOptionId} not found on direction ${directionId}`);
-              continue;
-            }
-          } else {
-            matchedMessageId = pickedOptionMessageId?.trim() || null;
-          }
-          nextPickedOptionId = cleanOptionId;
-          nextPickedOptionMessageId = matchedMessageId;
-        }
-      } else if (pickedOptionMessageId !== undefined) {
-        nextPickedOptionMessageId = pickedOptionMessageId?.trim() || null;
+      const pickChange = resolveBrainstormPickChange(existing, operation);
+      if (!pickChange) {
+        errors.push("update_direction: missing, invalid or ambiguous option. Supply pickedOptionId and its pickedOptionMessageId.");
+        continue;
       }
+      const { pickedOptionId: nextPickedOptionId, pickedOptionMessageId: nextPickedOptionMessageId } = {
+        ...existing,
+        ...pickChange,
+      };
 
       let nextMessages = existing.messages;
       let appendedReply = false;
@@ -1938,9 +1932,18 @@ export function applyCanvasAgentOperations(
             errors.push("update_direction: reply payload failed sanitization");
             continue;
           }
-          nextMessages = [...(existing.messages ?? []), sanitizedReply].slice(-MAX_DIRECTION_MESSAGES);
+          nextMessages = trimDirectionMessages([...(existing.messages ?? []), sanitizedReply], nextPickedOptionMessageId);
           appendedReply = true;
         }
+      }
+
+      if (operation.status === "picked" && !resolvePickedBrainstormOption({
+        messages: nextMessages,
+        pickedOptionId: nextPickedOptionId,
+        pickedOptionMessageId: nextPickedOptionMessageId,
+      })) {
+        errors.push("update_direction: picked status requires a resolvable option and round");
+        continue;
       }
 
       // The direction timestamp participates in the canvas hash.
@@ -2448,7 +2451,8 @@ export function applyCanvasAgentOperations(
         startY = 120;
       }
 
-      // Commit all validated option items atomically.
+      // Stage the items until their owning message is valid.
+      const stagedItems: CanvasItem[] = [];
       if (batchWarnings.length > 0) {
         warnings.push(...batchWarnings);
       }
@@ -2478,7 +2482,7 @@ export function applyCanvasAgentOperations(
             name: itemNameLabel,
             pageTree: opt.tree,
           };
-          state.items.push(artboard);
+          stagedItems.push(artboard);
         } else {
           const codeItem = createCodeItem({
             name: itemNameLabel,
@@ -2493,7 +2497,7 @@ export function applyCanvasAgentOperations(
             previewUrl: opt.previewUrl,
           });
           createdItemId = codeItem.id;
-          state.items.push(codeItem);
+          stagedItems.push(codeItem);
         }
 
         optionItems.push({
@@ -2550,11 +2554,14 @@ export function applyCanvasAgentOperations(
         createdAt: nowIso,
       });
 
+      if (agentMessage?.options?.length !== optionItems.length) {
+        errors.push("present_visual_options: failed to construct the option round");
+        continue;
+      }
+      state.items.push(...stagedItems);
       const resolvedDirectionId = existingDir ? existingDir.id : uid("dir");
       if (existingDir && existingDirIdx >= 0) {
-        const nextMessages = agentMessage
-          ? [...(existingDir.messages ?? []), agentMessage].slice(-MAX_DIRECTION_MESSAGES)
-          : existingDir.messages;
+        const nextMessages = trimDirectionMessages([...(existingDir.messages ?? []), agentMessage]);
         existingList[existingDirIdx] = {
           ...existingDir,
           kind: "brainstorm",
@@ -2565,7 +2572,7 @@ export function applyCanvasAgentOperations(
           ...(actor !== null ? { actorLabel: actor } : {}),
           ...(mergedSketchIds.length > 0 ? { sketchItemIds: mergedSketchIds } : {}),
           ...(mergedRefIds.length > 0 ? { referenceItemIds: mergedRefIds } : {}),
-          ...(nextMessages && nextMessages.length > 0 ? { messages: nextMessages } : {}),
+          messages: nextMessages,
         };
         state.agentDirections = sanitizeAgentDirections(existingList);
       } else {
@@ -2586,13 +2593,14 @@ export function applyCanvasAgentOperations(
           ...(actor !== null ? { actorLabel: actor } : {}),
           ...(mergedSketchIds.length > 0 ? { sketchItemIds: mergedSketchIds } : {}),
           ...(mergedRefIds.length > 0 ? { referenceItemIds: mergedRefIds } : {}),
-          ...(agentMessage ? { messages: [agentMessage] } : {}),
+          messages: [agentMessage],
         };
         state.agentDirections = sanitizeAgentDirections([newDirection, ...existingList]);
       }
 
       presentVisualOptionsResult = {
         directionId: resolvedDirectionId,
+        optionMessageId: agentMessage.id,
         status: "options_ready",
         optionItems,
       };
@@ -2603,7 +2611,7 @@ export function applyCanvasAgentOperations(
     errors.push(`unknown operation: ${(operation as { type?: string }).type ?? "missing type"}`);
   }
 
-  state.updatedAt = new Date().toISOString();
+  if (applied.length > 0) state.updatedAt = new Date().toISOString();
   return {
     state: stripCanvasForPersistence(state),
     applied,

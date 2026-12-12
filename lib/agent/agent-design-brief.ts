@@ -64,6 +64,7 @@ export type AgentDesignBriefDirection = {
   sketchItemIds?: string[];
   referenceItemIds?: string[];
   pickedOptionId?: string | null;
+  pickedOptionMessageId?: string | null;
   messageCount?: number;
   latestMessage?: {
     id: string;

@@ -70,6 +70,7 @@ export type BrainstormOptionModel = {
   tradeoffs?: string;
   artifactItemId?: string | null;
   directionId: string;
+  optionMessageId: string | null;
   isPicked: boolean;
   isDimmed: boolean;
 };
@@ -121,6 +122,7 @@ export type CanvasProjectSummary = {
 };
 
 export type NormalizedCanvasPayload = {
+  revision: number | null;
   projectId: string | null;
   projectName: string;
   projects: CanvasProjectSummary[];
@@ -189,7 +191,7 @@ function buildHtmlPreviewDoc(language: string, content: string): string | undefi
   return undefined;
 }
 
-function extractPayloadRecord(raw: unknown): {
+export function extractPayloadRecord(raw: unknown): {
   data: AnyRecord;
   inlineImages: string[];
 } {
@@ -366,44 +368,50 @@ export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
       if (!directionPrompt) directionPrompt = readString(dir.prompt);
     }
 
-    const dirOptions: AnyRecord[] = [];
-    if (Array.isArray(dir.options)) {
-      for (const o of dir.options) if (isRecord(o)) dirOptions.push(o);
+    // Keep the latest round and a previously pinned round distinct, even when both offer B.
+    const rounds = Array.isArray(dir.messages)
+      ? dir.messages.filter(isRecord).filter((msg) => Array.isArray(msg.options) && msg.options.length)
+      : [];
+    if (!rounds.length && Array.isArray(dir.options)) {
+      rounds.push({ id: dir.optionMessageId, options: dir.options });
     }
-    if (Array.isArray(dir.messages)) {
-      for (let i = dir.messages.length - 1; i >= 0; i -= 1) {
-        const msg = dir.messages[i];
-        if (isRecord(msg) && Array.isArray(msg.options) && msg.options.length > 0) {
-          for (const o of msg.options) if (isRecord(o)) dirOptions.push(o);
-          break;
+    const pickedMessageId = readString(dir.pickedOptionMessageId);
+    const matches = pickedId ? rounds.filter((msg) =>
+      (!pickedMessageId || readString(msg.id) === pickedMessageId) &&
+      Array.isArray(msg.options) && msg.options.some((opt) => isRecord(opt) && opt.id === pickedId),
+    ) : [];
+    const pickedRound = matches.length === 1 ? matches[0] : null;
+    const visible = rounds.filter((msg, index) => msg === pickedRound || index === rounds.length - 1);
+    for (const msg of visible) {
+      if (!Array.isArray(msg.options)) continue;
+      const optionMessageId = readString(msg.id);
+      for (const opt of msg.options) {
+        if (!isRecord(opt)) continue;
+        const id = readString(opt.id);
+        const title = readString(opt.title);
+        if (!id || !title) continue;
+        const label = readString(opt.label) || id;
+        const summaryText = readString(opt.summary) || "";
+        const tradeoffs = readString(opt.tradeoffs) || undefined;
+        const artifactItemId = readString(opt.artifactItemId);
+        const isPicked = msg === pickedRound && pickedId === id;
+        const isDimmed = msg === pickedRound && pickedId !== id;
+        const model: BrainstormOptionModel = {
+          id,
+          label,
+          title,
+          summary: summaryText,
+          tradeoffs,
+          artifactItemId,
+          directionId: dirId,
+          optionMessageId,
+          isPicked,
+          isDimmed,
+        };
+        options.push(model);
+        if (artifactItemId) {
+          optionByArtifactId.set(artifactItemId, model);
         }
-      }
-    }
-
-    for (const opt of dirOptions) {
-      const id = readString(opt.id);
-      const title = readString(opt.title);
-      if (!id || !title) continue;
-      const label = readString(opt.label) || id;
-      const summaryText = readString(opt.summary) || "";
-      const tradeoffs = readString(opt.tradeoffs) || undefined;
-      const artifactItemId = readString(opt.artifactItemId);
-      const isPicked = Boolean(pickedId && pickedId === id);
-      const isDimmed = Boolean(pickedId && pickedId !== id);
-      const model: BrainstormOptionModel = {
-        id,
-        label,
-        title,
-        summary: summaryText,
-        tradeoffs,
-        artifactItemId,
-        directionId: dirId,
-        isPicked,
-        isDimmed,
-      };
-      options.push(model);
-      if (artifactItemId) {
-        optionByArtifactId.set(artifactItemId, model);
       }
     }
   }
@@ -422,6 +430,7 @@ export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
         summary: readString(rawOptItem.summary) || "",
         artifactItemId: itemId,
         directionId: activeDirectionId,
+        optionMessageId: readString(data.optionMessageId),
         isPicked: false,
         isDimmed: false,
       };
@@ -783,7 +792,7 @@ export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
   for (const opt of options) {
     if (opt.artifactItemId && renderedIds.has(opt.artifactItemId)) continue;
     items.push({
-      id: `option-card-${opt.directionId}-${opt.id}`,
+      id: `option-card-${opt.directionId}-${opt.optionMessageId}-${opt.id}`,
       kind: "option",
       name: opt.title,
       x: orphanX,
@@ -804,6 +813,8 @@ export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
         : null;
 
   return {
+    revision: typeof data.revision === "number" && Number.isSafeInteger(data.revision) && data.revision >= 0
+      ? data.revision : null,
     projectId,
     projectName,
     projects,

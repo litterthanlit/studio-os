@@ -24,6 +24,18 @@ export type CanvasEmbedConfig = {
   navigateSeq?: number;
 };
 
+export type EmbedOptionPick = {
+  directionId: string;
+  pickedOptionMessageId: string;
+  optionId: string;
+};
+
+export type SavedEmbedOptionPick = EmbedOptionPick & {
+  revision: number;
+  label: string;
+  title: string;
+};
+
 export type EmbedChildToHostMessage =
   | {
       type: "studio-os:embed-ready";
@@ -40,13 +52,7 @@ export type EmbedChildToHostMessage =
   | ({
       type: "studio-os:selection-changed";
     } & EmbedSelectionSnapshot)
-  | {
-      type: "studio-os:option-picked";
-      directionId: string;
-      optionId: string;
-      label?: string;
-      title?: string;
-    }
+  | ({ type: "studio-os:option-picked" } & SavedEmbedOptionPick)
   | {
       type: "studio-os:open-external";
       url: string;
@@ -331,6 +337,10 @@ export function postToEmbedHost(
     return false;
   }
 
+  // A decision may include private project text. Require the exact initialized host.
+  if (msg.type === "studio-os:option-picked" && (!targetOrigin || targetOrigin === "*")) {
+    return false;
+  }
   const currentOrigin = window.location?.origin;
   let resolvedTarget: string | null = null;
 

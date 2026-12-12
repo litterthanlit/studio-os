@@ -1,19 +1,20 @@
 "use client";
 
 import * as React from "react";
+import type { EmbedOptionPick } from "./embed-bridge";
 
-export type LocalEmbedOptionPick = {
-  directionId: string;
-  optionId: string;
-  label?: string;
-  title?: string;
-};
-
-export type LocalEmbedOptionPickHandler = (pick: LocalEmbedOptionPick) => void;
+/** Return the ID of the local confirmation to include in the reducer action. */
+export type LocalEmbedOptionPickHandler = (pick: EmbedOptionPick) => string | undefined;
 
 export const EmbedLocalOptionPickContext =
   React.createContext<LocalEmbedOptionPickHandler | null>(null);
 
-export function useNotifyEmbedOptionPicked(): LocalEmbedOptionPickHandler | null {
+export function useQueueEmbedOptionPick(): LocalEmbedOptionPickHandler | null {
   return React.useContext(EmbedLocalOptionPickContext);
+}
+
+export const FailedEmbedPicksContext = React.createContext<readonly EmbedOptionPick[]>([]);
+
+export function useFailedEmbedPick(directionId: string | undefined) {
+  return React.useContext(FailedEmbedPicksContext).find((pick) => pick.directionId === directionId);
 }

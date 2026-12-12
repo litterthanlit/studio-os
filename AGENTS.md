@@ -15,17 +15,18 @@ Prioritize obstacles to that workflow. Defer more drawing tools, inspector contr
 | Area | Start here | Boundary |
 | --- | --- | --- |
 | Repo and screens | [Onboarding](components/new-project/useRepoSetup.ts), [capture](lib/repo/capture-pages.ts), [re-sync](lib/repo/resync-project.ts) | GitHub access is read-only. Hosted capture uses public HTTPS pages. A deployed page can differ from the synced commit. Re-sync protects edited artboards. |
-| References and taste | [Agent state](lib/agent/effective-design-state.ts), [intent](lib/intent/brief.ts), [engine](lib/engine/pipeline.ts) | The MCP brief reads stored state. Fresh analysis runs separately. Repo analysis seeds a profile, and imported pages currently compete with inspiration. |
+| References and taste | [Agent state](lib/agent/effective-design-state.ts), [intent](lib/intent/brief.ts), [engine](lib/engine/pipeline.ts) | Inspiration takes priority over untouched page captures. The MCP brief reports stored taste and reference coverage. Generation and manual refresh run extraction. |
 | Options and decisions | [Brainstorm](app/canvas-v1/components/BrainstormPanel.tsx), [MCP tools](lib/agent/mcp-tool-registry.ts), [canvas operations](lib/agent/canvas-agent-ops.ts) | A pick records a decision. External agents may need to retrieve it. A connection alone does not confirm acknowledgment. |
 | Implementation | [Screen export](app/api/agent/screen-design/route.ts), [preview](lib/canvas/code-preview-doc.ts), [review](lib/verify/impl-review.ts) | The coding agent edits the repo. Review compares a supplied screenshot with a DesignNode artboard. A live iframe has no equivalent review baseline yet. |
 
 ## Engineering handoff
 
-For work on the Builder Canvas, take the following changes in order. Keep each independently testable. Check whether the behavior has changed before editing.
+**Bring in a running screen.** Capture and recapture a user-approved local or signed-in state at the same viewport. Keep credentials local and preserve hosted public-address checks. Then make agent acknowledgment and before/after review visible for the chosen option.
 
-1. **Fix reference selection first.** Reproduce the failure with [six captured pages](lib/repo/setup-steps.ts) followed by three default-weight inspiration images. Today the [MCP selector](lib/agent/agent-references.ts) returns four captures and [engine perception](lib/engine/steps/analyzeReferences.ts) sees six captures. Test both paths before changing them. All three inspiration images must reach both paths by default and the [single-screen prompt](lib/canvas/generate-design-core.ts). Keep current screens available as context, preserve explicit choices, and cover existing canvases and re-sync. Run `proof:agent-references`, `proof:engine-pipeline` and `proof:onboarding`.
-2. **Fix first-use taste extraction.** Distinguish the [repo seed](convex/githubRepos.ts) from [reference-derived taste](lib/engine/steps/compileTaste.ts). Test a newly linked project before any editor generation. Make the MCP brief report whether the current references have been analyzed. A seed alone must never suppress requested extraction. Test changed images, cached results, unavailable analysis and re-sync. Preserve explicit preferences. Run `proof:taste-compile`, `proof:taste-degraded` and `proof:engine-pipeline`.
-3. **Bring in a running screen.** Capture and recapture a user-approved local or signed-in state at the same viewport. Keep credentials local and preserve hosted public-address checks. Then make agent acknowledgment and before/after review visible for the chosen option.
+### Reference and taste checks
+
+- With six [captured pages](lib/repo/setup-steps.ts) followed by three default-weight inspiration images, all three inspirations should reach [MCP inspection](lib/agent/agent-references.ts), [perception](lib/engine/steps/analyzeReferences.ts) and generation. Keep user priorities, muted references and re-sync covered with `proof:agent-references`, `proof:engine-pipeline` and `proof:onboarding`.
+- [Repo defaults](convex/githubRepos.ts) are a fallback until [extraction](lib/engine/steps/compileTaste.ts) succeeds. Reading `get_design_brief` makes no model calls. Check `referenceAnalysis` for the source, status, active count and verified coverage. A partial result covers the first six active images. Run `proof:taste-compile`, `proof:taste-degraded` and `proof:engine-pipeline` for changes to this flow.
 
 ## Builder test
 

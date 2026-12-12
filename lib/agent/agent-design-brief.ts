@@ -1,3 +1,4 @@
+import type { ReferenceTasteStatus } from "@/lib/engine/reference-taste";
 // lib/agent/agent-design-brief.ts
 // Pure, offline-testable builder for the agent-authored design brief returned by
 // POST /api/agent/design-brief and MCP tool `get_design_brief`.
@@ -150,6 +151,7 @@ export type AgentDesignBriefRepoContext = {
 };
 
 export type AgentDesignBrief = {
+  referenceAnalysis?: ReferenceTasteStatus;
   tasteSummary: {
     hasTasteProfile: boolean;
     summary: string;
@@ -190,6 +192,7 @@ export type AgentDesignBrief = {
 };
 
 export type BuildAgentDesignBriefInput = {
+  referenceAnalysis?: ReferenceTasteStatus;
   tasteProfile?: TasteProfile | null;
   designTokens: DesignSystemTokens;
   /** True when `designTokens` already came from `loadEffectiveAgentDesignState` (`effectiveTokens`). */
@@ -488,6 +491,7 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
 
   return {
     tasteSummary,
+    ...(input.referenceAnalysis ? { referenceAnalysis: input.referenceAnalysis } : {}),
     directives: compactDirectives(compiled),
     targets,
     tokens: resolvedTokens,

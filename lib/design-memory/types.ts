@@ -176,14 +176,31 @@ export function splitTasteProfile(profile: TasteProfile): {
   };
 }
 
+type ProfileLayer = Pick<TasteLayer, "kind" | "data"> & Partial<Pick<TasteLayer, "cacheKey" | "provenance">>;
+
+export function isRepoSeedLayer(layer: ProfileLayer): boolean {
+  if (layer.kind !== "derived" || layer.cacheKey) return false;
+  const profile = layer.data as LegacyTasteProfile | undefined;
+  if (profile?.origin === "repo-seed") return true;
+  // Before the marker, repo bootstrap alone wrote a measured layer at 0.85.
+  // An absent cache key by itself can also mean the designer saved a profile.
+  return layer.provenance?.length === 1 && layer.provenance[0]?.source === "measured"
+    && layer.provenance[0].confidence === 0.85;
+}
+
 /** Rebuild the legacy TasteProfile from layers (explicit overrides on top of derived). */
-export function tasteProfileFromLayers(layers: Array<Pick<TasteLayer, "kind" | "data">>): TasteProfile | null {
-  const derived = layers.find((layer) => layer.kind === "derived")?.data as TasteProfile | undefined;
+export function tasteProfileFromLayers(layers: ProfileLayer[]): TasteProfile | null {
+  const layer = layers.find((layer) => layer.kind === "derived");
+  const derived = layer?.data as TasteProfile | undefined;
   if (!derived || typeof derived !== "object" || typeof derived.summary !== "string") return null;
   const explicit = layers.find((layer) => layer.kind === "explicit")?.data as
     | { userOverrides?: TasteProfile["userOverrides"] }
     | undefined;
-  return explicit?.userOverrides ? { ...derived, userOverrides: explicit.userOverrides } : { ...derived };
+  return {
+    ...derived,
+    ...(layer && isRepoSeedLayer(layer) ? { origin: "repo-seed", referenceCount: 0 } : {}),
+    ...(explicit?.userOverrides ? { userOverrides: explicit.userOverrides } : {}),
+  };
 }
 
 export type LegacyDesignStateRow = {

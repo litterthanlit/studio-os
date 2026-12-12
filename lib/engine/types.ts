@@ -143,7 +143,7 @@ export type EngineCheckpoints = {
 export type EngineProjectState = {
   tasteProfile: TasteProfile | null;
   designTokens: DesignSystemTokens | null;
-  /** Brief cache key the stored derived taste was extracted under (null: set by the designer). */
+  /** Brief cache key the stored derived taste was extracted under (null: designer profile or repo seed). */
   tasteCacheKey?: string | null;
 };
 

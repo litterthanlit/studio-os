@@ -1,3 +1,4 @@
+import { referenceTasteKey } from "../reference-taste";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import { briefCacheKey, briefToDirectives, buildDesignBrief } from "@/lib/intent/brief";
 import type { ReferencePerception } from "@/lib/intent/perceive";
@@ -51,7 +52,7 @@ export const buildBrief: EngineStep<"buildBrief"> = {
     return {
       brief: briefWithDirectives,
       ...(saved?.briefId ? { briefId: saved.briefId } : {}),
-      cacheKey: briefCacheKey(brief),
+      cacheKey: referenceTasteKey(assets) + briefCacheKey(brief),
       directives,
       intentProfile,
       intentClassification: {

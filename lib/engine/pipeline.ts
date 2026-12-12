@@ -190,7 +190,9 @@ export function buildRunResult(input: EngineInput, checkpoints: EngineCheckpoint
             })),
       generationResult: generated.kind === "screen" ? generated.result.generationResult : "v6-screens",
       v6Debug: generated.kind === "screen" ? generated.result.v6Debug : undefined,
-      tasteProfile: taste.tasteProfile,
+      tasteProfile: taste.sources.tasteProfile === "extracted" && taste.tasteProfile
+        ? { ...taste.tasteProfile, referenceCacheKey: brief.cacheKey }
+        : taste.tasteProfile,
       designTokens: taste.designTokens,
       sources: taste.sources,
       analyses: (checkpoints.analyzeReferences?.analyses ?? []).flatMap((entry) =>

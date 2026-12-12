@@ -27,12 +27,8 @@ export type EngineRunRequestBody = {
 
 const ROLES = new Set(["layout", "typography", "color", "imagery", "components", "mood", "ignore"]);
 
-export function parseEngineInput(body: EngineRunRequestBody): { ok: true; input: EngineInput } | { ok: false; error: string } {
-  const projectId = typeof body.projectId === "string" ? body.projectId.trim().slice(0, 120) : "";
-  const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 4000) : "";
-  if (!projectId || !prompt) return { ok: false, error: "projectId and prompt are required" };
-
-  const normalizedReferences: EngineReference[] = (Array.isArray(body.references) ? body.references : [])
+export function parseEngineReferences(refs: EngineRunRequestBody["references"]): EngineReference[] {
+  const normalizedReferences: EngineReference[] = (Array.isArray(refs) ? refs : [])
     .filter((ref): ref is Partial<EngineReference> & { url: string } => Boolean(ref) && typeof ref.url === "string" && ref.url.length > 0)
     .map((ref, index) => {
       const id = typeof ref.id === "string" && ref.id ? ref.id.slice(0, 120) : `reference-${index + 1}`;
@@ -61,7 +57,15 @@ export function parseEngineInput(body: EngineRunRequestBody): { ok: true; input:
           : {}),
       };
     });
-  const references = sortReferencesByPriority(normalizedReferences, (ref) => ref).slice(0, 12);
+  return sortReferencesByPriority(normalizedReferences, (ref) => ref).slice(0, 12);
+}
+
+export function parseEngineInput(body: EngineRunRequestBody): { ok: true; input: EngineInput } | { ok: false; error: string } {
+  const projectId = typeof body.projectId === "string" ? body.projectId.trim().slice(0, 120) : "";
+  const prompt = typeof body.prompt === "string" ? body.prompt.trim().slice(0, 4000) : "";
+  if (!projectId || !prompt) return { ok: false, error: "projectId and prompt are required" };
+
+  const references = parseEngineReferences(body.references);
   const answers = Object.fromEntries(
     Object.entries(body.answers && typeof body.answers === "object" ? body.answers : {})
       .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[0].length <= 80)

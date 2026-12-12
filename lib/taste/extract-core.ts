@@ -20,6 +20,8 @@ type CachedTasteProfile = {
 
 export type TasteExtractBody = {
   projectId?: string;
+  /** Engine cache identity includes content hashes even when URLs stay the same. */
+  tasteCacheKey?: string;
   referenceUrls?: string[];
   referenceWeights?: Record<string, string>;
   existingTokens?: unknown;
@@ -735,7 +737,7 @@ export async function extractTasteProfile(body: TasteExtractBody): Promise<Taste
       return { ok: false, status: 400, error: "referenceUrls are required" };
     }
 
-    const signature = buildTasteSignature({
+    const signature = (body.tasteCacheKey ?? "") + buildTasteSignature({
       contextVersion: TASTE_CONTEXT_VERSION,
       prompt: userPrompt,
       references,
@@ -936,6 +938,7 @@ Return compact JSON only. Do not pretty-print. Fill every field, but keep string
       return { ok: true, profile, cached: false, fallback: true };
     }
 
+    profile.referenceCount = references.length;
     tasteCache.set(projectId, { signature, profile });
     return { ok: true, profile, cached: false };
   } catch (err) {

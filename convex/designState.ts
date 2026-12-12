@@ -36,7 +36,7 @@ const designStateResult = v.union(
     tasteUpdatedAt: v.union(v.null(), v.number()),
     tokensUpdatedAt: v.union(v.null(), v.number()),
     updatedAt: v.number(),
-    /** Brief cache key the derived layer was extracted under (absent: set by the designer). */
+    /** Brief cache key the derived layer was extracted under (absent: designer profile or repo seed). */
     tasteCacheKey: v.optional(v.union(v.null(), v.string())),
   }),
 );
@@ -120,8 +120,13 @@ export const save = mutation({
       await deleteTasteLayer(ctx, args.projectId, "explicit");
     } else if (args.tasteProfile !== undefined) {
       const { derived, explicit } = splitTasteProfile(args.tasteProfile as LegacyTasteProfile);
+      // Slider edits only change userOverrides. Keep the matching reference key
+      // so subsequent image changes still invalidate the extracted profile.
+      const previous = (await listTasteLayers(ctx, args.projectId)).find((layer) => layer.kind === "derived");
+      const unchanged = previous?.cacheKey && JSON.stringify(previous.data) === JSON.stringify(derived);
       await upsertTasteLayer(ctx, access, {
         kind: "derived",
+        ...(unchanged ? { cacheKey: previous.cacheKey } : {}),
         data: derived,
         provenance: [{ source: "perceived", confidence: typeof derived.confidence === "number" ? derived.confidence : 0.5 }],
         updatedAt: time,

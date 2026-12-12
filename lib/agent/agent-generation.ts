@@ -27,8 +27,8 @@ import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { createEngineDeps } from "@/lib/engine/deps";
 import { executePipeline, engineInputHash, RUN_STEP_BUDGET_MS } from "@/lib/engine/pipeline";
 import { createConvexRunStore, createMemoryRunStore, type RunPatch, type RunStatus, type RunStore } from "@/lib/engine/run-store";
-import { ENGINE_STEPS, type EngineDeps, type EngineInput, type EngineReference } from "@/lib/engine/types";
-import { engineReferencesFromItems } from "@/lib/engine/references";
+import { ENGINE_STEPS, type EngineDeps, type EngineInput } from "@/lib/engine/types";
+import { engineReferencesFromCanvas } from "@/lib/engine/references";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { IntentReferenceInput } from "@/types/intent-profile";
 import { resolveAgentDesignState } from "./agent-design-state";
@@ -38,6 +38,8 @@ import {
   agentSaveCanvas,
   type AgentConvexAuth,
 } from "./convex-agent-client";
+
+export { engineReferencesFromCanvas };
 
 type CanvasDoc = { state?: unknown; revision?: number } | null;
 
@@ -124,11 +126,6 @@ export function extractReferenceInputs(state: UnifiedCanvasState): {
       annotation: ref.annotation?.trim() || undefined,
     })),
   };
-}
-
-/** Canvas references as engine references (the editor builds its list with the same helper). */
-export function engineReferencesFromCanvas(state: UnifiedCanvasState): EngineReference[] {
-  return engineReferencesFromItems(state.items.filter((item): item is ReferenceItem => item.kind === "reference"));
 }
 
 /** Progress events worth forwarding to an enclosing run (terminal / status rows are its own). */

@@ -2293,6 +2293,7 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     baseMdNum <= 2 ? "sharp" : baseMdNum <= 8 ? "subtle-radius" : baseMdNum <= 16 ? "rounded" : "pill";
 
   const tasteProfile: TasteProfile & LegacyTasteProfile = {
+    origin: "repo-seed",
     summary: suggestedBrief,
     adjectives: [
       isDarkHex(background) ? "dark-canvas" : "light-editorial",
@@ -2347,7 +2348,7 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     },
     avoid: [],
     confidence: 0.85,
-    referenceCount: 1,
+    referenceCount: 0,
     dominantReferenceType: "ui-screenshot",
     warnings: [],
   };

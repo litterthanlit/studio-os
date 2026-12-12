@@ -157,6 +157,20 @@ export function getProjects(): StoredProject[] {
   return safeParse<StoredProject[]>(storage?.getItem(PROJECTS_KEY) ?? null, []);
 }
 
+export function subscribeToProjects(onChange: () => void) {
+  function onStorage({ key }: StorageEvent) {
+    // A null key means another tab cleared all of localStorage.
+    if (key === PROJECTS_KEY || key === null) onChange();
+  }
+
+  window.addEventListener(PROJECTS_UPDATED_EVENT, onChange);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(PROJECTS_UPDATED_EVENT, onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
 export function getProjectById(projectId: string): StoredProject | null {
   return getProjects().find((project) => project.id === projectId) ?? null;
 }
@@ -182,7 +196,8 @@ export function uniqueProjectSlug(name: string, extraTaken?: Iterable<string>): 
 export function saveProject(project: StoredProject) {
   const storage = getStorage();
   if (!storage) return;
-  const existing = getProjects().find((item) => item.id === project.id);
+  const projects = getProjects();
+  const existing = projects.find((item) => item.id === project.id);
   const nextProject: StoredProject = {
     ...project,
     convexProjectId: project.convexProjectId ?? existing?.convexProjectId,
@@ -191,7 +206,7 @@ export function saveProject(project: StoredProject) {
   };
   const nextProjects = [
     nextProject,
-    ...getProjects().filter((existing) => existing.id !== project.id),
+    ...projects.filter((item) => item.id !== project.id),
   ];
   storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
   emit(PROJECTS_UPDATED_EVENT);

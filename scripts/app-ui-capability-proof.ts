@@ -97,6 +97,38 @@ function testScreenSetContext() {
   console.log("[proof] Screen-set context includes shell rules and siblings");
 }
 
+function testPromptBoundaries() {
+  for (const prompt of [
+    "An approachable landing page for a neighborhood bakery",
+    "Landing page for an apparel brand",
+    "A happy, colorful site for a kids' summer camp",
+    "Website for a networking event for founders",
+    "A landing page for a mobile shopping app",
+    "A waitlist page for an iOS dashboard",
+  ]) {
+    const intent = extractIntentProfile({ prompt });
+    assert.equal(intent.outputType, "marketing-site", prompt);
+    assert.notEqual(intent.businessGoal, "portfolio", prompt);
+    assert.notEqual(intent.businessGoal, "app-ui", prompt);
+  }
+  for (const prompt of [
+    "Onboarding flow for an iOS habit tracker",
+    "Checkout screen for a mobile shopping app",
+    "An iPhone settings screen",
+    "ANDROID sign-in flow",
+  ]) {
+    const intent = extractIntentProfile({ prompt });
+    assert.equal(intent.outputType, "mobile-app-ui", prompt);
+    assert.equal(intent.businessGoal, "app-ui", prompt);
+  }
+  assert.equal(extractIntentProfile({ prompt: "Show my case studies" }).businessGoal, "portfolio");
+  assert.equal(extractIntentProfile({ prompt: "Product catalog", siteType: "ecommerce" }).businessGoal, "commerce");
+  assert.equal(extractIntentProfile({ prompt: "Button component for an app" }).outputType, "component");
+  assert.equal(extractIntentProfile({ prompt: "Show my web app projects", siteType: "portfolio" }).outputType, "marketing-site");
+  assert.equal(extractIntentProfile({ prompt: "SaaS dashboard", siteType: "docs-site" }).businessGoal, "documentation");
+  assert.equal(extractIntentProfile({ prompt: "SaaS dashboard", siteType: "auto" }).outputType, "web-app-ui");
+}
+
 function testScreenRoleOnCanvasOps() {
   const state = createEmptyCanvas();
   const { state: next, applied } = applyCanvasAgentOperations(state, [
@@ -263,6 +295,7 @@ function testStatusColorsPassOnStatusNodes() {
 testDashboardIntentRouting();
 testLandingPageUnchanged();
 testMobileIntentRouting();
+testPromptBoundaries();
 testScreenSetContext();
 testScreenRoleOnCanvasOps();
 testAppStructureUsesScreenRole();

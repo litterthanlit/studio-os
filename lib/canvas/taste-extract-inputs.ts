@@ -126,6 +126,7 @@ export function buildTasteSignature(args: {
   prompt?: string;
   references: TasteExtractReference[];
   existingTokens?: unknown;
+  compositionContext?: string;
   compositionData?: CompositionInput[];
 }): string {
   return stableStringify({
@@ -134,6 +135,7 @@ export function buildTasteSignature(args: {
     references: args.references.map((ref) => {
       const roles = effectiveRoles(ref);
       return {
+        id: ref.id,
         url: ref.url,
         weight: ref.weight,
         role: ref.role ?? null,
@@ -142,10 +144,12 @@ export function buildTasteSignature(args: {
       };
     }),
     existingTokens: args.existingTokens ?? null,
+    compositionContext: args.compositionContext || null,
     compositionData: args.compositionData?.map((entry) => ({
       referenceIndex: entry.referenceIndex,
       weight: entry.weight,
       referenceType: entry.analysis.referenceType,
+      referenceConfidence: entry.analysis.referenceConfidence,
       spacingSystem: entry.analysis.spacingSystem,
       headingToBodyRatio: entry.analysis.headingToBodyRatio,
       density: entry.analysis.density,

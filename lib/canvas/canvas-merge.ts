@@ -1464,10 +1464,9 @@ export function syncedBaseFromRemote(remoteDoc: RemoteCanvasDocLike | null | und
 /**
  * Refs and the on-load push after the initial reconcile.
  *
- * - `appliedRevision`: the reconcile's, passed through. When it has none and Convex has no
- *   document, 0: the seed save then sends `expectedRevision: 0`, which the server's insert
- *   ignores, but which conflicts if an agent created the document first (documents start at
- *   revision 1), so the seed never overwrites it. With a document and no revision, null.
+ * - If Convex has no document, always seed with `expectedRevision: 0`. A cached
+ *   revision may belong to a previous document. Zero permits an insert and
+ *   forces a conflict if an agent creates revision 1 before that insert.
  * - `pushOnLoad`: push the local cache on load only for an unsynced draft of a readable
  *   document, or to seed when there is no document at all. A document this client cannot
  *   read (unknown schema, unparsable state) is not overwritten on load.
@@ -1477,7 +1476,7 @@ export function initialSyncDecision(args: {
   reconcile: { appliedRevision: number | null; pushLocalToRemote: boolean };
 }): { appliedRevision: number | null; pushOnLoad: boolean } {
   const { remoteDoc, reconcile } = args;
-  const appliedRevision = reconcile.appliedRevision ?? (remoteDoc ? null : 0);
+  const appliedRevision = remoteDoc ? reconcile.appliedRevision : 0;
   const unreadableDocument = remoteDoc != null && !isValidRemoteCanvasState(remoteDoc.state);
   return { appliedRevision, pushOnLoad: reconcile.pushLocalToRemote && !unreadableDocument };
 }

@@ -1,9 +1,6 @@
 /**
  * Multi-Select Helpers — pure functions for selection normalization,
  * bounding-box computation, alignment, distribution, and tree queries.
- *
- * All functions operate on DesignNode trees. They use findDesignNodeById
- * and findDesignNodeParent from design-node.ts for tree traversal.
  */
 
 import type { Breakpoint, DesignNode } from "./design-node";
@@ -414,29 +411,36 @@ export function getCommonSelectionGap(rects: LayoutRect[]): number | null {
   return Math.max(0, Math.round(avg));
 }
 
-// ─── normalizeSelection ─────────────────────────────────────────────────────
+type SelectionEntry = {
+  node: DesignNode;
+  parent: DesignNode | null;
+  hasSelectedAncestor: boolean;
+};
 
 /**
- * Remove any node whose ancestor is also in the selection set.
- * This prevents double-counting when operating on a selection that
- * includes both a parent and its children.
+ * Index one immutable tree for a selection operation. Parent links are also
+ * needed for unselected ancestors when resolving the size of a fill layer.
  */
+function indexSelection(nodeIds: string[], root: DesignNode) {
+  const selected = new Set(nodeIds);
+  const entries = new Map<string, SelectionEntry>();
+  function visit(node: DesignNode, parent: DesignNode | null, hasSelectedAncestor: boolean) {
+    entries.set(node.id, { node, parent, hasSelectedAncestor });
+    if (!node.children?.length) return;
+    const nested = hasSelectedAncestor || selected.has(node.id);
+    for (const child of node.children) visit(child, node, nested);
+  }
+  if (selected.size) visit(root, null, false);
+  return entries;
+}
+
+/** Preserve input order. Moving a selected parent also moves its descendants. */
 export function normalizeSelection(
   selectedNodeIds: string[],
   tree: DesignNode
 ): string[] {
-  const idSet = new Set(selectedNodeIds);
-
-  return selectedNodeIds.filter((id) => {
-    // Walk up from this node's parent; if any ancestor is in the set, exclude this node
-    let current = findDesignNodeParent(tree, id);
-    while (current) {
-      if (idSet.has(current.id)) return false;
-      if (current.id === tree.id) break;
-      current = findDesignNodeParent(tree, current.id);
-    }
-    return true;
-  });
+  const entries = indexSelection(selectedNodeIds, tree);
+  return selectedNodeIds.filter((id) => !entries.get(id)?.hasSelectedAncestor);
 }
 
 // ─── getSelectionBounds ─────────────────────────────────────────────────────
@@ -456,8 +460,9 @@ export function getSelectionBounds(
   let maxY = -Infinity;
   let found = false;
 
+  const entries = indexSelection(nodeIds, tree);
   for (const id of nodeIds) {
-    const node = findDesignNodeById(tree, id);
+    const node = entries.get(id)?.node;
     if (!node) continue;
 
     const x = node.style.x ?? 0;
@@ -493,8 +498,9 @@ export function allAbsolute(
   nodeIds: string[],
   tree: DesignNode
 ): boolean {
+  const entries = indexSelection(nodeIds, tree);
   for (const id of nodeIds) {
-    const node = findDesignNodeById(tree, id);
+    const node = entries.get(id)?.node;
     if (!node) return false;
     if (node.style.position !== "absolute") return false;
   }
@@ -512,15 +518,10 @@ export function allSameParent(
 ): DesignNode | null {
   if (nodeIds.length === 0) return null;
 
-  const firstParent = findDesignNodeParent(tree, nodeIds[0]);
-  if (!firstParent) return null;
-
-  for (let i = 1; i < nodeIds.length; i++) {
-    const parent = findDesignNodeParent(tree, nodeIds[i]);
-    if (!parent || parent.id !== firstParent.id) return null;
-  }
-
-  return firstParent;
+  const entries = indexSelection(nodeIds, tree);
+  const parent = entries.get(nodeIds[0])?.parent;
+  if (!parent) return null;
+  return nodeIds.every((id) => entries.get(id)?.parent === parent) ? parent : null;
 }
 
 // ─── findLCA ────────────────────────────────────────────────────────────────
@@ -613,8 +614,9 @@ export function computeAlignment(
   if (nodeIds.length < 2) return result;
 
   const rects: LayoutRect[] = [];
+  const entries = indexSelection(nodeIds, tree);
   for (const id of nodeIds) {
-    const node = findDesignNodeById(tree, id);
+    const node = entries.get(id)?.node;
     if (!node) continue;
     rects.push({
       id,
@@ -653,8 +655,9 @@ export function computeDistribution(
   if (nodeIds.length < 3) return result;
 
   const rects: LayoutRect[] = [];
+  const entries = indexSelection(nodeIds, tree);
   for (const id of nodeIds) {
-    const node = findDesignNodeById(tree, id);
+    const node = entries.get(id)?.node;
     if (!node) continue;
     rects.push({
       id,
@@ -736,7 +739,7 @@ function positiveFinite(value: unknown): number | null {
 function resolveNodeAxisSize(
   node: DesignNode,
   axis: "width" | "height",
-  tree: DesignNode,
+  entries: ReadonlyMap<string, SelectionEntry>,
   breakpoint: Breakpoint,
   measuredSizes?: MeasuredNodeSizes,
   containerSize?: { width: number; height: number },
@@ -754,36 +757,30 @@ function resolveNodeAxisSize(
   if (measured !== null) return measured;
 
   // 3. "fill" resolves against parent's available inner dimension (minus padding)
-  if (raw === "fill" && depth < 8) {
-    const parent = findDesignNodeParent(tree, node.id);
-    if (parent) {
-      const parentDim = resolveNodeAxisSize(
-        parent,
-        axis,
-        tree,
-        breakpoint,
-        measuredSizes,
-        containerSize,
-        depth + 1,
-      );
-      if (parentDim > 0) {
-        const parentEff = resolveEffectiveStyle(parent, breakpoint);
-        const pad = parentEff.padding;
-        const padSum =
-          axis === "width"
-            ? (positiveFinite(pad?.left) ?? 0) + (positiveFinite(pad?.right) ?? 0)
-            : (positiveFinite(pad?.top) ?? 0) + (positiveFinite(pad?.bottom) ?? 0);
-        const avail = Math.max(0, parentDim - padSum);
-        if (avail > 0) return avail;
-      }
-    } else if (node.id === tree.id && containerSize) {
-      const rootDim = positiveFinite(containerSize[axis]);
-      if (rootDim !== null) return rootDim;
+  const parent = entries.get(node.id)?.parent;
+  if (raw === "fill" && parent && depth < 8) {
+    const parentDim = resolveNodeAxisSize(
+      parent,
+      axis,
+      entries,
+      breakpoint,
+      measuredSizes,
+      containerSize,
+      depth + 1,
+    );
+    if (parentDim > 0) {
+      const pad = resolveEffectiveStyle(parent, breakpoint).padding;
+      const padSum =
+        axis === "width"
+          ? (positiveFinite(pad?.left) ?? 0) + (positiveFinite(pad?.right) ?? 0)
+          : (positiveFinite(pad?.top) ?? 0) + (positiveFinite(pad?.bottom) ?? 0);
+      const avail = Math.max(0, parentDim - padSum);
+      if (avail > 0) return avail;
     }
   }
 
   // 4. Clean fallbacks: root container display size, child bounds, or base numeric style
-  if (node.id === tree.id && containerSize) {
+  if (parent === null && containerSize) {
     const rootDim = positiveFinite(containerSize[axis]);
     if (rootDim !== null) return rootDim;
   }
@@ -805,7 +802,7 @@ function resolveNodeAxisSize(
       const cDim = resolveNodeAxisSize(
         child,
         axis,
-        tree,
+        entries,
         breakpoint,
         measuredSizes,
         containerSize,
@@ -846,6 +843,8 @@ function resolveNodeAxisSize(
  * Resolves `LayoutRect`s for a list of DesignNode IDs at `breakpoint`, consulting
  * explicit numeric styles, DOM `measuredSizes`, parent inner dimensions for `"fill"`,
  * and container/child fallbacks so `"hug"` and `"fill"` nodes do not collapse to `0`.
+ * Layout commands move only top-level selections and reject the entire edit
+ * for missing or non-absolute nodes. Tidy additionally requires a shared parent.
  */
 export function resolveNodeLayoutRects(
   nodeIds: string[],
@@ -853,18 +852,31 @@ export function resolveNodeLayoutRects(
   breakpoint: Breakpoint,
   measuredSizes?: MeasuredNodeSizes,
   containerSize?: { width: number; height: number },
+  mode: "all" | "absolute" | "absolute-siblings" = "all",
 ): LayoutRect[] {
   const rects: LayoutRect[] = [];
+  const entries = indexSelection(nodeIds, tree);
+  let sharedParent: DesignNode | null = null;
   for (const id of nodeIds) {
-    const node = findDesignNodeById(tree, id);
-    if (!node) continue;
+    const entry = entries.get(id);
+    if (!entry) {
+      if (mode === "all") continue;
+      return [];
+    }
+    const { node, parent, hasSelectedAncestor } = entry;
+    if (mode !== "all" && hasSelectedAncestor) continue;
     const eff = resolveEffectiveStyle(node, breakpoint);
+    if (mode !== "all" && eff.position !== "absolute") return [];
+    if (mode === "absolute-siblings") {
+      if (!parent || (sharedParent && parent !== sharedParent)) return [];
+      sharedParent = parent;
+    }
     rects.push({
       id,
       x: typeof eff.x === "number" && Number.isFinite(eff.x) ? eff.x : 0,
       y: typeof eff.y === "number" && Number.isFinite(eff.y) ? eff.y : 0,
-      width: resolveNodeAxisSize(node, "width", tree, breakpoint, measuredSizes, containerSize),
-      height: resolveNodeAxisSize(node, "height", tree, breakpoint, measuredSizes, containerSize),
+      width: resolveNodeAxisSize(node, "width", entries, breakpoint, measuredSizes, containerSize),
+      height: resolveNodeAxisSize(node, "height", entries, breakpoint, measuredSizes, containerSize),
     });
   }
   return rects;

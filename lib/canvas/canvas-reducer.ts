@@ -891,39 +891,6 @@ function syncSiteArtboardTrees(
   });
 }
 
-function allAbsoluteAtBreakpoint(
-  nodeIds: string[],
-  tree: DesignNode,
-  breakpoint: Breakpoint,
-): boolean {
-  if (nodeIds.length === 0) return false;
-  for (const id of nodeIds) {
-    const node = findDesignNodeById(tree, id);
-    if (!node) return false;
-    if (resolveEffectiveStyle(node, breakpoint).position !== "absolute") return false;
-  }
-  return true;
-}
-
-function getNodeLayoutRects(
-  nodeIds: string[],
-  tree: DesignNode,
-  breakpoint: Breakpoint,
-  measuredSizes?: MeasuredNodeSizes,
-  targetItem?: ArtboardItem | FrameItem,
-): LayoutRect[] {
-  const containerSize = targetItem
-    ? getCanvasItemDisplayBounds(targetItem, breakpoint)
-    : undefined;
-  return resolveNodeLayoutRects(
-    nodeIds,
-    tree,
-    breakpoint,
-    measuredSizes,
-    containerSize ? { width: containerSize.width, height: containerSize.height } : undefined,
-  );
-}
-
 function hasPositionChanges(
   rects: LayoutRect[],
   updates: Map<string, { x?: number; y?: number }>,
@@ -942,17 +909,15 @@ function applyNodePositionUpdates(
   updates: Map<string, { x?: number; y?: number }>,
   breakpoint: Breakpoint,
 ): DesignNode {
-  let result = tree;
+  const updaters = new Map<string, (node: DesignNode) => DesignNode>();
   for (const [nodeId, pos] of updates) {
     const patch: Partial<DesignNodeStyle> = {};
     if (pos.x !== undefined) patch.x = pos.x;
     if (pos.y !== undefined) patch.y = pos.y;
     if (Object.keys(patch).length === 0) continue;
-    result = updateNodeInTree(result, nodeId, (node) =>
-      applyNodeStylePatch(node, patch, breakpoint),
-    );
+    updaters.set(nodeId, (node) => applyNodeStylePatch(node, patch, breakpoint));
   }
-  return result;
+  return updateNodesInTree(tree, updaters);
 }
 
 function applyTreeTransformToItemOrSyncedArtboards(
@@ -3276,114 +3241,53 @@ function canvasReducerInner(
       };
     }
 
-    case "ALIGN_NODES": {
-      const targetItem = state.items.find(
-        (item): item is ArtboardItem | FrameItem =>
-          (item.kind === "artboard" || item.kind === "frame") && item.id === action.itemId,
-      );
-      if (!targetItem) return state;
-
+    case "ALIGN_NODES":
+    case "DISTRIBUTE_NODES":
+    case "TIDY_UP_NODES": {
+      const targetItem = state.items.find((item) => item.id === action.itemId);
+      if (targetItem?.kind !== "artboard" && targetItem?.kind !== "frame") return state;
       const tree = getNodeTree(targetItem);
       if (!tree) return state;
 
-      const breakpoint: Breakpoint =
-        targetItem.kind === "artboard"
-          ? artboardBreakpoint(targetItem as { breakpoint?: string }, getActiveBreakpoint(state))
-          : getActiveBreakpoint(state);
-
-      const normalized = normalizeSelection(state.selection.selectedNodeIds, tree);
-      if (normalized.length < 2) return state;
-      if (!allAbsoluteAtBreakpoint(normalized, tree, breakpoint)) return state;
-
-      const rects = getNodeLayoutRects(normalized, tree, breakpoint, action.measuredSizes, targetItem);
-      const positions = computeRectAlignment(rects, action.direction);
-      if (positions.size === 0 || !hasPositionChanges(rects, positions)) return state;
-
-      const historyAfterAlign = pushStateHistory(state, `Aligned nodes ${action.direction}`);
-
-      return {
-        ...state,
-        items: applyTreeTransformToItemOrSyncedArtboards(state.items, targetItem, (targetTree) =>
-          applyNodePositionUpdates(targetTree, positions, breakpoint),
-        ),
-        history: historyAfterAlign,
-        updatedAt: now(),
-      };
-    }
-
-    case "DISTRIBUTE_NODES": {
-      const targetItem = state.items.find(
-        (item): item is ArtboardItem | FrameItem =>
-          (item.kind === "artboard" || item.kind === "frame") && item.id === action.itemId,
-      );
-      if (!targetItem) return state;
-
-      const distTree = getNodeTree(targetItem);
-      if (!distTree) return state;
-
-      const breakpoint: Breakpoint =
-        targetItem.kind === "artboard"
-          ? artboardBreakpoint(targetItem as { breakpoint?: string }, getActiveBreakpoint(state))
-          : getActiveBreakpoint(state);
-
-      const distNormalized = normalizeSelection(state.selection.selectedNodeIds, distTree);
-      if (distNormalized.length < 3) return state;
-      if (!allAbsoluteAtBreakpoint(distNormalized, distTree, breakpoint)) return state;
-
-      const distRects = getNodeLayoutRects(
-        distNormalized,
-        distTree,
+      const breakpoint = targetItem.kind === "artboard"
+        ? artboardBreakpoint(targetItem, getActiveBreakpoint(state))
+        : getActiveBreakpoint(state);
+      const tidy = action.type === "TIDY_UP_NODES";
+      const rects = resolveNodeLayoutRects(
+        tidy ? action.nodeIds : state.selection.selectedNodeIds,
+        tree,
         breakpoint,
         action.measuredSizes,
-        targetItem,
+        getCanvasItemDisplayBounds(targetItem, breakpoint),
+        tidy ? "absolute-siblings" : "absolute",
       );
-      const distPositions = computeRectDistribution(distRects, action.axis);
-      if (distPositions.size === 0 || !hasPositionChanges(distRects, distPositions)) return state;
+      if (rects.length < (action.type === "DISTRIBUTE_NODES" ? 3 : 2)) return state;
 
-      const historyAfterDist = pushStateHistory(state, `Distributed nodes ${action.axis}`);
+      let updates: Map<string, { x?: number; y?: number }>;
+      let description: string;
+      switch (action.type) {
+        case "ALIGN_NODES":
+          updates = computeRectAlignment(rects, action.direction);
+          description = `Aligned nodes ${action.direction}`;
+          break;
+        case "DISTRIBUTE_NODES":
+          updates = computeRectDistribution(rects, action.axis);
+          description = `Distributed nodes ${action.axis}`;
+          break;
+        case "TIDY_UP_NODES":
+          updates = computeTidyUp(rects, action.gap).updates;
+          description = "Tidied up nodes";
+          break;
+      }
+      if (!hasPositionChanges(rects, updates)) return state;
 
-      return {
-        ...state,
-        items: applyTreeTransformToItemOrSyncedArtboards(state.items, targetItem, (targetTree) =>
-          applyNodePositionUpdates(targetTree, distPositions, breakpoint),
-        ),
-        history: historyAfterDist,
-        updatedAt: now(),
-      };
-    }
-
-    case "TIDY_UP_NODES": {
-      const targetItem = state.items.find(
-        (item): item is ArtboardItem | FrameItem =>
-          (item.kind === "artboard" || item.kind === "frame") && item.id === action.itemId,
-      );
-      if (!targetItem) return state;
-
-      const tree = getNodeTree(targetItem);
-      if (!tree) return state;
-
-      const breakpoint: Breakpoint =
-        targetItem.kind === "artboard"
-          ? artboardBreakpoint(targetItem as { breakpoint?: string }, getActiveBreakpoint(state))
-          : getActiveBreakpoint(state);
-
-      const normalized = normalizeSelection(action.nodeIds, tree);
-      if (normalized.length < 2) return state;
-      if (!allAbsoluteAtBreakpoint(normalized, tree, breakpoint)) return state;
-      if (!allSameParent(normalized, tree)) return state;
-
-      const rects = getNodeLayoutRects(normalized, tree, breakpoint, action.measuredSizes, targetItem);
-      const { updates } = computeTidyUp(rects, action.gap);
-      if (updates.size === 0 || !hasPositionChanges(rects, updates)) return state;
-
-      const historyAfterTidy = pushStateHistory(state, "Tidied up nodes");
-
+      const history = pushStateHistory(state, description);
       return {
         ...state,
         items: applyTreeTransformToItemOrSyncedArtboards(state.items, targetItem, (targetTree) =>
           applyNodePositionUpdates(targetTree, updates, breakpoint),
         ),
-        history: historyAfterTidy,
+        history,
         updatedAt: now(),
       };
     }
@@ -3420,12 +3324,12 @@ function canvasReducerInner(
       if (!bothAbsolute && !bothFlow) return state;
 
       if (bothAbsolute) {
-        const rects = getNodeLayoutRects(
+        const rects = resolveNodeLayoutRects(
           [nodeAId, nodeBId],
           tree,
           breakpoint,
           action.measuredSizes,
-          targetItem,
+          getCanvasItemDisplayBounds(targetItem, breakpoint),
         );
         if (rects.length !== 2) return state;
         const swapUpdates = computeSwapPositions(rects[0]!, rects[1]!);

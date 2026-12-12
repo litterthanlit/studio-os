@@ -14,7 +14,8 @@ const checks: Check[] = [
     name: "Drag starts from any design node and selects unselected nodes",
     file: "app/canvas-v1/hooks/useDragDesignNode.ts",
     patterns: [
-      "querySelectorAll<HTMLElement>(\"[data-node-id]\")",
+      'container.addEventListener("pointerdown", handleContainerPointerDown)',
+      'rawTarget.closest<HTMLElement>("[data-node-id]")',
       "onSelectNodeRef.current?.(targetId)",
       "DRAG_THRESHOLD_PX",
     ],
@@ -28,7 +29,9 @@ const checks: Check[] = [
     name: "Resize handles have hit targets and pointer capture",
     file: "app/canvas-v1/components/DesignNodeResizeHandles.tsx",
     patterns: [
-      "const HIT_TARGET_SIZE = 18",
+      "CORNER_HIT_SIZE * invZoom",
+      "EDGE_HIT_THICKNESS * invZoom",
+      "TEXT_HIT_SIZE * invZoom",
       "setPointerCapture",
       "data-resize-handle",
       "getBreakoutOrigin",

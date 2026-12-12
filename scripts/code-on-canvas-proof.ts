@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { mock } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   applyCanvasAgentOperations,
@@ -23,11 +24,13 @@ import {
 import { stripCanvasForPersistence } from "../lib/canvas/canvas-persistence";
 import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
 import {
+  type CanvasAction,
   canvasReducer,
   createInitialReducerState,
 } from "../lib/canvas/canvas-reducer";
 import {
   CODE_CONTENT_MAX_CHARS,
+  type CodeItem,
   clampCodeContent,
   createCodeItem,
   createEmptyCanvas,
@@ -226,7 +229,78 @@ function testMcpAndApiSurface() {
   assert.ok(pkg.scripts?.["proof:code-on-canvas"], "package.json must register proof:code-on-canvas");
 }
 
-function main() {
+async function testInspectorDrafts() {
+  const { document, first, byAttr, reactProps } = await import("./lib/fake-inspector-dom");
+  const { act, createElement } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { CanvasContext } = await import("../lib/canvas/canvas-context");
+  const { CodeItemInspector } = await import("../app/canvas-v1/components/inspector/CodeItemInspector");
+  const container = document.createElement("div");
+  const root = createRoot(container as unknown as HTMLElement);
+  const state = createInitialReducerState(createEmptyCanvas());
+  const actions: CanvasAction[] = [];
+  const dispatch = (action: CanvasAction) => actions.push(action);
+  const value = { state, dispatch, canUndo: false, canRedo: false, agentPresence: null };
+  const show = (item: CodeItem) => act(() => root.render(createElement(
+    CanvasContext.Provider, { value }, createElement(CodeItemInspector, { item, key: item.id }),
+  )));
+  const field = () => reactProps(first(container, byAttr("aria-label", "Code content"))!) as {
+    value: string;
+    onChange(event: { target: { value: string } }): void;
+    onBlur(event: { currentTarget: { value: string } }): void;
+  };
+  const type = (value: string) => act(() => field().onChange({ target: { value } }));
+  const blur = () => act(() => field().onBlur({ currentTarget: field() }));
+  const item = createCodeItem({ content: "old" });
+  const expectEdit = (content: string) => assert.deepEqual(actions.splice(0), [
+    { type: "PUSH_HISTORY", description: "Edit code" },
+    { type: "UPDATE_ITEM", itemId: item.id, changes: { content } },
+  ]);
+
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    await show(item);
+    await type("temporary");
+    await type(item.content);
+    await blur();
+    assert.equal(actions.length, 0, "reverting before blur creates no undo step");
+
+    await type("first");
+    mock.timers.tick(300);
+    await type("second");
+    await show({ ...item, width: item.width + 10 });
+    assert.equal(field().value, "second", "resizing preserves pending code");
+    mock.timers.tick(399);
+    assert.equal(actions.length, 0);
+    mock.timers.tick(1);
+    expectEdit("second");
+    await blur();
+    assert.equal(actions.length, 0, "blur after the debounce creates no extra undo step");
+
+    await show({ ...item, content: "second" });
+    await type("third");
+    await blur();
+    expectEdit("third");
+    mock.timers.tick(400);
+    assert.equal(actions.length, 0, "blur cancels the timer");
+
+    await type("obsolete");
+    await show(item);
+    assert.equal(field().value, "old", "undo replaces the local draft");
+    mock.timers.tick(400);
+    assert.equal(actions.length, 0, "a stale timer cannot overwrite undo");
+    await type("pending");
+    await show(createCodeItem({ content: "old" }));
+    assert.equal(field().value, "old", "switching items resets even an identical starting value");
+    mock.timers.tick(400);
+    assert.equal(actions.length, 0, "switching items cancels pending edits");
+  } finally {
+    await act(() => root.unmount());
+    mock.timers.reset();
+  }
+}
+
+async function main() {
   testCreateCodeItemHasNoDesignTree();
   testLanguageAndContentGuards();
   testAgentAddAndPatchCode();
@@ -236,7 +310,8 @@ function main() {
   testReducerAddCodeSelectsWithoutActivatingTree();
   testUiCreatePushesHistoryFirst();
   testMcpAndApiSurface();
-  console.log("proof:code-on-canvas passed (9/9)");
+  await testInspectorDrafts();
+  console.log("proof:code-on-canvas passed (10/10)");
 }
 
 main();

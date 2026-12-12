@@ -19,54 +19,86 @@ import {
   InspectorNumberInput,
 } from "./InspectorField";
 
-function useDebouncedCallback<T extends (...args: unknown[]) => void>(
-  fn: T,
-  delay: number,
-) {
-  const timeoutRef = React.useRef<number | null>(null);
-  const fnRef = React.useRef(fn);
-  React.useEffect(() => {
-    fnRef.current = fn;
-  }, [fn]);
-  React.useEffect(() => {
-    return () => {
-      if (timeoutRef.current != null) window.clearTimeout(timeoutRef.current);
-    };
-  }, []);
-  return React.useCallback(
-    (...args: Parameters<T>) => {
-      if (timeoutRef.current != null) window.clearTimeout(timeoutRef.current);
-      timeoutRef.current = window.setTimeout(() => {
-        fnRef.current(...args);
-      }, delay);
-    },
-    [delay],
-  );
-}
-
 const VIEWPORT_PRESETS = [
   { label: "Mobile", width: 390, height: 680 },
   { label: "Card", width: 640, height: 420 },
   { label: "Desktop", width: 1280, height: 800 },
 ] as const;
 
+// Keep keystrokes local so typing doesn't re-render the preview controls.
+function CodeContentField({ item }: { item: CodeItem }) {
+  const { dispatch } = useCanvas();
+  const [draft, setDraft] = React.useState<{ base: string; value: string } | null>(null);
+  const pendingEdit = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // Undo and remote edits supersede the draft. A selection change unmounts the field.
+  if (draft && draft.base !== item.content) setDraft(null);
+  React.useLayoutEffect(() => {
+    return () => {
+      clearTimeout(pendingEdit.current);
+      pendingEdit.current = undefined;
+    };
+  }, [item.id, item.content]);
+
+  function commit(next: string) {
+    if (pendingEdit.current === undefined) return;
+    clearTimeout(pendingEdit.current);
+    pendingEdit.current = undefined;
+    if (next === item.content) return;
+    dispatch({ type: "PUSH_HISTORY", description: "Edit code" });
+    dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { content: next } });
+  }
+
+  return (
+    <InspectorTextarea
+      aria-label="Code content"
+      value={draft?.value ?? item.content}
+      rows={10}
+      spellCheck={false}
+      className="min-h-[160px] font-mono"
+      placeholder="Paste HTML, TSX, SVG, CSS, or spec…"
+      onChange={(e) => {
+        const next = e.target.value;
+        setDraft({ base: item.content, value: next });
+        clearTimeout(pendingEdit.current);
+        pendingEdit.current = setTimeout(() => commit(next), 400);
+      }}
+      onBlur={(e) => commit(e.currentTarget.value)}
+    />
+  );
+}
+
 export function CodeItemInspector({ item }: { item: CodeItem }) {
   const { dispatch } = useCanvas();
+  const inspector = React.useRef<HTMLDivElement>(null);
   const [name, setName] = React.useState(item.name);
-  const [content, setContent] = React.useState(item.content);
   const [urlDraft, setUrlDraft] = React.useState(item.previewUrl ?? "");
   const [urlError, setUrlError] = React.useState<string | null>(null);
   const [widthDraft, setWidthDraft] = React.useState(String(Math.round(item.width)));
   const [heightDraft, setHeightDraft] = React.useState(String(Math.round(item.height)));
 
+  // Canvas drags prevent native blur and may unmount the inspector on pointerdown.
+  // Commit the active field before the selection changes.
+  React.useEffect(() => {
+    function blurOnOutsidePress(event: PointerEvent) {
+      if (event.button !== 0 || !(event.target instanceof Node)) return;
+      const root = inspector.current;
+      if (!root || root.contains(event.target)) return;
+      const field = document.activeElement;
+      if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
+      if (root.contains(field)) field.blur();
+    }
+    document.addEventListener("pointerdown", blurOnOutsidePress, true);
+    return () => document.removeEventListener("pointerdown", blurOnOutsidePress, true);
+  }, []);
+
   React.useEffect(() => {
     setName(item.name);
-    setContent(item.content);
     setUrlDraft(item.previewUrl ?? "");
     setUrlError(null);
     setWidthDraft(String(Math.round(item.width)));
     setHeightDraft(String(Math.round(item.height)));
-  }, [item.id, item.name, item.content, item.previewUrl, item.width, item.height]);
+  }, [item.id, item.name, item.previewUrl, item.width, item.height]);
 
   const safeUrl = sanitizePreviewUrl(item.previewUrl);
   const canPreview = Boolean(safeUrl) || isPreviewableCodeLanguage(item.language);
@@ -76,16 +108,6 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
       (item.viewMode === undefined && defaultCodeViewMode(item.language, safeUrl) === "preview"))
       ? "preview"
       : "code";
-
-  const debouncedContent = useDebouncedCallback((...args: unknown[]) => {
-    const next = args[0] as string;
-    dispatch({ type: "PUSH_HISTORY", description: "Edit code" });
-    dispatch({
-      type: "UPDATE_ITEM",
-      itemId: item.id,
-      changes: { content: next } as Partial<CodeItem>,
-    });
-  }, 400);
 
   const commitSize = (nextW: number, nextH: number, label = "Resize preview") => {
     const clampedW = Math.max(120, Math.round(nextW));
@@ -128,7 +150,7 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
   };
 
   return (
-    <div className="px-3 pb-4">
+    <div ref={inspector} className="px-3 pb-4">
       <InspectorSection label="Surface">
         <InspectorTextInput
           aria-label="Code item name"
@@ -296,18 +318,7 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
       </InspectorSection>
 
       <InspectorSection label="Content">
-        <InspectorTextarea
-          aria-label="Code content"
-          value={content}
-          rows={10}
-          spellCheck={false}
-          className="min-h-[160px] font-mono"
-          placeholder="Paste HTML, TSX, SVG, CSS, or spec…"
-          onChange={(e) => {
-            setContent(e.target.value);
-            debouncedContent(e.target.value);
-          }}
-        />
+        <CodeContentField item={item} />
       </InspectorSection>
     </div>
   );

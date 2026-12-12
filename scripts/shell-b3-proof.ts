@@ -542,18 +542,30 @@ async function proof2LocalProjectStoreAndSessionClear() {
   const prevLocalStorage = (globalThis as any).localStorage;
   const storage = new MemoryStorage();
   const dispatchedEvents: string[] = [];
+  const events = new EventTarget();
 
   (globalThis as any).localStorage = storage;
   (globalThis as any).window = {
     localStorage: storage,
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
     dispatchEvent: (ev: Event) => {
       dispatchedEvents.push(ev.type);
-      return true;
+      return events.dispatchEvent(ev);
     },
   };
 
   try {
     const store = await import("../lib/project-store");
+    let updates = 0;
+    const unsubscribe = store.subscribeToProjects(() => updates++);
+    const storageChange = (key: string | null) =>
+      events.dispatchEvent(Object.assign(new Event("storage"), { key }));
+    storageChange("studio-os:canvas-v3:p1");
+    assert.equal(updates, 0, "Canvas writes in another tab must not reload the project list");
+    storageChange("studio-os:projects");
+    storageChange(null);
+    assert.equal(updates, 2, "Project updates and storage clears must refresh the list");
 
     store.saveProject({
       id: "p1",
@@ -563,6 +575,9 @@ async function proof2LocalProjectStoreAndSessionClear() {
       createdAt: "2026-11-25T00:00:00.000Z",
       convexProjectId: "projects:c1",
     });
+    assert.equal(updates, 3, "Same-tab saves must refresh the list");
+    unsubscribe();
+    storageChange("studio-os:projects");
     store.saveProject({
       id: "p2",
       name: "Project Two",
@@ -571,6 +586,7 @@ async function proof2LocalProjectStoreAndSessionClear() {
       createdAt: "2026-11-25T00:00:00.000Z",
       convexProjectId: "projects:c2",
     });
+    assert.equal(updates, 3, "Unsubscribing must detach both listeners");
 
     storage.setItem("studio-os:canvas-v3:p1", '{"items":[1]}');
     storage.setItem("studio-os:canvas-v3-sync:p1", '{"revision":3}');
@@ -837,6 +853,7 @@ function proof5SourceRouteAndDeadCodeHygiene() {
   assert.doesNotMatch(dialogSrc, /\btext-gray-400\b/);
 
   const studioProjectsHookSrc = readSource("hooks/use-studio-projects.ts");
+  assert.doesNotMatch(studioProjectsHookSrc, /setProjectConvexId/, "Reading the list must not relink local projects by slug");
   assert.match(
     studioProjectsHookSrc,
     /currentUser\s*===\s*undefined\s*\|\|\s*\(Boolean\(currentUser\)\s*&&\s*remote\s*===\s*undefined\)/,

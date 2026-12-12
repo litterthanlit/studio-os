@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import {
   buildCompositionBlueprint,
   deriveTasteStructureFromCompositions,
+  summarizeCompositionsForTaste,
   type CompositionInput,
 } from "../lib/canvas/composition-blueprint";
 import { compileTasteToDirectives } from "../lib/canvas/directive-compiler";
@@ -183,6 +184,8 @@ function main(): void {
   assert.ok(blueprint.split("\n").length <= 40, "blueprint stays within prompt budget");
 
   const derived = deriveTasteStructureFromCompositions(threeRefFixture);
+  const partial = summarizeCompositionsForTaste(threeRefFixture.slice(1));
+  assert.match(partial, /^Reference 2 /, "missing analyses must not renumber the remaining images");
   assert.equal(derived.spacingSystem, "8px base");
   assert.equal(derived.typeScale?.display, 56);
   assert.equal(derived.measuredDensity, "balanced");

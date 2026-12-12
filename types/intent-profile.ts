@@ -101,6 +101,7 @@ export function createPhraseMatcher(text: string): (phrases: string[]) => boolea
 const MARKETING_PHRASES = [
   "landing page", "landing pages", "website", "websites", "web site", "site", "homepage", "home page",
   "marketing page", "marketing site", "microsite", "launch page", "one-pager", "splash page",
+  "waitlist page", "wait list page",
 ];
 const MOBILE_PLATFORM_PHRASES = [
   "ios", "android", "iphone", "ipad", "mobile app", "mobile apps", "phone app", "native app",
@@ -127,7 +128,8 @@ export function extractIntentProfile(args: {
   const has = createPhraseMatcher(text);
 
   // Output type first: marketing nouns ("landing page for an iOS app") win over app signals.
-  const marketingNoun = has(MARKETING_PHRASES);
+  const explicitSite = Boolean(args.siteType && args.siteType !== "auto");
+  const marketingNoun = explicitSite || has(MARKETING_PHRASES);
   const mobileSignal =
     has(MOBILE_PLATFORM_PHRASES) ||
     (has(["mobile", "phone"]) && (has(APP_NOUN_PHRASES) || has(APP_SCREEN_PHRASES)));

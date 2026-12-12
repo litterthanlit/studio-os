@@ -32,13 +32,6 @@ type CommandItem = {
   action: CommandAction;
 };
 
-type RecentCommand = {
-  id: string;
-  title: string;
-  subtitle?: string;
-  action: CommandAction;
-};
-
 const RECENT_STORAGE_KEY = "studio-os-recent-commands";
 
 const CATEGORY_LABELS: Record<ItemCategory, string> = {
@@ -56,10 +49,8 @@ const CATEGORY_ICONS: Record<
   actions: IconPrompt,
 };
 
-function fuzzyScore(input: string, query: string): number {
+function fuzzyScore(input: string, q: string): number {
   const text = input.toLowerCase();
-  const q = query.toLowerCase().trim();
-  if (!q) return 1;
   if (text === q) return 100;
   if (text.startsWith(q)) return 80;
   if (text.includes(q)) return 60;
@@ -71,74 +62,53 @@ function fuzzyScore(input: string, query: string): number {
   return qi === q.length ? 40 : 0;
 }
 
-function readRecentCommands(): RecentCommand[] {
+function readRecentIds(): string[] {
   try {
     const raw = localStorage.getItem(RECENT_STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as RecentCommand[];
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (item) =>
-            item &&
-            typeof item.id === "string" &&
-            typeof item.title === "string" &&
-            item.action &&
-            (item.action.type === "open-project" ||
-              item.action.type === "navigate" ||
-              item.action.type === "new-project" ||
-              item.action.type === "toggle-theme"),
-        )
-      : [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const ids = parsed.map((item) => item?.id).filter((id) => typeof id === "string");
+    return [...new Set(ids)].slice(0, 5);
   } catch {
     return [];
   }
 }
 
-function writeRecentCommands(next: RecentCommand[]) {
+function rememberCommand(item: CommandItem) {
+  if (item.category === "recent") return;
+  const previous = readRecentIds().filter((id) => id !== item.id);
+  const recent = [item.id, ...previous.slice(0, 4)].map((id) => ({ id }));
   try {
-    localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next.slice(0, 5)));
+    localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(recent));
   } catch {
     // Ignore storage write errors.
   }
-}
-
-function rememberCommand(item: CommandItem) {
-  if (item.category === "recent") return;
-  const current = readRecentCommands();
-  const command: RecentCommand = {
-    id: item.id,
-    title: item.title,
-    subtitle: item.subtitle,
-    action: item.action,
-  };
-  const deduped = [command, ...current.filter((c) => c.id !== item.id)];
-  writeRecentCommands(deduped);
 }
 
 export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }) {
   const router = useRouter();
   const { resolvedTheme, setTheme } = useTheme();
   const { openModal: openNewProjectModal } = useNewProjectModal();
-  const { projects, signedIn } = useStudioProjects();
   const convexReady = isConvexConfigured();
 
   const [open, setOpen] = React.useState(false);
+  const { projects, signedIn } = useStudioProjects(open);
   const [mounted, setMounted] = React.useState(false);
   const [query, setQuery] = React.useState("");
-  const [recentCommands, setRecentCommands] = React.useState<RecentCommand[]>([]);
-  const [selectedKey, setSelectedKey] = React.useState<string>("");
+  const [recentIds, setRecentIds] = React.useState<string[]>([]);
+  const [selection, setSelectedKey] = React.useState("");
 
   const inputRef = React.useRef<HTMLInputElement>(null);
   const listRef = React.useRef<HTMLDivElement>(null);
 
-  React.useEffect(() => {
+  const openPalette = React.useCallback(() => {
     setMounted(true);
+    setOpen(true);
+    setQuery("");
+    setSelectedKey("");
+    setRecentIds(readRecentIds());
   }, []);
-
-  React.useEffect(() => {
-    if (!open) return;
-    setRecentCommands(readRecentCommands());
-  }, [open]);
 
   const actions = React.useMemo<CommandItem[]>(
     () => [
@@ -178,7 +148,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
   const projectItems = React.useMemo<CommandItem[]>(
     () =>
       projects.map((project) => ({
-        id: `project-${project.id}`,
+        id: `project-${project.convexProjectId ?? project.id}`,
         title: project.name,
         subtitle: `${relativeProjectTime(project.createdAt)}${
           !project.convexProjectId && convexReady && signedIn ? " · Local" : ""
@@ -189,20 +159,18 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
     [projects, convexReady, signedIn]
   );
 
-  const recentItems = React.useMemo<CommandItem[]>(
-    () =>
-      recentCommands.map((recent, index) => ({
-        id: `recent-${recent.id}-${index}`,
-        title: recent.title,
-        subtitle: recent.subtitle,
-        category: "recent",
-        action: recent.action,
-      })),
-    [recentCommands]
-  );
+  const recentItems = React.useMemo<CommandItem[]>(() => {
+    // Resolve against current commands, never cached titles or navigation targets.
+    if (!open || !recentIds.length) return [];
+    const current = new Map([...actions, ...projectItems].map((item) => [item.id, item]));
+    return recentIds.flatMap((id) => {
+      const item = current.get(id);
+      return item ? [{ ...item, id: `recent-${id}`, category: "recent" as const }] : [];
+    });
+  }, [actions, open, projectItems, recentIds]);
 
   const filtered = React.useMemo(() => {
-    const q = query.trim();
+    const q = query.toLowerCase().trim();
     if (!q) {
       return {
         recent: recentItems,
@@ -211,15 +179,19 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
       };
     }
 
-    const byScore = (item: CommandItem) =>
-      fuzzyScore(`${item.title} ${item.subtitle ?? ""}`, q);
-
-    const scoreSort = (a: CommandItem, b: CommandItem) => byScore(b) - byScore(a);
+    function matches(items: CommandItem[], limit = items.length) {
+      return items
+        .map((item) => ({ item, score: fuzzyScore(`${item.title} ${item.subtitle ?? ""}`, q) }))
+        .filter(({ score }) => score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit)
+        .map(({ item }) => item);
+    }
 
     return {
       recent: [] as CommandItem[],
-      projects: projectItems.filter((item) => byScore(item) > 0).sort(scoreSort).slice(0, 8),
-      actions: actions.filter((item) => byScore(item) > 0).sort(scoreSort),
+      projects: matches(projectItems, 8),
+      actions: matches(actions),
     };
   }, [actions, projectItems, query, recentItems]);
 
@@ -238,15 +210,9 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
     [groups]
   );
 
-  React.useEffect(() => {
-    if (selectionOrder.length === 0) {
-      setSelectedKey("");
-      return;
-    }
-    if (!selectionOrder.some((item) => item.id === selectedKey)) {
-      setSelectedKey(selectionOrder[0].id);
-    }
-  }, [selectedKey, selectionOrder]);
+  const selectedKey = selectionOrder.some((item) => item.id === selection)
+    ? selection
+    : selectionOrder[0]?.id ?? "";
 
   const runAction = React.useCallback(
     (action: CommandAction) => {
@@ -280,7 +246,6 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
   const runItem = React.useCallback(
     (item: CommandItem) => {
       rememberCommand(item);
-      setRecentCommands(readRecentCommands());
       runAction(item.action);
     },
     [runAction]
@@ -290,8 +255,8 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setOpen((prev) => !prev);
-        setQuery("");
+        if (open) setOpen(false);
+        else openPalette();
         return;
       }
 
@@ -331,7 +296,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, runItem, selectedKey, selectionOrder]);
+  }, [open, openPalette, runItem, selectedKey, selectionOrder]);
 
   React.useEffect(() => {
     if (open) inputRef.current?.focus();
@@ -348,7 +313,7 @@ export function CommandPalette({ showTrigger = true }: { showTrigger?: boolean }
       {showTrigger ? (
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={openPalette}
           aria-label="Search (⌘K)"
           className="flex items-center justify-start gap-2 rounded-[4px] border border-border bg-card-bg px-2.5 py-1.5 text-text-muted transition-[border-color,color] duration-200 ease-out hover:border-border-hover hover:text-text-primary"
         >

@@ -1089,8 +1089,7 @@ export function CanvasProvider({
 
     hasInitialReconciledRef.current = true;
     setInitialReconciledProjectId(projectId);
-    // No Convex document and no local sync metadata: applied revision 0, so the seed save
-    // conflicts with a document an agent created first instead of overwriting it.
+    // A missing Convex document always seeds at revision 0, even with cached metadata.
     appliedRemoteRevisionRef.current = resolved.appliedRevision;
     convexRevisionRef.current = resolved.appliedRevision;
     // The refs describe what is in Convex, never the local cache: an unsynced draft kept

@@ -870,6 +870,7 @@ export function PromptComposerV2({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           projectId,
+          forceRefresh: true,
           canvasReferences: engineReferencesFromItems(referenceItems),
           prompt: prompt.value?.trim() || undefined,
         }),

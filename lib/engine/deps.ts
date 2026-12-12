@@ -88,7 +88,7 @@ export function createEngineDeps(args: {
     perceiveReference: (ref, options) => perceiveReference(ref, options),
     measureRegions: measureReferenceRegions,
     analyzeImages: analyzeReferenceImages,
-    extractTaste: extractTasteProfile,
+    extractTaste: (body) => extractTasteProfile(body, { source: "engine", userId: auth.actingUserId }),
     classifyIntent,
     generateScreen: generateV6DesignVariants,
     generateScreenSet: generateAppScreenSet,

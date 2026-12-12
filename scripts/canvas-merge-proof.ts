@@ -487,7 +487,7 @@ proofCase("27. a remote document with no applied revision: null", () => {
   );
 });
 
-proofCase("28. an applied revision from the reconcile is passed through", () => {
+proofCase("28. a readable document keeps its applied revision", () => {
   const remoteDoc = doc(4, canvas([note("a")]));
   const result = reconcileCanvasSources({
     localState: canvas([note("a", 9, 9)]),
@@ -499,10 +499,32 @@ proofCase("28. an applied revision from the reconcile is passed through", () => 
     appliedRevision: 4,
     pushOnLoad: true,
   });
-  assert.equal(
-    initialSyncDecision({ remoteDoc: null, reconcile: { appliedRevision: 3, pushLocalToRemote: true } }).appliedRevision,
-    3,
-  );
+});
+
+proofCase("28a. stale cache metadata cannot authorize an overwrite of the first agent revision", () => {
+  const local = canvas([note("draft")]);
+  // The cache belongs to a previous document. An agent could create revision 1
+  // between the initial empty query and the designer's first save.
+  for (const revision of [0, 1, 3]) {
+    const reconcile = reconcileCanvasSources({
+      localState: local,
+      localMeta: { revision, savedAt: 2_000, source: "local" },
+      remoteDoc: null,
+    });
+    const initial = initialSyncDecision({ remoteDoc: null, reconcile });
+    assert.deepEqual(initial, { appliedRevision: 0, pushOnLoad: true });
+
+    const agent = doc(1, canvas([artboard("agent")]));
+    const update = applied(decide({
+      localState: local,
+      base: null,
+      lastSavedHash: null,
+      appliedRevision: initial.appliedRevision,
+      remoteDoc: agent,
+    }));
+    assert.ok(find(update.nextState, "agent"));
+    assert.ok(find(update.nextState, "draft"));
+  }
 });
 
 proofCase("29. an existing document this client cannot read does not seed on load", () => {

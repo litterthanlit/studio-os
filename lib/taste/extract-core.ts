@@ -5,23 +5,20 @@ import {
   buildTasteImageContent,
   buildTasteSignature,
   normalizeTasteReferences,
+  type TasteExtractReference,
   type TasteExtractReferenceInput,
 } from "@/lib/canvas/taste-extract-inputs";
 import { scoreImagesBatch } from "@/lib/ai/image-scorer";
 import { API_LIMITS, capStringArray, logSafe, warnSafe } from "@/lib/security/api-guard";
 import type { TasteProfile } from "@/types/taste-profile";
 import { deriveTasteStructureFromCompositions, type CompositionInput } from "@/lib/canvas/composition-blueprint";
-// Skill context is now inlined — no file system reads needed
-
-type CachedTasteProfile = {
-  signature: string;
-  profile: TasteProfile;
-};
+import { TasteCache, tasteCacheKey, type TasteCacheScope, type TasteResult } from "./taste-cache";
 
 export type TasteExtractBody = {
   projectId?: string;
   /** Engine cache identity includes content hashes even when URLs stay the same. */
   tasteCacheKey?: string;
+  forceRefresh?: boolean;
   referenceUrls?: string[];
   referenceWeights?: Record<string, string>;
   existingTokens?: unknown;
@@ -32,7 +29,7 @@ export type TasteExtractBody = {
   references?: TasteExtractReferenceInput[];
 };
 
-const tasteCache = new Map<string, CachedTasteProfile>();
+const tasteCache = new TasteCache();
 
 // Bump this whenever getSkillContext() changes — forces cache invalidation
 const TASTE_CONTEXT_VERSION = 5;
@@ -701,14 +698,17 @@ function normalizeTasteProfile(
 
 // ── Route ───────────────────────────────────────────────────────────────────
 export type TasteExtractResult =
-  | { ok: true; profile: TasteProfile; cached: boolean; /** True when the profile is the generic fallback, not read from the references. */ fallback?: boolean }
+  | ({ ok: true; cached: boolean } & TasteResult)
   | { ok: false; status: number; error: string };
 
 /**
  * Extract a TasteProfile from references (cached per project + input signature).
  * Shared by POST /api/taste/extract and the engine pipeline.
  */
-export async function extractTasteProfile(body: TasteExtractBody): Promise<TasteExtractResult> {
+export async function extractTasteProfile(
+  body: TasteExtractBody,
+  scope: TasteCacheScope = { source: "engine" },
+): Promise<TasteExtractResult> {
   try {
     logSafe("[taste/extract] request", {
       hasModelKey: hasModelKeyFor("perceive"),
@@ -722,7 +722,6 @@ export async function extractTasteProfile(body: TasteExtractBody): Promise<Taste
       referenceWeights: body.referenceWeights,
       limit: API_LIMITS.maxReferenceUrls,
     });
-    const referenceUrls = references.map((ref) => ref.url);
     const existingTokens = body.existingTokens ?? null;
     const userPrompt = body.prompt?.trim() || undefined;
     const compositionContext = body.compositionContext;
@@ -733,109 +732,101 @@ export async function extractTasteProfile(body: TasteExtractBody): Promise<Taste
     if (!projectId) {
       return { ok: false, status: 400, error: "projectId is required" };
     }
-    if (referenceUrls.length === 0) {
+    if (references.length === 0) {
       return { ok: false, status: 400, error: "referenceUrls are required" };
     }
 
-    const signature = (body.tasteCacheKey ?? "") + buildTasteSignature({
-      contextVersion: TASTE_CONTEXT_VERSION,
-      prompt: userPrompt,
-      references,
-      existingTokens,
-      compositionData,
-    });
-    const cached = tasteCache.get(projectId);
-    logSafe("[TASTE DEBUG] Cache check", {
-      projectId,
-      hit: Boolean(cached && cached.signature === signature),
-      cacheExists: Boolean(cached),
-      signatureMatches: cached ? cached.signature === signature : null,
-    });
-    if (cached && cached.signature === signature) {
-      logSafe("[TASTE DEBUG] Returning cached profile", {
-        projectId,
-        archetype: cached.profile.archetypeMatch,
-      });
-      return { ok: true, profile: cached.profile, cached: true };
-    }
-    logSafe("[TASTE DEBUG] Cache miss", { projectId });
+    const inputs = { projectId, references, existingTokens, prompt: userPrompt, compositionContext, compositionData };
+    const signature = buildTasteSignature({ ...inputs, contextVersion: TASTE_CONTEXT_VERSION });
+    const key = tasteCacheKey(scope, projectId, body.tasteCacheKey, signature);
+    const result = await tasteCache.getOrLoad(key, () => analyzeTaste(inputs), body.forceRefresh === true);
+    return { ok: true, ...result };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Taste profile extraction failed";
+    return { ok: false, status: 500, error: message };
+  }
+}
 
-    const scoredMap = await scoreImagesBatch(
-      referenceUrls.map((url, index) => ({ id: `${index}`, url })),
-      { delayMs: 0 }
-    );
-    const scoredImages = referenceUrls.map((url, index) => ({
-      url,
-      ...(scoredMap.get(`${index}`) ?? {
-        scores: { composition: 65, color: 65, mood: 65, uniqueness: 65, overall: 65 },
-        tags: ["curated", "reference"],
-        colors: [],
-        mood: "refined",
-        style: "editorial",
-        reasoning: "Fallback analysis used.",
-      }),
-    }));
+async function analyzeTaste(inputs: {
+  projectId: string;
+  references: TasteExtractReference[];
+  existingTokens: unknown;
+  prompt?: string;
+  compositionContext?: string;
+  compositionData?: CompositionInput[];
+}): Promise<TasteResult> {
+  const { projectId, references, existingTokens, prompt: userPrompt, compositionContext, compositionData } = inputs;
+  const scoredMap = hasModelKeyFor("judgeRealtime")
+    ? await scoreImagesBatch(references.map(({ url }, index) => ({ id: String(index), url })), { delayMs: 0 })
+    : undefined;
+  const scoredImages = references.map((_, index) => scoredMap?.get(String(index)) ?? {
+    scores: { composition: 65, color: 65, mood: 65, uniqueness: 65, overall: 65 },
+    tags: ["curated", "reference"],
+    colors: [],
+    mood: "refined",
+    style: "editorial",
+    reasoning: "Fallback analysis used.",
+  });
 
-    const derivedConfidence = computeConfidence(referenceUrls.length, scoredImages);
-    const fallback = fallbackTasteProfile(derivedConfidence);
+  const derivedConfidence = computeConfidence(references.length, scoredImages);
+  const fallback = fallbackTasteProfile(derivedConfidence);
 
-    if (!hasModelKeyFor("perceive")) {
-      return { ok: true, profile: fallback, cached: false, fallback: true };
-    }
+  if (!hasModelKeyFor("perceive")) {
+    return { profile: fallback, fallback: true };
+  }
 
+  // Every reference is attached (up to API_LIMITS.maxReferenceUrls), each behind a label.
+  const imageContent = buildTasteImageContent(references);
 
-    // Every reference is attached (up to API_LIMITS.maxReferenceUrls), each behind a label.
-    const imageContent = buildTasteImageContent(references);
+  // Strip URLs from scored data to avoid sending base64 data as text
+  // (the images are already sent as vision blocks below)
+  const scoredSummary = scoredImages.map((img, i) => ({
+    image: i + 1,
+    referenceId: references[i]?.id,
+    scores: img.scores,
+    tags: img.tags,
+    colors: img.colors,
+    mood: img.mood,
+    style: img.style,
+  }));
 
-    // Strip URLs from scored data to avoid sending base64 data as text
-    // (the images are already sent as vision blocks below)
-    const scoredSummary = scoredImages.map((img, i) => ({
-      image: i + 1,
-      referenceId: references[i]?.id,
-      scores: img.scores,
-      tags: img.tags,
-      colors: img.colors,
-      mood: img.mood,
-      style: img.style,
-    }));
+  const existingTokenSummary = summarizeExistingTokens(existingTokens);
 
-    const existingTokenSummary = summarizeExistingTokens(existingTokens);
+  // Build prompt-aware archetype hints
+  const promptHints = detectPromptArchetypeHints(userPrompt);
+  const scorerHints = inferArchetypeHintsFromScores(scoredImages);
 
-    // Build prompt-aware archetype hints
-    const promptHints = detectPromptArchetypeHints(userPrompt);
-    const scorerHints = inferArchetypeHintsFromScores(scoredImages);
+  // Build weight/role context for the model
+  let weightContext = "";
+  const primaryCount = references.filter((ref) => ref.weight === "primary").length;
+  if (primaryCount > 0) {
+    weightContext = `\n\nIMPORTANT — Reference Weighting:\nThe designer has starred ${primaryCount} reference(s) as primary inspiration (labelled "primary"). These starred references should dominate your taste analysis — weight their palette, typography, spacing, and layout signals 2x more heavily than unstarred references. If starred and unstarred references conflict on a dimension (e.g., different palettes), prefer the starred reference's signal.\n`;
+  }
+  const roleRefs = references.filter((ref) => (ref.roles?.length ?? 0) > 0 || ref.role);
+  if (roleRefs.length > 0) {
+    weightContext += `\nReference roles: ${roleRefs
+      .map((ref) => `${ref.id} → ${ref.roles?.length ? ref.roles.join(", ") : ref.role}`)
+      .join("; ")}. Take each labelled dimension from the reference assigned to it.\n`;
+  }
+  const annotatedRefs = references.filter((ref) => ref.annotation);
+  if (annotatedRefs.length > 0) {
+    weightContext += `\nDesigner reference notes: ${annotatedRefs
+      .map((ref) => `${ref.id}: "${ref.annotation}"`)
+      .join("; ")}.\n`;
+  }
 
-    // Build weight/role context for the model
-    let weightContext = "";
-    const primaryCount = references.filter((ref) => ref.weight === "primary").length;
-    if (primaryCount > 0) {
-      weightContext = `\n\nIMPORTANT — Reference Weighting:\nThe designer has starred ${primaryCount} reference(s) as primary inspiration (labelled "primary"). These starred references should dominate your taste analysis — weight their palette, typography, spacing, and layout signals 2x more heavily than unstarred references. If starred and unstarred references conflict on a dimension (e.g., different palettes), prefer the starred reference's signal.\n`;
-    }
-    const roleRefs = references.filter((ref) => (ref.roles?.length ?? 0) > 0 || ref.role);
-    if (roleRefs.length > 0) {
-      weightContext += `\nReference roles: ${roleRefs
-        .map((ref) => `${ref.id} → ${ref.roles?.length ? ref.roles.join(", ") : ref.role}`)
-        .join("; ")}. Take each labelled dimension from the reference assigned to it.\n`;
-    }
-    const annotatedRefs = references.filter((ref) => ref.annotation);
-    if (annotatedRefs.length > 0) {
-      weightContext += `\nDesigner reference notes: ${annotatedRefs
-        .map((ref) => `${ref.id}: "${ref.annotation}"`)
-        .join("; ")}.\n`;
-    }
+  const systemPrompt = buildSystemPrompt();
 
-    const systemPrompt = buildSystemPrompt();
+  const compositionPrefix = compositionContext
+    ? `\n## Reference Composition Analysis\nThe following structural analysis was performed on the reference images:\n${compositionContext}\n\nUse this analysis to inform your archetype detection and layout bias decisions. If the analysis identifies a reference as editorial with full-bleed photography, that is strong evidence for editorial-brand archetype. If it identifies a SaaS screenshot with rounded components, that suggests premium-saas.\n\n`
+    : "";
 
-    const compositionPrefix = compositionContext
-      ? `\n## Reference Composition Analysis\nThe following structural analysis was performed on the reference images:\n${compositionContext}\n\nUse this analysis to inform your archetype detection and layout bias decisions. If the analysis identifies a reference as editorial with full-bleed photography, that is strong evidence for editorial-brand archetype. If it identifies a SaaS screenshot with rounded components, that suggests premium-saas.\n\n`
-      : "";
-
-    const userMessageText = `${compositionPrefix}Analyze these ${references.length} visual references (each image follows its label: "Image N · reference id · weight · role") and return a compact TasteProfile JSON.
+  const userMessageText = `${compositionPrefix}Analyze these ${references.length} visual references (each image follows its label: "Image N · reference id · weight · role") and return a compact TasteProfile JSON.
 
 IMPORTANT: Base your archetype classification primarily on what you SEE in the images. The scored image summary below is from a generic quality scorer — its style/mood labels are NOT archetype classifications. Look at the actual images.
 
 Project ID: ${projectId}
-Reference count: ${referenceUrls.length}
+Reference count: ${references.length}
 ${userPrompt ? `User prompt: "${userPrompt}"` : ""}
 
 Scored image summary (generic quality scores — do NOT use style/mood fields for archetype classification):
@@ -847,103 +838,97 @@ ${existingTokenSummary ? `Existing token summary:\n${JSON.stringify(existingToke
 ${weightContext}
 Return compact JSON only. Do not pretty-print. Fill every field, but keep strings tight and specific.`;
 
-    // ── Debug logging ──────────────────────────────────────────────
-    logSafe("[TASTE DEBUG] Prompt metadata", {
-      systemPromptLength: systemPrompt.length,
-      hasEditorialContext: systemPrompt.includes("editorial-brand"),
-      hasDetectionSignals: systemPrompt.includes("Detection signals"),
-      hasDisambiguation: systemPrompt.includes("Archetype Disambiguation"),
-      hasScorerBiasWarning: systemPrompt.includes("Ignore Scorer Bias"),
-      hasUserPrompt: Boolean(userPrompt),
-      hasPromptHints: Boolean(promptHints),
-      hasScorerHints: Boolean(scorerHints),
-      imageCount: references.length,
-      userMessageLength: userMessageText.length,
-    });
+  // ── Debug logging ──────────────────────────────────────────────
+  logSafe("[TASTE DEBUG] Prompt metadata", {
+    systemPromptLength: systemPrompt.length,
+    hasEditorialContext: systemPrompt.includes("editorial-brand"),
+    hasDetectionSignals: systemPrompt.includes("Detection signals"),
+    hasDisambiguation: systemPrompt.includes("Archetype Disambiguation"),
+    hasScorerBiasWarning: systemPrompt.includes("Ignore Scorer Bias"),
+    hasUserPrompt: Boolean(userPrompt),
+    hasPromptHints: Boolean(promptHints),
+    hasScorerHints: Boolean(scorerHints),
+    imageCount: references.length,
+    userMessageLength: userMessageText.length,
+  });
 
-    const response = await tracedCompletion("taste.extract", {
-      model: modelFor("perceive"),
-      max_tokens: 2600,
-      temperature: 0.4,
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "system",
-          content: systemPrompt,
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: userMessageText,
-            },
-            ...imageContent,
-          ],
-        },
-      ],
-    });
+  const response = await tracedCompletion("taste.extract", {
+    model: modelFor("perceive"),
+    max_tokens: 2600,
+    temperature: 0.4,
+    response_format: { type: "json_object" },
+    messages: [
+      {
+        role: "system",
+        content: systemPrompt,
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: userMessageText,
+          },
+          ...imageContent,
+        ],
+      },
+    ],
+  });
 
-    const text = response.choices[0]?.message?.content ?? "";
-    const finishReason = response.choices[0]?.finish_reason;
-    logSafe("[taste/extract] Sonnet responded", {
-      responseLength: text.length,
-      finishReason,
-    });
+  const text = response.choices[0]?.message?.content ?? "";
+  const finishReason = response.choices[0]?.finish_reason;
+  logSafe("[taste/extract] Sonnet responded", {
+    responseLength: text.length,
+    finishReason,
+  });
 
-    if (finishReason === "length") {
-      warnSafe("[taste/extract] Sonnet hit max_tokens — response likely truncated");
-    }
-
-    let raw: Partial<TasteProfile> = {};
-    try {
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        raw = JSON.parse(jsonMatch[0]) as Partial<TasteProfile>;
-      } else {
-        logSafe("[taste/extract] No JSON found in response", { responsePreview: text.slice(0, 300) });
-      }
-    } catch (parseErr) {
-      warnSafe("[taste/extract] JSON parse failed", {
-        message: parseErr instanceof Error ? parseErr.message : String(parseErr),
-      });
-      logSafe("[taste/extract] Response tail", { responseTail: text.slice(-200) });
-      // Fall through to normalization with empty raw — will use fallback values
-    }
-    const parsedNothing = Object.keys(raw).length === 0;
-
-    logSafe("[TASTE DEBUG] Raw model summary", {
-      archetype: raw.archetypeMatch ?? "(missing)",
-      confidence: raw.archetypeConfidence ?? "(missing)",
-      sectionFlow: raw.layoutBias?.sectionFlow ?? "(missing)",
-      imageTreatment: raw.imageTreatment?.style ?? "(missing)",
-    });
-
-    const profile = {
-      ...normalizeTasteProfile(raw, fallback, derivedConfidence),
-      ...(compositionData?.length ? deriveTasteStructureFromCompositions(compositionData) : {}),
-    };
-
-    logSafe("[TASTE DEBUG] Final profile summary", {
-      archetype: profile.archetypeMatch,
-      confidence: profile.archetypeConfidence,
-      sectionFlow: profile.layoutBias?.sectionFlow,
-      hero: profile.layoutBias?.heroStyle,
-      density: profile.layoutBias?.density,
-      imageTreatment: profile.imageTreatment?.style,
-      imageSizing: profile.imageTreatment?.sizing,
-    });
-
-    if (parsedNothing) {
-      return { ok: true, profile, cached: false, fallback: true };
-    }
-
-    profile.referenceCount = references.length;
-    tasteCache.set(projectId, { signature, profile });
-    return { ok: true, profile, cached: false };
-  } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Taste profile extraction failed";
-    return { ok: false, status: 500, error: message };
+  if (finishReason === "length") {
+    warnSafe("[taste/extract] Sonnet hit max_tokens — response likely truncated");
   }
+
+  let raw: Partial<TasteProfile> = {};
+  try {
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      raw = JSON.parse(jsonMatch[0]) as Partial<TasteProfile>;
+    } else {
+      logSafe("[taste/extract] No JSON found in response", { responsePreview: text.slice(0, 300) });
+    }
+  } catch (parseErr) {
+    warnSafe("[taste/extract] JSON parse failed", {
+      message: parseErr instanceof Error ? parseErr.message : String(parseErr),
+    });
+    logSafe("[taste/extract] Response tail", { responseTail: text.slice(-200) });
+    // Fall through to normalization with empty raw — will use fallback values
+  }
+  const parsedNothing = Object.keys(raw).length === 0;
+
+  logSafe("[TASTE DEBUG] Raw model summary", {
+    archetype: raw.archetypeMatch ?? "(missing)",
+    confidence: raw.archetypeConfidence ?? "(missing)",
+    sectionFlow: raw.layoutBias?.sectionFlow ?? "(missing)",
+    imageTreatment: raw.imageTreatment?.style ?? "(missing)",
+  });
+
+  const profile = {
+    ...normalizeTasteProfile(raw, fallback, derivedConfidence),
+    ...(compositionData?.length ? deriveTasteStructureFromCompositions(compositionData) : {}),
+  };
+
+  logSafe("[TASTE DEBUG] Final profile summary", {
+    archetype: profile.archetypeMatch,
+    confidence: profile.archetypeConfidence,
+    sectionFlow: profile.layoutBias?.sectionFlow,
+    hero: profile.layoutBias?.heroStyle,
+    density: profile.layoutBias?.density,
+    imageTreatment: profile.imageTreatment?.style,
+    imageSizing: profile.imageTreatment?.sizing,
+  });
+
+  if (parsedNothing) {
+    return { profile, fallback: true };
+  }
+
+  profile.referenceCount = references.length;
+  return { profile };
 }

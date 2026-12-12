@@ -10,7 +10,43 @@ export function agentRateLimitSubject(auth: OkAuth): string | null {
   return null;
 }
 
+const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Read-only `/api/agent/canvas` actions that do not mutate the canvas document. */
+export const AGENT_CANVAS_READ_ACTIONS = new Set([
+  "get",
+  "get_node",
+  "get_code",
+  "get_directions",
+  "changes",
+]);
+
+/**
+ * Separate hourly rate-limit buckets for `/api/agent/canvas`:
+ * - `read` (900/hr): lightweight reads (`get_canvas`, `get_node`, `get_code`, `get_directions`, `get_canvas_changes`)
+ * - `write` (360/hr): mutations (`write_canvas`, `patch_node`, `insert_node`, `delete_node`, `move_node`, `present_visual_options`, etc.)
+ * Both remain strictly below `/api/mcp`'s 1200/hr outer limit so `consumeInProcessRateLimitCoverage`
+ * never skips them (preserving per-call enforcement even on batched JSON-RPC requests).
+ */
+export const AGENT_CANVAS_RATE_LIMITS = {
+  read: {
+    namespace: "agent-canvas-read",
+    limit: 900,
+    windowMs: HOUR_MS,
+  },
+  write: {
+    namespace: "agent-canvas-write",
+    limit: 360,
+    windowMs: HOUR_MS,
+  },
+} as const;
+
+export function agentCanvasRateLimitForAction(action: unknown) {
+  return typeof action === "string" && AGENT_CANVAS_READ_ACTIONS.has(action)
+    ? AGENT_CANVAS_RATE_LIMITS.read
+    : AGENT_CANVAS_RATE_LIMITS.write;
+}
 
 function positiveIntFromEnv(name: string, fallback: number): number {
   const value = Number(process.env[name]);

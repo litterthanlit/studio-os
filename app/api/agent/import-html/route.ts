@@ -130,10 +130,17 @@ export async function POST(req: NextRequest) {
     }
     // Never a slice of the HTML or of the converter's output: only the error's own class of failure.
     const conflict = isConvexErrorCode(error, "CANVAS_REVISION_CONFLICT");
-    logSafe("[import-html] failed", { ms: Date.now() - started, conflict });
+    const tooLarge = !conflict && isConvexErrorCode(error, "CANVAS_TOO_LARGE");
+    logSafe("[import-html] failed", { ms: Date.now() - started, conflict, tooLarge });
     return NextResponse.json(
-      { error: conflict ? "The canvas changed during the write; try again" : "The import could not run" },
-      { status: conflict ? 409 : 500 },
+      {
+        error: conflict
+          ? "The canvas changed during the write; try again"
+          : tooLarge
+            ? "Canvas exceeds the 950 KiB storage limit; remove or trim artboards before importing"
+            : "The import could not run",
+      },
+      { status: conflict ? 409 : tooLarge ? 413 : 500 },
     );
   } finally {
     inFlight.delete(slot);

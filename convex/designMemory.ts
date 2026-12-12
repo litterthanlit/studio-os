@@ -24,6 +24,10 @@ type Access = { project: Doc<"projects">; ownerId: Id<"users">; callerIsProjectO
 type Handler<Ctx, Args> = (ctx: Ctx, access: Access, args: Args) => Promise<any>;
 
 const MAX_PAYLOAD_BYTES = 256 * 1024;
+const MAX_TASTE_LAYERS = 20;
+const MAX_TOKEN_SETS = 50;
+const MAX_PROJECT_PREFERENCES = 200;
+const MAX_OWNER_PREFERENCES = 500;
 const utf8Encoder = new TextEncoder();
 
 function payloadByteSize(value: unknown): number {
@@ -100,7 +104,7 @@ export async function listTasteLayers(ctx: AnyCtx, projectId: Id<"projects">) {
   return await ctx.db
     .query("tasteLayers")
     .withIndex("by_project_kind", (q: any) => q.eq("projectId", projectId))
-    .collect();
+    .take(MAX_TASTE_LAYERS);
 }
 
 export async function upsertTasteLayer(
@@ -148,7 +152,7 @@ export async function listTokenSets(ctx: AnyCtx, projectId: Id<"projects">) {
   return await ctx.db
     .query("tokenSets")
     .withIndex("by_project", (q: any) => q.eq("projectId", projectId))
-    .collect();
+    .take(MAX_TOKEN_SETS);
 }
 
 export async function upsertTokenSet(
@@ -249,12 +253,14 @@ const snapshot = queryTrio({}, async (ctx, access) => {
     ctx.db
       .query("preferences")
       .withIndex("by_project_status", (q: any) => q.eq("projectId", projectId).eq("status", "accepted"))
-      .collect(),
+      .order("desc")
+      .take(MAX_PROJECT_PREFERENCES),
     callerIsProjectOwner
       ? ctx.db
           .query("preferences")
           .withIndex("by_owner", (q: any) => q.eq("ownerId", access.ownerId))
-          .collect()
+          .order("desc")
+          .take(MAX_OWNER_PREFERENCES)
       : Promise.resolve([]),
   ]);
   const visibleAccepted = !callerIsProjectOwner
@@ -494,18 +500,23 @@ const listPreferencesTrio = queryTrio(
   async (ctx, access, args: any) => {
     const callerIsProjectOwner = access.callerIsProjectOwner === true;
     const statuses = args.status ? [args.status] : ["proposed", "accepted", "rejected"];
-    const rows = [];
-    for (const status of statuses) {
-      rows.push(
-        ...(await ctx.db
+    const statusBatches = await Promise.all(
+      statuses.map((status) =>
+        ctx.db
           .query("preferences")
           .withIndex("by_project_status", (q: any) => q.eq("projectId", access.project._id).eq("status", status))
-          .collect()),
-      );
-    }
+          .order("desc")
+          .take(MAX_PROJECT_PREFERENCES),
+      ),
+    );
+    const rows = statusBatches.flat();
     if (callerIsProjectOwner && (args.includeUserScope || args.includeOwnerEvidence)) {
       const levels = args.includeOwnerEvidence ? ["user", "project"] : ["user"];
-      const owned = await ctx.db.query("preferences").withIndex("by_owner", (q: any) => q.eq("ownerId", access.ownerId)).collect();
+      const owned = await ctx.db
+        .query("preferences")
+        .withIndex("by_owner", (q: any) => q.eq("ownerId", access.ownerId))
+        .order("desc")
+        .take(MAX_OWNER_PREFERENCES);
       rows.push(
         ...owned.filter(
           (row: any) => row.projectId !== access.project._id && levels.includes(row.scope?.level) && statuses.includes(row.status),
@@ -541,7 +552,8 @@ const proposePreferenceTrio = mutationTrio(
     const open = await ctx.db
       .query("preferences")
       .withIndex("by_project_status", (q: any) => q.eq("projectId", access.project._id).eq("status", "proposed"))
-      .collect();
+      .order("desc")
+      .take(MAX_PROJECT_PREFERENCES);
     const key = JSON.stringify([args.dimension, args.scope.level, args.scope.targetId ?? null, args.value]);
     const match = open.find(
       (row: any) => JSON.stringify([row.dimension, row.scope.level, row.scope.targetId ?? null, row.value]) === key,

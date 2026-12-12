@@ -88,6 +88,13 @@ const TABLE_INDEX_FIELDS: Record<string, Record<string, string[]>> = {
   embedSessionScopes: {
     by_expires_at: ["expiresAt"],
   },
+  inspirationImages: {
+    by_status_score: ["curationStatus", "scoreOverall"],
+  },
+  evalLabels: {
+    by_pair: ["pairId"],
+    by_labeler_pair: ["labelerId", "pairId"],
+  },
 };
 
 function valueRank(v: unknown): number {
@@ -121,6 +128,16 @@ export type ScheduledJob = {
   args: Record<string, unknown>;
 };
 
+export type QueryLogEntry = {
+  table: string;
+  index: string | null;
+  constraints: Constraint[];
+  filterCount: number;
+  direction: "asc" | "desc";
+  op: "collect" | "take" | "first" | "unique";
+  limit?: number;
+};
+
 export class FakeConvex {
   private tables = new Map<string, Map<string, Doc>>();
   private counter = 0;
@@ -130,6 +147,13 @@ export class FakeConvex {
   storage = new Map<string, { contentType: string; size: number; url: string }>();
   scheduled: ScheduledJob[] = [];
   autoFlushScheduled = true;
+  queryLog: QueryLogEntry[] = [];
+  dbGetCount = 0;
+
+  resetTelemetry() {
+    this.queryLog = [];
+    this.dbGetCount = 0;
+  }
 
   now() {
     return ++this.clock;
@@ -211,7 +235,10 @@ export class FakeConvex {
   ctx(): any {
     const self = this;
     const db = {
-      get: async (id: string) => self.find(id)?.doc ?? null,
+      get: async (id: string) => {
+        self.dbGetCount += 1;
+        return self.find(id)?.doc ?? null;
+      },
       insert: async (table: string, doc: Record<string, unknown>) => self.insertRaw(table, strip(doc)),
       patch: async (id: string, patch: Record<string, unknown>) => {
         const found = self.find(id);
@@ -294,10 +321,49 @@ export class FakeConvex {
         direction = dir;
         return builder;
       },
-      collect: async () => run(),
-      take: async (n: number) => run().slice(0, n),
-      first: async () => run()[0] ?? null,
+      collect: async () => {
+        this.queryLog.push({
+          table,
+          index: indexName,
+          constraints: [...constraints],
+          filterCount: predicates.length,
+          direction,
+          op: "collect",
+        });
+        return run();
+      },
+      take: async (n: number) => {
+        this.queryLog.push({
+          table,
+          index: indexName,
+          constraints: [...constraints],
+          filterCount: predicates.length,
+          direction,
+          op: "take",
+          limit: n,
+        });
+        return run().slice(0, n);
+      },
+      first: async () => {
+        this.queryLog.push({
+          table,
+          index: indexName,
+          constraints: [...constraints],
+          filterCount: predicates.length,
+          direction,
+          op: "first",
+        });
+        return run()[0] ?? null;
+      },
       unique: async () => {
+        this.queryLog.push({
+          table,
+          index: indexName,
+          constraints: [...constraints],
+          filterCount: predicates.length,
+          direction,
+          op: "unique",
+        });
         const docs = run();
         if (docs.length > 1) throw new Error(`unique: ${docs.length} rows in ${table}`);
         return docs[0] ?? null;

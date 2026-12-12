@@ -157,24 +157,6 @@ function pickMostRecentlyUpdatedProject(
   return best;
 }
 
-async function fetchOpenCanvasProjectsBestEffort(
-  context: StudioOsMcpContext,
-): Promise<OpenCanvasProjectSummary[] | undefined> {
-  try {
-    const projectsResponse = await callStudioApi<JsonRecord>(
-      context,
-      "/api/agent/projects",
-      {},
-    );
-    if (!Array.isArray(projectsResponse.projects)) {
-      return undefined;
-    }
-    return normalizeOpenCanvasProjects(projectsResponse.projects);
-  } catch {
-    return undefined;
-  }
-}
-
 export function registerStudioOsMcpTools(
   server: McpServer,
   resolveContext: (extra: McpToolExtra) => StudioOsMcpContext,
@@ -267,11 +249,13 @@ export function registerStudioOsMcpTools(
     },
     async (args, extra) =>
       withContext(extra, async (context) => {
+        const includeState = args.includeState === true;
         const result = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
           action: "get",
           projectId: resolveProjectId(context, args.projectId),
+          includeState,
         });
-        if (args.includeState) return result;
+        if (includeState) return result;
         const { canvasState: _canvasState, ...rest } = result;
         return rest;
       }),
@@ -326,12 +310,13 @@ export function registerStudioOsMcpTools(
     "get_screen_design",
     {
       description:
-        "Get a screen artboard as DesignNode JSON, rendered HTML, or React + Tailwind TSX. Set nodeIds true to get data-node-id on every element, so changes from get_canvas_changes can be matched to this code. The result carries the revision to pass as sinceRevision.",
+        "Get a screen artboard as DesignNode JSON, rendered HTML, or React + Tailwind TSX. Set nodeIds true to get data-node-id on every element, so changes from get_canvas_changes can be matched to this code. The result carries the revision to pass as sinceRevision. Omits full canvas summary unless includeSummary is true.",
       inputSchema: {
         projectId: z.string().optional(),
         artboardId: z.string(),
         format: z.enum(["designnode", "html", "tsx"]).optional(),
         nodeIds: z.boolean().optional(),
+        includeSummary: z.boolean().optional(),
       },
     },
     async (args, extra) =>
@@ -998,7 +983,7 @@ export function registerStudioOsMcpTools(
     "submit_design",
     {
       description:
-        "Validate, sanitize, optionally resolve photo: media intents, and persist an agent-authored IR v7 DesignNode tree onto the canvas (creates a new artboard or replaces an existing artboardId). Returns { projectId, artboardId, revision, warnings, rebased, persisted, tasteCheck?, summary }.",
+        "Validate, sanitize, optionally resolve photo: media intents, and persist an agent-authored IR v7 DesignNode tree onto the canvas (creates a new artboard or replaces an existing artboardId). Returns { projectId, artboardId, revision, warnings, rebased, persisted, tasteCheck?, canvasUrl, summary } (compact artboard summary by default; pass includeSummary: true for full canvas summary).",
       inputSchema: {
         projectId: z.string().optional(),
         name: z.string().optional(),
@@ -1012,6 +997,7 @@ export function registerStudioOsMcpTools(
         siteId: z.string().optional(),
         screenRole: z.string().optional(),
         screenPurpose: z.string().optional(),
+        includeSummary: z.boolean().optional(),
       },
       _meta: STUDIO_CANVAS_UI_META,
     },
@@ -1500,8 +1486,6 @@ export function registerStudioOsMcpTools(
           if (rawProjects && Array.isArray(rawProjects.projects)) {
             collectLinkedRepos(rawProjects.projects);
             projects = normalizeOpenCanvasProjects(rawProjects.projects);
-          } else {
-            projects = await fetchOpenCanvasProjectsBestEffort(context);
           }
         }
 

@@ -567,6 +567,25 @@ async function main() {
     );
     assert.equal(posted.length, 1);
     assert.equal(posted[0]?.origin, "https://app.cursor.sh");
+
+    const saved = {
+      type: "studio-os:option-picked",
+      directionId: "checkout",
+      pickedOptionMessageId: "round-1",
+      optionId: "B",
+      revision: 3,
+      label: "B",
+      title: "Checkout",
+    } as const;
+    assert.equal(postToEmbedHost(saved, "*"), false);
+    assert.equal(postToEmbedHost(saved), false);
+    assert.equal(postToEmbedHost(saved, "https://evil.example"), false);
+    assert.equal(posted.length, 1, "never send a decision to an unknown parent");
+    assert.equal(postToEmbedHost(saved, "https://app.cursor.sh"), true);
+    assert.deepEqual(posted[1], { msg: saved, origin: "https://app.cursor.sh" });
+    Object.defineProperty(happyWindow, "parent", { value: happyWindow, configurable: true });
+    assert.equal(postToEmbedHost(saved, "https://app.cursor.sh"), false);
+    assert.equal(posted.length, 2, "no host available");
   });
 
   await check("7. EmbedCanvasShell renders under plain ConvexProvider when NEXT_PUBLIC_CONVEX_URL is unset", async () => {

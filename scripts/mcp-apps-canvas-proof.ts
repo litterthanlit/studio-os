@@ -8,8 +8,9 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Window } from "happy-dom";
-import { applyCanvasAgentOperations } from "../lib/agent/canvas-agent-ops";
+import { applyCanvasAgentOperations, getSavedBrainstormPick } from "../lib/agent/canvas-agent-ops";
 import {
+  buildOpenCanvasResult,
   buildPresentVisualOptionsMcpResult,
   studioCanvasResourceMeta,
 } from "../lib/agent/mcp-app-tools";
@@ -23,6 +24,7 @@ import {
 } from "../lib/mcp-apps/studio-canvas-app-html";
 import { createEmptyCanvas, type ArtboardItem } from "../lib/canvas/unified-canvas-state";
 import type { DesignNode } from "../lib/canvas/design-node";
+import { OptionPicker } from "../packages/mcp-app-canvas/src/option-picks";
 import { normalizeToolPayload } from "../packages/mcp-app-canvas/src/types";
 
 type JsonRpcResponse = {
@@ -414,6 +416,7 @@ async function testMockServerCompatAndToolDispatch() {
             directionId: pvoRes.directionId,
             status: pvoRes.status,
             optionItems: pvoRes.optionItems,
+            optionMessageId: pvoRes.optionMessageId,
             canvasUrl: `https://studio-os.io/canvas?project=studio-flagship&direction=${pvoRes.directionId}`,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -430,6 +433,7 @@ async function testMockServerCompatAndToolDispatch() {
             ok: true,
             projectId: "proj-canvas-1",
             revision: 13,
+            savedPick: getSavedBrainstormPick(state, ops),
             appliedCount: applied.applied.length,
             applied: applied.applied,
             persisted: true,
@@ -503,6 +507,10 @@ async function testMockServerCompatAndToolDispatch() {
   assert.equal(normalized.selection.nodeId, "hero-title");
   assert.equal(normalized.activeDirectionId, directionId);
   assert.equal(normalized.options.length, 2);
+  const round = pvo.presentVisualOptionsResult!.optionMessageId;
+  assert.ok(round);
+  assert.equal(normalized.options[0]?.optionMessageId, round);
+  assert.equal((openRes.structuredContent.activeBrainstorm as { optionMessageId: string }).optionMessageId, round);
   assert.ok(normalized.items.some((i) => i.id === "ab-hero" && i.pageTree?.id === "root-hero"));
 
   // 2. Test `app_create_embed_ticket`
@@ -555,19 +563,29 @@ async function testMockServerCompatAndToolDispatch() {
   );
   assert.equal(forbiddenDispatchRes.status, 403, "non-allowlisted route must stay forbidden");
 
-  // 3. Test `app_pick_brainstorm_option`
-  const pickRes = (await handlers.get("app_pick_brainstorm_option")!(
-    {
-      directionId,
-      optionId: "opt-split",
+  // 3. Exercise the fallback picker through the actual app tool and JSON-text response.
+  const picker = new OptionPicker();
+  picker.open(normalized.projectId, normalized.revision);
+  const notices: string[] = [];
+  const confirmed = await picker.save({
+    getHostCapabilities: () => ({ serverTools: {}, message: {} }),
+    callServerTool: async ({ name, arguments: args }) =>
+      await handlers.get(name)!(args ?? {}, {}) as { content: Array<{ type: "text"; text: string }> },
+    sendMessage: async (message) => {
+      notices.push(JSON.stringify(message.content));
+      return {};
     },
-    {},
-  )) as { isError?: boolean };
-  assert.notEqual(pickRes.isError, true);
+  }, normalized.options[0]!);
+  assert.equal(confirmed?.revision, 13);
+  assert.equal(confirmed?.pickedOptionMessageId, round);
+  assert.equal(notices.length, 1);
   const pickedDir = state.agentDirections?.find((d) => d.id === directionId);
   assert.equal(pickedDir?.status, "picked");
   assert.equal(pickedDir?.pickedOptionId, "opt-split");
-  assert.ok(pickedDir?.pickedOptionMessageId, "pickedOptionMessageId resolved automatically");
+  assert.equal(pickedDir?.pickedOptionMessageId, round);
+  const pickWrite = calls.find(({ body }) => body.action === "write");
+  assert.equal(pickWrite?.body.expectedRevision, normalized.revision);
+  assert.equal((pickWrite?.body.operations as Array<{ pickedOptionMessageId: string }>)[0]?.pickedOptionMessageId, round);
 
   // 3. Test `app_add_canvas_annotation` (comment + quantized sketch + raw-points sketch)
   const commentRes = (await handlers.get("app_add_canvas_annotation")!(
@@ -715,9 +733,11 @@ async function testMockServerCompatAndToolDispatch() {
     structuredContent: {
       directionId: string;
       status: string;
+      optionMessageId: string;
       optionItems: Array<{ optionId: string; itemId: string; kind: string }>;
       activeBrainstorm: {
         id: string;
+        optionMessageId: string;
         prompt: string | null;
         status: string;
         options: Array<{
@@ -739,6 +759,7 @@ async function testMockServerCompatAndToolDispatch() {
     ok?: boolean;
     directionId?: string;
     status?: string;
+    optionMessageId?: string;
     optionItems?: Array<{ itemId: string; optionId: string }>;
     canvasUrl?: string;
   };
@@ -750,6 +771,9 @@ async function testMockServerCompatAndToolDispatch() {
   // structuredContent carries activeBrainstorm + renderable items matched to artifactItemId
   const sc = pvoToolRes.structuredContent;
   assert.equal(sc.activeBrainstorm.id, parsedText.directionId);
+  assert.ok(parsedText.optionMessageId);
+  assert.equal(sc.optionMessageId, parsedText.optionMessageId);
+  assert.equal(sc.activeBrainstorm.optionMessageId, parsedText.optionMessageId);
   assert.equal(sc.activeBrainstorm.prompt, "Compare hero directions with renderable previews");
   assert.equal(sc.activeBrainstorm.options.length, 2);
   assert.equal(sc.items.length, 2);
@@ -800,6 +824,7 @@ async function testMockServerCompatAndToolDispatch() {
   assert.ok(normArtboard.previewHtml?.includes("Craft interfaces at canvas speed"));
   assert.equal(normArtboard.pageTree?.id, "opt-root-editorial");
   assert.equal(normArtboard.option?.id, "opt-editorial");
+  assert.equal(normArtboard.option?.optionMessageId, sc.optionMessageId);
   assert.equal(normArtboard.option?.summary, "Crisp typographic hero built with DesignNode IR.");
   assert.equal(normArtboard.option?.tradeoffs, "Lower visual density above the fold.");
 
@@ -809,6 +834,7 @@ async function testMockServerCompatAndToolDispatch() {
   assert.ok(normCode.previewHtml?.includes("Interactive Split Preview"));
   assert.ok(normCode.codeContent?.includes("Interactive Split Preview"));
   assert.equal(normCode.option?.id, "opt-interactive-html");
+  assert.equal(normCode.option?.optionMessageId, sc.optionMessageId);
   assert.equal(
     normCode.option?.summary,
     "Live HTML/CSS preview with interactive split surface.",
@@ -1019,6 +1045,101 @@ async function testOpenCanvasZeroArgDiscoveryAndEmptyProjects() {
   }
 
   console.log("  ✓ Zero-arg open_canvas discovery, real project names, empty-projects fallback, and payload normalization verified");
+}
+
+async function testSavedOptionPicks() {
+  const projectId = "studio-flagship";
+  const directionId = "billing";
+  const messages = ["old", "new"].map((id) => ({
+    id, options: [{ id: "B", label: "B", title: id, artifactItemId: id }],
+  }));
+  function open(pickedOptionMessageId?: string) {
+    return normalizeToolPayload(buildOpenCanvasResult({
+      resolvedProjectId: projectId,
+      apiBase: "https://studio-os.io",
+      canvasResponse: {
+        revision: 0,
+        canvasState: {
+          agentDirections: [{
+            id: directionId, status: "picked", kind: "brainstorm", messages,
+            pickedOptionId: "B", pickedOptionMessageId,
+          }],
+        },
+      },
+    }));
+  }
+  const payload = open("old");
+  assert.equal(payload.revision, 0);
+  assert.deepEqual(payload.options.map((o) => [o.optionMessageId, o.isPicked, o.isDimmed]), [
+    ["old", true, false], ["new", false, false],
+  ]);
+  assert.equal(new Set(payload.items.map((it) => it.id)).size, 2);
+  for (const round of [undefined, "invalid"]) {
+    assert.equal(open(round).options.some((o) => o.isPicked), false);
+  }
+
+  const option = payload.options[1]!;
+  const savedPick = { directionId, optionId: "B", pickedOptionMessageId: "new" };
+  const ack = { ok: true, persisted: true, projectId, revision: 8, savedPick };
+  const toolResult = (overrides = {}) => ({
+    content: [{ type: "text" as const, text: JSON.stringify({ ...ack, ...overrides }) }],
+  });
+  const notifications: string[] = [];
+  const picker = new OptionPicker();
+  picker.open(projectId, 7);
+  type Host = NonNullable<Parameters<OptionPicker["save"]>[0]>;
+  const host: Host = {
+    getHostCapabilities: () => ({ serverTools: {}, message: {} }),
+    callServerTool: async (req) => {
+      assert.equal(req.name, "app_pick_brainstorm_option");
+      assert.deepEqual(req.arguments, { projectId, ...savedPick, expectedRevision: 7 });
+      return toolResult();
+    },
+    sendMessage: async (msg) => {
+      notifications.push(JSON.stringify(msg.content));
+      return {};
+    },
+  };
+  assert.equal(await picker.save(null, option), null);
+  assert.equal(await picker.save({ ...host, getHostCapabilities: () => ({ message: {} }) }, option), null);
+  assert.equal(await picker.save({ ...host, callServerTool: async () => { throw Error("offline"); } }, option), null);
+  for (const result of [
+    { ...toolResult(), isError: true },
+    { content: [{ type: "text" as const, text: "not JSON" }] },
+    toolResult({ ok: false }), toolResult({ errors: ["conflict"] }), toolResult({ persisted: false }),
+    toolResult({ projectId: "another" }), toolResult({ revision: undefined }), toolResult({ revision: 6 }),
+    toolResult({ savedPick: null }), toolResult({ savedPick: { ...savedPick, pickedOptionMessageId: "old" } }),
+    toolResult({ savedPick: { ...savedPick, optionId: "A" } }),
+    toolResult({ savedPick: { ...savedPick, directionId: "another" } }),
+  ]) {
+    assert.equal(await picker.save({ ...host, callServerTool: async () => result }, option), null);
+  }
+  const late = picker.save(host, option);
+  picker.open("another", 0);
+  assert.equal(await late, undefined);
+  picker.open(projectId, 7);
+  const superseded = picker.save(host, option);
+  const current = picker.save(host, option);
+  assert.equal(notifications.length, 0, "no optimistic host notification");
+  assert.equal(await superseded, undefined);
+  assert.equal((await current)?.revision, 8);
+  assert.equal(notifications.length, 1);
+  assert.match(notifications[0]!, /option B, round new, project studio-flagship, revision 8/);
+  const retry = { ...host, callServerTool: async () => toolResult({ persisted: false, unchanged: true }) };
+  assert.equal((await picker.save(retry, option))?.revision, 8);
+  picker.confirm(host, { ...savedPick, revision: 8 });
+  picker.confirm(host, { ...savedPick, revision: 7 });
+  assert.equal(notifications.length, 1, "idempotent retry, duplicate bridge and stale saves stay quiet");
+  const annotated = new OptionPicker();
+  annotated.open(projectId, 6);
+  annotated.noteAnnotation(toolResult({ revision: 7 }));
+  annotated.noteAnnotation(toolResult({ revision: 10 })); // Gap cannot silently skip another write.
+  assert.equal((await annotated.save({ ...host, sendMessage: async () => ({}) }, option))?.revision, 8);
+  const fresh = new OptionPicker();
+  fresh.open(projectId, 0);
+  assert.equal((await fresh.save(retry, option))?.revision, 8);
+  assert.equal(notifications.length, 2, "a confirmed retry after a lost response still notifies");
+  console.log("  ✓ Round-specific picks, stale replies, failure handling and confirmed retry notifications verified");
 }
 
 async function testCanvasStageLiveFrameHandshakeAndFallback() {
@@ -1259,8 +1380,18 @@ async function testCanvasStageLiveFrameHandshakeAndFallback() {
       { activeItemId: null, selectedNodeId: null },
     ]);
 
-    // Brainstorm pick posted from live iframe reaches host callback
+    // Only confirmed picks posted by the trusted frame reach the host.
     await act(async () => {
+      for (const fields of [{}, { revision: 1 }, { pickedOptionMessageId: "m" }, { pickedOptionMessageId: "m", revision: -1 }]) {
+        happyWindow.dispatchEvent(
+          new happyWindow.MessageEvent("message", {
+            origin: "https://studio-os.io",
+            source: mockFrameWindow as unknown as typeof happyWindow,
+            data: { type: "studio-os:option-picked", directionId: "dir-1", optionId: "opt-a", ...fields },
+          }),
+        );
+      }
+      assert.equal(pickedEvents.length, 0);
       happyWindow.dispatchEvent(
         new happyWindow.MessageEvent("message", {
           origin: "https://studio-os.io",
@@ -1268,6 +1399,8 @@ async function testCanvasStageLiveFrameHandshakeAndFallback() {
           data: {
             type: "studio-os:option-picked",
             directionId: "dir-1",
+            pickedOptionMessageId: "m",
+            revision: 0,
             optionId: "opt-a",
             label: "Option A",
             title: "Editorial",
@@ -1276,7 +1409,7 @@ async function testCanvasStageLiveFrameHandshakeAndFallback() {
       );
     });
     assert.deepEqual(pickedEvents, [
-      { directionId: "dir-1", optionId: "opt-a", label: "Option A", title: "Editorial" },
+      { directionId: "dir-1", pickedOptionMessageId: "m", revision: 0, optionId: "opt-a", label: "Option A", title: "Editorial" },
     ]);
 
     // 2. Auth-error fallback path: rejected ticket emits embed-error and immediately falls back
@@ -1384,6 +1517,7 @@ async function main() {
   await testStreamableHttpResourcesAndToolMetadata();
   await testMockServerCompatAndToolDispatch();
   await testOpenCanvasZeroArgDiscoveryAndEmptyProjects();
+  await testSavedOptionPicks();
   await testCanvasStageLiveFrameHandshakeAndFallback();
   console.log("mcp-apps-canvas proof passed");
 }

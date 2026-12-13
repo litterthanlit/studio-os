@@ -92,6 +92,9 @@ import {
   setProjectReferences,
 } from "../lib/project-store";
 import type { DesignNode } from "../lib/canvas/design-node";
+import type { SavedEmbedOptionPick } from "../lib/embed/embed-bridge";
+import { EmbedLocalOptionPickContext } from "../lib/embed/embed-bridge-context";
+import { BrainstormOptionBadge } from "../app/canvas-v1/components/BrainstormOptionBadge";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -1369,6 +1372,154 @@ function testQuotaExceededDoesNotTouchSyncMetaAndSkipsRedundantRefWrites() {
   }
 }
 
+// Use a real badge and CanvasProvider with the virtual clock and mock server below.
+async function testEmbedSaveAcknowledgment(
+  advance: (ms: number) => Promise<void>,
+  outcome: "retry" | "stale" | "forbidden" | "unmount" | "exhausted",
+) {
+  const projectId = "embed-save-" + outcome;
+  const now = new Date().toISOString();
+  const state = createEmptyCanvas();
+  state.items = [makeNote("n1", 0, 0, "before")];
+  state.agentDirections = [{
+    id: "d", kind: "brainstorm", status: "options_ready", prompt: "Choose",
+    createdAt: now, updatedAt: now,
+    messages: ["old", "new"].map((id) => ({
+      id, role: "agent", text: "Choose", createdAt: now,
+      options: [{ id: "B", label: "B", title: id, summary: "Test", artifactItemId: id }],
+    })),
+  }];
+  const doc = makeRemoteDoc(1, Date.now(), state);
+  const notices: SavedEmbedOptionPick[] = [];
+  const writes: Array<{
+    state: string;
+    revision: number;
+    resolve: (result: { revision: number; unchanged?: boolean }) => void;
+    reject: (error: Error) => void;
+  }> = [];
+  const client = {
+    watchQuery(query: FunctionReference<"query">) {
+      const name = getFunctionName(query);
+      return {
+        onUpdate: () => () => {},
+        localQueryResult: () => {
+          if (name === "users:current") return { _id: "user" };
+          if (name === "projects:getBySlug") return { _id: "project", slug: projectId };
+          if (name === "projects:loadCanvas") return doc;
+          return null;
+        },
+        localQueryLogs: () => undefined,
+      };
+    },
+    async mutation(ref: FunctionReference<"mutation">, args: { expectedRevision: number; state: string }) {
+      if (getFunctionName(ref) !== "projects:saveCanvas") return null;
+      return new Promise((resolve, reject) => writes.push({
+        state: args.state, revision: args.expectedRevision, resolve, reject,
+      }));
+    },
+  } as unknown as ConvexReactClient;
+
+  let editNote!: () => void;
+  function Probe() {
+    const { state, dispatch, queueEmbedPick } = useCanvas();
+    editNote = () => dispatch({ type: "UPDATE_ITEM", itemId: "n1", changes: { text: "concurrent edit" } });
+    const dir = state.agentDirections?.[0];
+    if (!dir || !queueEmbedPick) return null;
+    return React.createElement(
+      EmbedLocalOptionPickContext.Provider,
+      { value: (pick) => queueEmbedPick(pick, (saved) => notices.push(saved)) },
+      dir.messages?.filter((msg) => msg.options?.length).map((msg) => React.createElement(
+        BrainstormOptionBadge,
+        {
+          key: msg.id, direction: dir, itemId: msg.id, option: msg.options![0]!,
+          optionMessageId: msg.id, isPicked: dir.pickedOptionMessageId === msg.id,
+        },
+      )),
+    );
+  }
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const click = async (round: number) => {
+    await act(async () => container.querySelectorAll("button")[round]!.click());
+  };
+  try {
+    await act(async () => {
+      root.render(React.createElement(
+        ConvexProvider,
+        { client },
+        React.createElement(
+          CanvasProvider as React.FC<{ projectId: string; children?: React.ReactNode }>,
+          { projectId },
+          React.createElement(Probe),
+        ),
+      ));
+    });
+    await click(0);
+    await advance(600);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0]!.revision, 1);
+    assert.equal(notices.length, 0, "dispatch alone cannot announce a pick");
+    if (outcome === "forbidden" || outcome === "exhausted") {
+      if (outcome === "forbidden") {
+        await act(async () => writes[0]!.reject(new ConvexError({ code: "FORBIDDEN" })));
+      } else {
+        for (let attempt = 0; attempt <= CANVAS_SAVE_MAX_RETRIES; attempt++) {
+          await act(async () => writes[attempt]!.reject(new Error("offline")));
+          await advance(CANVAS_SAVE_RETRY_MAX_MS + 1);
+        }
+      }
+      const button = container.querySelector("button")!;
+      assert.match(button.textContent ?? "", /Save failed.*agent not notified.*retry/);
+      assert.equal(button.getAttribute("aria-pressed"), "false");
+      assert.equal(notices.length, 0);
+      await act(async () => editNote());
+      const beforeRetry = writes.length;
+      await click(0);
+      assert.equal(writes.length, beforeRetry + 1);
+      const retry = writes[beforeRetry]!;
+      assert.match(retry.state, /concurrent edit/, "retry keeps unrelated edits");
+      assert.equal(notices.length, 0);
+      await act(async () => retry.resolve({ revision: 2 }));
+      assert.equal(notices.length, 1, "manual retry sends the saved pick once");
+      assert.equal(button.textContent, "Picked");
+      return;
+    }
+    if (outcome !== "retry") {
+      if (outcome === "unmount") await act(async () => root.render(null));
+      await act(async () => writes[0]!.resolve({ revision: outcome === "stale" ? 0 : 2 }));
+      assert.equal(notices.length, 0, outcome + " must be silent");
+      return;
+    }
+    await click(1);
+    await click(0);
+    await act(async () => writes[0]!.resolve({ revision: 2 }));
+    assert.equal(notices.length, 0, "first old B was superseded even though the round matches again");
+    await advance(600);
+    assert.equal(writes[1]!.revision, 2);
+    await act(async () => writes[1]!.reject(new Error("Failed to fetch")));
+    assert.equal(notices.length, 0, "a failed write must be silent");
+    await advance(CANVAS_SAVE_RETRY_BASE_MS + 1);
+    assert.equal(writes[2]!.revision, 2);
+    await act(async () => writes[2]!.resolve({ revision: 3, unchanged: true }));
+    assert.deepEqual(notices, [{
+      directionId: "d", pickedOptionMessageId: "old", optionId: "B",
+      revision: 3, label: "B", title: "old",
+    }], "confirmed retry posts the correct round once");
+    await click(0);
+    await advance(CONVEX_SAVE_DEBOUNCE_MS + 1);
+    assert.equal(writes.length, 3, "repeated pick is a no-op");
+    await click(1);
+    await advance(600);
+    await act(async () => writes[3]!.reject(new ConvexError({ code: "CANVAS_REVISION_CONFLICT" })));
+    await advance(CONVEX_SAVE_DEBOUNCE_MS + 1);
+    assert.equal(notices.length, 1, "conflict cannot trigger an announcement");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+}
+
 async function testFullCacheAfterConvexSaveDoesNotOverwriteOnReload() {
   // End-to-end React mount repro for Codex P1 #1 on PR #144:
   // Scenario A (clean cache -> quota fail -> Convex save rev 2 -> reload):
@@ -1523,6 +1674,10 @@ async function testFullCacheAfterConvexSaveDoesNotOverwriteOnReload() {
     Object.defineProperty(happyWindow, "clearInterval", { value: fakeClearInterval, configurable: true, writable: true });
 
     process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof-canvas-sync.convex.cloud";
+
+    for (const outcome of ["retry", "stale", "forbidden", "unmount", "exhausted"] as const) {
+      await testEmbedSaveAcknowledgment(advanceVirtualTimers, outcome);
+    }
 
     const runScenario = async (projectId: string, includeDirtyDraftFirst: boolean) => {
       backingStore.clear();

@@ -1100,7 +1100,7 @@ async function testReferencesConflictsPreferencesPipelineAndTimeoutRecovery() {
   assert.ok(explicitTypeDir && explicitTypeDir.hardness === "hard", "answered conflict-typeScale emits explicit HARD directive");
   assert.ok(explicitGridDir && explicitGridDir.hardness === "hard", "answered conflict-grid emits explicit HARD directive");
 
-  // 5c. Preferences: responsive Desktop/Mobile canonical screenId, concrete variant-pick rule, single-proposal retraction.
+  // 5c. Preferences: responsive screenId, no taste inference from labels, single-proposal retraction.
   const desktopArtboard: ArtboardItem = {
     id: "art-desk",
     kind: "artboard",
@@ -1136,20 +1136,17 @@ async function testReferencesConflictsPreferencesPipelineAndTimeoutRecovery() {
     screenIdForArtboard(mobileArtboard, pairItems),
   );
 
-  const pushedProposals = proposalsFromSignal(
-    {
-      id: "sig-vp-1",
+  for (const picked of ["B", "Pushed", "Creative", "Restructured", "Alternative", "Base", "Faithful", "Safe"]) {
+    const proposals = proposalsFromSignal({
+      id: `pick-${picked}`,
       at: 1,
       kind: "variant-pick",
       screenId: "site-resp:Desktop 1440",
-      picked: "Pushed",
-      rejected: ["Base"],
-    },
-    { projectId: "proj_1" },
-  );
-  assert.equal(pushedProposals.length, 1);
-  assert.doesNotMatch(pushedProposals[0]!.rule, /Prefer the "Pushed" direction/i);
-  assert.match(pushedProposals[0]!.rule, /hierarchy|editorial|asymmetric/i);
+      picked,
+      rejected: ["A"],
+    });
+    assert.deepEqual(proposals, [], `label ${picked} alone gives no evidence of taste`);
+  }
 
   // Two distinct structural "knobs" edits on the same screen; reverting 1 retracts ONLY that 1 proposal!
   const knownPrefs: KnownPreference[] = [];
@@ -1199,6 +1196,9 @@ async function testReferencesConflictsPreferencesPipelineAndTimeoutRecovery() {
     edits: [editPadding, editRadius],
   });
   assert.equal(knownPrefs.length, 2, "two distinct knobs proposals recorded");
+  for (const preference of knownPrefs) {
+    assert.deepEqual(preference.scope, { level: "screen", targetId: "site-resp:Desktop 1440" });
+  }
 
   // Revert radius only while keeping padding!
   await recorder.record({

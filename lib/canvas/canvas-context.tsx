@@ -44,7 +44,9 @@ import {
   saveUnifiedCanvas,
   syncLocalCanvasCache,
 } from "./unified-canvas-state";
-import { sanitizeAgentDirections } from "./agent-direction";
+import { resolvePickedBrainstormOption, sanitizeAgentDirections } from "./agent-direction";
+import { FailedEmbedPicksContext } from "@/lib/embed/embed-bridge-context";
+import type { EmbedOptionPick, SavedEmbedOptionPick } from "@/lib/embed/embed-bridge";
 import { sanitizeDesignVariableStore } from "./design-variables";
 import { hydrateSampleProjectCanvas } from "./sample-project";
 import { hydrateStarterCanvas } from "./starter-canvas";
@@ -106,7 +108,27 @@ export type AgentPresenceSelection = {
 
 const DESIGNER_SELECTION_DEBOUNCE_MS = 250;
 
+type PendingEmbedPick = {
+  pick: EmbedOptionPick;
+  confirmationId: string;
+  onSaved: (saved: SavedEmbedOptionPick) => void;
+};
+
+// Match both the round and this click's user message. A previous in-flight B must
+// never acknowledge a later B, even when the builder switches B → A → B.
+function confirmedOption(state: UnifiedCanvasState, { pick, confirmationId }: PendingEmbedPick) {
+  const dir = state.agentDirections?.find((d) => d.id === pick.directionId);
+  if (
+    dir?.status !== "picked" ||
+    dir.pickedOptionId !== pick.optionId ||
+    dir.pickedOptionMessageId !== pick.pickedOptionMessageId ||
+    !dir.messages?.some((m) => m.role === "user" && m.id === confirmationId)
+  ) return null;
+  return resolvePickedBrainstormOption(dir)?.option ?? null;
+}
+
 type CanvasContextValue = {
+  queueEmbedPick?: (pick: EmbedOptionPick, onSaved: PendingEmbedPick["onSaved"]) => string | undefined;
   state: UnifiedCanvasState;
   dispatch: React.Dispatch<CanvasAction>;
   canUndo: boolean;
@@ -541,6 +563,8 @@ export function CanvasProvider({
   const lastSavedHashRef = useRef<string | null>(null);
   const remoteRevisionRef = useRef<number | null>(null);
   const latestStateRef = useRef(reducerState);
+  const pendingEmbedPicks = useRef(new Map<string, PendingEmbedPick>());
+  const [failedPicks, setFailedPicks] = useState<EmbedOptionPick[]>([]);
   /** The state last known to be in Convex: the base of a three-way merge with a newer remote revision. */
   const lastSyncedStateRef = useRef<UnifiedCanvasState | null>(null);
   const lastCleanPersistSnapshotRef = useRef<MemoizedPersistInputs | null>(null);
@@ -595,6 +619,8 @@ export function CanvasProvider({
   }, [clearConvexRetryTimer]);
 
   useEffect(() => {
+    pendingEmbedPicks.current.clear();
+    setFailedPicks((prev) => prev.length ? [] : prev);
     convexWriteBlockedRef.current = false;
     resetConvexRetryState();
   }, [convexProjectId, convexSyncEnabled, resetConvexRetryState]);
@@ -626,6 +652,8 @@ export function CanvasProvider({
   // On mount: load persisted local state synchronously.
   useEffect(() => {
     syncSessionRef.current += 1;
+    pendingEmbedPicks.current.clear();
+    setFailedPicks((prev) => prev.length ? [] : prev);
     hasHydratedRef.current = false;
     hydratedProjectRef.current = null;
     hasInitialReconciledRef.current = false;
@@ -737,6 +765,16 @@ export function CanvasProvider({
     }
   }, [getCurrentPersistHash, isHydrated, persistSnapshot, projectId, reducerState]);
 
+  // Remote replacement, undo and superseding edits invalidate local announcements.
+  useEffect(() => {
+    for (const [id, pending] of pendingEmbedPicks.current) {
+      if (!confirmedOption(latestStateRef.current, pending)) pendingEmbedPicks.current.delete(id);
+    }
+    if (failedPicks.some((pick) => pendingEmbedPicks.current.get(pick.directionId)?.pick !== pick)) {
+      setFailedPicks(failedPicks.filter((pick) => pendingEmbedPicks.current.get(pick.directionId)?.pick === pick));
+    }
+  }, [failedPicks, reducerState.agentDirections]);
+
   const flushConvexSave = useCallback(async () => {
     if (!convexSyncEnabled || !convexProjectId) return;
     if (!hasInitialReconciledRef.current) return;
@@ -768,6 +806,27 @@ export function CanvasProvider({
     // Everything that happens while this save is on the wire is decided below, by its own
     // result: `applyNewerRemote` refuses to run while `convexSaveInFlightRef` is set.
     const sentRevision = convexRevisionRef.current;
+    const markFailedPicks = () => {
+      if (!isUnmountedRef.current && pendingEmbedPicks.current.size) {
+        setFailedPicks(Array.from(pendingEmbedPicks.current.values(), ({ pick }) => pick));
+      }
+    };
+    const settleEmbedPicks = (revision?: number) => {
+      for (const [id, pending] of pendingEmbedPicks.current) {
+        const option = confirmedOption(payload.state, pending);
+        if (!option) continue;
+        pendingEmbedPicks.current.delete(id);
+        if (!isUnmountedRef.current) {
+          setFailedPicks((prev) => prev.length ? prev.filter((p) => p !== pending.pick) : prev);
+        }
+        if (
+          revision == null || !Number.isSafeInteger(revision) ||
+          revision < Math.max(sentRevision ?? 0, remoteRevisionRef.current ?? 0) ||
+          isUnmountedRef.current || !confirmedOption(latestStateRef.current, pending)
+        ) continue;
+        pending.onSaved({ ...pending.pick, revision, label: option.label, title: option.title });
+      }
+    };
     const session = syncSessionRef.current;
     convexSaveInFlightRef.current = true;
 
@@ -933,6 +992,7 @@ export function CanvasProvider({
           persistedLocalEditSeqRef.current = 0;
         }
       }
+      settleEmbedPicks(result.revision);
       resetConvexRetryState();
       // The save landed, so nothing is waiting behind it. An undo or redo while it was on the
       // wire may have blocked saving because of this save's own echo; that block is stale now.
@@ -952,6 +1012,7 @@ export function CanvasProvider({
       const message = extractCanvasSaveErrorMessage(error);
       const code = extractCanvasSaveErrorCode(error);
       if (isCanvasRevisionConflictError(error)) {
+        settleEmbedPicks();
         // Signed-in SoT: never overwrite a newer remote revision (an agent write). Three cases:
         // 1. The newer document has been delivered: applyNewerRemote merges the unsaved local
         //    edits into it; the save effect then saves the merge on top of the new revision.
@@ -987,6 +1048,7 @@ export function CanvasProvider({
           }
         }
       } else if (isPermanentCanvasSaveError(error)) {
+        markFailedPicks();
         console.warn("[canvas] Convex save permanently blocked", { projectId, code, message });
         convexWriteBlockedRef.current = true;
         resetConvexRetryState();
@@ -1002,6 +1064,7 @@ export function CanvasProvider({
         const nextAttempt = convexRetryCountRef.current + 1;
         const retryDelayMs = computeCanvasSaveRetryDelayMs(nextAttempt);
         if (retryDelayMs == null) {
+          markFailedPicks();
           console.warn("[canvas] Convex save retry cap reached; pausing retries until next edit", {
             projectId,
             attempts: convexRetryCountRef.current,
@@ -1052,7 +1115,7 @@ export function CanvasProvider({
           convexSaveTimerRef.current = setTimeout(() => {
             convexSaveTimerRef.current = null;
             void flushConvexSave();
-          }, CONVEX_SAVE_DEBOUNCE_MS);
+          }, pendingEmbedPicks.current.size ? LOCAL_CANVAS_SAVE_DEBOUNCE_MS : CONVEX_SAVE_DEBOUNCE_MS);
         }
       }
     }
@@ -1365,7 +1428,7 @@ export function CanvasProvider({
         return;
       }
       void flushConvexSave();
-    }, CONVEX_SAVE_DEBOUNCE_MS);
+    }, pendingEmbedPicks.current.size ? LOCAL_CANVAS_SAVE_DEBOUNCE_MS : CONVEX_SAVE_DEBOUNCE_MS);
   }, [
     convexSyncEnabled,
     flushConvexSave,
@@ -1438,6 +1501,32 @@ export function CanvasProvider({
       projectId,
     ],
   );
+
+  const queueEmbedPick = useCallback((pick: EmbedOptionPick, onSaved: PendingEmbedPick["onSaved"]) => {
+    const existing = pendingEmbedPicks.current.get(pick.directionId);
+    const samePick = existing?.pick.optionId === pick.optionId &&
+      existing.pick.pickedOptionMessageId === pick.pickedOptionMessageId;
+    if (failedPicks.length && !convexSaveInFlightRef.current && !shouldPromptExternalReload(
+      appliedRemoteRevisionRef.current, remoteRevisionRef.current,
+    )) {
+      // Only a deliberate retry can lift a terminal failure. Use the latest draft,
+      // including unrelated edits made since the original attempt.
+      convexWriteBlockedRef.current = false;
+      resetConvexRetryState();
+      if (samePick) flushLocalAndConvexNow();
+    }
+    if (samePick) return existing.confirmationId;
+    const dir = latestStateRef.current.agentDirections?.find((d) => d.id === pick.directionId);
+    if (!dir) return undefined;
+    if (
+      !existing && dir.status === "picked" &&
+      dir.pickedOptionId === pick.optionId &&
+      dir.pickedOptionMessageId === pick.pickedOptionMessageId
+    ) return undefined;
+    const confirmationId = crypto.randomUUID();
+    pendingEmbedPicks.current.set(pick.directionId, { pick, confirmationId, onSaved });
+    return confirmationId;
+  }, [failedPicks, flushLocalAndConvexNow, resetConvexRetryState]);
 
   // Flush pending dirty save on unmount (HMR, navigation) so state is never lost.
   useEffect(() => {
@@ -1820,19 +1909,22 @@ export function CanvasProvider({
     () => ({
       state: canvasState,
       dispatch: dispatchGuarded,
+      queueEmbedPick,
       canUndo: canUndoState(reducerState),
       canRedo: canRedoState(reducerState),
       agentPresence,
       isHydrated,
       initialReconcileDone,
     }),
-    [agentPresence, canvasState, dispatchGuarded, initialReconcileDone, isHydrated, reducerState],
+    [agentPresence, canvasState, dispatchGuarded, initialReconcileDone, isHydrated, queueEmbedPick, reducerState],
   );
 
   return (
     <CanvasStoreProvider state={canvasState} dispatch={dispatchGuarded}>
       <CanvasContext.Provider value={contextValue}>
-        {children}
+        <FailedEmbedPicksContext.Provider value={failedPicks}>
+          {children}
+        </FailedEmbedPicksContext.Provider>
         <AgentCanvasPresence
           visible={presence.visible}
           headline={presence.headline}

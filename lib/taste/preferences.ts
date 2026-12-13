@@ -3,10 +3,9 @@
 //
 // Signals: variant picks, "similar" / "different" section regenerations, edits
 // at approve / regenerate / idle boundaries (idle is debounced), and reverts.
-// Content edits (copy, image subjects) are separated from taste edits and never
-// become preferences. Each taste signal becomes a `proposed` preference with an
-// inferred scope (node / screen / project / user); accepted ones feed the
-// learned layer of the taste compile (lib/taste/compile.ts).
+// Variant labels and content edits (copy, image subjects) carry no taste evidence.
+// Taste edits and regeneration requests can propose scoped preferences. Accepted
+// preferences feed the learned layer of the taste compile (lib/taste/compile.ts).
 
 import { sanitizeKnobPatch } from "@/lib/canvas/design-knobs";
 import { densityFromSectionPadding, type TasteEdit } from "@/lib/canvas/taste-edit-tracker";
@@ -183,7 +182,7 @@ export function draftFromEdit(edit: TasteEdit): Draft[] {
   return drafts;
 }
 
-/** Proposals for one signal (reverts produce none — they retract, see the recorder). */
+/** The recorder handles retractions separately from proposals. */
 export function proposalsFromSignal(
   signal: DesignSignal,
   context: { projectId?: string; known?: KnownPreference[] } = {},
@@ -208,14 +207,8 @@ export function proposalsFromSignal(
     case "edits":
       return signal.edits.flatMap((edit) => draftFromEdit(edit).map((draft) => scoped(draft, signal.nodeIds)));
     case "variant-pick":
-      if (signal.rejected.length === 0) return [];
-      return [scoped({
-        dimension: "variantDirection",
-        rule: variantDirectionRule(signal.picked),
-        value: signal.picked.toLowerCase(),
-        confidence: 0.5,
-        origin: "variant-pick",
-      })];
+      // The label records which variant won. It cannot explain the builder's choice.
+      return [];
     case "section-regenerate":
       return [scoped(
         signal.intent === "different"
@@ -225,20 +218,6 @@ export function proposalsFromSignal(
     case "revert":
       return [];
   }
-}
-
-function variantDirectionRule(picked: string): string {
-  const lower = picked.toLowerCase();
-  if (lower.includes("pushed") || lower.includes("creative")) {
-    return "Prefer bolder typographic hierarchy and asymmetric editorial rhythm over conservative symmetric layouts";
-  }
-  if (lower.includes("restructured") || lower.includes("alternative")) {
-    return "Prefer alternative spatial composition, varied grid proportions, and non-default section ordering over standard layouts";
-  }
-  if (lower.includes("base") || lower.includes("faithful") || lower.includes("safe")) {
-    return "Prefer restrained, faithful composition with balanced hierarchy and calm spacing over experimental layout shifts";
-  }
-  return "Prefer bolder typographic hierarchy and asymmetric editorial rhythm over conservative symmetric layouts";
 }
 
 export type PreferenceRecorderDeps = {

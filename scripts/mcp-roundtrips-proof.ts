@@ -27,6 +27,8 @@
  *       and produces identical effective taste, tokens, and directives.
  *     - Non-owner viewer on shared/published project gets `userPreferences: []` (zero cross-project leak).
  *
+ *  6. MCP option rounds, persisted pick receipts and idempotent retries through the canvas route.
+ *
  * Run: npm run proof:mcp-roundtrips
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1478,7 +1480,51 @@ async function main() {
     );
   }
 
-  console.log("proof:mcp-roundtrips passed (5/5)");
+  // 6. Round IDs must survive MCP -> canvas route -> Convex -> MCP, even on an unchanged retry.
+  {
+    const projectId = aliceSecondProjectId;
+    async function present(title: string, directionId?: string) {
+      const { json } = await mcpToolCall(mcpPost, pat, "present_visual_options", {
+        projectId, directionId, prompt: "Improve billing",
+        options: [{ id: "B", title, summary: title, code: { language: "html", content: `<div>${title}</div>` } }],
+      });
+      assert.equal(json.result?.isError, undefined, JSON.stringify(json));
+      const data = json.result.structuredContent;
+      assert.ok(data.directionId && data.optionMessageId);
+      assert.equal(data.optionMessageId, JSON.parse(json.result.content[0].text).optionMessageId);
+      return data;
+    }
+    const first = await present("First B");
+    const second = await present("Second B", first.directionId);
+    assert.notEqual(first.optionMessageId, second.optionMessageId);
+    const pick = { directionId: first.directionId, optionId: "B" };
+    const savedPick = { ...pick, pickedOptionMessageId: first.optionMessageId };
+    for (const invalid of [pick, { ...pick, pickedOptionMessageId: "unknown" }]) {
+      const { json } = await mcpToolCall(mcpPost, pat, "app_pick_brainstorm_option", { projectId, ...invalid });
+      assert.equal(json.result?.isError, true, "ambiguous and invalid rounds must fail");
+    }
+    for (const retry of [false, true]) {
+      const { json } = await mcpToolCall(mcpPost, pat, "app_pick_brainstorm_option", { projectId, ...savedPick, expectedRevision: second.revision });
+      assert.equal(json.result?.isError, undefined, JSON.stringify(json));
+      const receipt = JSON.parse(json.result.content[0].text);
+      assert.deepEqual(receipt.savedPick, savedPick);
+      assert.equal(receipt.revision, second.revision + 1);
+      assert.equal(receipt.unchanged, retry);
+      assert.equal(receipt.persisted, !retry);
+    }
+    const delayed = await mcpToolCall(mcpPost, pat, "app_pick_brainstorm_option", {
+      projectId, ...pick, pickedOptionMessageId: second.optionMessageId, expectedRevision: second.revision,
+    });
+    assert.equal(delayed.json.result?.isError, true, "delayed pick cannot overwrite a newer decision");
+    const doc = await agentLoadCanvas({ bearerToken: alice.userId }, projectId);
+    assert.equal(doc?.revision, second.revision + 1);
+    const direction = (doc?.state as UnifiedCanvasState).agentDirections?.find((d) => d.id === first.directionId);
+    assert.equal(direction?.pickedOptionId, "B");
+    assert.equal(direction?.pickedOptionMessageId, first.optionMessageId);
+    console.log("[proof:mcp-roundtrips] 6. pinned pick receipts and unchanged retries verified");
+  }
+
+  console.log("proof:mcp-roundtrips passed (6/6)");
 }
 
 main().catch((error) => {

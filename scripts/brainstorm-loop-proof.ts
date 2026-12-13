@@ -14,6 +14,7 @@ import {
   applyCanvasAgentOperations,
   buildCanvasSummary,
   getCanvasDirections,
+  getSavedBrainstormPick,
 } from "../lib/agent/canvas-agent-ops";
 import { buildCanvasUrl, parseCanvasDeepLink } from "../lib/agent/canvas-url";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
@@ -37,6 +38,7 @@ import {
   MAX_DIRECTION_UNDERSTANDING_CHARS,
   MAX_OPTION_SUMMARY_CHARS,
   MAX_OPTION_TITLE_CHARS,
+  resolvePickedBrainstormOption,
   sanitizeAgentDirections,
   sanitizeBrainstormOption,
   sanitizeDirectionMessage,
@@ -264,7 +266,7 @@ function testSanitizerCapsAndLegacyCompat() {
   assert.ok(brief.includes("present_visual_options"));
   assert.ok(brief.includes("update_direction"));
 
-  // Round 2 option ID reuse: formatAgentDirectionBrief resolves newest round's label/title
+  // A legacy selection with a reused ID needs clarification before handoff.
   const reusedIdDir: AgentDirection = {
     ...dirWithRounds,
     pickedOptionId: "opt-a",
@@ -290,11 +292,10 @@ function testSanitizerCapsAndLegacyCompat() {
     ],
   };
   const reusedBrief = formatAgentDirectionBrief({ direction: reusedIdDir });
-  assert.ok(
-    reusedBrief.includes("Round 2 A — Fresh Editorial (`opt-a`)"),
-    "formatAgentDirectionBrief scans newest-first so Round 2 is not shadowed by Round 1",
-  );
-  assert.ok(!reusedBrief.includes("Stale Hero"));
+  assert.match(reusedBrief, /Unresolved selection/);
+  assert.doesNotMatch(reusedBrief, /Stale Hero|Fresh Editorial/);
+  const pinnedBrief = formatAgentDirectionBrief({ direction: { ...reusedIdDir, pickedOptionMessageId: "r2" } });
+  assert.match(pinnedBrief, /Round 2 A — Fresh Editorial .*round `r2`/);
 
   console.log("  ✓ sanitizer caps, legacy compat, findActiveBrainstormOptionForItem, and brainstorm brief");
 }
@@ -826,6 +827,7 @@ function testPresentVisualOptionsAndUpdateReply() {
   assert.equal(dir.pickedOptionId, null);
   assert.deepEqual(dir.sketchItemIds, [sketch.id]);
   assert.equal(dir.messages?.length, 1);
+  assert.equal(res.optionMessageId, dir.messages?.[0]?.id);
   assert.equal(dir.messages?.[0]?.options?.length, 3);
   assert.equal(dir.messages?.[0]?.options?.[2]?.artifactItemId, res.optionItems[2]!.itemId);
 
@@ -868,6 +870,8 @@ function testPresentVisualOptionsAndUpdateReply() {
   const updatedDir = round2.state.agentDirections?.find((d) => d.id === res.directionId);
   assert.ok(updatedDir);
   assert.equal(updatedDir.messages?.length, 2);
+  assert.equal(round2.presentVisualOptionsResult?.optionMessageId, updatedDir.messages?.[1]?.id);
+  assert.notEqual(round2.presentVisualOptionsResult?.optionMessageId, res.optionMessageId);
 
   // 4. update_direction reply appending + idempotency on repeated reply.id
   const replyOp = {
@@ -1229,6 +1233,69 @@ function testMultiRoundReusedOptionIdDisambiguation() {
     items: [r1a, r1b, r2a, r2b],
     agentDirections: [direction],
   });
+
+  const pick = {
+    type: "update_direction" as const,
+    directionId: direction.id,
+    status: "picked" as const,
+    pickedOptionId: "opt-b",
+  };
+  const doc = { ...createEmptyCanvas(), agentDirections: [direction] };
+  const pinned = { ...pick, pickedOptionMessageId: "msg-r1" };
+  const expected = { directionId: direction.id, optionId: "opt-b", pickedOptionMessageId: "msg-r1" };
+  const saved = applyCanvasDocumentWrite(doc, [pinned]);
+  assert.deepEqual(saved.errors, []);
+  assert.deepEqual(getSavedBrainstormPick(saved.state, [pinned]), expected);
+  assert.equal(resolvePickedBrainstormOption(saved.state.agentDirections![0]!)?.option.artifactItemId, r1b.id);
+  const retry = applyCanvasDocumentWrite(saved.state, [pinned]);
+  assert.equal(retry.contentHash, saved.contentHash, "retry is an idempotent save");
+  assert.deepEqual(getSavedBrainstormPick(retry.state, [pinned]), expected);
+  assert.equal(getSavedBrainstormPick(saved.state, [{ ...pick, pickedOptionMessageId: "msg-r2" }]), null);
+  assert.equal(getSavedBrainstormPick(saved.state, [pinned, pinned]), null);
+  assert.equal(getSavedBrainstormPick(doc, [pinned]), null);
+  assert.equal(resolvePickedBrainstormOption({ ...direction, pickedOptionId: "opt-b" }), null);
+
+  for (const optionMessageId of [undefined, "unknown", " "]) {
+    const invalid = { ...pick, pickedOptionMessageId: optionMessageId };
+    const rejected = applyCanvasDocumentWrite(doc, [invalid]);
+    assert.equal(rejected.errors.length, 1);
+    assert.deepEqual(rejected.applied, []);
+    assert.deepEqual(rejected.state.agentDirections, doc.agentDirections);
+    assert.equal(canvasReducer(state, {
+      type: "PICK_BRAINSTORM_OPTION", directionId: direction.id, optionId: "opt-b", optionMessageId,
+    }), state);
+  }
+  for (const pickedOptionMessageId of ["msg-r2", null]) {
+    const retarget = applyCanvasDocumentWrite(saved.state, [{
+      ...pick, pickedOptionId: undefined, pickedOptionMessageId,
+    }]);
+    assert.equal(retarget.errors.length, 1, "cannot change or unpin a saved pick via round alone");
+    assert.equal(retarget.contentHash, saved.contentHash);
+    const picked = createInitialReducerState(saved.state);
+    assert.equal(canvasReducer(picked, {
+      type: "UPDATE_AGENT_DIRECTION", directionId: direction.id, changes: { pickedOptionMessageId },
+    }), picked);
+  }
+  const oneRound = { ...direction, messages: direction.messages!.slice(0, 1) };
+  const legacy = applyCanvasDocumentWrite({ ...doc, agentDirections: [oneRound] }, [pick]);
+  assert.deepEqual(getSavedBrainstormPick(legacy.state, [pick]), expected);
+  const fullThread = {
+    ...direction,
+    messages: [
+      ...direction.messages!,
+      ...Array.from({ length: MAX_DIRECTION_MESSAGES - 2 }, (_, index) => ({
+        id: `note-${index}`, role: "user" as const, text: "Follow-up", createdAt: direction.updatedAt,
+      })),
+    ],
+  };
+  const fullPick = canvasReducer(createInitialReducerState({ ...doc, agentDirections: [fullThread] }), {
+    type: "PICK_BRAINSTORM_OPTION", directionId: direction.id, optionId: "opt-b", optionMessageId: "msg-r1",
+  });
+  const retained = fullPick.agentDirections![0]!;
+  assert.equal(retained.messages?.length, MAX_DIRECTION_MESSAGES);
+  assert.equal(resolvePickedBrainstormOption(retained)?.option.artifactItemId, r1b.id);
+  const expired = applyCanvasDocumentWrite({ ...doc, agentDirections: [{ ...direction, messages: [] }] }, [pinned]);
+  assert.equal(expired.applied.length, 0, "an expired message cannot be picked");
 
   // Picking Round 1's opt-a must record Round 1, NOT Round 2's opt-a
   state = canvasReducer(state, {

@@ -499,7 +499,7 @@ export function registerStudioOsMcpTools(
     "write_canvas",
     {
       description:
-        "Apply validated canvas operations (patch_node, insert_node, delete_node, move_node, patch_code, add_code_item, move_item, set_selection, delete_item, rename_item, add_artboard, replace_artboard_tree, add_reference). Surgical-only writes omit the full canvas summary unless includeSummary is true.",
+        "Apply validated canvas operations (patch_node, insert_node, delete_node, move_node, patch_code, add_code_item, move_item, set_selection, delete_item, rename_item, add_artboard, replace_artboard_tree, add_reference). For add_reference set referenceKind to current-screen for an existing app screenshot or inspiration (default) for a design example. Surgical-only writes omit the full canvas summary unless includeSummary is true.",
       inputSchema: {
         projectId: z.string().optional(),
         operations: z.array(z.record(z.string(), z.unknown())),
@@ -1329,7 +1329,7 @@ export function registerStudioOsMcpTools(
     "present_visual_options",
     {
       description:
-        "Atomically place 1 to 4 (typically 2 to 4) taste-calibrated visual options side-by-side on the Studio OS canvas (each either a validated IR v7 DesignNode artboard tree or a live interactive CodeItem preview), create or update a brainstorm direction thread with status 'options_ready', and return { directionId, status, optionItems, canvasUrl } where canvasUrl deep-links to &direction=<id>. Before calling this, inspect taste, references, and any sketches (get_design_brief, get_references, get_render). Immediately open (when an open/browser tool is available) and share canvasUrl so the designer can visually compare, pick, or sketch over.",
+        "Atomically place 1 to 4 (typically 2 to 4) taste-calibrated visual options side-by-side on the Studio OS canvas (each either a validated IR v7 DesignNode artboard tree or a live interactive CodeItem preview), create or update a brainstorm direction thread with status 'options_ready', and return { directionId, optionMessageId, status, optionItems, canvasUrl } where canvasUrl deep-links to &direction=<id>. Before calling this, inspect taste, references, and any sketches (get_design_brief, get_references, get_render). Immediately open (when an open/browser tool is available) and share canvasUrl so the designer can visually compare, pick, or sketch over.",
       inputSchema: {
         projectId: z.string().optional(),
         directionId: z.string().optional(),

@@ -12,6 +12,7 @@ import {
   getCanvasCode,
   getCanvasDirections,
   getCanvasNode,
+  getSavedBrainstormPick,
   resolveInsertedNodeIds,
   type CanvasAgentOperation,
   type PresentVisualOptionInput,
@@ -275,6 +276,7 @@ export async function POST(req: NextRequest) {
         await rememberRevision(convexAuth, auth.projectId!, write.save.revision).catch(() => undefined);
       }
 
+      const savedPick = getSavedBrainstormPick(write.state, operations);
       const insertedNodeIds = resolveInsertedNodeIds(write, operations);
       const focus = extractWriteFocusTarget(operations, write.applied, insertedNodeIds);
       const hasSelectionOp = operations.some((op) => op.type === "set_selection");
@@ -310,6 +312,7 @@ export async function POST(req: NextRequest) {
         projectId,
         revision: write.save.revision,
         unchanged: write.save.unchanged,
+        ...(savedPick ? { savedPick } : {}),
         appliedCount: write.applied.length,
         applied: write.applied,
         ...(write.errors.length > 0 || !isSurgicalOnly ? { errors: write.errors } : {}),
@@ -410,6 +413,7 @@ export async function POST(req: NextRequest) {
         warnings: write.warnings,
         directionId: result.directionId,
         status: result.status,
+        optionMessageId: result.optionMessageId,
         optionItems: result.optionItems,
         canvasUrl,
       });

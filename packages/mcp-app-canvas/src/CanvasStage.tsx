@@ -13,6 +13,7 @@ import {
   type CommentCommitInput,
   type SketchCommitInput,
 } from "./RedlineOverlay";
+import { hasSavedPickFields, type SavedOptionPick } from "./option-picks";
 import type {
   BrainstormOptionModel,
   CanvasCommentPin,
@@ -36,12 +37,7 @@ export type LiveFrameNavigateTarget = {
   directionId?: string | null;
 };
 
-export type LiveFrameOptionPick = {
-  directionId: string;
-  optionId: string;
-  label?: string;
-  title?: string;
-};
+export type LiveFrameOptionPick = SavedOptionPick;
 
 export type CanvasStageProps = {
   items: readonly CanvasItemModel[];
@@ -459,10 +455,12 @@ export function CanvasStage({
       }
 
       if (record.type === "studio-os:option-picked") {
-        if (typeof record.directionId === "string" && typeof record.optionId === "string") {
+        if (hasSavedPickFields(record)) {
           liveCallbacksRef.current.onLiveFrameOptionPicked?.({
             directionId: record.directionId,
             optionId: record.optionId,
+            pickedOptionMessageId: record.pickedOptionMessageId,
+            revision: record.revision,
             ...(typeof record.label === "string" ? { label: record.label } : {}),
             ...(typeof record.title === "string" ? { title: record.title } : {}),
           });
@@ -689,7 +687,7 @@ export function CanvasStage({
                         type="button"
                         className="sos-pick-btn"
                         data-picked={opt.isPicked ? "true" : "false"}
-                        disabled={pickingOptionId === opt.id}
+                        disabled={pickingOptionId !== null || !opt.optionMessageId || opt.isPicked}
                         onClick={(e) => {
                           e.stopPropagation();
                           onPickOption(opt);
@@ -727,7 +725,7 @@ export function CanvasStage({
                             type="button"
                             className="sos-pick-btn"
                             data-picked={opt.isPicked ? "true" : "false"}
-                            disabled={pickingOptionId === opt.id}
+                            disabled={pickingOptionId !== null || !opt.optionMessageId || opt.isPicked}
                             onClick={(e) => {
                               e.stopPropagation();
                               onPickOption(opt);

@@ -95,7 +95,7 @@ import type { HandlePosition } from "../hooks/useResize";
 import { postToEmbedHost, type CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
 import {
   EmbedLocalOptionPickContext,
-  type LocalEmbedOptionPick,
+  type LocalEmbedOptionPickHandler,
 } from "@/lib/embed/embed-bridge-context";
 
 function uid(prefix: string): string {
@@ -297,7 +297,7 @@ export function UnifiedCanvasView({
   initialOpenClaude,
   embedConfig,
 }: UnifiedCanvasViewProps) {
-  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone } = useCanvas();
+  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
@@ -525,24 +525,13 @@ export function UnifiedCanvasView({
     );
   }, [embedConfig, state.selection]);
 
-  const notifyLocalEmbedOptionPicked = React.useMemo(
-    () =>
-      embedConfig
-        ? (pick: LocalEmbedOptionPick) => {
-            postToEmbedHost(
-              {
-                type: "studio-os:option-picked",
-                directionId: pick.directionId,
-                optionId: pick.optionId,
-                ...(pick.label ? { label: pick.label } : {}),
-                ...(pick.title ? { title: pick.title } : {}),
-              },
-              embedConfig.parentOrigin ?? undefined,
-            );
-          }
-        : null,
-    [embedConfig],
-  );
+  const queueLocalEmbedPick = React.useMemo<LocalEmbedOptionPickHandler | null>(() => {
+    const origin = embedConfig?.parentOrigin;
+    if (!origin || !queueEmbedPick) return null;
+    return (pick) => queueEmbedPick(pick, (saved) => {
+      postToEmbedHost({ type: "studio-os:option-picked", ...saved }, origin);
+    });
+  }, [embedConfig?.parentOrigin, queueEmbedPick]);
   const [agentMenuOpen, setAgentMenuOpen] = React.useState(false);
   const [exportMenu, setExportMenu] = React.useState<{ trigger?: HTMLButtonElement } | null>(null);
   const [showComponentGallery, setShowComponentGallery] = React.useState(false);
@@ -2224,7 +2213,7 @@ export function UnifiedCanvasView({
       : null;
 
   return (
-    <EmbedLocalOptionPickContext.Provider value={notifyLocalEmbedOptionPicked}>
+    <EmbedLocalOptionPickContext.Provider value={queueLocalEmbedPick}>
     <CanvasAssetUploadContext.Provider value={imageUploader}>
     <div
       ref={shellRef}

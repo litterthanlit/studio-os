@@ -27,6 +27,8 @@ import { buildCanvasSummary } from "../lib/agent/canvas-agent-ops";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
 import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import { createEmptyCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
+import { applyCanvasDocumentWrite } from "../lib/canvas/canvas-document";
+import { normalizeRemoteCanvasState } from "../lib/canvas/canvas-convex-sync";
 import { buildCaptureReferences } from "../lib/repo/setup-steps";
 
 const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff]);
@@ -404,6 +406,32 @@ function testRouteSecurityWiring() {
   console.log("  ✓ /api/agent/references security & rate-limit wiring verified");
 }
 
+async function testAgentReferenceKinds() {
+  const imageUrl = await makePngDataUrl(40, 30, { r: 10, g: 20, b: 30 });
+  const add = { type: "add_reference", imageUrl } as const;
+  const written = applyCanvasDocumentWrite(createEmptyCanvas(), [
+    { ...add, title: "Current dashboard", referenceKind: "current-screen" },
+    { ...add, title: "Explicit inspiration", referenceKind: "inspiration" },
+    { ...add, title: "Default" },
+  ]);
+  assert.deepEqual(written.errors, []);
+  const reloaded = normalizeRemoteCanvasState(JSON.parse(JSON.stringify(written.state)));
+  const summary = buildCanvasSummary(reloaded);
+  assert.deepEqual(summary.references.map(ref => ref.referenceKind), ["current-screen", "inspiration", "inspiration"]);
+  const prepared = await prepareAgentReferences({ items: reloaded.items });
+  assert.deepEqual(prepared.references.map(ref => ref.referenceKind), ["inspiration", "inspiration", "current-screen"]);
+  assert.match(prepared.references[2]!.label, /current screen/);
+
+  for (const referenceKind of ["unknown", null, 0]) {
+    // write_canvas accepts raw records, so exercise the runtime guard too.
+    const rejected = applyCanvasDocumentWrite(reloaded, [JSON.parse(JSON.stringify({ ...add, referenceKind }))]);
+    assert.match(rejected.errors[0]!, /referenceKind/);
+    assert.deepEqual(rejected.applied, []);
+    assert.deepEqual(rejected.state.items, reloaded.items);
+  }
+  console.log("  ✓ add_reference validates provenance and preserves it through save, reload and MCP inspection");
+}
+
 async function testCaptureVsInspirationSelection() {
   const captureImg = await makePngDataUrl(400, 300, { r: 245, g: 245, b: 245 });
   const inspImg = await makePngDataUrl(400, 300, { r: 18, g: 24, b: 42 });
@@ -518,6 +546,7 @@ async function testCaptureVsInspirationSelection() {
 async function main() {
   console.log("Running agent-references proof...");
   testSelectionOrdering();
+  await testAgentReferenceKinds();
   await testCaptureVsInspirationSelection();
   await testPrepareAndRegionsAndSsrf();
   await testConcurrentPrepareAndOrderPreservation();

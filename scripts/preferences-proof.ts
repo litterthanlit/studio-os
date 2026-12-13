@@ -12,8 +12,7 @@
  * 4. Copy edits are ignored.
  * 5. Boundaries: idle edits are debounced (latest wins), regenerate flushes at
  *    once, a reverted edit retracts its proposal, repeated idle evidence does not
- *    inflate counts; variant picks and section regenerations are signals queued
- *    by the reducer.
+ *    inflate counts. The reducer queues picks without treating labels as taste.
  *
  * Run: npm run proof:preferences
  */
@@ -188,7 +187,7 @@ async function main() {
   assert.equal(retracted.status, "rejected", "a reverted edit retracts its open proposal");
 
   let state: any = {
-    items: [{ id: "ab1", kind: "artboard", siteId: "site-1", name: "Home", breakpoint: "desktop", pageTree: generated(), x: 0, y: 0, width: 1440, height: 900 }],
+    items: [{ id: "ab1", kind: "artboard", siteId: "site-1", name: "Home", breakpoint: "desktop", pageTree: generated(), generationBaseline: baseline, x: 0, y: 0, width: 1440, height: 900 }],
     variantPreview: { itemId: "ab1", activeIndex: 0, variants: [{ tree: generated(), label: "Base", changesSummary: "" }, { tree: recolor(generated()), label: "Pushed", changesSummary: "" }] },
     history: { entries: [], cursor: -1, max: 50 },
     updatedAt: "",
@@ -197,16 +196,28 @@ async function main() {
   state = canvasReducer(state, { type: "RECORD_DESIGN_SIGNAL", signal: { kind: "section-regenerate", screenId: SCREEN_A, sectionName: "Features", intent: "different" } });
   assert.deepEqual(state.designSignals.map((s: any) => s.kind), ["variant-pick", "section-regenerate"]);
   assert.deepEqual([state.designSignals[0].screenId, state.designSignals[0].picked, state.designSignals[0].rejected], [SCREEN_A, "Pushed", ["Base"]]);
-  for (const s of state.designSignals) await recorder.record(s);
+  const beforePick = await known();
+  await recorder.record(state.designSignals[0]);
+  assert.deepEqual(await known(), beforePick, "Pushed stays in the signal queue without writing preferences");
+  await recorder.record(state.designSignals[1]);
   state = canvasReducer(state, { type: "CLEAR_DESIGN_SIGNALS", ids: state.designSignals.map((s: any) => s.id) });
   assert.equal(state.designSignals.length, 0);
   rows = await known();
-  assert.ok(rows.some((p: any) => p.dimension === "variantDirection" && p.value === "pushed" && p.origin === "variant-pick" && p.scope.targetId === SCREEN_A));
   assert.ok(rows.some((p: any) => p.dimension === "avoid" && /Features/.test(p.value) && p.origin === "inferred"));
+  const { pageTree, generationBaseline } = state.items[0];
+  assert.deepEqual(detectTasteEditsFromBaseline(pageTree, generationBaseline), [], "chosen variant resets the edit baseline");
+  const edited = structuredClone(pageTree);
+  edited.children[0].children[0].style.fontFamily = "Georgia";
+  await recorder.record({
+    kind: "edits", boundary: "approve", id: "font-after-pick", at: 2, screenId: SCREEN_A,
+    edits: detectTasteEditsFromBaseline(edited, generationBaseline),
+  });
+  const font = (await known()).find((p: any) => p.dimension === "headingFont");
+  assert.deepEqual([font.value, font.origin, font.scope], ["Georgia", "human-edit", { level: "screen", targetId: SCREEN_A }]);
   for (const file of ["lib/canvas/canvas-persistence.ts", "lib/canvas/canvas-convex-sync.ts"]) {
     assert.match((await import("node:fs")).readFileSync(file, "utf8"), /designSignals: undefined/, `${file} never persists the signal queue`);
   }
-  console.log("[proof] 5. idle debounced, regenerate immediate, revert retracts, repeat evidence not inflated; picks + section regens queued by the reducer");
+  console.log("[proof] 5. idle debounced, regenerate immediate, revert retracts, picks preserved without inferring taste, section regens recorded");
 
   // ── 6. Regeneration keeps siteId and sends screenId (plan 010) ───────────
   assert.equal(regenerationTarget([]), null, "empty canvas has no regeneration target");

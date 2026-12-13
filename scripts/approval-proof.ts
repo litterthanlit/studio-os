@@ -17,12 +17,19 @@ process.env.CONVEX_INTERNAL_API_SECRET = serviceSecret;
 // Add action calls and private file bytes to the existing query/mutation fixture.
 class ApprovalFixture extends FakeConvex {
   private files = new Map<string, Blob>();
-  constructor(private captures: typeof import("../convex/captures")) { super(); }
+  constructor(
+    private captures: typeof import("../convex/captures"),
+    private approvals: typeof import("../convex/approvals"),
+  ) { super(); }
 
   override ctx() {
     const ctx = super.ctx();
     const run = (ref: FunctionReference<"query" | "mutation", "internal">, args: Record<string, unknown>) => {
       const [module, name] = getFunctionName(ref).split(":");
+      if (module === "approvals") {
+        assert.equal(name, "lookupReviewEvidence");
+        return this.run(this.approvals.lookupReviewEvidence, args);
+      }
       assert.equal(module, "captures");
       return this.run(this.captures[name as keyof typeof this.captures], args);
     };
@@ -75,7 +82,7 @@ async function main() {
   const approvals = await import("../convex/approvals");
   const assets = await import("../convex/assets");
   const projects = await import("../convex/projects");
-  const db = new ApprovalFixture(captures);
+  const db = new ApprovalFixture(captures, approvals);
   const { projectId, userId } = seedOwner(db, "builder");
   const other = seedOwner(db, "other");
   const agent = { projectId, actingUserId: userId, serviceSecret };
@@ -197,7 +204,32 @@ async function main() {
   };
   assert.match(await db.fails(approvals.recordReview, { ...review, codeRevision: "changed" }), /STALE_IMPLEMENTATION/);
   assert.equal(db.rows("approvalReviews").length, 0);
-  await db.run(approvals.recordReview, review);
+  const evidence = { ...agent, ...version, implementationCaptureId, side: "target" };
+  const commit = { ...agent, ...review };
+  db.as(userId);
+  for (const invalid of [undefined, "wrong"]) {
+    assert.match(await db.fails(approvals.reviewEvidence, { ...evidence, serviceSecret: invalid }), /FORBIDDEN/);
+    assert.match(await db.fails(approvals.commitReview, { ...commit, serviceSecret: invalid }), /FORBIDDEN/);
+  }
+  db.as(userId, "embedded");
+  assert.match(await db.fails(approvals.reviewEvidence, evidence), /FORBIDDEN/);
+  assert.match(await db.fails(approvals.commitReview, commit), /FORBIDDEN/);
+  db.as(null);
+  assert.match(await db.fails(approvals.reviewEvidence, { ...evidence, actingUserId: other.userId }), /PROJECT_FORBIDDEN/);
+  assert.match(await db.fails(approvals.commitReview, { ...commit, actingUserId: other.userId }), /PROJECT_FORBIDDEN/);
+  assert.match(await db.fails(approvals.reviewEvidence, {
+    ...evidence, projectId: other.projectId, actingUserId: other.userId,
+  }), /PROJECT_FORBIDDEN/);
+  assert.equal(await db.run(approvals.reviewEvidence, { ...evidence, approvalHash: "stale" }), null);
+  assert.equal(await db.run(approvals.reviewEvidence, { ...evidence, implementationCaptureId: delayedId }), null);
+  assert.deepEqual(await db.run(approvals.reviewEvidence, evidence), {
+    png, metadata, codeRevision: implementation.codeRevision,
+  });
+  assert.match(await db.fails(approvals.commitReview, { ...commit, codeRevision: "wrong" }), /STALE_IMPLEMENTATION/);
+  assert.equal(db.rows("approvalReviews").length, 0);
+  await db.run(approvals.commitReview, commit);
+  assert.doesNotMatch(JSON.stringify(db.rows("approvalReviews")), /serviceSecret|actingUserId|offline-approval-proof/);
+  assert.match(await db.fails(approvals.commitReview, commit), /ALREADY_REVIEWED/);
   assert.ok((await db.run(approvals.list, agent))[0].verifiedAt);
   assert.match(await db.fails(approvals.recordReview, review), /ALREADY_REVIEWED/);
   assert.equal(db.rows("approvalReviews").length, 1);
@@ -226,11 +258,25 @@ async function main() {
   }
   assert.deepEqual(db.rows("approvalReviews").map(row => row.verdict), ["pass", "fail", "inconclusive"]);
   db.as(userId);
-  const nextCaptureId = await db.run(captures.save, { ...upload, expectedImplementationId: previous });
+  const changedPng = Uint8Array.from(await sharp(png).negate().png().toBuffer()).buffer;
+  const changedMetadata = { ...metadata, sha256: createHash("sha256").update(new Uint8Array(changedPng)).digest("hex") };
+  const nextCaptureId = await db.run(captures.save, {
+    ...upload, png: changedPng, metadata: changedMetadata, expectedImplementationId: previous,
+  });
   const nextImplementation = { ...implementation, codeRevision: "def5678", implementationCaptureId: nextCaptureId };
   db.as(null);
   await db.run(approvals.progress, nextImplementation);
   const lateReview = { ...review, codeRevision: nextImplementation.codeRevision, implementationCaptureId: nextCaptureId };
+  const nextEvidence = { ...evidence, implementationCaptureId: nextCaptureId };
+  assert.equal(await db.run(approvals.reviewEvidence, evidence), null);
+  assert.match(await db.fails(approvals.commitReview, commit), /STALE_IMPLEMENTATION/);
+  assert.deepEqual(await db.run(approvals.reviewEvidence, nextEvidence), {
+    png, metadata, codeRevision: nextImplementation.codeRevision,
+  });
+  assert.deepEqual(await db.run(approvals.reviewEvidence, { ...nextEvidence, side: "implementation" }), {
+    png: changedPng, metadata: changedMetadata, codeRevision: nextImplementation.codeRevision,
+  });
+  console.log("  ✓ Private review evidence and verdict writes require the service secret and current pair");
   db.as(userId);
   const attempts = await db.run(approvals.reviewHistory, { projectId, approvalId });
   assert.deepEqual(attempts.map((r: { verdict: string }) => r.verdict).sort(), ["fail", "inconclusive", "pass"]);
@@ -244,6 +290,8 @@ async function main() {
   const newApprovalId = await db.run(approvals.approve, replacement);
   db.as(null);
   assert.match(await db.fails(approvals.recordReview, lateReview), /STALE_APPROVAL/);
+  assert.match(await db.fails(approvals.commitReview, { ...agent, ...lateReview }), /STALE_APPROVAL/);
+  assert.equal(await db.run(approvals.reviewEvidence, nextEvidence), null);
   assert.match(await db.fails(approvals.progress, ack), /STALE_APPROVAL/);
   const current = await db.run(approvals.list, agent);
   assert.equal(current.length, 1);

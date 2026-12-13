@@ -4,7 +4,9 @@
  * Renders the approved artboard with lib/render and reviews three "implementations":
  * 1. The same design → pass, no drift, every approved control present.
  * 2. Same colors and layout but the approved "Book a visit" button missing → fail, missing control.
- * 3. A review whose expected hash predates an artboard edit → flagged stale.
+ * 3. A review whose expected hash predates an artboard edit → inconclusive.
+ * 4. A confident judge preference for the approval → intent failure.
+ * 9. Offline coverage, state, and digest checks for legacy and frozen reviews.
  * 5. An oversized screenshot (header only, or a tall image the review width would blow up) is
  *    rejected before it is decoded. Runs without Chromium.
  * The judge is mocked (its live behavior is covered by qa:preview judge).
@@ -13,6 +15,7 @@
  * Run: npm run proof:impl-review
  */
 import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -28,7 +31,8 @@ import type { DesignVariableStore } from "../lib/canvas/design-variables";
 import { createEmptyCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
 import { designTreeHash, renderDesignTree } from "../lib/render/render";
 import { API_LIMITS } from "../lib/security/api-guard";
-import { MAX_SCREENSHOT_PIXELS, reviewImplementation, screenshotSizeError } from "../lib/verify/impl-review";
+import type { CaptureMetadata } from "../lib/verify/approval";
+import { compareCapturedScreens, MAX_SCREENSHOT_PIXELS, reviewImplementation, screenshotSizeError } from "../lib/verify/impl-review";
 import type { JudgeVerdict } from "../lib/verify/judge";
 
 const pad = (all: number) => ({ top: all, right: all, bottom: all, left: all });
@@ -237,6 +241,20 @@ async function componentRefAndVariableStoreRegression() {
     [["inst-hero-cta::cta-btn", "Book a demo", true]],
     "approvedControls must track controls inside resolved component instances",
   );
+
+  for (const [top, expectedVisible] of [[90, 1], [110, 0]] as const) {
+    const clipped = await reviewImplementation({
+      approvedTree: treeWithInstance, components: [master], viewportWidth: 200, screenshotScope: "viewport",
+      screenshot: tinyPngUrl, generatorModel: "offline", judge: null,
+      render: async (tree, width) => {
+        const rendered = await mockRender(tree, width);
+        rendered.nodes["inst-hero-cta::cta-btn"].box.y = top;
+        return rendered;
+      },
+    });
+    assert.equal(clipped.verdict, "pass", "only visible control pixels count");
+    assert.equal(clipped.controls.length, expectedVisible);
+  }
 
   const second = await reviewImplementation({
     approvedTree: treeWithInstance,
@@ -574,8 +592,92 @@ async function referenceUrlSanitizationRegression() {
   console.log("[proof] 8. visual-review and review-implementation reject SSRF/unsafe referenceUrls and enforce count + byte caps");
 }
 
+async function reviewCoverage() {
+  const width = 960;
+  const height = 900;
+  const page = await sharp({ create: { width, height: 2 * height, channels: 3, background: "#ddeeff" } })
+    .png().toBuffer();
+  const top = await sharp(page).extract({ top: 0, left: 0, width, height }).png().toBuffer();
+  const uri = (png: Buffer) => `data:image/png;base64,${png.toString("base64")}`;
+  function review(target: Buffer, implementation: Buffer, screenshotScope?: "viewport" | "full-page", expectedArtboardHash?: string) {
+    return reviewImplementation({
+      approvedTree: approved, screenshot: uri(implementation), viewportWidth: width,
+      screenshotScope, expectedArtboardHash, generatorModel: "offline", judge: null,
+      render: async () => ({ png: uri(target), nodes: {} }),
+    });
+  }
+
+  const matched = await review(top, top, "viewport");
+  assert.equal(matched.verdict, "pass");
+  assert.equal(matched.diffShare, 0);
+  const stale = await review(top, top, "viewport", "previous");
+  assert.equal(stale.verdict, "inconclusive");
+  assert.equal(stale.stale, true);
+  assert.equal(stale.diffShare, null);
+  for (const [a, b] of [[page, top], [top, page]]) {
+    for (const scope of [undefined, "viewport"] as const) {
+      const partial = await review(a, b, scope);
+      assert.equal(partial.verdict, "inconclusive");
+      assert.equal(partial.diffShare, null, "unknown coverage must not be reported as visual drift");
+      assert.match(partial.reason, /recapture/i);
+    }
+    const full = await review(a, b, "full-page");
+    assert.equal(full.verdict, "fail");
+    assert.equal(full.diffShare, 0.5, "extra and missing full-page pixels count equally");
+  }
+  // One changed pixel beyond 30% must fail even though a rounded display reads 30%.
+  const raw = await sharp(top).raw().toBuffer();
+  raw.fill(0, 0, (width * height * 0.3 + 1) * 3);
+  const overLimit = await sharp(raw, { raw: { width, height, channels: 3 } }).png().toBuffer();
+  const boundary = await review(top, overLimit, "viewport");
+  assert.equal(boundary.verdict, "fail");
+  assert.ok(boundary.diffShare > 0.3);
+
+  const smaller = await sharp(top).resize(width / 2).png().toBuffer();
+  assert.equal((await review(top, smaller, "full-page")).verdict, "inconclusive");
+
+  const digest = (png: Buffer) => createHash("sha256").update(png).digest("hex");
+  const targetMetadata: CaptureMetadata = {
+    version: 1, scope: "viewport", stateKey: randomUUID(), width, height, dpr: 1, scrollX: 0, scrollY: 0,
+    pixelWidth: width, pixelHeight: height, sha256: digest(top),
+  };
+  function frozen(implementation: Buffer, fields: Partial<CaptureMetadata> = {}) {
+    return compareCapturedScreens({
+      target: top, targetMetadata, implementation,
+      implementationMetadata: { ...targetMetadata, sha256: digest(implementation), ...fields },
+    });
+  }
+  const identical = await frozen(await sharp(top).png({ compressionLevel: 9 }).toBuffer());
+  assert.equal(identical.verdict, "pass");
+  assert.equal(identical.diffShare, 0, "compare decoded pixels across PNG encodings");
+  for (const mismatch of [
+    { stateKey: randomUUID() }, { scope: "full-page" as CaptureMetadata["scope"] },
+    { width: width - 1 }, { height: height + 1 }, { dpr: 2 }, { scrollX: 10 }, { scrollY: height },
+    { pixelWidth: 480 }, { pixelHeight: 450 }, { sha256: "0".repeat(64) },
+  ]) {
+    const result = await frozen(top, mismatch);
+    assert.equal(result.verdict, "inconclusive");
+    assert.equal(result.diffShare, null);
+    assert.match(result.reason, /recapture/i);
+  }
+  assert.equal((await frozen(page)).verdict, "inconclusive", "declared dimensions must match the PNG");
+  assert.equal((await frozen(Buffer.from("invalid"))).verdict, "inconclusive");
+  const small = await sharp(top).composite([{
+    input: { create: { width: 120, height: 40, channels: 3, background: "#111111" } },
+    top: 32, left: 32,
+  }]).png().toBuffer();
+  const changedControl = await frozen(small);
+  assert.equal(changedControl.verdict, "inconclusive", "a missing button could affect only a small fraction of a viewport");
+  assert.equal(changedControl.diffShare, 120 * 40 / (width * height));
+  const large = await frozen(await sharp(top).negate().png().toBuffer());
+  assert.equal(large.verdict, "fail");
+  assert.equal(large.diffShare, 1);
+  console.log("[proof] 9. stale approvals, symmetric full-page drift, capture integrity and ambiguous coverage");
+}
+
 async function main() {
   await oversizedScreenshots();
+  await reviewCoverage();
   await componentRefAndVariableStoreRegression();
   modelKeyGateRegression();
   await referenceUrlSanitizationRegression();
@@ -585,7 +687,8 @@ async function main() {
   }
   const base = { approvedTree: approved, viewportWidth: 1200, generatorModel: "anthropic/claude-sonnet-4-6", judge: tie };
 
-  const faithful = await reviewImplementation({ ...base, screenshot: (await renderDesignTree(approved, { width: 1200, height: 900 })).png });
+  const screenshot = (await renderDesignTree(approved, { width: 1200, height: 900 })).png;
+  const faithful = await reviewImplementation({ ...base, screenshot });
   assert.equal(faithful.verdict, "pass");
   assert.equal(faithful.diffShare, 0);
   assert.deepEqual(faithful.controls.map((c) => [c.label, c.present]), [["Book a visit", true]]);
@@ -598,17 +701,17 @@ async function main() {
   assert.deepEqual(missing.issues.map((issue) => [issue.kind, issue.nodeId]), [["missing-control", "cta"]]);
   console.log(`[proof] 2. missing approved control: fail (“${missing.issues[0]!.message}”), only ${(missing.diffShare * 100).toFixed(1)}% overall drift`);
 
-  const edited: DesignNode = { ...approved, children: approved.children!.map((child) => (child.id === "title" ? { ...child, content: { text: "Quiet houses" } } : child)) };
-  const stale = await reviewImplementation({ ...base, approvedTree: edited, expectedArtboardHash: designTreeHash(approved), screenshot: (await renderDesignTree(edited, { width: 1200, height: 900 })).png });
+  const prior: DesignNode = { ...approved, children: approved.children!.map((child) => (child.id === "title" ? { ...child, content: { text: "Quiet houses" } } : child)) };
+  const stale = await reviewImplementation({ ...base, expectedArtboardHash: designTreeHash(prior), screenshot });
   assert.equal(stale.stale, true);
-  assert.equal(stale.verdict, "pass", "staleness is flagged, not failed, when the pixels match the current design");
+  assert.equal(stale.verdict, "inconclusive", "matching current pixels cannot verify a stale approval");
   assert.equal(stale.issues[0]!.kind, "stale");
-  assert.equal(stale.approvedHash, designTreeHash(edited));
-  console.log("[proof] 3. stale review: flagged with the current artboard hash");
+  assert.equal(stale.approvedHash, designTreeHash(approved));
+  console.log("[proof] 3. stale review: inconclusive with the current artboard hash");
 
   const intent = await reviewImplementation({
     ...base,
-    screenshot: faithful.controls.length ? (await renderDesignTree(approved, { width: 1200, height: 900 })).png : "",
+    screenshot,
     judge: async () => ({ ...(await tie()), winner: "approved", confidence: 0.9, rationale: "The implementation flattens the hierarchy." }),
   });
   assert.equal(intent.verdict, "fail");

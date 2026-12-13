@@ -1,7 +1,5 @@
-// Implementation review against the approved artboard (master plan 2.8): render the approved
-// tree at the implementation's viewport, diff pixels overall and per approved control, ask the
-// independent judge whether the implementation keeps the design's intent, and flag reviews
-// made against an artboard that has changed since.
+// Frozen captures are compared locally without a model. Mutable artboard reviews
+// remain diagnostics and may include control checks and an optional judge.
 import sharp, { type Metadata } from "sharp";
 import { resolveTree } from "@/lib/canvas/component-resolver";
 import type { ComponentMaster, DesignNode } from "@/lib/canvas/design-node";
@@ -14,17 +12,19 @@ import {
   type RenderDesignTreeOptions,
   type RenderResult,
 } from "@/lib/render/render";
+import { MAX_CAPTURE_BYTES, sameCaptureState, validateCapture, type CaptureMetadata } from "./approval";
 import { compare, type JudgeVerdict } from "./judge";
 
-export type ImplReviewIssue = { kind: "missing-control" | "drift" | "intent" | "stale"; message: string; nodeId?: string };
+export type ImplReviewIssue = { kind: "missing-control" | "drift" | "intent" | "stale" | "coverage"; message: string; nodeId?: string };
 
-export type ImplReviewResult = {
-  verdict: "pass" | "fail";
+type PixelReview =
+  | { verdict: "pass" | "fail"; reason: string; diffShare: number }
+  | { verdict: "inconclusive"; reason: string; diffShare: number | null };
+
+export type ImplReviewResult = PixelReview & {
   /** Hash of the approved tree reviewed against; agents send it back as `expectedArtboardHash`. */
   approvedHash: string;
   stale: boolean;
-  /** Share of pixels that differ between the approved render and the implementation. */
-  diffShare: number;
   controls: Array<{ nodeId: string; label: string; diffShare: number; present: boolean }>;
   judge: Pick<JudgeVerdict, "winner" | "confidence" | "swapConsistent" | "rationale"> | null;
   issues: ImplReviewIssue[];
@@ -73,13 +73,17 @@ export async function screenshotSizeError(image: string, width: number): Promise
   return null;
 }
 
-async function raster(image: string, width?: number): Promise<Raster> {
-  const pipeline = sharp(decodeDataUrl(image), { limitInputPixels: MAX_SCREENSHOT_PIXELS }).ensureAlpha();
-  const { data, info } = await (width ? pipeline.resize({ width }) : pipeline).raw().toBuffer({ resolveWithObject: true });
+async function raster(bytes: Buffer): Promise<Raster> {
+  const { data, info } = await sharp(bytes, { limitInputPixels: MAX_SCREENSHOT_PIXELS })
+    .autoOrient().toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   return { data, width: info.width, height: info.height };
 }
 
-function regionDiff(a: Raster, b: Raster, box: { x: number; y: number; width: number; height: number }): number {
+function regionDiff(
+  a: Raster, b: Raster,
+  box: { x: number; y: number; width: number; height: number },
+  tolerance = CHANNEL_TOLERANCE,
+): number {
   const x0 = Math.max(0, Math.floor(box.x));
   const y0 = Math.max(0, Math.floor(box.y));
   const x1 = Math.min(a.width, b.width, Math.ceil(box.x + box.width));
@@ -93,14 +97,54 @@ function regionDiff(a: Raster, b: Raster, box: { x: number; y: number; width: nu
       const ia = (y * a.width + x) * 4;
       const ib = (y * b.width + x) * 4;
       if (
-        Math.abs(a.data[ia]! - b.data[ib]!) > CHANNEL_TOLERANCE ||
-        Math.abs(a.data[ia + 1]! - b.data[ib + 1]!) > CHANNEL_TOLERANCE ||
-        Math.abs(a.data[ia + 2]! - b.data[ib + 2]!) > CHANNEL_TOLERANCE
+        Math.abs(a.data[ia]! - b.data[ib]!) > tolerance ||
+        Math.abs(a.data[ia + 1]! - b.data[ib + 1]!) > tolerance ||
+        Math.abs(a.data[ia + 2]! - b.data[ib + 2]!) > tolerance ||
+        Math.abs(a.data[ia + 3]! - b.data[ib + 3]!) > tolerance
       ) differing++;
     }
   }
-  // Area the implementation does not cover (shorter page) counts as different.
+  // In a full-page comparison, any extent outside the overlap counts as drift.
   return (differing + (area - compared)) / area;
+}
+
+/**
+ * Frozen evidence has no control boxes. Only an exact decoded pixel match passes.
+ * Keep the existing 30% whole-screen failure threshold. Smaller changes require
+ * inspection because even a missing button can occupy less than 1% of a viewport.
+ */
+export async function compareCapturedScreens(args: {
+  target: Buffer;
+  implementation: Buffer;
+  targetMetadata: CaptureMetadata;
+  implementationMetadata: CaptureMetadata;
+}): Promise<PixelReview> {
+  const { target, implementation, targetMetadata, implementationMetadata } = args;
+  if (!sameCaptureState(targetMetadata, implementationMetadata)) {
+    return { verdict: "inconclusive", diffShare: null, reason: "Recapture the same state, scope, viewport, DPR and scroll position." };
+  }
+  async function decode(bytes: Buffer, metadata: CaptureMetadata) {
+    if (bytes.length > MAX_CAPTURE_BYTES) throw new Error("Capture too large");
+    await validateCapture(Uint8Array.from(bytes).buffer, metadata);
+    // The preview honors EXIF orientation. A quarter turn swaps the PNG header dimensions.
+    const displayed = await raster(bytes);
+    if (displayed.width !== metadata.pixelWidth || displayed.height !== metadata.pixelHeight) {
+      throw new Error("Displayed capture dimensions do not match the reviewed viewport");
+    }
+    return displayed;
+  }
+  try {
+    const [a, b] = await Promise.all([decode(target, targetMetadata), decode(implementation, implementationMetadata)]);
+    const diffShare = regionDiff(a, b, { x: 0, y: 0, width: a.width, height: a.height }, 0);
+    if (!diffShare) return { verdict: "pass", reason: "The captured viewport pixels match.", diffShare };
+    return {
+      verdict: diffShare > MAX_DRIFT_SHARE ? "fail" : "inconclusive",
+      reason: "The viewport differs from the approved capture. Inspect the changes before accepting.",
+      diffShare,
+    };
+  } catch {
+    return { verdict: "inconclusive", diffShare: null, reason: "Capture bytes or metadata are invalid. Recapture this screen." };
+  }
 }
 
 /** Interactive nodes a user must be able to find: buttons and linked text. */
@@ -123,6 +167,8 @@ export async function reviewImplementation(args: {
   /** PNG/JPEG data URL of the implementation at `viewportWidth`. */
   screenshot: string;
   viewportWidth: number;
+  /** An unequal extent is drift only for an explicitly complete page. */
+  screenshotScope?: "viewport" | "full-page";
   /** The artboard hash the implementation was built against, if the agent knows it. */
   expectedArtboardHash?: string;
   prompt?: string;
@@ -145,6 +191,15 @@ export async function reviewImplementation(args: {
   const varsHash = designVariablesHash(cleanVariables);
   const baseHash = designTreeHash(resolvedTree);
   const approvedHash = varsHash ? `${baseHash}:v=${varsHash}` : baseHash;
+  function inconclusive(kind: "stale" | "coverage", reason: string): ImplReviewResult {
+    return {
+      verdict: "inconclusive", reason, approvedHash, stale: kind === "stale", diffShare: null,
+      controls: [], judge: null, issues: [{ kind, message: reason }],
+    };
+  }
+  if (args.expectedArtboardHash !== undefined && args.expectedArtboardHash !== approvedHash) {
+    return inconclusive("stale", "The artboard changed. Recheck the approved version before reviewing.");
+  }
   const render =
     args.render ??
     ((tree: DesignNode, width: number, options?: RenderDesignTreeOptions) =>
@@ -154,20 +209,31 @@ export async function reviewImplementation(args: {
     args.viewportWidth,
     cleanVariables ? { variableStore: cleanVariables } : undefined,
   );
-  const [approvedRaster, implRaster] = await Promise.all([raster(approved.png), raster(args.screenshot, args.viewportWidth)]);
+  const [approvedRaster, implRaster] = await Promise.all([
+    raster(decodeDataUrl(approved.png)), raster(decodeDataUrl(args.screenshot)),
+  ]);
+  if (approvedRaster.width !== implRaster.width || implRaster.width !== args.viewportWidth ||
+      (approvedRaster.height !== implRaster.height && args.screenshotScope !== "full-page")) {
+    return inconclusive("coverage", "Capture bounds differ. Recapture at the same width and scope.");
+  }
 
-  const fullBox = { x: 0, y: 0, width: approvedRaster.width, height: approvedRaster.height };
-  const diffShare = Number(regionDiff(approvedRaster, implRaster, fullBox).toFixed(3));
+  const fullBox = { x: 0, y: 0, width: approvedRaster.width, height: Math.max(approvedRaster.height, implRaster.height) };
+  const diffShare = regionDiff(approvedRaster, implRaster, fullBox);
   const controls = approvedControls(resolvedTree).flatMap(({ nodeId, label }) => {
     const box = approved.nodes[nodeId]?.box;
     if (!box) return [];
-    const share = Number(regionDiff(approvedRaster, implRaster, box).toFixed(3));
+    // Clip partially visible controls to the approved image. A wholly offscreen
+    // control provides no evidence either way.
+    const x = Math.max(0, Math.floor(box.x));
+    const y = Math.max(0, Math.floor(box.y));
+    const width = Math.min(approvedRaster.width, Math.ceil(box.x + box.width)) - x;
+    const height = Math.min(approvedRaster.height, Math.ceil(box.y + box.height)) - y;
+    if (width <= 0 || height <= 0) return [];
+    const share = regionDiff(approvedRaster, implRaster, { x, y, width, height });
     return [{ nodeId, label, diffShare: share, present: share <= CONTROL_MISSING_SHARE }];
   });
 
   const issues: ImplReviewIssue[] = [];
-  const stale = Boolean(args.expectedArtboardHash && args.expectedArtboardHash !== approvedHash);
-  if (stale) issues.push({ kind: "stale", message: "The approved artboard changed after this implementation started; re-check against the current design." });
   for (const control of controls.filter((entry) => !entry.present)) {
     issues.push({ kind: "missing-control", nodeId: control.nodeId, message: `Approved control “${control.label}” is missing or replaced (${Math.round(control.diffShare * 100)}% of its area differs).` });
   }
@@ -191,6 +257,9 @@ export async function reviewImplementation(args: {
     }
   }
 
-  const failing = issues.some((issue) => issue.kind !== "stale");
-  return { verdict: failing ? "fail" : "pass", approvedHash, stale, diffShare, controls, judge: judgeSummary, issues };
+  return {
+    verdict: issues.length ? "fail" : "pass",
+    reason: issues[0]?.message ?? "No visual issues detected against the current artboard.",
+    approvedHash, stale: false, diffShare, controls, judge: judgeSummary, issues,
+  };
 }

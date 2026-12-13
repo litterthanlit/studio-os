@@ -4,6 +4,14 @@
  * Run: npm run proof:agent-platform
  */
 import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { convexToJson } from "convex/values";
+import sharp from "sharp";
+import { createInProcessMcpDispatch } from "../lib/agent/mcp-inprocess-dispatch";
+import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
+import { sha256Hex } from "../lib/verify/approval";
 import {
   applyCanvasAgentOperations,
   buildCanvasSummary,
@@ -680,6 +688,108 @@ async function testAgentGenerateUsesStoredTaste() {
   }
 }
 
+// Exercise the SDK, registry, route, pixel comparison and streamed response offline.
+// Only the Convex transport is stubbed. proof:approval covers the actual handlers.
+async function testApprovalReview() {
+  const projectId = "review-project";
+  const identity = { approvalId: "approval", approvalHash: "a".repeat(64), implementationCaptureId: "result" };
+  const auth = {
+    ok: true as const, userId: "owner", actingUserId: "owner", serviceSecret: "proof-secret",
+    bearerToken: "proof-token", boundProjectId: projectId, devBypass: false,
+  };
+  const apiBase = "https://studio-os.test";
+  const dispatch = createInProcessMcpDispatch(apiBase, undefined, { auth, verifiedProjectIds: new Set([projectId]) });
+  const server = new McpServer({ name: "studio", version: "1" });
+  const client = new Client({ name: "review", version: "1" });
+  const [host, tool] = InMemoryTransport.createLinkedPair();
+  const statuses: number[] = [];
+  registerStudioOsMcpTools(server, () => ({
+    apiBase, headers: { Authorization: "Bearer proof-token" }, defaultProjectId: projectId,
+    dispatch: async (path, init) => {
+      const response = await dispatch(path, init);
+      statuses.push(response.status);
+      return response;
+    },
+  }));
+  const png = Uint8Array.from(await sharp({
+    create: { width: 320, height: 240, channels: 3, background: "white" },
+  }).png().toBuffer()).buffer;
+  const metadata = {
+    version: 1, scope: "viewport", stateKey: crypto.randomUUID(), sha256: await sha256Hex(png),
+    width: 320, height: 240, pixelWidth: 320, pixelHeight: 240, dpr: 1, scrollX: 0, scrollY: 0,
+  };
+  const reads: string[] = [];
+  const writes: Record<string, unknown>[] = [];
+  const originalFetch = globalThis.fetch;
+  const originalUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+  process.env.NEXT_PUBLIC_CONVEX_URL = "https://review-proof.convex.cloud";
+  globalThis.fetch = async (url, init) => {
+    assert.equal(new URL(String(url)).origin, process.env.NEXT_PUBLIC_CONVEX_URL);
+    const { path, args: [args] } = JSON.parse(String(init?.body));
+    if (path === "providerSecurity:consumeServerRoute") return Response.json({ status: "success", value: { allowed: true } });
+    assert.equal(args.projectId, projectId);
+    assert.equal(args.actingUserId, auth.actingUserId);
+    assert.equal(args.serviceSecret, auth.serviceSecret);
+    if (path === "approvals:reviewEvidence") {
+      reads.push(args.side);
+      const value = args.approvalHash === identity.approvalHash ? { png, metadata, codeRevision: "rev-1" } : null;
+      return Response.json({ status: "success", value: convexToJson(value) });
+    }
+    assert.equal(path, "approvals:commitReview");
+    writes.push(args);
+    if (writes.length === 3 || writes.length === 4) {
+      const code = writes.length === 3 ? "STALE_IMPLEMENTATION" : "ALREADY_REVIEWED";
+      return Response.json({ status: "error", errorMessage: code, errorData: { code } }, { status: 560 });
+    }
+    if (writes.length > 1) return new Response("commit failed", { status: 500 });
+    return Response.json({ status: "success", value: null });
+  };
+  const review = async (args: Record<string, unknown>) => {
+    const reply = await client.callTool({ name: "review_implementation", arguments: args });
+    const first = Array.isArray(reply.content) && reply.content[0];
+    assert.equal(first?.type, "text");
+    return { error: reply.isError, data: JSON.parse(first.text) };
+  };
+  try {
+    await server.connect(tool);
+    await client.connect(host);
+    const pass = await review(identity);
+    assert.equal(pass.data.implementationReview?.verdict, "pass", JSON.stringify(pass));
+    assert.equal(pass.data.implementationReview.behavior, "untested");
+    assert.equal(pass.data.implementationReview.controls, "unavailable");
+    assert.doesNotMatch(JSON.stringify(pass), /proof-secret|base64|\$bytes/);
+    assert.deepEqual(reads.sort(), ["implementation", "target"]);
+    assert.equal(writes[0]?.codeRevision, "rev-1");
+    assert.equal(writes[0]?.verdict, "pass");
+    const stale = await review({ ...identity, approvalHash: "b".repeat(64) });
+    assert.equal(stale.data.implementationReview.verdict, "inconclusive");
+    assert.equal(writes.length, 1, "stale review did not commit");
+    assert.equal((await review({ ...identity, projectId: "another" })).error, true);
+    assert.equal(statuses.at(-1), 403);
+    assert.equal(reads.length, 4, "cross-project call never reached the private captures");
+    const failed = await review(identity);
+    assert.equal(statuses.at(-1), 200);
+    assert.equal(writes.length, 2, "simulated a failed write after successful pixel comparison");
+    assert.equal(failed.error, true, "streamed ok:false becomes an MCP tool error");
+    assert.equal(failed.data.implementationReview, undefined);
+    assert.equal((await review({ ...identity, screenshotDataUrl: "private" })).error, true);
+    assert.equal((await review({ approvalId: identity.approvalId })).error, true);
+    assert.equal(statuses.length, 4, "mixed and incomplete requests never leave the tool");
+    const raced = await review(identity);
+    assert.equal(raced.data.implementationReview?.verdict, "inconclusive", "a late commit cannot return a pass");
+    const duplicate = await review(identity);
+    assert.equal(duplicate.error, true);
+    assert.match(duplicate.data.error, /already recorded/);
+    console.log("[proof:agent-platform] MCP approval review, stale result, project isolation and streamed failure passed");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalUrl === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
+    else process.env.NEXT_PUBLIC_CONVEX_URL = originalUrl;
+    await client.close();
+    await server.close();
+  }
+}
+
 async function main() {
   testValidatorRejectsInvalidTree();
   testCanvasOpsAddArtboard();
@@ -687,6 +797,7 @@ async function main() {
   testPatchMoveSelectDeleteRename();
   testInvalidPatchNodeRejected();
   testMcpSnippets();
+  await testApprovalReview();
   await testUnauthenticatedRejectedInProductionMode();
   await testPatShapedAuthRejectedWithoutValidHash();
   await testDevBypassGetCanvas();

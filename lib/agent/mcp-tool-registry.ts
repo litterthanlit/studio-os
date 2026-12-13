@@ -49,7 +49,7 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "4. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make surgical co-edits with patch_node (supports breakpoint: \"mobile\", null style clears, and hidden), insert_node, delete_node, move_node, or write_canvas.",
   "5. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render (automatically overlays visible redline sketches on artboards, and accepts sketchId or region to inspect freehand sketches, redlined references, and spatial Eyes context) and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
   "6. Linked repository components & source: when a project is linked to a GitHub repo, call get_repo_index (filterable by query/group, optional includeTree: true) and get_repo_file to inspect the exact components, worlds, routes, and CSS tokens at Studio OS's synced commit (lastSyncedRef) instead of guessing from a local working tree, then place them on the canvas with submit_design, import_html, or add_code_item.",
-  "For an approved change, use get_directions to read the current approval ID, hash, and notes. A pick is only a selection. Approval metadata contains no target pixels. If you cannot inspect the exact approved target, ask the builder for it and stop. Record acknowledged and implemented events via separate update_direction calls. An implementation still needs visual review.",
+  "For an approved change, use get_directions to read the current approval ID, hash, and notes. A pick is only a selection. Approval metadata contains no target pixels. If you cannot inspect the exact approved target, ask the builder for it and stop. Record acknowledged and implemented events via separate update_direction calls. Call review_implementation with approvalId, approvalHash and implementationCaptureId. Only a passing approval review verifies the visual result.",
   "7. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
 ].join("\n");
 
@@ -494,11 +494,15 @@ export function registerStudioOsMcpTools(
     "review_implementation",
     {
       description:
-        "Review an implementation screenshot against the approved artboard: pixel and per-control diff at the screenshot's viewport, an independent judge on design intent, and a stale flag. Returns implementationReview.verdict (pass | fail), issues (missing-control, drift, intent, stale) and approvedHash; send approvedHash back as expectedArtboardHash on the next review. A failure during the review comes back as HTTP 200 with ok: false and an error message (the response streams keep-alive bytes first), so check ok, not the status code.",
+        "Verify an implementation against frozen target pixels. Send approvalId, approvalHash and implementationCaptureId from get_directions together, without screenshots. Read implementationReview.verdict (pass, fail or inconclusive) and reason. Refresh the decision or recapture if inconclusive. For a diagnostic only, send artboardId and screenshotDataUrl with optional screenshotScope, viewportWidth and expectedArtboardHash. A diagnostic never verifies an approval. Visual review cannot establish functional correctness.",
       inputSchema: {
         projectId: z.string().optional(),
-        artboardId: z.string(),
-        screenshotDataUrl: z.string(),
+        approvalId: approvalIdentity.approvalId.optional(),
+        approvalHash: approvalIdentity.approvalHash.optional(),
+        implementationCaptureId: z.string().trim().min(1).max(128).optional(),
+        artboardId: z.string().trim().min(1).optional(),
+        screenshotDataUrl: z.string().min(1).optional(),
+        screenshotScope: z.enum(["viewport", "full-page"]).optional(),
         viewportWidth: z.number().int().min(320).max(2560).optional(),
         expectedArtboardHash: z.string().optional(),
         projectName: z.string().optional(),
@@ -506,12 +510,30 @@ export function registerStudioOsMcpTools(
       },
     },
     async (args, extra) =>
-      withContext(extra, (context) =>
-        callStudioApi(context, "/api/agent/review-implementation", {
-          ...args,
-          projectId: resolveProjectId(context, args.projectId),
-        }),
-      ),
+      withContext(extra, async (context) => {
+        const { approvalId, approvalHash, implementationCaptureId, projectId: requestedProject, ...diagnostic } = args;
+        const projectId = resolveProjectId(context, requestedProject);
+        const approval = approvalId !== undefined || approvalHash !== undefined || implementationCaptureId !== undefined;
+        if (approval) {
+          if (!approvalId || !approvalHash || !implementationCaptureId || Object.values(diagnostic).some((v) => v !== undefined)) {
+            throw new Error("Send approvalId, approvalHash and implementationCaptureId together without diagnostic inputs.");
+          }
+        } else if (!diagnostic.artboardId || !diagnostic.screenshotDataUrl) {
+          throw new Error("Provide an approval and implementation capture, or artboardId and screenshotDataUrl for diagnostics.");
+        }
+        const result = await callStudioApi<JsonRecord>(context, "/api/agent/review-implementation", {
+          projectId, ...(approval ? { approvalId, approvalHash, implementationCaptureId } : diagnostic),
+        });
+        // keepAliveJson starts HTTP 200 before the comparison or final write can fail.
+        if (result?.ok !== true) throw new Error(typeof result?.error === "string" ? result.error : "Review did not complete.");
+        if (result.projectId !== projectId || (approval
+          ? result.mode !== "approval" || result.approvalId !== approvalId || result.approvalHash !== approvalHash ||
+            result.implementationCaptureId !== implementationCaptureId
+          : result.mode !== "diagnostic" || result.artboardId !== diagnostic.artboardId)) {
+          throw new Error("Review response does not match the requested decision.");
+        }
+        return result;
+      }),
   );
 
   server.registerTool(

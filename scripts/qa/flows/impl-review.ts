@@ -4,7 +4,7 @@ import type { QaFlow } from "../types";
 import { createProject, generateFromPrompt } from "../editor";
 
 type Review = {
-  implementationReview?: { verdict: string; diffShare: number; stale: boolean; approvedHash: string; issues: Array<{ kind: string; message: string }>; judge: { winner: string; confidence: number } | null };
+  implementationReview?: { verdict: string; diffShare: number | null; stale: boolean; approvedHash: string; issues: Array<{ kind: string; message: string }>; judge: { winner: string; confidence: number } | null };
   error?: string;
 };
 
@@ -39,7 +39,7 @@ export const implReview: QaFlow = {
 
     const review = (screenshotDataUrl: string, expectedArtboardHash?: string) =>
       session.apiFetch<Review>("/api/agent/review-implementation", {
-        body: { projectId, artboardId, screenshotDataUrl, viewportWidth: 1440, ...(expectedArtboardHash ? { expectedArtboardHash } : {}) },
+        body: { projectId, artboardId, screenshotDataUrl, screenshotScope: "full-page", viewportWidth: 1440, ...(expectedArtboardHash ? { expectedArtboardHash } : {}) },
       });
 
     let faithful = await review(await shoot());
@@ -48,7 +48,7 @@ export const implReview: QaFlow = {
       faithful = await review(await shoot());
     }
     const first = faithful.body.implementationReview;
-    console.log(`  faithful: ${faithful.status} ${first ? `${first.verdict}, drift ${(first.diffShare * 100).toFixed(1)}%, judge ${first.judge ? `${first.judge.winner} (${first.judge.confidence})` : "—"}; ${first.issues.map((i) => i.kind).join(", ") || "no issues"}` : faithful.body.error}`);
+    console.log(`  faithful: ${faithful.status} ${first ? `${first.verdict}, drift ${first.diffShare == null ? "unknown" : (first.diffShare * 100).toFixed(1) + "%"}, judge ${first.judge ? `${first.judge.winner} (${first.judge.confidence})` : "—"}; ${first.issues.map((i) => i.kind).join(", ") || "no issues"}` : faithful.body.error}`);
     check(faithful.status === 200 && first?.verdict === "pass", "the artboard itself passes review");
 
     await session.shot("implementation", implementation);

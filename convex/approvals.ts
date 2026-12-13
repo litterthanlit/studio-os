@@ -1,11 +1,12 @@
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server";
+import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertServiceSecret, getSessionProjectScope, now, requireUnscopedUser } from "./authHelpers";
 import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { stableSerialize } from "../lib/canvas/canvas-content-hash";
 import { resolvePickedBrainstormOption, sanitizeAgentDirections } from "../lib/canvas/agent-direction";
-import { sameCaptureState, sha256Hex } from "../lib/verify/approval";
+import { sameCaptureState, sha256Hex, type CaptureMetadata } from "../lib/verify/approval";
 
 const agentArgs = {
   projectId: v.id("projects"),
@@ -33,8 +34,12 @@ async function authorize(ctx: QueryCtx, { projectId, serviceSecret, actingUserId
     await builder(ctx, projectId);
     return;
   }
-  if (await getSessionProjectScope(ctx)) fail("FORBIDDEN");
+  await authorizeService(ctx, { projectId, serviceSecret, actingUserId });
+}
+
+async function authorizeService(ctx: QueryCtx, { projectId, serviceSecret, actingUserId }: Access & { serviceSecret: string }) {
   assertServiceSecret(serviceSecret, { userlessAgent: actingUserId === undefined });
+  if (await getSessionProjectScope(ctx)) fail("FORBIDDEN");
   const project = await ctx.db.get(projectId);
   if (!project || project.status === "deleted") fail("PROJECT_NOT_FOUND");
   if (actingUserId !== undefined && project.ownerId !== actingUserId) fail("PROJECT_FORBIDDEN");
@@ -236,33 +241,95 @@ export const progress = mutation({
   },
 });
 
-// Only the trusted review worker can append a verdict. Recheck both identities at commit time.
-export const recordReview = internalMutation({
-  args: {
-    projectId: v.id("projects"),
-    approvalId: v.id("approvals"),
-    approvalHash: v.string(),
-    implementationCaptureId: v.id("captures"),
-    codeRevision: v.string(),
-    verdict: v.union(v.literal("pass"), v.literal("fail"), v.literal("inconclusive")),
-    reason: v.string(),
+const reviewIdentity = {
+  projectId: v.id("projects"),
+  approvalId: v.id("approvals"),
+  approvalHash: v.string(),
+  implementationCaptureId: v.id("captures"),
+};
+const reviewService = { serviceSecret: v.string(), actingUserId: v.optional(v.id("users")) };
+const evidenceArgs = {
+  ...reviewIdentity, ...reviewService,
+  side: v.union(v.literal("target"), v.literal("implementation")),
+};
+const reviewArgs = {
+  ...reviewIdentity,
+  codeRevision: v.string(),
+  verdict: v.union(v.literal("pass"), v.literal("fail"), v.literal("inconclusive")),
+  reason: v.string(),
+};
+
+// The review worker can only read the two captures linked to the current approval.
+export const lookupReviewEvidence = internalQuery({
+  args: evidenceArgs,
+  handler: async (ctx, args) => {
+    await authorizeService(ctx, args);
+    const approval = await ctx.db.get(args.approvalId);
+    if (!approval) return null;
+    if (approval.projectId !== args.projectId) fail("PROJECT_FORBIDDEN");
+    if (!approval.current || approval.approvalHash !== args.approvalHash ||
+        approval.implementationCaptureId !== args.implementationCaptureId || !approval.codeRevision) return null;
+
+    const id = args.side === "target" ? approval.targetCaptureId : approval.implementationCaptureId;
+    const row = await ctx.db.get(id);
+    if (!row?.claimed || row.projectId !== args.projectId || row.approvalId !== args.approvalId ||
+        row.role !== args.side || !sameCaptureState(row.metadata, approval.metadata) ||
+        (args.side === "target" && row.metadata.sha256 !== approval.metadata.sha256)) return null;
+    return { storageId: row.storageId, metadata: row.metadata, codeRevision: approval.codeRevision };
   },
+});
+
+// Fetch one side per call so two large PNGs never share an action response.
+export const reviewEvidence = action({
+  args: evidenceArgs,
+  handler: async (ctx, args): Promise<{ png: ArrayBuffer; metadata: CaptureMetadata; codeRevision: string } | null> => {
+    const source = await ctx.runQuery(internal.approvals.lookupReviewEvidence, args);
+    if (!source) return null;
+    const blob = await ctx.storage.get(source.storageId);
+    if (!blob) return null;
+    const png = await blob.arrayBuffer();
+    if (await sha256Hex(png) !== source.metadata.sha256) return null;
+    return { png, metadata: source.metadata, codeRevision: source.codeRevision };
+  },
+});
+
+type Review = Omit<Doc<"approvalReviews">, "_id" | "_creationTime" | "reviewedAt">;
+
+// Recheck approval and implementation in the same transaction as the verdict.
+async function appendReview(ctx: MutationCtx, args: Review) {
+  const { projectId, approvalId, approvalHash, implementationCaptureId, codeRevision, verdict, reason } = args;
+  const approval = await currentApproval(ctx, args);
+  if (approval.implementationCaptureId !== implementationCaptureId ||
+      approval.codeRevision !== codeRevision) fail("STALE_IMPLEMENTATION");
+  if (approval.latestReview) fail("ALREADY_REVIEWED");
+  if (reason.length > 2_000) fail("REVIEW_TOO_LARGE");
+  const reviewedAt = now();
+  await ctx.db.insert("approvalReviews", {
+    projectId, approvalId, approvalHash, implementationCaptureId, codeRevision, verdict, reason, reviewedAt,
+  });
+  await ctx.db.patch(approval._id, {
+    latestReview: { verdict, reason, reviewedAt },
+    verifiedAt: verdict === "pass" ? reviewedAt : undefined,
+  });
+  return null;
+}
+
+export const recordReview = internalMutation({
+  args: reviewArgs,
   returns: v.null(),
   handler: async (ctx, args) => {
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") fail("PROJECT_NOT_FOUND");
-    const approval = await currentApproval(ctx, args);
-    if (approval.implementationCaptureId !== args.implementationCaptureId ||
-        approval.codeRevision !== args.codeRevision) fail("STALE_IMPLEMENTATION");
-    if (approval.latestReview) fail("ALREADY_REVIEWED");
-    if (args.reason.length > 2_000) fail("REVIEW_TOO_LARGE");
-    const reviewedAt = now();
-    await ctx.db.insert("approvalReviews", { ...args, reviewedAt });
-    await ctx.db.patch(approval._id, {
-      latestReview: { verdict: args.verdict, reason: args.reason, reviewedAt },
-      verifiedAt: args.verdict === "pass" ? reviewedAt : undefined,
-    });
-    return null;
+    return appendReview(ctx, args);
+  },
+});
+
+export const commitReview = mutation({
+  args: { ...reviewArgs, ...reviewService },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await authorizeService(ctx, args);
+    return appendReview(ctx, args);
   },
 });
 

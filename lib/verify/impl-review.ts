@@ -75,7 +75,7 @@ export async function screenshotSizeError(image: string, width: number): Promise
 
 async function raster(bytes: Buffer): Promise<Raster> {
   const { data, info } = await sharp(bytes, { limitInputPixels: MAX_SCREENSHOT_PIXELS })
-    .toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    .autoOrient().toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   return { data, width: info.width, height: info.height };
 }
 
@@ -126,7 +126,12 @@ export async function compareCapturedScreens(args: {
   async function decode(bytes: Buffer, metadata: CaptureMetadata) {
     if (bytes.length > MAX_CAPTURE_BYTES) throw new Error("Capture too large");
     await validateCapture(Uint8Array.from(bytes).buffer, metadata);
-    return raster(bytes);
+    // The preview honors EXIF orientation. A quarter turn swaps the PNG header dimensions.
+    const displayed = await raster(bytes);
+    if (displayed.width !== metadata.pixelWidth || displayed.height !== metadata.pixelHeight) {
+      throw new Error("Displayed capture dimensions do not match the reviewed viewport");
+    }
+    return displayed;
   }
   try {
     const [a, b] = await Promise.all([decode(target, targetMetadata), decode(implementation, implementationMetadata)]);

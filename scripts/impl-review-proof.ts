@@ -650,6 +650,32 @@ async function reviewCoverage() {
   const identical = await frozen(await sharp(top).png({ compressionLevel: 9 }).toBuffer());
   assert.equal(identical.verdict, "pass");
   assert.equal(identical.diffShare, 0, "compare decoded pixels across PNG encodings");
+
+  // A browser displays the EXIF transform even though the stored pixel rows are unchanged.
+  const halves = await sharp({
+    create: { width, height: height / 2, channels: 3, background: "white" },
+  }).extend({ bottom: height / 2, background: "black" }).png().toBuffer();
+  const upsideDown = await sharp(halves).withMetadata({ orientation: 3 }).png().toBuffer();
+  const quarterTurn = await sharp(halves).withMetadata({ orientation: 6 }).png().toBuffer();
+  const rotatedPixels = await sharp(halves).rotate(180).png().toBuffer();
+  function comparePair(target: Buffer, implementation: Buffer) {
+    return compareCapturedScreens({
+      target, implementation,
+      targetMetadata: { ...targetMetadata, sha256: digest(target) },
+      implementationMetadata: { ...targetMetadata, sha256: digest(implementation) },
+    });
+  }
+  const flipped = await comparePair(halves, upsideDown);
+  assert.equal(flipped.verdict, "fail", "orientation reverses the visible halves");
+  assert.equal(flipped.diffShare, 1);
+  assert.equal((await comparePair(upsideDown, rotatedPixels)).verdict, "pass", "same displayed pixels");
+  const swapped = await comparePair(quarterTurn, quarterTurn);
+  assert.equal(swapped.verdict, "inconclusive", "both displayed dimensions disagree with the manifest");
+  assert.equal(swapped.diffShare, null);
+  assert.equal((await review(halves, upsideDown, "viewport")).verdict, "fail");
+  assert.equal((await review(halves, quarterTurn, "viewport")).verdict, "inconclusive");
+  console.log("[proof] EXIF rotation, equivalent display pixels and rotated viewport bounds");
+
   for (const mismatch of [
     { stateKey: randomUUID() }, { scope: "full-page" as CaptureMetadata["scope"] },
     { width: width - 1 }, { height: height + 1 }, { dpr: 2 }, { scrollX: 10 }, { scrollY: height },

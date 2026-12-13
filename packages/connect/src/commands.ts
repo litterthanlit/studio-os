@@ -733,3 +733,5 @@ export async function uninstall(
 
   return { ok, removed, kept };
 }
+
+export { capture } from "./capture";

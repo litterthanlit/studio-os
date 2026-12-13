@@ -77,7 +77,10 @@ const PROJECT_CHILD_TABLES = [
   { table: "tasteLayers", index: "by_project_kind", heavy: true, maxBatch: 8 },
   { table: "tokenSets", index: "by_project", heavy: true, maxBatch: 8 },
   { table: "shareLinks", index: "by_project", heavy: true, maxBatch: 8 },
+  { table: "approvals", index: "by_project_current", heavy: true, maxBatch: 6 },
   // Light tables
+  { table: "approvalReviews", index: "by_project", heavy: false, maxBatch: 60 },
+  { table: "captures", index: "by_project", heavy: false, maxBatch: 30 },
   { table: "preferences", index: "by_project_status", heavy: false, maxBatch: 60 },
   { table: "boards", index: "by_project", heavy: false, maxBatch: 60 },
   { table: "references", index: "by_project", heavy: false, maxBatch: 60 },
@@ -149,6 +152,10 @@ async function purgeProjectChildrenBatch(
 
     for (const row of toDelete) {
       await ctx.db.delete(row._id);
+      // Each private capture owns one blob. Let storage failures roll back its deletion.
+      if (table === "captures" && await ctx.db.system.get(row.storageId)) {
+        await ctx.storage.delete(row.storageId);
+      }
       if (table === "assets" && row.storageId) {
         const stillReferenced = await ctx.db
           .query("assets")

@@ -2,6 +2,7 @@ import { ConvexHttpClient } from "convex/browser";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { assertOwnerProjectAccessWithFallback } from "@/lib/agent/agent-api-auth";
+import type { ApprovalProgress } from "@/lib/agent/mcp-tool-registry";
 import { getConvexClient } from "@/lib/convex/server";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import type { DesignNode } from "@/lib/canvas/design-node";
@@ -85,6 +86,55 @@ export async function agentLoadCanvas(
       markRevisionRecorded(projectId, doc.revision);
     }
     return doc;
+  } finally {
+    client.clearAuth();
+  }
+}
+
+// PAT/OAuth calls run as the resolved owner. JWT calls use the client identity.
+// Never let request fields choose the actor or supply a Convex service secret.
+function approvalAccess(auth: AgentConvexAuth, projectId: Id<"projects">) {
+  if (auth.serviceSecret) {
+    return {
+      projectId,
+      serviceSecret: auth.serviceSecret,
+      ...(auth.actingUserId ? { actingUserId: auth.actingUserId as Id<"users"> } : {}),
+    };
+  }
+  if (!auth.bearerToken) throw new Error("Bearer token or service secret required");
+  return { projectId };
+}
+
+export async function agentListApprovals(auth: AgentConvexAuth, projectId: Id<"projects">) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  try {
+    return await client.query(api.approvals.list, approvalAccess(auth, projectId));
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentRecordApprovalProgress(
+  auth: AgentConvexAuth,
+  projectId: Id<"projects">,
+  directionId: string,
+  approval: ApprovalProgress,
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  try {
+    return await client.mutation(api.approvals.progress, {
+      ...approvalAccess(auth, projectId),
+      directionId,
+      approvalId: approval.approvalId as Id<"approvals">,
+      approvalHash: approval.approvalHash,
+      event: approval.event,
+      ...(approval.event === "implemented" ? {
+        codeRevision: approval.codeRevision,
+        implementationCaptureId: approval.implementationCaptureId as Id<"captures">,
+      } : {}),
+    });
   } finally {
     client.clearAuth();
   }

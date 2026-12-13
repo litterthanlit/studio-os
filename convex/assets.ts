@@ -42,6 +42,10 @@ export const register = mutation({
     await canWriteProject(ctx, args.projectId);
     if (!/^[a-f0-9]{64}$/.test(args.contentHash)) throw new Error("INVALID_CONTENT_HASH");
 
+    // Never mint a public asset URL for a private approval image.
+    if (await ctx.db.query("captures").withIndex("by_storage_id", q => q.eq("storageId", args.storageId)).first()) {
+      throw new Error("FORBIDDEN");
+    }
     const storageRefs = await ctx.db
       .query("assets")
       .withIndex("by_storage_id", (q: any) => q.eq("storageId", args.storageId))

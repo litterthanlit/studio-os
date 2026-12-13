@@ -245,6 +245,7 @@ function SavedPicture({ projectId, captureId, label }: {
 
 function SavedApproval({ projectId, approval }: { projectId: Project; approval: Approval }) {
   const { approvalId, beforeCaptureId, targetCaptureId, implementationCaptureId, metadata } = approval;
+  const reviews = useQuery(api.approvals.reviewHistory, { projectId, approvalId });
   const remove = useMutation(api.approvals.remove);
   const save = useAction(api.captures.save);
   const discard = useMutation(api.captures.remove);
@@ -270,6 +271,19 @@ function SavedApproval({ projectId, approval }: { projectId: Project; approval: 
         {approval.codeRevision && <p>Code revision · <code>{approval.codeRevision}</code></p>}
         {approval.latestReview && <p>Visual review · {approval.latestReview.verdict} · {approval.latestReview.reason}</p>}
       </div>
+      {!!reviews?.length && (
+        <details className="text-xs">
+          <summary className="cursor-pointer">Review history ({reviews.length})</summary>
+          <ol className="space-y-2 break-words py-2">
+            {reviews.map(review => (
+              <li key={review._id}>
+                <code>{review.codeRevision}</code> · {new Date(review.reviewedAt).toLocaleString()}
+                <p>{review.verdict} · {review.reason}</p>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
       {approval.current && (
         <div className="editor-group space-y-2 p-3">
           {uploaded ? (
@@ -294,7 +308,7 @@ function SavedApproval({ projectId, approval }: { projectId: Project; approval: 
               <button type="button" disabled={!result || mismatch || seen !== result} className={primary}
                 onClick={() => void run(async () => {
                   if (!result || mismatch || seen !== result) return;
-                  setUploaded(await save({ projectId, approvalId, role: "implementation", ...result }));
+                  setUploaded(await save({ projectId, approvalId, role: "implementation", expectedImplementationId: implementationCaptureId, ...result }));
                 }, "Could not upload this capture. Check the approval and try again.")}>Upload running result</button>
             </>
           )}

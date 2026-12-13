@@ -11,5 +11,6 @@ export const captureRole = v.union(v.literal("current-screen"), v.literal("targe
 export const capturesTable = defineTable({
   projectId: v.id("projects"), storageId: v.id("_storage"), role: captureRole,
   metadata: captureMetadata, approvalId: v.optional(v.id("approvals")),
+  expectedImplementationId: v.optional(v.id("captures")),
   claimed: v.optional(v.boolean()), createdAt: v.number(),
 }).index("by_project", ["projectId"]).index("by_storage_id", ["storageId"]).index("by_approval", ["approvalId"]);

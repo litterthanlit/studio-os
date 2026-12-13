@@ -165,6 +165,7 @@ async function main() {
 
   const version = { projectId, approvalId, approvalHash: approved.approvalHash };
   const upload = { ...target, role: "implementation", approvalId };
+  const delayedId = await db.run(captures.save, upload);
   const implementationCaptureId = await db.run(captures.save, upload);
   const wrongState = await db.run(captures.save, { ...upload, metadata: { ...metadata, scrollY: 100 } });
   assert.notEqual(implementationCaptureId, targetCaptureId, "identical pixels still require separate evidence");
@@ -200,8 +201,18 @@ async function main() {
   assert.ok((await db.run(approvals.list, agent))[0].verifiedAt);
   assert.match(await db.fails(approvals.recordReview, review), /ALREADY_REVIEWED/);
   assert.equal(db.rows("approvalReviews").length, 1);
+  assert.match(await db.fails(approvals.progress, {
+    ...implementation, implementationCaptureId: delayedId, codeRevision: "older",
+  }), /STALE_IMPLEMENTATION/);
+  const [preserved] = await db.run(approvals.list, agent);
+  assert.equal(preserved.implementationCaptureId, implementationCaptureId);
+  assert.equal(preserved.codeRevision, implementation.codeRevision);
+  assert.ok(preserved.verifiedAt && preserved.latestReview.verdict === "pass");
+  assert.match(await db.as(userId).fails(captures.save, upload), /STALE_IMPLEMENTATION/);
+  let previous = implementationCaptureId;
   for (const verdict of ["fail", "inconclusive"]) {
-    const capture = await db.as(userId).run(captures.save, upload);
+    const capture = await db.as(userId).run(captures.save, { ...upload, expectedImplementationId: previous });
+    previous = capture;
     db.as(null);
     await db.run(approvals.progress, { ...implementation, implementationCaptureId: capture });
     assert.ok(!(await db.run(approvals.list, agent))[0].verifiedAt, "a new implementation needs its own review");
@@ -215,12 +226,16 @@ async function main() {
   }
   assert.deepEqual(db.rows("approvalReviews").map(row => row.verdict), ["pass", "fail", "inconclusive"]);
   db.as(userId);
-  const nextCaptureId = await db.run(captures.save, upload);
+  const nextCaptureId = await db.run(captures.save, { ...upload, expectedImplementationId: previous });
   const nextImplementation = { ...implementation, codeRevision: "def5678", implementationCaptureId: nextCaptureId };
   db.as(null);
   await db.run(approvals.progress, nextImplementation);
   const lateReview = { ...review, codeRevision: nextImplementation.codeRevision, implementationCaptureId: nextCaptureId };
   db.as(userId);
+  const attempts = await db.run(approvals.reviewHistory, { projectId, approvalId });
+  assert.deepEqual(attempts.map((r: { verdict: string }) => r.verdict).sort(), ["fail", "inconclusive", "pass"]);
+  assert.ok(attempts.every((r: { codeRevision: string }) => r.codeRevision === "abc1234"));
+  console.log("  ✓ Delayed links preserve verification and earlier reviews survive a new revision");
   const newTargetId = await db.run(captures.save, target);
   const replacement = {
     ...selection, projectId, annotations: "Keep the new summary", pickedOptionMessageId: "second", itemId: "new",

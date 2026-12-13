@@ -173,6 +173,17 @@ export const history = query({
   },
 });
 
+export const reviewHistory = query({
+  args: { projectId: v.id("projects"), approvalId: v.id("approvals") },
+  handler: async (ctx, { projectId, approvalId }) => {
+    await builder(ctx, projectId);
+    const approval = await ctx.db.get(approvalId);
+    if (!approval || approval.projectId !== projectId) return [];
+    return ctx.db.query("approvalReviews")
+      .withIndex("by_approval", q => q.eq("approvalId", approvalId)).order("desc").collect();
+  },
+});
+
 export const list = query({
   args: agentArgs,
   handler: async (ctx, args) => {
@@ -210,6 +221,8 @@ export const progress = mutation({
     const codeRevision = args.codeRevision?.trim();
     if (!codeRevision || codeRevision.length > 256 || !args.implementationCaptureId) fail("INVALID_IMPLEMENTATION");
     const implementation = await capture(ctx, args.projectId, args.implementationCaptureId, "implementation", approval._id);
+    // A competing upload may have been linked since this evidence was staged.
+    if (implementation.expectedImplementationId !== approval.implementationCaptureId) fail("STALE_IMPLEMENTATION");
     if (!sameCaptureState(approval.metadata, implementation.metadata)) fail("CAPTURE_STATE_MISMATCH");
     await ctx.db.patch(implementation._id, { claimed: true });
     await ctx.db.patch(approval._id, {

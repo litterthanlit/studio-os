@@ -15,6 +15,7 @@ const capture = { projectId: v.id("projects"), captureId: v.id("captures") };
 const upload = {
   projectId: v.id("projects"), role: captureRole, metadata: captureMetadata,
   approvalId: v.optional(v.id("approvals")),
+  expectedImplementationId: v.optional(v.id("captures")),
 };
 
 export const authorizeWrite = internalQuery({
@@ -52,7 +53,8 @@ export const commit = internalMutation({
     if (args.role === "implementation") {
       const approval = args.approvalId && await ctx.db.get(args.approvalId);
       if (!approval?.current || approval.projectId !== args.projectId) throw new Error("Approval unavailable");
-    } else if (args.approvalId) throw new Error("Unexpected approval");
+      if (approval.implementationCaptureId !== args.expectedImplementationId) throw new Error("STALE_IMPLEMENTATION");
+    } else if (args.approvalId || args.expectedImplementationId) throw new Error("Unexpected approval");
     const captureId = await ctx.db.insert("captures", { ...args, createdAt: Date.now() });
     await ctx.scheduler.runAfter(24 * 60 * 60 * 1000, internal.captures.expire, { captureId });
     return captureId;

@@ -49,6 +49,7 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "4. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make surgical co-edits with patch_node (supports breakpoint: \"mobile\", null style clears, and hidden), insert_node, delete_node, move_node, or write_canvas.",
   "5. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render (automatically overlays visible redline sketches on artboards, and accepts sketchId or region to inspect freehand sketches, redlined references, and spatial Eyes context) and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
   "6. Linked repository components & source: when a project is linked to a GitHub repo, call get_repo_index (filterable by query/group, optional includeTree: true) and get_repo_file to inspect the exact components, worlds, routes, and CSS tokens at Studio OS's synced commit (lastSyncedRef) instead of guessing from a local working tree, then place them on the canvas with submit_design, import_html, or add_code_item.",
+  "For an approved change, use get_directions to read the current approval ID, hash, and notes. A pick is only a selection. Approval metadata contains no target pixels. If you cannot inspect the exact approved target, ask the builder for it and stop. Record acknowledged and implemented events via separate update_direction calls. An implementation still needs visual review.",
   "7. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
 ].join("\n");
 
@@ -174,6 +175,24 @@ async function fetchOpenCanvasProjectsBestEffort(
     return undefined;
   }
 }
+
+const approvalIdentity = {
+  approvalId: z.string().trim().min(1).max(128),
+  approvalHash: z.string().regex(/^[a-f0-9]{64}$/),
+};
+
+// Share validation with the HTTP endpoint. Only builders can create or replace approvals.
+export const approvalProgressSchema = z.discriminatedUnion("event", [
+  z.object({ ...approvalIdentity, event: z.literal("acknowledged") }).strict(),
+  z.object({
+    ...approvalIdentity,
+    event: z.literal("implemented"),
+    codeRevision: z.string().trim().min(1).max(256),
+    implementationCaptureId: z.string().trim().min(1).max(128),
+  }).strict(),
+]);
+
+export type ApprovalProgress = z.infer<typeof approvalProgressSchema>;
 
 export function registerStudioOsMcpTools(
   server: McpServer,
@@ -1248,7 +1267,7 @@ export function registerStudioOsMcpTools(
     "get_directions",
     {
       description:
-        "Read designer instructions and visual brainstorm threads queued in the Studio OS Direction (K) drawer, including active selection target, linked sketches/references, multi-turn thread messages, picked options, and linked canvas comment threads. Defaults to open (pending, in_progress, options_ready, picked) directions.",
+        "Read designer instructions and visual brainstorm threads queued in the Studio OS Direction (K) drawer, including active selection target, linked sketches/references, multi-turn thread messages, picked options, and linked canvas comment threads. Defaults to open (pending, in_progress, options_ready, picked) directions. The top-level approvals array lists current project approvals independently of thread filters or message history. It contains metadata only. If approvals is null, stop and check access. Use the exact directionId, approvalId and approvalHash for progress.",
       inputSchema: {
         projectId: z.string().optional(),
         status: z
@@ -1272,11 +1291,12 @@ export function registerStudioOsMcpTools(
     "update_direction",
     {
       description:
-        "Update the status (pending, in_progress, options_ready, picked, done, or dismissed), optional response note, and/or append a structured agent reply message on a queued designer direction or brainstorm thread from the Direction (K) drawer. Set resolveComments: true when marking done to also resolve linked pinned comments.",
+        "Update the status (pending, in_progress, options_ready, picked, done, or dismissed), optional response note, and/or append a structured agent reply message on a queued designer direction or brainstorm thread from the Direction (K) drawer. Set resolveComments: true when marking done to also resolve linked pinned comments. For approval progress, send directionId and approval alone. Send event acknowledged once you understand the exact target. Then send event implemented with codeRevision (commit or patch digest) and the independent implementationCaptureId supplied by the builder.",
       inputSchema: {
         projectId: z.string().optional(),
-        directionId: z.string(),
-        status: z.enum(["pending", "in_progress", "options_ready", "picked", "done", "dismissed"]),
+        directionId: z.string().trim().min(1).max(MAX_AGENT_DIRECTION_LABEL_CHARS),
+        status: z.enum(["pending", "in_progress", "options_ready", "picked", "done", "dismissed"]).optional(),
+        approval: approvalProgressSchema.optional(),
         agentNote: z.string().trim().max(MAX_AGENT_DIRECTION_NOTE_CHARS).nullable().optional(),
         actorLabel: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).nullable().optional(),
         resolveComments: z.boolean().optional(),
@@ -1305,24 +1325,38 @@ export function registerStudioOsMcpTools(
       },
     },
     async (args, extra) =>
-      withContext(extra, (context) =>
-        callStudioApi(context, "/api/agent/canvas", {
+      withContext(extra, (context) => {
+        const { directionId, approval, status, expectedRevision } = args;
+        const projectId = resolveProjectId(context, args.projectId);
+        if (approval !== undefined) {
+          if (
+            [status, expectedRevision, args.agentNote, args.actorLabel, args.reply, args.resolveComments]
+              .some((value) => value !== undefined)
+          ) {
+            throw new Error("Send approval progress separately from direction status or replies");
+          }
+          return callStudioApi(context, "/api/agent/canvas", {
+            action: "approval_progress", projectId, directionId, approval,
+          });
+        }
+        if (!status) throw new Error("Provide either status or approval");
+        return callStudioApi(context, "/api/agent/canvas", {
           action: "write",
-          projectId: resolveProjectId(context, args.projectId),
-          ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
+          projectId,
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}),
           operations: [
             {
               type: "update_direction",
-              directionId: args.directionId,
-              status: args.status,
+              directionId,
+              status,
               ...(args.agentNote !== undefined ? { agentNote: args.agentNote } : {}),
               ...(args.actorLabel !== undefined ? { actorLabel: args.actorLabel } : {}),
               ...(args.resolveComments !== undefined ? { resolveComments: args.resolveComments } : {}),
               ...(args.reply !== undefined ? { reply: args.reply } : {}),
             },
           ],
-        }),
-      ),
+        });
+      }),
   );
 
   server.registerTool(

@@ -18,13 +18,16 @@ import {
   type PresentVisualOptionInput,
 } from "@/lib/agent/canvas-agent-ops";
 import {
+  agentListApprovals,
   agentLoadCanvas,
   agentLoadCanvasSnapshot,
+  agentRecordApprovalProgress,
   agentSaveAgentSelection,
   agentSaveCanvas,
   rememberRevision,
 } from "@/lib/agent/convex-agent-client";
 import {
+  MAX_AGENT_DIRECTION_LABEL_CHARS,
   isValidAgentDirectionKind,
   isValidAgentDirectionStatus,
 } from "@/lib/canvas/agent-direction";
@@ -34,8 +37,8 @@ import { describeDesignChanges, diffCanvasDesign } from "@/lib/canvas/design-cha
 import type { TasteProfile } from "@/types/taste-profile";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
-import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
-import { getConvexErrorCode, isConvexErrorCode } from "@/lib/convex/convex-error";
+import { approvalProgressSchema, originFromRequest } from "@/lib/agent/mcp-tool-registry";
+import { getConvexErrorCode, isConvexErrorCode, isMissingConvexFunctionError } from "@/lib/convex/convex-error";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 const SURGICAL_WRITE_OPS = new Set([
@@ -54,6 +57,7 @@ const SURGICAL_WRITE_OPS = new Set([
  * Node: { action: "get_node", projectId, itemId, nodeId }
  * Code: { action: "get_code", projectId, itemId }
  * Directions: { action: "get_directions", projectId, status?, kind? }
+ * Approval: { action: "approval_progress", projectId, directionId, approval }
  * Present visual options: { action: "present_visual_options", projectId, directionId?, prompt?, title?, understanding?, summary?, questions?, actorLabel?, sketchItemIds?, referenceItemIds?, options, expectedRevision? }
  * Write: { action: "write", projectId, operations, expectedRevision?, includeSummary? }
  * Changes: { action: "changes", projectId, sinceRevision }
@@ -68,7 +72,7 @@ export async function POST(req: NextRequest) {
   }
 
   const guarded = await readGuardedJson<{
-    action: "get" | "get_node" | "get_code" | "get_directions" | "present_visual_options" | "write" | "changes";
+    action: "get" | "get_node" | "get_code" | "get_directions" | "approval_progress" | "present_visual_options" | "write" | "changes";
     projectId: string;
     itemId?: string;
     nodeId?: string;
@@ -81,6 +85,7 @@ export async function POST(req: NextRequest) {
     tasteProfile?: TasteProfile | null;
     designTokens?: DesignSystemTokens | null;
     directionId?: string;
+    approval?: unknown;
     prompt?: string;
     title?: string;
     understanding?: string;
@@ -127,7 +132,7 @@ export async function POST(req: NextRequest) {
     options,
   } = guarded.body;
 
-  if (!projectId) {
+  if (typeof projectId !== "string" || !projectId.trim()) {
     return NextResponse.json({ error: "projectId is required" }, { status: 400 });
   }
 
@@ -474,6 +479,32 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Approval progress is independent of the mutable direction thread. Never couple
+  // a canvas write to this transition or accept an approval from the agent.
+  if (action === "approval_progress") {
+    const parsed = approvalProgressSchema.safeParse(guarded.body.approval);
+    if (
+      !parsed.success || typeof directionId !== "string" || !directionId.trim() ||
+      directionId.trim().length > MAX_AGENT_DIRECTION_LABEL_CHARS ||
+      Object.keys(guarded.body).some((key) => !["action", "projectId", "directionId", "approval"].includes(key))
+    ) {
+      return NextResponse.json({ error: "Invalid approval progress request" }, { status: 400 });
+    }
+    try {
+      await agentRecordApprovalProgress(convexAuth, auth.projectId!, directionId.trim(), parsed.data);
+      return NextResponse.json({ ok: true, projectId, directionId: directionId.trim(), approval: parsed.data });
+    } catch (error) {
+      const code = getConvexErrorCode(error);
+      if (isConvexErrorCode(error, "FORBIDDEN", "PROJECT_FORBIDDEN", "UNAUTHORIZED", "UNAUTHENTICATED")) {
+        return NextResponse.json({ error: "Approval access denied" }, { status: 403 });
+      }
+      return NextResponse.json(
+        { error: code ?? "Could not record approval progress" },
+        { status: code ? 409 : 502 },
+      );
+    }
+  }
+
   if (action === "get_directions") {
     if (status !== undefined && status !== "open" && status !== "all" && !isValidAgentDirectionStatus(status)) {
       return NextResponse.json(
@@ -491,7 +522,15 @@ export async function POST(req: NextRequest) {
       );
     }
     try {
-      const doc = await agentLoadCanvas(convexAuth, auth.projectId!);
+      const [doc, approvals] = await Promise.all([
+        agentLoadCanvas(convexAuth, auth.projectId!),
+        agentListApprovals(convexAuth, auth.projectId!).catch((error) => {
+          // A shared canvas reader can see directions without access to private decisions.
+          // During rollout distinguish unavailable metadata from a confirmed empty list.
+          if (isConvexErrorCode(error, "PROJECT_FORBIDDEN") || isMissingConvexFunctionError(error)) return null;
+          throw error;
+        }),
+      ]);
       const canvasState = doc?.state
         ? normalizeRemoteCanvasState(doc.state)
         : normalizeRemoteCanvasState(null);
@@ -502,6 +541,10 @@ export async function POST(req: NextRequest) {
         projectId,
         revision: doc?.revision ?? null,
         ...directionsResult,
+        approvals,
+        ...(approvals === null
+          ? { approvalWarning: "Approval metadata unavailable. Stop before implementing a picked option." }
+          : {}),
         selection: canvasSummary.selection,
         openComments: canvasSummary.comments,
       });
@@ -515,7 +558,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json(
     {
       error:
-        "action must be get, get_node, get_code, get_directions, present_visual_options, write, or changes",
+        "action must be get, get_node, get_code, get_directions, approval_progress, present_visual_options, write, or changes",
     },
     { status: 400 },
   );

@@ -1,0 +1,299 @@
+/** Offline approval lifecycle against the real Convex handlers. Run npm run proof:approval. */
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { getFunctionName, type FunctionReference } from "convex/server";
+import sharp from "sharp";
+import { stableSerialize } from "../lib/canvas/canvas-content-hash";
+import { prepareCanvasDocumentSave } from "../lib/canvas/canvas-document";
+import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
+import { createCodeItem, createEmptyCanvas } from "../lib/canvas/unified-canvas-state";
+import type { CaptureMetadata } from "../lib/verify/approval";
+import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex";
+
+installConvexAuthStub();
+const serviceSecret = "offline-approval-proof";
+process.env.CONVEX_INTERNAL_API_SECRET = serviceSecret;
+
+// Add action calls and private file bytes to the existing query/mutation fixture.
+class ApprovalFixture extends FakeConvex {
+  private files = new Map<string, Blob>();
+  constructor(private captures: typeof import("../convex/captures")) { super(); }
+
+  override ctx() {
+    const ctx = super.ctx();
+    const run = (ref: FunctionReference<"query" | "mutation", "internal">, args: Record<string, unknown>) => {
+      const [module, name] = getFunctionName(ref).split(":");
+      assert.equal(module, "captures");
+      return this.run(this.captures[name as keyof typeof this.captures], args);
+    };
+    return {
+      ...ctx,
+      runQuery: run,
+      runMutation: run,
+      storage: {
+        store: async (blob: Blob) => {
+          const id = randomUUID();
+          this.files.set(id, blob);
+          this.storage.set(id, { contentType: blob.type, size: blob.size, url: "" });
+          return id;
+        },
+        get: async (id: string) => this.files.get(id) ?? null,
+        delete: async (id: string) => {
+          assert.ok(this.files.delete(id), "must delete an existing private blob exactly once");
+          this.storage.delete(id);
+        },
+        getUrl: () => assert.fail("private captures must never get public URLs"),
+      },
+    };
+  }
+}
+
+const selection = { directionId: "billing", pickedOptionMessageId: "first", optionId: "B", itemId: "original" };
+
+function canvas(edited = false) {
+  const state = createEmptyCanvas();
+  const createdAt = new Date().toISOString();
+  const html = edited ? "<p>Edited after approval</p>" : "<p>Original billing</p>";
+  state.items = [
+    createCodeItem({ id: "original", language: "html", content: html }),
+    createCodeItem({ id: "new", language: "html", content: "<p>Another B</p>" }),
+  ];
+  state.agentDirections = [{
+    id: "billing", prompt: "Improve billing", kind: "brainstorm", createdAt, updatedAt: createdAt,
+    status: "picked", pickedOptionId: "B", pickedOptionMessageId: edited ? "second" : "first",
+    messages: (edited ? ["second"] : ["first", "second"]).map((id) => ({
+      id, role: "agent", text: "Choose an option", createdAt,
+      options: [{ id: "B", label: "B", title: id, summary: "Billing", artifactItemId: id === "first" ? "original" : "new" }],
+    })),
+  }];
+  const doc = prepareCanvasDocumentSave(state);
+  return { state: encodeStoredCanvasState(doc.state), schemaVersion: doc.schemaVersion };
+}
+
+async function main() {
+  const captures = await import("../convex/captures");
+  const approvals = await import("../convex/approvals");
+  const assets = await import("../convex/assets");
+  const projects = await import("../convex/projects");
+  const db = new ApprovalFixture(captures);
+  const { projectId, userId } = seedOwner(db, "builder");
+  const other = seedOwner(db, "other");
+  const agent = { projectId, actingUserId: userId, serviceSecret };
+  const bytes = await sharp({ create: { width: 640, height: 480, channels: 3, background: "#ddeeff" } }).png().toBuffer();
+  const png = Uint8Array.from(bytes).buffer;
+  const metadata: CaptureMetadata = {
+    version: 1, sha256: createHash("sha256").update(bytes).digest("hex"), stateKey: randomUUID(),
+    width: 640, height: 480, dpr: 1, scrollX: 0, scrollY: 0, scope: "viewport", pixelWidth: 640, pixelHeight: 480,
+  };
+  const target = { projectId, role: "target", metadata, png };
+  db.as(userId);
+  const { revision } = await db.run(projects.saveCanvas, { projectId, ...canvas(), expectedRevision: 0 });
+  assert.equal(revision, 1);
+  for (const tampered of [
+    { ...metadata, sha256: "0".repeat(64) },
+    { ...metadata, pixelWidth: 700, width: 700 },
+    { ...metadata, dpr: 2 },
+    { ...metadata, stateKey: "not-a-state-key" },
+    { ...metadata, url: "private" },
+  ]) assert.match(await db.fails(captures.save, { ...target, metadata: tampered }), /PNG|metadata/);
+  assert.equal(db.storage.size, 0);
+  const beforeCaptureId = await db.run(captures.save, { ...target, role: "current-screen" });
+  const targetCaptureId = await db.run(captures.save, target);
+  const readTarget = { projectId, captureId: targetCaptureId };
+  const draft = {
+    projectId, expectedRevision: revision, ...selection, targetCaptureId, beforeCaptureId,
+    annotations: "Keep A's filters", reason: "Collections needs the dense table",
+  };
+  assert.deepEqual(await db.run(captures.read, readTarget), png);
+  const { storageId } = db.table("captures").get(targetCaptureId)!;
+  assert.match(await db.fails(assets.register, { projectId, storageId, contentHash: metadata.sha256 }), /FORBIDDEN/);
+  assert.equal(db.rows("assets").length, 0);
+  assert.match(await db.fails(captures.save, { ...target, role: "implementation" }), /Approval unavailable/);
+  assert.equal(db.storage.size, 2, "commit failure must remove the uploaded blob");
+  assert.match(await db.fails(approvals.approve, { ...draft, expectedRevision: 0 }), /CANVAS_REVISION_CONFLICT/);
+  assert.match(await db.fails(approvals.approve, { ...draft, pickedOptionMessageId: "second" }), /INVALID_SELECTION/);
+  assert.match(await db.fails(approvals.approve, { ...draft, itemId: "new" }), /INVALID_SELECTION/);
+  assert.match(await db.fails(approvals.approve, { ...draft, targetCaptureId: beforeCaptureId }), /INVALID_CAPTURE/);
+  db.as(other.userId);
+  assert.match(await db.fails(approvals.approve, draft), /PROJECT_FORBIDDEN/);
+  assert.match(await db.fails(captures.save, target), /PROJECT_FORBIDDEN/);
+  assert.match(await db.fails(captures.read, readTarget), /PROJECT_FORBIDDEN/);
+  assert.match(await db.fails(captures.read, { ...readTarget, projectId: other.projectId }), /Capture unavailable/);
+  db.insertRaw("embedSessionScopes", { userId, projectId, sessionId: "embedded", expiresAt: Date.now() + 60_000 });
+  db.as(userId, "embedded");
+  assert.match(await db.fails(captures.read, readTarget), /Open Studio directly/);
+  assert.match(await db.fails(approvals.approve, draft), /FORBIDDEN/);
+  db.as(null);
+  assert.match(await db.fails(approvals.approve, { ...draft, ...agent }), /UNAUTHENTICATED/);
+  assert.equal(db.rows("approvals").length, 0);
+  assert.equal(db.storage.size, 2);
+  console.log("  ✓ Builder identity, project isolation, saved revision, exact selection and capture roles");
+
+  db.as(userId);
+  const approvalId = await db.run(approvals.approve, draft);
+  const [approved] = await db.run(approvals.list, { projectId });
+  assert.equal(approved.approvalId, approvalId);
+  const manifest = {
+    version: 1, ...draft, approvalId, approvedBy: userId, approvedAt: approved.approvedAt,
+    metadata, beforeMetadata: metadata,
+  };
+  assert.equal(approved.approvalHash, createHash("sha256").update(stableSerialize(manifest)).digest("hex"));
+  assert.equal(approved.targetCaptureId, targetCaptureId);
+  assert.deepEqual(approved.metadata, metadata);
+  assert.equal(approved.annotations, draft.annotations);
+  assert.equal(approved.reason, draft.reason);
+  assert.equal(approved.pickedOptionMessageId, selection.pickedOptionMessageId);
+  assert.equal(approved.itemId, selection.itemId);
+  assert.ok(!approved.verifiedAt && !approved.acknowledgedAt);
+  assert.match(await db.fails(approvals.approve, draft), /STALE_APPROVAL/);
+  const edited = await db.run(projects.saveCanvas, { projectId, ...canvas(true), expectedRevision: revision });
+  assert.equal(edited.revision, 2);
+  db.as(null);
+  assert.match(await db.fails(approvals.list, { ...agent, actingUserId: other.userId }), /PROJECT_FORBIDDEN/);
+  assert.match(await db.fails(approvals.list, { ...agent, serviceSecret: "wrong" }), /FORBIDDEN/);
+  const [recovered] = await db.run(approvals.list, agent);
+  assert.equal(recovered.approvalHash, approved.approvalHash);
+  assert.equal(recovered.targetCaptureId, targetCaptureId);
+  assert.deepEqual(recovered.metadata, metadata);
+  assert.equal(recovered.annotations, draft.annotations);
+  assert.equal(recovered.pickedOptionMessageId, "first");
+  assert.doesNotMatch(JSON.stringify(recovered), /storageId|data:image|https?:\/\//);
+  assert.match(await db.fails(captures.read, readTarget), /UNAUTHENTICATED/);
+  db.as(userId);
+  assert.deepEqual(await db.run(captures.read, readTarget), png);
+  console.log("  ✓ A fresh agent recovers the frozen version after source edits and thread trimming");
+
+  const version = { projectId, approvalId, approvalHash: approved.approvalHash };
+  const upload = { ...target, role: "implementation", approvalId };
+  const delayedId = await db.run(captures.save, upload);
+  const implementationCaptureId = await db.run(captures.save, upload);
+  const wrongState = await db.run(captures.save, { ...upload, metadata: { ...metadata, scrollY: 100 } });
+  assert.notEqual(implementationCaptureId, targetCaptureId, "identical pixels still require separate evidence");
+  const ack = { ...agent, ...version, directionId: selection.directionId, event: "acknowledged" };
+  const implementation = { ...ack, event: "implemented", implementationCaptureId, codeRevision: "abc1234" };
+  db.as(userId, "embedded");
+  assert.match(await db.fails(approvals.list, { projectId }), /FORBIDDEN/);
+  assert.match(await db.fails(approvals.progress, {
+    ...version, directionId: selection.directionId, event: "acknowledged",
+  }), /FORBIDDEN/);
+  db.as(null);
+  assert.match(await db.fails(approvals.progress, implementation), /ACKNOWLEDGMENT_REQUIRED/);
+  assert.match(await db.fails(approvals.progress, { ...ack, approvalHash: "0".repeat(64) }), /STALE_APPROVAL/);
+  await db.run(approvals.progress, ack);
+  assert.match(await db.fails(approvals.progress, ack), /ALREADY_ACKNOWLEDGED/);
+  assert.match(await db.fails(approvals.progress, { ...implementation, implementationCaptureId: targetCaptureId }), /INVALID_CAPTURE/);
+  assert.match(await db.fails(approvals.progress, { ...implementation, implementationCaptureId: wrongState }), /CAPTURE_STATE_MISMATCH/);
+  await db.run(approvals.progress, implementation);
+  assert.match(await db.fails(approvals.progress, implementation), /CAPTURE_ALREADY_USED/);
+  const [implemented] = await db.run(approvals.list, agent);
+  assert.ok(implemented.acknowledgedAt && !implemented.verifiedAt);
+  assert.equal(implemented.implementationCaptureId, implementationCaptureId);
+  assert.equal(implemented.codeRevision, implementation.codeRevision);
+  console.log("  ✓ Versioned acknowledgment and independent capture required for implementation");
+
+  const review = {
+    ...version, implementationCaptureId, codeRevision: implementation.codeRevision,
+    verdict: "pass", reason: "Exact match",
+  };
+  assert.match(await db.fails(approvals.recordReview, { ...review, codeRevision: "changed" }), /STALE_IMPLEMENTATION/);
+  assert.equal(db.rows("approvalReviews").length, 0);
+  await db.run(approvals.recordReview, review);
+  assert.ok((await db.run(approvals.list, agent))[0].verifiedAt);
+  assert.match(await db.fails(approvals.recordReview, review), /ALREADY_REVIEWED/);
+  assert.equal(db.rows("approvalReviews").length, 1);
+  assert.match(await db.fails(approvals.progress, {
+    ...implementation, implementationCaptureId: delayedId, codeRevision: "older",
+  }), /STALE_IMPLEMENTATION/);
+  const [preserved] = await db.run(approvals.list, agent);
+  assert.equal(preserved.implementationCaptureId, implementationCaptureId);
+  assert.equal(preserved.codeRevision, implementation.codeRevision);
+  assert.ok(preserved.verifiedAt && preserved.latestReview.verdict === "pass");
+  assert.match(await db.as(userId).fails(captures.save, upload), /STALE_IMPLEMENTATION/);
+  let previous = implementationCaptureId;
+  for (const verdict of ["fail", "inconclusive"]) {
+    const capture = await db.as(userId).run(captures.save, { ...upload, expectedImplementationId: previous });
+    previous = capture;
+    db.as(null);
+    await db.run(approvals.progress, { ...implementation, implementationCaptureId: capture });
+    assert.ok(!(await db.run(approvals.list, agent))[0].verifiedAt, "a new implementation needs its own review");
+    // Same code revision, different capture. An old review must not verify it.
+    assert.match(await db.fails(approvals.recordReview, review), /STALE_IMPLEMENTATION/);
+    await db.run(approvals.recordReview, { ...review, implementationCaptureId: capture, verdict, reason: "Needs review" });
+    const [result] = await db.run(approvals.list, agent);
+    assert.equal(result.latestReview.verdict, verdict);
+    assert.ok(!result.verifiedAt);
+    assert.equal(result.approvalHash, approved.approvalHash);
+  }
+  assert.deepEqual(db.rows("approvalReviews").map(row => row.verdict), ["pass", "fail", "inconclusive"]);
+  db.as(userId);
+  const nextCaptureId = await db.run(captures.save, { ...upload, expectedImplementationId: previous });
+  const nextImplementation = { ...implementation, codeRevision: "def5678", implementationCaptureId: nextCaptureId };
+  db.as(null);
+  await db.run(approvals.progress, nextImplementation);
+  const lateReview = { ...review, codeRevision: nextImplementation.codeRevision, implementationCaptureId: nextCaptureId };
+  db.as(userId);
+  const attempts = await db.run(approvals.reviewHistory, { projectId, approvalId });
+  assert.deepEqual(attempts.map((r: { verdict: string }) => r.verdict).sort(), ["fail", "inconclusive", "pass"]);
+  assert.ok(attempts.every((r: { codeRevision: string }) => r.codeRevision === "abc1234"));
+  console.log("  ✓ Delayed links preserve verification and earlier reviews survive a new revision");
+  const newTargetId = await db.run(captures.save, target);
+  const replacement = {
+    ...selection, projectId, annotations: "Keep the new summary", pickedOptionMessageId: "second", itemId: "new",
+    expectedRevision: edited.revision, previousApprovalId: approvalId, targetCaptureId: newTargetId,
+  };
+  const newApprovalId = await db.run(approvals.approve, replacement);
+  db.as(null);
+  assert.match(await db.fails(approvals.recordReview, lateReview), /STALE_APPROVAL/);
+  assert.match(await db.fails(approvals.progress, ack), /STALE_APPROVAL/);
+  const current = await db.run(approvals.list, agent);
+  assert.equal(current.length, 1);
+  assert.equal(current[0].approvalId, newApprovalId);
+  assert.equal(current[0].previousApprovalId, approvalId);
+  assert.notEqual(current[0].approvalHash, approved.approvalHash);
+  assert.ok(!current[0].verifiedAt);
+  assert.match(await db.fails(approvals.history, agent), /UNAUTHENTICATED/);
+  db.as(userId);
+  const history = await db.run(approvals.history, { projectId });
+  assert.equal(history.length, 2);
+  const versions = new Map<string, boolean>(history.map((row: { approvalId: string; current: boolean }) =>
+    [row.approvalId, row.current]));
+  assert.equal(versions.get(approvalId), false);
+  assert.equal(versions.get(newApprovalId), true);
+  console.log("  ✓ Only a current review can verify. Superseded versions and duplicate reviews are rejected");
+
+  await db.run(approvals.remove, { projectId, approvalId });
+  assert.equal(db.rows("approvalReviews").length, 0);
+  assert.equal(db.storage.size, 1);
+  assert.deepEqual(db.rows("captures").map(c => c._id), [newTargetId]);
+  assert.match(await db.fails(captures.read, readTarget), /Capture unavailable/);
+  const orphan = await db.run(captures.save, target);
+  await db.run(captures.remove, { projectId, captureId: orphan });
+  assert.equal(db.storage.size, 1);
+  await db.run(captures.save, target);
+  await db.flushScheduled(24 * 60 * 60 * 1000);
+  assert.deepEqual(db.rows("captures").map(c => c._id), [newTargetId], "only unclaimed drafts expire");
+  assert.equal(db.storage.size, 1);
+  await db.run(projects.deleteProject, { projectId });
+  for (const table of ["captures", "approvals", "approvalReviews"]) assert.equal(db.rows(table).length, 0, table);
+  assert.equal(db.storage.size, 0);
+  console.log("  ✓ Approval, unclaimed capture and project removal delete private bytes and records");
+  if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
+    console.log("SKIP approval preview (screenshots disabled)");
+  } else {
+    const { renderApprovalViewport } = await import("../lib/verify/approval-preview");
+    const tree = { id: "page", type: "frame", name: "Tall", style: { width: 640, height: 960, background: "#ddeeff" } };
+    const stored = JSON.stringify({ ...createEmptyCanvas(), items: [{ id: "a", kind: "artboard", pageTree: tree }] });
+    const pixels = await renderApprovalViewport(stored, "a", 640, 480);
+    assert.ok(pixels);
+    const dimensions = await sharp(pixels).metadata();
+    assert.deepEqual([dimensions.width, dimensions.height], [640, 480]);
+    assert.equal(await renderApprovalViewport(canvas().state, "original", 640, 480), null);
+    console.log("  ✓ Chromium crops a tall DesignNode to the exact viewport and refuses live source text");
+  }
+  console.log("proof:approval passed");
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

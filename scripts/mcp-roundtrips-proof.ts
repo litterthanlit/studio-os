@@ -28,6 +28,7 @@
  *     - Non-owner viewer on shared/published project gets `userPreferences: []` (zero cross-project leak).
  *
  *  6. MCP option rounds, persisted pick receipts and idempotent retries through the canvas route.
+ *  7. Metadata-only approvals and independently authenticated progress, without canvas writes.
  *
  * Run: npm run proof:mcp-roundtrips
  */
@@ -70,6 +71,7 @@ type ConvexCallRecord = {
 const callLog: ConvexCallRecord[] = [];
 let simulateMissingAssertProjectAccess = false;
 let simulatePreDeploySnapshot = false;
+let simulateMissingApprovals = false;
 const runIdAliases = new Map<string, string>();
 
 function resetCallLog() {
@@ -102,6 +104,10 @@ function installCountingConvexBridge(
         throw new Error(
           "[CONVEX Q(projects:assertProjectAccess)] Could not find public function for 'projects:assertProjectAccess'. Did you forget to run `npx convex dev` or `npx convex deploy`?",
         );
+      }
+
+      if (simulateMissingApprovals && fullName === "approvals:list") {
+        throw new Error("Could not find public function for 'approvals:list'");
       }
 
       const fn = modules[moduleName!]?.[fnName!];
@@ -277,6 +283,7 @@ async function mcpToolCall(
 
 async function main() {
   const projects = await import("../convex/projects");
+  const approvals = await import("../convex/approvals");
   const agentTokens = await import("../convex/agentTokens");
   const oauth = await import("../convex/oauth");
   const users = await import("../convex/users");
@@ -288,6 +295,7 @@ async function main() {
   const db = new FakeConvex();
   installCountingConvexBridge(db, {
     projects,
+    approvals,
     agentTokens,
     oauth,
     users,
@@ -1524,7 +1532,95 @@ async function main() {
     console.log("[proof:mcp-roundtrips] 6. pinned pick receipts and unchanged retries verified");
   }
 
-  console.log("proof:mcp-roundtrips passed (6/6)");
+  // 7. Use the actual picked round above. Only the private capture blobs are fixtures.
+  {
+    const projectId = aliceSecondProjectId;
+    const doc = await agentLoadCanvas({ bearerToken: alice.userId }, projectId);
+    const direction = (doc?.state as UnifiedCanvasState).agentDirections!.find((d) => d.status === "picked")!;
+    const directionId = direction.id;
+    const round = direction.messages!.find((m) => m.id === direction.pickedOptionMessageId)!;
+    const option = round.options!.find((o) => o.id === direction.pickedOptionId)!;
+    const metadata = {
+      version: 1, scope: "viewport", stateKey: crypto.randomUUID(), sha256: "a".repeat(64),
+      width: 640, height: 480, dpr: 1, scrollX: 0, scrollY: 0, pixelWidth: 640, pixelHeight: 480,
+    };
+    function capture(role: "target" | "implementation", approvalId?: string) {
+      const storageId = `private-storage-${role}`;
+      db.storage.set(storageId, { contentType: "image/png", size: 345, url: "https://private.invalid/image" });
+      return db.insertRaw("captures", { projectId, metadata, role, storageId, createdAt: db.now(), approvalId });
+    }
+    const targetCaptureId = capture("target");
+    db.as(alice.userId);
+    const approvalId = await db.run(approvals.approve, {
+      projectId, expectedRevision: doc!.revision, directionId, pickedOptionMessageId: round.id,
+      optionId: option.id, itemId: option.artifactItemId, annotations: "Keep filters visible", targetCaptureId,
+    });
+    const implementationCaptureId = capture("implementation", approvalId);
+
+    async function readApproval() {
+      const { json } = await mcpToolCall(mcpPost, pat, "get_directions", { projectId, status: "done" });
+      assert.equal(json.result?.isError, undefined, JSON.stringify(json));
+      const data = JSON.parse(json.result.content[0].text);
+      assert.equal(data.directions.length, 0, "approvals survive filtering out the mutable thread");
+      assert.equal(data.approvals.length, 1);
+      assert.doesNotMatch(JSON.stringify(data.approvals), /private-storage|private\.invalid|storageId|data:image/);
+      return data.approvals[0];
+    }
+    resetCallLog();
+    const approved = await readApproval();
+    assert.equal(approved.approvalId, approvalId);
+    assert.equal(approved.pickedOptionMessageId, round.id);
+    assert.equal(approved.targetCaptureId, targetCaptureId);
+    assert.equal(approved.annotations, "Keep filters visible");
+    assert.equal(approved.acknowledgedAt, undefined);
+    const identity = { approvalId, approvalHash: approved.approvalHash };
+    const ack = { ...identity, event: "acknowledged" };
+    const implemented = { ...identity, event: "implemented", implementationCaptureId, codeRevision: "abc1234" };
+    const progress = async (approval: Record<string, unknown>, extra = {}, token = pat) => {
+      const { json } = await mcpToolCall(mcpPost, token, "update_direction", {
+        projectId, directionId, approval, ...extra,
+      });
+      return json.result;
+    };
+    assert.equal((await progress(ack, {}, boundPat)).isError, true, "wrong project scope");
+    assert.equal((await progress(ack, { projectId: alice.projectId })).isError, true, "cross-project approval");
+    assert.equal((await progress(ack, { status: "done" })).isError, true, "no mixed canvas writes");
+    assert.equal((await progress({ ...ack, event: "approved" })).isError, true, "agents cannot approve");
+    assert.equal((await progress({ ...ack, approvalHash: "0".repeat(64) })).isError, true, "stale hash");
+    assert.equal((await progress(implemented)).isError, true, "acknowledgment required");
+    assert.equal((await readApproval()).acknowledgedAt, undefined);
+    assert.deepEqual(JSON.parse((await progress(ack)).content[0].text).approval, ack);
+    assert.ok((await readApproval()).acknowledgedAt);
+    assert.equal((await progress(ack)).isError, true, "duplicate acknowledgment");
+    assert.equal((await progress({ ...implemented, implementationCaptureId: targetCaptureId })).isError, true);
+    assert.deepEqual(JSON.parse((await progress(implemented)).content[0].text).approval, implemented);
+    const result = await readApproval();
+    assert.equal(result.implementationCaptureId, implementationCaptureId);
+    assert.equal(result.codeRevision, implemented.codeRevision);
+    assert.equal(result.verifiedAt, undefined, "implementation alone never verifies");
+    assert.equal(countCalls(/^captures:/), 0, "no capture byte queries from agent tools");
+    assert.equal(countCalls(/^projects:saveCanvas/), 0, "approval progress does not mutate canvas state");
+    // A rollout gap or a shared reader can still inspect the thread, never the private approval.
+    await db.ctx().db.patch(projectId, { visibility: "shared" });
+    for (const token of [bob.userId, pat]) {
+      simulateMissingApprovals = token === pat;
+      const response = await canvasPost(new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "get_directions", projectId }),
+      }));
+      simulateMissingApprovals = false;
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      assert.equal(data.directions[0].id, directionId);
+      assert.equal(data.approvals, null);
+      assert.match(data.approvalWarning, /unavailable/);
+      assert.ok(!JSON.stringify(data).includes(approved.approvalHash));
+    }
+    console.log("[proof:mcp-roundtrips] 7. approval metadata, acknowledgment and independent implementation verified");
+  }
+
+  console.log("proof:mcp-roundtrips passed (7/7)");
 }
 
 main().catch((error) => {

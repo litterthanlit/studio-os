@@ -9,12 +9,15 @@
  */
 
 import type * as agentTokens from "../agentTokens.js";
+import type * as approvals from "../approvals.js";
 import type * as assets from "../assets.js";
 import type * as auth from "../auth.js";
 import type * as authHelpers from "../authHelpers.js";
 import type * as authPolicy from "../authPolicy.js";
 import type * as authorization from "../authorization.js";
 import type * as canvasPresence from "../canvasPresence.js";
+import type * as captureSchema from "../captureSchema.js";
+import type * as captures from "../captures.js";
 import type * as crons from "../crons.js";
 import type * as designMemory from "../designMemory.js";
 import type * as designState from "../designState.js";
@@ -45,12 +48,15 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   agentTokens: typeof agentTokens;
+  approvals: typeof approvals;
   assets: typeof assets;
   auth: typeof auth;
   authHelpers: typeof authHelpers;
   authPolicy: typeof authPolicy;
   authorization: typeof authorization;
   canvasPresence: typeof canvasPresence;
+  captureSchema: typeof captureSchema;
+  captures: typeof captures;
   crons: typeof crons;
   designMemory: typeof designMemory;
   designState: typeof designState;

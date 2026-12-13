@@ -1,8 +1,14 @@
 import { authTables } from "@convex-dev/auth/server";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { captureMetadata, capturesTable } from "./captureSchema";
 
 const timestamp = v.number();
+const reviewResult = {
+  verdict: v.union(v.literal("pass"), v.literal("fail"), v.literal("inconclusive")),
+  reason: v.string(),
+  reviewedAt: timestamp,
+};
 
 const role = v.union(v.literal("admin"), v.literal("member"));
 const roleSource = v.union(v.literal("allowlist"), v.literal("manual"), v.literal("claim"));
@@ -196,6 +202,48 @@ export default defineSchema({
     .index("by_document_revision", ["canvasDocumentId", "revision"])
     .index("by_owner", ["ownerId"]),
 
+  // Private visual decisions outlive canvas revisions and trimmed brainstorm messages.
+  captures: capturesTable,
+  approvals: defineTable({
+    version: v.literal(1),
+    projectId: v.id("projects"),
+    directionId: v.string(),
+    expectedRevision: v.number(),
+    pickedOptionMessageId: v.string(),
+    optionId: v.string(),
+    itemId: v.string(),
+    targetCaptureId: v.id("captures"),
+    metadata: captureMetadata,
+    beforeCaptureId: v.optional(v.id("captures")),
+    beforeMetadata: v.optional(captureMetadata),
+    annotations: v.string(),
+    reason: v.optional(v.string()),
+    approvedBy: v.id("users"),
+    approvedAt: timestamp,
+    previousApprovalId: v.optional(v.id("approvals")),
+    approvalHash: v.string(),
+    // Lifecycle updates leave the signed-off fields above untouched.
+    current: v.boolean(),
+    acknowledgedAt: v.optional(timestamp),
+    codeRevision: v.optional(v.string()),
+    implementationCaptureId: v.optional(v.id("captures")),
+    implementedAt: v.optional(timestamp),
+    latestReview: v.optional(v.object(reviewResult)),
+    verifiedAt: v.optional(timestamp),
+  })
+    .index("by_project_current", ["projectId", "current"])
+    .index("by_project_direction_current", ["projectId", "directionId", "current"]),
+  approvalReviews: defineTable({
+    projectId: v.id("projects"),
+    approvalId: v.id("approvals"),
+    approvalHash: v.string(),
+    implementationCaptureId: v.id("captures"),
+    codeRevision: v.string(),
+    ...reviewResult,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_approval", ["approvalId"]),
+
   // Project-level design state (taste profile + design tokens). One row per
   // project, looked up `.unique()` on by_project. Written by the signed-in
   // editor; read by every agent route when the caller does not pass them.
@@ -281,8 +329,7 @@ export default defineSchema({
     .index("by_project", ["projectId"])
     .index("by_owner", ["ownerId"]),
 
-  // Uploaded images in Convex file storage (references, image-node replacements,
-  // later captures). The canvas document stores only url + storage id + hash.
+  // Public canvas images (references, image-node replacements). Private captures live separately.
   assets: defineTable({
     ownerId: v.id("users"),
     projectId: v.optional(v.id("projects")),

@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useFailedEmbedPick, useQueueEmbedOptionPick } from "@/lib/embed/embed-bridge-context";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import {
@@ -35,6 +36,7 @@ import {
   type SketchItem,
 } from "@/lib/canvas/unified-canvas-state";
 import { useProjectDesignState } from "@/lib/canvas/use-project-design-state";
+import { ApprovalPanel } from "./ApprovalPanel";
 import { IconSketchBrush } from "./EditorIcons";
 
 function uid(prefix: string): string {
@@ -967,6 +969,16 @@ export function BrainstormPanel({
             )}
           </>
         )}
+        {convexProjectId && !queueEmbedOptionPick ? (
+          <ApprovalPanel
+            key={JSON.stringify([convexProjectId, activeDirection?.id, pickedRound?.messageId, pickedRound?.option.id])}
+            projectId={convexProjectId as Id<"projects">}
+            direction={activeDirection}
+            selection={activeDirection?.status === "picked" && !failedPick ? pickedRound : null}
+          />
+        ) : pickedRound && !failedPick ? (
+          <p className="text-xs text-text-secondary">Open this project in the signed-in canvas to approve the selected version.</p>
+        ) : null}
         <div ref={timelineEndRef} />
       </div>
 

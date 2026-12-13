@@ -21,6 +21,24 @@ npx tsx packages/connect/src/cli.ts doctor
 npx tsx packages/connect/src/cli.ts uninstall
 ```
 
+## Capture a running app
+
+For a localhost or signed-in screen, use Node 20+ and a desktop terminal. The capture command uses optional Playwright and requires its local Chromium browser. From a Studio OS checkout with dependencies installed, run the following.
+
+```bash
+npx playwright install chromium
+npx tsx packages/connect/src/cli.ts capture --viewport 1440x900
+```
+
+1. Navigate in the original browser tab, sign in, and stage your screen. Type `preview` in the terminal.
+2. Check the offline preview for private data. Press Enter to discard it or type `export` to save `screen.png` and `screen.json` in a new private folder under `~/.studio-os/captures/`. Import the pair into your chosen project when ready.
+3. Keep the terminal open. After implementing a change, type `reload`, restore the account, filters, data and modal, then type `preview`. Studio checks the URL locally and restores viewport and scroll. Type `same` only if you recognize the intended state. Confirm each export separately.
+4. Press Enter at the main prompt to close the temporary browser. Delete local exports when you no longer need them.
+
+To continue later, run `studio-os capture --resume /path/to/screen.json` with the installed CLI. For a rendered design, run `studio-os capture --state-key <UUID> --viewport 1440x900` with the approved key and dimensions. In either case you must manually recreate the original route and confirm the state. The manifest contains no URL or credentials. Visible screen content remains in the PNG. The CLI makes no upload.
+
+Supported viewports are 320–2560 CSS pixels wide and 240–2000 high at DPR 1. PNGs are limited to 8 MiB.
+
 ## Configuration files managed
 
 | Client | File |

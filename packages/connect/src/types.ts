@@ -43,3 +43,23 @@ export type ConnectEnv = {
   log: (line: string) => void;
   platform: NodeJS.Platform;
 };
+
+export type CaptureManifest = {
+  version: 1;
+  sha256: string;
+  stateKey: string;
+  scope: "viewport";
+  width: number;
+  height: number;
+  dpr: number;
+  scrollX: number;
+  scrollY: number;
+  pixelWidth: number;
+  pixelHeight: number;
+};
+
+export type CaptureOptions = {
+  viewport?: { width: number; height: number };
+  resume?: string;
+  stateKey?: string;
+};

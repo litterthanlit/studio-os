@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "./args";
 import { TOKEN_ENV } from "./clients";
-import { connect, doctor, uninstall } from "./commands";
+import { capture, connect, doctor, uninstall } from "./commands";
 import type { ConnectEnv } from "./types";
 
 const HELP_TEXT = [
@@ -12,6 +12,7 @@ const HELP_TEXT = [
   "",
   "Commands:",
   "  studio-os connect    Verify token and write MCP configs for agent clients",
+  "  studio-os capture    Review and export a local screen [--viewport WIDTHxHEIGHT] [--state-key UUID] or [--resume screen.json]",
   "  studio-os doctor     Verify saved configs, token validity, and MCP tools",
   "  studio-os uninstall  Remove Studio OS entries written by connect",
   "",
@@ -115,6 +116,22 @@ async function main(): Promise<void> {
   }
 
   const env = createCliEnv(parsed.homeDir);
+
+  if (parsed.command === "capture") {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      console.error("Capture needs an interactive terminal and a local graphical browser.");
+      process.exitCode = 2;
+      return;
+    }
+    try {
+      await capture(env, parsed.capture ?? {});
+    } catch {
+      // Playwright and file errors can contain private paths, URLs or browser details.
+      console.error("Capture stopped. Check the manifest and viewport (320–2560 by 240–2000). Install Chromium with npx playwright install chromium.");
+      process.exitCode = 1;
+    }
+    return;
+  }
 
   if (parsed.command === "connect") {
     let token = parsed.oauth ? undefined : (parsed.token ?? env.getEnv(TOKEN_ENV));

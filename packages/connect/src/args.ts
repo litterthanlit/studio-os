@@ -1,9 +1,10 @@
-import { CLIENT_IDS, type ClientId } from "./types";
+import { CLIENT_IDS, type CaptureOptions, type ClientId } from "./types";
 
-export type CommandName = "connect" | "doctor" | "uninstall" | "help";
+export type CommandName = "capture" | "connect" | "doctor" | "uninstall" | "help";
 
 export type ParsedArgs = {
   command: CommandName;
+  capture?: CaptureOptions;
   apiUrl?: string;
   token?: string;
   clients?: ClientId[];
@@ -17,6 +18,7 @@ export type ParsedArgs = {
 
 const VALID_COMMANDS = new Set<CommandName>([
   "connect",
+  "capture",
   "doctor",
   "uninstall",
   "help",
@@ -25,6 +27,9 @@ const VALID_COMMANDS = new Set<CommandName>([
 const VALID_CLIENTS = new Set<string>(CLIENT_IDS);
 
 const VALUE_FLAGS = new Set<string>([
+  "--viewport",
+  "--resume",
+  "--state-key",
   "--url",
   "--token",
   "--client",
@@ -47,6 +52,7 @@ const BOOLEAN_FLAGS = new Set<string>([
  */
 export function parseArgs(argv: string[]): ParsedArgs {
   let command: CommandName | null = null;
+  const capture: CaptureOptions = {};
   let apiUrl: string | undefined;
   let token: string | undefined;
   let clients: ClientId[] | undefined;
@@ -83,7 +89,18 @@ export function parseArgs(argv: string[]): ParsedArgs {
           throw new Error(`Missing value for ${arg}`);
         }
         i += 1;
-        if (arg === "--url") {
+        if (arg === "--viewport") {
+          const match = /^(\d{3,4})x(\d{3,4})$/.exec(value);
+          if (!match) throw new Error("Expected --viewport WIDTHxHEIGHT.");
+          capture.viewport = { width: Number(match[1]), height: Number(match[2]) };
+        } else if (arg === "--state-key") {
+          if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)) {
+            throw new Error("Expected --state-key UUID.");
+          }
+          capture.stateKey = value;
+        } else if (arg === "--resume") {
+          capture.resume = value;
+        } else if (arg === "--url") {
           apiUrl = value;
         } else if (arg === "--token") {
           token = value;
@@ -127,8 +144,19 @@ export function parseArgs(argv: string[]): ParsedArgs {
     };
   }
 
+  if (command === "capture") {
+    if (apiUrl || token || clients || projectDir || repo || homeDir || tokenInEnv || oauth || skipVerify) {
+      throw new Error("Capture accepts only --viewport, --state-key or --resume. Navigate inside the local browser.");
+    }
+    if (capture.resume && (capture.viewport || capture.stateKey)) {
+      throw new Error("A resumed capture uses its original viewport and state key.");
+    }
+  } else if (capture.viewport || capture.resume || capture.stateKey) {
+    throw new Error("Use --viewport, --state-key or --resume with capture.");
+  }
   return {
     command,
+    ...(command === "capture" ? { capture } : {}),
     apiUrl,
     token,
     clients,

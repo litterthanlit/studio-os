@@ -13,6 +13,9 @@
   "engines": {
     "node": ">=18.17"
   },
+  "optionalDependencies": {
+    "playwright": "1.63.0"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json"
   }

@@ -1555,7 +1555,8 @@ async function main() {
       projectId, expectedRevision: doc!.revision, directionId, pickedOptionMessageId: round.id,
       optionId: option.id, itemId: option.artifactItemId, annotations: "Keep filters visible", targetCaptureId,
     });
-    const implementationCaptureId = capture("implementation", approvalId);
+    const oldDraft = capture("implementation", approvalId);
+    const captures = await import("../convex/captures");
 
     async function readApproval() {
       const { json } = await mcpToolCall(mcpPost, pat, "get_directions", { projectId, status: "done" });
@@ -1574,6 +1575,30 @@ async function main() {
     assert.equal(approved.annotations, "Keep filters visible");
     assert.equal(approved.acknowledgedAt, undefined);
     const identity = { approvalId, approvalHash: approved.approvalHash };
+    const handoff = {
+      projectId, approvalId, handoffHash: approved.approvalHash, metadata, role: "implementation",
+    };
+    db.as(alice.userId);
+    assert.match(await db.fails(captures.commit, { ...handoff, storageId: "unused", handoffHash: "stale" }), /STALE_APPROVAL/);
+    assert.match(await db.fails(captures.commit, {
+      ...handoff, storageId: "unused", metadata: { ...metadata, scrollY: 10 },
+    }), /CAPTURE_STATE_MISMATCH/);
+    for (const op of ["discard", "expire"] as const) {
+      db.as(alice.userId);
+      const captureId = await db.run(captures.commit, { ...handoff, storageId: op });
+      assert.equal((await readApproval()).pendingImplementationCaptureId, captureId);
+      db.as(alice.userId);
+      if (op === "discard") await db.run(captures.remove, { projectId, captureId });
+      else await db.run(captures.expire, { captureId });
+      assert.equal((await readApproval()).pendingImplementationCaptureId, undefined);
+    }
+    db.as(alice.userId);
+    const storageId = "pending-implementation";
+    db.storage.set(storageId, { contentType: "image/png", size: 345, url: "" });
+    await db.run(captures.commit, { ...handoff, storageId });
+    assert.match(await db.fails(captures.commit, { ...handoff, storageId: "race" }), /UPLOAD_PENDING/);
+    const { pendingImplementationCaptureId: implementationCaptureId } = await readApproval();
+    assert.ok(implementationCaptureId, "pending ID recovered from MCP without copying files or IDs");
     const ack = { ...identity, event: "acknowledged" };
     const implemented = { ...identity, event: "implemented", implementationCaptureId, codeRevision: "abc1234" };
     const progress = async (approval: Record<string, unknown>, extra = {}, token = pat) => {
@@ -1593,8 +1618,10 @@ async function main() {
     assert.ok((await readApproval()).acknowledgedAt);
     assert.equal((await progress(ack)).isError, true, "duplicate acknowledgment");
     assert.equal((await progress({ ...implemented, implementationCaptureId: targetCaptureId })).isError, true);
+    assert.equal((await progress({ ...implemented, implementationCaptureId: oldDraft })).isError, true);
     assert.deepEqual(JSON.parse((await progress(implemented)).content[0].text).approval, implemented);
     const result = await readApproval();
+    assert.equal(result.pendingImplementationCaptureId, undefined);
     assert.equal(result.implementationCaptureId, implementationCaptureId);
     assert.equal(result.codeRevision, implemented.codeRevision);
     assert.equal(result.verifiedAt, undefined, "implementation alone never verifies");

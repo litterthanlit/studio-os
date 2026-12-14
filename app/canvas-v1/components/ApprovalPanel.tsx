@@ -1,6 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { RunningScreenImport, RunningScreenProvider } from "./RunningScreenImport";
+import { ApprovalSharing } from "./ApprovalSharing";
+import { ApprovalDiff } from "./ApprovalDiff";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { useAction, useMutation, useQueries, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
@@ -68,19 +71,6 @@ function Picture({ png, label, onReady }: { png: ArrayBuffer; label: string; onR
   );
 }
 
-function CaptureInput({ label, onRead }: { label: string; onRead: (files: File[]) => void }) {
-  return (
-    <label className="block min-w-0 text-xs">
-      {label} · PNG + JSON
-      <input type="file" accept=".png,.json" multiple className={field} onChange={(e) => {
-        const files = Array.from(e.currentTarget.files ?? []);
-        e.currentTarget.value = "";
-        if (files.length) onRead(files);
-      }} />
-    </label>
-  );
-}
-
 function useOperation() {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
@@ -100,6 +90,7 @@ function DraftApproval({ projectId, direction, selection, previous }: {
   const { state } = useCanvas();
   const doc = useQuery(api.projects.loadCanvas, { projectId });
   const token = useAuthToken();
+  const destination = useQuery(api.captures.destination, { projectId });
   const save = useAction(api.captures.save);
   const discard = useMutation(api.captures.remove);
   const approve = useMutation(api.approvals.approve);
@@ -170,13 +161,14 @@ function DraftApproval({ projectId, direction, selection, previous }: {
   }
 
   return (
-    <fieldset disabled={busy || revision == null} className="min-w-0 space-y-3">
-      <p>Saved revision {revision ?? "pending"} · Review the final composition. Approval saves these images privately to this project and shares your notes with its agent.</p>
+    <fieldset disabled={busy || revision == null || !destination} className="min-w-0 space-y-3">
+      <p>Project <strong>{destination}</strong> · Saved revision {revision ?? "pending"} · Review the final composition. Approval saves these images privately to this project and shares your notes with its agent.</p>
       <p className="text-xs text-text-secondary">For live screens, run <code>studio-os capture</code>. Export both files together and check for sensitive data. Use the same session for each image.</p>
       <div className="editor-group grid gap-2 p-3 sm:grid-cols-2">
-        <CaptureInput label="Before (optional)" onRead={(files) => {
+        <RunningScreenImport label="Before (optional)" onRead={(files) => {
           setBefore(undefined);
           setTarget(undefined);
+          if (!files.length) return;
           void run(async () => {
             const capture = await readCaptureFiles(files);
             setBefore(capture);
@@ -184,8 +176,9 @@ function DraftApproval({ projectId, direction, selection, previous }: {
             setHeight(capture.metadata.height);
           }, "Select the original PNG and its matching JSON together.");
         }} />
-        <CaptureInput label="Final target" onRead={(files) => {
+        <RunningScreenImport label="Final target" onRead={(files) => {
           setTarget(undefined);
+          if (!files.length) return;
           void run(async () => {
             if (revision == null || !matchesSavedCanvas()) throw new Error();
             setTarget({ ...await readCaptureFiles(files), revision });
@@ -227,18 +220,21 @@ function DraftApproval({ projectId, direction, selection, previous }: {
   );
 }
 
-function SavedPicture({ projectId, captureId, label }: {
-  projectId: Project; captureId: Id<"captures">; label: string;
-}) {
+function useSavedPicture(projectId: Project, captureId?: Id<"captures">) {
   const read = useAction(api.captures.read);
   const [png, setPng] = React.useState<ArrayBuffer | null>();
   React.useEffect(() => {
+    if (!captureId) return;
     let active = true;
     void read({ projectId, captureId })
       .then((bytes) => { if (active) setPng(bytes); })
       .catch(() => { if (active) setPng(null); });
     return () => { active = false; };
   }, [read, projectId, captureId]);
+  return png;
+}
+
+function SavedPicture({ png, label }: { png: ArrayBuffer | null | undefined; label: string }) {
   if (!png) return <p role="status">{label} {png === null ? "unavailable" : "loading…"}</p>;
   return <Picture png={png} label={label} />;
 }
@@ -251,25 +247,32 @@ function SavedApproval({ projectId, approval }: { projectId: Project; approval: 
   const discard = useMutation(api.captures.remove);
   const [result, setResult] = React.useState<Capture>();
   const [seen, setSeen] = React.useState<Capture>();
-  const [uploaded, setUploaded] = React.useState<Id<"captures">>();
+  const destination = useQuery(api.captures.destination, { projectId });
+  const uploaded = approval.pendingImplementationCaptureId;
+  const before = useSavedPicture(projectId, beforeCaptureId);
+  const target = useSavedPicture(projectId, targetCaptureId);
+  const running = useSavedPicture(projectId, uploaded ?? implementationCaptureId);
+  const [confirmed, setConfirmed] = React.useState(false);
+  const needsConfirmation = result?.metadata.sha256 === metadata.sha256;
   const { busy, run, error } = useOperation();
   const mismatch = result && !sameCaptureState(metadata, result.metadata);
   return (
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       <div className="grid gap-2 sm:grid-flow-col sm:auto-cols-fr">
-        {beforeCaptureId && <SavedPicture projectId={projectId} captureId={beforeCaptureId} label="Before" />}
-        <SavedPicture projectId={projectId} captureId={targetCaptureId} label="Approved target" />
+        {beforeCaptureId && <SavedPicture png={before} label="Before" />}
+        <SavedPicture png={target} label="Approved target" />
         {result ? <Picture png={result.png} label="Running result" onReady={() => setSeen(result)} />
-          : implementationCaptureId && <SavedPicture key={implementationCaptureId} projectId={projectId} captureId={implementationCaptureId} label="Implementation" />}
+          : (uploaded || implementationCaptureId) && <SavedPicture png={running} label={uploaded ? "Awaiting agent" : "Implementation"} />}
       </div>
+      {target && running && !result && <ApprovalDiff target={target} implementation={running} />}
       <div className="space-y-1 break-words text-xs text-text-secondary">
-        <p>Revision {approval.expectedRevision} · {new Date(approval.approvedAt).toLocaleString()} · {progress(approval)}</p>
+        <p>Project <strong>{destination}</strong> · Revision {approval.expectedRevision} · {new Date(approval.approvedAt).toLocaleString()} · {result ? "Preview · awaiting upload" : progress(approval)}</p>
         <p>Round <code>{approval.pickedOptionMessageId}</code> · Approval <code>{approvalId}</code> · Hash <code className="break-all">{approval.approvalHash}</code></p>
         {approval.acknowledgedAt != null && <p>Agent acknowledged this version on {new Date(approval.acknowledgedAt).toLocaleString()}</p>}
         {approval.annotations && <p className="whitespace-pre-wrap">Annotations · {approval.annotations}</p>}
         {approval.reason && <p>Reason · {approval.reason}</p>}
-        {approval.codeRevision && <p>Code revision · <code>{approval.codeRevision}</code></p>}
-        {approval.latestReview && <p>Visual review · {approval.latestReview.verdict} · {approval.latestReview.reason}</p>}
+        {approval.codeRevision && <p>{uploaded || result ? "Previous code revision" : "Code revision"} · <code>{approval.codeRevision}</code></p>}
+        {approval.latestReview && <p>{uploaded || result ? "Previous review" : "Visual review"} · {approval.latestReview.verdict} · {approval.latestReview.reason}</p>}
       </div>
       {!!reviews?.length && (
         <details className="text-xs">
@@ -284,31 +287,49 @@ function SavedApproval({ projectId, approval }: { projectId: Project; approval: 
           </ol>
         </details>
       )}
+      {approval.current && target && (
+        <ApprovalSharing projectId={projectId} approvalId={approvalId} approvalHash={approval.approvalHash} />
+      )}
       {approval.current && (
         <div className="editor-group space-y-2 p-3">
           {uploaded ? (
             <>
-              <p role="status">Send your agent this capture ID to link the code revision within 24 hours.</p>
-              <code className="select-all break-all">{uploaded}</code>
+              <p role="status">Ask your agent to run get_directions and link the code revision within 24 hours. Only the capture ID is available to agents.</p>
+              <details><summary>Manual capture ID</summary><code className="select-all break-all">{uploaded}</code></details>
               <button type="button" className={secondary} onClick={() => void run(async () => {
                 await discard({ projectId, captureId: uploaded });
-                setUploaded(undefined);
                 setResult(undefined);
               }, "Could not discard the upload.")}>Discard upload</button>
             </>
           ) : (
             <>
-              <p>Restage the same account, filters and scroll ({metadata.scrollX}, {metadata.scrollY}). Check the image for sensitive data before uploading.</p>
+              <p>Type <code>recapture</code> in the open capture session or start a fresh one below. Restage the same account, filters and scroll ({metadata.scrollX}, {metadata.scrollY}). Check the image for sensitive data before uploading.</p>
               <code className="block select-all break-words text-xs">studio-os capture --state-key {metadata.stateKey} --viewport {metadata.width}x{metadata.height}</code>
-              <CaptureInput label="Running result" onRead={(files) => {
+              <RunningScreenImport label="Running result" onRead={(files) => {
                 setResult(undefined);
+                setConfirmed(false);
+                if (!files.length) return;
                 void run(async () => setResult(await readCaptureFiles(files)), "Select the implementation PNG and its matching JSON together.");
               }} />
+              {result && <button type="button" className={secondary} onClick={() => {
+                setResult(undefined);
+                setSeen(undefined);
+                setConfirmed(false);
+              }}>Discard preview</button>}
               {mismatch && <p role="alert" className="text-error">State or viewport changed. Recapture this screen.</p>}
-              <button type="button" disabled={!result || mismatch || seen !== result} className={primary}
+              {needsConfirmation && !mismatch && (
+                <label className="block">
+                  <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} /> The file matches the target exactly. I captured the running implementation separately.
+                </label>
+              )}
+              <p>Upload privately to <strong>{destination}</strong> and let project agents retrieve its ID for verification.</p>
+              <button type="button" disabled={!destination || !result || mismatch || seen !== result || (needsConfirmation && !confirmed)} className={primary}
                 onClick={() => void run(async () => {
                   if (!result || mismatch || seen !== result) return;
-                  setUploaded(await save({ projectId, approvalId, role: "implementation", expectedImplementationId: implementationCaptureId, ...result }));
+                  await save({
+                    projectId, approvalId, role: "implementation", handoffHash: approval.approvalHash,
+                    expectedImplementationId: implementationCaptureId, ...result,
+                  });
                 }, "Could not upload this capture. Check the approval and try again.")}>Upload running result</button>
             </>
           )}
@@ -326,6 +347,7 @@ function SavedApproval({ projectId, approval }: { projectId: Project; approval: 
 
 function progress(a: Approval) {
   if (!a.current) return "Superseded";
+  if (a.pendingImplementationCaptureId) return "Running result awaiting agent";
   if (a.verifiedAt != null) return "Visually verified";
   if (a.latestReview) return a.latestReview.verdict === "fail" ? "Visual differences found" : "Inconclusive";
   if (a.implementationCaptureId) return "Implemented · awaiting verification";
@@ -361,28 +383,30 @@ export function ApprovalPanel({ projectId, direction, selection }: {
   const close = () => setView(undefined);
 
   return (
-    <section aria-label="Visual approvals" className="editor-group space-y-2 p-2 text-xs text-text-secondary">
-      {visible.map((a) => (
-        <div key={a.approvalId} className="flex flex-wrap items-center justify-between gap-2">
-          <span role="status" className="min-w-0 break-words">{a.optionId} · {a.approvalHash.slice(0, 8)} · {progress(a)}</span>
-          <button type="button" className={secondary} onClick={() => setView({ draft: false, id: a.approvalId })}>View approval</button>
-        </div>
-      ))}
-      {selection && (
-        <button type="button" className={primary} onClick={() => setView({ draft: true, id: current?.approvalId })}>
-          Review {selection.option.label} for {current ? "reapproval" : "approval"}
-        </button>
-      )}
-      {view?.draft && direction && selection && view.id === current?.approvalId && (
-        <ApprovalDialog title={`Review ${selection.option.label} · ${selection.option.title}`} onClose={close}>
-          <DraftApproval projectId={projectId} direction={direction} selection={selection} previous={current} />
-        </ApprovalDialog>
-      )}
-      {view && !view.draft && saved && (
-        <ApprovalDialog title={`Approved version · ${saved.optionId}`} onClose={close}>
-          <SavedApproval key={JSON.stringify([saved.current, saved.implementationCaptureId])} projectId={projectId} approval={saved} />
-        </ApprovalDialog>
-      )}
-    </section>
+    <RunningScreenProvider projectId={projectId}>
+      <section aria-label="Visual approvals" className="editor-group space-y-2 p-2 text-xs text-text-secondary">
+        {visible.map((a) => (
+          <div key={a.approvalId} className="flex flex-wrap items-center justify-between gap-2">
+            <span role="status" className="min-w-0 break-words">{a.optionId} · {a.approvalHash.slice(0, 8)} · {progress(a)}</span>
+            <button type="button" className={secondary} onClick={() => setView({ draft: false, id: a.approvalId })}>View approval</button>
+          </div>
+        ))}
+        {selection && (
+          <button type="button" className={primary} onClick={() => setView({ draft: true, id: current?.approvalId })}>
+            Review {selection.option.label} for {current ? "reapproval" : "approval"}
+          </button>
+        )}
+        {view?.draft && direction && selection && view.id === current?.approvalId && (
+          <ApprovalDialog title={`Review ${selection.option.label} · ${selection.option.title}`} onClose={close}>
+            <DraftApproval projectId={projectId} direction={direction} selection={selection} previous={current} />
+          </ApprovalDialog>
+        )}
+        {view && !view.draft && saved && (
+          <ApprovalDialog title={`Approved version · ${saved.optionId}`} onClose={close}>
+            <SavedApproval key={JSON.stringify([saved.approvalId, saved.current, saved.implementationCaptureId, saved.pendingImplementationCaptureId])} projectId={projectId} approval={saved} />
+          </ApprovalDialog>
+        )}
+      </section>
+    </RunningScreenProvider>
   );
 }

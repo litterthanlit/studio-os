@@ -49,7 +49,7 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "4. Author or update designs: submit complete IR v7 DesignNode screens with submit_design, or make surgical co-edits with patch_node (supports breakpoint: \"mobile\", null style clears, and hidden), insert_node, delete_node, move_node, or write_canvas.",
   "5. Run critique_design for deterministic checks. Pass the design author's actual model or provider in authorModel to request a visual critique from a different model family. Inspect visually with get_render (automatically overlays visible redline sketches on artboards, and accepts sketchId or region to inspect freehand sketches, redlined references, and spatial Eyes context) and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
   "6. Linked repository components & source: when a project is linked to a GitHub repo, call get_repo_index (filterable by query/group, optional includeTree: true) and get_repo_file to inspect the exact components, worlds, routes, and CSS tokens at Studio OS's synced commit (lastSyncedRef) instead of guessing from a local working tree, then place them on the canvas with submit_design, import_html, or add_code_item.",
-  "For an approved change, use get_directions to read the current approval ID, hash, and notes. A pick is only a selection. Approval metadata contains no target pixels. If you cannot inspect the exact approved target, ask the builder for it and stop. Record acknowledged and implemented events via separate update_direction calls. Call review_implementation with approvalId, approvalHash and implementationCaptureId. Only a passing approval review verifies the visual result.",
+  "A pick is only a selection. Use get_directions for the current approval and notes. Request its frozen target with get_screen_design(approvalId, approvalHash). If unavailable, stop and ask the builder to grant this connection access. Never substitute a live artboard. Record acknowledged using update_direction. After implementing, ask the builder to upload the running result. Refresh get_directions and use that approval’s pendingImplementationCaptureId as implementationCaptureId for the implemented event. Never guess IDs. Call review_implementation with approvalId, approvalHash and implementationCaptureId. Only a passing approval review verifies the visual result.",
   "7. Code handoff and co-editing: export React + Tailwind TSX via get_screen_design(format: \"tsx\", nodeIds: true), and pull designer canvas edits back into code with get_selection and get_canvas_changes.",
 ].join("\n");
 
@@ -180,6 +180,11 @@ const approvalIdentity = {
   approvalId: z.string().trim().min(1).max(128),
   approvalHash: z.string().regex(/^[a-f0-9]{64}$/),
 };
+
+export const approvedTargetRequest = z.object({
+  projectId: z.string().trim().min(1),
+  ...approvalIdentity,
+}).strict();
 
 // Share validation with the HTTP endpoint. Only builders can create or replace approvals.
 export const approvalProgressSchema = z.discriminatedUnion("event", [
@@ -345,21 +350,42 @@ export function registerStudioOsMcpTools(
     "get_screen_design",
     {
       description:
-        "Get a screen artboard as DesignNode JSON, rendered HTML, or React + Tailwind TSX. Set nodeIds true to get data-node-id on every element, so changes from get_canvas_changes can be matched to this code. The result carries the revision to pass as sinceRevision.",
+        "For a frozen approval, send approvalId and approvalHash from get_directions together. Only the builder-authorized connection receives the target PNG. Stop if unavailable. For a mutable artboard, send artboardId instead and optionally request DesignNode JSON, rendered HTML or React + Tailwind TSX. Set nodeIds true for data-node-id attributes. Use the artboard revision with get_canvas_changes.",
       inputSchema: {
         projectId: z.string().optional(),
-        artboardId: z.string(),
+        approvalId: approvalIdentity.approvalId.optional(),
+        approvalHash: approvalIdentity.approvalHash.optional(),
+        artboardId: z.string().trim().min(1).optional(),
         format: z.enum(["designnode", "html", "tsx"]).optional(),
         nodeIds: z.boolean().optional(),
       },
     },
-    async (args, extra) =>
-      withContext(extra, (context) =>
-        callStudioApi(context, "/api/agent/screen-design", {
-          ...args,
-          projectId: resolveProjectId(context, args.projectId),
-        }),
-      ),
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const projectId = resolveProjectId(context, args.projectId);
+        if (args.approvalId === undefined && args.approvalHash === undefined) {
+          if (!args.artboardId) return errorResult("Provide artboardId or the exact approvalId and approvalHash.");
+          return textResult(await callStudioApi(context, "/api/agent/screen-design", { ...args, projectId }));
+        }
+        const target = approvedTargetRequest.safeParse({ ...args, projectId });
+        if (!target.success) return errorResult("Send approvalId and approvalHash together without artboard inputs.");
+        const result = await callStudioApi<JsonRecord>(context, "/api/agent/screen-design", target.data);
+        if (
+          result.projectId !== projectId || result.approvalId !== args.approvalId ||
+          result.approvalHash !== args.approvalHash || typeof result.imageBase64 !== "string" ||
+          !result.imageBase64 || !result.metadata
+        ) return errorResult("The approved target could not be confirmed.");
+        return {
+          content: [
+            { type: "image" as const, data: result.imageBase64, mimeType: "image/png" as const },
+            { type: "text" as const, text: JSON.stringify({ ...target.data, metadata: result.metadata }) },
+          ],
+        };
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Tool failed");
+      }
+    },
   );
 
   server.registerTool(
@@ -1289,7 +1315,7 @@ export function registerStudioOsMcpTools(
     "get_directions",
     {
       description:
-        "Read designer instructions and visual brainstorm threads queued in the Studio OS Direction (K) drawer, including active selection target, linked sketches/references, multi-turn thread messages, picked options, and linked canvas comment threads. Defaults to open (pending, in_progress, options_ready, picked) directions. The top-level approvals array lists current project approvals independently of thread filters or message history. It contains metadata only. If approvals is null, stop and check access. Use the exact directionId, approvalId and approvalHash for progress.",
+        "Read designer instructions and visual brainstorm threads queued in the Studio OS Direction (K) drawer, including active selection target, linked sketches/references, multi-turn thread messages, picked options, and linked canvas comment threads. Defaults to open (pending, in_progress, options_ready, picked) directions. The top-level approvals array lists current project approvals independently of thread filters or message history. It contains metadata only. If approvals is null, stop and check access. Use the exact directionId, approvalId and approvalHash for progress. A builder upload adds pendingImplementationCaptureId to the matching approval. Pass it as implementationCaptureId for the implemented event.",
       inputSchema: {
         projectId: z.string().optional(),
         status: z
@@ -1313,7 +1339,7 @@ export function registerStudioOsMcpTools(
     "update_direction",
     {
       description:
-        "Update the status (pending, in_progress, options_ready, picked, done, or dismissed), optional response note, and/or append a structured agent reply message on a queued designer direction or brainstorm thread from the Direction (K) drawer. Set resolveComments: true when marking done to also resolve linked pinned comments. For approval progress, send directionId and approval alone. Send event acknowledged once you understand the exact target. Then send event implemented with codeRevision (commit or patch digest) and the independent implementationCaptureId supplied by the builder.",
+        "Update the status (pending, in_progress, options_ready, picked, done, or dismissed), optional response note, and/or append a structured agent reply message on a queued designer direction or brainstorm thread from the Direction (K) drawer. Set resolveComments: true when marking done to also resolve linked pinned comments. For approval progress, send directionId and approval alone. Send event acknowledged once you understand the exact target. After the builder uploads the running result, send event implemented with codeRevision (commit or patch digest) and implementationCaptureId copied from that approval’s pendingImplementationCaptureId in get_directions. Never guess capture IDs.",
       inputSchema: {
         projectId: z.string().optional(),
         directionId: z.string().trim().min(1).max(MAX_AGENT_DIRECTION_LABEL_CHARS),

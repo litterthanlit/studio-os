@@ -41,6 +41,7 @@ const CORS_HEADERS = {
 
 function withCors(response: Response): Response {
   const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "private, no-store");
   for (const [key, value] of Object.entries(CORS_HEADERS)) {
     headers.set(key, value);
   }

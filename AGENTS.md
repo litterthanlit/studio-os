@@ -16,16 +16,16 @@ Keep three inputs distinct. The current screen shows what exists, repo constrain
 | --- | --- | --- |
 | Repo and screens | [Onboarding](components/new-project/useRepoSetup.ts), [capture](lib/repo/capture-pages.ts), [re-sync](lib/repo/resync-project.ts) | GitHub access is read-only. Hosted capture uses public HTTPS pages. A deployed page can differ from the synced commit. Re-sync protects edited artboards. |
 | References and taste | [Agent state](lib/agent/effective-design-state.ts), [intent](lib/intent/brief.ts), [engine](lib/engine/pipeline.ts) | Inspiration takes priority over untouched page captures. The MCP brief reports stored taste and reference coverage. Generation and manual refresh run extraction. |
-| Options and decisions | [Brainstorm](app/canvas-v1/components/BrainstormPanel.tsx), [MCP tools](lib/agent/mcp-tool-registry.ts), [canvas operations](lib/agent/canvas-agent-ops.ts) | A pick records a selection on a mutable item. External agents may need to retrieve it. A connection alone does not confirm acknowledgment. |
-| Implementation | [Screen export](app/api/agent/screen-design/route.ts), [preview](lib/canvas/code-preview-doc.ts), [review](lib/verify/impl-review.ts) | The coding agent edits the repo. Review compares a supplied screenshot with a DesignNode artboard. A live iframe has no equivalent review baseline yet. |
+| Options and decisions | [Brainstorm](app/canvas-v1/components/BrainstormPanel.tsx), [MCP tools](lib/agent/mcp-tool-registry.ts), [canvas operations](lib/agent/canvas-agent-ops.ts) | Picking allows refinement. Owner approval freezes a private viewport and notes independently of the canvas. Acknowledgment pins the exact approval ID and hash. |
+| Implementation | [Screen export](app/api/agent/screen-design/route.ts), [preview](lib/canvas/code-preview-doc.ts), [review](lib/verify/impl-review.ts) | The agent edits the repo. Only a current frozen target and an independent linked capture can verify a viewport. Mutable artboard comparisons are diagnostic. Behavior remains untested. |
 
 ## Engineering handoff
 
-**Plan against [PR #161 at `e61f1bd`](https://github.com/litterthanlit/studio-os/commit/e61f1bd).** These are proposed changes. Agree on the 1B capture fields first. Build the local helper in parallel with 1A → 1B → 1C. Connect recapture to 1C before pilot sessions.
+**Current priority** — Exercise the signed-in flow with a real coding agent on a builder’s own repo. Track the first point they need help. The [original baseline at `e61f1bd`](https://github.com/litterthanlit/studio-os/commit/e61f1bd) predates the fixes below. Keep these cases as regression gates.
 
 ### Phase 1 · Trust and verification
 
-**1A · Save the right selection.** All seven cases below reproduced locally on this base with synthetic inputs, a mock host and Chromium. Port the diagnostic fixtures to the named suites. Run each offline with `npm run proof:<name>` before and after the fix.
+**1A · Save the right selection.** All seven cases below reproduced locally on this base with synthetic inputs, a mock host and Chromium. Run the named suites offline with `npm run proof:<name>` when changing the loop.
 
 | Case | Change | Required proof |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ Keep three inputs distinct. The current screen shows what exists, repo constrain
 
 For case 2, carry the tuple and revision through `app/canvas-v1/components/{BrainstormPanel,BrainstormOptionBadge,UnifiedCanvasView}.tsx` and `lib/embed/{embed-bridge.ts,embed-bridge-context.tsx}`. Rebuild the shipped app with `npm run build:mcp-app` before testing. A saved selection and an agent acknowledgment are separate events.
 
-**1B · Preserve the approval.** Add `lib/verify/approval.ts`, `convex/approvals.ts` and `convex/captures.ts` with tables in `convex/schema.ts`. Store versions independently of canvas backups and message history. Show the actual target PNG before approval. Render DesignNode via `lib/render/render.ts` at the agreed viewport and crop to the approved scope. For live/code previews require a local target capture. Bind the target to the reviewed state key. Keep markup separate from compared pixels. Block approval if the target is missing.
+**1B · Preserve the approval.** Start in `lib/verify/approval.ts`, `convex/approvals.ts` and `convex/captures.ts` with tables in `convex/schema.ts`. Store versions independently of canvas backups and message history. Show the actual target PNG before approval. Render DesignNode via `lib/render/render.ts` at the agreed viewport and crop to the approved scope. For live/code previews require a local target capture. Bind the target to the reviewed state key. Keep markup separate from compared pixels. Block approval if the target is missing.
 
 | Transition | Required evidence |
 | --- | --- |
@@ -45,9 +45,9 @@ For case 2, carry the tuple and revision through `app/canvas-v1/components/{Brai
 | Implemented | Extend `get_directions` and `update_direction` via `lib/agent/{mcp-tool-registry,convex-agent-client}.ts` and the canvas route. Show acknowledgment for the exact approval ID/hash. Attach the code revision or patch digest and an independent implementation capture. Reject reuse of the target ID even if the pixels should match. |
 | Verified | Append a passing visual review only if the approval hash and implementation revision are still current at write time. Keep failures and inconclusive attempts visible. Report untested behavior and unavailable control checks separately. |
 
-Register new suites in `package.json`. Add `scripts/approval-proof.ts` as `proof:approval` using a local Convex fixture. Edit the source and trim the round after approval. A fresh agent must recover the same authorized target or stop. Reject stale writes, self-approval by agents, cross-project reads, duplicate transitions and late results after reapproval. Delete private blobs and records on explicit removal and project purge in `convex/projects.ts`.
+Run `npm run proof:approval` for the Convex fixture and mounted approval panel. Edit the source and trim the round after approval. A fresh agent must recover the same authorized target or stop. Reject stale writes, self-approval by agents, cross-project reads, duplicate transitions and late results after reapproval. Delete private blobs and records on explicit removal and project purge in `convex/projects.ts`.
 
-**1C · Verify the approved version.** Extend `review_implementation` in `lib/agent/mcp-tool-registry.ts` and `app/api/agent/review-implementation/route.ts` with `approvalId`, `approvalHash` and `implementationCaptureId`. Resolve the frozen pixels server-side. Keep legacy artboard reviews diagnostic only. In `lib/verify/impl-review.ts`, return `pass | fail | inconclusive` with a reason. Check the streamed response’s `ok` field before using a verdict.
+**1C · Verify the approved version.** Use `review_implementation` in `lib/agent/mcp-tool-registry.ts` and `app/api/agent/review-implementation/route.ts` with `approvalId`, `approvalHash` and `implementationCaptureId`. Resolve the frozen pixels server-side. Keep legacy artboard reviews diagnostic only. In `lib/verify/impl-review.ts`, return `pass | fail | inconclusive` with a reason. Check the streamed response’s `ok` field before using a verdict.
 
 | Case | Required result in `scripts/impl-review-proof.ts` |
 | --- | --- |
@@ -59,12 +59,12 @@ Run synthetic PNG cases with `judge: null` before any browser skip. Run `proof:i
 
 ### Phase 2 · Local and authenticated capture
 
-1. **Capture locally.** Add an interactive `studio-os capture` session in `packages/connect/src/capture.ts`, wired through `{args,cli,commands,types}.ts` and an optional Playwright dependency in `packages/connect/package.json`. Open a fresh headed browser. The builder navigates, signs in and stages the screen. Keep the session open. Leave `lib/repo/capture-pages.ts` and hosted public-address checks unchanged.
-2. **Share one reviewed image.** Preview locally. On consent export a lossless viewport PNG and versioned JSON with digest, random state key, CSS viewport, DPR, scroll, scope and pixel dimensions. Keep raw routes, cookies, headers and browser storage local. Restage if pixels expose secrets. In a new `app/canvas-v1/components/RunningScreenImport.tsx`, let the signed-in builder confirm project and role (`current-screen`, `target` or `implementation`) and bind recaptures to the chosen approval before upload.
-3. **Keep captures private.** Verify image bounds and digest server-side. Authorize project access on upload and every byte read. Use opaque IDs. Extend `get_screen_design` in the MCP registry and `app/api/agent/screen-design/route.ts` to return frozen pixels by approval ID only with explicit builder permission for that agent. Bypass public asset URLs, reference uploads, taste batching, automatic model judging and legacy taste scoring. Reference priority alone cannot isolate private screens.
-4. **Recapture.** In the same session, check the route against the local state key, restore viewport and scroll, and ask the builder to confirm account, data, filters and modal after reload. If state changed, restage it. Compare the new capture to the approved target in 1C. Show before, approval and running result together. Discard the session on exit. To resume, reopen the local manifest and explicitly reconfirm the staged state before reusing its key.
+1. **Capture locally.** Follow the [CLI guide](packages/connect/README.md#capture-a-running-app). Stage the signed-in screen in a temporary browser. Check the preview for secrets before exporting. Keep routes, credentials and browser storage local.
+2. **Confirm the destination.** In [Brainstorm](app/canvas-v1/components/ApprovalPanel.tsx), choose the captures folder where supported or select a PNG and JSON pair. The newest export can come from any project. Check the project, role, image and state before approving or uploading.
+3. **Grant access deliberately.** A builder can grant one PAT or OAuth connection permission to read the current approved target via `get_screen_design` with `approvalId` and `approvalHash`. Every tool using that credential has access. Use a dedicated token. Revocation or reapproval stops future reads. Before and implementation pixels stay private. Never route captures through references, public assets or model judging.
+4. **Recapture and verify.** Type `recapture` in the same CLI session, restage the account, filters and modal, then confirm and export. Upload the reviewed result. The agent retrieves `pendingImplementationCaptureId` from `get_directions`, links it and the code revision through `update_direction`, then calls `review_implementation`. Pending evidence suspends old verdicts. Unclaimed uploads expire after 24 hours. Exact decoded matches pass, differences up to 30% require inspection and larger changes fail. The optional local difference overlay is visual guidance.
 
-Add `scripts/running-screen-proof.ts` as `proof:running-screen`. Use a loopback login fixture with a filtered modal. Assert cancel sends zero bytes, credential canaries stay local, no automatic reference or model calls occur, access and deletion work, and changed state blocks verification. Exercise a matching recapture and a real visual regression. Retain `proof:studio-connect`, `proof:convex-security`, `proof:onboarding` and `proof:impl-review`.
+Run `npm run proof:running-screen`, `proof:approval`, `proof:mcp-roundtrips` and `proof:agent-platform`. Retain `proof:studio-connect`, `proof:convex-security`, `proof:onboarding` and `proof:impl-review`.
 
 ### Reference and taste checks
 

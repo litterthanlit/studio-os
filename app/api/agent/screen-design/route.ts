@@ -1,4 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { hashAgentAccessToken, isAgentOAuthAccessToken, isAgentPersonalAccessToken } from "@/lib/agent/agent-token";
+import { fetchAction } from "convex/nextjs";
+import { getPublicConvexUrl } from "@/lib/convex/is-configured";
+import { validateCapture } from "@/lib/verify/approval";
 import {
   agentConvexAuthFromResult,
   authorizeAgentProjectAccess,
@@ -15,12 +21,12 @@ import { designNodeToTSX } from "@/lib/canvas/design-node-to-tsx";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
-import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
+import { approvedTargetRequest, originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 /**
  * POST /api/agent/screen-design
- * Returns a screen's DesignNode tree or rendered HTML.
+ * Export a mutable artboard or retrieve one explicitly shared frozen target.
  */
 export async function POST(req: NextRequest) {
   const preAuth = await authorizeAgentRequest(req);
@@ -30,7 +36,9 @@ export async function POST(req: NextRequest) {
 
   const guarded = await readGuardedJson<{
     projectId: string;
-    artboardId: string;
+    artboardId?: string;
+    approvalId?: string;
+    approvalHash?: string;
     format?: "designnode" | "html" | "tsx";
     nodeIds?: boolean;
   }>(req, {
@@ -45,9 +53,9 @@ export async function POST(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
 
-  const { projectId, artboardId, format = "designnode", nodeIds } = guarded.body;
-  if (!projectId || !artboardId) {
-    return NextResponse.json({ error: "projectId and artboardId are required" }, { status: 400 });
+  const { projectId, artboardId, format = "designnode", nodeIds, approvalId, approvalHash } = guarded.body;
+  if (typeof projectId !== "string" || !projectId.trim()) {
+    return NextResponse.json({ error: "projectId is required" }, { status: 400 });
   }
 
   const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
@@ -55,6 +63,46 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
   }
 
+  if (approvalId !== undefined || approvalHash !== undefined) {
+    const headers = { "Cache-Control": "private, no-store" };
+    const request = approvedTargetRequest.safeParse(guarded.body);
+    if (!request.success) {
+      return NextResponse.json({ error: "Provide only projectId, approvalId and approvalHash." }, { status: 400, headers });
+    }
+    const denied = () => NextResponse.json(
+      { error: "Approved target unavailable. Check the current approval and access for this connection." },
+      { status: 403, headers },
+    );
+    // Only the verified connection can use a grant. A JWT, project owner or generic
+    // service secret cannot stand in for the token that received permission.
+    const token = auth.bearerToken;
+    if (!token || !auth.actingUserId || !auth.serviceSecret ||
+        !(isAgentPersonalAccessToken(token) || isAgentOAuthAccessToken(token))) return denied();
+    const url = getPublicConvexUrl();
+    if (!url) return NextResponse.json({ error: "Target storage unavailable" }, { status: 503, headers });
+    try {
+      // Convex’s Next.js server client uses cache: "no-store" for every action.
+      const target = await fetchAction(api.approvals.readTarget, {
+        projectId: auth.projectId!,
+        approvalId: request.data.approvalId as Id<"approvals">,
+        approvalHash: request.data.approvalHash,
+        serviceSecret: auth.serviceSecret,
+        actingUserId: auth.actingUserId as Id<"users">,
+        tokenHash: await hashAgentAccessToken(token),
+      }, { url });
+      if (!target) return denied();
+      await validateCapture(target.png, target.metadata);
+      return NextResponse.json({
+        ...request.data, metadata: target.metadata, imageBase64: Buffer.from(target.png).toString("base64"),
+      }, { headers });
+    } catch {
+      return denied();
+    }
+  }
+
+  if (typeof artboardId !== "string" || !artboardId.trim()) {
+    return NextResponse.json({ error: "artboardId is required for a canvas export" }, { status: 400 });
+  }
   const convexAuth = agentConvexAuthFromResult(auth);
 
   try {

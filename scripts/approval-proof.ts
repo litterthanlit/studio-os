@@ -27,6 +27,7 @@ class ApprovalFixture extends FakeConvex {
     const run = (ref: FunctionReference<"query" | "mutation", "internal">, args: Record<string, unknown>) => {
       const [module, name] = getFunctionName(ref).split(":");
       if (module === "approvals") {
+        if (name === "lookupTarget") return this.run(this.approvals.lookupTarget, args);
         assert.equal(name, "lookupReviewEvidence");
         return this.run(this.approvals.lookupReviewEvidence, args);
       }
@@ -171,6 +172,84 @@ async function main() {
   console.log("  ✓ A fresh agent recovers the frozen version after source edits and thread trimming");
 
   const version = { projectId, approvalId, approvalHash: approved.approvalHash };
+  // Only the chosen connection can retrieve this version's reviewed target.
+  const agentTokens = await import("../convex/agentTokens");
+  const pat = await db.run(agentTokens.create, { name: "Claude", projectId });
+  const secondPat = await db.run(agentTokens.create, { name: "Codex" });
+  const hash = (token: string) => createHash("sha256").update(token).digest("hex");
+  const oauthToken = hash("offline-oauth");
+  const liveGrant = {
+    userId, clientId: "client", clientName: "Cursor", accessTokenHash: oauthToken,
+    accessExpiresAt: Date.now() + 60_000, refreshExpiresAt: Date.now() + 120_000,
+    refreshTokenHash: hash("refresh"), createdAt: Date.now(),
+  };
+  const grantId = db.insertRaw("oauthGrants", liveGrant);
+  const wrongProject = db.insertRaw("oauthGrants", { ...liveGrant, projectId: other.projectId });
+  const foreign = db.insertRaw("oauthGrants", { ...liveGrant, userId: other.userId });
+  const scope = { projectId, approvalId };
+  const choices = await db.run(approvals.targetConnections, scope);
+  assert.equal(choices.sharedWith, undefined);
+  assert.deepEqual(choices.connections.map((c: { id: string }) => c.id).sort(), [pat.id, secondPat.id, grantId].sort());
+  assert.doesNotMatch(JSON.stringify(choices), /tokenHash|refreshToken|[a-f0-9]{64}/);
+  for (const token of [pat, secondPat]) {
+    const label = choices.connections.find((c: { id: string }) => c.id === token.id)?.label;
+    assert.ok(label.includes(token.prefix), "the builder can identify each PAT by its display prefix");
+    assert.ok(!JSON.stringify(choices).includes(token.token));
+  }
+  const share = (connectionId?: string, expectedConnectionId?: string) =>
+    db.as(userId).run(approvals.shareTarget, { ...version, connectionId, expectedConnectionId });
+  const readArgs = { ...version, ...agent, tokenHash: hash(pat.token) };
+  const denied = async (overrides: Record<string, unknown> = {}) => {
+    assert.match(await db.as(null).fails(approvals.readTarget, { ...readArgs, ...overrides }), /FORBIDDEN/);
+  };
+  await denied();
+  for (const connectionId of [foreign, wrongProject, "missing"]) {
+    assert.match(await db.as(userId).fails(approvals.shareTarget, { ...version, connectionId }), /FORBIDDEN/);
+  }
+  assert.match(await db.as(other.userId).fails(approvals.targetConnections, scope), /PROJECT_FORBIDDEN/);
+  assert.match(await db.as(userId, "embedded").fails(approvals.shareTarget, { ...version, connectionId: pat.id }), /FORBIDDEN/);
+  assert.match(await db.as(null).fails(approvals.shareTarget, { ...version, ...agent }), /UNAUTHENTICATED/);
+  await share(pat.id);
+  assert.equal((await db.run(approvals.targetConnections, scope)).sharedWith, pat.id);
+  assert.deepEqual(await db.as(null).run(approvals.readTarget, readArgs), { png, metadata });
+  await denied({ serviceSecret: "wrong" });
+  await denied({ actingUserId: other.userId });
+  await denied({ tokenHash: hash(secondPat.token) });
+  await denied({ tokenHash: oauthToken });
+  assert.match(await db.fails(approvals.readTarget, { ...readArgs, approvalHash: "stale" }), /STALE_APPROVAL/);
+  assert.match(await db.as(userId).fails(approvals.shareTarget, {
+    ...version, connectionId: secondPat.id,
+  }), /STALE_CONNECTION/, "a stale grant cannot replace another grant");
+  assert.match(await db.fails(approvals.shareTarget, {
+    ...version, expectedConnectionId: secondPat.id,
+  }), /STALE_CONNECTION/, "a stale revoke cannot clear another grant");
+  assert.equal((await db.run(approvals.targetConnections, scope)).sharedWith, pat.id);
+  await share(undefined, pat.id);
+  await denied();
+  await share(pat.id);
+  await db.run(agentTokens.revoke, { tokenId: pat.id });
+  await denied();
+  const unavailable = await db.as(userId).run(approvals.targetConnections, scope);
+  assert.equal(unavailable.sharedWith, pat.id, "a revoked credential can still be unshared");
+  assert.ok(!unavailable.connections.some((c: { id: string }) => c.id === pat.id));
+  await share(undefined, unavailable.sharedWith);
+  await share(grantId);
+  await denied();
+  assert.deepEqual(await db.run(approvals.readTarget, { ...readArgs, tokenHash: oauthToken }), { png, metadata });
+  await db.ctx().db.patch(grantId, { accessExpiresAt: Date.now() - 1 });
+  await denied({ tokenHash: oauthToken });
+  const rotated = hash("rotated");
+  await db.ctx().db.patch(grantId, { accessExpiresAt: Date.now() + 60_000, accessTokenHash: rotated });
+  await denied({ tokenHash: oauthToken });
+  assert.deepEqual(await db.run(approvals.readTarget, { ...readArgs, tokenHash: rotated }), { png, metadata });
+  await db.ctx().db.patch(grantId, { revokedAt: Date.now() });
+  await denied({ tokenHash: rotated });
+  await share(secondPat.id, grantId);
+  const shared = (await db.run(approvals.list, { projectId }))[0];
+  assert.equal(shared.approvalHash, approved.approvalHash);
+  assert.ok(!("targetConnectionId" in shared));
+  console.log("  ✓ Private target access is opt-in, single-connection, rotation-aware and revocable");
+
   const upload = { ...target, role: "implementation", approvalId };
   const delayedId = await db.run(captures.save, upload);
   const implementationCaptureId = await db.run(captures.save, upload);
@@ -227,6 +306,21 @@ async function main() {
   });
   assert.match(await db.fails(approvals.commitReview, { ...commit, codeRevision: "wrong" }), /STALE_IMPLEMENTATION/);
   assert.equal(db.rows("approvalReviews").length, 0);
+  const handoff = {
+    ...upload, expectedImplementationId: implementationCaptureId, handoffHash: approved.approvalHash,
+  };
+  const pending = await db.as(userId).run(captures.save, handoff);
+  db.as(null);
+  for (const side of ["target", "implementation"]) {
+    assert.equal(await db.run(approvals.reviewEvidence, { ...evidence, side }), null);
+  }
+  assert.match(await db.fails(approvals.commitReview, commit), /STALE_IMPLEMENTATION/);
+  assert.match(await db.fails(approvals.recordReview, review), /STALE_IMPLEMENTATION/);
+  assert.equal(db.rows("approvalReviews").length, 0, "a late review cannot certify a pending replacement");
+  await db.as(userId).run(captures.remove, { projectId, captureId: pending });
+  assert.deepEqual(await db.as(null).run(approvals.reviewEvidence, evidence), {
+    png, metadata, codeRevision: implementation.codeRevision,
+  });
   await db.run(approvals.commitReview, commit);
   assert.doesNotMatch(JSON.stringify(db.rows("approvalReviews")), /serviceSecret|actingUserId|offline-approval-proof/);
   assert.match(await db.fails(approvals.commitReview, commit), /ALREADY_REVIEWED/);
@@ -240,6 +334,18 @@ async function main() {
   assert.equal(preserved.implementationCaptureId, implementationCaptureId);
   assert.equal(preserved.codeRevision, implementation.codeRevision);
   assert.ok(preserved.verifiedAt && preserved.latestReview.verdict === "pass");
+  const staged = await db.as(userId).run(captures.save, handoff);
+  const [builderView] = await db.run(approvals.history, { projectId });
+  const [agentView] = await db.as(null).run(approvals.list, agent);
+  for (const view of [builderView, agentView]) {
+    assert.equal(view.pendingImplementationCaptureId, staged);
+    assert.equal(view.verifiedAt, undefined);
+    assert.equal(view.latestReview, undefined);
+  }
+  assert.equal((await db.as(userId).run(approvals.reviewHistory, scope))[0].verdict, "pass");
+  await db.run(captures.remove, { projectId, captureId: staged });
+  assert.deepEqual((await db.as(null).run(approvals.list, agent))[0], preserved);
+  console.log("  ✓ Pending handoffs suspend prior verification and discard restores it");
   assert.match(await db.as(userId).fails(captures.save, upload), /STALE_IMPLEMENTATION/);
   let previous = implementationCaptureId;
   for (const verdict of ["fail", "inconclusive"]) {
@@ -307,6 +413,10 @@ async function main() {
     [row.approvalId, row.current]));
   assert.equal(versions.get(approvalId), false);
   assert.equal(versions.get(newApprovalId), true);
+  assert.match(await db.fails(approvals.shareTarget, { ...version, connectionId: secondPat.id }), /STALE_APPROVAL/);
+  assert.match(await db.fails(approvals.readTarget, { ...readArgs, tokenHash: hash(secondPat.token) }), /STALE_APPROVAL/);
+  await denied({ approvalId: newApprovalId, approvalHash: current[0].approvalHash, tokenHash: hash(secondPat.token) });
+  db.as(userId);
   console.log("  ✓ Only a current review can verify. Superseded versions and duplicate reviews are rejected");
 
   await db.run(approvals.remove, { projectId, approvalId });

@@ -39,7 +39,7 @@ import {
   buildCursorPluginInstallScript,
   buildCursorPluginSymlinkCommand,
 } from "../lib/agent/mcp-config-snippets";
-import { isAgentPersonalAccessToken } from "../lib/agent/agent-token";
+import { hashAgentAccessToken, isAgentPersonalAccessToken } from "../lib/agent/agent-token";
 import { agentConvexAuthFromResult } from "../lib/agent/agent-api-auth";
 import { validateAndNormalizeDesignTree } from "../lib/canvas/design-tree-validator";
 import { createEmptyCanvas } from "../lib/canvas/unified-canvas-state";
@@ -704,9 +704,12 @@ async function testApprovalReview() {
   const [host, tool] = InMemoryTransport.createLinkedPair();
   const statuses: number[] = [];
   registerStudioOsMcpTools(server, () => ({
-    apiBase, headers: { Authorization: "Bearer proof-token" }, defaultProjectId: projectId,
+    apiBase, headers: { Authorization: `Bearer ${auth.bearerToken}` }, defaultProjectId: projectId,
     dispatch: async (path, init) => {
       const response = await dispatch(path, init);
+      if (path === "/api/agent/screen-design" && response.ok) {
+        assert.match(response.headers.get("Cache-Control") ?? "", /private, no-store/);
+      }
       statuses.push(response.status);
       return response;
     },
@@ -718,6 +721,8 @@ async function testApprovalReview() {
     version: 1, scope: "viewport", stateKey: crypto.randomUUID(), sha256: await sha256Hex(png),
     width: 320, height: 240, pixelWidth: 320, pixelHeight: 240, dpr: 1, scrollX: 0, scrollY: 0,
   };
+  const targetReads: string[] = [];
+  let allowedToken = "sos_live_" + "p".repeat(32);
   const reads: string[] = [];
   const writes: Record<string, unknown>[] = [];
   const originalFetch = globalThis.fetch;
@@ -730,6 +735,16 @@ async function testApprovalReview() {
     assert.equal(args.projectId, projectId);
     assert.equal(args.actingUserId, auth.actingUserId);
     assert.equal(args.serviceSecret, auth.serviceSecret);
+    if (path === "approvals:readTarget") {
+      assert.equal(init?.cache, "no-store");
+      targetReads.push(args.tokenHash);
+      assert.equal(args.approvalId, identity.approvalId);
+      assert.ok(!String(init?.body).includes(auth.bearerToken), "the token stays out of Convex arguments");
+      if (args.tokenHash !== await hashAgentAccessToken(allowedToken) || args.approvalHash !== identity.approvalHash) {
+        return Response.json({ status: "error", errorMessage: "private-backend-detail", errorData: { code: "FORBIDDEN" } }, { status: 560 });
+      }
+      return Response.json({ status: "success", value: convexToJson({ png, metadata }) });
+    }
     if (path === "approvals:reviewEvidence") {
       reads.push(args.side);
       const value = args.approvalHash === identity.approvalHash ? { png, metadata, codeRevision: "rev-1" } : null;
@@ -781,6 +796,44 @@ async function testApprovalReview() {
     assert.equal(duplicate.error, true);
     assert.match(duplicate.data.error, /already recorded/);
     console.log("[proof:agent-platform] MCP approval review, stale result, project isolation and streamed failure passed");
+
+    const { approvalId, approvalHash } = identity;
+    const target = { approvalId, approvalHash };
+    const screen = (args: Record<string, unknown>) => client.callTool({ name: "get_screen_design", arguments: args });
+    async function denied(args: Record<string, unknown>) {
+      const reply = await screen(args);
+      assert.equal(reply.isError, true);
+      assert.doesNotMatch(JSON.stringify(reply.content), /"image"|imageBase64|private-backend-detail|proof-secret/);
+    }
+
+    await denied(target); // Generic bearer or signed-in session has no agent grant.
+    await denied({ approvalId });
+    await denied({ ...target, artboardId: "mutable" });
+    await denied({ ...target, format: "tsx" });
+    auth.bearerToken = allowedToken;
+    await denied({ ...target, projectId: "another" });
+    const spoof = await dispatch("/api/agent/screen-design", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${auth.bearerToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...target, projectId, tokenHash: "caller-supplied" }),
+    });
+    assert.equal(spoof.status, 400, "identity is derived entirely from verified auth");
+    assert.equal(targetReads.length, 0, "unauthorized and malformed requests stop before storage");
+    for (const token of [allowedToken, "sos_oat_" + "o".repeat(32)]) {
+      allowedToken = token;
+      auth.bearerToken = token;
+      const reply = await screen(target);
+      assert.equal(reply.isError, undefined, JSON.stringify(reply));
+      assert.ok(Array.isArray(reply.content));
+      assert.deepEqual(reply.content[0], { type: "image", mimeType: "image/png", data: Buffer.from(png).toString("base64") });
+      assert.deepEqual(JSON.parse(reply.content[1].text), { ...target, projectId, metadata });
+      assert.equal(targetReads.at(-1), await hashAgentAccessToken(token));
+    }
+    await denied({ ...target, approvalHash: "b".repeat(64) });
+    auth.bearerToken = "sos_live_" + "p".repeat(32);
+    await denied(target); // The prior connection no longer has the grant.
+    assert.equal(targetReads.length, 4, "every access rechecks the grant without a cache");
+    console.log("[proof:agent-platform] Frozen target PNG, PAT/OAuth grants, revocation and no fallback passed");
   } finally {
     globalThis.fetch = originalFetch;
     if (originalUrl === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;

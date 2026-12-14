@@ -51,18 +51,34 @@ export async function captureSession(browser: Browser, env: LocalEnv, options: C
       env.log("Recreate the original route, account, data, filters and modal. The state key contains no URL.");
     }
     while (!page.isClosed()) {
-      const action = await ask("Type preview, reload or Enter to exit > ");
+      const action = await ask(route
+        ? "Type preview, recapture, reload or Enter to exit > "
+        : "Type preview, reload or Enter to exit > ");
       if (!action) break;
       if (action === "reload") {
         await page.reload({ waitUntil: "domcontentloaded" });
         env.log("Restage the original account, data, filters and modal before previewing.");
         continue;
       }
-      if (action !== "preview") continue;
+      if (action !== "preview" && action !== "recapture") continue;
       const url = page.url();
-      if (!/^https?:\/\//.test(url) || (route && url !== route)) {
+      if (!/^https?:\/\//.test(url) || (route && url !== route) || (action === "recapture" && !route)) {
         env.log("Return to the original app route or start a new capture session.");
         continue;
+      }
+      if (action === "recapture") {
+        await page.setViewportSize({ width, height });
+        if (page.url() === url) await page.reload({ waitUntil: "domcontentloaded" });
+        if (page.url() !== url) {
+          env.log("The app redirected. Return to the original app route before recapturing.");
+          continue;
+        }
+        env.log("Restore the account, data, filters and modal in the original tab. Scroll will be restored before preview.");
+        if (await ask("Type ready to preview the restaged screen, or Enter to cancel > ") !== "ready") continue;
+        if (page.url() !== url) {
+          env.log("Return to the original app route before recapturing.");
+          continue;
+        }
       }
       if (baseline) {
         await page.setViewportSize({ width, height });

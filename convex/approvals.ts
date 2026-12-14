@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
-import { assertServiceSecret, getSessionProjectScope, now, requireUnscopedUser } from "./authHelpers";
+import { assertServiceSecret, constantTimeEqual, getSessionProjectScope, now, requireUnscopedUser } from "./authHelpers";
 import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { stableSerialize } from "../lib/canvas/canvas-content-hash";
 import { resolvePickedBrainstormOption, sanitizeAgentDirections } from "../lib/canvas/agent-direction";
@@ -130,7 +130,7 @@ export const approve = mutation({
     const approvalId = await ctx.db.insert("approvals", { ...manifest, current: true, approvalHash: "" });
     const approvalHash = await sha256Hex(stableSerialize({ ...manifest, approvalId }));
     await ctx.db.patch(approvalId, { approvalHash });
-    if (previous) await ctx.db.patch(previous._id, { current: false });
+    if (previous) await ctx.db.patch(previous._id, { current: false, targetConnectionId: undefined });
     await ctx.db.patch(target._id, { approvalId, claimed: true });
     if (before) await ctx.db.patch(before._id, { approvalId, claimed: true });
     return approvalId;
@@ -161,10 +161,12 @@ function publicApproval(row: Doc<"approvals">) {
     current: row.current,
     acknowledgedAt: row.acknowledgedAt,
     codeRevision: row.codeRevision,
+    pendingImplementationCaptureId: row.pendingImplementationCaptureId,
     implementationCaptureId: row.implementationCaptureId,
     implementedAt: row.implementedAt,
-    latestReview: row.latestReview,
-    verifiedAt: row.verifiedAt,
+    // A staged replacement suspends the previous verdict until linked or discarded.
+    latestReview: row.pendingImplementationCaptureId ? undefined : row.latestReview,
+    verifiedAt: row.pendingImplementationCaptureId ? undefined : row.verifiedAt,
   };
 }
 
@@ -200,6 +202,102 @@ export const list = query({
   },
 });
 
+type Connection = Doc<"agentTokens"> | Doc<"oauthGrants">;
+
+function eligible(row: Connection, userId: Id<"users">, projectId: Id<"projects">) {
+  if (row.userId !== userId || row.revokedAt != null || (row.projectId && row.projectId !== projectId)) return false;
+  return "tokenHash" in row ? row.expiresAt == null || row.expiresAt > now() : row.refreshExpiresAt > now();
+}
+
+async function connectionsFor(ctx: QueryCtx, userId: Id<"users">, approval: Doc<"approvals">) {
+  const [tokens, grants] = await Promise.all([
+    ctx.db.query("agentTokens").withIndex("by_user", q => q.eq("userId", userId)).order("desc").take(200),
+    ctx.db.query("oauthGrants").withIndex("by_user", q => q.eq("userId", userId)).order("desc").take(200),
+  ]);
+  const rows: Connection[] = [...tokens, ...grants];
+  // An older grant must remain visible for revocation even after many new connections.
+  if (approval.targetConnectionId && !rows.some(row => row._id === approval.targetConnectionId)) {
+    const shared = await ctx.db.get(approval.targetConnectionId);
+    if (shared) rows.push(shared);
+  }
+  return rows.filter(row => eligible(row, userId, approval.projectId)).map(row => ({
+    id: row._id,
+    label: "name" in row
+      ? `PAT · ${row.name} · ${row.prefix}…`
+      : `OAuth · ${row.clientName} · ${row._id.slice(-6)}`,
+  }));
+}
+
+export const targetConnections = query({
+  args: { projectId: v.id("projects"), approvalId: v.id("approvals") },
+  handler: async (ctx, { projectId, approvalId }) => {
+    const owner = await builder(ctx, projectId);
+    const approval = await ctx.db.get(approvalId);
+    if (!approval || approval.projectId !== projectId) fail("APPROVAL_NOT_FOUND");
+    const connections = approval.current ? await connectionsFor(ctx, owner, approval) : [];
+    // Keep an expired connection revocable even when it is absent from the choices.
+    return { connections, sharedWith: approval.current ? approval.targetConnectionId : undefined };
+  },
+});
+
+export const shareTarget = mutation({
+  args: {
+    projectId: v.id("projects"), approvalId: v.id("approvals"), approvalHash: v.string(),
+    connectionId: v.optional(v.string()), expectedConnectionId: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const owner = await builder(ctx, args.projectId);
+    const approval = await currentApproval(ctx, args);
+    if (args.expectedConnectionId !== approval.targetConnectionId) fail("STALE_CONNECTION");
+    let targetConnectionId: Connection["_id"] | undefined;
+    if (args.connectionId !== undefined) {
+      const connections = await connectionsFor(ctx, owner, approval);
+      targetConnectionId = connections.find(c => c.id === args.connectionId)?.id;
+      if (!targetConnectionId) fail("FORBIDDEN");
+    }
+    await ctx.db.patch(approval._id, { targetConnectionId });
+    return null;
+  },
+});
+
+const targetArgs = {
+  projectId: v.id("projects"), approvalId: v.id("approvals"), approvalHash: v.string(),
+  serviceSecret: v.string(), actingUserId: v.id("users"), tokenHash: v.string(),
+};
+
+// The builder grants one stable connection. Always compare its live credential, including after OAuth rotation.
+export const lookupTarget = internalQuery({
+  args: targetArgs,
+  handler: async (ctx, args) => {
+    await authorizeService(ctx, args);
+    const approval = await currentApproval(ctx, args);
+    if (!approval.targetConnectionId || !args.actingUserId || !args.tokenHash) fail("FORBIDDEN");
+    const [user, row] = await Promise.all([ctx.db.get(args.actingUserId), ctx.db.get(approval.targetConnectionId)]);
+    if (user?.status !== "active" || !row || !eligible(row, user._id, args.projectId)) fail("FORBIDDEN");
+    if ("accessExpiresAt" in row && row.accessExpiresAt <= now()) fail("FORBIDDEN");
+    if (!constantTimeEqual("tokenHash" in row ? row.tokenHash : row.accessTokenHash, args.tokenHash)) fail("FORBIDDEN");
+
+    const target = await ctx.db.get(approval.targetCaptureId);
+    if (!target?.claimed || target.role !== "target" || target.projectId !== args.projectId ||
+        target.approvalId !== args.approvalId || target.metadata.sha256 !== approval.metadata.sha256 ||
+        !sameCaptureState(target.metadata, approval.metadata)) fail("CAPTURE_NOT_FOUND");
+    return { storageId: target.storageId, metadata: approval.metadata };
+  },
+});
+
+export const readTarget = action({
+  args: targetArgs,
+  handler: async (ctx, args): Promise<{ png: ArrayBuffer; metadata: CaptureMetadata }> => {
+    const { storageId, metadata } = await ctx.runQuery(internal.approvals.lookupTarget, args);
+    const blob = await ctx.storage.get(storageId);
+    if (!blob) fail("CAPTURE_NOT_FOUND");
+    const png = await blob.arrayBuffer();
+    if (await sha256Hex(png) !== metadata.sha256) fail("CAPTURE_NOT_FOUND");
+    return { png, metadata };
+  },
+});
+
 export const progress = mutation({
   args: {
     ...agentArgs,
@@ -227,11 +325,15 @@ export const progress = mutation({
     if (!codeRevision || codeRevision.length > 256 || !args.implementationCaptureId) fail("INVALID_IMPLEMENTATION");
     const implementation = await capture(ctx, args.projectId, args.implementationCaptureId, "implementation", approval._id);
     // A competing upload may have been linked since this evidence was staged.
-    if (implementation.expectedImplementationId !== approval.implementationCaptureId) fail("STALE_IMPLEMENTATION");
+    if (implementation.expectedImplementationId !== approval.implementationCaptureId ||
+        (approval.pendingImplementationCaptureId && approval.pendingImplementationCaptureId !== implementation._id)) {
+      fail("STALE_IMPLEMENTATION");
+    }
     if (!sameCaptureState(approval.metadata, implementation.metadata)) fail("CAPTURE_STATE_MISMATCH");
     await ctx.db.patch(implementation._id, { claimed: true });
     await ctx.db.patch(approval._id, {
       codeRevision,
+      pendingImplementationCaptureId: undefined,
       implementationCaptureId: implementation._id,
       implementedAt: now(),
       latestReview: undefined,
@@ -267,7 +369,7 @@ export const lookupReviewEvidence = internalQuery({
     const approval = await ctx.db.get(args.approvalId);
     if (!approval) return null;
     if (approval.projectId !== args.projectId) fail("PROJECT_FORBIDDEN");
-    if (!approval.current || approval.approvalHash !== args.approvalHash ||
+    if (!approval.current || approval.approvalHash !== args.approvalHash || approval.pendingImplementationCaptureId ||
         approval.implementationCaptureId !== args.implementationCaptureId || !approval.codeRevision) return null;
 
     const id = args.side === "target" ? approval.targetCaptureId : approval.implementationCaptureId;
@@ -299,7 +401,7 @@ type Review = Omit<Doc<"approvalReviews">, "_id" | "_creationTime" | "reviewedAt
 async function appendReview(ctx: MutationCtx, args: Review) {
   const { projectId, approvalId, approvalHash, implementationCaptureId, codeRevision, verdict, reason } = args;
   const approval = await currentApproval(ctx, args);
-  if (approval.implementationCaptureId !== implementationCaptureId ||
+  if (approval.pendingImplementationCaptureId || approval.implementationCaptureId !== implementationCaptureId ||
       approval.codeRevision !== codeRevision) fail("STALE_IMPLEMENTATION");
   if (approval.latestReview) fail("ALREADY_REVIEWED");
   if (reason.length > 2_000) fail("REVIEW_TOO_LARGE");

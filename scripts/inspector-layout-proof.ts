@@ -279,18 +279,29 @@ async function main() {
   await show("desk", "stack");
   const modeGroup = first(layout(), byAttr("data-inspector-segmented", "Layout mode"));
   assert.ok(modeGroup, "mode row renders");
+  const modes = all(modeGroup, (e) => e.tagName === "BUTTON");
   assert.deepEqual(
-    all(modeGroup, (e) => e.tagName === "BUTTON").map((b) => b.getAttribute("aria-label")),
+    modes.map((b) => b.getAttribute("aria-label")),
     ["Vertical stack", "Horizontal stack", "Grid"],
     "mode row offers vertical, horizontal, grid (no Free)",
   );
+  const assertActiveMode = (label: string) => {
+    for (const mode of modes) {
+      const active = mode.getAttribute("aria-label") === label;
+      assert.equal(mode.getAttribute("aria-pressed"), String(active), `only ${label} is pressed`);
+      assert.equal(mode.className.includes("--ed-accent-tint"), active, `only ${label} is tinted`);
+    }
+  };
+  assertActiveMode("Vertical stack");
   let before = current.history.entries.length;
   await click(button("Horizontal stack"));
+  assertActiveMode("Horizontal stack");
   assert.equal(nodeOf("desk", "stack").style.flexDirection, "row", "Horizontal stack writes flexDirection row");
   assert.equal(nodeOf("desk", "stack").style.display, "flex", "Horizontal stack writes display flex");
   assert.equal(current.history.entries.length, before + 1, "mode change pushes one history entry");
   assert.equal(historyBefore("desk", "stack").style.flexDirection, "column", "history holds the value before the change");
   await click(button("Grid"));
+  assertActiveMode("Grid");
   assert.equal(nodeOf("desk", "stack").style.display, "grid", "Grid writes display grid");
   await click(button("Vertical stack"));
   assert.deepEqual(

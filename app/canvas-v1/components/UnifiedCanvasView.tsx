@@ -2238,7 +2238,7 @@ export function UnifiedCanvasView({
         onClickCapture={(e) => {
           if (activeTool !== "comment") return;
           const targetEl = e.target as HTMLElement;
-          if (targetEl.closest('[data-comment-pin], [role="toolbar"], header, aside, [role="dialog"]')) {
+          if (targetEl.closest('[data-comment-pin], [data-reference-weight], [role="toolbar"], header, aside, [role="dialog"]')) {
             return;
           }
           e.preventDefault();

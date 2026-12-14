@@ -30,7 +30,7 @@ function DockIcon({ icon: Icon, className }: { icon: React.ComponentType<EditorI
 
 /**
  * Shared cell style: 36px tall, 6px radius. The active tool is filled with the editor ink (black in
- * light, near-white in dark). At rest the glyph is the gray icon token; the global editor focus
+ * light, near-white in dark). At rest the glyph uses the secondary text color; the global editor focus
  * ring draws the 2px soft accent ring.
  */
 function dockCellClass(active: boolean) {
@@ -38,7 +38,7 @@ function dockCellClass(active: boolean) {
     "flex h-9 cursor-pointer items-center justify-center rounded-[6px] transition-colors duration-100",
     active
       ? "bg-[var(--ed-ink)] text-[var(--ed-ink-text)]"
-      : "text-[var(--ed-icon)] hover:bg-[var(--ed-group)] hover:text-[var(--ed-text)]"
+      : "text-[var(--ed-text-secondary)] hover:bg-[var(--ed-group)] hover:text-[var(--ed-text)]"
   );
 }
 

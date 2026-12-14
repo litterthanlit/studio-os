@@ -394,6 +394,7 @@ export function InspectorIconSegmented<T extends string = string>({
   options,
   onChange,
   ariaLabel,
+  activeClassName = "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]",
   hasOverride,
   onResetOverride,
   disabled,
@@ -403,6 +404,7 @@ export function InspectorIconSegmented<T extends string = string>({
   options: Array<InspectorIconSegmentOption<T>>;
   onChange: (value: T) => void;
   ariaLabel: string;
+  activeClassName?: string;
   hasOverride?: boolean;
   onResetOverride?: () => void;
   disabled?: boolean;
@@ -436,9 +438,7 @@ export function InspectorIconSegmented<T extends string = string>({
             onClick={() => onChange(opt.value)}
             className={cn(
               "flex h-[24px] min-w-0 cursor-pointer items-center justify-center rounded-[4px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-light)] disabled:cursor-not-allowed",
-              active
-                ? "bg-[var(--seg-active-bg)] text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              active ? activeClassName : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             )}
           >
             {opt.icon}

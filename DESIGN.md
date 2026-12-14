@@ -65,7 +65,7 @@ The editor look is soft white floating containers with crisp 4px controls. Token
 | `editor.chipBorder` | `--ed-chip-border` | `#ECECEA` | `#303036` | The 1px border on a status chip. |
 | `editor.text` | `--ed-text` | `#18181B` | `#F4F4F5` | Titles and values. |
 | `editor.textSecondary` | `--ed-text-secondary` | `#3F3F46` | `#D4D4D8` | Group headers and row labels. |
-| `editor.textMuted` | `--ed-text-muted` | `#6C6C76` | `#A1A1AA` | Meta and field letters. `#71717A` is 4.4:1 on a gray group, so the text token is slightly darker. Icons keep `#71717A` (`--ed-icon`). |
+| `editor.textMuted` | `--ed-text-muted` | `#6C6C76` | `#A1A1AA` | Meta and field letters. `#71717A` is 4.4:1 on a gray group, so the text token is slightly darker. Panel icons use `#71717A` (`--ed-icon`). |
 | `editor.textDisabled` | `--ed-text-disabled` | `#A1A1AA` | `#71717A` | Disabled or decorative only. Below 4.5:1. |
 | `editor.ink` | `--ed-ink` | `#18181B` | `#F4F4F5` | Export button and the active tool. Text on it is `--ed-ink-text`. |
 | `editor.accentPressed`, `editor.accentTint`, `editor.focusRing` | `--ed-accent-pressed`, `--ed-accent-tint`, `--ed-focus-ring` | `#3F4AC4`, 10% accent, 55% accent | `#5B67EB`, 22% accent, `#ACB5FF` at 65% | Pressed shade, selection tint and the 2px focus ring. |
@@ -85,7 +85,7 @@ Radius by role, in `editor.radius` and mirrored in `TOKEN_RADII_PX`:
 
 Artboards use 2 to 4px. Inner radius is outer radius minus inset, so a 16px panel with a 6px inset holds a 10px group.
 
-Type is Geist. Group headers are 13px `--ed-text-secondary`, rows 13px, values 12.5 to 13px and meta 12px, in sentence case. Mono stays for code and values that are code, never for labels. Icons are 16px and `--ed-icon` at rest. Accent marks selection, focus and progress only. The active tool is black (`--ed-ink`). Every interactive control shows a 2px focus ring. Desktop hit areas are at least 24px. `prefers-reduced-motion` removes transitions.
+Type is Geist. Group headers are 13px `--ed-text-secondary`, rows 13px, values 12.5 to 13px and meta 12px, in sentence case. Mono stays for code and values that are code, never for labels. Panel icons use `--ed-icon` at rest, typically at 16px. Dock tools use 18px icons and `--ed-text-secondary` for contrast. Accent marks selection, focus and progress only. The active tool is black (`--ed-ink`). Every interactive control shows a 2px focus ring. Desktop hit areas are at least 24px. `prefers-reduced-motion` removes transitions.
 
 Utilities: `editor-panel`, `editor-group`, `editor-field`, `editor-chip` and `editor-ink-button`. `npm run proof:repo-invariants` checks that `--ed-*` values match `tokens.ts` in both themes, and that text, secondary text, muted text and accent text reach 4.5:1 on panel, group and field (muted also on the canvas).
 

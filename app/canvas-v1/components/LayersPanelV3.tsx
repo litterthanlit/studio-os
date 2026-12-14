@@ -526,7 +526,7 @@ function BreakpointIcon({
   bp,
   selected,
 }: {
-  bp: string;
+  bp: ArtboardItem["breakpoint"];
   selected?: boolean;
 }) {
   const props = {
@@ -538,7 +538,7 @@ function BreakpointIcon({
     ),
   } as const;
   if (bp === "mobile") return <IconMobileDevice {...props} />;
-  return <IconArtboardFrame {...props} />;
+  return <IconDesktopDevice {...props} />;
 }
 
 // ─── Recursive Tree Node ─────────────────────────────────────────────────────
@@ -1461,7 +1461,7 @@ export function LayersPanelV3({
                       {isVectorItem
                         ? <IconVectorPen size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--ed-text)]" : "text-[var(--text-muted)]")} />
                         : item.kind === "frame"
-                          ? <IconFrameBox size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--ed-text)]" : "text-[var(--text-muted)]")} />
+                          ? <IconArtboardFrame size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--ed-text)]" : "text-[var(--text-muted)]")} />
                           : <IconTextSerif size={13} strokeWidth={1.1} className={cn("shrink-0", canvasRowSelected ? "text-[var(--ed-text)]" : "text-[var(--text-muted)]")} />
                       }
                       <span

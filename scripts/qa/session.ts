@@ -100,9 +100,21 @@ export async function signInAsLocalUser(session: QaSession, next = "/projects"):
 export async function signInWithPassword(session: QaSession, email: string, password: string, next = "/projects"): Promise<void> {
   const { page, baseUrl } = session;
   await page.goto(`${baseUrl}/auth/login?next=${encodeURIComponent(next)}`, { waitUntil: "domcontentloaded" });
+  const input = page.getByPlaceholder("Password (8+ characters)");
+  const toggle = page.getByRole("button", { name: "Use a password instead" });
+  // Password-only deployments display the input as soon as provider discovery completes.
+  await input.or(toggle).first().waitFor({ state: "visible" });
+  if (!(await input.isVisible())) {
+    try {
+      await toggle.click({ timeout: 2000 });
+    } catch (error) {
+      // Provider discovery can replace the toggle during the click.
+      if (!(await input.isVisible())) throw error;
+    }
+  }
+  await input.waitFor({ state: "visible" });
   await page.getByPlaceholder("you@example.com").fill(email);
-  await page.getByRole("button", { name: "Use a password instead" }).click();
-  await page.getByPlaceholder("Password (8+ characters)").fill(password);
+  await input.fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL((url) => !url.pathname.startsWith("/auth"), { timeout: 45_000 });
   await page.waitForLoadState("networkidle").catch(() => undefined);

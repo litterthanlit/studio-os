@@ -333,15 +333,21 @@ function progress(a: Approval) {
   return "Approved · awaiting agent";
 }
 
+const noQueries = {};
+
 export function ApprovalPanel({ projectId, direction, selection }: {
   projectId: Project; direction: AgentDirection | null; selection: Selection | null;
 }) {
   const scope = useQuery(api.embedSessions.currentScope, {});
   // A read-only viewer may open the canvas without access to the owner's private history.
   // useQueries returns the authorization error as a value, keeping the thread usable.
-  const approvals: Approval[] | Error | undefined = useQueries(
-    scope === null ? { history: { query: api.approvals.history, args: { projectId } } } : {},
-  ).history;
+  // Convex subscribes by request identity, including when there are no queries.
+  const unscoped = scope === null;
+  const history = React.useMemo(
+    () => ({ history: { query: api.approvals.history, args: { projectId } } }),
+    [projectId],
+  );
+  const approvals: Approval[] | Error | undefined = useQueries(unscoped ? history : noQueries).history;
   const [view, setView] = React.useState<{ draft: boolean; id?: Id<"approvals"> }>();
   if (scope || approvals instanceof Error) {
     return selection ? <p className="text-xs">Open Studio directly as the project owner to approve this version.</p> : null;

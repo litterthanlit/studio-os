@@ -98,7 +98,7 @@
     "proof:verify-fix-history": "npx tsx scripts/verify-fix-history-proof.ts",
     "proof:visual-loop-v3": "npx tsx scripts/visual-loop-v3-proof.ts",
     "proof:impl-review": "npx tsx scripts/impl-review-proof.ts",
-    "proof:approval": "npx tsx scripts/approval-proof.ts",
+    "proof:approval": "npx tsx scripts/approval-proof.ts && npx tsx scripts/approval-panel-proof.tsx",
     "benchmark:v2": "npx tsx scripts/benchmark-v2.ts",
     "proof:benchmark-v2": "npx tsx scripts/benchmark-v2-proof.ts",
     "proof:eval-queue": "npx tsx scripts/eval-queue-proof.ts",

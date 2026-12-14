@@ -45,12 +45,17 @@ async function proof(browser: Browser, appUrl: string, home: string) {
   }
 
   const command = parseArgs(["capture", "--viewport", "800x600"]);
-  const planned = ["cancel", "first", "wrong-route", "reload", "restage", "same", "regression"];
+  const planned = [
+    "cancel", "first", "wrong-route", "reload", "restage",
+    "cancel-ready", "navigate", "cancel-export", "same", "regression",
+  ];
   let action: string | undefined;
   const previews: string[] = [];
+  const reloads: string[] = [];
   await captureSession(browser, env, command.capture!, async (prompt) => {
     const page = browser.contexts()[0]!.pages()[0]!;
     if (prompt.startsWith("Type preview")) {
+      assert.equal(prompt.includes("recapture"), exports.length > 0, "only an in-session export enables recapture");
       action = planned.shift();
       if (!action) return "";
       if (action === "cancel") {
@@ -60,34 +65,54 @@ async function proof(browser: Browser, appUrl: string, home: string) {
         assert.deepEqual(await readdir(home), [], "discarding preview writes nothing");
       } else if (action === "wrong-route") {
         await page.evaluate(() => history.pushState(null, "", "/other"));
+        return "recapture";
       } else if (action === "reload") {
-        assert.equal(exports.length, 1, "wrong route never reaches preview");
+        assert.ok(!requests.includes(appUrl + "/other"), "a different route must never be reloaded");
         await page.evaluate(() => history.back());
         await page.waitForURL(appUrl + "/dashboard?private=" + canary);
         return "reload";
       } else if (action === "restage") {
         assert.equal(await page.locator("dialog").isVisible(), false);
-      } else if (action === "same") {
-        assert.equal(exports.length, 1, "missing modal was declined");
-        await stage(page);
+      } else {
+        if (action === "cancel-export") {
+          await page.evaluate(() => history.back());
+          await page.waitForURL(appUrl + "/dashboard?private=" + canary);
+        }
+        if (action === "same") {
+          assert.equal(exports.length, 1, "canceled recaptures write nothing");
+          assert.equal((await readdir(path.join(home, ".studio-os", "captures"))).length, 1);
+        }
+        if (action === "regression") await page.setExtraHTTPHeaders({ "X-Fixture-Revision": "changed" });
         await page.setViewportSize({ width: 900, height: 500 });
-        await page.evaluate(() => scrollTo(0, 0));
-      } else if (action === "regression") {
-        await page.evaluate(() => { document.body.style.backgroundColor = "red"; });
+        return "recapture";
       }
       return "preview";
     }
+    if (prompt.startsWith("Type ready")) {
+      reloads.push(action!);
+      assert.equal(await page.evaluate(() => performance.getEntriesByType("navigation")[0]?.toJSON().type), "reload");
+      assert.deepEqual(page.viewportSize(), { width: 800, height: 600 });
+      assert.equal(await page.locator("dialog").isVisible(), false);
+      assert.equal(browser.contexts()[1]!.pages().length, 0, "wait for restaging before preview");
+      if (action === "cancel-ready") return "";
+      await stage(page);
+      await page.evaluate(() => scrollTo(0, 0));
+      if (action === "navigate") await page.evaluate(() => history.pushState(null, "", "/other"));
+      return "ready";
+    }
+    assert.ok(!["wrong-route", "navigate", "cancel-ready"].includes(action!), "changed or canceled state cannot reach preview");
     const preview = browser.contexts()[1]!.pages()[0]!;
     const src = await preview.locator("img").getAttribute("src");
     assert.ok(src?.startsWith("data:image/png;base64,"));
     assert.deepEqual(await preview.context().cookies(), [], "preview has no app cookies");
     if (prompt.startsWith("Type same")) return action === "restage" ? "" : "same";
     assert.ok(prompt.startsWith("Type export"));
-    if (action === "cancel") return "";
+    if (action === "cancel" || action === "cancel-export") return "";
     previews.push(digest(Buffer.from(src!.split(",")[1]!, "base64")));
     return "export";
   });
   assert.equal(browser.contexts().length, 0, "discard session on exit");
+  assert.deepEqual(reloads, ["cancel-ready", "navigate", "cancel-export", "same", "regression"]);
   assert.ok(logs.some((line) => line.includes("original app route")));
   assert.equal(exports.length, 3);
   assert.equal(previews[0], previews[1], "reloading + restoring the same state matches exactly");
@@ -155,7 +180,8 @@ async function main() {
       return res.end();
     }
     if (req.headers.cookie !== "auth=" + canary) return res.writeHead(401).end();
-    res.end(`<!doctype html><body style="height:2000px;background:#ffe">
+    const color = req.headers["x-fixture-revision"] === "changed" ? "red" : "#ffe";
+    res.end(`<!doctype html><body style="height:2000px;background:${color}">
       <select><option>all</option><option>overdue</option></select>
       <button onclick="if(document.querySelector('select').value==='overdue') document.querySelector('dialog').showModal()">Inspect</button>
       <dialog>Overdue invoices</dialog></body>`);

@@ -224,6 +224,8 @@ export default defineSchema({
     approvalHash: v.string(),
     // Lifecycle updates leave the signed-off fields above untouched.
     current: v.boolean(),
+    targetConnectionId: v.optional(v.union(v.id("agentTokens"), v.id("oauthGrants"))),
+    pendingImplementationCaptureId: v.optional(v.id("captures")),
     acknowledgedAt: v.optional(timestamp),
     codeRevision: v.optional(v.string()),
     implementationCaptureId: v.optional(v.id("captures")),

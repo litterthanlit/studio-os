@@ -13,7 +13,7 @@ type ApprovalIdentity = {
 };
 type Access = FunctionReturnType<typeof api.approvals.targetConnections>;
 
-export function ApprovalSharing({ projectId, approvalId, approvalHash }: ApprovalIdentity) {
+export function ApprovalSharing({ projectId, approvalId, approvalHash, targetAvailable }: ApprovalIdentity & { targetAvailable: boolean }) {
   // An approval may be superseded or removed in another tab while the dialog is open.
   const query = React.useMemo(() => ({
     access: { query: api.approvals.targetConnections, args: { projectId, approvalId } },
@@ -23,13 +23,13 @@ export function ApprovalSharing({ projectId, approvalId, approvalHash }: Approva
   if (access instanceof Error) return <p role="alert" className="text-xs text-error">Image access unavailable. Reopen the current approval.</p>;
   return (
     <SharingControls key={JSON.stringify([projectId, approvalId, approvalHash, access.sharedWith])}
-      identity={{ projectId, approvalId, approvalHash }} access={access} />
+      identity={{ projectId, approvalId, approvalHash }} access={access} targetAvailable={targetAvailable} />
   );
 }
 
 const control = "min-h-8 cursor-pointer px-3 text-xs focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50";
 
-function SharingControls({ identity, access }: { identity: ApprovalIdentity; access: Access }) {
+function SharingControls({ identity, access, targetAvailable }: { identity: ApprovalIdentity; access: Access; targetAvailable: boolean }) {
   const shareTarget = useMutation(api.approvals.shareTarget);
   const [choice, setChoice] = React.useState("");
   const [saving, setSaving] = React.useState(false);
@@ -66,7 +66,7 @@ function SharingControls({ identity, access }: { identity: ApprovalIdentity; acc
           Switching or revoking access cannot recall copies the agent already has.</p>
       ) : <p>Connect an agent to this project to share the approved image.</p>}
       <div className="flex flex-wrap gap-2">
-        {alternatives.length > 0 && (
+        {targetAvailable && alternatives.length > 0 && (
           <>
             <select aria-label="Agent connection" className={`editor-field min-w-0 flex-1 ${control}`}
               value={selected?.id ?? ""} onChange={(e) => { setChoice(e.target.value); setFailed(false); }}>

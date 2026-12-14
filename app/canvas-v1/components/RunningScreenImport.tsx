@@ -42,6 +42,12 @@ function ProjectFolder({ children }: { children: React.ReactNode }) {
   return <FolderContext.Provider value={{ folder, setFolder, begin, busy }}>{children}</FolderContext.Provider>;
 }
 
+// Lock the entire draft, including rendering and approval, while the folder is scanned.
+export function CaptureFieldset({ disabled, ...props }: React.ComponentPropsWithoutRef<"fieldset">) {
+  const session = React.useContext(FolderContext);
+  return <fieldset {...props} disabled={disabled || session?.busy} />;
+}
+
 async function file(folder: FileSystemDirectoryHandle, name: string) {
   return (await folder.getFileHandle(name)).getFile();
 }

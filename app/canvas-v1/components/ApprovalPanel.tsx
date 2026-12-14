@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { RunningScreenImport, RunningScreenProvider } from "./RunningScreenImport";
+import { CaptureFieldset, RunningScreenImport, RunningScreenProvider } from "./RunningScreenImport";
 import { ApprovalSharing } from "./ApprovalSharing";
 import { ApprovalDiff } from "./ApprovalDiff";
 import { useAuthToken } from "@convex-dev/auth/react";
@@ -161,7 +161,7 @@ function DraftApproval({ projectId, direction, selection, previous }: {
   }
 
   return (
-    <fieldset disabled={busy || revision == null || !destination} className="min-w-0 space-y-3">
+    <CaptureFieldset disabled={busy || revision == null || !destination} className="min-w-0 space-y-3">
       <p>Project <strong>{destination}</strong> · Saved revision {revision ?? "pending"} · Review the final composition. Approval saves these images privately to this project and shares your notes with its agent.</p>
       <p className="text-xs text-text-secondary">For live screens, run <code>studio-os capture</code>. Export both files together and check for sensitive data. Use the same session for each image.</p>
       <div className="editor-group grid gap-2 p-3 sm:grid-cols-2">
@@ -216,7 +216,7 @@ function DraftApproval({ projectId, direction, selection, previous }: {
         onClick={() => void run(submit, "Approval failed. Check your connection and reopen the saved version.")}>
         {busy ? "Working…" : previous ? "Approve and replace previous version" : "Approve this version"}
       </button>
-    </fieldset>
+    </CaptureFieldset>
   );
 }
 
@@ -287,8 +287,8 @@ function SavedApproval({ projectId, approval }: { projectId: Project; approval: 
           </ol>
         </details>
       )}
-      {approval.current && target && (
-        <ApprovalSharing projectId={projectId} approvalId={approvalId} approvalHash={approval.approvalHash} />
+      {approval.current && (
+        <ApprovalSharing targetAvailable={!!target} projectId={projectId} approvalId={approvalId} approvalHash={approval.approvalHash} />
       )}
       {approval.current && (
         <div className="editor-group space-y-2 p-3">

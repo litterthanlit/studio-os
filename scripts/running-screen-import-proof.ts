@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { Window } from "happy-dom";
 import React, { act, createElement as h } from "react";
-import { RunningScreenImport, RunningScreenProvider } from "../app/canvas-v1/components/RunningScreenImport";
+import { CaptureFieldset, RunningScreenImport, RunningScreenProvider } from "../app/canvas-v1/components/RunningScreenImport";
 import { readCaptureFiles } from "../lib/verify/approval";
 
 async function main() {
@@ -18,9 +18,9 @@ async function main() {
     await act(async () => root.render(h(
       RunningScreenProvider as React.FC<React.PropsWithChildren<{ projectId: string }>>,
       { projectId },
-      ...labels.map(label => h(RunningScreenImport, {
+      h(CaptureFieldset, null, ...labels.map(label => h(RunningScreenImport, {
         key: label, label, onRead: (files) => selected.push({ label, files }),
-      })),
+      }))),
     )));
   };
   const button = (text: string) => {
@@ -111,7 +111,9 @@ async function main() {
       button("Preview latest for Target").click();
     });
     assert.equal(button("Preview latest for Before").disabled, true);
+    assert.equal(mount.querySelector("fieldset")!.disabled, true, "draft cannot render or approve during scan");
     await paint("one", ["Before"]);
+    assert.equal(mount.querySelector("fieldset")!.disabled, false, "cancellation releases draft");
     assert.equal(button("Preview latest for Before").disabled, false);
     await act(async () => release());
     assert.deepEqual(selected.splice(0), [{ label: "Target", files: [] }]);

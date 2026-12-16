@@ -135,7 +135,7 @@ export function CanvasProvider({
 
   const loadLocalCanvasState = useCallback((): UnifiedCanvasState => {
     let loaded = loadUnifiedCanvas(projectId);
-    loaded = migrateToSingleArtboard(loaded);
+    loaded = migrateToSingleArtboard(loaded, projectId);
     loaded = hydrateSampleProjectCanvas(projectId, loaded);
     loaded = hydrateStarterCanvas(projectId, loaded);
     return loaded;

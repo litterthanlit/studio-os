@@ -1,5 +1,6 @@
 import type { UnifiedCanvasState } from "./unified-canvas-state";
 
+export const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
 export const CANVAS_V3_SYNC_PREFIX = "studio-os:canvas-v3-sync:";
 
 export type CanvasSyncMetadata = {

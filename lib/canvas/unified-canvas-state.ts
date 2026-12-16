@@ -36,6 +36,8 @@ import type { ComposeDocument, ComposeOverlay, GeneratedVariant } from "./compos
 import { BREAKPOINT_WIDTHS } from "./compose";
 import { runAutoToHugMigration } from "./design-node-migration";
 import {
+  CANVAS_V3_PREFIX,
+  CANVAS_V3_SYNC_PREFIX,
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
 } from "./canvas-persistence";
@@ -702,7 +704,7 @@ export function migrateToV3(projectId: string): UnifiedCanvasState {
   // Step 1: Check for existing V3/V4 state in localStorage
   try {
     const raw = typeof window !== "undefined"
-      ? window.localStorage.getItem(`studio-os:canvas-v3:${projectId}`)
+      ? window.localStorage.getItem(`${CANVAS_V3_PREFIX}${projectId}`)
       : null;
     if (raw) {
       const parsed = JSON.parse(raw);
@@ -848,8 +850,6 @@ export function migrateToV3(projectId: string): UnifiedCanvasState {
 
 // ─── Persistence ─────────────────────────────────────────────────────────────
 
-const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
-
 /**
  * Persist unified canvas state to localStorage (cache / offline draft).
  *
@@ -861,15 +861,18 @@ const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
  * - Strip compiledCode from artboard items (regenerated on demand)
  * - Save exportArtifact.code only if already present
  * - Sync reference items back to legacy reference list for project cards/counts
+ * Returns true only if the complete cache entry was written. A partial
+ * fallback cannot be used to establish a synced revision.
  */
 export function saveUnifiedCanvas(
   projectId: string,
   state: UnifiedCanvasState,
   options?: { touchSyncMeta?: boolean },
-): void {
-  if (typeof window === "undefined") return;
+): boolean {
+  if (typeof window === "undefined") return false;
 
   const toSave = stripCanvasForPersistence(state);
+  let complete = true;
 
   try {
     window.localStorage.setItem(
@@ -878,19 +881,20 @@ export function saveUnifiedCanvas(
     );
   } catch {
     // Quota exceeded — try without export artifact code
+    if (!toSave.exportArtifact?.code) return false;
+    complete = false;
     try {
       const fallback = {
         ...toSave,
-        exportArtifact: toSave.exportArtifact
-          ? { ...toSave.exportArtifact, code: "" }
-          : null,
+        exportArtifact: { ...toSave.exportArtifact, code: "" },
       };
       window.localStorage.setItem(
         `${CANVAS_V3_PREFIX}${projectId}`,
         JSON.stringify(fallback)
       );
+      window.localStorage.removeItem(`${CANVAS_V3_SYNC_PREFIX}${projectId}`);
     } catch {
-      // Nothing more we can do
+      return false;
     }
   }
 
@@ -913,9 +917,10 @@ export function saveUnifiedCanvas(
     // Non-critical — legacy sync failure shouldn't block save
   }
 
-  if (options?.touchSyncMeta !== false) {
+  if (complete && options?.touchSyncMeta !== false) {
     touchLocalCanvasSyncMetadata(projectId);
   }
+  return complete;
 }
 
 /**

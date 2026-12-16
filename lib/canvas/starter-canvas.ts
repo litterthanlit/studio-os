@@ -1716,21 +1716,9 @@ export function hydrateStarterCanvas(
     window.localStorage.getItem(STARTER_LAYOUT_LS_KEY) ?? "0",
     10
   );
-  const heroFrame = state.items.find((item) => item.id === "starter-frame-hero");
-  const productRef = state.items.find((item) => item.id === "starter-ref-product-module");
-  const hasCurrentMoodboardLayout =
-    heroFrame?.x === 820 &&
-    productRef?.kind === "reference" &&
-    productRef.weight === "muted" &&
-    productRef.x < 700;
-
-  if (
-    storedVersion >= STARTER_CANVAS_LAYOUT_VERSION &&
-    state.items.length > 0 &&
-    hasCurrentMoodboardLayout
-  ) {
-    return state;
-  }
+  // Moved or deleted starter layers are edits. Only a layout upgrade should
+  // replace the canvas when reopening it, even if the user cleared it.
+  if (storedVersion >= STARTER_CANVAS_LAYOUT_VERSION) return state;
 
   const { canvasState } = createStarterCanvasProject();
   window.localStorage.setItem(STARTER_LAYOUT_LS_KEY, String(STARTER_CANVAS_LAYOUT_VERSION));

@@ -19,6 +19,7 @@
     "proof:convex-canvas-sync": "npx tsx scripts/convex-canvas-sync-proof.ts",
     "proof:canvas-provider": "npx tsx scripts/canvas-provider-proof.ts",
     "proof:project-storage": "npx tsx scripts/project-storage-proof.ts",
+    "proof:editor-input": "npx tsx scripts/editor-input-proof.ts",
     "proof:canvas-edit-safety": "npx tsx scripts/canvas-edit-safety-proof.ts",
     "proof:canvas-save-throttle": "npx tsx scripts/canvas-save-throttle-proof.ts",
     "proof:convex-auth-path": "npx tsx scripts/convex-auth-path-proof.ts",

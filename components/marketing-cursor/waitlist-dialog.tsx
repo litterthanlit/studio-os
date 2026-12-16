@@ -1,12 +1,12 @@
 "use client";
 
-import type { FormEvent, ReactNode } from "react";
+import type { FormEvent, MouseEventHandler, ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, X } from "lucide-react";
 
-type WaitlistContextValue = { openWaitlist: () => void };
+type WaitlistContextValue = { openWaitlist: MouseEventHandler<HTMLButtonElement> };
 
 const WaitlistContext = createContext<WaitlistContextValue | null>(null);
 
@@ -19,25 +19,31 @@ export function useWaitlist() {
 type SubmitState = "idle" | "loading" | "success" | "error";
 
 export function WaitlistProvider({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const openWaitlist = useCallback(() => setOpen(true), []);
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+  const openWaitlist = useCallback<MouseEventHandler<HTMLButtonElement>>(
+    (event) => setTrigger(event.currentTarget),
+    [],
+  );
+  const closeWaitlist = useCallback(() => setTrigger(null), []);
 
   return (
     <WaitlistContext.Provider value={{ openWaitlist }}>
       {children}
-      <WaitlistDialog open={open} onClose={() => setOpen(false)} />
+      <WaitlistDialog trigger={trigger} onClose={closeWaitlist} />
     </WaitlistContext.Provider>
   );
 }
 
-function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+function WaitlistDialog({ trigger, onClose }: { trigger: HTMLButtonElement | null; onClose: () => void }) {
+  const open = trigger !== null;
   const [mounted, setMounted] = useState(false);
   const [email, setEmail] = useState("");
   const [state, setState] = useState<SubmitState>("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [alreadyRegistered, setAlreadyRegistered] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const doneRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const descId = useId();
   const errorId = useId();
@@ -45,22 +51,47 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
   useEffect(() => setMounted(true), []);
 
   useEffect(() => {
-    if (!open) return;
-    restoreFocusRef.current = document.activeElement as HTMLElement | null;
+    const dialog = dialogRef.current;
+    if (!trigger || !mounted || !dialog) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 50);
+    inputRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      // The submit button can be disabled or replaced by Done while open.
+      const controls = dialog.querySelectorAll<HTMLElement>("button:enabled, input:enabled");
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!dialog.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+      }
+    };
+    const onFocus = (e: FocusEvent) => {
+      if (!dialog.contains(e.target as Node)) (inputRef.current ?? doneRef.current)?.focus();
     };
     window.addEventListener("keydown", onKey);
+    document.addEventListener("focusin", onFocus);
     return () => {
-      window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKey);
+      document.removeEventListener("focusin", onFocus);
       document.body.style.overflow = prevOverflow;
-      restoreFocusRef.current?.focus();
+      trigger.focus();
     };
-  }, [open, onClose]);
+  }, [trigger, mounted, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (state === "success") doneRef.current?.focus();
+    if (state === "loading" && !dialogRef.current?.contains(document.activeElement)) {
+      inputRef.current?.focus();
+    }
+  }, [open, state]);
 
   // Reset a finished submission so reopening shows a fresh form.
   useEffect(() => {
@@ -113,6 +144,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
           onClick={onClose}
         >
           <motion.div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
@@ -147,6 +179,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
                     : "Check your inbox for a confirmation. We’ll reach out personally when your spot is ready."}
                 </p>
                 <button
+                  ref={doneRef}
                   type="button"
                   onClick={onClose}
                   className="rounded-[4px] bg-[#4B57DB] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#3D49C7]"

@@ -13,65 +13,47 @@ import {
   InspectorSelect,
 } from "./InspectorField";
 
-function useDebouncedCallback<T extends (...args: unknown[]) => void>(
-  fn: T,
-  delay: number,
-) {
-  const timeoutRef = React.useRef<number | null>(null);
-  const fnRef = React.useRef(fn);
-  fnRef.current = fn;
-  React.useEffect(() => {
-    return () => {
-      if (timeoutRef.current != null) window.clearTimeout(timeoutRef.current);
-    };
-  }, []);
-  return React.useCallback(
-    (...args: Parameters<T>) => {
-      if (timeoutRef.current != null) window.clearTimeout(timeoutRef.current);
-      timeoutRef.current = window.setTimeout(() => {
-        fnRef.current(...args);
-      }, delay);
-    },
-    [delay],
-  );
-}
+const TYPING_IDLE_MS = 400;
 
 export function CodeItemInspector({ item }: { item: CodeItem }) {
-  const { dispatch } = useCanvas();
-  const [name, setName] = React.useState(item.name);
-  const [content, setContent] = React.useState(item.content);
+  const { dispatch, canUndo } = useCanvas();
+  const lastEdit = React.useRef<{
+    field: "name" | "content";
+    value: string;
+    time: number;
+  } | null>(null);
 
-  React.useEffect(() => {
-    setName(item.name);
-    setContent(item.content);
-  }, [item.id, item.name, item.content]);
-
-  const debouncedContent = useDebouncedCallback((...args: unknown[]) => {
-    const next = args[0] as string;
-    dispatch({ type: "PUSH_HISTORY", description: "Edit code" });
+  // Apply input immediately so selection changes and remote reloads cannot
+  // redirect a pending write. Group only the undo snapshots while typing.
+  function edit(field: "name" | "content", value: string) {
+    if (value === item[field]) return;
+    const previous = lastEdit.current;
+    const time = performance.now();
+    if (
+      !canUndo ||
+      previous?.field !== field ||
+      previous.value !== item[field] ||
+      (field === "content" && time - previous.time >= TYPING_IDLE_MS)
+    ) {
+      dispatch({ type: "PUSH_HISTORY", description: field === "name" ? "Rename code" : "Edit code" });
+    }
+    lastEdit.current = { field, value, time };
     dispatch({
       type: "UPDATE_ITEM",
       itemId: item.id,
-      changes: { content: next } as Partial<CodeItem>,
+      changes: { [field]: value },
     });
-  }, 400);
+  }
 
   return (
     <div className="px-4 pb-4">
       <InspectorSection label="Code">
         <InspectorTextInput
-          value={name}
-          onChange={(e) => setName(e.target.value)}
+          value={item.name}
+          onChange={(e) => edit("name", e.target.value)}
           onBlur={() => {
-            const next = name.trim() || "Code";
-            setName(next);
-            if (next === item.name) return;
-            dispatch({ type: "PUSH_HISTORY", description: "Rename code" });
-            dispatch({
-              type: "UPDATE_ITEM",
-              itemId: item.id,
-              changes: { name: next } as Partial<CodeItem>,
-            });
+            edit("name", item.name.trim() || "Code");
+            lastEdit.current = null;
           }}
           placeholder="Label"
         />
@@ -101,15 +83,13 @@ export function CodeItemInspector({ item }: { item: CodeItem }) {
 
       <InspectorSection label="Content">
         <InspectorTextarea
-          value={content}
+          value={item.content}
           rows={12}
           spellCheck={false}
           className="min-h-[180px] font-mono"
           placeholder="Paste code or spec…"
-          onChange={(e) => {
-            setContent(e.target.value);
-            debouncedContent(e.target.value);
-          }}
+          onChange={(e) => edit("content", e.target.value)}
+          onBlur={() => { lastEdit.current = null; }}
         />
       </InspectorSection>
     </div>

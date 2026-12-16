@@ -10,7 +10,7 @@ Conflict rule (signed in, project has a Convex id):
 
 1. No remote document → seed Convex from the local cache.
 2. Remote revision differs from local sync meta → **remote wins**. localStorage never replaces a newer remote revision (a higher local revision is stale cache, not authority).
-3. Same revision and local `savedAt` is newer → unsynced draft of that revision; push with `expectedRevision` set to it.
+3. If a newer local draft (`source: "local"`) has the same revision, push changed content with that `expectedRevision`. An acknowledgement received after the server timestamp is already synced.
 4. UI `CANVAS_REVISION_CONFLICT` must **not** last-write-wins over an agent write. Toast + reload.
 
 Shared write path:
@@ -21,7 +21,33 @@ Shared write path:
 
 ```bash
 npm run proof:convex-canvas-sync
+npm run proof:canvas-provider
 ```
+
+The provider proof runs React in a disposable Chromium page with simulated Convex hooks and timers. It exercises Undo before and during a save, concurrent edits, master reload, offline drafts, deletion, storage failure, and retry timing. A failed save retries after 1.5, 3 and 6 seconds, then offers **Retry**. A revision conflict requires **Reload** to discard the local draft and adopt the remote canvas.
+
+## Local regression checks
+
+```bash
+npm run proof:project-storage
+npm run proof:canvas-edit-safety
+npm run proof:editor-input
+npm run proof:code-export
+npm run proof:design-variants
+```
+
+These check migration and project recreation, nested edits, inspector and waitlist input, responsive HTML and TSX, and model call counts. The browser checks use a local Chromium or the bundled Linux build. Set `PUPPETEER_EXECUTABLE_PATH` to select a different browser. Model and waitlist responses are simulated.
+
+For the optional local HTTP checks, use `npm run dev` with `STUDIO_OS_DEV_AUTH_BYPASS=false` and run `npm run proof:agent-platform` in a second terminal. The production server returns HTTP 429 when the Convex rate limiter is unconfigured. Authenticated calls and live generation require separate credentials.
+
+To check persistence in the built editor, open a disposable project and try these actions.
+
+1. Reopen a set of three mobile screens four times. Each screen should keep its name, content and width.
+2. Edit one code item, then immediately select another. Only the first item should change.
+3. Edit text on an artboard, in a frame and on the canvas surface. Reload and verify all three edits.
+4. Delete the last item and reload. The canvas should stay empty. Add content again, delete the local project and reuse its name. The new project should start empty.
+
+## Live canvas sync
 
 Live check (signed-in project with `convexProjectId`):
 

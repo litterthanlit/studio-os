@@ -6,16 +6,11 @@ This repo has no external project-memory service. Continuity for the next coding
 
 ## Last updated
 
-2026-09-23 — architecture review and master plan (design brain → Atlas) written; docs only, no application code changed. Next: milestone M0 (Phase 0) of the master plan.
+2026-12-16 — Canvas persistence, editing, export, accessibility and generation fixes on the local work branch.
 
 ## Resume point
 
-**Current program:** `docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md`, built on the evidence in `docs/superpowers/plans/2026-09-22-architecture-review-design-brain.md`.
-- Execute milestone M0 (Phase 0, tasks 0.1–0.10) in the lane order of plan §3. Use one commit per task, with that task's commit message and proof gate.
-- Later milestones each need Nick's sign-off.
-- Several Phase 0 tasks were handed out as separate sessions on 2026-09-23, so check open branches and PRs before starting one.
-
-**Platform state (unchanged):** Signed-in editor and agents still share one `canvasDocuments` row and `revision` counter. The live canvas route is `UnifiedCanvasPage` → `UnifiedCanvasView` only; the unused Collect/Compose `CanvasPage` and `(canvas-view)` moodboard client are gone. Code/spec items (`kind: "code"`) live in `UnifiedCanvasState.items` with no DesignNode tree; agents use `add_code_item` / `patch_code` / `get_code`. Agent writes stamp `lastWriter: "agent"`, `lastAgentAt`, and `lastAgentRevision`; the editor’s `loadCanvas` query shows “Agent updated canvas · rev N”. Human undo cannot persist over a newer remote revision (toast + reload; `APPLY_REMOTE_STATE` resets history). Convex writes stay dirty-fingerprint only with an 8s trailing debounce; identical `contentHash` is a no-op; snapshots are agent / every-20 / 10min, keep newest 20. Proof: `npm run proof:code-on-canvas`, `npm run proof:agent-presence`, `npm run proof:canvas-save-throttle`, `npm run proof:convex-canvas-sync`, `npm run security:regression`. Open docs PR #5 is unrelated; do not regress `extensions/cursor/`.
+The editor now protects mobile screen sets and local drafts, queues edits made during saves, limits retries and skips document hashing on pan and selection. Nested layer edits, inline text, code inspection, responsive exports and waitlist focus have regression checks, and generation requests only the variants each caller uses. See [VERIFY.md](docs/VERIFY.md) for the new checks and the remaining live verification of signed-in Convex sync, model calls and email delivery. The [master plan](docs/superpowers/plans/2026-09-23-master-plan-design-brain-atlas.md) still resumes at M0 in the lane order of §3, with one commit and proof gate per task. Check existing branches and PRs for tasks already assigned on 2026-09-23, and get Nick's sign-off before later milestones.
 
 ## Product
 
@@ -40,6 +35,8 @@ Studio OS is a **design harness**: references → taste extraction → HARD/SOFT
 ## Architecture
 
 Do not re-learn this from the plugin folder.
+
+The live editor uses `UnifiedCanvasPage` → `UnifiedCanvasView`. Code items live in `UnifiedCanvasState.items` with `kind: "code"` and have no DesignNode tree. The agent operations are `add_code_item`, `patch_code` and `get_code`. Signed-in agents and the editor share one `canvasDocuments` row and revision counter. The editor resets undo history on remote load and waits eight seconds after the last content change to save. See [VERIFY.md](docs/VERIFY.md) for snapshot policy, agent presence and conflict handling.
 
 - **V6 DesignNode** (`frame | text | image | button | divider`): `lib/canvas/design-node.ts`
 - **Canvas state + reducer:** `lib/canvas/unified-canvas-state.ts`, `lib/canvas/canvas-reducer.ts`

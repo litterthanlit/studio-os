@@ -5,7 +5,7 @@
 import { createTemplateById } from "./design-component-library";
 import type { DesignNode } from "./design-node";
 import type { ArtboardItem, ReferenceItem, UnifiedCanvasState } from "./unified-canvas-state";
-import { createEmptyCanvas } from "./unified-canvas-state";
+import { createEmptyCanvas, saveUnifiedCanvas } from "./unified-canvas-state";
 import { saveProject, type StoredProject } from "@/lib/project-store";
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -239,6 +239,9 @@ export function hydrateSampleProjectCanvas(
   }
 
   const { canvasState } = createSampleProject();
-  window.localStorage.setItem(SAMPLE_LAYOUT_LS_KEY, String(SAMPLE_CANVAS_LAYOUT_VERSION));
+  // A second mount may read the layout marker before the editor's debounce.
+  if (saveUnifiedCanvas(projectId, canvasState, { touchSyncMeta: false })) {
+    window.localStorage.setItem(SAMPLE_LAYOUT_LS_KEY, String(SAMPLE_CANVAS_LAYOUT_VERSION));
+  }
   return canvasState;
 }

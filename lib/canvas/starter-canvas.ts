@@ -10,6 +10,7 @@ import type { DesignNode, DesignNodeStyle } from "./design-node";
 import {
   createMoodboardReferenceItem,
   createEmptyCanvas,
+  saveUnifiedCanvas,
   type ArtboardItem,
   type ArrowItem,
   type CanvasItem,
@@ -1721,6 +1722,10 @@ export function hydrateStarterCanvas(
   if (storedVersion >= STARTER_CANVAS_LAYOUT_VERSION) return state;
 
   const { canvasState } = createStarterCanvasProject();
-  window.localStorage.setItem(STARTER_LAYOUT_LS_KEY, String(STARTER_CANVAS_LAYOUT_VERSION));
+  // The provider can mount again before its debounced cache write. Only
+  // mark the layout current once a second mount can read the seeded canvas.
+  if (saveUnifiedCanvas(projectId, canvasState, { touchSyncMeta: false })) {
+    window.localStorage.setItem(STARTER_LAYOUT_LS_KEY, String(STARTER_CANVAS_LAYOUT_VERSION));
+  }
   return canvasState;
 }

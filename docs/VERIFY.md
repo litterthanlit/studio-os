@@ -46,6 +46,7 @@ To check persistence in the built editor, open a disposable project and try thes
 2. Edit one code item, then immediately select another. Only the first item should change.
 3. Edit text on an artboard, in a frame and on the canvas surface. Reload and verify all three edits.
 4. Delete the last item and reload. The canvas should stay empty. Add content again, delete the local project and reuse its name. The new project should start empty.
+5. In a fresh profile, visit `/canvas?project=starter-canvas` directly. Confirm the demo loads. Clear the canvas and refresh the same URL. It should stay empty. Opening the Demo link in Projects explicitly starts the demo again.
 
 ## Live canvas sync
 

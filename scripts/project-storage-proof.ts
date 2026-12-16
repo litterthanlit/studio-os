@@ -4,7 +4,7 @@ import { getNodeTree } from "../lib/canvas/canvas-item-conversion";
 import { loadCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
 import { isLegacyBreakpointPair, migrateToSingleArtboard } from "../lib/canvas/migrate-responsive";
 import { hydrateStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "../lib/canvas/starter-canvas";
-import { SAMPLE_PROJECT_ID } from "../lib/canvas/sample-project";
+import { hydrateSampleProjectCanvas, SAMPLE_PROJECT_ID } from "../lib/canvas/sample-project";
 import {
   createEmptyCanvas,
   loadUnifiedCanvas,
@@ -127,12 +127,24 @@ function checkDemoIsolation() {
   assert.notEqual(uniqueProjectSlug("Starter Canvas"), STARTER_CANVAS_PROJECT_ID);
   assert.notEqual(uniqueProjectSlug("Sample Project"), SAMPLE_PROJECT_ID);
   assert.equal(uniqueProjectSlug("東京"), "project");
-  const starter = hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, createEmptyCanvas());
-  assert.ok(starter.items.length > 0);
+  for (const [id, hydrate] of [
+    [STARTER_CANVAS_PROJECT_ID, hydrateStarterCanvas],
+    [SAMPLE_PROJECT_ID, hydrateSampleProjectCanvas],
+  ] as const) {
+    full = true;
+    assert.ok(hydrate(id, createEmptyCanvas()).items.length > 0);
+    full = false;
+    const first = hydrate(id, loadUnifiedCanvas(id));
+    assert.ok(first.items.length > 0);
+    const second = hydrate(id, loadUnifiedCanvas(id));
+    assert.deepEqual(second.items.map((item) => item.id), first.items.map((item) => item.id));
+  }
+  const starter = loadUnifiedCanvas(STARTER_CANVAS_PROJECT_ID);
   const edited = { ...starter, items: starter.items.filter((item) => item.id !== "starter-frame-hero") };
   assert.equal(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, edited), edited);
   const cleared = createEmptyCanvas();
-  assert.equal(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, cleared), cleared);
+  saveUnifiedCanvas(STARTER_CANVAS_PROJECT_ID, cleared);
+  assert.deepEqual(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, loadUnifiedCanvas(STARTER_CANVAS_PROJECT_ID)).items, []);
 }
 
 // The proof runs in a dedicated Node process. Use a disposable browser store.

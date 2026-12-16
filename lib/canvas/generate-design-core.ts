@@ -211,7 +211,30 @@ export type V6DesignVariant = {
   designKnobs: DesignKnobVector;
 };
 
+const DERIVED_VARIANTS = [
+  {
+    key: "pushed",
+    name: "Variant B — Pushed",
+    description: "V6 DesignNode — bolder interpretation.",
+    strategy: "creative",
+    label: "Pushed",
+    buildPrompt: buildDesignPushedVariantPrompt,
+    temperature: 0.4,
+  },
+  {
+    key: "restructured",
+    name: "Variant C — Restructured",
+    description: "V6 DesignNode — different layout, same taste.",
+    strategy: "alternative",
+    label: "Restructured",
+    buildPrompt: buildDesignRestructuredVariantPrompt,
+    temperature: 0.5,
+  },
+] as const;
+
 export type GenerateV6DesignVariantsInput = {
+  /** Return the first N variants in order: Faithful, Pushed, Restructured. */
+  variantCount?: 1 | 2 | 3;
   prompt: string;
   tokens: DesignSystemTokens;
   siteName?: string;
@@ -257,6 +280,7 @@ export async function generateV6DesignVariants(
     referenceUrls,
     fidelityMode,
     strictV6,
+    variantCount = 3,
     compositionData,
     compositionContext,
   } = input;
@@ -560,149 +584,55 @@ export async function generateV6DesignVariants(
   }
   logSafe(`[V6-GEN] Media resolved and taste-gated`);
 
-  let pushedTree: DesignNode = JSON.parse(JSON.stringify(baseTree));
-  let restructuredTree: DesignNode = JSON.parse(JSON.stringify(baseTree));
+  // Select before building prompts, calling the model, or scoring any derivatives.
+  const sourceTree = baseTree;
+  const requested = DERIVED_VARIANTS.slice(0, variantCount - 1);
+  const baseVisualScore = v6Debug.visualScore;
+  type DerivedResult = { tree: DesignNode; visualScore?: number | null; rederived?: boolean };
+  const derived = await Promise.all(requested.map(async (spec): Promise<DerivedResult> => {
+    if (!tasteProfile) return { tree: structuredClone(sourceTree) };
 
-  if (tasteProfile) {
-    const [pushedResult, restructuredResult] = await Promise.allSettled([
-      callModel({
-        model: SONNET_4_6,
-        messages: [{ role: "user", content: buildDesignPushedVariantPrompt(baseTree, tasteProfile) }],
-        maxTokens: v6Budgets.variantMaxTokens,
-        temperature: 0.4,
-        jsonMode: true,
-      }),
-      callModel({
-        model: SONNET_4_6,
-        messages: [{ role: "user", content: buildDesignRestructuredVariantPrompt(baseTree, tasteProfile) }],
-        maxTokens: v6Budgets.variantMaxTokens,
-        temperature: 0.5,
-        jsonMode: true,
-      }),
-    ]);
-
-    if (pushedResult.status === "fulfilled") {
+    const variantPrompt = spec.buildPrompt(sourceTree, tasteProfile);
+    const derive = async (): Promise<DesignNode | null> => {
       try {
-        const jsonMatch = pushedResult.value.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          let parsed: unknown;
-          try { parsed = JSON.parse(jsonMatch[0]); } catch {
-            const rec = tryRecoverTruncatedJSON(pushedResult.value);
-            if (rec) parsed = JSON.parse(rec); else throw new Error("parse failed");
-          }
-          const v = validateAndNormalizeDesignTree(parsed);
-          if (v.ok) {
-            pushedTree = await resolveDesignMediaUrls(v.tree);
-            logSafe(`[V6-GEN] Pushed variant OK`);
-          }
-        }
-      } catch (e) { console.warn(`[V6-GEN] Pushed variant failed:`, e); }
+        const raw = await callModel({
+          model: SONNET_4_6,
+          messages: [{ role: "user", content: variantPrompt }],
+          maxTokens: v6Budgets.variantMaxTokens,
+          temperature: spec.temperature,
+          jsonMode: true,
+        });
+        const validated = validateAndNormalizeDesignTree(parseDesignNodeResponse(raw));
+        if (validated.ok) return await resolveDesignMediaUrls(validated.tree);
+      } catch (error) {
+        console.warn(`[V6-GEN] ${spec.label} variant failed:`, error);
+      }
+      return null;
+    };
+
+    const tree = await derive();
+    if (!tree) {
+      // Preserve the fallback without paying to re-score the identical base.
+      return { tree: structuredClone(sourceTree), visualScore: baseVisualScore };
     }
+    if (baseVisualScore == null || !cappedReferenceUrls.length) return { tree };
+    return guardDerivedVariantVisualScore({
+      variant: spec.key,
+      tree,
+      baseVisualScore,
+      referenceUrls: cappedReferenceUrls,
+      tasteProfile,
+      rederive: derive,
+    });
+  }));
 
-    if (restructuredResult.status === "fulfilled") {
-      try {
-        const jsonMatch = restructuredResult.value.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          let parsed: unknown;
-          try { parsed = JSON.parse(jsonMatch[0]); } catch {
-            const rec = tryRecoverTruncatedJSON(restructuredResult.value);
-            if (rec) parsed = JSON.parse(rec); else throw new Error("parse failed");
-          }
-          const v = validateAndNormalizeDesignTree(parsed);
-          if (v.ok) {
-            restructuredTree = await resolveDesignMediaUrls(v.tree);
-            logSafe(`[V6-GEN] Restructured variant OK`);
-          }
-        }
-      } catch (e) { console.warn(`[V6-GEN] Restructured variant failed:`, e); }
-    }
-
-    const baseVisualScore = v6Debug.visualScore ?? null;
-    if (baseVisualScore !== null && cappedReferenceUrls.length > 0) {
-      const parseVariantResponse = async (raw: string): Promise<DesignNode | null> => {
-        const jsonMatch = raw.match(/\{[\s\S]*\}/);
-        if (!jsonMatch) return null;
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(jsonMatch[0]);
-        } catch {
-          const rec = tryRecoverTruncatedJSON(raw);
-          if (!rec) return null;
-          parsed = JSON.parse(rec);
-        }
-        const validated = validateAndNormalizeDesignTree(parsed);
-        if (!validated.ok) return null;
-        return resolveDesignMediaUrls(validated.tree);
-      };
-
-      const [pushedGuard, restructuredGuard] = await Promise.all([
-        guardDerivedVariantVisualScore({
-          variant: "pushed",
-          tree: pushedTree,
-          baseVisualScore,
-          referenceUrls: cappedReferenceUrls,
-          tasteProfile,
-          rederive: async () => {
-            const raw = await callModel({
-              model: SONNET_4_6,
-              messages: [{ role: "user", content: buildDesignPushedVariantPrompt(baseTree!, tasteProfile) }],
-              maxTokens: v6Budgets.variantMaxTokens,
-              temperature: 0.4,
-              jsonMode: true,
-            });
-            return parseVariantResponse(raw);
-          },
-        }),
-        guardDerivedVariantVisualScore({
-          variant: "restructured",
-          tree: restructuredTree,
-          baseVisualScore,
-          referenceUrls: cappedReferenceUrls,
-          tasteProfile,
-          rederive: async () => {
-            const raw = await callModel({
-              model: SONNET_4_6,
-              messages: [{ role: "user", content: buildDesignRestructuredVariantPrompt(baseTree!, tasteProfile) }],
-              maxTokens: v6Budgets.variantMaxTokens,
-              temperature: 0.5,
-              jsonMode: true,
-            });
-            return parseVariantResponse(raw);
-          },
-        }),
-      ]);
-
-      pushedTree = pushedGuard.tree;
-      restructuredTree = restructuredGuard.tree;
-      v6Debug.variantVisualScores = [
-        {
-          variant: "pushed",
-          score: pushedGuard.visualScore,
-          rederived: pushedGuard.rederived || undefined,
-        },
-        {
-          variant: "restructured",
-          score: restructuredGuard.visualScore,
-          rederived: restructuredGuard.rederived || undefined,
-        },
-      ];
-    }
+  if (derived.length && baseVisualScore != null) {
+    v6Debug.variantVisualScores = derived.map((result, index) => ({
+      variant: requested[index].key,
+      score: result.visualScore ?? null,
+      rederived: result.rederived || undefined,
+    }));
   }
-
-  const pushedTasteGate = evaluateV6TasteGate({
-    tree: pushedTree,
-    tasteProfile: tasteProfile ?? null,
-    intentProfile,
-    knobVector,
-    fidelityMode: resolvedFidelityMode,
-  });
-  const restructuredTasteGate = evaluateV6TasteGate({
-    tree: restructuredTree,
-    tasteProfile: tasteProfile ?? null,
-    intentProfile,
-    knobVector,
-    fidelityMode: resolvedFidelityMode,
-  });
 
   const variants: V6DesignVariant[] = [
     {
@@ -720,49 +650,40 @@ export async function generateV6DesignVariants(
       intentProfile,
       designKnobs: knobVector,
     },
-    {
-      id: `v6-pushed-${Date.now()}`,
-      name: "Variant B — Pushed",
-      pageTree: pushedTree,
-      pageTreeSource: "ai",
-      description: "V6 DesignNode — bolder interpretation.",
-      previewImage: createVariantPreviewImage("Pushed", tokens),
-      sourcePrompt: prompt,
-      createdAt: new Date().toISOString(),
-      strategy: "creative",
-      strategyLabel: "Pushed",
-      tasteGate: {
-        ...pushedTasteGate,
-        repaired: false,
-        attempts: 1,
-        warnings: pushedTasteGate.passed ? [] : pushedTasteGate.validation.violations.map((v) => v.message),
-      },
-      intentProfile,
-      designKnobs: knobVector,
-    },
-    {
-      id: `v6-restructured-${Date.now()}`,
-      name: "Variant C — Restructured",
-      pageTree: restructuredTree,
-      pageTreeSource: "ai",
-      description: "V6 DesignNode — different layout, same taste.",
-      previewImage: createVariantPreviewImage("Restructured", tokens),
-      sourcePrompt: prompt,
-      createdAt: new Date().toISOString(),
-      strategy: "alternative",
-      strategyLabel: "Restructured",
-      tasteGate: {
-        ...restructuredTasteGate,
-        repaired: false,
-        attempts: 1,
-        warnings: restructuredTasteGate.passed ? [] : restructuredTasteGate.validation.violations.map((v) => v.message),
-      },
-      intentProfile,
-      designKnobs: knobVector,
-    },
   ];
 
-  logSafe(`[V6-GEN] Complete — returning 3 DesignNode variants`);
+  for (const [index, { tree }] of derived.entries()) {
+    const spec = requested[index];
+    const gate = evaluateV6TasteGate({
+      tree,
+      tasteProfile: tasteProfile ?? null,
+      intentProfile,
+      knobVector,
+      fidelityMode: resolvedFidelityMode,
+    });
+    variants.push({
+      id: `v6-${spec.key}-${Date.now()}`,
+      name: spec.name,
+      pageTree: tree,
+      pageTreeSource: "ai",
+      description: spec.description,
+      previewImage: createVariantPreviewImage(spec.label, tokens),
+      sourcePrompt: prompt,
+      createdAt: new Date().toISOString(),
+      strategy: spec.strategy,
+      strategyLabel: spec.label,
+      tasteGate: {
+        ...gate,
+        repaired: false,
+        attempts: 1,
+        warnings: gate.passed ? [] : gate.validation.violations.map((v) => v.message),
+      },
+      intentProfile,
+      designKnobs: knobVector,
+    });
+  }
+
+  logSafe(`[V6-GEN] Complete — returning ${variants.length} DesignNode variants`);
   return {
     ok: true,
     siteName: resolvedSiteName,

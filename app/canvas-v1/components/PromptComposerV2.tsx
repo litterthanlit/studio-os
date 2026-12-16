@@ -892,6 +892,8 @@ export function PromptComposerV2({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: generationMode,
+          // Pushed requires a taste profile. Without it, only the base is distinct.
+          variantCount: isAppUiIntent ? undefined : resolvedTaste ? 2 : 1,
           prompt: prompt.value.trim(),
           tokens,
           referenceUrls: imageUrls,
@@ -1034,7 +1036,6 @@ export function PromptComposerV2({
       }
 
       // ── Variant carousel: set up Base + Pushed preview (V6 DesignNode only) ──
-      // The route returns 3 variants (safe=base, creative=pushed, alternative=restructured).
       // We show Base + Pushed on the desktop artboard via the carousel.
       const desktopArtboard = artboards.find((a) => a.breakpoint === "desktop");
       const pushedVariant = variants.find(

@@ -21,6 +21,7 @@
     "proof:project-storage": "npx tsx scripts/project-storage-proof.ts",
     "proof:editor-input": "npx tsx scripts/editor-input-proof.ts",
     "proof:canvas-edit-safety": "npx tsx scripts/canvas-edit-safety-proof.ts",
+    "proof:design-variants": "npx tsx scripts/design-variants-proof.ts",
     "proof:canvas-save-throttle": "npx tsx scripts/canvas-save-throttle-proof.ts",
     "proof:convex-auth-path": "npx tsx scripts/convex-auth-path-proof.ts",
     "proof:agent-platform": "npx tsx scripts/agent-platform-proof.ts",

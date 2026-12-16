@@ -226,6 +226,7 @@ export async function POST(req: NextRequest) {
       tasteProfile?: TasteProfile | null;
       referenceUrls?: string[];
       variantStrategy?: VariantMode;
+      variantCount?: 1 | 2 | 3;
       regenerationIntent?: "more-like-this" | "different-approach";
       fidelityMode?: FidelityMode;
       useDesignNode?: boolean;
@@ -254,7 +255,6 @@ export async function POST(req: NextRequest) {
       siteName,
       tasteProfile,
       referenceUrls,
-      variantStrategy,
       regenerationIntent,
       fidelityMode,
       useDesignNode,
@@ -314,6 +314,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (mode === "variants") {
+      const { variantCount = 3 } = body;
+      if (variantCount !== 1 && variantCount !== 2 && variantCount !== 3) {
+        return NextResponse.json({ error: "variantCount must be 1, 2 or 3" }, { status: 400 });
+      }
       const resolvedSiteName = siteName || inferSiteName(prompt);
       let v6Debug: V6GenerationDebug | null = null;
       let v6Failure: ModelFailureInfo | null = null;
@@ -321,6 +325,7 @@ export async function POST(req: NextRequest) {
       // ── V6 DesignNode Generation Path ──────────────────────────────────
       if (useDesignNode) {
         const v6Result = await generateV6DesignVariants({
+          variantCount,
           prompt,
           tokens,
           siteName,
@@ -372,7 +377,7 @@ export async function POST(req: NextRequest) {
         siteType ?? "auto",
         resolvedSiteName,
         tasteProfile ?? null,
-        ["safe", "creative", "alternative"] as VariantMode[]
+        VARIANT_STRATEGIES.slice(0, variantCount).map(({ key }) => key)
       );
       const fallbackTrees = fallbackVariants.map((v) => v.pageTree);
 
@@ -390,11 +395,7 @@ export async function POST(req: NextRequest) {
         fidelityMode ?? "balanced"
       );
 
-      // ── 1+2 Variant Derivation Flow ──────────────────────────────────
-      // 1 full base generation + quality gate + 2 parallel transformations
-      // Total: 3-4 Sonnet calls (down from 6)
-      // TSX generation eliminated — on-demand export only
-
+      // Keep fallback generation within the same variant budget as V6.
       const apiKey = process.env.OPENROUTER_API_KEY;
       let baseTree: PageNode = fallbackTrees[0];
       let baseTreeSource: "ai" | "template" | "repaired" = "template";
@@ -614,10 +615,9 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        // ── Step 5: Derive pushed + restructured variants in parallel ──
-        if (baseTreeSource !== "template" && tasteProfile) {
+        // ── Step 5: Derive requested variants in parallel ──
+        if (variantCount >= 2 && baseTreeSource !== "template" && tasteProfile) {
           const pushedPrompt = buildPushedVariantPrompt(baseTree, tasteProfile, compiledDirectives);
-          const restructuredPrompt = buildRestructuredVariantPrompt(baseTree, tasteProfile, compiledDirectives);
 
           const [pushedResult, restructuredResult] = await Promise.allSettled([
             callModel({
@@ -627,13 +627,13 @@ export async function POST(req: NextRequest) {
               temperature: 0.4,
               jsonMode: true,
             }),
-            callModel({
+            variantCount === 3 ? callModel({
               model: SONNET_4_6,
-              messages: [{ role: "user", content: restructuredPrompt }],
+              messages: [{ role: "user", content: buildRestructuredVariantPrompt(baseTree, tasteProfile, compiledDirectives) }],
               maxTokens: 16000,
               temperature: 0.5,
               jsonMode: true,
-            }),
+            }) : null,
           ]);
 
           // Parse pushed variant
@@ -688,7 +688,7 @@ export async function POST(req: NextRequest) {
           }
 
           // Parse restructured variant
-          if (restructuredResult.status === "fulfilled") {
+          if (restructuredResult.status === "fulfilled" && restructuredResult.value !== null) {
             try {
               const rawRestructured = restructuredResult.value;
               const jsonMatch = rawRestructured.match(/\{[\s\S]*\}/);
@@ -734,16 +734,15 @@ export async function POST(req: NextRequest) {
             } catch (err) {
               console.error(`[GEN DEBUG] RESTRUCTURED variant parse failed:`, err instanceof Error ? err.message : err);
             }
-          } else {
+          } else if (restructuredResult.status === "rejected") {
             console.error(`[GEN DEBUG] RESTRUCTURED variant call failed:`, restructuredResult.reason instanceof Error ? restructuredResult.reason.message : restructuredResult.reason);
           }
         } else {
-          logSafe(`[GEN DEBUG] Skipping derivation — base is template or no taste profile`);
+          logSafe(`[GEN DEBUG] Skipping derivation`);
         }
       }
 
       // ── Assemble final variants ──
-      // TSX is on-demand only (compilePageTreeToTSX runs at export time, not here)
       const variants = [
         {
           ...fallbackVariants[0],
@@ -760,7 +759,7 @@ export async function POST(req: NextRequest) {
           previewSource: "fallback" as const,
           previewFallbackReason: null,
         },
-        {
+        ...(variantCount >= 2 ? [{
           ...fallbackVariants[1],
           name: "Variant B — Pushed",
           pageTree: pushedTree,
@@ -774,8 +773,8 @@ export async function POST(req: NextRequest) {
           compiledCode: compilePageTreeToTSX(pushedTree, tokens, "Pushed"),
           previewSource: "fallback" as const,
           previewFallbackReason: null,
-        },
-        {
+        }] : []),
+        ...(variantCount === 3 ? [{
           ...fallbackVariants[2],
           name: "Variant C — Restructured",
           pageTree: restructuredTree,
@@ -789,10 +788,10 @@ export async function POST(req: NextRequest) {
           compiledCode: compilePageTreeToTSX(restructuredTree, tokens, "Restructured"),
           previewSource: "fallback" as const,
           previewFallbackReason: null,
-        },
+        }] : []),
       ];
 
-      logSafe(`[GEN DEBUG] Final variants: base=${baseTreeSource}, pushed=${pushedTreeSource}, restructured=${restructuredTreeSource}`);
+      logSafe("[GEN DEBUG] Final variants", variants.map((variant) => variant.pageTreeSource));
 
       return NextResponse.json({
         siteName: resolvedSiteName,

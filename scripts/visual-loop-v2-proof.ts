@@ -6,64 +6,13 @@
 import assert from "node:assert/strict";
 import type { DesignNode } from "../lib/canvas/design-node";
 import type { TasteFidelityScore } from "../lib/canvas/taste-evaluator";
-import type { TasteProfile } from "../types/taste-profile";
+import { tasteProfile } from "./fixtures/editorial-taste";
 import { imageUrlBlock } from "../lib/ai/model-router";
 import {
   buildVisualRefineRegenerationContent,
   getVisualRefineMaxIterations,
   runVisualRefineLoop,
 } from "../lib/canvas/visual-refine-loop";
-
-const tasteProfile: TasteProfile = {
-  summary: "Editorial restraint.",
-  adjectives: ["editorial"],
-  archetypeMatch: "editorial-brand",
-  archetypeConfidence: 0.9,
-  layoutBias: {
-    density: "spacious",
-    rhythm: "asymmetric",
-    heroStyle: "full-bleed",
-    sectionFlow: "editorial-grid",
-    gridBehavior: "editorial",
-    whitespaceIntent: "dramatic",
-  },
-  typographyTraits: {
-    scale: "dramatic",
-    headingTone: "editorial",
-    bodyTone: "literary",
-    contrast: "high",
-    casePreference: "mixed",
-    recommendedPairings: ["Bespoke Serif", "Geist Sans"],
-  },
-  colorBehavior: {
-    mode: "light",
-    palette: "restrained",
-    accentStrategy: "no-accent",
-    saturation: "desaturated",
-    temperature: "warm",
-    suggestedColors: {
-      background: "#faf9f6",
-      surface: "#f1eee8",
-      text: "#1a1a1a",
-      accent: "#8a6f4d",
-    },
-  },
-  imageTreatment: {
-    style: "editorial",
-    sizing: "full-bleed",
-    treatment: "raw",
-    cornerRadius: "subtle",
-    borders: false,
-    shadow: "none",
-    aspectPreference: "mixed",
-  },
-  ctaTone: { style: "editorial", shape: "sharp", hierarchy: "text-link-preferred" },
-  avoid: ["card grids"],
-  confidence: 0.9,
-  referenceCount: 2,
-  dominantReferenceType: "photography",
-  warnings: [],
-};
 
 function frame(id: string): DesignNode {
   return {

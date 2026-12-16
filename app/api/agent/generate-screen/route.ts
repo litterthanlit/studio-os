@@ -71,6 +71,7 @@ export async function POST(req: NextRequest) {
     const referenceUrls = extractReferenceUrls(currentState);
 
     const generation = await generateV6DesignVariants({
+      variantCount: 1,
       prompt: prompt.trim(),
       tokens,
       siteName: name ?? inferSiteName(prompt),

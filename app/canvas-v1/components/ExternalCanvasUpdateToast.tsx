@@ -3,6 +3,7 @@
 type ExternalCanvasUpdateToastProps = {
   visible: boolean;
   message?: string;
+  actionLabel?: string;
   onReload: () => void;
   onDismiss: () => void;
 };
@@ -10,6 +11,7 @@ type ExternalCanvasUpdateToastProps = {
 export function ExternalCanvasUpdateToast({
   visible,
   message = "Canvas updated externally",
+  actionLabel = "Reload",
   onReload,
   onDismiss,
 }: ExternalCanvasUpdateToastProps) {
@@ -50,7 +52,7 @@ export function ExternalCanvasUpdateToast({
           cursor: "pointer",
         }}
       >
-        Reload
+        {actionLabel}
       </button>
       <button
         type="button"

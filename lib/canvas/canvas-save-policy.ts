@@ -14,6 +14,7 @@
  * - Snapshots: every agent write, or every 20th user revision, or 10 minutes
  *   since the last snapshot. Keep the newest 20 per document; prune the rest.
  */
+import type { UnifiedCanvasState } from "./unified-canvas-state";
 import { type CanvasPersistWriter } from "./canvas-content-hash";
 
 export {
@@ -24,6 +25,20 @@ export {
 
 export const LOCAL_CANVAS_SAVE_DEBOUNCE_MS = 500;
 export const CONVEX_SAVE_DEBOUNCE_MS = 8_000;
+export const CONVEX_RETRY_DELAYS_MS = [1_500, 3_000, 6_000] as const;
+
+/** The reducer preserves these references on viewport and selection changes.
+ * Keep this list aligned with meaningfulCanvasPersistPayload. */
+export function sameCanvasPersistInputs(a: UnifiedCanvasState, b: UnifiedCanvasState): boolean {
+  return a.items === b.items &&
+    a.components === b.components &&
+    a.exportArtifact === b.exportArtifact &&
+    a.schemaVersion === b.schemaVersion &&
+    a.activeBreakpoint === b.activeBreakpoint &&
+    a.prompt.value === b.prompt.value &&
+    a.prompt.siteType === b.prompt.siteType &&
+    a.prompt.history === b.prompt.history;
+}
 
 export const CANVAS_SNAPSHOT_EVERY_N_REVISIONS = 20;
 export const CANVAS_SNAPSHOT_MIN_INTERVAL_MS = 10 * 60 * 1000;
@@ -128,7 +143,12 @@ export function countTrailingDebounceFlushes(
       pendingHash = null;
       continue;
     }
-    if (!decision.schedule) continue;
+    if (!decision.schedule) {
+      timerAt = null;
+      pendingHash = null;
+      continue;
+    }
+    if (event.persistHash === pendingHash) continue;
     pendingHash = event.persistHash;
     timerAt = event.t + debounceMs;
   }

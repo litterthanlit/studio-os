@@ -184,6 +184,14 @@ function testSameRevisionInSyncKeepsLocalWithoutPush() {
   assert.equal(result.shouldReplaceLocal, false);
   assert.equal(result.pushLocalToRemote, false);
   assert.equal(result.appliedRevision, 4);
+  assert.equal(
+    decideSignedInCanvasSource({
+      localMeta: { revision: 4, savedAt: 7_000, source: "remote" },
+      remoteDoc: makeRemoteDoc(4, 5_000, remoteState),
+    }),
+    "keep-local-in-sync",
+    "client acknowledgement time cannot turn a synced cache into a draft",
+  );
 }
 
 function testRemoteUsedWhenNoLocalMeta() {

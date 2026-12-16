@@ -100,9 +100,9 @@ export type SignedInCanvasDecision =
  * 3. `remote.revision !== local.revision` → adopt remote. localStorage NEVER
  *    wins over a newer remote revision, and a higher local revision is treated
  *    as stale cache metadata, not authority.
- * 4. Same revision and local `savedAt` is newer → unsynced draft of the revision
+ * 4. Same revision, local draft and newer `savedAt` → unsynced draft of the revision
  *    we last pulled; keep local and push with `expectedRevision = that revision`.
- * 5. Same revision and local is not newer → already in sync; keep local, do not push.
+ * 5. Otherwise keep local. Acknowledgements may arrive after the server timestamp.
  *
  * This function is the signed-in rule only. Offline (no Convex auth / no
  * project id) never calls it; localStorage is the working copy until sign-in.
@@ -124,7 +124,7 @@ export function decideSignedInCanvasSource({
     return "adopt-remote";
   }
   const remoteTimestamp = remoteDoc.lastSavedAt || remoteDoc.updatedAt;
-  if (localMeta.savedAt > remoteTimestamp) {
+  if (localMeta.source === "local" && localMeta.savedAt > remoteTimestamp) {
     return "keep-local-push-unsynced";
   }
   return "keep-local-in-sync";

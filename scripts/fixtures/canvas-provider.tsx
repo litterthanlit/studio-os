@@ -248,7 +248,7 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(1000);
     saved(4);
   },
-  async "panning and selecting skip document serialization"() {
+  async "panning and selecting avoid document serialization"() {
     // Count reads of a persisted field without changing the production hash.
     let reads = 0;
     const state = canvas();

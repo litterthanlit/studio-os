@@ -128,7 +128,12 @@ export function countTrailingDebounceFlushes(
       pendingHash = null;
       continue;
     }
-    if (!decision.schedule) continue;
+    if (!decision.schedule) {
+      timerAt = null;
+      pendingHash = null;
+      continue;
+    }
+    if (event.persistHash === pendingHash) continue;
     pendingHash = event.persistHash;
     timerAt = event.t + debounceMs;
   }

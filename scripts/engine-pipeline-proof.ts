@@ -181,6 +181,8 @@ async function testEditorAndAgentMatch() {
 
   assert.equal(editorCapture.length, 1);
   assert.equal(agentCapture.length, 1);
+  assert.equal(editorCapture[0]!.variantCount, 2, "editor previews Base and Pushed");
+  assert.equal(agentCapture[0]!.variantCount, 1, "agent persists one tree");
   const editorGen = comparable(editorCapture[0]!);
   const agentGen = comparable(agentCapture[0]!);
   for (const key of ["prompt", "tokens", "tasteProfile", "referenceUrls", "references", "fidelityMode", "intentClassification", "compositionData", "compositionContext"]) {
@@ -610,6 +612,54 @@ async function testCaptureVsInspirationEngineAndSingleScreenPrompt() {
   console.log("[proof] 5. 6 captured pages + 3 inspirations: engine perception, parseEngineInput, and single-screen prompt all receive all 3 inspirations first");
 }
 
+async function testRequestedVariants() {
+  const savedKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "proof-router-key";
+  const calls: string[] = [];
+  let failPushed = false;
+  let mobile = false;
+  try {
+    setRouterForTesting({ chat: { completions: {
+      create: async (params: any) => {
+        const content = params.messages[0].content;
+        const id = typeof content !== "string" ? "base"
+          : content.includes("transforming a DesignNode") ? "pushed"
+          : content.includes("restructuring a DesignNode") ? "restructured" : "base";
+        if (id !== "base") calls.push(id);
+        const result = failPushed && id === "pushed" ? {}
+          : mobile && id === "base" ? { ...tree, id, hidden: { mobile: true } } : { ...tree, id };
+        return {
+          model: params.model,
+          choices: [{ message: { content: JSON.stringify(result) }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 10 },
+        };
+      },
+    } } } as never);
+    const generate = async (variantCount?: 1 | 2 | 3) => {
+      calls.length = 0;
+      const result = await generateV6DesignVariants({
+        prompt: PROMPT, tokens: storedTokens, tasteProfile: storedTaste, variantCount,
+        breakpoint: mobile ? "mobile" : "desktop",
+      });
+      assert.equal(result.ok, true);
+      return result.variants.map((variant) => variant.pageTree.id);
+    };
+    for (const count of [1, 2, 3, undefined] as const) {
+      const expected = ["base", "pushed", "restructured"].slice(0, count ?? 3);
+      assert.deepEqual(await generate(count), expected);
+      assert.deepEqual(calls, expected.slice(1), "only requested derivatives reach the model");
+    }
+    failPushed = true;
+    assert.deepEqual(await generate(), ["base", "restructured"], "invalid variant leaves siblings intact");
+    mobile = true;
+    assert.deepEqual(await generate(1), ["base", "restructured"], "an empty mobile base keeps a fallback for verification");
+  } finally {
+    setRouterForTesting(null);
+    if (savedKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = savedKey;
+  }
+}
+
 async function testFirstUseTaste() {
   const { FakeConvex, installConvexAuthStub, seedOwner } = await import("./lib/fake-convex");
   installConvexAuthStub();
@@ -797,6 +847,7 @@ async function main() {
   testRealProgress(editorRun);
   testBuildRunResultBudget();
   await testCaptureVsInspirationEngineAndSingleScreenPrompt();
+  await testRequestedVariants();
   for (const file of ["app/api/engine/runs/route.ts", "app/api/engine/runs/[id]/route.ts", "scripts/benchmark-harness.ts"]) {
     assert.match(readFileSync(file, "utf8"), /engine/, `${file} is on the engine`);
   }

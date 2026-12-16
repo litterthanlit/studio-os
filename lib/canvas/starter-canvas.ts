@@ -1390,5 +1390,8 @@ export function hydrateStarterCanvas(
 ): UnifiedCanvasState {
   if (projectId !== STARTER_CANVAS_PROJECT_ID || typeof window === "undefined") return state;
   if (state.items.length > 0 || loadSavedUnifiedCanvas(projectId)) return state;
-  return createStarterCanvasProject().canvasState;
+  // Direct links bypass persistStarterCanvas. Seed the cache before a remount.
+  const { canvasState } = createStarterCanvasProject();
+  saveUnifiedCanvas(projectId, canvasState, { touchSyncMeta: false });
+  return canvasState;
 }

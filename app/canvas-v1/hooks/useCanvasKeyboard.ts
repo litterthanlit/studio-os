@@ -519,8 +519,9 @@ export function useCanvasKeyboard({
         return;
       }
 
-      // Cmd+C — Copy selected DesignNode subtrees (V6) + canvas-level items
-      if (isMeta && (e.key === "c" || e.key === "C") && !e.shiftKey && !e.altKey) {
+      // Cmd+C / Cmd+X — Copy and cut the same set of subtrees.
+      const cutting = e.key === "x" || e.key === "X";
+      if (isMeta && (cutting || e.key === "c" || e.key === "C") && !e.shiftKey && !e.altKey) {
         // Canvas-level item selected (no inner node drilled into — note SELECT_ITEM sets activeItemId for frame/text items)
         const isCanvasRootSelected =
           state.selection.selectedItemIds.length === 1 &&
@@ -544,6 +545,10 @@ export function useCanvasKeyboard({
               canvasY: item.y,
               itemId: item.id,
             });
+            if (cutting) {
+              dispatch({ type: "PUSH_HISTORY", description: "Cut item" });
+              dispatch({ type: "REMOVE_ITEM", itemId: item.id });
+            }
             e.preventDefault();
             return;
           }
@@ -557,6 +562,7 @@ export function useCanvasKeyboard({
           state.selection.selectedNodeIds.length > 0
         ) {
           const tree = activeItemTree;
+          if (cutting && state.selection.selectedNodeIds.includes(tree.id)) return;
           const normalized = normalizeSelection(state.selection.selectedNodeIds, tree);
           const nodes: DesignNode[] = [];
           for (const id of normalized) {
@@ -567,7 +573,8 @@ export function useCanvasKeyboard({
             e.preventDefault();
             setMemoryDesignClip(nodes);
             if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-              void navigator.clipboard.writeText(serializeDesignNodesForClipboard(nodes));
+              // The in-session clipboard remains available if browser permissions deny the write.
+              void navigator.clipboard.writeText(serializeDesignNodesForClipboard(nodes)).catch(() => {});
             }
             // Also write to cross-context clipboard (single node — use first)
             setClipboard?.({
@@ -577,64 +584,15 @@ export function useCanvasKeyboard({
               canvasY: activeItem.y,
               itemId: activeItem.id,
             });
-            return;
-          }
-        }
-      }
-
-      // Cmd+X — Cut selected canvas-level item or DesignNode
-      if (isMeta && (e.key === "x" || e.key === "X") && !e.shiftKey && !e.altKey) {
-        // Canvas-level item selected (no inner node drilled into)
-        const isCanvasRootSelected =
-          state.selection.selectedItemIds.length === 1 &&
-          state.selection.selectedNodeIds.length === 0 &&
-          !state.selection.selectedNodeId &&
-          (!state.selection.activeItemId ||
-            state.selection.activeItemId === state.selection.selectedItemIds[0]);
-        if (isCanvasRootSelected) {
-          const item = state.items.find((i) => i.id === state.selection.selectedItemIds[0]);
-          if (item && (item.kind === "frame" || item.kind === "text")) {
-            const node =
-              item.kind === "frame" && isVectorFrameItem(item)
-                ? unwrapVectorFrameToSvgNode(item)
-                : canvasItemToDesignNode(item as FrameItem | TextItem);
-            const clonedNode = cloneDesignNode(node);
-            setMemoryDesignClip([clonedNode]);
-            setClipboard?.({
-              node: clonedNode,
-              source: "canvas",
-              canvasX: item.x,
-              canvasY: item.y,
-              itemId: item.id,
-            });
-            dispatch({ type: "PUSH_HISTORY", description: "Cut item" });
-            dispatch({ type: "REMOVE_ITEM", itemId: item.id });
-            e.preventDefault();
-            return;
-          }
-        }
-
-        // Node inside active artboard / container frame
-        if (state.selection.activeItemId && state.selection.selectedNodeId) {
-          const activeItem = getActiveItem();
-          const cutTree = activeItem ? getNodeTree(activeItem) : null;
-          if (activeItem && cutTree) {
-            const tree = cutTree;
-            const node = findDesignNodeById(tree, state.selection.selectedNodeId);
-            if (node) {
-              const clonedNode = cloneDesignNode(node);
-              setMemoryDesignClip([clonedNode]);
-              setClipboard?.({
-                node: clonedNode,
-                source: "artboard",
-                canvasX: activeItem.x,
-                canvasY: activeItem.y,
+            if (cutting) {
+              dispatch({
+                type: "DELETE_SECTION",
                 itemId: activeItem.id,
+                nodeId: nodes[0].id,
+                nodeIds: nodes.map((node) => node.id),
               });
-              dispatch({ type: "DELETE_SECTION", itemId: activeItem.id, nodeId: node.id });
-              e.preventDefault();
-              return;
             }
+            return;
           }
         }
       }

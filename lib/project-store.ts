@@ -10,6 +10,8 @@ import type {
   GeneratedVariant,
 } from "@/lib/canvas/compose";
 import type { SiteType } from "@/lib/canvas/templates";
+import { clearCanvasSyncMetadata } from "@/lib/canvas/canvas-persistence";
+import type { UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import type { LinkedRepoInfo } from "@/lib/repo/repo-types";
 
 export type StoredProject = {
@@ -106,12 +108,16 @@ const LEGACY_CANVAS_SYSTEM_PREFIX = "studio-os:canvas-system:";
 const COMPOSE_WORKSPACE_PREFIX = "studio-os:compose-workspace:";
 const CANVAS_SESSION_PREFIX = "studio-os:canvas-session:";
 const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
-const CANVAS_V3_SYNC_PREFIX = "studio-os:canvas-v3-sync:";
+const RESPONSIVE_BACKUP_PREFIX = "studio-os:canvas-before-responsive:";
 const CANVAS_CONFLICT_BACKUP_PREFIX = "studio-os:canvas-conflict-backup:";
 
 function getStorage(): Storage | null {
   if (typeof window === "undefined") return null;
-  return window.localStorage;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
 }
 
 function safeParse<T>(value: string | null, fallback: T): T {
@@ -178,6 +184,9 @@ export function getProjectById(projectId: string): StoredProject | null {
 export function uniqueProjectSlug(name: string, extraTaken?: Iterable<string>): string {
   const base = slugify(name) || "project";
   const existing = new Set(getProjects().map((project) => project.id));
+  // Built-in canvases can seed their own data before they appear in the list.
+  existing.add("starter-canvas");
+  existing.add("sample-project");
   if (extraTaken) {
     for (const slug of extraTaken) existing.add(slug);
   }
@@ -235,6 +244,18 @@ export function clearProjectConvexId(projectId: string) {
   emit(PROJECTS_UPDATED_EVENT);
 }
 
+/** Only replace a stored breakpoint pair once a recoverable copy fits. */
+export function backupResponsiveCanvas(projectId: string, state: UnifiedCanvasState): boolean {
+  const storage = getStorage();
+  if (!storage) return false;
+  try {
+    storage.setItem(`${RESPONSIVE_BACKUP_PREFIX}${projectId}`, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function deleteProject(projectId: string) {
   const storage = getStorage();
   if (!storage) return;
@@ -262,7 +283,8 @@ export function deleteProject(projectId: string) {
     storage.removeItem(`${COMPOSE_WORKSPACE_PREFIX}${id}`);
     storage.removeItem(`${CANVAS_SESSION_PREFIX}${id}`);
     storage.removeItem(`${CANVAS_V3_PREFIX}${id}`);
-    storage.removeItem(`${CANVAS_V3_SYNC_PREFIX}${id}`);
+    clearCanvasSyncMetadata(id);
+    storage.removeItem(`${RESPONSIVE_BACKUP_PREFIX}${id}`);
     storage.removeItem(`${CANVAS_CONFLICT_BACKUP_PREFIX}${id}`);
   }
 

@@ -204,7 +204,7 @@ export type CanvasAction =
       parentNodeId?: string | null;
     }
   | { type: "DUPLICATE_SECTION"; itemId: string; nodeId: string }
-  | { type: "DELETE_SECTION"; itemId: string; nodeId: string }
+  | { type: "DELETE_SECTION"; itemId: string; nodeId: string; nodeIds?: string[] }
   | { type: "REPLACE_SECTION"; itemId: string; nodeId: string; replacement: DesignNode }
   | {
       type: "RESET_NODE_STYLE_OVERRIDE";
@@ -976,36 +976,35 @@ function reorderWithinParent(
   return null;
 }
 
-/**
- * Check if a node is a descendant of another node in the tree.
- * Used for cycle detection during reparenting.
- */
-function isDescendantOf(tree: TreeNode, potentialDescendantId: string, ancestorId: string): boolean {
-  if (tree.id === ancestorId) {
-    // Check if potentialDescendantId exists in this subtree
-    if (tree.id === potentialDescendantId) return true;
-    const children = tree.children ?? [];
-    for (const child of children) {
-      if (child.id === potentialDescendantId || isDescendantOf(child, potentialDescendantId, child.id)) {
-        return true;
-      }
-    }
-    return false;
-  }
+/** Prune selected subtrees in one pass. Instance contents belong to the component master. */
+function removeDesignNodes(root: DesignNode, ids: ReadonlySet<string>): DesignNode {
+  if (!root.children?.length || root.componentRef) return root;
 
-  if (!tree.children) return false;
-  for (const child of tree.children) {
-    if (isDescendantOf(child, potentialDescendantId, ancestorId)) {
-      return true;
+  let changed = false;
+  const children: DesignNode[] = [];
+  for (const child of root.children) {
+    if (ids.has(child.id) && !isInstanceChild(child.id)) {
+      changed = true;
+      continue;
     }
+    const next = removeDesignNodes(child, ids);
+    if (next !== child) changed = true;
+    children.push(next);
   }
-  return false;
+  return changed ? { ...root, children } : root;
 }
 
-/**
- * Check if a target node is a valid parent for reparenting operations.
- * Valid parents are frames or groups.
- */
+/** Component contents can only be edited through their master. */
+function findEditableParent(node: TreeNode, id: string): TreeNode | null {
+  if (("componentRef" in node && node.componentRef) || isInstanceChild(node.id)) return null;
+  if (node.id === id) return node;
+  for (const child of node.children ?? []) {
+    const parent = findEditableParent(child, id);
+    if (parent) return parent;
+  }
+  return null;
+}
+
 function isValidParent(node: TreeNode): boolean {
   return node.type === "frame" || (node as DesignNode).isGroup === true;
 }
@@ -1026,23 +1025,15 @@ function insertSectionInTree(
     return { ...pageTree, children: next };
   }
 
-  const parent = findDesignNodeById(pageTree as DesignNode, parentNodeId);
+  const parent = findEditableParent(pageTree, parentNodeId);
   if (!parent || !isValidParent(parent)) return null;
 
-  const insertIn = (node: TreeNode): TreeNode => {
-    if (node.id === parentNodeId) {
-      const children = node.children ?? [];
-      const insertIndex =
-        typeof index === "number" ? Math.max(0, Math.min(index, children.length)) : children.length;
-      const next = [...children];
-      next.splice(insertIndex, 0, section);
-      return { ...node, children: next } as TreeNode;
-    }
-    if (!node.children?.length) return node;
-    return { ...node, children: node.children.map(insertIn) } as TreeNode;
-  };
-
-  return insertIn(pageTree);
+  return updateNodeInTree(pageTree, parentNodeId, (node) => {
+    const children = [...(node.children ?? [])];
+    const insertIndex = Math.max(0, Math.min(index ?? children.length, children.length));
+    children.splice(insertIndex, 0, section);
+    return { ...node, children } as TreeNode;
+  });
 }
 
 /** Paste nodes as children of parentNodeId, or at page root when parentNodeId is omitted. */
@@ -1103,129 +1094,27 @@ export function reparentNodeInTree(
   targetParentId: string | undefined,
   targetIndex: number
 ): TreeNode | null {
-  // Find the node being moved
-  let nodeToMove: TreeNode | null = null;
+  const source = findEditableParent(tree, sourceParentId ?? tree.id);
+  if (!source?.children || isInstanceChild(nodeId)) return null;
+  const sourceIndex = source.children.findIndex((child) => child.id === nodeId);
+  if (sourceIndex === -1) return null;
 
-  // Helper to extract a node from a parent
-  function extractNode(parent: TreeNode, id: string): TreeNode | null {
-    const children = parent.children ?? [];
-    const found = children.find((c) => c.id === id);
-    if (found) return found;
-    for (const child of children) {
-      const result = extractNode(child, id);
-      if (result) return result;
-    }
-    return null;
+  // Layer drop indices refer to the gap before removal. Moving forward closes one gap.
+  if (source.id === (targetParentId ?? tree.id)) {
+    const adjusted = targetIndex > sourceIndex ? targetIndex - 1 : targetIndex;
+    const index = Math.max(0, Math.min(adjusted, source.children.length - 1));
+    return reorderWithinParent(tree, source.id, nodeId, index);
   }
 
-  // If sourceParentId is undefined, node is at root level
-  if (sourceParentId === undefined) {
-    const rootChildren = tree.children ?? [];
-    const sourceIndex = rootChildren.findIndex((c) => c.id === nodeId);
-    if (sourceIndex === -1) return null;
-    nodeToMove = rootChildren[sourceIndex];
-  } else {
-    const sourceParent = findDesignNodeById(tree as DesignNode, sourceParentId);
-    if (!sourceParent) return null;
-    const children = sourceParent.children ?? [];
-    const sourceIndex = children.findIndex((c) => c.id === nodeId);
-    if (sourceIndex === -1) return null;
-    nodeToMove = children[sourceIndex];
-  }
-
-  if (!nodeToMove) return null;
-
-  // Cycle detection: cannot reparent into own descendant
-  if (targetParentId !== undefined) {
-    if (isDescendantOf(tree, targetParentId, nodeId)) {
-      return null;
-    }
-  }
-
-  // Build the new tree with node removed from source and inserted at target
-  function rebuildTree(currentNode: TreeNode): TreeNode {
-    // Case 1: This is the source parent - remove the node
-    if (sourceParentId !== undefined && currentNode.id === sourceParentId) {
-      const children = currentNode.children ?? [];
-      const filtered = children.filter((c) => c.id !== nodeId);
-      if (filtered.length === children.length) return currentNode; // No change
-      return { ...currentNode, children: filtered } as TreeNode;
-    }
-
-    // Case 2: This is the target parent - insert the node
-    if (targetParentId !== undefined && currentNode.id === targetParentId) {
-      const children = currentNode.children ?? [];
-      // Check for valid parent type
-      if (!isValidParent(currentNode)) {
-        return currentNode;
-      }
-      // If same parent, account for removal
-      const adjustedIndex = sourceParentId === targetParentId
-        ? (sourceParentId === undefined ? (tree.children ?? []).findIndex((c) => c.id === nodeId) : 0)
-        : 0;
-      const effectiveIndex = sourceParentId === targetParentId
-        ? (targetIndex > adjustedIndex ? targetIndex - 1 : targetIndex)
-        : targetIndex;
-
-      const clampedIndex = Math.max(0, Math.min(effectiveIndex, children.length));
-      const newChildren = [...children];
-      newChildren.splice(clampedIndex, 0, nodeToMove!);
-      return { ...currentNode, children: newChildren } as TreeNode;
-    }
-
-    // Case 3: This is the root (when source or target is undefined)
-    if (currentNode === tree || (currentNode.id === tree.id)) {
-      let result = currentNode;
-
-      // Handle root-level source removal
-      if (sourceParentId === undefined) {
-        const rootChildren = result.children ?? [];
-        const filtered = rootChildren.filter((c) => c.id !== nodeId);
-        if (filtered.length !== rootChildren.length) {
-          result = { ...result, children: filtered } as TreeNode;
-        }
-      }
-
-      // Handle root-level target insertion
-      if (targetParentId === undefined) {
-        const rootChildren = result.children ?? [];
-        // If same parent, account for removal
-        const adjustedIndex = sourceParentId === undefined
-          ? (rootChildren.findIndex((c) => c.id === nodeId))
-          : -1;
-        const effectiveIndex = sourceParentId === undefined && adjustedIndex !== -1
-          ? (targetIndex > adjustedIndex ? targetIndex - 1 : targetIndex)
-          : targetIndex;
-        const clampedIndex = Math.max(0, Math.min(effectiveIndex, rootChildren.length));
-        const newChildren = [...rootChildren];
-        newChildren.splice(clampedIndex, 0, nodeToMove!);
-        result = { ...result, children: newChildren } as TreeNode;
-        return result;
-      }
-
-      // Recurse into children if no root-level operation handled it
-      if (result.children) {
-        const newChildren = result.children.map((child) => rebuildTree(child));
-        if (newChildren.some((c, i) => c !== result.children![i])) {
-          result = { ...result, children: newChildren } as TreeNode;
-        }
-      }
-
-      return result;
-    }
-
-    // Case 4: Recurse into children
-    if (!currentNode.children) return currentNode;
-    const newChildren = currentNode.children.map((child) => rebuildTree(child));
-    if (newChildren.every((c, i) => c === currentNode.children![i])) {
-      return currentNode;
-    }
-    return { ...currentNode, children: newChildren } as TreeNode;
-  }
-
-  return rebuildTree(tree);
+  // Resolve the destination after removal. A missing target or a drop into
+  // the moved subtree returns null, leaving the original tree untouched.
+  const node = source.children[sourceIndex];
+  const removed = updateNodeInTree(tree, source.id, (parent) => ({
+    ...parent,
+    children: parent.children?.filter((child) => child.id !== nodeId),
+  }) as TreeNode);
+  return insertSectionInTree(removed, targetParentId, targetIndex, node);
 }
-
 
 /**
  * Determine the active breakpoint from the currently active artboard.
@@ -1558,6 +1447,11 @@ function canvasReducerInner(
           ...clonedOriginal.children[0],
           id: uid("vec-svg"),
         };
+      } else if (clonedOriginal.kind === "frame") {
+        // Copies can be dropped into the same artboard as their original.
+        for (const child of clonedOriginal.children) {
+          walkDesignTree(child, (node) => { node.id = uid(node.type); });
+        }
       }
 
       const duplicate: CanvasItem = {
@@ -2165,18 +2059,8 @@ function canvasReducerInner(
       const canvasX = artboard.x + localX;
       const canvasY = artboard.y + localY;
 
-      // Remove node from artboard tree
-      const removeFromTree = (root: DesignNode, targetId: string): DesignNode => {
-        if (!root.children) return root;
-        return {
-          ...root,
-          children: root.children
-            .filter((c) => c.id !== targetId)
-            .map((c) => removeFromTree(c, targetId)),
-        };
-      };
-
-      const updatedTree = removeFromTree(tree, nodeId);
+      const updatedTree = removeDesignNodes(tree, new Set([nodeId]));
+      if (updatedTree === tree) return state;
       const maxZ = state.items.reduce((max, item) => Math.max(max, item.zIndex), 0);
       const canvasItem = designNodeToCanvasItem(node, canvasX, canvasY, maxZ + 1);
 
@@ -2448,11 +2332,6 @@ function canvasReducerInner(
         const tree = getNodeTree(targetItem);
         if (!tree) return state;
 
-        if (targetParentId !== undefined) {
-          const targetParent = findDesignNodeById(tree, targetParentId);
-          if (!targetParent || !isValidParent(targetParent)) return state;
-        }
-
         const reparentedTree = reparentNodeInTree(tree, nodeId, sourceParentId, targetParentId, targetIndex);
         if (!reparentedTree) return state;
 
@@ -2479,17 +2358,6 @@ function canvasReducerInner(
 
       if (!artboard) return state;
 
-      // Validate target parent type if specified
-      if (targetParentId !== undefined) {
-        const targetParent = findDesignNodeById(artboard.pageTree as DesignNode, targetParentId);
-        if (!targetParent) return state;
-        // Target must be a valid parent: frame or group
-        if (!isValidParent(targetParent)) {
-          return state;
-        }
-      }
-
-      // Apply reparenting
       const reparentedTree = reparentNodeInTree(
         artboard.pageTree,
         nodeId,
@@ -2839,56 +2707,24 @@ function canvasReducerInner(
           updatedAt: now(),
         };
       }
-      const delSourceTree = getNodeTree(delSourceItem);
-      if (!delSourceTree) return state;
+      if (delSourceItem.kind !== "artboard" && delSourceItem.kind !== "frame") return state;
+      const tree = getNodeTree(delSourceItem);
+      if (!tree) return state;
 
-      // When multi-select is active, delete all normalized selected nodes
-      const idsToDelete = state.selection.selectedNodeIds.length > 1
-        ? normalizeSelection(state.selection.selectedNodeIds, delSourceTree)
-        : [action.nodeId];
+      const { activeItemId, selectedNodeIds } = state.selection;
+      const deletingSelection = activeItemId === delSourceItem.id && selectedNodeIds.includes(action.nodeId);
+      // Cut supplies the exact IDs copied to the clipboard. Delete uses the current selection.
+      const ids = new Set(action.nodeIds ?? (deletingSelection ? selectedNodeIds : [action.nodeId]));
+      const updated = removeDesignNodes(tree, ids);
+      if (updated === tree) return state;
 
-      const deleteSet = new Set(idsToDelete);
-
-      const removeSections = (pageTree: TreeNode): TreeNode => {
-        const ch = pageTree.children ?? [];
-        const filtered = ch.filter((c) => !deleteSet.has(c.id));
-        if (filtered.length === ch.length) return pageTree;
-        return { ...pageTree, children: filtered };
-      };
-
-      const historyAfterDel = pushStateHistory(state, "Removed section");
-
-      const selectionAfterDel = {
-        ...state.selection,
-        selectedNodeId: null,
-        selectedNodeIds: [],
-      };
-
-      // Frame / text items: single-item delete
-      if (delSourceItem.kind !== "artboard") {
-        return {
-          ...state,
-          items: state.items.map((item) =>
-            item.id === action.itemId
-              ? withUpdatedTree(item, removeSections(delSourceTree) as DesignNode)
-              : item
-          ),
-          selection: selectionAfterDel,
-          history: historyAfterDel,
-          updatedAt: now(),
-        };
-      }
-
-      // Artboards: sync across site
-      const artboard = delSourceItem as ArtboardItem;
       return {
         ...state,
-        items: state.items.map((item) => {
-          if (item.kind !== "artboard" || !isResponsiveSyncTarget(state.items, artboard, item)) return item;
-          return { ...item, pageTree: removeSections(item.pageTree) };
-        }),
-        selection: selectionAfterDel,
-        history: historyAfterDel,
+        items: applyTreeTransformToItemOrSyncedArtboards(state.items, delSourceItem, (target) =>
+          delSourceItem.kind === "frame" || target === tree ? updated : removeDesignNodes(target, ids)
+        ),
+        selection: { ...state.selection, selectedNodeId: null, selectedNodeIds: [] },
+        history: pushStateHistory(state, "Removed section"),
         updatedAt: now(),
       };
     }

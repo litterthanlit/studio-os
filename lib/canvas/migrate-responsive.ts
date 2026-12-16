@@ -1,88 +1,97 @@
-import type { ArtboardItem, CanvasItem, UnifiedCanvasState } from "./unified-canvas-state";
+import { backupResponsiveCanvas } from "@/lib/project-store";
+import { getNodeTree } from "./canvas-item-conversion";
+import type { ArtboardItem, UnifiedCanvasState } from "./unified-canvas-state";
 import type { DesignNode, DesignNodeStyle } from "./design-node";
 
-/**
- * Migrate old two-artboard-per-site projects to single-artboard model.
- * Diffs mobile artboard styles into responsiveOverrides.mobile on the desktop artboard.
- * Runs once per project load — guarded by schemaVersion.
- *
- * NOTE: loadUnifiedCanvas() always normalizes schemaVersion to 4, so we cannot
- * use schemaVersion as a guard here. Instead we detect old structure by checking
- * whether any siteId has more than one artboard — that is the old two-artboard
- * model. Projects already on the single-artboard model will have at most one
- * artboard per siteId, so the loop is a no-op.
- */
-export function migrateToSingleArtboard(state: UnifiedCanvasState): UnifiedCanvasState {
-  // Group artboards by siteId
+// Screen sets also share a siteId. Only collapse pairs with the generator's
+// breakpoint labels, matching content and no authored screen metadata.
+function legacyBreakpointPair(group: readonly ArtboardItem[]) {
+  if (group.length !== 2 || group.some((a) =>
+    a.screenRole != null || a.screenPurpose != null ||
+    a.captureSourceRoute != null || a.captureSourceTreeHash != null || !a.pageTree
+  )) {
+    return null;
+  }
+
+  const desktop = group.find((a) => a.breakpoint === "desktop");
+  const mobile = group.find((a) => a.breakpoint === "mobile");
+  if (!desktop || !mobile || !desktop.siteId || desktop.siteId !== mobile.siteId || desktop.id === mobile.id) {
+    return null;
+  }
+  if (desktop.name !== "Desktop" && desktop.name !== `Desktop ${desktop.width}`) return null;
+  if (mobile.name !== "Mobile" && mobile.name !== `Mobile ${mobile.width}`) return null;
+  if (mobile.compiledCode && mobile.compiledCode !== desktop.compiledCode) return null;
+  if (mobile.generationBaseline && JSON.stringify(mobile.generationBaseline) !== JSON.stringify(desktop.generationBaseline)) {
+    return null;
+  }
+
+  return { desktop, mobile };
+}
+
+export function migrateToSingleArtboard(
+  state: UnifiedCanvasState,
+  projectId?: string,
+): UnifiedCanvasState {
   const siteGroups = new Map<string, ArtboardItem[]>();
+  const referenced = new Set<string>();
   for (const item of state.items) {
+    if ((item.kind === "note" || item.kind === "sketch") && item.targetItemId) {
+      referenced.add(item.targetItemId);
+    }
     if (item.kind !== "artboard") continue;
     const group = siteGroups.get(item.siteId) ?? [];
     group.push(item);
     siteGroups.set(item.siteId, group);
   }
-
-  // App screen sets also share one siteId across several artboards, by design.
-  // The old model is one desktop + one mobile artboard, so a group with a
-  // repeated breakpoint or screen roles is a screen set and is left alone.
-  for (const [siteId, group] of siteGroups) {
-    const breakpoints = new Set(group.map((a) => a.breakpoint));
-    if (breakpoints.size < group.length || group.some((a) => a.screenRole || a.screenPurpose)) siteGroups.delete(siteId);
-  }
-
-  // Check whether any site has multiple artboards (old model)
-  const hasMultiArtboardSites = Array.from(siteGroups.values()).some((g) => g.length > 1);
-  if (!hasMultiArtboardSites) return state;
-
-  // Find sites with multiple artboards and merge them
-  const artboardIdsToRemove = new Set<string>();
-  let items = [...state.items];
-
-  for (const [siteId, artboards] of siteGroups) {
-    if (artboards.length <= 1) continue;
-
-    const desktop = artboards.find((a) => a.breakpoint === "desktop");
-    const mobile = artboards.find((a) => a.breakpoint === "mobile");
-
-    if (!desktop && mobile) {
-      // Only mobile exists — promote to desktop
-      items = items.map((item) =>
-        item.id === mobile.id
-          ? ({ ...mobile, breakpoint: "desktop" as const, name: "Desktop 1440", width: 1440 } as ArtboardItem)
-          : item
-      );
-      console.log(`[migrate-responsive] Site ${siteId}: promoted mobile artboard to desktop`);
-      continue;
+  // Keep the original artboard when a comment, sketch or decision targets it.
+  for (const direction of state.agentDirections ?? []) {
+    if (direction.targetItemId) referenced.add(direction.targetItemId);
+    for (const message of direction.messages ?? []) {
+      for (const ref of message.artifacts ?? []) referenced.add(ref.itemId);
+      for (const option of message.options ?? []) {
+        if (option.artifactItemId) referenced.add(option.artifactItemId);
+      }
     }
-
-    if (!desktop || !mobile) continue;
-
-    // Diff mobile tree into desktop's responsiveOverrides.mobile
-    const desktopTree = desktop.pageTree as DesignNode;
-    const mobileTree = mobile.pageTree as DesignNode;
-
-    // Only attempt deep merge if both trees are V6 DesignNodes (have .type field)
-    const isDesignNode = (n: unknown): n is DesignNode =>
-      !!n && typeof n === "object" && "type" in (n as object) && "style" in (n as object);
-
-    const mergedTree = isDesignNode(desktopTree) && isDesignNode(mobileTree)
-      ? mergeOverrides(desktopTree, mobileTree)
-      : desktopTree; // Legacy PageNode trees — keep desktop as-is
-
-    items = items.map((item) =>
-      item.id === desktop.id ? ({ ...desktop, pageTree: mergedTree } as ArtboardItem) : item
-    );
-    artboardIdsToRemove.add(mobile.id);
-
-    console.log(`[migrate-responsive] Site ${siteId}: merged to single-artboard responsive model`);
   }
 
-  // Remove redundant mobile artboards
-  items = items.filter((item) => !artboardIdsToRemove.has(item.id));
+  const mergedTrees = new Map<string, DesignNode>();
+  const mergedInto = new Map<string, string>();
+  for (const group of siteGroups.values()) {
+    const pair = legacyBreakpointPair(group);
+    if (!pair || referenced.has(pair.mobile.id)) continue;
+    const { desktop, mobile } = pair;
+    const desktopTree = getNodeTree(desktop);
+    const mobileTree = getNodeTree(mobile);
+    if (!desktopTree || !mobileTree) continue;
+    const tree = mergeOverrides(desktopTree, mobileTree);
+    if (!tree) continue;
+    mergedTrees.set(desktop.id, tree);
+    mergedInto.set(mobile.id, desktop.id);
+  }
 
+  if (!mergedInto.size) return state;
+  if (projectId !== undefined && !backupResponsiveCanvas(projectId, state)) return state;
+
+  const items = state.items
+    .filter((item) => !mergedInto.has(item.id))
+    .map((item) => {
+      const tree = mergedTrees.get(item.id);
+      return tree && item.kind === "artboard" ? { ...item, pageTree: tree } : item;
+    });
+
+  const remap = (id: string) => mergedInto.get(id) ?? id;
+  const { activeItemId, selectedItemIds } = state.selection;
   return {
     ...state,
     items,
+    selection: {
+      ...state.selection,
+      activeItemId: activeItemId ? remap(activeItemId) : null,
+      selectedItemIds: [...new Set(selectedItemIds.map(remap))],
+    },
+    exportArtifact: state.exportArtifact
+      ? { ...state.exportArtifact, itemId: remap(state.exportArtifact.itemId) }
+      : null,
     activeBreakpoint: state.activeBreakpoint ?? "desktop",
   };
 }
@@ -91,7 +100,36 @@ export function migrateToSingleArtboard(state: UnifiedCanvasState): UnifiedCanva
  * Walk two parallel DesignNode trees and merge style diffs into responsiveOverrides.mobile.
  * Existing overrides on the desktop tree are preserved (win over inferred diffs).
  */
-function mergeOverrides(desktop: DesignNode, mobile: DesignNode): DesignNode {
+function mergeOverrides(desktop: DesignNode, mobile: DesignNode): DesignNode | null {
+  // Style overrides cannot express a different component, copy or layer order.
+  if (
+    !desktop.id || desktop.id !== mobile.id || !desktop.style || !mobile.style ||
+    desktop.type !== mobile.type || desktop.name !== mobile.name ||
+    desktop.isGroup !== mobile.isGroup ||
+    (mobile.responsiveOverrides && JSON.stringify(mobile.responsiveOverrides) !== JSON.stringify(desktop.responsiveOverrides)) ||
+    JSON.stringify(desktop.hidden) !== JSON.stringify(mobile.hidden) ||
+    JSON.stringify(desktop.content) !== JSON.stringify(mobile.content) ||
+    JSON.stringify(desktop.componentRef) !== JSON.stringify(mobile.componentRef)
+  ) return null;
+
+  const desktopChildren = desktop.children ?? [];
+  const desktopIds = new Set(desktopChildren.map((child) => child.id));
+  const mobileIds = new Set<string>();
+  const children: DesignNode[] = [];
+  let index = 0;
+  for (const child of mobile.children ?? []) {
+    if (mobileIds.has(child.id)) return null;
+    mobileIds.add(child.id);
+    if (!desktopIds.has(child.id)) {
+      children.push({ ...child, hidden: { ...child.hidden, desktop: true } });
+      continue;
+    }
+    const merged = mergeOverrides(desktopChildren[index++], child);
+    if (!merged) return null;
+    children.push(merged);
+  }
+  if (index !== desktopChildren.length) return null;
+
   const styleKeys = Object.keys(mobile.style ?? {}) as (keyof DesignNodeStyle)[];
   const diffs: Partial<DesignNodeStyle> = {};
 
@@ -110,27 +148,11 @@ function mergeOverrides(desktop: DesignNode, mobile: DesignNode): DesignNode {
       ? { ...diffs, ...existingOverrides }
       : undefined;
 
-  // Recurse children by matching ids
-  const mergedChildren = desktop.children?.map((desktopChild) => {
-    const mobileChild = mobile.children?.find((mc) => mc.id === desktopChild.id);
-    if (!mobileChild) return desktopChild;
-    return mergeOverrides(desktopChild, mobileChild);
-  });
-
-  // Mobile-only nodes (exist in mobile but not in desktop) — hidden on desktop
-  const desktopIds = new Set(desktop.children?.map((c) => c.id) ?? []);
-  const mobileOnly = (mobile.children ?? [])
-    .filter((mc) => !desktopIds.has(mc.id))
-    .map((mc) => ({
-      ...mc,
-      hidden: { ...mc.hidden, desktop: true },
-    }));
-
   return {
     ...desktop,
     responsiveOverrides: mergedMobileOverrides
       ? { ...desktop.responsiveOverrides, mobile: mergedMobileOverrides }
       : desktop.responsiveOverrides,
-    children: [...(mergedChildren ?? []), ...mobileOnly],
+    children,
   };
 }

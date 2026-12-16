@@ -79,6 +79,8 @@ export const generate: EngineStep<"generate"> = {
     };
     const result = await deps.generateScreen({
       ...common,
+      // Agents persist one tree. The editor previews Base and Pushed. Benchmarks keep all options.
+      variantCount: input.target === "agent" ? 1 : input.target === "editor" ? 2 : 3,
       siteName: input.siteName ?? input.artboardName ?? inferSiteName(input.prompt),
       breakpoint: brief.breakpoint,
       onSection,

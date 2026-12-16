@@ -2,11 +2,9 @@
 // DesignNode tree → React + Tailwind TSX (inline style escape hatch for exact values).
 
 import type { CSSProperties } from "react";
-import type { DesignNode, DesignNodeStyle } from "./design-node";
+import type { DesignNode } from "./design-node";
 import { designStyleToCSS } from "./design-style-to-css";
-import { BREAKPOINT_WIDTHS } from "./compose";
-
-const MOBILE_MAX = BREAKPOINT_WIDTHS.mobile;
+import { createResponsiveStyles } from "./design-node-to-html";
 
 const SPACING_SCALE: Record<number, string> = {
   0: "0",
@@ -37,25 +35,23 @@ function indent(depth: number): string {
   return "  ".repeat(depth);
 }
 
-function escapeJsxString(value: string): string {
-  return JSON.stringify(value);
+// JSX quoted attributes do not understand JSON backslash escapes.
+function jsxString(value: string): string {
+  return `{${JSON.stringify(value)}}`;
 }
 
 function sanitizeArbitrary(value: string): string {
   return value.replace(/\s+/g, "_");
 }
 
-function spacingClass(prefix: string, px: number, responsivePrefix = ""): string {
+function spacingClass(prefix: string, px: number): string {
   const token = SPACING_SCALE[px];
-  if (token !== undefined) return `${responsivePrefix}${prefix}-${token}`;
-  return `${responsivePrefix}${prefix}-[${px}px]`;
+  if (token !== undefined) return `${prefix}-${token}`;
+  return `${prefix}-[${px}px]`;
 }
 
-function colorClass(prefix: "bg" | "text" | "border", value: string, responsivePrefix = ""): string {
-  if (value.startsWith("#") || value.startsWith("rgb") || value.startsWith("hsl")) {
-    return `${responsivePrefix}${prefix}-[${sanitizeArbitrary(value)}]`;
-  }
-  return `${responsivePrefix}${prefix}-[${sanitizeArbitrary(value)}]`;
+function colorClass(prefix: "bg" | "text" | "border", value: string): string {
+  return `${prefix}-[${sanitizeArbitrary(value)}]`;
 }
 
 function isLightColor(hex?: string): boolean {
@@ -70,14 +66,13 @@ function isLightColor(hex?: string): boolean {
 
 function cssToTailwindAndInline(
   css: CSSProperties,
-  responsivePrefix = "",
 ): { classes: string[]; inline: CSSProperties } {
   const classes: string[] = [];
   const inline: CSSProperties = { ...css };
 
   const take = (key: keyof CSSProperties, className: string) => {
     if (inline[key] !== undefined) {
-      classes.push(`${responsivePrefix}${className}`);
+      classes.push(className);
       delete inline[key];
     }
   };
@@ -101,7 +96,7 @@ function cssToTailwindAndInline(
     baseline: "items-baseline",
   };
   if (typeof inline.alignItems === "string" && alignMap[inline.alignItems]) {
-    classes.push(`${responsivePrefix}${alignMap[inline.alignItems]}`);
+    classes.push(alignMap[inline.alignItems]);
     delete inline.alignItems;
   }
 
@@ -114,20 +109,20 @@ function cssToTailwindAndInline(
     "space-evenly": "justify-evenly",
   };
   if (typeof inline.justifyContent === "string" && justifyMap[inline.justifyContent]) {
-    classes.push(`${responsivePrefix}${justifyMap[inline.justifyContent]}`);
+    classes.push(justifyMap[inline.justifyContent]);
     delete inline.justifyContent;
   }
 
   if (typeof inline.gap === "number") {
-    classes.push(spacingClass("gap", inline.gap, responsivePrefix));
+    classes.push(spacingClass("gap", inline.gap));
     delete inline.gap;
   }
   if (typeof inline.rowGap === "number") {
-    classes.push(spacingClass("gap-y", inline.rowGap, responsivePrefix));
+    classes.push(spacingClass("gap-y", inline.rowGap));
     delete inline.rowGap;
   }
   if (typeof inline.columnGap === "number") {
-    classes.push(spacingClass("gap-x", inline.columnGap, responsivePrefix));
+    classes.push(spacingClass("gap-x", inline.columnGap));
     delete inline.columnGap;
   }
 
@@ -137,7 +132,7 @@ function cssToTailwindAndInline(
     if (typeof value === "number") {
       const prefix =
         side === "Top" ? "pt" : side === "Right" ? "pr" : side === "Bottom" ? "pb" : "pl";
-      classes.push(spacingClass(prefix, value, responsivePrefix));
+      classes.push(spacingClass(prefix, value));
       delete inline[key];
     }
   }
@@ -145,29 +140,29 @@ function cssToTailwindAndInline(
   if (inline.width === "100%") take("width", "w-full");
   else if (inline.width === "auto") take("width", "w-auto");
   else if (typeof inline.width === "number") {
-    classes.push(spacingClass("w", inline.width, responsivePrefix));
+    classes.push(spacingClass("w", inline.width));
     delete inline.width;
   }
 
   if (inline.height === "100%") take("height", "h-full");
   else if (inline.height === "auto") take("height", "h-auto");
   else if (typeof inline.height === "number") {
-    classes.push(spacingClass("h", inline.height, responsivePrefix));
+    classes.push(spacingClass("h", inline.height));
     delete inline.height;
   }
 
   if (typeof inline.fontSize === "number") {
-    classes.push(`${responsivePrefix}text-[${inline.fontSize}px]`);
+    classes.push(`text-[${inline.fontSize}px]`);
     delete inline.fontSize;
   }
 
   if (typeof inline.fontWeight === "number") {
-    classes.push(`${responsivePrefix}font-[${inline.fontWeight}]`);
+    classes.push(`font-[${inline.fontWeight}]`);
     delete inline.fontWeight;
   }
 
   if (typeof inline.lineHeight === "number") {
-    classes.push(`${responsivePrefix}leading-[${inline.lineHeight}]`);
+    classes.push(`leading-[${inline.lineHeight}]`);
     delete inline.lineHeight;
   }
 
@@ -176,38 +171,38 @@ function cssToTailwindAndInline(
   else if (inline.textAlign === "right") take("textAlign", "text-right");
 
   if (typeof inline.color === "string") {
-    classes.push(colorClass("text", inline.color, responsivePrefix));
+    classes.push(colorClass("text", inline.color));
     delete inline.color;
   }
 
   if (typeof inline.backgroundColor === "string" && !inline.background) {
-    classes.push(colorClass("bg", inline.backgroundColor, responsivePrefix));
+    classes.push(colorClass("bg", inline.backgroundColor));
     delete inline.backgroundColor;
   }
 
   if (typeof inline.borderColor === "string") {
-    classes.push(colorClass("border", inline.borderColor, responsivePrefix));
+    classes.push(colorClass("border", inline.borderColor));
     delete inline.borderColor;
   }
 
   if (inline.borderStyle === "solid" && typeof inline.borderWidth === "number") {
-    if (inline.borderWidth === 1) classes.push(`${responsivePrefix}border`);
-    else classes.push(`${responsivePrefix}border-[${inline.borderWidth}px]`);
+    if (inline.borderWidth === 1) classes.push("border");
+    else classes.push(`border-[${inline.borderWidth}px]`);
     delete inline.borderWidth;
     delete inline.borderStyle;
   }
 
   if (typeof inline.borderRadius === "number") {
-    classes.push(spacingClass("rounded", inline.borderRadius, responsivePrefix));
+    classes.push(`rounded-[${inline.borderRadius}px]`);
     delete inline.borderRadius;
   }
 
   if (typeof inline.opacity === "number") {
     const pct = Math.round(inline.opacity * 100);
     if (pct % 5 === 0 && pct <= 100) {
-      classes.push(`${responsivePrefix}opacity-${pct}`);
+      classes.push(`opacity-${pct}`);
     } else {
-      classes.push(`${responsivePrefix}opacity-[${inline.opacity}]`);
+      classes.push(`opacity-[${inline.opacity}]`);
     }
     delete inline.opacity;
   }
@@ -233,27 +228,16 @@ function cssToTailwindAndInline(
   else if (inline.objectFit === "contain") take("objectFit", "object-contain");
 
   if (typeof inline.maxWidth === "number") {
-    classes.push(spacingClass("max-w", inline.maxWidth, responsivePrefix));
+    classes.push(spacingClass("max-w", inline.maxWidth));
     delete inline.maxWidth;
   }
 
   if (typeof inline.zIndex === "number" && inline.zIndex >= 0 && inline.zIndex <= 50) {
-    classes.push(`${responsivePrefix}z-${inline.zIndex}`);
+    classes.push(`z-${inline.zIndex}`);
     delete inline.zIndex;
   }
 
   return { classes, inline };
-}
-
-function styleFromNode(style: DesignNodeStyle, responsivePrefix = ""): {
-  className: string;
-  styleAttr: string;
-} {
-  const css = designStyleToCSS(style);
-  const { classes, inline } = cssToTailwindAndInline(css, responsivePrefix);
-  const className = classes.filter(Boolean).join(" ");
-  const styleAttr = serializeJsxStyle(inline);
-  return { className, styleAttr };
 }
 
 function serializeJsxStyle(css: CSSProperties): string {
@@ -301,29 +285,22 @@ function serializeJsxStyle(css: CSSProperties): string {
 }
 
 function attrs(className: string, styleAttr: string): string {
-  const classAttr = className ? ` className="${className}"` : "";
-  return `${classAttr}${styleAttr}`;
-}
-
-function mobileResponsivePrefix(): string {
-  return `max-[${MOBILE_MAX}px]:`;
-}
-
-function responsiveClassesForNode(node: DesignNode): string[] {
-  const mobile = node.responsiveOverrides?.mobile;
-  if (!mobile || Object.keys(mobile).length === 0) return [];
-  const css = designStyleToCSS(mobile as DesignNodeStyle);
-  return cssToTailwindAndInline(css, mobileResponsivePrefix()).classes;
+  if (!className) return styleAttr;
+  const value = /["&\r\n]/.test(className) ? jsxString(className) : `"${className}"`;
+  return ` className=${value}${styleAttr}`;
 }
 
 function renderNode(
   node: DesignNode,
   depth: number,
   isExportRoot: boolean,
+  responsive: ReturnType<typeof createResponsiveStyles>,
 ): string {
   const pad = indent(depth);
-  const { className, styleAttr } = styleFromNode(node.style);
-  const mergedClass = [className, ...responsiveClassesForNode(node)].filter(Boolean).join(" ");
+  const css = designStyleToCSS(node.style);
+  const { classes, inline } = cssToTailwindAndInline(css);
+  const styleAttr = serializeJsxStyle(inline);
+  const mergedClass = [...classes, responsive.classFor(node, css)].filter(Boolean).join(" ");
 
   switch (node.type) {
     case "frame": {
@@ -353,7 +330,7 @@ function renderNode(
           pointerEvents: "none",
         });
         lines.push(
-          `${indent(depth + 1)}<img src=${escapeJsxString(node.style.coverImage!)} alt=""${coverStyle} />`,
+          `${indent(depth + 1)}<img src=${jsxString(node.style.coverImage!)} alt=""${coverStyle} />`,
         );
       }
 
@@ -375,12 +352,12 @@ function renderNode(
         const wrapStyle = serializeJsxStyle({ position: "relative", zIndex: 1 });
         lines.push(`${indent(depth + 1)}<div className="relative z-[1]"${wrapStyle}>`);
         for (const child of node.children) {
-          lines.push(renderNode(child, depth + 2, false));
+          lines.push(renderNode(child, depth + 2, false, responsive));
         }
         lines.push(`${indent(depth + 1)}</div>`);
       } else {
         for (const child of node.children ?? []) {
-          lines.push(renderNode(child, depth + 1, false));
+          lines.push(renderNode(child, depth + 1, false, responsive));
         }
       }
 
@@ -391,7 +368,7 @@ function renderNode(
     case "text": {
       const href = node.content?.href;
       const tag = href ? "a" : "p";
-      const hrefAttr = href ? ` href=${escapeJsxString(href)}` : "";
+      const hrefAttr = href ? ` href=${jsxString(href)}` : "";
       const lines: string[] = [];
       lines.push(`${pad}<${tag}${hrefAttr}${attrs(mergedClass, styleAttr)}>`);
 
@@ -399,17 +376,17 @@ function renderNode(
         lines.push(
           `${indent(depth + 1)}<span className="block text-[11px] uppercase tracking-[0.05em] opacity-50 mb-2">`,
         );
-        lines.push(`${indent(depth + 2)}{${escapeJsxString(node.content.kicker)}}`);
+        lines.push(`${indent(depth + 2)}${jsxString(node.content.kicker)}`);
         lines.push(`${indent(depth + 1)}</span>`);
       }
 
       if (node.content?.text) {
-        lines.push(`${indent(depth + 1)}{${escapeJsxString(node.content.text)}}`);
+        lines.push(`${indent(depth + 1)}${jsxString(node.content.text)}`);
       }
 
       if (node.content?.subtext) {
         lines.push(`${indent(depth + 1)}<span className="block text-[0.85em] opacity-70 mt-2">`);
-        lines.push(`${indent(depth + 2)}{${escapeJsxString(node.content.subtext)}}`);
+        lines.push(`${indent(depth + 2)}${jsxString(node.content.subtext)}`);
         lines.push(`${indent(depth + 1)}</span>`);
       }
 
@@ -421,9 +398,9 @@ function renderNode(
       const src = node.content?.src || "";
       const alt = node.content?.alt || "";
       const href = node.content?.href;
-      const img = `<img src=${escapeJsxString(src)} alt=${escapeJsxString(alt)}${attrs(mergedClass, styleAttr)} />`;
+      const img = `<img src=${jsxString(src)} alt=${jsxString(alt)}${attrs(mergedClass, styleAttr)} />`;
       if (href) {
-        return `${pad}<a href=${escapeJsxString(href)}>${img}</a>`;
+        return `${pad}<a href=${jsxString(href)}>${img}</a>`;
       }
       return `${pad}${img}`;
     }
@@ -432,9 +409,9 @@ function renderNode(
       const label = node.content?.label || node.content?.text || "";
       const href = node.content?.href;
       if (href) {
-        return `${pad}<a href=${escapeJsxString(href)} role="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</a>`;
+        return `${pad}<a href=${jsxString(href)} role="button"${attrs(mergedClass, styleAttr)}>${jsxString(label)}</a>`;
       }
-      return `${pad}<button type="button"${attrs(mergedClass, styleAttr)}>{${escapeJsxString(label)}}</button>`;
+      return `${pad}<button type="button"${attrs(mergedClass, styleAttr)}>${jsxString(label)}</button>`;
     }
 
     case "divider": {
@@ -461,7 +438,15 @@ export function designNodeToTSX(
   options?: DesignNodeToTSXOptions,
 ): string {
   const componentName = options?.componentName ?? "StudioExport";
-  const body = renderNode(node, 2, true);
+  const responsive = createResponsiveStyles();
+  const element = renderNode(node, 2, true, responsive);
+  const css = responsive.toCSS();
+  const body = css
+    ? `    <>
+      <style>${jsxString(css)}</style>
+${element.replace(/^/gm, "  ")}
+    </>`
+    : element;
 
   return `/** Generated by Studio OS — React + Tailwind export */
 export function ${componentName}() {

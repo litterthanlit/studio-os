@@ -1,7 +1,8 @@
 // lib/canvas/design-node-to-html.ts
 // Pure conversion: DesignNode tree → clean HTML string with inline styles.
 
-import type { DesignNode, DesignNodeStyle } from "./design-node";
+import type { DesignNode } from "./design-node";
+import { hashString } from "./canvas-content-hash";
 import { designStyleToCSS } from "./design-style-to-css";
 import { BREAKPOINT_WIDTHS } from "./compose";
 import type { CSSProperties } from "react";
@@ -23,7 +24,7 @@ const PX_PROPERTIES = new Set([
 // CSS properties that stay unitless
 const UNITLESS_PROPERTIES = new Set([
   "opacity", "z-index", "flex-grow", "flex-shrink", "line-height",
-  "font-weight", "order",
+  "font-weight", "order", "aspect-ratio",
 ]);
 
 function camelToKebab(str: string): string {
@@ -34,7 +35,7 @@ function camelToKebab(str: string): string {
  * Convert React CSSProperties to an HTML inline style string.
  * Handles kebab-case conversion, px unit normalization, and value filtering.
  */
-export function serializeInlineStyle(css: CSSProperties): string {
+export function serializeInlineStyle(css: CSSProperties, important = false): string {
   const parts: string[] = [];
 
   for (const [key, value] of Object.entries(css)) {
@@ -56,7 +57,7 @@ export function serializeInlineStyle(css: CSSProperties): string {
       serialized = String(value);
     }
 
-    parts.push(`${kebab}: ${serialized}`);
+    parts.push(`${kebab}: ${serialized}${important ? " !important" : ""}`);
   }
 
   return parts.join("; ");
@@ -77,22 +78,43 @@ function indent(depth: number): string {
 }
 
 // ── Responsive override collection ─────────────────────────────────────────
-// Walks tree in depth-first order (deterministic), emits one rule per node ID.
-// Deduplication: each node.id can only appear once (IDs are unique in the tree).
+/** HTML and TSX both use inline desktop styles, so only the mobile differences
+ * need priority. Derive CSS from the full style to preserve inherited settings
+ * such as display:grid when just the grid template changes. */
+export function createResponsiveStyles() {
+  const rules = new Map<string, string>();
 
-type OverrideRule = { className: string; css: string };
-
-function collectOverrides(node: DesignNode, rules: OverrideRule[]): void {
-  const mobileOverrides = node.responsiveOverrides?.mobile;
-  if (mobileOverrides && Object.keys(mobileOverrides).length > 0) {
-    const overrideCss = designStyleToCSS(mobileOverrides as DesignNodeStyle);
-    const serialized = serializeInlineStyle(overrideCss);
-    if (serialized) {
-      rules.push({ className: `dn-${node.id}`, css: serialized });
-    }
+  function classFor(node: DesignNode, desktop: CSSProperties): string {
+    const overrides = node.responsiveOverrides?.mobile;
+    if (!overrides) return "";
+    const mobile = designStyleToCSS({
+      ...node.style,
+      ...overrides,
+      padding: { ...node.style.padding, ...overrides.padding },
+    });
+    // Reset properties removed by the change, e.g. offsets on a formerly absolute frame.
+    const changes = Object.fromEntries([
+      ...Object.keys(desktop).filter((key) => !(key in mobile)).map((key) => [key, "unset"]),
+      ...Object.entries(mobile).filter(([key, value]) => desktop[key as keyof CSSProperties] !== value),
+    ]);
+    const css = serializeInlineStyle(changes, true).replace(/</g, "\\3c ");
+    if (!css) return "";
+    // Reuse identical rules without putting node IDs (including instance "::" IDs) in selectors.
+    const className = `dn-${hashString(css)}`;
+    rules.set(className, css);
+    return className;
   }
-  // Recurse children in order — guarantees tree-order emission
-  node.children?.forEach((child) => collectOverrides(child, rules));
+
+  function toCSS(): string {
+    if (!rules.size) return "";
+    return [
+      `@media (max-width: ${BREAKPOINT_WIDTHS.mobile}px) {`,
+      ...Array.from(rules, ([name, css]) => `  .${name} { ${css} }`),
+      "}",
+    ].join("\n");
+  }
+
+  return { classFor, toCSS };
 }
 
 // ── Light color detection (matches renderer logic) ─────────────────────────
@@ -113,12 +135,13 @@ function renderNode(
   node: DesignNode,
   depth: number,
   isExportRoot: boolean,
-  hasOverrides: (id: string) => boolean,
+  responsive: ReturnType<typeof createResponsiveStyles>,
 ): string {
   const pad = indent(depth);
   const css = designStyleToCSS(node.style);
   const styleStr = serializeInlineStyle(css);
-  const classAttr = hasOverrides(node.id) ? ` class="dn-${node.id}"` : "";
+  const className = responsive.classFor(node, css);
+  const classAttr = className ? ` class="${className}"` : "";
   const styleAttr = styleStr ? ` style="${escapeHtml(styleStr)}"` : "";
 
   switch (node.type) {
@@ -158,7 +181,7 @@ function renderNode(
           zIndex: 0,
           pointerEvents: "none",
         });
-        lines.push(`${indent(depth + 1)}<img src="${escapeHtml(node.style.coverImage!)}" alt="" style="${coverStyle}" />`);
+        lines.push(`${indent(depth + 1)}<img src="${escapeHtml(node.style.coverImage!)}" alt="" style="${escapeHtml(coverStyle)}" />`);
       }
 
       // Scrim
@@ -181,12 +204,12 @@ function renderNode(
         const wrapStyle = serializeInlineStyle({ position: "relative", zIndex: 1 });
         lines.push(`${indent(depth + 1)}<div style="${wrapStyle}">`);
         for (const child of node.children) {
-          lines.push(renderNode(child, depth + 2, false, hasOverrides));
+          lines.push(renderNode(child, depth + 2, false, responsive));
         }
         lines.push(`${indent(depth + 1)}</div>`);
       } else {
         for (const child of node.children ?? []) {
-          lines.push(renderNode(child, depth + 1, false, hasOverrides));
+          lines.push(renderNode(child, depth + 1, false, responsive));
         }
       }
 
@@ -308,28 +331,10 @@ export function designNodeToHTML(
   node: DesignNode,
   options?: DesignNodeToHTMLOptions,
 ): string {
-  // Collect responsive override rules (depth-first, tree order, one per node)
-  const overrideRules: OverrideRule[] = [];
-  collectOverrides(node, overrideRules);
-
-  const overrideIds = new Set(overrideRules.map((r) => r.className.replace("dn-", "")));
-  const hasOverrides = (id: string) => overrideIds.has(id);
-
-  // The passed node is always the export root
-  let html = renderNode(node, 0, true, hasOverrides);
-
-  // Prepend responsive style block if any overrides exist
-  if (overrideRules.length > 0) {
-    const styleLines = [
-      "<style>",
-      `  @media (max-width: ${BREAKPOINT_WIDTHS.mobile}px) {`,
-      ...overrideRules.map((r) => `    .${r.className} { ${r.css} }`),
-      "  }",
-      "</style>",
-      "",
-    ];
-    html = styleLines.join("\n") + html;
-  }
+  const responsive = createResponsiveStyles();
+  const body = renderNode(node, 0, true, responsive);
+  const css = responsive.toCSS();
+  const html = css ? `<style>\n${css}\n</style>\n${body}` : body;
 
   const outputMode = options?.outputMode ?? "fragment";
   if (outputMode === "document") {

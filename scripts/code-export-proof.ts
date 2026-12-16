@@ -5,12 +5,16 @@
  */
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { build } from "esbuild";
+import { compile } from "tailwindcss";
+import { launchProofBrowser } from "./fixtures/browser-proof";
 import { createStarterCanvasProject } from "../lib/canvas/starter-canvas";
 import { designNodeToTSX } from "../lib/canvas/design-node-to-tsx";
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
+import { BREAKPOINT_WIDTHS } from "../lib/canvas/compose";
 import {
   buildTailwindTokensJs,
   buildTokensCss,
@@ -78,6 +82,103 @@ const sampleTree: DesignNode = {
   ],
 };
 
+const responsiveTree: DesignNode = {
+  id: "instance::grid",
+  name: "Gallery",
+  type: "frame",
+  style: {
+    display: "grid",
+    gridTemplate: "1fr 1fr",
+    position: "absolute",
+    x: 8,
+    width: 1440,
+    padding: { left: 40, top: 24 },
+  },
+  responsiveOverrides: {
+    mobile: { width: 320, gridTemplate: "1fr", padding: { left: 8 } },
+  },
+  children: [
+    {
+      id: "instance::image",
+      name: "Sign",
+      type: "image",
+      style: { width: "fill" },
+      responsiveOverrides: { mobile: { aspectRatio: 1.5 } },
+      content: { src: 'https://gallery.invalid/photo?q="today"', href: '/visit?q="open"', alt: 'A sign saying "Open" & more' },
+    },
+  ],
+};
+
+async function testResponsiveExport() {
+  const tsx = designNodeToTSX(responsiveTree, { componentName: "Gallery" });
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `import { createRoot } from "react-dom/client";
+        ${tsx}
+        createRoot(document.body).render(<Gallery />);`,
+      loader: "tsx",
+      resolveDir: ROOT,
+    },
+    jsx: "automatic",
+    bundle: true,
+    write: false,
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+
+  const browser = await launchProofBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    page.on("request", (req) => req.respond({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1" />',
+    }));
+    for (const format of ["fragment", "document", "tsx"] as const) {
+      if (format === "tsx") {
+        await page.setContent("<!doctype html><body></body>");
+        await page.addScriptTag({ content: outputFiles[0].text });
+        await page.waitForSelector("section");
+        const classes = await page.$$eval("[class]", (els) => els.flatMap((el) => [...el.classList]));
+        const theme = readFileSync(join(ROOT, "node_modules/tailwindcss/theme.css"), "utf8");
+        const tailwind = await compile(theme + "\n@tailwind utilities;");
+        await page.addStyleTag({ content: tailwind.build(classes) });
+      } else {
+        await page.setContent(designNodeToHTML(responsiveTree, { outputMode: format }));
+      }
+
+      await page.$eval("img", (img) => img.decode());
+      for (const width of [360, BREAKPOINT_WIDTHS.mobile, BREAKPOINT_WIDTHS.mobile + 1]) {
+        await page.setViewport({ width, height: 800 });
+        const mobile = width <= BREAKPOINT_WIDTHS.mobile;
+        const actual = await page.$eval("section", (el) => {
+          const css = getComputedStyle(el);
+          const img = el.querySelector("img")!;
+          return {
+            width: css.width,
+            columns: css.gridTemplateColumns.split(" ").length,
+            position: css.position,
+            padding: [css.paddingLeft, css.paddingTop],
+            aspectRatio: getComputedStyle(img).aspectRatio,
+            alt: img.alt,
+            href: img.closest("a")?.getAttribute("href"),
+          };
+        });
+        assert.deepEqual(actual, {
+          width: mobile ? "320px" : "1440px",
+          columns: mobile ? 1 : 2,
+          position: "absolute",
+          padding: [mobile ? "8px" : "40px", "24px"],
+          aspectRatio: mobile ? "1.5 / 1" : "auto",
+          alt: 'A sign saying "Open" & more',
+          href: '/visit?q="open"',
+        }, `${format} at ${width}px`);
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
 function testTsxStructure() {
   const tsx = designNodeToTSX(sampleTree, { componentName: "AnalyticsDashboard" });
   assert.match(tsx, /export function AnalyticsDashboard\(\)/);
@@ -125,7 +226,10 @@ async function testZipIncludesReactArtifacts() {
 }
 
 function testTsxCompilesWithTsc() {
-  const tsx = designNodeToTSX(sampleTree, { componentName: "ProofExport" });
+  const tsx = [
+    designNodeToTSX(sampleTree, { componentName: "ProofExport" }),
+    designNodeToTSX(responsiveTree, { componentName: "Gallery" }),
+  ].join("\n");
   const dir = mkdtempSync(join(tmpdir(), "studio-tsx-proof-"));
   try {
     writeFileSync(
@@ -194,6 +298,9 @@ async function main() {
 
   testTsxStructure();
   console.log("✓ TSX structure + Tailwind classes");
+
+  await testResponsiveExport();
+  console.log("✓ Mobile overrides, inherited layout, and quoted JSX attributes");
 
   testTokensArtifacts();
   console.log("✓ tokens.css + tailwind.tokens.js");

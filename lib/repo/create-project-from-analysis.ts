@@ -9,6 +9,7 @@ import {
   type StoredProject,
 } from "@/lib/project-store";
 import {
+  clearLocalCanvasCache,
   createEmptyCanvas,
   loadSavedUnifiedCanvas,
   saveUnifiedCanvas,
@@ -93,17 +94,6 @@ export function extractExistingRepoProject(err: unknown): ExistingRepoProjectCon
     }
   }
   return null;
-}
-
-function clearStaleLocalCanvas(projectId: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(`studio-os:canvas-v3:${projectId}`);
-    window.localStorage.removeItem(`studio-os:canvas-v3-sync:${projectId}`);
-    window.sessionStorage?.removeItem(`studio-os:canvas-v3-sync:${projectId}`);
-  } catch {
-    // Best-effort clear of any stale cache under a newly allocated slug.
-  }
 }
 
 function nextCandidateSlug(name: string, baseSlug: string, attempt: number, takenSlugs: Set<string>): string {
@@ -290,7 +280,7 @@ export async function createProjectFromAnalysis(
 
     // Always upload captures and initialize the new project's canvas: never let a stale
     // orphan browser cache under a reused slug skip screenshot uploads or cloud persistence.
-    clearStaleLocalCanvas(id);
+    clearLocalCanvasCache(id);
     await throwIfAborted();
     const resolved = opts.capturedItems
       ? await opts.capturedItems(convexProjectId)

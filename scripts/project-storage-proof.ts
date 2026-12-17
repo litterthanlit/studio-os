@@ -564,6 +564,7 @@ async function checkPr183ReviewRegressions() {
     const staleCanvas = createEmptyCanvas();
     staleCanvas.items = [{ id: "stale-orphan", kind: "frame", name: "Stale", x: 0, y: 0, width: 100, height: 100, zIndex: 1, locked: false, style: {}, children: [] }];
     saveUnifiedCanvas("stale-app", staleCanvas, { touchSyncMeta: false });
+    saveCanvasSyncMetadata("stale-app", { source: "remote", revision: 1, savedAt: Date.now() });
     assert.ok(loadSavedUnifiedCanvas("stale-app"), "precondition: stale browser cache exists for slug");
 
     let uploadCalls = 0;
@@ -575,6 +576,7 @@ async function checkPr183ReviewRegressions() {
         return { references: makeSixScreens(), artboards: [] };
       },
     });
+    assert.equal(projectId, "stale-app", "a confirmed cloud cache can reuse the original slug");
     assert.equal(uploadCalls, 1, "stale browser cache must not skip capturedItems upload");
     const list = (await db.run<Array<{ _id: string; slug: string; preview?: { screenCount: number; coverImageUrl?: string } }>>(projectsMod.listMine, {}))
       .filter((p) => p._id !== owner.projectId);
@@ -587,6 +589,38 @@ async function checkPr183ReviewRegressions() {
       false,
       "stale orphan item is purged from local cache",
     );
+  }
+
+  // An unlisted draft must survive both a successful import and failed-import cleanup.
+  for (const failSaveCanvas of [false, true]) {
+    values.clear();
+    session.clear();
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "draft-owner");
+    db.as(owner.userId);
+    const draft = createEmptyCanvas();
+    draft.items = [board("offline-edit", "desktop")];
+    assert.ok(saveUnifiedCanvas("portfolio", draft));
+    const sync = loadCanvasSyncMetadata("portfolio");
+    assert.equal(sync?.source, "local");
+    // A second canvas has no sync metadata at all. Preserve it too.
+    assert.ok(saveUnifiedCanvas("portfolio-2", draft, { touchSyncMeta: false }));
+    const attempt = createProjectFromAnalysis(makeAnalysis("Portfolio", "acme/portfolio") as never, {
+      convex: makeRealClient(db, owner.userId, { failSaveCanvas }) as never,
+      failIfRepoExists: true,
+      capturedItems: async () => ({ references: makeSixScreens(), artboards: [] }),
+    });
+    if (failSaveCanvas) {
+      await assert.rejects(attempt, /CLOUD_SAVE_FAILED/);
+      assert.equal(getProjectById("portfolio-3"), null);
+    } else {
+      const { projectId } = await attempt;
+      assert.equal(projectId, "portfolio-3");
+      assert.equal(loadSavedUnifiedCanvas(projectId)?.items.length, 6);
+    }
+    assert.equal(loadSavedUnifiedCanvas("portfolio")?.items[0]?.id, "offline-edit");
+    assert.deepEqual(loadCanvasSyncMetadata("portfolio"), sync);
+    assert.equal(loadSavedUnifiedCanvas("portfolio-2")?.items[0]?.id, "offline-edit");
   }
 
   // 2. Critical: a failed cloud canvas save must fail the import and delete the half-created project.

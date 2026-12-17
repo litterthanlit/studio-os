@@ -5,6 +5,7 @@ import {
   capturePageUrl,
   claimCaptureSlot,
   MAX_CAPTURE_PATHS,
+  MAX_FALLBACK_CAPTURE_PATHS,
   type CaptureMode,
 } from "@/lib/repo/capture-pages";
 import { readGuardedJson } from "@/lib/security/api-guard";
@@ -27,23 +28,48 @@ export async function POST(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
 
-  const body = guarded.body as { baseUrl?: unknown; paths?: unknown; deadlineMs?: unknown; mode?: unknown } | null;
+  const body = guarded.body as {
+    baseUrl?: unknown;
+    paths?: unknown;
+    fallbackPaths?: unknown;
+    discoverNavigation?: unknown;
+    deadlineMs?: unknown;
+    mode?: unknown;
+  } | null;
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
-  const { baseUrl, paths, mode: rawMode } = body;
+  const { baseUrl, paths, fallbackPaths, discoverNavigation, mode: rawMode } = body;
   if (rawMode !== undefined && rawMode !== "image" && rawMode !== "image+design") {
     return NextResponse.json({ error: 'mode must be "image" or "image+design"' }, { status: 400 });
+  }
+  if (discoverNavigation !== undefined && typeof discoverNavigation !== "boolean") {
+    return NextResponse.json({ error: "discoverNavigation must be a boolean" }, { status: 400 });
   }
   const mode: CaptureMode = rawMode ?? "image+design";
   if (!Array.isArray(paths) || paths.length > MAX_CAPTURE_PATHS) {
     return NextResponse.json({ error: `paths must be an array of at most ${MAX_CAPTURE_PATHS} paths` }, { status: 400 });
+  }
+  if (
+    fallbackPaths !== undefined &&
+    (!Array.isArray(fallbackPaths) || fallbackPaths.length > MAX_FALLBACK_CAPTURE_PATHS)
+  ) {
+    return NextResponse.json(
+      { error: `fallbackPaths must be an array of at most ${MAX_FALLBACK_CAPTURE_PATHS} paths` },
+      { status: 400 },
+    );
   }
   if (typeof baseUrl !== "string" || !(await isPublicHttpsUrl(baseUrl))) {
     return NextResponse.json({ error: "baseUrl must be a public https address" }, { status: 400 });
   }
   if (!paths.every((path) => capturePageUrl(baseUrl, path) !== null)) {
     return NextResponse.json({ error: "Each path must start with / and stay on the site" }, { status: 400 });
+  }
+  if (
+    Array.isArray(fallbackPaths) &&
+    !fallbackPaths.every((path) => capturePageUrl(baseUrl, path) !== null)
+  ) {
+    return NextResponse.json({ error: "Each fallback path must start with / and stay on the site" }, { status: 400 });
   }
   if (paths.length === 0) return NextResponse.json({ pages: [] });
 
@@ -57,6 +83,8 @@ export async function POST(req: NextRequest) {
     const pages = await capturePages({
       baseUrl,
       paths: paths as string[],
+      ...(Array.isArray(fallbackPaths) ? { fallbackPaths: fallbackPaths as string[] } : {}),
+      ...(discoverNavigation ? { discoverNavigation: true } : {}),
       mode,
       deadlineMs: captureDeadlineMs(body.deadlineMs),
       signal: req.signal,

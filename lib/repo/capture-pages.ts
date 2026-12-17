@@ -7,9 +7,26 @@ import type { LivePageResult } from "@/lib/import/live-page";
 import { closeBrowserForcefully } from "@/lib/render/browser";
 import type { PublicTransport } from "@/lib/render/public-fetch";
 import type { AddressLookup } from "@/lib/security/public-address";
-import { capturePageUrl, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
+import {
+  capturePageUrl,
+  MAX_CAPTURE_PATHS,
+  MAX_FALLBACK_CAPTURE_PATHS,
+  mergeDiscoveredNavigationPaths,
+  siteRelativePath,
+  type DiscoveredNavLink,
+} from "@/lib/repo/capture-paths";
 
-export { capturablePaths, capturePageUrl, MAX_CAPTURE_PATHS } from "@/lib/repo/capture-paths";
+export {
+  capturablePaths,
+  capturePageUrl,
+  MAX_CAPTURE_PATHS,
+  MAX_FALLBACK_CAPTURE_PATHS,
+  mergeDiscoveredNavigationPaths,
+  prioritizeCapturablePaths,
+  siteRelativePath,
+  splitCaptureCandidates,
+  type DiscoveredNavLink,
+} from "@/lib/repo/capture-paths";
 
 export type CaptureMode = "image" | "image+design";
 
@@ -20,6 +37,8 @@ const NAVIGATION_TIMEOUT_MS = 8_000;
 const CONTENT_TIMEOUT_MS = 3_000;
 /** One page from opening the tab to the JPEG, so a page whose scripts hang the tab cannot hold the run. */
 const PAGE_DEADLINE_MS = 15_000;
+/** Maximum page navigations attempted when live navigation discovery + redirect deduplication runs. */
+const MAX_DISCOVERY_ATTEMPTS = 10;
 /** Browser launch and all pages: inside the route's 60 s. Callers may ask for less. */
 export const CAPTURE_DEADLINE_MS = 45_000;
 export const MIN_CAPTURE_DEADLINE_MS = 5_000;
@@ -41,7 +60,18 @@ const JPEG_RETAKE_QUALITY = 60;
 export const MAX_CAPTURES_PER_INSTANCE = 2;
 
 export type CapturedPage =
-  | { path: string; ok: true; jpegBase64: string; width: 1440; height: 900; tree?: DesignNode; losses?: number; viewportOnly?: boolean }
+  | {
+      path: string;
+      /** Present when a redirect landed on a different canonical path than originally requested. */
+      requestedPath?: string;
+      ok: true;
+      jpegBase64: string;
+      width: 1440;
+      height: 900;
+      tree?: DesignNode;
+      losses?: number;
+      viewportOnly?: boolean;
+    }
   | { path: string; ok: false; reason: "login_wall" | "http_error" | "timeout" };
 
 const LOGIN_GATE_PATH =
@@ -270,12 +300,56 @@ const INSPECT_LOGIN_WALL_DOM = `(() => {
   return { hasPasswordField: true, nonFormTextLength: length };
 })()`;
 
+/**
+ * Extracts visible same-page navigation links from the entry screen so capture can follow the
+ * app's real navigation (`<header>`, `<nav>`, overview links) instead of arbitrary alphabetical
+ * filenames. Runs in Chromium only on the first captured page when navigation discovery is enabled.
+ */
+const INSPECT_NAV_LINKS_DOM = `(() => {
+  const isVisible = (el) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return false;
+    const style = getComputedStyle(el);
+    return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) > 0;
+  };
+  const links = [];
+  const anchors = document.querySelectorAll("a[href]");
+  for (let i = 0; i < anchors.length && i < 160 && links.length < 48; i += 1) {
+    const a = anchors[i];
+    const rawAttr = (a.getAttribute("href") || "").trim();
+    if (!rawAttr || rawAttr.startsWith("#")) continue;
+    const href = a.href;
+    if (!href || !/^https?:/i.test(href)) continue;
+    if (!isVisible(a)) continue;
+    const tier = a.closest('header, nav, [role="navigation"], [role="banner"]')
+      ? "nav"
+      : a.closest('footer, [role="contentinfo"]')
+        ? "footer"
+        : "main";
+    const isActive = a.getAttribute("aria-current") === "page";
+    const label = (a.textContent || a.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim().slice(0, 60);
+    links.push({ href, tier, label, order: i, isActive });
+  }
+  return links;
+})()`;
+
+type CapturePageOutcome = {
+  page: CapturedPage;
+  finalPath: string | null;
+  duplicateOf?: string;
+  navLinks?: DiscoveredNavLink[];
+};
+
 async function capturePage(
   browser: Browser,
   path: string,
   url: string,
   budgetMs: number,
   options: {
+    baseUrl?: string;
+    canonicalizePath?: boolean;
+    extractNavLinks?: boolean;
+    isDuplicateFinalPath?: (finalPath: string) => boolean;
     lookup?: AddressLookup;
     transport?: PublicTransport;
     mode: CaptureMode;
@@ -283,14 +357,14 @@ async function capturePage(
     remainingBudget: () => number;
     fit: (length: number, quality: number) => "keep" | "retake" | "drop";
   },
-): Promise<CapturedPage> {
+): Promise<CapturePageOutcome> {
   const { lockDownPage } = await import("@/lib/render/browser");
   // Opening the tab counts against the page's deadline too.
   const opened = browser.newPage();
   opened.catch(() => undefined);
   // Once the JPEG succeeds, a slow or timing-out design extraction falls back to this screenshot instead of losing it.
-  let completedScreenshot: Extract<CapturedPage, { ok: true }> | null = null;
-  const work = (async (): Promise<CapturedPage> => {
+  let completedOutcome: CapturePageOutcome | null = null;
+  const work = (async (): Promise<CapturePageOutcome> => {
     const page = await opened;
     page.on("dialog", (dialog) => void dialog.dismiss().catch(() => undefined));
     await lockDownPage(page, "public-site", { lookup: options.lookup, transport: options.transport });
@@ -299,11 +373,11 @@ async function capturePage(
     let status: number;
     try {
       const response = await page.goto(url, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS });
-      if (!response) return { path, ok: false, reason: "http_error" };
+      if (!response) return { page: { path, ok: false, reason: "http_error" }, finalPath: null };
       status = response.status();
     } catch (error) {
       // A blocked load (private address, too many redirects) or a failed fetch is an http_error.
-      return { path, ok: false, reason: isTimeoutError(error) ? "timeout" : "http_error" };
+      return { page: { path, ok: false, reason: isTimeoutError(error) ? "timeout" : "http_error" }, finalPath: null };
     }
     // Network idle within what is left of the 8 s; a page that never goes quiet is captured as it is.
     const left = NAVIGATION_TIMEOUT_MS - (Date.now() - started);
@@ -312,6 +386,8 @@ async function capturePage(
     // or intentionally hidden layers to compensate for an early capture.
     const ready = status < 400 && await waitForVisiblePageContent(page);
     // Checked after the wait: a script may have sent the page to a login screen.
+    const finalUrl = page.url();
+    const finalPath = options.baseUrl ? siteRelativePath(options.baseUrl, finalUrl) : null;
     const title = await page.title().catch(() => "");
     const domCheck = await page
       .evaluate(INSPECT_LOGIN_WALL_DOM)
@@ -329,16 +405,26 @@ async function capturePage(
       isLoginWall({
         status,
         requestedUrl: url,
-        finalUrl: page.url(),
+        finalUrl,
         title,
         hasPasswordField: domCheck.hasPasswordField,
         nonFormTextLength: domCheck.nonFormTextLength,
       })
     ) {
-      return { path, ok: false, reason: "login_wall" };
+      return { page: { path, ok: false, reason: "login_wall" }, finalPath };
     }
-    if (status >= 400) return { path, ok: false, reason: "http_error" };
-    if (!ready) return { path, ok: false, reason: "timeout" };
+    if (status >= 400) return { page: { path, ok: false, reason: "http_error" }, finalPath };
+    if (!ready) return { page: { path, ok: false, reason: "timeout" }, finalPath };
+    if (finalPath && options.isDuplicateFinalPath?.(finalPath)) {
+      return { page: { path, ok: false, reason: "http_error" }, finalPath, duplicateOf: finalPath };
+    }
+    let navLinks: DiscoveredNavLink[] | undefined;
+    if (options.extractNavLinks) {
+      navLinks = await page
+        .evaluate(INSPECT_NAV_LINKS_DOM)
+        .then((raw) => (Array.isArray(raw) ? (raw as DiscoveredNavLink[]) : []))
+        .catch(() => []);
+    }
     let quality = JPEG_QUALITY;
     let jpegBase64 = "";
     for (;;) {
@@ -346,11 +432,18 @@ async function capturePage(
       const decision = options.fit(jpegBase64.length, quality);
       if (decision === "keep") break;
       // No room left in the response: reported as an http_error, the brief's union has no other reason.
-      if (decision === "drop") return { path, ok: false, reason: "http_error" };
+      if (decision === "drop") return { page: { path, ok: false, reason: "http_error" }, finalPath, navLinks };
       quality = JPEG_RETAKE_QUALITY;
     }
-    const baseResult: Extract<CapturedPage, { ok: true }> = { path, ok: true, jpegBase64, ...VIEWPORT };
-    completedScreenshot = baseResult;
+    const canonicalPath = options.canonicalizePath && finalPath ? finalPath : path;
+    const baseResult: Extract<CapturedPage, { ok: true }> = {
+      path: canonicalPath,
+      ...(canonicalPath !== path ? { requestedPath: path } : {}),
+      ok: true,
+      jpegBase64,
+      ...VIEWPORT,
+    };
+    completedOutcome = { page: baseResult, finalPath, navLinks };
     if (options.mode === "image+design") {
       try {
         const runExtract =
@@ -363,24 +456,31 @@ async function capturePage(
         if (designed.ok && hasVisibleDesignContent(designed.tree)) {
           const treeChars = JSON.stringify(designed.tree).length;
           if (jpegBase64.length + treeChars <= options.remainingBudget()) {
-            return { ...baseResult, tree: designed.tree, losses: designed.losses.length, ...(designed.viewportOnly ? { viewportOnly: true } : {}) };
+            return {
+              page: { ...baseResult, tree: designed.tree, losses: designed.losses.length, ...(designed.viewportOnly ? { viewportOnly: true } : {}) },
+              finalPath,
+              navLinks,
+            };
           }
         }
       } catch {
         // Non-fatal: the page keeps its screenshot reference even when design extraction fails.
       }
     }
-    return baseResult;
+    return completedOutcome;
   })();
   work.catch(() => undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<CapturedPage>((resolve) => {
-    timer = setTimeout(() => resolve(completedScreenshot ?? { path, ok: false, reason: "timeout" }), budgetMs);
+  const deadline = new Promise<CapturePageOutcome>((resolve) => {
+    timer = setTimeout(
+      () => resolve(completedOutcome ?? { page: { path, ok: false, reason: "timeout" }, finalPath: null }),
+      budgetMs,
+    );
   });
   try {
     return await Promise.race([work, deadline]);
   } catch {
-    return completedScreenshot ?? { path, ok: false, reason: "http_error" };
+    return completedOutcome ?? { page: { path, ok: false, reason: "http_error" }, finalPath: null };
   } finally {
     clearTimeout(timer);
     void opened.then((page) => page.close()).catch(() => undefined);
@@ -466,6 +566,10 @@ async function launchBrowserWithBudget(
 export async function capturePages(input: {
   baseUrl: string;
   paths: string[];
+  /** Additional ranked static paths used only when `discoverNavigation` is true and redirects/errors free slots. */
+  fallbackPaths?: string[];
+  /** When true, inspects the entry screen's live navigation links and deduplicates post-redirect canonical URLs. */
+  discoverNavigation?: boolean;
   mode?: CaptureMode;
   extractDesign?: (page: Page) => Promise<LivePageResult>;
   launchBrowser?: (options?: { signal?: AbortSignal }) => Promise<Browser>;
@@ -497,25 +601,140 @@ export async function capturePages(input: {
   const pages: CapturedPage[] = [];
   let used = 0;
   try {
-    for (const [index, path] of paths.entries()) {
+    if (!input.discoverNavigation) {
+      for (const [index, path] of paths.entries()) {
+        const url = capturePageUrl(input.baseUrl, path);
+        const left = deadline - Date.now();
+        if (!url) pages.push({ path, ok: false, reason: "http_error" });
+        else if (left <= 0 || input.signal?.aborted) pages.push({ path, ok: false, reason: "timeout" });
+        else {
+          const pagesLeft = paths.length - index;
+          const outcome = await capturePage(browser, path, url, Math.min(PAGE_DEADLINE_MS, left), {
+            lookup: input.lookup,
+            transport: input.transport,
+            mode,
+            extractDesign: input.extractDesign,
+            remainingBudget: () => Math.max(0, totalBudget - used),
+            fit: (length, quality) => budgetDecision({ length, quality, used, pagesLeft, budget: totalBudget }),
+          });
+          const page = outcome.page;
+          if (page.ok) {
+            used += page.jpegBase64.length + (page.tree ? JSON.stringify(page.tree).length : 0);
+          }
+          pages.push(input.signal?.aborted && !page.ok ? { path, ok: false, reason: "timeout" } : page);
+        }
+      }
+      return pages;
+    }
+
+    // Navigation-aware discovery mode: capture the entry route first, inspect rendered navigation
+    // links, deduplicate post-redirect canonical URLs, and fill up to MAX_CAPTURE_PATHS screens.
+    const staticCandidates: string[] = [];
+    const requestedSet = new Set<string>();
+    const addStatic = (raw: string, isRequested: boolean) => {
+      const resolvedUrl = capturePageUrl(input.baseUrl, raw);
+      const norm = resolvedUrl ? siteRelativePath(input.baseUrl, resolvedUrl) : null;
+      if (!norm) return;
+      if (isRequested) requestedSet.add(norm);
+      if (!staticCandidates.includes(norm)) staticCandidates.push(norm);
+    };
+    for (const raw of paths) addStatic(raw, true);
+    for (const raw of (input.fallbackPaths ?? []).slice(0, MAX_FALLBACK_CAPTURE_PATHS)) addStatic(raw, false);
+    if (staticCandidates.length === 0) addStatic("/", true);
+
+    // Ensure "/" is attempted first when present so we discover the app's primary navigation.
+    const rootIndex = staticCandidates.indexOf("/");
+    if (rootIndex > 0) {
+      staticCandidates.splice(rootIndex, 1);
+      staticCandidates.unshift("/");
+    }
+
+    const visitedRequested = new Set<string>();
+    const capturedFinalPaths = new Set<string>();
+    const failedPages: CapturedPage[] = [];
+    let queue = [...staticCandidates];
+    let discoveredNav = false;
+    let attempts = 0;
+    let succeeded = 0;
+
+    while (queue.length > 0 && succeeded < MAX_CAPTURE_PATHS && attempts < MAX_DISCOVERY_ATTEMPTS) {
+      const path = queue.shift()!;
+      if (visitedRequested.has(path) || capturedFinalPaths.has(path)) continue;
+      visitedRequested.add(path);
+
       const url = capturePageUrl(input.baseUrl, path);
       const left = deadline - Date.now();
-      if (!url) pages.push({ path, ok: false, reason: "http_error" });
-      else if (left <= 0 || input.signal?.aborted) pages.push({ path, ok: false, reason: "timeout" });
-      else {
-        const pagesLeft = paths.length - index;
-        const page = await capturePage(browser, path, url, Math.min(PAGE_DEADLINE_MS, left), {
-          lookup: input.lookup,
-          transport: input.transport,
-          mode,
-          extractDesign: input.extractDesign,
-          remainingBudget: () => Math.max(0, totalBudget - used),
-          fit: (length, quality) => budgetDecision({ length, quality, used, pagesLeft, budget: totalBudget }),
-        });
-        if (page.ok) {
-          used += page.jpegBase64.length + (page.tree ? JSON.stringify(page.tree).length : 0);
+      if (!url) {
+        if (requestedSet.has(path)) failedPages.push({ path, ok: false, reason: "http_error" });
+        continue;
+      }
+      if (left <= 0 || input.signal?.aborted) {
+        if (requestedSet.has(path)) failedPages.push({ path, ok: false, reason: "timeout" });
+        break;
+      }
+
+      attempts += 1;
+      const pagesLeft = Math.max(1, MAX_CAPTURE_PATHS - succeeded);
+      const outcome = await capturePage(browser, path, url, Math.min(PAGE_DEADLINE_MS, left), {
+        baseUrl: input.baseUrl,
+        canonicalizePath: true,
+        extractNavLinks: !discoveredNav,
+        isDuplicateFinalPath: (finalPath) => capturedFinalPaths.has(finalPath),
+        lookup: input.lookup,
+        transport: input.transport,
+        mode,
+        extractDesign: input.extractDesign,
+        remainingBudget: () => Math.max(0, totalBudget - used),
+        fit: (length, quality) => budgetDecision({ length, quality, used, pagesLeft, budget: totalBudget }),
+      });
+
+      if (outcome.duplicateOf) {
+        // Redirected to a canonical route already captured; skip without consuming a capture slot.
+        continue;
+      }
+
+      const page = outcome.page;
+      if (page.ok) {
+        succeeded += 1;
+        used += page.jpegBase64.length + (page.tree ? JSON.stringify(page.tree).length : 0);
+        capturedFinalPaths.add(page.path);
+        visitedRequested.add(page.path);
+        if (outcome.finalPath) {
+          capturedFinalPaths.add(outcome.finalPath);
+          visitedRequested.add(outcome.finalPath);
         }
-        pages.push(input.signal?.aborted && !page.ok ? { path, ok: false, reason: "timeout" } : page);
+        pages.push(page);
+        if (!discoveredNav) {
+          discoveredNav = true;
+          queue = mergeDiscoveredNavigationPaths({
+            baseUrl: input.baseUrl,
+            navLinks: outcome.navLinks ?? [],
+            staticPaths: staticCandidates,
+            visitedPaths: visitedRequested,
+            capturedFinalPaths,
+            maxAdditional: MAX_CAPTURE_PATHS - succeeded,
+          });
+        }
+      } else {
+        const failed = input.signal?.aborted ? ({ path, ok: false, reason: "timeout" } as const) : page;
+        if (requestedSet.has(path)) failedPages.push(failed);
+        if (input.signal?.aborted) break;
+      }
+    }
+
+    // Include failed requested routes when no pages succeeded (so login-wall warnings work)
+    // or for explicitly requested paths that were not superseded by a canonical capture.
+    if (pages.length === 0) {
+      return failedPages.length > 0 ? failedPages : paths.map((path) => ({ path, ok: false, reason: "timeout" }));
+    }
+    const capturedOrRequested = new Set<string>();
+    for (const page of pages) {
+      capturedOrRequested.add(page.path);
+      if (page.ok && page.requestedPath) capturedOrRequested.add(page.requestedPath);
+    }
+    for (const failed of failedPages) {
+      if (!capturedOrRequested.has(failed.path) && pages.length < MAX_CAPTURE_PATHS) {
+        pages.push(failed);
       }
     }
   } finally {

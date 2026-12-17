@@ -4,6 +4,7 @@ import * as React from "react";
 import type { ConvexReactClient } from "convex/react";
 import type { RepoPickTarget } from "@/components/new-project/RepoPicker";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
+import { splitCaptureCandidates } from "@/lib/repo/capture-paths";
 import {
   createProjectFromAnalysis,
   extractExistingRepoProject,
@@ -121,7 +122,13 @@ export function useRepoSetup({
       setStepStartedAt(Date.now());
       let captured: CapturedPage[] = [];
       if (result.previewUrl) {
-        const pages = await requestCapture(result.previewUrl, s.pages.map((p) => p.path), signal);
+        const { fallbackPaths } = splitCaptureCandidates(analysis.routes);
+        const pages = await requestCapture(
+          result.previewUrl,
+          s.pages.map((p) => p.path),
+          signal,
+          { fallbackPaths, discoverNavigation: true },
+        );
         if (signal.aborted) return;
         captured = pages ?? [];
         s = pages ? applyCapture(s, pages, s.pages.length) : skipCapture(s);

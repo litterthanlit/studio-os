@@ -13,8 +13,10 @@ import {
 } from "./CanvasStage";
 import type { CommentCommitInput, SketchCommitInput } from "./RedlineOverlay";
 import { OptionPicker, type SavedOptionPick } from "./option-picks";
+import { ProjectGallery, type ProjectAction } from "./ProjectGallery";
 import { Toolbar } from "./Toolbar";
 import {
+  isEditorUrl,
   normalizeToolPayload,
   type BrainstormOptionModel,
   type CanvasCommentPin,
@@ -30,6 +32,7 @@ const EMPTY_PAYLOAD: NormalizedCanvasPayload = {
   revision: null,
   projectName: "Studio OS Canvas",
   projects: [],
+  canCreateProject: false,
   canvasUrl: null,
   activeBreakpoint: "desktop",
   items: [],
@@ -167,6 +170,12 @@ function StudioCanvasApp() {
   const [picker] = useState(() => new OptionPicker());
   const [savedPicks, setSavedPicks] = useState<Record<string, SavedOptionPick>>({});
 
+  const [hostTools, setHostTools] = useState(false);
+  const [hostLinks, setHostLinks] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const projectRequest = useRef(0);
+  const pendingCreate = useRef<{ name: string; requestId: string } | null>(null);
   const [hostConnected, setHostConnected] = useState<boolean>(false);
   const [hostTheme, setHostTheme] = useState<"light" | "dark">(() =>
     typeof window !== "undefined" &&
@@ -230,14 +239,28 @@ function StudioCanvasApp() {
       }
     };
 
+    const resetProjectRequest = () => {
+      projectRequest.current++;
+      setIsSwitchingProject(false);
+      setProjectError(null);
+      setGalleryOpen(false);
+    };
+
     app.ontoolinput = () => {
+      resetProjectRequest();
       picker.cancel();
       setPickingOptionId(null);
       setStatus({ text: "Loading canvas...", tone: "info" });
     };
 
     app.ontoolresult = (result) => {
+      resetProjectRequest();
+      if (result.isError) {
+        setStatus({ text: "Could not load the project. Ask your agent to try again.", tone: "error" });
+        return;
+      }
       const normalized = normalizeToolPayload(result);
+      setGalleryOpen(!normalized.projectId);
       setPayload((prev) => ({
         ...normalized,
         projects:
@@ -294,6 +317,8 @@ function StudioCanvasApp() {
       .then(() => {
         if (!active) return;
         applyHostCtx(app.getHostContext());
+        setHostTools(app.getHostCapabilities()?.serverTools !== undefined);
+        setHostLinks(app.getHostCapabilities()?.openLinks !== undefined);
         setHostConnected(true);
       })
       .catch(() => {
@@ -302,6 +327,7 @@ function StudioCanvasApp() {
 
     return () => {
       active = false;
+      appRef.current = null;
       picker.cancel();
       void app.close().catch(() => undefined);
     };
@@ -545,55 +571,71 @@ function StudioCanvasApp() {
     [payload.projectId, picker],
   );
 
-  const handleSelectProject = useCallback(
-    async (nextProjectId: string) => {
-      if (!nextProjectId || nextProjectId === payload.projectId) return;
-      const app = appRef.current;
-      if (!app || app.getHostCapabilities()?.serverTools === undefined) {
+  const handleProject = async (action: ProjectAction) => {
+    const app = appRef.current;
+    const creating = "name" in action;
+    if (!app || !hostTools || isSwitchingProject || (creating && !payload.canCreateProject)) return;
+    const seq = ++projectRequest.current;
+    setIsSwitchingProject(true);
+    setProjectError(null);
+    try {
+      // A timeout may happen after a successful insert. Reuse the key on retry.
+      if (creating && pendingCreate.current?.name !== action.name) {
+        pendingCreate.current = { name: action.name, requestId: crypto.randomUUID() };
+      }
+      const result = await app.callServerTool(creating
+        ? { name: "create_project", arguments: { ...pendingCreate.current } }
+        : { name: "open_canvas", arguments: { projectId: action.projectId } });
+      if (seq !== projectRequest.current || appRef.current !== app) return;
+      const next = normalizeToolPayload(result);
+      if (creating && !result.isError && next.reloadProjectId) {
+        pendingCreate.current = null;
+        setPayload(next);
+        picker.cancel();
         return;
       }
-
-      picker.cancel();
-      setPickingOptionId(null);
-      setIsSwitchingProject(true);
-      setStatus({ text: "Switching project...", tone: "info" });
-      try {
-        const res = await app.callServerTool({
-          name: "open_canvas",
-          arguments: { projectId: nextProjectId },
-        });
-        if (res.isError) {
-          setStatus({ text: "Failed to switch project", tone: "error" });
-          return;
-        }
-        const normalized = normalizeToolPayload(res);
-        const next: NormalizedCanvasPayload =
-          normalized.projects.length > 0
-            ? normalized
-            : { ...normalized, projects: payload.projects };
-        liveProjectIdRef.current = null;
-        liveRequestSeqRef.current += 1;
-        setLiveFrameState(null);
-        setLiveReadyProjectId(null);
-        setLiveFrameNavigate(null);
-        setPayload(next);
-        setSelection(next.selection);
-        setLocalComments([]);
-        setLocalSketches([]);
-        picker.open(next.projectId, next.revision);
-        setPickingOptionId(null);
-        setSavedPicks({});
-        setStatus(null);
-        didInitialFitRef.current = true;
-        requestAnimationFrame(() => fitPayloadInView(next));
-      } catch {
-        setStatus({ text: "Failed to switch project", tone: "error" });
-      } finally {
-        setIsSwitchingProject(false);
+      if (result.isError || !next.projectId || (!creating && next.projectId !== action.projectId)) {
+        throw new Error("Missing project confirmation");
       }
-    },
-    [fitPayloadInView, payload.projectId, payload.projects, picker],
-  );
+      if (creating) pendingCreate.current = null;
+      if (!next.projects.length) next.projects = payload.projects;
+      if (!next.projects.some((project) => project.id === next.projectId)) {
+        next.projects = [{ id: next.projectId, name: next.projectName }, ...next.projects];
+      }
+      liveProjectIdRef.current = null;
+      liveRequestSeqRef.current += 1;
+      setLiveFrameState(null);
+      setLiveReadyProjectId(null);
+      setLiveFrameNavigate(null);
+      setPayload(next);
+      setSelection(next.selection);
+      setLocalComments([]);
+      setLocalSketches([]);
+      setMode("select");
+      picker.open(next.projectId, next.revision);
+      setPickingOptionId(null);
+      setSavedPicks({});
+      setStatus(null);
+      setGalleryOpen(false);
+      didInitialFitRef.current = next.items.length > 0;
+      requestAnimationFrame(() => {
+        if (seq === projectRequest.current) fitPayloadInView(next);
+      });
+      if (app.getHostCapabilities()?.updateModelContext) {
+        void app.updateModelContext({
+          content: [{ type: "text", text: `Active Studio OS project ID: ${next.projectId}` }],
+        }).catch(() => undefined);
+      }
+    } catch {
+      if (seq === projectRequest.current) {
+        setProjectError(creating
+          ? "Couldn’t confirm creation. Retry with the same name to avoid a duplicate."
+          : "Couldn’t open this project. Try again.");
+      }
+    } finally {
+      if (seq === projectRequest.current) setIsSwitchingProject(false);
+    }
+  };
 
   const handleToggleFullscreen = useCallback(async () => {
     const app = appRef.current;
@@ -614,7 +656,8 @@ function StudioCanvasApp() {
 
   const openExternalUrl = useCallback(async (url: string) => {
     const app = appRef.current;
-    if (app && app.getHostCapabilities()) {
+    if (!isEditorUrl(url)) return;
+    if (app?.getHostCapabilities()?.openLinks) {
       try {
         const result = await app.openLink({ url });
         if (result.isError) {
@@ -679,66 +722,115 @@ function StudioCanvasApp() {
     picker.confirm(appRef.current, pick);
   }, [picker]);
 
+  const browserUrl = isEditorUrl(fullEditorUrl) ? fullEditorUrl : null;
+  const openBrowser = hostLinks ? () => void handleOpenFullEditor() : undefined;
+  const canCreate = hostTools && payload.canCreateProject;
+  const canBrowse = hostTools && (canCreate || !payload.projects.length ||
+    payload.projects.some((p) => p.id !== payload.projectId));
+
+  const browseProjects = async () => {
+    const app = appRef.current;
+    if (!app || isSwitchingProject) return;
+    if (payload.projects.length) {
+      setGalleryOpen(true);
+      return;
+    }
+    // A brainstorm result may carry a focused canvas without the account's project list.
+    const seq = ++projectRequest.current;
+    setIsSwitchingProject(true);
+    try {
+      const result = await app.callServerTool({ name: "open_canvas", arguments: { mode: "gallery" } });
+      if (seq !== projectRequest.current || appRef.current !== app) return;
+      if (result.isError) throw new Error("Project list unavailable");
+      const { projects, canCreateProject } = normalizeToolPayload(result);
+      setPayload((prev) => ({ ...prev, projects, canCreateProject }));
+      setGalleryOpen(true);
+    } catch {
+      if (seq === projectRequest.current) setStatus({ text: "Couldn’t load projects. Try again.", tone: "error" });
+    } finally {
+      if (seq === projectRequest.current) setIsSwitchingProject(false);
+    }
+  };
+
   return (
     <div
       className="sos-app-shell"
       data-display-mode={isFullscreen ? "fullscreen" : "inline"}
     >
-      <Toolbar
-        projectName={payload.projectName}
-        projects={payload.projects}
-        currentProjectId={payload.projectId}
-        isSwitchingProject={isSwitchingProject}
-        isLiveCanvasActive={isLiveFrameReady}
-        zoom={zoom}
-        mode={mode}
-        isFullscreen={isFullscreen}
-        canToggleFullscreen={canToggleFullscreen}
-        canvasUrl={fullEditorUrl}
-        onSelectProject={(nextId) => void handleSelectProject(nextId)}
-        onModeChange={setMode}
-        onFitView={() => fitPayloadInView(payload)}
-        onToggleFullscreen={() => void handleToggleFullscreen()}
-        onOpenFullEditor={() => void handleOpenFullEditor()}
-      />
+      {galleryOpen && (
+        <ProjectGallery
+          key={payload.reloadProjectId ?? payload.projectId ?? "gallery"}
+          currentId={payload.projectId}
+          reloadProjectId={payload.reloadProjectId}
+          projects={payload.projects}
+          canCreate={canCreate}
+          canSwitch={hostTools}
+          onChoose={(action) => void handleProject(action)}
+          busy={isSwitchingProject}
+          error={projectError}
+          clearError={() => setProjectError(null)}
+          onClose={() => { setGalleryOpen(false); setProjectError(null); }}
+          browserUrl={browserUrl}
+          onOpenBrowser={openBrowser}
+        />
+      )}
 
-      <CanvasStage
-        items={effectiveItems}
-        comments={effectiveComments}
-        sketches={effectiveSketches}
-        selection={selection}
-        mode={mode}
-        pan={pan}
-        zoom={zoom}
-        stageRef={stageRef}
-        liveFrame={liveFrame}
-        liveFrameTheme={hostTheme}
-        liveFrameNavigate={
-          liveFrameNavigate &&
-          payload.projectId &&
-          liveFrameNavigate.projectId === payload.projectId
-            ? liveFrameNavigate
-            : null
-        }
-        isSubmittingAnnotation={isSubmittingAnnotation}
-        pickingOptionId={pickingOptionId}
-        onPanZoomChange={(nextPan, nextZoom) => {
-          setPan(nextPan);
-          setZoom(nextZoom);
-        }}
-        onFitView={() => fitPayloadInView(payload)}
-        onSelect={(itemId, nodeId) => void handleSelect(itemId, nodeId ?? null)}
-        onPickOption={(opt) => void handlePickOption(opt)}
-        onCommitSketch={handleCommitSketch}
-        onCommitComment={handleCommitComment}
-        onExitOverlayMode={() => setMode("select")}
-        onLiveFrameReady={handleLiveFrameReady}
-        onLiveFrameFallback={handleLiveFrameFallback}
-        onLiveFrameSelectionChange={(sel) => void handleLiveFrameSelectionChange(sel)}
-        onLiveFrameOptionPicked={(pick) => void handleLiveFrameOptionPicked(pick)}
-        onLiveFrameOpenExternal={(url) => void openExternalUrl(url)}
-      />
+      {(!galleryOpen || payload.projectId) && (
+        <>
+          <Toolbar
+            projectName={payload.projectName}
+            isSwitchingProject={isSwitchingProject || isSubmittingAnnotation || Boolean(pickingOptionId)}
+            isLiveCanvasActive={isLiveFrameReady}
+            zoom={zoom}
+            mode={mode}
+            isFullscreen={isFullscreen}
+            canToggleFullscreen={canToggleFullscreen}
+            canvasUrl={browserUrl}
+            onBrowseProjects={canBrowse ? () => void browseProjects() : undefined}
+            onModeChange={setMode}
+            onFitView={() => fitPayloadInView(payload)}
+            onToggleFullscreen={() => void handleToggleFullscreen()}
+            onOpenFullEditor={openBrowser}
+          />
 
+          <CanvasStage
+            items={effectiveItems}
+            comments={effectiveComments}
+            sketches={effectiveSketches}
+            selection={selection}
+            mode={mode}
+            pan={pan}
+            zoom={zoom}
+            stageRef={stageRef}
+            liveFrame={liveFrame}
+            liveFrameTheme={hostTheme}
+            liveFrameNavigate={
+              liveFrameNavigate &&
+              payload.projectId &&
+              liveFrameNavigate.projectId === payload.projectId
+                ? liveFrameNavigate
+                : null
+            }
+            isSubmittingAnnotation={isSubmittingAnnotation}
+            pickingOptionId={pickingOptionId}
+            onPanZoomChange={(nextPan, nextZoom) => {
+              setPan(nextPan);
+              setZoom(nextZoom);
+            }}
+            onFitView={() => fitPayloadInView(payload)}
+            onSelect={(itemId, nodeId) => void handleSelect(itemId, nodeId ?? null)}
+            onPickOption={(opt) => void handlePickOption(opt)}
+            onCommitSketch={handleCommitSketch}
+            onCommitComment={handleCommitComment}
+            onExitOverlayMode={() => setMode("select")}
+            onLiveFrameReady={handleLiveFrameReady}
+            onLiveFrameFallback={handleLiveFrameFallback}
+            onLiveFrameSelectionChange={(sel) => void handleLiveFrameSelectionChange(sel)}
+            onLiveFrameOptionPicked={(pick) => void handleLiveFrameOptionPicked(pick)}
+            onLiveFrameOpenExternal={(url) => void openExternalUrl(url)}
+          />
+        </>
+      )}
       {status && (
         <div
           className="sos-status-pill"

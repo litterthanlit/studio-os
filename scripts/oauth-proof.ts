@@ -23,6 +23,7 @@ import { hashAgentAccessToken } from "../lib/agent/agent-token";
 import { authorizePathForSignIn, buildAuthorizeRedirect, checkAuthorizeRequest } from "../lib/oauth/authorize";
 import { safeRedirectPath } from "../lib/utils";
 import { readCappedBody } from "../lib/oauth/http";
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -603,14 +604,19 @@ class ProofProvider implements OAuthClientProvider {
   saved?: OAuthTokens;
   verifier = "";
   authorizationUrl?: URL;
-  readonly redirectUrl = "http://127.0.0.1:33418/callback";
-  readonly clientMetadata = {
-    client_name: "Proof client",
-    redirect_uris: [this.redirectUrl],
-    grant_types: ["authorization_code", "refresh_token"],
-    response_types: ["code"],
-    token_endpoint_auth_method: "none",
-  };
+  constructor(
+    readonly redirectUrl = "http://127.0.0.1:33418/callback",
+    readonly clientName = "Proof client",
+  ) {}
+  get clientMetadata() {
+    return {
+      client_name: this.clientName,
+      redirect_uris: [this.redirectUrl],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    };
+  }
   clientInformation() {
     return this.info;
   }
@@ -678,6 +684,36 @@ async function endToEndCases(db: FakeConvex, oauth: any) {
     assert.equal(bare.status, 401);
     assert.match(bare.headers.get("www-authenticate") ?? "", /resource_metadata="http:\/\/localhost:3000\/\.well-known\/oauth-protected-resource"/);
 
+    // A hosted public client uses the same discovery and PKCE flow without a loopback listener.
+    const hosted = new ProofProvider("https://chatgpt.com/connector_platform_oauth_redirect", "ChatGPT");
+    await assert.rejects(() => connect(hosted), UnauthorizedError);
+    const authParams = hosted.authorizationUrl!.searchParams;
+    assert.equal(authParams.get("redirect_uri"), hosted.redirectUrl);
+    assert.equal(authParams.get("code_challenge_method"), "S256");
+    const freshUser = db.insertRaw("users", { name: "Cloud builder", status: "active" });
+    const hostedCallback = await approveLikeConsentPage(db, oauth, freshUser, hosted.authorizationUrl!);
+    assert.equal(hostedCallback.origin + hostedCallback.pathname, hosted.redirectUrl);
+    const hostedTransport = new StreamableHTTPClientTransport(new URL(`${ORIGIN}/api/mcp`), {
+      authProvider: hosted, fetch: routerFetch,
+    });
+    await hostedTransport.finishAuth(hostedCallback.searchParams.get("code")!);
+    const hostedSession = await connect(hosted);
+    const gallery = CallToolResultSchema.parse(
+      await hostedSession.client.callTool({ name: "open_canvas", arguments: { mode: "gallery" } }),
+    );
+    assert.equal(gallery.structuredContent?.canCreateProject, true, JSON.stringify(gallery.content));
+    assert.deepEqual(gallery.structuredContent?.projects, []);
+    const createTool = { name: "create_project", arguments: { name: "Cloud canvas", requestId: "cloud-first-canvas" } };
+    const created = CallToolResultSchema.parse(await hostedSession.client.callTool(createTool));
+    assert.equal(created.structuredContent?.projectName, "Cloud canvas", JSON.stringify(created.content));
+    assert.equal(created.structuredContent?.canCreateProject, true);
+    assert.deepEqual(created.structuredContent?.items, []);
+    const hostedProjects = await hostedSession.client.callTool({ name: "list_projects", arguments: {} });
+    assert.match(JSON.stringify(hostedProjects.content), /Cloud canvas/);
+    assert.doesNotMatch(JSON.stringify(hostedProjects.content), new RegExp(carol.projectId));
+    await hostedSession.client.close();
+    console.log("[proof:oauth] hosted callback: isolated empty gallery, account-wide creation, canvas opened");
+
     // The SDK client discovers, registers and asks for the browser.
     const provider = new ProofProvider();
     await assert.rejects(() => connect(provider), UnauthorizedError);
@@ -694,6 +730,8 @@ async function endToEndCases(db: FakeConvex, oauth: any) {
     assert.match(provider.saved?.access_token ?? "", /^sos_oat_/);
 
     const { client } = await connect(provider);
+    const restricted = await client.callTool(createTool);
+    assert.equal(restricted.isError, true, "single-project consent cannot create projects");
     const tools = await client.listTools();
     assert.ok(tools.tools.some((tool) => tool.name === "list_projects"), "tools are listed with the OAuth access token");
     const listed = await client.callTool({ name: "list_projects", arguments: {} });
@@ -885,6 +923,7 @@ async function main() {
     oauth: await import("../convex/oauth"),
     agentTokens: await import("../convex/agentTokens"),
     projects: await import("../convex/projects"),
+    designState: await import("../convex/designState"),
   };
   bridgeConvexHttpClient(db, modules);
   await endpointCases(db, modules.oauth);

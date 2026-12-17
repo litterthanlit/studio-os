@@ -41,15 +41,15 @@ export type OpenCanvasProjectSummary = {
 };
 
 export const STUDIO_CANVAS_UI_META = {
+  "openai/outputTemplate": STUDIO_CANVAS_APP_URI,
+  "openai/widgetAccessible": true,
   ui: {
     resourceUri: STUDIO_CANVAS_APP_URI,
   },
 } as const;
 
 export const STUDIO_CANVAS_OPEN_UI_META = {
-  ui: {
-    resourceUri: STUDIO_CANVAS_APP_URI,
-  },
+  ...STUDIO_CANVAS_UI_META,
   "com.google.antigravity/ui": {
     entrypoints: [
       { type: "aux_pane", title: "Studio OS Canvas" },
@@ -78,12 +78,19 @@ function normalizeFrameOrigin(origin: string): string | null {
 
 export function studioCanvasResourceMeta(origin: string) {
   const normalizedOrigin = normalizeFrameOrigin(origin);
+  const frames = normalizedOrigin ? [normalizedOrigin] : [];
   return {
+    "openai/widgetPrefersBorder": true,
+    "openai/widgetCSP": {
+      connect_domains: [],
+      resource_domains: [],
+      frame_domains: frames,
+    },
     ui: {
       csp: {
         connectDomains: [] as string[],
         resourceDomains: [] as string[],
-        frameDomains: normalizedOrigin ? [normalizedOrigin] : ([] as string[]),
+        frameDomains: frames,
       },
       prefersBorder: true,
     },
@@ -372,6 +379,7 @@ export function buildOpenCanvasResult(args: {
   apiBase: string;
   projectName?: string;
   projects?: OpenCanvasProjectSummary[];
+  canCreateProject?: boolean;
   itemId?: string;
   nodeId?: string;
   directionId?: string;
@@ -515,6 +523,7 @@ export function buildOpenCanvasResult(args: {
     selection,
     items,
     ...(args.projects !== undefined ? { projects: args.projects } : {}),
+    canCreateProject: args.canCreateProject === true,
     activeBrainstorm,
     pendingDirections,
     agentDirections: openDirections,
@@ -540,14 +549,27 @@ export function buildOpenCanvasResult(args: {
   };
 }
 
-export function buildEmptyProjectsOpenCanvasResult(apiBase: string) {
+export function buildProjectGalleryResult(
+  apiBase: string,
+  projects: OpenCanvasProjectSummary[],
+  canCreateProject: boolean,
+  unmatchedRepo = false,
+) {
   const normalizedBase = apiBase.replace(/\/+$/, "");
   const homeUrl = `${normalizedBase}/home`;
+  const message = [
+    ...(unmatchedRepo ? ["No unique project matched this repository. Ask the user to choose."] : []),
+    projects.length ? "Choose a Studio OS project with open_canvas(projectId)." : "No Studio OS projects found.",
+    ...projects.slice(0, 12).map(({ name, id }) => JSON.stringify({ name, projectId: id })),
+    ...(projects.length > 12 ? ["Use list_projects for the full list."] : []),
+    ...(canCreateProject ? ["Choose New project or call create_project only on explicit request."] : []),
+    `Open in browser: ${homeUrl}`,
+  ].join("\n");
   return {
     content: [
       {
         type: "text" as const,
-        text: `No Studio OS projects found. Create a project at ${homeUrl} first.`,
+        text: message,
       },
     ],
     structuredContent: {
@@ -565,7 +587,8 @@ export function buildEmptyProjectsOpenCanvasResult(apiBase: string) {
         selectedItemIds: [],
       },
       items: [],
-      projects: [],
+      projects,
+      canCreateProject,
       activeBrainstorm: null,
       pendingDirections: [],
       agentDirections: [],
@@ -752,6 +775,8 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
         directionId: z.string().optional(),
       },
       _meta: {
+        "openai/widgetAccessible": true,
+        "openai/visibility": "private",
         ui: {
           visibility: ["app"],
         },
@@ -809,6 +834,8 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
         actorLabel: z.string().max(120).optional(),
       },
       _meta: {
+        "openai/widgetAccessible": true,
+        "openai/visibility": "private",
         ui: {
           visibility: ["app"],
         },
@@ -878,6 +905,8 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
           .optional(),
       },
       _meta: {
+        "openai/widgetAccessible": true,
+        "openai/visibility": "private",
         ui: {
           visibility: ["app"],
         },

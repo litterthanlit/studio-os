@@ -6,12 +6,18 @@ Studio OS is a visual workspace for builders and coding agents. Bring in a scree
 
 ## Connecting a coding agent
 
-Claude Code, Codex, Cursor, Gemini CLI and Antigravity can use the hosted MCP server at `https://studio-os.io/api/mcp`. See the [Connect CLI](packages/connect/README.md) for setup or run `npm run mcp:server` for local stdio.
+Add `https://studio-os.io/api/mcp` as a remote MCP server in your agent app. Hosts that support remote MCP and browser OAuth can connect without a local installation. Check the return domain on the consent screen. Choose a single project to limit access, or **All my projects** if you want to create or switch projects.
+
+- **Browse.** Ask “Show my Studio OS projects” to open the gallery with `open_canvas({ mode: "gallery" })`. Hosts that support MCP Apps can display Studio OS inline. Otherwise, follow the returned browser link and sign in with the same account.
+- **Start fresh.** Choose **New project** in the gallery or ask “Create a Studio OS project called Onboarding.” The agent can call `create_project` with a name and a unique request ID. Retrying the same request with the same ID avoids creating a duplicate.
+- **Resume work.** Ask the agent to open a linked repository with `open_canvas` and your `repo` and optional `rootPath`. If no project matches, choose one before editing.
+
+For Claude Code, Codex, Cursor, Gemini CLI and Antigravity setup options, see the [Connect CLI](packages/connect/README.md). Local stdio is available through `npm run mcp:server`.
 
 ## Working on an existing app
 
 1. **Bring in context.** Connect a GitHub repository or upload a folder. Studio indexes routes, components and tokens. It can capture public deployed pages. For a signed-in or local state, paste a screenshot. The agent can inspect source from a linked GitHub repo with `get_repo_index` and `get_repo_file`.
-2. **Choose references.** Mark important inspiration as primary. Ask the agent to read `get_design_brief` and fetch the actual images with `get_references`. Use specific reference IDs when the board is crowded.
+2. **Choose references.** Mark important inspiration as primary. Ask the agent to read the brief in `get_workspace_context` and fetch the actual images with `get_references`. Use specific reference IDs when the board is crowded.
 3. **Compare options.** Ask the agent to call `present_visual_options`. Sketch over the alternatives and pick one in Brainstorm. Ask the agent to retrieve the decision with `get_directions` if its host doesn't relay the pick.
 4. **Implement and check.** Your coding agent changes your source files. It can read an artboard with `get_screen_design` and follow edits with `get_canvas_changes`. For an approved DesignNode artboard, supply a screenshot of the running implementation to `review_implementation` and check for drift, missing controls and stale approvals.
 

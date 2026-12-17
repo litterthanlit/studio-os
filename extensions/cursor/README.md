@@ -61,11 +61,15 @@ Until a marketplace listing exists (none planned), `~/.cursor/mcp.json` (any rep
 3. Or use **Settings → Agent connections** to list/revoke tokens and OAuth grants.
 4. Export `STUDIO_OS_API_TOKEN` with the token value, or paste it into `~/.cursor/mcp.json` / Plugins → Configure. The plugin repo never contains a real token.
 
+## Opening projects
+
+To create or switch projects, choose **All my projects** during OAuth sign-in. Ask the agent to show the project gallery (`open_canvas` with `mode: "gallery"`) or create a named project (`create_project`). If the host cannot display Studio OS inline, open the returned browser link.
+
 ## Core loop
 
 ```
-list_projects (if the connection is unbound)
-  → get_design_brief + get_references   # taste rules, tokens, reference images & roles
+list_projects (unbound) or create_project (explicit new project request)
+  → get_workspace_context + get_references   # taste rules, tokens, reference images & roles
   → open_canvas / get_canvas / get_selection # interactive MCP App or compact summary
   → present_visual_options              # brainstorm 2-4 visual options side-by-side + &direction= link
   → submit_design / patch_node / insert_node / delete_node / move_node

@@ -89,6 +89,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       projects: mappedProjects,
+      canCreateProject: Boolean(auth.actingUserId && !auth.boundProjectId && !auth.devBypass),
       matchedProjectId,
       matchedRepoKey,
     });

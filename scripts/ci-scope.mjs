@@ -12,7 +12,7 @@ const docs = files.every((path) => path.endsWith(".md") && (!path.includes("/") 
 const mode = full ? "full" : docs ? "docs" : "targeted";
 const convex = full || touches("convex/", "convex.json");
 const chromium = full || files.some((path) => /^(?:app\/(?!api\/))|\.(?:css|tsx)$/.test(path)) || touches(
-  "components/", "public/", "postcss.config.", "tailwind.config.", "scripts/render-",
+  "packages/mcp-app-canvas/", "lib/mcp-apps/", "scripts/cloud-gallery-proof", "components/", "public/", "postcss.config.", "tailwind.config.", "scripts/render-",
   "lib/canvas/", "lib/render/", "lib/export/", "lib/verify/", "lib/import/", "lib/fonts/",
   "lib/design/", "lib/repo/", "lib/agent/", "lib/taste-check/", "lib/embed/",
   "app/api/agent/", "app/api/canvas/", "app/api/render/", "app/api/export/", "app/api/integrations/", "app/api/mcp/",
@@ -33,6 +33,12 @@ if (mode === "targeted") {
   if (touches("lib/agent/", "app/api/agent/", "app/api/mcp/", "extensions/", "packages/connect/", "mcp-server/")) {
     add("proof:agent-references", "proof:agent-platform", "proof:studio-connect");
   }
+  if (touches("lib/agent/", "app/api/agent/projects/", "app/api/mcp/", "convex/projects.ts", "convex/schema.ts")) {
+    add("proof:agent-project-create", "proof:mcp-roundtrips");
+  }
+  if (touches("packages/mcp-app-canvas/", "lib/mcp-apps/", "lib/agent/mcp-", "scripts/build-mcp-app")) {
+    add("proof:mcp-apps-canvas");
+  }
   if (touches("lib/canvas/", "app/canvas-v1/hooks/useCanvasKeyboard.ts")) {
     add("proof:canvas-save-throttle", "proof:canvas-edit-safety", "proof:project-storage", "proof:canvas-provider");
   }
@@ -43,7 +49,7 @@ if (mode === "targeted") {
     add("proof:editor-input");
   }
   if (touches("lib/security/", "lib/oauth/", "app/api/auth/", "app/api/oauth/", "proxy.ts")) {
-    add("proof:auth-policy", "proof:api-oauth-security");
+    add("proof:auth-policy", "proof:api-oauth-security", "proof:oauth");
   }
   // Also exercise any proof edited directly. Only output registered script names.
   const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));

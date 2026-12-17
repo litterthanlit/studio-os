@@ -689,6 +689,42 @@ async function proof5OAuthScopeContentTypeAndDcrBrandSpoofing() {
     assert.equal(legitRes.status, 201, `DCR accepts legitimate brand ${JSON.stringify(legit)}`);
   }
 
+  // Hosted agents retain exact per-brand callback checks across all registered URIs.
+  const chatgpt = "https://chatgpt.com/connector_platform_oauth_redirect";
+  const cursor = "https://cursor.example.test/callback";
+  const codex = "https://codex.example.test/return";
+  const gemini = "https://agent.example.test/gemini";
+  const additional = "https://agent.example.test/chatgpt";
+  const registration = async (client_name: string, ...redirect_uris: string[]) => {
+    const response = await registerPost(new NextRequest(`${LOCAL_ORIGIN}/api/oauth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-vercel-forwarded-for": "192.0.2.10" },
+      body: JSON.stringify({ client_name, redirect_uris }),
+    }));
+    return response.status;
+  };
+  await withEnv({
+    STUDIO_OS_OAUTH_CURSOR_REDIRECT_URIS: cursor,
+    STUDIO_OS_OAUTH_CODEX_REDIRECT_URIS: `https://other.example.test/return ${codex}`,
+    STUDIO_OS_OAUTH_GEMINI_CLI_REDIRECT_URIS: gemini,
+    STUDIO_OS_OAUTH_CHATGPT_REDIRECT_URIS: `${additional} https://*.example.test/allowed`,
+  }, async () => {
+    assert.equal(await registration("Cursor Cloud", cursor, "http://localhost:9000/cb"), 201);
+    assert.equal(await registration("OpenAI Codex", codex), 201);
+    assert.equal(await registration("Gemini CLI", gemini), 201);
+    assert.equal(await registration("ChatGPT", chatgpt, additional), 201);
+    assert.equal(await registration("OpenAI", "https://platform.openai.com/apps-manage/oauth"), 201);
+    assert.equal(await registration("Independent MCP client", "https://tools.example.test/cb"), 201);
+    assert.equal(await registration("Cursor", codex), 400);
+    assert.equal(await registration("Codex", codex + "?extra=1"), 400);
+    assert.equal(await registration("ChatGPT", chatgpt + "/other"), 400);
+    assert.equal(await registration("ChatGPT", chatgpt, "https://unrelated.example.test/cb"), 400);
+    assert.equal(await registration("ChatGPT", "https://sub.example.test/allowed"), 400);
+    assert.equal(await registration("ChatGPT", "https://*.example.test/allowed"), 400);
+    assert.equal(await registration("Chat\u200bGPT", "https://chatgpt.com.example.test/callback"), 400);
+    assert.equal(await registration("Ｃｏｄｅｘ", cursor), 400);
+  });
+
   // OAuth authorize page marks exact ANTIGRAVITY_OAUTH_REDIRECT_URI as verified alongside known CIMD clients and loopback.
   const authorizePageSrc = readFileSync("app/oauth/authorize/page.tsx", "utf8");
   assert.match(authorizePageSrc, /request\.redirectUri === ANTIGRAVITY_OAUTH_REDIRECT_URI/);

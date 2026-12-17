@@ -15,6 +15,12 @@ export const runtime = "nodejs";
 const SUPPORTED_GRANT_TYPES = new Set(["authorization_code", "refresh_token"]);
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const ANTHROPIC_HOSTS = new Set(["claude.ai", "anthropic.com"]);
+// Exact ChatGPT connector and app review callbacks. DCR identifies public clients,
+// so accepting a callback never verifies the registering app or bypasses consent.
+const CHATGPT_CALLBACKS = new Set([
+  "https://chatgpt.com/connector_platform_oauth_redirect",
+  "https://platform.openai.com/apps-manage/oauth",
+]);
 const MAX_CLIENT_NAME_LENGTH = 80;
 
 function normalizeClientName(raw: string | undefined): {
@@ -53,8 +59,15 @@ function isAnthropicHttpsUri(uri: string): boolean {
   }
 }
 
+// Only called after isAllowedRedirectUri has rejected fragments and credentials.
+// Treat operator entries as complete URIs, never host suffixes or regexes.
+function isConfiguredCallback(uri: string, callbacks: string | undefined): boolean {
+  return uri.startsWith("https://") && !uri.includes("*") && !!callbacks?.split(/\s+/).includes(uri);
+}
+
 function isSpoofedClientBrand(clientName: string | undefined, redirectUris: readonly string[]): boolean {
   const normalized = (clientName ?? "")
+    .normalize("NFKC")
     .replace(/[\p{Cf}\u00AD]+/gu, "")
     .trim()
     .replace(/\s+/g, " ");
@@ -72,9 +85,19 @@ function isSpoofedClientBrand(clientName: string | undefined, redirectUris: read
     if (!allowed) return true;
   }
 
-  if (/\b(cursor|codex|gemini\s+cli)\b/i.test(normalized)) {
-    const allowed = redirectUris.every(isLoopbackUri);
-    if (!allowed) return true;
+  const codex = /\bcodex\b/i.test(normalized);
+  const chatgpt = /\bchat\s*gpt\b/i.test(normalized);
+  const openai = /\bopen\s*ai\b/i.test(normalized);
+  for (const uri of redirectUris) {
+    if (isLoopbackUri(uri)) continue;
+    if (/\bcursor\b/i.test(normalized) && !isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_CURSOR_REDIRECT_URIS)) return true;
+    if (/\bgemini\s+cli\b/i.test(normalized) && !isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_GEMINI_CLI_REDIRECT_URIS)) return true;
+    if (codex && !isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_CODEX_REDIRECT_URIS)) return true;
+    if (
+      (chatgpt || (openai && !codex)) &&
+      !CHATGPT_CALLBACKS.has(uri) &&
+      !isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_CHATGPT_REDIRECT_URIS)
+    ) return true;
   }
 
   return false;

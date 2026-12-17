@@ -70,3 +70,13 @@ test("canvas, storage, keyboard and dialog changes select their regression proof
   assert.equal(dialog.chromium, "true");
   assert.ok(dialog.checks.includes("proof:editor-input"));
 });
+
+test("cloud gallery and agent project creation keep their integration coverage", () => {
+  const ui = scope("packages/mcp-app-canvas/src/ProjectGallery.tsx");
+  assert.equal(ui.chromium, "true");
+  assert.ok(ui.checks.includes("proof:mcp-apps-canvas"));
+  const projects = scope("app/api/agent/projects/create/route.ts");
+  assert.ok(projects.checks.includes("proof:agent-project-create"));
+  assert.ok(projects.checks.includes("proof:mcp-roundtrips"));
+  assert.ok(scope("app/api/oauth/register/route.ts").checks.includes("proof:oauth"));
+});

@@ -213,6 +213,7 @@ async function main() {
   // 9. Wiring: every agent route authenticates before the guard and counts by subject
   const routes = [
     "projects",
+    "projects/create",
     "generate-screen",
     "request-design",
     "review-implementation",

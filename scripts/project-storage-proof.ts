@@ -473,6 +473,250 @@ async function checkNonAbortGhostCleanup() {
   assert.equal(getProjectById("ghost-repo"), null, "non-abort failure leaves no local ghost project");
 }
 
+async function checkPr183ReviewRegressions() {
+  const { getFunctionName } = await import("convex/server");
+  const { FakeConvex, installConvexAuthStub, seedOwner } = await import("./lib/fake-convex");
+  const { extractExistingRepoProject } = await import("../lib/repo/create-project-from-analysis");
+  installConvexAuthStub();
+  const projectsMod = await import("../convex/projects");
+  const ghReposMod = await import("../convex/githubRepos");
+
+  const makeAnalysis = (name: string, fullName: string, rootPath?: string) => ({
+    analyzerVersion: "test",
+    suggestedName: name,
+    suggestedBrief: "Test",
+    linkedRepo: {
+      source: "github" as const,
+      fullName,
+      repoKey: `github.com/${fullName.toLowerCase()}`,
+      ...(rootPath ? { rootPath } : {}),
+    },
+    framework: "nextjs" as const,
+    tailwindVersion: "4" as const,
+    uiLibraries: [],
+    fonts: [],
+    routes: [],
+    components: [],
+    extractedCssVars: { light: {}, dark: {} },
+    designTokens: {
+      colors: { primary: "#111111", secondary: "#222222", accent: "#4B57DB", background: "#ffffff", surface: "#f5f5f5", text: "#111111", muted: "#666666" },
+    },
+    variableStore: { activeModeId: "light", modes: [{ id: "light", name: "Light" }], variables: [] },
+    dtcg: {},
+    tasteProfile: {},
+    stats: { scannedFileCount: 1, cssVarCount: 0, routeCount: 0, componentCount: 0, hasDarkMode: false },
+  });
+
+  const makeSixScreens = () =>
+    Array.from({ length: 6 }, (_, i) => ({
+      id: `ref-capture-${i + 1}-s${i + 1}`,
+      kind: "reference" as const,
+      x: 852 + (i % 3) * 1600,
+      y: 146 + Math.floor(i / 3) * 1060,
+      width: 1440,
+      height: 900,
+      zIndex: i + 1,
+      locked: false,
+      title: i === 0 ? "/" : `/page-${i + 1}`,
+      imageUrl: `https://cdn.example.com/screen-${i + 1}.jpg`,
+      referenceKind: "current-screen" as const,
+    }));
+
+  const makeRealClient = (db: InstanceType<typeof FakeConvex>, ownerId: string, opts?: { failSaveCanvas?: boolean }) => {
+    // Real Convex serializes mutations via OCC; model that per-mutation lock while keeping
+    // outer async import steps (storeCurrent, capturedItems, loadCanvas) concurrent.
+    let mutationQueue: Promise<unknown> = Promise.resolve();
+    const runTx = <T,>(fn: () => Promise<T>): Promise<T> => {
+      const next = mutationQueue.then(fn, fn);
+      mutationQueue = next.then(() => undefined, () => undefined);
+      return next;
+    };
+    return {
+      mutation: async (ref: unknown, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref as never);
+        if (fnName === "users:storeCurrent") return ownerId;
+        if (fnName === "projects:upsertBySlug") return await runTx(() => db.run(projectsMod.upsertBySlug, args));
+        if (fnName === "projects:deleteProject") return await runTx(() => db.run(projectsMod.deleteProject, args));
+        if (fnName === "githubRepos:saveProjectRepoBootstrap") return await runTx(() => db.run(ghReposMod.saveProjectRepoBootstrap, args));
+        if (fnName === "projects:saveCanvas") {
+          if (opts?.failSaveCanvas) throw new Error("CLOUD_SAVE_FAILED");
+          return await runTx(() => db.run(projectsMod.saveCanvas, args));
+        }
+        throw new Error(`Unexpected mutation: ${fnName}`);
+      },
+      query: async (ref: unknown, args: Record<string, unknown>) => {
+        const fnName = getFunctionName(ref as never);
+        if (fnName === "projects:loadCanvas") return await db.run(projectsMod.loadCanvas, args);
+        if (fnName === "projects:getBySlug") return await db.run(projectsMod.getBySlug, args);
+        if (fnName === "projects:findByLinkedRepo") return await db.run(projectsMod.findByLinkedRepo, args);
+        throw new Error(`Unexpected query: ${fnName}`);
+      },
+    };
+  };
+
+  // 1. Critical: stale localStorage canvas under a reused slug must NEVER skip uploading all 6 screenshots.
+  {
+    values.clear();
+    session.clear();
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "stale-cache-owner");
+    db.as(owner.userId);
+    const staleCanvas = createEmptyCanvas();
+    staleCanvas.items = [{ id: "stale-orphan", kind: "frame", name: "Stale", x: 0, y: 0, width: 100, height: 100, zIndex: 1, locked: false, style: {}, children: [] }];
+    saveUnifiedCanvas("stale-app", staleCanvas, { touchSyncMeta: false });
+    assert.ok(loadSavedUnifiedCanvas("stale-app"), "precondition: stale browser cache exists for slug");
+
+    let uploadCalls = 0;
+    const { projectId } = await createProjectFromAnalysis(makeAnalysis("Stale App", "acme/stale-app") as never, {
+      convex: makeRealClient(db, owner.userId) as never,
+      failIfRepoExists: true,
+      capturedItems: async () => {
+        uploadCalls += 1;
+        return { references: makeSixScreens(), artboards: [] };
+      },
+    });
+    assert.equal(uploadCalls, 1, "stale browser cache must not skip capturedItems upload");
+    const list = (await db.run<Array<{ _id: string; slug: string; preview?: { screenCount: number; coverImageUrl?: string } }>>(projectsMod.listMine, {}))
+      .filter((p) => p._id !== owner.projectId);
+    assert.equal(list.length, 1);
+    assert.equal(list[0]?.slug, projectId);
+    assert.equal(list[0]?.preview?.screenCount, 6, "all 6 uploaded screens reach Convex and populate preview");
+    assert.equal(list[0]?.preview?.coverImageUrl, "https://cdn.example.com/screen-1.jpg");
+    assert.equal(
+      loadSavedUnifiedCanvas(projectId)?.items.some((i) => i.id === "stale-orphan"),
+      false,
+      "stale orphan item is purged from local cache",
+    );
+  }
+
+  // 2. Critical: a failed cloud canvas save must fail the import and delete the half-created project.
+  {
+    values.clear();
+    session.clear();
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "cloud-save-fail-owner");
+    db.as(owner.userId);
+
+    await assert.rejects(
+      () =>
+        createProjectFromAnalysis(makeAnalysis("Broken Save", "acme/broken-save") as never, {
+          convex: makeRealClient(db, owner.userId, { failSaveCanvas: true }) as never,
+          failIfRepoExists: true,
+          capturedItems: async () => ({ references: makeSixScreens(), artboards: [] }),
+        }),
+      /CLOUD_SAVE_FAILED/,
+      "failed cloud canvas save rejects instead of reporting success",
+    );
+    const list = (await db.run<Array<{ _id: string; slug: string }>>(projectsMod.listMine, {}))
+      .filter((p) => p._id !== owner.projectId);
+    assert.equal(list.length, 0, "failed cloud canvas save cleans up half-created Convex project");
+    assert.equal(getProjectById("broken-save"), null, "failed cloud canvas save cleans up local project");
+  }
+
+  // 3. High: two simultaneous imports of the same repo + rootPath cannot both create projects.
+  {
+    values.clear();
+    session.clear();
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "race-owner");
+    db.as(owner.userId);
+    const client = makeRealClient(db, owner.userId);
+    const analysis = makeAnalysis("Hypher Web", "acme/hypher", "hypher-web");
+
+    const results = await Promise.allSettled([
+      createProjectFromAnalysis(analysis as never, {
+        convex: client as never,
+        failIfRepoExists: true,
+        capturedItems: async () => ({ references: makeSixScreens(), artboards: [] }),
+      }),
+      createProjectFromAnalysis(analysis as never, {
+        convex: client as never,
+        failIfRepoExists: true,
+        capturedItems: async () => ({ references: makeSixScreens(), artboards: [] }),
+      }),
+    ]);
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+    assert.equal(fulfilled.length, 1, "exactly one simultaneous import succeeds");
+    assert.equal(rejected.length, 1, "concurrent duplicate import is rejected atomically");
+    const conflict = extractExistingRepoProject(rejected[0]!.reason);
+    assert.ok(conflict && conflict.slug === "hypher-web", "conflict surfaces the winning project slug");
+    const list = (await db.run<Array<{ _id: string; slug: string }>>(projectsMod.listMine, {}))
+      .filter((p) => p._id !== owner.projectId);
+    assert.equal(list.length, 1, "only one project exists after simultaneous imports");
+
+    // Different monorepo subfolder succeeds cleanly, and explicit allowDuplicate (failIfRepoExists: false) works.
+    await createProjectFromAnalysis(makeAnalysis("Hypher Chrome", "acme/hypher", "extensions/chrome") as never, {
+      convex: client as never,
+      failIfRepoExists: true,
+    });
+    await createProjectFromAnalysis(analysis as never, {
+      convex: client as never,
+      failIfRepoExists: false,
+    });
+    const listAfter = (await db.run<Array<{ _id: string; slug: string }>>(projectsMod.listMine, {}))
+      .filter((p) => p._id !== owner.projectId);
+    assert.equal(listAfter.length, 3, "distinct monorepo rootPath and explicit new-copy imports are still allowed");
+  }
+
+  // 4. High: re-syncing a legacy 6-screen project before visiting Home must preserve all 6 screens in preview.
+  {
+    values.clear();
+    session.clear();
+    const db = new FakeConvex();
+    const owner = seedOwner(db, "legacy-resync-owner");
+    db.as(owner.userId);
+
+    const legacyProjectId = await db.run<string>(projectsMod.upsertBySlug, {
+      slug: "legacy-six",
+      name: "Legacy Six",
+      linkedRepo: { source: "github", fullName: "acme/legacy-six", repoKey: "github.com/acme/legacy-six" },
+      linkedRepoKey: "github.com/acme/legacy-six",
+    });
+    // Seed a legacy 6-screen canvasDocuments row while project.preview is still undefined (user never visited /home).
+    const sixCanvas = { ...createEmptyCanvas(), items: makeSixScreens() };
+    db.insertRaw("canvasDocuments", {
+      ownerId: owner.userId,
+      projectId: legacyProjectId,
+      schemaVersion: 4,
+      documentVersion: 1,
+      revision: 1,
+      state: encodeStoredCanvasState(sixCanvas),
+      status: "active",
+      lastSavedAt: db.now(),
+      createdAt: db.now(),
+      updatedAt: db.now(),
+    });
+
+    // Re-sync runs saveProjectRepoBootstrap before Home ever runs ensureProjectPreview.
+    const analysis = makeAnalysis("Legacy Six", "acme/legacy-six");
+    await db.run(ghReposMod.saveProjectRepoBootstrap, {
+      projectId: legacyProjectId,
+      linkedRepo: analysis.linkedRepo,
+      analysis: {
+        analyzerVersion: analysis.analyzerVersion,
+        framework: analysis.framework,
+        tailwindVersion: analysis.tailwindVersion,
+        fonts: analysis.fonts,
+        routes: analysis.routes,
+        components: analysis.components,
+        extractedCssVars: analysis.extractedCssVars,
+        designTokens: analysis.designTokens,
+        variableStore: analysis.variableStore,
+        dtcg: JSON.stringify(analysis.dtcg),
+        tasteProfile: analysis.tasteProfile,
+        summary: { stats: analysis.stats },
+      },
+    });
+
+    const list = await db.run<Array<{ _id: string; preview?: { screenCount: number; coverImageUrl?: string; palette?: string[] } }>>(projectsMod.listMine, {});
+    const after = list.find((p) => p._id === legacyProjectId);
+    assert.equal(after?.preview?.screenCount, 6, "Re-syncing before visiting Home preserves all 6 screens in preview");
+    assert.equal(after?.preview?.coverImageUrl, "https://cdn.example.com/screen-1.jpg", "Re-sync derives coverImageUrl from existing canvas");
+    assert.ok(after?.preview?.palette?.includes("#4B57DB"), "Re-sync also attaches repo palette");
+  }
+}
+
 // The proof runs in a dedicated Node process. Use a disposable browser store.
 Object.defineProperties(globalThis, {
   window: { value: {
@@ -491,6 +735,8 @@ checkLegacyPairAndDeletion();
 checkDemoIsolation();
 checkQuotaEvictionAndCloudFallback();
 checkProjectPreviewSummaryAndMerge();
-void checkNonAbortGhostCleanup().then(() => {
-  console.log("proof:project-storage passed");
-});
+void checkNonAbortGhostCleanup()
+  .then(() => checkPr183ReviewRegressions())
+  .then(() => {
+    console.log("proof:project-storage passed");
+  });

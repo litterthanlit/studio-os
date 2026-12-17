@@ -15,7 +15,10 @@ import { listTasteLayers, upsertTasteLayer, upsertTokenSet } from "./designMemor
 import { isRepoSeedLayer } from "../lib/design-memory/types";
 import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
-import { sanitizePreviewPalette } from "../lib/canvas/canvas-preview-summary";
+import {
+  buildProjectPreviewSummary,
+  sanitizePreviewPalette,
+} from "../lib/canvas/canvas-preview-summary";
 
 const MAX_SNAPSHOT_PAYLOAD_BYTES = 256 * 1024;
 
@@ -468,6 +471,11 @@ export const saveProjectRepoBootstrap = mutation({
       analyzerVersion: args.linkedRepo.analyzerVersion ?? args.analysis.analyzerVersion,
     };
 
+    const existingCanvas = await ctx.db
+      .query("canvasDocuments")
+      .withIndex("by_project", (q) => q.eq("projectId", project._id))
+      .unique();
+
     const repoColors = args.analysis.designTokens?.colors;
     const palette = sanitizePreviewPalette(
       repoColors
@@ -480,13 +488,15 @@ export const saveProjectRepoBootstrap = mutation({
           ...(palette ? { palette } : {}),
           updatedAt: time,
         }
-      : {
-          screenCount: 0,
-          frameCount: 0,
-          refCount: 0,
-          ...(palette ? { palette } : {}),
-          updatedAt: time,
-        };
+      : existingCanvas
+        ? buildProjectPreviewSummary(existingCanvas.state, { palette, now: time })
+        : {
+            screenCount: 0,
+            frameCount: 0,
+            refCount: 0,
+            ...(palette ? { palette } : {}),
+            updatedAt: time,
+          };
 
     await ctx.db.patch(project._id, {
       linkedRepo,
@@ -539,11 +549,6 @@ export const saveProjectRepoBootstrap = mutation({
         updatedAt: time,
       });
     }
-
-    const existingCanvas = await ctx.db
-      .query("canvasDocuments")
-      .withIndex("by_project", (q) => q.eq("projectId", project._id))
-      .unique();
 
     if (!existingCanvas) {
       const starterState = {

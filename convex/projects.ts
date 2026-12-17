@@ -273,12 +273,41 @@ export const upsertBySlug = mutation({
     linkedRepo: v.optional(linkedRepoValidator),
     linkedRepoKey: v.optional(v.string()),
     failIfExists: v.optional(v.boolean()),
+    failIfRepoExists: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const user = await requireUser(ctx);
     const scopedProjectId = await getSessionProjectScope(ctx);
     const slug = normalizeSlug(args.slug);
     const time = now();
+    const rawRepoKey = args.linkedRepoKey ?? args.linkedRepo?.repoKey;
+    const repoKey = rawRepoKey ? (normalizeRepoKey(rawRepoKey) ?? rawRepoKey) : undefined;
+
+    // Atomic concurrent-import guard: Convex serializes mutations reading the same
+    // by_owner_repo_key index range, so two simultaneous imports of the same repo + rootPath
+    // cannot both insert a new project.
+    if (args.failIfRepoExists && repoKey && !scopedProjectId) {
+      const targetRoot = (args.linkedRepo?.rootPath ?? "").trim();
+      const repoMatches = await ctx.db
+        .query("projects")
+        .withIndex("by_owner_repo_key", (q) =>
+          q.eq("ownerId", user._id).eq("linkedRepoKey", repoKey),
+        )
+        .filter((q) => q.neq(q.field("status"), "deleted"))
+        .collect();
+      const sameTarget = repoMatches.find(
+        (p) => (p.linkedRepo?.rootPath ?? "").trim() === targetRoot,
+      );
+      if (sameTarget) {
+        throw new ConvexError({
+          code: "PROJECT_REPO_EXISTS",
+          projectId: sameTarget._id,
+          slug: sameTarget.slug,
+          name: sameTarget.name,
+        });
+      }
+    }
+
     const existing = await ctx.db
       .query("projects")
       .withIndex("by_owner_slug", (q: any) => q.eq("ownerId", user._id).eq("slug", slug))
@@ -288,8 +317,6 @@ export const upsertBySlug = mutation({
     if (scopedProjectId && (!existing || existing._id !== scopedProjectId)) {
       throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
     }
-
-    const repoKey = args.linkedRepoKey ?? args.linkedRepo?.repoKey;
 
     if (existing) {
       if (args.failIfExists) {

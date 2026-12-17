@@ -19,6 +19,8 @@ import {
   ExistingRepoView,
   collectConnectedRepoKeys,
   createBlankProjectWithUniqueSlug,
+  mapConflictToListItem,
+  mapRemoteRepoMatches,
   matchProjectsByRepoKey,
 } from "@/components/new-project/ExistingRepoView";
 import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
@@ -157,7 +159,7 @@ function NewProjectModalInner({
   const { projects, loading: projectsLoading } = useStudioProjects(true);
   const [repeated, setRepeated] = React.useState<RepoPickTarget | null>(null);
   const [existingMatches, setExistingMatches] = React.useState<StudioProjectListItem[]>([]);
-  const [checkingExisting, setCheckingExisting] = React.useState(false);
+  const pickingRef = React.useRef(false);
   const [dismissedHint, setDismissedHint] = React.useState(false);
 
   const connectedRepoKeys = React.useMemo(() => collectConnectedRepoKeys(projects), [projects]);
@@ -181,6 +183,11 @@ function NewProjectModalInner({
       if (!convexReady) onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
       router.push(`/canvas?project=${encodeURIComponent(projectId)}&welcome=1`);
+    },
+    onRepoAlreadyExists: (existing, target) => {
+      setRepeated(target.kind === "folder" ? null : target);
+      setExistingMatches([mapConflictToListItem(existing)]);
+      setView("existing");
     },
   });
   // The setup view's phases (Which app?, progress, error) each move focus to the heading.
@@ -223,6 +230,7 @@ function NewProjectModalInner({
     folderReadGenRef.current += 1;
     setReadingFolder(false);
     setConnectOpen(false);
+    pickingRef.current = false;
   }
 
   function close() {
@@ -238,49 +246,42 @@ function NewProjectModalInner({
     setView("pick");
   }
 
-  function startSetup(target: Parameters<typeof setup.start>[0]) {
+  function startSetup(target: Parameters<typeof setup.start>[0], opts?: { allowDuplicateRepo?: boolean }) {
     cancelSetup();
     setView("setup");
-    void setup.start(target);
+    void setup.start(target, undefined, opts);
   }
 
   async function handlePickRepo(pick: RepoPickTarget) {
-    if (checkingExisting) return;
-    const fullName = pick.kind === "installed" ? pick.repo.fullName : pick.fullName;
-    const repoKey = normalizeRepoKey(fullName);
-    let matches = matchProjectsByRepoKey(projects, repoKey);
+    if (pickingRef.current) return;
+    pickingRef.current = true;
+    try {
+      const fullName = pick.kind === "installed" ? pick.repo.fullName : pick.fullName;
+      const repoKey = normalizeRepoKey(fullName);
+      let matches = matchProjectsByRepoKey(projects, repoKey);
 
-    // Avoid a loading race: if listMine hasn't hydrated yet, check Convex directly by index.
-    if (matches.length === 0 && projectsLoading && repoKey && convexReady && currentUser) {
-      setCheckingExisting(true);
-      try {
-        const remoteMatches = await convex.query(api.projects.findByLinkedRepo, { repoKey });
-        if (Array.isArray(remoteMatches) && remoteMatches.length > 0) {
-          matches = remoteMatches.map((project) => ({
-            id: project.slug,
-            name: project.name,
-            color: project.color || "#4B57DB",
-            createdAt: new Date(project.createdAt ?? project.updatedAt ?? Date.now()).toISOString(),
-            convexProjectId: project._id,
-            source: "convex" as const,
-            linkedRepo: project.linkedRepo,
-            linkedRepoKey: project.linkedRepoKey,
-          }));
+      // Avoid a loading race: if listMine hasn't hydrated yet, check Convex directly by index.
+      if (matches.length === 0 && projectsLoading && repoKey && convexReady && currentUser) {
+        try {
+          const remoteMatches = await convex.query(api.projects.findByLinkedRepo, { repoKey });
+          if (Array.isArray(remoteMatches) && remoteMatches.length > 0) {
+            matches = mapRemoteRepoMatches(remoteMatches);
+          }
+        } catch {
+          // Proceed with setup; server-side failIfRepoExists still prevents concurrent duplicates.
         }
-      } catch {
-        // Proceed with setup if the lookup query is unavailable.
-      } finally {
-        setCheckingExisting(false);
       }
-    }
 
-    if (matches.length === 0) {
-      startSetup(pick);
-      return;
+      if (matches.length === 0) {
+        startSetup(pick);
+        return;
+      }
+      setRepeated(pick);
+      setExistingMatches(matches);
+      setView("existing");
+    } finally {
+      pickingRef.current = false;
     }
-    setRepeated(pick);
-    setExistingMatches(matches);
-    setView("existing");
   }
 
   async function handleFolderFilesChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -475,7 +476,7 @@ function NewProjectModalInner({
                 router.push(`/canvas?project=${encodeURIComponent(projectId)}`);
               }}
               onImportNew={() => {
-                if (repeated) startSetup(repeated);
+                if (repeated) startSetup(repeated, { allowDuplicateRepo: true });
               }}
               onBack={backToRepos}
             />

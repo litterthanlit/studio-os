@@ -31,6 +31,45 @@ export function matchProjectsByRepoKey(
   return projects.filter((project) => projectNormalizedRepoKey(project) === repoKey);
 }
 
+export function mapRemoteRepoMatches(
+  remote: Array<{
+    _id: string;
+    slug: string;
+    name: string;
+    color?: string;
+    createdAt?: number;
+    updatedAt?: number;
+    linkedRepo?: StudioProjectListItem["linkedRepo"];
+    linkedRepoKey?: string;
+  }>,
+): StudioProjectListItem[] {
+  return remote.map((project) => ({
+    id: project.slug,
+    name: project.name,
+    color: project.color || "#4B57DB",
+    createdAt: new Date(project.createdAt ?? project.updatedAt ?? Date.now()).toISOString(),
+    convexProjectId: project._id,
+    source: "convex" as const,
+    linkedRepo: project.linkedRepo,
+    linkedRepoKey: project.linkedRepoKey,
+  }));
+}
+
+export function mapConflictToListItem(existing: {
+  projectId: string;
+  slug: string;
+  name?: string;
+}): StudioProjectListItem {
+  return {
+    id: existing.slug,
+    name: existing.name || existing.slug,
+    color: "#4B57DB",
+    createdAt: new Date().toISOString(),
+    convexProjectId: existing.projectId,
+    source: "convex",
+  };
+}
+
 export async function createBlankProjectWithUniqueSlug(opts: {
   baseSlug: string;
   takenSlugs: Set<string>;

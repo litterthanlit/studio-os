@@ -674,6 +674,57 @@ async function proveCapturePages() {
     return;
   }
   await proveCaptureInBrowser();
+  await proveCaptureReadiness();
+}
+
+async function proveCaptureReadiness() {
+  // Like Studio OS, paint an SVG splash over an already populated but transparent
+  // app. No requests are in flight when the app fades in after network idle.
+  const splash = `<div id="splash" style="position:fixed;inset:0;z-index:10;background:#0f1729">
+    <svg width="127" height="83"><rect width="120" height="12" fill="blue"/></svg></div>`;
+  const routes: Record<string, string> = {
+    "/": `${splash}
+      <main style="opacity:0;transition:opacity 250ms linear;height:100vh;background:#00cc00">
+        <h1 style="margin:0">Imported dashboard</h1>
+        <div style="opacity:0">Intentionally hidden</div>
+      </main>
+      <script>setTimeout(() => {
+        document.querySelector("main").style.opacity = "1";
+        document.querySelector("#splash").remove();
+      }, 1100)</script>`,
+    "/stuck": `${splash}<main style="opacity:0">Never revealed</main>`,
+    "/blank": '<div id="app"></div>',
+    "/fixed": '<main style="position:fixed;inset:0">Fixed dashboard</main><div style="opacity:0">Hidden</div>',
+    "/gated": '<script>setTimeout(() => location.replace("/login"), 950)</script>',
+    "/login": '<h1>Sign in</h1>',
+  };
+  const pages = await capturePages({
+    baseUrl: "https://site.invalid",
+    paths: ["/", "/stuck", "/blank", "/fixed", "/gated"],
+    lookup: async () => ["93.184.216.34"],
+    transport: async (url) => new Response(
+      `<!doctype html><body style="margin:0">${routes[new URL(url).pathname] ?? ""}</body>`,
+      { headers: { "content-type": "text/html" } },
+    ),
+  });
+  const [home, stuck, blank, fixed, gated] = pages;
+  assert.ok(home?.ok && home.tree, "an app revealed after network idle is editable");
+  const pixel = await sharp(Buffer.from(home.jpegBase64, "base64"))
+    .extract({ left: 720, top: 450, width: 1, height: 1 }).raw().toBuffer();
+  assert.ok(pixel[0]! < 15 && pixel[1]! > 190 && pixel[2]! < 15, "the JPEG shows the fully revealed dashboard");
+  assert.deepEqual(stuck, { path: "/stuck", ok: false, reason: "timeout" });
+  assert.deepEqual(blank, { path: "/blank", ok: false, reason: "timeout" });
+  assert.ok(fixed?.ok && !fixed.tree, "keep the screenshot when only hidden content survives conversion");
+  assert.deepEqual(gated, { path: "/gated", ok: false, reason: "login_wall" });
+
+  const { artboards } = buildCaptureArtboards(pages, []);
+  assert.equal(artboards.length, 1, "no blank artboards");
+  const tree = getNodeTree(artboards[0]!)!;
+  const main = findNode(tree, (n) => n.name === "main");
+  assert.ok(main && (main.style.opacity ?? 1) === 1, "the entire app is visible in the editable tree");
+  assert.ok(findNode(main, (n) => n.content?.text === "Imported dashboard"));
+  assert.ok(findNode(main, (n) => n.style.opacity === 0), "unrelated hidden content stays hidden");
+  console.log("capture readiness: delayed fade, stuck splash, empty app, screenshot fallback and delayed login passed");
 }
 
 // A real Chromium capture of a site served by a stubbed fetch: the browser has no network of its
@@ -826,6 +877,10 @@ async function proveSetupProgress() {
   const withSite = applyPreviewUrl(analyzed, "https://acme.vercel.app");
   assert.equal(withSite.steps.capture.status, "active");
   assert.equal(withSite.previewUrl, "https://acme.vercel.app");
+  const noStaticPages = applyAnalysis(initialSetupState(), { ...fixtureAnalysis, routes: [] });
+  assert.deepEqual(applyPreviewUrl(noStaticPages, null).pages, []);
+  assert.deepEqual(applyPreviewUrl(noStaticPages, "https://acme.vercel.app/app").pages,
+    [{ path: "/", status: "pending" }], "a deployed app with an unknown router still gets a homepage capture");
 
   // Captured pages carry their thumbnail; a page the response left out (the 25 s cap) is skipped.
   const captured = applyCapture(withSite, [{ path: "/", ok: true, jpegBase64: "AAAA", width: 1440, height: 900 }], 2);
@@ -1695,6 +1750,8 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
   let captureGate: Promise<void> = Promise.resolve();
   let previewUrl: string | null = null;
   let captureCalls = 0;
+  let capturePaths: string[] = [];
+  let captureResults: CapturedPage[] = [];
   const nextAnalysis = { ...fixtureAnalysis, variableStore: fx.next, linkedRepo: { ...fixtureAnalysis.linkedRepo, lastSyncedRef: "def5678" } };
   let simulateLegacyMonorepoPrompt = false;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1712,9 +1769,10 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
     }
     if (url === "/api/projects/capture-pages") {
       captureCalls += 1;
+      capturePaths = JSON.parse(String(init?.body)).paths;
       await captureGate;
       if (init?.signal?.aborted) throw aborted();
-      return new Response(JSON.stringify({ pages: [] }), { status: 200 });
+      return new Response(JSON.stringify({ pages: captureResults }), { status: 200 });
     }
     return new Response("{}", { status: 404 });
   }) as typeof fetch;
@@ -1789,8 +1847,17 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
     release();
     assert.equal(await duringCapture, "aborted");
     assert.equal(JSON.stringify(loadSavedUnifiedCanvas(projectId)), before, "aborted during capture: nothing is saved");
-    previewUrl = null;
     captureGate = Promise.resolve();
+
+    const warnings: string[] = [];
+    nextAnalysis.routes = [];
+    captureResults = [{ path: "/", ok: false, reason: "login_wall" }];
+    await resyncProject(project, { convex: null, onWarnings: (messages) => warnings.push(...messages) });
+    assert.deepEqual(capturePaths, ["/"], "re-sync tries the same homepage as import");
+    assert.match(warnings.join(" "), /sign-in/, "a successful repo sync reports that the screen was gated");
+    assert.deepEqual(loadSavedUnifiedCanvas(projectId)!.items, JSON.parse(before).items, "gated pages keep the existing canvas");
+    nextAnalysis.routes = fixtureAnalysis.routes;
+    previewUrl = null;
 
     // Signed in, from Settings, in a browser with no local copy of the project: the Convex document
     // carries the token baseline, so the repo's new values arrive; the replaced revision is

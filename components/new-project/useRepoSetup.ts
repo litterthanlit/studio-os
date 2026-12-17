@@ -111,13 +111,11 @@ export function useRepoSetup({
       setState(s);
       setStepStartedAt(Date.now());
       let captured: CapturedPage[] = [];
-      if (result.previewUrl && s.pages.length > 0) {
+      if (result.previewUrl) {
         const pages = await requestCapture(result.previewUrl, s.pages.map((p) => p.path), signal);
         if (signal.aborted) return;
         captured = pages ?? [];
         s = pages ? applyCapture(s, pages, s.pages.length) : skipCapture(s);
-      } else if (result.previewUrl) {
-        s = applyCapture(s, [], 0);
       }
       setState(applyCreating(s));
       // A still-loading user (undefined) proceeds; the mutation itself rejects an unauthenticated caller.

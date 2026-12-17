@@ -16,6 +16,8 @@ export type CaptureMode = "image" | "image+design";
 const VIEWPORT = { width: 1440, height: 900 } as const;
 /** One page: the load event and network idle together, at most. */
 const NAVIGATION_TIMEOUT_MS = 8_000;
+/** Extra grace for hydration or a splash screen, still inside the page and run deadlines. */
+const CONTENT_TIMEOUT_MS = 3_000;
 /** One page from opening the tab to the JPEG, so a page whose scripts hang the tab cannot hold the run. */
 const PAGE_DEADLINE_MS = 15_000;
 /** Browser launch and all pages: inside the route's 60 s. Callers may ask for less. */
@@ -170,6 +172,60 @@ function isTimeoutError(error: unknown): boolean {
 }
 
 /**
+ * Runs in Chromium. Network idle can precede hydration, and innerText includes content
+ * under opacity:0. Inspect the visible viewport, limiting the search to the foreground
+ * when a full-screen overlay covers the app. A logo or spinner alone isn't a page.
+ */
+function hasVisiblePageContent(): boolean {
+  const body = document.body;
+  if (!body) return false;
+  let root: Element = body;
+  for (let el = document.elementFromPoint(innerWidth / 2, innerHeight / 2); el && el !== body; el = el.parentElement) {
+    const style = getComputedStyle(el);
+    if (style.position !== "fixed" && style.position !== "absolute") continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width >= innerWidth * 0.9 && rect.height >= innerHeight * 0.9 && Number(style.opacity) > 0) {
+      root = el;
+      break;
+    }
+  }
+
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  let node: Node | null = root;
+  for (let i = 0; node && i < 6000; i++, node = walker.nextNode()) {
+    const text = node.nodeType === Node.TEXT_NODE ? node.textContent?.trim() : null;
+    if (node.nodeType === Node.TEXT_NODE && (!text || /^loading[.\s…]*$/i.test(text))) continue;
+    const el = node instanceof Element ? node : node.parentElement;
+    if (!el || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2 || rect.bottom <= 0 || rect.top >= innerHeight ||
+        rect.right <= 0 || rect.left >= innerWidth) continue;
+    if (text || el.matches("input,textarea,select,button")) return true;
+    const coverage = (rect.width * rect.height) / (innerWidth * innerHeight);
+    if (coverage < 0.05) continue;
+    const style = getComputedStyle(el);
+    // checkVisibility becomes true on the first frame of a fade. Don't freeze a
+    // viewport-sized app in a partially transparent state, or wait on looping effects.
+    if (coverage >= 0.5 && style.opacity !== "1" && el.getAnimations().some((animation) =>
+      animation.playState === "running" && animation.effect?.getTiming().iterations !== Infinity
+    )) return false;
+    if (el.matches("canvas,video,svg,iframe") || (el instanceof HTMLImageElement && el.naturalWidth)) return true;
+    if (style.backgroundImage !== "none") return true;
+    // CSS-only artwork can be a painted block. The body's or a splash's fill alone isn't enough.
+    if (root === body && el !== body && !el.hasChildNodes() &&
+        !["rgba(0, 0, 0, 0)", "rgb(255, 255, 255)"].includes(style.backgroundColor)) return true;
+  }
+  return false;
+}
+
+/** A screenshot can be valid even when conversion drops all the visible content (e.g. fixed UI). */
+function hasVisibleDesignContent(node: DesignNode): boolean {
+  if (node.hidden?.desktop || node.style.opacity === 0) return false;
+  if (node.type !== "frame" || node.style.coverImage || node.style.gradient) return true;
+  return node.children?.some(hasVisibleDesignContent) ?? false;
+}
+
+/**
  * Checks whether the page shows a visible password field and, if so, measures how much visible
  * non-form text surrounds it so content-rich marketing pages with inline signup forms are not
  * mistaken for bare login walls. Runs in the page.
@@ -237,6 +293,12 @@ async function capturePage(
     // Network idle within what is left of the 8 s; a page that never goes quiet is captured as it is.
     const left = NAVIGATION_TIMEOUT_MS - (Date.now() - started);
     if (left > 0) await page.waitForNetworkIdle({ idleTime: 500, timeout: left }).catch(() => undefined);
+    // Wait before BOTH the JPEG and the computed styles. Never unhide a page's private
+    // or intentionally hidden layers to compensate for an early capture.
+    const ready = status < 400 && await page.waitForFunction(hasVisiblePageContent, {
+      polling: 100,
+      timeout: CONTENT_TIMEOUT_MS,
+    }).then(() => true, () => false);
     // Checked after the wait: a script may have sent the page to a login screen.
     const title = await page.title().catch(() => "");
     const domCheck = await page
@@ -264,6 +326,7 @@ async function capturePage(
       return { path, ok: false, reason: "login_wall" };
     }
     if (status >= 400) return { path, ok: false, reason: "http_error" };
+    if (!ready) return { path, ok: false, reason: "timeout" };
     let quality = JPEG_QUALITY;
     let jpegBase64 = "";
     for (;;) {
@@ -285,7 +348,7 @@ async function capturePage(
             return capturePageAsDesign(p);
           });
         const designed = await runExtract(page);
-        if (designed.ok) {
+        if (designed.ok && hasVisibleDesignContent(designed.tree)) {
           const treeChars = JSON.stringify(designed.tree).length;
           if (jpegBase64.length + treeChars <= options.remainingBudget()) {
             return { ...baseResult, tree: designed.tree, losses: designed.losses.length };

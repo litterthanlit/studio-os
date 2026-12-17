@@ -106,9 +106,13 @@ export function applyAnalysis(state: SetupState, analysis: RepoAnalysisResult): 
   };
 }
 
-/** No deployed site: nothing to capture, and the row says so. */
+/** A public deployment can serve a homepage even when the repo uses an unrecognized router. */
 export function applyPreviewUrl(state: SetupState, previewUrl: string | null): SetupState {
-  if (previewUrl) return { ...state, previewUrl };
+  if (previewUrl) return {
+    ...state,
+    previewUrl,
+    pages: state.pages.length ? state.pages : [{ path: "/", status: "pending" }],
+  };
   return {
     ...state,
     previewUrl: null,

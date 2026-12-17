@@ -71,7 +71,7 @@ export function buildWelcome(
   const [firstRoute, secondRoute] = pickWelcomeRoutes(snapshot.routes);
 
   return {
-    text: `${shortName} is ready. I read ${plural(snapshot.components, "component", "components")}, ${plural(snapshot.tokens, "token", "tokens")} and ${plural(snapshot.pages, "page", "pages")}, and laid your pages out as artboards. Anything I design uses your components and tokens.\n\nWhat do you want to work on?`,
+    text: `${shortName} is ready. I read ${plural(snapshot.components, "component", "components")}, ${plural(snapshot.tokens, "token", "tokens")} and ${plural(snapshot.pages, "page", "pages")}. Anything I design uses your components and tokens.\n\nWhat do you want to work on?`,
     asks: [
       `Redesign ${firstRoute}`,
       `Do a dark-mode pass on ${secondRoute}`,

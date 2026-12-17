@@ -297,7 +297,7 @@ export type ResyncOptions = {
    * return the state it applied.
    */
   applyCanvas?: (merge: (canvas: UnifiedCanvasState) => UnifiedCanvasState) => UnifiedCanvasState;
-  /** Called with non-fatal analysis warnings (e.g. truncated git tree) when present. */
+  /** Called with non-fatal analysis and screen capture warnings when present. */
   onWarnings?: (warnings: string[], info: { treeTruncated: boolean }) => void;
 };
 /** "applied": the canvas and the link were saved. "aborted": nothing was saved. */
@@ -536,14 +536,10 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
       : result.treeTruncated
         ? ["GitHub truncated this repository's file tree. Some routes or components may be omitted."]
         : [];
-    if (resyncWarnings.length > 0) {
-      opts.onWarnings?.(resyncWarnings, { treeTruncated: Boolean(result.treeTruncated) });
-    }
-
     let captured: CapturedPage[] = [];
-    const paths = capturablePaths(analysis.routes);
-    if (result.previewUrl && paths.length > 0) {
-      captured = (await requestCapture(result.previewUrl, paths, signal)) ?? [];
+    if (result.previewUrl) {
+      const paths = capturablePaths(analysis.routes);
+      captured = (await requestCapture(result.previewUrl, paths.length ? paths : ["/"], signal)) ?? [];
       if (signal.aborted) return "aborted";
     }
     const { references, artboards } =
@@ -551,6 +547,17 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
         ? await uploadCapturesAndArtboards(captured, result.previewUrl, convex, convexProjectId, signal)
         : { references: [], artboards: [] };
     if (signal.aborted) return "aborted";
+
+    // The repo can sync successfully while none of its screens could be refreshed.
+    const warnings = [...resyncWarnings];
+    if (!result.previewUrl) {
+      warnings.push("No deployment found. Link a public site in the GitHub repo or paste a screenshot.");
+    } else if (captured.length && captured.every((page) => !page.ok && page.reason === "login_wall")) {
+      warnings.push("These pages require sign-in. Paste a screenshot of the signed-in view.");
+    } else if (!references.length && !artboards.length) {
+      warnings.push("No screens refreshed. Check that the deployed pages load publicly and try again.");
+    }
+    if (warnings.length) opts.onWarnings?.(warnings, { treeTruncated: Boolean(result.treeTruncated) });
 
     const merge = (canvas: UnifiedCanvasState) =>
       mergeResync(canvas, {

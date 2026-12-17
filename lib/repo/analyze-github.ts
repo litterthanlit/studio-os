@@ -3,7 +3,12 @@
 
 import { analyzeRepoFiles } from "@/lib/repo/analyze-repo";
 import { fetchGitHubRepoFilesWithToken, mintReadOnlyInstallationToken } from "@/lib/repo/github-app";
-import { fetchRepoPreviewUrl, pickPreviewUrl, type MonorepoPreviewScope } from "@/lib/repo/preview-url";
+import {
+  fetchRepoPreviewUrl,
+  pickPreviewUrl,
+  resolveAccessiblePreviewUrl,
+  type MonorepoPreviewScope,
+} from "@/lib/repo/preview-url";
 import { hasRootWebAppMarker, inferVercelAppRoot, listAppRoots } from "@/lib/repo/repo-picker";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 
@@ -147,9 +152,14 @@ export async function analyzeGithubRepo(input: {
   });
   const scope: MonorepoPreviewScope | undefined =
     appRoots.length > 1 ? { rootPath: rootPath ?? "", appRoots } : undefined;
-  const previewUrl = await (installation
+  const rawPreviewUrl = await (installation
     ? installedPreviewUrl(installation.installationId, fullName, fetched.homepage, scope)
     : fetchRepoPreviewUrl({ fullName, token: null, homepage: fetched.homepage, scope })
   ).catch(() => null);
+  const previewUrl = await resolveAccessiblePreviewUrl({
+    primaryUrl: rawPreviewUrl,
+    fallbackHomepage: fetched.homepage,
+    scope,
+  }).catch(() => rawPreviewUrl);
   return { appRoots, analysis, previewUrl, ...truncationFields };
 }

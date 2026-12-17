@@ -1,6 +1,7 @@
 // lib/repo/preview-url.ts
 // Server-only: find a repo's live site from GitHub deployments (e.g. Vercel's).
 
+import { fetchPublicResource, type PublicTransport } from "@/lib/render/public-fetch";
 import { FULL_NAME_REGEX } from "@/lib/repo/github-app";
 import { isPublicHttpsUrl, type AddressLookup } from "@/lib/security/public-address";
 
@@ -590,4 +591,146 @@ export async function fetchRepoPreviewUrl(input: {
   } catch {
     return null;
   }
+}
+
+const PREVIEW_PROBE_TIMEOUT_MS = 2_500;
+const PREVIEW_PROBE_MAX_BYTES = 128 * 1024;
+const PREVIEW_PROBE_MAX_HOPS = 2;
+const NON_APP_HOMEPAGE_HOSTS = new Set(["github.com", "www.github.com", "npmjs.com", "www.npmjs.com"]);
+const AUTH_REDIRECT_PATH =
+  /(?:^|\/)(?:sso-api|sso|login|log-in|signin|sign-in|oauth2?|auth)(?:\/|$)/i;
+const SIGNUP_REDIRECT_PATH = /(?:^|\/)(?:signup|sign-up|register)(?:\/|$)/i;
+const AUTH_TITLE_PATTERN = /\b(authentication required|vercel authentication|log ?in|sign ?in)\b/i;
+
+function normalizeComparableUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== "https:") return null;
+    const pathname = parsed.pathname.replace(/\/+$/, "") || "/";
+    return `${parsed.origin.toLowerCase()}${pathname}${parsed.search}`;
+  } catch {
+    return null;
+  }
+}
+
+function isAuthRedirectTarget(locationUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(locationUrl);
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname;
+  if (SIGNUP_REDIRECT_PATH.test(pathname)) return false;
+  if (host === "accounts.google.com" || host === "login.microsoftonline.com" || host === "auth0.com" || host.endsWith(".auth0.com") || host.endsWith(".clerk.accounts.dev")) {
+    return true;
+  }
+  if ((host === "vercel.com" || host.endsWith(".vercel.com")) && /(?:sso|login|signin)/i.test(pathname)) {
+    return true;
+  }
+  return AUTH_REDIRECT_PATH.test(pathname);
+}
+
+function isLoginWallHtmlBody(contentType: string, body: Buffer): boolean {
+  if (!/text\/html/i.test(contentType) || body.length > 48 * 1024) return false;
+  const html = body.toString("utf8");
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch?.[1]?.replace(/\s+/g, " ").trim() ?? "";
+  return AUTH_TITLE_PATTERN.test(title);
+}
+
+type PreviewProbeStatus = "accessible" | "login_wall" | "unusable";
+
+async function probePreviewAccessibility(
+  initialUrl: string,
+  options: { lookup?: AddressLookup; transport?: PublicTransport; timeoutMs?: number },
+): Promise<PreviewProbeStatus> {
+  let currentUrl = initialUrl;
+  const timeoutMs = options.timeoutMs ?? PREVIEW_PROBE_TIMEOUT_MS;
+  for (let hop = 0; hop <= PREVIEW_PROBE_MAX_HOPS; hop += 1) {
+    const res = await fetchPublicResource(currentUrl, {
+      maxBytes: PREVIEW_PROBE_MAX_BYTES,
+      timeoutMs,
+      lookup: options.lookup,
+      transport: options.transport,
+      accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+    });
+    if (!res.ok) {
+      // A >128 KiB HTTP 200 body means a real public page started streaming, not a login gate.
+      return res.reason === "too-large" ? "accessible" : "unusable";
+    }
+    if ("location" in res) {
+      if (isAuthRedirectTarget(res.location)) return "login_wall";
+      if (hop === PREVIEW_PROBE_MAX_HOPS) return "unusable";
+      currentUrl = res.location;
+      continue;
+    }
+    if (res.status === 401 || res.status === 403) return "login_wall";
+    if (res.status >= 200 && res.status < 300) {
+      return isLoginWallHtmlBody(res.contentType, res.body) ? "login_wall" : "accessible";
+    }
+    return "unusable";
+  }
+  return "unusable";
+}
+
+function isEligibleHomepageFallback(
+  primaryUrl: string,
+  fallbackHomepage: string | null | undefined,
+  scope?: MonorepoPreviewScope,
+): string | null {
+  if (!fallbackHomepage?.trim()) return null;
+  const trimmed = fallbackHomepage.trim();
+  const primaryNorm = normalizeComparableUrl(primaryUrl);
+  const fallbackNorm = normalizeComparableUrl(trimmed);
+  if (!primaryNorm || !fallbackNorm || primaryNorm === fallbackNorm) return null;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    if (NON_APP_HOMEPAGE_HOSTS.has(host)) return null;
+  } catch {
+    return null;
+  }
+  // On monorepo subfolders, only allow a fallback homepage whose hostname explicitly names
+  // this subfolder app so we never fall back to a root or sibling app's homepage.
+  const isSubfolderInMonorepo = Boolean(scope && scope.appRoots.length > 1 && normalizeRoot(scope.rootPath));
+  if (isSubfolderInMonorepo) {
+    const targetSlug = appSlugFromRoot(scope!.rootPath);
+    if (!targetSlug || !textMatchesSlug(urlHostText(trimmed), targetSlug)) {
+      return null;
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * When GitHub's chosen deployment URL is locked behind a login wall (such as Vercel's default
+ * Deployment Protection SSO on hashed `*-<team>.vercel.app` URLs) or unreachable, check if the
+ * repository's public `homepage` URL (e.g. production domain / `.vercel.app` alias) responds
+ * publicly without a login wall and prefer it instead.
+ */
+export async function resolveAccessiblePreviewUrl(input: {
+  primaryUrl: string | null;
+  fallbackHomepage: string | null | undefined;
+  scope?: MonorepoPreviewScope;
+  lookup?: AddressLookup;
+  transport?: PublicTransport;
+  timeoutMs?: number;
+}): Promise<string | null> {
+  if (!input.primaryUrl) return null;
+  const candidateHomepage = isEligibleHomepageFallback(
+    input.primaryUrl,
+    input.fallbackHomepage,
+    input.scope,
+  );
+  if (!candidateHomepage) return input.primaryUrl;
+  if (!(await isPublicHttpsUrl(candidateHomepage, input.lookup))) {
+    return input.primaryUrl;
+  }
+
+  const primaryStatus = await probePreviewAccessibility(input.primaryUrl, input);
+  if (primaryStatus === "accessible") return input.primaryUrl;
+
+  const fallbackStatus = await probePreviewAccessibility(candidateHomepage, input);
+  return fallbackStatus === "accessible" ? candidateHomepage : input.primaryUrl;
 }

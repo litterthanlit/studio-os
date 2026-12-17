@@ -12,7 +12,9 @@ import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
 import { LogoMark } from "@/components/navigation/logo-mark";
-import { RepoPicker } from "@/components/new-project/RepoPicker";
+import { useStudioProjects } from "@/hooks/use-studio-projects";
+import { relativeProjectTime } from "@/lib/studio-projects";
+import { RepoPicker, type RepoPickTarget } from "@/components/new-project/RepoPicker";
 import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
 import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
@@ -28,7 +30,7 @@ export const ACCENT_COLORS = ["#4B57DB", "#0F172A", "#0D9488", "#D97706", "#DC26
 export type AccentColor = (typeof ACCENT_COLORS)[number];
 /** "github" is the default: the modal opens on the repo picker. Blank and folder are reached from its footer. */
 export type NewProjectSource = "blank" | "github" | "folder";
-type View = "pick" | "setup" | "blank" | "folder";
+type View = "pick" | "existing" | "setup" | "blank" | "folder";
 type OpenOptions = { hintRepoKey?: string | null };
 
 const FOCUS = "shell-focus";
@@ -146,6 +148,13 @@ function NewProjectModalInner({
   const upsertProject = useMutation(api.projects.upsertBySlug);
 
   const [view, setView] = React.useState<View>(initialView);
+  const { projects } = useStudioProjects(view === "pick" || view === "existing");
+  const [repeated, setRepeated] = React.useState<RepoPickTarget | null>(null);
+  const matchingProjects = (pick: RepoPickTarget) => {
+    const fullName = pick.kind === "installed" ? pick.repo.fullName : pick.fullName;
+    return projects.filter(({ linkedRepo }) => linkedRepo?.source === "github" &&
+      linkedRepo.fullName.toLowerCase() === fullName.toLowerCase());
+  };
   const modalRef = React.useRef<HTMLDivElement>(null);
   const headingRef = React.useRef<HTMLHeadingElement>(null);
   const [connectOpen, setConnectOpen] = React.useState(false);
@@ -371,12 +380,52 @@ function NewProjectModalInner({
               </div>
               <RepoPicker
                 hintRepoKey={hintRepoKey}
-                onPick={startSetup}
+                onPick={(pick) => {
+                  if (!matchingProjects(pick).length) return startSetup(pick);
+                  setRepeated(pick);
+                  setView("existing");
+                }}
                 onStartBlank={() => setView("blank")}
                 onUploadFolder={() => setView("folder")}
               />
             </div>
           ) : null}
+
+          {view === "existing" && repeated && (
+            <div className="flex flex-col gap-5">
+              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
+                This repo is already connected
+              </h2>
+              <p className="text-[14px] text-shell-secondary">
+                Open a project and use Re-sync to refresh its screens, or start a separate project.
+              </p>
+              <div className="max-h-64 space-y-1 overflow-y-auto">
+                {matchingProjects(repeated).map((project) => (
+                  <button
+                    key={project.convexProjectId ?? project.id}
+                    type="button"
+                    className={cn("flex w-full items-center justify-between gap-3 rounded-panel bg-shell-input p-3 text-left hover:bg-shell-hover", FOCUS)}
+                    onClick={() => {
+                      close();
+                      router.push(`/canvas?project=${encodeURIComponent(project.id)}`);
+                    }}
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-[14px] font-medium">{project.name}</span>
+                      <span className="block truncate text-[12px] text-shell-secondary">
+                        {[project.linkedRepo?.rootPath, project.linkedRepo?.defaultBranch, relativeProjectTime(project.createdAt)].filter(Boolean).join(" · ")}
+                      </span>
+                    </span>
+                    <span className="text-[13px]">Open</span>
+                  </button>
+                ))}
+              </div>
+              <button type="button" className={cn(PRIMARY_BUTTON, FOCUS)} onClick={() => startSetup(repeated)}>
+                Import as new project
+              </button>
+              <BackLink onClick={backToRepos} />
+            </div>
+          )}
 
           {view === "setup" ? (
             <RepoSetupProgress

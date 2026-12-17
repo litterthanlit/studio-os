@@ -4,7 +4,7 @@
 
 import type { Page } from "puppeteer-core";
 import type { DesignNode } from "@/lib/canvas/design-node";
-import { evaluateAtRootWithLimits, extractDesignTree, type ImportLoss } from "./html-to-design";
+import { evaluateAtRootWithLimits, extractDesignTree, type ImportLoss, type PageBox } from "./html-to-design";
 import { IMPORT_LIMITS, validateImportedTree } from "./import-html";
 
 export const LIVE_PAGE_LIMITS = {
@@ -16,7 +16,7 @@ export const LIVE_PAGE_LIMITS = {
 export const LIVE_PAGE_MAX_TREE_JSON_BYTES = 180 * 1024;
 
 export type LivePageResult =
-  | { ok: true; tree: DesignNode; losses: ImportLoss[] }
+  | { ok: true; tree: DesignNode; losses: ImportLoss[]; viewportOnly?: boolean }
   | { ok: false; reason: string };
 
 // Read just the foreground canvas when it fills the screen. WebGL normally
@@ -67,6 +67,52 @@ function stripOversizedDataUrls(node: DesignNode): void {
 }
 
 /**
+ * Dense, scrollable pages can blow the page budget just on offscreen navigation.
+ * Preserve the browser's measured first viewport as editable layers. Synthetic
+ * layout wrappers have no box, so lift their children to the nearest measured parent.
+ */
+function measuredViewport(
+  tree: DesignNode,
+  boxes: Record<string, PageBox>,
+  viewport: { width: number; height: number },
+): DesignNode {
+  const { width, height } = viewport;
+  function place(node: DesignNode, parent: PageBox, border: number): DesignNode[] {
+    const box = boxes[node.id];
+    if (!box) return (node.children ?? []).flatMap((child) => place(child, parent, border));
+    const visible = box.w > 0 && box.h > 0 && box.x < width && box.y < height &&
+      box.x + box.w > 0 && box.y + box.h > 0;
+    if (!visible && node.style.overflow === "hidden") return [];
+    const children = node.children?.flatMap((child) => place(child, box, node.style.borderWidth ?? 0));
+    if (!visible && !children?.length) return [];
+
+    const style = { ...node.style };
+    // These rules already contributed to the measured rectangles.
+    for (const key of ["flexGrow", "flexShrink", "aspectRatio", "transform", "minHeight", "minWidth", "maxWidth"] as const) {
+      delete style[key];
+    }
+    if (node.type === "frame") {
+      for (const key of ["display", "gap", "gridTemplate", "gridTemplateRows", "padding", "flexDirection", "flexWrap", "alignItems", "justifyContent"] as const) {
+        delete style[key];
+      }
+    }
+    style.position = "absolute";
+    style.x = Math.round(box.x - parent.x - border);
+    style.y = Math.round(box.y - parent.y - border);
+    style.width = Math.max(1, Math.ceil(box.w));
+    style.height = Math.max(1, Math.ceil(box.h));
+    return [{ ...node, style, ...(children ? { children } : {}) }];
+  }
+
+  const root = { x: 0, y: 0, w: width, h: height };
+  return {
+    ...tree,
+    style: { background: tree.style.background, width, height, overflow: "hidden" },
+    children: (tree.children ?? []).flatMap((child) => place(child, root, 0)),
+  };
+}
+
+/**
  * Extracts and validates a live page into an editable DesignNode tree using computed styles
  * from the browser. Never throws; returns `{ ok: false, reason }` on any failure so callers
  * can keep the screenshot reference even when a page cannot be converted.
@@ -94,12 +140,6 @@ export async function capturePageAsDesign(
       return { ok: false, reason: validated.reason };
     }
     const jsonBytes = Buffer.byteLength(JSON.stringify(validated.tree), "utf8");
-    if (jsonBytes > maxBytes) {
-      return {
-        ok: false,
-        reason: `design tree too large (${Math.round(jsonBytes / 1024)} KB > ${Math.round(maxBytes / 1024)} KB)`,
-      };
-    }
     const losses: ImportLoss[] = extracted.losses.map((entry) => ({
       kind: entry.kind,
       element: entry.element,
@@ -107,6 +147,23 @@ export async function capturePageAsDesign(
       box: entry.box,
       rule: entry.rule,
     }));
+    // Six routes share 600 KB. A large grid with unsupported placement and
+    // missing no-wrap rules can fit individually yet collapse in the editor.
+    const reflowRisk = jsonBytes > 100_000 && losses.some((loss) => loss.kind === "grid-placement")
+      && losses.some((loss) => loss.kind === "white-space");
+    const viewport = page.viewport();
+    if (rootSelector === "body" && viewport && (jsonBytes > maxBytes || reflowRisk)) {
+      const measured = validateImportedTree(measuredViewport(validated.tree, extracted.boxes, viewport));
+      if (measured.ok && Buffer.byteLength(JSON.stringify(measured.tree), "utf8") <= maxBytes) {
+        return { ok: true, tree: measured.tree, losses, viewportOnly: true };
+      }
+    }
+    if (jsonBytes > maxBytes) {
+      return {
+        ok: false,
+        reason: `design tree too large (${Math.round(jsonBytes / 1024)} KB > ${Math.round(maxBytes / 1024)} KB)`,
+      };
+    }
     return { ok: true, tree: validated.tree, losses };
   } catch (error) {
     return {

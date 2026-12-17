@@ -14,6 +14,8 @@ import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
 import { withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 import { IconPlus } from "./EditorIcons";
 import { LayersPanelV3 } from "./LayersPanelV3";
+import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
+import { RepoComponents } from "./RepoComponents";
 import { VariablesPanel } from "./VariablesPanel";
 
 export type EditorLeftTabId = "layers" | "sources" | "tokens";
@@ -21,6 +23,8 @@ export type EditorLeftTabId = "layers" | "sources" | "tokens";
 type EditorLeftPanelProps = {
   projectId: string;
   activeTab: EditorLeftTabId;
+  onFocusItems: (ids: string[]) => void;
+  onFitScreens: () => void;
   onTabChange: (tab: EditorLeftTabId) => void;
 };
 
@@ -198,9 +202,15 @@ export function EditorLeftPanel({
   projectId,
   activeTab,
   onTabChange,
+  onFocusItems,
+  onFitScreens,
 }: EditorLeftPanelProps) {
   const { state, dispatch } = useCanvas();
   const imageUploader = useCanvasImageUploader();
+  const { snapshot } = useRepoSnapshot(projectId);
+  const components = snapshot?.components ?? [];
+  const [sourceView, setSourceView] = React.useState<"components" | "images">("components");
+  const showComponents = components.length > 0 && sourceView === "components";
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [isUploading, setIsUploading] = React.useState(false);
   const [uploadError, setUploadError] = React.useState<string | null>(null);
@@ -287,7 +297,7 @@ export function EditorLeftPanel({
         onChange={(e) => void handleFilesSelected(e.target.files)}
       />
 
-      {/* Single crisp header row: recessed segmented tabs (Layers | Sources | Tokens) + Add (when on Sources) */}
+      {/* Keep all three tabs legible at the minimum rail width. */}
       <div className="flex shrink-0 items-center justify-between gap-1 px-1.5 pb-1 pt-1.5">
         <div
           className="flex min-w-0 flex-1 items-center gap-[2px] rounded-[10px] bg-[var(--ed-group)] p-1"
@@ -296,9 +306,9 @@ export function EditorLeftPanel({
         >
           {(
             [
-              { id: "layers" as const, label: "Layers", count: null },
-              { id: "sources" as const, label: "Sources", count: refCount > 0 ? refCount : null },
-              { id: "tokens" as const, label: "Tokens", count: null },
+              { id: "layers" as const, label: "Layers" },
+              { id: "sources" as const, label: "Sources" },
+              { id: "tokens" as const, label: "Tokens" },
             ] as const
           ).map((tab) => {
             const isActive = activeTab === tab.id;
@@ -317,28 +327,11 @@ export function EditorLeftPanel({
                 )}
               >
                 <span className="truncate">{tab.label}</span>
-                {tab.count !== null && (
-                  <span className="shrink-0 text-[12px] tabular-nums opacity-80">
-                    {tab.count}
-                  </span>
-                )}
               </button>
             );
           })}
         </div>
 
-        {activeTab === "sources" && (
-          <button
-            type="button"
-            onClick={triggerUpload}
-            disabled={!imageUploader || isUploading}
-            title="Add reference images"
-            className="flex h-7 shrink-0 cursor-pointer items-center gap-0.5 rounded-[4px] px-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--ed-group)] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
-          >
-            <IconPlus size={12} strokeWidth={1.1} />
-            <span>{isUploading ? "Adding…" : "Add"}</span>
-          </button>
-        )}
       </div>
 
       {uploadError && (
@@ -352,9 +345,31 @@ export function EditorLeftPanel({
 
       {/* Mode content */}
       <div className="editor-left-panel-content flex min-h-0 min-w-0 flex-1 flex-col">
-        {activeTab === "layers" && <LayersPanelV3 projectId={projectId} embedded />}
+        {activeTab === "layers" && <LayersPanelV3 projectId={projectId} embedded onFocusItems={onFocusItems} onFitScreens={onFitScreens} />}
 
         {activeTab === "sources" && (
+          <div className="flex items-center gap-1 px-2 py-1 text-[12px] text-[var(--text-secondary)]">
+            {!!components.length && (
+              <button type="button" aria-pressed={showComponents} onClick={() => setSourceView("components")}
+                className="cursor-pointer rounded-[4px] p-1.5 hover:bg-[var(--ed-group)] aria-pressed:bg-[var(--ed-group)]">
+                Components
+              </button>
+            )}
+            <button type="button" aria-pressed={!showComponents} onClick={() => setSourceView("images")}
+              className="cursor-pointer rounded-[4px] p-1.5 hover:bg-[var(--ed-group)] aria-pressed:bg-[var(--ed-group)]">
+              Images {refCount || ""}
+            </button>
+            {!showComponents && (
+              <button type="button" onClick={triggerUpload} disabled={!imageUploader || isUploading}
+                title="Add reference images" aria-label="Add reference images"
+                className="ml-auto cursor-pointer rounded-[4px] p-1.5 hover:bg-[var(--ed-group)] disabled:opacity-45">
+                <IconPlus size={14} strokeWidth={1.4} />
+              </button>
+            )}
+          </div>
+        )}
+        {activeTab === "sources" && showComponents && <RepoComponents components={components} />}
+        {activeTab === "sources" && !showComponents && (
           <SourcesTab
             onAddClick={triggerUpload}
             isUploading={isUploading}

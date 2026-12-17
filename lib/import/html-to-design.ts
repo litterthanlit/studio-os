@@ -242,6 +242,8 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
   const visible = (el: Element) => {
     const s = getComputedStyle(el);
     if (s.display === "contents") return true;
+    // Screen-reader-only links are clipped, despite having a non-zero box.
+    if (convertLivePrimitives && (s.clip === "rect(0px, 0px, 0px, 0px)" || s.clipPath === "inset(50%)")) return false;
     const r = el.getBoundingClientRect();
     return s.display !== "none" && s.visibility !== "hidden" && (r.width > 0 || r.height > 0);
   };
@@ -292,6 +294,13 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
       fontWeight: Number(s.fontWeight) || 400,
       foreground: s.color,
     };
+    if (convertLivePrimitives) {
+      // The page's webfont may not be installed in the editor. Keep its generic
+      // fallback so a sans-serif or monospace layout doesn't switch to serif.
+      const generic = s.fontFamily.split(",").map((font) => font.trim())
+        .find((font) => /^(sans-serif|serif|monospace|system-ui)$/.test(font));
+      if (generic && generic !== out.fontFamily) out.fontFamily += `, ${generic}`;
+    }
     const lineHeightPx = s.lineHeight === "normal" ? normalLineHeight(el) : num(s.lineHeight);
     out.lineHeight = Math.round((lineHeightPx / fontSize) * 1000) / 1000;
     if (s.letterSpacing !== "normal" && num(s.letterSpacing) !== 0) out.letterSpacing = Math.round((parseFloat(s.letterSpacing) / fontSize) * 1e6) / 1e6;

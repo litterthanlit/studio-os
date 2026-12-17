@@ -564,7 +564,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                 : "text-[var(--text-secondary)]"
             )}
           >
-            {artboardName}
+            {artboardName}{item.captureViewportOnly ? " · Editable viewport" : item.captureSourceRoute ? " · Editable copy" : ""}
           </span>
           <span className="shrink-0 text-[12px] tabular-nums leading-none text-[var(--text-muted)]">
             {breakpointWidth} × {breakpointHeight}

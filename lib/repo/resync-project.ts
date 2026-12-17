@@ -4,6 +4,7 @@
 
 import type { ConvexReactClient } from "convex/react";
 import type { Id } from "@/convex/_generated/dataModel";
+import { markFitOnOpen } from "@/lib/canvas/fit-on-open";
 import type { CanvasAction } from "@/lib/canvas/canvas-reducer";
 import { getNodeTree, withUpdatedTree } from "@/lib/canvas/canvas-item-conversion";
 import type { DesignVariableStore } from "@/lib/canvas/design-variables";
@@ -16,7 +17,7 @@ import {
   type ReferenceItem,
   type UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
-import { getProjectById, saveProject } from "@/lib/project-store";
+import { getProjectById, saveProject, upsertProjectState } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { captureBasePath, capturablePaths } from "@/lib/repo/capture-paths";
 import { saveRepoBootstrap } from "@/lib/repo/create-project-from-analysis";
@@ -85,6 +86,34 @@ function capturePath(ref: ReferenceItem, basePath: string | null | undefined): s
     path = `/${path.slice(basePath.length)}`;
   }
   return path && path.length > 1 ? path.replace(/\/+$/, "") : path;
+}
+
+/** Upgrade only the exact automatic thumbnail row. Never rearrange a custom canvas. */
+function hasOriginalCaptureLayout(canvas: UnifiedCanvasState): boolean {
+  const refs = canvas.items.filter(isCaptureReference);
+  const boards = canvas.items.filter(isCaptureArtboard);
+  if (!refs.length || refs.length + boards.length !== canvas.items.length || canvas.agentDirections?.length) return false;
+  let x = 100;
+  let paired = 0;
+  for (const ref of refs) {
+    if (ref.x !== x || ref.y !== 146 || ref.width !== 180 || ref.height !== 120 || ref.locked ||
+        ref.annotation || ref.roles?.length || ref.regions?.length || ref.isStyleRef || (ref.weight && ref.weight !== "default")) return false;
+    const board = boards.find((ab) => captureArtboardRoute(ab) === ref.title);
+    x += ref.width;
+    if (!board) {
+      x += ROW_GAP;
+      continue;
+    }
+    const tree = getNodeTree(board);
+    const height = tree?.style.height;
+    const originalHeight = typeof height === "number" ? Math.min(4000, Math.max(900, Math.round(height))) : 900;
+    if (!tree || board.locked || board.name !== ref.title || board.width !== 1440 || board.height !== originalHeight ||
+        board.x !== x + PAIR_GAP || board.y !== ref.y ||
+        board.captureSourceTreeHash !== hashDesignTree(tree)) return false;
+    x = board.x + board.width + PAIR_STRIDE_GAP;
+    paired++;
+  }
+  return paired === boards.length;
 }
 
 /**
@@ -158,6 +187,7 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
         height: nextHeight,
         captureSourceRoute: key,
         captureSourceTreeHash: nextHash,
+        captureViewportOnly: next.captureViewportOnly,
       };
       const trial = items.slice();
       trial[i] = updated;
@@ -263,6 +293,20 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
     }
   }
 
+  // An empty project or a pristine legacy import should look identical to a new
+  // import. If any page is missing, keep the old layout to avoid collisions.
+  if (!canvas.items.length || hasOriginalCaptureLayout(canvas)) {
+    const targets = items.map((item) => isCaptureReference(item)
+      ? capturedByPath.get(capturePath(item, input.basePath) ?? "")
+      : isCaptureArtboard(item) ? artboardsByPath.get(captureArtboardRoute(item)) : undefined);
+    if (targets.every(Boolean) && new Set(targets).size === items.length) {
+      const arranged = items.map((item, index) => {
+        const { x, y, width, height } = targets[index]!;
+        return { ...item, x, y, width, height: item.kind === "reference" ? height : item.height };
+      });
+      return { ...canvas, items: arranged, variables: nextVariables };
+    }
+  }
   return { ...canvas, items, variables: nextVariables };
 }
 
@@ -559,13 +603,19 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
     }
     if (warnings.length) opts.onWarnings?.(warnings, { treeTruncated: Boolean(result.treeTruncated) });
 
-    const merge = (canvas: UnifiedCanvasState) =>
-      mergeResync(canvas, {
+    const merge = (canvas: UnifiedCanvasState) => {
+      const next = mergeResync(canvas, {
         variableStore: analysis.variableStore,
         captured: references,
         artboards,
         basePath: result.previewUrl ? captureBasePath(result.previewUrl) : null,
       });
+      const hadScreens = canvas.items.some((item) => isCaptureReference(item) && item.width === 1440);
+      if (!hadScreens && next.items.some((item) => isCaptureReference(item) && item.width === 1440)) {
+        markFitOnOpen(project.id);
+      }
+      return next;
+    };
     // From here on nothing is aborted: the canvas, then the repo snapshot, then the link.
     const saved = opts.applyCanvas
       ? opts.applyCanvas(merge)
@@ -577,6 +627,9 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
         treeTruncated: result.treeTruncated,
         warnings: resyncWarnings,
       });
+    }
+    if (!project.convexProjectId) {
+      upsertProjectState(project.id, { repoIndex: { components: analysis.components, routes: analysis.routes } });
     }
     recordSync(project.id, repo, analysis, target);
     return "applied";

@@ -38,6 +38,7 @@ import type { DesignNode } from "@/lib/canvas/design-node";
 import { findDesignNodeParent, findDesignNodeById } from "@/lib/canvas/design-node";
 import { DesignNodeContextMenu } from "./DesignNodeContextMenu";
 import type { ArtboardItem, ReferenceItem, NoteItem, FrameItem, TextItem, CodeItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
+import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 import { createMoodboardReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import { isValidSketchTarget } from "@/lib/canvas/sketch-path";
 import { isVectorFrameItem } from "@/lib/canvas/pen-path";
@@ -785,8 +786,12 @@ function CanvasItemDesignTree({
 export function LayersPanelV3({
   projectId,
   embedded,
+  onFocusItems,
+  onFitScreens,
 }: {
   projectId?: string;
+  onFocusItems?: (ids: string[]) => void;
+  onFitScreens?: () => void;
   /** When true, omit panel header (tabs live in EditorLeftPanel) and fill parent width. */
   embedded?: boolean;
 }) {
@@ -871,7 +876,9 @@ export function LayersPanelV3({
   }, []);
 
   const artboards = items.filter((i): i is ArtboardItem => i.kind === "artboard");
-  const references = items.filter((i): i is ReferenceItem => i.kind === "reference");
+  const refs = items.filter((i): i is ReferenceItem => i.kind === "reference");
+  const references = refs.filter((ref) => !isCapturedPageReference(ref));
+  const screens = refs.filter(isCapturedPageReference);
   const notes = items.filter((i): i is NoteItem => i.kind === "note");
   const codeItems = items.filter((i): i is CodeItem => i.kind === "code");
   const sketchItems = items.filter((i): i is SketchItem => i.kind === "sketch");
@@ -879,10 +886,10 @@ export function LayersPanelV3({
     (i): i is FrameItem | TextItem => i.kind === "frame" || i.kind === "text"
   );
 
-  // Fixed breakpoint order
-  const orderedArtboards = ["desktop", "mobile"]
-    .map((bp) => artboards.find((a) => a.breakpoint === bp))
-    .filter((a): a is ArtboardItem => Boolean(a));
+  // Preserve every route at a breakpoint, in canvas order.
+  const orderedArtboards = ["desktop", "mobile"].flatMap((bp) =>
+    artboards.filter((artboard) => artboard.breakpoint === bp),
+  );
 
   const handleSelectItem = (itemId: string) => {
     dispatch({ type: "SELECT_ITEM", itemId });
@@ -1362,9 +1369,40 @@ export function LayersPanelV3({
           onKeyDown={handleTreeKeyDown}
           className="space-y-0.5 p-1.5"
         >
-          {/* Site group — first: the user's actual site (artboards and sections) */}
+          {screens.length > 0 && (
+            <Group label="Screens" count={screens.length} defaultOpen>
+              {screens.map((ref) => {
+                const selected = selection.selectedItemIds.includes(ref.id);
+                return (
+                  <button
+                    key={ref.id}
+                    type="button"
+                    role="treeitem"
+                    aria-selected={selected}
+                    aria-level={1}
+                    data-layer-id={ref.id}
+                    title={`View captured screen ${ref.title}`}
+                    onClick={() => onFocusItems ? onFocusItems([ref.id]) : handleSelectItem(ref.id)}
+                    className={cn(
+                      "flex h-10 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[12px]",
+                      selected ? LAYER_ROW_SELECTED : LAYER_ROW_DEFAULT,
+                    )}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={ref.imageUrl} alt="" className="h-[25px] w-10 shrink-0 rounded-sm border border-[var(--border-subtle)] object-cover" />
+                    <span className="truncate">{ref.title || "Screen"}</span>
+                  </button>
+                );
+              })}
+              {onFitScreens && screens.length > 1 && (
+                <button type="button" onClick={onFitScreens} className="h-7 w-full cursor-pointer rounded-[4px] text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)]">
+                  Fit all screens
+                </button>
+              )}
+            </Group>
+          )}
           {orderedArtboards.length > 0 && (
-            <Group label="Site" defaultOpen>
+            <Group label={orderedArtboards.every((ab) => ab.captureSourceRoute) ? "Editable copies" : "Site"} count={orderedArtboards.length} defaultOpen>
               {orderedArtboards.map((artboard) => {
                 const siteRowSelected = selection.selectedItemIds.includes(artboard.id);
                 return (
@@ -1375,7 +1413,7 @@ export function LayersPanelV3({
                       aria-selected={siteRowSelected}
                       aria-level={1}
                       data-layer-id={artboard.id}
-                      onClick={() => handleSelectItem(artboard.id)}
+                      onClick={() => artboard.captureSourceRoute && onFocusItems ? onFocusItems([artboard.id]) : handleSelectItem(artboard.id)}
                       className={cn(
                         "flex h-[30px] w-full cursor-pointer select-none items-center gap-1.5 rounded-[4px] px-2 text-left text-[13px] transition-colors duration-100",
                         siteRowSelected
@@ -1390,7 +1428,7 @@ export function LayersPanelV3({
                           siteRowSelected ? "font-medium text-[var(--ed-text)]" : "text-[var(--text-primary)]"
                         )}
                       >
-                        {artboard.breakpoint.charAt(0).toUpperCase() + artboard.breakpoint.slice(1)}
+                        {artboard.captureSourceRoute ? artboard.name : artboard.breakpoint.charAt(0).toUpperCase() + artboard.breakpoint.slice(1)}
                       </span>
                       <span className="ml-auto shrink-0 font-mono text-[10.5px] tabular-nums text-[var(--text-muted)]">
                         {artboard.width > 0 ? Math.round(artboard.width) : BREAKPOINT_WIDTHS[artboard.breakpoint]}

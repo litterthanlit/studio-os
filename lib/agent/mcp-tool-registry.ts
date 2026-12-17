@@ -104,6 +104,8 @@ export const COMPACT_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
   "get_render",
   "check_taste",
   "review_implementation",
+  "open_component",
+  "save_experiment",
 ]);
 
 export const FULL_ONLY_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
@@ -124,13 +126,13 @@ export const FULL_ONLY_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
 
 export const MCP_TOOL_COUNTS_BY_PROFILE = {
   compact: {
-    total: 29,
-    modelFacing: 26,
+    total: 31,
+    modelFacing: 28,
     appOnly: 3,
   },
   full: {
-    total: 42,
-    modelFacing: 39,
+    total: 44,
+    modelFacing: 41,
     appOnly: 3,
   },
 } as const;
@@ -1847,6 +1849,129 @@ export function registerStudioOsMcpTools(
         return errorResult(error instanceof Error ? error.message : "Tool failed");
       }
     },
+  );
+
+  server.registerTool(
+    "open_component",
+    {
+      description:
+        "Open or resume a durable live component decision across ChatGPT, Claude, Antigravity, or web Studio. Returns verified controls (Suggested, All properties, Source), affected consumers by scope, host compatibility matrix, and a secure resumeUrl fallback. Never approves or modifies repository code.",
+      inputSchema: {
+        projectId: z.string().optional().describe("Studio OS project ID (optional when bound)."),
+        decisionId: z
+          .string()
+          .optional()
+          .describe("Existing durable decisionId to resume in any host."),
+        componentId: z.string().optional().describe("Repo-independent component identifier."),
+        exampleId: z.string().optional().describe("Component example/story identifier."),
+        repoKey: z.string().optional().describe("Repository identifier (owner/repo)."),
+        baseSha: z.string().optional().describe("Pinned git commit SHA."),
+        packageRoot: z.string().optional().describe("Package root directory inside the repo."),
+        modulePath: z.string().optional().describe("Component module file path."),
+        exportName: z.string().optional().describe("Exported React symbol name."),
+        stack: z
+          .enum(["react-storybook", "react-vite", "react-next", "react-generic", "unsupported"])
+          .optional()
+          .describe("Detected repository stack."),
+        adapterStatus: z
+          .enum(["indexed", "live_preview", "needs_setup", "source_confirmed", "unsupported"])
+          .optional()
+          .describe("Current adapter mount status."),
+        inventoryHash: z.string().optional().describe("SHA/fingerprint of verified BindingInventory."),
+        inventory: z.record(z.string(), z.unknown()).optional().describe("Verified BindingInventory payload."),
+        intent: z
+          .string()
+          .optional()
+          .describe("Natural-language tuning goal (e.g. 'Let me play with how this button feels when pressed.')."),
+        host: z
+          .string()
+          .optional()
+          .describe("Calling host label (e.g. chatgpt, claude, antigravity)."),
+      },
+      _meta: STUDIO_CANVAS_UI_META,
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const resolvedProjectId = resolveProjectId(context, args.projectId);
+        const res = await callStudioApi<JsonRecord>(context, "/api/agent/components", {
+          action: "open",
+          projectId: resolvedProjectId,
+          ...(args.decisionId ? { decisionId: args.decisionId } : {}),
+          ...(args.componentId ? { componentId: args.componentId } : {}),
+          ...(args.exampleId ? { exampleId: args.exampleId } : {}),
+          ...(args.repoKey ? { repoKey: args.repoKey } : {}),
+          ...(args.baseSha ? { baseSha: args.baseSha } : {}),
+          ...(args.packageRoot ? { packageRoot: args.packageRoot } : {}),
+          ...(args.modulePath ? { modulePath: args.modulePath } : {}),
+          ...(args.exportName ? { exportName: args.exportName } : {}),
+          ...(args.stack ? { stack: args.stack } : {}),
+          ...(args.adapterStatus ? { adapterStatus: args.adapterStatus } : {}),
+          ...(args.inventoryHash ? { inventoryHash: args.inventoryHash } : {}),
+          ...(args.inventory ? { inventory: args.inventory } : {}),
+          ...(args.intent ? { intent: args.intent } : {}),
+          ...(args.host ? { host: args.host } : {}),
+        });
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(res, null, 2) }],
+          structuredContent: res,
+        };
+      } catch (error) {
+        return errorResult(
+          error instanceof Error ? error.message : "open_component failed",
+          error instanceof StudioApiError ? error.extra : undefined,
+        );
+      }
+    },
+  );
+
+  server.registerTool(
+    "save_experiment",
+    {
+      description:
+        "Save a verified live component experiment, fork a named alternative (e.g. 'B'), or pin an annotation against an exact expectedRevision and inventoryHash. Never approves targets or enqueues cloud implementation jobs.",
+      inputSchema: {
+        projectId: z.string().optional().describe("Studio OS project ID (optional when bound)."),
+        decisionId: z.string().describe("Durable decisionId returned by open_component."),
+        expectedRevision: z.number().int().min(0).describe("Expected current decision revision."),
+        inventoryHash: z.string().describe("Exact inventoryHash from open_component."),
+        values: z
+          .record(z.string(), z.union([z.number(), z.string(), z.boolean()]))
+          .describe("Map of verified bindingId -> scalar value."),
+        scope: z
+          .enum(["this-use", "this-context", "shared-token", "all-uses"])
+          .describe("Target change scope."),
+        alternativeId: z.string().optional().describe("Optional alternative ID to create or update."),
+        alternativeLabel: z.string().optional().describe("Optional alternative display label (e.g. 'B')."),
+        annotation: z
+          .object({
+            text: z.string().min(1).max(1000),
+            state: z.string().optional(),
+          })
+          .optional()
+          .describe("Optional pinned feedback note."),
+        requestId: z.string().optional().describe("Idempotency key for safe retries."),
+        host: z.string().optional().describe("Calling host label."),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, async (context) => {
+        const resolvedProjectId = resolveProjectId(context, args.projectId);
+        return await callStudioApi<JsonRecord>(context, "/api/agent/components", {
+          action: "save_experiment",
+          projectId: resolvedProjectId,
+          decisionId: args.decisionId,
+          expectedRevision: args.expectedRevision,
+          inventoryHash: args.inventoryHash,
+          values: args.values,
+          scope: args.scope,
+          ...(args.alternativeId ? { alternativeId: args.alternativeId } : {}),
+          ...(args.alternativeLabel ? { alternativeLabel: args.alternativeLabel } : {}),
+          ...(args.annotation ? { annotation: args.annotation } : {}),
+          ...(args.requestId ? { requestId: args.requestId } : {}),
+          ...(args.host ? { host: args.host } : {}),
+        });
+      }),
   );
 
   let resolvedResourceOrigin = options?.resourceOrigin;

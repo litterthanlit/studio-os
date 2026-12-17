@@ -1641,6 +1641,9 @@ async function main() {
           headers: { "content-type": "text/html; charset=utf-8" },
         });
       }
+      if (url === "https://hypher.vercel.app") {
+        return new Response("<title>Hypher</title>", { headers: { "content-type": "text/html" } });
+      }
       if (url === "https://admin.acme.com") {
         return new Response("<!doctype html><title>Admin</title>", {
           status: 200,
@@ -1757,6 +1760,32 @@ async function main() {
       "https://admin.acme.com",
       "monorepo subfolder allows target-matching homepage fallback",
     );
+
+    // 19g. A public Vercel alias can omit "-web" when no sibling owns the alias.
+    const homepage = "https://hypher.vercel.app";
+    const appRoots = ["", "extensions/chrome", "hypher-web"];
+    const web = { rootPath: "hypher-web", appRoots };
+    const chrome = { rootPath: "extensions/chrome", appRoots };
+    const locked = "https://locked-401.vercel.app";
+    const resolve = (scope: typeof web, fallbackHomepage = homepage) =>
+      resolveAccessiblePreviewUrl({ primaryUrl: locked, fallbackHomepage, scope, lookup: publicDns, transport });
+    probed.length = 0;
+    assert.equal(await resolve(web), homepage);
+    assert.deepEqual(probed, [locked, homepage], "both the primary and the exact alias must be checked");
+    probed.length = 0;
+    assert.equal(await resolve(chrome), locked, "an extension must not inherit the web app's alias");
+    assert.equal(await resolve({ ...web, appRoots: [...appRoots, "apps/hypher"] }), locked);
+    assert.equal(await resolve({ ...web, appRoots: [...appRoots, "apps/hypher-web"] }), locked);
+    assert.equal(await resolve(web, "https://hypher-other.vercel.app"), locked);
+    assert.equal(await resolve(web, "https://hypher.vercel.app.example.org"), locked);
+    assert.deepEqual(probed, [], "ambiguous and lookalike aliases never trigger a probe");
+    assert.equal(await pickPreviewUrl([], homepage, publicDns, chrome), null, "same sibling guard without a deployment");
+    assert.equal(await pickPreviewUrl([{
+      environment: "Production – chrome",
+      environmentUrl: "https://chrome.vercel.app",
+      state: "success",
+      createdAt: "2026-01-01",
+    }], homepage, publicDns, web), homepage, "sibling deployments do not hide the web app's own alias");
   }
 
   console.log("preview-url proof: 19/19 checks passed");

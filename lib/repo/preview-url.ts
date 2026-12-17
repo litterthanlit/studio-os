@@ -164,6 +164,23 @@ function newestSuccess(
     .sort((a, b) => parseTimestamp(b.createdAt) - parseTimestamp(a.createdAt));
 }
 
+// A Vercel project may drop the folder's "-web" suffix on its public alias.
+// Only infer that exact hostname for a unique app, never a partial match or
+// a name already claimed by another folder. Deployment matching stays strict.
+function homepageMatch(homepage: string, scope: MonorepoPreviewScope): "target" | "sibling" | "neutral" {
+  const host = urlHostText(homepage);
+  const target = normalizeRoot(scope.rootPath);
+  const slug = appSlugFromRoot(target);
+  const siblings = scope.appRoots.filter((root) => normalizeRoot(root) !== target).map(appSlugFromRoot);
+  if (textMatchesSlug(host, slug)) return "target";
+  if (siblings.some((other) => textMatchesSlug(host, other))) return "sibling";
+
+  const isWebAlias = (name: string) =>
+    name.endsWith("-web") && host === `${name.slice(0, -4)}.vercel.app`;
+  if (siblings.some(isWebAlias)) return "sibling";
+  return isWebAlias(slug) ? "target" : "neutral";
+}
+
 function selectPreviewCandidateUrls(
   deployments: GithubDeploymentWithStatus[],
   homepage: string | null,
@@ -182,16 +199,8 @@ function selectPreviewCandidateUrls(
           (matchesEnvironment(d.environment, "production") || matchesEnvironment(d.environment, "preview")) &&
           deploymentMonorepoMatch(d, scope) === "sibling",
       );
-    const siblingSlugs = isSubfolderInMonorepo
-      ? scope!.appRoots
-          .map(appSlugFromRoot)
-          .filter((slug) => slug.length > 0 && slug !== appSlugFromRoot(scope!.rootPath))
-      : [];
-    const homepageHost = urlHostText(homepage);
-    const homepageMatchesSibling = siblingSlugs.some((sib) => textMatchesSlug(homepageHost, sib));
-    const homepageMatchesTarget =
-      isSubfolderInMonorepo && textMatchesSlug(homepageHost, appSlugFromRoot(scope!.rootPath));
-    if (!isSubfolderInMonorepo || homepageMatchesTarget || (!homepageMatchesSibling && !hasSiblingDeployment)) {
+    const match = isSubfolderInMonorepo ? homepageMatch(homepage, scope!) : "target";
+    if (match === "target" || (match === "neutral" && !hasSiblingDeployment)) {
       candidates.push(homepage);
     }
   }
@@ -691,15 +700,9 @@ function isEligibleHomepageFallback(
   } catch {
     return null;
   }
-  // On monorepo subfolders, only allow a fallback homepage whose hostname explicitly names
-  // this subfolder app so we never fall back to a root or sibling app's homepage.
-  const isSubfolderInMonorepo = Boolean(scope && scope.appRoots.length > 1 && normalizeRoot(scope.rootPath));
-  if (isSubfolderInMonorepo) {
-    const targetSlug = appSlugFromRoot(scope!.rootPath);
-    if (!targetSlug || !textMatchesSlug(urlHostText(trimmed), targetSlug)) {
-      return null;
-    }
-  }
+  // A locked deploy alone isn't evidence that a neutral repo homepage belongs to this app.
+  if (scope && scope.appRoots.length > 1 && normalizeRoot(scope.rootPath) &&
+      homepageMatch(trimmed, scope) !== "target") return null;
   return trimmed;
 }
 

@@ -1322,8 +1322,6 @@ export function PromptComposerV2({
       dispatch({ type: "SET_PENDING_TASTE_EDITS", edits: [] });
 
       // ── Variant carousel: set up Base + Pushed preview (V6 DesignNode only) ──
-      // The route returns 3 variants (safe=base, creative=pushed, alternative=restructured).
-      // We show Base + Pushed on the desktop artboard via the carousel.
       const desktopArtboard = artboards.find((a) => a.breakpoint === "desktop");
       const pushedVariant = variants.find(
         (v: { strategy?: string }) => v.strategy === "creative"

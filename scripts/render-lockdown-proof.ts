@@ -1181,7 +1181,7 @@ async function checkPublicSiteLockdown() {
   try { new EventSource("http://127.0.0.1:${port}/sse"); } catch {}
   navigator.sendBeacon && navigator.sendBeacon("http://127.0.0.1:${port}/beacon", "x");
   try { new Worker("data:text/javascript,fetch('http://127.0.0.1:${port}/worker')"); } catch {}
-  setTimeout(() => { location.href = "https://site.invalid/bounce"; }, 300);
+  document.addEventListener("test-redirect", () => { location.href = "https://site.invalid/bounce"; }, { once: true });
 </script></body></html>`;
   try {
     const result = await withFetch(
@@ -1195,6 +1195,9 @@ async function checkPublicSiteLockdown() {
         withLockedPage("public-site", async (p) => {
           const response = await p.goto("https://site.invalid/", { waitUntil: "load", timeout: 20_000 });
           const ran = await p.$eval("#ran", (el) => el.textContent);
+          // A slow iframe can delay load past a timer-driven redirect. Observe
+          // the original page before asking its script to navigate away.
+          await p.evaluate(() => document.dispatchEvent(new Event("test-redirect")));
           await delay(1_500);
           return { status: response?.status(), ran, url: p.url() };
         }),

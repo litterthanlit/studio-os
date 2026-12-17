@@ -6,7 +6,7 @@ import { createTemplateById } from "./design-component-library";
 import { BREAKPOINT_WIDTHS } from "./compose";
 import type { DesignNode } from "./design-node";
 import type { ArtboardItem, ReferenceItem, UnifiedCanvasState } from "./unified-canvas-state";
-import { createEmptyCanvas } from "./unified-canvas-state";
+import { createEmptyCanvas, loadSavedUnifiedCanvas, saveUnifiedCanvas } from "./unified-canvas-state";
 import { saveProject, type StoredProject } from "@/lib/project-store";
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -197,25 +197,26 @@ export function createSampleProject(): {
   return { project, canvasState };
 }
 
-/**
- * Persists the sample project to localStorage and returns its ID.
- * Safe to call multiple times — overwrites any existing sample project.
- */
+function markSampleLayoutCurrent() {
+  try {
+    window.localStorage.setItem(SAMPLE_LAYOUT_LS_KEY, String(SAMPLE_CANVAS_LAYOUT_VERSION));
+  } catch {
+    // The sample remains usable when the browser cannot fit the marker.
+  }
+}
+
+function saveSampleLayout(canvasState: UnifiedCanvasState) {
+  // A second mount can read the marker before the editor's debounced save.
+  if (saveUnifiedCanvas(SAMPLE_PROJECT_ID, canvasState, { touchSyncMeta: false })) {
+    markSampleLayoutCurrent();
+  }
+}
+
+/** Reset the sample project and return its ID. */
 export function persistSampleProject(): string {
   const { project, canvasState } = createSampleProject();
-
-  // Save project to the project list
   saveProject(project);
-
-  // Save canvas state under the V3 key
-  if (typeof window !== "undefined") {
-    window.localStorage.setItem(
-      `studio-os:canvas-v3:${project.id}`,
-      JSON.stringify(canvasState)
-    );
-    window.localStorage.setItem(SAMPLE_LAYOUT_LS_KEY, String(SAMPLE_CANVAS_LAYOUT_VERSION));
-  }
-
+  saveSampleLayout(canvasState);
   return project.id;
 }
 
@@ -230,16 +231,24 @@ export function hydrateSampleProjectCanvas(
 ): UnifiedCanvasState {
   if (projectId !== SAMPLE_PROJECT_ID || typeof window === "undefined") return state;
 
-  const storedVer = parseInt(window.localStorage.getItem(SAMPLE_LAYOUT_LS_KEY) ?? "0", 10);
-  if (storedVer >= SAMPLE_CANVAS_LAYOUT_VERSION) return state;
+  let storedVer = 0;
+  try {
+    storedVer = Number(window.localStorage.getItem(SAMPLE_LAYOUT_LS_KEY));
+  } catch {
+    if (state.items.length) return state;
+  }
+  // A previous interrupted first visit may have written only the marker.
+  // Preserve deliberately cleared canvases, which do have a saved body.
+  if (!state.items.length && loadSavedUnifiedCanvas(projectId)) return state;
+  if (state.items.length && storedVer >= SAMPLE_CANVAS_LAYOUT_VERSION) return state;
 
   const artboardCount = state.items.filter((i) => i.kind === "artboard").length;
   if (artboardCount >= 2) {
-    window.localStorage.setItem(SAMPLE_LAYOUT_LS_KEY, String(SAMPLE_CANVAS_LAYOUT_VERSION));
+    markSampleLayoutCurrent();
     return state;
   }
 
   const { canvasState } = createSampleProject();
-  window.localStorage.setItem(SAMPLE_LAYOUT_LS_KEY, String(SAMPLE_CANVAS_LAYOUT_VERSION));
+  saveSampleLayout(canvasState);
   return canvasState;
 }

@@ -138,6 +138,16 @@ function testPanOnlyDoesNotSave() {
     CONVEX_SAVE_DEBOUNCE_MS,
   );
   assert.equal(flushes, 0, "pan/selection-only hashes must not schedule Convex");
+  assert.equal(countTrailingDebounceFlushes([
+    { t: 0, persistHash: hash, source: "remote-apply" },
+    { t: 100, persistHash: "edit", source: "local" },
+    { t: 200, persistHash: hash, source: "local" },
+  ]), 0, "undoing an edit cancels the queued write");
+  assert.equal(countTrailingDebounceFlushes([
+    { t: 0, persistHash: "edit", source: "local" },
+    { t: CONVEX_SAVE_DEBOUNCE_MS - 1, persistHash: "edit", source: "local" },
+    { t: CONVEX_SAVE_DEBOUNCE_MS + 1, persistHash: "second", source: "local" },
+  ]), 2, "panning does not delay a pending edit");
 }
 
 function testRemoteApplyDoesNotCascadeSaves() {

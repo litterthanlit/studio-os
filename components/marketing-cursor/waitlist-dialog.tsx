@@ -55,7 +55,9 @@ async function joinWaitlist(email: string, signal: AbortSignal) {
 function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<SubmitState>({ status: "idle" });
+  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const doneRef = useRef<HTMLButtonElement>(null);
   const pendingRequest = useRef<AbortController | null>(null);
   const titleId = useId();
   const descId = useId();
@@ -73,22 +75,48 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
   }, [onClose]);
 
   useEffect(() => {
-    if (!open) return;
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
     const previousFocus = document.activeElement;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 50);
+    inputRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      // The submit button can be disabled or replaced by Done while open.
+      const controls = dialog.querySelectorAll<HTMLElement>("button:enabled, input:enabled");
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!dialog.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+      }
+    };
+    const onFocus = (e: FocusEvent) => {
+      if (!dialog.contains(e.target as Node)) (inputRef.current ?? doneRef.current)?.focus();
     };
     window.addEventListener("keydown", onKey);
+    document.addEventListener("focusin", onFocus);
     return () => {
-      window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKey);
+      document.removeEventListener("focusin", onFocus);
       document.body.style.overflow = prevOverflow;
       if (previousFocus instanceof HTMLElement) previousFocus.focus();
     };
   }, [open, close]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (state.status === "success") doneRef.current?.focus();
+    if (state.status === "loading" && !dialogRef.current?.contains(document.activeElement)) {
+      inputRef.current?.focus();
+    }
+  }, [open, state.status]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -123,6 +151,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
           onClick={close}
         >
           <motion.div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
@@ -157,6 +186,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
                     : "Check your inbox for a confirmation. We’ll reach out personally when your spot is ready."}
                 </p>
                 <button
+                  ref={doneRef}
                   type="button"
                   onClick={close}
                   className="rounded-[4px] bg-[#4B57DB] px-5 py-2.5 text-[14px] font-medium text-white transition-colors hover:bg-[#3D49C7]"

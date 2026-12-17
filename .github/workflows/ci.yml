@@ -149,6 +149,8 @@ jobs:
             fi
           }
           for proof in \
+            proof:canvas-provider \
+            proof:editor-input \
             proof:render-fonts \
             proof:flex-grow \
             proof:responsive-export \

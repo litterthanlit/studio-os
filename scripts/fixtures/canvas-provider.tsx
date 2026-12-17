@@ -358,6 +358,69 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     saved(40, 42);
   },
+  async "clearing a failed embed pick reveals manual retry for later edits"() {
+    const state = canvas();
+    state.agentDirections = [{
+      id: "dir-1",
+      prompt: "Explore options",
+      status: "options_ready",
+      createdAt: state.updatedAt,
+      updatedAt: state.updatedAt,
+      messages: [{
+        id: "msg-1",
+        role: "agent",
+        text: "Two options",
+        createdAt: state.updatedAt,
+        options: [{ id: "opt-b", label: "B", title: "Option B", summary: "Bolder" }],
+      }],
+    }];
+    await publish({ ...remote(), state });
+    server.failure = "PROJECT_FORBIDDEN";
+    let notified = 0;
+    const messageId = current.queueEmbedPick?.(
+      { directionId: "dir-1", optionId: "opt-b", pickedOptionMessageId: "msg-1" },
+      () => { notified += 1; },
+    );
+    equal(typeof messageId, "string", "Embed pick queued");
+    await dispatch({
+      type: "PICK_BRAINSTORM_OPTION",
+      directionId: "dir-1",
+      optionId: "opt-b",
+      optionMessageId: "msg-1",
+      messageId,
+    });
+    await advance(debounce);
+    equal(server.writes.length, 1, "Failed pick attempted save");
+    equal(notified, 0, "Failed pick must not notify host");
+    equal(!!findButton("Retry"), false, "Failed pick UI suppresses duplicate Retry toast");
+    await dispatch({ type: "REMOVE_AGENT_DIRECTION", directionId: "dir-1" });
+    equal(!!findButton("Retry"), true, "Clearing the failed pick reveals the Retry toast");
+    await move(45);
+    await advance(debounce);
+    equal(server.writes.length, 1, "Permanent block stays active until manual retry");
+    server.failure = "";
+    await click("Retry");
+    await advance(debounce);
+    saved(0, 45);
+  },
+  async "acknowledging merge conflicts after a permanent save error reveals retry instead of reload"() {
+    await publish(remote());
+    await move(4);
+    await publish(remote(80, 3));
+    await advance(debounce);
+    equal(!!findButton("OK"), true, "Merge conflict notice is visible");
+    server.failure = "PROJECT_FORBIDDEN";
+    await move(50);
+    await advance(debounce);
+    equal(server.writes.length, 1, "Permanent save failure recorded while conflict toast is open");
+    await click("OK");
+    equal(!!findButton("Reload"), false, "Permanent save error does not masquerade as a remote reload");
+    equal(!!findButton("Retry"), true, "Dismissing conflict toast reveals Retry");
+    server.failure = "";
+    await click("Retry");
+    await advance(debounce);
+    saved(50, 50);
+  },
   async "failed saves back off, stop and allow manual retry"() {
     await publish(remote());
     server.failure = "Network error";

@@ -93,6 +93,11 @@ async function main() {
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(String(error)));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push(message.text());
+    });
     await page.setRequestInterception(true);
     page.on("request", (req) => {
       if (!req.url().endsWith("/api/waitlist")) {
@@ -104,6 +109,7 @@ async function main() {
     await page.waitForSelector("#a");
     await checkInspector(page);
     await checkWaitlist(page);
+    if (errors.length) throw new Error(errors.join("\n"));
     console.log("Editor input and waitlist focus checks passed.");
   } finally {
     await browser.close();

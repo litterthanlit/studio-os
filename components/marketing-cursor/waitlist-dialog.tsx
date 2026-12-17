@@ -113,7 +113,11 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
   useEffect(() => {
     if (!open) return;
     if (state.status === "success") doneRef.current?.focus();
-    if (state.status === "loading" && !dialogRef.current?.contains(document.activeElement)) {
+    const active = document.activeElement;
+    if (
+      state.status === "loading" &&
+      (!dialogRef.current?.contains(active) || active?.matches(":disabled"))
+    ) {
       inputRef.current?.focus();
     }
   }, [open, state.status]);

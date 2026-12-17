@@ -57,6 +57,26 @@ export async function agentListProjects(auth: AgentConvexAuth) {
   }
 }
 
+export async function agentCreateProject(
+  auth: AgentConvexAuth,
+  input: { name: string; requestId: string },
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  try {
+    if (!usesOwnerScopedAgentAuth(auth) && !auth.bearerToken) throw new Error("User token required");
+    return await client.mutation(api.projects.createForAgent, {
+      name: input.name,
+      requestId: input.requestId,
+      ...(usesOwnerScopedAgentAuth(auth)
+        ? { actingUserId: auth.actingUserId as Id<"users">, serviceSecret: auth.serviceSecret! }
+        : {}),
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
 export async function agentLoadCanvas(
   auth: AgentConvexAuth,
   projectId: Id<"projects">,

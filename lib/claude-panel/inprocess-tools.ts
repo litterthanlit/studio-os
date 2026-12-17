@@ -9,6 +9,7 @@ import {
 
 export const CLAUDE_PANEL_EXCLUDED_TOOLS: readonly string[] = [
   "list_projects",
+  "create_project",
   "app_create_embed_ticket",
   "app_pick_brainstorm_option",
   "app_add_canvas_annotation",
@@ -99,7 +100,7 @@ function buildLockedDispatch(
     if (lockedProjectId) {
       const parsedUrl = new URL(path, "http://studio.local");
       const pathname = parsedUrl.pathname;
-      if (pathname === "/api/agent/projects") {
+      if (pathname === "/api/agent/projects" || pathname === "/api/agent/projects/create") {
         return forbiddenProjectResponse();
       }
       const queryProjectIds = parsedUrl.searchParams.getAll("projectId");

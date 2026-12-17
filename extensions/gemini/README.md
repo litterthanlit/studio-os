@@ -60,9 +60,13 @@ npx tsx packages/connect/src/cli.ts connect --token '<your sos_live_ token>' --c
 npx tsx packages/connect/src/cli.ts doctor
 ```
 
+## Opening projects
+
+To create or switch projects, choose **All my projects** during OAuth sign-in. Ask the agent to show the project gallery (`open_canvas` with `mode: "gallery"`) or create a named project (`create_project`). If the host cannot display Studio OS inline, open the returned browser link.
+
 ## Canvas-as-Truth loop
 
-1. `open_canvas`, `get_design_brief`, `get_references`, & `get_canvas` — open the interactive `ui://studio-os/canvas` MCP App (in MCP Apps hosts), read taste targets, tokens, reference images/roles, and compact canvas summary.
+1. `open_canvas`, `create_project`, `get_workspace_context`, `get_references`, & `get_canvas` — open the interactive `ui://studio-os/canvas` MCP App (in MCP Apps hosts), read taste targets, tokens, reference images/roles, and compact canvas summary.
 2. `get_selection` & `select_on_canvas` — inspect or highlight live selection on the canvas.
 3. `present_visual_options`, `submit_design`, `import_html`, `patch_node` (desktop & mobile), `insert_node`, `delete_node`, `move_node`, & `write_canvas` — brainstorm visual options side-by-side, author IR v7 screens, or edit nodes surgically.
 4. `critique_design`, `get_render`, & `check_taste` — run deterministic + cross-family visual critique, inspect renders, and check taste compliance.

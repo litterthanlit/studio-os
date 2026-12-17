@@ -67,6 +67,7 @@ async function postMcpRpc(
 async function testStreamableHttpResourcesAndToolMetadata() {
   // Verify studioCanvasResourceMeta(origin) emits frameDomains alongside empty connect/resourceDomains
   const meta = studioCanvasResourceMeta("https://studio-os.io");
+  assert.deepEqual(meta["openai/widgetCSP"].frame_domains, meta.ui.csp.frameDomains);
   assert.deepEqual(meta.ui.csp.frameDomains, ["https://studio-os.io"]);
   assert.deepEqual(meta.ui.csp.connectDomains, []);
   assert.deepEqual(meta.ui.csp.resourceDomains, []);
@@ -194,6 +195,8 @@ async function testStreamableHttpResourcesAndToolMetadata() {
     name: string;
     _meta?: {
       ui?: { resourceUri?: string; visibility?: string[] };
+      "openai/outputTemplate"?: string;
+      "openai/widgetAccessible"?: boolean;
       "com.google.antigravity/ui"?: {
         entrypoints?: Array<{ type: string; title: string }>;
       };
@@ -215,6 +218,7 @@ async function testStreamableHttpResourcesAndToolMetadata() {
 
   const expectedCompactUiTools = [
     "open_canvas",
+    "create_project",
     "present_visual_options",
     "submit_design",
     "generate_screen",
@@ -228,9 +232,14 @@ async function testStreamableHttpResourcesAndToolMetadata() {
   assert.deepEqual(
     actualUiTools,
     expectedCompactUiTools,
-    "exactly the 5 compact model-facing UI tools must carry _meta.ui.resourceUri",
+    "exactly the 6 compact model-facing UI tools must carry _meta.ui.resourceUri",
   );
 
+  for (const name of ["open_canvas", "create_project"]) {
+    const meta = tools.find((tool) => tool.name === name)?._meta;
+    assert.equal(meta?.["openai/outputTemplate"], STUDIO_CANVAS_APP_URI);
+    assert.equal(meta?.["openai/widgetAccessible"], true);
+  }
   const openCanvasTool = tools.find((t) => t.name === "open_canvas");
   assert.ok(openCanvasTool, "open_canvas must be present in tools/list");
   assert.equal(
@@ -1047,9 +1056,9 @@ async function testOpenCanvasZeroArgDiscoveryAndEmptyProjects() {
     assert.equal(normalized.projectId, "proj-newest");
     assert.equal(normalized.projectName, "Atelier Design System");
     assert.deepEqual(normalized.projects, [
-      { id: "proj-older", name: "Legacy Marketing", slug: "legacy-marketing" },
-      { id: "proj-newest", name: "Atelier Design System", slug: "atelier-design-system" },
-      { id: "proj-middle", name: "Checkout Flow", slug: "checkout-flow" },
+      { id: "proj-older", name: "Legacy Marketing", slug: "legacy-marketing", updatedAt: 1000 },
+      { id: "proj-newest", name: "Atelier Design System", slug: "atelier-design-system", updatedAt: 5000 },
+      { id: "proj-middle", name: "Checkout Flow", slug: "checkout-flow", updatedAt: 2500 },
     ]);
   }
 
@@ -1067,7 +1076,7 @@ async function testOpenCanvasZeroArgDiscoveryAndEmptyProjects() {
       headers: { Authorization: "Bearer sos_empty_user" },
       dispatch: async (path) => {
         if (path === "/api/agent/projects") {
-          return new Response(JSON.stringify({ projects: [] }), {
+          return new Response(JSON.stringify({ projects: [], canCreateProject: true }), {
             status: 200,
             headers: { "Content-Type": "application/json" },
           });
@@ -1083,10 +1092,9 @@ async function testOpenCanvasZeroArgDiscoveryAndEmptyProjects() {
     };
 
     assert.notEqual(emptyRes.isError, true, "0 projects open_canvas must be non-error");
-    assert.equal(
-      emptyRes.content[0]?.text,
-      "No Studio OS projects found. Create a project at https://studio-os.io/home first.",
-    );
+    assert.match(emptyRes.content[0]!.text, /create_project/);
+    assert.match(emptyRes.content[0]!.text, /https:\/\/studio-os.io\/home/);
+    assert.equal(emptyRes.structuredContent.canCreateProject, true);
     assert.equal(emptyRes.structuredContent.projectId, null);
     assert.equal(emptyRes.structuredContent.projectName, "Studio OS Canvas");
     assert.equal(emptyRes.structuredContent.canvasUrl, "https://studio-os.io/home");

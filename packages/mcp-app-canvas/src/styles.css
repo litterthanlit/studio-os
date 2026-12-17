@@ -157,6 +157,10 @@ body,
 }
 
 .sos-project-select {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
   height: 26px;
   max-width: 190px;
   padding: 0 6px;
@@ -187,11 +191,6 @@ body,
 .sos-project-select:disabled {
   opacity: 0.6;
   cursor: wait;
-}
-
-.sos-project-select option {
-  background: var(--sos-surface);
-  color: var(--sos-text-primary);
 }
 
 .sos-sep {
@@ -811,4 +810,113 @@ body,
   font-size: 11.5px;
   max-width: 340px;
   color: var(--sos-text-muted);
+}
+
+/* Embedded project gallery */
+.sos-project-select svg { flex: none; }
+.sos-toolbar a { text-decoration: none; }
+.sos-toolbar-group:last-child { flex: none; }
+.sos-gallery-page {
+  display: grid;
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--sos-surface-muted);
+  height: 100%;
+  max-height: 100vh;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sos-gallery-dialog,
+.sos-gallery-page > .sos-gallery {
+  margin: auto;
+  width: min(100%, 560px);
+  border: 0;
+  border-radius: 12px;
+  box-shadow: var(--sos-shadow-card);
+  color: var(--sos-text-primary);
+  background: var(--sos-surface);
+}
+
+.sos-gallery-dialog {
+  padding: 0;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+}
+
+.sos-gallery-dialog::backdrop { background: rgb(0 0 0 / 28%); }
+.sos-gallery { padding: clamp(14px, 3vw, 22px); }
+.sos-gallery, .sos-gallery form { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.sos-gallery-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.sos-gallery h2 { margin: 0 auto 0 0; font-size: 19px; line-height: 1.15; font-weight: 550; letter-spacing: -.025em; }
+.sos-gallery p { margin: 0; color: var(--sos-text-secondary); font-size: 14px; }
+.sos-gallery a { color: var(--sos-accent-text); justify-self: start; font-size: 13px; text-underline-offset: 3px; }
+.sos-gallery [role="alert"] { color: var(--sos-text-primary); font-weight: 500; }
+.sos-gallery .sos-btn { padding: 0 11px; height: 34px; font-size: 13px; border-radius: 6px; }
+.sos-gallery .sos-btn-primary { background: var(--sos-text-primary); color: var(--sos-surface); border: none; }
+.sos-gallery .sos-btn-primary:hover:not(:disabled) { background: var(--sos-text-primary); color: var(--sos-surface); opacity: .9; }
+.sos-gallery label { margin-bottom: -8px; font-weight: 500; font-size: 13px; }
+.sos-gallery input {
+  font: inherit;
+  font-size: 14px;
+  padding: 10px 12px;
+  color: var(--sos-text-primary);
+  background: var(--sos-surface-muted);
+  border: 1px solid var(--sos-border);
+  border-radius: 6px;
+  width: 100%;
+}
+
+.sos-gallery :focus-visible,
+.sos-toolbar :focus-visible { outline: 2px solid var(--sos-accent-text); outline-offset: 2px; }
+
+.sos-project-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); }
+.sos-project-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px;
+  text-align: left;
+  border: 1px solid var(--sos-border);
+  border-radius: 8px;
+  background: var(--sos-surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sos-project-card:hover:not(:disabled) { background: var(--sos-surface-muted); }
+.sos-project-card[aria-current="true"] { border-color: var(--sos-accent-border); }
+.sos-project-card:disabled { opacity: .65; cursor: wait; }
+.sos-project-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--sos-accent-subtle);
+  color: var(--sos-accent-text);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.sos-project-meta { display: grid; min-width: 0; gap: 2px; color: var(--sos-text-secondary); }
+.sos-project-meta strong { color: var(--sos-text-primary); font-weight: 550; font-size: 14px; }
+.sos-project-meta > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 710px) {
+  .sos-toolbar { flex-wrap: wrap; }
+  .sos-toolbar-group:first-child { flex: 1 1 130px; }
+  .sos-toolbar-group:last-child { max-width: 100%; flex-wrap: wrap; }
+  .sos-btn svg + span, .sos-seg-btn span, .sos-vbar { display: none; }
+}
+
+@media (max-width: 480px), (pointer: coarse) {
+  .sos-toolbar { flex-wrap: wrap; }
+  .sos-toolbar-group:last-child { max-width: 100%; flex-wrap: wrap; }
+  .sos-gallery .sos-btn, .sos-gallery input, .sos-toolbar button, .sos-toolbar a { min-height: 44px; }
+  .sos-gallery input { font-size: 16px; }
+  .sos-gallery-row { flex-wrap: wrap; }
+  .sos-toolbar .sos-seg-btn { width: 44px; }
 }

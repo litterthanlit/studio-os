@@ -51,6 +51,9 @@ jobs:
         if: steps.scope.outputs.mode != 'docs'
       - run: npm run typecheck
         if: steps.scope.outputs.mode != 'docs'
+      - name: Check embedded canvas bundle
+        if: steps.scope.outputs.chromium == 'true'
+        run: npm run build:mcp-app && git diff --exit-code --stat -- lib/mcp-apps/studio-canvas-app-html.ts
       - name: Targeted checks
         if: steps.scope.outputs.mode != 'full'
         env:
@@ -150,6 +153,7 @@ jobs:
           }
           for proof in \
             proof:canvas-provider \
+            proof:cloud-gallery \
             proof:editor-input \
             proof:render-fonts \
             proof:flex-grow \

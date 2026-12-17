@@ -44,8 +44,8 @@ async function proveInProcessTools() {
       assert.ok(names.includes(n), `missing tool ${n}`);
     }
     assert.ok(
-      !names.some((n) => n.startsWith("app_") || n === "list_projects"),
-      "excluded app_* and list_projects tools must not be exposed",
+      !names.some((n) => n.startsWith("app_") || n === "list_projects" || n === "create_project"),
+      "excluded app_* and account-level project tools must not be exposed",
     );
     assert.ok(CLAUDE_PANEL_EXCLUDED_TOOLS.includes("list_projects"));
     assert.ok(studio.tools.every((t) => t.input_schema.type === "object"));

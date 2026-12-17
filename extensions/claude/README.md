@@ -33,11 +33,13 @@ If you already ran `claude mcp add ... studio-os`, Claude Code uses that entry. 
 
 Run `/mcp`, choose `studio-os`, then Authenticate. Your browser opens; choose Allow.
 
+To create or switch projects, choose **All my projects** during OAuth sign-in. Ask the agent to show the project gallery (`open_canvas` with `mode: "gallery"`) or create a named project (`create_project`). If the host cannot display Studio OS inline, open the returned browser link.
+
 ## Commands & surgical co-editing
 
 - `/studio-os:pull-canvas-changes [revision]` applies the designer's canvas edits to your code.
 - `/studio-os:check-taste <target>` checks a page or component against your taste profile.
-- Surgical & MCP Apps tools include `open_canvas`, `get_design_brief`, `get_references`, `present_visual_options`, `submit_design`, `patch_node` (desktop & mobile), `insert_node`, `delete_node`, `move_node`, `critique_design`, `check_taste`, `get_render`, `select_on_canvas`, `import_html`, `get_canvas_changes`, and `get_screen_design` (with `ui://studio-os/canvas` MCP App support for inline canvas viewing in compatible hosts).
+- Surgical & MCP Apps tools include `open_canvas`, `create_project`, `get_workspace_context`, `get_references`, `present_visual_options`, `submit_design`, `patch_node` (desktop & mobile), `insert_node`, `delete_node`, `move_node`, `critique_design`, `check_taste`, `get_render`, `select_on_canvas`, `import_html`, `get_canvas_changes`, and `get_screen_design` (with `ui://studio-os/canvas` MCP App support for inline canvas viewing in compatible hosts).
 
 ## Uninstall
 

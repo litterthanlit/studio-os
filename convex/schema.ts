@@ -76,6 +76,7 @@ export default defineSchema({
 
   projects: defineTable({
     ownerId: v.id("users"),
+    agentCreationId: v.optional(v.string()),
     name: v.string(),
     slug: v.string(),
     brief: v.optional(v.string()),
@@ -102,6 +103,7 @@ export default defineSchema({
   })
     .index("by_owner", ["ownerId"])
     .index("by_owner_slug", ["ownerId", "slug"])
+    .index("by_owner_creation", ["ownerId", "agentCreationId"])
     .index("by_owner_repo_key", ["ownerId", "linkedRepoKey"])
     .index("by_slug", ["slug"])
     .index("by_status", ["status"]),

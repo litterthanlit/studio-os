@@ -1868,7 +1868,39 @@ async function main() {
     );
   }
 
-  console.log("proof:mcp-roundtrips passed (8/8)");
+  // Cloud hosts and plain MCP clients use the same permission boundary and links.
+  {
+    const call = async (name: string, args: Record<string, unknown>, token = pat) => {
+      const { json } = await mcpToolCall(mcpPost, token, name, args);
+      assert.ok(json.result, JSON.stringify(json.error));
+      return json.result;
+    };
+    const gallery = await call("open_canvas", { mode: "gallery" });
+    assert.equal(gallery.structuredContent.projectId, null);
+    assert.equal(gallery.structuredContent.canCreateProject, true);
+    assert.ok(gallery.structuredContent.projects.length >= 2);
+    assert.ok(gallery.structuredContent.projects.every((p: { id: string }) => p.id !== bob.projectId));
+    const unknown = await call("open_canvas", { repo: "unmatched/unknown" });
+    assert.equal(unknown.structuredContent.projectId, null, "never open an unrelated project");
+    const scoped = await call("open_canvas", { mode: "gallery" }, boundPat);
+    assert.equal(scoped.structuredContent.canCreateProject, false);
+    assert.deepEqual(scoped.structuredContent.projects.map((p: { id: string }) => p.id), [alice.projectId]);
+    const input = { name: "Cloud project", requestId: "cloud-creation-001" };
+    assert.equal((await call("create_project", input, boundPat)).isError, true);
+    const created = await call("create_project", input);
+    assert.ok(!created.isError, JSON.stringify(created.content));
+    const { projectId, projectName, canvasUrl, projects: entries } = created.structuredContent;
+    assert.equal(projectName, input.name);
+    assert.ok(projectId && entries.some((p: { id: string }) => p.id === projectId));
+    assert.ok(created.content[0].text.includes(canvasUrl), "plain text clients get a direct browser link");
+    assert.ok(new URL(canvasUrl).searchParams.get("project")?.startsWith("cloud-project-"));
+    const replay = await call("create_project", input);
+    assert.equal(replay.structuredContent.projectId, projectId);
+    assert.equal((await call("open_canvas", { projectId })).structuredContent.projectName, projectName);
+    console.log("[proof:mcp-roundtrips] 9. gallery, scope, project creation, retry and browser link verified");
+  }
+
+  console.log("proof:mcp-roundtrips passed (9/9)");
 }
 
 main().catch((error) => {

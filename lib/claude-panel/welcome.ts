@@ -109,6 +109,7 @@ const TOOL_LABELS: Record<string, string> = {
   get_directions: "Reading directions",
   update_direction: "Updating direction",
   open_canvas: "Opening canvas view",
+  create_project: "Creating project",
 };
 
 export function formatToolEventLabel(

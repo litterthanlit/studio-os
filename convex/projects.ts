@@ -15,6 +15,7 @@ import {
   requireUser,
   writeAuditLog,
 } from "./authHelpers";
+import { parseAgentProjectInput } from "../lib/agent/project-create";
 import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import {
   CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT,
@@ -41,6 +42,13 @@ const linkedRepoValidator = v.object({
   analyzerVersion: v.optional(v.string()),
 });
 
+function projectWithoutCreationId(project: Doc<"projects">) {
+  if (!project.agentCreationId) return project;
+  const fields = { ...project };
+  delete fields.agentCreationId;
+  return fields;
+}
+
 export const listMine = query({
   args: {},
   handler: async (ctx) => {
@@ -52,13 +60,14 @@ export const listMine = query({
       if (!project || project.status === "deleted" || project.ownerId !== user._id) {
         return [];
       }
-      return [project];
+      return [projectWithoutCreationId(project)];
     }
-    return await ctx.db
+    const projects = await ctx.db
       .query("projects")
       .withIndex("by_owner", (q) => q.eq("ownerId", user._id))
       .filter((q) => q.neq(q.field("status"), "deleted"))
       .collect();
+    return projects.map(projectWithoutCreationId);
   },
 });
 
@@ -216,7 +225,7 @@ export const getBySlug = query({
     if (scopedProjectId && project._id !== scopedProjectId) {
       throw new ConvexError({ code: "PROJECT_FORBIDDEN" });
     }
-    return project;
+    return projectWithoutCreationId(project);
   },
 });
 
@@ -284,6 +293,65 @@ export const upsertBySlug = mutation({
       metadata: { slug },
     });
     return projectId;
+  },
+});
+
+/**
+ * A create request never upserts. Convex serializes concurrent retries through
+ * the owner/request index read and the insert in the same transaction.
+ */
+export const createForAgent = mutation({
+  args: {
+    name: v.string(),
+    requestId: v.string(),
+    actingUserId: v.optional(v.id("users")),
+    serviceSecret: v.optional(v.string()),
+  },
+  returns: v.object({ projectId: v.id("projects"), name: v.string(), slug: v.string() }),
+  handler: async (ctx, args) => {
+    let ownerId: Id<"users">;
+    if (args.actingUserId !== undefined || args.serviceSecret !== undefined) {
+      if (!args.actingUserId || !args.serviceSecret) throw new ConvexError({ code: "FORBIDDEN" });
+      assertServiceSecret(args.serviceSecret);
+      const user = await ctx.db.get(args.actingUserId);
+      if (user?.status !== "active") throw new ConvexError({ code: "UNAUTHORIZED" });
+      ownerId = user._id;
+    } else {
+      ownerId = (await requireUnscopedUser(ctx))._id;
+    }
+
+    const input = parseAgentProjectInput(args.name, args.requestId);
+    if (!input) throw new ConvexError({ code: "INVALID_AGENT_PROJECT" });
+    const { name, requestId } = input;
+    const existing = await ctx.db.query("projects")
+      .withIndex("by_owner_creation", (q) => q.eq("ownerId", ownerId).eq("agentCreationId", requestId))
+      .unique();
+    if (existing) {
+      if (existing.status !== "active" || existing.name !== name) {
+        throw new ConvexError({ code: "PROJECT_REQUEST_CONFLICT" });
+      }
+      return { projectId: existing._id, name, slug: existing.slug };
+    }
+
+    // Non-Latin names are valid. Keep the opaque suffix even at maximum length.
+    const stem = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-+|-+$/g, "");
+    const suffix = Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) => n.toString(16).padStart(2, "0")).join("");
+    const slug = `${stem || "canvas"}-${suffix}`;
+    const collision = await ctx.db.query("projects")
+      .withIndex("by_owner_slug", (q) => q.eq("ownerId", ownerId).eq("slug", slug))
+      .first();
+    if (collision) throw new ConvexError({ code: "PROJECT_SLUG_EXISTS" });
+
+    const time = now();
+    const projectId = await ctx.db.insert("projects", {
+      ownerId, agentCreationId: requestId, name, slug, color: "#4B57DB",
+      visibility: "private", status: "active", createdAt: time, updatedAt: time,
+    });
+    await writeAuditLog(ctx, {
+      actorId: ownerId, action: "projects.create", targetTable: "projects",
+      targetId: projectId, metadata: { slug, source: "agent" },
+    });
+    return { projectId, name, slug };
   },
 });
 

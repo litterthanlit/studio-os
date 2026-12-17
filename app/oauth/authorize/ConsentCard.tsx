@@ -114,9 +114,12 @@ export function ConsentCard({
         </select>
 
         <p className="mt-3 text-[12px] leading-relaxed text-text-secondary">
-          It will be able to read and edit the canvas and generate designs in{" "}
-          {selected ? <span className="text-text-primary">{selected.name}</span> : "all your projects"}, until you revoke it in
-          Settings.
+          {selected ? (
+            <>This agent can read, edit and generate designs in <span className="text-text-primary">{selected.name}</span> only. Creating or switching projects requires “All my projects”.</>
+          ) : (
+            <>This agent can create projects and read, edit and generate designs in all your current and future projects.</>
+          )}{" "}
+          Revoke access anytime in Settings.
         </p>
 
         {error && <p className="mt-3 text-[12px] text-destructive">{error}</p>}

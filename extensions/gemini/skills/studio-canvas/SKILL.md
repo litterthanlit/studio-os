@@ -14,7 +14,7 @@ Coding this repository? Read `AGENTS.md` at the repo root first. This skill is f
 Organize every call around returned records. Treat extra fields as opaque; do not fabricate them.
 
 - **Project** `{ id, name, … }` — `list_projects`
-- **Design Brief** — `get_design_brief` (taste targets, tokens, constraints)
+- **Design Brief** — `get_workspace_context` → `brief` (taste targets, tokens, constraints)
 - **Canvas** `{ projectId, revision?, summary | canvasState }` — `get_canvas`
 - **Selection** — `get_selection` (current artboard and node focus)
 - **DesignNode** `{ id, style?, content?, name? }` — `get_node` / `patch_node`
@@ -29,17 +29,24 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 - Verifying visual output (`get_render`) and taste alignment (`check_taste`).
 - Pulling designer canvas edits into application code (`get_canvas_changes`, `get_screen_design`).
 
+## Opening projects from a cloud agent
+
+- Use the host’s OAuth flow for `https://studio-os.io/api/mcp` when available. A project-bound connection stays on that project. To create or switch projects, the user must choose **All my projects** during OAuth sign-in or use an unbound user token.
+- To browse, call `open_canvas({ mode: "gallery" })`. If a repo has no match, let the user choose a project. Never create one just because a lookup failed.
+- Only on an explicit request for a new project, call `create_project` with `name` (1–100 characters) and a fresh UUID as `requestId` (8–100 ASCII letters, digits, underscores or hyphens). Reuse that ID and name on retries. Continue with the returned `projectId`.
+- Compatible MCP Apps hosts can show the canvas inline. Otherwise share the returned `canvasUrl` as a browser link.
+
 ## Steps
 
-1. **Ensure the token is configured.** Mint a **project-bound** `sos_live_…` token from canvas **Agent → Connect Agent** (or **Settings → Agent connections**). Export `STUDIO_OS_API_TOKEN` or run `npx tsx packages/connect/src/cli.ts connect --token <token> --client gemini` (or `--client antigravity`). Never invent or commit a token.
+1. **For token-based connections only.** Mint a **project-bound** `sos_live_…` token from canvas **Agent → Connect Agent** (or **Settings → Agent connections**). Export `STUDIO_OS_API_TOKEN` or run `npx tsx packages/connect/src/cli.ts connect --token <token> --client gemini` (or `--client antigravity`). Never invent or commit a token.
 2. **Resolve the project.** If the token is bound, omit `projectId` on every tool call. If unbound, call `list_projects` and pass `Project.id`, or pass `repo` (e.g. `owner/repo` or git remote URL) and optional `rootPath` to `list_projects` or `open_canvas` to auto-match a Studio OS project linked to the current repository (especially helpful in Cloud Agents without `.studio-os.json`).
 3. **Read context before editing.**
-   - Call `get_design_brief` to read taste rules and design tokens, and call `get_references` when the project has references so you see the actual reference images, roles, and annotations.
+   - Call `get_workspace_context` to read taste rules and design tokens, and call `get_references` when the project has references so you see the actual reference images, roles, and annotations.
    - Call `open_canvas` (with optional `itemId`, `nodeId`, `directionId`, or `mode`) to open the interactive `ui://studio-os/canvas` MCP App in MCP Apps-capable hosts or obtain a deep-linked `canvasUrl`.
    - Call `get_canvas` for a compact summary and keep `revision` for later writes or change checks.
    - When the user says "this" or "the selected one", call `get_selection` first; use `select_on_canvas` to highlight a node or artboard live without bumping the canvas revision.
 4. **Brainstorm visually or author/patch surgically on the canvas.**
-   - When brainstorming or exploring directions, inspect taste, references, and any freehand sketches first (`get_design_brief`, `get_references`, `get_render` with `sketchId`), then call `present_visual_options` to place 2–4 taste-calibrated visual options side-by-side on the canvas and immediately open/share the returned `canvasUrl` (`&direction=...`) so the designer can compare, pick, or sketch over.
+   - When brainstorming or exploring directions, inspect taste, references, and any freehand sketches first (`get_workspace_context`, `get_references`, `get_render` with `sketchId`), then call `present_visual_options` to place 2–4 taste-calibrated visual options side-by-side on the canvas and immediately open/share the returned `canvasUrl` (`&direction=...`) so the designer can compare, pick, or sketch over.
    - To create an IR v7 screen directly, use `submit_design` (or convert clean rule-compliant HTML via `import_html`).
    - For small edits, read the target with `get_node` and update with `patch_node` (`style` supports `null` to clear keys, `breakpoint: "mobile"` for mobile overrides, `unsetStyleKeys`, and `hidden` per-breakpoint visibility).
    - For structural subtree edits without re-uploading the whole artboard, use `insert_node`, `delete_node`, and `move_node`.
@@ -60,6 +67,6 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 - Default to compact `get_canvas`; full `canvasState` is opt-in.
 - Always share `canvasUrl` with the designer when returned by a tool.
 - Never treat a queued generation run as finished; call `get_run` with `waitSeconds: 20` to long-poll server-side.
-- Default compact MCP tools at `/api/mcp` (do not create local stubs): `list_projects`, `get_workspace_context`, `open_canvas`, `get_canvas`, `get_node`, `get_code`, `get_selection`, `select_on_canvas`, `get_directions`, `update_direction`, `present_visual_options`, `get_canvas_changes`, `get_screen_design`, `get_render`, `get_repo_index`, `get_repo_file`, `get_references`, `submit_design`, `import_html`, `generate_screen`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `check_taste`.
+- Default compact MCP tools at `/api/mcp` (do not create local stubs): `list_projects`, `create_project`, `get_workspace_context`, `open_canvas`, `get_canvas`, `get_node`, `get_code`, `get_selection`, `select_on_canvas`, `get_directions`, `update_direction`, `present_visual_options`, `get_canvas_changes`, `get_screen_design`, `get_render`, `get_repo_index`, `get_repo_file`, `get_references`, `submit_design`, `import_html`, `generate_screen`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `check_taste`.
 - Full / compatibility mode (`/api/mcp?tools=full` or `X-Studio-OS-Tools: full`): `get_design_brief`, `get_design_contract`, `critique_design`, `generate_screen_set`, `insert_node`, `delete_node`, `move_node`, `move_item`, `delete_item`, `add_code_item`, `patch_code`, `request_design`, `submit_screenshot_for_review`.
-- MCP Apps support: `open_canvas`, `present_visual_options`, `submit_design`, `generate_screen`, `generate_screen_set`, and `get_render` attach the `ui://studio-os/canvas` MCP App resource so compatible hosts render the interactive canvas inline.
+- MCP Apps support: `open_canvas`, `create_project`, `present_visual_options`, `submit_design`, `generate_screen`, `generate_screen_set`, and `get_render` attach the `ui://studio-os/canvas` MCP App resource so compatible hosts render the interactive canvas inline.

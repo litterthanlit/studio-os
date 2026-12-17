@@ -17,7 +17,7 @@ import {
 import { authoringSubsetText } from "@/lib/import/authoring-subset";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import {
-  buildEmptyProjectsOpenCanvasResult,
+  buildProjectGalleryResult,
   buildOpenCanvasResult,
   buildPresentVisualOptionsMcpResult,
   registerStudioOsMcpAppTools,
@@ -43,6 +43,7 @@ export type StudioOsMcpContext = {
 export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "Studio OS is a shared web-native design canvas for co-editing with the designer.",
   "Follow this workflow:",
+  "When the user asks to browse, use open_canvas(mode: 'gallery'). Use create_project only on explicit request and reuse its requestId for retries. Share canvasUrl when the host cannot show the interactive canvas.",
   "1. Start in one call: call get_workspace_context (omit projectId if your token is bound, or pass repo/rootPath; call list_projects if you need to pick among projects). It returns the matched project, canvas summary, open directions, frozen approvals, selection, comments, and compiled design brief with zero model calls. Call open_canvas at any time to open the interactive canvas (or get a deep-linked canvasUrl with itemId/nodeId/directionId).",
   "2. Visual references & directions: when the project has references, call get_references to inspect the actual pixels, weights, roles, and annotations before designing. Use get_directions for filtered threads or fresh approval state, and update_direction (in_progress -> options_ready / done with reply or agentNote and optional resolveComments: true) as you work.",
   "3. Visual brainstorming: after reading workspace context, references, and any sketches (get_render with sketchId), call present_visual_options to place 2-4 taste-calibrated visual options side-by-side on the canvas. Immediately open (when an open/browser tool is available) and print the returned canvasUrl (&direction=...) so the designer can compare, pick, or sketch over.",
@@ -78,6 +79,7 @@ export function mcpToolProfileFromRequest(req: Request): McpToolProfile {
 
 export const COMPACT_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
   "list_projects",
+  "create_project",
   "get_workspace_context",
   "get_canvas",
   "get_node",
@@ -122,13 +124,13 @@ export const FULL_ONLY_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
 
 export const MCP_TOOL_COUNTS_BY_PROFILE = {
   compact: {
-    total: 28,
-    modelFacing: 25,
+    total: 29,
+    modelFacing: 26,
     appOnly: 3,
   },
   full: {
-    total: 41,
-    modelFacing: 38,
+    total: 42,
+    modelFacing: 39,
     appOnly: 3,
   },
 } as const;
@@ -1658,10 +1660,56 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
+    "create_project",
+    {
+      description: "Create a blank Studio OS project and open its canvas, only on explicit user request. Requires All projects access. Generate a unique requestId per new project and reuse it for retries.",
+      inputSchema: {
+        name: z.string().trim().min(1).max(100),
+        requestId: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/).describe("Stable UUID for this creation request"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      _meta: STUDIO_CANVAS_UI_META,
+    },
+    async (args, extra) => {
+      try {
+        const context = resolveContext(extra);
+        const project = await callStudioApi<{
+          projectId: string; name: string; slug: string; canvasUrl: string;
+        }>(context, "/api/agent/projects/create", { name: args.name, requestId: args.requestId });
+        // A replay can refer to an already edited project. Never present a blank
+        // canvas on read failure or ask the user to repeat a successful write.
+        const [canvas, projects] = await Promise.all([
+          callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
+            action: "get", projectId: project.projectId,
+          }).catch(() => null),
+          fetchOpenCanvasProjectsBestEffort(context),
+        ]);
+        if (!canvas) {
+          return {
+            content: [{ type: "text" as const, text: `Project saved. Open ${project.canvasUrl} or retry open_canvas with projectId ${project.projectId}.` }],
+            structuredContent: { ...project, projectName: project.name, reloadRequired: true },
+          };
+        }
+        const entries = projects ?? [];
+        if (!entries.some((entry) => entry.id === project.projectId)) {
+          entries.unshift({ id: project.projectId, name: project.name, slug: project.slug });
+        }
+        return buildOpenCanvasResult({
+          canvasResponse: { ...canvas, canvasUrl: project.canvasUrl },
+          resolvedProjectId: project.projectId, projectName: project.name, apiBase: context.apiBase,
+          projects: entries, canCreateProject: true,
+        });
+      } catch (error) {
+        return errorResult(error instanceof Error ? error.message : "Could not create project");
+      }
+    },
+  );
+
+  server.registerTool(
     "open_canvas",
     {
       description:
-        "Open or inspect the Studio OS visual canvas. Loads current canvas items, active brainstorm options, pending directions, selection focus, and a deep-linked canvasUrl. In MCP Apps-capable hosts, renders the interactive Studio OS canvas inline; in text clients, returns a compact summary and canvasUrl.",
+        "Open or inspect the Studio OS visual canvas. Use mode gallery to choose or create a project. Loads current canvas items, active brainstorm options, pending directions, selection focus, and a deep-linked canvasUrl. In MCP Apps-capable hosts, renders the interactive Studio OS canvas inline; in text clients, returns a compact summary and canvasUrl.",
       inputSchema: {
         projectId: z.string().optional(),
         repo: z
@@ -1679,7 +1727,7 @@ export function registerStudioOsMcpTools(
         itemId: z.string().optional(),
         nodeId: z.string().optional(),
         directionId: z.string().optional(),
-        mode: z.enum(["canvas", "brainstorm", "inspect"]).optional(),
+        mode: z.enum(["canvas", "brainstorm", "inspect", "gallery"]).optional(),
       },
       _meta: STUDIO_CANVAS_OPEN_UI_META,
     },
@@ -1693,6 +1741,7 @@ export function registerStudioOsMcpTools(
 
         let resolvedProjectId = explicitProjectId || (hasRepoArg ? "" : boundProjectId);
         let projects: OpenCanvasProjectSummary[] | undefined;
+        let canCreateProject = false;
         const rawLinkedRepoById = new Map<string, JsonRecord>();
         let canvasResponse: JsonRecord;
 
@@ -1708,7 +1757,7 @@ export function registerStudioOsMcpTools(
           }
         };
 
-        if (!resolvedProjectId) {
+        if (!resolvedProjectId || args.mode === "gallery") {
           const projectsPayload: JsonRecord = {};
           if (hasRepoArg) projectsPayload.repo = args.repo!.trim();
           if (hasRootArg) projectsPayload.rootPath = args.rootPath!.trim();
@@ -1718,6 +1767,7 @@ export function registerStudioOsMcpTools(
             "/api/agent/projects",
             projectsPayload,
           );
+          canCreateProject = projectsResponse.canCreateProject === true;
           collectLinkedRepos(projectsResponse.projects);
           projects = normalizeOpenCanvasProjects(projectsResponse.projects);
 
@@ -1728,6 +1778,9 @@ export function registerStudioOsMcpTools(
               : "";
           const selectedProject = pickMostRecentlyUpdatedProject(projects);
 
+          if (args.mode === "gallery" || (hasRepoArg && !matchedProjectId)) {
+            return buildProjectGalleryResult(context.apiBase, projects, canCreateProject, hasRepoArg && !matchedProjectId);
+          }
           if (matchedProjectId) {
             resolvedProjectId = matchedProjectId;
           } else if (boundProjectId) {
@@ -1735,7 +1788,7 @@ export function registerStudioOsMcpTools(
           } else if (selectedProject) {
             resolvedProjectId = selectedProject.id;
           } else {
-            return buildEmptyProjectsOpenCanvasResult(context.apiBase);
+            return buildProjectGalleryResult(context.apiBase, projects, canCreateProject);
           }
 
           canvasResponse = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
@@ -1752,6 +1805,7 @@ export function registerStudioOsMcpTools(
             callStudioApi<JsonRecord>(context, "/api/agent/projects", {}).catch(() => undefined),
           ]);
           if (rawProjects && Array.isArray(rawProjects.projects)) {
+            canCreateProject = rawProjects.canCreateProject === true;
             collectLinkedRepos(rawProjects.projects);
             projects = normalizeOpenCanvasProjects(rawProjects.projects);
           } else {
@@ -1766,6 +1820,7 @@ export function registerStudioOsMcpTools(
           apiBase: context.apiBase,
           projectName: matchedProject?.name,
           projects,
+          canCreateProject,
           itemId: args.itemId,
           nodeId: args.nodeId,
           directionId: args.directionId,

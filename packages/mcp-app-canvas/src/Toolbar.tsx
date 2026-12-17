@@ -1,9 +1,7 @@
-import type { CanvasProjectSummary, ToolMode } from "./types";
+import type { ToolMode } from "./types";
 
 export type ToolbarProps = {
   projectName: string;
-  projects?: CanvasProjectSummary[];
-  currentProjectId?: string | null;
   isSwitchingProject?: boolean;
   isLiveCanvasActive?: boolean;
   zoom: number;
@@ -11,11 +9,11 @@ export type ToolbarProps = {
   isFullscreen: boolean;
   canToggleFullscreen: boolean;
   canvasUrl: string | null;
-  onSelectProject?: (projectId: string) => void;
+  onBrowseProjects?: () => void;
   onModeChange: (mode: ToolMode) => void;
   onFitView: () => void;
   onToggleFullscreen: () => void;
-  onOpenFullEditor: () => void;
+  onOpenFullEditor?: () => void;
 };
 
 function SelectIcon() {
@@ -83,8 +81,6 @@ function FullscreenIcon({ active }: { active: boolean }) {
 
 export function Toolbar({
   projectName,
-  projects = [],
-  currentProjectId = null,
   isSwitchingProject = false,
   isLiveCanvasActive = false,
   zoom,
@@ -92,46 +88,32 @@ export function Toolbar({
   isFullscreen,
   canToggleFullscreen,
   canvasUrl,
-  onSelectProject,
+  onBrowseProjects,
   onModeChange,
   onFitView,
   onToggleFullscreen,
   onOpenFullEditor,
 }: ToolbarProps) {
   const zoomPercent = `${Math.round(zoom * 100)}%`;
-  const canSwitchProjects = projects.length > 1 && Boolean(onSelectProject);
-  const selectedProjectValue = currentProjectId ?? projects[0]?.id ?? "";
-  const hasSelectedProjectInList = Boolean(
-    currentProjectId && projects.some((project) => project.id === currentProjectId),
-  );
-
   return (
     <header className="sos-toolbar" aria-label="Studio OS canvas toolbar">
       <div className="sos-toolbar-group">
         <span className="sos-brand-dot" aria-hidden="true" />
-        {canSwitchProjects && onSelectProject ? (
-          <select
+        {onBrowseProjects ? (
+          <button
+            type="button"
             className="sos-project-select"
             aria-label="Switch Studio OS project"
+            aria-haspopup="dialog"
             title={projectName}
-            value={selectedProjectValue}
             disabled={isSwitchingProject}
-            onChange={(e) => {
-              const nextId = e.target.value;
-              if (nextId && nextId !== currentProjectId) {
-                onSelectProject(nextId);
-              }
-            }}
+            onClick={onBrowseProjects}
           >
-            {currentProjectId && !hasSelectedProjectInList && (
-              <option value={currentProjectId}>{projectName}</option>
-            )}
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
+            <span className="sos-project-name">{projectName}</span>
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            </svg>
+          </button>
         ) : (
           <span className="sos-project-name" title={projectName}>
             {projectName}
@@ -162,6 +144,7 @@ export function Toolbar({
               <button
                 type="button"
                 className="sos-seg-btn"
+                aria-label="Select"
                 data-active={mode === "select" ? "true" : "false"}
                 aria-pressed={mode === "select"}
                 onClick={() => onModeChange("select")}
@@ -172,6 +155,7 @@ export function Toolbar({
               <button
                 type="button"
                 className="sos-seg-btn"
+                aria-label="Comment"
                 data-active={mode === "comment" ? "true" : "false"}
                 aria-pressed={mode === "comment"}
                 onClick={() => onModeChange("comment")}
@@ -182,6 +166,7 @@ export function Toolbar({
               <button
                 type="button"
                 className="sos-seg-btn"
+                aria-label="Sketch"
                 data-active={mode === "sketch" ? "true" : "false"}
                 aria-pressed={mode === "sketch"}
                 onClick={() => onModeChange("sketch")}
@@ -200,6 +185,7 @@ export function Toolbar({
             type="button"
             className="sos-btn"
             onClick={onToggleFullscreen}
+            aria-label={isFullscreen ? "Exit fullscreen" : "Expand fullscreen"}
             title={isFullscreen ? "Exit fullscreen" : "Expand fullscreen"}
             aria-pressed={isFullscreen}
           >
@@ -208,15 +194,20 @@ export function Toolbar({
           </button>
         )}
 
-        <button
-          type="button"
-          className="sos-btn sos-btn-primary"
-          disabled={!canvasUrl}
-          onClick={onOpenFullEditor}
-          title={canvasUrl ? "Open full editor in browser" : "Editor URL unavailable"}
-        >
-          <span>Open full editor ↗</span>
-        </button>
+        {canvasUrl && (
+          <a
+            className="sos-btn sos-btn-primary"
+            href={canvasUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={onOpenFullEditor ? (event) => {
+              event.preventDefault();
+              onOpenFullEditor();
+            } : undefined}
+          >
+            Open full editor ↗
+          </a>
+        )}
       </div>
     </header>
   );

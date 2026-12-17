@@ -119,6 +119,7 @@ export type CanvasProjectSummary = {
   id: string;
   name: string;
   slug?: string;
+  updatedAt?: number;
 };
 
 export type NormalizedCanvasPayload = {
@@ -126,6 +127,8 @@ export type NormalizedCanvasPayload = {
   projectId: string | null;
   projectName: string;
   projects: CanvasProjectSummary[];
+  canCreateProject: boolean;
+  reloadProjectId?: string;
   canvasUrl: string | null;
   activeBreakpoint: "desktop" | "mobile";
   items: CanvasItemModel[];
@@ -164,6 +167,14 @@ export function isSafeExternalUrl(value: unknown): value is string {
   } catch {
     return false;
   }
+}
+
+/** Never open credentials or non-web schemes from a tool result or embedded frame. */
+export function isEditorUrl(value: unknown): value is string {
+  if (!isSafeExternalUrl(value)) return false;
+  const url = new URL(value);
+  return !url.username && !url.password &&
+    (url.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
 }
 
 export function sanitizePreviewHtml(raw: string): string {
@@ -317,12 +328,15 @@ export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
       id,
       name: readString(rawProj.name) || `Project ${id.slice(0, 8)}`,
       ...(slug ? { slug } : {}),
+      ...(typeof rawProj.updatedAt === "number" && Number.isFinite(rawProj.updatedAt)
+        ? { updatedAt: rawProj.updatedAt }
+        : {}),
     });
   }
 
   const canvasUrl =
-    (isSafeExternalUrl(data.canvasUrl) ? data.canvasUrl : null) ||
-    (isSafeExternalUrl(summary.canvasUrl) ? summary.canvasUrl : null);
+    (isEditorUrl(data.canvasUrl) ? data.canvasUrl : null) ||
+    (isEditorUrl(summary.canvasUrl) ? summary.canvasUrl : null);
 
   const bpRaw =
     readString(canvasState?.activeBreakpoint) ||
@@ -815,9 +829,12 @@ export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
   return {
     revision: typeof data.revision === "number" && Number.isSafeInteger(data.revision) && data.revision >= 0
       ? data.revision : null,
-    projectId,
+    ...(data.reloadRequired === true && projectId
+      ? { projectId: null, reloadProjectId: projectId }
+      : { projectId }),
     projectName,
     projects,
+    canCreateProject: data.canCreateProject === true,
     canvasUrl,
     activeBreakpoint,
     items,

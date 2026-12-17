@@ -218,6 +218,21 @@ function hasVisiblePageContent(): boolean {
   return false;
 }
 
+// Poll from Node. Puppeteer's in-page waitForFunction poller can time out even
+// on a painted page when a WebGL loop keeps the renderer busy. A direct check
+// needs just one round trip. The outer page deadline still bounds a hung tab.
+async function waitForVisiblePageContent(page: Page): Promise<boolean> {
+  const deadline = Date.now() + CONTENT_TIMEOUT_MS;
+  while (!page.isClosed() && Date.now() < deadline) {
+    // A client-side redirect can replace the execution context between checks.
+    if (await page.evaluate(hasVisiblePageContent).catch(() => false)) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(100, remaining)));
+  }
+  return false;
+}
+
 /** A screenshot can be valid even when conversion drops all the visible content (e.g. fixed UI). */
 function hasVisibleDesignContent(node: DesignNode): boolean {
   if (node.hidden?.desktop || node.style.opacity === 0) return false;
@@ -295,10 +310,7 @@ async function capturePage(
     if (left > 0) await page.waitForNetworkIdle({ idleTime: 500, timeout: left }).catch(() => undefined);
     // Wait before BOTH the JPEG and the computed styles. Never unhide a page's private
     // or intentionally hidden layers to compensate for an early capture.
-    const ready = status < 400 && await page.waitForFunction(hasVisiblePageContent, {
-      polling: 100,
-      timeout: CONTENT_TIMEOUT_MS,
-    }).then(() => true, () => false);
+    const ready = status < 400 && await waitForVisiblePageContent(page);
     // Checked after the wait: a script may have sent the page to a login screen.
     const title = await page.title().catch(() => "");
     const domCheck = await page

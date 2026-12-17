@@ -81,6 +81,8 @@ export type ExtractLimits = {
   maxDepth?: number;
   /** Convert inline `<svg>` to `svg` nodes and `<input>`/`<textarea>`/`<select>` to `input` nodes, and keep absolute children on any parent. */
   convertLivePrimitives?: boolean;
+  /** One still of the viewport-sized foreground canvas on a live page. */
+  canvasSnapshot?: string | null;
 };
 
 /**
@@ -631,6 +633,17 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
       const name = (placeholder || el.getAttribute("name") || rawType).slice(0, 24);
       return { node: { id, type: "input", name, style, content }, box };
     }
+    if (convertLivePrimitives && limits?.canvasSnapshot && el.tagName === "CANVAS" &&
+        el === document.elementFromPoint(innerWidth / 2, innerHeight / 2)) {
+      const id = nid("image");
+      const style = { width: num(box.w), height: num(box.h) };
+      visual(el, s, style);
+      elementOf.set(id, el);
+      imageLoaded[id] = true;
+      drop("canvas", "Canvas captured as a still image", el, null, id);
+      const content = { src: limits.canvasSnapshot, alt: el.getAttribute("aria-label") || "Canvas" };
+      return { node: { id, type: "image", name: "Canvas", style, content }, box };
+    }
     if (UNSUPPORTED.has(el.tagName)) {
       const [kind, rule] = UNSUPPORTED_KIND[el.tagName] ?? ["element", 9];
       drop(kind, `${el.tagName.toLowerCase()} element is not converted: ${describe(el)}`, el, rule);
@@ -975,7 +988,9 @@ export function extractDesignTree(rootSelector: string, limits?: ExtractLimits):
     if (hasPadding(padding)) style.padding = padding;
     // Height: declared px or %, min-height; a stretched child gets "fill" from its parent.
     if (isPx(ownHeight) || (isPct(ownHeight) && ownHeight !== "100%")) style.height = num(box.h);
-    else if (ownHeight === "100%") style.height = "fill";
+    // The editor wraps each layer in an auto-height element. A 100%-high
+    // viewport wrapper with only absolute children otherwise collapses to zero.
+    else if (ownHeight === "100%") style.height = convertLivePrimitives && box.h >= innerHeight * 0.9 ? num(box.h) : "fill";
     ownSize(el, s, style, box, "w");
     const minHeight = own(el, "min-height");
     if (isPx(minHeight) && num(minHeight) > 0) style.minHeight = num(s.boxSizing === "content-box" ? num(minHeight) + border.top + border.bottom + paddingOf(s).top + paddingOf(s).bottom : num(minHeight));

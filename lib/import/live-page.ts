@@ -19,6 +19,30 @@ export type LivePageResult =
   | { ok: true; tree: DesignNode; losses: ImportLoss[] }
   | { ok: false; reason: string };
 
+// Read just the foreground canvas when it fills the screen. WebGL normally
+// clears its drawing buffer after compositing, so sample inside a frame.
+async function snapshotViewportCanvas(maxChars: number): Promise<string | null> {
+  const canvas = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  if (!(canvas instanceof HTMLCanvasElement) ||
+      !canvas.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width < innerWidth * 0.9 || rect.height < innerHeight * 0.9 ||
+      rect.left < -1 || rect.top < -1 || rect.right > innerWidth + 1 || rect.bottom > innerHeight + 1) return null;
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  const still = document.createElement("canvas");
+  const context = still.getContext("2d");
+  if (!context) return null;
+  for (const limit of [960, 480]) {
+    const scale = Math.min(1, limit / Math.max(rect.width, rect.height));
+    still.width = Math.round(rect.width * scale);
+    still.height = Math.round(rect.height * scale);
+    context.drawImage(canvas, 0, 0, still.width, still.height);
+    const src = still.toDataURL("image/webp", 0.84);
+    if (src.length <= maxChars && src.startsWith("data:image/webp;base64,")) return src;
+  }
+  return null;
+}
+
 function stripOversizedDataUrls(node: DesignNode): void {
   if (
     node.type === "image" &&
@@ -54,9 +78,12 @@ export async function capturePageAsDesign(
   const rootSelector = opts.rootSelector?.trim() || "body";
   const maxBytes = opts.maxTreeJsonBytes ?? LIVE_PAGE_MAX_TREE_JSON_BYTES;
   try {
+    // Cross-origin artwork can prevent readback. The JPEG remains available.
+    const canvasSnapshot = await page.evaluate(snapshotViewportCanvas, IMPORT_LIMITS.maxDataImageBytes).catch(() => null);
     const extracted = await evaluateAtRootWithLimits(page, extractDesignTree, rootSelector, {
       ...LIVE_PAGE_LIMITS,
       convertLivePrimitives: true,
+      canvasSnapshot,
     });
     if ("error" in extracted) {
       return { ok: false, reason: extracted.error };

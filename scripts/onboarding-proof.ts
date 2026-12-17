@@ -81,7 +81,7 @@ import {
 import { getNodeTree, withUpdatedTree } from "../lib/canvas/canvas-item-conversion";
 import type { DesignNode } from "../lib/canvas/design-node";
 import { capturePageAsDesign, LIVE_PAGE_LIMITS } from "../lib/import/live-page";
-import { importHtml, validateImportedTree } from "../lib/import/import-html";
+import { importHtml, IMPORT_LIMITS, validateImportedTree } from "../lib/import/import-html";
 import { createProjectFromAnalysis } from "../lib/repo/create-project-from-analysis";
 import { createEmptyCanvas, getArtboardStartX, loadSavedUnifiedCanvas, saveUnifiedCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
 import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route";
@@ -697,17 +697,35 @@ async function proveCaptureReadiness() {
     "/fixed": '<main style="position:fixed;inset:0">Fixed dashboard</main><div style="opacity:0">Hidden</div>',
     "/gated": '<script>setTimeout(() => location.replace("/login"), 950)</script>',
     "/login": '<h1>Sign in</h1>',
+    // Simulate a renderer that paints animation frames but never services the
+    // in-page interval poller. Avoid depending on the test machine's GPU speed.
+    "/animated": `<style>html,body,main {height:100%; overflow:hidden}</style>
+    <main hidden><canvas width="1440" height="900"></canvas>
+      <button style="position:absolute;top:10px;left:10px">Animate</button>
+    </main><script>
+      window.setInterval = () => 0;
+      const canvas = document.querySelector("canvas");
+      const context = canvas.getContext("2d");
+      function paint(time) {
+        canvas.parentElement.hidden = false;
+        context.fillStyle = "#0033ff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.clearRect(time % 300, 0, 10, 10);
+        requestAnimationFrame(paint);
+      }
+      setTimeout(() => requestAnimationFrame(paint), 1100);
+    </script>`,
   };
   const pages = await capturePages({
     baseUrl: "https://site.invalid",
-    paths: ["/", "/stuck", "/blank", "/fixed", "/gated"],
+    paths: ["/", "/stuck", "/blank", "/fixed", "/gated", "/animated"],
     lookup: async () => ["93.184.216.34"],
     transport: async (url) => new Response(
       `<!doctype html><body style="margin:0">${routes[new URL(url).pathname] ?? ""}</body>`,
       { headers: { "content-type": "text/html" } },
     ),
   });
-  const [home, stuck, blank, fixed, gated] = pages;
+  const [home, stuck, blank, fixed, gated, animated] = pages;
   assert.ok(home?.ok && home.tree, "an app revealed after network idle is editable");
   const pixel = await sharp(Buffer.from(home.jpegBase64, "base64"))
     .extract({ left: 720, top: 450, width: 1, height: 1 }).raw().toBuffer();
@@ -716,15 +734,27 @@ async function proveCaptureReadiness() {
   assert.deepEqual(blank, { path: "/blank", ok: false, reason: "timeout" });
   assert.ok(fixed?.ok && !fixed.tree, "keep the screenshot when only hidden content survives conversion");
   assert.deepEqual(gated, { path: "/gated", ok: false, reason: "login_wall" });
+  assert.ok(animated?.ok && animated.tree, "a painted canvas is captured even when the page's interval poller stalls");
+  const canvasPixel = await sharp(Buffer.from(animated.jpegBase64, "base64"))
+    .extract({ left: 720, top: 450, width: 1, height: 1 }).raw().toBuffer();
+  assert.ok(canvasPixel[0]! < 15 && canvasPixel[2]! > 240, "the JPEG includes the canvas after it paints");
+  assert.equal(animated.tree.style.height, 900, "the viewport-sized root keeps a concrete height in the editor");
+  assert.equal(findNode(animated.tree, (node) => node.name === "main")?.style.height, 900, "nested viewport layers cannot collapse");
+  assert.ok(findNode(animated.tree, (node) => node.content?.text === "Animate"), "controls stay editable");
+  const still = findNode(animated.tree, (node) => node.type === "image")?.content?.src;
+  assert.ok(still && still.startsWith("data:image/webp;base64,") && still.length <= IMPORT_LIMITS.maxDataImageBytes);
+  const stillPixel = await sharp(Buffer.from(still.split(",")[1]!, "base64"))
+    .resize(1, 1).raw().toBuffer();
+  assert.ok(stillPixel[0]! < 15 && stillPixel[2]! > 240, "the editable artboard also includes the painted pixels");
 
   const { artboards } = buildCaptureArtboards(pages, []);
-  assert.equal(artboards.length, 1, "no blank artboards");
+  assert.equal(artboards.length, 2, "only the dashboard and the animated canvas produce artboards");
   const tree = getNodeTree(artboards[0]!)!;
   const main = findNode(tree, (n) => n.name === "main");
   assert.ok(main && (main.style.opacity ?? 1) === 1, "the entire app is visible in the editable tree");
   assert.ok(findNode(main, (n) => n.content?.text === "Imported dashboard"));
   assert.ok(findNode(main, (n) => n.style.opacity === 0), "unrelated hidden content stays hidden");
-  console.log("capture readiness: delayed fade, stuck splash, empty app, screenshot fallback and delayed login passed");
+  console.log("capture readiness: delayed fade, stuck splash, empty app, screenshot fallback, delayed login and animated canvas passed");
 }
 
 // A real Chromium capture of a site served by a stubbed fetch: the browser has no network of its

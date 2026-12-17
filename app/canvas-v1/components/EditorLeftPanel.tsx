@@ -30,7 +30,7 @@ type EditorLeftPanelProps = {
   onFocusItems: (ids: string[]) => void;
   onFitScreens: () => void;
   onTabChange: (tab: EditorLeftTabId) => void;
-  onFocusPromptWithPrefill?: (prefill: string) => void;
+  onInsertPromptSnippet?: (snippet: string) => void;
 };
 
 const REF_IMAGE_MAX_DIM = 400;
@@ -209,7 +209,7 @@ export function EditorLeftPanel({
   onTabChange,
   onFocusItems,
   onFitScreens,
-  onFocusPromptWithPrefill,
+  onInsertPromptSnippet,
 }: EditorLeftPanelProps) {
   const { state, dispatch } = useCanvas();
   const convex = useConvex();
@@ -222,15 +222,16 @@ export function EditorLeftPanel({
     () => inferSiteBaseUrl(previewUrl, state.items),
     [previewUrl, state.items],
   );
+  const hasPagesTab = routes.length > 0 || Boolean(siteBaseUrl);
   const [sourceView, setSourceView] = React.useState<"pages" | "components" | "images" | null>(null);
   const activeSourceView: "pages" | "components" | "images" =
-    sourceView === "pages" && routes.length > 0
+    sourceView === "pages" && hasPagesTab
       ? "pages"
       : sourceView === "components" && components.length > 0
         ? "components"
         : sourceView === "images"
           ? "images"
-          : routes.length > 0
+          : hasPagesTab
             ? "pages"
             : components.length > 0
               ? "components"
@@ -373,7 +374,7 @@ export function EditorLeftPanel({
 
         {activeTab === "sources" && (
           <div className="flex items-center gap-1 px-2 py-1 text-[12px] text-[var(--text-secondary)]">
-            {!!routes.length && (
+            {hasPagesTab && (
               <button
                 type="button"
                 aria-pressed={activeSourceView === "pages"}
@@ -417,6 +418,7 @@ export function EditorLeftPanel({
         )}
         {activeTab === "sources" && activeSourceView === "pages" && (
           <RepoPages
+            projectId={projectId}
             routes={routes}
             siteBaseUrl={siteBaseUrl}
             convex={convexClient}
@@ -428,9 +430,9 @@ export function EditorLeftPanel({
           <RepoComponents
             components={components}
             onUseComponent={
-              onFocusPromptWithPrefill
+              onInsertPromptSnippet
                 ? (component) =>
-                    onFocusPromptWithPrefill(`Use ${component.name} (${component.importPath}) `)
+                    onInsertPromptSnippet(`Use ${component.name} (${component.importPath})`)
                 : undefined
             }
           />

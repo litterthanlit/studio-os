@@ -277,7 +277,7 @@ export const CanvasReference = React.memo(function CanvasReference({
                 ) : (
                   <Layers size={11} strokeWidth={1.6} />
                 )}
-                <span>{converting ? "Converting…" : "Convert to editable"}</span>
+                <span>{converting ? "Creating copy…" : "Create editable copy"}</span>
               </button>
             )}
             <RoleChips roles={roles} onToggle={setRoles} label={`Roles for ${displayName}`} />

@@ -5,16 +5,18 @@ import type { ConvexReactClient } from "convex/react";
 import { Camera, Check, ExternalLink, Loader2, RefreshCw, Search } from "lucide-react";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasStateGetter } from "@/lib/canvas/canvas-store";
 import { prioritizeCapturablePaths } from "@/lib/repo/capture-paths";
 import {
   capturePageOnDemand,
   findCapturedScreenForRoute,
-  normalizeUserCapturePath,
+  validateUserCapturePath,
 } from "@/lib/repo/on-demand-capture";
 import type { RepoRouteSummary } from "@/lib/repo/repo-types";
 import { normalizeCaptureRoute } from "@/lib/repo/setup-steps";
 
 type RepoPagesProps = {
+  projectId: string;
   routes: RepoRouteSummary[];
   siteBaseUrl: string | null;
   convex: ConvexReactClient | null;
@@ -30,7 +32,12 @@ function stripRouteGroups(rawPath: string): string {
   return `/${segments.join("/")}`;
 }
 
+function isApiRoutePath(displayPath: string): boolean {
+  return displayPath === "/api" || displayPath.startsWith("/api/");
+}
+
 export function RepoPages({
+  projectId,
   routes,
   siteBaseUrl,
   convex,
@@ -38,14 +45,22 @@ export function RepoPages({
   onFocusItems,
 }: RepoPagesProps) {
   const { state, dispatch } = useCanvas();
+  const getCanvasState = useCanvasStateGetter();
   const [query, setQuery] = React.useState("");
   const [customPath, setCustomPath] = React.useState("");
   const [dynamicInputs, setDynamicInputs] = React.useState<Record<string, string>>({});
   const [capturingKey, setCapturingKey] = React.useState<string | null>(null);
   const [captureError, setCaptureError] = React.useState<string | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
+  const projectIdRef = React.useRef(projectId);
 
-  React.useEffect(() => () => abortRef.current?.abort(), []);
+  React.useEffect(() => {
+    projectIdRef.current = projectId;
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, [projectId]);
 
   // Deduplicate routes by clean display path, keeping prioritized static routes first and dynamic
   // routes afterward so builders can search and capture any screen in the repo.
@@ -57,7 +72,7 @@ export function RepoPages({
     const list: Array<{ displayPath: string; filePath: string; isDynamic: boolean; rank: number }> = [];
     for (const route of routes) {
       const displayPath = stripRouteGroups(route.path);
-      if (displayPath.startsWith("/api")) continue;
+      if (isApiRoutePath(displayPath)) continue;
       if (seen.has(displayPath)) continue;
       seen.add(displayPath);
       const isDynamic = displayPath.includes("[") || displayPath.includes(":");
@@ -79,30 +94,38 @@ export function RepoPages({
   );
 
   const runCapture = React.useCallback(
-    async (rawPath: string, key: string) => {
+    async (
+      rawPath: string,
+      key: string,
+      expectedScreen?: { id: string; sourceUrl?: string; contentHash?: string; imageUrl: string } | null,
+    ) => {
       if (!siteBaseUrl || capturingKey) return;
-      const cleanPath = normalizeUserCapturePath(rawPath);
-      if (!cleanPath) {
-        setCaptureError("Enter a path starting with / (for example /pricing).");
+      const validated = validateUserCapturePath(rawPath);
+      if (!validated.ok) {
+        setCaptureError(validated.error);
         return;
       }
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      const startedProjectId = projectIdRef.current;
       setCapturingKey(key);
       setCaptureError(null);
       try {
         const result = await capturePageOnDemand({
           baseUrl: siteBaseUrl,
-          path: cleanPath,
+          path: validated.path,
           convex,
           convexProjectId,
-          existingItems: state.items,
+          existingItems: getCanvasState().items,
+          getLatestState: getCanvasState,
+          isStillCurrent: () => projectIdRef.current === startedProjectId,
+          expectedScreen: expectedScreen ?? null,
           signal: controller.signal,
         });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || projectIdRef.current !== startedProjectId) return;
         if (!result.ok) {
-          setCaptureError(result.error);
+          if (!result.stale) setCaptureError(result.error);
           return;
         }
         const { placement, canonicalPath } = result;
@@ -121,14 +144,14 @@ export function RepoPages({
           setCustomPath("");
         }
       } catch {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && projectIdRef.current === startedProjectId) {
           setCaptureError("Could not capture this page right now. Try again.");
         }
       } finally {
         setCapturingKey((current) => (current === key ? null : current));
       }
     },
-    [capturingKey, convex, convexProjectId, dispatch, onFocusItems, siteBaseUrl, state.items],
+    [capturingKey, convex, convexProjectId, dispatch, getCanvasState, onFocusItems, siteBaseUrl],
   );
 
   const onCanvasCount = React.useMemo(() => {
@@ -143,17 +166,19 @@ export function RepoPages({
 
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-2 p-2 text-[12px] text-[var(--text-secondary)]">
-      <label className="flex items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] px-2 focus-within:border-[var(--accent)]">
-        <Search size={13} />
-        <input
-          type="search"
-          placeholder="Search pages"
-          aria-label="Search pages"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          className="h-8 min-w-0 flex-1 bg-transparent outline-none"
-        />
-      </label>
+      {orderedRoutes.length > 0 && (
+        <label className="flex items-center gap-1.5 rounded-[6px] border border-[var(--border-subtle)] px-2 focus-within:border-[var(--accent)]">
+          <Search size={13} />
+          <input
+            type="search"
+            placeholder="Search pages"
+            aria-label="Search pages"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="h-8 min-w-0 flex-1 bg-transparent outline-none"
+          />
+        </label>
+      )}
 
       {siteBaseUrl ? (
         <form
@@ -193,9 +218,9 @@ export function RepoPages({
       )}
 
       <p className="px-1 text-[11px]" aria-live="polite">
-        {search ? `${matches.length} of ` : ""}
-        {orderedRoutes.length} {orderedRoutes.length === 1 ? "route" : "routes"}
-        {onCanvasCount > 0 ? ` · ${onCanvasCount} on canvas` : ""}
+        {orderedRoutes.length === 0
+          ? "No indexed routes — enter any live path above to capture."
+          : `${search ? `${matches.length} of ` : ""}${orderedRoutes.length} ${orderedRoutes.length === 1 ? "route" : "routes"}${onCanvasCount > 0 ? ` · ${onCanvasCount} on canvas` : ""}`}
       </p>
 
       <div className="min-h-0 flex-1 overflow-y-auto" key={search}>
@@ -286,7 +311,20 @@ export function RepoPages({
                 <button
                   type="button"
                   disabled={capturingKey !== null}
-                  onClick={() => void runCapture(displayPath, displayPath)}
+                  onClick={() =>
+                    void runCapture(
+                      displayPath,
+                      displayPath,
+                      existing
+                        ? {
+                            id: existing.id,
+                            sourceUrl: existing.sourceUrl,
+                            contentHash: existing.contentHash,
+                            imageUrl: existing.imageUrl,
+                          }
+                        : null,
+                    )
+                  }
                   title={existing ? `Recapture ${displayPath}` : `Capture ${displayPath} onto canvas`}
                   aria-label={existing ? `Recapture ${displayPath}` : `Capture ${displayPath}`}
                   className="flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-45"
@@ -319,7 +357,7 @@ export function RepoPages({
             </div>
           );
         })}
-        {!matches.length && <p className="p-2">No matching pages</p>}
+        {orderedRoutes.length > 0 && !matches.length && <p className="p-2">No matching pages</p>}
       </div>
     </section>
   );

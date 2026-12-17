@@ -610,6 +610,8 @@ export async function capturePages(input: {
         else {
           const pagesLeft = paths.length - index;
           const outcome = await capturePage(browser, path, url, Math.min(PAGE_DEADLINE_MS, left), {
+            baseUrl: input.baseUrl,
+            canonicalizePath: true,
             lookup: input.lookup,
             transport: input.transport,
             mode,

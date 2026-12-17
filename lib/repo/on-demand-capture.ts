@@ -1,14 +1,19 @@
 // lib/repo/on-demand-capture.ts
-// On-demand single-page capture (Pages browser) and opt-in Screen -> editable Design conversion.
-// Pure placement & URL resolution helpers stay testable without React or a browser.
+// On-demand single-page capture (Pages browser) and opt-in Screen -> editable copy creation.
+// Pure placement, validation, full-canvas size guard, and prompt insertion helpers stay testable without React.
 
 import type { ConvexReactClient } from "convex/react";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { ArtboardItem, CanvasItem, ReferenceItem } from "@/lib/canvas/unified-canvas-state";
+import type {
+  ArtboardItem,
+  CanvasItem,
+  ReferenceItem,
+  UnifiedCanvasState,
+} from "@/lib/canvas/unified-canvas-state";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { captureBasePath, capturePageUrl, siteRelativePath } from "@/lib/repo/capture-paths";
 import { isCaptureArtboard, isCaptureReference } from "@/lib/repo/resync-project";
-import { requestCapture, uploadCaptures } from "@/lib/repo/setup-requests";
+import { CAPTURE_SERVER_DEADLINE_MS, requestCapture, uploadCaptures } from "@/lib/repo/setup-requests";
 import {
   buildCaptureArtboards,
   MAX_MERGED_CANVAS_BYTES,
@@ -21,7 +26,11 @@ import {
   utf8ByteLength,
 } from "@/lib/repo/setup-steps";
 
-const SINGLE_PAGE_CONVERSION_DEADLINE_MS = 30_000;
+/**
+ * Single-page conversion request deadline: fits within the route's 60 s limit while matching the
+ * server's 15 s per-page capture ceiling plus browser launch overhead.
+ */
+export const SINGLE_PAGE_CONVERSION_DEADLINE_MS = CAPTURE_SERVER_DEADLINE_MS;
 const COLLISION_BUFFER = 120;
 
 function rectsOverlap(
@@ -42,16 +51,89 @@ function maxZIndex(items: readonly CanvasItem[]): number {
   return items.reduce((max, item) => Math.max(max, item.zIndex ?? 0), 0);
 }
 
-/** Normalizes a user-entered or indexed route path so it starts with a single `/` and has no hash. */
-export function normalizeUserCapturePath(raw: string): string | null {
+/**
+ * Validates a user-entered route path for on-demand capture.
+ * Rejects query parameters (`?`) and hash fragments (`#`) explicitly before capture or storage
+ * so URL variants cannot silently overwrite a baseline screen or carry sensitive params.
+ */
+export function validateUserCapturePath(
+  raw: string,
+): { ok: true; path: string } | { ok: false; error: string } {
   const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const withoutHash = trimmed.split("#")[0]?.trim() ?? "";
-  if (!withoutHash) return null;
-  if (/^https?:\/\//i.test(withoutHash) || withoutHash.startsWith("//")) return null;
-  const prefixed = withoutHash.startsWith("/") ? withoutHash : `/${withoutHash}`;
+  if (!trimmed) {
+    return { ok: false, error: "Enter a site path starting with / (for example /pricing)." };
+  }
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("//")) {
+    return { ok: false, error: "Enter a route path starting with / instead of a full URL." };
+  }
+  if (trimmed.includes("?") || trimmed.includes("#")) {
+    return {
+      ok: false,
+      error: "Query parameters and hash fragments aren't supported yet. Enter a plain route path like /pricing.",
+    };
+  }
+  if (/[\\\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    return { ok: false, error: "Route paths cannot contain spaces or backslashes." };
+  }
+  const prefixed = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
   const cleaned = prefixed.replace(/\/{2,}/g, "/");
-  return cleaned.length > 1 ? cleaned.replace(/\/+$/, "") || "/" : "/";
+  const normalized = cleaned.length > 1 ? cleaned.replace(/\/+$/, "") || "/" : "/";
+  return { ok: true, path: normalized };
+}
+
+/** Normalizes a valid plain route path or returns null when invalid/unsupported. */
+export function normalizeUserCapturePath(raw: string): string | null {
+  const result = validateUserCapturePath(raw);
+  return result.ok ? result.path : null;
+}
+
+/**
+ * Checks whether the FULL serialized canvas state (including variables, agent directions, and all
+ * items) stays within `MAX_MERGED_CANVAS_BYTES` (Convex 1 MiB document headroom).
+ */
+export function fitsFullCanvasBudget(
+  canvasState: UnifiedCanvasState | null | undefined,
+  nextItems: readonly CanvasItem[],
+): boolean {
+  const payload = canvasState ? { ...canvasState, items: nextItems } : { items: nextItems };
+  return utf8ByteLength(JSON.stringify(payload)) <= MAX_MERGED_CANVAS_BYTES;
+}
+
+/**
+ * Inserts a component/reference snippet into an existing prompt draft without discarding work in
+ * progress. Inserts at `selection` when focused inside the textarea, or appends with a single
+ * space when unfocused.
+ */
+export function insertIntoPromptDraft(
+  draft: string,
+  snippet: string,
+  selection?: { start: number; end: number } | null,
+): { value: string; cursor: number } {
+  const cleanSnippet = snippet.trim();
+  if (!cleanSnippet) return { value: draft, cursor: draft.length };
+  if (!draft.trim()) {
+    const value = `${cleanSnippet} `;
+    return { value, cursor: value.length };
+  }
+  if (
+    selection &&
+    Number.isFinite(selection.start) &&
+    Number.isFinite(selection.end) &&
+    selection.start >= 0 &&
+    selection.end >= selection.start &&
+    selection.end <= draft.length
+  ) {
+    const before = draft.slice(0, selection.start);
+    const after = draft.slice(selection.end);
+    const needLeadingSpace = before.length > 0 && !/\s$/.test(before);
+    const needTrailingSpace = after.length > 0 ? !/^\s/.test(after) : true;
+    const inserted = `${needLeadingSpace ? " " : ""}${cleanSnippet}${needTrailingSpace ? " " : ""}`;
+    const value = `${before}${inserted}${after}`;
+    return { value, cursor: before.length + inserted.length };
+  }
+  const sep = /\s$/.test(draft) ? "" : " ";
+  const value = `${draft}${sep}${cleanSnippet} `;
+  return { value, cursor: value.length };
 }
 
 function isHttpsUrl(raw: string): boolean {
@@ -245,14 +327,15 @@ export function placeSingleCapturedScreen(
 }
 
 /**
- * Places an opt-in converted editable Design artboard next to its source Screen when space is
- * clear, otherwise cleanly to the right of all existing items without overlap. Checks the
- * Convex document size budget so dense conversions cannot break cloud persistence.
+ * Places an opt-in editable copy artboard next to its source Screen when space is clear,
+ * otherwise cleanly to the right of all existing items without overlap. Checks the FULL
+ * serialized canvas size budget (including variables and metadata) so cloud saves never break.
  */
 export function placeConvertedEditableArtboard(
   existingItems: readonly CanvasItem[],
   sourceScreen: ReferenceItem,
   rawArtboard: ArtboardItem,
+  canvasState?: UnifiedCanvasState | null,
 ): { artboard: ArtboardItem; fitsBudget: boolean } {
   const beside = {
     x: sourceScreen.x + sourceScreen.width + PAIR_GAP,
@@ -272,7 +355,7 @@ export function placeConvertedEditableArtboard(
     zIndex: maxZIndex(existingItems) + 1,
   };
 
-  const fitsBudget = utf8ByteLength(JSON.stringify([...existingItems, artboard])) <= MAX_MERGED_CANVAS_BYTES;
+  const fitsBudget = fitsFullCanvasBudget(canvasState, [...existingItems, artboard]);
   return { artboard, fitsBudget };
 }
 
@@ -289,9 +372,20 @@ function captureFailureMessage(reason: Extract<CapturedPage, { ok: false }>["rea
   return "Page capture is temporarily unavailable. Try again in a moment.";
 }
 
+function sameScreenRevision(
+  started: Pick<ReferenceItem, "id" | "sourceUrl" | "contentHash" | "imageUrl">,
+  current: CanvasItem | undefined,
+): current is ReferenceItem {
+  if (!current || current.kind !== "reference" || current.id !== started.id) return false;
+  if (started.sourceUrl !== current.sourceUrl) return false;
+  if (started.contentHash && current.contentHash && started.contentHash !== current.contentHash) return false;
+  if (started.imageUrl !== current.imageUrl) return false;
+  return true;
+}
+
 export type OnDemandPageCaptureResult =
-  | { ok: true; placement: SingleScreenPlacement; canonicalPath: string }
-  | { ok: false; error: string };
+  | { ok: true; placement: SingleScreenPlacement; canonicalPath: string; requestedPath?: string }
+  | { ok: false; error: string; stale?: boolean };
 
 /** Captures a single route on demand as a faithful 1440×900 Screen (screenshot-first). */
 export async function capturePageOnDemand(input: {
@@ -300,45 +394,92 @@ export async function capturePageOnDemand(input: {
   convex: ConvexReactClient | null;
   convexProjectId: Id<"projects"> | null;
   existingItems: readonly CanvasItem[];
+  /** Optional live canvas getter checked AFTER network completion to avoid stale placement/size checks. */
+  getLatestState?: () => UnifiedCanvasState;
+  /** Optional current-project guard checked AFTER network completion. */
+  isStillCurrent?: () => boolean;
+  /** When recapturing a specific existing Screen, discard late results if that Screen was removed or replaced. */
+  expectedScreen?: Pick<ReferenceItem, "id" | "sourceUrl" | "contentHash" | "imageUrl"> | null;
   signal: AbortSignal;
   requestCaptureImpl?: typeof requestCapture;
   uploadCapturesImpl?: typeof uploadCaptures;
 }): Promise<OnDemandPageCaptureResult> {
-  const cleanPath = normalizeUserCapturePath(input.path);
-  if (!cleanPath || !capturePageUrl(input.baseUrl, cleanPath)) {
+  const validated = validateUserCapturePath(input.path);
+  if (!validated.ok) return { ok: false, error: validated.error };
+  const cleanPath = validated.path;
+  if (!capturePageUrl(input.baseUrl, cleanPath)) {
     return { ok: false, error: "Enter a site path starting with / (for example /pricing)." };
   }
   const doCapture = input.requestCaptureImpl ?? requestCapture;
   const doUpload = input.uploadCapturesImpl ?? uploadCaptures;
   const pages = await doCapture(input.baseUrl, [cleanPath], input.signal, { mode: "image" });
-  if (input.signal.aborted) return { ok: false, error: "Capture cancelled." };
+  if (input.signal.aborted || (input.isStillCurrent && !input.isStillCurrent())) {
+    return { ok: false, error: "Capture cancelled.", stale: true };
+  }
   if (!pages || pages.length === 0) return { ok: false, error: captureFailureMessage(null) };
   const page = pages[0]!;
   if (!page.ok) return { ok: false, error: captureFailureMessage(page.reason) };
 
   const refs = await doUpload([page], input.baseUrl, input.convex, input.convexProjectId, input.signal);
-  if (input.signal.aborted) return { ok: false, error: "Capture cancelled." };
+  if (input.signal.aborted || (input.isStillCurrent && !input.isStillCurrent())) {
+    return { ok: false, error: "Capture cancelled.", stale: true };
+  }
   const ref = refs[0];
   if (!ref) {
     return { ok: false, error: "Screenshot captured, but uploading it failed. Try again." };
   }
-  const placement = placeSingleCapturedScreen(input.existingItems, ref, input.baseUrl);
-  return { ok: true, placement, canonicalPath: page.path };
+
+  const latestState = input.getLatestState ? input.getLatestState() : null;
+  const latestItems = latestState ? latestState.items : input.existingItems;
+  if (input.expectedScreen) {
+    const current = latestItems.find((item) => item.id === input.expectedScreen!.id);
+    if (!sameScreenRevision(input.expectedScreen, current)) {
+      return { ok: false, error: "Source screen changed before recapture finished.", stale: true };
+    }
+  }
+
+  const placement = placeSingleCapturedScreen(latestItems, ref, input.baseUrl);
+  const nextItems =
+    placement.action === "update"
+      ? latestItems.map((item) =>
+          item.id === placement.itemId && item.kind === "reference"
+            ? { ...item, ...placement.changes }
+            : item,
+        )
+      : [...latestItems, placement.item];
+
+  if (!fitsFullCanvasBudget(latestState, nextItems)) {
+    return {
+      ok: false,
+      error: "Adding this screen would exceed the project canvas size limit. Remove unused items before capturing more.",
+    };
+  }
+
+  return {
+    ok: true,
+    placement,
+    canonicalPath: page.path,
+    ...(page.requestedPath ? { requestedPath: page.requestedPath } : {}),
+  };
 }
 
 export type ConvertScreenResult =
   | { ok: true; artboard: ArtboardItem }
-  | { ok: false; error: string };
+  | { ok: false; error: string; stale?: boolean };
 
 /**
- * Opt-in conversion of a captured Screen into an editable DesignNode artboard using the live
- * page capture engine (`mode: "image+design"`). Runs for a single page so it gets the full
- * extraction budget instead of competing with 5 other pages during initial onboarding.
+ * Opt-in creation of an editable DesignNode copy from a captured Screen (`mode: "image+design"`).
+ * Re-validates active project, source screen identity/revision, non-overlapping placement, and
+ * full serialized canvas size against the latest committed state before returning.
  */
 export async function convertScreenToEditableOnDemand(input: {
   screen: ReferenceItem;
   fallbackBaseUrl?: string | null;
   existingItems: readonly CanvasItem[];
+  /** Optional live canvas getter checked AFTER capture completes so removed/replaced screens never commit. */
+  getLatestState?: () => UnifiedCanvasState;
+  /** Optional current-project guard checked AFTER capture completes. */
+  isStillCurrent?: () => boolean;
   signal: AbortSignal;
   requestCaptureImpl?: typeof requestCapture;
 }): Promise<ConvertScreenResult> {
@@ -346,12 +487,20 @@ export async function convertScreenToEditableOnDemand(input: {
   if (!target) {
     return { ok: false, error: "This screen does not have a public HTTPS URL to convert." };
   }
+  const sourceSnapshot = {
+    id: input.screen.id,
+    sourceUrl: input.screen.sourceUrl,
+    contentHash: input.screen.contentHash,
+    imageUrl: input.screen.imageUrl,
+  };
   const doCapture = input.requestCaptureImpl ?? requestCapture;
   const pages = await doCapture(target.baseUrl, [target.path], input.signal, {
     mode: "image+design",
     deadlineMs: SINGLE_PAGE_CONVERSION_DEADLINE_MS,
   });
-  if (input.signal.aborted) return { ok: false, error: "Conversion cancelled." };
+  if (input.signal.aborted || (input.isStillCurrent && !input.isStillCurrent())) {
+    return { ok: false, error: "Conversion cancelled.", stale: true };
+  }
   if (!pages || pages.length === 0) return { ok: false, error: captureFailureMessage(null) };
   const page = pages[0]!;
   if (!page.ok) return { ok: false, error: captureFailureMessage(page.reason) };
@@ -362,7 +511,18 @@ export async function convertScreenToEditableOnDemand(input: {
     };
   }
 
-  const built = buildCaptureArtboards([page], [input.screen]);
+  const latestState = input.getLatestState ? input.getLatestState() : null;
+  const latestItems = latestState ? latestState.items : input.existingItems;
+  let currentSource = input.screen;
+  if (latestState) {
+    const found = latestItems.find((item) => item.id === sourceSnapshot.id);
+    if (!sameScreenRevision(sourceSnapshot, found)) {
+      return { ok: false, error: "Source screen was removed or changed during conversion.", stale: true };
+    }
+    currentSource = found;
+  }
+
+  const built = buildCaptureArtboards([page], [currentSource]);
   const rawArtboard = built.artboards[0];
   if (!rawArtboard) {
     return {
@@ -372,14 +532,15 @@ export async function convertScreenToEditableOnDemand(input: {
   }
 
   const { artboard, fitsBudget } = placeConvertedEditableArtboard(
-    input.existingItems,
-    input.screen,
+    latestItems,
+    currentSource,
     rawArtboard,
+    latestState,
   );
   if (!fitsBudget) {
     return {
       ok: false,
-      error: "Adding this editable copy would exceed the project canvas size limit. Remove unused designs or ask your agent to redesign a single section.",
+      error: "Creating this editable copy would exceed the project canvas size limit. Remove unused designs or ask your agent to redesign a single section.",
     };
   }
   return { ok: true, artboard };

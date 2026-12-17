@@ -210,12 +210,10 @@ export async function createProjectFromAnalysis(
         warnings: opts.warnings,
       });
       await throwIfAborted();
-      saveProject({ ...project, convexProjectId });
-      localProjectSaved = true;
+      localProjectSaved = saveProject({ ...project, convexProjectId });
     } else {
       await throwIfAborted();
-      saveProject(project);
-      localProjectSaved = true;
+      localProjectSaved = saveProject(project);
     }
 
     await throwIfAborted();

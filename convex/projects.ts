@@ -17,6 +17,8 @@ import {
 } from "./authHelpers";
 import { parseAgentProjectInput } from "../lib/agent/project-create";
 import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
+import { buildProjectPreviewSummary } from "../lib/canvas/canvas-preview-summary";
+import { normalizeRepoKey } from "../lib/repo/repo-types";
 import {
   CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT,
   shouldWriteCanvasSnapshot,
@@ -68,6 +70,39 @@ export const listMine = query({
       .filter((q) => q.neq(q.field("status"), "deleted"))
       .collect();
     return projects.map(projectWithoutCreationId);
+  },
+});
+
+export const findByLinkedRepo = query({
+  args: {
+    repoKey: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const user = await getCurrentUser(ctx);
+    if (!user) return [];
+    const normalizedKey = normalizeRepoKey(args.repoKey);
+    if (!normalizedKey) return [];
+    const scopedProjectId = await getSessionProjectScope(ctx);
+    if (scopedProjectId) {
+      const project = await ctx.db.get(scopedProjectId);
+      if (
+        !project ||
+        project.status === "deleted" ||
+        project.ownerId !== user._id ||
+        project.linkedRepoKey !== normalizedKey
+      ) {
+        return [];
+      }
+      return [projectWithoutCreationId(project)];
+    }
+    const matches = await ctx.db
+      .query("projects")
+      .withIndex("by_owner_repo_key", (q) =>
+        q.eq("ownerId", user._id).eq("linkedRepoKey", normalizedKey),
+      )
+      .filter((q) => q.neq(q.field("status"), "deleted"))
+      .collect();
+    return matches.map(projectWithoutCreationId);
   },
 });
 
@@ -623,6 +658,10 @@ async function persistCanvasState(
   if (existing) {
     const existingHash = existing.contentHash ?? hashStoredCanvasState(existing.state);
     if (existingHash === contentHash) {
+      if (!project.preview) {
+        const preview = buildProjectPreviewSummary(args.state, { now: time });
+        await ctx.db.patch(project._id, { preview });
+      }
       return { id: existing._id, revision: existing.revision, unchanged: true };
     }
 
@@ -678,6 +717,12 @@ async function persistCanvasState(
         : {}),
     });
 
+    const preview = buildProjectPreviewSummary(args.state, {
+      palette: project.preview?.palette,
+      now: time,
+    });
+    await ctx.db.patch(project._id, { preview });
+
     if (writeSnapshot) {
       await ctx.db.insert("canvasSnapshots", {
         ownerId: project.ownerId,
@@ -728,6 +773,11 @@ async function persistCanvasState(
       ? { lastAgentRevision: authorship.lastAgentRevision }
       : {}),
   });
+  const preview = buildProjectPreviewSummary(args.state, {
+    palette: project.preview?.palette,
+    now: time,
+  });
+  await ctx.db.patch(project._id, { preview });
   await ctx.db.insert("canvasSnapshots", {
     ownerId: project.ownerId,
     projectId: project._id,
@@ -1112,5 +1162,83 @@ export const ensureCanvasSnapshotForUserAgent = mutation({
     assertServiceSecret(args.serviceSecret);
     const project = await requireOwnedProjectForUserAgent(ctx, args.projectId, args.actingUserId);
     return await ensureCanvasSnapshotForProject(ctx, project, args.revision);
+  },
+});
+
+const PREVIEW_BACKFILL_MAX_BATCH = 4;
+
+/**
+ * One-time lazy server-side backfill for legacy projects created before `projects.preview` existed.
+ * Computes the compact preview summary inside Convex so the client never downloads megabytes of
+ * `canvasDocuments` over the wire, persists it on the `projects` row, and no-ops once populated.
+ */
+export const ensureProjectPreview = mutation({
+  args: {
+    projectId: v.id("projects"),
+  },
+  handler: async (ctx, args) => {
+    const { project } = await canWriteProject(ctx, args.projectId);
+    if (project.preview) return project.preview;
+    const time = now();
+    const canvasDoc = await ctx.db
+      .query("canvasDocuments")
+      .withIndex("by_project", (q) => q.eq("projectId", project._id))
+      .unique();
+    const preview = canvasDoc
+      ? buildProjectPreviewSummary(canvasDoc.state, { now: time })
+      : { screenCount: 0, frameCount: 0, refCount: 0, updatedAt: time };
+    await ctx.db.patch(project._id, { preview });
+    return preview;
+  },
+});
+
+/**
+ * Operator batch backfill for `projects.preview`. Reads at most 4 heavy `canvasDocuments`
+ * per invocation to stay safely under Convex transaction read limits.
+ */
+export const backfillProjectPreviews = internalMutation({
+  args: {
+    cursor: v.optional(v.union(v.string(), v.null())),
+    batchSize: v.optional(v.number()),
+    force: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const numItems = Math.min(
+      PREVIEW_BACKFILL_MAX_BATCH,
+      Math.max(1, Math.floor(args.batchSize ?? PREVIEW_BACKFILL_MAX_BATCH)),
+    );
+    const page = await ctx.db
+      .query("projects")
+      .paginate({ cursor: args.cursor ?? null, numItems });
+    const time = now();
+    let updated = 0;
+    for (const project of page.page) {
+      if (project.status === "deleted") continue;
+      if (project.preview && !args.force) continue;
+      const canvasDoc = await ctx.db
+        .query("canvasDocuments")
+        .withIndex("by_project", (q) => q.eq("projectId", project._id))
+        .unique();
+      const preview = canvasDoc
+        ? buildProjectPreviewSummary(canvasDoc.state, {
+            palette: project.preview?.palette,
+            now: time,
+          })
+        : {
+            screenCount: 0,
+            frameCount: 0,
+            refCount: 0,
+            ...(project.preview?.palette ? { palette: project.preview.palette } : {}),
+            updatedAt: time,
+          };
+      await ctx.db.patch(project._id, { preview });
+      updated += 1;
+    }
+    return {
+      processed: page.page.length,
+      updated,
+      nextCursor: page.isDone ? null : page.continueCursor,
+      isDone: page.isDone,
+    };
   },
 });

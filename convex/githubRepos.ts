@@ -15,6 +15,7 @@ import { listTasteLayers, upsertTasteLayer, upsertTokenSet } from "./designMemor
 import { isRepoSeedLayer } from "../lib/design-memory/types";
 import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
+import { sanitizePreviewPalette } from "../lib/canvas/canvas-preview-summary";
 
 const MAX_SNAPSHOT_PAYLOAD_BYTES = 256 * 1024;
 
@@ -467,9 +468,30 @@ export const saveProjectRepoBootstrap = mutation({
       analyzerVersion: args.linkedRepo.analyzerVersion ?? args.analysis.analyzerVersion,
     };
 
+    const repoColors = args.analysis.designTokens?.colors;
+    const palette = sanitizePreviewPalette(
+      repoColors
+        ? [repoColors.accent, repoColors.primary, repoColors.background, repoColors.surface]
+        : undefined,
+    );
+    const nextPreview = project.preview
+      ? {
+          ...project.preview,
+          ...(palette ? { palette } : {}),
+          updatedAt: time,
+        }
+      : {
+          screenCount: 0,
+          frameCount: 0,
+          refCount: 0,
+          ...(palette ? { palette } : {}),
+          updatedAt: time,
+        };
+
     await ctx.db.patch(project._id, {
       linkedRepo,
       ...(repoKey !== undefined ? { linkedRepoKey: repoKey } : {}),
+      preview: nextPreview,
       updatedAt: time,
     });
 

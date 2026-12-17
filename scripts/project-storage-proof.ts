@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { getNodeTree } from "../lib/canvas/canvas-item-conversion";
 import { loadCanvasSyncMetadata, saveCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
+import { buildProjectPreviewSummary, sanitizePreviewImageUrl, sanitizePreviewPalette } from "../lib/canvas/canvas-preview-summary";
+import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { migrateToSingleArtboard } from "../lib/canvas/migrate-responsive";
 import { hydrateStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "../lib/canvas/starter-canvas";
 import { hydrateSampleProjectCanvas, SAMPLE_PROJECT_ID } from "../lib/canvas/sample-project";
@@ -13,6 +15,8 @@ import {
   type ArtboardItem,
 } from "../lib/canvas/unified-canvas-state";
 import { deleteProject, getProjectById, saveProject, uniqueProjectSlug, upsertProjectState } from "../lib/project-store";
+import { mergeStudioProjects } from "../lib/studio-projects";
+import { createProjectFromAnalysis } from "../lib/repo/create-project-from-analysis";
 
 const values = new Map<string, string>();
 const session = new Map<string, string>();
@@ -280,6 +284,195 @@ function checkQuotaEvictionAndCloudFallback() {
   maxBytes = null;
 }
 
+function checkProjectPreviewSummaryAndMerge() {
+  // Reject inline data URLs and non-HTTP schemes on coverImageUrl
+  assert.equal(sanitizePreviewImageUrl("data:image/jpeg;base64,AAAA"), undefined);
+  assert.equal(sanitizePreviewImageUrl("javascript:alert(1)"), undefined);
+  assert.equal(sanitizePreviewImageUrl("https://cdn.example.com/home.jpg"), "https://cdn.example.com/home.jpg");
+
+  // Deduplicate and sanitize palette colors
+  assert.deepEqual(
+    sanitizePreviewPalette(["#4B57DB", "#4b57db", "transparent", "red; background:url(x)", "#0F172A"]),
+    ["#4B57DB", "#0F172A"],
+  );
+
+  const canvas = {
+    items: [
+      {
+        id: "ref-capture-2-pricing",
+        kind: "reference",
+        x: 2452,
+        y: 146,
+        width: 1440,
+        height: 900,
+        zIndex: 2,
+        title: "/pricing",
+        imageUrl: "https://cdn.example.com/pricing.jpg",
+        referenceKind: "current-screen",
+      },
+      {
+        id: "ref-capture-1-home",
+        kind: "reference",
+        x: 852,
+        y: 146,
+        width: 1440,
+        height: 900,
+        zIndex: 1,
+        title: "/",
+        imageUrl: "https://cdn.example.com/home.jpg",
+        referenceKind: "current-screen",
+      },
+      {
+        id: "artboard-capture-home",
+        kind: "artboard",
+        x: 5000,
+        y: 146,
+        width: 1440,
+        height: 900,
+        zIndex: 3,
+        name: "/",
+        captureSourceRoute: "/",
+        pageTree: { style: { background: "#FFFFFF" }, children: [{ id: "n1" }] },
+      },
+      {
+        id: "artboard-custom",
+        kind: "artboard",
+        x: 6600,
+        y: 146,
+        width: 1440,
+        height: 900,
+        zIndex: 4,
+        name: "Exploration",
+      },
+      {
+        id: "ref-inspo-1",
+        kind: "reference",
+        x: 100,
+        y: 146,
+        width: 180,
+        height: 120,
+        zIndex: 5,
+        title: "Mood",
+        imageUrl: "https://cdn.example.com/inspo.jpg",
+        referenceKind: "inspiration",
+      },
+      {
+        id: "code-1",
+        kind: "code",
+        x: 8200,
+        y: 146,
+        width: 800,
+        height: 600,
+        zIndex: 6,
+      },
+      {
+        id: "frame-1",
+        kind: "frame",
+        x: 9200,
+        y: 146,
+        width: 400,
+        height: 300,
+        zIndex: 7,
+        style: { background: "#111827" },
+      },
+    ],
+  };
+
+  // Works identically on JSON-encoded stored Convex canvas strings
+  const summary = buildProjectPreviewSummary(encodeStoredCanvasState(canvas), {
+    palette: ["#4B57DB", "#111827"],
+    now: 123456,
+  });
+  assert.equal(summary.coverImageUrl, "https://cdn.example.com/home.jpg", "prefers captured '/' homepage over other routes");
+  assert.equal(summary.screenCount, 3, "2 captured screens + 1 uncaptured artboard (paired '/' artboard not double-counted)");
+  assert.equal(summary.frameCount, 1);
+  assert.equal(summary.refCount, 1, "only inspiration references count in refCount");
+  assert.equal(summary.codeCount, 1);
+  assert.deepEqual(summary.palette, ["#4B57DB", "#111827"]);
+  assert.ok(summary.rects && summary.rects.some((r) => r.kind === "code"), "code items appear in compact minimap rects");
+
+  // Inline data URLs are ignored and fall back to public inspiration URL
+  const inlineOnly = buildProjectPreviewSummary({
+    items: [
+      { id: "ref-capture-1", kind: "reference", x: 0, y: 0, width: 1440, height: 900, title: "/", imageUrl: "data:image/jpeg;base64,AAA", referenceKind: "current-screen" },
+      { id: "ref-inspo-2", kind: "reference", x: 0, y: 0, width: 180, height: 120, title: "Inspo", imageUrl: "https://cdn.example.com/inspo-only.jpg", referenceKind: "inspiration" },
+    ],
+  });
+  assert.equal(inlineOnly.coverImageUrl, "https://cdn.example.com/inspo-only.jpg");
+
+  // mergeStudioProjects carries Convex preview forward
+  const merged = mergeStudioProjects(
+    [],
+    [
+      {
+        _id: "projects:1",
+        slug: "litt-md",
+        name: "Matter UI Gallery",
+        color: "#4B57DB",
+        createdAt: 1000,
+        preview: summary,
+      },
+    ],
+    true,
+  );
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]?.preview?.coverImageUrl, "https://cdn.example.com/home.jpg");
+  assert.equal(merged[0]?.preview?.screenCount, 3);
+}
+
+async function checkNonAbortGhostCleanup() {
+  values.clear();
+  session.clear();
+  maxBytes = null;
+  full = false;
+
+  const deletedIds: string[] = [];
+  let mutationCount = 0;
+  const mockConvex = {
+    mutation: async (_fn: unknown, args: Record<string, unknown>) => {
+      mutationCount += 1;
+      if (mutationCount === 1) return "users:1"; // storeCurrent
+      if (mutationCount === 2) return "projects:ghost-1"; // upsertBySlug
+      if (mutationCount === 3) {
+        // saveProjectRepoBootstrap fails with a non-abort server error
+        throw new Error("TRANSIENT_BOOTSTRAP_ERROR");
+      }
+      // deleteProject cleanup
+      if (typeof args.projectId === "string") deletedIds.push(args.projectId);
+      return null;
+    },
+    query: async () => null,
+  };
+
+  const minimalAnalysis = {
+    analyzerVersion: "test",
+    suggestedName: "Ghost Repo",
+    suggestedBrief: "Test",
+    linkedRepo: { source: "github" as const, fullName: "acme/ghost", repoKey: "github.com/acme/ghost" },
+    framework: "nextjs" as const,
+    tailwindVersion: "4" as const,
+    uiLibraries: [],
+    fonts: [],
+    routes: [],
+    components: [],
+    extractedCssVars: { light: {}, dark: {} },
+    designTokens: {
+      colors: { primary: "#111", secondary: "#222", accent: "#4B57DB", background: "#fff", surface: "#f5f5f5", text: "#111", muted: "#666" },
+    },
+    variableStore: { activeModeId: "light", modes: [{ id: "light", name: "Light" }], variables: [] },
+    dtcg: {},
+    tasteProfile: {},
+    stats: { scannedFileCount: 1, cssVarCount: 0, routeCount: 0, componentCount: 0, hasDarkMode: false },
+  };
+
+  await assert.rejects(
+    () => createProjectFromAnalysis(minimalAnalysis as never, { convex: mockConvex as never }),
+    /TRANSIENT_BOOTSTRAP_ERROR/,
+  );
+  assert.deepEqual(deletedIds, ["projects:ghost-1"], "non-abort bootstrap failure deletes half-created Convex ghost project");
+  assert.equal(getProjectById("ghost-repo"), null, "non-abort failure leaves no local ghost project");
+}
+
 // The proof runs in a dedicated Node process. Use a disposable browser store.
 Object.defineProperties(globalThis, {
   window: { value: {
@@ -297,4 +490,7 @@ checkScreenSets();
 checkLegacyPairAndDeletion();
 checkDemoIsolation();
 checkQuotaEvictionAndCloudFallback();
-console.log("proof:project-storage passed");
+checkProjectPreviewSummaryAndMerge();
+void checkNonAbortGhostCleanup().then(() => {
+  console.log("proof:project-storage passed");
+});

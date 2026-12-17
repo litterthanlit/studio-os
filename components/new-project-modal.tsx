@@ -13,14 +13,20 @@ import { cn } from "@/lib/utils";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
 import { LogoMark } from "@/components/navigation/logo-mark";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
-import { relativeProjectTime } from "@/lib/studio-projects";
+import type { StudioProjectListItem } from "@/lib/studio-projects";
 import { RepoPicker, type RepoPickTarget } from "@/components/new-project/RepoPicker";
+import {
+  ExistingRepoView,
+  collectConnectedRepoKeys,
+  createBlankProjectWithUniqueSlug,
+  matchProjectsByRepoKey,
+} from "@/components/new-project/ExistingRepoView";
 import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
 import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
-import { saveProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
-import { normalizeRootPath } from "@/lib/repo/repo-types";
+import { getProjects, saveProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
+import { normalizeRepoKey, normalizeRootPath } from "@/lib/repo/repo-types";
 import { REPO_MAX_FILES, REPO_MAX_FILE_BYTES } from "@/lib/repo/repo-file-filter";
 import { readFolderSelection } from "@/lib/repo/read-folder-selection";
 import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
@@ -147,14 +153,23 @@ function NewProjectModalInner({
   const storeCurrent = useMutation(api.users.storeCurrent);
   const upsertProject = useMutation(api.projects.upsertBySlug);
 
-  const [view, setView] = React.useState<View>(initialView);
-  const { projects } = useStudioProjects(view === "pick" || view === "existing");
+  const [rawView, setView] = React.useState<View>(initialView);
+  const { projects, loading: projectsLoading } = useStudioProjects(true);
   const [repeated, setRepeated] = React.useState<RepoPickTarget | null>(null);
-  const matchingProjects = (pick: RepoPickTarget) => {
-    const fullName = pick.kind === "installed" ? pick.repo.fullName : pick.fullName;
-    return projects.filter(({ linkedRepo }) => linkedRepo?.source === "github" &&
-      linkedRepo.fullName.toLowerCase() === fullName.toLowerCase());
-  };
+  const [existingMatches, setExistingMatches] = React.useState<StudioProjectListItem[]>([]);
+  const [checkingExisting, setCheckingExisting] = React.useState(false);
+  const [dismissedHint, setDismissedHint] = React.useState(false);
+
+  const connectedRepoKeys = React.useMemo(() => collectConnectedRepoKeys(projects), [projects]);
+
+  const hintMatches = React.useMemo(() => {
+    if (dismissedHint || !hintRepoKey || rawView !== "pick" || projectsLoading) return [];
+    return matchProjectsByRepoKey(projects, normalizeRepoKey(hintRepoKey));
+  }, [dismissedHint, hintRepoKey, projects, projectsLoading, rawView]);
+
+  const view: View = rawView === "pick" && hintMatches.length > 0 ? "existing" : rawView;
+  const displayedMatches = rawView === "existing" ? existingMatches : hintMatches;
+
   const modalRef = React.useRef<HTMLDivElement>(null);
   const headingRef = React.useRef<HTMLHeadingElement>(null);
   const [connectOpen, setConnectOpen] = React.useState(false);
@@ -217,6 +232,9 @@ function NewProjectModalInner({
 
   function backToRepos() {
     cancelSetup();
+    setDismissedHint(true);
+    setRepeated(null);
+    setExistingMatches([]);
     setView("pick");
   }
 
@@ -224,6 +242,45 @@ function NewProjectModalInner({
     cancelSetup();
     setView("setup");
     void setup.start(target);
+  }
+
+  async function handlePickRepo(pick: RepoPickTarget) {
+    if (checkingExisting) return;
+    const fullName = pick.kind === "installed" ? pick.repo.fullName : pick.fullName;
+    const repoKey = normalizeRepoKey(fullName);
+    let matches = matchProjectsByRepoKey(projects, repoKey);
+
+    // Avoid a loading race: if listMine hasn't hydrated yet, check Convex directly by index.
+    if (matches.length === 0 && projectsLoading && repoKey && convexReady && currentUser) {
+      setCheckingExisting(true);
+      try {
+        const remoteMatches = await convex.query(api.projects.findByLinkedRepo, { repoKey });
+        if (Array.isArray(remoteMatches) && remoteMatches.length > 0) {
+          matches = remoteMatches.map((project) => ({
+            id: project.slug,
+            name: project.name,
+            color: project.color || "#4B57DB",
+            createdAt: new Date(project.createdAt ?? project.updatedAt ?? Date.now()).toISOString(),
+            convexProjectId: project._id,
+            source: "convex" as const,
+            linkedRepo: project.linkedRepo,
+            linkedRepoKey: project.linkedRepoKey,
+          }));
+        }
+      } catch {
+        // Proceed with setup if the lookup query is unavailable.
+      } finally {
+        setCheckingExisting(false);
+      }
+    }
+
+    if (matches.length === 0) {
+      startSetup(pick);
+      return;
+    }
+    setRepeated(pick);
+    setExistingMatches(matches);
+    setView("existing");
   }
 
   async function handleFolderFilesChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -257,10 +314,20 @@ function NewProjectModalInner({
       setFormError(SIGN_IN_MESSAGE);
       return;
     }
-    const id = uniqueProjectSlug(name);
-    const project: StoredProject = { id, name: name.trim(), brief: brief.trim(), color, createdAt: new Date().toISOString() };
+
+    const takenSlugs = new Set<string>([
+      ...getProjects().map((p) => p.id),
+      ...projects.map((p) => p.id),
+    ]);
+    const baseSlug = uniqueProjectSlug(name);
+    const trimmedName = name.trim();
+    const trimmedBrief = brief.trim();
+    const createdAt = new Date().toISOString();
 
     if (!convexReady) {
+      let id = baseSlug;
+      for (let suffix = 2; takenSlugs.has(id) && suffix <= 50; suffix += 1) id = `${baseSlug}-${suffix}`;
+      const project: StoredProject = { id, name: trimmedName, brief: trimmedBrief, color, createdAt };
       saveProject(project);
       window.dispatchEvent(new Event("projects-updated"));
       onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
@@ -272,16 +339,18 @@ function NewProjectModalInner({
     setCreating(true);
     try {
       await storeCurrent({});
-      const convexProjectId = await upsertProject({
-        slug: id,
-        name: project.name,
-        brief: project.brief || undefined,
-        color: project.color,
+      const { slug, convexProjectId } = await createBlankProjectWithUniqueSlug({
+        baseSlug,
+        takenSlugs,
+        name: trimmedName,
+        brief: trimmedBrief || undefined,
+        color,
+        upsert: (args) => upsertProject(args),
       });
-      saveProject({ ...project, convexProjectId });
+      saveProject({ id: slug, name: trimmedName, brief: trimmedBrief, color, createdAt, convexProjectId });
       window.dispatchEvent(new Event("projects-updated"));
       onClose();
-      router.push(`/canvas?project=${encodeURIComponent(id)}`);
+      router.push(`/canvas?project=${encodeURIComponent(slug)}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       setFormError(
@@ -380,10 +449,9 @@ function NewProjectModalInner({
               </div>
               <RepoPicker
                 hintRepoKey={hintRepoKey}
+                connectedRepoKeys={connectedRepoKeys}
                 onPick={(pick) => {
-                  if (!matchingProjects(pick).length) return startSetup(pick);
-                  setRepeated(pick);
-                  setView("existing");
+                  void handlePickRepo(pick);
                 }}
                 onStartBlank={() => setView("blank")}
                 onUploadFolder={() => setView("folder")}
@@ -391,40 +459,26 @@ function NewProjectModalInner({
             </div>
           ) : null}
 
-          {view === "existing" && repeated && (
-            <div className="flex flex-col gap-5">
-              <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
-                This repo is already connected
-              </h2>
-              <p className="text-[14px] text-shell-secondary">
-                Open a project and use Re-sync to refresh its screens, or start a separate project.
-              </p>
-              <div className="max-h-64 space-y-1 overflow-y-auto">
-                {matchingProjects(repeated).map((project) => (
-                  <button
-                    key={project.convexProjectId ?? project.id}
-                    type="button"
-                    className={cn("flex w-full items-center justify-between gap-3 rounded-panel bg-shell-input p-3 text-left hover:bg-shell-hover", FOCUS)}
-                    onClick={() => {
-                      close();
-                      router.push(`/canvas?project=${encodeURIComponent(project.id)}`);
-                    }}
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate text-[14px] font-medium">{project.name}</span>
-                      <span className="block truncate text-[12px] text-shell-secondary">
-                        {[project.linkedRepo?.rootPath, project.linkedRepo?.defaultBranch, relativeProjectTime(project.createdAt)].filter(Boolean).join(" · ")}
-                      </span>
-                    </span>
-                    <span className="text-[13px]">Open</span>
-                  </button>
-                ))}
-              </div>
-              <button type="button" className={cn(PRIMARY_BUTTON, FOCUS)} onClick={() => startSetup(repeated)}>
-                Import as new project
-              </button>
-              <BackLink onClick={backToRepos} />
-            </div>
+          {view === "existing" && displayedMatches.length > 0 && (
+            <ExistingRepoView
+              heading={
+                <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
+                  This repo is already connected
+                </h2>
+              }
+              primaryButtonClassName={PRIMARY_BUTTON}
+              focusClassName={FOCUS}
+              matches={displayedMatches}
+              canImportNew={Boolean(repeated)}
+              onOpenProject={(projectId) => {
+                close();
+                router.push(`/canvas?project=${encodeURIComponent(projectId)}`);
+              }}
+              onImportNew={() => {
+                if (repeated) startSetup(repeated);
+              }}
+              onBack={backToRepos}
+            />
           )}
 
           {view === "setup" ? (

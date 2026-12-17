@@ -296,8 +296,8 @@ export async function createProjectFromAnalysis(
 
     await throwIfAborted();
   } catch (err) {
+    await cleanupAbortedProject();
     if (signal?.aborted) {
-      await cleanupAbortedProject();
       throw createAbortError();
     }
     throw err;

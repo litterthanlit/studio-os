@@ -2318,10 +2318,14 @@ export function UnifiedCanvasView({
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6">
           <div className="pointer-events-auto flex max-w-[360px] flex-col items-center text-center">
             <p className="text-[13px] font-medium text-[var(--text-primary)]">
-              Drop references or connect a coding agent
+              {state.variables?.repoVariableIds ? "No screens on this canvas" : "Drop references or connect a coding agent"}
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
-              Paste or drop images to anchor taste, press <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1 font-mono text-[10px]">K</kbd> for Direction, or connect via MCP.
+              {state.variables?.repoVariableIds ? (
+                "Studio needs a public deployment to capture pages. Re-sync a linked GitHub repo after deploying, or paste a screenshot of a local or signed-in page."
+              ) : (
+                <>Paste or drop images to anchor taste, press <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1 font-mono text-[10px]">K</kbd> for Direction, or connect via MCP.</>
+              )}
             </p>
             <div className="mt-3.5 flex items-center gap-2">
               <button

@@ -10,7 +10,10 @@ import type {
   GeneratedVariant,
 } from "@/lib/canvas/compose";
 import type { SiteType } from "@/lib/canvas/templates";
-import { clearCanvasSyncMetadata } from "@/lib/canvas/canvas-persistence";
+import {
+  clearCanvasSyncMetadata,
+  loadCanvasSyncMetadata,
+} from "@/lib/canvas/canvas-persistence";
 import type { UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import type { LinkedRepoInfo } from "@/lib/repo/repo-types";
 
@@ -110,6 +113,9 @@ const CANVAS_SESSION_PREFIX = "studio-os:canvas-session:";
 const CANVAS_V3_PREFIX = "studio-os:canvas-v3:";
 const RESPONSIVE_BACKUP_PREFIX = "studio-os:canvas-before-responsive:";
 const CANVAS_CONFLICT_BACKUP_PREFIX = "studio-os:canvas-conflict-backup:";
+const COMFORT_ZOOM_PREFIX = "studio-os:comfort-zoom-v2:";
+const FIT_ON_OPEN_PREFIX = "studio-os:fit-on-open:";
+const BUILTIN_PROJECT_IDS = new Set(["starter-canvas", "sample-project"]);
 
 function getStorage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -117,6 +123,185 @@ function getStorage(): Storage | null {
     return window.localStorage;
   } catch {
     return null;
+  }
+}
+
+function isQuotaExceededError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = "name" in err ? String((err as { name?: unknown }).name ?? "") : "";
+  const message = "message" in err ? String((err as { message?: unknown }).message ?? "") : "";
+  const code = "code" in err ? (err as { code?: unknown }).code : undefined;
+  return (
+    name === "QuotaExceededError" ||
+    name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+    code === 22 ||
+    code === 1014 ||
+    /quota/i.test(`${name} ${message}`)
+  );
+}
+
+function listStorageKeys(storage: Storage): string[] {
+  const keys = new Set<string>();
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key) keys.add(key);
+    }
+  } catch {
+    // Ignore storage iteration failures
+  }
+  try {
+    for (const key of Object.keys(storage)) {
+      keys.add(key);
+    }
+  } catch {
+    // Ignore enumerable-key fallback failures
+  }
+  return Array.from(keys);
+}
+
+function storageItemSize(storage: Storage, key: string): number {
+  try {
+    return storage.getItem(key)?.length ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+type EvictionCandidate = {
+  key: string;
+  size: number;
+  clearSyncProjectId?: string;
+};
+
+/**
+ * Incrementally evict regenerable Studio OS browser caches when localStorage
+ * hits its ~5 MB quota, stopping as soon as `storage.setItem(key, value)` fits.
+ * Never evicts unsaved local drafts (`source === "local"`) or local-only
+ * projects without a `convexProjectId`.
+ */
+function writeStorageWithEviction(
+  storage: Storage,
+  key: string,
+  value: string,
+  protectProjectId?: string,
+): { ok: true } | { ok: false; error: unknown; quota: boolean } {
+  try {
+    storage.setItem(key, value);
+    return { ok: true };
+  } catch (initialError) {
+    if (!isQuotaExceededError(initialError)) {
+      return { ok: false, error: initialError, quota: false };
+    }
+
+    const projects = safeParse<StoredProject[]>(storage.getItem(PROJECTS_KEY) ?? null, []);
+    const knownIds = new Set<string>();
+    const cloudSyncedIds = new Set<string>();
+    for (const proj of projects) {
+      knownIds.add(proj.id);
+      if (proj.convexProjectId) {
+        knownIds.add(proj.convexProjectId);
+        cloudSyncedIds.add(proj.id);
+      }
+    }
+
+    const allKeys = listStorageKeys(storage);
+    const seen = new Set<string>([key]);
+    const tier1: EvictionCandidate[] = [];
+    const tier2: EvictionCandidate[] = [];
+    const tier3: EvictionCandidate[] = [];
+
+    const pushCandidate = (tier: EvictionCandidate[], candidateKey: string, clearSyncProjectId?: string) => {
+      if (seen.has(candidateKey)) return;
+      seen.add(candidateKey);
+      tier.push({
+        key: candidateKey,
+        size: storageItemSize(storage, candidateKey),
+        clearSyncProjectId,
+      });
+    };
+
+    for (const k of allKeys) {
+      if (k === key || !k.startsWith("studio-os:")) continue;
+
+      // Tier 1: Legacy / duplicate mirrors that never hold unique user edits.
+      if (
+        k.startsWith(CANVAS_SESSION_PREFIX) ||
+        k.startsWith(COMPOSE_WORKSPACE_PREFIX) ||
+        k.startsWith(COMFORT_ZOOM_PREFIX) ||
+        k.startsWith(LEGACY_CANVAS_SYSTEM_PREFIX) ||
+        k.startsWith(LEGACY_COVER_PREFIX) ||
+        (k.startsWith(FIT_ON_OPEN_PREFIX) && k !== `${FIT_ON_OPEN_PREFIX}${protectProjectId ?? ""}`)
+      ) {
+        pushCandidate(tier1, k);
+        continue;
+      }
+
+      // Per-project cached payloads.
+      const prefix = [
+        CANVAS_V3_PREFIX,
+        PROJECT_STATE_PREFIX,
+        REFERENCES_PREFIX,
+        RESPONSIVE_BACKUP_PREFIX,
+        CANVAS_CONFLICT_BACKUP_PREFIX,
+      ].find((p) => k.startsWith(p));
+      if (!prefix) continue;
+
+      const ownerProjectId = k.slice(prefix.length);
+      if (!ownerProjectId || ownerProjectId === protectProjectId) continue;
+
+      const syncMeta = prefix === CANVAS_V3_PREFIX ? loadCanvasSyncMetadata(ownerProjectId) : null;
+      const hasUnsyncedLocalDraft = syncMeta?.source === "local";
+
+      // Tier 2: Orphaned caches for deleted / unknown projects (excluding built-ins and unsynced drafts).
+      if (!knownIds.has(ownerProjectId) && !BUILTIN_PROJECT_IDS.has(ownerProjectId)) {
+        if (!hasUnsyncedLocalDraft) {
+          pushCandidate(tier2, k, prefix === CANVAS_V3_PREFIX ? ownerProjectId : undefined);
+        }
+        continue;
+      }
+
+      // Tier 3: Clean cloud-synced caches for OTHER Convex projects (Convex owns their state).
+      if (cloudSyncedIds.has(ownerProjectId)) {
+        if (prefix === CANVAS_V3_PREFIX) {
+          if (syncMeta?.source === "remote") {
+            pushCandidate(tier3, k, ownerProjectId);
+          }
+        } else {
+          pushCandidate(tier3, k);
+        }
+      }
+    }
+
+    const byLargest = (a: EvictionCandidate, b: EvictionCandidate) => b.size - a.size;
+    const ordered = [
+      ...tier1.sort(byLargest),
+      ...tier2.sort(byLargest),
+      ...tier3.sort(byLargest),
+    ];
+
+    let lastError: unknown = initialError;
+    for (const candidate of ordered) {
+      try {
+        storage.removeItem(candidate.key);
+        if (candidate.clearSyncProjectId) {
+          clearCanvasSyncMetadata(candidate.clearSyncProjectId);
+        }
+      } catch {
+        // Ignore individual removal errors
+      }
+      try {
+        storage.setItem(key, value);
+        return { ok: true };
+      } catch (retryError) {
+        lastError = retryError;
+        if (!isQuotaExceededError(retryError)) {
+          return { ok: false, error: retryError, quota: false };
+        }
+      }
+    }
+
+    return { ok: false, error: lastError, quota: true };
   }
 }
 
@@ -202,9 +387,9 @@ export function uniqueProjectSlug(name: string, extraTaken?: Iterable<string>): 
   }
 }
 
-export function saveProject(project: StoredProject) {
+export function saveProject(project: StoredProject): boolean {
   const storage = getStorage();
-  if (!storage) return;
+  if (!storage) return false;
   const projects = getProjects();
   const existing = projects.find((item) => item.id === project.id);
   const nextProject: StoredProject = {
@@ -217,8 +402,27 @@ export function saveProject(project: StoredProject) {
     nextProject,
     ...projects.filter((item) => item.id !== project.id),
   ];
-  storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
+  const result = writeStorageWithEviction(
+    storage,
+    PROJECTS_KEY,
+    JSON.stringify(nextProjects),
+    project.id,
+  );
+  if (!result.ok) {
+    // Signed-in projects are owned by Convex; a full browser cache must not fail
+    // onboarding or block opening the canvas. Local-only projects still surface
+    // quota errors so guests do not silently lose their only copy.
+    if (nextProject.convexProjectId && result.quota) {
+      console.warn(
+        "[project-store] localStorage quota exceeded; cloud project saved without local cache:",
+        project.id,
+      );
+      return false;
+    }
+    throw result.error;
+  }
   emit(PROJECTS_UPDATED_EVENT);
+  return true;
 }
 
 export function setProjectConvexId(projectId: string, convexProjectId: string) {
@@ -240,8 +444,15 @@ export function clearProjectConvexId(projectId: string) {
     return next;
   });
   if (!changed) return;
-  storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
-  emit(PROJECTS_UPDATED_EVENT);
+  const result = writeStorageWithEviction(
+    storage,
+    PROJECTS_KEY,
+    JSON.stringify(nextProjects),
+    projectId,
+  );
+  if (result.ok) {
+    emit(PROJECTS_UPDATED_EVENT);
+  }
 }
 
 /** Only replace a stored breakpoint pair once a recoverable copy fits. */
@@ -267,7 +478,6 @@ export function deleteProject(projectId: string) {
   const nextProjects = existingProjects.filter(
     (project) => project.id !== projectId && project.convexProjectId !== projectId
   );
-  storage.setItem(PROJECTS_KEY, JSON.stringify(nextProjects));
 
   const targetIds = new Set<string>([projectId]);
   for (const matched of matchedProjects) {
@@ -275,6 +485,8 @@ export function deleteProject(projectId: string) {
     if (matched.convexProjectId) targetIds.add(matched.convexProjectId);
   }
 
+  // Free per-project canvas/state payloads first so shrinking PROJECTS_KEY and
+  // TASKS_KEY succeeds even when browser localStorage was previously at quota.
   for (const id of targetIds) {
     storage.removeItem(referencesKey(id));
     storage.removeItem(projectStateKey(id));
@@ -286,10 +498,14 @@ export function deleteProject(projectId: string) {
     clearCanvasSyncMetadata(id);
     storage.removeItem(`${RESPONSIVE_BACKUP_PREFIX}${id}`);
     storage.removeItem(`${CANVAS_CONFLICT_BACKUP_PREFIX}${id}`);
+    storage.removeItem(`${COMFORT_ZOOM_PREFIX}${id}`);
+    storage.removeItem(`${FIT_ON_OPEN_PREFIX}${id}`);
   }
 
+  writeStorageWithEviction(storage, PROJECTS_KEY, JSON.stringify(nextProjects));
+
   const otherTasks = getAllTasks().filter((task) => !targetIds.has(task.projectId));
-  storage.setItem(TASKS_KEY, JSON.stringify(otherTasks));
+  writeStorageWithEviction(storage, TASKS_KEY, JSON.stringify(otherTasks));
 
   emit(PROJECTS_UPDATED_EVENT);
   emit(PROJECT_REFERENCES_UPDATED_EVENT);
@@ -396,7 +612,16 @@ export function setProjectReferences(
 ) {
   const storage = getStorage();
   if (!storage) return;
-  storage.setItem(referencesKey(projectId), JSON.stringify(references));
+  const result = writeStorageWithEviction(
+    storage,
+    referencesKey(projectId),
+    JSON.stringify(references),
+    projectId,
+  );
+  if (!result.ok) {
+    console.warn("[project-store] could not cache project references in localStorage:", projectId);
+    return;
+  }
   emit(PROJECT_REFERENCES_UPDATED_EVENT);
 }
 
@@ -484,34 +709,42 @@ export function upsertProjectState(
     updatedAt: new Date().toISOString(),
   };
 
+  const primaryWrite = writeStorageWithEviction(
+    storage,
+    projectStateKey(projectId),
+    JSON.stringify(sanitizeForStorage(merged)),
+    projectId,
+  );
+  if (!primaryWrite.ok && primaryWrite.quota) {
+    // Last-resort: if quota still exceeded even after sanitization & eviction
+    // (e.g. large analysis object or many variants), drop the canvas state
+    // entirely and keep the rest of the project data intact.
+    console.warn("[project-store] localStorage quota exceeded; dropping canvas state for", projectId);
+    const fallback: ProjectState = { ...merged, canvas: undefined };
+    writeStorageWithEviction(storage, projectStateKey(projectId), JSON.stringify(fallback), projectId);
+  }
+
+  // Legacy mirror keys are best-effort only (already persisted inside projectStateKey).
   if (typeof nextState.coverImage !== "undefined") {
-    if (nextState.coverImage) storage.setItem(legacyCoverKey(projectId), nextState.coverImage);
-    else storage.removeItem(legacyCoverKey(projectId));
+    try {
+      if (nextState.coverImage) storage.setItem(legacyCoverKey(projectId), nextState.coverImage);
+      else storage.removeItem(legacyCoverKey(projectId));
+    } catch {
+      // Non-critical legacy cover mirror
+    }
   }
 
   if (nextState.canvas?.designTokens) {
-    storage.setItem(
-      `${LEGACY_CANVAS_SYSTEM_PREFIX}${projectId}`,
-      JSON.stringify(nextState.canvas.designTokens)
-    );
-  }
-
-  try {
-    storage.setItem(projectStateKey(projectId), JSON.stringify(sanitizeForStorage(merged)));
-  } catch (e) {
-    // Last-resort: if quota still exceeded even after sanitization (e.g. large
-    // analysis object or many variants), drop the canvas state entirely and
-    // keep the rest of the project data intact.
-    if (e instanceof DOMException && e.name === "QuotaExceededError") {
-      console.warn("[project-store] localStorage quota exceeded; dropping canvas state for", projectId);
-      const fallback: ProjectState = { ...merged, canvas: undefined };
-      try {
-        storage.setItem(projectStateKey(projectId), JSON.stringify(fallback));
-      } catch {
-        // Nothing more we can do
-      }
+    try {
+      storage.setItem(
+        `${LEGACY_CANVAS_SYSTEM_PREFIX}${projectId}`,
+        JSON.stringify(nextState.canvas.designTokens)
+      );
+    } catch {
+      // Non-critical legacy tokens mirror
     }
   }
+
   emit(PROJECT_STATE_UPDATED_EVENT);
 }
 
@@ -540,7 +773,16 @@ export function setProjectTasks(projectId: string, tasks: StoredTask[]) {
   const storage = getStorage();
   if (!storage) return;
   const otherTasks = getAllTasks().filter((task) => task.projectId !== projectId);
-  storage.setItem(TASKS_KEY, JSON.stringify([...otherTasks, ...tasks]));
+  const result = writeStorageWithEviction(
+    storage,
+    TASKS_KEY,
+    JSON.stringify([...otherTasks, ...tasks]),
+    projectId,
+  );
+  if (!result.ok) {
+    console.warn("[project-store] could not save tasks in localStorage:", projectId);
+    return;
+  }
   emit(PROJECT_TASKS_UPDATED_EVENT);
 }
 

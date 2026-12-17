@@ -1,7 +1,7 @@
 /** Regression checks for project-local canvas migrations and deletion. */
 import assert from "node:assert/strict";
 import { getNodeTree } from "../lib/canvas/canvas-item-conversion";
-import { loadCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
+import { loadCanvasSyncMetadata, saveCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
 import { migrateToSingleArtboard } from "../lib/canvas/migrate-responsive";
 import { hydrateStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "../lib/canvas/starter-canvas";
 import { hydrateSampleProjectCanvas, SAMPLE_PROJECT_ID } from "../lib/canvas/sample-project";
@@ -12,11 +12,17 @@ import {
   saveUnifiedCanvas,
   type ArtboardItem,
 } from "../lib/canvas/unified-canvas-state";
-import { deleteProject, saveProject, uniqueProjectSlug } from "../lib/project-store";
+import { deleteProject, getProjectById, saveProject, uniqueProjectSlug, upsertProjectState } from "../lib/project-store";
 
 const values = new Map<string, string>();
 const session = new Map<string, string>();
 let full = false;
+let maxBytes: number | null = null;
+const totalBytes = () => {
+  let sum = 0;
+  for (const [k, v] of values) sum += k.length + v.length;
+  return sum;
+};
 const storage: Storage = {
   clear: () => values.clear(),
   get length() { return values.size; },
@@ -25,6 +31,15 @@ const storage: Storage = {
   getItem: (key) => values.get(key) ?? null,
   setItem: (key, value) => {
     if (full) throw new Error("QuotaExceededError");
+    if (maxBytes !== null) {
+      const prevLen = values.has(key) ? key.length + values.get(key)!.length : 0;
+      const nextTotal = totalBytes() - prevLen + key.length + value.length;
+      if (nextTotal > maxBytes) {
+        const err = new Error(`Failed to execute 'setItem' on 'Storage': Setting the value of '${key}' exceeded the quota.`);
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+    }
     values.set(key, value);
   },
 };
@@ -183,6 +198,88 @@ function checkDemoIsolation() {
   assert.ok(hydrateSampleProjectCanvas(SAMPLE_PROJECT_ID, loadUnifiedCanvas(SAMPLE_PROJECT_ID)).items.length > 0);
 }
 
+function checkQuotaEvictionAndCloudFallback() {
+  values.clear();
+  session.clear();
+  maxBytes = null;
+  full = false;
+
+  const nowIso = new Date().toISOString();
+  const syncedOld = {
+    id: "synced-old", convexProjectId: "projects:synced-old", name: "Synced Old", brief: "", color: "#4B57DB", createdAt: nowIso,
+  };
+  const dirtyCloud = {
+    id: "dirty-draft", convexProjectId: "projects:dirty-draft", name: "Dirty Draft", brief: "", color: "#4B57DB", createdAt: nowIso,
+  };
+  const guestOnly = {
+    id: "guest-only", name: "Guest Only", brief: "", color: "#4B57DB", createdAt: nowIso,
+  };
+  assert.equal(saveProject(syncedOld), true);
+  assert.equal(saveProject(dirtyCloud), true);
+  assert.equal(saveProject(guestOnly), true);
+
+  // Seed caches: legacy mirror + orphan + clean synced cloud canvas + unsynced local draft + guest-only canvas
+  storage.setItem("studio-os:canvas-system:synced-old", "x".repeat(400));
+  storage.setItem("studio-os:canvas-v3:deleted-orphan", "o".repeat(500));
+  storage.setItem("studio-os:canvas-v3:synced-old", "r".repeat(900));
+  saveCanvasSyncMetadata("synced-old", { revision: 3, savedAt: 1000, source: "remote" });
+  storage.setItem("studio-os:canvas-v3:dirty-draft", "d".repeat(900));
+  saveCanvasSyncMetadata("dirty-draft", { revision: 2, savedAt: 2000, source: "local" });
+  storage.setItem("studio-os:canvas-v3:guest-only", "g".repeat(900));
+
+  // Cap storage tightly so adding a new project requires evicting stale caches
+  maxBytes = totalBytes() + 20;
+  const newRepo = {
+    id: "litt-md", convexProjectId: "projects:litt-md", name: "Litt.md", brief: "296 components", color: "#4B57DB", createdAt: nowIso,
+  };
+  assert.equal(saveProject(newRepo), true, "saveProject evicts stale caches to fit new project");
+  assert.equal(getProjectById("litt-md")?.convexProjectId, "projects:litt-md");
+  // Unsynced local draft and local-only guest project must NEVER be evicted
+  assert.equal(storage.getItem("studio-os:canvas-v3:dirty-draft"), "d".repeat(900), "unsynced local draft preserved");
+  assert.equal(storage.getItem("studio-os:canvas-v3:guest-only"), "g".repeat(900), "guest-only canvas preserved");
+
+  // Evicting a clean remote canvas must also clear its sync metadata so next open reloads from Convex
+  maxBytes = totalBytes() + 10;
+  upsertProjectState("litt-md", {
+    palette: ["#000000", "#FFFFFF"],
+    canvas: { designTokens: { colors: { primary: "#000", secondary: "#111", accent: "#4B57DB", background: "#fff", surface: "#f5f5f5", text: "#000", muted: "#666" } } as never },
+  });
+  if (storage.getItem("studio-os:canvas-v3:synced-old") === null) {
+    assert.equal(loadCanvasSyncMetadata("synced-old"), null, "evicted remote canvas clears sync metadata");
+  }
+  assert.equal(storage.getItem("studio-os:canvas-v3:dirty-draft"), "d".repeat(900));
+  assert.equal(storage.getItem("studio-os:canvas-v3:guest-only"), "g".repeat(900));
+
+  // Even when localStorage is 100% locked/full, signed-in cloud project saves degrade cleanly without crashing
+  maxBytes = null;
+  full = true;
+  assert.equal(
+    saveProject({
+      id: "wavr", convexProjectId: "projects:wavr", name: "Wavr", brief: "170 components", color: "#4B57DB", createdAt: nowIso,
+    }),
+    false,
+    "signed-in cloud project returns false instead of throwing QuotaExceededError when browser storage is full",
+  );
+  // upsertProjectState must also never throw on legacy mirrors or primary state when full
+  upsertProjectState("wavr", {
+    coverImage: "https://example.com/cover.png",
+    canvas: { designTokens: { colors: { primary: "#000" } } as never },
+  });
+  // Local-only guest project with no Convex backing still throws so guests don't silently lose data
+  assert.throws(
+    () => saveProject({ id: "offline-guest", name: "Offline", brief: "", color: "#4B57DB", createdAt: nowIso }),
+    /QuotaExceededError/,
+  );
+
+  // deleteProject removes heavy project keys before rewriting PROJECTS_KEY so delete succeeds under tight quota
+  full = false;
+  maxBytes = totalBytes();
+  deleteProject("dirty-draft");
+  assert.equal(getProjectById("dirty-draft"), null);
+  assert.equal(storage.getItem("studio-os:canvas-v3:dirty-draft"), null);
+  maxBytes = null;
+}
+
 // The proof runs in a dedicated Node process. Use a disposable browser store.
 Object.defineProperties(globalThis, {
   window: { value: {
@@ -199,4 +296,5 @@ Object.defineProperties(globalThis, {
 checkScreenSets();
 checkLegacyPairAndDeletion();
 checkDemoIsolation();
+checkQuotaEvictionAndCloudFallback();
 console.log("proof:project-storage passed");

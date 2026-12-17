@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { COMPACT_MCP_MODEL_TOOLS } from "../lib/agent/mcp-tool-registry";
 
 const ROOT = path.resolve(__dirname, "..");
 const PLUGIN_DIR = path.join(ROOT, "extensions/antigravity");
@@ -112,8 +113,9 @@ function testMcpConfig() {
   assert.ok(eagerTools.length >= 3, "configures core tools for eager loading");
   for (const toolName of eagerTools) {
     assert.ok(registeredTools.has(toolName), `eager tool "${toolName}" is not registered in mcp-tool-registry.ts`);
+    assert.ok(COMPACT_MCP_MODEL_TOOLS.has(toolName), `eager tool "${toolName}" must be in the default compact MCP profile`);
   }
-  console.log(`[proof] mcp: studio-os_${name} at /api/mcp with no credentials, ${eagerTools.length} valid eager tools`);
+  console.log(`[proof] mcp: studio-os_${name} at /api/mcp with no credentials, ${eagerTools.length} valid compact eager tools`);
 }
 
 function testNoSecrets() {

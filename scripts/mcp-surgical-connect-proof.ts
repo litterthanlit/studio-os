@@ -43,7 +43,7 @@ import {
 } from "../lib/agent/canvas-agent-ops";
 import { buildCanvasUrl, parseCanvasDeepLink } from "../lib/agent/canvas-url";
 import { applyCanvasDocumentWrite } from "../lib/canvas/canvas-document";
-import { MCP_TOOL_COUNTS, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
+import { MCP_TOOL_COUNTS, MCP_TOOL_COUNTS_BY_PROFILE, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 import { executeAgentCritiqueDesign, renderCritiqueTreeSinglePass } from "../lib/agent/agent-critique";
 import { checkTaste } from "../lib/taste-check/check-taste";
 import type { PageFacts } from "../lib/taste-check/types";
@@ -1066,49 +1066,74 @@ function testSurgicalNodeOperations() {
   )!;
   assert.equal(cleanEmptyPadItem.style.padding, undefined, "all-invalid padding object is stripped cleanly");
 
-  // 8. MCP tool registration + Antigravity README 35-tool sync + route wiring checks
-  const registered = new Set<string>();
-  const modelFacingRegistered = new Set<string>();
-  const fakeServer = {
-    registerTool: (
-      name: string,
-      config?: { _meta?: { ui?: { visibility?: string[] } } },
-    ) => {
-      registered.add(name);
-      const vis = config?._meta?.ui?.visibility;
-      const isAppOnly = Array.isArray(vis) && vis.length === 1 && vis[0] === "app";
-      if (!isAppOnly) {
-        modelFacingRegistered.add(name);
-      }
-    },
-  } as unknown as McpServer;
-  registerStudioOsMcpTools(fakeServer, () => ({
-    apiBase: "https://studio-os.io",
-    headers: { Authorization: "Bearer test" },
-    boundProjectId: null,
-    fetchImpl: fetch,
-  }));
-  for (const tool of ["patch_node", "insert_node", "delete_node", "move_node", "get_directions", "update_direction", "present_visual_options", "open_canvas"]) {
-    assert.ok(registered.has(tool), `MCP registry exposes ${tool}`);
+  // 8. MCP tool registration (compact default + full compatibility) + Antigravity README sync + route wiring checks
+  const collectRegistered = (profile?: "compact" | "full") => {
+    const all = new Set<string>();
+    const modelFacing = new Set<string>();
+    const fakeServer = {
+      registerTool: (
+        name: string,
+        config?: { _meta?: { ui?: { visibility?: string[] } } },
+      ) => {
+        all.add(name);
+        const vis = config?._meta?.ui?.visibility;
+        const isAppOnly = Array.isArray(vis) && vis.length === 1 && vis[0] === "app";
+        if (!isAppOnly) {
+          modelFacing.add(name);
+        }
+      },
+    } as unknown as McpServer;
+    registerStudioOsMcpTools(
+      fakeServer,
+      () => ({
+        apiBase: "https://studio-os.io",
+        headers: { Authorization: "Bearer test" },
+        boundProjectId: null,
+        fetchImpl: fetch,
+      }),
+      profile ? { profile } : undefined,
+    );
+    return { all, modelFacing };
+  };
+
+  const compact = collectRegistered();
+  for (const tool of ["get_workspace_context", "patch_node", "write_canvas", "select_on_canvas", "get_directions", "update_direction", "present_visual_options", "open_canvas"]) {
+    assert.ok(compact.all.has(tool), `compact MCP registry exposes ${tool}`);
   }
+  assert.ok(!compact.all.has("insert_node"), "compact MCP registry omits single-op insert_node wrapper");
   assert.equal(
     MCP_TOOL_COUNTS.modelFacing + MCP_TOOL_COUNTS.appOnly,
     MCP_TOOL_COUNTS.total,
     "MCP_TOOL_COUNTS breakdown sums to total",
   );
   assert.equal(
-    registered.size,
+    compact.all.size,
     MCP_TOOL_COUNTS.total,
-    `MCP registry registers all ${MCP_TOOL_COUNTS.total} tools (${MCP_TOOL_COUNTS.modelFacing} model-facing + ${MCP_TOOL_COUNTS.appOnly} app-only)`,
+    `default compact MCP registry registers ${MCP_TOOL_COUNTS.total} tools (${MCP_TOOL_COUNTS.modelFacing} model-facing + ${MCP_TOOL_COUNTS.appOnly} app-only)`,
   );
   assert.equal(
-    modelFacingRegistered.size,
+    compact.modelFacing.size,
     MCP_TOOL_COUNTS.modelFacing,
-    `MCP registry exposes ${MCP_TOOL_COUNTS.modelFacing} model-facing tools`,
+    `default compact MCP registry exposes ${MCP_TOOL_COUNTS.modelFacing} model-facing tools`,
+  );
+
+  const full = collectRegistered("full");
+  for (const tool of ["patch_node", "insert_node", "delete_node", "move_node", "get_design_brief", "critique_design", "generate_screen_set"]) {
+    assert.ok(full.all.has(tool), `full compatibility MCP registry exposes ${tool}`);
+  }
+  assert.equal(
+    full.all.size,
+    MCP_TOOL_COUNTS_BY_PROFILE.full.total,
+    `full compatibility MCP registry registers all ${MCP_TOOL_COUNTS_BY_PROFILE.full.total} tools`,
+  );
+  assert.equal(
+    full.modelFacing.size,
+    MCP_TOOL_COUNTS_BY_PROFILE.full.modelFacing,
+    `full compatibility MCP registry exposes ${MCP_TOOL_COUNTS_BY_PROFILE.full.modelFacing} model-facing tools`,
   );
 
   const antigravityReadme = readRepoFile("extensions/antigravity/README.md");
-  for (const toolName of modelFacingRegistered) {
+  for (const toolName of full.modelFacing) {
     assert.ok(
       antigravityReadme.includes(`\`${toolName}\``),
       `extensions/antigravity/README.md lists MCP tool ${toolName}`,

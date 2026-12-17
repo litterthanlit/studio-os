@@ -201,6 +201,7 @@ function createHarness() {
   registerStudioOsMcpTools(
     { registerTool: (name: string, _config: unknown, handler: never) => { tools[name] = handler; } } as never,
     () => ({ apiBase: "http://proof.local", headers: {}, defaultProjectId: PROJECT_ID }),
+    { profile: "full" },
   );
 
   const callTool = async (name: string, args: Record<string, unknown>) => {

@@ -626,11 +626,15 @@ async function testCritiqueMcpToolAuthorModel() {
     },
   } as unknown as McpServer;
 
-  registerStudioOsMcpTools(fakeServer, () => ({
-    apiBase: "https://studio-os.test",
-    headers: { Authorization: "Bearer test-token" },
-    defaultProjectId: "proj-1",
-  }));
+  registerStudioOsMcpTools(
+    fakeServer,
+    () => ({
+      apiBase: "https://studio-os.test",
+      headers: { Authorization: "Bearer test-token" },
+      defaultProjectId: "proj-1",
+    }),
+    { profile: "full" },
+  );
 
   const handler = handlers.get("critique_design");
   assert.ok(handler, "critique_design MCP tool registered");

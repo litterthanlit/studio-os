@@ -3,6 +3,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { InProcessPreAuthContext } from "@/lib/agent/agent-api-auth";
 import {
+  mcpToolProfileFromRequest,
   originFromRequest,
   registerStudioOsMcpTools,
   STUDIO_OS_MCP_INSTRUCTIONS,
@@ -48,11 +49,12 @@ export function createStudioOsMcpServer(
     },
   );
   const fallbackOrigin = originFromRequest(req);
+  const profile = mcpToolProfileFromRequest(req);
   const dispatch = createInProcessMcpDispatch(fallbackOrigin, req, preAuthContext);
   registerStudioOsMcpTools(
     server,
     (extra) => studioOsMcpContextFromAuth(extra, fallbackOrigin, dispatch),
-    { resourceOrigin: fallbackOrigin },
+    { resourceOrigin: fallbackOrigin, profile },
   );
   return server;
 }

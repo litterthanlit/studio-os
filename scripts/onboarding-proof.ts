@@ -103,7 +103,7 @@ import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route"
 import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
 import { generateKeyPairSync } from "node:crypto";
-import { isCaptureArtboard, mergeResync, resolveResyncTarget, resyncActions, resyncProject } from "../lib/repo/resync-project";
+import { isCaptureArtboard, isCaptureReference, mergeResync, resolveResyncTarget, resyncActions, resyncProject } from "../lib/repo/resync-project";
 import { withRepoBaseline } from "../lib/repo/repo-variables";
 import { decideSignedInCanvasSource, reconcileCanvasSources } from "../lib/canvas/canvas-convex-sync";
 import { loadCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
@@ -4217,6 +4217,10 @@ async function proveStep2NavigationDiscoveryAndResyncLayout() {
   assert.equal(split.paths.length, 6);
   assert.equal(split.fallbackPaths.length, MAX_FALLBACK_CAPTURE_PATHS);
 
+  const manyRoutes = [r("/"), ...Array.from({ length: 66 }, (_, i) => r(`/page-${i}`)), r("/dashboard")];
+  assert.deepEqual(splitCaptureCandidates(manyRoutes).paths.slice(0, 2), ["/", "/dashboard"],
+    "rank high-value routes even when they occur past the first 64 candidates");
+
   // 3. Navigation link merging follows primary <nav> order, skips active/utility/external/captured, and handles overflow.
   const mergedQueue = mergeDiscoveredNavigationPaths({
     baseUrl: "https://litt.md",
@@ -4361,6 +4365,31 @@ async function proveStep2NavigationDiscoveryAndResyncLayout() {
   );
   assert.deepEqual(withInsp.items[0], moodInspiration, "existing inspiration is untouched");
   assert.equal(withInsp.items[1]!.x, sixRefs[0]!.x, "first screen uses the new import origin right of the Moodboard");
+
+  // Default image+design capture can yield a mix of screenshots with and without editable copies.
+  const mixed = buildCaptureArtboards([{
+    path: "/", ok: true, jpegBase64: "AAAA", width: 1440, height: 900, losses: 0,
+    tree: { id: "root", type: "frame", name: "Page", style: { width: 1440, height: 900 }, children: [] },
+  }], sixRefs);
+  const paired = mergeResync(
+    { ...createEmptyCanvas(), items: [moodInspiration] },
+    { variableStore: fixtureAnalysis.variableStore, captured: mixed.references, artboards: mixed.artboards },
+  );
+  assert.deepEqual(paired.items[0], moodInspiration);
+  assert.deepEqual(
+    paired.items.filter(isCaptureReference).map(({ x, y }) => [x, y]),
+    sixRefs.map(({ x, y }) => [x, y]),
+    "the first screens keep their grid clear of the Moodboard even with an editable copy",
+  );
+  const copies = paired.items.filter(isCaptureArtboard);
+  assert.equal(copies.length, 1);
+  assert.ok(copies[0]!.x > Math.max(...sixRefs.map((ref) => ref.x + ref.width)));
+
+  const designOnly = mergeResync(
+    { ...createEmptyCanvas(), items: [moodInspiration] },
+    { variableStore: fixtureAnalysis.variableStore, captured: [], artboards: mixed.artboards },
+  );
+  assert.ok(designOnly.items[1]!.x >= sixRefs[0]!.x, "an editable copy also clears the Moodboard if upload fails");
 
   console.log("step 2 nav discovery, redirect deduplication and re-sync layout fixes: passed");
 }

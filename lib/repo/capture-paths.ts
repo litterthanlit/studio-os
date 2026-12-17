@@ -228,7 +228,8 @@ export function prioritizeCapturablePaths(
   routes: RepoRouteSummary[],
   limit: number = MAX_CAPTURE_PATHS,
 ): string[] {
-  const all = capturablePaths(routes, Math.max(limit, 64));
+  // Rank every analyzed candidate before limiting the batch so file order cannot hide core routes.
+  const all = capturablePaths(routes, routes.length);
   const ranked = all
     .map((path, index) => ({ path, index, score: staticPathScore(path) }))
     .sort((a, b) => b.score - a.score || a.index - b.index)

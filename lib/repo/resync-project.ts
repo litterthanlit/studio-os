@@ -218,12 +218,10 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
       return id;
     };
 
-    if (hasPairedFresh) {
-      // Place each new (screenshot, artboard) pair directly next to each other, past existing items.
-      const defaultRef = freshRefEntries[0]?.[1];
-      const defaultAb = [...freshAbByPath.values()][0];
-      let x = items.length > 0 ? Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER : (defaultRef?.x ?? defaultAb?.x ?? 100);
-      const y = defaultRef?.y ?? defaultAb?.y ?? 146;
+    if (hasPairedFresh && items.some(isCaptureReference)) {
+      // Append pairs side by side only when extending an existing set of screens.
+      let x = Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER;
+      const y = freshRefEntries[0]![1].y;
       const placedArtboards = new Set<string>();
 
       for (const [path, ref] of freshRefEntries) {
@@ -259,9 +257,8 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
         }
       }
     } else {
-      // No paired artboards: append to existing capture row (shifting right on collision), or place
-      // the first screens at their new import origin (right of the Moodboard), shifting right only
-      // when that origin collides with existing items.
+      // Append unpaired screens to an existing row. For the first batch, keep the import grid
+      // clear of the Moodboard and place any editable copies to its right.
       const fresh = freshRefEntries.map(([, ref]) => ref);
       if (fresh.length > 0) {
         const row = items.filter(isCaptureReference);
@@ -300,7 +297,10 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
       }
       if (freshAbByPath.size > 0) {
         const remaining = [...freshAbByPath.values()];
-        let x = items.length > 0 ? Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER : remaining[0]!.x;
+        // Even if all screenshot uploads failed, reserve the full Moodboard width.
+        let x = items.length > 0
+          ? Math.max(SCREEN_X, ...items.map((item) => item.x + item.width + ROW_BUFFER))
+          : remaining[0]!.x;
         const y = remaining[0]!.y;
         for (const ab of remaining) {
           const candidateAb: ArtboardItem = { ...ab, id: allocId(ab.id), x, y, zIndex: ++zIndex };

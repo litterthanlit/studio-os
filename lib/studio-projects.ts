@@ -1,3 +1,4 @@
+import type { ProjectPreviewSummary } from "@/lib/canvas/canvas-preview-summary";
 import type { StoredProject } from "@/lib/project-store";
 import type { LinkedRepoInfo } from "@/lib/repo/repo-types";
 
@@ -10,6 +11,7 @@ export type RemoteStudioProject = {
   updatedAt?: number;
   linkedRepo?: LinkedRepoInfo;
   linkedRepoKey?: string;
+  preview?: ProjectPreviewSummary;
 };
 
 export type StudioProjectListItem = {
@@ -21,6 +23,7 @@ export type StudioProjectListItem = {
   source: "convex" | "local";
   linkedRepo?: LinkedRepoInfo;
   linkedRepoKey?: string;
+  preview?: ProjectPreviewSummary;
 };
 
 function toIso(value: number | string | undefined): string {
@@ -61,6 +64,7 @@ export function mergeStudioProjects(
       source: "convex",
       linkedRepo: project.linkedRepo,
       linkedRepoKey: project.linkedRepoKey,
+      preview: project.preview,
     });
   }
 

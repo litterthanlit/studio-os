@@ -41,7 +41,7 @@ const JPEG_RETAKE_QUALITY = 60;
 export const MAX_CAPTURES_PER_INSTANCE = 2;
 
 export type CapturedPage =
-  | { path: string; ok: true; jpegBase64: string; width: 1440; height: 900; tree?: DesignNode; losses?: number }
+  | { path: string; ok: true; jpegBase64: string; width: 1440; height: 900; tree?: DesignNode; losses?: number; viewportOnly?: boolean }
   | { path: string; ok: false; reason: "login_wall" | "http_error" | "timeout" };
 
 const LOGIN_GATE_PATH =
@@ -363,7 +363,7 @@ async function capturePage(
         if (designed.ok && hasVisibleDesignContent(designed.tree)) {
           const treeChars = JSON.stringify(designed.tree).length;
           if (jpegBase64.length + treeChars <= options.remainingBudget()) {
-            return { ...baseResult, tree: designed.tree, losses: designed.losses.length };
+            return { ...baseResult, tree: designed.tree, losses: designed.losses.length, ...(designed.viewportOnly ? { viewportOnly: true } : {}) };
           }
         }
       } catch {

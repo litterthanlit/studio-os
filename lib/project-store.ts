@@ -15,7 +15,7 @@ import {
   loadCanvasSyncMetadata,
 } from "@/lib/canvas/canvas-persistence";
 import type { UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
-import type { LinkedRepoInfo } from "@/lib/repo/repo-types";
+import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
 
 export type StoredProject = {
   id: string;
@@ -83,6 +83,8 @@ export type ProjectCanvasState = {
 };
 
 export type ProjectState = {
+  /** Local-only projects have no Convex repo snapshot. Keep the index outside the canvas. */
+  repoIndex?: Pick<RepoAnalysisResult, "routes" | "components">;
   coverImage?: string | null;
   notes?: string;
   palette?: string[];
@@ -375,14 +377,22 @@ export function uniqueProjectSlug(name: string, extraTaken?: Iterable<string>): 
   if (extraTaken) {
     for (const slug of extraTaken) existing.add(slug);
   }
-  if (!existing.has(base)) return base;
+  // The project list and canvas are separate writes. A missing list entry
+  // can still have an offline draft, including a body without sync metadata.
+  const storage = getStorage();
+  const isAvailable = (slug: string) => {
+    if (existing.has(slug)) return false;
+    if (!storage || storage.getItem(`${CANVAS_V3_PREFIX}${slug}`) === null) return true;
+    return loadCanvasSyncMetadata(slug)?.source === "remote";
+  };
+  if (isAvailable(base)) return base;
   let suffix = 2;
   while (true) {
     const tail = `-${suffix}`;
     const trimmedBase =
       base.slice(0, Math.max(1, MAX_PROJECT_SLUG_LENGTH - tail.length)).replace(/-+$/g, "") || "p";
     const candidate = `${trimmedBase}${tail}`;
-    if (!existing.has(candidate)) return candidate;
+    if (isAvailable(candidate)) return candidate;
     suffix += 1;
   }
 }

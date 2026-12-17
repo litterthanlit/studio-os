@@ -22,6 +22,7 @@ import {
   PROJECT_REFERENCES_UPDATED_EVENT,
   PROJECT_STATE_UPDATED_EVENT,
   deleteProject,
+  getProjectById,
   getProjectState,
   listProjectReferences,
 } from "@/lib/project-store";
@@ -32,7 +33,9 @@ import {
 import {
   loadUnifiedCanvas,
   type CanvasItem,
+  type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
+import type { ProjectPreviewRect } from "@/lib/canvas/canvas-preview-summary";
 import {
   Dialog,
   DialogContent,
@@ -40,6 +43,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 import { Button } from "@/components/ui/button";
 
 function GitHubMark({ className }: { className?: string }) {
@@ -140,7 +144,7 @@ function StarterCanvasPreview({ onOpen }: { onOpen: () => void }) {
 
 type PreviewCanvasRect = {
   id: string;
-  kind: "artboard" | "frame" | "reference" | "text";
+  kind: "artboard" | "frame" | "reference" | "text" | "code";
   leftPct: number;
   topPct: number;
   widthPct: number;
@@ -155,12 +159,94 @@ type ProjectCardMeta = {
   refCount: number;
   screenCount: number;
   frameCount: number;
+  codeCount: number;
+  palette: string[];
   previewRects: PreviewCanvasRect[];
 };
 
 const PREVIEW_VIEW_W = 320;
 const PREVIEW_VIEW_H = 200;
 const PREVIEW_PAD = 20;
+
+const requestedPreviewBackfills = new Set<string>();
+
+function capturedScreens(items: CanvasItem[]) {
+  return items.filter((item): item is ReferenceItem => item.kind === "reference" && isCapturedPageReference(item));
+}
+
+function screenCover(screens: ReferenceItem[]) {
+  return screens.find((screen) => screen.title === "/" && screen.imageUrl)?.imageUrl
+    ?? screens.find((screen) => screen.imageUrl)?.imageUrl;
+}
+
+function fromSummaryRects(rects: ProjectPreviewRect[] | undefined): PreviewCanvasRect[] {
+  if (!rects?.length) return [];
+  return rects.map((rect, index) => ({
+    id: `summary-${index}`,
+    kind: rect.kind,
+    leftPct: rect.leftPct,
+    topPct: rect.topPct,
+    widthPct: rect.widthPct,
+    heightPct: rect.heightPct,
+    fill: rect.fill ?? null,
+    hasChildren: rect.hasChildren,
+  }));
+}
+
+/**
+ * Displays a project's full-bleed cover image above its minimap/swatch fallback.
+ * If loading fails, it clears cleanly so the underlying fallback remains visible.
+ */
+function ProjectCoverImage({ src, name }: { src: string; name: string }) {
+  const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
+  if (!src || src === failedSrc) return null;
+  return (
+    <div className="absolute inset-0">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={name}
+        loading="lazy"
+        onError={() => setFailedSrc(src)}
+        className="h-full w-full bg-shell-page object-cover object-top"
+      />
+    </div>
+  );
+}
+
+/**
+ * Triggers a one-time server-side preview backfill when a legacy Convex project without
+ * `project.preview` scrolls into view. Never downloads `canvasDocuments` to the browser.
+ */
+function LegacyPreviewBackfill({
+  projectId,
+  onBackfill,
+}: {
+  projectId: string;
+  onBackfill: (projectId: string) => void;
+}) {
+  const sentinelRef = React.useRef<HTMLSpanElement>(null);
+  React.useEffect(() => {
+    if (requestedPreviewBackfills.has(projectId)) return;
+    const el = sentinelRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      requestedPreviewBackfills.add(projectId);
+      onBackfill(projectId);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return;
+      observer.disconnect();
+      if (requestedPreviewBackfills.has(projectId)) return;
+      requestedPreviewBackfills.add(projectId);
+      onBackfill(projectId);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [onBackfill, projectId]);
+  return <span ref={sentinelRef} aria-hidden="true" className="pointer-events-none absolute inset-0" />;
+}
 
 function extractSurfaceFill(background: unknown): string | null {
   if (typeof background !== "string") return null;
@@ -176,12 +262,13 @@ function buildCanvasPreviewRects(items: CanvasItem[]): PreviewCanvasRect[] {
         item,
       ): item is Extract<
         CanvasItem,
-        { kind: "artboard" | "frame" | "reference" | "text" }
+        { kind: "artboard" | "frame" | "reference" | "text" | "code" }
       > =>
         (item.kind === "artboard" ||
           item.kind === "frame" ||
           item.kind === "reference" ||
-          item.kind === "text") &&
+          item.kind === "text" ||
+          item.kind === "code") &&
         Number.isFinite(item.x) &&
         Number.isFinite(item.y),
     )
@@ -257,6 +344,19 @@ function buildCanvasPreviewRects(items: CanvasItem[]): PreviewCanvasRect[] {
       };
     }
 
+    if (item.kind === "code") {
+      return {
+        id: item.id,
+        kind: "code",
+        leftPct,
+        topPct,
+        widthPct,
+        heightPct,
+        fill: null,
+        hasChildren: true,
+      };
+    }
+
     return {
       id: item.id,
       kind: "text",
@@ -275,6 +375,7 @@ export function HomeClient() {
   const { projects, signedIn, loading } = useStudioProjects();
   const convexReady = isConvexConfigured();
   const deleteProjectMutation = useMutation(api.projects.deleteProject);
+  const ensurePreviewMutation = useMutation(api.projects.ensureProjectPreview);
 
   const [searchQuery, setSearchQuery] = React.useState("");
   const [metaTick, setMetaTick] = React.useState(0);
@@ -283,6 +384,15 @@ export function HomeClient() {
   const [deleting, setDeleting] = React.useState(false);
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
   const handledGithubParamRef = React.useRef(false);
+
+  const handleBackfillPreview = React.useCallback(
+    (projectId: string) => {
+      void ensurePreviewMutation({ projectId: projectId as Id<"projects"> }).catch(() => {
+        // Keep fallback UI if a legacy project cannot be backfilled right now.
+      });
+    },
+    [ensurePreviewMutation],
+  );
 
   React.useEffect(() => {
     if (handledGithubParamRef.current || typeof window === "undefined") return;
@@ -326,36 +436,79 @@ export function HomeClient() {
     const map = new Map<string, ProjectCardMeta>();
     if (metaTick === 0) return map;
     for (const project of filteredProjects) {
-      let coverImage: string | null = null;
+      const remotePreview = project.preview;
+      const localMatchesOwner =
+        project.source !== "convex" ||
+        getProjectById(project.id)?.convexProjectId === project.convexProjectId;
+
+      let localCoverImage: string | null = null;
+      let localPalette: string[] = [];
       let storedRefCount = 0;
       let items: CanvasItem[] = [];
-      try {
-        const state = getProjectState(project.id);
-        coverImage = state.coverImage ?? null;
-      } catch {
-        coverImage = null;
-      }
-      try {
-        storedRefCount = listProjectReferences(project.id).length;
-      } catch {
-        storedRefCount = 0;
-      }
-      try {
-        items = loadUnifiedCanvas(project.id).items;
-      } catch {
-        items = [];
+
+      if (localMatchesOwner) {
+        try {
+          const state = getProjectState(project.id);
+          localCoverImage = state.coverImage ?? null;
+          localPalette = Array.isArray(state.palette) ? state.palette.filter(Boolean) : [];
+        } catch {
+          localCoverImage = null;
+          localPalette = [];
+        }
+        try {
+          storedRefCount = listProjectReferences(project.id).length;
+        } catch {
+          storedRefCount = 0;
+        }
+        try {
+          items = loadUnifiedCanvas(project.id).items;
+          if (items.length === 0 && project.convexProjectId && project.convexProjectId !== project.id) {
+            items = loadUnifiedCanvas(project.convexProjectId).items;
+          }
+        } catch {
+          items = [];
+        }
+      } else if (project.convexProjectId && project.convexProjectId !== project.id) {
+        try {
+          items = loadUnifiedCanvas(project.convexProjectId).items;
+        } catch {
+          items = [];
+        }
       }
 
-      const screenCount = items.filter((item) => item.kind === "artboard").length;
-      const frameCount = items.filter((item) => item.kind === "frame").length;
-      const canvasRefCount = items.filter((item) => item.kind === "reference").length;
+      const screens = capturedScreens(items);
+      const routes = new Set(screens.map((screen) => screen.title));
+      localCoverImage ??= screenCover(screens) ?? null;
+      const localScreenCount = screens.length + items.filter((item) =>
+        item.kind === "artboard" && (!item.captureSourceRoute || !routes.has(item.captureSourceRoute)),
+      ).length;
+      const localFrameCount = items.filter((item) => item.kind === "frame").length;
+      const localCodeCount = items.filter((item) => item.kind === "code").length;
+      const localCanvasRefCount = items.filter((item) => item.kind === "reference").length - screens.length;
+      const localRects = buildCanvasPreviewRects(items);
+
+      if (remotePreview) {
+        const remoteRects = fromSummaryRects(remotePreview.rects);
+        map.set(project.id, {
+          coverImage: remotePreview.coverImageUrl ?? localCoverImage,
+          refCount: remotePreview.refCount,
+          screenCount: remotePreview.screenCount,
+          frameCount: remotePreview.frameCount,
+          codeCount: remotePreview.codeCount ?? 0,
+          palette: remotePreview.palette?.length ? remotePreview.palette : localPalette,
+          previewRects: remoteRects.length > 0 ? remoteRects : localRects,
+        });
+        continue;
+      }
 
       map.set(project.id, {
-        coverImage,
-        refCount: Math.max(storedRefCount, canvasRefCount),
-        screenCount,
-        frameCount,
-        previewRects: buildCanvasPreviewRects(items),
+        coverImage: localCoverImage,
+        refCount: Math.max(storedRefCount, localCanvasRefCount),
+        screenCount: localScreenCount,
+        frameCount: localFrameCount,
+        codeCount: localCodeCount,
+        palette: localPalette,
+        previewRects: localRects,
       });
     }
     return map;
@@ -554,7 +707,14 @@ export function HomeClient() {
               const refCount = meta?.refCount ?? 0;
               const screenCount = meta?.screenCount ?? 0;
               const frameCount = meta?.frameCount ?? 0;
+              const codeCount = meta?.codeCount ?? 0;
+              const palette = meta?.palette ?? [];
               const previewRects = meta?.previewRects ?? [];
+              const needsLegacyBackfill =
+                signedIn &&
+                project.source === "convex" &&
+                Boolean(project.convexProjectId) &&
+                project.preview === undefined;
               const initial = project.name.trim().charAt(0).toUpperCase() || "P";
               const metaParts = [
                 `Created ${describeProjectAge(project.createdAt)}`,
@@ -562,7 +722,9 @@ export function HomeClient() {
                   ? [`${screenCount} ${screenCount === 1 ? "page" : "pages"}`]
                   : frameCount > 0
                     ? [`${frameCount} ${frameCount === 1 ? "frame" : "frames"}`]
-                    : []),
+                    : codeCount > 0
+                      ? [`${codeCount} ${codeCount === 1 ? "prototype" : "prototypes"}`]
+                      : []),
                 ...(refCount > 0 ? [`${refCount} ${refCount === 1 ? "reference" : "references"}`] : []),
                 ...(!project.convexProjectId && convexReady && signedIn ? ["Local"] : []),
               ];
@@ -578,14 +740,7 @@ export function HomeClient() {
                       aria-label={`Open ${project.name}`}
                       className="block h-full w-full overflow-hidden focus-visible:outline-none"
                     >
-                      {coverImage ? (
-                        /* eslint-disable-next-line @next/next/no-img-element */
-                        <img
-                          src={coverImage}
-                          alt={project.name}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : previewRects.length > 0 ? (
+                      {previewRects.length > 0 ? (
                     <div className="relative h-full w-full overflow-hidden">
                       {previewRects.map((rect) => {
                         const boxStyle: React.CSSProperties = {
@@ -640,7 +795,7 @@ export function HomeClient() {
                               rect.fill ? "" : "bg-card-bg"
                             }`}
                           >
-                            {rect.kind === "artboard" || rect.hasChildren ? (
+                            {rect.kind === "artboard" || rect.kind === "code" || rect.hasChildren ? (
                               <div className="flex h-full w-full flex-col gap-[8%] p-[9%]">
                                 <div
                                   className="h-[10%] min-h-[2px] w-2/5 rounded-[2px]"
@@ -674,6 +829,27 @@ export function HomeClient() {
                         );
                       })}
                     </div>
+                      ) : palette.length > 0 ? (
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 px-6">
+                          <div className="flex items-center gap-2 rounded-panel bg-shell-surface px-3 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: palette[0] || project.color || "#4B57DB" }}
+                            />
+                            <span className="text-[13px] font-medium text-shell-secondary select-none">
+                              {initial}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5" aria-hidden="true">
+                            {palette.slice(0, 5).map((swatch, idx) => (
+                              <span
+                                key={`${swatch}-${idx}`}
+                                className="h-3.5 w-7 rounded-[4px] border border-border/60 shadow-[0_1px_1px_rgba(0,0,0,0.04)]"
+                                style={{ backgroundColor: swatch }}
+                              />
+                            ))}
+                          </div>
+                        </div>
                       ) : (
                         <div className="flex h-full w-full items-center justify-center">
                           <div className="flex items-center gap-2 rounded-panel bg-shell-surface px-3 py-1.5">
@@ -687,6 +863,13 @@ export function HomeClient() {
                           </div>
                         </div>
                       )}
+                      {coverImage ? <ProjectCoverImage src={coverImage} name={project.name} /> : null}
+                      {needsLegacyBackfill && project.convexProjectId ? (
+                        <LegacyPreviewBackfill
+                          projectId={project.convexProjectId}
+                          onBackfill={handleBackfillPreview}
+                        />
+                      ) : null}
                     </Link>
 
                     {project.linkedRepo?.fullName ? (

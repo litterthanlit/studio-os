@@ -4,7 +4,11 @@ import * as React from "react";
 import type { ConvexReactClient } from "convex/react";
 import type { RepoPickTarget } from "@/components/new-project/RepoPicker";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
-import { createProjectFromAnalysis } from "@/lib/repo/create-project-from-analysis";
+import {
+  createProjectFromAnalysis,
+  extractExistingRepoProject,
+  type ExistingRepoProjectConflict,
+} from "@/lib/repo/create-project-from-analysis";
 import type { FolderPayload } from "@/lib/repo/read-folder-selection";
 import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
@@ -41,11 +45,13 @@ export function useRepoSetup({
   convexReady,
   currentUser,
   openCanvas,
+  onRepoAlreadyExists,
 }: {
   convex: ConvexReactClient;
   convexReady: boolean;
   currentUser: unknown;
   openCanvas: (projectId: string) => void;
+  onRepoAlreadyExists?: (existing: ExistingRepoProjectConflict, target: SetupTarget) => void;
 }) {
   const [target, setTarget] = React.useState<SetupTarget | null>(null);
   const [rootPath, setRootPath] = React.useState<string | undefined>(undefined);
@@ -57,6 +63,7 @@ export function useRepoSetup({
   // While the connect-an-agent sheet is open the canvas waits; the designer opens it from the sheet.
   const [readyProjectId, setReadyProjectId] = React.useState<string | null>(null);
   const holdRef = React.useRef(false);
+  const allowDuplicateRef = React.useRef(false);
   const abortRef = React.useRef<AbortController | null>(null);
   React.useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -79,12 +86,14 @@ export function useRepoSetup({
     setReadyProjectId(projectId);
   }
 
-  async function start(next: SetupTarget, chosenRoot?: string) {
+  async function start(next: SetupTarget, chosenRoot?: string, opts?: { allowDuplicateRepo?: boolean }) {
     // Not cancel(): a retry with the connect sheet open keeps the canvas held.
     abortRun();
     const controller = new AbortController();
     abortRef.current = controller;
     const { signal } = controller;
+    const allowDuplicate = opts?.allowDuplicateRepo ?? false;
+    allowDuplicateRef.current = allowDuplicate;
     setTarget(next);
     setRootPath(chosenRoot);
     setAnalysis(null);
@@ -128,6 +137,7 @@ export function useRepoSetup({
         signal,
         treeTruncated: result.treeTruncated,
         warnings: result.warnings,
+        failIfRepoExists: !allowDuplicate && next.kind !== "folder",
         capturedItems: previewUrl && captured.some((p) => p.ok)
           ? (convexProjectId) => uploadCapturesAndArtboards(captured, previewUrl, db, convexProjectId, signal)
           : undefined,
@@ -136,16 +146,21 @@ export function useRepoSetup({
       finish(projectId);
     } catch (err) {
       if (signal.aborted) return;
+      const existing = extractExistingRepoProject(err);
+      if (existing && onRepoAlreadyExists) {
+        onRepoAlreadyExists(existing, next);
+        return;
+      }
       setError(setupErrorFrom(err));
     }
   }
 
   function chooseRoot(root: string) {
-    if (target) void start(target, root);
+    if (target) void start(target, root, { allowDuplicateRepo: allowDuplicateRef.current });
   }
 
   function retry() {
-    if (target) void start(target, rootPath);
+    if (target) void start(target, rootPath, { allowDuplicateRepo: allowDuplicateRef.current });
   }
 
   function holdCanvas(hold: boolean) {

@@ -10,6 +10,7 @@ import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
 import { relativeProjectTime } from "@/lib/studio-projects";
 import { findInstalledRepo, parseRepoQuery, rankReposForPicker, type PickerRepo } from "@/lib/repo/repo-picker";
+import { normalizeRepoKey } from "@/lib/repo/repo-types";
 
 export type InstalledRepo = GithubRepoSummary & { installationId: number; accountLogin: string };
 
@@ -69,11 +70,13 @@ export function RepoPicker({
   onStartBlank,
   onUploadFolder,
   hintRepoKey = null,
+  connectedRepoKeys,
 }: {
   onPick: (target: RepoPickTarget) => void;
   onStartBlank: () => void;
   onUploadFolder: () => void;
   hintRepoKey?: string | null;
+  connectedRepoKeys?: ReadonlySet<string>;
 }) {
   const convexReady = isConvexConfigured();
   const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
@@ -455,6 +458,8 @@ export function RepoPicker({
           {rows.map((row, index) => {
             const flagged = row.kind === "installed" && row.repo.looksLikeYourApp;
             const fullName = row.kind === "public" ? row.fullName : row.repo.fullName;
+            const repoKey = normalizeRepoKey(fullName);
+            const alreadyConnected = Boolean(repoKey && connectedRepoKeys?.has(repoKey));
             const pushed = row.kind === "installed" ? (row.repo.pushedAt ?? row.repo.updatedAt) : null;
             return (
               <li key={row.key}>
@@ -483,7 +488,11 @@ export function RepoPicker({
                     {fullName.charAt(0).toUpperCase()}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-[14px] text-shell-text">{fullName}</span>
-                  {flagged ? (
+                  {alreadyConnected ? (
+                    <span className="shrink-0 rounded-[6px] bg-shell-input px-2 py-0.5 text-[12px] text-shell-secondary">
+                      Connected
+                    </span>
+                  ) : flagged ? (
                     <span className="shrink-0 rounded-[6px] bg-accent-subtle px-2 py-0.5 text-[12px] text-accent-text">
                       Suggested
                     </span>

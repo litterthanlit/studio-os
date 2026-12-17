@@ -3,6 +3,7 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
+import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 import { getEffectiveReferenceWeight, referenceWeightForSelection } from "@/lib/canvas/unified-canvas-state";
 import type { ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { HandlePosition } from "../hooks/useResize";
@@ -56,6 +57,7 @@ export const CanvasReference = React.memo(function CanvasReference({
   const [xrayOpen, setXrayOpen] = React.useState(false);
   const [isHovered, setIsHovered] = React.useState(false);
   const roles = item.roles ?? [];
+  const isScreen = isCapturedPageReference(item);
   const displayName = item.title || "reference";
   const setRoles = (role: ReferenceRole) =>
     dispatch({ type: "UPDATE_ITEM", itemId: item.id, changes: { roles: toggleReferenceRole(item.roles, role) } });
@@ -130,7 +132,15 @@ export const CanvasReference = React.memo(function CanvasReference({
       style={wrapperStyle}
     >
       {/* Keep the label in the 20-unit gap above the artwork as the canvas zooms. */}
-      {(item.isStyleRef || isAutoWeighted) && (
+      {isScreen && (
+        <div
+          className="pointer-events-none absolute bottom-full left-0 origin-bottom-left select-none truncate text-[12px] font-medium text-[var(--text-secondary)]"
+          style={{ marginBottom: 8 * invZoom, transform: `scale(${invZoom})`, maxWidth: item.width / invZoom }}
+        >
+          {displayName}
+        </div>
+      )}
+      {!isScreen && (item.isStyleRef || isAutoWeighted) && (
         <div className="pointer-events-none absolute bottom-full left-0 mb-1 select-none rounded-sm bg-accent px-1.5 py-0.5 text-[8.5px] leading-3 uppercase tracking-[0.06em] text-white">
           {item.isStyleRef ? "Style" : "AI"}
         </div>
@@ -160,7 +170,7 @@ export const CanvasReference = React.memo(function CanvasReference({
         <img
           src={item.imageUrl}
           alt={item.title || "Reference"}
-          className={cn("h-full w-full object-cover transition-opacity", currentWeight === "muted" && "opacity-40")}
+          className={cn("h-full w-full transition-opacity", isScreen ? "object-contain" : "object-cover", currentWeight === "muted" && "opacity-40")}
           draggable={false}
           onLoad={(e) => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
         />

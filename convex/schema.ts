@@ -98,6 +98,36 @@ export default defineSchema({
       }),
     ),
     linkedRepoKey: v.optional(v.string()),
+    preview: v.optional(
+      v.object({
+        coverImageUrl: v.optional(v.string()),
+        screenCount: v.number(),
+        frameCount: v.number(),
+        refCount: v.number(),
+        codeCount: v.optional(v.number()),
+        palette: v.optional(v.array(v.string())),
+        rects: v.optional(
+          v.array(
+            v.object({
+              kind: v.union(
+                v.literal("artboard"),
+                v.literal("frame"),
+                v.literal("reference"),
+                v.literal("text"),
+                v.literal("code"),
+              ),
+              leftPct: v.number(),
+              topPct: v.number(),
+              widthPct: v.number(),
+              heightPct: v.number(),
+              fill: v.optional(v.string()),
+              hasChildren: v.optional(v.boolean()),
+            }),
+          ),
+        ),
+        updatedAt: timestamp,
+      }),
+    ),
     createdAt: timestamp,
     updatedAt: timestamp,
   })

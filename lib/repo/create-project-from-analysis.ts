@@ -9,6 +9,7 @@ import {
   type StoredProject,
 } from "@/lib/project-store";
 import {
+  clearLocalCanvasCache,
   createEmptyCanvas,
   loadSavedUnifiedCanvas,
   saveUnifiedCanvas,
@@ -58,6 +59,43 @@ function isUnsupportedFailIfExistsError(err: unknown): boolean {
   );
 }
 
+function isUnsupportedFailIfRepoExistsError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = err instanceof Error ? err.name : String((err as { name?: unknown }).name ?? "");
+  const msg = err instanceof Error ? err.message : String((err as { message?: unknown }).message ?? "");
+  if (!msg.includes("failIfRepoExists")) return false;
+  return (
+    /ArgumentValidationError/i.test(name) ||
+    /ArgumentValidationError|extra field|not in the validator|unexpected field/i.test(msg)
+  );
+}
+
+export type ExistingRepoProjectConflict = {
+  projectId: string;
+  slug: string;
+  name?: string;
+};
+
+export function extractExistingRepoProject(err: unknown): ExistingRepoProjectConflict | null {
+  if (!err || typeof err !== "object") return null;
+  const data = (err as { data?: unknown }).data;
+  if (
+    data &&
+    typeof data === "object" &&
+    (data as { code?: unknown }).code === "PROJECT_REPO_EXISTS"
+  ) {
+    const rec = data as { projectId?: unknown; slug?: unknown; name?: unknown };
+    if (typeof rec.slug === "string" && rec.slug) {
+      return {
+        projectId: typeof rec.projectId === "string" ? rec.projectId : rec.slug,
+        slug: rec.slug,
+        name: typeof rec.name === "string" ? rec.name : undefined,
+      };
+    }
+  }
+  return null;
+}
+
 function nextCandidateSlug(name: string, baseSlug: string, attempt: number, takenSlugs: Set<string>): string {
   if (attempt < 20) {
     return uniqueProjectSlug(name, takenSlugs);
@@ -86,6 +124,8 @@ export async function createProjectFromAnalysis(
     signal?: AbortSignal;
     treeTruncated?: boolean;
     warnings?: string[];
+    /** When true, rejects atomically on Convex if this exact repo + rootPath already exists. */
+    failIfRepoExists?: boolean;
   } = {},
 ): Promise<{ projectId: string }> {
   const { signal } = opts;
@@ -145,6 +185,7 @@ export async function createProjectFromAnalysis(
       const baseSlug = id;
       let candidateSlug = id;
       let useLegacySlugLookup = false;
+      let sendFailIfRepoExists = Boolean(opts.failIfRepoExists);
       for (let attempt = 0; attempt < MAX_SLUG_COLLISION_RETRIES; attempt += 1) {
         await throwIfAborted();
         if (useLegacySlugLookup) {
@@ -182,14 +223,21 @@ export async function createProjectFromAnalysis(
             linkedRepo: analysis.linkedRepo,
             linkedRepoKey: analysis.linkedRepo.repoKey,
             failIfExists: true,
+            ...(sendFailIfRepoExists ? { failIfRepoExists: true } : {}),
           });
           id = candidateSlug;
           project.id = candidateSlug;
           createdConvexProject = true;
           break;
         } catch (err) {
+          if (sendFailIfRepoExists && isUnsupportedFailIfRepoExistsError(err)) {
+            sendFailIfRepoExists = false;
+            attempt -= 1;
+            continue;
+          }
           if (isUnsupportedFailIfExistsError(err)) {
             useLegacySlugLookup = true;
+            sendFailIfRepoExists = false;
             attempt -= 1;
             continue;
           }
@@ -220,6 +268,7 @@ export async function createProjectFromAnalysis(
 
     const { colors } = analysis.designTokens;
     upsertProjectState(id, {
+      repoIndex: convexProjectId ? undefined : { components: analysis.components, routes: analysis.routes },
       palette: Array.from(
         new Set([colors.accent, colors.primary, colors.background, colors.surface].filter(Boolean)),
       ),
@@ -229,74 +278,69 @@ export async function createProjectFromAnalysis(
       },
     });
 
-    if (!loadSavedUnifiedCanvas(id)) {
-      await throwIfAborted();
-      const resolved = opts.capturedItems
-        ? await opts.capturedItems(convexProjectId)
-        : {
-            references:
-              typeof opts.references === "function" ? await opts.references(convexProjectId) : (opts.references ?? []),
-            artboards: opts.artboards ?? [],
-          };
-      await throwIfAborted();
-      const { references, artboards } = resolved;
-      const addedItems = [...references, ...artboards];
-      const canvas = createEmptyCanvas();
-      // Each token remembers what the repo said, so a later Re-sync can tell the designer's edits apart.
-      const variables = withRepoBaseline(analysis.variableStore);
-      canvas.variables = variables;
-      const baseItems = canvas.items;
-      canvas.items = [...baseItems, ...addedItems];
+    // Always upload captures and initialize the new project's canvas: never let a stale
+    // orphan browser cache under a reused slug skip screenshot uploads or cloud persistence.
+    clearLocalCanvasCache(id);
+    await throwIfAborted();
+    const resolved = opts.capturedItems
+      ? await opts.capturedItems(convexProjectId)
+      : {
+          references:
+            typeof opts.references === "function" ? await opts.references(convexProjectId) : (opts.references ?? []),
+          artboards: opts.artboards ?? [],
+        };
+    await throwIfAborted();
+    const { references, artboards } = resolved;
+    const addedItems = [...references, ...artboards];
+    const canvas = createEmptyCanvas();
+    // Each token remembers what the repo said, so a later Re-sync can tell the designer's edits apart.
+    const variables = withRepoBaseline(analysis.variableStore);
+    canvas.variables = variables;
+    const baseItems = canvas.items;
+    canvas.items = [...baseItems, ...addedItems];
+    saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+    let kept = addedItems;
+    if (!loadSavedUnifiedCanvas(id) && addedItems.length > 0) {
+      // Over the localStorage quota (local-only captures are data URLs): drop inline capture
+      // images first so editable artboards and variables still land, then drop artboards only if
+      // still over quota. Only here; saveUnifiedCanvas itself never drops content.
+      const withoutInlineData = [...references.filter((ref) => !ref.imageUrl.startsWith("data:")), ...artboards];
+      kept = withoutInlineData;
+      canvas.items = [...baseItems, ...kept];
       saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
-      let kept = addedItems;
-      if (!loadSavedUnifiedCanvas(id) && addedItems.length > 0) {
-        // Over the localStorage quota (local-only captures are data URLs): drop inline capture
-        // images first so editable artboards and variables still land, then drop artboards only if
-        // still over quota. Only here; saveUnifiedCanvas itself never drops content.
-        const withoutInlineData = [...references.filter((ref) => !ref.imageUrl.startsWith("data:")), ...artboards];
-        kept = withoutInlineData;
+      if (!loadSavedUnifiedCanvas(id) && artboards.length > 0) {
+        kept = references.filter((ref) => !ref.imageUrl.startsWith("data:"));
         canvas.items = [...baseItems, ...kept];
         saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
-        if (!loadSavedUnifiedCanvas(id) && artboards.length > 0) {
-          kept = references.filter((ref) => !ref.imageUrl.startsWith("data:"));
-          canvas.items = [...baseItems, ...kept];
-          saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
-        }
       }
-      let fit = kept.length > 0 && loadSavedUnifiedCanvas(id) !== null;
-      if (convex && convexProjectId) {
-        await throwIfAborted();
-        // Signed in, the Convex document is the canvas: the bootstrap seeded it without captures,
-        // and the editor adopts it on open. Put the captures, artboards and token baseline there too.
-        try {
-          await mergeIntoRemoteCanvas(convex, convexProjectId, (remote) => {
-            const have = new Set(remote.items.map((item) => item.id));
-            const mergedItems = [...remote.items, ...references.filter((item) => !have.has(item.id))];
-            for (const ab of artboards) {
-              if (have.has(ab.id)) continue;
-              const trial = [...mergedItems, ab];
-              if (utf8ByteLength(JSON.stringify({ ...remote, items: trial, variables })) <= MAX_MERGED_CANVAS_BYTES) {
-                mergedItems.push(ab);
-              }
-            }
-            return { ...remote, items: mergedItems, variables };
-          });
-          fit = addedItems.length > 0;
-        } catch (error) {
-          if (!signal?.aborted) {
-            console.warn("[onboarding] could not add the captures to the canvas document:", error);
+    }
+    let fit = kept.length > 0 && loadSavedUnifiedCanvas(id) !== null;
+    if (convex && convexProjectId) {
+      await throwIfAborted();
+      // Signed in, the Convex document is the source of truth: propagate any cloud save failure
+      // so the caller cleans up the half-created project instead of opening a blank canvas.
+      await mergeIntoRemoteCanvas(convex, convexProjectId, (remote) => {
+        const have = new Set(remote.items.map((item) => item.id));
+        const mergedItems = [...remote.items, ...references.filter((item) => !have.has(item.id))];
+        for (const ab of artboards) {
+          if (have.has(ab.id)) continue;
+          const trial = [...mergedItems, ab];
+          if (utf8ByteLength(JSON.stringify({ ...remote, items: trial, variables })) <= MAX_MERGED_CANVAS_BYTES) {
+            mergedItems.push(ab);
           }
         }
-        await throwIfAborted();
-      }
-      // First open frames the references and artboards (zoom at most 1) instead of the default viewport.
-      if (fit) markFitOnOpen(id);
+        return { ...remote, items: mergedItems, variables };
+      });
+      fit = addedItems.length > 0;
+      await throwIfAborted();
     }
+    // First open frames the references and artboards (zoom at most 1) instead of the default viewport.
+    if (fit) markFitOnOpen(id);
 
     await throwIfAborted();
   } catch (err) {
+    await cleanupAbortedProject();
     if (signal?.aborted) {
-      await cleanupAbortedProject();
       throw createAbortError();
     }
     throw err;

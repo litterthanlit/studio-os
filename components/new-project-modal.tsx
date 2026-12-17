@@ -12,13 +12,23 @@ import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
 import { LogoMark } from "@/components/navigation/logo-mark";
-import { RepoPicker } from "@/components/new-project/RepoPicker";
+import { useStudioProjects } from "@/hooks/use-studio-projects";
+import type { StudioProjectListItem } from "@/lib/studio-projects";
+import { RepoPicker, type RepoPickTarget } from "@/components/new-project/RepoPicker";
+import {
+  ExistingRepoView,
+  collectConnectedRepoKeys,
+  createBlankProjectWithUniqueSlug,
+  mapConflictToListItem,
+  mapRemoteRepoMatches,
+  matchProjectsByRepoKey,
+} from "@/components/new-project/ExistingRepoView";
 import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
 import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
-import { saveProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
-import { normalizeRootPath } from "@/lib/repo/repo-types";
+import { getProjects, saveProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
+import { normalizeRepoKey, normalizeRootPath } from "@/lib/repo/repo-types";
 import { REPO_MAX_FILES, REPO_MAX_FILE_BYTES } from "@/lib/repo/repo-file-filter";
 import { readFolderSelection } from "@/lib/repo/read-folder-selection";
 import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
@@ -28,7 +38,7 @@ export const ACCENT_COLORS = ["#4B57DB", "#0F172A", "#0D9488", "#D97706", "#DC26
 export type AccentColor = (typeof ACCENT_COLORS)[number];
 /** "github" is the default: the modal opens on the repo picker. Blank and folder are reached from its footer. */
 export type NewProjectSource = "blank" | "github" | "folder";
-type View = "pick" | "setup" | "blank" | "folder";
+type View = "pick" | "existing" | "setup" | "blank" | "folder";
 type OpenOptions = { hintRepoKey?: string | null };
 
 const FOCUS = "shell-focus";
@@ -145,7 +155,23 @@ function NewProjectModalInner({
   const storeCurrent = useMutation(api.users.storeCurrent);
   const upsertProject = useMutation(api.projects.upsertBySlug);
 
-  const [view, setView] = React.useState<View>(initialView);
+  const [rawView, setView] = React.useState<View>(initialView);
+  const { projects, loading: projectsLoading } = useStudioProjects(true);
+  const [repeated, setRepeated] = React.useState<RepoPickTarget | null>(null);
+  const [existingMatches, setExistingMatches] = React.useState<StudioProjectListItem[]>([]);
+  const pickingRef = React.useRef(false);
+  const [dismissedHint, setDismissedHint] = React.useState(false);
+
+  const connectedRepoKeys = React.useMemo(() => collectConnectedRepoKeys(projects), [projects]);
+
+  const hintMatches = React.useMemo(() => {
+    if (dismissedHint || !hintRepoKey || rawView !== "pick" || projectsLoading) return [];
+    return matchProjectsByRepoKey(projects, normalizeRepoKey(hintRepoKey));
+  }, [dismissedHint, hintRepoKey, projects, projectsLoading, rawView]);
+
+  const view: View = rawView === "pick" && hintMatches.length > 0 ? "existing" : rawView;
+  const displayedMatches = rawView === "existing" ? existingMatches : hintMatches;
+
   const modalRef = React.useRef<HTMLDivElement>(null);
   const headingRef = React.useRef<HTMLHeadingElement>(null);
   const [connectOpen, setConnectOpen] = React.useState(false);
@@ -157,6 +183,11 @@ function NewProjectModalInner({
       if (!convexReady) onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
       router.push(`/canvas?project=${encodeURIComponent(projectId)}&welcome=1`);
+    },
+    onRepoAlreadyExists: (existing, target) => {
+      setRepeated(target.kind === "folder" ? null : target);
+      setExistingMatches([mapConflictToListItem(existing)]);
+      setView("existing");
     },
   });
   // The setup view's phases (Which app?, progress, error) each move focus to the heading.
@@ -199,6 +230,7 @@ function NewProjectModalInner({
     folderReadGenRef.current += 1;
     setReadingFolder(false);
     setConnectOpen(false);
+    pickingRef.current = false;
   }
 
   function close() {
@@ -208,13 +240,48 @@ function NewProjectModalInner({
 
   function backToRepos() {
     cancelSetup();
+    setDismissedHint(true);
+    setRepeated(null);
+    setExistingMatches([]);
     setView("pick");
   }
 
-  function startSetup(target: Parameters<typeof setup.start>[0]) {
+  function startSetup(target: Parameters<typeof setup.start>[0], opts?: { allowDuplicateRepo?: boolean }) {
     cancelSetup();
     setView("setup");
-    void setup.start(target);
+    void setup.start(target, undefined, opts);
+  }
+
+  async function handlePickRepo(pick: RepoPickTarget) {
+    if (pickingRef.current) return;
+    pickingRef.current = true;
+    try {
+      const fullName = pick.kind === "installed" ? pick.repo.fullName : pick.fullName;
+      const repoKey = normalizeRepoKey(fullName);
+      let matches = matchProjectsByRepoKey(projects, repoKey);
+
+      // Avoid a loading race: if listMine hasn't hydrated yet, check Convex directly by index.
+      if (matches.length === 0 && projectsLoading && repoKey && convexReady && currentUser) {
+        try {
+          const remoteMatches = await convex.query(api.projects.findByLinkedRepo, { repoKey });
+          if (Array.isArray(remoteMatches) && remoteMatches.length > 0) {
+            matches = mapRemoteRepoMatches(remoteMatches);
+          }
+        } catch {
+          // Proceed with setup; server-side failIfRepoExists still prevents concurrent duplicates.
+        }
+      }
+
+      if (matches.length === 0) {
+        startSetup(pick);
+        return;
+      }
+      setRepeated(pick);
+      setExistingMatches(matches);
+      setView("existing");
+    } finally {
+      pickingRef.current = false;
+    }
   }
 
   async function handleFolderFilesChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -248,10 +315,20 @@ function NewProjectModalInner({
       setFormError(SIGN_IN_MESSAGE);
       return;
     }
-    const id = uniqueProjectSlug(name);
-    const project: StoredProject = { id, name: name.trim(), brief: brief.trim(), color, createdAt: new Date().toISOString() };
+
+    const takenSlugs = new Set<string>([
+      ...getProjects().map((p) => p.id),
+      ...projects.map((p) => p.id),
+    ]);
+    const baseSlug = uniqueProjectSlug(name);
+    const trimmedName = name.trim();
+    const trimmedBrief = brief.trim();
+    const createdAt = new Date().toISOString();
 
     if (!convexReady) {
+      let id = baseSlug;
+      for (let suffix = 2; takenSlugs.has(id) && suffix <= 50; suffix += 1) id = `${baseSlug}-${suffix}`;
+      const project: StoredProject = { id, name: trimmedName, brief: trimmedBrief, color, createdAt };
       saveProject(project);
       window.dispatchEvent(new Event("projects-updated"));
       onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
@@ -263,16 +340,18 @@ function NewProjectModalInner({
     setCreating(true);
     try {
       await storeCurrent({});
-      const convexProjectId = await upsertProject({
-        slug: id,
-        name: project.name,
-        brief: project.brief || undefined,
-        color: project.color,
+      const { slug, convexProjectId } = await createBlankProjectWithUniqueSlug({
+        baseSlug,
+        takenSlugs,
+        name: trimmedName,
+        brief: trimmedBrief || undefined,
+        color,
+        upsert: (args) => upsertProject(args),
       });
-      saveProject({ ...project, convexProjectId });
+      saveProject({ id: slug, name: trimmedName, brief: trimmedBrief, color, createdAt, convexProjectId });
       window.dispatchEvent(new Event("projects-updated"));
       onClose();
-      router.push(`/canvas?project=${encodeURIComponent(id)}`);
+      router.push(`/canvas?project=${encodeURIComponent(slug)}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       setFormError(
@@ -371,12 +450,37 @@ function NewProjectModalInner({
               </div>
               <RepoPicker
                 hintRepoKey={hintRepoKey}
-                onPick={startSetup}
+                connectedRepoKeys={connectedRepoKeys}
+                onPick={(pick) => {
+                  void handlePickRepo(pick);
+                }}
                 onStartBlank={() => setView("blank")}
                 onUploadFolder={() => setView("folder")}
               />
             </div>
           ) : null}
+
+          {view === "existing" && displayedMatches.length > 0 && (
+            <ExistingRepoView
+              heading={
+                <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
+                  This repo is already connected
+                </h2>
+              }
+              primaryButtonClassName={PRIMARY_BUTTON}
+              focusClassName={FOCUS}
+              matches={displayedMatches}
+              canImportNew={Boolean(repeated)}
+              onOpenProject={(projectId) => {
+                close();
+                router.push(`/canvas?project=${encodeURIComponent(projectId)}`);
+              }}
+              onImportNew={() => {
+                if (repeated) startSetup(repeated, { allowDuplicateRepo: true });
+              }}
+              onBack={backToRepos}
+            />
+          )}
 
           {view === "setup" ? (
             <RepoSetupProgress

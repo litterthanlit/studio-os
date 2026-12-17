@@ -1,12 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { useQuery } from "convex/react";
 import { ArrowUp, RotateCcw, Square, X } from "lucide-react";
-import { api } from "@/convex/_generated/api";
 import { useCanvas } from "@/lib/canvas/canvas-context";
-import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
-import { useConvexProjectId } from "@/lib/canvas/use-convex-project-id";
+import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
+import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
 import type { ClaudePanelEvent, ClaudePanelSelection } from "@/lib/claude-panel/run-turn";
 import {
   buildWelcome,
@@ -78,29 +76,22 @@ export function ClaudePanel({
   onClose: () => void;
 }) {
   const { state } = useCanvas();
-  const convexReady = isConvexCanvasSyncConfigured();
-  const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
-  const signedIn = convexReady && Boolean(currentUser);
-  const convexProjectId = useConvexProjectId(projectId, signedIn && Boolean(projectId));
-  const remoteSnapshot = useQuery(
-    api.githubRepos.getProjectRepoSnapshot,
-    signedIn && convexProjectId ? { projectId: convexProjectId } : "skip",
-  );
+  const { convexProjectId, snapshot } = useRepoSnapshot(projectId);
 
   const welcomeSnapshot = React.useMemo<WelcomeRepoSnapshot | null>(() => {
-    if (remoteSnapshot) {
-      const routes = Array.isArray(remoteSnapshot.routes)
-        ? remoteSnapshot.routes
+    if (snapshot) {
+      const routes = Array.isArray(snapshot.routes)
+        ? snapshot.routes
             .map((r) => (r && typeof r === "object" && "path" in r ? String(r.path) : ""))
             .filter(Boolean)
         : [];
-      const components = Array.isArray(remoteSnapshot.components)
-        ? remoteSnapshot.components.length
+      const components = Array.isArray(snapshot.components)
+        ? snapshot.components.length
         : 0;
       const variableCount = state.variables?.variables?.length ?? 0;
       const extractedVars =
-        remoteSnapshot.extractedCssVars && typeof remoteSnapshot.extractedCssVars === "object"
-          ? Object.keys(remoteSnapshot.extractedCssVars).length
+        snapshot.extractedCssVars && typeof snapshot.extractedCssVars === "object"
+          ? Object.keys(snapshot.extractedCssVars).length
           : 0;
       const artboardRoutes = state.items
         .filter((item) => item.kind === "artboard")
@@ -108,9 +99,10 @@ export function ClaudePanel({
         .filter((route) => route.startsWith("/"));
       const mergedRoutes = routes.length > 0 ? routes : artboardRoutes;
       return {
-        repoName: remoteSnapshot.fullName || projectId,
+        repoName: snapshot.fullName || projectId,
         components,
         tokens: variableCount || extractedVars,
+        screens: state.items.filter((item) => item.kind === "reference" && isCapturedPageReference(item)).length,
         pages: mergedRoutes.length || state.items.filter((i) => i.kind === "artboard").length,
         routes: mergedRoutes,
       };
@@ -132,7 +124,7 @@ export function ClaudePanel({
     }
 
     return null;
-  }, [projectId, remoteSnapshot, state.components.length, state.items, state.variables?.variables?.length]);
+  }, [projectId, snapshot, state.components.length, state.items, state.variables?.variables?.length]);
 
   const welcome = React.useMemo(() => buildWelcome(welcomeSnapshot), [welcomeSnapshot]);
 

@@ -1035,11 +1035,56 @@ export function getCanvasCode(
   return item;
 }
 
+export const MAX_BATCH_NODE_READS = 32;
+
+export type PrunedDesignNodeChild = {
+  id: string;
+  type: DesignNode["type"];
+  name: string;
+  childCount: number;
+};
+
+export type PrunedDesignNode = Omit<DesignNode, "children"> & {
+  children?: Array<PrunedDesignNode | PrunedDesignNodeChild>;
+  childCount?: number;
+};
+
+/**
+ * Trim a DesignNode subtree to `maxDepth` levels (0 = node only with childCount,
+ * 1 = node + shallow child stubs, etc.) to keep agent inspection payloads compact.
+ */
+export function pruneDesignNodeDepth(node: DesignNode, maxDepth: number): PrunedDesignNode {
+  const depth = Math.max(0, Math.floor(maxDepth));
+  const rawChildren = node.children ?? [];
+  if (depth === 0) {
+    const copy: PrunedDesignNode = { ...node };
+    delete copy.children;
+    return rawChildren.length > 0 ? { ...copy, childCount: rawChildren.length } : copy;
+  }
+  if (rawChildren.length === 0) return node;
+  if (depth === 1) {
+    return {
+      ...node,
+      children: rawChildren.map((child) => ({
+        id: child.id,
+        type: child.type,
+        name: child.name,
+        childCount: child.children?.length ?? 0,
+      })),
+    };
+  }
+  return {
+    ...node,
+    children: rawChildren.map((child) => pruneDesignNodeDepth(child, depth - 1)),
+  };
+}
+
 export function getCanvasNode(
   state: UnifiedCanvasState,
   itemId: string,
   nodeId: string,
-): { item: { id: string; kind: CanvasItem["kind"]; name: string | null }; node: DesignNode } | null {
+  maxDepth?: number,
+): { item: { id: string; kind: CanvasItem["kind"]; name: string | null }; node: DesignNode | PrunedDesignNode } | null {
   const item = state.items.find((entry) => entry.id === itemId);
   if (!item) return null;
   const tree = getNodeTree(item);
@@ -1048,8 +1093,86 @@ export function getCanvasNode(
   if (!node) return null;
   return {
     item: { id: item.id, kind: item.kind, name: itemName(item) },
-    node,
+    node: typeof maxDepth === "number" ? pruneDesignNodeDepth(node, maxDepth) : node,
   };
+}
+
+/**
+ * Read up to 32 nodes from one canvas item in a single canvas load, optionally
+ * pruned to `maxDepth`. Returns item-level or node-level recovery hints when missing.
+ */
+export function getCanvasNodes(
+  state: UnifiedCanvasState,
+  itemId: string,
+  nodeIds: string[],
+  maxDepth?: number,
+):
+  | {
+      ok: true;
+      item: { id: string; kind: CanvasItem["kind"]; name: string | null };
+      nodes: Array<DesignNode | PrunedDesignNode>;
+      missingNodeIds: string[];
+    }
+  | {
+      ok: false;
+      reason: "item_not_found" | "no_node_tree";
+      availableItemIds: Array<{ id: string; kind: CanvasItem["kind"]; name: string | null }>;
+    } {
+  const item = state.items.find((entry) => entry.id === itemId);
+  const availableItems = () =>
+    state.items
+      .filter((entry) => getNodeTree(entry) !== null)
+      .slice(0, 20)
+      .map((entry) => ({ id: entry.id, kind: entry.kind, name: itemName(entry) }));
+
+  if (!item) {
+    return { ok: false, reason: "item_not_found", availableItemIds: availableItems() };
+  }
+  const tree = getNodeTree(item);
+  if (!tree) {
+    return { ok: false, reason: "no_node_tree", availableItemIds: availableItems() };
+  }
+
+  const seen = new Set<string>();
+  const nodes: Array<DesignNode | PrunedDesignNode> = [];
+  const missingNodeIds: string[] = [];
+  for (const rawId of nodeIds.slice(0, MAX_BATCH_NODE_READS)) {
+    const id = rawId.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const found = id === item.id ? tree : findDesignNodeById(tree, id);
+    if (!found) {
+      missingNodeIds.push(id);
+      continue;
+    }
+    nodes.push(typeof maxDepth === "number" ? pruneDesignNodeDepth(found, maxDepth) : found);
+  }
+
+  return {
+    ok: true,
+    item: { id: item.id, kind: item.kind, name: itemName(item) },
+    nodes,
+    missingNodeIds,
+  };
+}
+
+/** Return top-level candidate node IDs for an item so agents can self-correct after a 404. */
+export function listTopLevelNodeHints(
+  state: UnifiedCanvasState,
+  itemId: string,
+  limit = 20,
+): Array<{ id: string; type: DesignNode["type"]; name: string }> {
+  const item = state.items.find((entry) => entry.id === itemId);
+  const tree = item ? getNodeTree(item) : null;
+  if (!tree) return [];
+  return [
+    { id: tree.id, type: tree.type, name: tree.name },
+    ...(tree.children ?? []).slice(0, Math.max(0, limit - 1)).map((child) => ({
+      id: child.id,
+      type: child.type,
+      name: child.name,
+    })),
+  ];
 }
 
 /** Match a single pick against the document accepted by the save, including unchanged retries. */

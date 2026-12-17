@@ -224,6 +224,7 @@ async function main() {
     "runs/[id]",
     "references",
     "critique-design",
+    "workspace",
   ];
   for (const route of routes) {
     const src = readFileSync(`app/api/agent/${route}/route.ts`, "utf8");

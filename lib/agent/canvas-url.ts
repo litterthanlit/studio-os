@@ -92,6 +92,17 @@ export function parseCanvasDeepLink(
 
 const projectSlugCache = new Map<string, string>();
 
+/** Seed the per-instance project slug cache from an already-fetched project row. */
+export function seedProjectSlugCache(projectId: string, slug: string | null | undefined): void {
+  if (typeof slug === "string" && slug.trim()) {
+    projectSlugCache.set(projectId, slug.trim());
+  }
+}
+
+export function resetProjectSlugCacheForTesting(): void {
+  projectSlugCache.clear();
+}
+
 /**
  * Resolve a Convex project id to its URL slug for `/canvas?project=<slug>`.
  * Cached per server instance; returns null when unavailable (e.g. dev bypass).

@@ -406,10 +406,13 @@ export const purgeDeletedProjectBatch = internalMutation({
 
 export const assertProjectAccess = query({
   args: { projectId: v.id("projects") },
-  returns: v.object({ ok: v.literal(true) }),
+  returns: v.object({ ok: v.literal(true), slug: v.optional(v.string()) }),
   handler: async (ctx, args) => {
-    await canReadProject(ctx, args.projectId);
-    return { ok: true as const };
+    const { project } = await canReadProject(ctx, args.projectId);
+    return {
+      ok: true as const,
+      ...(typeof project.slug === "string" && project.slug.trim() ? { slug: project.slug.trim() } : {}),
+    };
   },
 });
 
@@ -851,11 +854,15 @@ export const assertProjectAccessForAgent = query({
     projectId: v.id("projects"),
     serviceSecret: v.string(),
   },
+  returns: v.object({ ok: v.literal(true), slug: v.optional(v.string()) }),
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret, { userlessAgent: true });
     const project = await ctx.db.get(args.projectId);
     if (!project || project.status === "deleted") throw new ConvexError({ code: "PROJECT_NOT_FOUND" });
-    return { ok: true as const };
+    return {
+      ok: true as const,
+      ...(typeof project.slug === "string" && project.slug.trim() ? { slug: project.slug.trim() } : {}),
+    };
   },
 });
 
@@ -965,11 +972,14 @@ export const assertProjectAccessForUserAgent = query({
     actingUserId: v.id("users"),
     serviceSecret: v.string(),
   },
-  returns: v.object({ ok: v.literal(true) }),
+  returns: v.object({ ok: v.literal(true), slug: v.optional(v.string()) }),
   handler: async (ctx, args) => {
     assertServiceSecret(args.serviceSecret);
-    await requireOwnedProjectForUserAgent(ctx, args.projectId, args.actingUserId);
-    return { ok: true as const };
+    const project = await requireOwnedProjectForUserAgent(ctx, args.projectId, args.actingUserId);
+    return {
+      ok: true as const,
+      ...(typeof project.slug === "string" && project.slug.trim() ? { slug: project.slug.trim() } : {}),
+    };
   },
 });
 

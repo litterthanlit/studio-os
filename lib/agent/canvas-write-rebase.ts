@@ -69,6 +69,10 @@ export async function writeCanvasWithRebase(args: {
    * to the caller instead of rebased.
    */
   pinnedRevision?: number;
+  /**
+   * When true, abort the write without saving if any operation in the batch fails.
+   */
+  atomic?: boolean;
   maxRetries?: number;
   signal?: AbortSignal;
   onRebase?: (attempt: number) => void | Promise<void>;
@@ -84,8 +88,15 @@ export async function writeCanvasWithRebase(args: {
     const written = applyCanvasDocumentWrite(currentState, operations);
     const selection = operations.some((op) => op.type === "set_selection") ? SELECTION_NOT_PERSISTED : undefined;
 
-    if (written.applied.length === 0) {
-      return { ...written, save: null, attempts: attempt, rebased: attempt > 1, ...(selection ? { selection } : {}) };
+    if (written.applied.length === 0 || (args.atomic && written.errors.length > 0)) {
+      return {
+        ...written,
+        state: args.atomic && written.errors.length > 0 ? currentState : written.state,
+        save: null,
+        attempts: attempt,
+        rebased: attempt > 1,
+        ...(selection ? { selection } : {}),
+      };
     }
 
     if (args.signal?.aborted) throw new CanvasWriteAbortedError();

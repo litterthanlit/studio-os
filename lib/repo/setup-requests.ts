@@ -220,7 +220,8 @@ export async function requestCapture(baseUrl: string, paths: string[], signal: A
 
 /**
  * Stores each captured JPEG in the project's file storage; a failed upload drops that page. Local
- * only (no transport), each becomes a 640 px data URL at quality 0.7, and pages past
+ * only (no transport), keep the original JPEGs when the batch fits. Otherwise downsample
+ * to 640 px at quality 0.7. Pages past
  * LOCAL_CAPTURE_BUDGET characters are dropped, so localStorage keeps room for the canvas. An abort
  * stops the uploads that are running (their pages are dropped) and starts no more.
  */
@@ -254,6 +255,10 @@ export async function uploadCaptures(
   let uploads: (UploadedCapture | null)[];
   if (transport) {
     uploads = await Promise.all(ok.map((page) => (signal.aborted ? null : upload(page))));
+  } else if (ok.reduce((size, page) => size + page.jpegBase64.length + "data:image/jpeg;base64,".length, 0) <= LOCAL_CAPTURE_BUDGET) {
+    uploads = signal.aborted ? [] : ok.map(({ path, width, height, jpegBase64 }) => ({
+      path, width, height, imageUrl: `data:image/jpeg;base64,${jpegBase64}`,
+    }));
   } else {
     uploads = [];
     let used = 0;

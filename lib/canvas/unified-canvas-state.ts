@@ -6,6 +6,7 @@
  * `composeDocument`, and `canvasSession` legacy stores.
  */
 
+import { isCapturedPageReference } from "./reference-selection";
 import type { GenerationBaseline } from "./taste-edit-tracker";
 import type { PageNode } from "./compose";
 import type { DesignNode, ComponentMaster, DesignNodeStyle, DesignNodeContent, ComponentInstanceRef } from "./design-node";
@@ -242,6 +243,8 @@ export type ArtboardItem = BaseCanvasItem & {
   generationBaseline?: GenerationBaseline;
   /** Normalized route path this artboard was captured from (preserved when the designer renames `name`). */
   captureSourceRoute?: string;
+  /** Only layers in the captured browser viewport were imported. */
+  captureViewportOnly?: boolean;
   /** Deterministic hash of the last imported DesignNode tree so Re-sync never overwrites designer edits. */
   captureSourceTreeHash?: string;
 };
@@ -603,7 +606,7 @@ export function getNextMoodboardPosition(
   existingItems: CanvasItem[],
   width: number
 ): { x: number; y: number } {
-  const references = existingItems.filter((item): item is ReferenceItem => item.kind === "reference");
+  const references = existingItems.filter((item): item is ReferenceItem => item.kind === "reference" && !isCapturedPageReference(item));
   const colWidth = REFERENCE_CARD_WIDTH + REFERENCE_GRID_GAP;
   const colHeights = Array.from({ length: REFERENCE_GRID_COLUMNS }, () => REFERENCE_START_Y);
 
@@ -639,7 +642,7 @@ export function getNextMoodboardPosition(
 }
 
 export function getMoodboardBounds(items: CanvasItem[]): { x: number; y: number; width: number; height: number } | null {
-  const references = items.filter((item): item is ReferenceItem => item.kind === "reference");
+  const references = items.filter((item): item is ReferenceItem => item.kind === "reference" && !isCapturedPageReference(item));
   if (references.length === 0) return null;
   const bottom = references.reduce((max, item) => Math.max(max, item.y + item.height), REFERENCE_START_Y);
   return {

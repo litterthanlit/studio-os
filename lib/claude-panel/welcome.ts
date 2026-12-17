@@ -3,6 +3,7 @@ export type WelcomeRepoSnapshot = {
   components: number;
   tokens: number;
   pages: number;
+  screens?: number;
   routes: string[];
 };
 
@@ -70,8 +71,15 @@ export function buildWelcome(
 
   const [firstRoute, secondRoute] = pickWelcomeRoutes(snapshot.routes);
 
+  const summary = snapshot.screens !== undefined
+    ? [
+        `I found ${plural(snapshot.pages, "route", "routes")} and captured ${plural(snapshot.screens, "screen", "screens")}.`,
+        snapshot.components && `Browse ${plural(snapshot.components, "indexed component", "indexed components")} in Sources.`,
+        snapshot.tokens && `Explore ${plural(snapshot.tokens, "design variable", "design variables")} in Tokens.`,
+      ].filter(Boolean).join(" ")
+    : `I read ${plural(snapshot.components, "component", "components")}, ${plural(snapshot.tokens, "token", "tokens")} and ${plural(snapshot.pages, "page", "pages")}.`;
   return {
-    text: `${shortName} is ready. I read ${plural(snapshot.components, "component", "components")}, ${plural(snapshot.tokens, "token", "tokens")} and ${plural(snapshot.pages, "page", "pages")}. Anything I design uses your components and tokens.\n\nWhat do you want to work on?`,
+    text: `${shortName} is ready. ${summary}\n\nWhat do you want to work on?`,
     asks: [
       `Redesign ${firstRoute}`,
       `Do a dark-mode pass on ${secondRoute}`,

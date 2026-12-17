@@ -15,7 +15,7 @@ import {
   loadCanvasSyncMetadata,
 } from "@/lib/canvas/canvas-persistence";
 import type { UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
-import type { LinkedRepoInfo } from "@/lib/repo/repo-types";
+import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
 
 export type StoredProject = {
   id: string;
@@ -83,6 +83,8 @@ export type ProjectCanvasState = {
 };
 
 export type ProjectState = {
+  /** Local-only projects have no Convex repo snapshot. Keep the index outside the canvas. */
+  repoIndex?: Pick<RepoAnalysisResult, "routes" | "components">;
   coverImage?: string | null;
   notes?: string;
   palette?: string[];

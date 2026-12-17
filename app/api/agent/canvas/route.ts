@@ -7,12 +7,15 @@ import {
   authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import {
+  MAX_BATCH_NODE_READS,
   buildCanvasSummary,
   extractWriteFocusTarget,
   getCanvasCode,
   getCanvasDirections,
   getCanvasNode,
+  getCanvasNodes,
   getSavedBrainstormPick,
+  listTopLevelNodeHints,
   resolveInsertedNodeIds,
   type CanvasAgentOperation,
   type PresentVisualOptionInput,
@@ -39,7 +42,7 @@ import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
 import { approvalProgressSchema, originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { getConvexErrorCode, isConvexErrorCode, isMissingConvexFunctionError } from "@/lib/convex/convex-error";
-import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
+import { API_LIMITS, guardRequest, readGuardedJson } from "@/lib/security/api-guard";
 
 const SURGICAL_WRITE_OPS = new Set([
   "patch_node",
@@ -50,16 +53,30 @@ const SURGICAL_WRITE_OPS = new Set([
   "move_item",
 ]);
 
+const READ_ACTIONS = new Set(["get", "get_node", "get_code", "get_directions", "changes"]);
+
+const CANVAS_READ_RATE_LIMIT = {
+  namespace: "agent-canvas-read",
+  limit: 1200,
+  windowMs: 60 * 60 * 1000,
+} as const;
+
+const CANVAS_WRITE_RATE_LIMIT = {
+  namespace: "agent-canvas-write",
+  limit: 360,
+  windowMs: 60 * 60 * 1000,
+} as const;
+
 /**
  * POST /api/agent/canvas
  *
- * Read: { action: "get", projectId }
- * Node: { action: "get_node", projectId, itemId, nodeId }
+ * Read: { action: "get", projectId, includeState? }
+ * Node: { action: "get_node", projectId, itemId, nodeId?, nodeIds?, maxDepth? }
  * Code: { action: "get_code", projectId, itemId }
  * Directions: { action: "get_directions", projectId, status?, kind? }
  * Approval: { action: "approval_progress", projectId, directionId, approval }
  * Present visual options: { action: "present_visual_options", projectId, directionId?, prompt?, title?, understanding?, summary?, questions?, actorLabel?, sketchItemIds?, referenceItemIds?, options, expectedRevision? }
- * Write: { action: "write", projectId, operations, expectedRevision?, includeSummary? }
+ * Write: { action: "write", projectId, operations, expectedRevision?, includeSummary?, atomic? }
  * Changes: { action: "changes", projectId, sinceRevision }
  *
  * Writes apply via `applyCanvasDocumentWrite` then `agentSaveCanvas`, which
@@ -76,6 +93,10 @@ export async function POST(req: NextRequest) {
     projectId: string;
     itemId?: string;
     nodeId?: string;
+    nodeIds?: unknown;
+    maxDepth?: unknown;
+    includeState?: boolean;
+    atomic?: boolean;
     status?: unknown;
     kind?: unknown;
     operations?: CanvasAgentOperation[];
@@ -98,20 +119,35 @@ export async function POST(req: NextRequest) {
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
+  });
+  if (!guarded.ok) {
+    const blocked = await guardRequest(req, {
+      requireAuth: false,
+      rateLimit: { ...CANVAS_WRITE_RATE_LIMIT, subjectKey: agentRateLimitSubject(preAuth) },
+    });
+    if (!blocked.ok) return blocked.response;
+    return guarded.response;
+  }
+
+  const isReadAction = typeof guarded.body?.action === "string" && READ_ACTIONS.has(guarded.body.action);
+  const rateGuarded = await guardRequest(req, {
+    requireAuth: false,
     rateLimit: {
-      namespace: "agent-canvas",
-      limit: 120,
-      windowMs: 60 * 60 * 1000,
+      ...(isReadAction ? CANVAS_READ_RATE_LIMIT : CANVAS_WRITE_RATE_LIMIT),
       subjectKey: agentRateLimitSubject(preAuth),
     },
   });
-  if (!guarded.ok) return guarded.response;
+  if (!rateGuarded.ok) return rateGuarded.response;
 
   const {
     action,
     projectId,
     itemId,
     nodeId,
+    nodeIds,
+    maxDepth,
+    includeState,
+    atomic,
     status,
     kind,
     operations,
@@ -166,7 +202,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         projectId,
         revision: doc?.revision ?? null,
-        canvasState,
+        ...(includeState === false ? {} : { canvasState }),
         summary: buildCanvasSummary(canvasState),
         tasteProfile: design.tasteProfile,
         designTokens: design.designTokens,
@@ -181,9 +217,26 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === "get_node") {
-    if (!itemId || !nodeId) {
-      return NextResponse.json({ error: "itemId and nodeId are required" }, { status: 400 });
+    const batchNodeIds = Array.isArray(nodeIds)
+      ? nodeIds.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+      : null;
+    if (!itemId || (!nodeId && (!batchNodeIds || batchNodeIds.length === 0))) {
+      return NextResponse.json({ error: "itemId and nodeId (or nodeIds) are required" }, { status: 400 });
     }
+    if (batchNodeIds && batchNodeIds.length > MAX_BATCH_NODE_READS) {
+      return NextResponse.json(
+        { error: `nodeIds supports at most ${MAX_BATCH_NODE_READS} nodes per call` },
+        { status: 400 },
+      );
+    }
+    let resolvedMaxDepth: number | undefined;
+    if (maxDepth !== undefined) {
+      if (typeof maxDepth !== "number" || !Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > 10) {
+        return NextResponse.json({ error: "maxDepth must be an integer between 0 and 10" }, { status: 400 });
+      }
+      resolvedMaxDepth = maxDepth;
+    }
+
     try {
       const [doc, projectSlug] = await Promise.all([
         agentLoadCanvas(convexAuth, auth.projectId!),
@@ -192,9 +245,60 @@ export async function POST(req: NextRequest) {
       const canvasState = doc?.state
         ? normalizeRemoteCanvasState(doc.state)
         : normalizeRemoteCanvasState(null);
-      const result = getCanvasNode(canvasState, itemId, nodeId);
+
+      if (batchNodeIds && batchNodeIds.length > 0) {
+        const batch = getCanvasNodes(canvasState, itemId, batchNodeIds, resolvedMaxDepth);
+        if (!batch.ok) {
+          return NextResponse.json(
+            {
+              error: batch.reason === "item_not_found" ? `Item "${itemId}" not found` : `Item "${itemId}" has no DesignNode tree`,
+              availableItems: batch.availableItemIds,
+            },
+            { status: 404 },
+          );
+        }
+        await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc).catch(() => undefined);
+        return NextResponse.json({
+          projectId,
+          revision: doc?.revision ?? null,
+          item: batch.item,
+          nodes: batch.nodes,
+          ...(batch.missingNodeIds.length > 0
+            ? {
+                missingNodeIds: batch.missingNodeIds,
+                availableTopLevelNodes: listTopLevelNodeHints(canvasState, itemId),
+              }
+            : {}),
+          canvasUrl: buildCanvasUrl(origin, {
+            projectId: projectSlug ?? projectId,
+            itemId,
+            nodeId: batch.nodes[0]?.id,
+          }),
+        });
+      }
+
+      const result = getCanvasNode(canvasState, itemId, nodeId!, resolvedMaxDepth);
       if (!result) {
-        return NextResponse.json({ error: "Node not found" }, { status: 404 });
+        const item = canvasState.items.find((entry) => entry.id === itemId);
+        if (!item) {
+          return NextResponse.json(
+            {
+              error: `Item "${itemId}" not found`,
+              availableItems: canvasState.items
+                .filter((entry) => entry.kind === "artboard" || entry.kind === "frame" || entry.kind === "text")
+                .slice(0, 20)
+                .map((entry) => ({ id: entry.id, kind: entry.kind, name: "name" in entry ? entry.name : null })),
+            },
+            { status: 404 },
+          );
+        }
+        return NextResponse.json(
+          {
+            error: `Node "${nodeId}" not found in item "${itemId}"`,
+            availableTopLevelNodes: listTopLevelNodeHints(canvasState, itemId),
+          },
+          { status: 404 },
+        );
       }
       await rememberRevision(convexAuth, auth.projectId!, doc?.revision, doc).catch(() => undefined);
       return NextResponse.json({
@@ -266,13 +370,19 @@ export async function POST(req: NextRequest) {
           save: (payload) => agentSaveCanvas(convexAuth, { projectId: auth.projectId!, ...payload }),
           buildOperations: () => operations,
           pinnedRevision: typeof expectedRevision === "number" ? expectedRevision : undefined,
+          atomic: atomic === true,
           signal: req.signal,
         }),
         resolveProjectSlug(convexAuth, auth.projectId!),
       ]);
       if (write.applied.length === 0 || !write.save) {
+        const atomicAborted = atomic === true && write.errors.length > 0;
         return NextResponse.json(
-          { error: "No operations applied", details: write.errors },
+          {
+            error: atomicAborted ? "Atomic write aborted due to operation errors" : "No operations applied",
+            ...(atomicAborted ? { atomicAborted: true, appliedBeforeAbort: write.applied.length } : {}),
+            details: write.errors,
+          },
           { status: 400 },
         );
       }
@@ -439,16 +549,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "sinceRevision must be a revision number" }, { status: 400 });
     }
     try {
-      const [doc, snapshot] = await Promise.all([
-        agentLoadCanvas(convexAuth, auth.projectId!),
-        agentLoadCanvasSnapshot(convexAuth, auth.projectId!, sinceRevision),
-      ]);
+      const doc = await agentLoadCanvas(convexAuth, auth.projectId!);
       const revision = doc?.revision ?? null;
       // The revision returned here is always a valid sinceRevision for the next call.
       await rememberRevision(convexAuth, auth.projectId!, revision, doc);
       if (revision === null || revision <= sinceRevision) {
-        return NextResponse.json({ projectId, revision, sinceRevision, baseRevision: sinceRevision, exact: true, changes: [], text: "No design changes." });
+        return NextResponse.json({
+          projectId,
+          revision,
+          sinceRevision,
+          baseRevision: sinceRevision,
+          exact: true,
+          changes: [],
+          text: "No design changes.",
+        });
       }
+      const snapshot = await agentLoadCanvasSnapshot(convexAuth, auth.projectId!, sinceRevision);
       if (!snapshot) {
         return NextResponse.json({
           projectId, revision, sinceRevision, baseRevision: null, exact: false, changes: null,

@@ -324,7 +324,9 @@ async function main() {
     authorizeAgentProjectAccess,
     authorizeAgentRequest,
     getInProcessPreAuthContext,
+    resetTokenTouchCacheForTesting,
   } = await import("../lib/agent/agent-api-auth");
+  const { resetProjectSlugCacheForTesting } = await import("../lib/agent/canvas-url");
   const { dispatchStudioAgentRoute } = await import(
     "../lib/agent/mcp-inprocess-dispatch"
   );
@@ -354,31 +356,68 @@ async function main() {
   // ── 1. Unforgeable in-process pre-auth & rate-limit propagation ───────────
   {
     resetRememberedRevisionsForTesting();
+    resetProjectSlugCacheForTesting();
+    resetTokenTouchCacheForTesting();
     resetCallLog();
 
-    // 1a. MCP get_canvas resolves PAT ONCE (never twice) and preserves stricter agent-canvas rate limit
+    // 1a. MCP get_canvas resolves PAT ONCE via read-only query, skips duplicate 1200/hr read limit,
+    // seeds slug from assertProjectAccess (0 listForUserAgent scans), and omits raw canvasState.
     const res = await mcpToolCall(mcpPost, pat, "get_canvas", {
       projectId: alice.projectId,
     });
     assert.equal(res.status, 200);
     assert.equal(res.json.result?.isError, undefined, JSON.stringify(res.json));
     assert.equal(
-      countCalls("agentTokens:resolve"),
+      countCalls("agentTokens:resolveReadOnly"),
       1,
-      "MCP -> in-process /api/agent/canvas must resolve PAT only ONCE (not twice)",
+      "MCP -> in-process /api/agent/canvas must resolve PAT only ONCE via read-only query",
     );
     const rateLimitNamespaces = callLog
       .filter((c) => c.name === "providerSecurity:consumeServerRoute")
       .map((c) => c.args.namespace);
-    assert.ok(rateLimitNamespaces.includes("mcp"), "outer mcp rate limit ran");
-    assert.ok(
-      rateLimitNamespaces.includes("agent-canvas"),
-      "stricter route-specific agent-canvas (120/hr) rate limit must be preserved",
+    assert.deepEqual(
+      rateLimitNamespaces,
+      ["mcp"],
+      "agent-canvas-read (1200/hr) covered by outer mcp (1200/hr) -> no duplicate rate-limit mutation",
+    );
+    assert.equal(
+      countCalls("projects:listForUserAgent"),
+      0,
+      "assertProjectAccessForUserAgent returns slug -> 0 cold-start project-list scans",
     );
     assert.equal(
       countCalls(/^projects:ensureCanvasSnapshot/),
       0,
       "revision 1 already snapshotted in doc metadata -> 0 ensureCanvasSnapshot mutations",
+    );
+    const canvasPayload = JSON.parse(res.json.result?.content?.[0]?.text ?? "{}") as Record<string, unknown>;
+    assert.equal("canvasState" in canvasPayload, false, "get_canvas omits raw canvasState by default");
+
+    // 1a-write. MCP write_canvas preserves stricter route-specific agent-canvas-write (360/hr) rate limit
+    resetCallLog();
+    const writeRes = await mcpToolCall(mcpPost, pat, "write_canvas", {
+      projectId: aliceSecondProjectId,
+      operations: [{ type: "add_code_item", name: "Snippet", language: "tsx", content: "export const x = 1;" }],
+    });
+    assert.equal(writeRes.status, 200);
+    assert.equal(writeRes.json.result?.isError, undefined, JSON.stringify(writeRes.json));
+    assert.equal(
+      countCalls("agentTokens:resolveReadOnly"),
+      1,
+      "write_canvas resolves PAT ONCE via read-only query",
+    );
+    assert.equal(
+      countCalls("agentTokens:resolve"),
+      0,
+      "subsequent PAT auth within 60s triggers 0 resolve mutations",
+    );
+    const writeRateNamespaces = callLog
+      .filter((c) => c.name === "providerSecurity:consumeServerRoute")
+      .map((c) => c.args.namespace);
+    assert.ok(writeRateNamespaces.includes("mcp"), "outer mcp rate limit ran on write");
+    assert.ok(
+      writeRateNamespaces.includes("agent-canvas-write"),
+      "stricter route-specific agent-canvas-write (360/hr) rate limit must be preserved",
     );
 
     // 1b. MCP get_run (/api/agent/runs/[id], 1200/hr) resolves PAT ONCE AND skips duplicate 1200/hr rate limit
@@ -396,7 +435,8 @@ async function main() {
     const runRes = await mcpToolCall(mcpPost, pat, "get_run", { runId: externalRunId });
     assert.equal(runRes.status, 200);
     assert.equal(runRes.json.result?.isError, undefined, JSON.stringify(runRes.json));
-    assert.equal(countCalls("agentTokens:resolve"), 1, "get_run resolves PAT only ONCE");
+    assert.equal(countCalls("agentTokens:resolveReadOnly"), 1, "get_run resolves PAT only ONCE");
+    assert.equal(countCalls("agentTokens:resolve"), 0, "get_run triggers 0 PAT resolve mutations within 60s");
     const runRateNamespaces = callLog
       .filter((c) => c.name === "providerSecurity:consumeServerRoute")
       .map((c) => c.args.namespace);
@@ -1647,7 +1687,188 @@ async function main() {
     console.log("[proof:mcp-roundtrips] 7. approval metadata, acknowledgment and independent implementation verified");
   }
 
-  console.log("proof:mcp-roundtrips passed (7/7)");
+  // ── 8. Agent speed & reliability: batch/shallow get_node, atomic write, unchanged changes, long-poll get_run, workspace bootstrap ──
+  {
+    // Seed a multi-section canvas on alice.projectId so we can test shallow depth & batch reads
+    const multiSectionCanvas = sampleCanvas(60);
+    const ab = multiSectionCanvas.items[0] as {
+      id: string;
+      pageTree: { id: string; type: string; name: string; style: Record<string, unknown>; children: Array<Record<string, unknown>> };
+    };
+    ab.pageTree.children = [
+      {
+        id: "sec-hero",
+        type: "frame",
+        name: "Hero Section",
+        style: {},
+        children: [
+          {
+            id: "h1",
+            type: "text",
+            name: "Headline",
+            style: { fontSize: 60 },
+            content: { text: "Hello" },
+            children: [{ id: "h1-sub", type: "text", name: "Sub", style: {}, content: { text: "Deep" } }],
+          },
+        ],
+      },
+      {
+        id: "sec-pricing",
+        type: "frame",
+        name: "Pricing Section",
+        style: {},
+        children: [{ id: "price-1", type: "text", name: "Price", style: {}, content: { text: "$29" } }],
+      },
+    ];
+    db.as(alice.userId);
+    const savedMulti = await db.run(projects.saveCanvas, {
+      projectId: alice.projectId,
+      ...wireCanvas(multiSectionCanvas),
+    });
+
+    // 8a. Batch & shallow get_node reads multiple nodes in 1 canvas load and prunes subtrees
+    resetCallLog();
+    const batchNodeRes = await mcpToolCall(mcpPost, pat, "get_node", {
+      projectId: alice.projectId,
+      itemId: "ab-1",
+      nodeIds: ["sec-hero", "sec-pricing", "does-not-exist"],
+      maxDepth: 1,
+    });
+    assert.equal(batchNodeRes.status, 200);
+    assert.equal(batchNodeRes.json.result?.isError, undefined, JSON.stringify(batchNodeRes.json));
+    assert.equal(countCalls(/^projects:loadCanvas/), 1, "batch get_node loads canvas only ONCE");
+    const batchNodePayload = JSON.parse(batchNodeRes.json.result?.content?.[0]?.text ?? "{}") as {
+      nodes: Array<{ id: string; children?: Array<{ id: string; childCount?: number; children?: unknown }> }>;
+      missingNodeIds?: string[];
+      availableTopLevelNodes?: Array<{ id: string }>;
+    };
+    assert.deepEqual(batchNodePayload.nodes.map((n) => n.id), ["sec-hero", "sec-pricing"]);
+    assert.equal(batchNodePayload.nodes[0]?.children?.[0]?.id, "h1");
+    assert.equal(batchNodePayload.nodes[0]?.children?.[0]?.childCount, 1);
+    assert.equal("children" in (batchNodePayload.nodes[0]?.children?.[0] ?? {}), false, "maxDepth: 1 prunes grandchildren");
+    assert.deepEqual(batchNodePayload.missingNodeIds, ["does-not-exist"]);
+    assert.ok(
+      batchNodePayload.availableTopLevelNodes?.some((n) => n.id === "sec-hero"),
+      "missing nodeIds include actionable top-level node hints",
+    );
+
+    // 8b. Single get_node 404 returns actionable hints for missing item and missing node
+    const missingNodeHttp = await canvasPost(
+      new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${pat}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "get_node", projectId: alice.projectId, itemId: "ab-1", nodeId: "bad-node" }),
+      }),
+    );
+    assert.equal(missingNodeHttp.status, 404);
+    const missingNodeBody = (await missingNodeHttp.json()) as { availableTopLevelNodes?: Array<{ id: string }> };
+    assert.ok(missingNodeBody.availableTopLevelNodes?.some((n) => n.id === "sec-pricing"));
+
+    const missingItemHttp = await canvasPost(
+      new NextRequest(`${ORIGIN}/api/agent/canvas`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${pat}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "get_node", projectId: alice.projectId, itemId: "bad-item", nodeId: "h1" }),
+      }),
+    );
+    assert.equal(missingItemHttp.status, 404);
+    const missingItemBody = (await missingItemHttp.json()) as { availableItems?: Array<{ id: string }> };
+    assert.ok(missingItemBody.availableItems?.some((item) => item.id === "ab-1"));
+
+    // 8c. Atomic write_canvas aborts with 0 Convex saves if any operation fails
+    resetCallLog();
+    const atomicRes = await mcpToolCall(mcpPost, pat, "write_canvas", {
+      projectId: alice.projectId,
+      atomic: true,
+      operations: [
+        { type: "patch_node", itemId: "ab-1", nodeId: "h1", style: { fontSize: 72 } },
+        { type: "patch_node", itemId: "ab-1", nodeId: "missing-node", style: { fontSize: 12 } },
+      ],
+    });
+    assert.equal(atomicRes.status, 200);
+    assert.equal(atomicRes.json.result?.isError, true, "atomic batch rejects when any op fails");
+    assert.equal(countCalls(/^projects:saveCanvas/), 0, "atomic abort performs 0 Convex saves");
+
+    // 8d. Unchanged get_canvas_changes skips historical snapshot query completely
+    resetCallLog();
+    const unchangedRes = await mcpToolCall(mcpPost, pat, "get_canvas_changes", {
+      projectId: alice.projectId,
+      sinceRevision: savedMulti.revision,
+    });
+    assert.equal(unchangedRes.status, 200);
+    assert.equal(unchangedRes.json.result?.isError, undefined, JSON.stringify(unchangedRes.json));
+    assert.equal(
+      countCalls(/^projects:loadCanvasSnapshot/),
+      0,
+      "unchanged get_canvas_changes must skip loadCanvasSnapshot",
+    );
+
+    // 8e. get_run with waitSeconds long-polls server-side until the run completes in 1 call
+    db.as(alice.userId);
+    const longPollRunId = await db.run(generationRuns.create, {
+      projectId: alice.projectId,
+      kind: "screen",
+      input: { prompt: "Dashboard" },
+      inputHash: "h-long-poll",
+      stepKeys: ["brief"],
+    });
+    const externalLongPollId = "run_longpoll_01";
+    runIdAliases.set(externalLongPollId, String(longPollRunId));
+    setTimeout(() => {
+      db.as(alice.userId);
+      void db.run(generationRuns.update, {
+        runId: longPollRunId,
+        status: "complete",
+        step: "done",
+      });
+    }, 90);
+    const longPollRes = await mcpToolCall(mcpPost, pat, "get_run", {
+      runId: externalLongPollId,
+      waitSeconds: 0.6,
+    });
+    assert.equal(longPollRes.status, 200);
+    assert.equal(longPollRes.json.result?.isError, undefined, JSON.stringify(longPollRes.json));
+    const longPollPayload = JSON.parse(longPollRes.json.result?.content?.[0]?.text ?? "{}") as { status?: string };
+    assert.equal(longPollPayload.status, "complete", "get_run(waitSeconds) waits until completion in one call");
+
+    // 8f. get_workspace_context returns summary, directions, approvals, and brief in 1 call with 0 duplicate rate limits
+    await db.ctx().db.patch(alice.projectId, {
+      linkedRepoKey: "acme/studio-demo",
+      linkedRepo: { fullName: "acme/studio-demo", defaultBranch: "main" },
+    });
+    resetCallLog();
+    const wsRes = await mcpToolCall(mcpPost, pat, "get_workspace_context", {
+      repo: "acme/studio-demo",
+    });
+    assert.equal(wsRes.status, 200);
+    assert.equal(wsRes.json.result?.isError, undefined, JSON.stringify(wsRes.json));
+    const wsPayload = JSON.parse(wsRes.json.result?.content?.[0]?.text ?? "{}") as {
+      matched?: boolean;
+      projectId?: string;
+      summary?: { artboards?: unknown[] };
+      directions?: unknown[];
+      brief?: { designTokens?: unknown };
+    };
+    assert.equal(wsPayload.matched, true);
+    assert.equal(wsPayload.projectId, alice.projectId);
+    assert.ok(Array.isArray(wsPayload.summary?.artboards));
+    assert.ok(Array.isArray(wsPayload.directions));
+    assert.ok(wsPayload.brief && typeof wsPayload.brief === "object");
+    const wsRateNamespaces = callLog
+      .filter((c) => c.name === "providerSecurity:consumeServerRoute")
+      .map((c) => c.args.namespace);
+    assert.deepEqual(
+      wsRateNamespaces,
+      ["mcp"],
+      "agent-workspace (1200/hr) covered by outer mcp (1200/hr) -> no duplicate rate-limit mutation",
+    );
+
+    console.log(
+      "[proof:mcp-roundtrips] 8. batch/shallow get_node, atomic write, unchanged changes skip, get_run long-poll, and get_workspace_context verified",
+    );
+  }
+
+  console.log("proof:mcp-roundtrips passed (8/8)");
 }
 
 main().catch((error) => {

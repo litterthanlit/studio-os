@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { assertServiceSecret, now, requireUnscopedUser, writeAuditLog } from "./authHelpers";
 import { isValidS256Challenge, verifyPkceS256 } from "../lib/oauth/pkce";
@@ -54,7 +54,7 @@ async function resolveClient(ctx: MutationCtx, clientId: string): Promise<Resolv
   };
 }
 
-async function isActiveUser(ctx: MutationCtx, userId: Id<"users">): Promise<boolean> {
+async function isActiveUser(ctx: QueryCtx | MutationCtx, userId: Id<"users">): Promise<boolean> {
   const user = await ctx.db.get(userId);
   return Boolean(user && user.status === "active");
 }
@@ -304,6 +304,43 @@ export const refresh = mutation({
       accessToken: issued.accessToken,
       refreshToken: issued.refreshToken,
       expiresIn: Math.floor(OAUTH_ACCESS_TTL_MS / 1000),
+    };
+  },
+});
+
+export const resolveAccessTokenReadOnly = query({
+  args: {
+    tokenHash: v.string(),
+    serviceSecret: v.string(),
+  },
+  returns: v.union(
+    v.null(),
+    v.object({
+      userId: v.id("users"),
+      projectId: v.optional(v.id("projects")),
+      expiresAt: v.number(),
+      needsLastUsedTouch: v.boolean(),
+    }),
+    v.object({ expired: v.literal(true) }),
+  ),
+  handler: async (ctx, args) => {
+    assertServiceSecret(args.serviceSecret);
+    if (!args.tokenHash.trim()) return null;
+
+    const grant = await ctx.db
+      .query("oauthGrants")
+      .withIndex("by_access_hash", (q) => q.eq("accessTokenHash", args.tokenHash))
+      .unique();
+    if (!grant || grant.revokedAt != null) return null;
+    const time = now();
+    if (grant.accessExpiresAt <= time) return { expired: true as const };
+    if (!(await isActiveUser(ctx, grant.userId))) return null;
+
+    return {
+      userId: grant.userId,
+      projectId: grant.projectId,
+      expiresAt: grant.accessExpiresAt,
+      needsLastUsedTouch: grant.lastUsedAt == null || time - grant.lastUsedAt >= LAST_USED_STAMP_MS,
     };
   },
 });

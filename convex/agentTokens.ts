@@ -150,6 +150,43 @@ export const revoke = mutation({
   },
 });
 
+export const resolveReadOnly = query({
+  args: {
+    tokenHash: v.string(),
+    serviceSecret: v.string(),
+  },
+  returns: v.union(
+    v.null(),
+    v.object({
+      userId: v.id("users"),
+      projectId: v.optional(v.id("projects")),
+      needsLastUsedTouch: v.boolean(),
+    }),
+    v.object({ expired: v.literal(true) }),
+  ),
+  handler: async (ctx, args) => {
+    assertServiceSecret(args.serviceSecret);
+    if (!args.tokenHash.trim()) return null;
+
+    const row = await ctx.db
+      .query("agentTokens")
+      .withIndex("by_hash", (q) => q.eq("tokenHash", args.tokenHash))
+      .unique();
+    if (!row || row.revokedAt) return null;
+    const time = now();
+    if (row.expiresAt != null && row.expiresAt <= time) return { expired: true as const };
+
+    const user = await ctx.db.get(row.userId);
+    if (!user || user.status !== "active") return null;
+
+    return {
+      userId: row.userId as Id<"users">,
+      projectId: row.projectId,
+      needsLastUsedTouch: row.lastUsedAt == null || time - row.lastUsedAt >= LAST_USED_STAMP_MS,
+    };
+  },
+});
+
 export const resolve = mutation({
   args: {
     tokenHash: v.string(),

@@ -1,9 +1,10 @@
-import { NextRequest } from "next/server";
+import { after, NextRequest } from "next/server";
 import type { ConvexHttpClient } from "convex/browser";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { isMissingConvexFunctionError } from "@/lib/convex/convex-error";
 import { getConvexClient } from "@/lib/convex/server";
+import { seedProjectSlugCache } from "@/lib/agent/canvas-url";
 import {
   hashAgentAccessToken,
   isAgentOAuthAccessToken,
@@ -159,7 +160,8 @@ export async function assertOwnerProjectAccessWithFallback(
   projectId: Id<"projects">,
 ): Promise<void> {
   try {
-    await client.query(api.projects.assertProjectAccess, { projectId });
+    const access = await client.query(api.projects.assertProjectAccess, { projectId });
+    seedProjectSlugCache(projectId, access?.slug);
   } catch (error) {
     if (!isMissingConvexFunctionError(error)) {
       throw error;
@@ -220,6 +222,37 @@ async function resolveWithOccRetry<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+const LAST_USED_TOUCH_THROTTLE_MS = 60 * 1000;
+const MAX_TOUCH_CACHE_ENTRIES = 1000;
+const lastTokenTouchByHash = new Map<string, number>();
+
+export function resetTokenTouchCacheForTesting(): void {
+  lastTokenTouchByHash.clear();
+}
+
+function shouldScheduleTokenTouch(tokenHash: string): boolean {
+  const nowMs = Date.now();
+  const prev = lastTokenTouchByHash.get(tokenHash);
+  if (prev !== undefined && nowMs - prev < LAST_USED_TOUCH_THROTTLE_MS) {
+    return false;
+  }
+  if (lastTokenTouchByHash.size >= MAX_TOUCH_CACHE_ENTRIES) {
+    lastTokenTouchByHash.clear();
+  }
+  lastTokenTouchByHash.set(tokenHash, nowMs);
+  return true;
+}
+
+function scheduleNonBlockingAuthTouch(work: () => Promise<unknown>): void {
+  try {
+    after(() => {
+      void work().catch(() => undefined);
+    });
+  } catch {
+    void work().catch(() => undefined);
+  }
+}
+
 async function authorizeAgentPersonalAccessToken(token: string): Promise<AgentAuthResult> {
   const serviceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim();
   const client = getConvexClient();
@@ -229,17 +262,42 @@ async function authorizeAgentPersonalAccessToken(token: string): Promise<AgentAu
 
   try {
     const tokenHash = await hashAgentAccessToken(token);
-    const resolved = await resolveWithOccRetry(() =>
-      client.mutation(api.agentTokens.resolve, {
-        tokenHash,
-        serviceSecret,
-      }),
-    );
-    if (resolved && "expired" in resolved && resolved.expired) {
+    let resolved:
+      | null
+      | { userId: Id<"users">; projectId?: Id<"projects">; needsLastUsedTouch?: boolean }
+      | { expired: true };
+    try {
+      resolved = await resolveWithOccRetry(() =>
+        client.query(api.agentTokens.resolveReadOnly, {
+          tokenHash,
+          serviceSecret,
+        }),
+      );
+    } catch (error) {
+      if (!isMissingConvexFunctionError(error)) throw error;
+      resolved = await resolveWithOccRetry(() =>
+        client.mutation(api.agentTokens.resolve, {
+          tokenHash,
+          serviceSecret,
+        }),
+      );
+    }
+    if (!resolved) {
+      return { ok: false, status: 401, error: "Invalid auth token" };
+    }
+    if ("expired" in resolved) {
       return { ok: false, status: 401, error: "Token expired. Create a new one in Studio OS, Settings, Agent connections." };
     }
-    if (!resolved?.userId) {
+    if (!resolved.userId) {
       return { ok: false, status: 401, error: "Invalid auth token" };
+    }
+    if (resolved.needsLastUsedTouch && shouldScheduleTokenTouch(`pat:${tokenHash}`)) {
+      scheduleNonBlockingAuthTouch(() =>
+        client.mutation(api.agentTokens.resolve, {
+          tokenHash,
+          serviceSecret,
+        }),
+      );
     }
     return {
       ok: true,
@@ -267,17 +325,42 @@ async function authorizeAgentOAuthAccessToken(token: string): Promise<AgentAuthR
 
   try {
     const tokenHash = await hashAgentAccessToken(token);
-    const resolved = await resolveWithOccRetry(() =>
-      client.mutation(api.oauth.resolveAccessToken, {
-        tokenHash,
-        serviceSecret,
-      }),
-    );
-    if (resolved && "expired" in resolved && resolved.expired) {
+    let resolved:
+      | null
+      | { userId: Id<"users">; projectId?: Id<"projects">; expiresAt: number; needsLastUsedTouch?: boolean }
+      | { expired: true };
+    try {
+      resolved = await resolveWithOccRetry(() =>
+        client.query(api.oauth.resolveAccessTokenReadOnly, {
+          tokenHash,
+          serviceSecret,
+        }),
+      );
+    } catch (error) {
+      if (!isMissingConvexFunctionError(error)) throw error;
+      resolved = await resolveWithOccRetry(() =>
+        client.mutation(api.oauth.resolveAccessToken, {
+          tokenHash,
+          serviceSecret,
+        }),
+      );
+    }
+    if (!resolved) {
+      return { ok: false, status: 401, error: "Invalid auth token" };
+    }
+    if ("expired" in resolved) {
       return { ok: false, status: 401, error: "Token expired" };
     }
-    if (!resolved?.userId) {
+    if (!resolved.userId) {
       return { ok: false, status: 401, error: "Invalid auth token" };
+    }
+    if (resolved.needsLastUsedTouch && shouldScheduleTokenTouch(`oauth:${tokenHash}`)) {
+      scheduleNonBlockingAuthTouch(() =>
+        client.mutation(api.oauth.resolveAccessToken, {
+          tokenHash,
+          serviceSecret,
+        }),
+      );
     }
     return {
       ok: true,
@@ -421,11 +504,12 @@ export async function authorizeAgentProjectAccess(
 
   if (auth.actingUserId && auth.serviceSecret) {
     try {
-      await client.query(api.projects.assertProjectAccessForUserAgent, {
+      const access = await client.query(api.projects.assertProjectAccessForUserAgent, {
         projectId: projectId as Id<"projects">,
         actingUserId: auth.actingUserId as Id<"users">,
         serviceSecret: auth.serviceSecret,
       });
+      seedProjectSlugCache(projectId, access?.slug);
       inProcess?.verifiedProjectIds?.add(projectId);
       return { ...auth, projectId: projectId as Id<"projects"> };
     } catch {
@@ -435,10 +519,11 @@ export async function authorizeAgentProjectAccess(
 
   if (auth.serviceSecret) {
     try {
-      await client.query(api.projects.assertProjectAccessForAgent, {
+      const access = await client.query(api.projects.assertProjectAccessForAgent, {
         projectId: projectId as Id<"projects">,
         serviceSecret: auth.serviceSecret,
       });
+      seedProjectSlugCache(projectId, access?.slug);
       inProcess?.verifiedProjectIds?.add(projectId);
       return { ...auth, projectId: projectId as Id<"projects"> };
     } catch {

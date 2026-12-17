@@ -54,8 +54,8 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
 ].join("\n");
 
 export const MCP_TOOL_COUNTS = {
-  total: 40,
-  modelFacing: 37,
+  total: 41,
+  modelFacing: 38,
   appOnly: 3,
 } as const;
 
@@ -67,11 +67,25 @@ function textResult(payload: unknown) {
   };
 }
 
-function errorResult(message: string) {
+function errorResult(message: string, extra?: Record<string, unknown>) {
   return {
-    content: [{ type: "text" as const, text: JSON.stringify({ error: message }, null, 2) }],
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify({ error: message, ...(extra ?? {}) }, null, 2),
+      },
+    ],
     isError: true as const,
   };
+}
+
+class StudioApiError extends Error {
+  readonly extra?: Record<string, unknown>;
+  constructor(message: string, extra?: Record<string, unknown>) {
+    super(message);
+    this.name = "StudioApiError";
+    this.extra = extra;
+  }
 }
 
 async function callStudioApi<T>(
@@ -93,7 +107,16 @@ async function callStudioApi<T>(
   const data = (await response.json()) as T & { error?: string };
   if (!response.ok) {
     const message = typeof data?.error === "string" ? data.error : `HTTP ${response.status}`;
-    throw new Error(message);
+    const record = data && typeof data === "object" && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null;
+    const extra: Record<string, unknown> = {};
+    if (record) {
+      for (const key of ["details", "availableItems", "availableTopLevelNodes", "atomicAborted", "appliedBeforeAbort"]) {
+        if (record[key] !== undefined) extra[key] = record[key];
+      }
+    }
+    throw new StudioApiError(message, Object.keys(extra).length > 0 ? extra : undefined);
   }
   return data;
 }
@@ -212,7 +235,10 @@ export function registerStudioOsMcpTools(
       const result = await fn(resolveContext(extra));
       return textResult(result);
     } catch (error) {
-      return errorResult(error instanceof Error ? error.message : "Tool failed");
+      return errorResult(
+        error instanceof Error ? error.message : "Tool failed",
+        error instanceof StudioApiError ? error.extra : undefined,
+      );
     }
   };
 
@@ -280,6 +306,42 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
+    "get_workspace_context",
+    {
+      description:
+        "Single-call bootstrap for a project session. Pass projectId or repo (owner/repo or git remote URL, plus optional rootPath) to get the matched project, canvas summary, open directions with current approval IDs/hashes, and compiled design brief (zero model calls) in one round-trip.",
+      inputSchema: {
+        projectId: z.string().optional(),
+        repo: z
+          .string()
+          .optional()
+          .describe("Optional owner/repo or git remote URL to auto-match a linked project."),
+        rootPath: z
+          .string()
+          .optional()
+          .describe("Optional monorepo subfolder path to break ties when multiple projects link the same repo."),
+        fidelityMode: z.enum(["close", "balanced", "push"]).optional(),
+        appScreen: z.boolean().optional(),
+        directionStatus: z
+          .enum(["open", "all", "pending", "in_progress", "options_ready", "picked", "done", "dismissed"])
+          .optional(),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, (context) => {
+        const scopedProjectId = args.projectId?.trim() || context.defaultProjectId?.trim() || undefined;
+        return callStudioApi(context, "/api/agent/workspace", {
+          ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+          ...(args.repo ? { repo: args.repo } : {}),
+          ...(args.rootPath ? { rootPath: args.rootPath } : {}),
+          ...(args.fidelityMode ? { fidelityMode: args.fidelityMode } : {}),
+          ...(args.appScreen !== undefined ? { appScreen: args.appScreen } : {}),
+          ...(args.directionStatus ? { directionStatus: args.directionStatus } : {}),
+        });
+      }),
+  );
+
+  server.registerTool(
     "get_canvas",
     {
       description:
@@ -294,6 +356,7 @@ export function registerStudioOsMcpTools(
         const result = await callStudioApi<JsonRecord>(context, "/api/agent/canvas", {
           action: "get",
           projectId: resolveProjectId(context, args.projectId),
+          includeState: args.includeState === true,
         });
         if (args.includeState) return result;
         const { canvasState: _canvasState, ...rest } = result;
@@ -304,22 +367,30 @@ export function registerStudioOsMcpTools(
   server.registerTool(
     "get_node",
     {
-      description: "Read one DesignNode from the canvas without loading the full tree.",
+      description:
+        "Read one DesignNode (nodeId) or up to 32 nodes in one call (nodeIds) from the canvas without loading the full tree. Pass maxDepth (e.g. 1) for shallow inspection with childCount summaries instead of full subtrees.",
       inputSchema: {
         projectId: z.string().optional(),
         itemId: z.string(),
-        nodeId: z.string(),
+        nodeId: z.string().optional(),
+        nodeIds: z.array(z.string()).min(1).max(32).optional(),
+        maxDepth: z.number().int().min(0).max(10).optional(),
       },
     },
     async (args, extra) =>
-      withContext(extra, (context) =>
-        callStudioApi(context, "/api/agent/canvas", {
+      withContext(extra, (context) => {
+        if (!args.nodeId && (!args.nodeIds || args.nodeIds.length === 0)) {
+          throw new Error("Provide nodeId or nodeIds");
+        }
+        return callStudioApi(context, "/api/agent/canvas", {
           action: "get_node",
           projectId: resolveProjectId(context, args.projectId),
           itemId: args.itemId,
-          nodeId: args.nodeId,
-        }),
-      ),
+          ...(args.nodeId ? { nodeId: args.nodeId } : {}),
+          ...(args.nodeIds ? { nodeIds: args.nodeIds } : {}),
+          ...(args.maxDepth !== undefined ? { maxDepth: args.maxDepth } : {}),
+        });
+      }),
   );
 
   server.registerTool(
@@ -495,23 +566,33 @@ export function registerStudioOsMcpTools(
     "get_run",
     {
       description:
-        "Poll an async generation run from generate_screen / generate_screen_set. status: queued | running | complete | partial | failed. progress lists steps; result holds the artboard ids and summary when done.",
+        "Poll an async generation run from generate_screen / generate_screen_set. Pass waitSeconds (e.g. 20) to long-poll server-side until complete/partial/failed instead of polling every turn. status: queued | running | complete | partial | failed. progress lists steps; result holds the artboard ids and summary when done.",
       inputSchema: {
         runId: z.string(),
         projectId: z.string().optional(),
+        waitSeconds: z
+          .number()
+          .min(0)
+          .max(25)
+          .optional()
+          .describe("Optional seconds (0-25) to wait server-side for the run to finish before returning."),
       },
     },
     async (args, extra) =>
       withContext(extra, (context) => {
         const scopedProjectId =
           args.projectId?.trim() || context.defaultProjectId?.trim() || "";
-        const query = scopedProjectId
-          ? `?projectId=${encodeURIComponent(scopedProjectId)}`
-          : "";
+        const params = new URLSearchParams();
+        if (scopedProjectId) params.set("projectId", scopedProjectId);
+        if (args.waitSeconds !== undefined) params.set("waitSeconds", String(args.waitSeconds));
+        const query = params.size > 0 ? `?${params.toString()}` : "";
         return callStudioApi(
           context,
           `/api/agent/runs/${encodeURIComponent(args.runId)}${query}`,
-          scopedProjectId ? { projectId: scopedProjectId } : {},
+          {
+            ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
+            ...(args.waitSeconds !== undefined ? { waitSeconds: args.waitSeconds } : {}),
+          },
         );
       }),
   );
@@ -566,12 +647,13 @@ export function registerStudioOsMcpTools(
     "write_canvas",
     {
       description:
-        "Apply validated canvas operations (patch_node, insert_node, delete_node, move_node, patch_code, add_code_item, move_item, set_selection, delete_item, rename_item, add_artboard, replace_artboard_tree, add_reference). For add_reference set referenceKind to current-screen for an existing app screenshot or inspiration (default) for a design example. Surgical-only writes omit the full canvas summary unless includeSummary is true.",
+        "Apply validated canvas operations (patch_node, insert_node, delete_node, move_node, patch_code, add_code_item, move_item, set_selection, delete_item, rename_item, add_artboard, replace_artboard_tree, add_reference). For add_reference set referenceKind to current-screen for an existing app screenshot or inspiration (default) for a design example. Pass atomic true to abort the entire batch without saving if any operation fails. Surgical-only writes omit the full canvas summary unless includeSummary is true.",
       inputSchema: {
         projectId: z.string().optional(),
         operations: z.array(z.record(z.string(), z.unknown())),
         expectedRevision: z.number().optional(),
         includeSummary: z.boolean().optional(),
+        atomic: z.boolean().optional(),
       },
     },
     async (args, extra) =>
@@ -582,6 +664,7 @@ export function registerStudioOsMcpTools(
           operations: args.operations,
           expectedRevision: args.expectedRevision,
           includeSummary: args.includeSummary,
+          ...(args.atomic !== undefined ? { atomic: args.atomic } : {}),
         }),
       ),
   );

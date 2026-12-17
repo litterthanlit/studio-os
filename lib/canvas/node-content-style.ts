@@ -19,7 +19,7 @@ function parseScrimRgb(color: string | undefined): [number, number, number] | nu
   const trimmed = color.trim();
   if (!trimmed) return [0, 0, 0];
   const lower = trimmed.toLowerCase();
-  if (Object.hasOwn(NAMED_SCRIM_RGB, lower)) return NAMED_SCRIM_RGB[lower]!;
+  if (Object.prototype.hasOwnProperty.call(NAMED_SCRIM_RGB, lower)) return NAMED_SCRIM_RGB[lower]!;
   if (trimmed.startsWith("#")) {
     let hex = trimmed.slice(1);
     if ((hex.length === 3 || hex.length === 4) && /^[0-9a-fA-F]+$/.test(hex)) {

@@ -53,3 +53,20 @@ test("run edited proofs once and keep arbitrary filenames out of workflow output
   assert.equal(result.checks.filter((name) => name === "proof:taste-compile").length, 1);
   assert.ok(scope("scripts/editor-icons-proof.ts").checks.includes("proof:editor-icons"));
 });
+
+test("canvas, storage, keyboard and dialog changes select their regression proofs", () => {
+  const canvas = scope("lib/canvas/canvas-context.tsx");
+  assert.equal(canvas.mode, "targeted");
+  assert.equal(canvas.chromium, "true");
+  for (const check of ["proof:canvas-save-throttle", "proof:canvas-edit-safety", "proof:project-storage", "proof:canvas-provider"]) {
+    assert.ok(canvas.checks.includes(check), check);
+  }
+  const store = scope("lib/project-store.ts");
+  assert.equal(store.mode, "targeted");
+  assert.ok(store.checks.includes("proof:project-storage"));
+  const keyboard = scope("app/canvas-v1/hooks/useCanvasKeyboard.ts");
+  assert.ok(keyboard.checks.includes("proof:canvas-edit-safety"));
+  const dialog = scope("components/marketing-cursor/waitlist-dialog.tsx");
+  assert.equal(dialog.chromium, "true");
+  assert.ok(dialog.checks.includes("proof:editor-input"));
+});

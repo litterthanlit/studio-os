@@ -535,6 +535,7 @@ export function CanvasProvider({
   const convexRetryCountRef = useRef(0);
   const convexRetryExhaustedRef = useRef(false);
   const convexWriteBlockedRef = useRef(false);
+  const convexPermanentErrorRef = useRef(false);
   /**
    * Hash of a remote-adopted state whose `LOAD_STATE` / `APPLY_REMOTE_STATE` dispatch has not yet
    * committed to React state. Saves stay paused until `persistHash` matches this hash (or a real
@@ -596,7 +597,7 @@ export function CanvasProvider({
     clearConvexRetryTimer();
     convexRetryCountRef.current = 0;
     convexRetryExhaustedRef.current = false;
-    if (!isUnmountedRef.current && !convexWriteBlockedRef.current) setSaveFailure(null);
+    if (!isUnmountedRef.current && !convexPermanentErrorRef.current) setSaveFailure(null);
   }, [clearConvexRetryTimer]);
 
   const currentUser = useQuery(api.users.current, isConvexCanvasSyncConfigured() ? {} : "skip");
@@ -626,6 +627,7 @@ export function CanvasProvider({
     pendingEmbedPicks.current.clear();
     setFailedPicks((prev) => prev.length ? [] : prev);
     convexWriteBlockedRef.current = false;
+    convexPermanentErrorRef.current = false;
     resetConvexRetryState();
   }, [convexProjectId, convexSyncEnabled, resetConvexRetryState]);
 
@@ -667,6 +669,7 @@ export function CanvasProvider({
     convexRevisionRef.current = null;
     convexSaveInFlightRef.current = false;
     convexWriteBlockedRef.current = false;
+    convexPermanentErrorRef.current = false;
     resetConvexRetryState();
     pendingAdoptedHashRef.current = null;
     suppressUnmodifiedCacheSaveRef.current = false;
@@ -792,7 +795,7 @@ export function CanvasProvider({
   const flushConvexSave = useCallback(async () => {
     if (!convexSyncEnabled || !convexProjectId) return;
     if (!hasInitialReconciledRef.current) return;
-    if (convexWriteBlockedRef.current) return;
+    if (convexWriteBlockedRef.current || convexPermanentErrorRef.current) return;
     if (pendingAdoptedHashRef.current !== null) return;
     const state = pendingConvexStateRef.current;
     if (!state || convexSaveInFlightRef.current) return;
@@ -902,6 +905,13 @@ export function CanvasProvider({
         // flight. Once the save lands, that undo is itself a pending change.
         pendingConvexStateRef.current = newerDraftState;
         pendingConvexEditSeqRef.current = newerDraftEditSeq;
+      } else {
+        lastCleanPersistSnapshotRef.current = latestPersistSnapshotRef.current;
+        pendingConvexStateRef.current = null;
+        if (convexSaveTimerRef.current) {
+          clearTimeout(convexSaveTimerRef.current);
+          convexSaveTimerRef.current = null;
+        }
       }
 
       const existingMeta = loadCanvasSyncMetadata(projectId);
@@ -995,12 +1005,6 @@ export function CanvasProvider({
           }
         }
       } else {
-        lastCleanPersistSnapshotRef.current = latestPersistSnapshotRef.current;
-        pendingConvexStateRef.current = null;
-        if (convexSaveTimerRef.current) {
-          clearTimeout(convexSaveTimerRef.current);
-          convexSaveTimerRef.current = null;
-        }
         const syncedCache = syncLocalCanvasCache(
           projectId,
           state,
@@ -1017,11 +1021,12 @@ export function CanvasProvider({
         }
       }
       settleEmbedPicks(result.revision);
-      resetConvexRetryState();
       // The save landed, so nothing is waiting behind it. An undo or redo while it was on the
       // wire may have blocked saving because of this save's own echo; that block is stale now.
       // A real newer revision is applied just below.
       convexWriteBlockedRef.current = false;
+      convexPermanentErrorRef.current = false;
+      resetConvexRetryState();
       // An agent revision delivered while the save was on the wire: the auto-apply effect
       // skipped it then and will not run again for the same document, so apply it here.
       if (
@@ -1073,9 +1078,9 @@ export function CanvasProvider({
         }
       } else if (isPermanentCanvasSaveError(error)) {
         markFailedPicks();
-        if (!isUnmountedRef.current && !pendingEmbedPicks.current.size) setSaveFailure("visible");
+        if (!isUnmountedRef.current) setSaveFailure("visible");
         console.warn("[canvas] Convex save permanently blocked", { projectId, code, message });
-        convexWriteBlockedRef.current = true;
+        convexPermanentErrorRef.current = true;
         resetConvexRetryState();
         if (convexSaveTimerRef.current) {
           clearTimeout(convexSaveTimerRef.current);
@@ -1090,7 +1095,7 @@ export function CanvasProvider({
         const retryDelayMs = computeCanvasSaveRetryDelayMs(nextAttempt);
         if (retryDelayMs == null) {
           markFailedPicks();
-          if (!pendingEmbedPicks.current.size) setSaveFailure("visible");
+          setSaveFailure("visible");
           console.warn("[canvas] Convex save retry cap reached; pausing retries until next edit", {
             projectId,
             attempts: convexRetryCountRef.current,
@@ -1134,6 +1139,7 @@ export function CanvasProvider({
           convexSaveTimerRef.current === null &&
           hashCanvasPersistState(pending) !== lastSavedHashRef.current &&
           !convexWriteBlockedRef.current &&
+          !convexPermanentErrorRef.current &&
           !convexRetryPendingRef.current &&
           !convexRetryExhaustedRef.current
         ) {
@@ -1443,9 +1449,12 @@ export function CanvasProvider({
     // A fresh local edit (or newly reconciled dirty state) resets transient retry backoff.
     resetConvexRetryState();
     if (convexWriteBlockedRef.current) {
+      return;
+    }
+    if (convexPermanentErrorRef.current) {
       // Dismissing a permanent error hides the notice until the next edit.
       // Keep manual retry available without automatically repeating the write.
-      setSaveFailure((status) => status === "dismissed" ? "visible" : status);
+      setSaveFailure("visible");
       return;
     }
 
@@ -1555,6 +1564,7 @@ export function CanvasProvider({
       // Only a deliberate retry can lift a terminal failure. Use the latest draft,
       // including unrelated edits made since the original attempt.
       convexWriteBlockedRef.current = false;
+      convexPermanentErrorRef.current = false;
       resetConvexRetryState();
       if (samePick) flushLocalAndConvexNow();
     }
@@ -1654,6 +1664,7 @@ export function CanvasProvider({
     const nextState = keepLocalViewState(decision.nextState, localState);
 
     convexWriteBlockedRef.current = false;
+    convexPermanentErrorRef.current = false;
     resetConvexRetryState();
     lastSavedHashRef.current = remoteHash;
     lastSyncedStateRef.current = remoteState;
@@ -1975,7 +1986,7 @@ export function CanvasProvider({
           meta={presence.meta}
         />
         <ExternalCanvasUpdateToast
-          visible={saveFailure === "visible" && !toastVisible}
+          visible={saveFailure === "visible" && !toastVisible && failedPicks.length === 0}
           message="Couldn’t sync canvas changes"
           actionLabel="Retry"
           onReload={() => {
@@ -1984,6 +1995,7 @@ export function CanvasProvider({
               return;
             }
             convexWriteBlockedRef.current = false;
+            convexPermanentErrorRef.current = false;
             resetConvexRetryState();
             flushLocalAndConvexNow();
           }}

@@ -33,6 +33,15 @@ if (mode === "targeted") {
   if (touches("lib/agent/", "app/api/agent/", "app/api/mcp/", "extensions/", "packages/connect/", "mcp-server/")) {
     add("proof:agent-references", "proof:agent-platform", "proof:studio-connect");
   }
+  if (touches("lib/canvas/", "app/canvas-v1/hooks/useCanvasKeyboard.ts")) {
+    add("proof:canvas-save-throttle", "proof:canvas-edit-safety", "proof:project-storage", "proof:canvas-provider");
+  }
+  if (touches("lib/project-store.ts")) {
+    add("proof:project-storage");
+  }
+  if (touches("app/canvas-v1/components/inspector/CodeItemInspector.tsx", "components/marketing-cursor/waitlist-dialog.tsx")) {
+    add("proof:editor-input");
+  }
   if (touches("lib/security/", "lib/oauth/", "app/api/auth/", "app/api/oauth/", "proxy.ts")) {
     add("proof:auth-policy", "proof:api-oauth-security");
   }

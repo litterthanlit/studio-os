@@ -382,7 +382,7 @@ async function testMcpAcceptAndInstructions() {
     "initialize result must include STUDIO_OS_MCP_INSTRUCTIONS",
   );
 
-  // 3. tools/list includes get_design_brief and submit_design
+  // 3. tools/list defaults to compact (get_workspace_context + submit_design) and exposes get_design_brief in ?tools=full
   const listReq = new Request("http://localhost:3000/api/mcp", {
     method: "POST",
     headers: {
@@ -402,8 +402,31 @@ async function testMcpAcceptAndInstructions() {
     result?: { tools?: Array<{ name: string }> };
   };
   const toolNames = new Set((listJson.result?.tools ?? []).map((t) => t.name));
-  assert.ok(toolNames.has("get_design_brief"), "MCP tools/list must include get_design_brief");
-  assert.ok(toolNames.has("submit_design"), "MCP tools/list must include submit_design");
+  assert.ok(toolNames.has("get_workspace_context"), "compact MCP tools/list must include get_workspace_context");
+  assert.ok(toolNames.has("submit_design"), "compact MCP tools/list must include submit_design");
+  assert.ok(!toolNames.has("get_design_brief"), "compact MCP tools/list should omit full-only get_design_brief");
+
+  const fullListReq = new Request("http://localhost:3000/api/mcp?tools=full", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/list",
+      params: {},
+    }),
+  });
+  const fullListRes = await handleStudioOsMcpHttpRequest(fullListReq);
+  assert.equal(fullListRes.status, 200, `expected 200 from full tools/list, got ${fullListRes.status}`);
+  const fullListJson = (await fullListRes.json()) as {
+    result?: { tools?: Array<{ name: string }> };
+  };
+  const fullToolNames = new Set((fullListJson.result?.tools ?? []).map((t) => t.name));
+  assert.ok(fullToolNames.has("get_design_brief"), "full MCP tools/list must include get_design_brief");
+  assert.ok(fullToolNames.has("submit_design"), "full MCP tools/list must include submit_design");
 
   // 4. GET /api/mcp returns clean 405 JSON with Allow: POST, OPTIONS and CORS headers
   const getRes = await mcpGetHandler();

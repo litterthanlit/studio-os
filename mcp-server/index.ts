@@ -11,6 +11,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
+  parseMcpToolProfile,
   registerStudioOsMcpTools,
   STUDIO_OS_MCP_INSTRUCTIONS,
   studioOsMcpContextFromEnv,
@@ -27,12 +28,15 @@ const mcpServer = new McpServer(
 );
 
 const envContext = studioOsMcpContextFromEnv();
-registerStudioOsMcpTools(mcpServer, () => envContext);
+const toolProfile = parseMcpToolProfile(
+  process.env.STUDIO_OS_MCP_TOOLS ?? process.env.STUDIO_OS_MCP_TOOL_PROFILE,
+);
+registerStudioOsMcpTools(mcpServer, () => envContext, { profile: toolProfile });
 
 async function main() {
   const transport = new StdioServerTransport();
   await mcpServer.connect(transport);
-  console.error(`[studio-os-mcp] Connected — API ${envContext.apiBase}`);
+  console.error(`[studio-os-mcp] Connected (${toolProfile}) — API ${envContext.apiBase}`);
 }
 
 main().catch((error) => {

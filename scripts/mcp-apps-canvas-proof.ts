@@ -16,7 +16,12 @@ import {
 } from "../lib/agent/mcp-app-tools";
 import { dispatchStudioAgentRoute } from "../lib/agent/mcp-inprocess-dispatch";
 import { handleStudioOsMcpHttpRequest } from "../lib/agent/mcp-http-server";
-import { MCP_TOOL_COUNTS, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
+import {
+  FULL_ONLY_MCP_MODEL_TOOLS,
+  MCP_TOOL_COUNTS,
+  MCP_TOOL_COUNTS_BY_PROFILE,
+  registerStudioOsMcpTools,
+} from "../lib/agent/mcp-tool-registry";
 import {
   STUDIO_CANVAS_APP_HTML,
   STUDIO_CANVAS_APP_MIME_TYPE,
@@ -38,12 +43,14 @@ async function postMcpRpc(
   method: string,
   params: Record<string, unknown> = {},
   id = 1,
+  options?: { url?: string; headers?: Record<string, string> },
 ): Promise<JsonRpcResponse> {
-  const req = new Request("https://studio-os.test/api/mcp", {
+  const req = new Request(options?.url ?? "https://studio-os.test/api/mcp", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
+      ...(options?.headers ?? {}),
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
@@ -195,15 +202,22 @@ async function testStreamableHttpResourcesAndToolMetadata() {
   assert.equal(
     tools.length,
     MCP_TOOL_COUNTS.total,
-    `tools/list must expose ${MCP_TOOL_COUNTS.total} tools (${MCP_TOOL_COUNTS.modelFacing} model-facing + ${MCP_TOOL_COUNTS.appOnly} app-only)`,
+    `compact tools/list must expose ${MCP_TOOL_COUNTS.total} tools (${MCP_TOOL_COUNTS.modelFacing} model-facing + ${MCP_TOOL_COUNTS.appOnly} app-only)`,
   );
 
-  const expectedUiTools = [
+  for (const fullOnlyName of FULL_ONLY_MCP_MODEL_TOOLS) {
+    assert.equal(
+      tools.find((t) => t.name === fullOnlyName),
+      undefined,
+      `compact default tools/list must omit full-only tool ${fullOnlyName}`,
+    );
+  }
+
+  const expectedCompactUiTools = [
     "open_canvas",
     "present_visual_options",
     "submit_design",
     "generate_screen",
-    "generate_screen_set",
     "get_render",
   ].sort();
 
@@ -213,8 +227,8 @@ async function testStreamableHttpResourcesAndToolMetadata() {
     .sort();
   assert.deepEqual(
     actualUiTools,
-    expectedUiTools,
-    "exactly the 6 expected model-facing tools must carry _meta.ui.resourceUri",
+    expectedCompactUiTools,
+    "exactly the 5 compact model-facing UI tools must carry _meta.ui.resourceUri",
   );
 
   const openCanvasTool = tools.find((t) => t.name === "open_canvas");
@@ -237,7 +251,6 @@ async function testStreamableHttpResourcesAndToolMetadata() {
     "present_visual_options",
     "submit_design",
     "generate_screen",
-    "generate_screen_set",
     "get_render",
   ]) {
     const tool = tools.find((t) => t.name === inlineOnlyName);
@@ -249,19 +262,9 @@ async function testStreamableHttpResourcesAndToolMetadata() {
     );
   }
 
-  for (const surgicalName of [
-    "patch_node",
-    "insert_node",
-    "delete_node",
-    "move_node",
-    "patch_code",
-    "move_item",
-    "delete_item",
-    "write_canvas",
-    "select_on_canvas",
-  ]) {
+  for (const surgicalName of ["patch_node", "write_canvas", "select_on_canvas"]) {
     const tool = tools.find((t) => t.name === surgicalName);
-    assert.ok(tool, `surgical tool ${surgicalName} must be present`);
+    assert.ok(tool, `compact surgical tool ${surgicalName} must be present`);
     assert.equal(
       tool._meta?.ui?.resourceUri,
       undefined,
@@ -288,7 +291,60 @@ async function testStreamableHttpResourcesAndToolMetadata() {
     "app_create_embed_ticket must have the exact same app-only visibility metadata as app_pick_brainstorm_option",
   );
 
-  console.log("  ✓ Streamable HTTP resources/list, resources/read, and tools/list metadata verified");
+  // Full compatibility mode via ?tools=full and X-Studio-OS-Tools: full header
+  const fullToolsRes = await postMcpRpc(
+    "tools/list",
+    {},
+    4,
+    { url: "https://studio-os.test/api/mcp?tools=full" },
+  );
+  assert.equal(fullToolsRes.error, undefined, fullToolsRes.error?.message);
+  const fullTools = (fullToolsRes.result?.tools ?? []) as typeof tools;
+  assert.equal(
+    fullTools.length,
+    MCP_TOOL_COUNTS_BY_PROFILE.full.total,
+    `full tools/list must expose all ${MCP_TOOL_COUNTS_BY_PROFILE.full.total} tools`,
+  );
+  const actualFullUiTools = fullTools
+    .filter((t) => t._meta?.ui?.resourceUri === STUDIO_CANVAS_APP_URI)
+    .map((t) => t.name)
+    .sort();
+  assert.deepEqual(
+    actualFullUiTools,
+    [...expectedCompactUiTools, "generate_screen_set"].sort(),
+    "full profile exposes all 6 UI tools with _meta.ui.resourceUri",
+  );
+  for (const surgicalName of [
+    "patch_node",
+    "insert_node",
+    "delete_node",
+    "move_node",
+    "patch_code",
+    "move_item",
+    "delete_item",
+    "write_canvas",
+    "select_on_canvas",
+  ]) {
+    const tool = fullTools.find((t) => t.name === surgicalName);
+    assert.ok(tool, `full-mode surgical tool ${surgicalName} must be present`);
+    assert.equal(tool._meta?.ui?.resourceUri, undefined);
+  }
+
+  const headerFullRes = await postMcpRpc(
+    "tools/list",
+    {},
+    5,
+    { headers: { "X-Studio-OS-Tools": "full" } },
+  );
+  assert.equal(headerFullRes.error, undefined, headerFullRes.error?.message);
+  const headerFullTools = (headerFullRes.result?.tools ?? []) as typeof tools;
+  assert.equal(
+    headerFullTools.length,
+    MCP_TOOL_COUNTS_BY_PROFILE.full.total,
+    "X-Studio-OS-Tools: full header exposes full compatibility toolset",
+  );
+
+  console.log("  ✓ Streamable HTTP resources/list, resources/read, and compact/full tools/list metadata verified");
 }
 
 async function testMockServerCompatAndToolDispatch() {

@@ -18,10 +18,12 @@ Revoke access at any time in Studio OS → **Settings → Agent connections**.
 
 ## Included MCP tools (`studio-os_canvas`)
 
-- **Context & discovery:** `list_projects`, `get_workspace_context`, `open_canvas`, `get_design_brief`, `get_repo_index`, `get_repo_file`, `get_references`, `get_canvas`, `get_selection`, `get_node`, `get_directions`
-- **Authoring & surgical editing:** `submit_design`, `present_visual_options`, `patch_node` (desktop & mobile overrides, `null` style clears, `hidden`), `insert_node`, `delete_node`, `move_node`, `write_canvas`, `move_item`, `delete_item`, `select_on_canvas`, `add_code_item`, `patch_code`, `get_code`, `generate_screen`, `generate_screen_set`, `get_run`, `update_direction`
-- **Verification & code sync:** `critique_design`, `get_render`, `check_taste`, `review_implementation`, `get_canvas_changes`, `get_screen_design`, `get_design_contract`, `import_html`
-- **Legacy compatibility:** `request_design`, `submit_screenshot_for_review`
+Studio OS exposes a compact default toolset at `/api/mcp` (25 model-facing tools + 3 app-only UI tools) to minimize context overhead. Append `?tools=full` (or send `X-Studio-OS-Tools: full`) for compatibility mode with all 38 model-facing tools.
+
+- **Context & discovery (default):** `list_projects`, `get_workspace_context`, `open_canvas`, `get_repo_index`, `get_repo_file`, `get_references`, `get_canvas`, `get_selection`, `select_on_canvas`, `get_node`, `get_code`, `get_directions`
+- **Authoring & editing (default):** `submit_design`, `import_html`, `present_visual_options`, `patch_node` (desktop & mobile overrides, `null` style clears, `hidden`), `write_canvas` (batched & atomic ops), `generate_screen`, `get_run`, `update_direction`
+- **Verification & code sync (default):** `get_render`, `check_taste`, `review_implementation`, `get_canvas_changes`, `get_screen_design`
+- **Full / compatibility mode (`/api/mcp?tools=full`):** `get_design_brief`, `get_design_contract`, `critique_design`, `generate_screen_set`, `insert_node`, `delete_node`, `move_node`, `move_item`, `delete_item`, `add_code_item`, `patch_code`, `request_design`, `submit_screenshot_for_review`
 - **MCP Apps (`ui://studio-os/canvas`):** `open_canvas`, `present_visual_options`, `submit_design`, `generate_screen`, `generate_screen_set`, and `get_render` attach the interactive Studio OS Canvas MCP App resource for inline canvas viewing, option picking, and redline annotations in compatible hosts.
 
 ## Included skills

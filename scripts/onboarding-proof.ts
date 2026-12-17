@@ -41,7 +41,7 @@ import {
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
 import { captureBasePath, capturePageUrl } from "../lib/repo/capture-paths";
-import { resolveResyncErrorActions, setupErrorFrom } from "../lib/repo/setup-requests";
+import { resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RepoSyncErrorPopover } from "../app/canvas-v1/components/RepoSyncChip";
@@ -83,7 +83,7 @@ import type { DesignNode } from "../lib/canvas/design-node";
 import { capturePageAsDesign, LIVE_PAGE_LIMITS } from "../lib/import/live-page";
 import { importHtml, IMPORT_LIMITS, validateImportedTree } from "../lib/import/import-html";
 import { createProjectFromAnalysis } from "../lib/repo/create-project-from-analysis";
-import { createEmptyCanvas, getArtboardStartX, loadSavedUnifiedCanvas, saveUnifiedCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
+import { createEmptyCanvas, getArtboardStartX, getMoodboardBounds, getNextMoodboardPosition, loadSavedUnifiedCanvas, saveUnifiedCanvas, type ReferenceItem } from "../lib/canvas/unified-canvas-state";
 import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route";
 import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
@@ -269,7 +269,7 @@ assert.match(setupSrc, /githubConfigured:\s*target\.kind === "installed"/, "setu
 
 // Dialog focus: every view heading is focusable, the hook moves focus to it on view change,
 // restores the opener on close, and the Tab trap pulls focus back from outside the dialog.
-assert.equal((modalSrc.match(/<h2 id="new-project-title" ref=\{headingRef\} tabIndex=\{-1\}/g) ?? []).length, 4, "all four view headings take headingRef and tabIndex -1");
+assert.equal((modalSrc.match(/<h2 id="new-project-title" ref=\{headingRef\} tabIndex=\{-1\}/g) ?? []).length, 5, "all five view headings take headingRef and tabIndex -1");
 assert.match(modalSrc, /useDialogFocus\(modalRef, headingRef, focusKey\)/, "modal uses useDialogFocus");
 assert.match(modalSrc, /const focusKey = view === "setup" \? `setup:\$\{setup\.phase\}` : view;/, "the setup view's phases (Which app?, progress, error) each move focus to the heading");
 const focusSrc = readFileSync(path.join(ROOT, "components/new-project/useDialogFocus.ts"), "utf8");
@@ -958,6 +958,16 @@ async function proveSetupProgress() {
     Array.from({ length: 6 }, (_, i) => ({ path: `/p${i}`, imageUrl: `https://cdn/x${i}.jpg`, width: 1440, height: 900 })),
     "https://acme.vercel.app",
   );
+  assert.equal(getMoodboardBounds(six), null, "captured screens do not create an inspiration board");
+  assert.deepEqual(getNextMoodboardPosition(six, 180), getNextMoodboardPosition([], 180));
+  assert.equal(new Set(six.map((screen) => screen.y)).size, 2, "six desktop screens use two rows");
+  for (const screen of six) {
+    assert.equal(screen.width, 1440);
+    assert.equal(screen.height, 900);
+    assert.ok(screen.x > 732, "inspiration space is reserved");
+    assert.ok(six.every((other) => other === screen || Math.abs(screen.x - other.x) >= 1440 ||
+      Math.abs(screen.y - other.y) >= 900), "no overlapping captures");
+  }
   const artboardX = getArtboardStartX(six);
   assert.ok(six.every((r) => r.x + r.width < artboardX), "all six references sit left of the first artboard");
   console.log("setup progress: steps, counts, no deployed site, capture outcomes, app roots, swatches, capture references passed");
@@ -1452,6 +1462,11 @@ async function proveCaptureLimits() {
   assert.match(setupSrc, /LOCAL_CAPTURE_MAX_SIDE = 640;[\s\S]*LOCAL_CAPTURE_QUALITY = 0\.7;[\s\S]*LOCAL_CAPTURE_BUDGET = 600_000;/);
   assert.match(setupSrc, /async function start\([^)]*\) \{\s*\/\/[^\n]*\n\s*abortRun\(\);/, "a retry keeps the connect sheet's hold on the canvas");
 
+  const [original] = await uploadCaptures([
+    { ok: true, path: "/", jpegBase64: "AAAA", width: 1440, height: 900 },
+  ], "https://acme.vercel.app", null, null, new AbortController().signal);
+  assert.equal(original?.imageUrl, "data:image/jpeg;base64,AAAA", "keep original pixels when the local batch fits");
+
   // A full localStorage cannot drop the canvas: inline reference images go first.
   const store = new Map<string, string>();
   const QUOTA = 200_000;
@@ -1520,7 +1535,7 @@ async function proveCaptureLimits() {
     delete g.localStorage;
   }
   const viewSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/UnifiedCanvasView.tsx"), "utf8");
-  assert.match(viewSrc, /!takeFitOnOpen\(projectId\)\) return;[\s\S]{0,200}zoomToFit\(\);/, "UnifiedCanvasView fits once when the flag is set");
+  assert.match(viewSrc, /!takeFitOnOpen\(projectId\)\) return;[\s\S]{0,200}fitScreens\(\);/, "UnifiedCanvasView fits once when the flag is set");
   console.log("capture limits: deadline clamp and wiring, local downscale and cap, onboarding quota keeps the canvas, general save over quota keeps the last canvas, fit on open passed");
 }
 
@@ -1539,7 +1554,7 @@ function resyncFixture() {
       { path: "/pricing", imageUrl: "https://cdn.convex.cloud/old-pricing.jpg", storageId: "st_old_2", contentHash: "old2old2old2", width: 1440, height: 900 },
     ],
     "https://acme.vercel.app",
-  );
+  ).map((ref, i) => ({ ...ref, x: 100 + i * 200, width: 180, height: 120 })); // legacy row
   // The designer moved /pricing and annotated it; that stays.
   const moved = { ...oldCaptures[1]!, x: 640, y: 900, annotation: "keep this layout", extracted: { colors: ["#000"], fonts: [], tags: [] } };
   const handAdded: ReferenceItem = {
@@ -2599,6 +2614,20 @@ async function proveLivePageDesign() {
   assert.ok(homeRef.x + homeRef.width < homeAb.x, "screenshot reference sits directly left of its artboard");
   assert.equal(getNodeTree(homeAb)?.children?.[0]?.children?.[0]?.content?.text, "Home v1");
 
+  const legacy = { ...createEmptyCanvas(), items: [
+    { ...homeRef, x: 100, width: 180, height: 120 },
+    { ...built.references[1]!, x: 1928, width: 180, height: 120 },
+    { ...homeAb, x: 328 },
+  ] };
+  const refresh = { variableStore: fixtureAnalysis.variableStore, captured: built.references, artboards: built.artboards };
+  const upgraded = mergeResync(legacy, refresh);
+  assert.deepEqual(upgraded.items.map((item) => [item.id, item.x, item.y, item.width]),
+    [...built.references, ...built.artboards].map((item) => [item.id, item.x, item.y, item.width]),
+    "an untouched legacy row upgrades to the screen grid");
+  const moved = { ...legacy, items: legacy.items.map((item) => ({ ...item, y: 200 })) };
+  assert.deepEqual(mergeResync(moved, refresh).items.map((item) => item.y), [200, 200, 200],
+    "Re-sync leaves custom layout alone");
+
   // Re-sync refreshes an UNEDITED capture artboard in place without touching user-created artboards.
   const userAb = {
     ...homeAb,
@@ -2842,6 +2871,25 @@ async function proveLivePageDesign() {
     assert.ok(findNode(res.tree, (n) => n.style?.position === "absolute"), "absolute badge kept");
     assert.equal(validateImportedTree(res.tree).ok, true, "converted tree passes validateImportedTree");
     assert.ok(countNodes(res.tree) > 150, `repeated cards all present (got ${countNodes(res.tree)} nodes)`);
+
+    // Do not lose the entire editable screen to a long scrollable list.
+    await page.setContent(`<body style="margin:0"><main style="padding:20px">
+      <a style="position:absolute;clip:rect(0,0,0,0)">Screen reader link</a>
+      <h1 style="white-space:nowrap;font-family:MissingFont,sans-serif">Visible heading</h1>
+      <div style="height:1000px"></div>
+      ${"<p>Offscreen row</p>".repeat(400)}
+    </main></body>`);
+    const compact = await capturePageAsDesign(page, { maxTreeJsonBytes: 8_000 });
+    assert.ok(compact.ok && compact.viewportOnly, "oversized trees retain an editable first viewport");
+    assert.equal(compact.tree.style.height, 900);
+    const heading = findNode(compact.tree, (node) => node.content?.text === "Visible heading");
+    assert.equal(heading?.style.position, "absolute");
+    assert.equal(heading?.style.fontFamily, "MissingFont, sans-serif");
+    assert.ok(!JSON.stringify(compact.tree).includes("Screen reader link"));
+    assert.equal(heading?.style.x, 20, "measured coordinates are relative to the parent");
+    assert.ok(!JSON.stringify(compact.tree).includes("Offscreen row"));
+    assert.ok(validateImportedTree(compact.tree).ok);
+    assert.equal((await capturePageAsDesign(page, { maxTreeJsonBytes: 10 })).ok, false, "still enforce the hard cap");
   } finally {
     await browser.close().catch(() => undefined);
   }

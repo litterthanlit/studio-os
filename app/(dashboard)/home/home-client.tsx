@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMutation } from "convex/react";
+import { useConvex, useMutation } from "convex/react";
 import { ChevronRight, GitBranch, Trash2, X } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -22,6 +22,7 @@ import {
   PROJECT_REFERENCES_UPDATED_EVENT,
   PROJECT_STATE_UPDATED_EVENT,
   deleteProject,
+  getProjectById,
   getProjectState,
   listProjectReferences,
 } from "@/lib/project-store";
@@ -32,6 +33,7 @@ import {
 import {
   loadUnifiedCanvas,
   type CanvasItem,
+  type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
 import {
   Dialog,
@@ -40,6 +42,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
+import { withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
+import { isValidRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { Button } from "@/components/ui/button";
 
 function GitHubMark({ className }: { className?: string }) {
@@ -161,6 +166,48 @@ type ProjectCardMeta = {
 const PREVIEW_VIEW_W = 320;
 const PREVIEW_VIEW_H = 200;
 const PREVIEW_PAD = 20;
+
+function capturedScreens(items: CanvasItem[]) {
+  return items.filter((item): item is ReferenceItem => item.kind === "reference" && isCapturedPageReference(item));
+}
+
+function screenCover(screens: ReferenceItem[]) {
+  return screens.find((screen) => screen.title === "/" && screen.imageUrl)?.imageUrl
+    ?? screens.find((screen) => screen.imageUrl)?.imageUrl;
+}
+
+/** Read a remote-only project's canvas once when the card scrolls into view. */
+function ProjectCover({ src, remoteId, name }: { src: string | null; remoteId?: string; name: string }) {
+  const convex = useConvex();
+  const element = React.useRef<HTMLDivElement>(null);
+  const [remote, setRemote] = React.useState<string>();
+  const [failed, setFailed] = React.useState<string>();
+  React.useEffect(() => {
+    if (src || !remoteId || !element.current) return;
+    let active = true;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return;
+      observer.disconnect();
+      void convex.query(api.projects.loadCanvas, { projectId: remoteId as Id<"projects"> }).then((doc) => {
+        const state = withDecodedCanvasState(doc)?.state;
+        if (active && isValidRemoteCanvasState(state)) setRemote(screenCover(capturedScreens(state.items)));
+      }).catch(() => { /* Keep the fallback when the canvas is unavailable. */ });
+    });
+    observer.observe(element.current);
+    return () => { active = false; observer.disconnect(); };
+  }, [convex, remoteId, src]);
+
+  const image = src ?? remote;
+  return (
+    <div ref={element} className="absolute inset-0">
+      {image && image !== failed && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={image} alt={name} loading="lazy" onError={() => setFailed(image)}
+          className="h-full w-full bg-shell-page object-cover object-top" />
+      )}
+    </div>
+  );
+}
 
 function extractSurfaceFill(background: unknown): string | null {
   if (typeof background !== "string") return null;
@@ -326,6 +373,7 @@ export function HomeClient() {
     const map = new Map<string, ProjectCardMeta>();
     if (metaTick === 0) return map;
     for (const project of filteredProjects) {
+      if (project.source === "convex" && getProjectById(project.id)?.convexProjectId !== project.convexProjectId) continue;
       let coverImage: string | null = null;
       let storedRefCount = 0;
       let items: CanvasItem[] = [];
@@ -346,16 +394,21 @@ export function HomeClient() {
         items = [];
       }
 
-      const screenCount = items.filter((item) => item.kind === "artboard").length;
+      const screens = capturedScreens(items);
+      const routes = new Set(screens.map((screen) => screen.title));
+      coverImage ??= screenCover(screens) ?? null;
+      const screenCount = screens.length + items.filter((item) =>
+        item.kind === "artboard" && (!item.captureSourceRoute || !routes.has(item.captureSourceRoute)),
+      ).length;
       const frameCount = items.filter((item) => item.kind === "frame").length;
-      const canvasRefCount = items.filter((item) => item.kind === "reference").length;
+      const canvasRefCount = items.filter((item) => item.kind === "reference").length - screens.length;
 
       map.set(project.id, {
         coverImage,
         refCount: Math.max(storedRefCount, canvasRefCount),
         screenCount,
         frameCount,
-        previewRects: buildCanvasPreviewRects(items),
+        previewRects: coverImage ? [] : buildCanvasPreviewRects(items),
       });
     }
     return map;
@@ -578,14 +631,7 @@ export function HomeClient() {
                       aria-label={`Open ${project.name}`}
                       className="block h-full w-full overflow-hidden focus-visible:outline-none"
                     >
-                      {coverImage ? (
-                        /* eslint-disable-next-line @next/next/no-img-element */
-                        <img
-                          src={coverImage}
-                          alt={project.name}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : previewRects.length > 0 ? (
+                      {previewRects.length > 0 ? (
                     <div className="relative h-full w-full overflow-hidden">
                       {previewRects.map((rect) => {
                         const boxStyle: React.CSSProperties = {
@@ -686,6 +732,9 @@ export function HomeClient() {
                             </span>
                           </div>
                         </div>
+                      )}
+                      {(coverImage || (project.source === "convex" && project.linkedRepo)) && (
+                        <ProjectCover src={coverImage} name={project.name} remoteId={signedIn && project.source === "convex" ? project.convexProjectId : undefined} />
                       )}
                     </Link>
 

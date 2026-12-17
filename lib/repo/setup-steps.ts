@@ -7,7 +7,8 @@ import { isSafeVariableColor } from "@/lib/canvas/design-variables";
 import { withUpdatedTree } from "@/lib/canvas/canvas-item-conversion";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import {
-  getMoodboardReferenceSize,
+  MOODBOARD_X,
+  MOODBOARD_WIDTH,
   type ArtboardItem,
   type ReferenceItem,
 } from "@/lib/canvas/unified-canvas-state";
@@ -223,32 +224,30 @@ export type UploadedCapture = {
   height: number;
 };
 
-/** Where the moodboard grid starts (unified-canvas-state's REFERENCE_START_X/Y). */
-const ROW_X = 100;
-const ROW_Y = 146;
-const ROW_GAP = 20;
+// Keep the inspiration board free, even if the first inspiration is added after import.
+const SCREEN_X = MOODBOARD_X + MOODBOARD_WIDTH + 120;
+const SCREEN_Y = 146;
+const SCREEN_GAP = 160;
+const SCREEN_WIDTH = BREAKPOINT_WIDTHS.desktop;
+const SCREEN_HEIGHT = 900;
 
-/**
- * One reference per captured page, in a row from the moodboard origin. The first artboard is placed
- * right of every reference (getArtboardStartX), so the row always sits left of it.
- */
+/** A browser viewport per successful capture, including pages without editable layers. */
 export function buildCaptureReferences(uploads: UploadedCapture[], baseUrl: string): ReferenceItem[] {
-  let x = ROW_X;
   // The page's URL under the site's base path (`https://u.github.io/repo/about`); a path that
   // would leave it was never captured, so it gets no reference.
   const onSite = uploads.flatMap((upload) => {
     const sourceUrl = capturePageUrl(baseUrl, upload.path);
     return sourceUrl ? [{ upload, sourceUrl }] : [];
   });
+  const columns = onSite.length === 4 ? 2 : 3;
   return onSite.map(({ upload, sourceUrl }, index) => {
-    const size = getMoodboardReferenceSize(upload.width, upload.height, "default");
     const item: ReferenceItem = {
       id: `${CAPTURE_REFERENCE_ID_PREFIX}${index + 1}-${(upload.contentHash ?? upload.path).replace(/[^a-z0-9]/gi, "").slice(0, 12)}`,
       kind: "reference",
-      x,
-      y: ROW_Y,
-      width: size.width,
-      height: size.height,
+      x: SCREEN_X + (index % columns) * (SCREEN_WIDTH + SCREEN_GAP),
+      y: SCREEN_Y + Math.floor(index / columns) * (SCREEN_HEIGHT + SCREEN_GAP),
+      width: SCREEN_WIDTH,
+      height: SCREEN_HEIGHT,
       zIndex: index + 1,
       locked: false,
       imageUrl: upload.imageUrl,
@@ -259,7 +258,6 @@ export function buildCaptureReferences(uploads: UploadedCapture[], baseUrl: stri
       referenceKind: "current-screen",
       ...(upload.storageId ? { storageId: upload.storageId, contentHash: upload.contentHash } : {}),
     };
-    x += size.width + ROW_GAP;
     return item;
   });
 }
@@ -268,7 +266,7 @@ export function buildCaptureReferences(uploads: UploadedCapture[], baseUrl: stri
 export const CAPTURE_ARTBOARD_ID_PREFIX = "artboard-capture-";
 export const PAIR_GAP = 48;
 export const PAIR_STRIDE_GAP = 160;
-const DEFAULT_ARTBOARD_HEIGHT = 900;
+
 /** Total serialized JSON cap across all page artboards added during onboarding so Convex docs stay well under 1 MB. */
 export const MAX_CANVAS_CAPTURE_TREES_BYTES = 600_000;
 /** Final serialized canvas byte cap enforced on Re-sync and remote merge (headroom under Convex's 1 MiB doc limit). */
@@ -304,8 +302,7 @@ function routeSlug(path: string): string {
 
 /**
  * Turns captured pages that carry a validated `DesignNode` tree into desktop `ArtboardItem`s
- * (1440 px wide, named by route, tree written through `withUpdatedTree`) and positions each
- * page's screenshot reference directly to the left of its artboard.
+ * in a separate row to the right of the original screenshots. Trees may be tall or lossy.
  */
 export function buildCaptureArtboards(
   captured: CapturedPage[],
@@ -320,12 +317,8 @@ export function buildCaptureArtboards(
   if (treeByPath.size === 0) return { references, artboards: [] };
 
   const artboards: ArtboardItem[] = [];
-  const nextRefs: ReferenceItem[] = [];
   const usedIds = new Set<string>();
-  const refByPath = new Map(references.map((ref) => [ref.title ?? "", ref]));
-  const handledRefIds = new Set<string>();
-
-  let x = ROW_X;
+  let x = references.reduce((right, ref) => Math.max(right, ref.x + ref.width + SCREEN_WIDTH), SCREEN_X);
   let zIndex = references.length;
   let totalTreeBytes = 0;
 
@@ -338,9 +331,9 @@ export function buildCaptureArtboards(
     for (let n = 2; usedIds.has(id); n++) id = `${baseId}-${n}`;
     usedIds.add(id);
     const height =
-      typeof tree.style?.height === "number" && Number.isFinite(tree.style.height) && tree.style.height >= DEFAULT_ARTBOARD_HEIGHT
+      typeof tree.style?.height === "number" && Number.isFinite(tree.style.height) && tree.style.height >= SCREEN_HEIGHT
         ? Math.min(Math.round(tree.style.height), 4000)
-        : DEFAULT_ARTBOARD_HEIGHT;
+        : SCREEN_HEIGHT;
     const shell = {
       id,
       kind: "artboard" as const,
@@ -348,37 +341,21 @@ export function buildCaptureArtboards(
       breakpoint: "desktop" as const,
       name: path,
       x: ax,
-      y: ROW_Y,
+      y: SCREEN_Y,
       width: BREAKPOINT_WIDTHS.desktop,
       height,
       zIndex: ++zIndex,
       locked: false,
       screenPurpose: "Captured from deployed page",
+      ...(captured.some((page) => page.ok && page.path === path && page.viewportOnly) ? { captureViewportOnly: true } : {}),
       captureSourceRoute: normalizeCaptureRoute(path),
       captureSourceTreeHash: hashDesignTree(tree),
     } as ArtboardItem;
     return withUpdatedTree(shell, tree) as ArtboardItem;
   };
 
-  for (const ref of references) {
-    handledRefIds.add(ref.id);
-    const path = ref.title ?? "";
-    const tree = treeByPath.get(path);
-    const positionedRef: ReferenceItem = { ...ref, x, y: ROW_Y };
-    nextRefs.push(positionedRef);
-    const artboard = tree ? makeArtboard(path, tree, x + positionedRef.width + PAIR_GAP) : null;
-    if (artboard) {
-      artboards.push(artboard);
-      x += positionedRef.width + PAIR_GAP + artboard.width + PAIR_STRIDE_GAP;
-    } else {
-      x += positionedRef.width + ROW_GAP;
-    }
-  }
-
-  // Also create artboards for any captured page with a tree whose screenshot upload was skipped.
-  for (const [path, tree] of treeByPath.entries()) {
-    const matchedRef = refByPath.get(path);
-    if (matchedRef && handledRefIds.has(matchedRef.id)) continue;
+  // A failed screenshot upload must not cost us a valid editable tree.
+  for (const [path, tree] of treeByPath) {
     const artboard = makeArtboard(path, tree, x);
     if (artboard) {
       artboards.push(artboard);
@@ -386,5 +363,5 @@ export function buildCaptureArtboards(
     }
   }
 
-  return { references: nextRefs, artboards };
+  return { references, artboards };
 }

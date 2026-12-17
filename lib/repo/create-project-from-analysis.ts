@@ -220,6 +220,7 @@ export async function createProjectFromAnalysis(
 
     const { colors } = analysis.designTokens;
     upsertProjectState(id, {
+      repoIndex: convexProjectId ? undefined : { components: analysis.components, routes: analysis.routes },
       palette: Array.from(
         new Set([colors.accent, colors.primary, colors.background, colors.surface].filter(Boolean)),
       ),

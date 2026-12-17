@@ -89,6 +89,7 @@ import { AgentSelectionOverlay } from "./AgentSelectionOverlay";
 import { DimensionPill } from "./DimensionPill";
 import { AltSpacingOverlay } from "./AltSpacingOverlay";
 import { CanvasAssetUploadContext, useCanvasAssetUpload } from "@/lib/canvas/use-canvas-asset-upload";
+import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 import { takeFitOnOpen } from "@/lib/canvas/fit-on-open";
 import { useDataUrlAssetMigration, withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 import type { HandlePosition } from "../hooks/useResize";
@@ -334,7 +335,7 @@ export function UnifiedCanvasView({
   const loadingArtboards = React.useMemo(() => createLoadingArtboards(items), [items]);
   const hasArtboards = React.useMemo(() => items.some((item) => item.kind === "artboard"), [items]);
   const referenceCount = React.useMemo(
-    () => items.filter((item) => item.kind === "reference").length,
+    () => items.filter((item) => item.kind === "reference" && !isCapturedPageReference(item)).length,
     [items],
   );
   const hasSketches = React.useMemo(() => items.some((item) => item.kind === "sketch"), [items]);
@@ -1455,14 +1456,18 @@ export function UnifiedCanvasView({
 
   // ── Zoom-to-fit: center all artboards in viewport ──────────────────
 
-  const zoomToFit = React.useCallback(() => {
+  const fitOverview = React.useCallback((screensOnly: boolean) => {
     const currentItems = itemsRef.current;
     const visibleItems = currentItems.filter((i) => i.kind !== "sketch" || i.visible !== false);
-    const primary = visibleItems.filter((i) => i.kind === "artboard" || i.kind === "frame" || i.kind === "text");
+    const screens = visibleItems.filter((i) => i.kind === "reference" && isCapturedPageReference(i));
+    const primary = screensOnly && screens.length ? screens : [
+      ...screens,
+      ...visibleItems.filter((i) => i.kind === "artboard" || i.kind === "frame" || i.kind === "text"),
+    ];
     const targets = primary.length > 0 ? primary : visibleItems;
     if (targets.length === 0) return;
 
-    const PADDING = 136;
+    const PADDING = screensOnly && screens.length ? 44 : 136;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const item of targets) {
       const rect = getItemWorldRect(item, currentItems, activeBreakpointRef.current);
@@ -1485,6 +1490,12 @@ export function UnifiedCanvasView({
     triggerDiscreteZoom();
     commitViewport({ pan, zoom });
   }, [commitViewport, containerRef, triggerDiscreteZoom]);
+
+  const zoomToFit = React.useCallback(() => fitOverview(false), [fitOverview]);
+  const fitScreens = React.useCallback(() => {
+    dispatch({ type: "DESELECT_ALL" });
+    fitOverview(true);
+  }, [dispatch, fitOverview]);
 
   // ── Zoom-to-selection: zoom to selected item or selected node ────────
 
@@ -1544,8 +1555,8 @@ export function UnifiedCanvasView({
   React.useEffect(() => {
     if (items.length === 0 || !containerRef.current || !takeFitOnOpen(projectId)) return;
     window.localStorage.setItem(`studio-os:comfort-zoom-v2:${projectId}`, "done");
-    zoomToFit();
-  }, [items.length, projectId, containerRef, zoomToFit]);
+    fitScreens();
+  }, [items, projectId, containerRef, fitScreens]);
 
   // Wire stable refs so keyboard shortcuts can call the real implementations
   React.useEffect(() => {
@@ -1720,11 +1731,14 @@ export function UnifiedCanvasView({
         maxY = Math.max(maxY, rect.y + rect.height);
       }
 
+      const single = targets.length === 1 ? targets[0] : undefined;
+      const isScreen = single?.kind === "reference" && isCapturedPageReference(single);
+      const isCopy = single?.kind === "artboard" && single.captureSourceRoute;
       const { pan, zoom } = fitBoxInVisibleRect(
         container,
         { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
-        124,
-        targets.length === 1 ? 1.5 : 1.0,
+        isScreen || isCopy ? 64 : 124,
+        isScreen ? 8 : single ? 1.5 : 1,
       );
       triggerDiscreteZoom();
       commitViewport({ pan, zoom });
@@ -2761,6 +2775,8 @@ export function UnifiedCanvasView({
           projectId={projectId}
           activeTab={leftPanelTab}
           onTabChange={setLeftPanelTab}
+          onFocusItems={focusCanvasItems}
+          onFitScreens={fitScreens}
         />
       )}
 

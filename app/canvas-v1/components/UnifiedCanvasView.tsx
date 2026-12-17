@@ -19,6 +19,7 @@ import {
   getArtboardStartX,
   getMoodboardBounds,
 } from "@/lib/canvas/unified-canvas-state";
+import { convertScreenToEditableOnDemand } from "@/lib/repo/on-demand-capture";
 import type { AgentDirection, CanvasItem, ReferenceItem, ArtboardItem, FrameItem, NoteItem, TextItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import {
   SKETCH_INK_SWATCHES,
@@ -1766,6 +1767,29 @@ export function UnifiedCanvasView({
     [focusCanvasItems],
   );
 
+  const convertAbortRef = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => convertAbortRef.current?.abort(), []);
+  const handleConvertScreen = React.useCallback(
+    async (screen: ReferenceItem): Promise<{ ok: boolean; error?: string }> => {
+      convertAbortRef.current?.abort();
+      const controller = new AbortController();
+      convertAbortRef.current = controller;
+      const result = await convertScreenToEditableOnDemand({
+        screen,
+        existingItems: itemsRef.current,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return { ok: false };
+      if (!result.ok) return { ok: false, error: result.error };
+      dispatch({ type: "PUSH_HISTORY", description: `Converted ${screen.title || "screen"} to editable design` });
+      dispatch({ type: "ADD_ITEM", item: result.artboard });
+      dispatch({ type: "SELECT_ITEM", itemId: result.artboard.id });
+      requestAnimationFrame(() => focusCanvasItems([result.artboard.id]));
+      return { ok: true };
+    },
+    [dispatch, focusCanvasItems],
+  );
+
   const userBusyRef = React.useRef(false);
   React.useEffect(() => {
     userBusyRef.current =
@@ -2413,6 +2437,7 @@ export function UnifiedCanvasView({
                   isResizing={resizingId === item.id}
                   isAnalyzing={isAnalyzing(item.id)}
                   xray={xray}
+                  onConvertScreen={handleConvertScreen}
                   onPointerDown={handleItemPointerDown}
                   onResizeHandlePointerDown={handleResizePointerDown}
                 />
@@ -2777,6 +2802,7 @@ export function UnifiedCanvasView({
           onTabChange={setLeftPanelTab}
           onFocusItems={focusCanvasItems}
           onFitScreens={fitScreens}
+          onFocusPromptWithPrefill={focusPromptWithPrefill}
         />
       )}
 

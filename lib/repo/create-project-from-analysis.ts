@@ -122,6 +122,7 @@ export async function createProjectFromAnalysis(
     capturedItems?: (convexProjectId: Id<"projects"> | null) => Promise<{ references: ReferenceItem[]; artboards: ArtboardItem[] }>;
     convex?: ConvexReactClient | null;
     signal?: AbortSignal;
+    previewUrl?: string | null;
     treeTruncated?: boolean;
     warnings?: string[];
     /** When true, rejects atomically on Convex if this exact repo + rootPath already exists. */
@@ -254,6 +255,7 @@ export async function createProjectFromAnalysis(
         throw new Error("Could not allocate a unique project slug.");
       }
       await saveRepoBootstrap(convex, convexProjectId, analysis, analysis.variableStore, {
+        previewUrl: opts.previewUrl,
         treeTruncated: opts.treeTruncated,
         warnings: opts.warnings,
       });
@@ -268,7 +270,13 @@ export async function createProjectFromAnalysis(
 
     const { colors } = analysis.designTokens;
     upsertProjectState(id, {
-      repoIndex: convexProjectId ? undefined : { components: analysis.components, routes: analysis.routes },
+      repoIndex: convexProjectId
+        ? undefined
+        : {
+            components: analysis.components,
+            routes: analysis.routes,
+            ...(opts.previewUrl ? { previewUrl: opts.previewUrl } : {}),
+          },
       palette: Array.from(
         new Set([colors.accent, colors.primary, colors.background, colors.surface].filter(Boolean)),
       ),
@@ -363,11 +371,13 @@ export async function saveRepoBootstrap(
   /** Re-sync sends the merged canvas variables, so design memory shows the designer's edits. */
   variableStore: DesignVariableStore = analysis.variableStore,
   meta?: {
+    previewUrl?: string | null;
     treeTruncated?: boolean;
     warnings?: string[];
   },
 ): Promise<void> {
   const cleanWarnings = (meta?.warnings ?? []).filter((w) => w.trim().length > 0);
+  const cleanPreviewUrl = typeof meta?.previewUrl === "string" && meta.previewUrl.trim() ? meta.previewUrl.trim() : null;
   await convex.mutation(api.githubRepos.saveProjectRepoBootstrap, {
     projectId: convexProjectId,
     linkedRepo: analysis.linkedRepo,
@@ -387,6 +397,7 @@ export async function saveRepoBootstrap(
       summary: sanitizeConvexValue({
         uiLibraries: analysis.uiLibraries,
         stats: analysis.stats,
+        ...(cleanPreviewUrl ? { previewUrl: cleanPreviewUrl } : {}),
         ...(meta?.treeTruncated ? { treeTruncated: true } : {}),
         ...(cleanWarnings.length > 0 ? { warnings: cleanWarnings } : {}),
       }),

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { Layers, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
@@ -30,6 +31,8 @@ type CanvasReferenceProps = {
   isAnalyzing?: boolean;
   /** Reference X-ray is on (editor-wide, toggled with X). */
   xray?: boolean;
+  /** Opt-in conversion of a captured repo screen into an editable DesignNode artboard. */
+  onConvertScreen?: (item: ReferenceItem) => Promise<{ ok: boolean; error?: string }>;
   onPointerDown?: (e: React.PointerEvent, itemId: string, x: number, y: number) => void;
   onResizeHandlePointerDown?: (
     e: React.PointerEvent,
@@ -48,6 +51,7 @@ export const CanvasReference = React.memo(function CanvasReference({
   isResizing,
   isAnalyzing,
   xray = false,
+  onConvertScreen,
   onPointerDown,
   onResizeHandlePointerDown,
 }: CanvasReferenceProps) {
@@ -56,6 +60,8 @@ export const CanvasReference = React.memo(function CanvasReference({
   const [lassoRole, setLassoRole] = React.useState<ReferenceRole | null>(null);
   const [xrayOpen, setXrayOpen] = React.useState(false);
   const [isHovered, setIsHovered] = React.useState(false);
+  const [converting, setConverting] = React.useState(false);
+  const [convertError, setConvertError] = React.useState<string | null>(null);
   const roles = item.roles ?? [];
   const isScreen = isCapturedPageReference(item);
   const displayName = item.title || "reference";
@@ -243,6 +249,37 @@ export const CanvasReference = React.memo(function CanvasReference({
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="flex flex-wrap items-center gap-1">
+            {isScreen && Boolean(item.sourceUrl) && onConvertScreen && (
+              <button
+                type="button"
+                disabled={converting}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  if (converting) return;
+                  setConverting(true);
+                  setConvertError(null);
+                  try {
+                    const result = await onConvertScreen(item);
+                    if (!result.ok && result.error) {
+                      setConvertError(result.error);
+                    }
+                  } catch {
+                    setConvertError("Could not convert this screen right now. Try again.");
+                  } finally {
+                    setConverting(false);
+                  }
+                }}
+                className="flex cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] outline-none transition-colors hover:border-[#4B57DB]/60 hover:bg-[var(--surface-hover)] focus-visible:ring-1 focus-visible:ring-[#4B57DB] disabled:cursor-wait disabled:opacity-60"
+              >
+                {converting ? (
+                  <Loader2 size={11} className="animate-spin" />
+                ) : (
+                  <Layers size={11} strokeWidth={1.6} />
+                )}
+                <span>{converting ? "Converting…" : "Convert to editable"}</span>
+              </button>
+            )}
             <RoleChips roles={roles} onToggle={setRoles} label={`Roles for ${displayName}`} />
             {(xray || Boolean(item.perception) || (item.regions ?? []).length > 0) && (
               <button
@@ -265,6 +302,11 @@ export const CanvasReference = React.memo(function CanvasReference({
               </button>
             )}
           </div>
+          {convertError && (
+            <p role="alert" className="text-[11px] leading-snug text-[var(--text-secondary)]">
+              {convertError}
+            </p>
+          )}
           {xrayOpen && (
             <>
               <div className="flex flex-wrap items-center gap-1 border-t border-[var(--border-subtle)] pt-1.5">

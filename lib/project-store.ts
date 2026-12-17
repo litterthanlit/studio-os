@@ -84,7 +84,7 @@ export type ProjectCanvasState = {
 
 export type ProjectState = {
   /** Local-only projects have no Convex repo snapshot. Keep the index outside the canvas. */
-  repoIndex?: Pick<RepoAnalysisResult, "routes" | "components">;
+  repoIndex?: Pick<RepoAnalysisResult, "routes" | "components"> & { previewUrl?: string | null };
   coverImage?: string | null;
   notes?: string;
   palette?: string[];

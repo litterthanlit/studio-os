@@ -1,10 +1,16 @@
 "use client";
 
 import * as React from "react";
-import { Check, Copy, Search } from "lucide-react";
+import { Check, Copy, Search, Sparkles } from "lucide-react";
 import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 
-export function RepoComponents({ components }: { components: RepoComponentSummary[] }) {
+export function RepoComponents({
+  components,
+  onUseComponent,
+}: {
+  components: RepoComponentSummary[];
+  onUseComponent?: (component: RepoComponentSummary) => void;
+}) {
   const [query, setQuery] = React.useState("");
   const [copied, setCopied] = React.useState<string | null>(null);
   const search = query.trim().toLowerCase();
@@ -29,7 +35,8 @@ export function RepoComponents({ components }: { components: RepoComponentSummar
         {search ? `${matches.length} of ` : ""}{components.length} indexed from source
       </p>
       <div className="min-h-0 flex-1 overflow-y-auto" key={search}>
-        {matches.map(({ name, filePath, props, importPath }) => {
+        {matches.map((component) => {
+          const { name, filePath, props, importPath } = component;
           const key = `${filePath}#${name}`;
           return (
             <details key={key} className="group border-b border-[var(--border-subtle)] px-1 py-2">
@@ -41,22 +48,34 @@ export function RepoComponents({ components }: { components: RepoComponentSummar
               </summary>
               <p className="mt-2 break-all">{filePath}</p>
               {!!props?.length && <p className="mt-1 break-words">Props · {props.join(", ")}</p>}
-              <button
-                type="button"
-                title={importPath}
-                className="mt-2 flex cursor-pointer items-center gap-1.5 text-[var(--accent-text)]"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(importPath);
-                    setCopied(key);
-                  } catch {
-                    window.prompt("Copy import path", importPath);
-                  }
-                }}
-              >
-                {copied === key ? <Check size={12} /> : <Copy size={12} />}
-                {copied === key ? "Copied" : "Copy import path"}
-              </button>
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  title={importPath}
+                  className="flex cursor-pointer items-center gap-1.5 text-[var(--accent-text)]"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(importPath);
+                      setCopied(key);
+                    } catch {
+                      window.prompt("Copy import path", importPath);
+                    }
+                  }}
+                >
+                  {copied === key ? <Check size={12} /> : <Copy size={12} />}
+                  {copied === key ? "Copied" : "Copy import path"}
+                </button>
+                {onUseComponent && (
+                  <button
+                    type="button"
+                    className="flex cursor-pointer items-center gap-1 text-[var(--text-primary)] hover:text-[var(--accent-text)]"
+                    onClick={() => onUseComponent(component)}
+                  >
+                    <Sparkles size={11} />
+                    <span>Use in prompt</span>
+                  </button>
+                )}
+              </div>
             </details>
           );
         })}

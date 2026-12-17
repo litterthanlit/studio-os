@@ -14,7 +14,7 @@ import {
 } from "@/lib/canvas/unified-canvas-state";
 import { CAPTURE_REFERENCE_ID_PREFIX } from "@/lib/canvas/reference-selection";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
-import { capturablePaths, capturePageUrl } from "@/lib/repo/capture-paths";
+import { capturePageUrl, prioritizeCapturablePaths } from "@/lib/repo/capture-paths";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 
 export type SetupStepId = "read" | "tokens" | "pages" | "components" | "capture" | "taste";
@@ -103,7 +103,7 @@ export function applyAnalysis(state: SetupState, analysis: RepoAnalysisResult): 
       components: { status: "done", count: String(analysis.components.length) },
       capture: { status: "active" },
     },
-    pages: capturablePaths(analysis.routes).map((path) => ({ path, status: "pending" })),
+    pages: prioritizeCapturablePaths(analysis.routes).map((path) => ({ path, status: "pending" })),
   };
 }
 
@@ -125,30 +125,65 @@ export function applyPreviewUrl(state: SetupState, previewUrl: string | null): S
 /**
  * The capture response: thumbnails for captured pages, failures for the rest it answered,
  * skipped for pages it left out. Done when at least one page landed, else skipped.
+ * When live navigation discovery returns canonical redirected or newly discovered screens,
+ * they replace skipped duplicates or append so the progress thumbnails reflect what was captured.
  */
 export function applyCapture(state: SetupState, pages: CapturedPage[], total: number): SetupState {
-  const byPath = new Map(pages.map((page) => [page.path, page]));
+  const byPath = new Map<string, CapturedPage>();
+  const byRequestedPath = new Map<string, CapturedPage>();
+  for (const page of pages) {
+    if (!byPath.has(page.path)) byPath.set(page.path, page);
+    if (page.ok && page.requestedPath && !byRequestedPath.has(page.requestedPath)) {
+      byRequestedPath.set(page.requestedPath, page);
+    }
+  }
   const captured = pages.filter((page) => page.ok).length;
   const designed = pages.filter((page) => page.ok && Boolean(page.tree)).length;
+  const effectiveTotal = total <= 0 && captured === 0 ? 0 : Math.max(total, captured);
   const captureStep =
-    total <= 0
+    effectiveTotal <= 0
       ? { status: "skipped" as const }
       : designed > 0
-        ? { status: "done" as const, label: "Turning pages into designs", count: `${designed} of ${total}` }
-        : { status: captured > 0 ? ("done" as const) : ("skipped" as const), count: `${captured} of ${total}` };
+        ? { status: "done" as const, label: "Turning pages into designs", count: `${designed} of ${effectiveTotal}` }
+        : { status: captured > 0 ? ("done" as const) : ("skipped" as const), count: `${captured} of ${effectiveTotal}` };
+
+  const consumed = new Set<CapturedPage>();
+  const seenPaths = new Set<string>();
+  const mapped: SetupPage[] = [];
+  for (const page of state.pages) {
+    const result = byPath.get(page.path) ?? byRequestedPath.get(page.path);
+    if (!result) {
+      mapped.push({ ...page, status: "skipped" });
+      continue;
+    }
+    if (consumed.has(result)) continue;
+    consumed.add(result);
+    seenPaths.add(result.path);
+    mapped.push(
+      result.ok
+        ? { path: result.path, status: "captured", imageUrl: `data:image/jpeg;base64,${result.jpegBase64}` }
+        : { path: result.path, status: "failed", reason: result.reason },
+    );
+  }
+  const extras = pages
+    .filter((page): page is Extract<CapturedPage, { ok: true }> => page.ok && !consumed.has(page) && !seenPaths.has(page.path))
+    .map((page): SetupPage => ({
+      path: page.path,
+      status: "captured",
+      imageUrl: `data:image/jpeg;base64,${page.jpegBase64}`,
+    }));
+  const nextPages =
+    extras.length > 0
+      ? [...mapped.filter((page) => page.status !== "skipped"), ...extras]
+      : mapped;
+
   return {
     ...state,
     steps: {
       ...state.steps,
       capture: captureStep,
     },
-    pages: state.pages.map((page): SetupPage => {
-      const result = byPath.get(page.path);
-      if (!result) return { ...page, status: "skipped" };
-      return result.ok
-        ? { path: page.path, status: "captured", imageUrl: `data:image/jpeg;base64,${result.jpegBase64}` }
-        : { path: page.path, status: "failed", reason: result.reason };
-    }),
+    pages: nextPages,
   };
 }
 
@@ -225,11 +260,11 @@ export type UploadedCapture = {
 };
 
 // Keep the inspiration board free, even if the first inspiration is added after import.
-const SCREEN_X = MOODBOARD_X + MOODBOARD_WIDTH + 120;
-const SCREEN_Y = 146;
-const SCREEN_GAP = 160;
-const SCREEN_WIDTH = BREAKPOINT_WIDTHS.desktop;
-const SCREEN_HEIGHT = 900;
+export const SCREEN_X = MOODBOARD_X + MOODBOARD_WIDTH + 120;
+export const SCREEN_Y = 146;
+export const SCREEN_GAP = 160;
+export const SCREEN_WIDTH = BREAKPOINT_WIDTHS.desktop;
+export const SCREEN_HEIGHT = 900;
 
 /** A browser viewport per successful capture, including pages without editable layers. */
 export function buildCaptureReferences(uploads: UploadedCapture[], baseUrl: string): ReferenceItem[] {

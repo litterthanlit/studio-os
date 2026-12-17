@@ -50,7 +50,22 @@ import { mergeRepoVariables } from "../lib/repo/repo-variables";
 import { fetchRepoPreviewUrl, pickPreviewUrl } from "../lib/repo/preview-url";
 import type { Browser } from "puppeteer-core";
 import type { CapturedPage } from "../lib/repo/capture-pages";
-import { budgetDecision, CAPTURE_RESPONSE_BUDGET, capturablePaths, captureDeadlineMs, capturePages, claimCaptureSlot, isLoginWall, LOGIN_WALL_CONTENT_THRESHOLD, MAX_CAPTURES_PER_INSTANCE } from "../lib/repo/capture-pages";
+import {
+  budgetDecision,
+  CAPTURE_RESPONSE_BUDGET,
+  capturablePaths,
+  captureDeadlineMs,
+  capturePages,
+  claimCaptureSlot,
+  isLoginWall,
+  LOGIN_WALL_CONTENT_THRESHOLD,
+  MAX_CAPTURES_PER_INSTANCE,
+  MAX_FALLBACK_CAPTURE_PATHS,
+  mergeDiscoveredNavigationPaths,
+  prioritizeCapturablePaths,
+  siteRelativePath,
+  splitCaptureCandidates,
+} from "../lib/repo/capture-pages";
 import { closeBrowserForcefully, decideRequest, MAX_REDIRECT_CHAIN } from "../lib/render/browser";
 import type { PublicTransport } from "../lib/render/public-fetch";
 import { POST as capturePagesPOST } from "../app/api/projects/capture-pages/route";
@@ -88,7 +103,7 @@ import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route"
 import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
 import { generateKeyPairSync } from "node:crypto";
-import { isCaptureArtboard, mergeResync, resolveResyncTarget, resyncActions, resyncProject } from "../lib/repo/resync-project";
+import { isCaptureArtboard, isCaptureReference, mergeResync, resolveResyncTarget, resyncActions, resyncProject } from "../lib/repo/resync-project";
 import { withRepoBaseline } from "../lib/repo/repo-variables";
 import { decideSignedInCanvasSource, reconcileCanvasSources } from "../lib/canvas/canvas-convex-sync";
 import { loadCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
@@ -835,7 +850,70 @@ async function proveCaptureInBrowser() {
   assert.ok(abortedMs < 4_000 + 2_500, `disconnect: the browser closed at once (${abortedMs} ms, page budget 15 s)`);
   const privateFetches = fetched.filter((url) => new URL(url).hostname.endsWith("private.invalid"));
   assert.deepEqual(privateFetches, [], "no fetch to a private host: subresource, script fetch() or redirect hop");
-  console.log("capture pages: browser capture: 1440x900 JPEG with page scripts run; a short deadline keeps the page taken and times out the rest; a disconnect ends the run at once; login redirect, 401, same-URL sign-in screen, 404, redirect-to-private and an over-budget page give no screenshot; 0 private fetches");
+
+  // Navigation-aware discovery & redirect deduplication in real Chromium (gallery-style router):
+  // - /systems HTTP-redirects to / (deduplicated; does not consume a slot)
+  // - /flat client-redirects to /depth (canonicalized to /depth; static /depth is not fetched twice)
+  // - /matte/components is discovered from <header><nav> even though it is absent from static paths
+  // - /privacy and external links are skipped and never fetched.
+  const navFetched: string[] = [];
+  const navTransport: PublicTransport = async (url) => {
+    navFetched.push(url);
+    const navBar = `<header><nav>
+      <a href="/systems">Systems</a>
+      <a href="/flat">Flat</a>
+      <a href="/matte">Matte</a>
+      <a href="/paper">Paper</a>
+      <a href="/gloss">Gloss</a>
+      <a href="/matte/components">Components</a>
+      <a href="/privacy">Privacy</a>
+      <a href="https://external.invalid/docs">External</a>
+    </nav></header>`;
+    if (url === "https://gallery.invalid/") {
+      return html(`${navBar}<main><h1>Gallery Overview</h1></main>`, "Gallery");
+    }
+    if (url === "https://gallery.invalid/systems") {
+      return new Response(null, { status: 302, headers: { location: "https://gallery.invalid/" } });
+    }
+    if (url === "https://gallery.invalid/flat") {
+      return html(
+        `${navBar}<main><h1>Depth World</h1></main><script>history.replaceState(null, "", "/depth");</script>`,
+        "Depth",
+      );
+    }
+    if (
+      url === "https://gallery.invalid/depth" ||
+      url === "https://gallery.invalid/matte" ||
+      url === "https://gallery.invalid/paper" ||
+      url === "https://gallery.invalid/gloss" ||
+      url === "https://gallery.invalid/matte/components"
+    ) {
+      return html(`${navBar}<main><h1>${new URL(url).pathname}</h1></main>`, "World");
+    }
+    return new Response("not found", { status: 404, headers: { "content-type": "text/html" } });
+  };
+  const discovered = await capturePages({
+    baseUrl: "https://gallery.invalid",
+    paths: ["/", "/systems", "/flat", "/depth"],
+    discoverNavigation: true,
+    mode: "image",
+    lookup,
+    transport: navTransport,
+  });
+  assert.equal(discovered.length, 6, `nav discovery fills 6 unique screens (got ${discovered.map((p) => p.path).join(", ")})`);
+  assert.ok(discovered.every((p) => p.ok), "all 6 discovered screens succeeded");
+  assert.deepEqual(
+    discovered.map((p) => p.path),
+    ["/", "/matte/components", "/depth", "/matte", "/paper", "/gloss"],
+    "canonical nav discovery deduplicates /systems -> /, promotes /matte/components on overflow, and canonicalizes /flat -> /depth",
+  );
+  const depthPage = discovered.find((p) => p.ok && p.path === "/depth");
+  assert.equal(depthPage && depthPage.ok ? depthPage.requestedPath : undefined, "/flat", "canonicalized redirect records original requestedPath");
+  assert.ok(!navFetched.includes("https://gallery.invalid/depth"), "static /depth is skipped after /flat already canonicalized to /depth");
+  assert.ok(!navFetched.includes("https://gallery.invalid/privacy"), "utility /privacy link is never fetched");
+  assert.ok(!navFetched.some((u) => u.includes("external.invalid")), "external nav link is never fetched");
+
+  console.log("capture pages: browser capture: 1440x900 JPEG with page scripts run; nav discovery + redirect deduplication; short deadline; disconnect; login/401/404/private/budget guards; 0 private fetches");
 }
 
 // Reading-your-repo progress: reducers, capture references, the project payload, the analyze response.
@@ -1455,7 +1533,7 @@ async function proveCaptureLimits() {
   assert.equal(captureDeadlineMs("22000"), 45_000, "not a number: the default");
   const captureRouteSrc = readFileSync(path.join(ROOT, "app/api/projects/capture-pages/route.ts"), "utf8");
   assert.match(captureRouteSrc, /deadlineMs: captureDeadlineMs\(body\.deadlineMs\),\s*signal: req\.signal,/, "the route passes the clamped deadline and the request's signal");
-  assert.match(setupSrc, /body: JSON\.stringify\(\{ baseUrl, paths, mode: "image\+design", deadlineMs: CAPTURE_SERVER_DEADLINE_MS \}\)/, "the client asks for a reply before its own wait ends");
+  assert.match(setupSrc, /body: JSON\.stringify\(\{\s*baseUrl,\s*paths,[\s\S]*?mode: "image\+design",\s*deadlineMs: CAPTURE_SERVER_DEADLINE_MS,?\s*\}\)/, "the client asks for a reply before its own wait ends");
   assert.match(setupSrc, /CAPTURE_SERVER_DEADLINE_MS = CAPTURE_WAIT_MS - 3_000/);
   assert.match(setupSrc, /uploadCanvasImage\(blob, null, \{ maxSide: LOCAL_CAPTURE_MAX_SIDE, quality: LOCAL_CAPTURE_QUALITY \}\)/, "local only: captures are downscaled");
   assert.match(setupSrc, /used \+ local\.imageUrl\.length > LOCAL_CAPTURE_BUDGET/, "local only: total data-URL size is capped");
@@ -1709,13 +1787,17 @@ async function proveResync() {
   const none = mergeResync(fx.canvas, { variableStore: fx.next, captured: [] });
   assert.equal(none.items.length, fx.canvas.items.length);
   assert.ok(none.items.every((item, i) => item === fx.canvas.items[i]), "no captures: items untouched");
-  // First captures on a canvas that has none: a row left of everything already there.
+  // First captures on a canvas that has none: use the new import origin when clear of the Moodboard,
+  // and shift cleanly past existing items on collision (never stranding screens far to the left).
   const fresh = { ...fx.canvas, items: [fx.handAdded, fx.artboard] };
   const first = mergeResync(fresh, { variableStore: fx.next, captured: fx.newCaptures });
   const firstRow = first.items.slice(2) as ReferenceItem[];
   assert.equal(firstRow.length, 3);
   assert.ok(firstRow.every((r) => r.y === firstRow[0]!.y), "one row");
-  assert.ok(firstRow.every((r) => r.x + r.width < fx.handAdded.x), "left of every existing item");
+  assert.ok(firstRow.every((r) => r.x >= fx.artboard.x + fx.artboard.width), "shifted past blocking artboard without overlap");
+  const inspirationOnly = { ...fx.canvas, items: [fx.handAdded] };
+  const firstWithInspiration = mergeResync(inspirationOnly, { variableStore: fx.next, captured: fx.newCaptures.slice(0, 1) });
+  assert.equal(firstWithInspiration.items[1]!.x, fx.newCaptures[0]!.x, "uses the new import origin when Moodboard inspiration does not collide");
 
   // 5. In the editor: one PUSH_HISTORY, then the changes; one undo restores items and variables.
   const actions = resyncActions(fx.canvas, merged);
@@ -4100,6 +4182,218 @@ async function proveCaptureReferencePriorityAndResync() {
   console.log("capture reference priority on existing canvases and after re-sync: passed");
 }
 
+async function proveStep2NavigationDiscoveryAndResyncLayout() {
+  // 1. Canonical site-relative path normalization (including GitHub Pages basePath and cross-origin denial).
+  assert.equal(siteRelativePath("https://litt.md", "https://litt.md/"), "/");
+  assert.equal(siteRelativePath("https://litt.md", "https://litt.md/depth/"), "/depth");
+  assert.equal(siteRelativePath("https://litt.md", "https://litt.md/matte/components#buttons"), "/matte/components");
+  assert.equal(siteRelativePath("https://litt.md", "https://litt.md/depth?from=flat"), "/depth");
+  assert.equal(siteRelativePath("https://litt.md", "https://litt.md/depth?page=2", { rejectQueryParams: true }), null);
+  assert.equal(siteRelativePath("https://litt.md", "https://other.example.com/depth"), null);
+  assert.equal(siteRelativePath("https://litt.md", "mailto:hi@litt.md"), null);
+  assert.equal(siteRelativePath("https://u.github.io/repo", "https://u.github.io/repo/"), "/");
+  assert.equal(siteRelativePath("https://u.github.io/repo", "https://u.github.io/repo/about/"), "/about");
+  assert.equal(siteRelativePath("https://u.github.io/repo", "https://u.github.io/other-repo/about"), null);
+
+  // 2. Prioritized static candidate ranking puts "/" and core screens ahead of legal/auth/deep routes.
+  const r = (p: string) => ({ path: p, filePath: `app${p === "/" ? "" : p}/page.tsx`, kind: "page" as const });
+  const ranked = prioritizeCapturablePaths([
+    r("/privacy"),
+    r("/terms"),
+    r("/blog/2026/launch/deep-post"),
+    r("/login"),
+    r("/pricing"),
+    r("/"),
+    r("/components"),
+    r("/about"),
+    r("/dashboard"),
+  ]);
+  assert.equal(ranked[0], "/", "homepage always ranks first");
+  assert.ok(ranked.includes("/components") && ranked.includes("/pricing") && ranked.includes("/dashboard"), "core screens outrank legal/auth");
+  assert.ok(!ranked.includes("/privacy") && !ranked.includes("/terms") && !ranked.includes("/login"), "utility routes pushed past top 6");
+
+  const split = splitCaptureCandidates(Array.from({ length: 30 }, (_, i) => r(i === 15 ? "/" : `/page-${i}`)));
+  assert.equal(split.paths[0], "/");
+  assert.equal(split.paths.length, 6);
+  assert.equal(split.fallbackPaths.length, MAX_FALLBACK_CAPTURE_PATHS);
+
+  const manyRoutes = [r("/"), ...Array.from({ length: 66 }, (_, i) => r(`/page-${i}`)), r("/dashboard")];
+  assert.deepEqual(splitCaptureCandidates(manyRoutes).paths.slice(0, 2), ["/", "/dashboard"],
+    "rank high-value routes even when they occur past the first 64 candidates");
+
+  // 3. Navigation link merging follows primary <nav> order, skips active/utility/external/captured, and handles overflow.
+  const mergedQueue = mergeDiscoveredNavigationPaths({
+    baseUrl: "https://litt.md",
+    navLinks: [
+      { href: "https://litt.md/", tier: "nav", label: "Home", order: 0, isActive: true },
+      { href: "https://litt.md/depth", tier: "nav", label: "Depth", order: 1 },
+      { href: "https://litt.md/matte", tier: "nav", label: "Matte", order: 2 },
+      { href: "https://litt.md/matte/components", tier: "nav", label: "Components", order: 3 },
+      { href: "https://litt.md/privacy", tier: "nav", label: "Privacy", order: 4 },
+      { href: "https://external.example/docs", tier: "nav", label: "External", order: 5 },
+      { href: "https://litt.md/paper", tier: "main", label: "Paper", order: 6 },
+      { href: "https://litt.md/blog/2026/a-very-long-release-announcement-post-slug-here", tier: "main", label: "Post", order: 7 },
+      { href: "https://litt.md/terms", tier: "footer", label: "Terms", order: 8 },
+    ],
+    staticPaths: ["/", "/systems", "/gloss"],
+    visitedPaths: new Set(["/"]),
+    capturedFinalPaths: new Set(["/"]),
+    maxAdditional: 5,
+  });
+  assert.deepEqual(
+    mergedQueue,
+    ["/depth", "/matte", "/matte/components", "/paper", "/systems", "/gloss"],
+    "primary nav comes first, then representative main links, then static fallbacks; utility/external/long-blog skipped",
+  );
+
+  // Overflow primary nav (> remaining slots) preserves overview/components links ahead of secondary marketing links.
+  const overflowQueue = mergeDiscoveredNavigationPaths({
+    baseUrl: "https://acme.app",
+    navLinks: [
+      { href: "https://acme.app/blog", tier: "nav", label: "Blog", order: 0 },
+      { href: "https://acme.app/careers", tier: "nav", label: "Careers", order: 1 },
+      { href: "https://acme.app/contact", tier: "nav", label: "Contact", order: 2 },
+      { href: "https://acme.app/matte", tier: "nav", label: "Matte", order: 3 },
+      { href: "https://acme.app/depth", tier: "nav", label: "Depth", order: 4 },
+      { href: "https://acme.app/components", tier: "nav", label: "Components", order: 5 },
+      { href: "https://acme.app/overview", tier: "nav", label: "Overview", order: 6 },
+    ],
+    staticPaths: ["/"],
+    visitedPaths: new Set(["/"]),
+    capturedFinalPaths: new Set(["/"]),
+    maxAdditional: 5,
+  });
+  assert.deepEqual(
+    overflowQueue.slice(0, 4),
+    ["/components", "/overview", "/matte", "/depth"],
+    "overflow nav promotes high-signal overview/components and product pages ahead of blog/careers/contact",
+  );
+
+  // 4. applyCapture reflects newly discovered SPA routes and canonical redirected paths cleanly.
+  const spaState = applyPreviewUrl(
+    applyAnalysis(initialSetupState(), { ...fixtureAnalysis, routes: [r("/")] }),
+    "https://litt.md",
+  );
+  const spaCaptured = applyCapture(
+    spaState,
+    [
+      { path: "/", ok: true, jpegBase64: "AAA", width: 1440, height: 900 },
+      { path: "/depth", requestedPath: "/flat", ok: true, jpegBase64: "BBB", width: 1440, height: 900 },
+      { path: "/matte/components", ok: true, jpegBase64: "CCC", width: 1440, height: 900 },
+    ],
+    spaState.pages.length,
+  );
+  assert.equal(spaCaptured.steps.capture.count, "3 of 3");
+  assert.deepEqual(
+    spaCaptured.pages.map((p) => [p.path, p.status]),
+    [["/", "captured"], ["/depth", "captured"], ["/matte/components", "captured"]],
+    "applyCapture appends discovered screens and updates total count",
+  );
+
+  // 5. Route validation rejects malformed discoverNavigation or invalid/oversized fallbackPaths.
+  const PUBLIC_BASE = "https://93.184.216.34";
+  const post = (body: unknown) =>
+    capturePagesPOST(
+      new NextRequest("http://localhost/api/projects/capture-pages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  assert.equal((await post({ baseUrl: PUBLIC_BASE, paths: ["/"], discoverNavigation: "yes" })).status, 400);
+  assert.equal(
+    (await post({ baseUrl: PUBLIC_BASE, paths: ["/"], fallbackPaths: Array.from({ length: MAX_FALLBACK_CAPTURE_PATHS + 1 }, (_, i) => `/p${i}`) })).status,
+    400,
+  );
+  assert.equal((await post({ baseUrl: PUBLIC_BASE, paths: ["/"], fallbackPaths: ["//evil.com"] })).status, 400);
+
+  // 6. Step 2 Re-sync layout fixes: partial legacy thumbnail upgrade (5 of 6) & Moodboard inspiration origin.
+  const sixRefs = buildCaptureReferences(
+    ["/", "/depth", "/matte", "/paper", "/gloss", "/matte/components"].map((p, idx) => ({
+      path: p,
+      imageUrl: `https://cdn.convex.cloud/screen-${idx}.jpg`,
+      storageId: `st_${idx}`,
+      contentHash: `hash${idx}hash${idx}hash${idx}`,
+      width: 1440,
+      height: 900,
+    })),
+    "https://litt.md",
+  );
+  const legacySix = sixRefs.map((ref, idx) => ({
+    ...ref,
+    x: 100 + idx * 200,
+    y: 146,
+    width: 180,
+    height: 120,
+    contentHash: `old${idx}old${idx}old${idx}`,
+  }));
+  const partialUpgrade = mergeResync(
+    { ...createEmptyCanvas(), items: legacySix },
+    { variableStore: fixtureAnalysis.variableStore, captured: sixRefs.slice(0, 5) },
+  );
+  assert.equal(partialUpgrade.items.length, 6);
+  assert.deepEqual(
+    partialUpgrade.items.map((item) => item.width),
+    Array(6).fill(1440),
+    "5 of 6 refreshed pages upgrades the untouched legacy row to 1440px screens without leaving 180px thumbnails",
+  );
+  // Zero overlapping bounding boxes in the upgraded 3x2 grid.
+  for (let i = 0; i < partialUpgrade.items.length; i++) {
+    for (let j = i + 1; j < partialUpgrade.items.length; j++) {
+      const a = partialUpgrade.items[i]!;
+      const b = partialUpgrade.items[j]!;
+      const overlaps = a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+      assert.equal(overlaps, false, `upgraded screens ${a.id} and ${b.id} must not overlap`);
+    }
+  }
+  // 0 of 6 refreshed keeps the legacy canvas completely untouched.
+  const zeroUpgrade = mergeResync(
+    { ...createEmptyCanvas(), items: legacySix },
+    { variableStore: fixtureAnalysis.variableStore, captured: [] },
+  );
+  assert.deepEqual(zeroUpgrade.items.map((item) => item.width), Array(6).fill(180), "0 refreshed pages leaves legacy row untouched");
+
+  // First screen on a canvas with Moodboard inspiration lands at the new import origin (x = 852).
+  const moodInspiration: ReferenceItem = {
+    ...legacySix[0]!,
+    id: "inspiration-1",
+    referenceKind: "inspiration",
+  };
+  const withInsp = mergeResync(
+    { ...createEmptyCanvas(), items: [moodInspiration] },
+    { variableStore: fixtureAnalysis.variableStore, captured: sixRefs.slice(0, 1) },
+  );
+  assert.deepEqual(withInsp.items[0], moodInspiration, "existing inspiration is untouched");
+  assert.equal(withInsp.items[1]!.x, sixRefs[0]!.x, "first screen uses the new import origin right of the Moodboard");
+
+  // Default image+design capture can yield a mix of screenshots with and without editable copies.
+  const mixed = buildCaptureArtboards([{
+    path: "/", ok: true, jpegBase64: "AAAA", width: 1440, height: 900, losses: 0,
+    tree: { id: "root", type: "frame", name: "Page", style: { width: 1440, height: 900 }, children: [] },
+  }], sixRefs);
+  const paired = mergeResync(
+    { ...createEmptyCanvas(), items: [moodInspiration] },
+    { variableStore: fixtureAnalysis.variableStore, captured: mixed.references, artboards: mixed.artboards },
+  );
+  assert.deepEqual(paired.items[0], moodInspiration);
+  assert.deepEqual(
+    paired.items.filter(isCaptureReference).map(({ x, y }) => [x, y]),
+    sixRefs.map(({ x, y }) => [x, y]),
+    "the first screens keep their grid clear of the Moodboard even with an editable copy",
+  );
+  const copies = paired.items.filter(isCaptureArtboard);
+  assert.equal(copies.length, 1);
+  assert.ok(copies[0]!.x > Math.max(...sixRefs.map((ref) => ref.x + ref.width)));
+
+  const designOnly = mergeResync(
+    { ...createEmptyCanvas(), items: [moodInspiration] },
+    { variableStore: fixtureAnalysis.variableStore, captured: [], artboards: mixed.artboards },
+  );
+  assert.ok(designOnly.items[1]!.x >= sixRefs[0]!.x, "an editable copy also clears the Moodboard if upload fails");
+
+  console.log("step 2 nav discovery, redirect deduplication and re-sync layout fixes: passed");
+}
+
 proveDeployedSite()
   .then(proveCapturePages)
   .then(proveSetupProgress)
@@ -4116,6 +4410,7 @@ proveDeployedSite()
   .then(proveRepoTokenParserHardening)
   .then(proveResyncEdgeCasePolish)
   .then(proveCaptureReferencePriorityAndResync)
+  .then(proveStep2NavigationDiscoveryAndResyncLayout)
   .then(
   () => console.log("onboarding proof: all checks passed"),
   (error) => {

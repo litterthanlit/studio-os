@@ -195,7 +195,15 @@ export function resolveResyncErrorActions(
  * Null when capture is skipped: disabled or busy (503), rate limited (429), any other failure, or
  * no answer by the backstop. Never throws.
  */
-export async function requestCapture(baseUrl: string, paths: string[], signal: AbortSignal): Promise<CapturedPage[] | null> {
+export async function requestCapture(
+  baseUrl: string,
+  paths: string[],
+  signal: AbortSignal,
+  opts?: {
+    fallbackPaths?: string[];
+    discoverNavigation?: boolean;
+  },
+): Promise<CapturedPage[] | null> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   const timer = window.setTimeout(stop, CAPTURE_WAIT_MS);
@@ -204,7 +212,14 @@ export async function requestCapture(baseUrl: string, paths: string[], signal: A
     const res = await fetch("/api/projects/capture-pages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl, paths, mode: "image+design", deadlineMs: CAPTURE_SERVER_DEADLINE_MS }),
+      body: JSON.stringify({
+        baseUrl,
+        paths,
+        ...(opts?.fallbackPaths?.length ? { fallbackPaths: opts.fallbackPaths } : {}),
+        ...(opts?.discoverNavigation ? { discoverNavigation: true } : {}),
+        mode: "image+design",
+        deadlineMs: CAPTURE_SERVER_DEADLINE_MS,
+      }),
       signal: controller.signal,
     });
     if (!res.ok) return null;

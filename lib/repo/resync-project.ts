@@ -19,7 +19,7 @@ import {
 } from "@/lib/canvas/unified-canvas-state";
 import { getProjectById, saveProject, upsertProjectState } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
-import { captureBasePath, capturablePaths } from "@/lib/repo/capture-paths";
+import { captureBasePath, splitCaptureCandidates } from "@/lib/repo/capture-paths";
 import { saveRepoBootstrap } from "@/lib/repo/create-project-from-analysis";
 import { mergeIntoRemoteCanvas } from "@/lib/repo/remote-canvas";
 import { findInstalledRepo, repoInputError } from "@/lib/repo/repo-picker";
@@ -34,6 +34,11 @@ import {
   normalizeCaptureRoute,
   PAIR_GAP,
   PAIR_STRIDE_GAP,
+  SCREEN_GAP,
+  SCREEN_HEIGHT,
+  SCREEN_WIDTH,
+  SCREEN_X,
+  SCREEN_Y,
   utf8ByteLength,
 } from "@/lib/repo/setup-steps";
 import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
@@ -213,12 +218,10 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
       return id;
     };
 
-    if (hasPairedFresh) {
-      // Place each new (screenshot, artboard) pair directly next to each other, past existing items.
-      const defaultRef = freshRefEntries[0]?.[1];
-      const defaultAb = [...freshAbByPath.values()][0];
-      let x = items.length > 0 ? Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER : (defaultRef?.x ?? defaultAb?.x ?? 100);
-      const y = defaultRef?.y ?? defaultAb?.y ?? 146;
+    if (hasPairedFresh && items.some(isCaptureReference)) {
+      // Append pairs side by side only when extending an existing set of screens.
+      let x = Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER;
+      const y = freshRefEntries[0]![1].y;
       const placedArtboards = new Set<string>();
 
       for (const [path, ref] of freshRefEntries) {
@@ -254,33 +257,50 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
         }
       }
     } else {
-      // No paired artboards: preserve exact screenshot-row layout left of artboards (or right on collision).
+      // Append unpaired screens to an existing row. For the first batch, keep the import grid
+      // clear of the Moodboard and place any editable copies to its right.
       const fresh = freshRefEntries.map(([, ref]) => ref);
       if (fresh.length > 0) {
         const row = items.filter(isCaptureReference);
-        let x = fresh[0]!.x;
-        let y = fresh[0]!.y;
-        const width = fresh.reduce((sum, ref) => sum + ref.width, 0) + ROW_GAP * (fresh.length - 1);
-        const height = Math.max(...fresh.map((ref) => ref.height));
-        const others = items.filter((item) => !isCaptureReference(item));
         if (row.length > 0) {
+          const width = fresh.reduce((sum, ref) => sum + ref.width, 0) + ROW_GAP * (fresh.length - 1);
+          const height = Math.max(...fresh.map((ref) => ref.height));
+          const others = items.filter((item) => !isCaptureReference(item));
           const last = row.reduce((a, b) => (b.x + b.width > a.x + a.width ? b : a));
-          x = last.x + last.width + ROW_GAP;
-          y = last.y;
+          let x = last.x + last.width + ROW_GAP;
+          const y = last.y;
           const hits = (item: CanvasItem) =>
             item.x < x + width && item.x + item.width > x && item.y < y + height && item.y + item.height > y;
           if (others.some(hits)) x = Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER;
-        } else if (items.length > 0) {
-          x = Math.min(...items.map((item) => item.x)) - ROW_BUFFER - width;
-        }
-        for (const ref of fresh) {
-          items.push({ ...ref, id: allocId(ref.id), x, y, zIndex: ++zIndex });
-          x += ref.width + ROW_GAP;
+          for (const ref of fresh) {
+            items.push({ ...ref, id: allocId(ref.id), x, y, zIndex: ++zIndex });
+            x += ref.width + ROW_GAP;
+          }
+        } else {
+          const overlapsExisting = fresh.some((ref) =>
+            items.some(
+              (item) =>
+                item.x < ref.x + ref.width &&
+                item.x + item.width > ref.x &&
+                item.y < ref.y + ref.height &&
+                item.y + item.height > ref.y,
+            ),
+          );
+          const dx =
+            items.length > 0 && overlapsExisting
+              ? Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER - Math.min(...fresh.map((ref) => ref.x))
+              : 0;
+          for (const ref of fresh) {
+            items.push({ ...ref, id: allocId(ref.id), x: ref.x + dx, y: ref.y, zIndex: ++zIndex });
+          }
         }
       }
       if (freshAbByPath.size > 0) {
         const remaining = [...freshAbByPath.values()];
-        let x = items.length > 0 ? Math.max(...items.map((item) => item.x + item.width)) + ROW_BUFFER : remaining[0]!.x;
+        // Even if all screenshot uploads failed, reserve the full Moodboard width.
+        let x = items.length > 0
+          ? Math.max(SCREEN_X, ...items.map((item) => item.x + item.width + ROW_BUFFER))
+          : remaining[0]!.x;
         const y = remaining[0]!.y;
         for (const ab of remaining) {
           const candidateAb: ArtboardItem = { ...ab, id: allocId(ab.id), x, y, zIndex: ++zIndex };
@@ -293,9 +313,12 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
     }
   }
 
-  // An empty project or a pristine legacy import should look identical to a new
-  // import. If any page is missing, keep the old layout to avoid collisions.
-  if (!canvas.items.length || hasOriginalCaptureLayout(canvas)) {
+  // An empty project or a pristine legacy import should look identical to a new import.
+  // Even when a Re-sync only refreshes part of a pristine legacy row (e.g. 5 of 6 pages),
+  // upgrade the untouched row into the full-size screen grid instead of leaving refreshed
+  // screens stuck at 180 px.
+  const pristineLegacy = hasOriginalCaptureLayout(canvas);
+  if (!canvas.items.length || pristineLegacy) {
     const targets = items.map((item) => isCaptureReference(item)
       ? capturedByPath.get(capturePath(item, input.basePath) ?? "")
       : isCaptureArtboard(item) ? artboardsByPath.get(captureArtboardRoute(item)) : undefined);
@@ -303,6 +326,37 @@ export function mergeResync(canvas: UnifiedCanvasState, input: ResyncInput): Uni
       const arranged = items.map((item, index) => {
         const { x, y, width, height } = targets[index]!;
         return { ...item, x, y, width, height: item.kind === "reference" ? height : item.height };
+      });
+      return { ...canvas, items: arranged, variables: nextVariables };
+    }
+    const hadCaptureUpdate =
+      replaced.size > 0 ||
+      replacedArtboards.size > 0 ||
+      freshRefEntries.length > 0 ||
+      freshAbByPath.size > 0;
+    if (pristineLegacy && hadCaptureUpdate) {
+      const captureRefs = items.filter(isCaptureReference);
+      const columns = captureRefs.length === 4 ? 2 : 3;
+      const refLayout = new Map<string, { x: number; y: number; width: number; height: number }>();
+      let maxRefRight = SCREEN_X;
+      captureRefs.forEach((ref, index) => {
+        const rx = SCREEN_X + (index % columns) * (SCREEN_WIDTH + SCREEN_GAP);
+        const ry = SCREEN_Y + Math.floor(index / columns) * (SCREEN_HEIGHT + SCREEN_GAP);
+        refLayout.set(ref.id, { x: rx, y: ry, width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
+        maxRefRight = Math.max(maxRefRight, rx + SCREEN_WIDTH);
+      });
+      let abX = captureRefs.length > 0 ? maxRefRight + SCREEN_WIDTH : SCREEN_X;
+      const arranged = items.map((item) => {
+        if (isCaptureReference(item)) {
+          const rect = refLayout.get(item.id)!;
+          return { ...item, ...rect };
+        }
+        if (isCaptureArtboard(item)) {
+          const next = { ...item, x: abX, y: SCREEN_Y };
+          abX += item.width + PAIR_STRIDE_GAP;
+          return next;
+        }
+        return item;
       });
       return { ...canvas, items: arranged, variables: nextVariables };
     }
@@ -582,8 +636,12 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
         : [];
     let captured: CapturedPage[] = [];
     if (result.previewUrl) {
-      const paths = capturablePaths(analysis.routes);
-      captured = (await requestCapture(result.previewUrl, paths.length ? paths : ["/"], signal)) ?? [];
+      const { paths, fallbackPaths } = splitCaptureCandidates(analysis.routes);
+      captured =
+        (await requestCapture(result.previewUrl, paths.length ? paths : ["/"], signal, {
+          fallbackPaths,
+          discoverNavigation: true,
+        })) ?? [];
       if (signal.aborted) return "aborted";
     }
     const { references, artboards } =

@@ -4,7 +4,12 @@
 // non-success statuses, SSRF guards, and fatal-error short-circuiting).
 
 import assert from "node:assert/strict";
-import { fetchRepoPreviewUrl, pickPreviewUrl } from "../lib/repo/preview-url";
+import type { PublicTransport } from "../lib/render/public-fetch";
+import {
+  fetchRepoPreviewUrl,
+  pickPreviewUrl,
+  resolveAccessiblePreviewUrl,
+} from "../lib/repo/preview-url";
 
 const publicDns = async () => ["93.184.216.34"];
 
@@ -1598,7 +1603,163 @@ async function main() {
     );
   }
 
-  console.log("preview-url proof: 18/18 checks passed");
+  // 19. Login-walled deployment URLs (e.g. Vercel SSO) fall back to verified public repo homepage.
+  {
+    const probed: string[] = [];
+    const transport: PublicTransport = async (url) => {
+      probed.push(url);
+      if (url === "https://litt-7gwlz2wlr-nicks-projects.vercel.app") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://vercel.com/sso-api?url=https%3A%2F%2Flitt-7gwlz2wlr-nicks-projects.vercel.app%2F" },
+        });
+      }
+      if (url === "https://littmd.vercel.app") {
+        return new Response("<!doctype html><title>Matter UI Gallery</title><main>Hello</main>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      if (url === "https://locked-401.vercel.app") {
+        return new Response("<!doctype html><title>Authentication Required</title>", {
+          status: 401,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      if (url === "https://wavr-ax3sgg3eg.vercel.app") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://vercel.com/sso-api?url=https%3A%2F%2Fwavr-ax3sgg3eg.vercel.app%2F" },
+        });
+      }
+      if (url === "https://wavr-roan.vercel.app") {
+        return new Response("DEPLOYMENT_NOT_FOUND", { status: 404 });
+      }
+      if (url === "https://public-deploy.example.com") {
+        return new Response("<!doctype html><title>Public App</title>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      if (url === "https://admin.acme.com") {
+        return new Response("<!doctype html><title>Admin</title>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    // 19a. Vercel SSO redirect falls back to public homepage (litt.md case)
+    assert.equal(
+      await resolveAccessiblePreviewUrl({
+        primaryUrl: "https://litt-7gwlz2wlr-nicks-projects.vercel.app",
+        fallbackHomepage: "https://littmd.vercel.app",
+        lookup: publicDns,
+        transport,
+      }),
+      "https://littmd.vercel.app",
+      "Vercel SSO-protected deployment URL falls back to public homepage",
+    );
+
+    // 19b. 401 deployment falls back to public homepage
+    assert.equal(
+      await resolveAccessiblePreviewUrl({
+        primaryUrl: "https://locked-401.vercel.app",
+        fallbackHomepage: "https://littmd.vercel.app",
+        lookup: publicDns,
+        transport,
+      }),
+      "https://littmd.vercel.app",
+      "401 deployment URL falls back to public homepage",
+    );
+
+    // 19c. Dead 404 homepage (wavr case) does not replace primary deployment URL
+    assert.equal(
+      await resolveAccessiblePreviewUrl({
+        primaryUrl: "https://wavr-ax3sgg3eg.vercel.app",
+        fallbackHomepage: "https://wavr-roan.vercel.app",
+        lookup: publicDns,
+        transport,
+      }),
+      "https://wavr-ax3sgg3eg.vercel.app",
+      "dead 404 homepage is rejected and original deployment URL is preserved",
+    );
+
+    // 19d. Already-public deployment stays primary without probing homepage
+    probed.length = 0;
+    assert.equal(
+      await resolveAccessiblePreviewUrl({
+        primaryUrl: "https://public-deploy.example.com",
+        fallbackHomepage: "https://littmd.vercel.app",
+        lookup: publicDns,
+        transport,
+      }),
+      "https://public-deploy.example.com",
+      "public deployment stays preferred over homepage",
+    );
+    assert.deepEqual(probed, ["https://public-deploy.example.com"], "public deployment does not probe fallback homepage");
+
+    // 19e. Same URL, GitHub/npm homepage, and non-public/SSRF homepage skip probing cleanly
+    probed.length = 0;
+    assert.equal(
+      await resolveAccessiblePreviewUrl({
+        primaryUrl: "https://littmd.vercel.app/",
+        fallbackHomepage: "https://littmd.vercel.app",
+        lookup: publicDns,
+        transport,
+      }),
+      "https://littmd.vercel.app/",
+    );
+    assert.equal(
+      await resolveAccessiblePreviewUrl({
+        primaryUrl: "https://locked-401.vercel.app",
+        fallbackHomepage: "https://github.com/litterthanlit/litt.md",
+        lookup: publicDns,
+        transport,
+      }),
+      "https://locked-401.vercel.app",
+    );
+    assert.equal(
+      await resolveAccessiblePreviewUrl({
+        primaryUrl: "https://locked-401.vercel.app",
+        fallbackHomepage: "https://127.0.0.1",
+        lookup: async () => ["127.0.0.1"],
+        transport,
+      }),
+      "https://locked-401.vercel.app",
+    );
+    assert.deepEqual(probed, [], "ineligible or SSRF fallback homepages make zero network probes");
+
+    // 19f. Monorepo subfolder only falls back to a homepage explicitly matching that subfolder
+    const monoScope = { rootPath: "apps/admin", appRoots: ["apps/admin", "apps/docs"] };
+    probed.length = 0;
+    assert.equal(
+      await resolveAccessiblePreviewUrl({
+        primaryUrl: "https://locked-401.vercel.app",
+        fallbackHomepage: "https://littmd.vercel.app",
+        scope: monoScope,
+        lookup: publicDns,
+        transport,
+      }),
+      "https://locked-401.vercel.app",
+      "monorepo subfolder refuses neutral/unmatched root homepage fallback",
+    );
+    assert.deepEqual(probed, [], "rejected monorepo homepage makes zero probes");
+    assert.equal(
+      await resolveAccessiblePreviewUrl({
+        primaryUrl: "https://locked-401.vercel.app",
+        fallbackHomepage: "https://admin.acme.com",
+        scope: monoScope,
+        lookup: publicDns,
+        transport,
+      }),
+      "https://admin.acme.com",
+      "monorepo subfolder allows target-matching homepage fallback",
+    );
+  }
+
+  console.log("preview-url proof: 19/19 checks passed");
 }
 
 main().catch((err) => {

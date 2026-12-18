@@ -202,9 +202,23 @@ async function captureFrame(page: Page, holdMs?: number): Promise<Buffer> {
     }
     return Buffer.from(await page.screenshot({ type: "png" }));
   } finally {
-    await client.send("Animation.setPlaybackRate", { playbackRate: 1 });
-    await client.detach();
-    if (pressed) await page.mouse.up();
+    try {
+      await client.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    } catch {
+      // Ignore CDP teardown errors so the original capture failure is preserved.
+    }
+    try {
+      await client.detach();
+    } catch {
+      // Ignore detach errors.
+    }
+    if (pressed) {
+      try {
+        await page.mouse.up();
+      } catch {
+        // Ignore mouse release errors if page already closed.
+      }
+    }
   }
 }
 

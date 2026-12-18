@@ -447,6 +447,19 @@ export async function POST(req: NextRequest) {
       } else {
         fullCandidateValues = (decision.workingValues ?? {}) as Record<string, BindingScalarValue>;
         frozenScope = decision.workingScope as EditScopeKind;
+        if (
+          decision.workingCallSiteMatcher &&
+          callSiteMatcher &&
+          callSiteMatcher !== decision.workingCallSiteMatcher
+        ) {
+          return NextResponse.json(
+            {
+              error:
+                "TARGET_INSTANCE_UNSAVED: Selected target instance differs from the saved revision. Save the target instance before preparing approval.",
+            },
+            { status: 409 },
+          );
+        }
         resolvedCallSiteMatcher = callSiteMatcher || decision.workingCallSiteMatcher;
       }
 

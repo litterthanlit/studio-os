@@ -65,7 +65,8 @@ export function readVerificationIntent(input: VerificationIntentInput, recipe: R
       impact?.targetFile === file &&
       impact.targetSymbol === exportName &&
       inventory.componentId === `${input.repoKey}:${input.packageRoot}:${input.modulePath}#${exportName}` &&
-      inventory.exampleId === `gallery:${file}#${exportName}` &&
+      /^(?:gallery|storybook|example|usage):/.test(inventory.exampleId) &&
+      inventory.exampleId.endsWith(`:${file}#${exportName}`) &&
       inventory.commitSha === input.baseSha &&
       /^[a-f0-9]{40}$/.test(input.baseSha),
     "VERIFICATION_SOURCE_MISMATCH",

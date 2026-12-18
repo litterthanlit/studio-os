@@ -9,7 +9,14 @@ import { RepositoryFixtureSchema } from "@/tests/live-component-verifier/contrac
 import { sha256Hex, stableSerialize } from "@/tests/live-component-verifier/contract/decision";
 
 const dir = ".studio-verify";
-const safePath = /^(?:[\w-]+\/)*[\w.-]+$/;
+
+function isSafeRepoPath(p: string): boolean {
+  if (!p || p.startsWith("/") || p.includes("\\") || p.includes("\0")) return false;
+  const segments = p.split("/");
+  return segments.every(
+    (seg) => seg.length > 0 && seg !== "." && seg !== ".." && /^[a-zA-Z0-9._()[\]@+-]+$/.test(seg),
+  );
+}
 
 function importsComponent(file: ts.SourceFile, modulePath: string, name: string, root?: string) {
   return file.statements.some((node) => {
@@ -17,8 +24,10 @@ function importsComponent(file: ts.SourceFile, modulePath: string, name: string,
     const spec = node.moduleSpecifier.text;
     const resolved = spec.startsWith(".")
       ? [path.posix.join(path.posix.dirname(file.fileName), spec)]
-      : root && spec.startsWith("@/")
-        ? [path.posix.join(root, spec.slice(2)), path.posix.join(root, "src", spec.slice(2))]
+      : spec.startsWith("@/")
+        ? root && root !== "."
+          ? [path.posix.join(root, spec.slice(2)), path.posix.join(root, "src", spec.slice(2))]
+          : [spec.slice(2), path.posix.join("src", spec.slice(2))]
         : [];
     if (!resolved.includes(modulePath) && !resolved.includes(modulePath.replace(/\.[tj]sx$/, "")))
       return false;
@@ -38,9 +47,9 @@ export function pinnedExampleImports(source: string, example: string, input: Fix
   return importsComponent(file, input.modulePath!, input.exportName!, input.packageRoot);
 }
 
-function staticMount(source: string, example: string, modulePath: string, name: string) {
+function staticMount(source: string, example: string, modulePath: string, name: string, root?: string) {
   const file = ts.createSourceFile(example, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  if (!importsComponent(file, modulePath, name)) return;
+  if (!importsComponent(file, modulePath, name, root)) return;
   const exports = file.statements
     .filter(ts.isFunctionDeclaration)
     .filter(
@@ -54,16 +63,16 @@ function staticMount(source: string, example: string, modulePath: string, name: 
   if (exports.length !== 1 || !fn?.body || !fn.name) return;
   const returns = fn.body.statements.filter(ts.isReturnStatement);
   if (returns.length !== 1 || !returns[0]?.expression) return;
-  let root: ts.Expression = returns[0].expression;
-  while (ts.isParenthesizedExpression(root)) root = root.expression;
+  let rootNode: ts.Expression = returns[0].expression;
+  while (ts.isParenthesizedExpression(rootNode)) rootNode = rootNode.expression;
   // Walk past static wrappers (including a provider), then require a single row
   // of literal, non-conditional instances with no spread props or list expansion.
   const labels: string[] = [];
-  while (ts.isJsxElement(root) || ts.isJsxFragment(root)) {
-    const children: ts.JsxChild[] = root.children.filter((c) => !ts.isJsxText(c) || !!c.text.trim());
+  while (ts.isJsxElement(rootNode) || ts.isJsxFragment(rootNode)) {
+    const children: ts.JsxChild[] = rootNode.children.filter((c) => !ts.isJsxText(c) || !!c.text.trim());
     if (!children.length || children.length > 32 || !children.every(ts.isJsxElement)) return;
     if (children.length === 1 && children[0]!.openingElement.tagName.getText(file) !== name) {
-      root = children[0]!;
+      rootNode = children[0]!;
       continue;
     }
     for (const child of children) {
@@ -99,13 +108,26 @@ import ${symbol} from ${JSON.stringify("./" + examplePath)};
 createRoot(document.getElementById("root")).render(<Example />);`;
   return `const fs = require("node:fs");
 const path = require("node:path");
-const roots = [process.cwd(), fs.realpathSync("node_modules")];
+const cwdReal = fs.realpathSync(process.cwd());
+const roots = [cwdReal, fs.realpathSync("node_modules")];
+const exts = ["", ".tsx", ".ts", ".jsx", ".js", "/index.tsx", "/index.ts", "/index.jsx", "/index.js"];
 require("esbuild").build({
-  stdin: { contents: ${JSON.stringify(entry)}, loader: "tsx", resolveDir: process.cwd() },
+  stdin: { contents: ${JSON.stringify(entry)}, loader: "tsx", resolveDir: cwdReal },
   bundle: true, jsx: "automatic", platform: "browser", tsconfigRaw: {},
   plugins: [{ name: "local-files", setup(build) {
+    build.onResolve({filter: /^@\\//}, ({path: spec}) => {
+      const sub = spec.slice(2);
+      for (const base of [path.join(cwdReal, "src", sub), path.join(cwdReal, sub)]) {
+        for (const ext of exts) {
+          const cand = base + ext;
+          if (fs.existsSync(cand) && fs.statSync(cand).isFile()) return { path: cand };
+        }
+      }
+      return undefined;
+    });
     build.onLoad({filter: /.*/, namespace: "file"}, ({path: file}) => {
-      if (!roots.some(root => fs.realpathSync(file).startsWith(root + path.sep))) {
+      const real = fs.realpathSync(file);
+      if (!roots.some(root => real.startsWith(root + path.sep))) {
         return { errors: [{text: "Import outside the provisioned package"}] };
       }
     });
@@ -137,7 +159,7 @@ export function generateReactSetup(
     !/^[A-Z]\w*$/.test(exportName) ||
     input.scope !== "this-use" ||
     targetFiles?.length !== 1 ||
-    ![example, modulePath].every((p) => safePath.test(p) && p.startsWith(prefix) && /\.[jt]sx$/.test(p))
+    ![example, modulePath].every((p) => isSafeRepoPath(p) && p.startsWith(prefix) && /\.[jt]sx$/.test(p))
   ) {
     return;
   }
@@ -159,7 +181,7 @@ export function generateReactSetup(
     !new RegExp(`\\s${attr}\\s*=`).test(read(modulePath))
   )
     return;
-  const mount = staticMount(read(example), example, modulePath, exportName);
+  const mount = staticMount(read(example), example, modulePath, exportName, root);
   if (!mount) return;
 
   const ids = mount.labels.map(

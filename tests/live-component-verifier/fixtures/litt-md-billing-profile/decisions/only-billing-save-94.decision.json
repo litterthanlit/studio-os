@@ -1,0 +1,265 @@
+{
+  "schemaVersion": "live-component-decision/v1",
+  "approval": {
+    "approvalId": "apr_litt_billing_save_only_94_v1",
+    "projectId": "proj_litt_md_demo",
+    "directionId": "dir_billing_save_press_94",
+    "approvedBy": "user_owner_nick",
+    "approvedAt": "2026-12-18T00:00:00.000Z"
+  },
+  "repository": {
+    "name": "litterthanlit/litt.md",
+    "url": "https://github.com/litterthanlit/litt.md",
+    "baseRevision": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b"
+  },
+  "sourceIdentity": {
+    "componentName": "Button",
+    "filePath": "gallery/src/forms.css",
+    "exportName": "Button",
+    "instanceId": "billing-save"
+  },
+  "exampleState": {
+    "fixtureId": "litt-md-billing-profile-v1",
+    "route": "/billing-profile.html",
+    "stateDescription": "Billing and Profile forms sharing Button(variant=primary, className='form-submit') via forms.css. Only Billing Save should press to 94%; Profile Save must stay at 97%.",
+    "viewport": {
+      "width": 1160,
+      "height": 425,
+      "dpr": 1
+    },
+    "pauseUnrelatedAnimations": ["spin"]
+  },
+  "scope": {
+    "kind": "instance",
+    "summary": "Only Billing Save should press to 94%. Profile Save must stay at 97%.",
+    "targetControlId": "billingSave",
+    "inScopeControlIds": ["billingSave"],
+    "protectedControlIds": ["cancel", "segmented", "device", "disabled", "loading", "profileSave"],
+    "knownAffectedConsumers": [
+      {
+        "id": "consumer-billing-save",
+        "label": "Billing Save",
+        "filePath": "gallery/src/billing-profile-fixture.tsx#billing",
+        "role": "in-scope",
+        "controlId": "billingSave",
+        "reason": "Approved primary submit button in .billing form."
+      },
+      {
+        "id": "consumer-profile-save",
+        "label": "Profile Save",
+        "filePath": "gallery/src/billing-profile-fixture.tsx#profile",
+        "role": "protected",
+        "controlId": "profileSave",
+        "reason": "Shares Button + .form-submit in .profile form; must keep 0.97 scale."
+      },
+      {
+        "id": "consumer-billing-cancel",
+        "label": "Billing Cancel",
+        "filePath": "gallery/src/billing-profile-fixture.tsx#billing",
+        "role": "protected",
+        "controlId": "cancel",
+        "reason": "Sibling Matte Button in Billing form; must keep 0.97 scale."
+      },
+      {
+        "id": "consumer-billing-segmented",
+        "label": "Billing Segmented",
+        "filePath": "gallery/src/billing-profile-fixture.tsx#billing",
+        "role": "protected",
+        "controlId": "segmented",
+        "reason": "Shares Matte --press-scale token; must keep 0.97 scale."
+      },
+      {
+        "id": "consumer-team-settings-save",
+        "label": "Team Settings Save (unmounted route)",
+        "filePath": "gallery/src/forms/team-settings-form.tsx",
+        "role": "protected",
+        "reason": "Another form using .form-submit outside this two-route fixture; flagged explicitly as untested affected coverage."
+      }
+    ]
+  },
+  "rationale": "Scope the 94% press scale strictly to .billing .form-submit so Billing Save feels firmer without affecting Profile Save (same component, label, and class in another form) or other Matte/Device controls.",
+  "visualExpectations": [
+    {
+      "id": "billing-idle",
+      "label": "Billing resting viewport matches approved idle frame",
+      "mode": "idle",
+      "route": "/billing-profile.html"
+    },
+    {
+      "id": "billing-held-save",
+      "label": "Billing Save held for 275ms matches approved held frame",
+      "mode": "held-control",
+      "controlId": "billingSave",
+      "route": "/billing-profile.html",
+      "holdMs": 275
+    }
+  ],
+  "behaviorAssertions": [
+    {
+      "id": "billing-save-press-94",
+      "label": "Billing Save presses to 94% scale",
+      "category": "target-effect",
+      "controlId": "billingSave",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 0.94, "tolerance": 0.005 }
+    },
+    {
+      "id": "billing-save-release",
+      "label": "Billing Save returns to resting scale after release",
+      "category": "release",
+      "controlId": "billingSave",
+      "trigger": "pointer-press-release",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "billing-save-click",
+      "label": "Billing Save activates on pointer click",
+      "category": "activation",
+      "controlId": "billingSave",
+      "trigger": "pointer-click",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "billing-save-enter",
+      "label": "Billing Save activates on Enter key",
+      "category": "keyboard",
+      "controlId": "billingSave",
+      "trigger": "keyboard-enter",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "billing-save-space",
+      "label": "Billing Save activates on Space key",
+      "category": "keyboard",
+      "controlId": "billingSave",
+      "trigger": "keyboard-space",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "billing-save-reduced-motion",
+      "label": "Billing Save respects prefers-reduced-motion (scale 1)",
+      "category": "reduced-motion",
+      "controlId": "billingSave",
+      "trigger": "reduced-motion-pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 1, "tolerance": 0.005 }
+    },
+    {
+      "id": "billing-cancel-stays-97",
+      "label": "Billing Cancel keeps 97% press scale",
+      "category": "protected-invariant",
+      "controlId": "cancel",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 0.97, "tolerance": 0.005 }
+    },
+    {
+      "id": "billing-segmented-stays-97",
+      "label": "Billing Segmented keeps 97% press scale",
+      "category": "protected-invariant",
+      "controlId": "segmented",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 0.97, "tolerance": 0.005 }
+    },
+    {
+      "id": "device-no-scale",
+      "label": "Device button has no CSS scale transform",
+      "category": "protected-invariant",
+      "controlId": "device",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "disabled-no-scale",
+      "label": "Disabled button does not scale",
+      "category": "disabled",
+      "controlId": "disabled",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "disabled-no-focus",
+      "label": "Disabled button is not focusable",
+      "category": "disabled",
+      "controlId": "disabled",
+      "trigger": "idle",
+      "measurement": { "kind": "focusable", "expected": false }
+    },
+    {
+      "id": "loading-no-scale",
+      "label": "Loading button does not scale while busy",
+      "category": "loading",
+      "controlId": "loading",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "loading-no-click",
+      "label": "Loading button ignores clicks while busy",
+      "category": "loading",
+      "controlId": "loading",
+      "trigger": "pointer-click",
+      "measurement": { "kind": "activation-count-delta", "expected": 0 }
+    },
+    {
+      "id": "profile-save-stays-97",
+      "label": "Profile Save keeps original 97% press scale",
+      "category": "protected-invariant",
+      "controlId": "profileSave",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 0.97, "tolerance": 0.005 }
+    },
+    {
+      "id": "no-runtime-errors",
+      "label": "Zero unexpected browser console, page, or network errors",
+      "category": "runtime",
+      "trigger": "idle",
+      "measurement": { "kind": "no-runtime-errors" }
+    }
+  ],
+  "protectedConsumers": [
+    {
+      "controlId": "profileSave",
+      "label": "Profile Save",
+      "reason": "Same primary Matte Button with className='form-submit' in #profile form; a broad .form-submit rule silently mutates it.",
+      "expectedSummary": "Retains original 0.97 press scale"
+    },
+    {
+      "controlId": "cancel",
+      "label": "Billing Cancel",
+      "reason": "Sibling Matte Button in Billing form.",
+      "expectedSummary": "Retains original 0.97 press scale"
+    },
+    {
+      "controlId": "segmented",
+      "label": "Billing Segmented",
+      "reason": "Shares Matte --press-scale token.",
+      "expectedSummary": "Retains original 0.97 press scale"
+    },
+    {
+      "controlId": "device",
+      "label": "Device button",
+      "reason": "Separate Device world.",
+      "expectedSummary": "No CSS scale transform (none)"
+    },
+    {
+      "controlId": "disabled",
+      "label": "Billing Disabled",
+      "reason": "Disabled buttons must never scale or focus.",
+      "expectedSummary": "Scale none, non-focusable"
+    },
+    {
+      "controlId": "loading",
+      "label": "Billing Loading",
+      "reason": "Loading buttons must never scale or activate.",
+      "expectedSummary": "Scale none, 0 activations"
+    }
+  ]
+}

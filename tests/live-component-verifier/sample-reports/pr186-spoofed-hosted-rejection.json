@@ -1,0 +1,37 @@
+{
+  "claimedEnvironment": "hosted",
+  "executionTrust": "untrusted-local",
+  "publishGateResult": {
+    "ok": false,
+    "readyToPublish": false,
+    "published": false,
+    "reasons": [
+      {
+        "code": "MISSING_AUTHORITATIVE_EXPECTATIONS",
+        "message": "Authoritative expectations required for trusted hosted check preparation were omitted: expectedVerificationSpecDigest, expectedFixtureDigest, expectedHarnessDigest (pass explicit null if unused), expectedBaselinesDigest, expectedVerifiedInputsDigest, expectedCandidateRevision, expectedOverlayBundleDigest (pass explicit null if unused), expectedJobId, expectedWorkerId, expectedLeaseGeneration, revokedJobIds."
+      },
+      {
+        "code": "UNTRUSTED_HOSTED_CLAIM",
+        "message": "Report cannot be accepted as a trusted hosted cloud result (environment=\"hosted\", executionTrust=\"untrusted-local\", attestation=absent)."
+      }
+    ],
+    "rejectedPayload": {
+      "name": "Studio OS / Live Component Verification",
+      "conclusion": "failure",
+      "title": "REJECTED — untrusted or invalid hosted verification evidence (MISSING_AUTHORITATIVE_EXPECTATIONS, UNTRUSTED_HOSTED_CLAIM)",
+      "summary": "### Studio OS · Hosted Verification Preparation Gate Rejected Evidence\n\n- **[MISSING_AUTHORITATIVE_EXPECTATIONS]** Authoritative expectations required for trusted hosted check preparation were omitted: expectedVerificationSpecDigest, expectedFixtureDigest, expectedHarnessDigest (pass explicit null if unused), expectedBaselinesDigest, expectedVerifiedInputsDigest, expectedCandidateRevision, expectedOverlayBundleDigest (pass explicit null if unused), expectedJobId, expectedWorkerId, expectedLeaseGeneration, revokedJobIds.\n- **[UNTRUSTED_HOSTED_CLAIM]** Report cannot be accepted as a trusted hosted cloud result (environment=\"hosted\", executionTrust=\"untrusted-local\", attestation=absent).",
+      "annotations": [
+        {
+          "level": "failure",
+          "dimension": "runtime",
+          "message": "[MISSING_AUTHORITATIVE_EXPECTATIONS] Authoritative expectations required for trusted hosted check preparation were omitted: expectedVerificationSpecDigest, expectedFixtureDigest, expectedHarnessDigest (pass explicit null if unused), expectedBaselinesDigest, expectedVerifiedInputsDigest, expectedCandidateRevision, expectedOverlayBundleDigest (pass explicit null if unused), expectedJobId, expectedWorkerId, expectedLeaseGeneration, revokedJobIds."
+        },
+        {
+          "level": "failure",
+          "dimension": "runtime",
+          "message": "[UNTRUSTED_HOSTED_CLAIM] Report cannot be accepted as a trusted hosted cloud result (environment=\"hosted\", executionTrust=\"untrusted-local\", attestation=absent)."
+        }
+      ]
+    }
+  }
+}

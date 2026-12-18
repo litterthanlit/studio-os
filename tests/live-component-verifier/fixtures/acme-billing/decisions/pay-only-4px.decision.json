@@ -1,0 +1,198 @@
+{
+  "schemaVersion": "live-component-decision/v1",
+  "approval": {
+    "approvalId": "apr_acme_pay_now_sink_4px_v1",
+    "projectId": "proj_acme_billing",
+    "directionId": "dir_pay_now_press_4px",
+    "approvedBy": "user_billing_lead",
+    "approvedAt": "2026-12-17T23:15:00.000Z"
+  },
+  "repository": {
+    "name": "acme/billing-ui",
+    "baseRevision": "0000000000000000000000000000000000000000"
+  },
+  "sourceIdentity": {
+    "componentName": "PayInvoiceButton",
+    "filePath": "src/styles.css",
+    "instanceId": "btn-pay-now"
+  },
+  "exampleState": {
+    "fixtureId": "acme-billing-actions-v1",
+    "route": "/index.html",
+    "stateDescription": "Acme Invoice #INV-2048 toolbar with Pay invoice, Download PDF, Autopay toggle, Archived disabled, and Syncing loading actions.",
+    "viewport": {
+      "width": 960,
+      "height": 340,
+      "dpr": 1
+    },
+    "pauseUnrelatedAnimations": ["pulse-dot"]
+  },
+  "scope": {
+    "kind": "instance",
+    "summary": "Only the Pay invoice button should sink 4px on press.",
+    "targetControlId": "payNow",
+    "inScopeControlIds": ["payNow"],
+    "protectedControlIds": ["downloadPdf", "autopayToggle", "archivedAction", "syncingAction"]
+  },
+  "rationale": "Give the primary Pay invoice CTA a deeper 4px tactile travel without changing Download PDF, Autopay toggle, reduced-motion safety, or disabled/syncing guards.",
+  "visualExpectations": [
+    {
+      "id": "idle-toolbar",
+      "label": "Resting billing toolbar matches approved idle frame",
+      "mode": "idle"
+    },
+    {
+      "id": "held-pay-now",
+      "label": "Pay invoice held for 180ms matches approved held frame",
+      "mode": "held-control",
+      "controlId": "payNow",
+      "holdMs": 180
+    }
+  ],
+  "behaviorAssertions": [
+    {
+      "id": "pay-now-press-4px",
+      "label": "Pay invoice button sinks 4px on pointer hold",
+      "category": "target-effect",
+      "controlId": "payNow",
+      "trigger": "pointer-hold",
+      "holdMs": 180,
+      "measurement": { "kind": "css-translate-y", "expectedPx": 4, "tolerancePx": 0.5 }
+    },
+    {
+      "id": "pay-now-release-0px",
+      "label": "Pay invoice button returns to 0px after release",
+      "category": "release",
+      "controlId": "payNow",
+      "trigger": "pointer-press-release",
+      "holdMs": 180,
+      "measurement": { "kind": "css-translate-y", "expectedPx": 0, "tolerancePx": 0.5 }
+    },
+    {
+      "id": "pay-now-click-activates",
+      "label": "Pay invoice activates on pointer click",
+      "category": "activation",
+      "controlId": "payNow",
+      "trigger": "pointer-click",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "pay-now-keyboard-enter",
+      "label": "Pay invoice activates on Enter",
+      "category": "keyboard",
+      "controlId": "payNow",
+      "trigger": "keyboard-enter",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "pay-now-keyboard-space",
+      "label": "Pay invoice activates on Space",
+      "category": "keyboard",
+      "controlId": "payNow",
+      "trigger": "keyboard-space",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "pay-now-reduced-motion",
+      "label": "Pay invoice stays at 0px under prefers-reduced-motion",
+      "category": "reduced-motion",
+      "controlId": "payNow",
+      "trigger": "reduced-motion-pointer-hold",
+      "holdMs": 180,
+      "measurement": { "kind": "css-translate-y", "expectedPx": 0, "tolerancePx": 0.5 }
+    },
+    {
+      "id": "download-pdf-stays-2px",
+      "label": "Download PDF sibling keeps 2px press depth",
+      "category": "protected-invariant",
+      "controlId": "downloadPdf",
+      "trigger": "pointer-hold",
+      "holdMs": 180,
+      "measurement": { "kind": "css-translate-y", "expectedPx": 2, "tolerancePx": 0.5 }
+    },
+    {
+      "id": "autopay-stays-2px",
+      "label": "Autopay toggle keeps 2px press depth",
+      "category": "protected-invariant",
+      "controlId": "autopayToggle",
+      "trigger": "pointer-hold",
+      "holdMs": 180,
+      "measurement": { "kind": "css-translate-y", "expectedPx": 2, "tolerancePx": 0.5 }
+    },
+    {
+      "id": "autopay-keyboard-toggles",
+      "label": "Autopay toggle activates on Space key",
+      "category": "keyboard",
+      "controlId": "autopayToggle",
+      "trigger": "keyboard-space",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "archived-disabled-0px",
+      "label": "Archived disabled button does not move on press",
+      "category": "disabled",
+      "controlId": "archivedAction",
+      "trigger": "pointer-hold",
+      "holdMs": 180,
+      "measurement": { "kind": "css-translate-y", "expectedPx": 0, "tolerancePx": 0.5 }
+    },
+    {
+      "id": "archived-disabled-unfocusable",
+      "label": "Archived disabled button is not focusable",
+      "category": "disabled",
+      "controlId": "archivedAction",
+      "trigger": "idle",
+      "measurement": { "kind": "focusable", "expected": false }
+    },
+    {
+      "id": "syncing-loading-0px",
+      "label": "Syncing loading button does not move while busy",
+      "category": "loading",
+      "controlId": "syncingAction",
+      "trigger": "pointer-hold",
+      "holdMs": 180,
+      "measurement": { "kind": "css-translate-y", "expectedPx": 0, "tolerancePx": 0.5 }
+    },
+    {
+      "id": "syncing-loading-ignores-click",
+      "label": "Syncing loading button ignores pointer click",
+      "category": "loading",
+      "controlId": "syncingAction",
+      "trigger": "pointer-click",
+      "measurement": { "kind": "activation-count-delta", "expected": 0 }
+    },
+    {
+      "id": "no-runtime-errors",
+      "label": "Zero unexpected console errors, page errors, or failed requests",
+      "category": "runtime",
+      "trigger": "idle",
+      "measurement": { "kind": "no-runtime-errors" }
+    }
+  ],
+  "protectedConsumers": [
+    {
+      "controlId": "downloadPdf",
+      "label": "Download PDF button",
+      "reason": "Secondary sibling button outside Pay invoice scope.",
+      "expectedSummary": "Retains 2px translateY press depth"
+    },
+    {
+      "controlId": "autopayToggle",
+      "label": "Autopay toggle pill",
+      "reason": "Shares --action-press-offset token; must remain unchanged for Pay-only approval.",
+      "expectedSummary": "Retains 2px translateY press depth"
+    },
+    {
+      "controlId": "archivedAction",
+      "label": "Archived disabled button",
+      "reason": "Disabled controls must never sink or focus.",
+      "expectedSummary": "0px travel, not focusable"
+    },
+    {
+      "controlId": "syncingAction",
+      "label": "Syncing loading button",
+      "reason": "Busy controls must never sink or activate.",
+      "expectedSummary": "0px travel, 0 activations"
+    }
+  ]
+}

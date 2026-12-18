@@ -654,7 +654,7 @@ function PreviewHost() {
         setLiveCssVars((prev) => ({ ...prev, ...cleanVars }));
       }
       if (msg.props && typeof msg.props === "object") {
-        setLiveProps((prev) => ({ ...prev, ...msg.props }));
+        setLiveProps({ ...msg.props });
       }
       if (typeof msg.reducedMotion === "boolean") {
         setReducedMotion(msg.reducedMotion);

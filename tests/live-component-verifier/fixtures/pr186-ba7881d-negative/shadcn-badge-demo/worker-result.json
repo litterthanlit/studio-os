@@ -1,0 +1,15 @@
+{
+  "workerId": "worker-shadcn-badge",
+  "pid": 3375,
+  "startedAt": 1797585989740,
+  "finishedAt": 1797585991223,
+  "ok": true,
+  "state": "candidate_ready",
+  "observedSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+  "driftDetected": false,
+  "patchDiff": "diff --git a/apps/v4/registry/new-york-v4/examples/badge-demo.tsx b/apps/v4/registry/new-york-v4/examples/badge-demo.tsx\nindex 9af75e6..fcd868d 100644\n--- a/apps/v4/registry/new-york-v4/examples/badge-demo.tsx\n+++ b/apps/v4/registry/new-york-v4/examples/badge-demo.tsx\n@@ -9,7 +9,7 @@ export default function BadgeDemo() {\n         <Badge>Badge</Badge>\n         <Badge variant=\"secondary\">Secondary</Badge>\n         <Badge variant=\"destructive\">Destructive</Badge>\n-        <Badge variant=\"outline\">Outline</Badge>\n+        <Badge variant=\"destructive\">Outline</Badge>\n       </div>\n       <div className=\"flex w-full flex-wrap gap-2\">\n         <Badge\n",
+  "patchDigest": "bede59318e01f5b2f7aa3020aaa045f3c38c0351d79eb080184c44c66c3a5f34",
+  "targetFiles": [
+    "apps/v4/registry/new-york-v4/examples/badge-demo.tsx"
+  ]
+}

@@ -203,6 +203,30 @@ export function extractCallSiteLiteralProps(
 }
 
 /**
+ * Extracts both literal props and literal children text from a JSX call-site snippet
+ * (e.g. `<Badge variant="outline">Outline</Badge>` -> `{ props: { variant: "outline" }, childrenText: "Outline" }`).
+ */
+export function parseCallSiteInstance(callSiteMatcher?: string): {
+  props: Record<string, BindingScalarValue>;
+  childrenText: string | null;
+} {
+  if (!callSiteMatcher) return { props: {}, childrenText: null };
+  const props = extractCallSiteLiteralProps(callSiteMatcher);
+  const openEnd = callSiteMatcher.indexOf(">");
+  let childrenText: string | null = null;
+  if (openEnd >= 0 && callSiteMatcher[openEnd - 1] !== "/") {
+    const closeStart = callSiteMatcher.lastIndexOf("</");
+    if (closeStart > openEnd) {
+      const rawInner = callSiteMatcher.slice(openEnd + 1, closeStart).replace(/<[^>]+>/g, " ").trim();
+      if (rawInner && !rawInner.includes("{")) {
+        childrenText = rawInner.replace(/\s+/g, " ");
+      }
+    }
+  }
+  return { props, childrenText };
+}
+
+/**
  * Extracts ONLY the intended editable/inherited changes from a full working value map.
  * Uses `callSiteMatcher` literal props (when present) to record accurate `beforeValue`
  * (e.g., `"outline"` instead of `""` for `<Badge variant="outline">Outline</Badge>`).
@@ -295,8 +319,24 @@ function extractTagLabel(snippet: string, fallback: string): string {
   return fallback;
 }
 
+export type PreApprovalDescriptorSpec = {
+  fixtureId: string;
+  fixtureDigest: string;
+  harnessDigest: string;
+  route: string;
+  stateDescription: string;
+  viewport: { width: number; height: number; dpr: number };
+  pauseUnrelatedAnimations: string[];
+  sourceInstanceId?: string;
+  rationale?: string;
+  scopeSpec: ComponentVerificationContract["scopeSpec"];
+  visualExpectations: VisualExpectationSpec[];
+  behaviorAssertions: BehaviorAssertion[];
+  protectedConsumers: ProtectedConsumerSpec[];
+};
+
 /**
- * Builds the Neon 2 v1.2 `live-component-verification-contract/v1` embedded contract
+ * Builds the Neon 2 v1.2/v1.3 `live-component-verification-contract/v1` embedded contract
  * frozen into `ComponentApprovalManifest` BEFORE computing `approvalHash`.
  */
 export function buildVerificationContract(input: {
@@ -318,7 +358,48 @@ export function buildVerificationContract(input: {
   siblingCallSites?: string[];
   visualExpectations?: VisualExpectationSpec[];
   rationale?: string;
+  descriptor?: PreApprovalDescriptorSpec;
 }): ComponentVerificationContract {
+  const repoUrlTop = /^[^/\s]+\/[^/\s]+$/.test(input.repoKey)
+    ? `https://github.com/${input.repoKey}`
+    : undefined;
+
+  if (input.descriptor) {
+    const d = input.descriptor;
+    const tokenName = input.inventory.bindings.find(
+      (b) => b.cssVar && Object.prototype.hasOwnProperty.call(input.intendedChanges, b.id),
+    )?.cssVar;
+    return {
+      contractVersion: COMPONENT_VERIFICATION_CONTRACT_VERSION,
+      repositoryName: input.repoKey,
+      ...(repoUrlTop ? { repositoryUrl: repoUrlTop } : {}),
+      rationale:
+        input.rationale?.trim() ||
+        d.rationale?.trim() ||
+        `Apply ${input.scope} update to ${input.exportName} in ${input.targetFiles.join(", ")}.`,
+      sourceIdentity: {
+        componentName: input.exportName,
+        filePath: input.modulePath,
+        exportName: input.exportName,
+        instanceId: d.sourceInstanceId ?? d.scopeSpec.targetControlId,
+        ...(tokenName ? { tokenName } : {}),
+      },
+      exampleState: {
+        fixtureId: d.fixtureId,
+        fixtureDigest: d.fixtureDigest,
+        harnessDigest: d.harnessDigest,
+        route: d.route,
+        stateDescription: d.stateDescription,
+        viewport: d.viewport,
+        pauseUnrelatedAnimations: d.pauseUnrelatedAnimations,
+      },
+      scopeSpec: d.scopeSpec,
+      visualExpectations: d.visualExpectations,
+      behaviorAssertions: d.behaviorAssertions,
+      protectedConsumers: d.protectedConsumers,
+    };
+  }
+
   const targetLabel = input.callSiteMatcher
     ? extractTagLabel(input.callSiteMatcher, input.exportName)
     : input.exportName;
@@ -484,25 +565,34 @@ export function buildVerificationContract(input: {
         trigger: "idle",
         measurement: { kind: "attribute", name: attrName, expected: String(exp.afterValue) },
       });
-      // Add protected sibling invariant assertions when sibling literal prop values are known
+      // Add protected sibling invariant assertions bound by stable source identity, including implicit defaults.
       if (input.scope === "this-use" && Array.isArray(input.siblingCallSites)) {
-        let sibAdded = 0;
-        for (let sIdx = 0; sIdx < input.siblingCallSites.length && sibAdded < 3; sIdx += 1) {
+        const propBinding = input.inventory.bindings.find((b) => b.propName === exp.propName);
+        const implicitDefault =
+          propBinding && propBinding.defaultValue !== "" && propBinding.defaultValue !== undefined
+            ? String(propBinding.defaultValue)
+            : propBinding?.options?.includes("default")
+              ? "default"
+              : propBinding?.options?.[0];
+        let sibIdx = 0;
+        for (let sIdx = 0; sIdx < input.siblingCallSites.length; sIdx += 1) {
           const sibling = input.siblingCallSites[sIdx]!;
           if (!sibling || sibling === input.callSiteMatcher) continue;
+          const sibControlId = protectedControlIds[sibIdx];
+          const sibConsumer = protectedConsumers[sibIdx];
+          sibIdx += 1;
+          if (!sibControlId) continue;
           const sibProps = extractCallSiteLiteralProps(sibling);
-          const sibVal = sibProps[exp.propName];
-          const sibControlId = protectedControlIds[sibAdded];
-          if (sibControlId && sibVal !== undefined) {
+          const sibVal = sibProps[exp.propName] !== undefined ? String(sibProps[exp.propName]) : implicitDefault;
+          if (sibVal !== undefined && sibVal !== "") {
             behaviorAssertions.push({
               id: `protected-${sibControlId}-${slugControlId(exp.propName)}`,
-              label: `Protected ${protectedConsumers[sibAdded]?.label ?? sibControlId} keeps ${exp.propName}="${String(sibVal)}"`,
+              label: `Protected ${sibConsumer?.label ?? sibControlId} keeps ${exp.propName}="${sibVal}"`,
               category: "protected-invariant",
               controlId: sibControlId,
               trigger: "idle",
-              measurement: { kind: "attribute", name: attrName, expected: String(sibVal) },
+              measurement: { kind: "attribute", name: attrName, expected: sibVal },
             });
-            sibAdded += 1;
           }
         }
       }
@@ -591,10 +681,71 @@ export function buildVerificationContract(input: {
   };
 }
 
+function extractFirstNumber(raw: string): number | null {
+  const m = /-?\d+(?:\.\d+)?/.exec(raw);
+  if (!m) return null;
+  const n = Number(m[0]);
+  return Number.isFinite(n) ? n : null;
+}
+
+function evaluateRawObservationAgainstAssertion(
+  assertion: BehaviorAssertion,
+  observedRaw: string,
+): { ok: boolean; reason?: string } {
+  const obs = observedRaw.trim();
+  const m = assertion.measurement;
+  if (m.kind === "css-scale") {
+    if (m.expected === "none") {
+      const n = extractFirstNumber(obs);
+      if (obs.toLowerCase() === "none" || (n !== null && Math.abs(n - 1) <= 0.005)) {
+        return { ok: true };
+      }
+      return { ok: false, reason: `Expected scale "none" (1.0), observed "${obs}".` };
+    }
+    const n = extractFirstNumber(obs);
+    const tol = m.tolerance ?? 0.015;
+    if (n !== null && Math.abs(n - m.expected) <= tol) {
+      return { ok: true };
+    }
+    return { ok: false, reason: `Observed "${obs}" is outside ${m.expected} ± ${tol}.` };
+  }
+  if (m.kind === "attribute" || m.kind === "css-property") {
+    const exp = (m.expected ?? "").trim();
+    if (obs === exp) return { ok: true };
+    return { ok: false, reason: `Observed "${obs}" !== expected "${exp}".` };
+  }
+  if (m.kind === "focusable") {
+    if (obs === String(m.expected)) return { ok: true };
+    return { ok: false, reason: `Observed "${obs}" !== expected "${String(m.expected)}".` };
+  }
+  if (m.kind === "activation-count-delta") {
+    const n = extractFirstNumber(obs);
+    if (n !== null && n === m.expected) return { ok: true };
+    return { ok: false, reason: `Observed "${obs}" !== expected ${m.expected}.` };
+  }
+  if (m.kind === "no-runtime-errors") {
+    const n = extractFirstNumber(obs);
+    if (obs === "0" || obs.toLowerCase().includes("0 runtime") || (n !== null && n === 0)) {
+      return { ok: true };
+    }
+    return { ok: false, reason: `Runtime errors observed: "${obs}".` };
+  }
+  return { ok: true };
+}
+
+const REQUIRED_FLAT_CHECKS = [
+  "git-apply",
+  "patch-digest",
+  "target-files",
+  "chromium-mount",
+  "no-runtime-errors",
+] as const;
+
 /**
  * Shared report acceptance logic used by `convex/componentDecisions.ts` (`recordIndependentVerification`)
- * to validate a verifier report against the trusted approval, job, base SHA, patch digest,
- * required checks, and approved behavior assertions.
+ * to validate BOTH the unified v1.3 `live-component-verification-report/v1` report and legacy flat reports
+ * against authoritative repository, revision, approval, contract, job, worker, lease, patch, files,
+ * clean build, pinned fixture/harness/baselines, and recomputed raw measurements.
  */
 export function evaluateVerificationReport(input: {
   report: unknown;
@@ -604,16 +755,229 @@ export function evaluateVerificationReport(input: {
   expectedPatchDigest: string;
   expectedBaseSha: string;
   expectedVerifierId: string;
+  expectedRepoKey?: string;
+  expectedJobId?: string;
+  expectedWorkerId?: string;
+  expectedLeaseGeneration?: number;
+  expectedTargetFiles?: string[];
   contract?: Partial<ComponentVerificationContract> | null;
 }):
   | { ok: true; verdict: "verified" | "unverified" | "failed"; reason?: string }
   | { ok: false; code: string; message: string } {
-  const rep = input.report as Partial<IndependentVerificationReport> | null;
-  if (!rep || typeof rep !== "object" || Array.isArray(rep)) {
+  if (!input.report || typeof input.report !== "object" || Array.isArray(input.report)) {
     return { ok: false, code: "INVALID_VERIFICATION_REPORT", message: "Verification report must be an object." };
   }
 
-  // 1. Strict provenance cross-checks: reject contradictory report metadata immediately!
+  const raw = input.report as Record<string, unknown>;
+
+  // Path A: Unified v1.3 VerificationReport (`schemaVersion === "live-component-verification-report/v1"`)
+  if (raw.schemaVersion === "live-component-verification-report/v1") {
+    const binding = (raw.binding ?? {}) as Record<string, unknown>;
+    const provenance = (raw.provenance ?? {}) as Record<string, unknown>;
+    const visual = (raw.visual ?? {}) as { status?: string; checks?: Array<Record<string, unknown>> };
+    const behavior = (raw.behavior ?? {}) as { status?: string; checks?: Array<Record<string, unknown>> };
+    const scope = (raw.scope ?? {}) as {
+      status?: string;
+      intendedChanges?: Array<Record<string, unknown>>;
+      unintendedChanges?: Array<Record<string, unknown>>;
+      unverifiedControls?: Array<Record<string, unknown>>;
+    };
+    const runtimeErrors = (raw.runtimeErrors ?? {}) as {
+      consoleErrors?: unknown[];
+      pageErrors?: unknown[];
+      failedRequests?: unknown[];
+    };
+
+    if (binding.approvalId !== input.expectedApprovalId) {
+      return { ok: false, code: "REPORT_APPROVAL_MISMATCH", message: `Report approvalId mismatch.` };
+    }
+    if (binding.approvalHash !== input.expectedApprovalHash) {
+      return { ok: false, code: "REPORT_APPROVAL_MISMATCH", message: `Report approvalHash mismatch.` };
+    }
+    if (input.expectedRepoKey && binding.repository !== input.expectedRepoKey) {
+      return { ok: false, code: "REPORT_REPO_MISMATCH", message: `Report repository (${String(binding.repository)}) !== expected (${input.expectedRepoKey}).` };
+    }
+    if (binding.baseRevision !== input.expectedBaseSha) {
+      return { ok: false, code: "OBSERVED_SHA_MISMATCH", message: `Report baseRevision (${String(binding.baseRevision)}) !== expected (${input.expectedBaseSha}).` };
+    }
+    if (binding.patchDigest !== input.expectedPatchDigest) {
+      return { ok: false, code: "REPORT_PATCH_DIGEST_MISMATCH", message: `Report patchDigest mismatch.` };
+    }
+
+    const jobCtx = binding.jobContext as { jobId?: string; workerId?: string; leaseGeneration?: number } | undefined;
+    if (input.expectedJobId && jobCtx?.jobId && jobCtx.jobId !== input.expectedJobId) {
+      return { ok: false, code: "STALE_JOB_ID", message: `Report jobId (${jobCtx.jobId}) !== expected (${input.expectedJobId}).` };
+    }
+    if (input.expectedWorkerId && jobCtx?.workerId && jobCtx.workerId !== input.expectedWorkerId) {
+      return { ok: false, code: "STALE_WORKER_ID", message: `Report workerId (${jobCtx.workerId}) !== expected (${input.expectedWorkerId}).` };
+    }
+    if (
+      input.expectedLeaseGeneration !== undefined &&
+      jobCtx?.leaseGeneration !== undefined &&
+      jobCtx.leaseGeneration !== input.expectedLeaseGeneration
+    ) {
+      return { ok: false, code: "STALE_LEASE_GENERATION", message: `Report leaseGeneration mismatch.` };
+    }
+
+    const expectedFixtureDigest = input.contract?.exampleState?.fixtureDigest;
+    const expectedHarnessDigest = input.contract?.exampleState?.harnessDigest;
+    if (expectedFixtureDigest && binding.fixtureDigest !== expectedFixtureDigest) {
+      return { ok: false, code: "FIXTURE_DIGEST_MISMATCH", message: `Report fixtureDigest mismatch.` };
+    }
+    if (expectedHarnessDigest && binding.harnessDigest !== expectedHarnessDigest) {
+      return { ok: false, code: "HARNESS_DIGEST_MISMATCH", message: `Report harnessDigest mismatch.` };
+    }
+
+    if (provenance.independentCleanBuild !== true || provenance.builtFromGitTree !== true) {
+      return { ok: false, code: "UNSAFE_BUILD_PROVENANCE", message: "Report did not perform an independent clean Git-tree build." };
+    }
+    if (provenance.previewOverridesStripped !== true || provenance.previewOverridesDetectedAtRuntime === true) {
+      return { ok: false, code: "PREVIEW_OVERRIDES_PRESENT", message: "Preview overrides were not stripped." };
+    }
+
+    const norm = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "").trim();
+    const observedFiles = Array.isArray(binding.observedChangedFiles)
+      ? (binding.observedChangedFiles as string[]).map(norm).filter(Boolean)
+      : [];
+    const trustedTargets = (
+      input.expectedTargetFiles && input.expectedTargetFiles.length > 0
+        ? input.expectedTargetFiles
+        : Array.isArray(binding.approvedTargetFiles)
+          ? (binding.approvedTargetFiles as string[])
+          : []
+    )
+      .map(norm)
+      .filter(Boolean);
+    const targetSet = new Set(trustedTargets);
+    const derivedUnapproved =
+      trustedTargets.length > 0 ? observedFiles.filter((f) => !targetSet.has(f)) : [];
+    const reportedUnapproved = Array.isArray(binding.unapprovedChangedFiles)
+      ? (binding.unapprovedChangedFiles as string[])
+      : [];
+    if (derivedUnapproved.length > 0 || reportedUnapproved.length > 0) {
+      return { ok: true, verdict: "failed", reason: `Unapproved changed files: ${[...new Set([...derivedUnapproved, ...reportedUnapproved])].join(", ")}` };
+    }
+
+    const errCount =
+      (runtimeErrors.consoleErrors?.length ?? 0) +
+      (runtimeErrors.pageErrors?.length ?? 0) +
+      (runtimeErrors.failedRequests?.length ?? 0);
+    if (errCount > 0) {
+      return { ok: true, verdict: "failed", reason: `Recorded ${errCount} runtime error(s).` };
+    }
+
+    const visualChecks = Array.isArray(visual.checks) ? visual.checks : [];
+    const expectedVisuals = Array.isArray(input.contract?.visualExpectations)
+      ? input.contract!.visualExpectations!
+      : [];
+    const seenVisual = new Set<string>();
+    const visualById = new Map<string, Record<string, unknown>>();
+    for (const vc of visualChecks) {
+      const id = String(vc.id ?? "");
+      if (seenVisual.has(id)) {
+        return { ok: false, code: "DUPLICATE_OBSERVATIONS", message: `Duplicate visual check "${id}".` };
+      }
+      seenVisual.add(id);
+      visualById.set(id, vc);
+    }
+
+    let anyVisualFailed = false;
+    let anyVisualUnverified = false;
+    for (const ve of expectedVisuals) {
+      const vc = visualById.get(ve.id);
+      if (!vc) {
+        anyVisualUnverified = true;
+        continue;
+      }
+      if (vc.status === "failed") {
+        anyVisualFailed = true;
+        continue;
+      }
+      const expSha = ve.expectedRgbSha256 ?? (typeof vc.expectedRgbSha256 === "string" ? vc.expectedRgbSha256 : null);
+      const obsSha = typeof vc.observedRgbSha256 === "string" ? vc.observedRgbSha256 : null;
+      const diffShare = typeof vc.diffShare === "number" ? vc.diffShare : null;
+      const maxDiff = ve.maxDiffShare ?? 0;
+      if (!expSha || !obsSha) {
+        anyVisualUnverified = true;
+        continue;
+      }
+      if (ve.expectedRgbSha256 && vc.expectedRgbSha256 !== ve.expectedRgbSha256) {
+        return { ok: false, code: "CONTRADICTORY_OBSERVATIONS", message: `Visual check "${ve.id}" expectedRgbSha256 does not match frozen baseline.` };
+      }
+      if ((diffShare !== null && diffShare > maxDiff) || (obsSha !== expSha && (diffShare === null || diffShare > maxDiff))) {
+        anyVisualFailed = true;
+      }
+    }
+    if (expectedVisuals.length === 0 && visualChecks.length === 0) {
+      anyVisualUnverified = true;
+    }
+
+    const behaviorChecks = Array.isArray(behavior.checks) ? behavior.checks : [];
+    const seenBeh = new Set<string>();
+    const behById = new Map<string, Record<string, unknown>>();
+    for (const bc of behaviorChecks) {
+      const id = String(bc.id ?? "");
+      if (seenBeh.has(id)) {
+        return { ok: false, code: "DUPLICATE_OBSERVATIONS", message: `Duplicate behavior check "${id}".` };
+      }
+      seenBeh.add(id);
+      behById.set(id, bc);
+    }
+    let anyBehaviorFailed = false;
+    let anyBehaviorUnverified = false;
+    const expectedAssertions = Array.isArray(input.contract?.behaviorAssertions)
+      ? input.contract!.behaviorAssertions!
+      : [];
+    for (const ba of expectedAssertions) {
+      const bc = behById.get(ba.id);
+      if (!bc) {
+        anyBehaviorUnverified = true;
+        continue;
+      }
+      if (bc.status === "failed") {
+        anyBehaviorFailed = true;
+        continue;
+      }
+      if (bc.status === "unverified") {
+        anyBehaviorUnverified = true;
+        continue;
+      }
+      const evalObs = evaluateRawObservationAgainstAssertion(ba, String(bc.observed ?? ""));
+      if (!evalObs.ok) {
+        return {
+          ok: false,
+          code: "CONTRADICTORY_OBSERVATIONS",
+          message: `Behavior check "${ba.id}" contradicts raw measurement: ${evalObs.reason}`,
+        };
+      }
+    }
+
+    const unintendedCount = Array.isArray(scope.unintendedChanges) ? scope.unintendedChanges.length : 0;
+    const unverifiedCtrlCount = Array.isArray(scope.unverifiedControls) ? scope.unverifiedControls.length : 0;
+    if (anyVisualFailed || anyBehaviorFailed || unintendedCount > 0 || raw.overall === "failed") {
+      return { ok: true, verdict: "failed", reason: "Recomputed visual, behavior, or scope checks failed." };
+    }
+    if (anyVisualUnverified || anyBehaviorUnverified || unverifiedCtrlCount > 0 || raw.overall !== "passed") {
+      return { ok: true, verdict: "unverified", reason: "Missing required visual, behavior, or scope evidence." };
+    }
+    const staleReasons = Array.isArray(raw.staleReasons) ? raw.staleReasons : [];
+    if (staleReasons.length > 0) {
+      return { ok: true, verdict: "unverified", reason: `Stale evidence: ${staleReasons.join("; ")}` };
+    }
+    return { ok: true, verdict: "verified" };
+  }
+
+  // Path B: Flat report format (strictly recomputed against contract assertions, visual expectations, and required checks)
+  const rep = input.report as Partial<IndependentVerificationReport> & {
+    visualChecks?: Array<{
+      id?: string;
+      status?: string;
+      expectedRgbSha256?: string | null;
+      observedRgbSha256?: string | null;
+      diffShare?: number | null;
+    }>;
+  };
+
   if (typeof rep.observedSha !== "string" || rep.observedSha.trim() !== input.expectedBaseSha) {
     return {
       ok: false,
@@ -672,7 +1036,6 @@ export function evaluateVerificationReport(input: {
     return { ok: true, verdict: "failed", reason: "One or more verification checks or measurements failed." };
   }
 
-  // 2. Require non-empty real structured measurements (reject nameless `{ passed: true }` stubs!)
   if (measurements.length === 0) {
     return { ok: true, verdict: "unverified", reason: "No measurements recorded." };
   }
@@ -696,23 +1059,22 @@ export function evaluateVerificationReport(input: {
     };
   }
 
-  // 3. Require explicit completed checks and zero missing checks.
   const checksCompleted = Array.isArray(rep.checksCompleted)
     ? rep.checksCompleted.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
     : [];
   const missingChecks = Array.isArray(rep.missingChecks)
     ? rep.missingChecks.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
     : [];
-  if (checksCompleted.length === 0 || missingChecks.length > 0) {
+  const completedSet = new Set(checksCompleted);
+  const missingRequiredCheck = REQUIRED_FLAT_CHECKS.filter((c) => !completedSet.has(c));
+  if (checksCompleted.length === 0 || missingChecks.length > 0 || missingRequiredCheck.length > 0) {
     return {
       ok: true,
       verdict: "unverified",
-      reason: "Verification report is missing required completed checks.",
+      reason: `Verification report is missing required completed checks: ${[...missingChecks, ...missingRequiredCheck].join(", ")}.`,
     };
   }
 
-  // 4. Verify measurements cover the approved contract's expected target-effect assertions
-  // (preventing unrelated measurements from passing verification).
   const assertions = Array.isArray(input.contract?.behaviorAssertions)
     ? input.contract!.behaviorAssertions!
     : [];
@@ -722,26 +1084,74 @@ export function evaluateVerificationReport(input: {
   if (requiredAssertions.length > 0) {
     for (let i = 0; i < requiredAssertions.length; i += 1) {
       const reqA = requiredAssertions[i]!;
-      const matched = validMeasurements.some((m) => {
-        if (m.assertionId && m.assertionId === reqA.id) return true;
-        if (m.controlId && reqA.controlId && m.controlId === reqA.controlId) return true;
-        const targetLower = (m.target ?? "").toLowerCase();
-        if (reqA.category === "target-effect" && m.role === "target") {
-          if (reqA.measurement.kind === "attribute" && m.observed === reqA.measurement.expected) return true;
-          if (reqA.measurement.kind === "css-scale" && m.scale) return true;
-        }
-        if (reqA.category === "protected-invariant" && m.role === "protected") {
-          if (reqA.measurement.kind === "attribute" && m.observed === reqA.measurement.expected) return true;
-          if (reqA.measurement.kind === "css-scale" && m.scale) return true;
-        }
-        if (reqA.category === "reduced-motion" && targetLower.includes("reduced")) return true;
-        return false;
-      });
+      const matched =
+        validMeasurements.find((m) => m.assertionId && m.assertionId === reqA.id) ??
+        validMeasurements.find((m) => {
+          if (m.assertionId) return false;
+          if (m.controlId && reqA.controlId && m.controlId === reqA.controlId) return true;
+          const targetLower = (m.target ?? "").toLowerCase();
+          if (reqA.category === "target-effect" && m.role === "target") return true;
+          if (reqA.category === "protected-invariant" && m.role === "protected" && reqA.controlId && m.controlId === reqA.controlId) return true;
+          if (reqA.category === "reduced-motion" && targetLower.includes("reduced")) return true;
+          return false;
+        });
       if (!matched) {
         return {
           ok: false,
           code: "UNMATCHED_EXPECTED_ASSERTION",
           message: `Verification measurements did not cover approved assertion "${reqA.id}" (${reqA.label}).`,
+        };
+      }
+      const rawObs = matched.observed ?? matched.scale ?? matched.translate ?? "";
+      const evalObs = evaluateRawObservationAgainstAssertion(reqA, rawObs);
+      if (!evalObs.ok) {
+        return {
+          ok: false,
+          code: "CONTRADICTORY_OBSERVATIONS",
+          message: `Measurement for "${reqA.id}" contradicts expected value despite passed=true: ${evalObs.reason}`,
+        };
+      }
+    }
+  }
+
+  const requiredVisuals = Array.isArray(input.contract?.visualExpectations)
+    ? input.contract!.visualExpectations!
+    : [];
+  if (requiredVisuals.length > 0) {
+    const visualChecks = Array.isArray(rep.visualChecks) ? rep.visualChecks : [];
+    if (visualChecks.length === 0) {
+      return {
+        ok: true,
+        verdict: "unverified",
+        reason: `Missing required visual evidence for frame(s): ${requiredVisuals.map((v) => v.id).join(", ")}.`,
+      };
+    }
+    for (const ve of requiredVisuals) {
+      const vc = visualChecks.find((c) => c.id === ve.id);
+      if (!vc || !vc.expectedRgbSha256 || !vc.observedRgbSha256) {
+        return {
+          ok: true,
+          verdict: "unverified",
+          reason: `Visual frame "${ve.id}" lacks expected/observed RGB digest.`,
+        };
+      }
+      if (ve.expectedRgbSha256 && vc.expectedRgbSha256 !== ve.expectedRgbSha256) {
+        return {
+          ok: false,
+          code: "CONTRADICTORY_OBSERVATIONS",
+          message: `Visual frame "${ve.id}" expectedRgbSha256 does not match frozen baseline.`,
+        };
+      }
+      const maxDiff = ve.maxDiffShare ?? 0;
+      if (
+        vc.status === "failed" ||
+        (typeof vc.diffShare === "number" && vc.diffShare > maxDiff) ||
+        (vc.observedRgbSha256 !== vc.expectedRgbSha256 && (typeof vc.diffShare !== "number" || vc.diffShare > maxDiff))
+      ) {
+        return {
+          ok: true,
+          verdict: "failed",
+          reason: `Visual frame "${ve.id}" did not match pre-approved baseline.`,
         };
       }
     }

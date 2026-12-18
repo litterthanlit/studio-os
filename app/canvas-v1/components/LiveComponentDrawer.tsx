@@ -6,6 +6,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { LiveComponentPanel } from "./LiveComponentPanel";
 import { computePreviewOverrides } from "@/lib/components/live-component-controls";
+import { parseCallSiteInstance } from "@/lib/components/verification-contract";
 import type {
   BindingInventory,
   BindingScalarValue,
@@ -332,6 +333,9 @@ export function LiveComponentDrawer({
     const inventory = decision.inventory as BindingInventory;
     const savedValues = (decision.workingValues ?? {}) as Record<string, BindingScalarValue>;
     const initialOverrides = computePreviewOverrides(inventory, savedValues);
+    const savedMatcher =
+      decision.workingCallSiteMatcher ?? decision.currentApprovalManifest?.callSiteMatcher;
+    const initialInstance = parseCallSiteInstance(savedMatcher);
 
     let cancelled = false;
     (async () => {
@@ -348,8 +352,9 @@ export function LiveComponentDrawer({
             exportName: decision.exportName,
             packageRoot: decision.packageRoot,
             context: inventory?.context ?? {},
-            initialProps: initialOverrides.props,
+            initialProps: { ...initialInstance.props, ...initialOverrides.props },
             initialCssVars: initialOverrides.cssVars,
+            ...(initialInstance.childrenText ? { childrenText: initialInstance.childrenText } : {}),
           }),
         });
         const json = (await res.json().catch(() => ({}))) as {

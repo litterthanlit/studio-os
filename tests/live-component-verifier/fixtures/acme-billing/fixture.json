@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "live-component-fixture/v1",
+  "fixtureId": "acme-billing-actions-v1",
+  "repository": "acme/billing-ui",
+  "description": "Unrelated vanilla CSS + custom-property billing toolbar repo testing translateY press depth, aria-pressed toggle, reduced motion, disabled, and loading invariants.",
+  "build": {
+    "workingDir": ".",
+    "buildCommand": "node build.mjs",
+    "distDir": "dist",
+    "entryFile": "index.html",
+    "forbiddenPreviewFiles": [
+      "src/preview-overrides.css",
+      "src/preview-overrides.js"
+    ],
+    "stripEnvVars": [
+      "STUDIO_PREVIEW_OVERRIDES",
+      "ACME_PREVIEW_PATCH"
+    ],
+    "buildEnv": {
+      "NODE_ENV": "production"
+    }
+  },
+  "readySelector": "[data-acme-stage='billing-toolbar']",
+  "previewOverrideGlobal": "__STUDIO_PREVIEW_OVERRIDES__",
+  "controls": {
+    "payNow": {
+      "id": "payNow",
+      "label": "Pay invoice button",
+      "selector": "#btn-pay-now",
+      "activationCounterSelector": "#count-pay-now"
+    },
+    "downloadPdf": {
+      "id": "downloadPdf",
+      "label": "Download PDF button",
+      "selector": "#btn-download-pdf",
+      "activationCounterSelector": "#count-download-pdf"
+    },
+    "autopayToggle": {
+      "id": "autopayToggle",
+      "label": "Autopay toggle pill",
+      "selector": "#btn-autopay",
+      "activationCounterSelector": "#count-autopay"
+    },
+    "archivedAction": {
+      "id": "archivedAction",
+      "label": "Archived disabled button",
+      "selector": "#btn-archived",
+      "activationCounterSelector": "#count-archived"
+    },
+    "syncingAction": {
+      "id": "syncingAction",
+      "label": "Syncing loading button",
+      "selector": "#btn-syncing",
+      "activationCounterSelector": "#count-syncing"
+    }
+  }
+}

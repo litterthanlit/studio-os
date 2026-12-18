@@ -1,0 +1,220 @@
+{
+  "schemaVersion": "live-component-decision/v1",
+  "approval": {
+    "approvalId": "local-registry-save-diagnostic",
+    "projectId": "local-diagnostic-project",
+    "directionId": "litt-registry-save-94",
+    "approvedBy": "local-diagnostic",
+    "approvedAt": 1
+  },
+  "repository": {
+    "name": "litterthanlit/litt.md",
+    "url": "https://github.com/litterthanlit/litt.md",
+    "baseRevision": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b"
+  },
+  "sourceIdentity": {
+    "componentName": "Button",
+    "filePath": "gallery/src/canvas/registry.tsx",
+    "exportName": "Button",
+    "instanceId": "settings-today-save",
+    "approvedTargetFiles": [
+      "gallery/src/canvas/registry.tsx"
+    ]
+  },
+  "exampleState": {
+    "fixtureId": "litt-md-registry-settings-today-v1",
+    "fixtureDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+    "route": "/registry-verifier.html",
+    "stateDescription": "Tracked SettingsToday panel in gallery/src/canvas/registry.tsx (Matte material) with Device, Disabled, and Loading controls.",
+    "viewport": {
+      "width": 960,
+      "height": 840,
+      "dpr": 1
+    },
+    "pauseUnrelatedAnimations": [
+      "spin"
+    ]
+  },
+  "scope": {
+    "kind": "this-use",
+    "summary": "Only tracked Save button in gallery/src/canvas/registry.tsx presses to 0.94; Cancel and Segmented stay at 0.97; Device, reduced-motion, disabled, and loading remain intact.",
+    "targetControlId": "save",
+    "inScopeControlIds": [
+      "save"
+    ],
+    "protectedControlIds": [
+      "cancel",
+      "segmented",
+      "device"
+    ]
+  },
+  "rationale": "Narrow single-instance press scale edit on tracked Save button in SettingsToday (gallery/src/canvas/registry.tsx).",
+  "visualExpectations": [
+    {
+      "id": "registry-idle",
+      "label": "SettingsToday idle stage",
+      "mode": "idle"
+    },
+    {
+      "id": "registry-held-save",
+      "label": "SettingsToday held Save button",
+      "mode": "held-control",
+      "controlId": "save",
+      "holdMs": 120
+    }
+  ],
+  "behaviorAssertions": [
+    {
+      "id": "save-press-94",
+      "label": "Tracked Save button presses to 0.94",
+      "category": "target-effect",
+      "controlId": "save",
+      "trigger": "pointer-hold",
+      "holdMs": 120,
+      "measurement": {
+        "kind": "css-scale",
+        "expected": 0.94,
+        "tolerance": 0.005
+      }
+    },
+    {
+      "id": "save-release-restores",
+      "label": "Tracked Save button restores to 1.0 on release",
+      "category": "keyboard",
+      "controlId": "save",
+      "trigger": "pointer-press-release",
+      "holdMs": 100,
+      "measurement": {
+        "kind": "css-scale",
+        "expected": 1,
+        "tolerance": 0.005
+      }
+    },
+    {
+      "id": "save-reduced-motion-1",
+      "label": "Tracked Save button stays at scale 1.0 under prefers-reduced-motion",
+      "category": "reduced-motion",
+      "controlId": "save",
+      "trigger": "reduced-motion-pointer-hold",
+      "holdMs": 120,
+      "measurement": {
+        "kind": "css-scale",
+        "expected": 1,
+        "tolerance": 0.005
+      }
+    },
+    {
+      "id": "cancel-stays-97",
+      "label": "Protected Cancel button in registry.tsx stays at 0.97",
+      "category": "protected-invariant",
+      "controlId": "cancel",
+      "trigger": "pointer-hold",
+      "holdMs": 120,
+      "measurement": {
+        "kind": "css-scale",
+        "expected": 0.97,
+        "tolerance": 0.005
+      }
+    },
+    {
+      "id": "segmented-stays-97",
+      "label": "Protected Segmented option in registry.tsx stays at 0.97",
+      "category": "protected-invariant",
+      "controlId": "segmented",
+      "trigger": "pointer-hold",
+      "holdMs": 120,
+      "measurement": {
+        "kind": "css-scale",
+        "expected": 0.97,
+        "tolerance": 0.005
+      }
+    },
+    {
+      "id": "device-stays-1",
+      "label": "Protected Device button remains unscaled (none)",
+      "category": "protected-invariant",
+      "controlId": "device",
+      "trigger": "pointer-hold",
+      "holdMs": 120,
+      "measurement": {
+        "kind": "css-scale",
+        "expected": "none"
+      }
+    },
+    {
+      "id": "disabled-no-scale",
+      "label": "Disabled Matte button does not scale on press",
+      "category": "disabled",
+      "controlId": "disabled",
+      "trigger": "pointer-hold",
+      "holdMs": 120,
+      "measurement": {
+        "kind": "css-scale",
+        "expected": "none"
+      }
+    },
+    {
+      "id": "disabled-no-focus",
+      "label": "Disabled Matte button cannot receive keyboard focus",
+      "category": "disabled",
+      "controlId": "disabled",
+      "trigger": "idle",
+      "measurement": {
+        "kind": "focusable",
+        "expected": false
+      }
+    },
+    {
+      "id": "loading-no-scale",
+      "label": "Loading Matte button does not scale on press",
+      "category": "loading",
+      "controlId": "loading",
+      "trigger": "pointer-hold",
+      "holdMs": 120,
+      "measurement": {
+        "kind": "css-scale",
+        "expected": "none"
+      }
+    },
+    {
+      "id": "loading-no-click",
+      "label": "Loading Matte button does not fire click activation",
+      "category": "loading",
+      "controlId": "loading",
+      "trigger": "pointer-click",
+      "measurement": {
+        "kind": "activation-count-delta",
+        "expected": 0
+      }
+    },
+    {
+      "id": "no-runtime-errors",
+      "label": "Zero runtime/console/network errors",
+      "category": "runtime",
+      "trigger": "idle",
+      "measurement": {
+        "kind": "no-runtime-errors"
+      }
+    }
+  ],
+  "protectedConsumers": [
+    {
+      "controlId": "cancel",
+      "label": "Cancel (registry.tsx SettingsToday)",
+      "reason": "Adjacent ghost button in SettingsToday must remain at 0.97.",
+      "expectedSummary": "Press scale remains 0.97"
+    },
+    {
+      "controlId": "segmented",
+      "label": "Segmented (registry.tsx SettingsToday)",
+      "reason": "Segmented control in SettingsToday must remain at 0.97.",
+      "expectedSummary": "Press scale remains 0.97"
+    },
+    {
+      "controlId": "device",
+      "label": "Device Button",
+      "reason": "Device material must remain unaffected (scale 1.0).",
+      "expectedSummary": "Press scale remains 1.0"
+    }
+  ]
+}

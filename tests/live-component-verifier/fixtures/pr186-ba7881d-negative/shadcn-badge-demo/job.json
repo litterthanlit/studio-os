@@ -1,0 +1,18 @@
+{
+  "jobId": "componentJobs:4",
+  "leaseGeneration": 1,
+  "workerId": "worker-shadcn-badge",
+  "repoKey": "shadcn-ui/ui",
+  "packageRoot": "apps/v4",
+  "baseSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+  "observedFiles": [
+    "apps/v4/package.json",
+    "apps/v4/registry/new-york-v4/ui/badge.tsx",
+    "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+    "apps/v4/app/globals.css"
+  ],
+  "approvalId": "comp-appr-1-1797585989414",
+  "approvalHash": "59111bb1eedc99c9a20b75a71f9585c824cd5eb725e3eca9af5dad665b7f4035",
+  "verificationContractDigest": "59c0515e3903d1f10a4c7a6cd8da702f3cdac790ba4ba3ed7e3c637fbf78ca96",
+  "patchDigest": "bede59318e01f5b2f7aa3020aaa045f3c38c0351d79eb080184c44c66c3a5f34"
+}

@@ -20,7 +20,10 @@ import {
   generateScopedPatch,
   selectSuggestedControls,
 } from "@/lib/components/live-component-controls";
-import { extractIntendedEditableChanges } from "@/lib/components/verification-contract";
+import {
+  extractIntendedEditableChanges,
+  parseCallSiteInstance,
+} from "@/lib/components/verification-contract";
 
 export type LiveComponentPanelProps = {
   inventory: BindingInventory;
@@ -232,11 +235,45 @@ export function LiveComponentPanel({
   }, [inventory.bindings]);
 
   const activeValues = compareMode === "Original" ? baseline : values;
-
-  const previewOverrides = useMemo(
-    () => computePreviewOverrides(inventory, activeValues, { reducedMotion }),
-    [inventory, activeValues, reducedMotion],
+  const selectedInstance = useMemo(
+    () => parseCallSiteInstance(effectiveCallSiteMatcher),
+    [effectiveCallSiteMatcher],
   );
+
+  const previewOverrides = useMemo(() => {
+    const base = computePreviewOverrides(inventory, activeValues, { reducedMotion });
+    const instanceProps: Record<string, BindingScalarValue> = {
+      ...selectedInstance.props,
+      ...(selectedInstance.childrenText ? { children: selectedInstance.childrenText } : {}),
+    };
+    if (compareMode === "Original") {
+      return {
+        ...base,
+        props: {
+          ...base.props,
+          ...instanceProps,
+        },
+      };
+    }
+    // Proposed (B): start from selected instance props/children, then overlay only user-changed prop values.
+    const changedProps: Record<string, BindingScalarValue> = {};
+    for (const b of inventory.bindings) {
+      if (!b.propName || b.status === "requires-code") continue;
+      const cur = values[b.id];
+      const baseVal = baseline[b.id];
+      if (cur !== undefined && cur !== baseVal && cur !== "") {
+        changedProps[b.propName] = cur;
+      }
+    }
+    return {
+      ...base,
+      props: {
+        ...base.props,
+        ...instanceProps,
+        ...changedProps,
+      },
+    };
+  }, [inventory, activeValues, reducedMotion, selectedInstance, compareMode, values, baseline]);
   const latestOverridesRef = useRef({ previewOverrides, reducedMotion });
   useEffect(() => {
     latestOverridesRef.current = { previewOverrides, reducedMotion };

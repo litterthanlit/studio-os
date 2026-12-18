@@ -618,8 +618,7 @@ export const approveDecision = mutation({
     callSiteMatcher: v.optional(v.string()),
     siblingCallSites: v.optional(v.array(v.string())),
     targetFiles: v.array(v.string()),
-    fixtureDigest: v.optional(v.string()),
-    harnessDigest: v.optional(v.string()),
+    verificationDescriptor: v.optional(v.any()),
     visualExpectations: v.optional(v.any()),
     rationale: v.optional(v.string()),
     motionContract: v.optional(
@@ -708,10 +707,31 @@ export const approveDecision = mutation({
       }
     }
 
-    // Derive deterministic 64-hex fixture & harness digests BEFORE approvalHash (never from worker output).
-    const isSha64 = (s?: string) => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
-    const fixtureDigest = isSha64(args.fixtureDigest)
-      ? args.fixtureDigest!
+    // Use a trusted pre-approval verificationDescriptor when supplied (never arbitrary raw digest overrides).
+    const isSha64 = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
+    const rawDescriptor = args.verificationDescriptor as
+      | import("../lib/components/verification-contract").PreApprovalDescriptorSpec
+      | undefined;
+    if (rawDescriptor !== undefined) {
+      if (
+        !rawDescriptor ||
+        typeof rawDescriptor !== "object" ||
+        !isSha64(rawDescriptor.fixtureDigest) ||
+        !isSha64(rawDescriptor.harnessDigest) ||
+        !Array.isArray(rawDescriptor.visualExpectations) ||
+        rawDescriptor.visualExpectations.length === 0 ||
+        !Array.isArray(rawDescriptor.behaviorAssertions) ||
+        rawDescriptor.behaviorAssertions.length === 0
+      ) {
+        fail(
+          "INVALID_VERIFICATION_DESCRIPTOR",
+          "verificationDescriptor must include valid 64-hex fixtureDigest, harnessDigest, visualExpectations, and behaviorAssertions.",
+        );
+      }
+    }
+
+    const fixtureDigest = rawDescriptor
+      ? rawDescriptor.fixtureDigest
       : await sha256Hex(
           stableSerialize({
             repoKey: row.repoKey,
@@ -724,8 +744,8 @@ export const approveDecision = mutation({
             callSiteMatcher: resolvedCallSiteMatcher ?? null,
           }),
         );
-    const harnessDigest = isSha64(args.harnessDigest)
-      ? args.harnessDigest!
+    const harnessDigest = rawDescriptor
+      ? rawDescriptor.harnessDigest
       : await sha256Hex(
           stableSerialize({
             stack: row.stack,
@@ -757,6 +777,7 @@ export const approveDecision = mutation({
         ? (args.visualExpectations as VisualExpectationSpec[])
         : undefined,
       rationale: args.rationale,
+      descriptor: rawDescriptor,
     });
     const verificationContractDigest = await sha256Hex(stableSerialize(verificationContract));
 
@@ -1339,7 +1360,10 @@ export const recordIndependentVerification = mutation({
     if (job.state !== "ready_for_review") {
       fail("JOB_NOT_READY_FOR_VERIFICATION");
     }
-    if (args.leaseGeneration !== undefined && job.leaseGeneration !== args.leaseGeneration) {
+    if (typeof args.leaseGeneration !== "number" || !Number.isInteger(args.leaseGeneration)) {
+      fail("MISSING_LEASE_GENERATION", "Verification must bind to the active job leaseGeneration.");
+    }
+    if (job.leaseGeneration !== args.leaseGeneration) {
       fail("STALE_LEASE_GENERATION");
     }
     if (!args.verifierId.trim() || args.verifierId.trim() === job.workerId) {
@@ -1372,6 +1396,11 @@ export const recordIndependentVerification = mutation({
       expectedPatchDigest: job.patchDigest,
       expectedBaseSha: manifest?.baseSha ?? job.baseSha,
       expectedVerifierId: args.verifierId.trim(),
+      expectedRepoKey: decision.repoKey,
+      expectedJobId: String(job._id),
+      expectedWorkerId: job.workerId,
+      expectedLeaseGeneration: job.leaseGeneration,
+      expectedTargetFiles: manifest?.targetFiles,
       contract:
         (manifest?.verificationContract as Partial<ComponentVerificationContract> | undefined) ?? null,
     });

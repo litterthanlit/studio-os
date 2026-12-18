@@ -1,0 +1,19 @@
+{
+  "repoKey": "shadcn-ui/ui",
+  "baseSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+  "patchDigest": "bede59318e01f5b2f7aa3020aaa045f3c38c0351d79eb080184c44c66c3a5f34",
+  "checks": {
+    "verified": false,
+    "verifiedBy": "independent-git-verifier",
+    "observedSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+    "patchAppliedCleanly": true,
+    "digestMatched": true,
+    "targetFilesMatched": true,
+    "modifiedFiles": [
+      "apps/v4/registry/new-york-v4/examples/badge-demo.tsx"
+    ],
+    "computedPatchDigest": "bede59318e01f5b2f7aa3020aaa045f3c38c0351d79eb080184c44c66c3a5f34",
+    "motionEvidence": []
+  },
+  "source": "generateScopedPatch with requested delta only. Diagnostic only. Not a worker result."
+}

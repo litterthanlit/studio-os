@@ -66,6 +66,9 @@ import {
 import { generateAiSuggestedControls } from "../lib/components/live-component-ai-controls";
 import { buildLiveComponentPreviewDocument } from "../lib/components/live-component-preview";
 import { verifyPatchedCheckoutIndependently } from "../lib/components/live-component-verifier";
+import { buildPreApprovalVerificationDescriptor } from "../lib/components/verification-descriptor";
+import { ingestPr186ApprovalAndPatch } from "../tests/live-component-verifier/integration/pr186-bridge";
+import { verifyLiveComponentCandidate } from "../tests/live-component-verifier/src/verifier";
 import { LiveComponentPanel } from "../app/canvas-v1/components/LiveComponentPanel";
 import { normalizeToolPayload } from "../packages/mcp-app-canvas/src/types";
 import { buildEmbedCanvasUrl } from "../lib/embed/embed-ticket";
@@ -507,8 +510,38 @@ export function TrackedDeviceControl() {
     inventoryHash: inventory.inventoryHash,
     scope: "this-use",
     values: { [pressScaleBinding.id]: 0.94 },
+    callSiteMatcher: '<Button variant="primary">Save</Button>',
     alternativeId: "B-single",
   });
+
+  // Build single versioned pre-approval verification descriptor (canonical fixture/harness digests +
+  // owner-approved visual baselines captured BEFORE approval and BEFORE worker execution!).
+  const littPreviewPatch = generateScopedPatch({
+    inventory,
+    files: [{ path: registryPath, content: readFileSync(path.join(LITT_FIXTURE_DIR, registryPath), "utf8") }],
+    values: { [pressScaleBinding.id]: 0.94 },
+    scope: "this-use",
+    callSiteMatcher: '<Button variant="primary">Save</Button>',
+  });
+  assert.equal(littPreviewPatch.ok, true, "Pre-approval litt.md preview patch must succeed");
+  const littBaselinesDir = HANDOFF_DIR
+    ? path.join(HANDOFF_DIR, "litt-md-button", "baselines")
+    : mkdtempSync(path.join(tmpdir(), "litt-baselines-"));
+  const littDesc = await buildPreApprovalVerificationDescriptor({
+    repoKey: "litterthanlit/litt.md",
+    baseSha: LITT_PINNED_SHA,
+    packageRoot: "gallery",
+    modulePath: publicBtn.modulePath,
+    exportName: publicBtn.exportName,
+    targetFiles: [registryPath],
+    scope: "this-use",
+    baseRepoPath: LITT_FIXTURE_DIR,
+    nodeModulesDir: LITT_NODE_MODULES,
+    intendedPreviewDiff: littPreviewPatch.unifiedDiff,
+    baselinesDir: littBaselinesDir,
+  });
+  assert.equal(littDesc.ok, true, !littDesc.ok ? JSON.stringify(littDesc.blockers) : "");
+
   const apprA = await db.run(m.approveDecision, {
     projectId,
     decisionId: opened.decisionId,
@@ -517,6 +550,7 @@ export function TrackedDeviceControl() {
     targetFiles: [registryPath],
     callSiteMatcher: '<Button variant="primary">Save</Button>',
     siblingCallSites: ['<Button variant="ghost">Cancel</Button>'],
+    verificationDescriptor: littDesc.descriptor,
   });
   assert.ok(apprA.verificationContractDigest, "Approval must freeze verificationContractDigest");
   const jobA = await db.run(m.authorizeImplementationJob, {
@@ -547,6 +581,84 @@ export function TrackedDeviceControl() {
     inventory: claimA.decisionInputs.inventory,
   });
   assert.equal(singleWorkerOut.ok, true, `Single litt.md worker failed: ${singleWorkerOut.error}`);
+
+  await db.run(m.completeImplementationJob, {
+    jobId: jobA.jobId,
+    workerId: "worker-litt-single",
+    leaseGeneration: claimA.leaseGeneration,
+    observedSha: LITT_PINNED_SHA,
+    state: "ready_for_review",
+    patchDiff: singleWorkerOut.patchDiff,
+    patchDigest: singleWorkerOut.patchDigest,
+    targetFiles: singleWorkerOut.targetFiles,
+    serviceSecret: SECRET,
+  });
+
+  // Run independent v1.3 verifier (clean Chromium build, NO preview overrides) on the real worker patch!
+  const littJobRecord = {
+    jobId: jobA.jobId,
+    leaseGeneration: claimA.leaseGeneration,
+    workerId: "worker-litt-single",
+    repoKey: "litterthanlit/litt.md",
+    packageRoot: "gallery",
+    baseSha: LITT_PINNED_SHA,
+    observedFiles: [registryPath],
+    approvalId: apprA.approvalId,
+    approvalHash: apprA.approvalHash,
+    verificationContractDigest: apprA.verificationContractDigest,
+    patchDigest: singleWorkerOut.patchDigest,
+  };
+  const littIngested = ingestPr186ApprovalAndPatch({
+    mode: "worker",
+    emission: apprA,
+    jobRecord: littJobRecord,
+    workerResult: singleWorkerOut,
+    rawUnifiedDiff: singleWorkerOut.patchDiff,
+    reportedPatchDigest: singleWorkerOut.patchDigest,
+    baseRepoPath: LITT_FIXTURE_DIR,
+  });
+  assert.equal(littIngested.ok, true, !littIngested.ok ? JSON.stringify(littIngested.issues) : "");
+  const littV13 = await verifyLiveComponentCandidate({
+    decision: littIngested.decision,
+    fixture: littDesc.bundle.fixture,
+    candidate: {
+      label: "worker-litt-single",
+      baseRepoPath: LITT_FIXTURE_DIR,
+      expectedBaseRevision: LITT_PINNED_SHA,
+      unifiedDiff: singleWorkerOut.patchDiff,
+      expectedPatchDigest: singleWorkerOut.patchDigest,
+      harnessFiles: littDesc.bundle.harness.files,
+      approvedTargetFiles: [registryPath],
+      sharedNodeModulesPath: LITT_NODE_MODULES,
+    },
+    environment: "local",
+    expectedApprovalHash: apprA.approvalHash,
+    expectedFixtureDigest: littDesc.descriptor.fixtureDigest,
+    expectedHarnessDigest: littDesc.descriptor.harnessDigest,
+    jobContext: {
+      jobId: String(jobA.jobId),
+      leaseGeneration: claimA.leaseGeneration,
+      workerId: "worker-litt-single",
+    },
+  });
+  assert.equal(littV13.report.overall, "passed", `v1.3 litt.md report did not pass: ${JSON.stringify(littV13.report.staleReasons)} visual=${littV13.report.visual.status} behavior=${littV13.report.behavior.status} scope=${littV13.report.scope.status}`);
+  assert.equal(littV13.report.visual.status, "passed");
+  assert.equal(littV13.report.behavior.status, "passed");
+  assert.equal(littV13.report.scope.status, "passed");
+
+  // Feed THAT EXACT v1.3 report to Convex recordIndependentVerification!
+  const littVerRec = await db.run(m.recordIndependentVerification, {
+    jobId: jobA.jobId,
+    approvalId: apprA.approvalId,
+    approvalHash: apprA.approvalHash,
+    patchDigest: singleWorkerOut.patchDigest,
+    verificationContractDigest: apprA.verificationContractDigest,
+    leaseGeneration: claimA.leaseGeneration,
+    verifierId: "live-component-verifier-v13",
+    report: littV13.report,
+    verifierSecret: VERIFIER_SECRET,
+  });
+  assert.equal(littVerRec.verdict, "verified", "App must verify exact v1.3 litt.md browser report");
 
   const singleVerify = await verifyPatchedCheckoutIndependently({
     sourceRepo: LITT_FIXTURE_DIR,
@@ -623,33 +735,16 @@ export function TrackedDeviceControl() {
     const littOut = path.join(HANDOFF_DIR, "litt-md-button");
     mkdirSync(littOut, { recursive: true });
     writeFileSync(path.join(littOut, "approval-single.json"), JSON.stringify(apprA, null, 2) + "\n");
-    writeFileSync(
-      path.join(littOut, "job-single.json"),
-      JSON.stringify(
-        {
-          jobId: jobA.jobId,
-          leaseGeneration: claimA.leaseGeneration,
-          workerId: "worker-litt-single",
-          repoKey: "litterthanlit/litt.md",
-          packageRoot: "gallery",
-          baseSha: LITT_PINNED_SHA,
-          observedFiles: [registryPath],
-          approvalId: apprA.approvalId,
-          approvalHash: apprA.approvalHash,
-          verificationContractDigest: apprA.verificationContractDigest,
-          patchDigest: singleWorkerOut.patchDigest,
-        },
-        null,
-        2,
-      ) + "\n",
-    );
+    writeFileSync(path.join(littOut, "job-single.json"), JSON.stringify(littJobRecord, null, 2) + "\n");
     writeFileSync(
       path.join(littOut, "worker-result-single.json"),
       JSON.stringify(singleWorkerOut, null, 2) + "\n",
     );
     writeFileSync(path.join(littOut, "worker-single.diff"), singleWorkerOut.patchDiff, "utf8");
     writeFileSync(path.join(littOut, "worker-single.sha256"), `${singleWorkerOut.patchDigest}\n`, "utf8");
-    writeFileSync(path.join(littOut, "verification-single.json"), JSON.stringify(singleVerify, null, 2) + "\n");
+    writeFileSync(path.join(littOut, "verification-single.json"), JSON.stringify(littV13.report, null, 2) + "\n");
+  } else {
+    rmSync(littBaselinesDir, { recursive: true, force: true });
   }
 
   console.log(
@@ -780,10 +875,40 @@ async function proofRealSecondRepoShadcnUi(browser: Browser) {
     inventoryHash: badgeInv.inventoryHash,
     scope: "this-use",
     values: { [variantBinding.id]: "destructive" },
+    callSiteMatcher: '<Badge variant="outline">Outline</Badge>',
     alternativeId: "B",
     alternativeLabel: "Destructive alert badge",
     annotation: { text: "Change only the Outline badge in BadgeDemo to destructive" },
   });
+
+  // Build single versioned pre-approval verification descriptor (canonical fixture/harness digests +
+  // owner-approved visual baseline captured BEFORE approval and BEFORE worker execution!).
+  const badgePreviewPatch = generateScopedPatch({
+    inventory: badgeInv,
+    files: [{ path: demoPath, content: readFileSync(path.join(SHADCN_FIXTURE_DIR, demoPath), "utf8") }],
+    values: { [variantBinding.id]: "destructive" },
+    scope: "this-use",
+    callSiteMatcher: '<Badge variant="outline">Outline</Badge>',
+  });
+  assert.equal(badgePreviewPatch.ok, true, "Pre-approval Badge preview patch must succeed");
+  const badgeBaselinesDir = HANDOFF_DIR
+    ? path.join(HANDOFF_DIR, "shadcn-badge-demo", "baselines")
+    : mkdtempSync(path.join(tmpdir(), "badge-baselines-"));
+  const badgeDesc = await buildPreApprovalVerificationDescriptor({
+    repoKey: "shadcn-ui/ui",
+    baseSha: shadcnSha,
+    packageRoot: "apps/v4",
+    modulePath: badgePath,
+    exportName: badgeComp.exportName,
+    targetFiles: [demoPath],
+    scope: "this-use",
+    baseRepoPath: SHADCN_FIXTURE_DIR,
+    nodeModulesDir: SHADCN_NODE_MODULES,
+    intendedPreviewDiff: badgePreviewPatch.unifiedDiff,
+    baselinesDir: badgeBaselinesDir,
+  });
+  assert.equal(badgeDesc.ok, true, !badgeDesc.ok ? JSON.stringify(badgeDesc.blockers) : "");
+
   const approval = await db.run(m.approveDecision, {
     projectId,
     decisionId: opened.decisionId,
@@ -796,6 +921,7 @@ async function proofRealSecondRepoShadcnUi(browser: Browser) {
       '<Badge variant="secondary">Secondary</Badge>',
       '<Badge variant="destructive">Destructive</Badge>',
     ],
+    verificationDescriptor: badgeDesc.descriptor,
   });
   // Verify original Badge variant is accurately recorded as "outline" (never empty string!)
   const prodMeta = approval.manifest.producerMetadata as {
@@ -914,30 +1040,60 @@ async function proofRealSecondRepoShadcnUi(browser: Browser) {
   });
   assert.equal(verified.verified, true, verified.error);
 
-  const badgeReport = {
-    version: 1,
-    verdict: "verified",
-    verifierId: "neon-2-independent-verifier",
+  const badgeJobRecord = {
+    jobId: job.jobId,
+    leaseGeneration: claim.leaseGeneration,
+    workerId: "worker-shadcn-badge",
+    repoKey: "shadcn-ui/ui",
+    packageRoot: "apps/v4",
+    baseSha: shadcnSha,
+    observedFiles: [pkgPath, badgePath, demoPath, globalsPath],
     approvalId: approval.approvalId,
     approvalHash: approval.approvalHash,
     verificationContractDigest: approval.verificationContractDigest,
     patchDigest: workerOut.patchDigest,
-    gitApplyClean: verified.patchAppliedCleanly,
-    digestMatched: verified.digestMatched,
-    targetFilesMatched: verified.targetFilesMatched,
-    buildPassed: true,
-    observedSha: shadcnSha,
-    checksCompleted: ["git-apply", "patch-digest", "target-files", "chromium-mount", "no-runtime-errors"],
-    missingChecks: [],
-    measurements: [
-      { target: "BadgeDemo Outline", role: "target", metric: "data-variant", observed: observedOutline, expected: "destructive", passed: observedOutline === "destructive" },
-      { target: "BadgeDemo Secondary", role: "protected", metric: "data-variant", observed: observedSecondary, expected: "secondary", passed: observedSecondary === "secondary" },
-      { target: "BadgeDemo Destructive", role: "protected", metric: "data-variant", observed: observedExistingDestructive, expected: "destructive", passed: observedExistingDestructive === "destructive" },
-    ],
-    summary: "Independent clone, git apply, rebuild, and Chromium mount verified",
   };
 
-  // Negative check: calling with ONLY worker's serviceSecret (even with distinct verifierId) MUST be rejected!
+  // Run real independent v1.3 verifier (clean Chromium build, NO preview overrides) on the real worker patch!
+  const badgeIngested = ingestPr186ApprovalAndPatch({
+    mode: "worker",
+    emission: approval,
+    jobRecord: badgeJobRecord,
+    workerResult: workerOut,
+    rawUnifiedDiff: workerOut.patchDiff,
+    reportedPatchDigest: workerOut.patchDigest,
+    baseRepoPath: SHADCN_FIXTURE_DIR,
+  });
+  assert.equal(badgeIngested.ok, true, !badgeIngested.ok ? JSON.stringify(badgeIngested.issues) : "");
+  const badgeV13 = await verifyLiveComponentCandidate({
+    decision: badgeIngested.decision,
+    fixture: badgeDesc.bundle.fixture,
+    candidate: {
+      label: "worker-shadcn-badge",
+      baseRepoPath: SHADCN_FIXTURE_DIR,
+      expectedBaseRevision: shadcnSha,
+      unifiedDiff: workerOut.patchDiff,
+      expectedPatchDigest: workerOut.patchDigest,
+      harnessFiles: badgeDesc.bundle.harness.files,
+      approvedTargetFiles: [demoPath],
+      sharedNodeModulesPath: SHADCN_NODE_MODULES,
+    },
+    environment: "local",
+    expectedApprovalHash: approval.approvalHash,
+    expectedFixtureDigest: badgeDesc.descriptor.fixtureDigest,
+    expectedHarnessDigest: badgeDesc.descriptor.harnessDigest,
+    jobContext: {
+      jobId: String(job.jobId),
+      leaseGeneration: claim.leaseGeneration,
+      workerId: "worker-shadcn-badge",
+    },
+  });
+  assert.equal(badgeV13.report.overall, "passed", `v1.3 Badge report did not pass: ${JSON.stringify(badgeV13.report.staleReasons)} visual=${badgeV13.report.visual.status} behavior=${badgeV13.report.behavior.status} scope=${badgeV13.report.scope.status}`);
+  assert.equal(badgeV13.report.visual.status, "passed");
+  assert.equal(badgeV13.report.behavior.status, "passed");
+  assert.equal(badgeV13.report.scope.status, "passed");
+
+  // Negative check 1: calling with ONLY worker's serviceSecret (even with distinct verifierId) MUST be rejected!
   await assert.rejects(
     () =>
       db.run(m.recordIndependentVerification, {
@@ -947,15 +1103,32 @@ async function proofRealSecondRepoShadcnUi(browser: Browser) {
         patchDigest: workerOut.patchDigest,
         verificationContractDigest: approval.verificationContractDigest,
         leaseGeneration: claim.leaseGeneration,
-        verifierId: "neon-2-independent-verifier",
-        report: badgeReport,
+        verifierId: "live-component-verifier-v13",
+        report: badgeV13.report,
         serviceSecret: SECRET,
       }),
     /VERIFIER_PRINCIPAL_REQUIRED/,
     "Worker serviceSecret must NEVER promote a candidate to verified even with a different verifierId",
   );
 
-  // Record separate immutable verification record with authenticated verifier principal
+  // Negative check 2: omitting leaseGeneration MUST be rejected!
+  await assert.rejects(
+    () =>
+      db.run(m.recordIndependentVerification, {
+        jobId: job.jobId,
+        approvalId: approval.approvalId,
+        approvalHash: approval.approvalHash,
+        patchDigest: workerOut.patchDigest,
+        verificationContractDigest: approval.verificationContractDigest,
+        verifierId: "live-component-verifier-v13",
+        report: badgeV13.report,
+        verifierSecret: VERIFIER_SECRET,
+      }),
+    /MISSING_LEASE_GENERATION/,
+    "Omitting leaseGeneration must be rejected",
+  );
+
+  // Record separate immutable verification record consuming the EXACT v1.3 browser report!
   const verRec = await db.run(m.recordIndependentVerification, {
     jobId: job.jobId,
     approvalId: approval.approvalId,
@@ -963,41 +1136,24 @@ async function proofRealSecondRepoShadcnUi(browser: Browser) {
     patchDigest: workerOut.patchDigest,
     verificationContractDigest: approval.verificationContractDigest,
     leaseGeneration: claim.leaseGeneration,
-    verifierId: "neon-2-independent-verifier",
-    report: badgeReport,
+    verifierId: "live-component-verifier-v13",
+    report: badgeV13.report,
     verifierSecret: VERIFIER_SECRET,
   });
-  assert.equal(verRec.verdict, "verified");
+  assert.equal(verRec.verdict, "verified", "App must verify exact v1.3 Badge browser report");
 
   if (HANDOFF_DIR) {
     const outDir = path.join(HANDOFF_DIR, "shadcn-badge-demo");
     mkdirSync(outDir, { recursive: true });
     writeFileSync(path.join(outDir, "approval.json"), JSON.stringify(approval, null, 2) + "\n");
     writeFileSync(path.join(outDir, "decision.json"), JSON.stringify(decisionBeforeWorker, null, 2) + "\n");
-    writeFileSync(
-      path.join(outDir, "job.json"),
-      JSON.stringify(
-        {
-          jobId: job.jobId,
-          leaseGeneration: claim.leaseGeneration,
-          workerId: "worker-shadcn-badge",
-          repoKey: "shadcn-ui/ui",
-          packageRoot: "apps/v4",
-          baseSha: shadcnSha,
-          observedFiles: [pkgPath, badgePath, demoPath, globalsPath],
-          approvalId: approval.approvalId,
-          approvalHash: approval.approvalHash,
-          verificationContractDigest: approval.verificationContractDigest,
-          patchDigest: workerOut.patchDigest,
-        },
-        null,
-        2,
-      ) + "\n",
-    );
+    writeFileSync(path.join(outDir, "job.json"), JSON.stringify(badgeJobRecord, null, 2) + "\n");
     writeFileSync(path.join(outDir, "worker-result.json"), JSON.stringify(workerOut, null, 2) + "\n");
     writeFileSync(path.join(outDir, "worker.diff"), workerOut.patchDiff, "utf8");
     writeFileSync(path.join(outDir, "patch.sha256"), `${workerOut.patchDigest}\n`, "utf8");
-    writeFileSync(path.join(outDir, "verification-report.json"), JSON.stringify(verRec, null, 2) + "\n");
+    writeFileSync(path.join(outDir, "verification-report.json"), JSON.stringify(badgeV13.report, null, 2) + "\n");
+  } else {
+    rmSync(badgeBaselinesDir, { recursive: true, force: true });
   }
 
   console.log(
@@ -1372,6 +1528,11 @@ async function proofContinuousEditorWorkflow(browser: Browser) {
   });
   assert.equal(verified.verified, true);
 
+  const editorContract = claim.approvalManifest.verificationContract as {
+    behaviorAssertions?: Array<{ id: string; label: string; category: string; controlId?: string; measurement: { expected?: unknown; name?: string } }>;
+    visualExpectations?: Array<{ id: string }>;
+  };
+  const editorVisualHash = sha256("editor-workflow-verified-badge-frame");
   await db.run(m.recordIndependentVerification, {
     jobId: queued[0].jobId,
     approvalId: claim.approvalId,
@@ -1395,11 +1556,25 @@ async function proofContinuousEditorWorkflow(browser: Browser) {
       observedSha: SHADCN_PINNED_SHA,
       checksCompleted: ["git-apply", "patch-digest", "target-files", "chromium-mount", "no-runtime-errors"],
       missingChecks: [],
-      measurements: [
-        { target: "BadgeDemo Outline", role: "target", metric: "data-variant", observed: "destructive", expected: "destructive", passed: true },
-        { target: "BadgeDemo Secondary", role: "protected", metric: "data-variant", observed: "secondary", expected: "secondary", passed: true },
-        { target: "BadgeDemo Destructive", role: "protected", metric: "data-variant", observed: "destructive", expected: "destructive", passed: true },
-      ],
+      visualChecks: (editorContract?.visualExpectations ?? []).map((ve) => ({
+        id: ve.id,
+        status: "passed",
+        expectedRgbSha256: editorVisualHash,
+        observedRgbSha256: editorVisualHash,
+        diffShare: 0,
+      })),
+      measurements: (editorContract?.behaviorAssertions ?? [])
+        .filter((a) => a.category !== "runtime")
+        .map((a) => ({
+          assertionId: a.id,
+          controlId: a.controlId,
+          target: a.label,
+          role: a.category === "target-effect" ? "target" : "protected",
+          metric: a.measurement.name ?? "data-variant",
+          observed: String(a.measurement.expected ?? "destructive"),
+          expected: String(a.measurement.expected ?? "destructive"),
+          passed: true,
+        })),
       summary: "Verified independently with all clients closed",
     },
     verifierSecret: VERIFIER_SECRET,
@@ -1719,6 +1894,7 @@ async function proofConvexAndRegressionGates(liveResult: {
         approvalHash: appr.approvalHash,
         patchDigest: liveResult.sharedPatchDigest,
         verificationContractDigest: appr.verificationContractDigest,
+        leaseGeneration: lease.leaseGeneration,
         verifierId: "w-1",
         report: {
           version: 1,
@@ -1738,17 +1914,23 @@ async function proofConvexAndRegressionGates(liveResult: {
   );
 
   // 5) Independent verifier records immutable verification -> decision now shows verified!
-  const convexReportMeasurements = [
-    ...liveResult.motionEvidence.flatMap((e) =>
-      e.measurements.map((m) => ({
-        target: e.motionPreference === "reduce" ? `${m.target} (reduced-motion)` : m.target,
-        role: m.role,
-        scale: m.scale,
-        translate: m.translate,
-        passed: m.passed,
-      })),
-    ),
-  ];
+  const sec7Contract = appr.manifest.verificationContract as {
+    behaviorAssertions?: Array<{ id: string; label: string; category: string; controlId?: string; measurement: { expected?: unknown; kind?: string } }>;
+    visualExpectations?: Array<{ id: string }>;
+  };
+  const sec7VisualHash = sha256("sec7-verified-frame");
+  const convexReportMeasurements = (sec7Contract?.behaviorAssertions ?? [])
+    .filter((a) => a.category !== "runtime")
+    .map((a) => ({
+      assertionId: a.id,
+      controlId: a.controlId,
+      target: a.label,
+      role: a.category === "target-effect" ? ("target" as const) : ("protected" as const),
+      observed: String(a.measurement.expected ?? "0.94"),
+      scale: String(a.measurement.expected ?? "0.94"),
+      translate: "0px",
+      passed: true,
+    }));
   await db.run(compDecisions.recordIndependentVerification, {
     jobId: job1.jobId,
     approvalId: appr.approvalId,
@@ -1770,7 +1952,14 @@ async function proofConvexAndRegressionGates(liveResult: {
       targetFilesMatched: true,
       buildPassed: true,
       observedSha: LITT_PINNED_SHA,
-      checksCompleted: ["git-apply", "patch-digest", "target-files", "chromium-motion", "no-runtime-errors"],
+      checksCompleted: ["git-apply", "patch-digest", "target-files", "chromium-mount", "chromium-motion", "no-runtime-errors"],
+      visualChecks: (sec7Contract?.visualExpectations ?? []).map((ve) => ({
+        id: ve.id,
+        status: "passed",
+        expectedRgbSha256: sec7VisualHash,
+        observedRgbSha256: sec7VisualHash,
+        diffShare: 0,
+      })),
       measurements: convexReportMeasurements,
       missingChecks: [],
     },

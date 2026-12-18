@@ -1,0 +1,45 @@
+{
+  "name": "Studio OS / Live Component Verification",
+  "conclusion": "success",
+  "title": "PASSED — visual: passed, behavior: passed, scope: passed",
+  "summary": "### Studio OS · Independent Live Component Verification\n\n| Dimension | Verdict | Detail |\n| --- | --- | --- |\n| **Visual fidelity** | `passed` | All 2 visual capture(s) matched approved baselines. |\n| **Behavior** | `passed` | All 10 behavioral & runtime check(s) passed. |\n| **Scope** | `passed` | All 3 in-scope control(s) matched and all 3 sampled protected control(s) remained intact. |\n\n- **Decision:** Shared Matte --press-scale token should press to 94% across all Matte controls. (`comp-appr-1-1797585111981` · `f3a28c4f2c7d`)\n- **Candidate:** `PR #186 64e4300 Shared Matte token (synthetic contract control)` (`f38ac18be0f7+patch:62b897aba83b` · patchDigest `62b897aba83b`)\n- **Changed files (derived):** `skills/matter-ui/assets/tokens.css`\n- **Scope coverage:** Sampled 6/6 known affected consumer(s); no untested affected uses declared.\n- **Evidence provenance:** `local` (`untrusted-local`) · git tree build: `true` · preview overrides stripped: `true`",
+  "provenanceLabel": "local",
+  "executionTrust": "untrusted-local",
+  "binding": {
+    "approvalId": "comp-appr-1-1797585111981",
+    "approvalHash": "f3a28c4f2c7d289518b0ef9a9659f46c56b5af75dc5a6ff7f2c9038249fe3516",
+    "verificationSpecDigest": "5c57e0044fce91964b2ab39c7bb31fd740c47b4e1828cfdd71c0ecba9b59df52",
+    "candidateRevision": "f38ac18be0f7+patch:62b897aba83b",
+    "patchDigest": "62b897aba83bc6211b6be6272dcd38f44b3858dda67c19a3465986a06b2c203b",
+    "overlayBundleDigest": null,
+    "fixtureDigest": "32b3a080ef60a92b3b99734f7f1e9b3752fed63eb1d472144f8d5421cd33a316",
+    "harnessDigest": "fb798ded24fcaf565e0cf94e496cd4294ea1ad29eae491c1b5b7e17d06277f6f",
+    "approvedBaselinesDigest": "af403120fa18ba8bb55f83f28afc4cfd4a45aec116ecdee672c68cc169f0bb36",
+    "verifiedInputsDigest": "41dab762cadda633de7af223851526c44db4128bbdbb5adcaad4aae94b712ba3",
+    "observedChangedFiles": [
+      "skills/matter-ui/assets/tokens.css"
+    ],
+    "unapprovedChangedFiles": []
+  },
+  "dimensions": {
+    "visual": "passed",
+    "behavior": "passed",
+    "scope": "passed"
+  },
+  "coverage": {
+    "sampledControlIds": [
+      "cancel",
+      "device",
+      "disabled",
+      "loading",
+      "save",
+      "segmented"
+    ],
+    "totalKnownAffectedConsumers": 6,
+    "sampledKnownAffectedConsumers": 6,
+    "untestedAffectedConsumers": [],
+    "coverageComplete": true,
+    "note": "Sampled 6/6 known affected consumer(s); no untested affected uses declared."
+  },
+  "annotations": []
+}

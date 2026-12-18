@@ -1,0 +1,173 @@
+{
+  "decisionId": "componentDecisions:3",
+  "approvalId": "comp-appr-1-1797585967123",
+  "approvalHash": "27dc7d79d0de9f6d64b6dc1a66f5fcfb7a6564ddd0e1b012376fcdcfcca4fe06",
+  "verificationContractDigest": "5897acb386e4d24a6a5ce1625dd5b73f19add2ee355f31751184f61f0efc3ecc",
+  "manifest": {
+    "version": 1,
+    "decisionId": "componentDecisions:3",
+    "projectId": "projects:2",
+    "componentId": "litterthanlit/litt.md:gallery:gallery/src/components/button.tsx#Button",
+    "exampleId": "gallery:gallery/src/canvas/registry.tsx#Button",
+    "baseSha": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b",
+    "inventoryHash": "b2dc7dbc35c59299",
+    "revision": 1,
+    "alternativeId": "B-single",
+    "scope": "this-use",
+    "context": {
+      "theme": "dark",
+      "accent": "blue",
+      "material": "matte"
+    },
+    "callSiteMatcher": "<Button variant=\"primary\">Save</Button>",
+    "values": {
+      "css:--press-scale": 0.94
+    },
+    "targetFiles": [
+      "gallery/src/canvas/registry.tsx"
+    ],
+    "verificationContractDigest": "5897acb386e4d24a6a5ce1625dd5b73f19add2ee355f31751184f61f0efc3ecc",
+    "verificationContract": {
+      "contractVersion": "live-component-verification-contract/v1",
+      "repositoryName": "litterthanlit/litt.md",
+      "repositoryUrl": "https://github.com/litterthanlit/litt.md",
+      "rationale": "Apply this-use update to Button (Save): Press Scale: 0.97 -> 0.94.",
+      "sourceIdentity": {
+        "componentName": "Button",
+        "filePath": "gallery/src/components/button.tsx",
+        "exportName": "Button",
+        "instanceId": "target-button-save",
+        "tokenName": "--press-scale"
+      },
+      "exampleState": {
+        "fixtureId": "litterthanlit-litt-md-button-v1",
+        "fixtureDigest": "03878db9d1d6734087ddcff47560f386160ba0e6c439906a691f0560ebe0c75f",
+        "harnessDigest": "31dbcd3c979e829b7abd4a4febca493cb44e7e18a8795cf6edd09899338395e2",
+        "route": "/button-preview.html",
+        "stateDescription": "Button tracked example (gallery:gallery/src/canvas/registry.tsx#Button) under context theme=dark, accent=blue, material=matte.",
+        "viewport": {
+          "width": 960,
+          "height": 320,
+          "dpr": 1
+        },
+        "pauseUnrelatedAnimations": []
+      },
+      "scopeSpec": {
+        "summary": "Scope \"this-use\" targeting Button (Save) in gallery/src/canvas/registry.tsx.",
+        "targetControlId": "target-button-save",
+        "inScopeControlIds": [
+          "target-button-save"
+        ],
+        "protectedControlIds": [
+          "protected-button-cancel-1"
+        ],
+        "knownAffectedConsumers": [
+          {
+            "id": "in-scope-target-button-save",
+            "label": "Target Button (Save)",
+            "filePath": "gallery/src/canvas/registry.tsx",
+            "role": "in-scope",
+            "controlId": "target-button-save",
+            "reason": "Selected call site (<Button variant=\"primary\">Save</Button>) approved for this-use update."
+          },
+          {
+            "id": "protected-protected-button-cancel-1",
+            "label": "Button (Cancel)",
+            "filePath": "gallery/src/canvas/registry.tsx",
+            "role": "protected",
+            "controlId": "protected-button-cancel-1",
+            "reason": "Sibling Button call site outside this-use scope."
+          }
+        ]
+      },
+      "visualExpectations": [
+        {
+          "id": "button-held",
+          "label": "Button held-control frame matches pre-approved target",
+          "mode": "held-control",
+          "controlId": "target-button-save",
+          "holdMs": 275
+        }
+      ],
+      "behaviorAssertions": [
+        {
+          "id": "target-css-press-scale",
+          "label": "Target Button (Save) applies --press-scale=0.94 on press",
+          "category": "target-effect",
+          "controlId": "target-button-save",
+          "trigger": "pointer-hold",
+          "holdMs": 275,
+          "measurement": {
+            "kind": "css-scale",
+            "expected": 0.94,
+            "tolerance": 0.005
+          }
+        },
+        {
+          "id": "protected-protected-button-cancel-1-scale",
+          "label": "Protected Button (Cancel) keeps --press-scale=0.97",
+          "category": "protected-invariant",
+          "controlId": "protected-button-cancel-1",
+          "trigger": "pointer-hold",
+          "holdMs": 275,
+          "measurement": {
+            "kind": "css-scale",
+            "expected": 0.97,
+            "tolerance": 0.005
+          }
+        },
+        {
+          "id": "reduced-motion-css-press-scale",
+          "label": "Reduced motion preserves 100% scale on Button",
+          "category": "reduced-motion",
+          "controlId": "target-button-save",
+          "trigger": "reduced-motion-pointer-hold",
+          "holdMs": 275,
+          "measurement": {
+            "kind": "css-scale",
+            "expected": 1,
+            "tolerance": 0.005
+          }
+        },
+        {
+          "id": "no-runtime-errors",
+          "label": "Zero unexpected console, page, or local request errors",
+          "category": "runtime",
+          "trigger": "idle",
+          "measurement": {
+            "kind": "no-runtime-errors"
+          }
+        }
+      ],
+      "protectedConsumers": [
+        {
+          "controlId": "protected-button-cancel-1",
+          "label": "Button (Cancel)",
+          "reason": "Sibling Button call site outside this-use scope.",
+          "expectedSummary": "Retains unmodified variant=\"ghost\""
+        }
+      ]
+    },
+    "producerMetadata": {
+      "packageRoot": "gallery",
+      "expectedBehavior": [
+        {
+          "bindingId": "css:--press-scale",
+          "label": "Press Scale",
+          "beforeValue": 0.97,
+          "afterValue": 0.94,
+          "cssVar": "--press-scale",
+          "unit": "%"
+        }
+      ],
+      "expectedAppearance": [
+        "Press Scale: 0.97 -> 0.94 (%)"
+      ],
+      "callSiteOriginalProps": {
+        "variant": "primary"
+      }
+    },
+    "approvedBy": "users:1",
+    "approvedAt": 1797585967123
+  }
+}

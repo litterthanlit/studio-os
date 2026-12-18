@@ -1,0 +1,194 @@
+{
+  "schemaVersion": "live-component-decision/v1",
+  "approval": {
+    "approvalId": "apr_litt_shared_matte_token_94_v1",
+    "projectId": "proj_litt_md_demo",
+    "directionId": "dir_matte_shared_token_press_94",
+    "approvedBy": "user_owner_nick",
+    "approvedAt": "2026-12-17T23:05:00.000Z"
+  },
+  "repository": {
+    "name": "litterthanlit/litt.md",
+    "url": "https://github.com/litterthanlit/litt.md",
+    "baseRevision": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b"
+  },
+  "sourceIdentity": {
+    "componentName": "Button",
+    "filePath": "skills/matter-ui/assets/tokens.css",
+    "tokenName": "--press-scale"
+  },
+  "exampleState": {
+    "fixtureId": "litt-md-matte-press-v1",
+    "route": "/verifier.html",
+    "stateDescription": "Light Matte settings fixture verifying shared Matte --press-scale token update across all Matte consumers.",
+    "viewport": {
+      "width": 1160,
+      "height": 425,
+      "dpr": 1
+    },
+    "pauseUnrelatedAnimations": ["spin"]
+  },
+  "scope": {
+    "kind": "shared-token",
+    "summary": "Shared Matte --press-scale token should press to 94% across all Matte controls.",
+    "targetControlId": "save",
+    "inScopeControlIds": ["save", "cancel", "segmented"],
+    "protectedControlIds": ["device", "disabled", "loading"]
+  },
+  "rationale": "Update Matte's shared --press-scale token from 0.97 to 0.94 so Save, Cancel, and Matte Segmented controls move together while Device, Disabled, Loading, and reduced motion remain protected.",
+  "visualExpectations": [
+    {
+      "id": "idle-stage",
+      "label": "Resting fixture viewport matches approved idle frame",
+      "mode": "idle"
+    },
+    {
+      "id": "held-save",
+      "label": "Save button held for 275ms matches approved held frame",
+      "mode": "held-control",
+      "controlId": "save",
+      "holdMs": 275
+    }
+  ],
+  "behaviorAssertions": [
+    {
+      "id": "save-press-scale-94",
+      "label": "Save button presses to 94% scale",
+      "category": "target-effect",
+      "controlId": "save",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 0.94, "tolerance": 0.005 }
+    },
+    {
+      "id": "cancel-press-scale-94",
+      "label": "Cancel Matte button also presses to 94% via shared token",
+      "category": "target-effect",
+      "controlId": "cancel",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 0.94, "tolerance": 0.005 }
+    },
+    {
+      "id": "segmented-press-scale-94",
+      "label": "Matte Segmented control also presses to 94% via shared token",
+      "category": "target-effect",
+      "controlId": "segmented",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 0.94, "tolerance": 0.005 }
+    },
+    {
+      "id": "save-release-restores",
+      "label": "Save button returns to resting scale after release",
+      "category": "release",
+      "controlId": "save",
+      "trigger": "pointer-press-release",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "save-pointer-activates",
+      "label": "Save button activates on pointer click",
+      "category": "activation",
+      "controlId": "save",
+      "trigger": "pointer-click",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "save-keyboard-enter",
+      "label": "Save button activates on Enter key",
+      "category": "keyboard",
+      "controlId": "save",
+      "trigger": "keyboard-enter",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "save-keyboard-space",
+      "label": "Save button activates on Space key",
+      "category": "keyboard",
+      "controlId": "save",
+      "trigger": "keyboard-space",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "save-reduced-motion",
+      "label": "Save button respects prefers-reduced-motion (stays at scale 1)",
+      "category": "reduced-motion",
+      "controlId": "save",
+      "trigger": "reduced-motion-pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 1, "tolerance": 0.005 }
+    },
+    {
+      "id": "device-no-scale",
+      "label": "Device world button stays unaffected (no scale transform)",
+      "category": "protected-invariant",
+      "controlId": "device",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "disabled-no-scale",
+      "label": "Disabled Matte button does not scale on pointer press",
+      "category": "disabled",
+      "controlId": "disabled",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "disabled-no-activation",
+      "label": "Disabled Matte button ignores clicks",
+      "category": "disabled",
+      "controlId": "disabled",
+      "trigger": "pointer-click",
+      "measurement": { "kind": "activation-count-delta", "expected": 0 }
+    },
+    {
+      "id": "loading-no-scale",
+      "label": "Loading Matte button does not scale while busy",
+      "category": "loading",
+      "controlId": "loading",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "loading-no-activation",
+      "label": "Loading Matte button ignores clicks",
+      "category": "loading",
+      "controlId": "loading",
+      "trigger": "pointer-click",
+      "measurement": { "kind": "activation-count-delta", "expected": 0 }
+    },
+    {
+      "id": "no-runtime-errors",
+      "label": "No unexpected console errors, page errors, or failed requests",
+      "category": "runtime",
+      "trigger": "idle",
+      "measurement": { "kind": "no-runtime-errors" }
+    }
+  ],
+  "protectedConsumers": [
+    {
+      "controlId": "device",
+      "label": "Device button (Device world)",
+      "reason": "Different design world; must never adopt Matte's scale token.",
+      "expectedSummary": "No CSS scale transform (none)"
+    },
+    {
+      "controlId": "disabled",
+      "label": "Disabled Matte button",
+      "reason": "Disabled buttons must never scale or activate.",
+      "expectedSummary": "Scale none, 0 activations"
+    },
+    {
+      "controlId": "loading",
+      "label": "Loading Matte button",
+      "reason": "Loading buttons must never scale or activate while busy.",
+      "expectedSummary": "Scale none, 0 activations"
+    }
+  ]
+}

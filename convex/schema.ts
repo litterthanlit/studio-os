@@ -995,6 +995,8 @@ export default defineSchema({
   // Immutable server-prepared pre-approval verification descriptors bound to exact
   // owner, project, decision, repo/SHA, inventoryHash, revision, scope, target, and context.
   componentApprovalPreparations: defineTable({
+    // Optional only for rows written before preparations were bound to saved values.
+    intentDigest: v.optional(v.string()),
     projectId: v.id("projects"),
     decisionId: v.id("componentDecisions"),
     ownerId: v.id("users"),

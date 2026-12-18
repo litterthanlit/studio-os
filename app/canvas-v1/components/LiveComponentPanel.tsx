@@ -46,6 +46,9 @@ export type LiveComponentPanelProps = {
   revision?: number;
   approvalId?: string;
   approvalHash?: string;
+  approvalReady?: boolean;
+  preparing?: boolean;
+  approvalError?: string | null;
   jobState?: string;
   patchDigest?: string;
   verificationStatus?: ComponentVerificationStatus;
@@ -126,6 +129,9 @@ export function LiveComponentPanel({
   revision = 0,
   approvalId,
   approvalHash,
+  approvalReady,
+  preparing,
+  approvalError,
   jobState,
   patchDigest,
   verificationStatus = "unverified",
@@ -215,7 +221,7 @@ export function LiveComponentPanel({
         (approvedRevision !== undefined && approvedRevision !== revision)),
   );
   const approvalMatchesCurrentSelection = Boolean(
-    approvalHash && !hasUnsavedChanges && !targetDivergedFromApproval,
+    approvalHash && approvalReady && !preparing && !approvalError && !hasUnsavedChanges && !targetDivergedFromApproval,
   );
 
   const suggested = useMemo(() => {
@@ -1004,6 +1010,13 @@ export function LiveComponentPanel({
           </button>
         </div>
 
+        {approvalError ? (
+          <p role="alert" className="text-[11px] text-red-700">
+            Approval blocked. {approvalError}
+          </p>
+        ) : approvalHash && !approvalReady ? (
+          <p className="text-[11px] text-amber-800">Approve this target again to prepare verification.</p>
+        ) : null}
         {hasUnsavedChanges ? (
           <p data-testid="unsaved-approval-guard" className="text-[11px] text-amber-800">
             Unsaved edits — save experiment B before approving so the frozen target matches what you see.
@@ -1017,7 +1030,7 @@ export function LiveComponentPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
-            disabled={!patchPreview.ok || hasUnsavedChanges}
+            disabled={preparing || !patchPreview.ok || hasUnsavedChanges}
             onClick={() => {
               if (hasUnsavedChanges || !patchPreview.ok) return;
               const siblingCallSites = candidateCallSites
@@ -1033,7 +1046,7 @@ export function LiveComponentPanel({
             }}
             className="rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-40"
           >
-            Approve frozen target
+            {preparing ? "Preparing verification…" : "Approve frozen target"}
           </button>
 
           <div className="flex items-center gap-1.5">

@@ -7,6 +7,7 @@
 // BEFORE worker execution.
 
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import {
   computeApprovedBaselinesDigest,
@@ -23,6 +24,7 @@ import {
   type CandidateFileOverlay,
 } from "@/tests/live-component-verifier/src/builder";
 import { verifyLiveComponentCandidate } from "@/tests/live-component-verifier/src/verifier";
+import { captureRgbDigest } from "@/tests/live-component-verifier/src/browser-verifier";
 import type {
   BehaviorAssertion,
   ComponentVerificationContract,
@@ -31,20 +33,67 @@ import type {
   VisualExpectationSpec,
 } from "./verification-contract";
 import type { EditScopeKind } from "./live-component-types";
+import { generateReactSetup, pinnedExampleImports } from "./verification-react";
+import {
+  bindVerificationIntent,
+  readVerificationIntent,
+  requireReferenceEvidence,
+  VerificationIntentError,
+  type VerificationIntentInput,
+} from "./verification-intent";
 
 export type VerificationHarnessBundle = {
   files: CandidateFileOverlay[];
 };
 
+/** Reproduce the selected data-* context before React mounts. The resulting bytes are pinned. */
+export function contextualizeHarness(
+  harness: VerificationHarnessBundle,
+  context: Record<string, string> = {},
+): VerificationHarnessBundle {
+  const keys = Object.keys(context).sort();
+  if (!keys.length) return harness;
+  for (const key of keys) {
+    if (!/^[a-z][a-z0-9-]*$/.test(key) || !/^[a-zA-Z0-9_-]+$/.test(context[key]!)) {
+      throw new VerificationIntentError("UNSUPPORTED_CONTEXT", "Unsupported context attribute or value.");
+    }
+  }
+  let mounted = false;
+  const files = harness.files.map((file) => {
+    if (!/\.html$/i.test(file.relativePath)) return file;
+    const content = file.content.replace(/<html\b[^>]*>/i, (tag) => {
+      mounted = true;
+      for (const key of keys) {
+        const attribute = new RegExp(`\\sdata-${key}\\s*=\\s*["']([^"']*)["']`, "i");
+        const previous = attribute.exec(tag)?.[1];
+        const provider = new RegExp(`<[A-Z][\\w.]*Provider\\b[^>]*\\s${key}\\s*=`);
+        if (previous !== context[key] && harness.files.some((f) => provider.test(f.content))) {
+          throw new VerificationIntentError("UNSUPPORTED_CONTEXT", `Fixture has a fixed provider for ${key}.`);
+        }
+        const next = ` data-${key}="${context[key]}"`;
+        tag = previous === undefined ? tag.slice(0, -1) + next + ">" : tag.replace(attribute, next);
+      }
+      return tag;
+    });
+    return { ...file, content };
+  });
+  if (!mounted) {
+    throw new VerificationIntentError("UNSUPPORTED_CONTEXT", "No context-aware HTML entry in this harness.");
+  }
+  return { files };
+}
+
 export type DiscoveredFixtureBundle = {
-  fixtureDir: string;
-  fixturePath: string;
-  harnessPath: string;
+  /** Generated examples are returned in memory. Only preconfigured recipes have file paths. */
+  fixtureDir?: string;
+  fixturePath?: string;
+  harnessPath?: string;
   fixture: RepositoryFixture;
   harness: VerificationHarnessBundle;
   fixtureDigest: string;
   harnessDigest: string;
   recipe?: {
+    baseRevision?: string;
     route: string;
     stateDescription: string;
     viewport: { width: number; height: number; dpr: number };
@@ -130,6 +179,7 @@ function loadRecipeFromFixtureDir(
         const sc = vc.scopeSpec as Record<string, unknown>;
         const src = (vc.sourceIdentity ?? {}) as Record<string, unknown>;
         return {
+          baseRevision: typeof raw.baseRevision === "string" ? raw.baseRevision : undefined,
           route: String(ex.route),
           stateDescription: String(ex.stateDescription),
           viewport: ex.viewport as { width: number; height: number; dpr: number },
@@ -178,6 +228,7 @@ function loadRecipeFromFixtureDir(
           Array.isArray(raw.behaviorAssertions)
         ) {
           return {
+            baseRevision: (raw.repository as { baseRevision?: string } | undefined)?.baseRevision,
             route: String(ex.route),
             stateDescription: String(ex.stateDescription),
             viewport: ex.viewport as { width: number; height: number; dpr: number },
@@ -221,7 +272,7 @@ function loadRecipeFromFixtureDir(
 
 export type FixtureDiscoveryResolution =
   | { status: "matched"; bundle: DiscoveredFixtureBundle }
-  | { status: "unsupported"; reason: string }
+  | { status: "unsupported"; reason: string; code?: string }
   | { status: "ambiguous"; candidates: string[]; reason: string };
 
 /**
@@ -230,15 +281,47 @@ export type FixtureDiscoveryResolution =
  * `matched`, `unsupported`, or `ambiguous` resolution (never silently falling back to an
  * unrelated component's fixture).
  */
-export function resolveVerificationFixtureBundle(input: {
+export type FixtureDiscoveryInput = {
   repoKey: string;
+  baseSha?: string;
+  baseRepoPath?: string;
+  context?: Record<string, string>;
+  bindingId?: string;
   packageRoot?: string;
   modulePath?: string;
   targetFiles?: readonly string[];
   exportName?: string;
   scope?: EditScopeKind;
   fixturesRoots?: readonly string[];
-}): FixtureDiscoveryResolution {
+};
+
+function matchesPinnedFork(
+  input: FixtureDiscoveryInput,
+  recipe: DiscoveredFixtureBundle["recipe"],
+): boolean {
+  if (!input.baseRepoPath || !input.baseSha || !/^[0-9a-f]{40}$/.test(input.baseSha) ||
+      recipe?.baseRevision !== input.baseSha || input.targetFiles?.length !== 1 ||
+      !input.modulePath || !input.exportName || input.exportName !== recipe.sourceComponentName) {
+    return false;
+  }
+  const target = normalizeSlash(input.targetFiles[0]!);
+  const modulePath = normalizeSlash(input.modulePath);
+  const matchesExample = recipe.sourceFilePath === target ||
+    (recipe.sourceFilePath === modulePath && recipe.scopeSpec.knownAffectedConsumers?.some(
+      (c) => c.role === "in-scope" && c.filePath === target,
+    ));
+  if (!matchesExample) return false;
+  // An alias must share the exact immutable Git commit, not just filenames or an export.
+  execFileSync("git", ["cat-file", "-e", `${input.baseSha}^{commit}:${modulePath}`], {
+    cwd: input.baseRepoPath, stdio: "ignore",
+  });
+  const source = execFileSync("git", ["cat-file", "blob", `${input.baseSha}:${target}`], {
+    cwd: input.baseRepoPath, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8",
+  });
+  return pinnedExampleImports(source, target, input);
+}
+
+export function resolveVerificationFixtureBundle(input: FixtureDiscoveryInput): FixtureDiscoveryResolution {
   const roots = input.fixturesRoots ? [...input.fixturesRoots] : defaultFixturesRoots();
   const normPkg = input.packageRoot ? normalizeSlash(input.packageRoot) : "";
   const normTargets = (input.targetFiles ?? []).map(normalizeSlash).filter(Boolean);
@@ -261,8 +344,9 @@ export function resolveVerificationFixtureBundle(input: {
         const parsed = RepositoryFixtureSchema.safeParse(rawFixture);
         if (!parsed.success) continue;
         const fixture = parsed.data;
-        if (fixture.repository !== input.repoKey) continue;
         if (normPkg && normalizeSlash(fixture.build.workingDir) !== normPkg) continue;
+        const recipe = loadRecipeFromFixtureDir(dir, scope);
+        if (fixture.repository !== input.repoKey && !matchesPinnedFork(input, recipe)) continue;
 
         const harnessRaw = JSON.parse(fs.readFileSync(harnessPath, "utf8")) as {
           files?: CandidateFileOverlay[] | Record<string, string>;
@@ -275,11 +359,10 @@ export function resolveVerificationFixtureBundle(input: {
               content,
             }));
 
-        const harness: VerificationHarnessBundle = { files: harnessFiles };
+        const harness = { files: harnessFiles };
         const fixtureDigest = sha256Hex(stableSerialize(fixture));
-        const harnessDigest = computeHarnessFilesDigest(harnessFiles);
+        const harnessDigest = computeHarnessFilesDigest(harness.files);
         if (!harnessDigest) continue;
-        const recipe = loadRecipeFromFixtureDir(dir, scope);
 
         // Enforce exact component identity when the recipe declares one.
         if (
@@ -371,6 +454,24 @@ export function resolveVerificationFixtureBundle(input: {
   }
 
   if (scored.length === 0) {
+    try {
+      const generated = generateReactSetup(input);
+      if (generated) {
+        const harness = contextualizeHarness(generated.harness, input.context);
+        const harnessDigest = computeHarnessFilesDigest(harness.files);
+        if (harnessDigest) {
+          return {
+            status: "matched",
+            bundle: {
+              ...generated, harness, harnessDigest,
+              fixtureDigest: sha256Hex(stableSerialize(generated.fixture)),
+            },
+          };
+        }
+      }
+    } catch {
+      // Missing Git objects, unsafe paths and unsupported examples are not verifiable.
+    }
     return {
       status: "unsupported",
       reason: `No verified browser fixture matches ${input.exportName ?? input.modulePath ?? "component"} (${normTargets.join(", ") || normModule || "no target"}) in ${input.repoKey}.`,
@@ -388,7 +489,17 @@ export function resolveVerificationFixtureBundle(input: {
     };
   }
 
-  return { status: "matched", bundle: scored[0]!.bundle };
+  // Resolve the fixture first. A context mismatch on the chosen fixture must
+  // never cause a fallback to a different harness with fewer safety checks.
+  const bundle = scored[0]!.bundle;
+  try {
+    const harness = contextualizeHarness(bundle.harness, input.context);
+    const harnessDigest = computeHarnessFilesDigest(harness.files)!;
+    return { status: "matched", bundle: { ...bundle, harness, harnessDigest } };
+  } catch (error) {
+    if (!(error instanceof VerificationIntentError)) throw error;
+    return { status: "unsupported", reason: error.message, code: error.code };
+  }
 }
 
 /**
@@ -396,15 +507,7 @@ export function resolveVerificationFixtureBundle(input: {
  * and computes its exact canonical `fixtureDigest` and `harnessDigest`.
  * Returns `null` when no fixture unambiguously matches the exact source component/usage.
  */
-export function discoverVerificationFixtureBundle(input: {
-  repoKey: string;
-  packageRoot?: string;
-  modulePath?: string;
-  targetFiles?: readonly string[];
-  exportName?: string;
-  scope?: EditScopeKind;
-  fixturesRoots?: readonly string[];
-}): DiscoveredFixtureBundle | null {
+export function discoverVerificationFixtureBundle(input: FixtureDiscoveryInput): DiscoveredFixtureBundle | null {
   const res = resolveVerificationFixtureBundle(input);
   return res.status === "matched" ? res.bundle : null;
 }
@@ -416,18 +519,8 @@ export function discoverVerificationFixtureBundle(input: {
  *
  * Never uses worker candidate output as the approved baseline.
  */
-export async function buildPreApprovalVerificationDescriptor(input: {
-  repoKey: string;
-  baseSha: string;
-  packageRoot: string;
-  modulePath: string;
-  exportName: string;
-  targetFiles: string[];
-  scope: EditScopeKind;
-  baseRepoPath: string;
+export async function buildPreApprovalVerificationDescriptor(input: VerificationIntentInput & {
   nodeModulesDir?: string;
-  /** Preview diff representing the owner's intended design change (from Studio's editor, NOT worker output). */
-  intendedPreviewDiff: string;
   /** Output directory where owner-approved baseline PNGs are frozen before approval. */
   baselinesDir: string;
   fixturesRoots?: readonly string[];
@@ -442,14 +535,13 @@ export async function buildPreApprovalVerificationDescriptor(input: {
       blockers: Array<{ code: string; message: string }>;
     }
 > {
+  if (!input.inventory || !input.values) {
+    return { ok: false, blockers: [
+      { code: "MISSING_VERIFICATION_INTENT", message: "Missing approved binding inventory or edit." },
+    ] };
+  }
   const resolution = resolveVerificationFixtureBundle({
-    repoKey: input.repoKey,
-    packageRoot: input.packageRoot,
-    modulePath: input.modulePath,
-    targetFiles: input.targetFiles,
-    exportName: input.exportName,
-    scope: input.scope,
-    fixturesRoots: input.fixturesRoots,
+    ...input, context: input.inventory.context, bindingId: Object.keys(input.values)[0],
   });
 
   if (resolution.status === "ambiguous") {
@@ -468,7 +560,7 @@ export async function buildPreApprovalVerificationDescriptor(input: {
       ok: false,
       blockers: [
         {
-          code: "UNSUPPORTED_FIXTURE_BUNDLE",
+          code: resolution.code ?? "UNSUPPORTED_FIXTURE_BUNDLE",
           message: resolution.reason,
         },
       ],
@@ -488,8 +580,23 @@ export async function buildPreApprovalVerificationDescriptor(input: {
     };
   }
 
-  const recipe = bundle.recipe;
-  const tempDecision: LiveComponentDecision = {
+  try {
+    return await captureReference(input, bundle, bundle.recipe);
+  } catch (error) {
+    const blocker = error instanceof VerificationIntentError
+      ? { code: error.code, message: error.message }
+      : { code: "REFERENCE_CAPTURE_FAILED", message: "Failed to build or measure the pinned example." };
+    return { ok: false, blockers: [blocker] };
+  }
+}
+
+async function captureReference(
+  input: VerificationIntentInput & { nodeModulesDir?: string; baselinesDir: string },
+  bundle: DiscoveredFixtureBundle,
+  setup: NonNullable<DiscoveredFixtureBundle["recipe"]>,
+) {
+  const intent = readVerificationIntent(input, setup);
+  const decisionFor = (recipe: typeof setup): LiveComponentDecision => ({
     schemaVersion: "live-component-decision/v1",
     approval: {
       approvalId: "pre-approval-baseline-capture",
@@ -518,19 +625,7 @@ export async function buildPreApprovalVerificationDescriptor(input: {
       viewport: recipe.viewport,
       pauseUnrelatedAnimations: recipe.pauseUnrelatedAnimations,
     },
-    scope: {
-      kind: input.scope,
-      summary: recipe.scopeSpec.summary,
-      targetControlId: recipe.scopeSpec.targetControlId,
-      inScopeControlIds: recipe.scopeSpec.inScopeControlIds,
-      protectedControlIds: recipe.scopeSpec.protectedControlIds,
-      ...(recipe.scopeSpec.knownAffectedConsumers
-        ? { knownAffectedConsumers: recipe.scopeSpec.knownAffectedConsumers }
-        : {}),
-      ...(recipe.scopeSpec.requireFullConsumerCoverage !== undefined
-        ? { requireFullConsumerCoverage: recipe.scopeSpec.requireFullConsumerCoverage }
-        : {}),
-    },
+    scope: { kind: input.scope, ...recipe.scopeSpec },
     rationale: recipe.rationale ?? `Owner pre-approval baseline for ${input.exportName}`,
     visualExpectations: recipe.visualExpectations.map((v) => ({
       ...v,
@@ -539,22 +634,40 @@ export async function buildPreApprovalVerificationDescriptor(input: {
     })),
     behaviorAssertions: recipe.behaviorAssertions,
     protectedConsumers: recipe.protectedConsumers,
-  };
+  });
 
+  const candidate = {
+    baseRepoPath: input.baseRepoPath,
+    expectedBaseRevision: input.baseSha,
+    harnessFiles: bundle.harness.files,
+    approvedTargetFiles: input.targetFiles,
+    sharedNodeModulesPath: input.nodeModulesDir,
+  };
+  // Reuse only the probes and safety checks. The unedited build supplies
+  // observations, so the provisional target/sibling verdicts are discarded.
+  const sourceDecision = decisionFor(setup);
+  sourceDecision.behaviorAssertions = setup.behaviorAssertions.map((a) =>
+    a.category === "target-effect" || a.category === "protected-invariant"
+      ? { ...a, label: `Measure original ${a.controlId}`, measurement: intent.requested }
+      : a,
+  );
+  const clean = await verifyLiveComponentCandidate({
+    decision: sourceDecision,
+    fixture: bundle.fixture,
+    candidate: { ...candidate, label: "unchanged-source" },
+    collectControlText: true,
+    environment: "local",
+  });
+  const recipe = bindVerificationIntent(setup, intent, clean);
+  const tempDecision = decisionFor(recipe);
   const baselineRun = await verifyLiveComponentCandidate({
     decision: tempDecision,
     fixture: bundle.fixture,
-    candidate: {
-      label: "owner-pre-approval-intended",
-      baseRepoPath: input.baseRepoPath,
-      expectedBaseRevision: input.baseSha,
-      unifiedDiff: input.intendedPreviewDiff,
-      harnessFiles: bundle.harness.files,
-      approvedTargetFiles: input.targetFiles,
-      sharedNodeModulesPath: input.nodeModulesDir,
-    },
+    candidate: { ...candidate, label: "owner-pre-approval-intended", unifiedDiff: input.intendedPreviewDiff },
+    collectControlText: true,
     environment: "local",
   });
+  requireReferenceEvidence(tempDecision, intent, baselineRun, input.intendedPreviewDiff);
 
   fs.mkdirSync(input.baselinesDir, { recursive: true });
   const frozenVisuals: VisualExpectationSpec[] = [];
@@ -562,7 +675,7 @@ export async function buildPreApprovalVerificationDescriptor(input: {
     const captured = baselineRun.capturedVisuals[ve.id];
     if (!captured) {
       return {
-        ok: false,
+        ok: false as const,
         blockers: [
           {
             code: "BASELINE_CAPTURE_MISSING",
@@ -573,12 +686,15 @@ export async function buildPreApprovalVerificationDescriptor(input: {
     }
     const contentAddressedPngPath = path.resolve(input.baselinesDir, `${captured.rgbSha256}.png`);
     if (!fs.existsSync(contentAddressedPngPath)) {
-      fs.writeFileSync(contentAddressedPngPath, captured.pngBuffer);
+      fs.writeFileSync(contentAddressedPngPath, captured.pngBuffer, { flag: "wx" });
+    } else if (!fs.lstatSync(contentAddressedPngPath).isFile() ||
+      (await captureRgbDigest(fs.readFileSync(contentAddressedPngPath))).rgbSha256 !== captured.rgbSha256) {
+      throw new VerificationIntentError("INVALID_VISUAL_BASELINE", "Stored PNG differs from the captured pixels.");
     }
     frozenVisuals.push({
       ...ve,
       expectedRgbSha256: captured.rgbSha256,
-      maxDiffShare: ve.maxDiffShare ?? 0,
+      maxDiffShare: 0,
     });
   }
 
@@ -588,8 +704,8 @@ export async function buildPreApprovalVerificationDescriptor(input: {
   });
 
   return {
-    ok: true,
-    bundle,
+    ok: true as const,
+    bundle: { ...bundle, recipe },
     descriptor: {
       fixtureId: bundle.fixture.fixtureId,
       fixtureDigest: bundle.fixtureDigest,

@@ -24,6 +24,7 @@ import { buildCandidateCleanly, type CandidateSourceSpec } from "./builder";
 import { runHeadlessBrowserVerification } from "./browser-verifier";
 
 export type VerifyCandidateInput = {
+  collectControlText?: boolean;
   decision: LiveComponentDecision;
   fixture: RepositoryFixture;
   candidate: CandidateSourceSpec;
@@ -47,6 +48,7 @@ export type VerifyCandidateInput = {
 };
 
 export type VerifyCandidateOutput = {
+  controlText?: Record<string, string>;
   report: VerificationReport;
   capturedVisuals: Record<string, { rgbSha256: string; pngBuffer: Buffer }>;
 };
@@ -70,7 +72,8 @@ function evaluateScopeDimension(
 
   // 1. Evaluate every in-scope control (must exhibit its intended effect).
   for (const controlId of decision.scope.inScopeControlIds) {
-    const label = fixture.controls[controlId]?.label ?? controlId;
+    const label = decision.scope.knownAffectedConsumers?.find((c) =>
+      c.role === "in-scope" && c.controlId === controlId)?.label ?? fixture.controls[controlId]?.label ?? controlId;
     const relevant = behaviorChecks.filter(
       (check) => check.controlId === controlId && check.category === "target-effect",
     );
@@ -342,6 +345,7 @@ export async function verifyLiveComponentCandidate(
 
   try {
     const browserRun = await runHeadlessBrowserVerification({
+      collectControlText: input.collectControlText,
       distDir: cleanBuild.distDir,
       entryFile: cleanBuild.entryFile,
       fixture,
@@ -491,6 +495,7 @@ export async function verifyLiveComponentCandidate(
 
     return {
       report,
+      ...(browserRun.controlText ? { controlText: browserRun.controlText } : {}),
       capturedVisuals: browserRun.capturedVisuals,
     };
   } finally {

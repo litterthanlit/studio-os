@@ -29,7 +29,7 @@ import {
   parseUnifiedDiffPaths,
   type ComponentVerificationContract,
   type ProducerApprovalMetadata,
-  type VisualExpectationSpec,
+  hasPreparedIntent,
 } from "../lib/components/verification-contract";
 
 const stackValidator = v.union(
@@ -77,6 +77,16 @@ const ACTIVE_JOB_STATES = new Set<ComponentJobState>([
   "working",
   "verifying",
 ]);
+
+function requirePreparedIntent(row: Doc<"componentDecisions">) {
+  const manifest = row.currentApprovalManifest as ComponentApprovalManifest | undefined;
+  if (!hasPreparedIntent(manifest?.producerMetadata)) {
+    fail("VERIFICATION_PREPARATION_REQUIRED", "Prepare and approve this target before running a cloud job.");
+  }
+  if (manifest?.revision !== row.revision || manifest.inventoryHash !== row.inventoryHash) {
+    fail("STALE_APPROVAL");
+  }
+}
 
 function fail(code: string, message?: string): never {
   throw new ConvexError(message ? { code, message } : { code });
@@ -619,6 +629,7 @@ export const saveExperiment = mutation({
  */
 export const recordPreparedApproval = mutation({
   args: {
+    alternativeId: v.optional(v.string()),
     serviceSecret: v.string(),
     actingUserId: v.optional(v.id("users")),
     projectId: v.id("projects"),
@@ -684,8 +695,10 @@ export const recordPreparedApproval = mutation({
         typeof d !== "object" ||
         !isSha64(d.fixtureDigest) ||
         !isSha64(d.harnessDigest) ||
+        !!args.blockers?.length ||
         !Array.isArray(d.visualExpectations) ||
         d.visualExpectations.length === 0 ||
+        d.visualExpectations.some((frame) => !isSha64(frame?.expectedRgbSha256)) ||
         !Array.isArray(d.behaviorAssertions) ||
         d.behaviorAssertions.length === 0
       ) {
@@ -699,7 +712,17 @@ export const recordPreparedApproval = mutation({
 
     const time = now();
     const trimmedMatcher = args.callSiteMatcher?.trim() || undefined;
+    // A revision can contain multiple named alternatives. Bind the exact saved values
+    // using the server row, never a set of values supplied by the caller.
+    const alternatives = (row.alternatives ?? []) as ComponentAlternative[];
+    const selected = alternatives.find((alt) => alt.id === args.alternativeId);
+    if (args.alternativeId !== undefined && !selected) fail("ALTERNATIVE_NOT_FOUND");
+    const intentDigest = await sha256Hex(stableSerialize({
+      alternativeId: selected?.id ?? row.activeAlternativeId ?? "working",
+      values: selected?.values ?? row.workingValues ?? {},
+    }));
     const preparationId = await ctx.db.insert("componentApprovalPreparations", {
+      intentDigest,
       projectId: args.projectId,
       decisionId: args.decisionId,
       ownerId: project.ownerId,
@@ -846,6 +869,10 @@ export const approveDecision = mutation({
     let preparationStatus: "ready" | "blocked" | "unprepared" = "unprepared";
     let verificationBlockers: Array<{ code: string; message: string }> = [];
 
+    const intentDigest = await sha256Hex(stableSerialize({
+      alternativeId: altId,
+      values: fullCandidateValues,
+    }));
     if (args.preparationId !== undefined) {
       const prep = await ctx.db.get(args.preparationId);
       if (!prep) {
@@ -859,6 +886,7 @@ export const approveDecision = mutation({
         fail("PREPARATION_OWNERSHIP_MISMATCH", "Approval preparation does not belong to this owner, project, and decision.");
       }
       if (
+        prep.intentDigest !== intentDigest ||
         prep.repoKey !== row.repoKey ||
         prep.baseSha !== row.baseSha ||
         prep.packageRoot !== row.packageRoot ||
@@ -874,7 +902,7 @@ export const approveDecision = mutation({
       ) {
         fail(
           "PREPARATION_BINDING_MISMATCH",
-          "Approval preparation does not match the current decision revision, context, scope, target instance, or target files. Re-prepare before approving.",
+          "Approval preparation does not match the current revision, alternative, values, context, scope, target instance, or target files. Re-prepare before approving.",
         );
       }
 
@@ -887,8 +915,10 @@ export const approveDecision = mutation({
           typeof d !== "object" ||
           !isSha64(d.fixtureDigest) ||
           !isSha64(d.harnessDigest) ||
+          !!prep.blockers?.length ||
           !Array.isArray(d.visualExpectations) ||
           d.visualExpectations.length === 0 ||
+          d.visualExpectations.some((frame) => !isSha64(frame?.expectedRgbSha256)) ||
           !Array.isArray(d.behaviorAssertions) ||
           d.behaviorAssertions.length === 0
         ) {
@@ -961,7 +991,7 @@ export const approveDecision = mutation({
       ...(Object.keys(extracted.callSiteOriginalProps).length > 0
         ? { callSiteOriginalProps: extracted.callSiteOriginalProps }
         : {}),
-      ...(args.preparationId ? { preparationId: String(args.preparationId) } : {}),
+      ...(args.preparationId ? { preparationId: String(args.preparationId), intentDigest } : {}),
       preparationStatus,
       ...(verificationBlockers.length > 0 ? { verificationBlockers } : {}),
     };
@@ -1058,6 +1088,8 @@ export const authorizeImplementationJob = mutation({
     ) {
       fail("STALE_APPROVAL");
     }
+
+    requirePreparedIntent(row);
 
     // 1. Exact idempotencyKey deduplication
     const existingByKey = await ctx.db
@@ -1194,6 +1226,7 @@ export const claimImplementationJob = mutation({
     if (!decision || decision.currentApprovalHash !== job.approvalHash) {
       fail("STALE_APPROVAL");
     }
+    requirePreparedIntent(decision);
 
     const time = now();
     const checkpoints = Array.isArray(job.checkpoints) ? job.checkpoints.slice() : [];

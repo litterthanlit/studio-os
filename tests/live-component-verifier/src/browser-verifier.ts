@@ -45,7 +45,7 @@ function resolveChromeExecutable(): string {
     "/usr/bin/chromium-browser",
     "/usr/bin/chromium",
   ]) {
-    if (fs.existsSync(candidate)) return candidate;
+    if (fs.existsSync(/*turbopackIgnore: true*/ candidate)) return candidate;
   }
   throw new Error("No Chromium/Chrome executable found. Set PUPPETEER_EXECUTABLE_PATH.");
 }
@@ -132,7 +132,7 @@ async function pauseNamedAnimations(page: Page, names: string[]): Promise<string
   return paused;
 }
 
-async function captureRgbDigest(
+export async function captureRgbDigest(
   pngBuffer: Buffer,
 ): Promise<{ rgbSha256: string; rgb: Buffer; width: number; height: number }> {
   const { data, info } = await sharp(pngBuffer)
@@ -167,6 +167,45 @@ function computeRgbDiffShare(
 async function sleep(ms: number): Promise<void> {
   if (ms <= 0) return;
   await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Sample the CSS animation timeline at the approved offset. Normal page timers
+ * and the subsequent interactive behavior assertions still run in real time.
+ */
+async function captureFrame(page: Page, holdMs?: number): Promise<Buffer> {
+  const client = await page.createCDPSession();
+  let pressed = false;
+  try {
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      // Settle finite entry and hover transitions before the press starts.
+      for (const animation of document.getAnimations()) {
+        if (animation.playState === "running" &&
+            Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
+      }
+    });
+    await client.send("Animation.enable");
+    await client.send("Animation.setPlaybackRate", { playbackRate: 0 });
+    if (holdMs !== undefined) {
+      await page.mouse.down();
+      pressed = true;
+      await sleep(holdMs);
+      await page.evaluate((offset) => {
+        for (const animation of document.getAnimations()) {
+          if (animation.playState !== "running") continue;
+          const end = Number(animation.effect?.getComputedTiming().endTime);
+          if (Number.isFinite(end)) animation.currentTime = Math.min(end, offset);
+        }
+      }, holdMs);
+    }
+    return Buffer.from(await page.screenshot({ type: "png" }));
+  } finally {
+    await client.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    await client.detach();
+    if (pressed) await page.mouse.up();
+  }
 }
 
 function resolveRouteUrl(baseUrl: string, defaultRoute: string, targetRoute?: string): string {
@@ -839,9 +878,12 @@ export type BrowserRunOptions = {
   screenshotOutDir?: string;
   /** Optional externally provided visual baseline RGB SHA-256 map keyed by visual expectation id. */
   runtimeVisualBaselines?: Record<string, { rgbSha256?: string; pngBuffer?: Buffer }>;
+  /** Resolve literal JSX children against the unique controls on the initial route. */
+  collectControlText?: boolean;
 };
 
 export type BrowserRunOutput = {
+  controlText?: Record<string, string>;
   browserVersion: string;
   previewOverridesDetectedAtRuntime: boolean;
   visualChecks: VisualCheckResult[];
@@ -935,6 +977,19 @@ export async function runHeadlessBrowserVerification(
       throw new Error(initial.reason ?? `Ready selector "${fixture.readySelector}" did not appear.`);
     }
 
+    const controlText = options.collectControlText
+      ? await page.evaluate((controls) => {
+          const entries: [string, string][] = [];
+          for (const [id, control] of Object.entries(controls)) {
+            const nodes = document.querySelectorAll(control.selector);
+            if (nodes.length === 1) {
+              entries.push([id, (nodes[0]!.textContent ?? "").trim().replace(/\s+/g, " ")]);
+            }
+          }
+          return Object.fromEntries(entries);
+        }, fixture.controls)
+      : undefined;
+
     const previewOverridesDetectedAtRuntime = await page.evaluate((globalName) => {
       const value = (window as unknown as Record<string, unknown>)[globalName];
       return value !== undefined && value !== null;
@@ -977,8 +1032,7 @@ export async function runHeadlessBrowserVerification(
       let pngBuffer: Buffer;
       if (expectation.mode === "idle") {
         await page.mouse.move(1, 1);
-        await sleep(40);
-        pngBuffer = Buffer.from(await page.screenshot({ type: "png" }));
+        pngBuffer = await captureFrame(page);
       } else {
         const hit = control ? await getControlHitPoint(page, control) : null;
         if (!control || !hit) {
@@ -998,10 +1052,7 @@ export async function runHeadlessBrowserVerification(
           continue;
         }
         await page.mouse.move(hit.x, hit.y);
-        await page.mouse.down();
-        await sleep(expectation.holdMs ?? 275);
-        pngBuffer = Buffer.from(await page.screenshot({ type: "png" }));
-        await page.mouse.up();
+        pngBuffer = await captureFrame(page, expectation.holdMs ?? 275);
         await page.mouse.move(1, 1);
         await sleep(Math.min(220, expectation.holdMs ?? 275));
       }
@@ -1026,8 +1077,11 @@ export async function runHeadlessBrowserVerification(
       if (expectedSha) {
         const exactMatch = observed.rgbSha256 === expectedSha;
         let diffShare: number | null = exactMatch ? 0 : null;
-        if (!exactMatch && baselinePngBuf) {
+        if (baselinePngBuf) {
           const baseRgb = await captureRgbDigest(baselinePngBuf);
+          if (baseRgb.rgbSha256 !== expectedSha) {
+            throw new Error(`Baseline PNG for ${expectation.id} differs from its approved RGB digest.`);
+          }
           diffShare = computeRgbDiffShare(observed, baseRgb);
         }
         const maxDiff = expectation.maxDiffShare ?? 0;
@@ -1120,6 +1174,7 @@ export async function runHeadlessBrowserVerification(
 
     return {
       browserVersion,
+      ...(controlText ? { controlText } : {}),
       previewOverridesDetectedAtRuntime,
       visualChecks,
       behaviorChecks,

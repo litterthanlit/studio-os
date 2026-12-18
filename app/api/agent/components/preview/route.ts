@@ -71,6 +71,7 @@ export async function POST(req: NextRequest) {
 
   const callerFiles = Array.isArray(body.files) ? body.files : [];
   let resolvedRepoDir: string | undefined;
+  let missingSnapshot = false;
   let resolvedPackageRoot = body.packageRoot;
   let resolvedNodeModulesDirs: string[] | undefined;
   let resolvedStylePaths = body.stylePaths;
@@ -110,6 +111,7 @@ export async function POST(req: NextRequest) {
         fallbackFiles: callerFiles,
       });
       resolvedRepoDir = ws.immutableCheckoutDir;
+      missingSnapshot = !resolvedRepoDir;
       resolvedPackageRoot = ws.packageRoot || resolvedPackageRoot;
       resolvedNodeModulesDirs = ws.nodeModulesDirs.length > 0 ? ws.nodeModulesDirs : undefined;
       if ((!resolvedStylePaths || resolvedStylePaths.length === 0) && ws.stylePaths.length > 0) {
@@ -148,6 +150,15 @@ export async function POST(req: NextRequest) {
   });
 
   if (!built.ok) {
+    // A standalone component may compile from a single file. When its imports
+    // are missing, distinguish incomplete server preparation from broken JSX.
+    if (missingSnapshot && /could not resolve|cannot find module/i.test(built.error)) {
+      return NextResponse.json({
+        ok: false,
+        code: "SERVER_CHECKOUT_UNAVAILABLE",
+        error: "This preview needs more files from the repository. Retry after the server has the linked revision and its dependencies.",
+      }, { status: 422 });
+    }
     return NextResponse.json({ ok: false, error: built.error }, { status: 422 });
   }
 

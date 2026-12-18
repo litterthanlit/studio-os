@@ -143,9 +143,21 @@ export type ProducerApprovalMetadata = {
   expectedAppearance: string[];
   callSiteOriginalProps?: Record<string, BindingScalarValue>;
   preparationId?: string;
+  intentDigest?: string;
   preparationStatus?: "ready" | "blocked" | "unprepared";
   verificationBlockers?: Array<{ code: string; message: string }>;
 };
+
+/** Existing approvals without an intent-bound preparation must be prepared again. */
+export function hasPreparedIntent(metadata: unknown): boolean {
+  const producer = metadata as ProducerApprovalMetadata | undefined;
+  return Boolean(
+    producer?.preparationStatus === "ready" &&
+    producer.preparationId &&
+    producer.intentDigest &&
+    !producer.verificationBlockers?.length,
+  );
+}
 
 export type VerificationMeasurementEntry = {
   assertionId?: string;

@@ -1134,6 +1134,7 @@ export async function agentRecordPreparedApproval(
     decisionId: Id<"componentDecisions">;
     expectedRevision: number;
     inventoryHash: string;
+    alternativeId?: string;
     scope: "this-use" | "this-context" | "shared-token" | "all-uses";
     callSiteMatcher?: string;
     targetFiles: string[];

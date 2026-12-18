@@ -1,5 +1,6 @@
 {
   "note": "Minimal edit-specific shared contract sample for Neon 1 (Badge variant change, zero button-motion assumptions). Freeze expectedRgbSha256 and expectedCriteria before worker execution and hash inside ComponentApprovalManifest.",
+  "baseRevision": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
   "verificationContract": {
     "contractVersion": "live-component-verification-contract/v1",
     "repositoryName": "shadcn-ui/ui",

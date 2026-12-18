@@ -16,6 +16,7 @@ import {
 } from "./contract/report";
 import { ingestPr186ApprovalAndPatch, Pr186JobRecordSchema } from "./integration/pr186-bridge";
 import { type CandidateFileOverlay, computeHarnessFilesDigest } from "./src/builder";
+import { captureRgbDigest } from "./src/browser-verifier";
 import { verifyLiveComponentCandidate } from "./src/verifier";
 
 function parseArgs(argv: string[]): { command: string; flags: Record<string, string | boolean> } {
@@ -147,10 +148,11 @@ async function main(): Promise<void> {
     const handoffDir = path.resolve(requireStringFlag(flags, "handoff-dir"));
     const baseRepoPath = path.resolve(requireStringFlag(flags, "repo"));
     const fixture = RepositoryFixtureSchema.parse(readJsonFile(requireStringFlag(flags, "fixture")));
-    const harnessFiles =
-      typeof flags.harness === "string"
-        ? (readJsonFile(flags.harness) as { files: CandidateFileOverlay[] }).files
-        : undefined;
+    const harnessFile = typeof flags.harness === "string"
+      ? flags.harness : findFirstExisting(handoffDir, ["harness.json"]);
+    const harnessFiles = harnessFile
+      ? (readJsonFile(harnessFile) as { files: CandidateFileOverlay[] }).files
+      : undefined;
     const expectedLease =
       typeof flags["expected-lease"] === "string"
         ? Number.parseInt(flags["expected-lease"], 10)
@@ -238,8 +240,32 @@ async function main(): Promise<void> {
     // Enforce pinned fixture & harness digests and pre-approved visual expectations before execution
     const fixtureDigest = sha256Hex(stableSerialize(fixture));
     const harnessDigest = computeHarnessFilesDigest(harnessFiles);
+    const runtimeVisualBaselines: Record<string, { pngBuffer: Buffer }> = Object.create(null);
     if (ingestion?.ok) {
       const dec = ingestion.decision;
+      // Resolve only the validated SHA from the frozen decision. Never follow an
+      // absolute path from another machine or trust a file just because of its name.
+      const baselineDir = path.join(handoffDir, "baselines");
+      for (const frame of dec.visualExpectations) {
+        const sha = frame.expectedRgbSha256;
+        try {
+          if (!sha || !/^[a-f0-9]{64}$/.test(sha)) throw new Error("Missing RGB SHA-256");
+          const file = path.join(baselineDir, sha + ".png");
+          if (fs.lstatSync(baselineDir).isSymbolicLink() || !fs.lstatSync(file).isFile()) {
+            throw new Error("Invalid baseline path");
+          }
+          const pngBuffer = fs.readFileSync(file);
+          const pixels = await captureRgbDigest(pngBuffer);
+          if (pixels.rgbSha256 !== sha) throw new Error("Decoded RGB digest mismatch");
+          runtimeVisualBaselines[frame.id] = { pngBuffer };
+        } catch {
+          blockerIssues.push({
+            code: "INVALID_VISUAL_BASELINE",
+            field: "decision.visualExpectations",
+            message: `Missing or invalid approved PNG for ${frame.id} (${sha ?? "no digest"}).`,
+          });
+        }
+      }
       if (dec.exampleState.fixtureDigest !== fixtureDigest) {
         blockerIssues.push({
           code: "FIXTURE_DIGEST_MISMATCH",
@@ -295,6 +321,7 @@ async function main(): Promise<void> {
 
     const { report } = await verifyLiveComponentCandidate({
       decision: ingestion.decision,
+      runtimeVisualBaselines,
       fixture,
       candidate: {
         label: `handoff:${path.basename(handoffDir)}`,

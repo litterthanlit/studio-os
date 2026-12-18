@@ -498,6 +498,9 @@ export async function POST(req: NextRequest) {
             process.env.STUDIO_OS_BASELINES_DIR?.trim() ||
             path.join(os.tmpdir(), "studio-os-approved-baselines");
           const built = await buildPreApprovalVerificationDescriptor({
+            inventory,
+            values: extracted.changes,
+            callSiteMatcher: resolvedCallSiteMatcher,
             repoKey: decision.repoKey,
             baseSha: decision.baseSha,
             packageRoot: decision.packageRoot,
@@ -524,6 +527,7 @@ export async function POST(req: NextRequest) {
         decisionId: decisionId as Id<"componentDecisions">,
         expectedRevision,
         inventoryHash,
+        ...(alternativeId ? { alternativeId } : {}),
         scope: frozenScope,
         ...(resolvedCallSiteMatcher ? { callSiteMatcher: resolvedCallSiteMatcher } : {}),
         targetFiles: rawTargetFiles,

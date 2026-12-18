@@ -15,6 +15,14 @@ const nextConfig: NextConfig = {
     "lightningcss",
   ],
   // Vercel runs glibc Linux; sharp's musl (Alpine) binaries are dead weight in every function using sharp.
+  // Only the component route reads these recipes dynamically. Checkout files and
+  // Chromium come from the runtime, outside the Studio OS source tree.
+  outputFileTracingIncludes: {
+    "/api/agent/components": [
+      "./tests/live-component-verifier/fixtures/*/*.json",
+      "./tests/live-component-verifier/fixtures/*/decisions/*.json",
+    ],
+  },
   outputFileTracingExcludes: {
     "*": ["node_modules/@img/sharp-libvips-linuxmusl-*/**", "node_modules/@img/sharp-linuxmusl-*/**"],
   },

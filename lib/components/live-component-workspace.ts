@@ -381,12 +381,12 @@ export async function resolveAuthorizedComponentWorkspace(input: {
 
     const readTracked = (relPath: string): string | null => {
       if (!trackedSet.has(relPath)) return null;
-      const abs = path.join(immutableDir, relPath);
+      const abs = path.join(/*turbopackIgnore: true*/ immutableDir, relPath);
       try {
         if (!existsSync(/*turbopackIgnore: true*/ abs) || !statSync(/*turbopackIgnore: true*/ abs).isFile()) {
           return null;
         }
-        return readFileSync(abs, "utf8");
+        return readFileSync(/*turbopackIgnore: true*/ abs, "utf8");
       } catch {
         return null;
       }

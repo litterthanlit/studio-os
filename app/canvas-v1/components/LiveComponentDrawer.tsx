@@ -6,7 +6,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { LiveComponentPanel } from "./LiveComponentPanel";
 import { computePreviewOverrides } from "@/lib/components/live-component-controls";
-import { parseCallSiteInstance } from "@/lib/components/verification-contract";
+import { hasPreparedIntent, parseCallSiteInstance } from "@/lib/components/verification-contract";
 import type {
   BindingInventory,
   BindingScalarValue,
@@ -129,6 +129,8 @@ export function LiveComponentDrawer({
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [approvalFailure, setApprovalFailure] = useState<{ key: string; message: string } | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
   const lastPreviewBuildKeyRef = useRef<string | null>(null);
@@ -142,6 +144,10 @@ export function LiveComponentDrawer({
         }
       : "skip",
   );
+
+  const approvalReady = hasPreparedIntent(decision?.currentApprovalManifest?.producerMetadata);
+  const approvalKey = `${decisionId}:${decision?.revision}`;
+  const approvalError = approvalFailure?.key === approvalKey ? approvalFailure.message : null;
 
   const saveExperimentMutation = useMutation(api.componentDecisions.saveExperiment);
   const approveDecisionMutation = useMutation(api.componentDecisions.approveDecision);
@@ -479,6 +485,9 @@ export function LiveComponentDrawer({
           revision={decision.revision}
           approvalId={decision.currentApprovalId}
           approvalHash={decision.currentApprovalHash}
+          approvalReady={approvalReady}
+          preparing={preparing}
+          approvalError={approvalError}
           jobState={latestJob?.state}
           patchDigest={latestJob?.patchDigest}
           verificationStatus={
@@ -514,7 +523,8 @@ export function LiveComponentDrawer({
             });
           }}
           onApproveTarget={async (payload) => {
-            setStatusNote("Preparing pre-approval verification baseline...");
+            setPreparing(true);
+            setApprovalFailure(null);
             try {
               const prepRes = await fetch("/api/agent/components", {
                 method: "POST",
@@ -541,10 +551,9 @@ export function LiveComponentDrawer({
                   prepJson.error || `Pre-approval verification preparation failed (HTTP ${prepRes.status})`,
                 );
               }
-              if (prepJson.status === "blocked" && Array.isArray(prepJson.blockers) && prepJson.blockers.length > 0) {
-                setPreviewError(
-                  `Verification blocked: ${prepJson.blockers.map((b) => b.message).join("; ")}`,
-                );
+              if (prepJson.status !== "ready" || prepJson.blockers?.length) {
+                throw new Error(prepJson.blockers?.map((b) => b.message).join(" ") ||
+                  "Verification could not be prepared for this selection.");
               }
               await approveDecisionMutation({
                 projectId: projectId as Id<"projects">,
@@ -558,12 +567,17 @@ export function LiveComponentDrawer({
                   ? { siblingCallSites: payload.siblingCallSites }
                   : {}),
               });
+            } catch (error) {
+              setApprovalFailure({
+                key: approvalKey,
+                message: error instanceof Error ? error.message : "Could not approve this target.",
+              });
             } finally {
-              setStatusNote(null);
+              setPreparing(false);
             }
           }}
           onAuthorizeCloudJob={async (executor) => {
-            if (!decision.currentApprovalId || !decision.currentApprovalHash) return;
+            if (!approvalReady || preparing || approvalError || !decision.currentApprovalId || !decision.currentApprovalHash) return;
             await authorizeJobMutation({
               projectId: projectId as Id<"projects">,
               decisionId: decision.decisionId as Id<"componentDecisions">,

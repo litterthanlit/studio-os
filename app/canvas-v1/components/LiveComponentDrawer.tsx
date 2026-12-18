@@ -265,12 +265,19 @@ export function LiveComponentDrawer({
         }
         if (inventory?.bindings) {
           for (const b of inventory.bindings) {
-            if (b.sourceFile && candidatePaths.size < 8) {
+            for (const s of b.scopes ?? []) {
+              if (s.targetFile && candidatePaths.size < 12) {
+                candidatePaths.add(normalizeSlash(s.targetFile));
+              }
+            }
+          }
+          for (const b of inventory.bindings) {
+            if (b.sourceFile && candidatePaths.size < 12) {
               candidatePaths.add(normalizeSlash(b.sourceFile));
             }
           }
         }
-        const pathsToFetch = [...candidatePaths].slice(0, 8);
+        const pathsToFetch = [...candidatePaths].slice(0, 12);
         const fileRes = await fetch("/api/agent/repo-file", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -326,11 +333,12 @@ export function LiveComponentDrawer({
     const entries = Object.entries(sourceFiles).map(([path, content]) => ({ path, content }));
     if (entries.length === 0) return;
 
-    const buildKey = `${String(decision.decisionId)}::${decision.modulePath}::${decision.exportName}::${sourceFilesKey}::${retryCounter}`;
+    const inventory = decision.inventory as BindingInventory;
+    const contextKey = JSON.stringify(inventory?.context ?? {});
+    const buildKey = `${String(decision.decisionId)}::${decision.modulePath}::${decision.exportName}::${contextKey}::${sourceFilesKey}::${retryCounter}`;
     if (lastPreviewBuildKeyRef.current === buildKey) return;
     lastPreviewBuildKeyRef.current = buildKey;
 
-    const inventory = decision.inventory as BindingInventory;
     const savedValues = (decision.workingValues ?? {}) as Record<string, BindingScalarValue>;
     const initialOverrides = computePreviewOverrides(inventory, savedValues);
     const savedMatcher =
@@ -402,6 +410,44 @@ export function LiveComponentDrawer({
     [decision],
   );
 
+  const handleChangeContext = useCallback(
+    async (nextContext: Record<string, string>) => {
+      if (!decision) return;
+      const entries = Object.entries(sourceFiles).map(([path, content]) => ({ path, content }));
+      setStatusNote("Updating component context...");
+      try {
+        const res = await fetch("/api/agent/components", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "open",
+            projectId,
+            decisionId: decision.decisionId,
+            repoKey: decision.repoKey,
+            packageRoot: decision.packageRoot,
+            baseSha: decision.baseSha,
+            modulePath: decision.modulePath,
+            exportName: decision.exportName,
+            context: nextContext,
+            repoFiles: entries,
+            host: "web",
+          }),
+        });
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errJson.error || `Failed to switch context (HTTP ${res.status})`);
+        }
+        lastPreviewBuildKeyRef.current = null;
+        setRetryCounter((n) => n + 1);
+      } catch (err) {
+        setPreviewError(err instanceof Error ? err.message : "Failed to switch context");
+      } finally {
+        setStatusNote(null);
+      }
+    },
+    [decision, projectId, sourceFiles],
+  );
+
   if (!decisionId && !selectedComponent) return null;
 
   const latestJob = decision?.jobs?.[0];
@@ -468,17 +514,53 @@ export function LiveComponentDrawer({
             });
           }}
           onApproveTarget={async (payload) => {
-            await approveDecisionMutation({
-              projectId: projectId as Id<"projects">,
-              decisionId: decision.decisionId as Id<"componentDecisions">,
-              expectedRevision: decision.revision,
-              inventoryHash: decision.inventoryHash,
-              targetFiles: payload.targetFiles,
-              ...(payload.callSiteMatcher ? { callSiteMatcher: payload.callSiteMatcher } : {}),
-              ...(payload.siblingCallSites && payload.siblingCallSites.length > 0
-                ? { siblingCallSites: payload.siblingCallSites }
-                : {}),
-            });
+            setStatusNote("Preparing pre-approval verification baseline...");
+            try {
+              const prepRes = await fetch("/api/agent/components", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  action: "prepare_approval",
+                  projectId,
+                  decisionId: decision.decisionId,
+                  expectedRevision: decision.revision,
+                  inventoryHash: decision.inventoryHash,
+                  targetFiles: payload.targetFiles,
+                  ...(payload.callSiteMatcher ? { callSiteMatcher: payload.callSiteMatcher } : {}),
+                }),
+              });
+              const prepJson = (await prepRes.json().catch(() => ({}))) as {
+                ok?: boolean;
+                error?: string;
+                preparationId?: string;
+                status?: "ready" | "blocked";
+                blockers?: Array<{ code: string; message: string }>;
+              };
+              if (!prepRes.ok || !prepJson.ok || !prepJson.preparationId) {
+                throw new Error(
+                  prepJson.error || `Pre-approval verification preparation failed (HTTP ${prepRes.status})`,
+                );
+              }
+              if (prepJson.status === "blocked" && Array.isArray(prepJson.blockers) && prepJson.blockers.length > 0) {
+                setPreviewError(
+                  `Verification blocked: ${prepJson.blockers.map((b) => b.message).join("; ")}`,
+                );
+              }
+              await approveDecisionMutation({
+                projectId: projectId as Id<"projects">,
+                decisionId: decision.decisionId as Id<"componentDecisions">,
+                expectedRevision: decision.revision,
+                inventoryHash: decision.inventoryHash,
+                targetFiles: payload.targetFiles,
+                preparationId: prepJson.preparationId as Id<"componentApprovalPreparations">,
+                ...(payload.callSiteMatcher ? { callSiteMatcher: payload.callSiteMatcher } : {}),
+                ...(payload.siblingCallSites && payload.siblingCallSites.length > 0
+                  ? { siblingCallSites: payload.siblingCallSites }
+                  : {}),
+              });
+            } finally {
+              setStatusNote(null);
+            }
           }}
           onAuthorizeCloudJob={async (executor) => {
             if (!decision.currentApprovalId || !decision.currentApprovalHash) return;
@@ -499,6 +581,7 @@ export function LiveComponentDrawer({
               reason: "Revoked from Studio OS canvas",
             });
           }}
+          onChangeContext={handleChangeContext}
           onClose={onClose}
         />
       ) : (

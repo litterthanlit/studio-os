@@ -991,4 +991,30 @@ export default defineSchema({
     .index("by_project", ["projectId"])
     .index("by_job", ["jobId"])
     .index("by_decision", ["decisionId"]),
+
+  // Immutable server-prepared pre-approval verification descriptors bound to exact
+  // owner, project, decision, repo/SHA, inventoryHash, revision, scope, target, and context.
+  componentApprovalPreparations: defineTable({
+    projectId: v.id("projects"),
+    decisionId: v.id("componentDecisions"),
+    ownerId: v.id("users"),
+    repoKey: v.string(),
+    baseSha: v.string(),
+    packageRoot: v.string(),
+    modulePath: v.string(),
+    exportName: v.string(),
+    inventoryHash: v.string(),
+    revision: v.number(),
+    scope: v.string(),
+    callSiteMatcher: v.optional(v.string()),
+    targetFiles: v.array(v.string()),
+    context: v.any(),
+    status: v.union(v.literal("ready"), v.literal("blocked")),
+    blockers: v.optional(v.array(v.object({ code: v.string(), message: v.string() }))),
+    descriptor: v.optional(v.any()),
+    descriptorDigest: v.optional(v.string()),
+    createdAt: timestamp,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_decision", ["decisionId", "createdAt"]),
 });

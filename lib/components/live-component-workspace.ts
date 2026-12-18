@@ -15,6 +15,8 @@ export type AuthorizedComponentWorkspace = {
   packageRoot: string;
   /** Isolated, credential-free immutable tree extracted via `git archive <baseSha>` on the server. */
   immutableCheckoutDir?: string;
+  /** Server-side git repository root containing `baseSha` (never exposed to clients). */
+  sourceGitRepoDir?: string;
   nodeModulesDirs: string[];
   stylePaths: string[];
   files: RepoFileEntry[];
@@ -526,6 +528,7 @@ export async function resolveAuthorizedComponentWorkspace(input: {
       baseSha: input.baseSha,
       packageRoot,
       immutableCheckoutDir: immutableDir,
+      sourceGitRepoDir: sourceGitDir,
       nodeModulesDirs,
       stylePaths,
       files: [...collected.entries()].map(([p, content]) => ({ path: p, content })),

@@ -142,6 +142,9 @@ export type ProducerApprovalMetadata = {
   expectedBehavior: VerificationExpectation[];
   expectedAppearance: string[];
   callSiteOriginalProps?: Record<string, BindingScalarValue>;
+  preparationId?: string;
+  preparationStatus?: "ready" | "blocked" | "unprepared";
+  verificationBlockers?: Array<{ code: string; message: string }>;
 };
 
 export type VerificationMeasurementEntry = {
@@ -354,7 +357,7 @@ export function buildVerificationContract(input: {
   intendedChanges: Record<string, BindingScalarValue>;
   expectations: VerificationExpectation[];
   fixtureDigest: string;
-  harnessDigest: string;
+  harnessDigest?: string;
   siblingCallSites?: string[];
   visualExpectations?: VisualExpectationSpec[];
   rationale?: string;
@@ -660,7 +663,7 @@ export function buildVerificationContract(input: {
     exampleState: {
       fixtureId: `${slugControlId(input.repoKey)}-${slugControlId(input.exportName)}-v1`,
       fixtureDigest: input.fixtureDigest,
-      harnessDigest: input.harnessDigest,
+      ...(input.harnessDigest ? { harnessDigest: input.harnessDigest } : {}),
       route: `/${slugControlId(input.exportName)}-preview.html`,
       stateDescription: contextSummary
         ? `${input.exportName} tracked example (${input.inventory.exampleId}) under context ${contextSummary}.`
@@ -776,12 +779,7 @@ export function evaluateVerificationReport(input: {
     const provenance = (raw.provenance ?? {}) as Record<string, unknown>;
     const visual = (raw.visual ?? {}) as { status?: string; checks?: Array<Record<string, unknown>> };
     const behavior = (raw.behavior ?? {}) as { status?: string; checks?: Array<Record<string, unknown>> };
-    const scope = (raw.scope ?? {}) as {
-      status?: string;
-      intendedChanges?: Array<Record<string, unknown>>;
-      unintendedChanges?: Array<Record<string, unknown>>;
-      unverifiedControls?: Array<Record<string, unknown>>;
-    };
+    const scopeRaw = raw.scope;
     const runtimeErrors = (raw.runtimeErrors ?? {}) as {
       consoleErrors?: unknown[];
       pageErrors?: unknown[];
@@ -804,17 +802,23 @@ export function evaluateVerificationReport(input: {
       return { ok: false, code: "REPORT_PATCH_DIGEST_MISMATCH", message: `Report patchDigest mismatch.` };
     }
 
+    // Require complete report jobContext bound to authoritative jobId, workerId, and leaseGeneration.
     const jobCtx = binding.jobContext as { jobId?: string; workerId?: string; leaseGeneration?: number } | undefined;
-    if (input.expectedJobId && jobCtx?.jobId && jobCtx.jobId !== input.expectedJobId) {
-      return { ok: false, code: "STALE_JOB_ID", message: `Report jobId (${jobCtx.jobId}) !== expected (${input.expectedJobId}).` };
+    if (
+      (input.expectedJobId || input.expectedWorkerId || input.expectedLeaseGeneration !== undefined) &&
+      (!jobCtx || typeof jobCtx !== "object")
+    ) {
+      return { ok: false, code: "MISSING_JOB_CONTEXT", message: "Report binding.jobContext is required." };
     }
-    if (input.expectedWorkerId && jobCtx?.workerId && jobCtx.workerId !== input.expectedWorkerId) {
-      return { ok: false, code: "STALE_WORKER_ID", message: `Report workerId (${jobCtx.workerId}) !== expected (${input.expectedWorkerId}).` };
+    if (input.expectedJobId && jobCtx?.jobId !== input.expectedJobId) {
+      return { ok: false, code: "STALE_JOB_ID", message: `Report jobId (${String(jobCtx?.jobId)}) !== expected (${input.expectedJobId}).` };
+    }
+    if (input.expectedWorkerId && jobCtx?.workerId !== input.expectedWorkerId) {
+      return { ok: false, code: "STALE_WORKER_ID", message: `Report workerId (${String(jobCtx?.workerId)}) !== expected (${input.expectedWorkerId}).` };
     }
     if (
       input.expectedLeaseGeneration !== undefined &&
-      jobCtx?.leaseGeneration !== undefined &&
-      jobCtx.leaseGeneration !== input.expectedLeaseGeneration
+      jobCtx?.leaseGeneration !== input.expectedLeaseGeneration
     ) {
       return { ok: false, code: "STALE_LEASE_GENERATION", message: `Report leaseGeneration mismatch.` };
     }
@@ -835,10 +839,18 @@ export function evaluateVerificationReport(input: {
       return { ok: false, code: "PREVIEW_OVERRIDES_PRESENT", message: "Preview overrides were not stripped." };
     }
 
+    // Require explicit non-empty Git-derived observedChangedFiles list.
     const norm = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "").trim();
-    const observedFiles = Array.isArray(binding.observedChangedFiles)
-      ? (binding.observedChangedFiles as string[]).map(norm).filter(Boolean)
-      : [];
+    if (!Array.isArray(binding.observedChangedFiles) || binding.observedChangedFiles.length === 0) {
+      return { ok: false, code: "MISSING_OBSERVED_FILES", message: "Report must include non-empty binding.observedChangedFiles." };
+    }
+    const observedFiles = (binding.observedChangedFiles as unknown[])
+      .filter((f): f is string => typeof f === "string")
+      .map(norm)
+      .filter(Boolean);
+    if (observedFiles.length === 0) {
+      return { ok: false, code: "MISSING_OBSERVED_FILES", message: "Report binding.observedChangedFiles contains no valid file paths." };
+    }
     const trustedTargets = (
       input.expectedTargetFiles && input.expectedTargetFiles.length > 0
         ? input.expectedTargetFiles
@@ -856,6 +868,23 @@ export function evaluateVerificationReport(input: {
       : [];
     if (derivedUnapproved.length > 0 || reportedUnapproved.length > 0) {
       return { ok: true, verdict: "failed", reason: `Unapproved changed files: ${[...new Set([...derivedUnapproved, ...reportedUnapproved])].join(", ")}` };
+    }
+
+    // Require explicit scope evidence object.
+    if (!scopeRaw || typeof scopeRaw !== "object" || Array.isArray(scopeRaw)) {
+      return { ok: false, code: "MISSING_SCOPE_EVIDENCE", message: "Report must include recorded scope evidence." };
+    }
+    const scope = scopeRaw as {
+      status?: string;
+      intendedChanges?: Array<Record<string, unknown>>;
+      unintendedChanges?: Array<Record<string, unknown>>;
+      unverifiedControls?: Array<Record<string, unknown>>;
+    };
+    if (scope.status !== "passed" && scope.status !== "failed" && scope.status !== "unverified") {
+      return { ok: false, code: "MISSING_SCOPE_EVIDENCE", message: "Report scope.status must be passed, failed, or unverified." };
+    }
+    if (!Array.isArray(scope.intendedChanges) || !Array.isArray(scope.unintendedChanges)) {
+      return { ok: false, code: "MISSING_SCOPE_EVIDENCE", message: "Report scope must record intendedChanges and unintendedChanges." };
     }
 
     const errCount =
@@ -881,8 +910,8 @@ export function evaluateVerificationReport(input: {
       visualById.set(id, vc);
     }
 
-    let anyVisualFailed = false;
-    let anyVisualUnverified = false;
+    let anyVisualFailed = visual.status === "failed";
+    let anyVisualUnverified = visual.status !== "passed" && visual.status !== "failed";
     for (const ve of expectedVisuals) {
       const vc = visualById.get(ve.id);
       if (!vc) {
@@ -891,6 +920,10 @@ export function evaluateVerificationReport(input: {
       }
       if (vc.status === "failed") {
         anyVisualFailed = true;
+        continue;
+      }
+      if (vc.status !== "passed") {
+        anyVisualUnverified = true;
         continue;
       }
       const expSha = ve.expectedRgbSha256 ?? (typeof vc.expectedRgbSha256 === "string" ? vc.expectedRgbSha256 : null);
@@ -923,8 +956,8 @@ export function evaluateVerificationReport(input: {
       seenBeh.add(id);
       behById.set(id, bc);
     }
-    let anyBehaviorFailed = false;
-    let anyBehaviorUnverified = false;
+    let anyBehaviorFailed = behavior.status === "failed";
+    let anyBehaviorUnverified = behavior.status !== "passed" && behavior.status !== "failed";
     const expectedAssertions = Array.isArray(input.contract?.behaviorAssertions)
       ? input.contract!.behaviorAssertions!
       : [];
@@ -933,6 +966,20 @@ export function evaluateVerificationReport(input: {
       if (!bc) {
         anyBehaviorUnverified = true;
         continue;
+      }
+      if (ba.controlId && bc.controlId !== ba.controlId) {
+        return {
+          ok: false,
+          code: "CONTRADICTORY_OBSERVATIONS",
+          message: `Behavior check "${ba.id}" controlId (${String(bc.controlId)}) does not match approved controlId (${ba.controlId}).`,
+        };
+      }
+      if (bc.category !== ba.category) {
+        return {
+          ok: false,
+          code: "CONTRADICTORY_OBSERVATIONS",
+          message: `Behavior check "${ba.id}" category (${String(bc.category)}) does not match approved category (${ba.category}).`,
+        };
       }
       if (bc.status === "failed") {
         anyBehaviorFailed = true;
@@ -952,12 +999,14 @@ export function evaluateVerificationReport(input: {
       }
     }
 
-    const unintendedCount = Array.isArray(scope.unintendedChanges) ? scope.unintendedChanges.length : 0;
+    const unintendedCount = scope.unintendedChanges.length;
     const unverifiedCtrlCount = Array.isArray(scope.unverifiedControls) ? scope.unverifiedControls.length : 0;
-    if (anyVisualFailed || anyBehaviorFailed || unintendedCount > 0 || raw.overall === "failed") {
+    const anyScopeFailed = scope.status === "failed" || unintendedCount > 0;
+    const anyScopeUnverified = scope.status !== "passed" && scope.status !== "failed" || unverifiedCtrlCount > 0;
+    if (anyVisualFailed || anyBehaviorFailed || anyScopeFailed || raw.overall === "failed") {
       return { ok: true, verdict: "failed", reason: "Recomputed visual, behavior, or scope checks failed." };
     }
-    if (anyVisualUnverified || anyBehaviorUnverified || unverifiedCtrlCount > 0 || raw.overall !== "passed") {
+    if (anyVisualUnverified || anyBehaviorUnverified || anyScopeUnverified || raw.overall !== "passed") {
       return { ok: true, verdict: "unverified", reason: "Missing required visual, behavior, or scope evidence." };
     }
     const staleReasons = Array.isArray(raw.staleReasons) ? raw.staleReasons : [];
@@ -1157,17 +1206,13 @@ export function evaluateVerificationReport(input: {
     }
   }
 
-  if (
-    rep.verdict === "verified" &&
-    rep.gitApplyClean === true &&
-    rep.digestMatched === true &&
-    rep.targetFilesMatched === true &&
-    rep.buildPassed === true
-  ) {
-    return { ok: true, verdict: "verified" };
-  }
-
-  return { ok: true, verdict: "unverified", reason: "Not all required verification gates succeeded." };
+  // Legacy flat reports can never promote a candidate to "verified" — only a complete,
+  // typed `live-component-verification-report/v1` browser report may verify.
+  return {
+    ok: true,
+    verdict: "unverified",
+    reason: "Legacy flat report cannot promote to verified; submit a typed live-component-verification-report/v1 browser report.",
+  };
 }
 
 /**

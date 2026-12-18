@@ -61,6 +61,8 @@ export type DiscoveredFixtureBundle = {
     behaviorAssertions: BehaviorAssertion[];
     protectedConsumers: ProtectedConsumerSpec[];
     sourceInstanceId?: string;
+    sourceComponentName?: string;
+    sourceFilePath?: string;
     rationale?: string;
   };
 };
@@ -139,6 +141,13 @@ function loadRecipeFromFixtureDir(
           behaviorAssertions: vc.behaviorAssertions as BehaviorAssertion[],
           protectedConsumers: (vc.protectedConsumers ?? []) as ProtectedConsumerSpec[],
           sourceInstanceId: typeof src.instanceId === "string" ? src.instanceId : undefined,
+          sourceComponentName:
+            typeof src.exportName === "string"
+              ? src.exportName
+              : typeof src.componentName === "string"
+                ? src.componentName
+                : undefined,
+          sourceFilePath: typeof src.filePath === "string" ? normalizeSlash(src.filePath) : undefined,
           rationale: typeof vc.rationale === "string" ? vc.rationale : undefined,
         };
       }
@@ -191,6 +200,13 @@ function loadRecipeFromFixtureDir(
             behaviorAssertions: raw.behaviorAssertions as BehaviorAssertion[],
             protectedConsumers: (raw.protectedConsumers ?? []) as ProtectedConsumerSpec[],
             sourceInstanceId: typeof src.instanceId === "string" ? src.instanceId : undefined,
+            sourceComponentName:
+              typeof src.exportName === "string"
+                ? src.exportName
+                : typeof src.componentName === "string"
+                  ? src.componentName
+                  : undefined,
+            sourceFilePath: typeof src.filePath === "string" ? normalizeSlash(src.filePath) : undefined,
             rationale: typeof raw.rationale === "string" ? raw.rationale : undefined,
           };
         }
@@ -203,11 +219,18 @@ function loadRecipeFromFixtureDir(
   return undefined;
 }
 
+export type FixtureDiscoveryResolution =
+  | { status: "matched"; bundle: DiscoveredFixtureBundle }
+  | { status: "unsupported"; reason: string }
+  | { status: "ambiguous"; candidates: string[]; reason: string };
+
 /**
- * Discovers a tracked repository fixture + harness bundle matching `(repoKey, packageRoot, targetFile)`
- * and computes its exact canonical `fixtureDigest` and `harnessDigest`.
+ * Discovers a tracked repository fixture + harness bundle matching the exact
+ * `(repoKey, packageRoot, exportName, modulePath, targetFiles)` and returns an explicit
+ * `matched`, `unsupported`, or `ambiguous` resolution (never silently falling back to an
+ * unrelated component's fixture).
  */
-export function discoverVerificationFixtureBundle(input: {
+export function resolveVerificationFixtureBundle(input: {
   repoKey: string;
   packageRoot?: string;
   modulePath?: string;
@@ -215,10 +238,10 @@ export function discoverVerificationFixtureBundle(input: {
   exportName?: string;
   scope?: EditScopeKind;
   fixturesRoots?: readonly string[];
-}): DiscoveredFixtureBundle | null {
+}): FixtureDiscoveryResolution {
   const roots = input.fixturesRoots ? [...input.fixturesRoots] : defaultFixturesRoots();
   const normPkg = input.packageRoot ? normalizeSlash(input.packageRoot) : "";
-  const normTargets = (input.targetFiles ?? []).map(normalizeSlash);
+  const normTargets = (input.targetFiles ?? []).map(normalizeSlash).filter(Boolean);
   const normModule = input.modulePath ? normalizeSlash(input.modulePath) : "";
   const scope = input.scope ?? "this-use";
 
@@ -258,23 +281,73 @@ export function discoverVerificationFixtureBundle(input: {
         if (!harnessDigest) continue;
         const recipe = loadRecipeFromFixtureDir(dir, scope);
 
-        let score = 10;
+        // Enforce exact component identity when the recipe declares one.
+        if (
+          input.exportName &&
+          recipe?.sourceComponentName &&
+          recipe.sourceComponentName !== input.exportName
+        ) {
+          continue;
+        }
+        // Enforce exact source file match when both modulePath/targetFiles and recipe.sourceFilePath are known.
+        if (recipe?.sourceFilePath) {
+          const matchesModule = !normModule || recipe.sourceFilePath === normModule;
+          const matchesTarget = normTargets.includes(recipe.sourceFilePath);
+          if (!matchesModule && !matchesTarget) {
+            continue;
+          }
+        }
+
         const haystack = [
           fixture.description,
           ...harnessFiles.map((f) => `${f.relativePath}\n${f.content}`),
         ].join("\n");
 
+        // Require an actual source/target/component match — never accept an unrelated fixture
+        // merely because it shares `(repoKey, packageRoot)`.
+        let matchedTarget = false;
+        let score = 0;
         for (const t of normTargets) {
           const base = path.posix.basename(t);
           const stem = base.replace(/\.[^.]+$/, "");
-          if (haystack.includes(t)) score += 60;
-          else if (haystack.includes(base) || haystack.includes(stem)) score += 35;
+          const relFromPkg = normPkg && t.startsWith(`${normPkg}/`) ? t.slice(normPkg.length + 1) : t;
+          if (haystack.includes(t) || haystack.includes(relFromPkg) || haystack.includes(base)) {
+            score += 60;
+            matchedTarget = true;
+          } else if (stem.length >= 4 && haystack.includes(stem)) {
+            score += 35;
+            matchedTarget = true;
+          }
         }
-        if (normModule && haystack.includes(path.posix.basename(normModule, path.posix.extname(normModule)))) {
-          score += 15;
+        if (normTargets.length > 0 && !matchedTarget) {
+          continue;
         }
-        if (input.exportName && haystack.includes(input.exportName)) {
-          score += 10;
+
+        let matchedModuleOrExport = false;
+        if (normModule) {
+          const modBase = path.posix.basename(normModule);
+          const modStem = modBase.replace(/\.[^.]+$/, "");
+          const relMod = normPkg && normModule.startsWith(`${normPkg}/`) ? normModule.slice(normPkg.length + 1) : normModule;
+          if (
+            recipe?.sourceFilePath === normModule ||
+            haystack.includes(normModule) ||
+            haystack.includes(relMod) ||
+            haystack.includes(modBase) ||
+            (modStem.length >= 4 && haystack.includes(modStem))
+          ) {
+            score += 20;
+            matchedModuleOrExport = true;
+          }
+        }
+        if (input.exportName) {
+          const wordRe = new RegExp(`\\b${input.exportName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+          if (recipe?.sourceComponentName === input.exportName || wordRe.test(haystack)) {
+            score += 15;
+            matchedModuleOrExport = true;
+          }
+        }
+        if ((normModule || input.exportName) && !matchedModuleOrExport) {
+          continue;
         }
         if (recipe) score += 20;
 
@@ -297,8 +370,43 @@ export function discoverVerificationFixtureBundle(input: {
     }
   }
 
+  if (scored.length === 0) {
+    return {
+      status: "unsupported",
+      reason: `No verified browser fixture matches ${input.exportName ?? input.modulePath ?? "component"} (${normTargets.join(", ") || normModule || "no target"}) in ${input.repoKey}.`,
+    };
+  }
+
   scored.sort((a, b) => b.score - a.score);
-  return scored[0]?.bundle ?? null;
+  if (scored.length > 1 && scored[0]!.score === scored[1]!.score) {
+    return {
+      status: "ambiguous",
+      candidates: scored
+        .filter((s) => s.score === scored[0]!.score)
+        .map((s) => s.bundle.fixture.fixtureId),
+      reason: `Multiple verification fixtures tied for ${input.exportName ?? input.modulePath ?? "component"} in ${input.repoKey}.`,
+    };
+  }
+
+  return { status: "matched", bundle: scored[0]!.bundle };
+}
+
+/**
+ * Discovers a tracked repository fixture + harness bundle matching `(repoKey, packageRoot, targetFile)`
+ * and computes its exact canonical `fixtureDigest` and `harnessDigest`.
+ * Returns `null` when no fixture unambiguously matches the exact source component/usage.
+ */
+export function discoverVerificationFixtureBundle(input: {
+  repoKey: string;
+  packageRoot?: string;
+  modulePath?: string;
+  targetFiles?: readonly string[];
+  exportName?: string;
+  scope?: EditScopeKind;
+  fixturesRoots?: readonly string[];
+}): DiscoveredFixtureBundle | null {
+  const res = resolveVerificationFixtureBundle(input);
+  return res.status === "matched" ? res.bundle : null;
 }
 
 /**
@@ -334,7 +442,7 @@ export async function buildPreApprovalVerificationDescriptor(input: {
       blockers: Array<{ code: string; message: string }>;
     }
 > {
-  const bundle = discoverVerificationFixtureBundle({
+  const resolution = resolveVerificationFixtureBundle({
     repoKey: input.repoKey,
     packageRoot: input.packageRoot,
     modulePath: input.modulePath,
@@ -344,17 +452,29 @@ export async function buildPreApprovalVerificationDescriptor(input: {
     fixturesRoots: input.fixturesRoots,
   });
 
-  if (!bundle) {
+  if (resolution.status === "ambiguous") {
     return {
       ok: false,
       blockers: [
         {
-          code: "MISSING_FIXTURE_BUNDLE",
-          message: `No tracked verification fixture + harness found for ${input.repoKey} (${input.packageRoot}).`,
+          code: "AMBIGUOUS_FIXTURE_BUNDLE",
+          message: resolution.reason,
         },
       ],
     };
   }
+  if (resolution.status !== "matched") {
+    return {
+      ok: false,
+      blockers: [
+        {
+          code: "UNSUPPORTED_FIXTURE_BUNDLE",
+          message: resolution.reason,
+        },
+      ],
+    };
+  }
+  const bundle = resolution.bundle;
 
   if (!bundle.recipe) {
     return {
@@ -451,12 +571,13 @@ export async function buildPreApprovalVerificationDescriptor(input: {
         ],
       };
     }
-    const pngPath = path.resolve(input.baselinesDir, `${ve.id}.png`);
-    fs.writeFileSync(pngPath, captured.pngBuffer);
+    const contentAddressedPngPath = path.resolve(input.baselinesDir, `${captured.rgbSha256}.png`);
+    if (!fs.existsSync(contentAddressedPngPath)) {
+      fs.writeFileSync(contentAddressedPngPath, captured.pngBuffer);
+    }
     frozenVisuals.push({
       ...ve,
       expectedRgbSha256: captured.rgbSha256,
-      baselinePngPath: pngPath,
       maxDiffShare: ve.maxDiffShare ?? 0,
     });
   }

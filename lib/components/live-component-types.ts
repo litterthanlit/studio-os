@@ -142,6 +142,7 @@ export type BindingInventory = {
   exampleId: string;
   commitSha: string;
   context: Record<string, string>;
+  contextDimensions?: ContextDimension[];
   state: string;
   bindings: ComponentBinding[];
   sourceTargets: SourceTargetRecord[];

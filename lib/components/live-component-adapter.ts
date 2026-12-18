@@ -1259,6 +1259,9 @@ export function buildBindingInventory(input: {
     exampleId: example.id,
     commitSha: input.catalog.commitSha,
     context,
+    ...(input.catalog.contextDimensions.length > 0
+      ? { contextDimensions: input.catalog.contextDimensions }
+      : {}),
     state,
     bindings,
     sourceTargets,

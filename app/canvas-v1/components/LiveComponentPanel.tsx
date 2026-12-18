@@ -69,6 +69,7 @@ export type LiveComponentPanelProps = {
   }) => void | Promise<void>;
   onAuthorizeCloudJob?: (executor: "studio-cloud" | "codex-cloud" | "claude-cloud") => void | Promise<void>;
   onRevokeCloudJob?: () => void | Promise<void>;
+  onChangeContext?: (context: Record<string, string>) => void | Promise<void>;
   onClose?: () => void;
 };
 
@@ -136,6 +137,7 @@ export function LiveComponentPanel({
   onApproveTarget,
   onAuthorizeCloudJob,
   onRevokeCloudJob,
+  onChangeContext,
   onClose,
 }: LiveComponentPanelProps) {
   const baseline = useMemo(() => initialDefaults(inventory), [inventory]);
@@ -181,9 +183,9 @@ export function LiveComponentPanel({
   const iframeRuntimeError: string | null =
     previewHtml && iframeStatusByHtml.html === previewHtml ? iframeStatusByHtml.error : null;
 
-  // Sync local working state when resuming a different decision or when a new Convex revision commits.
+  // Sync local working state when resuming a different decision, switching context, or committing a revision.
   const savedCallSite = (callSiteMatcher ?? "").trim();
-  const syncedRevisionKey = `${decisionId ?? ""}::${revision}::${savedCallSite}`;
+  const syncedRevisionKey = `${decisionId ?? ""}::${revision}::${inventory.inventoryHash}::${savedCallSite}`;
   const [lastSyncedKey, setLastSyncedKey] = useState<string>(syncedRevisionKey);
   if (lastSyncedKey !== syncedRevisionKey) {
     setLastSyncedKey(syncedRevisionKey);
@@ -617,6 +619,37 @@ export function LiveComponentPanel({
           ) : null}
         </div>
       </header>
+
+      {inventory.contextDimensions && inventory.contextDimensions.length > 0 ? (
+        <div
+          aria-label="Component context dimensions"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-neutral-200 bg-white px-2.5 py-2"
+        >
+          {inventory.contextDimensions.map((dim) => {
+            const currentVal = inventory.context?.[dim.key] ?? dim.options[0] ?? "";
+            return (
+              <label key={dim.key} className="flex items-center gap-1.5 text-[11px] text-neutral-600">
+                <span className="font-medium text-neutral-700">{dim.label}</span>
+                <select
+                  aria-label={`Context ${dim.label}`}
+                  value={currentVal}
+                  onChange={(e) => {
+                    const nextCtx = { ...(inventory.context ?? {}), [dim.key]: e.target.value };
+                    void onChangeContext?.(nextCtx);
+                  }}
+                  className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[11px] text-neutral-900"
+                >
+                  {dim.options.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            );
+          })}
+        </div>
+      ) : null}
 
       {/* Real isolated component preview stage — ZERO hardcoded sample widgets */}
       <div className="rounded-md border border-neutral-200 bg-white p-3 space-y-2">

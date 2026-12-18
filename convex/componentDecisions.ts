@@ -290,6 +290,17 @@ export const openOrResumeDecision = mutation({
       if (args.intent) patch.lastIntent = args.intent;
       if (args.suggested !== undefined) patch.lastSuggested = args.suggested;
       if (args.adapterStatus) patch.adapterStatus = args.adapterStatus;
+      if (args.inventory && args.inventoryHash && args.inventoryHash !== existing.inventoryHash) {
+        const nextInv = args.inventory as BindingInventory;
+        patch.inventory = nextInv;
+        patch.inventoryHash = args.inventoryHash;
+        patch.workingValues = defaultValuesFromInventory(nextInv);
+        patch.revision = existing.revision + 1;
+        // Changing context/inventory invalidates any prior approval until re-approved.
+        patch.currentApprovalId = undefined;
+        patch.currentApprovalHash = undefined;
+        patch.currentApprovalManifest = undefined;
+      }
       await ctx.db.patch(existing._id, patch as any);
       const updated = (await ctx.db.get(existing._id))!;
       const jobs = await ctx.db
@@ -601,12 +612,132 @@ export const saveExperiment = mutation({
 });
 
 /**
+ * Server-side pre-approval preparation mutation (requires serviceSecret).
+ * Persists an immutable `componentApprovalPreparations` record bound to exact
+ * owner/project/decision/repo/SHA/inventoryHash/revision/scope/target/context
+ * so both UI and agent approval flows reference one trusted server-prepared descriptor.
+ */
+export const recordPreparedApproval = mutation({
+  args: {
+    serviceSecret: v.string(),
+    actingUserId: v.optional(v.id("users")),
+    projectId: v.id("projects"),
+    decisionId: v.id("componentDecisions"),
+    expectedRevision: v.number(),
+    inventoryHash: v.string(),
+    scope: scopeValidator,
+    callSiteMatcher: v.optional(v.string()),
+    targetFiles: v.array(v.string()),
+    status: v.union(v.literal("ready"), v.literal("blocked")),
+    blockers: v.optional(v.array(v.object({ code: v.string(), message: v.string() }))),
+    descriptor: v.optional(v.any()),
+  },
+  handler: async (ctx, args) => {
+    let resolvedActingUserId = args.actingUserId;
+    if (resolvedActingUserId === undefined) {
+      const identity = await ctx.auth.getUserIdentity();
+      if (identity) {
+        const user = await requireUnscopedUser(ctx);
+        resolvedActingUserId = user._id;
+      }
+    }
+    assertServiceSecret(args.serviceSecret, { userlessAgent: resolvedActingUserId === undefined });
+    if (await getSessionProjectScope(ctx)) fail("FORBIDDEN");
+
+    const project = await ctx.db.get(args.projectId);
+    if (!project || project.status === "deleted") fail("PROJECT_NOT_FOUND");
+    if (resolvedActingUserId !== undefined && project.ownerId !== resolvedActingUserId) {
+      fail("PROJECT_FORBIDDEN");
+    }
+
+    const row = await ctx.db.get(args.decisionId);
+    if (!row || row.projectId !== args.projectId) fail("DECISION_NOT_FOUND");
+    if (row.revision !== args.expectedRevision) fail("DECISION_REVISION_CONFLICT");
+    if (row.inventoryHash !== args.inventoryHash) fail("INVENTORY_HASH_MISMATCH");
+
+    const inventory = row.inventory as BindingInventory;
+    const normalizedTargets = args.targetFiles.map(normalizePath).filter((p) => p.length > 0);
+    if (normalizedTargets.length === 0) {
+      fail("INVALID_TARGET_FILES", "Preparation requires at least one verified target file.");
+    }
+    const allowedTargets = allowedTargetFilesForScope(inventory, args.scope as EditScopeKind);
+    if (allowedTargets.size > 0) {
+      for (let i = 0; i < normalizedTargets.length; i += 1) {
+        const tf = normalizedTargets[i]!;
+        if (!allowedTargets.has(tf)) {
+          fail(
+            "UNAPPROVED_TARGET_FILES",
+            `Target file "${tf}" is not valid for scope "${args.scope}" on this component inventory.`,
+          );
+        }
+      }
+    }
+
+    const isSha64 = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
+    let descriptorDigest: string | undefined;
+    if (args.status === "ready") {
+      const d = args.descriptor as
+        | import("../lib/components/verification-contract").PreApprovalDescriptorSpec
+        | undefined;
+      if (
+        !d ||
+        typeof d !== "object" ||
+        !isSha64(d.fixtureDigest) ||
+        !isSha64(d.harnessDigest) ||
+        !Array.isArray(d.visualExpectations) ||
+        d.visualExpectations.length === 0 ||
+        !Array.isArray(d.behaviorAssertions) ||
+        d.behaviorAssertions.length === 0
+      ) {
+        fail(
+          "INVALID_VERIFICATION_DESCRIPTOR",
+          "Ready preparation requires valid 64-hex fixtureDigest, harnessDigest, visualExpectations, and behaviorAssertions.",
+        );
+      }
+      descriptorDigest = await sha256Hex(stableSerialize(d));
+    }
+
+    const time = now();
+    const trimmedMatcher = args.callSiteMatcher?.trim() || undefined;
+    const preparationId = await ctx.db.insert("componentApprovalPreparations", {
+      projectId: args.projectId,
+      decisionId: args.decisionId,
+      ownerId: project.ownerId,
+      repoKey: row.repoKey,
+      baseSha: row.baseSha,
+      packageRoot: row.packageRoot,
+      modulePath: row.modulePath,
+      exportName: row.exportName,
+      inventoryHash: row.inventoryHash,
+      revision: row.revision,
+      scope: args.scope,
+      ...(trimmedMatcher ? { callSiteMatcher: trimmedMatcher } : {}),
+      targetFiles: normalizedTargets.slice().sort(),
+      context: inventory?.context ?? {},
+      status: args.status,
+      ...(args.blockers && args.blockers.length > 0 ? { blockers: args.blockers } : {}),
+      ...(args.status === "ready" && args.descriptor ? { descriptor: args.descriptor } : {}),
+      ...(descriptorDigest ? { descriptorDigest } : {}),
+      createdAt: time,
+    });
+
+    return {
+      preparationId,
+      status: args.status,
+      descriptorDigest: descriptorDigest ?? null,
+      blockers: args.blockers ?? [],
+    };
+  },
+});
+
+/**
  * Owner-only action: freezes an immutable ComponentApprovalManifest and computes
  * its SHA-256 approvalHash.
  * - Freezes ONLY the intended editable changes into `manifest.values` (so unchanged
  *   `requires-code` properties like `prop:className` NEVER break worker execution).
  * - Extracts exact original call-site prop values (e.g. `outline`) when `callSiteMatcher` is set.
- * - Builds and hashes the Neon 2 v1.2 `live-component-verification-contract/v1` BEFORE `approvalHash`.
+ * - Revalidates a trusted server-prepared `componentApprovalPreparations` record when supplied;
+ *   never accepts arbitrary client-supplied descriptors or synthesizes metadata fallback hashes.
  */
 export const approveDecision = mutation({
   args: {
@@ -618,8 +749,7 @@ export const approveDecision = mutation({
     callSiteMatcher: v.optional(v.string()),
     siblingCallSites: v.optional(v.array(v.string())),
     targetFiles: v.array(v.string()),
-    verificationDescriptor: v.optional(v.any()),
-    visualExpectations: v.optional(v.any()),
+    preparationId: v.optional(v.id("componentApprovalPreparations")),
     rationale: v.optional(v.string()),
     motionContract: v.optional(
       v.object({
@@ -707,54 +837,98 @@ export const approveDecision = mutation({
       }
     }
 
-    // Use a trusted pre-approval verificationDescriptor when supplied (never arbitrary raw digest overrides).
+    // Revalidate the server-prepared pre-approval descriptor (no arbitrary client descriptors,
+    // no synthesized metadata fallback hashes).
     const isSha64 = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
-    const rawDescriptor = args.verificationDescriptor as
+    let preparedDescriptor:
       | import("../lib/components/verification-contract").PreApprovalDescriptorSpec
       | undefined;
-    if (rawDescriptor !== undefined) {
+    let preparationStatus: "ready" | "blocked" | "unprepared" = "unprepared";
+    let verificationBlockers: Array<{ code: string; message: string }> = [];
+
+    if (args.preparationId !== undefined) {
+      const prep = await ctx.db.get(args.preparationId);
+      if (!prep) {
+        fail("PREPARATION_NOT_FOUND", "Referenced server approval preparation record does not exist.");
+      }
       if (
-        !rawDescriptor ||
-        typeof rawDescriptor !== "object" ||
-        !isSha64(rawDescriptor.fixtureDigest) ||
-        !isSha64(rawDescriptor.harnessDigest) ||
-        !Array.isArray(rawDescriptor.visualExpectations) ||
-        rawDescriptor.visualExpectations.length === 0 ||
-        !Array.isArray(rawDescriptor.behaviorAssertions) ||
-        rawDescriptor.behaviorAssertions.length === 0
+        prep.projectId !== args.projectId ||
+        prep.decisionId !== args.decisionId ||
+        prep.ownerId !== user._id
+      ) {
+        fail("PREPARATION_OWNERSHIP_MISMATCH", "Approval preparation does not belong to this owner, project, and decision.");
+      }
+      if (
+        prep.repoKey !== row.repoKey ||
+        prep.baseSha !== row.baseSha ||
+        prep.packageRoot !== row.packageRoot ||
+        prep.modulePath !== row.modulePath ||
+        prep.exportName !== row.exportName ||
+        prep.inventoryHash !== row.inventoryHash ||
+        prep.revision !== row.revision ||
+        prep.scope !== frozenScope ||
+        (prep.callSiteMatcher ?? null) !== (resolvedCallSiteMatcher ?? null) ||
+        stableSerialize(prep.targetFiles.slice().sort()) !==
+          stableSerialize(normalizedTargets.slice().sort()) ||
+        stableSerialize(prep.context ?? {}) !== stableSerialize(inventory?.context ?? {})
       ) {
         fail(
-          "INVALID_VERIFICATION_DESCRIPTOR",
-          "verificationDescriptor must include valid 64-hex fixtureDigest, harnessDigest, visualExpectations, and behaviorAssertions.",
+          "PREPARATION_BINDING_MISMATCH",
+          "Approval preparation does not match the current decision revision, context, scope, target instance, or target files. Re-prepare before approving.",
         );
       }
+
+      if (prep.status === "ready") {
+        const d = prep.descriptor as
+          | import("../lib/components/verification-contract").PreApprovalDescriptorSpec
+          | undefined;
+        if (
+          !d ||
+          typeof d !== "object" ||
+          !isSha64(d.fixtureDigest) ||
+          !isSha64(d.harnessDigest) ||
+          !Array.isArray(d.visualExpectations) ||
+          d.visualExpectations.length === 0 ||
+          !Array.isArray(d.behaviorAssertions) ||
+          d.behaviorAssertions.length === 0
+        ) {
+          fail(
+            "INVALID_VERIFICATION_DESCRIPTOR",
+            "Prepared approval record is missing required fixtureDigest, harnessDigest, visualExpectations, or behaviorAssertions.",
+          );
+        }
+        const computedDigest = await sha256Hex(stableSerialize(d));
+        if (!prep.descriptorDigest || computedDigest !== prep.descriptorDigest) {
+          fail(
+            "PREPARATION_DIGEST_MISMATCH",
+            "Prepared approval descriptor failed server-side digest integrity check.",
+          );
+        }
+        preparedDescriptor = d;
+        preparationStatus = "ready";
+      } else {
+        preparationStatus = "blocked";
+        verificationBlockers = Array.isArray(prep.blockers) && prep.blockers.length > 0
+          ? prep.blockers
+          : [{ code: "VERIFICATION_PREPARATION_BLOCKED", message: "Server-side verification preparation is blocked for this component." }];
+      }
+    } else {
+      preparationStatus = "unprepared";
+      verificationBlockers = [
+        {
+          code: "VERIFICATION_PREPARATION_MISSING",
+          message:
+            "No server-prepared verification descriptor was attached before approval. Independent verification remains blocked until prepared.",
+        },
+      ];
     }
 
-    const fixtureDigest = rawDescriptor
-      ? rawDescriptor.fixtureDigest
-      : await sha256Hex(
-          stableSerialize({
-            repoKey: row.repoKey,
-            baseSha: row.baseSha,
-            packageRoot: row.packageRoot,
-            componentId: row.componentId,
-            exampleId: row.exampleId,
-            targetFiles: normalizedTargets.slice().sort(),
-            context: inventory?.context ?? {},
-            callSiteMatcher: resolvedCallSiteMatcher ?? null,
-          }),
-        );
-    const harnessDigest = rawDescriptor
-      ? rawDescriptor.harnessDigest
-      : await sha256Hex(
-          stableSerialize({
-            stack: row.stack,
-            modulePath: row.modulePath,
-            exportName: row.exportName,
-            inventoryHash: row.inventoryHash,
-            revision: row.revision,
-          }),
-        );
+    const fixtureDigest = preparedDescriptor
+      ? preparedDescriptor.fixtureDigest
+      : "unprepared-verification-blocked";
+    const harnessDigest = preparedDescriptor
+      ? preparedDescriptor.harnessDigest
+      : undefined;
 
     const verificationContract = buildVerificationContract({
       repoKey: row.repoKey,
@@ -773,11 +947,8 @@ export const approveDecision = mutation({
       expectations: extracted.expectations,
       fixtureDigest,
       harnessDigest,
-      visualExpectations: Array.isArray(args.visualExpectations)
-        ? (args.visualExpectations as VisualExpectationSpec[])
-        : undefined,
       rationale: args.rationale,
-      descriptor: rawDescriptor,
+      descriptor: preparedDescriptor,
     });
     const verificationContractDigest = await sha256Hex(stableSerialize(verificationContract));
 
@@ -790,6 +961,9 @@ export const approveDecision = mutation({
       ...(Object.keys(extracted.callSiteOriginalProps).length > 0
         ? { callSiteOriginalProps: extracted.callSiteOriginalProps }
         : {}),
+      ...(args.preparationId ? { preparationId: String(args.preparationId) } : {}),
+      preparationStatus,
+      ...(verificationBlockers.length > 0 ? { verificationBlockers } : {}),
     };
 
     const time = now();

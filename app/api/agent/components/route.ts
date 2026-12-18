@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
@@ -8,6 +10,7 @@ import {
   agentGetComponentDecision,
   agentLoadRepoSnapshot,
   agentOpenOrResumeComponentDecision,
+  agentRecordPreparedApproval,
   agentSaveComponentExperiment,
 } from "@/lib/agent/convex-agent-client";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
@@ -17,12 +20,18 @@ import {
   buildBindingInventory,
   discoverComponentCatalog,
 } from "@/lib/components/live-component-adapter";
-import { defaultHostCompatibilityMatrix } from "@/lib/components/live-component-controls";
+import {
+  defaultHostCompatibilityMatrix,
+  generateScopedPatch,
+} from "@/lib/components/live-component-controls";
 import { generateAiSuggestedControls } from "@/lib/components/live-component-ai-controls";
 import { resolveAuthorizedComponentWorkspace } from "@/lib/components/live-component-workspace";
+import { extractIntendedEditableChanges } from "@/lib/components/verification-contract";
+import { buildPreApprovalVerificationDescriptor } from "@/lib/components/verification-descriptor";
 import type {
   BindingInventory,
   BindingScalarValue,
+  ComponentAlternative,
   EditScopeKind,
   RepoFileEntry,
 } from "@/lib/components/live-component-types";
@@ -168,8 +177,15 @@ export async function POST(req: NextRequest) {
         typeof body.adapterStatus === "string" ? body.adapterStatus : "source_confirmed";
       let workspaceFiles: RepoFileEntry[] | undefined;
 
+      const hasContextOverride = Boolean(
+        body.context &&
+          typeof body.context === "object" &&
+          !Array.isArray(body.context) &&
+          Object.keys(body.context as Record<string, unknown>).length > 0,
+      );
+
       if (
-        !decisionId &&
+        (!decisionId || hasContextOverride) &&
         resolvedRepoKey &&
         resolvedModulePath &&
         resolvedExportName &&
@@ -366,8 +382,172 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (action === "prepare_approval") {
+      const decisionId = typeof body.decisionId === "string" ? body.decisionId.trim() : "";
+      const inventoryHash =
+        typeof body.inventoryHash === "string" ? body.inventoryHash.trim() : "";
+      const expectedRevision =
+        typeof body.expectedRevision === "number" ? body.expectedRevision : NaN;
+      const rawTargetFiles = Array.isArray(body.targetFiles)
+        ? body.targetFiles.filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+        : [];
+      const alternativeId =
+        typeof body.alternativeId === "string" && body.alternativeId.trim()
+          ? body.alternativeId.trim()
+          : undefined;
+      const callSiteMatcher =
+        typeof body.callSiteMatcher === "string" && body.callSiteMatcher.trim()
+          ? body.callSiteMatcher.trim()
+          : undefined;
+
+      if (!decisionId || !inventoryHash || !Number.isFinite(expectedRevision) || rawTargetFiles.length === 0) {
+        return NextResponse.json(
+          {
+            error:
+              "decisionId, expectedRevision, inventoryHash, and non-empty targetFiles are required",
+          },
+          { status: 400 },
+        );
+      }
+
+      const decision = await agentGetComponentDecision(convexAuth, {
+        projectId: requestedProjectId as Id<"projects">,
+        decisionId: decisionId as Id<"componentDecisions">,
+      });
+      if (!decision) {
+        return NextResponse.json({ error: "DECISION_NOT_FOUND" }, { status: 404 });
+      }
+      if (decision.revision !== expectedRevision) {
+        return NextResponse.json({ error: "DECISION_REVISION_CONFLICT" }, { status: 409 });
+      }
+      if (decision.inventoryHash !== inventoryHash) {
+        return NextResponse.json({ error: "INVENTORY_HASH_MISMATCH" }, { status: 409 });
+      }
+
+      const inventory = decision.inventory as BindingInventory;
+      const alts = Array.isArray(decision.alternatives)
+        ? (decision.alternatives as ComponentAlternative[])
+        : [];
+      let fullCandidateValues: Record<string, BindingScalarValue>;
+      let frozenScope: EditScopeKind;
+      let resolvedCallSiteMatcher: string | undefined;
+
+      if (alternativeId !== undefined) {
+        const explicitAlt = alts.find((a) => a.id === alternativeId);
+        if (!explicitAlt) {
+          return NextResponse.json(
+            { error: `ALTERNATIVE_NOT_FOUND: Alternative "${alternativeId}" does not exist` },
+            { status: 404 },
+          );
+        }
+        fullCandidateValues = explicitAlt.values;
+        frozenScope = explicitAlt.scope;
+        resolvedCallSiteMatcher =
+          callSiteMatcher || explicitAlt.callSiteMatcher || decision.workingCallSiteMatcher;
+      } else {
+        fullCandidateValues = (decision.workingValues ?? {}) as Record<string, BindingScalarValue>;
+        frozenScope = decision.workingScope as EditScopeKind;
+        resolvedCallSiteMatcher = callSiteMatcher || decision.workingCallSiteMatcher;
+      }
+
+      const extracted = extractIntendedEditableChanges(
+        inventory,
+        fullCandidateValues,
+        resolvedCallSiteMatcher,
+      );
+      if (!extracted.ok) {
+        return NextResponse.json({ error: `${extracted.code}: ${extracted.error}` }, { status: 409 });
+      }
+
+      const ws = await resolveAuthorizedComponentWorkspace({
+        repoKey: decision.repoKey,
+        baseSha: decision.baseSha,
+        packageRoot: decision.packageRoot,
+        modulePath: decision.modulePath,
+        exportName: decision.exportName,
+      });
+
+      let status: "ready" | "blocked" = "blocked";
+      let blockers: Array<{ code: string; message: string }> = [];
+      let descriptor: unknown = undefined;
+
+      if (!ws.sourceGitRepoDir) {
+        blockers = [
+          {
+            code: "SERVER_CHECKOUT_UNAVAILABLE",
+            message: `No server-side immutable git checkout is available for ${decision.repoKey}@${decision.baseSha}. Independent verification remains blocked.`,
+          },
+        ];
+      } else {
+        const patch = generateScopedPatch({
+          inventory,
+          values: extracted.changes,
+          scope: frozenScope,
+          files: ws.files,
+          ...(resolvedCallSiteMatcher ? { callSiteMatcher: resolvedCallSiteMatcher } : {}),
+        });
+        if (!patch.ok) {
+          blockers = [
+            {
+              code: "PREVIEW_PATCH_GENERATION_FAILED",
+              message: `Could not derive intended preview patch for pre-approval baseline capture: ${patch.error}`,
+            },
+          ];
+        } else {
+          const baselinesDir =
+            process.env.STUDIO_OS_BASELINES_DIR?.trim() ||
+            path.join(os.tmpdir(), "studio-os-approved-baselines");
+          const built = await buildPreApprovalVerificationDescriptor({
+            repoKey: decision.repoKey,
+            baseSha: decision.baseSha,
+            packageRoot: decision.packageRoot,
+            modulePath: decision.modulePath,
+            exportName: decision.exportName,
+            scope: frozenScope,
+            targetFiles: rawTargetFiles,
+            baseRepoPath: ws.sourceGitRepoDir,
+            nodeModulesDir: ws.nodeModulesDirs[0],
+            intendedPreviewDiff: patch.unifiedDiff,
+            baselinesDir,
+          });
+          if (built.ok) {
+            status = "ready";
+            descriptor = built.descriptor;
+          } else {
+            blockers = built.blockers;
+          }
+        }
+      }
+
+      const recorded = await agentRecordPreparedApproval(convexAuth, {
+        projectId: requestedProjectId as Id<"projects">,
+        decisionId: decisionId as Id<"componentDecisions">,
+        expectedRevision,
+        inventoryHash,
+        scope: frozenScope,
+        ...(resolvedCallSiteMatcher ? { callSiteMatcher: resolvedCallSiteMatcher } : {}),
+        targetFiles: rawTargetFiles,
+        status,
+        ...(blockers.length > 0 ? { blockers } : {}),
+        ...(descriptor ? { descriptor } : {}),
+      });
+
+      return NextResponse.json({
+        ok: true,
+        projectId: requestedProjectId,
+        decisionId,
+        preparationId: recorded.preparationId,
+        status: recorded.status,
+        descriptorDigest: recorded.descriptorDigest,
+        blockers: recorded.blockers,
+      });
+    }
+
     return NextResponse.json(
-      { error: "Unsupported action. Use 'open', 'save_experiment', 'suggest_controls', or 'get'." },
+      {
+        error:
+          "Unsupported action. Use 'open', 'save_experiment', 'prepare_approval', 'suggest_controls', or 'get'.",
+      },
       { status: 400 },
     );
   } catch (error) {

@@ -5,7 +5,7 @@
 // Tailwind v4 (@tailwindcss/postcss) + esbuild into a self-contained preview document supporting
 // initial saved state on frame 1, honest mount error reporting, and live postMessage updates.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import esbuild from "esbuild";
@@ -650,8 +650,15 @@ function PreviewHost() {
             cleanVars[k] = v;
           }
         }
-        applyCssVars(cleanVars);
-        setLiveCssVars((prev) => ({ ...prev, ...cleanVars }));
+        setLiveCssVars((prev) => {
+          for (const prevKey of Object.keys(prev)) {
+            if (!(prevKey in cleanVars)) {
+              document.documentElement.style.removeProperty(prevKey);
+            }
+          }
+          applyCssVars(cleanVars);
+          return cleanVars;
+        });
       }
       if (msg.props && typeof msg.props === "object") {
         setLiveProps({ ...msg.props });
@@ -691,7 +698,7 @@ function PreviewHost() {
       data-studio-live-mount={mountError ? "false" : "true"}
       data-studio-reduced-motion={reducedMotion ? "true" : "false"}
       ${contextAttrs}
-      style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, boxSizing: "border-box" }}
+      style={{ ...liveCssVars, minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, boxSizing: "border-box" }}
     >
       <PreviewErrorBoundary
         onError={(err) => {
@@ -713,31 +720,6 @@ function PreviewHost() {
 createRoot(document.getElementById("root")!).render(<PreviewHost />);
 `;
     writeFileSync(mountEntryPath, mountSource, "utf8");
-
-    const tailwindSources: string[] = [`@source ".";`];
-    if (req.repoDir) {
-      const targetDir = path.dirname(path.join(req.repoDir, normModule));
-      if (existsSync(targetDir)) {
-        tailwindSources.push(`@source ${JSON.stringify(targetDir)};`);
-      }
-    }
-
-    const entryCss = [
-      `@import "${path.join(repoRoot, "node_modules/tailwindcss/index.css")}";`,
-      ...tailwindSources,
-      `@custom-variant data-loading (&[data-loading]);`,
-      ...rawCssChunks,
-      ...(initialCssVarRules ? [`:root {\n${initialCssVarRules}\n}`] : []),
-      `html[data-studio-reduced-motion="true"] * { transition-duration: 0ms !important; animation-duration: 0ms !important; }`,
-      `html[data-studio-reduced-motion="true"] { --press-scale: 1 !important; --press-depth: 0px !important; }`,
-    ].join("\n");
-
-    const cssEntryPath = path.join(workDir, "__studio_preview.css");
-    writeFileSync(cssEntryPath, entryCss, "utf8");
-
-    const cssResult = await postcss([tailwindcss({ base: workDir })]).process(entryCss, {
-      from: cssEntryPath,
-    });
 
     const aliases = loadTsconfigAliases(req.files, req.repoDir, req.packageRoot);
     const viteDefines = loadViteDefines(req.files, req.repoDir, req.packageRoot);
@@ -765,6 +747,7 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
 
     const jsBuild = await esbuild.build({
       entryPoints: [mountEntryPath],
+      metafile: true,
       bundle: true,
       write: false,
       format: "iife",
@@ -793,6 +776,40 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
         ".jsx": "jsx",
         ".js": "js",
       },
+    });
+
+    const tailwindSources: string[] = [`@source ".";`];
+    if (req.repoDir) {
+      const root = realpathSync(req.repoDir);
+      const sources = new Set<string>();
+      for (const input of Object.keys(jsBuild.metafile.inputs)) {
+        const abs = path.resolve(input);
+        if (!/\.[cm]?[jt]sx?$/.test(input) || !existsSync(abs)) continue;
+        const file = realpathSync(abs);
+        const rel = path.relative(root, file).split(path.sep).join("/");
+        if (path.isAbsolute(rel) || rel.startsWith("../") || rel.split("/").includes("node_modules")) continue;
+        if (/^[A-Za-z0-9_@./ -]+$/.test(file)) sources.add(file);
+      }
+      for (const file of [...sources].sort()) {
+        tailwindSources.push(`@source ${JSON.stringify(file)};`);
+      }
+    }
+
+    const entryCss = [
+      `@import "${path.join(repoRoot, "node_modules/tailwindcss/index.css")}";`,
+      ...tailwindSources,
+      `@custom-variant data-loading (&[data-loading]);`,
+      ...rawCssChunks,
+      ...(initialCssVarRules ? [`:root {\n${initialCssVarRules}\n}`] : []),
+      `html[data-studio-reduced-motion="true"] * { transition-duration: 0ms !important; animation-duration: 0ms !important; }`,
+      `html[data-studio-reduced-motion="true"], [data-studio-live-mount][data-studio-reduced-motion="true"] { --press-scale: 1 !important; --press-depth: 0px !important; }`,
+    ].join("\n");
+
+    const cssEntryPath = path.join(workDir, "__studio_preview.css");
+    writeFileSync(cssEntryPath, entryCss, "utf8");
+
+    const cssResult = await postcss([tailwindcss({ base: workDir })]).process(entryCss, {
+      from: cssEntryPath,
     });
 
     const jsBundle = jsBuild.outputFiles[0]?.text ?? "";

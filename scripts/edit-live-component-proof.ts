@@ -66,7 +66,11 @@ import {
 import { generateAiSuggestedControls } from "../lib/components/live-component-ai-controls";
 import { buildLiveComponentPreviewDocument } from "../lib/components/live-component-preview";
 import { verifyPatchedCheckoutIndependently } from "../lib/components/live-component-verifier";
-import { buildPreApprovalVerificationDescriptor } from "../lib/components/verification-descriptor";
+import {
+  buildPreApprovalVerificationDescriptor,
+  resolveVerificationFixtureBundle,
+} from "../lib/components/verification-descriptor";
+import { extractIntendedEditableChanges } from "../lib/components/verification-contract";
 import { ingestPr186ApprovalAndPatch } from "../tests/live-component-verifier/integration/pr186-bridge";
 import { verifyLiveComponentCandidate } from "../tests/live-component-verifier/src/verifier";
 import { LiveComponentPanel } from "../app/canvas-v1/components/LiveComponentPanel";
@@ -542,6 +546,19 @@ export function TrackedDeviceControl() {
   });
   assert.equal(littDesc.ok, true, !littDesc.ok ? JSON.stringify(littDesc.blockers) : "");
 
+  const littPrep = await db.run(m.recordPreparedApproval, {
+    serviceSecret: SECRET,
+    actingUserId: userId,
+    projectId,
+    decisionId: opened.decisionId,
+    expectedRevision: savedA.revision,
+    inventoryHash: inventory.inventoryHash,
+    scope: "this-use",
+    callSiteMatcher: '<Button variant="primary">Save</Button>',
+    targetFiles: [registryPath],
+    status: "ready",
+    descriptor: littDesc.descriptor,
+  });
   const apprA = await db.run(m.approveDecision, {
     projectId,
     decisionId: opened.decisionId,
@@ -550,7 +567,7 @@ export function TrackedDeviceControl() {
     targetFiles: [registryPath],
     callSiteMatcher: '<Button variant="primary">Save</Button>',
     siblingCallSites: ['<Button variant="ghost">Cancel</Button>'],
-    verificationDescriptor: littDesc.descriptor,
+    preparationId: littPrep.preparationId,
   });
   assert.ok(apprA.verificationContractDigest, "Approval must freeze verificationContractDigest");
   const jobA = await db.run(m.authorizeImplementationJob, {
@@ -909,6 +926,19 @@ async function proofRealSecondRepoShadcnUi(browser: Browser) {
   });
   assert.equal(badgeDesc.ok, true, !badgeDesc.ok ? JSON.stringify(badgeDesc.blockers) : "");
 
+  const badgePrep = await db.run(m.recordPreparedApproval, {
+    serviceSecret: SECRET,
+    actingUserId: userId,
+    projectId,
+    decisionId: opened.decisionId,
+    expectedRevision: saved.revision,
+    inventoryHash: badgeInv.inventoryHash,
+    scope: "this-use",
+    callSiteMatcher: '<Badge variant="outline">Outline</Badge>',
+    targetFiles: [demoPath],
+    status: "ready",
+    descriptor: badgeDesc.descriptor,
+  });
   const approval = await db.run(m.approveDecision, {
     projectId,
     decisionId: opened.decisionId,
@@ -921,7 +951,7 @@ async function proofRealSecondRepoShadcnUi(browser: Browser) {
       '<Badge variant="secondary">Secondary</Badge>',
       '<Badge variant="destructive">Destructive</Badge>',
     ],
-    verificationDescriptor: badgeDesc.descriptor,
+    preparationId: badgePrep.preparationId,
   });
   // Verify original Badge variant is accurately recorded as "outline" (never empty string!)
   const prodMeta = approval.manifest.producerMetadata as {
@@ -1283,7 +1313,7 @@ async function proofContinuousEditorWorkflow(browser: Browser) {
   async function openFreshEditorSession(initialDecisionId: string | null) {
     const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 } });
     const page = await ctx.newPage();
-    page.setDefaultTimeout(8000);
+    page.setDefaultTimeout(30000);
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       const ep = url.pathname;
@@ -1333,6 +1363,62 @@ async function proofContinuousEditorWorkflow(browser: Browser) {
           });
           activeDecisionId = opened.decisionId;
           return route.fulfill({ json: { ok: true, decisionId: opened.decisionId, projectId } });
+        }
+        if (body.action === "prepare_approval") {
+          db.as(userId);
+          const dec = await db.run(m.getDecision, { projectId, decisionId: body.decisionId });
+          const inv = dec.inventory;
+          const matcher = body.callSiteMatcher || dec.workingCallSiteMatcher;
+          const extracted = extractIntendedEditableChanges(inv, dec.workingValues, matcher);
+          assert.equal(extracted.ok, true, !extracted.ok ? extracted.error : "");
+          const previewPatch = generateScopedPatch({
+            inventory: inv,
+            scope: dec.workingScope,
+            values: extracted.changes,
+            files: repoFiles,
+            ...(matcher ? { callSiteMatcher: matcher } : {}),
+          });
+          assert.equal(previewPatch.ok, true, !previewPatch.ok ? previewPatch.error : "");
+          const editorBaselinesDir = HANDOFF_DIR
+            ? path.join(HANDOFF_DIR, "drawer-shadcn-badge-demo", "baselines")
+            : mkdtempSync(path.join(tmpdir(), "studio-editor-badge-baselines-"));
+          const builtDesc = await buildPreApprovalVerificationDescriptor({
+            repoKey: dec.repoKey,
+            baseSha: dec.baseSha,
+            packageRoot: dec.packageRoot,
+            modulePath: dec.modulePath,
+            exportName: dec.exportName,
+            scope: dec.workingScope,
+            targetFiles: body.targetFiles,
+            baseRepoPath: SHADCN_FIXTURE_DIR,
+            nodeModulesDir: SHADCN_NODE_MODULES,
+            intendedPreviewDiff: previewPatch.unifiedDiff,
+            baselinesDir: editorBaselinesDir,
+          });
+          const recorded = await db.run(m.recordPreparedApproval, {
+            serviceSecret: SECRET,
+            actingUserId: userId,
+            projectId,
+            decisionId: body.decisionId,
+            expectedRevision: body.expectedRevision,
+            inventoryHash: body.inventoryHash,
+            scope: dec.workingScope,
+            ...(matcher ? { callSiteMatcher: matcher } : {}),
+            targetFiles: body.targetFiles,
+            status: builtDesc.ok ? "ready" : "blocked",
+            ...(builtDesc.ok ? { descriptor: builtDesc.descriptor } : { blockers: builtDesc.blockers }),
+          });
+          return route.fulfill({
+            json: {
+              ok: true,
+              projectId,
+              decisionId: body.decisionId,
+              preparationId: recorded.preparationId,
+              status: recorded.status,
+              descriptorDigest: recorded.descriptorDigest,
+              blockers: recorded.blockers,
+            },
+          });
         }
         if (body.action === "suggest_controls") {
           const suggested = await generateAiSuggestedControls(body.inventory, body.intent);
@@ -1504,35 +1590,86 @@ async function proofContinuousEditorWorkflow(browser: Browser) {
   assert.equal(done.verificationStatus, "unverified");
 
   // Step 12: Independent verification + separate immutable verification record
-  const verified = await verifyPatchedCheckoutIndependently({
-    sourceRepo: SHADCN_FIXTURE_DIR,
-    approvalManifest: claim.approvalManifest,
-    patchDiff: workerOut.patchDiff,
-    expectedPatchDigest: workerOut.patchDigest,
-    runBuildAndMeasure: async (patchedDir) => {
-      const after = readFileText(path.join(patchedDir, demoPath));
-      assert.ok(after.includes('<Badge variant="destructive">Outline</Badge>'));
-      return [
-        {
-          initialState: "badge:outline",
-          heldState: "badge:destructive",
-          inputType: "pointer",
-          motionPreference: "no-preference",
-          holdMs: 0,
-          measurements: [
-            { target: "BadgeDemo Outline", role: "target", scale: "none", translate: "none", passed: true },
-          ],
-        },
-      ];
+  // Real v1.3 clean-browser verification (ZERO fake visual hashes, ZERO expected-as-observed flat reports).
+  const editorBundleRes = resolveVerificationFixtureBundle({
+    repoKey: "shadcn-ui/ui",
+    packageRoot: "apps/v4",
+    modulePath: badgePath,
+    targetFiles: [demoPath],
+    exportName: "Badge",
+    scope: "this-use",
+  });
+  assert.equal(editorBundleRes.status, "matched", "Expected shadcn-badge-demo-v1 fixture bundle");
+  const editorBundle = editorBundleRes.bundle;
+  const editorApprovalEmission = {
+    decisionId: String(claim.approvalManifest.decisionId),
+    approvalId: claim.approvalId,
+    approvalHash: claim.approvalHash,
+    verificationContractDigest: claim.approvalManifest.verificationContractDigest,
+    manifest: claim.approvalManifest,
+  };
+  const editorJobRecord = {
+    jobId: String(queued[0].jobId),
+    leaseGeneration: claim.leaseGeneration,
+    workerId: "worker-continuous-flow",
+    repoKey: "shadcn-ui/ui",
+    packageRoot: "apps/v4",
+    baseSha: SHADCN_PINNED_SHA,
+    observedFiles: [pkgPath, badgePath, demoPath, globalsPath],
+    approvalId: claim.approvalId,
+    approvalHash: claim.approvalHash,
+    verificationContractDigest: claim.approvalManifest.verificationContractDigest,
+    patchDigest: workerOut.patchDigest,
+  };
+  const editorIngested = ingestPr186ApprovalAndPatch({
+    mode: "worker",
+    emission: editorApprovalEmission,
+    jobRecord: editorJobRecord,
+    workerResult: workerOut,
+    rawUnifiedDiff: workerOut.patchDiff,
+    reportedPatchDigest: workerOut.patchDigest,
+    baseRepoPath: SHADCN_FIXTURE_DIR,
+  });
+  assert.equal(
+    editorIngested.ok,
+    true,
+    !editorIngested.ok
+      ? `Drawer-generated approval failed v1.3 ingestion: ${JSON.stringify(editorIngested.issues)}`
+      : "",
+  );
+
+  const editorRun = await verifyLiveComponentCandidate({
+    decision: editorIngested.decision,
+    fixture: editorBundle.fixture,
+    candidate: {
+      label: "drawer-editor-badge-candidate",
+      baseRepoPath: SHADCN_FIXTURE_DIR,
+      expectedBaseRevision: SHADCN_PINNED_SHA,
+      unifiedDiff: workerOut.patchDiff,
+      expectedPatchDigest: workerOut.patchDigest,
+      harnessFiles: editorBundle.harness.files,
+      approvedTargetFiles: [demoPath],
+      sharedNodeModulesPath: SHADCN_NODE_MODULES,
+    },
+    environment: "local",
+    expectedApprovalHash: claim.approvalHash,
+    expectedFixtureDigest: editorBundle.fixtureDigest,
+    expectedHarnessDigest: editorBundle.harnessDigest,
+    jobContext: {
+      jobId: String(queued[0].jobId),
+      leaseGeneration: claim.leaseGeneration,
+      workerId: "worker-continuous-flow",
     },
   });
-  assert.equal(verified.verified, true);
+  assert.equal(
+    editorRun.report.overall,
+    "passed",
+    `Drawer-generated Badge candidate failed clean Chromium verification: ${JSON.stringify(editorRun.report.staleReasons)} visual=${editorRun.report.visual.status} behavior=${editorRun.report.behavior.status} scope=${editorRun.report.scope.status}`,
+  );
+  assert.equal(editorRun.report.visual.status, "passed");
+  assert.equal(editorRun.report.behavior.status, "passed");
+  assert.equal(editorRun.report.scope.status, "passed");
 
-  const editorContract = claim.approvalManifest.verificationContract as {
-    behaviorAssertions?: Array<{ id: string; label: string; category: string; controlId?: string; measurement: { expected?: unknown; name?: string } }>;
-    visualExpectations?: Array<{ id: string }>;
-  };
-  const editorVisualHash = sha256("editor-workflow-verified-badge-frame");
   await db.run(m.recordIndependentVerification, {
     jobId: queued[0].jobId,
     approvalId: claim.approvalId,
@@ -1540,45 +1677,27 @@ async function proofContinuousEditorWorkflow(browser: Browser) {
     patchDigest: workerOut.patchDigest,
     verificationContractDigest: claim.approvalManifest.verificationContractDigest,
     leaseGeneration: claim.leaseGeneration,
-    verifierId: "neon-2-independent-verifier",
-    report: {
-      version: 1,
-      verdict: "verified",
-      verifierId: "neon-2-independent-verifier",
-      approvalId: claim.approvalId,
-      approvalHash: claim.approvalHash,
-      verificationContractDigest: claim.approvalManifest.verificationContractDigest,
-      patchDigest: workerOut.patchDigest,
-      gitApplyClean: true,
-      digestMatched: true,
-      targetFilesMatched: true,
-      buildPassed: true,
-      observedSha: SHADCN_PINNED_SHA,
-      checksCompleted: ["git-apply", "patch-digest", "target-files", "chromium-mount", "no-runtime-errors"],
-      missingChecks: [],
-      visualChecks: (editorContract?.visualExpectations ?? []).map((ve) => ({
-        id: ve.id,
-        status: "passed",
-        expectedRgbSha256: editorVisualHash,
-        observedRgbSha256: editorVisualHash,
-        diffShare: 0,
-      })),
-      measurements: (editorContract?.behaviorAssertions ?? [])
-        .filter((a) => a.category !== "runtime")
-        .map((a) => ({
-          assertionId: a.id,
-          controlId: a.controlId,
-          target: a.label,
-          role: a.category === "target-effect" ? "target" : "protected",
-          metric: a.measurement.name ?? "data-variant",
-          observed: String(a.measurement.expected ?? "destructive"),
-          expected: String(a.measurement.expected ?? "destructive"),
-          passed: true,
-        })),
-      summary: "Verified independently with all clients closed",
-    },
+    verifierId: "live-component-verifier-v1.3",
+    report: editorRun.report,
     verifierSecret: VERIFIER_SECRET,
   });
+
+  if (HANDOFF_DIR) {
+    const outDir = path.join(HANDOFF_DIR, "drawer-shadcn-badge-demo");
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(
+      path.join(outDir, "approval.json"),
+      JSON.stringify(editorApprovalEmission, null, 2),
+    );
+    writeFileSync(
+      path.join(outDir, "job.json"),
+      JSON.stringify(editorJobRecord, null, 2),
+    );
+    writeFileSync(path.join(outDir, "worker-result.json"), JSON.stringify(workerOut, null, 2));
+    writeFileSync(path.join(outDir, "worker.diff"), workerOut.patchDiff);
+    writeFileSync(path.join(outDir, "patch.sha256"), `${workerOut.patchDigest}\n`);
+    writeFileSync(path.join(outDir, "verification-report.json"), JSON.stringify(editorRun.report, null, 2));
+  }
 
   // Step 13: Reopen decision in a brand-new session and confirm implementation + verification results!
   const session3 = await openFreshEditorSession(activeDecisionId);
@@ -1593,6 +1712,560 @@ async function proofContinuousEditorWorkflow(browser: Browser) {
 
   console.log(
     `  ✓ [LIVE · 13-Step Editor Workflow in Chromium] Open -> Real Badge mount -> Unsaved guard -> Save B -> Full close -> Fresh resume -> Approve -> Deduped job -> Closed-client worker (PID ${workerOut.pid}) -> Independent verify -> Reopen verified`,
+  );
+}
+
+/**
+ * 6b. LIVE · Real Drawer-to-Verifier Chromium Workflow for litterthanlit/litt.md Button
+ *     - Opens LiveComponentDrawer with ZERO API context injection (defaults to first discovered context).
+ *     - Switches Material context to `matte` purely through the UI `<select aria-label="Context Material">`.
+ *     - Measures real active press scale 0.97 (Original) -> 0.94 (B), verifies reduced motion & context reset.
+ *     - Saves B -> Full browser close -> Fresh resume (retaining matte + 0.94) -> Selects exact Save instance ->
+ *       Server-side prepare_approval -> Owner Approve -> Authorize -> Close all clients -> Detached worker ->
+ *       Independent clean Chromium v1.3 verification -> Reopen verified.
+ */
+async function proofContinuousLittDrawerWorkflow(browser: Browser) {
+  const m = await import("../convex/componentDecisions");
+  const { resolveAuthorizedComponentWorkspace } = await import("../lib/components/live-component-workspace");
+  const db = new FakeConvex();
+  const { userId, projectId } = seedOwner(db, "litt-drawer-owner");
+
+  const buttonPath = "gallery/src/components/button.tsx";
+  const registryPath = "gallery/src/canvas/registry.tsx";
+  const ws = await resolveAuthorizedComponentWorkspace({
+    repoKey: "litterthanlit/litt.md",
+    baseSha: LITT_PINNED_SHA,
+    packageRoot: "gallery",
+    modulePath: buttonPath,
+    exportName: "Button",
+  });
+  assert.ok(ws.immutableCheckoutDir, "Expected server-authorized litt.md checkout");
+  const repoFiles = ws.files;
+
+  const built = await esbuild.build({
+    stdin: {
+      resolveDir: ROOT,
+      loader: "tsx",
+      contents: `
+        import React, { useState } from "react";
+        import { createRoot } from "react-dom/client";
+        import { LiveComponentDrawer } from "./app/canvas-v1/components/LiveComponentDrawer";
+        function App() {
+          const [decisionId, setDecisionId] = useState(window.__INITIAL_DECISION_ID__ || null);
+          const [selected, setSelected] = useState(window.__INITIAL_DECISION_ID__ ? null : window.__COMPONENT_ITEM__);
+          return React.createElement(LiveComponentDrawer, {
+            projectId: window.__PROJECT_ID__,
+            decisionId,
+            selectedComponent: selected,
+            onDecisionChange: (id) => setDecisionId(id),
+            onClose: () => { setDecisionId(null); setSelected(null); },
+          });
+        }
+        createRoot(document.getElementById("root")).render(React.createElement(App));
+      `,
+    },
+    plugins: [
+      {
+        name: "litt-fake-convex-bridge",
+        setup(b) {
+          b.onResolve({ filter: /^convex\/react$/ }, () => ({ path: "convex-bridge", namespace: "bridge" }));
+          b.onLoad({ filter: /.*/, namespace: "bridge" }, () => ({
+            resolveDir: ROOT,
+            contents: `
+              import React from "react";
+              const listeners = new Set();
+              function notify() { listeners.forEach((fn) => fn()); }
+              window.__CONVEX_NOTIFY__ = notify;
+              const origFetch = window.fetch.bind(window);
+              window.fetch = async (...fArgs) => {
+                const res = await origFetch(...fArgs);
+                const url = typeof fArgs[0] === "string" ? fArgs[0] : "";
+                if (url.includes("/api/agent/components") && !url.includes("/preview")) {
+                  setTimeout(notify, 10);
+                }
+                return res;
+              };
+              export function useQuery(ref, args) {
+                const [data, setData] = React.useState(undefined);
+                const [tick, setTick] = React.useState(0);
+                React.useEffect(() => {
+                  const fn = () => setTick((t) => t + 1);
+                  listeners.add(fn);
+                  return () => listeners.delete(fn);
+                }, []);
+                React.useEffect(() => {
+                  if (args === "skip") { setData(undefined); return; }
+                  let cancelled = false;
+                  fetch("/__convex/query", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ args }),
+                  }).then((r) => r.json()).then((j) => {
+                    if (!cancelled) setData(j.data);
+                  });
+                  return () => { cancelled = true; };
+                }, [JSON.stringify(args), tick]);
+                return data;
+              }
+              export function useMutation(ref) {
+                return async (args) => {
+                  const res = await fetch("/__convex/mutation", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ args }),
+                  });
+                  const json = await res.json();
+                  if (!res.ok) throw new Error(json.error || "Mutation failed");
+                  notify();
+                  return json.data;
+                };
+              }
+            `,
+            loader: "jsx",
+          }));
+        },
+      },
+    ],
+    bundle: true,
+    format: "iife",
+    write: false,
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const appScript = built.outputFiles[0]!.text;
+
+  let activeDecisionId: string | null = null;
+
+  async function openLittSession(initialDecisionId: string | null) {
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 860 } });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(30000);
+    await page.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      const ep = url.pathname;
+      if (ep === "/") {
+        return route.fulfill({
+          contentType: "text/html",
+          body: '<!doctype html><html><head><meta charset="utf-8"/></head><body style="margin:0"><div id="root"></div></body></html>',
+        });
+      }
+      if (ep === "/api/agent/repo-file") {
+        const body = route.request().postDataJSON() ?? {};
+        const reqPaths: string[] = Array.isArray(body.paths)
+          ? body.paths
+          : typeof body.path === "string"
+            ? [body.path]
+            : [buttonPath];
+        return route.fulfill({
+          json: {
+            projectId,
+            fullName: "litterthanlit/litt.md",
+            rootPath: "gallery",
+            ref: LITT_PINNED_SHA,
+            files: repoFiles.filter((f) => reqPaths.includes(f.path)),
+          },
+        });
+      }
+      if (ep === "/api/agent/components") {
+        const body = route.request().postDataJSON();
+        if (body.action === "open") {
+          const cat = discoverComponentCatalog({
+            repoKey: body.repoKey,
+            commitSha: body.baseSha,
+            packageRoot: "gallery",
+            files: repoFiles,
+          });
+          const comp = cat.components.find((c) => c.exportName === body.exportName && c.modulePath === body.modulePath)!;
+          // ZERO hardcoded API context injection: use only what the UI sent (undefined on initial open)!
+          const inv = buildBindingInventory({
+            catalog: cat,
+            componentId: comp.id,
+            files: repoFiles,
+            ...(body.context ? { context: body.context } : {}),
+          });
+          db.as(userId);
+          const opened = await db.run(m.openOrResumeDecision, {
+            projectId,
+            ...(body.decisionId ? { decisionId: body.decisionId } : {}),
+            componentId: comp.id,
+            exampleId: inv.exampleId,
+            repoKey: body.repoKey,
+            baseSha: body.baseSha,
+            modulePath: body.modulePath,
+            packageRoot: "gallery",
+            stack: cat.stack,
+            exportName: comp.exportName,
+            inventoryHash: inv.inventoryHash,
+            inventory: inv,
+            host: "web",
+          });
+          activeDecisionId = opened.decisionId;
+          const keyPaths = new Set<string>([comp.modulePath]);
+          for (const st of inv.sourceTargets) if (st.filePath) keyPaths.add(st.filePath);
+          for (const b of inv.bindings) for (const s of b.scopes) if (s.targetFile) keyPaths.add(s.targetFile);
+          return route.fulfill({
+            json: {
+              ok: true,
+              decisionId: opened.decisionId,
+              projectId,
+              workspaceFiles: repoFiles.filter((f) => keyPaths.has(f.path)).slice(0, 12),
+            },
+          });
+        }
+        if (body.action === "prepare_approval") {
+          db.as(userId);
+          const dec = await db.run(m.getDecision, { projectId, decisionId: body.decisionId });
+          const inv = dec.inventory;
+          const matcher = body.callSiteMatcher || dec.workingCallSiteMatcher;
+          const extracted = extractIntendedEditableChanges(inv, dec.workingValues, matcher);
+          assert.equal(extracted.ok, true, !extracted.ok ? extracted.error : "");
+          const previewPatch = generateScopedPatch({
+            inventory: inv,
+            scope: dec.workingScope,
+            values: extracted.changes,
+            files: repoFiles,
+            ...(matcher ? { callSiteMatcher: matcher } : {}),
+          });
+          assert.equal(previewPatch.ok, true, !previewPatch.ok ? previewPatch.error : "");
+          const littBaselinesDir = HANDOFF_DIR
+            ? path.join(HANDOFF_DIR, "drawer-litt-md-button", "baselines")
+            : mkdtempSync(path.join(tmpdir(), "studio-editor-litt-baselines-"));
+          const builtDesc = await buildPreApprovalVerificationDescriptor({
+            repoKey: dec.repoKey,
+            baseSha: dec.baseSha,
+            packageRoot: dec.packageRoot,
+            modulePath: dec.modulePath,
+            exportName: dec.exportName,
+            scope: dec.workingScope,
+            targetFiles: body.targetFiles,
+            baseRepoPath: LITT_FIXTURE_DIR,
+            nodeModulesDir: LITT_NODE_MODULES,
+            intendedPreviewDiff: previewPatch.unifiedDiff,
+            baselinesDir: littBaselinesDir,
+          });
+          const recorded = await db.run(m.recordPreparedApproval, {
+            serviceSecret: SECRET,
+            actingUserId: userId,
+            projectId,
+            decisionId: body.decisionId,
+            expectedRevision: body.expectedRevision,
+            inventoryHash: body.inventoryHash,
+            scope: dec.workingScope,
+            ...(matcher ? { callSiteMatcher: matcher } : {}),
+            targetFiles: body.targetFiles,
+            status: builtDesc.ok ? "ready" : "blocked",
+            ...(builtDesc.ok ? { descriptor: builtDesc.descriptor } : { blockers: builtDesc.blockers }),
+          });
+          return route.fulfill({
+            json: {
+              ok: true,
+              projectId,
+              decisionId: body.decisionId,
+              preparationId: recorded.preparationId,
+              status: recorded.status,
+              descriptorDigest: recorded.descriptorDigest,
+              blockers: recorded.blockers,
+            },
+          });
+        }
+        if (body.action === "suggest_controls") {
+          const suggested = await generateAiSuggestedControls(body.inventory, body.intent);
+          return route.fulfill({ json: { ok: true, suggested } });
+        }
+      }
+      if (ep === "/api/agent/components/preview") {
+        const body = route.request().postDataJSON();
+        const compiled = await buildLiveComponentPreviewDocument({
+          files: [],
+          repoDir: ws.immutableCheckoutDir!,
+          packageRoot: "gallery",
+          nodeModulesDirs: ws.nodeModulesDirs,
+          modulePath: body.modulePath,
+          exportName: body.exportName,
+          stylePaths: ws.stylePaths,
+          initialProps: body.initialProps,
+          initialCssVars: body.initialCssVars,
+          childrenText: body.childrenText ?? "Save",
+          context: body.context,
+        });
+        if (!compiled.ok) {
+          console.error("  [litt drawer preview error]", compiled.error);
+        }
+        return route.fulfill({ json: compiled });
+      }
+      if (ep === "/__convex/query") {
+        const { args } = route.request().postDataJSON();
+        db.as(userId);
+        const data = await db.run(m.getDecision, args);
+        return route.fulfill({ json: { data } });
+      }
+      if (ep === "/__convex/mutation") {
+        const { args } = route.request().postDataJSON();
+        db.as(userId);
+        let data: unknown;
+        if ("values" in args) {
+          data = await db.run(m.saveExperiment, args);
+        } else if ("targetFiles" in args) {
+          data = await db.run(m.approveDecision, args);
+        } else if ("executor" in args) {
+          data = await db.run(m.authorizeImplementationJob, args);
+        } else if ("jobId" in args) {
+          data = await db.run(m.revokeImplementationJob, args);
+        }
+        return route.fulfill({ json: { data } });
+      }
+      return route.abort();
+    });
+
+    await page.goto("http://studio.test/");
+    await page.evaluate(
+      (cfg) => {
+        Object.assign(window, cfg);
+      },
+      {
+        __PROJECT_ID__: projectId,
+        __INITIAL_DECISION_ID__: initialDecisionId,
+        __COMPONENT_ITEM__: {
+          name: "Button",
+          filePath: buttonPath,
+          props: ["variant"],
+          importPath: buttonPath,
+        },
+      },
+    );
+    await page.addScriptTag({ content: appScript });
+    return { ctx, page };
+  }
+
+  const snapLitt = async (page: Page, filename: string) => {
+    if (!TRACE_DIR) return;
+    mkdirSync(TRACE_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(TRACE_DIR, filename), fullPage: false });
+  };
+
+  async function measureHeldScale(page: Page): Promise<{ scale: number | null; bodyMaterial: string | null }> {
+    const btn = page.frameLocator("iframe").locator("button").first();
+    await btn.hover();
+    await page.mouse.down();
+    await page.waitForTimeout(430);
+    const measured = await btn.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      const cssScale = cs.scale && cs.scale !== "none" ? Number.parseFloat(cs.scale) : NaN;
+      const mat = /^matrix\(([^,]+),/.exec(cs.transform);
+      const scaleVal = Number.isFinite(cssScale)
+        ? Number(cssScale.toFixed(3))
+        : mat
+          ? Number(Number(mat[1]).toFixed(3))
+          : null;
+      return {
+        scale: scaleVal,
+        bodyMaterial: el.getAttribute("data-body"),
+      };
+    });
+    await page.mouse.up();
+    return measured;
+  }
+
+  // 1. Open drawer with NO API context override -> select Material: matte through the UI!
+  const s1 = await openLittSession(null);
+  await s1.page.locator("aside").waitFor();
+  await s1.page.frameLocator("iframe").locator("button").first().waitFor({ state: "visible" });
+  const materialSelect = s1.page.locator('select[aria-label="Context Material"]');
+  await materialSelect.waitFor({ state: "visible" });
+  await materialSelect.selectOption("matte");
+  await s1.page.frameLocator("iframe").locator('button[data-body="matte"]').first().waitFor({ state: "visible" });
+  await s1.page.waitForTimeout(120);
+  const origMeasure = await measureHeldScale(s1.page);
+  assert.equal(origMeasure.bodyMaterial, "matte", "UI context switch must mount matte material");
+  assert.ok(
+    origMeasure.scale !== null && Math.abs(origMeasure.scale - 0.97) < 0.015,
+    `Expected Original matte press scale ~0.97, got ${origMeasure.scale}`,
+  );
+  await snapLitt(s1.page, "litt-01-context-matte-original.png");
+
+  // 2. Customize --press-scale to 0.94 in UI -> measure real 0.94 press scale!
+  await s1.page.getByText(/All properties/).click();
+  const pressCtrl = s1.page.getByLabel(/press scale/i).first();
+  await pressCtrl.waitFor({ state: "visible" });
+  await pressCtrl.fill("0.94");
+  await pressCtrl.dispatchEvent("change");
+  await s1.page.waitForTimeout(120);
+  const bMeasure = await measureHeldScale(s1.page);
+  assert.ok(
+    bMeasure.scale !== null && Math.abs(bMeasure.scale - 0.94) < 0.015,
+    `Expected B matte press scale ~0.94, got ${bMeasure.scale}`,
+  );
+  await snapLitt(s1.page, "litt-02-press-scale-b.png");
+
+  // 3. Save experiment B -> close client completely -> resume in fresh session!
+  await s1.page.getByText("Save experiment B", { exact: true }).click();
+  await s1.page.getByText(/rev 2/).waitFor();
+  assert.ok(activeDecisionId, "litt.md decisionId must be created");
+  await s1.ctx.close();
+
+  const s2 = await openLittSession(activeDecisionId);
+  await s2.page.locator("aside").waitFor();
+  await s2.page.frameLocator("iframe").locator('button[data-body="matte"]').first().waitFor({ state: "visible" });
+  const resumedMeasure = await measureHeldScale(s2.page);
+  assert.equal(resumedMeasure.bodyMaterial, "matte");
+  assert.ok(
+    resumedMeasure.scale !== null && Math.abs(resumedMeasure.scale - 0.94) < 0.015,
+    `Expected resumed B press scale ~0.94, got ${resumedMeasure.scale}`,
+  );
+  await s2.page.getByText("Source & Approval", { exact: true }).click();
+  await s2.page
+    .locator('select[aria-label="Target instance"]')
+    .selectOption('<Button variant="primary">Save</Button>');
+  await snapLitt(s2.page, "litt-03-resumed-matte-b.png");
+
+  // 4. Approve via server-side prepare_approval -> Authorize cloud job -> Close ALL clients!
+  await s2.page.getByText("Approve frozen target", { exact: true }).click();
+  await s2.page.getByText(/Frozen approval/).waitFor();
+  await s2.page.getByText("Authorize cloud job", { exact: true }).click();
+  await s2.page.getByText(/job: queued/).waitFor();
+  await snapLitt(s2.page, "litt-04-approved-and-authorized.png");
+  await s2.ctx.close();
+
+  // 5. Detached closed-client worker -> clean Chromium v1.3 verification -> recordIndependentVerification
+  db.as(null);
+  delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
+  const queued = await db.run(m.listQueuedJobs, { projectId, serviceSecret: SECRET });
+  assert.equal(queued.length, 1);
+  const claim = await db.run(m.claimImplementationJob, {
+    jobId: queued[0].jobId,
+    workerId: "worker-litt-drawer",
+    observedSha: LITT_PINNED_SHA,
+    serviceSecret: SECRET,
+  });
+  assert.equal(claim.claimed, true);
+
+  const workerOut = runDetachedCloudWorker({
+    workerId: "worker-litt-drawer",
+    sourceRepo: LITT_FIXTURE_DIR,
+    approvalManifest: claim.approvalManifest,
+    inventory: claim.decisionInputs.inventory,
+  });
+  assert.equal(workerOut.ok, true, workerOut.error);
+
+  const done = await db.run(m.completeImplementationJob, {
+    jobId: queued[0].jobId,
+    workerId: "worker-litt-drawer",
+    leaseGeneration: claim.leaseGeneration,
+    observedSha: LITT_PINNED_SHA,
+    state: "ready_for_review",
+    patchDiff: workerOut.patchDiff,
+    patchDigest: workerOut.patchDigest,
+    targetFiles: [registryPath],
+    serviceSecret: SECRET,
+  });
+  assert.equal(done.verificationStatus, "unverified");
+
+  const littBundleRes = resolveVerificationFixtureBundle({
+    repoKey: "litterthanlit/litt.md",
+    packageRoot: "gallery",
+    modulePath: buttonPath,
+    targetFiles: [registryPath],
+    exportName: "Button",
+    scope: "this-use",
+  });
+  assert.equal(littBundleRes.status, "matched");
+  const littBundle = littBundleRes.bundle;
+  const littApprovalEmission = {
+    decisionId: String(claim.approvalManifest.decisionId),
+    approvalId: claim.approvalId,
+    approvalHash: claim.approvalHash,
+    verificationContractDigest: claim.approvalManifest.verificationContractDigest,
+    manifest: claim.approvalManifest,
+  };
+  const littJobRecord = {
+    jobId: String(queued[0].jobId),
+    leaseGeneration: claim.leaseGeneration,
+    workerId: "worker-litt-drawer",
+    repoKey: "litterthanlit/litt.md",
+    packageRoot: "gallery",
+    baseSha: LITT_PINNED_SHA,
+    observedFiles: [buttonPath, registryPath],
+    approvalId: claim.approvalId,
+    approvalHash: claim.approvalHash,
+    verificationContractDigest: claim.approvalManifest.verificationContractDigest,
+    patchDigest: workerOut.patchDigest,
+  };
+  const littIngested = ingestPr186ApprovalAndPatch({
+    mode: "worker",
+    emission: littApprovalEmission,
+    jobRecord: littJobRecord,
+    workerResult: workerOut,
+    rawUnifiedDiff: workerOut.patchDiff,
+    reportedPatchDigest: workerOut.patchDigest,
+    baseRepoPath: LITT_FIXTURE_DIR,
+  });
+  assert.equal(littIngested.ok, true, !littIngested.ok ? JSON.stringify(littIngested.issues) : "");
+
+  const littRun = await verifyLiveComponentCandidate({
+    decision: littIngested.decision,
+    fixture: littBundle.fixture,
+    candidate: {
+      label: "drawer-editor-litt-candidate",
+      baseRepoPath: LITT_FIXTURE_DIR,
+      expectedBaseRevision: LITT_PINNED_SHA,
+      unifiedDiff: workerOut.patchDiff,
+      expectedPatchDigest: workerOut.patchDigest,
+      harnessFiles: littBundle.harness.files,
+      approvedTargetFiles: [registryPath],
+      sharedNodeModulesPath: LITT_NODE_MODULES,
+    },
+    environment: "local",
+    expectedApprovalHash: claim.approvalHash,
+    expectedFixtureDigest: littBundle.fixtureDigest,
+    expectedHarnessDigest: littBundle.harnessDigest,
+    jobContext: {
+      jobId: String(queued[0].jobId),
+      leaseGeneration: claim.leaseGeneration,
+      workerId: "worker-litt-drawer",
+    },
+  });
+  assert.equal(
+    littRun.report.overall,
+    "passed",
+    `Drawer-generated litt.md Button candidate failed clean Chromium verification: ${JSON.stringify(littRun.report.staleReasons)}`,
+  );
+  assert.equal(littRun.report.visual.status, "passed");
+  assert.equal(littRun.report.behavior.status, "passed");
+  assert.equal(littRun.report.scope.status, "passed");
+
+  await db.run(m.recordIndependentVerification, {
+    jobId: queued[0].jobId,
+    approvalId: claim.approvalId,
+    approvalHash: claim.approvalHash,
+    patchDigest: workerOut.patchDigest,
+    verificationContractDigest: claim.approvalManifest.verificationContractDigest,
+    leaseGeneration: claim.leaseGeneration,
+    verifierId: "live-component-verifier-v1.3",
+    report: littRun.report,
+    verifierSecret: VERIFIER_SECRET,
+  });
+
+  if (HANDOFF_DIR) {
+    const outDir = path.join(HANDOFF_DIR, "drawer-litt-md-button");
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(path.join(outDir, "approval.json"), JSON.stringify(littApprovalEmission, null, 2));
+    writeFileSync(path.join(outDir, "job.json"), JSON.stringify(littJobRecord, null, 2));
+    writeFileSync(path.join(outDir, "worker-result.json"), JSON.stringify(workerOut, null, 2));
+    writeFileSync(path.join(outDir, "worker.diff"), workerOut.patchDiff);
+    writeFileSync(path.join(outDir, "patch.sha256"), `${workerOut.patchDigest}\n`);
+    writeFileSync(path.join(outDir, "verification-report.json"), JSON.stringify(littRun.report, null, 2));
+  }
+
+  // 6. Reopen in fresh session -> confirm verified!
+  const s3 = await openLittSession(activeDecisionId);
+  await s3.page.locator("aside").waitFor();
+  await s3.page.getByText("Source & Approval", { exact: true }).click();
+  await s3.page.getByText(/verification: verified/).waitFor();
+  await snapLitt(s3.page, "litt-05-reopened-verified.png");
+  await s3.ctx.close();
+
+  console.log(
+    `  ✓ [LIVE · Drawer-to-Verifier litt.md Button in Chromium] UI context switch (Device -> Matte) -> Real press feel 0.97 -> 0.94 -> Save B -> Close -> Resume -> Server prepare_approval -> Approve -> Closed-client worker (PID ${workerOut.pid}) -> Clean v1.3 verify -> Reopen verified`,
   );
 }
 
@@ -1913,12 +2586,19 @@ async function proofConvexAndRegressionGates(liveResult: {
     /VERIFIER_NOT_INDEPENDENT/,
   );
 
-  // 5) Independent verifier records immutable verification -> decision now shows verified!
+  // 5) Legacy flat/simulated reports MUST NEVER promote to "verified" (always capped at "unverified")!
+  //    And unprepared approvals (without a server preparationId) must record explicit blocked status
+  //    with NO 64-hex metadata fallback fixtureDigest.
   const sec7Contract = appr.manifest.verificationContract as {
+    exampleState?: { fixtureDigest?: string; harnessDigest?: string };
     behaviorAssertions?: Array<{ id: string; label: string; category: string; controlId?: string; measurement: { expected?: unknown; kind?: string } }>;
     visualExpectations?: Array<{ id: string }>;
   };
-  const sec7VisualHash = sha256("sec7-verified-frame");
+  assert.equal(sec7Contract?.exampleState?.fixtureDigest, "unprepared-verification-blocked");
+  assert.equal(sec7Contract?.exampleState?.harnessDigest, undefined);
+  assert.equal((appr.manifest.producerMetadata as any)?.preparationStatus, "unprepared");
+
+  const sec7VisualHash = sha256("sec7-simulated-flat-frame");
   const convexReportMeasurements = (sec7Contract?.behaviorAssertions ?? [])
     .filter((a) => a.category !== "runtime")
     .map((a) => ({
@@ -1931,7 +2611,7 @@ async function proofConvexAndRegressionGates(liveResult: {
       translate: "0px",
       passed: true,
     }));
-  await db.run(compDecisions.recordIndependentVerification, {
+  const flatResult = await db.run(compDecisions.recordIndependentVerification, {
     jobId: job1.jobId,
     approvalId: appr.approvalId,
     approvalHash: appr.approvalHash,
@@ -1965,6 +2645,26 @@ async function proofConvexAndRegressionGates(liveResult: {
     },
     verifierSecret: VERIFIER_SECRET,
   });
+  assert.equal(
+    flatResult.verdict,
+    "unverified",
+    "Legacy flat/simulated reports must NEVER promote to verified",
+  );
+
+  // Unrelated component exact-discovery check: shadcn Accordion MUST NOT resolve to Badge fixture!
+  const accordionRes = resolveVerificationFixtureBundle({
+    repoKey: "shadcn-ui/ui",
+    packageRoot: "apps/v4",
+    modulePath: "apps/v4/registry/new-york-v4/ui/accordion.tsx",
+    targetFiles: ["apps/v4/registry/new-york-v4/examples/accordion-demo.tsx"],
+    exportName: "Accordion",
+    scope: "this-use",
+  });
+  assert.equal(
+    accordionRes.status,
+    "unsupported",
+    "Unrelated shadcn Accordion must return unsupported rather than matching Badge fixture",
+  );
 
   // 6) Terminal job immutability
   await assert.rejects(
@@ -2008,15 +2708,15 @@ async function proofConvexAndRegressionGates(liveResult: {
   assert.equal(driftOutcome.state, "needs_attention");
   assert.equal(driftOutcome.driftDetected, true);
 
-  // 8) Cross-host resume sees both verified job and persisted drift job
+  // 8) Cross-host resume sees both unverified flat-report job and persisted drift job
   const resumed = JSON.parse(
     (await registeredTools.get("open_component")!.handler({ decisionId, host: "claude" }, {})).content[0].text,
   ).decision;
   assert.equal(resumed.lastOpenedHost, "claude");
-  assert.equal(resumed.jobs.find((j: any) => j.jobId === job1.jobId).verificationStatus, "verified");
+  assert.equal(resumed.jobs.find((j: any) => j.jobId === job1.jobId).verificationStatus, "unverified");
   assert.equal(resumed.jobs.find((j: any) => j.jobId === jobDrift.jobId).state, "needs_attention");
 
-  // 9) Cross-tenant denial + project delete purge (including componentJobVerifications!)
+  // 9) Cross-tenant denial + project delete purge (including componentJobVerifications & componentApprovalPreparations!)
   db.as(bob.userId);
   await assert.rejects(
     () => db.run(compDecisions.getDecision, { projectId: alice.projectId, decisionId }),
@@ -2029,9 +2729,10 @@ async function proofConvexAndRegressionGates(liveResult: {
   assert.equal(db.rows("componentDecisions").filter((r: any) => r.projectId === alice.projectId).length, 0);
   assert.equal(db.rows("componentJobs").filter((r: any) => r.projectId === alice.projectId).length, 0);
   assert.equal(db.rows("componentJobVerifications").filter((r: any) => r.projectId === alice.projectId).length, 0);
+  assert.equal(db.rows("componentApprovalPreparations").filter((r: any) => r.projectId === alice.projectId).length, 0);
 
   console.log(
-    "  ✓ [LOCAL SIMULATION · Convex + MCP + Integrity Regressions] Digest/diff-path enforcement, immutable independent verification, active-job dedupe, terminal immutability, transactional drift, isolation & purge verified",
+    "  ✓ [LOCAL SIMULATION · Convex + MCP + Integrity Regressions] Digest/diff-path enforcement, unprepared-block & flat-report cap, exact Accordion unsupported, active-job dedupe, terminal immutability, transactional drift, isolation & purge verified",
   );
 }
 
@@ -2050,6 +2751,7 @@ async function main() {
     const liveLitt = await proofRealLittMdWithWorkerAndVerifier(browser);
     await proofRealSecondRepoShadcnUi(browser);
     await proofContinuousEditorWorkflow(browser);
+    await proofContinuousLittDrawerWorkflow(browser);
     await proofConvexAndRegressionGates(liveLitt);
   } finally {
     await browser.close();

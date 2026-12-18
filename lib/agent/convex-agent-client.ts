@@ -1127,4 +1127,42 @@ export async function agentSaveComponentExperiment(
   }
 }
 
+export async function agentRecordPreparedApproval(
+  auth: AgentConvexAuth,
+  input: {
+    projectId: Id<"projects">;
+    decisionId: Id<"componentDecisions">;
+    expectedRevision: number;
+    inventoryHash: string;
+    scope: "this-use" | "this-context" | "shared-token" | "all-uses";
+    callSiteMatcher?: string;
+    targetFiles: string[];
+    status: "ready" | "blocked";
+    blockers?: Array<{ code: string; message: string }>;
+    descriptor?: unknown;
+  },
+): Promise<{
+  preparationId: Id<"componentApprovalPreparations">;
+  status: "ready" | "blocked";
+  descriptorDigest: string | null;
+  blockers: Array<{ code: string; message: string }>;
+}> {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  const serviceSecret = auth.serviceSecret || process.env.CONVEX_INTERNAL_API_SECRET?.trim();
+  if (!serviceSecret) {
+    throw new Error("Server-side approval preparation requires CONVEX_INTERNAL_API_SECRET.");
+  }
+  try {
+    return await client.mutation(api.componentDecisions.recordPreparedApproval, {
+      ...input,
+      serviceSecret,
+      ...(auth.actingUserId ? { actingUserId: auth.actingUserId as Id<"users"> } : {}),
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+
 

@@ -1,14 +1,17 @@
 /**
  * Standalone out-of-process Cloud Implementation Worker CLI.
  *
- * Runs completely independently of any user browser, ChatGPT, Claude, or Antigravity client:
- *   Mode A (Live Convex deployment):
- *     CONVEX_URL=https://... CONVEX_INTERNAL_API_SECRET=... \
- *     npx tsx scripts/component-cloud-worker.ts --project-id <id> --repo-dir <path-or-url>
- *
- *   Mode B (Local isolated job packet — separate OS process execution):
- *     npx tsx scripts/component-cloud-worker.ts --job-file <in.json> --out <out.json>
+ * Runs completely independently of any user browser, ChatGPT, Claude, or Antigravity client.
+ * Security & ordering discipline:
+ *  1. Inspects observed `git rev-parse HEAD` of the isolated repo first.
+ *  2. Claims the job via `claimImplementationJob` BEFORE executing any patch (receiving
+ *     job-scoped `approvalManifest` and `decisionInputs` directly under the default service policy
+ *     without requiring broad userless `getDecision` reads).
+ *  3. Checkpoints `"working"`, executes in a clean isolated clone with real `git apply`, and
+ *     publishes the immutable candidate (`patchDiff` + exact UTF-8 SHA-256 `patchDigest`) via
+ *     `completeImplementationJob` (leaving `verificationStatus: "unverified"` for Neon 2).
  */
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "../convex/_generated/api";
@@ -33,10 +36,18 @@ type LocalJobPacket = {
   extraFiles?: RepoFileEntry[];
 };
 
+function readObservedGitSha(repoDir: string): string {
+  const res = spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: repoDir,
+    encoding: "utf8",
+  });
+  return res.status === 0 ? res.stdout.trim() : "";
+}
+
 async function runLocalJobPacket(jobFile: string, outFile: string) {
   const packet = JSON.parse(readFileSync(jobFile, "utf8")) as LocalJobPacket;
   const startedAt = Date.now();
-  const result = executeApprovedComponentJob({
+  const result = await executeApprovedComponentJob({
     sourceRepo: packet.sourceRepo,
     approvalManifest: packet.approvalManifest,
     inventory: packet.inventory,
@@ -71,30 +82,18 @@ async function runConvexWorker(projectId: string, repoDir: string, workerId: str
 
   console.log(`[cloud-worker:${workerId}] Found ${queued.length} queued job(s) for project ${projectId}`);
   for (const job of queued) {
-    const decision = await client.query(api.componentDecisions.getDecision, {
-      projectId: projectId as Id<"projects">,
-      decisionId: job.decisionId as Id<"componentDecisions">,
-      serviceSecret,
-    });
-    const manifest = decision.currentApprovalManifest as ComponentApprovalManifest | undefined;
-    if (!manifest) continue;
-
-    // Inspect real git HEAD before claiming so drift stops cleanly.
-    const execRes = executeApprovedComponentJob({
-      sourceRepo: repoDir,
-      approvalManifest: manifest,
-      inventory: decision.inventory as BindingInventory,
-      keepCheckout: false,
-    });
-
+    // 1. Check observed commit first, then CLAIM before executing anything!
+    const observedSha = readObservedGitSha(repoDir) || "unknown";
     const claim = await client.mutation(api.componentDecisions.claimImplementationJob, {
       jobId: job.jobId as Id<"componentJobs">,
       workerId,
-      observedSha: execRes.observedSha || "unknown",
+      observedSha,
       serviceSecret,
     });
-    if (!claim.claimed) {
-      console.log(`[cloud-worker:${workerId}] Job ${job.jobId} not claimed (state=${claim.state}, drift=${claim.driftDetected})`);
+    if (!claim.claimed || !claim.approvalManifest || !claim.decisionInputs) {
+      console.log(
+        `[cloud-worker:${workerId}] Job ${job.jobId} not claimed (state=${claim.state}, drift=${claim.driftDetected})`,
+      );
       continue;
     }
 
@@ -103,8 +102,16 @@ async function runConvexWorker(projectId: string, repoDir: string, workerId: str
       workerId,
       leaseGeneration: claim.leaseGeneration,
       state: "working",
-      note: `Applied scoped patch cleanly in isolated clone at ${execRes.observedSha.slice(0, 8)}`,
+      note: `Claimed lease #${claim.leaseGeneration}; cloning and applying scoped patch at ${observedSha.slice(0, 8)}`,
       serviceSecret,
+    });
+
+    // 2. Execute ONLY after holding the lease, using job-scoped inputs returned by claim!
+    const execRes = await executeApprovedComponentJob({
+      sourceRepo: repoDir,
+      approvalManifest: claim.approvalManifest as ComponentApprovalManifest,
+      inventory: claim.decisionInputs.inventory as BindingInventory,
+      keepCheckout: false,
     });
 
     if (execRes.ok) {
@@ -117,16 +124,18 @@ async function runConvexWorker(projectId: string, repoDir: string, workerId: str
         patchDiff: execRes.patchDiff,
         patchDigest: execRes.patchDigest,
         targetFiles: execRes.targetFiles,
-        checkSummary: "Patch applied cleanly via git apply in isolated clone; awaiting independent verifier evidence.",
+        checkSummary: "Patch applied cleanly via git apply in isolated clone; awaiting independent verification.",
         serviceSecret,
       });
-      console.log(`[cloud-worker:${workerId}] Job ${job.jobId} ready_for_review (digest=${execRes.patchDigest.slice(0, 12)})`);
+      console.log(
+        `[cloud-worker:${workerId}] Job ${job.jobId} ready_for_review (patchDigest=${execRes.patchDigest.slice(0, 12)})`,
+      );
     } else {
       await client.mutation(api.componentDecisions.completeImplementationJob, {
         jobId: job.jobId as Id<"componentJobs">,
         workerId,
         leaseGeneration: claim.leaseGeneration,
-        observedSha: execRes.observedSha || manifest.baseSha,
+        observedSha: execRes.observedSha || observedSha,
         state: execRes.state,
         checkSummary: execRes.error,
         serviceSecret,

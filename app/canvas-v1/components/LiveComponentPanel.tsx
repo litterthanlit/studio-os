@@ -20,6 +20,7 @@ import {
   generateScopedPatch,
   selectSuggestedControls,
 } from "@/lib/components/live-component-controls";
+import { extractIntendedEditableChanges } from "@/lib/components/verification-contract";
 
 export type LiveComponentPanelProps = {
   inventory: BindingInventory;
@@ -40,24 +41,26 @@ export type LiveComponentPanelProps = {
   approvalId?: string;
   approvalHash?: string;
   jobState?: string;
+  patchDigest?: string;
   verificationStatus?: ComponentVerificationStatus;
   resumeUrl?: string;
   hostCompatibility?: HostCompatibilityEntry[];
+  onRetryLoad?: () => void;
   onRequestAiControls?: (intent: string) => Promise<SuggestedInspector | null>;
   onSaveExperiment?: (payload: {
     values: Record<string, BindingScalarValue>;
     scope: EditScopeKind;
     alternativeLabel?: string;
     annotation?: string;
-  }) => void;
+  }) => void | Promise<void>;
   onApproveTarget?: (payload: {
     values: Record<string, BindingScalarValue>;
     scope: EditScopeKind;
     targetFiles: string[];
     callSiteMatcher?: string;
-  }) => void;
-  onAuthorizeCloudJob?: (executor: "studio-cloud" | "codex-cloud" | "claude-cloud") => void;
-  onRevokeCloudJob?: () => void;
+  }) => void | Promise<void>;
+  onAuthorizeCloudJob?: (executor: "studio-cloud" | "codex-cloud" | "claude-cloud") => void | Promise<void>;
+  onRevokeCloudJob?: () => void | Promise<void>;
   onClose?: () => void;
 };
 
@@ -112,9 +115,11 @@ export function LiveComponentPanel({
   approvalId,
   approvalHash,
   jobState,
+  patchDigest,
   verificationStatus = "unverified",
   resumeUrl,
   hostCompatibility,
+  onRetryLoad,
   onRequestAiControls,
   onSaveExperiment,
   onApproveTarget,
@@ -123,6 +128,13 @@ export function LiveComponentPanel({
   onClose,
 }: LiveComponentPanelProps) {
   const baseline = useMemo(() => initialDefaults(inventory), [inventory]);
+  const savedSnapshot = useMemo(
+    () => ({
+      ...baseline,
+      ...(initialValues ?? {}),
+    }),
+    [baseline, initialValues],
+  );
   const componentName = useMemo(
     () => componentLabelFromId(inventory.componentId),
     [inventory.componentId],
@@ -135,15 +147,47 @@ export function LiveComponentPanel({
   const [selectedCategory, setSelectedCategory] = useState<BindingCategory | "all">("all");
   const [scope, setScope] = useState<EditScopeKind>(initialScope);
   const [values, setValues] = useState<Record<string, BindingScalarValue>>(() => ({
-    ...baseline,
-    ...(initialValues ?? {}),
+    ...savedSnapshot,
   }));
   const [undoStack, setUndoStack] = useState<Array<Record<string, BindingScalarValue>>>([]);
   const [redoStack, setRedoStack] = useState<Array<Record<string, BindingScalarValue>>>([]);
   const [compareMode, setCompareMode] = useState<"B" | "Original">("B");
   const [reducedMotion, setReducedMotion] = useState(false);
   const [annotationDraft, setAnnotationDraft] = useState("");
+  const [iframeStatusByHtml, setIframeStatusByHtml] = useState<{
+    html: string | null;
+    state: "mounting" | "ready" | "error";
+    error: string | null;
+  }>({ html: null, state: "mounting", error: null });
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  const iframeMountState: "idle" | "mounting" | "ready" | "error" = !previewHtml
+    ? "idle"
+    : iframeStatusByHtml.html === previewHtml
+      ? iframeStatusByHtml.state
+      : "mounting";
+  const iframeRuntimeError: string | null =
+    previewHtml && iframeStatusByHtml.html === previewHtml ? iframeStatusByHtml.error : null;
+
+  // Sync local working state when resuming a different decision or when a new Convex revision commits.
+  const syncedRevisionKey = `${decisionId ?? ""}::${revision}`;
+  const [lastSyncedKey, setLastSyncedKey] = useState<string>(syncedRevisionKey);
+  if (lastSyncedKey !== syncedRevisionKey) {
+    setLastSyncedKey(syncedRevisionKey);
+    setValues({ ...savedSnapshot });
+    setScope(initialScope);
+    setUndoStack([]);
+    setRedoStack([]);
+  }
+
+  const hasUnsavedChanges = useMemo(() => {
+    if (scope !== initialScope) return true;
+    const keys = new Set([...Object.keys(savedSnapshot), ...Object.keys(values)]);
+    for (const k of keys) {
+      if (values[k] !== savedSnapshot[k]) return true;
+    }
+    return false;
+  }, [scope, initialScope, savedSnapshot, values]);
 
   const suggested = useMemo(() => {
     if (aiSuggested && aiSuggested.inventoryHash === inventory.inventoryHash) {
@@ -169,11 +213,51 @@ export function LiveComponentPanel({
     () => computePreviewOverrides(inventory, activeValues, { reducedMotion }),
     [inventory, activeValues, reducedMotion],
   );
+  const latestOverridesRef = useRef({ previewOverrides, reducedMotion });
+  useEffect(() => {
+    latestOverridesRef.current = { previewOverrides, reducedMotion };
+  }, [previewOverrides, reducedMotion]);
 
-  // Push instant (<16 ms) CSS var, prop, and reduced-motion updates into the isolated component mount iframe.
+  // Listen for iframe STUDIO_LIVE_PREVIEW_READY / STUDIO_LIVE_PREVIEW_ERROR before claiming live.
+  useEffect(() => {
+    if (!previewHtml) return;
+    const onMessage = (event: MessageEvent) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "STUDIO_LIVE_PREVIEW_READY") {
+        setIframeStatusByHtml({ html: previewHtml, state: "ready", error: null });
+        const win = iframeRef.current?.contentWindow;
+        if (win) {
+          const latest = latestOverridesRef.current;
+          win.postMessage(
+            {
+              type: "STUDIO_LIVE_PREVIEW_UPDATE",
+              cssVars: latest.previewOverrides.cssVars,
+              props: latest.previewOverrides.props,
+              reducedMotion: latest.reducedMotion,
+            },
+            "*",
+          );
+        }
+      } else if (msg.type === "STUDIO_LIVE_PREVIEW_ERROR") {
+        setIframeStatusByHtml({
+          html: previewHtml,
+          state: "error",
+          error:
+            typeof msg.error === "string" && msg.error.trim()
+              ? msg.error
+              : `Preview runtime error while mounting ${componentName}`,
+        });
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [previewHtml, componentName]);
+
+  // Push instant (<16 ms) CSS var, prop, and reduced-motion updates into the confirmed iframe.
   useEffect(() => {
     const win = iframeRef.current?.contentWindow;
-    if (!win || !previewHtml) return;
+    if (!win || !previewHtml || iframeMountState !== "ready") return;
     win.postMessage(
       {
         type: "STUDIO_LIVE_PREVIEW_UPDATE",
@@ -183,24 +267,69 @@ export function LiveComponentPanel({
       },
       "*",
     );
-  }, [previewHtml, previewOverrides, reducedMotion]);
+  }, [previewHtml, iframeMountState, previewOverrides, reducedMotion]);
 
   const repoFiles = useMemo(
     () => Object.entries(sourceFiles).map(([path, content]) => ({ path, content })),
     [sourceFiles],
   );
 
-  const patchPreview = useMemo(
-    () =>
-      generateScopedPatch({
-        inventory,
-        scope,
-        values,
-        files: repoFiles,
-        ...(callSiteMatcher ? { callSiteMatcher } : {}),
-      }),
-    [inventory, scope, values, repoFiles, callSiteMatcher],
+  const [selectedCallSite, setSelectedCallSite] = useState<string>(callSiteMatcher ?? "");
+  const effectiveCallSiteMatcher = (selectedCallSite || callSiteMatcher || "").trim() || undefined;
+
+  // Discover candidate JSX call sites in the `this-use` target file so the user can explicitly
+  // disambiguate when multiple instances exist (never silently guessing a sibling!).
+  const candidateCallSites = useMemo(() => {
+    const scopeTargetFile = inventory.bindings
+      .flatMap((b) => b.scopes)
+      .find((s) => s.scope === "this-use")?.targetFile;
+    if (!scopeTargetFile) return [] as Array<{ matcher: string; label: string }>;
+    const fileText = sourceFiles[scopeTargetFile];
+    if (!fileText) return [] as Array<{ matcher: string; label: string }>;
+
+    const matches: Array<{ matcher: string; label: string }> = [];
+    const seen = new Set<string>();
+    const tagRe = new RegExp(`<${componentName}(?=[\\s/>])[^>]*>`, "g");
+    let m: RegExpExecArray | null;
+    while ((m = tagRe.exec(fileText)) !== null) {
+      const opening = m[0]!;
+      const lineNum = fileText.slice(0, m.index).split("\n").length;
+      // Include trailing text up to closing tag when single-line for clean matching
+      const after = fileText.slice(m.index + opening.length, m.index + opening.length + 60);
+      const closeMatch = /^([^<\n]{1,40})<\/[A-Za-z0-9_]+>/.exec(after);
+      const snippet = closeMatch ? `${opening}${closeMatch[0]}` : opening;
+      const matcher = snippet.includes("\n") ? opening : snippet;
+      if (seen.has(matcher)) continue;
+      seen.add(matcher);
+      const compact = matcher.replace(/\s+/g, " ").trim();
+      matches.push({
+        matcher,
+        label: `L${lineNum}: ${compact.length > 56 ? `${compact.slice(0, 53)}…` : compact}`,
+      });
+    }
+    return matches;
+  }, [inventory.bindings, sourceFiles, componentName]);
+
+  const intendedChanges = useMemo(
+    () => extractIntendedEditableChanges(inventory, values),
+    [inventory, values],
   );
+
+  const patchPreview = useMemo(() => {
+    if (!intendedChanges.ok) {
+      return { ok: false as const, error: `${intendedChanges.code}: ${intendedChanges.error}` };
+    }
+    if (Object.keys(intendedChanges.changes).length === 0) {
+      return { ok: false as const, error: "No editable binding values changed yet." };
+    }
+    return generateScopedPatch({
+      inventory,
+      scope,
+      values: intendedChanges.changes,
+      files: repoFiles,
+      ...(effectiveCallSiteMatcher ? { callSiteMatcher: effectiveCallSiteMatcher } : {}),
+    });
+  }, [inventory, scope, intendedChanges, repoFiles, effectiveCallSiteMatcher]);
 
   const targetFiles = useMemo(
     () => (patchPreview.ok ? patchPreview.changedFiles.map((f) => f.path) : []),
@@ -375,7 +504,13 @@ export function LiveComponentPanel({
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold text-neutral-900 truncate">{componentName}</h2>
             <span className="rounded-md bg-neutral-200 px-1.5 py-0.5 text-[10px] font-medium text-neutral-700">
-              {previewHtml ? "live_preview" : adapterStatus}
+              {previewHtml && iframeMountState === "ready"
+                ? "live_preview"
+                : iframeMountState === "error"
+                  ? "mount_error"
+                  : previewHtml
+                    ? "mounting"
+                    : adapterStatus}
             </span>
           </div>
           <p className="text-xs text-neutral-500 truncate">
@@ -430,9 +565,13 @@ export function LiveComponentPanel({
       <div className="rounded-md border border-neutral-200 bg-white p-3 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-neutral-700">
-            {previewHtml
+            {previewHtml && iframeMountState === "ready"
               ? `Isolated live mount · ${componentName} (${compareMode})`
-              : `Source-confirmed inspection · ${componentName}`}
+              : iframeMountState === "error"
+                ? `Mount failed · ${componentName}`
+                : previewHtml
+                  ? `Mounting isolated preview · ${componentName}...`
+                  : `Source-confirmed inspection · ${componentName}`}
           </span>
           <label className="flex items-center gap-1.5 text-xs text-neutral-600">
             <input
@@ -445,17 +584,36 @@ export function LiveComponentPanel({
         </div>
 
         {previewHtml ? (
-          <iframe
-            ref={iframeRef}
-            title={`Live preview of ${componentName}`}
-            sandbox="allow-scripts"
-            srcDoc={previewHtml}
-            className="h-44 w-full rounded-md border border-neutral-200 bg-neutral-50"
-          />
+          <div className="space-y-1.5">
+            <iframe
+              ref={iframeRef}
+              title={`Live preview of ${componentName}`}
+              sandbox="allow-scripts"
+              srcDoc={previewHtml}
+              className="h-44 w-full rounded-md border border-neutral-200 bg-neutral-50"
+            />
+            {iframeRuntimeError ? (
+              <div
+                data-testid="live-mount-runtime-error"
+                className="rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[11px] text-red-800 flex items-center justify-between gap-2"
+              >
+                <span>Runtime mount error: {iframeRuntimeError}</span>
+                {onRetryLoad ? (
+                  <button
+                    type="button"
+                    onClick={onRetryLoad}
+                    className="shrink-0 rounded border border-red-300 bg-white px-2 py-0.5 text-[10px] font-medium text-red-700"
+                  >
+                    Retry
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         ) : (
           <div
             data-testid="live-mount-unavailable"
-            className="rounded-md border border-dashed border-neutral-300 bg-neutral-50 p-3 text-xs text-neutral-600 space-y-1"
+            className="rounded-md border border-dashed border-neutral-300 bg-neutral-50 p-3 text-xs text-neutral-600 space-y-1.5"
           >
             <div className="font-medium text-neutral-800">
               Live isolated mount not loaded ({adapterStatus})
@@ -465,6 +623,15 @@ export function LiveComponentPanel({
                 ? `Preview build unavailable: ${previewError}`
                 : `Inspecting verified bindings for ${componentName} from source (${inventory.bindings.length} bindings discovered). Build a preview bundle to interact with the mounted component.`}
             </p>
+            {previewError && onRetryLoad ? (
+              <button
+                type="button"
+                onClick={onRetryLoad}
+                className="rounded-md border border-neutral-300 bg-white px-2 py-1 text-[11px] font-medium text-neutral-800 hover:bg-neutral-100"
+              >
+                Retry preview build
+              </button>
+            ) : null}
           </div>
         )}
 
@@ -609,6 +776,31 @@ export function LiveComponentPanel({
             </div>
           </div>
 
+          {scope === "this-use" && candidateCallSites.length > 1 ? (
+            <div>
+              <label
+                htmlFor="live-comp-target-instance"
+                className="block text-[11px] font-medium text-neutral-600 mb-1"
+              >
+                Target instance ({candidateCallSites.length} call sites in file)
+              </label>
+              <select
+                id="live-comp-target-instance"
+                aria-label="Target instance"
+                value={selectedCallSite}
+                onChange={(e) => setSelectedCallSite(e.target.value)}
+                className="w-full rounded-md border border-neutral-200 bg-white px-2 py-1.5 text-xs text-neutral-900"
+              >
+                <option value="">Select exact instance to edit…</option>
+                {candidateCallSites.map((cs) => (
+                  <option key={cs.matcher} value={cs.matcher}>
+                    {cs.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
           <div className="rounded-md border border-neutral-200 bg-white p-3 space-y-1.5">
             <div className="text-xs font-medium text-neutral-900">
               Affected consumers ({scopeConsumers.length})
@@ -667,7 +859,9 @@ export function LiveComponentPanel({
             {approvalHash ? (
               <div className="text-[11px] text-neutral-600 break-all">
                 Frozen approval {approvalId} · hash {approvalHash.slice(0, 12)}… · job:{" "}
-                {jobState ?? "none"} · verification: {verificationStatus}
+                {jobState ?? "none"}
+                {patchDigest ? ` · patch ${patchDigest.slice(0, 12)}…` : ""} · verification:{" "}
+                {verificationStatus}
               </div>
             ) : null}
             {resumeUrl ? (
@@ -704,32 +898,40 @@ export function LiveComponentPanel({
           />
           <button
             type="button"
-            onClick={() =>
-              onSaveExperiment?.({
+            onClick={async () => {
+              await onSaveExperiment?.({
                 values,
                 scope,
                 alternativeLabel: "B",
                 annotation: annotationDraft.trim() || undefined,
-              })
-            }
+              });
+              setAnnotationDraft("");
+            }}
             className="rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-900 hover:bg-neutral-100"
           >
             Save experiment B
           </button>
         </div>
 
+        {hasUnsavedChanges ? (
+          <p data-testid="unsaved-approval-guard" className="text-[11px] text-amber-800">
+            Unsaved edits — save experiment B before approving so the frozen target matches what you see.
+          </p>
+        ) : null}
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
-            disabled={!patchPreview.ok}
-            onClick={() =>
+            disabled={!patchPreview.ok || hasUnsavedChanges}
+            onClick={() => {
+              if (hasUnsavedChanges || !patchPreview.ok) return;
               onApproveTarget?.({
                 values,
                 scope,
                 targetFiles,
-                ...(callSiteMatcher ? { callSiteMatcher } : {}),
-              })
-            }
+                ...(effectiveCallSiteMatcher ? { callSiteMatcher: effectiveCallSiteMatcher } : {}),
+              });
+            }}
             className="rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-40"
           >
             Approve frozen target
@@ -738,7 +940,7 @@ export function LiveComponentPanel({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={!approvalHash}
+              disabled={!approvalHash || hasUnsavedChanges}
               onClick={() => onAuthorizeCloudJob?.("studio-cloud")}
               className="rounded-md border border-neutral-900 bg-white px-3 py-1.5 text-xs font-medium text-neutral-900 disabled:opacity-40"
             >

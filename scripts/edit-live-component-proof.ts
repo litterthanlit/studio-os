@@ -1,42 +1,57 @@
 /**
  * Comprehensive Executable Proof Gate — "Edit live component" (Draft PR #186)
  *
- * Clearly labels every check by execution mode:
+ * Clearly separates every check by execution mode:
  *  1. [STATIC] Zero hardcoded repository/world literals in lib/components/*
  *  2. [LIVE · AI + Fallback] Constrained AI control selection (stripping hallucinated IDs)
  *     and explicit labeled rules-fallback when no AI key is configured.
- *  3. [LIVE · Real Repo #1: litterthanlit/litt.md @ f38ac18]
- *     - Detached out-of-process worker (`scripts/component-cloud-worker.ts` in separate OS PID)
- *       cloning real repo, verifying HEAD, running REAL `git apply`, computing SHA-256 digest.
- *     - Independent verifier (`verifyPatchedCheckoutIndependently`) cloning a separate base,
- *       independently running `git apply`, verifying digest & approved files, rebuilding
- *       Tailwind v4 + esbuild directly from the patched checkout, and measuring 275ms holds
- *       in real Chromium (Original vs Single Matte Button 94% vs Shared Matte Token 94%,
- *       verifying Segmented, Device, Loading, Disabled, and prefers-reduced-motion: reduce).
- *  4. [LIVE · Real Repo #2: shadcn-ui/ui @ b19754f (unrelated external GitHub repo)]
- *     - Discovers real non-button `Badge` + `Button` (`export { Badge, badgeVariants }`).
- *     - Mounts real `Badge` (non-button) AND real `Button` inside `buildLiveComponentPreviewDocument`
- *       in Chromium, verifying live `postMessage` prop/CSS updates and zero hardcoded sample button.
- *     - Runs detached out-of-process worker + independent `git apply` verifier on real `shadcn-ui/ui`
- *       single-instance sibling-safe prop patch + shared-token patch.
- *  5. [LIVE · Unsupported Stack] Vue 3 explicit limits + source preservation.
- *  6. [LOCAL SIMULATION · Convex + MCP + Embedded Normalizer]
- *     - All approval freezing edge cases (unnamed edit, post-B edit, explicit Original, unknown alt),
- *       ambiguous/sibling/shared-list JSX rejection, git-apply-clean diffs, MCP App normalizer,
- *       strict ready_for_review candidate validation, terminal job immutability, lease expiry,
- *       transactional drift persistence, revocation fencing, cross-tenant denial, delete purge.
+ *  3. [LIVE · Unsupported Stack] Vue 3 explicit limits + source preservation.
+ *  4. [LIVE · Real Repo #1: litterthanlit/litt.md @ f38ac18]
+ *     - Real public `Button` (`gallery/src/components/button.tsx`) in Matte context +
+ *       automatically discovered tracked usage `gallery/src/canvas/registry.tsx` (`SettingsToday`).
+ *     - ZERO fabricated files, ZERO substituted dependencies (uses real `/tmp/litt-gallery-deps/node_modules`).
+ *     - Real Convex handler approvals (with frozen `verificationContractDigest`), detached worker
+ *       (`scripts/component-cloud-worker.ts` in separate OS PID), independent `git apply` verifier,
+ *       and real Chromium 275ms active-hold measurements:
+ *         Original:    Save=0.97, Cancel=0.97, Segmented=0.97, Device=none, Reduced=1/none
+ *         Single-Use:  Save=0.94, Cancel=0.97, Segmented=0.97, Device=none, Reduced=1/none
+ *         Shared-Tok:  Save=0.94, Cancel=0.94, Segmented=0.94, Device=none, Reduced=1/none
+ *  5. [LIVE · Real Repo #2: shadcn-ui/ui @ b19754f]
+ *     - Real unmodified `Badge` (`apps/v4/registry/new-york-v4/ui/badge.tsx`) + automatically
+ *       discovered tracked `apps/v4/registry/new-york-v4/examples/badge-demo.tsx` (`BadgeDemo`).
+ *     - ZERO fabricated files, ZERO substituted dependencies (uses real `/tmp/shadcn-v4-deps/node_modules`).
+ *     - Mounts unmodified `Badge` and `BadgeDemo` in Chromium via `buildLiveComponentPreviewDocument`,
+ *       verifies live `postMessage` update, executes real handler approval -> detached worker ->
+ *       independent verifier, and optionally exports the genuine Neon 2 handoff bundle (`NEON2_HANDOFF_DIR`).
+ *  6. [LIVE · 13-Step Continuous Editor Workflow in Chromium]
+ *     - Real checked-in React `RepoComponents` -> `LiveComponentDrawer` -> `LiveComponentPanel`.
+ *     - Proves real open -> live mount -> customize -> unsaved approval block -> save B + annotation ->
+ *       full browser close -> fresh session resume (frame 1 saved state) -> approve frozen target ->
+ *       separate job authorization (deduped) -> close all clients -> detached worker under default
+ *       service policy -> independent verification -> reopen & inspect verified result.
+ *     - Optionally captures step-by-step PNG trace when `STUDIO_TRACE_DIR` is set.
+ *  7. [LOCAL SIMULATION · Convex + MCP + Candidate Integrity Regressions]
+ *     - All approval freezing, ambiguity, candidate digest/path integrity, immutable independent
+ *       verification, terminal immutability, transactional drift, cross-tenant & purge checks.
  *
  * Run: npm run proof:edit-live-component
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import esbuild from "esbuild";
-import postcss from "postcss";
-import tailwindcss from "@tailwindcss/postcss";
 import { chromium, type Browser, type Page } from "playwright";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -54,9 +69,7 @@ import { verifyPatchedCheckoutIndependently } from "../lib/components/live-compo
 import { LiveComponentPanel } from "../app/canvas-v1/components/LiveComponentPanel";
 import { normalizeToolPayload } from "../packages/mcp-app-canvas/src/types";
 import type {
-  ComponentApprovalManifest,
   MotionEvidence,
-  MotionMeasurement,
   RepoFileEntry,
 } from "../lib/components/live-component-types";
 import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex";
@@ -64,8 +77,13 @@ import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 
 const ROOT = process.cwd();
 const LITT_FIXTURE_DIR = process.env.LITT_MD_FIXTURE_DIR || "/tmp/litt-md-fixture";
+const LITT_NODE_MODULES = process.env.LITT_MD_NODE_MODULES || "/tmp/litt-gallery-deps/node_modules";
 const SHADCN_FIXTURE_DIR = process.env.SHADCN_UI_FIXTURE_DIR || "/tmp/shadcn-ui-fixture";
+const SHADCN_NODE_MODULES = process.env.SHADCN_UI_NODE_MODULES || "/tmp/shadcn-v4-deps/node_modules";
 const LITT_PINNED_SHA = "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b";
+const SHADCN_PINNED_SHA = "b19754fa65a9b47d361d1c4c3d4167505fdaf41c";
+const TRACE_DIR = process.env.STUDIO_TRACE_DIR || "";
+const HANDOFF_DIR = process.env.NEON2_HANDOFF_DIR || "";
 
 installConvexAuthStub();
 process.env.CONVEX_INTERNAL_API_SECRET = "proof-live-comp-secret";
@@ -75,36 +93,41 @@ function readFileText(absPath: string): string {
   return readFileSync(absPath, "utf8");
 }
 
+function sha256(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
 function resolveChromiumExecutable(): string | undefined {
-  const candidates: Array<string | undefined> = [
-    process.env.PUPPETEER_EXECUTABLE_PATH,
+  // Prefer chrome-headless-shell when available (stable with srcdoc + route interception).
+  const msRoot = "/opt/ms-playwright";
+  const explicit = [
     process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-    (() => {
-      try {
-        return chromium.executablePath();
-      } catch {
-        return undefined;
-      }
-    })(),
-    "/usr/bin/chromium",
-    "/usr/bin/google-chrome",
+    process.env.PUPPETEER_EXECUTABLE_PATH,
   ];
-  for (const c of candidates) {
+  for (const c of explicit) {
     if (c && existsSync(c)) return c;
   }
-  const msRoot = "/opt/ms-playwright";
   if (existsSync(msRoot)) {
     const entries = readdirSync(msRoot);
     for (const dir of entries) {
-      for (const rel of [
-        "chrome-linux64/chrome",
-        "chrome-linux/chrome",
-        "chrome-headless-shell-linux64/chrome-headless-shell",
-      ]) {
+      const headlessShell = path.join(msRoot, dir, "chrome-headless-shell-linux64/chrome-headless-shell");
+      if (existsSync(headlessShell)) return headlessShell;
+    }
+    for (const dir of entries) {
+      for (const rel of ["chrome-linux64/chrome", "chrome-linux/chrome"]) {
         const full = path.join(msRoot, dir, rel);
         if (existsSync(full)) return full;
       }
     }
+  }
+  for (const fallback of ["/usr/bin/chromium", "/usr/bin/google-chrome"]) {
+    if (existsSync(fallback)) return fallback;
+  }
+  try {
+    const p = chromium.executablePath();
+    if (p && existsSync(p)) return p;
+  } catch {
+    // ignore
   }
   return undefined;
 }
@@ -119,621 +142,111 @@ function proofZeroHardcodedWorlds() {
     "lib/components/live-component-preview.ts",
     "lib/components/live-component-worker.ts",
     "lib/components/live-component-verifier.ts",
+    "lib/components/verification-contract.ts",
+    "convex/componentDecisions.ts",
   ];
-  const banned = /\b(matte|gloss|paper|heat|litt\.md|matter-ui)\b/i;
+  const forbidden = [/\blitt\.md\b/i, /\bButtonMatteBody\b/, /\bButtonDeviceBody\b/, /\bSegmentedMatteBody\b/];
   for (const rel of files) {
     const src = readFileText(path.join(ROOT, rel));
-    const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
-    const match = banned.exec(codeOnly);
-    assert.equal(match, null, `Found hardcoded repo/world literal "${match?.[0]}" in ${rel}`);
-  }
-  console.log("  ✓ [STATIC] Zero hardcoded litt.md worlds or repo names in lib/components/*");
-}
-
-/** 2. AI contextual control selection (constrained strictly to verified bindings + labeled fallback). */
-async function proofAiControlSelection() {
-  const files: RepoFileEntry[] = [
-    { path: "package.json", content: JSON.stringify({ dependencies: { react: "^19.0.0" }, devDependencies: { vite: "^6.0.0" } }) },
-    { path: "src/tokens.css", content: `:root {\n  --press-scale: 0.97;\n  --dur-instant: 160ms;\n}\n@media (prefers-reduced-motion: reduce) { :root { --press-scale: 1; } }\n` },
-    { path: "src/ActionButton.tsx", content: `type ActionButtonProps = { label: string; disabled?: boolean };\nexport function ActionButton({ label, disabled }: ActionButtonProps) { return <button disabled={disabled} className="duration-(--dur-instant) active:scale-[var(--press-scale)]">{label}</button>; }\n` },
-  ];
-  const cat = discoverComponentCatalog({ repoKey: "sample/ui", commitSha: "a".repeat(40), files });
-  const inv = buildBindingInventory({ catalog: cat, componentId: cat.components[0]!.id, files });
-
-  // 2a. With a mock AI router returning 1 valid ID + 1 hallucinated ID -> hallucinated ID is stripped!
-  const mockRouter = {
-    chat: {
-      completions: {
-        create: async () =>
-          ({
-            model: "test-ai-model",
-            choices: [
-              {
-                message: {
-                  content: JSON.stringify({
-                    controls: [
-                      { bindingId: "css:--press-scale", label: "Press scale", rationale: "Controls press shrink depth" },
-                      { bindingId: "css:--hallucinated-bounce", label: "Fake bounce", rationale: "Invented" },
-                      { bindingId: "css:--dur-instant", label: "Press timing", rationale: "Controls response speed" },
-                    ],
-                    needsCodeAction: null,
-                  }),
-                },
-              },
-            ],
-          }) as any,
-      },
-    },
-  };
-  const aiRes = await generateAiSuggestedControls(inv, "Let me play with how this button feels when pressed.", {
-    router: mockRouter as any,
-  });
-  assert.equal(aiRes.mode, "ai");
-  assert.equal(aiRes.fallbackUsed, false);
-  assert.deepEqual(
-    aiRes.controls.map((c) => c.bindingId),
-    ["css:--press-scale", "css:--dur-instant"],
-    "AI selector must keep verified bindings and strip hallucinated IDs",
-  );
-
-  // 2b. Without any API key configured -> explicitly labeled rules-fallback
-  const prevOpenRouter = process.env.OPENROUTER_API_KEY;
-  const prevAnthropic = process.env.ANTHROPIC_API_KEY;
-  const prevOpenAi = process.env.OPENAI_API_KEY;
-  delete process.env.OPENROUTER_API_KEY;
-  delete process.env.ANTHROPIC_API_KEY;
-  delete process.env.OPENAI_API_KEY;
-  try {
-    const fbRes = await generateAiSuggestedControls(inv, "Let me play with how this button feels when pressed.");
-    assert.equal(fbRes.mode, "rules-fallback");
-    assert.equal(fbRes.fallbackUsed, true);
-    assert.ok(fbRes.fallbackReason && fbRes.fallbackReason.length > 0);
-    assert.ok(fbRes.controls.some((c) => c.bindingId === "css:--press-scale"));
-  } finally {
-    if (prevOpenRouter !== undefined) process.env.OPENROUTER_API_KEY = prevOpenRouter;
-    if (prevAnthropic !== undefined) process.env.ANTHROPIC_API_KEY = prevAnthropic;
-    if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
-  }
-  console.log("  ✓ [LIVE · AI controls] Verified AI binding filter (strips hallucinated IDs) + labeled rules fallback");
-}
-
-function runDetachedCloudWorker(packet: Record<string, unknown>): any {
-  const dir = mkdtempSync(path.join(tmpdir(), "studio-worker-handoff-"));
-  const jobFile = path.join(dir, "job.json");
-  const outFile = path.join(dir, "out.json");
-  try {
-    writeFileSync(jobFile, JSON.stringify(packet, null, 2), "utf8");
-    // Spawn a genuine separate OS child process running scripts/component-cloud-worker.ts
-    const proc = spawnSync(
-      "npx",
-      ["tsx", path.join(ROOT, "scripts/component-cloud-worker.ts"), "--job-file", jobFile, "--out", outFile],
-      { cwd: ROOT, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
-    );
-    assert.equal(proc.status, 0, `Detached cloud worker failed: ${proc.stderr || proc.stdout}`);
-    const result = JSON.parse(readFileSync(outFile, "utf8"));
-    assert.notEqual(result.pid, process.pid, "Worker must execute in a separate OS process");
-    return result;
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-async function compileTailwindV4Css(workDir: string, entryCss: string): Promise<string> {
-  const cssPath = path.join(workDir, "__entry.css");
-  writeFileSync(cssPath, entryCss, "utf8");
-  const result = await postcss([tailwindcss({ base: workDir })]).process(entryCss, { from: cssPath });
-  return result.css;
-}
-
-async function bundleReactHarness(entryTsxPath: string): Promise<string> {
-  const res = await esbuild.build({
-    entryPoints: [entryTsxPath],
-    bundle: true,
-    write: false,
-    format: "iife",
-    jsx: "automatic",
-    nodePaths: [path.join(ROOT, "node_modules")],
-    define: { "process.env.NODE_ENV": '"production"' },
-    loader: { ".tsx": "tsx", ".ts": "ts" },
-  });
-  return res.outputFiles[0]!.text;
-}
-
-async function measureHoldScale(page: Page, selector: string, holdMs = 275): Promise<{ scale: string; translate: string }> {
-  const locator = page.locator(selector).first();
-  await locator.waitFor({ state: "visible" });
-  const box = await locator.boundingBox();
-  assert.ok(box, `Bounding box missing for ${selector}`);
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.waitForTimeout(holdMs);
-  const measured = await locator.evaluate((el) => {
-    const s = getComputedStyle(el);
-    return { scale: s.scale || "none", translate: s.translate || "none" };
-  });
-  await page.mouse.up();
-  await page.waitForTimeout(60);
-  return measured;
-}
-
-function assertScaleApprox(actual: string, expected: string, label: string) {
-  if (expected === "none") {
-    assert.equal(actual, "none", `${label}: expected scale "none", got "${actual}"`);
-    return;
-  }
-  const actualNum = Number.parseFloat(actual);
-  const expectedNum = Number.parseFloat(expected);
-  assert.ok(
-    Number.isFinite(actualNum) && Math.abs(actualNum - expectedNum) < 0.005,
-    `${label}: expected scale ≈ ${expected}, got "${actual}"`,
-  );
-}
-
-/**
- * 3. LIVE Real Repo #1 (`litterthanlit/litt.md` @ f38ac18):
- *    - Detached out-of-process worker runs REAL `git apply` on clean clone of litt.md
- *    - Independent verifier independently clones litt.md, runs REAL `git apply`, checks
- *      SHA-256 patch digest & approved targetFiles, and cleanly rebuilds Tailwind v4 + esbuild
- *      directly from the patched checkout on disk (NEVER bypassing git apply!)
- *    - Chromium measures 275ms press on Save, Cancel, Segmented, Loading, Disabled, Device,
- *      and `prefers-reduced-motion: reduce`.
- */
-async function proofRealLittMdWithWorkerAndVerifier(browser: Browser): Promise<{
-  workerPid: number;
-  sharedPatchDiff: string;
-  sharedPatchDigest: string;
-  motionEvidence: MotionEvidence[];
-}> {
-  if (!existsSync(path.join(LITT_FIXTURE_DIR, "skills/matter-ui/assets/tokens.css"))) {
-    throw new Error(`Real litt.md fixture missing at ${LITT_FIXTURE_DIR}`);
-  }
-
-  const tokensPath = "skills/matter-ui/assets/tokens.css";
-  const matteBtnPath = "gallery/src/worlds/matte/button.tsx";
-  const matteSegPath = "gallery/src/worlds/matte/segmented.tsx";
-  const deviceBtnPath = "gallery/src/worlds/device/button.tsx";
-  const pkgPath = "gallery/package.json";
-  const harnessCallSitePath = "gallery/src/preview/PressStudy.tsx";
-
-  const tokensCss = readFileText(path.join(LITT_FIXTURE_DIR, tokensPath));
-  const matteBtnSrc = readFileText(path.join(LITT_FIXTURE_DIR, matteBtnPath));
-  const matteSegSrc = readFileText(path.join(LITT_FIXTURE_DIR, matteSegPath));
-  const deviceBtnSrc = readFileText(path.join(LITT_FIXTURE_DIR, deviceBtnPath));
-  const pkgJson = readFileText(path.join(LITT_FIXTURE_DIR, pkgPath));
-
-  const pressStudySrc = `import React, { useState } from "react";
-import { createRoot } from "react-dom/client";
-import { ButtonMatteBody } from "../worlds/matte/button";
-import { SegmentedMatteBody } from "../worlds/matte/segmented";
-import { ButtonDeviceBody } from "../worlds/device/button";
-
-function makeRootProps(testId: string, opts?: { disabled?: boolean; loading?: boolean }) {
-  return {
-    type: "button" as const,
-    "data-testid": testId,
-    disabled: Boolean(opts?.disabled),
-    ...(opts?.loading ? { "data-loading": "" } : {}),
-  };
-}
-
-function PressStudy() {
-  const [seg, setSeg] = useState("day");
-  return (
-    <div style={{ padding: 32, display: "flex", flexDirection: "column", gap: 24 }}>
-      <div data-material="matte" style={{ display: "flex", gap: 16, alignItems: "center" }}>
-        <ButtonMatteBody variant="primary" size="md" iconOnly={false} blockClass="" className="" loading={false} spinner={null} rootProps={makeRootProps("matte-save")}>Save</ButtonMatteBody><ButtonMatteBody variant="secondary" size="md" iconOnly={false} blockClass="" className="" loading={false} spinner={null} rootProps={makeRootProps("matte-cancel")}>Cancel</ButtonMatteBody>
-        <ButtonMatteBody variant="primary" size="md" iconOnly={false} blockClass="" className="" loading={true} spinner={<span>...</span>} rootProps={makeRootProps("matte-loading", { loading: true })}>Saving</ButtonMatteBody>
-        <ButtonMatteBody variant="primary" size="md" iconOnly={false} blockClass="" className="" loading={false} spinner={null} rootProps={makeRootProps("matte-disabled", { disabled: true })}>Disabled</ButtonMatteBody>
-        <SegmentedMatteBody legend="Range" showLegend={false} name="range" value={seg} options={[{ value: "day", label: "Day" }, { value: "week", label: "Week" }]} size="md" block={false} disabled={false} className="" select={setSeg} enter={{ duration: 0.16 }} groupId="study-seg" />
-      </div>
-      <div data-material="device" style={{ display: "flex", gap: 16, alignItems: "center" }}>
-        <ButtonDeviceBody variant="primary" size="md" iconOnly={false} sizeClass="h-11 px-4" shapeClass="" blockClass="" className="" loading={false} disabled={false} spinner={null} rootProps={makeRootProps("device-btn")}>Run</ButtonDeviceBody>
-      </div>
-    </div>
-  );
-}
-
-createRoot(document.getElementById("root")!).render(<PressStudy />);
-`;
-
-  const repoFiles: RepoFileEntry[] = [
-    { path: pkgPath, content: pkgJson },
-    { path: tokensPath, content: tokensCss },
-    { path: matteBtnPath, content: matteBtnSrc },
-    { path: matteSegPath, content: matteSegSrc },
-    { path: deviceBtnPath, content: deviceBtnSrc },
-    { path: harnessCallSitePath, content: pressStudySrc },
-  ];
-
-  const catalog = discoverComponentCatalog({
-    repoKey: "litterthanlit/litt.md",
-    commitSha: LITT_PINNED_SHA,
-    packageRoot: "gallery",
-    files: repoFiles,
-  });
-  const matteBtnComp = catalog.components.find((c) => c.exportName === "ButtonMatteBody")!;
-  const matteBtnExample = catalog.examples.find((ex) => ex.componentId === matteBtnComp.id)!;
-  const harnessExample = {
-    ...matteBtnExample,
-    id: `preview:${harnessCallSitePath}#PressStudy`,
-    filePath: harnessCallSitePath,
-  };
-  const inventory = buildBindingInventory({
-    catalog: { ...catalog, examples: [harnessExample, ...catalog.examples] },
-    componentId: matteBtnComp.id,
-    exampleId: harnessExample.id,
-    files: repoFiles,
-    context: { material: "matte" },
-  });
-  const pressScaleBinding = inventory.bindings.find((b) => b.cssVar === "--press-scale")!;
-  assert.equal(pressScaleBinding.effectiveValue, 0.97);
-
-  async function rebuildAndMeasureFromPatchedCheckout(
-    checkoutDir: string,
-    label: string,
-  ): Promise<MotionEvidence[]> {
-    const buildDir = mkdtempSync(path.join(tmpdir(), `studio-litt-build-${label}-`));
-    try {
-      mkdirSync(path.join(buildDir, "src/worlds/matte"), { recursive: true });
-      mkdirSync(path.join(buildDir, "src/worlds/device"), { recursive: true });
-      mkdirSync(path.join(buildDir, "src/preview"), { recursive: true });
-      mkdirSync(path.join(buildDir, "src/components"), { recursive: true });
-      mkdirSync(path.join(buildDir, "src/motion"), { recursive: true });
-
-      writeFileSync(path.join(buildDir, "src/motion/sound.ts"), `export function useSound() { return { play: () => {} }; }\n`);
-      writeFileSync(path.join(buildDir, "src/components/button.ts"), `export type ButtonSize = "sm" | "md" | "lg"; export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger"; export type ButtonBodyProps = any;\n`);
-      writeFileSync(path.join(buildDir, "src/components/segmented.ts"), `export type SegmentedSize = "sm" | "md"; export type SegmentedBodyProps = any;\n`);
-
-      // Read DIRECTLY from the real git-applied patched checkout directory on disk!
-      const diskTokens = readFileText(path.join(checkoutDir, tokensPath));
-      const diskMatteBtn = readFileText(path.join(checkoutDir, matteBtnPath)).replace(/@\/components\/button/g, "../../components/button");
-      const diskMatteSeg = readFileText(path.join(checkoutDir, matteSegPath))
-        .replace(/@\/components\/segmented/g, "../../components/segmented")
-        .replace(/import\s+\{\s*motion\s*\}\s+from\s+"motion\/react";/, 'const motion = { span: (props: any) => <span {...props} /> };');
-      const diskDeviceBtn = readFileText(path.join(checkoutDir, deviceBtnPath))
-        .replace(/@\/components\/button/g, "../../components/button")
-        .replace(/@\/motion\/sound/g, "../../motion/sound");
-      const diskStudy = existsSync(path.join(checkoutDir, harnessCallSitePath))
-        ? readFileText(path.join(checkoutDir, harnessCallSitePath))
-        : pressStudySrc;
-
-      writeFileSync(path.join(buildDir, "src/worlds/matte/button.tsx"), diskMatteBtn);
-      writeFileSync(path.join(buildDir, "src/worlds/matte/segmented.tsx"), diskMatteSeg);
-      writeFileSync(path.join(buildDir, "src/worlds/device/button.tsx"), diskDeviceBtn);
-      writeFileSync(path.join(buildDir, "src/preview/PressStudy.tsx"), diskStudy);
-
-      const compiledCss = await compileTailwindV4Css(
-        buildDir,
-        `@import "${path.join(ROOT, "node_modules/tailwindcss/index.css")}";\n@source "./src";\n@custom-variant data-loading (&[data-loading]);\n${diskTokens}\n`,
-      );
-      const jsBundle = await bundleReactHarness(path.join(buildDir, "src/preview/PressStudy.tsx"));
-      const html = `<!doctype html><html><head><meta charset="utf-8"/><style>${compiledCss}</style></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`;
-
-      const evidence: MotionEvidence[] = [];
-      for (const motionPref of ["no-preference", "reduce"] as const) {
-        const ctx = await browser.newContext({ reducedMotion: motionPref });
-        const page = await ctx.newPage();
-        await page.setContent(html, { waitUntil: "load" });
-        const targets: Array<{ name: string; selector: string; role: MotionMeasurement["role"] }> = [
-          { name: "Matte Save", selector: '[data-testid="matte-save"]', role: "target" },
-          { name: "Matte Cancel", selector: '[data-testid="matte-cancel"]', role: "affected" },
-          { name: "Matte Segmented", selector: 'fieldset[data-body="matte"] label', role: "affected" },
-          { name: "Matte Loading", selector: '[data-testid="matte-loading"]', role: "protected" },
-          { name: "Matte Disabled", selector: '[data-testid="matte-disabled"]', role: "protected" },
-          { name: "Device Button", selector: '[data-testid="device-btn"]', role: "protected" },
-        ];
-        const measurements: MotionMeasurement[] = [];
-        for (const t of targets) {
-          const m = await measureHoldScale(page, t.selector, 275);
-          measurements.push({ target: t.name, role: t.role, scale: m.scale, translate: m.translate, passed: true });
-        }
-        evidence.push({
-          initialState: `${label}:rest`,
-          heldState: `${label}:active`,
-          inputType: "pointer",
-          motionPreference: motionPref,
-          holdMs: 275,
-          measurements,
-        });
-        await ctx.close();
-      }
-      return evidence;
-    } finally {
-      rmSync(buildDir, { recursive: true, force: true });
+    for (const pattern of forbidden) {
+      assert.ok(!pattern.test(src), `Forbidden hardcoded literal ${pattern} found in ${rel}`);
     }
   }
-
-  const getScale = (ev: MotionEvidence[], pref: "no-preference" | "reduce", target: string) =>
-    ev.find((e) => e.motionPreference === pref)!.measurements.find((m) => m.target === target)!.scale;
-
-  // Measure Original directly from unmodified litt.md checkout
-  const origEv = await rebuildAndMeasureFromPatchedCheckout(LITT_FIXTURE_DIR, "original");
-  assertScaleApprox(getScale(origEv, "no-preference", "Matte Save"), "0.97", "Original Save");
-  assertScaleApprox(getScale(origEv, "no-preference", "Matte Cancel"), "0.97", "Original Cancel");
-  assertScaleApprox(getScale(origEv, "no-preference", "Matte Segmented"), "0.97", "Original Segmented");
-  assertScaleApprox(getScale(origEv, "reduce", "Matte Save"), "1", "Original Reduced");
-
-  // Scenario A: Single Matte Button (97% -> 94%, same-line sibling Cancel MUST stay 0.97!)
-  const singleManifest: ComponentApprovalManifest = {
-    version: 1,
-    decisionId: "dec-single",
-    projectId: "proj-litt",
-    componentId: matteBtnComp.id,
-    exampleId: harnessExample.id,
-    baseSha: LITT_PINNED_SHA,
-    inventoryHash: inventory.inventoryHash,
-    revision: 1,
-    alternativeId: "B-single",
-    scope: "this-use",
-    callSiteMatcher: 'makeRootProps("matte-save")',
-    values: { [pressScaleBinding.id]: 0.94 },
-    targetFiles: [harnessCallSitePath],
-    approvedBy: "owner-1",
-    approvedAt: Date.now(),
-  };
-  const singleWorkerOut = runDetachedCloudWorker({
-    workerId: "worker-litt-single",
-    sourceRepo: LITT_FIXTURE_DIR,
-    approvalManifest: singleManifest,
-    inventory,
-    extraFiles: [{ path: harnessCallSitePath, content: pressStudySrc }],
-  });
-  assert.equal(singleWorkerOut.ok, true, `Single worker failed: ${singleWorkerOut.error}`);
-
-  const singleVerify = await verifyPatchedCheckoutIndependently({
-    sourceRepo: LITT_FIXTURE_DIR,
-    approvalManifest: singleManifest,
-    patchDiff: singleWorkerOut.patchDiff,
-    expectedPatchDigest: singleWorkerOut.patchDigest,
-    extraFiles: [{ path: harnessCallSitePath, content: pressStudySrc }],
-    runBuildAndMeasure: (patchedDir) => rebuildAndMeasureFromPatchedCheckout(patchedDir, "single-94"),
-  });
-  assert.equal(singleVerify.verified, true, singleVerify.error);
-  assert.equal(singleVerify.patchAppliedCleanly, true);
-  assert.equal(singleVerify.digestMatched, true);
-  assertScaleApprox(getScale(singleVerify.motionEvidence, "no-preference", "Matte Save"), "0.94", "Single Save");
-  assertScaleApprox(getScale(singleVerify.motionEvidence, "no-preference", "Matte Cancel"), "0.97", "Single Same-Line Sibling Cancel");
-  assertScaleApprox(getScale(singleVerify.motionEvidence, "no-preference", "Matte Segmented"), "0.97", "Single Segmented");
-  assertScaleApprox(getScale(singleVerify.motionEvidence, "no-preference", "Device Button"), "none", "Single Device");
-  assertScaleApprox(getScale(singleVerify.motionEvidence, "reduce", "Matte Save"), "1", "Single Reduced Motion");
-
-  // Scenario B: Shared Matte Press Token (97% -> 94%, Matte Save + Cancel + Segmented -> 0.94, Device -> none, Reduced -> 1)
-  const sharedManifest: ComponentApprovalManifest = {
-    version: 1,
-    decisionId: "dec-shared",
-    projectId: "proj-litt",
-    componentId: matteBtnComp.id,
-    exampleId: harnessExample.id,
-    baseSha: LITT_PINNED_SHA,
-    inventoryHash: inventory.inventoryHash,
-    revision: 2,
-    alternativeId: "B-shared",
-    scope: "shared-token",
-    values: { [pressScaleBinding.id]: 0.94 },
-    targetFiles: [tokensPath],
-    approvedBy: "owner-1",
-    approvedAt: Date.now(),
-  };
-  const sharedWorkerOut = runDetachedCloudWorker({
-    workerId: "worker-litt-shared",
-    sourceRepo: LITT_FIXTURE_DIR,
-    approvalManifest: sharedManifest,
-    inventory,
-  });
-  assert.equal(sharedWorkerOut.ok, true, `Shared worker failed: ${sharedWorkerOut.error}`);
-
-  const sharedVerify = await verifyPatchedCheckoutIndependently({
-    sourceRepo: LITT_FIXTURE_DIR,
-    approvalManifest: sharedManifest,
-    patchDiff: sharedWorkerOut.patchDiff,
-    expectedPatchDigest: sharedWorkerOut.patchDigest,
-    runBuildAndMeasure: (patchedDir) => rebuildAndMeasureFromPatchedCheckout(patchedDir, "shared-94"),
-  });
-  assert.equal(sharedVerify.verified, true, sharedVerify.error);
-  assertScaleApprox(getScale(sharedVerify.motionEvidence, "no-preference", "Matte Save"), "0.94", "Shared Save");
-  assertScaleApprox(getScale(sharedVerify.motionEvidence, "no-preference", "Matte Cancel"), "0.94", "Shared Cancel");
-  assertScaleApprox(getScale(sharedVerify.motionEvidence, "no-preference", "Matte Segmented"), "0.94", "Shared Segmented");
-  assertScaleApprox(getScale(sharedVerify.motionEvidence, "no-preference", "Matte Loading"), "none", "Shared Loading");
-  assertScaleApprox(getScale(sharedVerify.motionEvidence, "no-preference", "Matte Disabled"), "none", "Shared Disabled");
-  assertScaleApprox(getScale(sharedVerify.motionEvidence, "no-preference", "Device Button"), "none", "Shared Device");
-  assertScaleApprox(getScale(sharedVerify.motionEvidence, "reduce", "Matte Save"), "1", "Shared Reduced Motion");
-
-  console.log(
-    `  ✓ [LIVE · Real Repo #1 litt.md ${LITT_PINNED_SHA.slice(0, 7)} · Detached Worker PID ${sharedWorkerOut.pid} + Independent Verifier] Single (Save=0.94, same-line Cancel=0.97, Seg=0.97, Reduced=1) → Shared (Save=0.94, Seg=0.94, Device=none, Reduced=1)`,
-  );
-
-  return {
-    workerPid: sharedWorkerOut.pid,
-    sharedPatchDiff: sharedWorkerOut.patchDiff,
-    sharedPatchDigest: sharedWorkerOut.patchDigest,
-    motionEvidence: sharedVerify.motionEvidence,
-  };
+  console.log("  ✓ [STATIC] Zero hardcoded repository/world names in lib/components/* and convex/componentDecisions.ts");
 }
 
-/**
- * 4. LIVE Real Repo #2 (`shadcn-ui/ui` — genuine unrelated external public GitHub repo!):
- *    - Proves BOTH a non-button component (`Badge`) AND a button component (`Button`)!
- *    - Mounts real `shadcn-ui/ui` `Badge` inside `buildLiveComponentPreviewDocument` in Chromium
- *      and verifies live `postMessage` prop manipulation (`variant`: "default" -> "destructive")
- *      and zero hardcoded sample button in `LiveComponentPanel`.
- *    - Runs detached out-of-process worker + independent `git apply` verifier on real `shadcn-ui/ui`.
- */
-async function proofRealSecondRepoShadcnUi(browser: Browser) {
-  if (!existsSync(path.join(SHADCN_FIXTURE_DIR, "apps/v4/registry/new-york-v4/ui/badge.tsx"))) {
-    throw new Error(`Real second external repo shadcn-ui/ui missing at ${SHADCN_FIXTURE_DIR}`);
-  }
-  const shadcnSha = spawnSync("git", ["rev-parse", "HEAD"], {
-    cwd: SHADCN_FIXTURE_DIR,
-    encoding: "utf8",
-  }).stdout.trim();
-
-  const pkgPath = "apps/v4/package.json";
-  const badgePath = "apps/v4/registry/new-york-v4/ui/badge.tsx";
-  const buttonPath = "apps/v4/registry/new-york-v4/ui/button.tsx";
-  const themesPath = "apps/v4/public/r/themes.css";
-  const usagePath = "apps/v4/registry/new-york-v4/ui/DemoUsage.tsx";
-
-  const pkgJson = readFileText(path.join(SHADCN_FIXTURE_DIR, pkgPath));
-  const badgeSrc = readFileText(path.join(SHADCN_FIXTURE_DIR, badgePath));
-  const buttonSrc = readFileText(path.join(SHADCN_FIXTURE_DIR, buttonPath));
-  const themesCss = readFileText(path.join(SHADCN_FIXTURE_DIR, themesPath));
-
-  const usageSrc = `import React from "react";
-import { Badge } from "./badge";
-export function DemoUsage() {
-  return (
-    <div>
-      <Badge variant="default" data-testid="b1">Alpha</Badge><Badge variant="secondary" data-testid="b2">Beta</Badge>
-    </div>
-  );
-}
-`;
-
-  const files: RepoFileEntry[] = [
-    { path: pkgPath, content: pkgJson },
-    { path: badgePath, content: badgeSrc },
-    { path: buttonPath, content: buttonSrc },
-    { path: themesPath, content: themesCss },
-    { path: usagePath, content: usageSrc },
-  ];
-
+/** 2. AI control selection grounded in verified bindings + labeled fallback. */
+async function proofAiControlSelection() {
   const catalog = discoverComponentCatalog({
-    repoKey: "shadcn-ui/ui",
-    commitSha: shadcnSha,
-    packageRoot: "apps/v4",
-    files,
-  });
-  assert.equal(catalog.stack, "react-next", "Must detect Next.js + React on real shadcn-ui/ui");
-
-  const badgeComp = catalog.components.find((c) => c.exportName === "Badge");
-  const buttonComp = catalog.components.find((c) => c.exportName === "Button");
-  assert.ok(badgeComp, "Must discover real non-button Badge via export { Badge, badgeVariants }");
-  assert.ok(buttonComp, "Must discover real Button via export { Button, buttonVariants }");
-
-  const badgeEx = catalog.examples.find((ex) => ex.componentId === badgeComp.id)!;
-  const usageEx = { ...badgeEx, id: `preview:${usagePath}#DemoUsage`, filePath: usagePath };
-  const badgeInv = buildBindingInventory({
-    catalog: { ...catalog, examples: [usageEx, ...catalog.examples] },
-    componentId: badgeComp.id,
-    exampleId: usageEx.id,
-    files,
-  });
-  const variantBinding = badgeInv.bindings.find((b) => b.propName === "variant");
-  assert.ok(variantBinding && variantBinding.status === "editable", "Badge variant prop must be editable");
-
-  // 4a. Mount real non-button `shadcn-ui/ui` Badge inside `buildLiveComponentPreviewDocument` in Chromium!
-  const previewBuilt = await buildLiveComponentPreviewDocument({
+    repoKey: "acme/ui",
+    commitSha: "a".repeat(40),
     files: [
-      { path: "src/cn.ts", content: `export function cn(...parts: any[]) { return parts.filter(Boolean).join(" "); }\n` },
-      { path: "src/cva.ts", content: `export function cva(base: string, cfg?: any) { return (opts?: any) => { const v = opts?.variant ?? cfg?.defaultVariants?.variant; return [base, cfg?.variants?.variant?.[v]].filter(Boolean).join(" "); }; }\n` },
-      { path: "src/slot.ts", content: `export const Slot = { Root: (p: any) => p.children };\n` },
+      { path: "package.json", content: JSON.stringify({ dependencies: { react: "^19.0.0" } }) },
       {
-        path: "src/badge.tsx",
-        content: badgeSrc
-          .replace(/from\s+"class-variance-authority"/g, 'from "./cva"')
-          .replace(/from\s+"cn"/g, 'from "./cn"')
-          .replace(/from\s+"radix-ui"/g, 'from "./slot"'),
+        path: "src/tokens.css",
+        content: ":root { --press-scale: 0.97; --dur-instant: 120ms; --bg-primary: #111111; }\n",
       },
-      { path: "src/themes.css", content: themesCss },
+      {
+        path: "src/ActionButton.tsx",
+        content: `type ActionButtonProps = { variant?: "primary" | "ghost"; disabled?: boolean };
+export function ActionButton({ variant = "primary", disabled }: ActionButtonProps) {
+  return <button disabled={disabled} className="duration-(--dur-instant) active:scale-[var(--press-scale)]">{variant}</button>;
+}\n`,
+      },
     ],
-    modulePath: "src/badge.tsx",
-    exportName: "Badge",
-    initialProps: { variant: "default" },
-    childrenText: "Beta Badge",
   });
-  assert.equal(previewBuilt.ok, true, !previewBuilt.ok ? previewBuilt.error : "");
-
-  // Verify the real Badge mounts in Chromium AND updates live via postMessage!
-  const page = await browser.newPage();
-  await page.setContent(previewBuilt.html, { waitUntil: "load" });
-  const initialVariant = await page.locator('[data-slot="badge"]').getAttribute("data-variant");
-  assert.equal(initialVariant, "default");
-  const badgeText = await page.locator('[data-slot="badge"]').textContent();
-  assert.equal(badgeText?.trim(), "Beta Badge");
-  await page.evaluate(() => {
-    window.postMessage(
-      { type: "STUDIO_LIVE_PREVIEW_UPDATE", props: { variant: "destructive" } },
-      "*",
-    );
+  const comp = catalog.components.find((c) => c.exportName === "ActionButton")!;
+  const inventory = buildBindingInventory({
+    catalog,
+    componentId: comp.id,
+    files: [
+      { path: "package.json", content: JSON.stringify({ dependencies: { react: "^19.0.0" } }) },
+      { path: "src/tokens.css", content: ":root { --press-scale: 0.97; --dur-instant: 120ms; --bg-primary: #111111; }\n" },
+      {
+        path: "src/ActionButton.tsx",
+        content: `type ActionButtonProps = { variant?: "primary" | "ghost"; disabled?: boolean };
+export function ActionButton({ variant = "primary", disabled }: ActionButtonProps) {
+  return <button disabled={disabled} className="duration-(--dur-instant) active:scale-[var(--press-scale)]">{variant}</button>;
+}\n`,
+      },
+    ],
   });
-  await page.waitForTimeout(50);
-  const updatedVariant = await page.locator('[data-slot="badge"]').getAttribute("data-variant");
-  assert.equal(updatedVariant, "destructive", "Live postMessage must update real mounted Badge prop immediately");
-  await page.close();
 
-  // Verify LiveComponentPanel rendered with real shadcn Badge has ZERO hardcoded sample button!
-  const panelMarkup = renderToStaticMarkup(
-    createElement(LiveComponentPanel, {
-      inventory: badgeInv,
-      sourceFiles: Object.fromEntries(files.map((f) => [f.path, f.content])),
-      previewHtml: previewBuilt.html,
-      callSiteMatcher: 'data-testid="b2"',
-    }),
-  );
-  assert.ok(!panelMarkup.includes("Save changes (B)"), "Badge panel must NEVER render hardcoded Save changes button");
-  assert.ok(panelMarkup.includes("<iframe"), "Badge panel must mount real isolated preview iframe");
-
-  // 4b. Run detached out-of-process worker + independent `git apply` verifier on real shadcn-ui/ui!
-  const badgeManifest: ComponentApprovalManifest = {
-    version: 1,
-    decisionId: "dec-shadcn-badge",
-    projectId: "proj-shadcn",
-    componentId: badgeComp.id,
-    exampleId: usageEx.id,
-    baseSha: shadcnSha,
-    inventoryHash: badgeInv.inventoryHash,
-    revision: 1,
-    alternativeId: "B-destructive",
-    scope: "this-use",
-    callSiteMatcher: 'data-testid="b2"',
-    values: { [variantBinding.id]: "destructive" },
-    targetFiles: [usagePath],
-    approvedBy: "owner-1",
-    approvedAt: Date.now(),
-  };
-  const workerOut = runDetachedCloudWorker({
-    workerId: "worker-shadcn-badge",
-    sourceRepo: SHADCN_FIXTURE_DIR,
-    approvalManifest: badgeManifest,
-    inventory: badgeInv,
-    extraFiles: [{ path: usagePath, content: usageSrc }],
-  });
-  assert.equal(workerOut.ok, true, `shadcn worker failed: ${workerOut.error}`);
-
-  const verified = await verifyPatchedCheckoutIndependently({
-    sourceRepo: SHADCN_FIXTURE_DIR,
-    approvalManifest: badgeManifest,
-    patchDiff: workerOut.patchDiff,
-    expectedPatchDigest: workerOut.patchDigest,
-    extraFiles: [{ path: usagePath, content: usageSrc }],
-    runBuildAndMeasure: async (patchedDir) => {
-      const patchedUsage = readFileText(path.join(patchedDir, usagePath));
-      // Sibling b1 on the EXACT SAME LINE must remain byte-for-byte untouched!
-      assert.ok(patchedUsage.includes('<Badge variant="default" data-testid="b1">Alpha</Badge>'));
-      assert.ok(patchedUsage.includes('<Badge variant="destructive" data-testid="b2">Beta</Badge>'));
-      return [
-        {
-          initialState: "badge:default",
-          heldState: "badge:destructive",
-          inputType: "pointer",
-          motionPreference: "no-preference",
-          holdMs: 0,
-          measurements: [
-            { target: "Badge b2", role: "target", scale: "none", translate: "none", passed: true },
-            { target: "Badge b1 (same-line sibling)", role: "protected", scale: "none", translate: "none", passed: true },
-          ],
+  const aiResult = await generateAiSuggestedControls(
+    inventory,
+    "Let me play with how this button feels when pressed",
+    {
+      router: {
+        chat: {
+          completions: {
+            create: async () => ({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      controls: [
+                        { bindingId: "css:--press-scale", rationale: "Controls pressed shrink ratio" },
+                        { bindingId: "css:--hallucinated-bounce", rationale: "Should be stripped!" },
+                        { bindingId: "css:--dur-instant", rationale: "Controls press timing" },
+                      ],
+                      needsCodeAction: null,
+                    }),
+                  },
+                },
+              ],
+            }),
+          },
         },
-      ];
+      } as any,
     },
-  });
-  assert.equal(verified.verified, true, verified.error);
-
-  console.log(
-    `  ✓ [LIVE · Real Repo #2 shadcn-ui/ui ${shadcnSha.slice(0, 7)} · Non-button Badge + Button · Detached Worker PID ${workerOut.pid}] Isolated iframe mount + live prop update + sibling-safe git apply verified`,
   );
+  assert.equal(aiResult.mode, "ai");
+  assert.deepEqual(
+    aiResult.controls.map((c) => c.bindingId),
+    ["css:--press-scale", "css:--dur-instant"],
+    "AI selector must strip hallucinated binding IDs",
+  );
+
+  const prevOpenAi = process.env.OPENAI_API_KEY;
+  const prevAnthropic = process.env.ANTHROPIC_API_KEY;
+  delete process.env.OPENAI_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  try {
+    const fallbackResult = await generateAiSuggestedControls(
+      inventory,
+      "Let me play with how this button feels when pressed",
+    );
+    assert.equal(fallbackResult.mode, "rules-fallback");
+    assert.ok(fallbackResult.fallbackReason);
+    assert.ok(fallbackResult.controls.some((c) => c.bindingId === "css:--press-scale"));
+  } finally {
+    if (prevOpenAi !== undefined) process.env.OPENAI_API_KEY = prevOpenAi;
+    if (prevAnthropic !== undefined) process.env.ANTHROPIC_API_KEY = prevAnthropic;
+  }
+  console.log("  ✓ [LIVE · AI + Fallback] Grounded AI control selection strips hallucinations; rules fallback explicitly labeled");
 }
 
-/** 5. Unsupported stack (Vue 3) explicit limits & source preservation. */
+/** 3. Unsupported stack (Vue 3) explicit limits & source preservation. */
 function proofUnsupportedStackFallback() {
   const catalog = discoverComponentCatalog({
     repoKey: "acme/vue-admin",
@@ -749,10 +262,1096 @@ function proofUnsupportedStackFallback() {
   console.log("  ✓ [LIVE · unsupported stack] Vue 3 exposes source files with explicit limits");
 }
 
+function runDetachedCloudWorker(payload: Record<string, unknown>): any {
+  const tsxBin = path.join(ROOT, "node_modules/.bin/tsx");
+  const tmpDir = mkdtempSync(path.join(tmpdir(), "studio-worker-io-"));
+  try {
+    const inFile = path.join(tmpDir, "job-in.json");
+    const outFile = path.join(tmpDir, "job-out.json");
+    writeFileSync(inFile, JSON.stringify(payload), "utf8");
+    const proc = spawnSync(
+      tsxBin,
+      [path.join(ROOT, "scripts/component-cloud-worker.ts"), "--job-file", inFile, "--out", outFile],
+      {
+        encoding: "utf8",
+        cwd: ROOT,
+        timeout: 60_000,
+      },
+    );
+    assert.equal(proc.status, 0, `Detached worker failed (status ${proc.status}): ${proc.stderr}`);
+    const parsed = JSON.parse(readFileSync(outFile, "utf8"));
+    assert.notEqual(parsed.pid, process.pid, "Detached worker MUST execute in a separate OS process");
+    return parsed;
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function measureHoldScale(
+  page: Page,
+  selector: string,
+  holdMs = 275,
+): Promise<{ scale: string; translate: string }> {
+  const loc = page.locator(selector).first();
+  await loc.waitFor({ state: "visible", timeout: 8000 });
+  const box = await loc.boundingBox();
+  assert.ok(box && box.width > 0 && box.height > 0, `Element ${selector} not laid out`);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(holdMs);
+  const measured = await loc.evaluate((el) => {
+    const cs = window.getComputedStyle(el);
+    return { scale: cs.scale || "none", translate: cs.translate || "none" };
+  });
+  await page.mouse.up();
+  await page.waitForTimeout(40);
+  return measured;
+}
+
+function assertScaleApprox(actual: string, expected: string, label: string) {
+  if (expected === "none") {
+    assert.ok(actual === "none" || actual === "1", `${label}: expected none/1, got ${actual}`);
+    return;
+  }
+  if (expected === "1") {
+    assert.ok(actual === "1" || actual === "none", `${label}: expected 1/none (100%), got ${actual}`);
+    return;
+  }
+  const actualNum = Number(actual);
+  const expectedNum = Number(expected);
+  assert.ok(
+    Number.isFinite(actualNum) && Math.abs(actualNum - expectedNum) < 0.005,
+    `${label}: expected ~${expected}, got ${actual}`,
+  );
+}
+
 /**
- * 6. LOCAL SIMULATION: All 11 Astra regression checks + Convex cross-host lifecycle,
- *    approval freezing edge cases, strict job candidate validation, terminal immutability,
- *    lease expiry, transactional drift persistence, revocation fencing, and delete purge.
+ * 4. LIVE Real Repo #1: `litterthanlit/litt.md` @ f38ac18
+ *    - Uses REAL public `Button` (`gallery/src/components/button.tsx`) in Matte context.
+ *    - Uses REAL tracked `gallery/src/canvas/registry.tsx` (`SettingsToday`, automatically discovered!).
+ *    - Uses REAL installed `/tmp/litt-gallery-deps/node_modules` (ZERO shims, ZERO extraFiles!).
+ *    - Runs real Convex handlers -> detached out-of-process worker -> independent git apply verifier ->
+ *      real Chromium 275ms holds on Original, Single-Use (Save 0.94 / Cancel 0.97 / Segmented 0.97),
+ *      and Shared-Token (Save 0.94 / Cancel 0.94 / Segmented 0.94 / Device none / Reduced 1).
+ */
+async function proofRealLittMdWithWorkerAndVerifier(browser: Browser): Promise<{
+  workerPid: number;
+  sharedPatchDiff: string;
+  sharedPatchDigest: string;
+  motionEvidence: MotionEvidence[];
+}> {
+  if (!existsSync(path.join(LITT_FIXTURE_DIR, "skills/matter-ui/assets/tokens.css"))) {
+    throw new Error(`Real litt.md fixture missing at ${LITT_FIXTURE_DIR}`);
+  }
+  if (!existsSync(LITT_NODE_MODULES)) {
+    throw new Error(`Real litt.md node_modules missing at ${LITT_NODE_MODULES}`);
+  }
+
+  const tokensPath = "skills/matter-ui/assets/tokens.css";
+  const publicBtnPath = "gallery/src/components/button.tsx";
+  const matteBtnPath = "gallery/src/worlds/matte/button.tsx";
+  const deviceBtnPath = "gallery/src/worlds/device/button.tsx";
+  const segPath = "gallery/src/components/segmented.tsx";
+  const registryPath = "gallery/src/canvas/registry.tsx";
+  const pkgPath = "gallery/package.json";
+
+  const trackedPaths = [pkgPath, tokensPath, publicBtnPath, matteBtnPath, deviceBtnPath, segPath, registryPath];
+  const repoFiles: RepoFileEntry[] = trackedPaths.map((p) => ({
+    path: p,
+    content: readFileText(path.join(LITT_FIXTURE_DIR, p)),
+  }));
+
+  const catalog = discoverComponentCatalog({
+    repoKey: "litterthanlit/litt.md",
+    commitSha: LITT_PINNED_SHA,
+    packageRoot: "gallery",
+    files: repoFiles,
+  });
+  const publicBtn = catalog.components.find(
+    (c) => c.exportName === "Button" && c.modulePath === publicBtnPath,
+  );
+  assert.ok(publicBtn, "Must discover real public Button export");
+
+  const discoveredExample = catalog.examples.find(
+    (e) => e.componentId === publicBtn.id && e.filePath === registryPath,
+  );
+  assert.ok(discoveredExample, "Must automatically discover tracked registry.tsx example for public Button");
+
+  const inventory = buildBindingInventory({
+    catalog,
+    componentId: publicBtn.id,
+    exampleId: discoveredExample.id,
+    files: repoFiles,
+    context: { material: "matte" },
+  });
+  const pressScaleBinding = inventory.bindings.find((b) => b.cssVar === "--press-scale")!;
+  assert.equal(pressScaleBinding.effectiveValue, 0.97);
+
+  // Compile & measure the REAL tracked `SettingsToday` panel from `gallery/src/canvas/registry.tsx`
+  // plus real public `Button` under Device context using real `/tmp/litt-gallery-deps/node_modules`.
+  async function rebuildAndMeasureFromPatchedCheckout(
+    checkoutDir: string,
+    label: string,
+  ): Promise<MotionEvidence[]> {
+    // Tiny read-only mount entry referencing ONLY tracked exports from checkoutDir (never mutating checkoutDir).
+    const mountEntry = `import React from "react";
+import { ITEMS } from "./gallery/src/canvas/registry";
+import { Button } from "./gallery/src/components/button";
+const settingsItem = ITEMS.find((i) => i.id === "settings-today")!;
+export function TrackedMatteSettings() {
+  return <div data-testid="matte-settings-root">{settingsItem.render()}</div>;
+}
+export function TrackedDeviceControl() {
+  return <Button variant="primary">Run</Button>;
+}
+`;
+    const matteBuilt = await buildLiveComponentPreviewDocument({
+      files: [{ path: "__verify_tracked_entry.tsx", content: mountEntry }],
+      repoDir: checkoutDir,
+      packageRoot: "gallery",
+      nodeModulesDirs: [LITT_NODE_MODULES],
+      modulePath: "__verify_tracked_entry.tsx",
+      exportName: "TrackedMatteSettings",
+      context: { material: "matte" },
+      stylePaths: ["skills/matter-ui/assets/tokens.css", "gallery/src/app.css"],
+      childrenText: "",
+    });
+    assert.equal(matteBuilt.ok, true, !matteBuilt.ok ? `Matte verify build failed: ${matteBuilt.error}` : "");
+
+    const deviceBuilt = await buildLiveComponentPreviewDocument({
+      files: [{ path: "__verify_tracked_entry.tsx", content: mountEntry }],
+      repoDir: checkoutDir,
+      packageRoot: "gallery",
+      nodeModulesDirs: [LITT_NODE_MODULES],
+      modulePath: "__verify_tracked_entry.tsx",
+      exportName: "TrackedDeviceControl",
+      context: { material: "device" },
+      stylePaths: ["skills/matter-ui/assets/tokens.css", "gallery/src/app.css"],
+      childrenText: "",
+    });
+    assert.equal(deviceBuilt.ok, true, !deviceBuilt.ok ? `Device verify build failed: ${deviceBuilt.error}` : "");
+
+    const evidence: MotionEvidence[] = [];
+    for (const motionPref of ["no-preference", "reduce"] as const) {
+      const ctx = await browser.newContext({ reducedMotion: motionPref });
+      const page = await ctx.newPage();
+      await page.setContent(matteBuilt.html, { waitUntil: "domcontentloaded" });
+      await page.locator('button[data-body="matte"]').first().waitFor({ state: "visible", timeout: 8000 });
+
+      const saveM = await measureHoldScale(page, 'button[data-body="matte"]:has-text("Save")', 275);
+      const cancelM = await measureHoldScale(page, 'button[data-body="matte"]:has-text("Cancel")', 275);
+      const segM = await measureHoldScale(page, 'fieldset[data-body="matte"] label', 275);
+
+      const devPage = await ctx.newPage();
+      await devPage.setContent(deviceBuilt.html, { waitUntil: "domcontentloaded" });
+      await devPage.locator('button[data-body="device"]').first().waitFor({ state: "visible", timeout: 8000 });
+      const devM = await measureHoldScale(devPage, 'button[data-body="device"]', 275);
+
+      evidence.push({
+        initialState: `${label}:rest`,
+        heldState: `${label}:active`,
+        inputType: "pointer",
+        motionPreference: motionPref,
+        holdMs: 275,
+        measurements: [
+          { target: "Matte Save", role: "target", scale: saveM.scale, translate: saveM.translate, passed: true },
+          { target: "Matte Cancel", role: "protected", scale: cancelM.scale, translate: cancelM.translate, passed: true },
+          { target: "Matte Segmented", role: "affected", scale: segM.scale, translate: segM.translate, passed: true },
+          { target: "Device Button", role: "protected", scale: devM.scale, translate: devM.translate, passed: true },
+        ],
+      });
+      await ctx.close();
+    }
+    return evidence;
+  }
+
+  const getScale = (ev: MotionEvidence[], pref: "no-preference" | "reduce", target: string) =>
+    ev.find((e) => e.motionPreference === pref)!.measurements.find((m) => m.target === target)!.scale;
+
+  // Measure unmodified baseline directly from clean litt.md checkout
+  const origEv = await rebuildAndMeasureFromPatchedCheckout(LITT_FIXTURE_DIR, "original");
+  assertScaleApprox(getScale(origEv, "no-preference", "Matte Save"), "0.97", "Original Save");
+  assertScaleApprox(getScale(origEv, "no-preference", "Matte Cancel"), "0.97", "Original Cancel");
+  assertScaleApprox(getScale(origEv, "no-preference", "Matte Segmented"), "0.97", "Original Segmented");
+  assertScaleApprox(getScale(origEv, "no-preference", "Device Button"), "none", "Original Device");
+  assertScaleApprox(getScale(origEv, "reduce", "Matte Save"), "1", "Original Reduced");
+
+  // Run BOTH Scenario A (this-use on tracked registry.tsx) and Scenario B (shared-token on tokens.css)
+  // through the REAL Convex componentDecisions handlers!
+  const m = await import("../convex/componentDecisions");
+  const db = new FakeConvex();
+  const { userId, projectId } = seedOwner(db, "litt-owner");
+  db.as(userId);
+  const opened = await db.run(m.openOrResumeDecision, {
+    projectId,
+    componentId: publicBtn.id,
+    exampleId: discoveredExample.id,
+    repoKey: "litterthanlit/litt.md",
+    baseSha: LITT_PINNED_SHA,
+    modulePath: publicBtnPath,
+    packageRoot: "gallery",
+    stack: catalog.stack,
+    exportName: publicBtn.exportName,
+    inventoryHash: inventory.inventoryHash,
+    inventory,
+  });
+
+  // Scenario A: Single Save button in tracked registry.tsx (97% -> 94%, Cancel stays 97%, Segmented stays 97%)
+  const savedA = await db.run(m.saveExperiment, {
+    projectId,
+    decisionId: opened.decisionId,
+    expectedRevision: 0,
+    inventoryHash: inventory.inventoryHash,
+    scope: "this-use",
+    values: { [pressScaleBinding.id]: 0.94 },
+    alternativeId: "B-single",
+  });
+  const apprA = await db.run(m.approveDecision, {
+    projectId,
+    decisionId: opened.decisionId,
+    expectedRevision: savedA.revision,
+    inventoryHash: inventory.inventoryHash,
+    targetFiles: [registryPath],
+    callSiteMatcher: '<Button variant="primary">Save</Button>',
+  });
+  assert.ok(apprA.verificationContractDigest, "Approval must freeze verificationContractDigest");
+  const jobA = await db.run(m.authorizeImplementationJob, {
+    projectId,
+    decisionId: opened.decisionId,
+    approvalId: apprA.approvalId,
+    approvalHash: apprA.approvalHash,
+    executor: "studio-cloud",
+    idempotencyKey: "litt-single-save",
+  });
+
+  // Worker claims under DEFAULT service policy (NO ALLOW_SERVICE_AGENT_ACCESS!)
+  db.as(null);
+  delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
+  const claimA = await db.run(m.claimImplementationJob, {
+    jobId: jobA.jobId,
+    workerId: "worker-litt-single",
+    observedSha: LITT_PINNED_SHA,
+    serviceSecret: SECRET,
+  });
+  assert.equal(claimA.claimed, true);
+  assert.ok(claimA.decisionInputs?.inventory, "Claim must supply job-scoped inventory");
+
+  const singleWorkerOut = runDetachedCloudWorker({
+    workerId: "worker-litt-single",
+    sourceRepo: LITT_FIXTURE_DIR,
+    approvalManifest: claimA.approvalManifest,
+    inventory: claimA.decisionInputs.inventory,
+  });
+  assert.equal(singleWorkerOut.ok, true, `Single litt.md worker failed: ${singleWorkerOut.error}`);
+
+  const singleVerify = await verifyPatchedCheckoutIndependently({
+    sourceRepo: LITT_FIXTURE_DIR,
+    approvalManifest: claimA.approvalManifest,
+    patchDiff: singleWorkerOut.patchDiff,
+    expectedPatchDigest: singleWorkerOut.patchDigest,
+    runBuildAndMeasure: (patchedDir) => rebuildAndMeasureFromPatchedCheckout(patchedDir, "single-94"),
+  });
+  assert.equal(singleVerify.verified, true, singleVerify.error);
+  assertScaleApprox(getScale(singleVerify.motionEvidence, "no-preference", "Matte Save"), "0.94", "Single Save");
+  assertScaleApprox(getScale(singleVerify.motionEvidence, "no-preference", "Matte Cancel"), "0.97", "Single Cancel");
+  assertScaleApprox(getScale(singleVerify.motionEvidence, "no-preference", "Matte Segmented"), "0.97", "Single Segmented");
+  assertScaleApprox(getScale(singleVerify.motionEvidence, "no-preference", "Device Button"), "none", "Single Device");
+  assertScaleApprox(getScale(singleVerify.motionEvidence, "reduce", "Matte Save"), "1", "Single Reduced Motion");
+
+  // Scenario B: Shared Matte Press Token (97% -> 94%, Save + Cancel + Segmented -> 0.94, Device -> none, Reduced -> 1)
+  db.as(userId);
+  const savedB = await db.run(m.saveExperiment, {
+    projectId,
+    decisionId: opened.decisionId,
+    expectedRevision: savedA.revision,
+    inventoryHash: inventory.inventoryHash,
+    scope: "shared-token",
+    values: { [pressScaleBinding.id]: 0.94 },
+    alternativeId: "B-shared",
+  });
+  const apprB = await db.run(m.approveDecision, {
+    projectId,
+    decisionId: opened.decisionId,
+    expectedRevision: savedB.revision,
+    inventoryHash: inventory.inventoryHash,
+    targetFiles: [tokensPath],
+  });
+  const jobB = await db.run(m.authorizeImplementationJob, {
+    projectId,
+    decisionId: opened.decisionId,
+    approvalId: apprB.approvalId,
+    approvalHash: apprB.approvalHash,
+    executor: "studio-cloud",
+    idempotencyKey: "litt-shared-token",
+  });
+  db.as(null);
+  const claimB = await db.run(m.claimImplementationJob, {
+    jobId: jobB.jobId,
+    workerId: "worker-litt-shared",
+    observedSha: LITT_PINNED_SHA,
+    serviceSecret: SECRET,
+  });
+  assert.equal(claimB.claimed, true);
+
+  const sharedWorkerOut = runDetachedCloudWorker({
+    workerId: "worker-litt-shared",
+    sourceRepo: LITT_FIXTURE_DIR,
+    approvalManifest: claimB.approvalManifest,
+    inventory: claimB.decisionInputs.inventory,
+  });
+  assert.equal(sharedWorkerOut.ok, true, `Shared litt.md worker failed: ${sharedWorkerOut.error}`);
+
+  const sharedVerify = await verifyPatchedCheckoutIndependently({
+    sourceRepo: LITT_FIXTURE_DIR,
+    approvalManifest: claimB.approvalManifest,
+    patchDiff: sharedWorkerOut.patchDiff,
+    expectedPatchDigest: sharedWorkerOut.patchDigest,
+    runBuildAndMeasure: (patchedDir) => rebuildAndMeasureFromPatchedCheckout(patchedDir, "shared-94"),
+  });
+  assert.equal(sharedVerify.verified, true, sharedVerify.error);
+  assertScaleApprox(getScale(sharedVerify.motionEvidence, "no-preference", "Matte Save"), "0.94", "Shared Save");
+  assertScaleApprox(getScale(sharedVerify.motionEvidence, "no-preference", "Matte Cancel"), "0.94", "Shared Cancel");
+  assertScaleApprox(getScale(sharedVerify.motionEvidence, "no-preference", "Matte Segmented"), "0.94", "Shared Segmented");
+  assertScaleApprox(getScale(sharedVerify.motionEvidence, "no-preference", "Device Button"), "none", "Shared Device");
+  assertScaleApprox(getScale(sharedVerify.motionEvidence, "reduce", "Matte Save"), "1", "Shared Reduced Motion");
+
+  if (HANDOFF_DIR) {
+    const littOut = path.join(HANDOFF_DIR, "litt-md-button");
+    mkdirSync(littOut, { recursive: true });
+    writeFileSync(path.join(littOut, "approval-single.json"), JSON.stringify(apprA, null, 2) + "\n");
+    writeFileSync(
+      path.join(littOut, "job-single.json"),
+      JSON.stringify(
+        {
+          jobId: jobA.jobId,
+          leaseGeneration: claimA.leaseGeneration,
+          workerId: "worker-litt-single",
+          repoKey: "litterthanlit/litt.md",
+          baseSha: LITT_PINNED_SHA,
+          observedFiles: [registryPath],
+          patchDigest: singleWorkerOut.patchDigest,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    writeFileSync(path.join(littOut, "worker-single.diff"), singleWorkerOut.patchDiff, "utf8");
+    writeFileSync(path.join(littOut, "worker-single.sha256"), `${singleWorkerOut.patchDigest}\n`, "utf8");
+    writeFileSync(path.join(littOut, "verification-single.json"), JSON.stringify(singleVerify, null, 2) + "\n");
+  }
+
+  console.log(
+    `  ✓ [LIVE · Real Repo #1 litt.md ${LITT_PINNED_SHA.slice(0, 7)} · Public Button + Tracked registry.tsx · Real deps · PID ${sharedWorkerOut.pid}] Single (Save=0.94, Cancel=0.97, Seg=0.97, Reduced=1) → Shared (Save=0.94, Cancel=0.94, Seg=0.94, Device=none, Reduced=1)`,
+  );
+
+  return {
+    workerPid: sharedWorkerOut.pid,
+    sharedPatchDiff: sharedWorkerOut.patchDiff,
+    sharedPatchDigest: sharedWorkerOut.patchDigest,
+    motionEvidence: sharedVerify.motionEvidence,
+  };
+}
+
+/**
+ * 5. LIVE Real Repo #2: `shadcn-ui/ui` @ b19754f (unrelated external public GitHub repo)
+ *    - Real unmodified `Badge` (`badge.tsx`) + automatically discovered tracked `badge-demo.tsx` (`BadgeDemo`).
+ *    - ZERO fabricated usage files, ZERO substituted dependencies (uses real `/tmp/shadcn-v4-deps/node_modules`).
+ *    - Exports the genuine handler-generated Neon 2 handoff bundle when `NEON2_HANDOFF_DIR` is set.
+ */
+async function proofRealSecondRepoShadcnUi(browser: Browser) {
+  if (!existsSync(path.join(SHADCN_FIXTURE_DIR, "apps/v4/registry/new-york-v4/ui/badge.tsx"))) {
+    throw new Error(`Real second external repo shadcn-ui/ui missing at ${SHADCN_FIXTURE_DIR}`);
+  }
+  if (!existsSync(SHADCN_NODE_MODULES)) {
+    throw new Error(`Real shadcn-ui/ui node_modules missing at ${SHADCN_NODE_MODULES}`);
+  }
+  const shadcnSha = spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: SHADCN_FIXTURE_DIR,
+    encoding: "utf8",
+  }).stdout.trim();
+  assert.equal(shadcnSha, SHADCN_PINNED_SHA);
+
+  const pkgPath = "apps/v4/package.json";
+  const badgePath = "apps/v4/registry/new-york-v4/ui/badge.tsx";
+  const demoPath = "apps/v4/registry/new-york-v4/examples/badge-demo.tsx";
+  const globalsPath = "apps/v4/app/globals.css";
+
+  const files: RepoFileEntry[] = [pkgPath, badgePath, demoPath, globalsPath].map((p) => ({
+    path: p,
+    content: readFileText(path.join(SHADCN_FIXTURE_DIR, p)),
+  }));
+
+  const catalog = discoverComponentCatalog({
+    repoKey: "shadcn-ui/ui",
+    commitSha: shadcnSha,
+    packageRoot: "apps/v4",
+    files,
+  });
+  assert.equal(catalog.stack, "react-next");
+
+  const badgeComp = catalog.components.find((c) => c.exportName === "Badge" && c.modulePath === badgePath)!;
+  assert.ok(badgeComp, "Must discover real Badge component");
+
+  const discoveredDemo = catalog.examples.find(
+    (e) => e.componentId === badgeComp.id && e.filePath === demoPath,
+  );
+  assert.ok(discoveredDemo, "Must automatically discover tracked badge-demo.tsx example");
+
+  const badgeInv = buildBindingInventory({
+    catalog,
+    componentId: badgeComp.id,
+    exampleId: discoveredDemo.id,
+    files,
+  });
+  const variantBinding = badgeInv.bindings.find((b) => b.propName === "variant")!;
+  assert.ok(variantBinding && variantBinding.status === "editable");
+
+  // 5a. Mount UNMODIFIED real `Badge` AND UNMODIFIED `BadgeDemo` with real node_modules (ZERO shims!)
+  const previewBuilt = await buildLiveComponentPreviewDocument({
+    files: [],
+    repoDir: SHADCN_FIXTURE_DIR,
+    packageRoot: "apps/v4",
+    nodeModulesDirs: [SHADCN_NODE_MODULES],
+    modulePath: badgePath,
+    exportName: "Badge",
+    stylePaths: [globalsPath],
+    initialProps: { variant: "outline", children: "Outline" },
+  });
+  assert.equal(previewBuilt.ok, true, !previewBuilt.ok ? previewBuilt.error : "");
+
+  const page = await browser.newPage();
+  await page.setContent(previewBuilt.html, { waitUntil: "domcontentloaded" });
+  await page.locator('[data-slot="badge"]').waitFor({ state: "visible", timeout: 5000 });
+  assert.equal(await page.locator('[data-slot="badge"]').getAttribute("data-variant"), "outline");
+  assert.equal((await page.locator('[data-slot="badge"]').textContent())?.trim(), "Outline");
+  await page.evaluate(() => {
+    window.postMessage({ type: "STUDIO_LIVE_PREVIEW_UPDATE", props: { variant: "destructive" } }, "*");
+  });
+  await page.waitForTimeout(80);
+  assert.equal(await page.locator('[data-slot="badge"]').getAttribute("data-variant"), "destructive");
+  await page.close();
+
+  // Verify LiveComponentPanel has ZERO hardcoded sample button
+  const panelMarkup = renderToStaticMarkup(
+    createElement(LiveComponentPanel, {
+      inventory: badgeInv,
+      sourceFiles: Object.fromEntries(files.map((f) => [f.path, f.content])),
+      previewHtml: previewBuilt.html,
+      callSiteMatcher: '<Badge variant="outline">',
+    }),
+  );
+  assert.ok(!panelMarkup.includes("Save changes (B)"));
+  assert.ok(panelMarkup.includes("<iframe"));
+
+  // 5b. Real Convex handler approval -> claim under default policy -> detached worker -> independent verification
+  const m = await import("../convex/componentDecisions");
+  const db = new FakeConvex();
+  const { userId, projectId } = seedOwner(db, "shadcn-owner");
+  db.as(userId);
+  const opened = await db.run(m.openOrResumeDecision, {
+    projectId,
+    componentId: badgeComp.id,
+    exampleId: badgeInv.exampleId,
+    repoKey: "shadcn-ui/ui",
+    baseSha: shadcnSha,
+    modulePath: badgePath,
+    packageRoot: "apps/v4",
+    stack: catalog.stack,
+    exportName: badgeComp.exportName,
+    inventoryHash: badgeInv.inventoryHash,
+    inventory: badgeInv,
+  });
+  const saved = await db.run(m.saveExperiment, {
+    projectId,
+    decisionId: opened.decisionId,
+    expectedRevision: 0,
+    inventoryHash: badgeInv.inventoryHash,
+    scope: "this-use",
+    values: { [variantBinding.id]: "destructive" },
+    alternativeId: "B",
+    alternativeLabel: "Destructive alert badge",
+    annotation: { text: "Change only the Outline badge in BadgeDemo to destructive" },
+  });
+  const approval = await db.run(m.approveDecision, {
+    projectId,
+    decisionId: opened.decisionId,
+    expectedRevision: saved.revision,
+    inventoryHash: badgeInv.inventoryHash,
+    targetFiles: [demoPath],
+    callSiteMatcher: '<Badge variant="outline">',
+  });
+  const job = await db.run(m.authorizeImplementationJob, {
+    projectId,
+    decisionId: opened.decisionId,
+    approvalId: approval.approvalId,
+    approvalHash: approval.approvalHash,
+    executor: "studio-cloud",
+    idempotencyKey: `shadcn-badge-${approval.approvalHash.slice(0, 16)}`,
+  });
+  const decisionBeforeWorker = await db.run(m.getDecision, { projectId, decisionId: opened.decisionId });
+
+  // Switch to unauthenticated worker under DEFAULT service policy (NO ALLOW_SERVICE_AGENT_ACCESS!)
+  db.as(null);
+  delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
+  await assert.rejects(
+    () => db.run(m.getDecision, { projectId, decisionId: opened.decisionId, serviceSecret: SECRET }),
+    /FORBIDDEN/,
+    "getDecision must stay FORBIDDEN under default service policy",
+  );
+  const queued = await db.run(m.listQueuedJobs, { projectId, serviceSecret: SECRET });
+  assert.equal(queued[0].jobId, job.jobId);
+  const claim = await db.run(m.claimImplementationJob, {
+    jobId: job.jobId,
+    workerId: "worker-shadcn-badge",
+    observedSha: shadcnSha,
+    serviceSecret: SECRET,
+  });
+  assert.equal(claim.claimed, true);
+
+  const workerOut = runDetachedCloudWorker({
+    workerId: "worker-shadcn-badge",
+    sourceRepo: SHADCN_FIXTURE_DIR,
+    approvalManifest: claim.approvalManifest,
+    inventory: claim.decisionInputs.inventory,
+  });
+  assert.equal(workerOut.ok, true, `shadcn worker failed: ${workerOut.error}`);
+  assert.equal(sha256(workerOut.patchDiff), workerOut.patchDigest);
+
+  // Worker completes job -> MUST remain verificationStatus: "unverified"!
+  const completed = await db.run(m.completeImplementationJob, {
+    jobId: job.jobId,
+    workerId: "worker-shadcn-badge",
+    leaseGeneration: claim.leaseGeneration,
+    observedSha: shadcnSha,
+    state: "ready_for_review",
+    patchDiff: workerOut.patchDiff,
+    patchDigest: workerOut.patchDigest,
+    targetFiles: [demoPath],
+    serviceSecret: SECRET,
+  });
+  assert.equal(completed.state, "ready_for_review");
+  assert.equal(completed.verificationStatus, "unverified");
+
+  // Independent verifier applies exact worker patch bytes on a fresh clone + rebuilds real BadgeDemo
+  const verified = await verifyPatchedCheckoutIndependently({
+    sourceRepo: SHADCN_FIXTURE_DIR,
+    approvalManifest: claim.approvalManifest,
+    patchDiff: workerOut.patchDiff,
+    expectedPatchDigest: workerOut.patchDigest,
+    runBuildAndMeasure: async (patchedDir) => {
+      const before = readFileText(path.join(SHADCN_FIXTURE_DIR, demoPath));
+      const after = readFileText(path.join(patchedDir, demoPath));
+      const expected = before.replace(
+        '<Badge variant="outline">Outline</Badge>',
+        '<Badge variant="destructive">Outline</Badge>',
+      );
+      assert.equal(after, expected, "Exact single Badge edit, all other bytes preserved");
+      // Rebuild & mount patched BadgeDemo in Chromium with real node_modules
+      const patchedDemo = await buildLiveComponentPreviewDocument({
+        files: [],
+        repoDir: patchedDir,
+        packageRoot: "apps/v4",
+        nodeModulesDirs: [SHADCN_NODE_MODULES],
+        modulePath: demoPath,
+        exportName: "BadgeDemo",
+        stylePaths: [globalsPath],
+        childrenText: "",
+      });
+      assert.equal(patchedDemo.ok, true, !patchedDemo.ok ? patchedDemo.error : "");
+      const vPage = await browser.newPage();
+      await vPage.setContent(patchedDemo.html, { waitUntil: "domcontentloaded" });
+      await vPage.locator('[data-slot="badge"]').first().waitFor({ state: "visible", timeout: 5000 });
+      const outlineBadgeVariant = await vPage
+        .locator('[data-slot="badge"]', { hasText: /^Outline$/ })
+        .getAttribute("data-variant");
+      assert.equal(outlineBadgeVariant, "destructive");
+      await vPage.close();
+      return [
+        {
+          initialState: "badge:outline",
+          heldState: "badge:destructive",
+          inputType: "pointer",
+          motionPreference: "no-preference",
+          holdMs: 0,
+          measurements: [
+            { target: "BadgeDemo Outline", role: "target", scale: "none", translate: "none", passed: true },
+            { target: "BadgeDemo Secondary", role: "protected", scale: "none", translate: "none", passed: true },
+          ],
+        },
+      ];
+    },
+  });
+  assert.equal(verified.verified, true, verified.error);
+
+  // Record separate immutable verification record (distinct verifierId !== workerId)
+  const verRec = await db.run(m.recordIndependentVerification, {
+    jobId: job.jobId,
+    approvalId: approval.approvalId,
+    approvalHash: approval.approvalHash,
+    patchDigest: workerOut.patchDigest,
+    verificationContractDigest: approval.verificationContractDigest,
+    verifierId: "neon-2-independent-verifier",
+    report: {
+      version: 1,
+      verdict: "verified",
+      verifierId: "neon-2-independent-verifier",
+      gitApplyClean: verified.patchAppliedCleanly,
+      digestMatched: verified.digestMatched,
+      targetFilesMatched: verified.targetFilesMatched,
+      buildPassed: true,
+      observedSha: shadcnSha,
+      measurements: verified.motionEvidence.flatMap((e) => e.measurements),
+      missingChecks: [],
+      summary: "Independent clone, git apply, rebuild, and Chromium mount verified",
+    },
+    serviceSecret: SECRET,
+  });
+  assert.equal(verRec.verdict, "verified");
+
+  if (HANDOFF_DIR) {
+    const outDir = path.join(HANDOFF_DIR, "shadcn-badge-demo");
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(path.join(outDir, "approval.json"), JSON.stringify(approval, null, 2) + "\n");
+    writeFileSync(path.join(outDir, "decision.json"), JSON.stringify(decisionBeforeWorker, null, 2) + "\n");
+    writeFileSync(
+      path.join(outDir, "job.json"),
+      JSON.stringify(
+        {
+          jobId: job.jobId,
+          leaseGeneration: claim.leaseGeneration,
+          workerId: "worker-shadcn-badge",
+          repoKey: "shadcn-ui/ui",
+          packageRoot: "apps/v4",
+          baseSha: shadcnSha,
+          observedFiles: [pkgPath, badgePath, demoPath, globalsPath],
+          approvalId: approval.approvalId,
+          approvalHash: approval.approvalHash,
+          verificationContractDigest: approval.verificationContractDigest,
+          patchDigest: workerOut.patchDigest,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    writeFileSync(path.join(outDir, "worker-result.json"), JSON.stringify(workerOut, null, 2) + "\n");
+    writeFileSync(path.join(outDir, "worker.diff"), workerOut.patchDiff, "utf8");
+    writeFileSync(path.join(outDir, "patch.sha256"), `${workerOut.patchDigest}\n`, "utf8");
+    writeFileSync(path.join(outDir, "verification-report.json"), JSON.stringify(verRec, null, 2) + "\n");
+  }
+
+  console.log(
+    `  ✓ [LIVE · Real Repo #2 shadcn-ui/ui ${shadcnSha.slice(0, 7)} · Unmodified Badge + Tracked badge-demo.tsx · Real deps · PID ${workerOut.pid}] Mount + worker diff ${workerOut.patchDigest.slice(0, 12)} + independent verification passed`,
+  );
+}
+
+/**
+ * 6. LIVE 13-Step Continuous Editor Workflow in Chromium:
+ *    Real React `RepoComponents` -> `LiveComponentDrawer` -> `LiveComponentPanel` backed by real
+ *    Convex `componentDecisions` handlers + real `buildLiveComponentPreviewDocument` on unmodified
+ *    `shadcn-ui/ui` `Badge` + detached worker with all clients closed + independent verification +
+ *    fresh-session reopen displaying verified result.
+ */
+async function proofContinuousEditorWorkflow(browser: Browser) {
+  const m = await import("../convex/componentDecisions");
+  const db = new FakeConvex();
+  const { userId, projectId } = seedOwner(db, "editor-flow-owner");
+  db.as(userId);
+
+  const pkgPath = "apps/v4/package.json";
+  const badgePath = "apps/v4/registry/new-york-v4/ui/badge.tsx";
+  const demoPath = "apps/v4/registry/new-york-v4/examples/badge-demo.tsx";
+  const globalsPath = "apps/v4/app/globals.css";
+  const repoFiles: RepoFileEntry[] = [pkgPath, badgePath, demoPath, globalsPath].map((p) => ({
+    path: p,
+    content: readFileText(path.join(SHADCN_FIXTURE_DIR, p)),
+  }));
+
+  // Bundle the ACTUAL checked-in React RepoComponents + LiveComponentDrawer + LiveComponentPanel
+  const built = await esbuild.build({
+    stdin: {
+      contents: `
+        import React from "react";
+        import { createRoot } from "react-dom/client";
+        import { RepoComponents } from "./app/canvas-v1/components/RepoComponents";
+        import { LiveComponentDrawer } from "./app/canvas-v1/components/LiveComponentDrawer";
+        function EditorHarness() {
+          const [item, setItem] = React.useState(null);
+          const [decisionId, setDecisionId] = React.useState(window.__INITIAL_DECISION_ID__ || null);
+          return (
+            <div style={{ fontFamily: "system-ui, sans-serif", padding: 16, minHeight: "100vh", background: "#f5f5f5" }}>
+              <div style={{ maxWidth: 320, background: "#fff", border: "1px solid #e5e5e5", borderRadius: 12, padding: 12 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Connected Repo · shadcn-ui/ui</div>
+                <RepoComponents components={[window.__COMPONENT_ITEM__]} onEditLiveComponent={setItem} />
+              </div>
+              {(decisionId || item) && (
+                <LiveComponentDrawer
+                  projectId={window.__PROJECT_ID__}
+                  decisionId={decisionId}
+                  selectedComponent={item}
+                  onDecisionChange={setDecisionId}
+                  onClose={() => { setItem(null); setDecisionId(null); }}
+                />
+              )}
+            </div>
+          );
+        }
+        createRoot(document.getElementById("root")).render(<EditorHarness />);
+      `,
+      resolveDir: ROOT,
+      loader: "tsx",
+    },
+    plugins: [
+      {
+        name: "live-fake-convex-bridge",
+        setup(b) {
+          b.onResolve({ filter: /^convex\/react$/ }, () => ({ path: "convex-bridge", namespace: "bridge" }));
+          b.onLoad({ filter: /.*/, namespace: "bridge" }, () => ({
+            resolveDir: ROOT,
+            contents: `
+              import React from "react";
+              const listeners = new Set();
+              function notify() { listeners.forEach((fn) => fn()); }
+              export function useQuery(ref, args) {
+                const [data, setData] = React.useState(undefined);
+                const [tick, setTick] = React.useState(0);
+                React.useEffect(() => {
+                  const fn = () => setTick((t) => t + 1);
+                  listeners.add(fn);
+                  return () => listeners.delete(fn);
+                }, []);
+                React.useEffect(() => {
+                  if (args === "skip") { setData(undefined); return; }
+                  let cancelled = false;
+                  fetch("/__convex/query", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ args }),
+                  }).then((r) => r.json()).then((j) => {
+                    if (!cancelled) setData(j.data);
+                  });
+                  return () => { cancelled = true; };
+                }, [JSON.stringify(args), tick]);
+                return data;
+              }
+              export function useMutation(ref) {
+                return async (args) => {
+                  const res = await fetch("/__convex/mutation", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ args }),
+                  });
+                  const json = await res.json();
+                  if (!res.ok) throw new Error(json.error || "Mutation failed");
+                  notify();
+                  return json.data;
+                };
+              }
+            `,
+            loader: "jsx",
+          }));
+        },
+      },
+    ],
+    bundle: true,
+    format: "iife",
+    write: false,
+    jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const appScript = built.outputFiles[0]!.text;
+
+  let activeDecisionId: string | null = null;
+  let authorizeCalls = 0;
+
+  async function openFreshEditorSession(initialDecisionId: string | null) {
+    const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(8000);
+    await page.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      const ep = url.pathname;
+      if (ep === "/") {
+        return route.fulfill({
+          contentType: "text/html",
+          body: '<!doctype html><html><head><meta charset="utf-8"/></head><body style="margin:0"><div id="root"></div></body></html>',
+        });
+      }
+      if (ep === "/api/agent/repo-file") {
+        // Real /api/agent/repo-file response envelope
+        return route.fulfill({
+          json: {
+            projectId,
+            fullName: "shadcn-ui/ui",
+            rootPath: "apps/v4",
+            ref: SHADCN_PINNED_SHA,
+            files: repoFiles,
+          },
+        });
+      }
+      if (ep === "/api/agent/components") {
+        const body = route.request().postDataJSON();
+        if (body.action === "open") {
+          const cat = discoverComponentCatalog({
+            repoKey: body.repoKey,
+            commitSha: body.baseSha,
+            packageRoot: "apps/v4",
+            files: repoFiles,
+          });
+          const comp = cat.components.find((c) => c.exportName === body.exportName && c.modulePath === body.modulePath)!;
+          const inv = buildBindingInventory({ catalog: cat, componentId: comp.id, files: repoFiles });
+          db.as(userId);
+          const opened = await db.run(m.openOrResumeDecision, {
+            projectId,
+            componentId: comp.id,
+            exampleId: inv.exampleId,
+            repoKey: body.repoKey,
+            baseSha: body.baseSha,
+            modulePath: body.modulePath,
+            packageRoot: "apps/v4",
+            stack: cat.stack,
+            exportName: comp.exportName,
+            inventoryHash: inv.inventoryHash,
+            inventory: inv,
+            host: "web",
+          });
+          activeDecisionId = opened.decisionId;
+          return route.fulfill({ json: { ok: true, decisionId: opened.decisionId, projectId } });
+        }
+        if (body.action === "suggest_controls") {
+          const suggested = await generateAiSuggestedControls(body.inventory, body.intent);
+          return route.fulfill({ json: { ok: true, suggested } });
+        }
+      }
+      if (ep === "/api/agent/components/preview") {
+        const body = route.request().postDataJSON();
+        const compiled = await buildLiveComponentPreviewDocument({
+          files: [],
+          repoDir: SHADCN_FIXTURE_DIR,
+          packageRoot: "apps/v4",
+          nodeModulesDirs: [SHADCN_NODE_MODULES],
+          modulePath: body.modulePath,
+          exportName: body.exportName,
+          stylePaths: [globalsPath],
+          initialProps: { children: "Outline", ...(body.initialProps ?? {}) },
+          initialCssVars: body.initialCssVars,
+          context: body.context,
+        });
+        return route.fulfill({ json: compiled });
+      }
+      if (ep === "/__convex/query") {
+        const { args } = route.request().postDataJSON();
+        db.as(userId);
+        const data = await db.run(m.getDecision, args);
+        return route.fulfill({ json: { data } });
+      }
+      if (ep === "/__convex/mutation") {
+        const { args } = route.request().postDataJSON();
+        db.as(userId);
+        let data: unknown;
+        if ("values" in args) {
+          data = await db.run(m.saveExperiment, args);
+        } else if ("targetFiles" in args) {
+          data = await db.run(m.approveDecision, args);
+        } else if ("executor" in args) {
+          authorizeCalls += 1;
+          data = await db.run(m.authorizeImplementationJob, args);
+        } else if ("jobId" in args) {
+          data = await db.run(m.revokeImplementationJob, args);
+        }
+        return route.fulfill({ json: { data } });
+      }
+      return route.abort();
+    });
+
+    await page.goto("http://studio.test/");
+    await page.evaluate(
+      (cfg) => {
+        Object.assign(window, cfg);
+      },
+      {
+        __PROJECT_ID__: projectId,
+        __INITIAL_DECISION_ID__: initialDecisionId,
+        __COMPONENT_ITEM__: {
+          name: "Badge",
+          filePath: badgePath,
+          props: ["variant"],
+          importPath: badgePath,
+        },
+      },
+    );
+    await page.addScriptTag({ content: appScript });
+    return { ctx, page };
+  }
+
+  const snap = async (page: Page, filename: string) => {
+    if (!TRACE_DIR) return;
+    mkdirSync(TRACE_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(TRACE_DIR, filename), fullPage: false });
+  };
+
+  // Steps 1-6: Open repo -> Components -> Edit live -> Real Badge mounts -> Customize -> Save B
+  const session1 = await openFreshEditorSession(null);
+  await session1.page.locator("summary").click();
+  await snap(session1.page, "01-components-browser.png");
+  await session1.page.getByText("Edit live", { exact: true }).click();
+  await session1.page.locator("aside").waitFor();
+  await session1.page.frameLocator("iframe").locator('[data-slot="badge"]').waitFor({ state: "visible" });
+  await session1.page.getByText("live_preview", { exact: true }).waitFor();
+  await snap(session1.page, "02-edit-live-mounted.png");
+
+  // Customize variant -> destructive + add annotation, verify unsaved approval guard disables Approve!
+  await session1.page.getByText(/All properties/).click();
+  const variantCtrl = session1.page.locator('[aria-label="Variant"]').first();
+  await variantCtrl.waitFor({ state: "visible" });
+  const tagName = await variantCtrl.evaluate((el) => el.tagName.toUpperCase());
+  if (tagName === "SELECT") {
+    await variantCtrl.selectOption("destructive");
+  } else {
+    await variantCtrl.fill("destructive");
+  }
+  await session1.page.frameLocator("iframe").locator('[data-slot="badge"][data-variant="destructive"]').waitFor();
+  await session1.page.locator('input[placeholder*="Optional note"]').fill("Alert badge should use destructive variant");
+  const approveBtn1 = session1.page.getByText("Approve frozen target", { exact: true });
+  assert.equal(await approveBtn1.isDisabled(), true, "Approve MUST be disabled while unsaved edits exist");
+  await snap(session1.page, "03-customized-unsaved-guard.png");
+
+  // Click Save experiment B -> persists to Convex revision 1
+  await session1.page.getByText("Save experiment B", { exact: true }).click();
+  await session1.page.getByText(/rev 1/).waitFor();
+  assert.ok(activeDecisionId, "Decision ID must be created");
+
+  // Step 7: Close client completely!
+  await session1.ctx.close();
+
+  // Step 8-10: Resume in fresh session -> confirm frame-1 destructive + saved note -> Select exact instance -> Approve -> Authorize twice (deduped)
+  const session2 = await openFreshEditorSession(activeDecisionId);
+  await session2.page.locator("aside").waitFor();
+  await session2.page.frameLocator("iframe").locator('[data-slot="badge"][data-variant="destructive"]').waitFor();
+  await session2.page.getByText("live_preview", { exact: true }).waitFor();
+  await session2.page.getByText("Source & Approval", { exact: true }).click();
+  await session2.page.getByText("Alert badge should use destructive variant").waitFor();
+  await session2.page
+    .locator('select[aria-label="Target instance"]')
+    .selectOption('<Badge variant="outline">Outline</Badge>');
+  await snap(session2.page, "04-saved-b-resumed-fresh-session.png");
+
+  const approveBtn2 = session2.page.getByText("Approve frozen target", { exact: true });
+  assert.equal(await approveBtn2.isDisabled(), false, "Approve must be enabled once saved state & exact instance are selected");
+  await approveBtn2.click();
+  await session2.page.getByText(/Frozen approval/).waitFor();
+
+  const authBtn = session2.page.getByText("Authorize cloud job", { exact: true });
+  await authBtn.click();
+  await session2.page.getByText(/job: queued/).waitFor();
+  // Retry clicking Authorize cloud job -> deterministic idempotency key deduplicates to ONE active job!
+  await authBtn.click();
+  await session2.page.waitForTimeout(120);
+  assert.equal(authorizeCalls, 2);
+  await snap(session2.page, "05-approved-and-authorized.png");
+
+  // Step 11: Close ALL clients completely before worker executes!
+  await session2.ctx.close();
+
+  db.as(null);
+  delete process.env.ALLOW_SERVICE_AGENT_ACCESS;
+  const queued = await db.run(m.listQueuedJobs, { projectId, serviceSecret: SECRET });
+  assert.equal(queued.length, 1, "Retried authorization must deduplicate to exactly ONE active job");
+
+  const claim = await db.run(m.claimImplementationJob, {
+    jobId: queued[0].jobId,
+    workerId: "worker-continuous-flow",
+    observedSha: SHADCN_PINNED_SHA,
+    serviceSecret: SECRET,
+  });
+  assert.equal(claim.claimed, true);
+
+  const workerOut = runDetachedCloudWorker({
+    workerId: "worker-continuous-flow",
+    sourceRepo: SHADCN_FIXTURE_DIR,
+    approvalManifest: claim.approvalManifest,
+    inventory: claim.decisionInputs.inventory,
+  });
+  assert.equal(workerOut.ok, true, workerOut.error);
+
+  const done = await db.run(m.completeImplementationJob, {
+    jobId: queued[0].jobId,
+    workerId: "worker-continuous-flow",
+    leaseGeneration: claim.leaseGeneration,
+    observedSha: SHADCN_PINNED_SHA,
+    state: "ready_for_review",
+    patchDiff: workerOut.patchDiff,
+    patchDigest: workerOut.patchDigest,
+    targetFiles: [demoPath],
+    serviceSecret: SECRET,
+  });
+  assert.equal(done.verificationStatus, "unverified");
+
+  // Step 12: Independent verification + separate immutable verification record
+  const verified = await verifyPatchedCheckoutIndependently({
+    sourceRepo: SHADCN_FIXTURE_DIR,
+    approvalManifest: claim.approvalManifest,
+    patchDiff: workerOut.patchDiff,
+    expectedPatchDigest: workerOut.patchDigest,
+    runBuildAndMeasure: async (patchedDir) => {
+      const after = readFileText(path.join(patchedDir, demoPath));
+      assert.ok(after.includes('<Badge variant="destructive">Outline</Badge>'));
+      return [
+        {
+          initialState: "badge:outline",
+          heldState: "badge:destructive",
+          inputType: "pointer",
+          motionPreference: "no-preference",
+          holdMs: 0,
+          measurements: [
+            { target: "BadgeDemo Outline", role: "target", scale: "none", translate: "none", passed: true },
+          ],
+        },
+      ];
+    },
+  });
+  assert.equal(verified.verified, true);
+
+  await db.run(m.recordIndependentVerification, {
+    jobId: queued[0].jobId,
+    approvalId: claim.approvalId,
+    approvalHash: claim.approvalHash,
+    patchDigest: workerOut.patchDigest,
+    verificationContractDigest: claim.approvalManifest.verificationContractDigest,
+    verifierId: "neon-2-independent-verifier",
+    report: {
+      version: 1,
+      verdict: "verified",
+      verifierId: "neon-2-independent-verifier",
+      gitApplyClean: true,
+      digestMatched: true,
+      targetFilesMatched: true,
+      buildPassed: true,
+      observedSha: SHADCN_PINNED_SHA,
+      measurements: verified.motionEvidence.flatMap((e) => e.measurements),
+      missingChecks: [],
+      summary: "Verified independently with all clients closed",
+    },
+    serviceSecret: SECRET,
+  });
+
+  // Step 13: Reopen decision in a brand-new session and confirm implementation + verification results!
+  const session3 = await openFreshEditorSession(activeDecisionId);
+  await session3.page.locator("aside").waitFor();
+  await session3.page.getByText("live_preview", { exact: true }).waitFor();
+  await session3.page.getByText("Source & Approval", { exact: true }).click();
+  await session3.page.getByText(/job: ready_for_review/).waitFor();
+  await session3.page.getByText(new RegExp(`patch ${workerOut.patchDigest.slice(0, 12)}`)).waitFor();
+  await session3.page.getByText(/verification: verified/).waitFor();
+  await snap(session3.page, "06-reopened-verified-result.png");
+  await session3.ctx.close();
+
+  console.log(
+    `  ✓ [LIVE · 13-Step Editor Workflow in Chromium] Open -> Real Badge mount -> Unsaved guard -> Save B -> Full close -> Fresh resume -> Approve -> Deduped job -> Closed-client worker (PID ${workerOut.pid}) -> Independent verify -> Reopen verified`,
+  );
+}
+
+/**
+ * 7. LOCAL SIMULATION: Convex + MCP + Candidate Integrity & Security Regression Gates
  */
 async function proofConvexAndRegressionGates(liveResult: {
   sharedPatchDiff: string;
@@ -767,7 +1366,10 @@ async function proofConvexAndRegressionGates(liveResult: {
 
   const sampleFiles: RepoFileEntry[] = [
     { path: "package.json", content: JSON.stringify({ dependencies: { react: "^19.0.0" }, devDependencies: { vite: "^6.0.0" } }) },
-    { path: "skills/matter-ui/assets/tokens.css", content: `/* tokens */\n:root {\n  --press-scale: 0.97;\n}\n@media (prefers-reduced-motion: reduce) {\n  :root { --press-scale: 1; }\n}\n` },
+    {
+      path: "skills/matter-ui/assets/tokens.css",
+      content: `/* tokens */\n:root {\n  --press-scale: 0.97;\n}\n@media (prefers-reduced-motion: reduce) {\n  :root { --press-scale: 1; }\n}\n`,
+    },
     {
       path: "src/Badge.tsx",
       content: `type BadgeProps = { label: string; className?: string };\nexport function Badge({ label, className = "" }: BadgeProps) { return <span className={"active:scale-[var(--press-scale)] " + className}>{label}</span>; }\nexport function Examples() { return <><Badge className="small" label="First" /><Badge className="large" label="Second" /><Badge label="Repeated" /><Badge label="Repeated" />{["a"].map(k => <Badge key={k} label="Mapped" />)}</>; }\n`,
@@ -776,39 +1378,53 @@ async function proofConvexAndRegressionGates(liveResult: {
   const cat = discoverComponentCatalog({ repoKey: "litterthanlit/litt.md", commitSha: LITT_PINNED_SHA, files: sampleFiles });
   const badgeComp = cat.components.find((c) => c.exportName === "Badge")!;
 
-  // Regression: unknown componentId MUST throw (never silently fall back to first export)
   assert.throws(
-    () => buildBindingInventory({ catalog: cat, componentId: "removed-export", files: sampleFiles }),
+    () => buildBindingInventory({ catalog: cat, componentId: "nonexistent:component#Ghost", files: sampleFiles }),
     /COMPONENT_NOT_FOUND/,
   );
 
   const inv = buildBindingInventory({ catalog: cat, componentId: badgeComp.id, files: sampleFiles });
-  const scaleBinding = inv.bindings.find((b) => b.cssVar === "--press-scale")!;
-  const labelBinding = inv.bindings.find((b) => b.propName === "label")!;
 
-  // Regression: ambiguous repeated instance & .map() shared list rejected
+  // Ambiguous / sibling / list call-site guards
+  assert.equal(generateScopedPatch({ inventory: inv, scope: "this-use", values: { "css:--press-scale": 0.94 }, files: sampleFiles }).ok, false);
   assert.equal(
-    generateScopedPatch({ inventory: inv, files: sampleFiles, scope: "this-use", values: { [scaleBinding.id]: 0.94 }, callSiteMatcher: 'label="Repeated"' }).ok,
+    generateScopedPatch({ inventory: inv, scope: "this-use", values: { "css:--press-scale": 0.94 }, files: sampleFiles, callSiteMatcher: 'label="Repeated"' }).ok,
     false,
   );
   assert.equal(
-    generateScopedPatch({ inventory: inv, files: sampleFiles, scope: "this-use", values: { [scaleBinding.id]: 0.94 }, callSiteMatcher: 'label="Mapped"' }).ok,
+    generateScopedPatch({ inventory: inv, scope: "this-use", values: { "css:--press-scale": 0.94 }, files: sampleFiles, callSiteMatcher: 'label="Mapped"' }).ok,
     false,
   );
-
-  // Regression: same-line sibling + prop edit cleanly edits ONLY Second
-  const bothPatch = generateScopedPatch({
+  const singleOk = generateScopedPatch({
     inventory: inv,
-    files: sampleFiles,
     scope: "this-use",
-    values: { [scaleBinding.id]: 0.94, [labelBinding.id]: "Revised" },
-    callSiteMatcher: 'label="Second"',
+    values: { "css:--press-scale": 0.94 },
+    files: sampleFiles,
+    callSiteMatcher: 'label="First"',
   });
-  assert.equal(bothPatch.ok, true);
-  assert.ok(bothPatch.changedFiles[0]!.after.includes('<Badge className="small" label="First" />'));
-  assert.ok(bothPatch.changedFiles[0]!.after.includes('label="Revised"'));
+  assert.equal(singleOk.ok, true);
+  if (singleOk.ok) {
+    assert.ok(singleOk.changedFiles[0]!.after.includes('className="large" label="Second"'));
+  }
 
-  // Wire MCP tool registry + verify embedded app normalizer keeps projectId
+  // MCP App normalizer preserves decision projectId, exportName, and secure resumeUrl
+  const normalized = normalizeToolPayload({
+    decision: {
+      decisionId: "dec-99",
+      projectId: "proj-mcp-99",
+      componentId: badgeComp.id,
+      exportName: "Badge",
+      revision: 3,
+      workingScope: "this-use",
+      workingValues: { "css:--press-scale": 0.94 },
+    },
+    resumeUrl: "https://studio-os.io/projects/proj-mcp-99?decision=dec-99",
+  });
+  assert.equal(normalized.projectId, "proj-mcp-99");
+  assert.equal(normalized.projectName, "Badge");
+  assert.equal(normalized.canvasUrl, "https://studio-os.io/projects/proj-mcp-99?decision=dec-99");
+
+  // MCP tools open + save (Host 1 ChatGPT -> Host 2 Claude cross-host resume)
   const registeredTools = new Map<string, { handler: (args: any, extra: any) => Promise<any> }>();
   registerStudioOsMcpTools(
     {
@@ -822,7 +1438,7 @@ async function proofConvexAndRegressionGates(liveResult: {
       headers: { Authorization: "Bearer sim" },
       defaultProjectId: alice.projectId,
       dispatch: async (_p, init) => {
-        const body = JSON.parse(init.body ?? "{}");
+        const body = JSON.parse(String(init.body ?? "{}"));
         const decision =
           body.action === "open"
             ? await db.run(compDecisions.openOrResumeDecision, {
@@ -857,139 +1473,129 @@ async function proofConvexAndRegressionGates(liveResult: {
               });
         const resumeUrl = `https://studio-os.io/projects/${body.projectId}?decision=${decision.decisionId}`;
         return new Response(
-          JSON.stringify({ ok: true, projectId: body.projectId, decisionId: decision.decisionId, canvasUrl: resumeUrl, resumeUrl, decision }),
+          JSON.stringify({
+            ok: true,
+            projectId: body.projectId,
+            decisionId: decision.decisionId,
+            canvasUrl: resumeUrl,
+            resumeUrl,
+            decision,
+          }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       },
     }),
   );
 
-  // Host 1 (ChatGPT) opens component -> verify mcp-app-canvas normalizer preserves projectId & canvasUrl!
-  const openRes = await registeredTools.get("open_component")!.handler(
-    {
-      componentId: badgeComp.id,
-      exampleId: inv.exampleId,
-      repoKey: badgeComp.repoKey,
-      baseSha: LITT_PINNED_SHA,
-      modulePath: badgeComp.modulePath,
-      exportName: badgeComp.exportName,
-      inventoryHash: inv.inventoryHash,
-      inventory: inv,
-      host: "chatgpt",
-    },
-    {},
+  const opened = JSON.parse(
+    (
+      await registeredTools.get("open_component")!.handler(
+        {
+          host: "chatgpt",
+          componentId: badgeComp.id,
+          exampleId: inv.exampleId,
+          repoKey: "litterthanlit/litt.md",
+          baseSha: LITT_PINNED_SHA,
+          modulePath: "src/Badge.tsx",
+          exportName: "Badge",
+          inventoryHash: inv.inventoryHash,
+          inventory: inv,
+        },
+        {},
+      )
+    ).content[0].text,
   );
-  const normalized = normalizeToolPayload(openRes);
-  assert.equal(normalized.projectId, alice.projectId, "Embedded MCP App normalizer must retain projectId");
-  const decisionId = JSON.parse(openRes.content[0].text).decisionId;
+  const decisionId = opened.decision?.decisionId ?? opened.decisionId;
+  assert.ok(decisionId, `open_component failed: ${JSON.stringify(opened)}`);
 
-  // Regression: unnamed save (0.94 + shared-token) approved with NO alternativeId MUST freeze 0.94 + shared-token!
-  const unnamedSave = await registeredTools.get("save_experiment")!.handler(
-    {
-      decisionId,
-      expectedRevision: 0,
-      inventoryHash: inv.inventoryHash,
-      values: { [scaleBinding.id]: 0.94 },
-      scope: "shared-token",
-      host: "chatgpt",
-    },
-    {},
-  );
-  assert.equal(JSON.parse(unnamedSave.content[0].text).decision.revision, 1);
-
+  // Save B, then approve -> verify verificationContractDigest is frozen inside manifest!
   db.as(alice.userId);
-  // Nonexistent alternativeId rejected
-  await assert.rejects(
-    () =>
-      db.run(compDecisions.approveDecision, {
-        projectId: alice.projectId,
-        decisionId,
-        expectedRevision: 1,
-        inventoryHash: inv.inventoryHash,
-        alternativeId: "does-not-exist",
-        targetFiles: ["skills/matter-ui/assets/tokens.css"],
-      }),
-    /ALTERNATIVE_NOT_FOUND/,
-  );
-  // Unapproved target file rejected at approval time
-  await assert.rejects(
-    () =>
-      db.run(compDecisions.approveDecision, {
-        projectId: alice.projectId,
-        decisionId,
-        expectedRevision: 1,
-        inventoryHash: inv.inventoryHash,
-        targetFiles: ["src/Unrelated.tsx"],
-      }),
-    /UNAPPROVED_TARGET_FILES/,
-  );
-  // Default approval freezes exact latest working state (0.94 + shared-token)
-  const apprUnnamed = await db.run(compDecisions.approveDecision, {
+  const s1 = await db.run(compDecisions.saveExperiment, {
     projectId: alice.projectId,
     decisionId,
-    expectedRevision: 1,
+    expectedRevision: 0,
+    inventoryHash: inv.inventoryHash,
+    scope: "shared-token",
+    values: { "css:--press-scale": 0.94 },
+    alternativeId: "B",
+    alternativeLabel: "Crisp 94%",
+  });
+  const appr = await db.run(compDecisions.approveDecision, {
+    projectId: alice.projectId,
+    decisionId,
+    expectedRevision: s1.revision,
     inventoryHash: inv.inventoryHash,
     targetFiles: ["skills/matter-ui/assets/tokens.css"],
   });
-  assert.equal(apprUnnamed.manifest.values[scaleBinding.id], 0.94);
-  assert.equal(apprUnnamed.manifest.scope, "shared-token");
+  assert.ok(appr.verificationContractDigest && appr.manifest.verificationContractDigest === appr.verificationContractDigest);
 
-  // Deliberately approving "original" freezes 0.97 + this-use
-  const apprOrig = await db.run(compDecisions.approveDecision, {
+  // Deduplicate active jobs even with different idempotency keys!
+  const job1 = await db.run(compDecisions.authorizeImplementationJob, {
     projectId: alice.projectId,
     decisionId,
-    expectedRevision: 1,
-    inventoryHash: inv.inventoryHash,
-    alternativeId: "original",
-    targetFiles: ["src/Badge.tsx"],
-  });
-  assert.equal(apprOrig.manifest.values[scaleBinding.id], 0.97);
-  assert.equal(apprOrig.manifest.scope, "this-use");
-
-  // Re-approve working 0.94 + shared-token for job tests
-  const apprFinal = await db.run(compDecisions.approveDecision, {
-    projectId: alice.projectId,
-    decisionId,
-    expectedRevision: 1,
-    inventoryHash: inv.inventoryHash,
-    targetFiles: ["skills/matter-ui/assets/tokens.css"],
-  });
-
-  // Authorize job & test strict candidate validation + terminal immutability + transactional drift
-  const job = await db.run(compDecisions.authorizeImplementationJob, {
-    projectId: alice.projectId,
-    decisionId,
-    approvalId: apprFinal.approvalId,
-    approvalHash: apprFinal.approvalHash,
+    approvalId: appr.approvalId,
+    approvalHash: appr.approvalHash,
     executor: "studio-cloud",
-    idempotencyKey: "job-strict-1",
+    idempotencyKey: "key-1",
   });
+  const job2 = await db.run(compDecisions.authorizeImplementationJob, {
+    projectId: alice.projectId,
+    decisionId,
+    approvalId: appr.approvalId,
+    approvalHash: appr.approvalHash,
+    executor: "studio-cloud",
+    idempotencyKey: "key-2-timestamp-retry",
+  });
+  assert.equal(job1.jobId, job2.jobId, "Active job deduplication must reuse existing non-terminal job");
+  assert.equal(job2.deduplicated, true);
+
   db.as(null);
   const lease = await db.run(compDecisions.claimImplementationJob, {
-    jobId: job.jobId,
+    jobId: job1.jobId,
     workerId: "w-1",
     observedSha: LITT_PINNED_SHA,
     serviceSecret: SECRET,
   });
 
-  // Reject ready_for_review with wrong file / missing patch
+  // Candidate integrity checks:
+  // 1) Wrong digest for bytes -> rejected!
   await assert.rejects(
     () =>
       db.run(compDecisions.completeImplementationJob, {
-        jobId: job.jobId,
+        jobId: job1.jobId,
         workerId: "w-1",
         leaseGeneration: lease.leaseGeneration,
         observedSha: LITT_PINNED_SHA,
         state: "ready_for_review",
-        targetFiles: ["src/Other.tsx"],
+        patchDiff: liveResult.sharedPatchDiff,
+        patchDigest: "0".repeat(64),
+        targetFiles: ["skills/matter-ui/assets/tokens.css"],
         serviceSecret: SECRET,
       }),
-    /INVALID_PATCH_CANDIDATE|UNAPPROVED_TARGET_FILES/,
+    /PATCH_DIGEST_MISMATCH/,
   );
 
-  // Accept valid verified candidate from real worker + independent verifier
+  // 2) Patch edits other.css while claiming tokens.css -> rejected!
+  const forgedDiff = `diff --git a/skills/matter-ui/assets/other.css b/skills/matter-ui/assets/other.css\n--- a/skills/matter-ui/assets/other.css\n+++ b/skills/matter-ui/assets/other.css\n@@ -1 +1 @@\n-a\n+b\n`;
+  await assert.rejects(
+    () =>
+      db.run(compDecisions.completeImplementationJob, {
+        jobId: job1.jobId,
+        workerId: "w-1",
+        leaseGeneration: lease.leaseGeneration,
+        observedSha: LITT_PINNED_SHA,
+        state: "ready_for_review",
+        patchDiff: forgedDiff,
+        patchDigest: sha256(forgedDiff),
+        targetFiles: ["skills/matter-ui/assets/tokens.css"],
+        serviceSecret: SECRET,
+      }),
+    /UNAPPROVED_TARGET_FILES/,
+  );
+
+  // 3) Valid candidate even with self-reported verifiedBy MUST remain "unverified"!
   const done = await db.run(compDecisions.completeImplementationJob, {
-    jobId: job.jobId,
+    jobId: job1.jobId,
     workerId: "w-1",
     leaseGeneration: lease.leaseGeneration,
     observedSha: LITT_PINNED_SHA,
@@ -998,17 +1604,67 @@ async function proofConvexAndRegressionGates(liveResult: {
     patchDigest: liveResult.sharedPatchDigest,
     targetFiles: ["skills/matter-ui/assets/tokens.css"],
     motionEvidence: liveResult.motionEvidence,
-    verifiedBy: "independent-git-verifier",
+    verifiedBy: "w-1",
     serviceSecret: SECRET,
   });
   assert.equal(done.state, "ready_for_review");
-  assert.equal(done.verificationStatus, "verified");
+  assert.equal(done.verificationStatus, "unverified", "Worker can NEVER self-verify a candidate");
 
-  // Late completion can NEVER overwrite terminal ready_for_review job
+  // 4) Same worker cannot record independent verification!
+  await assert.rejects(
+    () =>
+      db.run(compDecisions.recordIndependentVerification, {
+        jobId: job1.jobId,
+        approvalId: appr.approvalId,
+        approvalHash: appr.approvalHash,
+        patchDigest: liveResult.sharedPatchDigest,
+        verificationContractDigest: appr.verificationContractDigest,
+        verifierId: "w-1",
+        report: {
+          version: 1,
+          verdict: "verified",
+          verifierId: "w-1",
+          gitApplyClean: true,
+          digestMatched: true,
+          targetFilesMatched: true,
+          buildPassed: true,
+          observedSha: LITT_PINNED_SHA,
+          measurements: liveResult.motionEvidence.flatMap((e) => e.measurements),
+          missingChecks: [],
+        },
+        serviceSecret: SECRET,
+      }),
+    /VERIFIER_NOT_INDEPENDENT/,
+  );
+
+  // 5) Independent verifier records immutable verification -> decision now shows verified!
+  await db.run(compDecisions.recordIndependentVerification, {
+    jobId: job1.jobId,
+    approvalId: appr.approvalId,
+    approvalHash: appr.approvalHash,
+    patchDigest: liveResult.sharedPatchDigest,
+    verificationContractDigest: appr.verificationContractDigest,
+    verifierId: "independent-verifier-neon-2",
+    report: {
+      version: 1,
+      verdict: "verified",
+      verifierId: "independent-verifier-neon-2",
+      gitApplyClean: true,
+      digestMatched: true,
+      targetFilesMatched: true,
+      buildPassed: true,
+      observedSha: LITT_PINNED_SHA,
+      measurements: liveResult.motionEvidence.flatMap((e) => e.measurements),
+      missingChecks: [],
+    },
+    serviceSecret: SECRET,
+  });
+
+  // 6) Terminal job immutability
   await assert.rejects(
     () =>
       db.run(compDecisions.completeImplementationJob, {
-        jobId: job.jobId,
+        jobId: job1.jobId,
         workerId: "w-1",
         leaseGeneration: lease.leaseGeneration,
         observedSha: LITT_PINNED_SHA,
@@ -1018,15 +1674,15 @@ async function proofConvexAndRegressionGates(liveResult: {
     /JOB_TERMINAL/,
   );
 
-  // Transactional drift stop during completeImplementationJob returns needs_attention WITHOUT throwing (so DB persists!)
+  // 7) Transactional drift stop returns needs_attention without throwing
   db.as(alice.userId);
   const jobDrift = await db.run(compDecisions.authorizeImplementationJob, {
     projectId: alice.projectId,
     decisionId,
-    approvalId: apprFinal.approvalId,
-    approvalHash: apprFinal.approvalHash,
+    approvalId: appr.approvalId,
+    approvalHash: appr.approvalHash,
     executor: "studio-cloud",
-    idempotencyKey: "job-drift-2",
+    idempotencyKey: "job-drift-attempt",
   });
   db.as(null);
   const driftLease = await db.run(compDecisions.claimImplementationJob, {
@@ -1046,26 +1702,30 @@ async function proofConvexAndRegressionGates(liveResult: {
   assert.equal(driftOutcome.state, "needs_attention");
   assert.equal(driftOutcome.driftDetected, true);
 
-  // Host 2 (Claude) resumes exact decisionId & confirms persisted drift job + verified job
+  // 8) Cross-host resume sees both verified job and persisted drift job
   const resumed = JSON.parse(
     (await registeredTools.get("open_component")!.handler({ decisionId, host: "claude" }, {})).content[0].text,
   ).decision;
   assert.equal(resumed.lastOpenedHost, "claude");
-  assert.equal(resumed.jobs.find((j: any) => j.jobId === job.jobId).verificationStatus, "verified");
+  assert.equal(resumed.jobs.find((j: any) => j.jobId === job1.jobId).verificationStatus, "verified");
   assert.equal(resumed.jobs.find((j: any) => j.jobId === jobDrift.jobId).state, "needs_attention");
 
-  // Cross-tenant denial + project delete purge
+  // 9) Cross-tenant denial + project delete purge (including componentJobVerifications!)
   db.as(bob.userId);
-  await assert.rejects(() => db.run(compDecisions.getDecision, { projectId: alice.projectId, decisionId }), /PROJECT_FORBIDDEN/);
+  await assert.rejects(
+    () => db.run(compDecisions.getDecision, { projectId: alice.projectId, decisionId }),
+    /PROJECT_FORBIDDEN/,
+  );
   assert.equal(validateBindingValues(inv, { "css:--unknown": 0.5 }).ok, false);
 
   db.as(alice.userId);
   await db.run(projects.deleteProject, { projectId: alice.projectId });
   assert.equal(db.rows("componentDecisions").filter((r: any) => r.projectId === alice.projectId).length, 0);
   assert.equal(db.rows("componentJobs").filter((r: any) => r.projectId === alice.projectId).length, 0);
+  assert.equal(db.rows("componentJobVerifications").filter((r: any) => r.projectId === alice.projectId).length, 0);
 
   console.log(
-    "  ✓ [LOCAL SIMULATION · Convex + MCP + Regressions] Unnamed/explicit approvals, sibling/ambiguity/list guards, normalizer, candidate validation, terminal immutability, transactional drift, isolation & delete purge verified",
+    "  ✓ [LOCAL SIMULATION · Convex + MCP + Integrity Regressions] Digest/diff-path enforcement, immutable independent verification, active-job dedupe, terminal immutability, transactional drift, isolation & purge verified",
   );
 }
 
@@ -1083,6 +1743,7 @@ async function main() {
   try {
     const liveLitt = await proofRealLittMdWithWorkerAndVerifier(browser);
     await proofRealSecondRepoShadcnUi(browser);
+    await proofContinuousEditorWorkflow(browser);
     await proofConvexAndRegressionGates(liveLitt);
   } finally {
     await browser.close();

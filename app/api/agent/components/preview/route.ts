@@ -21,7 +21,10 @@ export async function POST(req: NextRequest) {
     files?: RepoFileEntry[];
     modulePath?: string;
     exportName?: string;
+    packageRoot?: string;
     initialProps?: Record<string, BindingScalarValue>;
+    initialCssVars?: Record<string, string>;
+    initialReducedMotion?: boolean;
     context?: Record<string, string>;
     stylePaths?: string[];
     childrenText?: string;
@@ -49,7 +52,10 @@ export async function POST(req: NextRequest) {
     files: body.files,
     modulePath: body.modulePath,
     exportName: body.exportName,
+    packageRoot: body.packageRoot,
     initialProps: body.initialProps,
+    initialCssVars: body.initialCssVars,
+    initialReducedMotion: body.initialReducedMotion,
     context: body.context,
     stylePaths: body.stylePaths,
     childrenText: body.childrenText,

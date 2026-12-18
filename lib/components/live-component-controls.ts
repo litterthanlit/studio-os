@@ -255,7 +255,7 @@ export type ScopedPatchResult =
   | {
       ok: true;
       scope: EditScopeKind;
-      patchDigest: string;
+      changePreviewHash: string;
       changedFiles: Array<{ path: string; before: string; after: string; summary: string }>;
       unifiedDiff: string;
     }
@@ -543,7 +543,11 @@ function resolveUniqueCallSiteTag(
     };
   }
 
-  const matched = tags.filter((t) => t.rawTag.includes(callSiteMatcher));
+  const matched = tags.filter(
+    (t) =>
+      t.rawTag.includes(callSiteMatcher) ||
+      (t.elementSnippet ? t.elementSnippet.includes(callSiteMatcher) : false),
+  );
   if (matched.length === 0) {
     return {
       ok: false,
@@ -761,7 +765,7 @@ export function generateScopedPatch(input: {
   return {
     ok: true,
     scope: input.scope,
-    patchDigest: hashStableJson(changedFiles.map(({ path, after }) => ({ path, after }))),
+    changePreviewHash: hashStableJson(changedFiles.map(({ path, after }) => ({ path, after }))),
     changedFiles,
     unifiedDiff,
   };

@@ -156,6 +156,7 @@ export type JsxCallSite = {
   line: number;
   column: number;
   rawTag: string;
+  elementSnippet?: string;
   insideMap: boolean;
 };
 
@@ -228,8 +229,12 @@ export type ComponentApprovalManifest = {
   scope: EditScopeKind;
   context?: Record<string, string>;
   callSiteMatcher?: string;
+  /** Intended editable changes frozen for the cloud worker (excludes unchanged requires-code defaults). */
   values: Record<string, BindingScalarValue>;
   targetFiles: string[];
+  /** SHA-256 digest of the versioned verification contract frozen before approvalHash. */
+  verificationContractDigest?: string;
+  verificationContract?: unknown;
   motionContract?: {
     reducedMotionIntact: boolean;
     disabledIntact: boolean;

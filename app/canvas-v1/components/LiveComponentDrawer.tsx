@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { LiveComponentPanel } from "./LiveComponentPanel";
+import { computePreviewOverrides } from "@/lib/components/live-component-controls";
 import type {
   BindingInventory,
   BindingScalarValue,
@@ -24,6 +25,93 @@ type LiveComponentDrawerProps = {
   onClose: () => void;
 };
 
+type RepoFileApiEntry = {
+  path?: string;
+  content?: string;
+  truncated?: boolean;
+  error?: string;
+};
+
+type RepoFileApiResponse = {
+  projectId?: string;
+  fullName?: string;
+  rootPath?: string | null;
+  ref?: string;
+  files?: RepoFileApiEntry[];
+  /** Legacy compatibility aliases if ever supplied by older stubs. */
+  repo?: string;
+  content?: string;
+  error?: string;
+};
+
+function normalizeSlash(p: string): string {
+  return p.replace(/\\/g, "/").replace(/^\/+/, "");
+}
+
+function parseRepoFilesResponse(
+  fileJson: RepoFileApiResponse,
+  primaryPath: string,
+): {
+  ok: true;
+  repoKey: string;
+  ref: string;
+  filesMap: Record<string, string>;
+  filesList: Array<{ path: string; content: string }>;
+  warnings: string[];
+} | {
+  ok: false;
+  error: string;
+} {
+  const repoKey =
+    (typeof fileJson.fullName === "string" && fileJson.fullName.trim()) ||
+    (typeof fileJson.repo === "string" && fileJson.repo.trim()) ||
+    "linked/repo";
+  const ref =
+    (typeof fileJson.ref === "string" && fileJson.ref.trim()) || "HEAD";
+
+  const filesMap: Record<string, string> = {};
+  const warnings: string[] = [];
+  const normPrimary = normalizeSlash(primaryPath);
+
+  if (Array.isArray(fileJson.files) && fileJson.files.length > 0) {
+    let primaryError: string | null = null;
+    for (const entry of fileJson.files) {
+      const entryPath = typeof entry.path === "string" ? normalizeSlash(entry.path) : "";
+      if (!entryPath) continue;
+      if (typeof entry.error === "string" && entry.error.trim()) {
+        if (entryPath === normPrimary) {
+          primaryError = `${entryPath}: ${entry.error}`;
+        } else {
+          warnings.push(`${entryPath}: ${entry.error}`);
+        }
+        continue;
+      }
+      if (typeof entry.content === "string") {
+        filesMap[entryPath] = entry.content;
+      }
+    }
+    if (primaryError) {
+      return { ok: false, error: primaryError };
+    }
+    if (!(normPrimary in filesMap)) {
+      return {
+        ok: false,
+        error: `Repository file response did not include readable content for ${primaryPath}.`,
+      };
+    }
+  } else if (typeof fileJson.content === "string") {
+    filesMap[normPrimary] = fileJson.content;
+  } else {
+    return {
+      ok: false,
+      error: fileJson.error || `Could not read ${primaryPath} from repository.`,
+    };
+  }
+
+  const filesList = Object.entries(filesMap).map(([path, content]) => ({ path, content }));
+  return { ok: true, repoKey, ref, filesMap, filesList, warnings };
+}
+
 export function LiveComponentDrawer({
   projectId,
   decisionId,
@@ -34,7 +122,10 @@ export function LiveComponentDrawer({
   const [sourceFiles, setSourceFiles] = useState<Record<string, string>>({});
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [retryCounter, setRetryCounter] = useState(0);
+  const lastPreviewBuildKeyRef = useRef<string | null>(null);
 
   const decision = useQuery(
     api.componentDecisions.getDecision,
@@ -51,12 +142,26 @@ export function LiveComponentDrawer({
   const authorizeJobMutation = useMutation(api.componentDecisions.authorizeImplementationJob);
   const revokeJobMutation = useMutation(api.componentDecisions.revokeImplementationJob);
 
-  // When a user clicks "Edit live" on a component in the Components browser, fetch its real source
-  // via /api/agent/repo-file and open/create a verified component decision + isolated preview bundle.
+  // Reset loaded files/preview when switching to a different decision.
+  const prevDecisionIdRef = useRef<string | null>(decisionId);
+  useEffect(() => {
+    if (prevDecisionIdRef.current && decisionId && prevDecisionIdRef.current !== decisionId) {
+      setSourceFiles({});
+      setPreviewHtml(null);
+      setPreviewError(null);
+      setLoadError(null);
+      lastPreviewBuildKeyRef.current = null;
+    }
+    prevDecisionIdRef.current = decisionId;
+  }, [decisionId]);
+
+  // 1) Open flow: user clicked "Edit live" on a component in the Components browser.
   useEffect(() => {
     if (!selectedComponent || decisionId) return;
     let cancelled = false;
     (async () => {
+      setLoadError(null);
+      setPreviewError(null);
       setStatusNote(`Loading ${selectedComponent.name} from linked repository...`);
       try {
         const fileRes = await fetch("/api/agent/repo-file", {
@@ -67,14 +172,19 @@ export function LiveComponentDrawer({
             path: selectedComponent.filePath,
           }),
         });
+        const fileJson = (await fileRes.json().catch(() => ({}))) as RepoFileApiResponse;
         if (!fileRes.ok) {
-          throw new Error(`Could not read ${selectedComponent.filePath} (HTTP ${fileRes.status})`);
+          throw new Error(
+            fileJson.error || `Could not read ${selectedComponent.filePath} (HTTP ${fileRes.status})`,
+          );
         }
-        const fileJson = (await fileRes.json()) as { content?: string; ref?: string; repo?: string };
-        if (cancelled || !fileJson.content) return;
+        const parsed = parseRepoFilesResponse(fileJson, selectedComponent.filePath);
+        if (!parsed.ok) {
+          throw new Error(parsed.error);
+        }
+        if (cancelled) return;
 
-        const filesPayload = [{ path: selectedComponent.filePath, content: fileJson.content }];
-        setSourceFiles({ [selectedComponent.filePath]: fileJson.content });
+        setSourceFiles(parsed.filesMap);
 
         const openRes = await fetch("/api/agent/components", {
           method: "POST",
@@ -82,15 +192,15 @@ export function LiveComponentDrawer({
           body: JSON.stringify({
             action: "open",
             projectId,
-            repoKey: fileJson.repo || "linked/repo",
-            baseSha: fileJson.ref || "HEAD",
-            modulePath: selectedComponent.filePath,
+            repoKey: parsed.repoKey,
+            baseSha: parsed.ref,
+            modulePath: normalizeSlash(selectedComponent.filePath),
             exportName: selectedComponent.name,
-            repoFiles: filesPayload,
+            repoFiles: parsed.filesList,
             host: "web",
           }),
         });
-        const openJson = (await openRes.json()) as {
+        const openJson = (await openRes.json().catch(() => ({}))) as {
           ok?: boolean;
           decisionId?: string;
           error?: string;
@@ -104,7 +214,9 @@ export function LiveComponentDrawer({
         }
       } catch (err) {
         if (!cancelled) {
-          setPreviewError(err instanceof Error ? err.message : "Failed to load component");
+          const msg = err instanceof Error ? err.message : "Failed to load component";
+          setLoadError(msg);
+          setPreviewError(msg);
           setStatusNote(null);
         }
       }
@@ -112,13 +224,97 @@ export function LiveComponentDrawer({
     return () => {
       cancelled = true;
     };
-  }, [selectedComponent, decisionId, projectId, onDecisionChange]);
+  }, [selectedComponent, decisionId, projectId, onDecisionChange, retryCounter]);
 
-  // Build isolated live preview bundle whenever we have real source files + an active decision.
+  // 2) Fresh resume flow: decision loaded from Convex, fetch pinned source files at decision.baseSha.
+  const decisionModulePath = decision?.modulePath ? normalizeSlash(decision.modulePath) : null;
+  const hasPrimarySource = decisionModulePath ? Boolean(sourceFiles[decisionModulePath]) : false;
+
   useEffect(() => {
-    if (!decision) return;
+    if (!decision || !decisionModulePath || hasPrimarySource) return;
+    let cancelled = false;
+    (async () => {
+      setLoadError(null);
+      setStatusNote(`Restoring ${decision.exportName} at ${decision.baseSha.slice(0, 7)}...`);
+      try {
+        const inventory = decision.inventory as BindingInventory | undefined;
+        const candidatePaths = new Set<string>([decisionModulePath]);
+        if (inventory?.sourceTargets) {
+          for (const st of inventory.sourceTargets) {
+            if (st.filePath) candidatePaths.add(normalizeSlash(st.filePath));
+          }
+        }
+        if (inventory?.bindings) {
+          for (const b of inventory.bindings) {
+            if (b.sourceFile && candidatePaths.size < 8) {
+              candidatePaths.add(normalizeSlash(b.sourceFile));
+            }
+          }
+        }
+        const pathsToFetch = [...candidatePaths].slice(0, 8);
+        const fileRes = await fetch("/api/agent/repo-file", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId,
+            path: decisionModulePath,
+            paths: pathsToFetch,
+            ...(decision.baseSha && decision.baseSha !== "HEAD" ? { ref: decision.baseSha } : {}),
+          }),
+        });
+        const fileJson = (await fileRes.json().catch(() => ({}))) as RepoFileApiResponse;
+        if (!fileRes.ok) {
+          throw new Error(
+            fileJson.error ||
+              `Could not restore ${decisionModulePath} at ${decision.baseSha.slice(0, 7)} (HTTP ${fileRes.status})`,
+          );
+        }
+        const parsed = parseRepoFilesResponse(fileJson, decisionModulePath);
+        if (!parsed.ok) {
+          throw new Error(parsed.error);
+        }
+        if (!cancelled) {
+          setSourceFiles((prev) => ({ ...prev, ...parsed.filesMap }));
+          setStatusNote(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : "Failed to restore pinned component files";
+          setLoadError(msg);
+          setPreviewError(msg);
+          setStatusNote(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [decision, decisionModulePath, hasPrimarySource, projectId, retryCounter]);
+
+  const sourceFilesKey = useMemo(
+    () =>
+      Object.keys(sourceFiles)
+        .sort()
+        .map((k) => `${k}:${sourceFiles[k]!.length}`)
+        .join("|"),
+    [sourceFiles],
+  );
+
+  // 3) Build isolated live preview bundle once source files + decision are ready,
+  // embedding saved workingValues on frame 1 so initial paint matches saved state.
+  useEffect(() => {
+    if (!decision || !sourceFilesKey) return;
     const entries = Object.entries(sourceFiles).map(([path, content]) => ({ path, content }));
     if (entries.length === 0) return;
+
+    const buildKey = `${String(decision.decisionId)}::${decision.modulePath}::${decision.exportName}::${sourceFilesKey}::${retryCounter}`;
+    if (lastPreviewBuildKeyRef.current === buildKey) return;
+    lastPreviewBuildKeyRef.current = buildKey;
+
+    const inventory = decision.inventory as BindingInventory;
+    const savedValues = (decision.workingValues ?? {}) as Record<string, BindingScalarValue>;
+    const initialOverrides = computePreviewOverrides(inventory, savedValues);
+
     let cancelled = false;
     (async () => {
       try {
@@ -126,13 +322,23 @@ export function LiveComponentDrawer({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            projectId,
+            repoKey: decision.repoKey,
+            baseSha: decision.baseSha,
             files: entries,
             modulePath: decision.modulePath,
             exportName: decision.exportName,
-            context: (decision.inventory as BindingInventory)?.context ?? {},
+            packageRoot: decision.packageRoot,
+            context: inventory?.context ?? {},
+            initialProps: initialOverrides.props,
+            initialCssVars: initialOverrides.cssVars,
           }),
         });
-        const json = (await res.json()) as { ok?: boolean; html?: string; error?: string };
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          html?: string;
+          error?: string;
+        };
         if (!cancelled) {
           if (json.ok && json.html) {
             setPreviewHtml(json.html);
@@ -152,7 +358,7 @@ export function LiveComponentDrawer({
     return () => {
       cancelled = true;
     };
-  }, [decision, sourceFiles]);
+  }, [decision, projectId, sourceFiles, sourceFilesKey, retryCounter]);
 
   const handleRequestAiControls = useCallback(
     async (intent: string): Promise<SuggestedInspector | null> => {
@@ -170,7 +376,7 @@ export function LiveComponentDrawer({
       const json = (await res.json()) as { suggested?: SuggestedInspector };
       return json.suggested ?? null;
     },
-    [decision?.inventory],
+    [decision],
   );
 
   if (!decisionId && !selectedComponent) return null;
@@ -188,7 +394,7 @@ export function LiveComponentDrawer({
           sourceFiles={sourceFiles}
           adapterStatus={decision.adapterStatus as ComponentAdapterStatus}
           previewHtml={previewHtml}
-          previewError={previewError}
+          previewError={previewError || loadError}
           initialIntent={decision.lastIntent ?? ""}
           initialSuggested={(decision.lastSuggested as SuggestedInspector | null) ?? null}
           initialScope={decision.workingScope as EditScopeKind}
@@ -199,6 +405,7 @@ export function LiveComponentDrawer({
           approvalId={decision.currentApprovalId}
           approvalHash={decision.currentApprovalHash}
           jobState={latestJob?.state}
+          patchDigest={latestJob?.patchDigest}
           verificationStatus={
             (latestJob?.verificationStatus as ComponentVerificationStatus | undefined) ?? "unverified"
           }
@@ -207,6 +414,12 @@ export function LiveComponentDrawer({
               ? `${window.location.origin}/projects/${projectId}?decision=${decision.decisionId}`
               : undefined
           }
+          onRetryLoad={() => {
+            lastPreviewBuildKeyRef.current = null;
+            setLoadError(null);
+            setPreviewError(null);
+            setRetryCounter((n) => n + 1);
+          }}
           onRequestAiControls={handleRequestAiControls}
           onSaveExperiment={async (payload) => {
             await saveExperimentMutation({
@@ -220,7 +433,7 @@ export function LiveComponentDrawer({
                 ? { alternativeId: "B", alternativeLabel: payload.alternativeLabel }
                 : {}),
               ...(payload.annotation ? { annotation: { text: payload.annotation } } : {}),
-              requestId: `web-${Date.now()}`,
+              requestId: `web-${decision.revision}-${Date.now()}`,
               host: "web",
             });
           }}
@@ -242,7 +455,7 @@ export function LiveComponentDrawer({
               approvalId: decision.currentApprovalId,
               approvalHash: decision.currentApprovalHash,
               executor,
-              idempotencyKey: `web-job-${decision.currentApprovalHash.slice(0, 12)}-${Date.now()}`,
+              idempotencyKey: `web-job-${decision.currentApprovalHash.slice(0, 16)}`,
             });
           }}
           onRevokeCloudJob={async () => {
@@ -269,9 +482,22 @@ export function LiveComponentDrawer({
               Close
             </button>
           </div>
-          <p className="text-neutral-500">
-            {previewError || statusNote || "Loading decision state from Convex..."}
+          <p className={loadError ? "text-red-700" : "text-neutral-500"}>
+            {loadError || previewError || statusNote || "Loading decision state from Convex..."}
           </p>
+          {loadError ? (
+            <button
+              type="button"
+              onClick={() => {
+                setLoadError(null);
+                setPreviewError(null);
+                setRetryCounter((n) => n + 1);
+              }}
+              className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-800 hover:bg-neutral-50"
+            >
+              Retry loading component
+            </button>
+          ) : null}
         </div>
       )}
     </aside>

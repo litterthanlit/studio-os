@@ -971,4 +971,23 @@ export default defineSchema({
     .index("by_decision", ["decisionId"])
     .index("by_project_idempotency", ["projectId", "idempotencyKey"])
     .index("by_owner", ["ownerId"]),
+
+  // Separate, immutable independent verification records bound to an exact
+  // jobId, approvalId, approvalHash, patchDigest, and verificationContractDigest.
+  componentJobVerifications: defineTable({
+    projectId: v.id("projects"),
+    decisionId: v.id("componentDecisions"),
+    jobId: v.id("componentJobs"),
+    approvalId: v.string(),
+    approvalHash: v.string(),
+    verificationContractDigest: v.string(),
+    patchDigest: v.string(),
+    verifierId: v.string(),
+    verdict: v.union(v.literal("verified"), v.literal("unverified"), v.literal("failed")),
+    report: v.any(),
+    createdAt: timestamp,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_job", ["jobId"])
+    .index("by_decision", ["decisionId"]),
 });

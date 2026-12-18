@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { generateScopedPatch } from "./live-component-controls";
+import { extractIntendedEditableChanges } from "./verification-contract";
 import type {
   BindingInventory,
   ComponentApprovalManifest,
@@ -160,9 +161,31 @@ export function executeApprovedComponentJob(
       content,
     }));
 
+    // Filter out unchanged defaults / unchanged requires-code entries defensively so the
+    // patcher receives ONLY intended editable changes (still rejecting changed requires-code!).
+    const extracted = extractIntendedEditableChanges(
+      input.inventory,
+      input.approvalManifest.values,
+    );
+    if (!extracted.ok) {
+      cleanup();
+      return {
+        ok: false,
+        state: "needs_attention",
+        observedSha,
+        driftDetected: false,
+        error: `${extracted.code}: ${extracted.error}`,
+      };
+    }
+
+    const patchValues =
+      Object.keys(extracted.changes).length > 0
+        ? extracted.changes
+        : input.approvalManifest.values;
+
     const patch = generateScopedPatch({
       inventory: input.inventory,
-      values: input.approvalManifest.values,
+      values: patchValues,
       scope: input.approvalManifest.scope,
       files,
       ...(input.approvalManifest.callSiteMatcher

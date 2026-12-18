@@ -108,6 +108,15 @@ export function findJsxOpeningTags(
     const column = start - lineStartIdx + 1;
     const lookback = source.slice(Math.max(0, start - 320), start);
     const insideMap = /\.map\s*\(\s*(?:\([^)]*\)|[a-zA-Z0-9_$]+)\s*=>/.test(lookback);
+    const rawTag = source.slice(start, end);
+    let elementSnippet = rawTag;
+    if (!rawTag.endsWith("/>")) {
+      const closeTag = `</${componentName}>`;
+      const closeIdx = source.indexOf(closeTag, end);
+      if (closeIdx !== -1 && closeIdx - start <= 240) {
+        elementSnippet = source.slice(start, closeIdx + closeTag.length);
+      }
+    }
 
     results.push({
       filePath: normalizeSlash(filePath),
@@ -116,7 +125,8 @@ export function findJsxOpeningTags(
       end,
       line,
       column,
-      rawTag: source.slice(start, end),
+      rawTag,
+      elementSnippet,
       insideMap,
     });
     startRe.lastIndex = end;
@@ -562,14 +572,23 @@ export function discoverComponentCatalog(input: {
   }
 
   const storybookExamples = parseStorybookExamples(input.files, components);
-  const componentsWithStory = new Set(storybookExamples.map((ex) => ex.componentId));
+  const trackedUsageExamples = discoverTrackedUsageExamples(
+    input.files,
+    components,
+    contextDimensions,
+    styleImports,
+  );
+  const componentsWithExplicitExample = new Set([
+    ...storybookExamples.map((ex) => ex.componentId),
+    ...trackedUsageExamples.map((ex) => ex.componentId),
+  ]);
   const generatedExamples: ExampleRecord[] = [];
   const defaultContext: Record<string, string> = {};
   for (const dim of contextDimensions) {
     if (dim.options[0]) defaultContext[dim.key] = dim.options[0];
   }
   for (const comp of components) {
-    if (componentsWithStory.has(comp.id)) continue;
+    if (componentsWithExplicitExample.has(comp.id)) continue;
     generatedExamples.push({
       id: `generated:${comp.id}`,
       componentId: comp.id,
@@ -589,9 +608,132 @@ export function discoverComponentCatalog(input: {
     stack: stackInfo.stack,
     unsupportedLimits: stackInfo.unsupportedLimits,
     components,
-    examples: [...storybookExamples, ...generatedExamples],
+    examples: [...storybookExamples, ...trackedUsageExamples, ...generatedExamples],
     contextDimensions,
   };
+}
+
+/**
+ * Discovers real tracked example/demo/usage files that import and render a discovered component.
+ * Purely structural (imports + JSX tags); never hardcodes repo names, worlds, or component names.
+ */
+function discoverTrackedUsageExamples(
+  files: readonly RepoFileEntry[],
+  components: readonly ComponentRecord[],
+  contextDimensions: readonly ContextDimension[],
+  styleImports: readonly string[],
+): ExampleRecord[] {
+  const defaultContext: Record<string, string> = {};
+  for (const dim of contextDimensions) {
+    if (dim.options[0]) defaultContext[dim.key] = dim.options[0];
+  }
+
+  const byExportName = new Map<string, ComponentRecord[]>();
+  for (const comp of components) {
+    const list = byExportName.get(comp.exportName) ?? [];
+    list.push(comp);
+    byExportName.set(comp.exportName, list);
+  }
+
+  const results: Array<{ priority: number; example: ExampleRecord }> = [];
+  const seen = new Set<string>();
+
+  for (const file of files) {
+    const filePath = normalizeSlash(file.path);
+    if (!/\.(?:tsx|jsx)$/.test(filePath)) continue;
+    if (/\.stories\.|\.test\.|\.spec\./.test(filePath)) continue;
+
+    // Parse ES imports: `import { A, B as C } from "..."` and `import A from "..."`
+    const importRe = /import\s+(?:type\s+)?([\s\S]*?)\s+from\s+["']([^"']+)["']/g;
+    let im: RegExpExecArray | null;
+    while ((im = importRe.exec(file.content)) !== null) {
+      const clause = im[1]!;
+      const spec = im[2]!;
+      const importedSymbols: Array<{ imported: string; local: string }> = [];
+
+      const namedMatch = /\{([\s\S]*?)\}/.exec(clause);
+      if (namedMatch) {
+        for (const raw of namedMatch[1]!.split(",")) {
+          const part = raw.trim().replace(/^type\s+/, "");
+          if (!part) continue;
+          const asMatch = /^([A-Z][A-Za-z0-9_]*)(?:\s+as\s+([A-Z][A-Za-z0-9_]*))?$/.exec(part);
+          if (asMatch) {
+            importedSymbols.push({ imported: asMatch[1]!, local: asMatch[2] || asMatch[1]! });
+          }
+        }
+      }
+      const defaultMatch = /^([A-Z][A-Za-z0-9_]*)\b/.exec(clause.trim());
+      if (defaultMatch) {
+        importedSymbols.push({ imported: defaultMatch[1]!, local: defaultMatch[1]! });
+      }
+
+      const specStem = spec
+        .replace(/^[@~][^/]*\//, "")
+        .replace(/^\.+\//, "")
+        .replace(/\.(?:tsx|jsx|ts|js)$/, "")
+        .toLowerCase();
+      const specBase = specStem.split("/").pop() ?? "";
+
+      for (const sym of importedSymbols) {
+        const candidates = byExportName.get(sym.imported);
+        if (!candidates || candidates.length === 0) continue;
+
+        // Match candidate whose modulePath aligns with the import specifier
+        const matched = candidates.find((c) => {
+          if (c.modulePath === filePath) return false;
+          const modStem = c.modulePath.replace(/\.(?:tsx|jsx|ts|js)$/, "").toLowerCase();
+          const modBase = modStem.split("/").pop() ?? "";
+          return (
+            (specStem.length > 0 && modStem.endsWith(specStem)) ||
+            (specBase.length > 0 && (modBase === specBase || modStem.endsWith(`/${specBase}/index`)))
+          );
+        });
+        if (!matched) continue;
+
+        // Confirm the file actually renders `<LocalName ...>`
+        const tagRe = new RegExp(`<${sym.local}(?=[\\s/>])([^>]*?)(/?)>`);
+        const tagMatch = tagRe.exec(file.content);
+        if (!tagMatch) continue;
+
+        const key = `${matched.id}::${filePath}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        // Extract literal props from the first rendered JSX opening tag
+        const props: Record<string, BindingScalarValue> = {};
+        const attrs = tagMatch[1] ?? "";
+        const propRe = /\b([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{(true|false|-?\d+(?:\.\d+)?)\})/g;
+        let pm: RegExpExecArray | null;
+        while ((pm = propRe.exec(attrs)) !== null) {
+          const propName = pm[1]!;
+          if (propName === "className" || propName === "style" || propName === "key") continue;
+          if (pm[2] !== undefined) props[propName] = pm[2];
+          else if (pm[3] !== undefined) props[propName] = pm[3];
+          else if (pm[4] === "true" || pm[4] === "false") props[propName] = pm[4] === "true";
+          else if (pm[4] !== undefined) props[propName] = Number(pm[4]);
+        }
+
+        const baseName = filePath.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "example";
+        const isDedicatedExample = /(?:example|demo|gallery|registry|showcase|preview)/i.test(filePath);
+        results.push({
+          priority: isDedicatedExample ? 0 : 1,
+          example: {
+            id: `gallery:${filePath}#${matched.exportName}`,
+            componentId: matched.id,
+            title: `${toTitleCase(baseName)} (${matched.exportName})`,
+            source: "gallery",
+            filePath,
+            props,
+            context: { ...defaultContext },
+            styleImports: [...styleImports],
+          },
+        });
+      }
+    }
+  }
+
+  results.sort((a, b) => a.priority - b.priority || a.example.filePath.localeCompare(b.example.filePath));
+  return results.map((r) => r.example);
 }
 
 function classifyCssVar(

@@ -1,10 +1,11 @@
 // lib/components/live-component-preview.ts
 // Isolated server-side live component preview bundler.
 // Compiles ANY real React repository component (buttons, badges, segmented controls, cards, etc.)
-// with its actual CSS stylesheets via Tailwind v4 (@tailwindcss/postcss) + esbuild into a
-// self-contained preview document supporting instant live CSS-var, prop, and reduced-motion updates.
+// with its actual package dependencies, tsconfig path aliases, and CSS stylesheets via
+// Tailwind v4 (@tailwindcss/postcss) + esbuild into a self-contained preview document supporting
+// initial saved state on frame 1, honest mount error reporting, and live postMessage updates.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import esbuild from "esbuild";
@@ -19,7 +20,15 @@ export type LiveComponentPreviewRequest = {
   files: readonly RepoFileEntry[];
   modulePath: string;
   exportName: string;
+  /** Optional pinned local checkout root for real transitive imports, tsconfig paths, and CSS. */
+  repoDir?: string;
+  /** Optional package root relative to repoDir (e.g. "gallery" or "apps/v4"). */
+  packageRoot?: string;
+  /** Optional real node_modules directories (e.g. installed package deps) searched before fallback. */
+  nodeModulesDirs?: readonly string[];
   initialProps?: Record<string, BindingScalarValue>;
+  initialCssVars?: Record<string, string>;
+  initialReducedMotion?: boolean;
   context?: Record<string, string>;
   stylePaths?: string[];
   childrenText?: string;
@@ -46,9 +55,386 @@ function normalizeRel(p: string): string {
   return clean;
 }
 
+/** Strips JSONC comments (respecting string literals) and trailing commas for tsconfig.json parsing. */
+function parseJsonc(raw: string): Record<string, unknown> | null {
+  let out = "";
+  let inString = false;
+  let escape = false;
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i]!;
+    const next = raw[i + 1];
+    if (inString) {
+      out += ch;
+      if (escape) {
+        escape = false;
+      } else if (ch === "\\") {
+        escape = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < raw.length && raw[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) i += 1;
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  const withoutTrailingCommas = out.replace(/,\s*([}\]])/g, "$1");
+  try {
+    const parsed = JSON.parse(withoutTrailingCommas);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+type TsconfigAlias = {
+  prefix: string;
+  suffix: string;
+  targets: string[];
+  baseDirRel: string;
+};
+
+function loadTsconfigAliases(
+  files: readonly RepoFileEntry[],
+  repoDir?: string,
+  packageRoot?: string,
+): TsconfigAlias[] {
+  const normPkg = packageRoot && packageRoot !== "." ? normalizeRel(packageRoot) : "";
+  const candidateRelPaths = [
+    ...(normPkg ? [`${normPkg}/tsconfig.json`] : []),
+    "tsconfig.json",
+  ];
+
+  let rawText: string | null = null;
+  let configDirRel = normPkg;
+
+  for (const cand of candidateRelPaths) {
+    const inFiles = files.find((f) => normalizeRel(f.path) === cand);
+    if (inFiles) {
+      rawText = inFiles.content;
+      configDirRel = path.posix.dirname(cand) === "." ? "" : path.posix.dirname(cand);
+      break;
+    }
+    if (repoDir) {
+      const abs = path.join(repoDir, cand);
+      if (existsSync(abs)) {
+        rawText = readFileSync(abs, "utf8");
+        configDirRel = path.posix.dirname(cand) === "." ? "" : path.posix.dirname(cand);
+        break;
+      }
+    }
+  }
+  if (!rawText) return [];
+
+  const parsed = parseJsonc(rawText);
+  const compilerOptions =
+    parsed && typeof parsed.compilerOptions === "object" && parsed.compilerOptions !== null
+      ? (parsed.compilerOptions as Record<string, unknown>)
+      : null;
+  if (!compilerOptions) return [];
+
+  const baseUrl = typeof compilerOptions.baseUrl === "string" ? compilerOptions.baseUrl : ".";
+  const baseDirRel = path.posix
+    .normalize(path.posix.join(configDirRel || ".", baseUrl))
+    .replace(/^\.\/?/, "");
+  const pathsObj =
+    compilerOptions.paths && typeof compilerOptions.paths === "object"
+      ? (compilerOptions.paths as Record<string, unknown>)
+      : {};
+
+  const aliases: TsconfigAlias[] = [];
+  for (const [pattern, rawTargets] of Object.entries(pathsObj)) {
+    if (!Array.isArray(rawTargets)) continue;
+    const targets = rawTargets
+      .filter((t): t is string => typeof t === "string")
+      // Skip type-only @types overrides (e.g. "react": ["./node_modules/@types/react"])
+      .filter((t) => !t.includes("node_modules/@types"));
+    if (targets.length === 0) continue;
+
+    const starIdx = pattern.indexOf("*");
+    if (starIdx >= 0) {
+      aliases.push({
+        prefix: pattern.slice(0, starIdx),
+        suffix: pattern.slice(starIdx + 1),
+        targets,
+        baseDirRel,
+      });
+    } else {
+      aliases.push({
+        prefix: pattern,
+        suffix: "",
+        targets,
+        baseDirRel,
+      });
+    }
+  }
+  // Longer prefixes first so specific aliases match before broad `@/*`.
+  aliases.sort((a, b) => b.prefix.length - a.prefix.length);
+  return aliases;
+}
+
+/**
+ * Statically inspects `vite.config.{ts,js,mjs}` for `define: { ... }` compile-time constants
+ * (never executes repo config code) so Vite projects mount cleanly without ReferenceError.
+ */
+function loadViteDefines(
+  files: readonly RepoFileEntry[],
+  repoDir?: string,
+  packageRoot?: string,
+): Record<string, string> {
+  const normPkg = packageRoot && packageRoot !== "." ? normalizeRel(packageRoot) : "";
+  const candidates = [
+    ...(normPkg
+      ? [`${normPkg}/vite.config.ts`, `${normPkg}/vite.config.mts`, `${normPkg}/vite.config.js`, `${normPkg}/vite.config.mjs`]
+      : []),
+    "vite.config.ts",
+    "vite.config.mts",
+    "vite.config.js",
+    "vite.config.mjs",
+  ];
+  let cfgText: string | null = null;
+  for (const cand of candidates) {
+    const fromFiles = files.find((f) => normalizeRel(f.path) === cand);
+    if (fromFiles) {
+      cfgText = fromFiles.content;
+      break;
+    }
+    if (repoDir) {
+      const abs = path.join(repoDir, cand);
+      if (existsSync(abs)) {
+        cfgText = readFileSync(abs, "utf8");
+        break;
+      }
+    }
+  }
+  if (!cfgText) return {};
+
+  // Read package.json version as a sensible static fallback for *_VERSION* constants.
+  let pkgVersion = "0.0.0";
+  const pkgPaths = [...(normPkg ? [`${normPkg}/package.json`] : []), "package.json"];
+  for (const pp of pkgPaths) {
+    const fromFiles = files.find((f) => normalizeRel(f.path) === pp);
+    let raw = fromFiles ? fromFiles.content : null;
+    if (raw === null && repoDir && existsSync(path.join(repoDir, pp))) {
+      raw = readFileSync(path.join(repoDir, pp), "utf8");
+    }
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { version?: unknown };
+        if (typeof parsed.version === "string" && parsed.version.trim()) {
+          pkgVersion = parsed.version.trim();
+          break;
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const defineMatch = /\bdefine\s*:\s*\{([\s\S]*?)\}/m.exec(cfgText);
+  if (!defineMatch) return {};
+  const defines: Record<string, string> = {};
+  const entryRe = /^\s*([A-Za-z_$][A-Za-z0-9_$.]*|"[^"]+"|'[^']+')\s*:\s*([^,\n}]+)/gm;
+  let m: RegExpExecArray | null;
+  while ((m = entryRe.exec(defineMatch[1]!)) !== null) {
+    const key = m[1]!.replace(/^['"]|['"]$/g, "");
+    const rawVal = m[2]!.trim();
+    if (!key || key === "process.env.NODE_ENV") continue;
+    if (/^["'].*["']$/.test(rawVal) || /^(?:true|false|-?\d+(?:\.\d+)?)$/.test(rawVal)) {
+      defines[key] = rawVal;
+    } else if (/VERSION/i.test(key)) {
+      defines[key] = JSON.stringify(pkgVersion);
+    } else {
+      defines[key] = JSON.stringify("preview");
+    }
+  }
+  return defines;
+}
+
+const RESOLVE_EXTS = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".json"];
+
+function resolveFileCandidate(absCandidate: string): string | null {
+  try {
+    if (existsSync(/*turbopackIgnore: true*/ absCandidate) && statSync(/*turbopackIgnore: true*/ absCandidate).isFile()) {
+      return absCandidate;
+    }
+  } catch {
+    // ignore
+  }
+  for (const ext of RESOLVE_EXTS) {
+    const withExt = `${absCandidate}${ext}`;
+    if (existsSync(/*turbopackIgnore: true*/ withExt)) return withExt;
+  }
+  for (const ext of RESOLVE_EXTS) {
+    const idxFile = path.join(absCandidate, `index${ext}`);
+    if (existsSync(/*turbopackIgnore: true*/ idxFile)) return idxFile;
+  }
+  return null;
+}
+
+function createPreviewResolverPlugin(opts: {
+  workDir: string;
+  repoDir?: string;
+  aliases: readonly TsconfigAlias[];
+}): esbuild.Plugin {
+  const { workDir, repoDir, aliases } = opts;
+
+  const tryRoots = (relPath: string): string | null => {
+    const clean = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+    const inWork = resolveFileCandidate(path.join(workDir, clean));
+    if (inWork) return inWork;
+    if (repoDir) {
+      const inRepo = resolveFileCandidate(path.join(repoDir, clean));
+      if (inRepo) return inRepo;
+    }
+    return null;
+  };
+
+  return {
+    name: "studio-preview-resolver",
+    setup(build) {
+      // 0. Ignore CSS imports inside JS/TS components BEFORE relative resolution
+      // (CSS is compiled separately via PostCSS/Tailwind).
+      build.onResolve({ filter: /\.css(?:\?.*)?$/ }, (args) => ({
+        path: args.path,
+        namespace: "studio-ignored-css",
+      }));
+      build.onLoad({ filter: /.*/, namespace: "studio-ignored-css" }, () => ({
+        contents: "",
+        loader: "js",
+      }));
+
+      // 1. Resolve tsconfig path aliases (e.g. `@/*`, `@/app/(create)/*`) against workDir then repoDir.
+      if (aliases.length > 0) {
+        build.onResolve({ filter: /^[^.]/ }, (args) => {
+          for (const alias of aliases) {
+            const hasWildcard = alias.targets.some((t) => t.includes("*"));
+            if (hasWildcard) {
+              if (!args.path.startsWith(alias.prefix) || !args.path.endsWith(alias.suffix)) continue;
+              const mid = args.path.slice(
+                alias.prefix.length,
+                alias.suffix.length > 0 ? args.path.length - alias.suffix.length : undefined,
+              );
+              for (const target of alias.targets) {
+                const replaced = target.replace("*", mid);
+                const rel = path.posix
+                  .normalize(path.posix.join(alias.baseDirRel || ".", replaced))
+                  .replace(/^\.\/?/, "");
+                const found = tryRoots(rel);
+                if (found) return { path: found };
+              }
+            } else if (args.path === alias.prefix) {
+              for (const target of alias.targets) {
+                const rel = path.posix
+                  .normalize(path.posix.join(alias.baseDirRel || ".", target))
+                  .replace(/^\.\/?/, "");
+                const found = tryRoots(rel);
+                if (found) return { path: found };
+              }
+            }
+          }
+          return null;
+        });
+      }
+
+      // 2. Resolve relative imports across workDir -> repoDir so partial file overrides still reach real checkout files.
+      build.onResolve({ filter: /^\./ }, (args) => {
+        if (!args.resolveDir) return null;
+        const localHit = resolveFileCandidate(path.resolve(args.resolveDir, args.path));
+        if (localHit) return { path: localHit };
+
+        if (repoDir) {
+          // Map workDir relative location back into repoDir
+          const relFromWork = path.relative(workDir, args.resolveDir);
+          if (!relFromWork.startsWith("..") && !path.isAbsolute(relFromWork)) {
+            const repoResolveDir = path.join(repoDir, relFromWork);
+            const repoHit = resolveFileCandidate(path.resolve(repoResolveDir, args.path));
+            if (repoHit) return { path: repoHit };
+          }
+        }
+        return null;
+      });
+
+      // 3. Ignore CSS imports inside JS/TS components (CSS is compiled separately via PostCSS/Tailwind).
+      build.onResolve({ filter: /\.css$/ }, (args) => ({
+        path: args.path,
+        namespace: "studio-ignored-css",
+      }));
+      build.onLoad({ filter: /.*/, namespace: "studio-ignored-css" }, () => ({
+        contents: "",
+        loader: "js",
+      }));
+    },
+  };
+}
+
+function inlineRelativeCssImports(
+  cssContent: string,
+  cssRelPath: string,
+  files: readonly RepoFileEntry[],
+  repoDir: string | undefined,
+  visited: Set<string>,
+): string {
+  const normSelf = normalizeRel(cssRelPath);
+  if (visited.has(normSelf)) return "";
+  visited.add(normSelf);
+  const baseDir = path.posix.dirname(normSelf) === "." ? "" : path.posix.dirname(normSelf);
+
+  const sanitized = cssContent
+    .replace(/@import\s+["']tailwindcss["']\s*;/g, "/* tailwindcss provided by preview host */")
+    .replace(/@import\s+["']tw-animate-css["']\s*;/g, "/* tw-animate-css omitted */")
+    .replace(/@import\s+["']shadcn\/tailwind\.css["']\s*;/g, "/* shadcn/tailwind.css omitted */")
+    .replace(/@plugin\s+["'][^"']+["']\s*;/g, "/* external plugin omitted */");
+
+  return sanitized.replace(
+    /@import\s+(?:url\(\s*)?["'](\.[^"']+)["']\s*\)?\s*;/g,
+    (_full, relTarget: string) => {
+      const joined = path.posix
+        .normalize(path.posix.join(baseDir || ".", relTarget))
+        .replace(/^\.\/?/, "");
+      if (joined.startsWith("..")) return `/* skipped out-of-tree css import ${relTarget} */`;
+      const fromFiles = files.find((f) => normalizeRel(f.path) === joined);
+      let nestedContent: string | null = fromFiles ? fromFiles.content : null;
+      if (nestedContent === null && repoDir) {
+        const abs = path.join(repoDir, joined);
+        if (existsSync(abs)) {
+          nestedContent = readFileSync(abs, "utf8");
+        }
+      }
+      if (nestedContent === null) {
+        return `/* unresolved relative css import ${relTarget} */`;
+      }
+      return `/* inlined ${joined} */\n${inlineRelativeCssImports(nestedContent, joined, files, repoDir, visited)}`;
+    },
+  );
+}
+
 /**
  * Builds an isolated, self-contained HTML document mounting the ACTUAL React component
- * (`exportName` from `modulePath`) with its real CSS and Tailwind v4 rules.
+ * (`exportName` from `modulePath`) with its real package dependencies, tsconfig path aliases,
+ * CSS tokens, and Tailwind v4 rules.
+ *
+ * Frame 1 applies `initialProps`, `initialCssVars`, and `initialReducedMotion` before posting
+ * `STUDIO_LIVE_PREVIEW_READY`. If the component throws during render/mount, posts
+ * `STUDIO_LIVE_PREVIEW_ERROR` and does NOT falsely claim ready.
  *
  * Supports live `postMessage` updates from the parent Studio inspector:
  * `{ type: "STUDIO_LIVE_PREVIEW_UPDATE", cssVars, props, reducedMotion }`
@@ -60,6 +446,7 @@ export async function buildLiveComponentPreviewDocument(
   const repoRoot = process.cwd();
   try {
     const normModule = normalizeRel(req.modulePath);
+    const normPkg = req.packageRoot && req.packageRoot !== "." ? normalizeRel(req.packageRoot) : "";
     const writtenCssPaths: string[] = [];
 
     for (const file of req.files) {
@@ -72,46 +459,199 @@ export async function buildLiveComponentPreviewDocument(
       }
     }
 
-    const cssToInclude =
+    // Collect CSS files from req.files or req.repoDir (when stylePaths specify pinned checkout CSS).
+    const requestedCssPaths =
       req.stylePaths && req.stylePaths.length > 0
-        ? req.stylePaths.map(normalizeRel).filter((p) => writtenCssPaths.includes(p))
+        ? req.stylePaths.map(normalizeRel)
         : writtenCssPaths;
 
-    const rawCssChunks = cssToInclude.map((p) => {
-      const found = req.files.find((f) => normalizeRel(f.path) === p);
-      return found ? `/* ${p} */\n${found.content}` : "";
-    });
+    const rawCssChunks: string[] = [];
+    const visitedCss = new Set<string>();
+    for (const cssPath of requestedCssPaths) {
+      const fromFiles = req.files.find((f) => normalizeRel(f.path) === cssPath);
+      let cssContent: string | null = fromFiles ? fromFiles.content : null;
+      if (cssContent === null && req.repoDir) {
+        const abs = path.join(req.repoDir, cssPath);
+        if (existsSync(abs)) {
+          cssContent = readFileSync(abs, "utf8");
+        }
+      }
+      if (cssContent !== null) {
+        const inlined = inlineRelativeCssImports(
+          cssContent,
+          cssPath,
+          req.files,
+          req.repoDir,
+          visitedCss,
+        );
+        rawCssChunks.push(`/* ${cssPath} */\n${inlined}`);
+      }
+    }
 
     const contextAttrs = Object.entries(req.context ?? {})
       .map(([k, v]) => `data-${k.replace(/[^a-zA-Z0-9_-]/g, "")}=${JSON.stringify(v)}`)
       .join(" ");
 
+    const initialCssVars = req.initialCssVars ?? {};
+    const initialCssVarRules = Object.entries(initialCssVars)
+      .filter(([k]) => k.startsWith("--"))
+      .map(([k, v]) => `  ${k}: ${v};`)
+      .join("\n");
+
     const mountEntryPath = path.join(workDir, "__studio_preview_entry.tsx");
     const relImport = `./${normModule.replace(/\.(?:tsx|ts|jsx|js)$/, "")}`;
 
     const mountSource = `
-import React, { useEffect, useState } from "react";
+import React, { Component, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as TargetMod from ${JSON.stringify(relImport)};
 
-const TargetComponent = (TargetMod as Record<string, any>)[${JSON.stringify(req.exportName)}] || (TargetMod as any).default;
-const INITIAL_PROPS = ${JSON.stringify(req.initialProps ?? {})};
+const MODULE_PATH = ${JSON.stringify(normModule)};
+const EXPORT_NAME = ${JSON.stringify(req.exportName)};
+const DEFAULT_KEY = "default";
+const modRecord = TargetMod as Record<string, unknown>;
+const TargetComponent = (modRecord[EXPORT_NAME] ?? modRecord[DEFAULT_KEY]) as
+  | React.ComponentType<Record<string, unknown>>
+  | undefined;
+
+const INITIAL_PROPS: Record<string, unknown> = ${JSON.stringify(req.initialProps ?? {})};
+const INITIAL_CSS_VARS: Record<string, string> = ${JSON.stringify(initialCssVars)};
+const INITIAL_REDUCED_MOTION = ${JSON.stringify(Boolean(req.initialReducedMotion))};
+const HAS_DEFAULT_CHILDREN = ${JSON.stringify(req.childrenText !== undefined ? req.childrenText !== "" : true)};
 const DEFAULT_CHILDREN = ${JSON.stringify(req.childrenText ?? req.exportName)};
 
+function applyCssVars(vars: Record<string, string>) {
+  for (const [k, v] of Object.entries(vars)) {
+    if (typeof k === "string" && k.startsWith("--") && typeof v === "string") {
+      document.documentElement.style.setProperty(k, v);
+    }
+  }
+}
+
+// Apply initial CSS vars and reduced-motion flag synchronously before first paint.
+applyCssVars(INITIAL_CSS_VARS);
+if (INITIAL_REDUCED_MOTION) {
+  document.documentElement.dataset.studioReducedMotion = "true";
+}
+
+function reportPreviewError(message: string) {
+  window.parent?.postMessage(
+    {
+      type: "STUDIO_LIVE_PREVIEW_ERROR",
+      exportName: EXPORT_NAME,
+      modulePath: MODULE_PATH,
+      error: message,
+    },
+    "*",
+  );
+}
+
+window.addEventListener("error", (event) => {
+  reportPreviewError(event.message || String(event.error || "Preview runtime error"));
+});
+
+window.addEventListener("unhandledrejection", (event) => {
+  reportPreviewError(String(event.reason || "Unhandled preview rejection"));
+});
+
+type BoundaryProps = {
+  children: React.ReactNode;
+  onError: (message: string) => void;
+};
+
+type BoundaryState = {
+  errorMessage: string | null;
+};
+
+class PreviewErrorBoundary extends Component<BoundaryProps, BoundaryState> {
+  constructor(props: BoundaryProps) {
+    super(props);
+    this.state = { errorMessage: null };
+  }
+
+  static getDerivedStateFromError(error: unknown): BoundaryState {
+    const message = error instanceof Error ? error.message : String(error || "Render error");
+    return { errorMessage: message };
+  }
+
+  componentDidCatch(error: unknown) {
+    const message = error instanceof Error ? error.message : String(error || "Render error");
+    this.props.onError(message);
+  }
+
+  render() {
+    if (this.state.errorMessage) {
+      return (
+        <div
+          data-studio-preview-error="true"
+          style={{
+            padding: 16,
+            borderRadius: 10,
+            border: "1px solid rgba(220, 38, 38, 0.35)",
+            background: "rgba(254, 242, 242, 0.9)",
+            color: "#991b1b",
+            fontFamily: "system-ui, sans-serif",
+            fontSize: 12,
+            maxWidth: 420,
+          }}
+        >
+          <strong>Preview mount failed ({EXPORT_NAME})</strong>
+          <div style={{ marginTop: 4 }}>{this.state.errorMessage}</div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function ReadyNotifier({
+  appliedProps,
+  appliedCssVars,
+}: {
+  appliedProps: Record<string, unknown>;
+  appliedCssVars: Record<string, string>;
+}) {
+  useEffect(() => {
+    window.parent?.postMessage(
+      {
+        type: "STUDIO_LIVE_PREVIEW_READY",
+        exportName: EXPORT_NAME,
+        modulePath: MODULE_PATH,
+        appliedProps,
+        appliedCssVars,
+      },
+      "*",
+    );
+  }, []);
+  return null;
+}
+
+function MissingExportNotice({ message }: { message: string }) {
+  useEffect(() => {
+    reportPreviewError(message);
+  }, [message]);
+  return <div data-studio-preview-error="true">{message}</div>;
+}
+
 function PreviewHost() {
-  const [liveProps, setLiveProps] = useState<Record<string, any>>(INITIAL_PROPS);
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const [liveProps, setLiveProps] = useState<Record<string, unknown>>(INITIAL_PROPS);
+  const [liveCssVars, setLiveCssVars] = useState<Record<string, string>>(INITIAL_CSS_VARS);
+  const [reducedMotion, setReducedMotion] = useState<boolean>(INITIAL_REDUCED_MOTION);
+  const [mountError, setMountError] = useState<string | null>(null);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const msg = event.data;
       if (!msg || typeof msg !== "object" || msg.type !== "STUDIO_LIVE_PREVIEW_UPDATE") return;
       if (msg.cssVars && typeof msg.cssVars === "object") {
+        const cleanVars: Record<string, string> = {};
         for (const [k, v] of Object.entries(msg.cssVars)) {
           if (typeof k === "string" && k.startsWith("--") && typeof v === "string") {
-            document.documentElement.style.setProperty(k, v);
+            cleanVars[k] = v;
           }
         }
+        applyCssVars(cleanVars);
+        setLiveCssVars((prev) => ({ ...prev, ...cleanVars }));
       }
       if (msg.props && typeof msg.props === "object") {
         setLiveProps((prev) => ({ ...prev, ...msg.props }));
@@ -120,24 +660,52 @@ function PreviewHost() {
         setReducedMotion(msg.reducedMotion);
         document.documentElement.dataset.studioReducedMotion = msg.reducedMotion ? "true" : "false";
       }
+      window.parent?.postMessage(
+        {
+          type: "STUDIO_LIVE_PREVIEW_APPLIED",
+          exportName: EXPORT_NAME,
+          modulePath: MODULE_PATH,
+        },
+        "*",
+      );
     };
     window.addEventListener("message", onMessage);
-    window.parent?.postMessage({ type: "STUDIO_LIVE_PREVIEW_READY", exportName: ${JSON.stringify(req.exportName)} }, "*");
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
   if (!TargetComponent) {
-    return <div data-studio-preview-error="true">Export ${req.exportName} not found in ${normModule}</div>;
+    return <MissingExportNotice message={"Export " + EXPORT_NAME + " not found in " + MODULE_PATH} />;
   }
+
+  const resolvedChildren =
+    liveProps.children !== undefined
+      ? liveProps.children
+      : HAS_DEFAULT_CHILDREN
+        ? DEFAULT_CHILDREN
+        : undefined;
+  const propsWithoutChildren: Record<string, unknown> = { ...liveProps };
+  delete propsWithoutChildren.children;
 
   return (
     <div
-      data-studio-live-mount="true"
+      data-studio-live-mount={mountError ? "false" : "true"}
       data-studio-reduced-motion={reducedMotion ? "true" : "false"}
       ${contextAttrs}
       style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, boxSizing: "border-box" }}
     >
-      <TargetComponent {...liveProps}>{liveProps.children ?? DEFAULT_CHILDREN}</TargetComponent>
+      <PreviewErrorBoundary
+        onError={(err) => {
+          setMountError(err);
+          reportPreviewError(err);
+        }}
+      >
+        {resolvedChildren !== undefined ? (
+          <TargetComponent {...propsWithoutChildren}>{resolvedChildren as React.ReactNode}</TargetComponent>
+        ) : (
+          <TargetComponent {...propsWithoutChildren} />
+        )}
+        <ReadyNotifier appliedProps={liveProps} appliedCssVars={liveCssVars} />
+      </PreviewErrorBoundary>
     </div>
   );
 }
@@ -146,11 +714,20 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
 `;
     writeFileSync(mountEntryPath, mountSource, "utf8");
 
+    const tailwindSources: string[] = [`@source ".";`];
+    if (req.repoDir) {
+      const targetDir = path.dirname(path.join(req.repoDir, normModule));
+      if (existsSync(targetDir)) {
+        tailwindSources.push(`@source ${JSON.stringify(targetDir)};`);
+      }
+    }
+
     const entryCss = [
       `@import "${path.join(repoRoot, "node_modules/tailwindcss/index.css")}";`,
-      `@source ".";`,
+      ...tailwindSources,
       `@custom-variant data-loading (&[data-loading]);`,
       ...rawCssChunks,
+      ...(initialCssVarRules ? [`:root {\n${initialCssVarRules}\n}`] : []),
       `html[data-studio-reduced-motion="true"] * { transition-duration: 0ms !important; animation-duration: 0ms !important; }`,
       `html[data-studio-reduced-motion="true"] { --press-scale: 1 !important; --press-depth: 0px !important; }`,
     ].join("\n");
@@ -162,14 +739,52 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
       from: cssEntryPath,
     });
 
+    const aliases = loadTsconfigAliases(req.files, req.repoDir, req.packageRoot);
+    const viteDefines = loadViteDefines(req.files, req.repoDir, req.packageRoot);
+
+    const nodePaths: string[] = [];
+    for (const dir of req.nodeModulesDirs ?? []) {
+      if (dir && existsSync(dir) && !nodePaths.includes(dir)) {
+        nodePaths.push(dir);
+      }
+    }
+    if (req.repoDir) {
+      const pkgNm = normPkg ? path.join(req.repoDir, normPkg, "node_modules") : "";
+      if (pkgNm && existsSync(pkgNm) && !nodePaths.includes(pkgNm)) {
+        nodePaths.push(pkgNm);
+      }
+      const rootNm = path.join(req.repoDir, "node_modules");
+      if (existsSync(rootNm) && !nodePaths.includes(rootNm)) {
+        nodePaths.push(rootNm);
+      }
+    }
+    const studioNm = path.join(repoRoot, "node_modules");
+    if (!nodePaths.includes(studioNm)) {
+      nodePaths.push(studioNm);
+    }
+
     const jsBuild = await esbuild.build({
       entryPoints: [mountEntryPath],
       bundle: true,
       write: false,
       format: "iife",
       jsx: "automatic",
-      nodePaths: [path.join(repoRoot, "node_modules")],
+      nodePaths,
+      plugins: [
+        createPreviewResolverPlugin({
+          workDir,
+          repoDir: req.repoDir,
+          aliases,
+        }),
+      ],
       define: {
+        ...viteDefines,
+        "import.meta.env": JSON.stringify({
+          BASE_URL: "./",
+          MODE: "production",
+          DEV: false,
+          PROD: true,
+        }),
         "process.env.NODE_ENV": '"production"',
       },
       loader: {
@@ -182,7 +797,7 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
 
     const jsBundle = jsBuild.outputFiles[0]?.text ?? "";
     const html = `<!doctype html>
-<html lang="en" ${contextAttrs}>
+<html lang="en" ${contextAttrs}${req.initialReducedMotion ? ' data-studio-reduced-motion="true"' : ""}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />

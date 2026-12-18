@@ -148,6 +148,17 @@ export type BindingInventory = {
   unsupportedLimits: string[];
 };
 
+export type JsxCallSite = {
+  filePath: string;
+  componentName: string;
+  start: number;
+  end: number;
+  line: number;
+  column: number;
+  rawTag: string;
+  insideMap: boolean;
+};
+
 export type SuggestedControlRef = {
   bindingId: string;
   label: string;
@@ -158,7 +169,10 @@ export type SuggestedInspector = {
   inventoryHash: string;
   intent: string;
   controls: SuggestedControlRef[];
+  mode: "ai" | "rules-fallback";
+  model?: string;
   fallbackUsed?: boolean;
+  fallbackReason?: string;
   needsCodeAction?: string;
 };
 
@@ -212,6 +226,8 @@ export type ComponentApprovalManifest = {
   revision: number;
   alternativeId: string;
   scope: EditScopeKind;
+  context?: Record<string, string>;
+  callSiteMatcher?: string;
   values: Record<string, BindingScalarValue>;
   targetFiles: string[];
   motionContract?: {
@@ -234,10 +250,14 @@ export type ComponentJobState =
   | "cancelled"
   | "failed";
 
+export type ComponentVerificationStatus = "unverified" | "verified" | "failed";
+
 export type HostCompatibilityEntry = {
   host: "chatgpt" | "claude" | "antigravity" | "headless";
-  embeddedSupport: "live" | "rendered" | "tools_only" | "unavailable";
-  secureLinkFallback: "supported" | "unavailable";
+  protocolConnectivity: "verified" | "unverified" | "unavailable";
+  embeddedSupport: "verified" | "wired_unverified" | "tools_only" | "unavailable";
+  secureLinkFallback: "verified" | "wired_unverified" | "unavailable";
+  workerExecution: "verified" | "local_only" | "unverified" | "unavailable";
   verifiedLive: boolean;
   note: string;
 };

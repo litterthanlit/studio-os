@@ -18,7 +18,9 @@ import type {
   ComponentAnnotationPin,
   ComponentApprovalManifest,
   ComponentJobState,
+  ComponentVerificationStatus,
   EditScopeKind,
+  MotionEvidence,
 } from "../lib/components/live-component-types";
 import { validateBindingValues } from "../lib/components/live-component-controls";
 
@@ -54,8 +56,39 @@ const executorValidator = v.union(
 
 const LEASE_TTL_MS = 15 * 60 * 1000;
 
+const TERMINAL_JOB_STATES = new Set<ComponentJobState>([
+  "ready_for_review",
+  "needs_attention",
+  "cancelled",
+  "failed",
+]);
+
 function fail(code: string, message?: string): never {
   throw new ConvexError(message ? { code, message } : { code });
+}
+
+function normalizePath(filePath: string): string {
+  return filePath.replace(/\\/g, "/").replace(/^\/+/, "").trim();
+}
+
+function allowedTargetFilesForScope(
+  inventory: BindingInventory,
+  scope: EditScopeKind,
+): Set<string> {
+  const allowed = new Set<string>();
+  if (inventory && Array.isArray(inventory.bindings)) {
+    for (let i = 0; i < inventory.bindings.length; i += 1) {
+      const b = inventory.bindings[i];
+      if (!b || !Array.isArray(b.scopes)) continue;
+      for (let j = 0; j < b.scopes.length; j += 1) {
+        const s = b.scopes[j];
+        if (s && s.scope === scope && typeof s.targetFile === "string" && s.targetFile.trim()) {
+          allowed.add(normalizePath(s.targetFile));
+        }
+      }
+    }
+  }
+  return allowed;
 }
 
 type AccessArgs = {
@@ -100,6 +133,28 @@ function defaultValuesFromInventory(inventory: BindingInventory): Record<string,
   return out;
 }
 
+function computeVerificationStatus(
+  motionEvidence: unknown,
+  verifiedBy?: string,
+): ComponentVerificationStatus {
+  if (!Array.isArray(motionEvidence) || motionEvidence.length === 0) {
+    return "unverified";
+  }
+  let sawMeasurement = false;
+  for (let i = 0; i < motionEvidence.length; i += 1) {
+    const entry = motionEvidence[i] as MotionEvidence | undefined;
+    if (!entry || !Array.isArray(entry.measurements)) continue;
+    for (let j = 0; j < entry.measurements.length; j += 1) {
+      sawMeasurement = true;
+      if (entry.measurements[j]?.passed !== true) {
+        return "failed";
+      }
+    }
+  }
+  if (!sawMeasurement) return "unverified";
+  return verifiedBy && verifiedBy.trim().length > 0 ? "verified" : "unverified";
+}
+
 function summarizeDecision(row: Doc<"componentDecisions">, jobs: Doc<"componentJobs">[]) {
   return {
     decisionId: row._id,
@@ -140,6 +195,8 @@ function summarizeDecision(row: Doc<"componentDecisions">, jobs: Doc<"componentJ
       executor: job.executor,
       idempotencyKey: job.idempotencyKey,
       state: job.state,
+      verificationStatus: (job.verificationStatus ?? "unverified") as ComponentVerificationStatus,
+      verifiedBy: job.verifiedBy,
       leaseGeneration: job.leaseGeneration,
       workerId: job.workerId,
       revokedAt: job.revokedAt,
@@ -163,7 +220,8 @@ function summarizeDecision(row: Doc<"componentDecisions">, jobs: Doc<"componentJ
 /**
  * Opens an existing durable decision by ID or `(projectId, componentId, exampleId)`,
  * or creates one initialized with the verified BindingInventory.
- * Works seamlessly across ChatGPT, Claude, Antigravity, and web Studio.
+ * Defaults adapterStatus honestly to `"source_confirmed"` (never claims `"live_preview"`
+ * unless a real isolated preview mount succeeded).
  */
 export const openOrResumeDecision = mutation({
   args: {
@@ -223,6 +281,7 @@ export const openOrResumeDecision = mutation({
       if (args.host) patch.lastOpenedHost = args.host;
       if (args.intent) patch.lastIntent = args.intent;
       if (args.suggested !== undefined) patch.lastSuggested = args.suggested;
+      if (args.adapterStatus) patch.adapterStatus = args.adapterStatus;
       await ctx.db.patch(existing._id, patch as any);
       const updated = (await ctx.db.get(existing._id))!;
       const jobs = await ctx.db
@@ -269,7 +328,7 @@ export const openOrResumeDecision = mutation({
       modulePath: args.modulePath,
       exportName: args.exportName,
       stack: args.stack ?? "react-vite",
-      adapterStatus: args.adapterStatus ?? "live_preview",
+      adapterStatus: args.adapterStatus ?? "source_confirmed",
       inventoryHash: args.inventoryHash,
       inventory,
       revision: 0,
@@ -346,9 +405,46 @@ export const listDecisions = query({
 });
 
 /**
+ * Service query for cloud workers to discover queued jobs ready to claim.
+ */
+export const listQueuedJobs = query({
+  args: {
+    projectId: v.id("projects"),
+    serviceSecret: v.string(),
+  },
+  handler: async (ctx, args) => {
+    assertServiceSecret(args.serviceSecret);
+    if (await getSessionProjectScope(ctx)) fail("FORBIDDEN");
+    const rows = await ctx.db
+      .query("componentJobs")
+      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+      .order("desc")
+      .take(50);
+    const time = now();
+    return rows
+      .filter(
+        (j) =>
+          j.revokedAt == null &&
+          (j.state === "queued" || (j.state === "claimed" && (j.leaseExpiresAt ?? 0) < time)),
+      )
+      .map((j) => ({
+        jobId: j._id,
+        decisionId: j.decisionId,
+        approvalId: j.approvalId,
+        approvalHash: j.approvalHash,
+        baseSha: j.baseSha,
+        executor: j.executor,
+        state: j.state,
+        leaseGeneration: j.leaseGeneration,
+      }));
+  },
+});
+
+/**
  * Saves a working experiment, forks a named alternative (e.g. "B"), or adds an annotation pin.
- * Validates all values against the verified BindingInventory.
- * NEVER approves a target and NEVER enqueues an implementation job.
+ * When saving an unnamed working edit (no alternativeId/alternativeLabel), clears
+ * `activeAlternativeId` so approval always freezes the exact latest working state instead of
+ * an older named alternative. NEVER approves a target and NEVER enqueues an implementation job.
  */
 export const saveExperiment = mutation({
   args: {
@@ -429,8 +525,8 @@ export const saveExperiment = mutation({
     const existingAlts = Array.isArray(row.alternatives)
       ? (row.alternatives as ComponentAlternative[])
       : [];
-    let activeAltId = row.activeAlternativeId ?? "original";
     const nextAlts = existingAlts.slice();
+    let activeAltId: string | undefined = undefined;
 
     if (args.alternativeId || args.alternativeLabel) {
       const altId = args.alternativeId || `alt-${existingAlts.length + 1}`;
@@ -439,7 +535,7 @@ export const saveExperiment = mutation({
       const updatedAlt: ComponentAlternative = {
         id: altId,
         label: altLabel,
-        parentId: activeAltId,
+        parentId: row.activeAlternativeId ?? "working",
         inventoryHash: row.inventoryHash,
         values: mergedValues,
         scope: args.scope,
@@ -478,8 +574,13 @@ export const saveExperiment = mutation({
 
 /**
  * Owner-only action: freezes an immutable ComponentApprovalManifest and computes
- * its SHA-256 approvalHash. Reapproval supersedes the previous approvalId.
- * Agents and project-scoped embed sessions CANNOT call this mutation.
+ * its SHA-256 approvalHash.
+ * - If `alternativeId` is explicitly passed, requires that exact saved alternative (throws
+ *   `ALTERNATIVE_NOT_FOUND` if absent — never silently falls back).
+ * - If `alternativeId` is omitted, ALWAYS freezes the latest `workingValues` and `workingScope`
+ *   at `expectedRevision` (never silently reverting to an older alternative like "original").
+ * - Validates `targetFiles` against the verified BindingInventory's allowed target files for
+ *   the frozen scope.
  */
 export const approveDecision = mutation({
   args: {
@@ -488,6 +589,7 @@ export const approveDecision = mutation({
     expectedRevision: v.number(),
     inventoryHash: v.string(),
     alternativeId: v.optional(v.string()),
+    callSiteMatcher: v.optional(v.string()),
     targetFiles: v.array(v.string()),
     motionContract: v.optional(
       v.object({
@@ -505,16 +607,46 @@ export const approveDecision = mutation({
     if (row.revision !== args.expectedRevision) fail("DECISION_REVISION_CONFLICT");
     if (row.inventoryHash !== args.inventoryHash) fail("INVENTORY_HASH_MISMATCH");
 
-    const time = now();
+    const inventory = row.inventory as BindingInventory;
     const alts = Array.isArray(row.alternatives) ? (row.alternatives as ComponentAlternative[]) : [];
-    const chosenAlt = args.alternativeId
-      ? alts.find((a) => a.id === args.alternativeId)
-      : alts.find((a) => a.id === row.activeAlternativeId);
 
-    const frozenValues = chosenAlt ? chosenAlt.values : (row.workingValues as Record<string, BindingScalarValue>);
-    const frozenScope = chosenAlt ? chosenAlt.scope : (row.workingScope as EditScopeKind);
-    const altId = chosenAlt ? chosenAlt.id : (row.activeAlternativeId ?? "working");
+    let frozenValues: Record<string, BindingScalarValue>;
+    let frozenScope: EditScopeKind;
+    let altId: string;
 
+    if (args.alternativeId !== undefined) {
+      const explicitAlt = alts.find((a) => a.id === args.alternativeId);
+      if (!explicitAlt) {
+        fail("ALTERNATIVE_NOT_FOUND", `Alternative "${args.alternativeId}" does not exist on this decision`);
+      }
+      frozenValues = explicitAlt.values;
+      frozenScope = explicitAlt.scope;
+      altId = explicitAlt.id;
+    } else {
+      // Freeze the exact visible working revision (latest workingValues + workingScope).
+      frozenValues = (row.workingValues ?? {}) as Record<string, BindingScalarValue>;
+      frozenScope = row.workingScope as EditScopeKind;
+      altId = row.activeAlternativeId ?? "working";
+    }
+
+    const normalizedTargets = args.targetFiles.map(normalizePath).filter((p) => p.length > 0);
+    if (normalizedTargets.length === 0) {
+      fail("INVALID_TARGET_FILES", "Approval requires at least one verified target file.");
+    }
+    const allowedTargets = allowedTargetFilesForScope(inventory, frozenScope);
+    if (allowedTargets.size > 0) {
+      for (let i = 0; i < normalizedTargets.length; i += 1) {
+        const tf = normalizedTargets[i]!;
+        if (!allowedTargets.has(tf)) {
+          fail(
+            "UNAPPROVED_TARGET_FILES",
+            `Target file "${tf}" is not valid for scope "${frozenScope}" on this component inventory.`,
+          );
+        }
+      }
+    }
+
+    const time = now();
     const history = Array.isArray(row.approvalHistory)
       ? (row.approvalHistory as Array<Record<string, unknown>>).map((entry) =>
           entry.supersededAt == null ? { ...entry, supersededAt: time } : entry
@@ -533,8 +665,10 @@ export const approveDecision = mutation({
       revision: row.revision,
       alternativeId: altId,
       scope: frozenScope,
+      ...(inventory?.context ? { context: inventory.context } : {}),
+      ...(args.callSiteMatcher ? { callSiteMatcher: args.callSiteMatcher } : {}),
       values: frozenValues,
-      targetFiles: args.targetFiles,
+      targetFiles: normalizedTargets,
       ...(args.motionContract ? { motionContract: args.motionContract } : {}),
       approvedBy: String(user._id),
       approvedAt: time,
@@ -628,6 +762,7 @@ export const authorizeImplementationJob = mutation({
       executor: args.executor,
       idempotencyKey: args.idempotencyKey,
       state: "queued",
+      verificationStatus: "unverified",
       leaseGeneration: 0,
       checkpoints: [{ at: time, state: "queued", note: `Authorized by owner for ${args.executor}` }],
       authorizedBy: user._id,
@@ -658,6 +793,9 @@ export const revokeImplementationJob = mutation({
     const { user } = await requireUnscopedProjectOwner(ctx, args.projectId);
     const job = await ctx.db.get(args.jobId);
     if (!job || job.projectId !== args.projectId) fail("JOB_NOT_FOUND");
+    if (job.state === "ready_for_review") {
+      fail("JOB_TERMINAL", "Completed jobs cannot be revoked after reaching ready_for_review.");
+    }
     const time = now();
     const checkpoints = Array.isArray(job.checkpoints) ? job.checkpoints.slice() : [];
     checkpoints.push({
@@ -680,14 +818,15 @@ export const revokeImplementationJob = mutation({
 });
 
 /**
- * Cloud worker claims a queued job with a monotonically increasing leaseGeneration.
- * Continues executing independently even if all user clients disconnect.
+ * Cloud worker claims a queued (or lease-expired) job with a monotonically increasing
+ * leaseGeneration. Continues executing independently even after all user clients close.
  */
 export const claimImplementationJob = mutation({
   args: {
     jobId: v.id("componentJobs"),
     workerId: v.string(),
     observedSha: v.string(),
+    leaseTtlMs: v.optional(v.number()),
     serviceSecret: v.string(),
   },
   handler: async (ctx, args) => {
@@ -697,6 +836,7 @@ export const claimImplementationJob = mutation({
     const job = await ctx.db.get(args.jobId);
     if (!job) fail("JOB_NOT_FOUND");
     if (job.revokedAt != null || job.state === "cancelled") fail("JOB_REVOKED");
+    if (TERMINAL_JOB_STATES.has(job.state as ComponentJobState)) fail("JOB_TERMINAL");
 
     const decision = await ctx.db.get(job.decisionId);
     if (!decision || decision.currentApprovalHash !== job.approvalHash) {
@@ -706,7 +846,7 @@ export const claimImplementationJob = mutation({
     const time = now();
     const checkpoints = Array.isArray(job.checkpoints) ? job.checkpoints.slice() : [];
 
-    // Stop on drift before doing any work or creating a branch/diff.
+    // Stop on drift cleanly and commit the persisted `needs_attention` state.
     if (args.observedSha !== job.baseSha) {
       checkpoints.push({
         at: time,
@@ -728,10 +868,19 @@ export const claimImplementationJob = mutation({
       };
     }
 
-    if (job.state !== "queued" && !(job.state === "claimed" && (job.leaseExpiresAt ?? 0) < time)) {
+    const leaseExpired = (job.leaseExpiresAt ?? 0) < time;
+    const claimable =
+      job.state === "queued" ||
+      ((job.state === "claimed" || job.state === "working" || job.state === "verifying") &&
+        leaseExpired);
+    if (!claimable) {
       fail("JOB_NOT_CLAIMABLE");
     }
 
+    const ttl =
+      typeof args.leaseTtlMs === "number" && args.leaseTtlMs > 0
+        ? Math.min(args.leaseTtlMs, LEASE_TTL_MS)
+        : LEASE_TTL_MS;
     const nextGen = job.leaseGeneration + 1;
     checkpoints.push({
       at: time,
@@ -745,7 +894,7 @@ export const claimImplementationJob = mutation({
       observedSha: args.observedSha,
       driftDetected: false,
       leaseGeneration: nextGen,
-      leaseExpiresAt: time + LEASE_TTL_MS,
+      leaseExpiresAt: time + ttl,
       checkpoints,
       updatedAt: time,
     });
@@ -776,15 +925,19 @@ export const checkpointImplementationJob = mutation({
     const job = await ctx.db.get(args.jobId);
     if (!job) fail("JOB_NOT_FOUND");
     if (job.revokedAt != null || job.state === "cancelled") fail("JOB_REVOKED");
+    if (TERMINAL_JOB_STATES.has(job.state as ComponentJobState)) fail("JOB_TERMINAL");
     if (job.leaseGeneration !== args.leaseGeneration || job.workerId !== args.workerId) {
       fail("LEASE_FENCED");
+    }
+    const time = now();
+    if ((job.leaseExpiresAt ?? 0) < time) {
+      fail("LEASE_EXPIRED");
     }
     const decision = await ctx.db.get(job.decisionId);
     if (!decision || decision.currentApprovalHash !== job.approvalHash) {
       fail("STALE_APPROVAL");
     }
 
-    const time = now();
     const checkpoints = Array.isArray(job.checkpoints) ? job.checkpoints.slice() : [];
     checkpoints.push({ at: time, state: args.state, note: args.note.slice(0, 500) });
 
@@ -799,8 +952,14 @@ export const checkpointImplementationJob = mutation({
 });
 
 /**
- * Cloud worker publishes the independently rebuilt + verified patch result.
- * Enforces revocation fencing, exact leaseGeneration, current approvalHash, and zero drift.
+ * Cloud worker publishes the scoped patch candidate and any independent verifier evidence.
+ * Enforces:
+ *  - revocation fencing & leaseGeneration match & lease expiration
+ *  - terminal state immutability (late completions can NEVER overwrite a finished job)
+ *  - transactional drift persistence (returns typed `needs_attention` without throwing/rolling back)
+ *  - strict `ready_for_review` candidate validation (must provide non-empty diff, digest, and
+ *    targetFiles that are a strict subset of the frozen approval manifest's approved targetFiles)
+ *  - explicit `verificationStatus` separated from `ready_for_review` (missing evidence stays `unverified`)
  */
 export const completeImplementationJob = mutation({
   args: {
@@ -819,6 +978,7 @@ export const completeImplementationJob = mutation({
     prUrl: v.optional(v.string()),
     previewUrl: v.optional(v.string()),
     motionEvidence: v.optional(v.any()),
+    verifiedBy: v.optional(v.string()),
     checkSummary: v.optional(v.string()),
     serviceSecret: v.string(),
   },
@@ -829,8 +989,14 @@ export const completeImplementationJob = mutation({
     const job = await ctx.db.get(args.jobId);
     if (!job) fail("JOB_NOT_FOUND");
     if (job.revokedAt != null || job.state === "cancelled") fail("JOB_REVOKED");
+    if (TERMINAL_JOB_STATES.has(job.state as ComponentJobState)) fail("JOB_TERMINAL");
     if (job.leaseGeneration !== args.leaseGeneration || job.workerId !== args.workerId) {
       fail("LEASE_FENCED");
+    }
+
+    const time = now();
+    if ((job.leaseExpiresAt ?? 0) < time) {
+      fail("LEASE_EXPIRED");
     }
 
     const decision = await ctx.db.get(job.decisionId);
@@ -838,9 +1004,9 @@ export const completeImplementationJob = mutation({
       fail("STALE_APPROVAL");
     }
 
-    const time = now();
     const checkpoints = Array.isArray(job.checkpoints) ? job.checkpoints.slice() : [];
 
+    // Transactional drift persistence: commit `needs_attention` and return typed outcome without throwing.
     if (args.observedSha !== job.baseSha) {
       checkpoints.push({
         at: time,
@@ -851,16 +1017,60 @@ export const completeImplementationJob = mutation({
         state: "needs_attention",
         observedSha: args.observedSha,
         driftDetected: true,
+        verificationStatus: "unverified",
         checkpoints,
+        completedAt: time,
         updatedAt: time,
       });
-      fail("BASE_COMMIT_DRIFT");
+      return {
+        jobId: job._id,
+        state: "needs_attention" as ComponentJobState,
+        driftDetected: true,
+        reason: "BASE_COMMIT_DRIFT",
+        verificationStatus: "unverified" as ComponentVerificationStatus,
+        completedAt: time,
+      };
     }
+
+    const approvedManifest = decision.currentApprovalManifest as
+      | ComponentApprovalManifest
+      | undefined;
+    const approvedFiles = new Set(
+      (approvedManifest?.targetFiles ?? []).map(normalizePath),
+    );
+    const normalizedTargets = (args.targetFiles ?? []).map(normalizePath).filter(Boolean);
+
+    if (args.state === "ready_for_review") {
+      const diff = typeof args.patchDiff === "string" ? args.patchDiff.trim() : "";
+      const digest = typeof args.patchDigest === "string" ? args.patchDigest.trim() : "";
+      if (!diff || !diff.includes("--- ") || !diff.includes("+++ ") || !digest) {
+        fail(
+          "INVALID_PATCH_CANDIDATE",
+          "ready_for_review requires a valid unified patchDiff and patchDigest.",
+        );
+      }
+      if (normalizedTargets.length === 0) {
+        fail("INVALID_PATCH_CANDIDATE", "ready_for_review requires non-empty targetFiles.");
+      }
+      for (let i = 0; i < normalizedTargets.length; i += 1) {
+        const tf = normalizedTargets[i]!;
+        if (!approvedFiles.has(tf)) {
+          fail(
+            "UNAPPROVED_TARGET_FILES",
+            `Candidate modified unapproved file "${tf}". Approved files: ${[...approvedFiles].join(", ")}`,
+          );
+        }
+      }
+    }
+
+    const verificationStatus = computeVerificationStatus(args.motionEvidence, args.verifiedBy);
 
     checkpoints.push({
       at: time,
       state: args.state,
-      note: args.checkSummary ?? `Job completed with state ${args.state}`,
+      note:
+        args.checkSummary ??
+        `Job completed with state ${args.state} (verification: ${verificationStatus})`,
     });
 
     await ctx.db.patch(job._id, {
@@ -869,10 +1079,12 @@ export const completeImplementationJob = mutation({
       driftDetected: false,
       patchDiff: args.patchDiff,
       patchDigest: args.patchDigest,
-      targetFiles: args.targetFiles,
+      targetFiles: normalizedTargets.length > 0 ? normalizedTargets : undefined,
       prUrl: args.prUrl,
       previewUrl: args.previewUrl,
       motionEvidence: args.motionEvidence,
+      verificationStatus,
+      verifiedBy: args.verifiedBy,
       checkSummary: args.checkSummary,
       checkpoints,
       completedAt: time,
@@ -882,7 +1094,9 @@ export const completeImplementationJob = mutation({
     return {
       jobId: job._id,
       state: args.state,
+      driftDetected: false,
       patchDigest: args.patchDigest,
+      verificationStatus,
       completedAt: time,
     };
   },

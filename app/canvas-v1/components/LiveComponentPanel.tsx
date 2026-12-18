@@ -1,13 +1,17 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   BindingCategory,
   BindingInventory,
   BindingScalarValue,
+  ComponentAdapterStatus,
+  ComponentAnnotationPin,
   ComponentBinding,
+  ComponentVerificationStatus,
   EditScopeKind,
   HostCompatibilityEntry,
+  SuggestedInspector,
 } from "@/lib/components/live-component-types";
 import {
   computePreviewOverrides,
@@ -20,15 +24,26 @@ import {
 export type LiveComponentPanelProps = {
   inventory: BindingInventory;
   sourceFiles: Record<string, string>;
+  adapterStatus?: ComponentAdapterStatus;
+  /** Isolated compiled HTML document mounting the ACTUAL repository component. */
+  previewHtml?: string | null;
+  previewError?: string | null;
+  /** Explicit JSX call-site matcher for single-use ("this-use") scoped patching. */
+  callSiteMatcher?: string;
   initialIntent?: string;
+  initialSuggested?: SuggestedInspector | null;
   initialScope?: EditScopeKind;
   initialValues?: Record<string, BindingScalarValue>;
+  annotations?: ComponentAnnotationPin[];
   decisionId?: string;
   revision?: number;
+  approvalId?: string;
   approvalHash?: string;
   jobState?: string;
+  verificationStatus?: ComponentVerificationStatus;
   resumeUrl?: string;
   hostCompatibility?: HostCompatibilityEntry[];
+  onRequestAiControls?: (intent: string) => Promise<SuggestedInspector | null>;
   onSaveExperiment?: (payload: {
     values: Record<string, BindingScalarValue>;
     scope: EditScopeKind;
@@ -39,9 +54,11 @@ export type LiveComponentPanelProps = {
     values: Record<string, BindingScalarValue>;
     scope: EditScopeKind;
     targetFiles: string[];
+    callSiteMatcher?: string;
   }) => void;
   onAuthorizeCloudJob?: (executor: "studio-cloud" | "codex-cloud" | "claude-cloud") => void;
   onRevokeCloudJob?: () => void;
+  onClose?: () => void;
 };
 
 type InspectorTab = "suggested" | "all" | "source";
@@ -73,26 +90,47 @@ function initialDefaults(inventory: BindingInventory): Record<string, BindingSca
   return out;
 }
 
+function componentLabelFromId(componentId: string): string {
+  const parts = componentId.split("#");
+  return parts[1] || componentId;
+}
+
 export function LiveComponentPanel({
   inventory,
   sourceFiles,
-  initialIntent = "Let me play with how this button feels when pressed.",
+  adapterStatus = "source_confirmed",
+  previewHtml = null,
+  previewError = null,
+  callSiteMatcher,
+  initialIntent = "",
+  initialSuggested = null,
   initialScope = "this-use",
   initialValues,
+  annotations = [],
   decisionId,
   revision = 0,
+  approvalId,
   approvalHash,
   jobState,
+  verificationStatus = "unverified",
   resumeUrl,
   hostCompatibility,
+  onRequestAiControls,
   onSaveExperiment,
   onApproveTarget,
   onAuthorizeCloudJob,
   onRevokeCloudJob,
+  onClose,
 }: LiveComponentPanelProps) {
   const baseline = useMemo(() => initialDefaults(inventory), [inventory]);
+  const componentName = useMemo(
+    () => componentLabelFromId(inventory.componentId),
+    [inventory.componentId],
+  );
   const [tab, setTab] = useState<InspectorTab>("suggested");
   const [intent, setIntent] = useState(initialIntent);
+  const [aiSuggested, setAiSuggested] = useState<SuggestedInspector | null>(initialSuggested);
+  const [isSuggesting, setIsSuggesting] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<BindingCategory | "all">("all");
   const [scope, setScope] = useState<EditScopeKind>(initialScope);
@@ -104,13 +142,20 @@ export function LiveComponentPanel({
   const [redoStack, setRedoStack] = useState<Array<Record<string, BindingScalarValue>>>([]);
   const [compareMode, setCompareMode] = useState<"B" | "Original">("B");
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [pressed, setPressed] = useState(false);
   const [annotationDraft, setAnnotationDraft] = useState("");
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
-  const suggested = useMemo(
-    () => selectSuggestedControls(inventory, intent),
-    [inventory, intent],
-  );
+  const suggested = useMemo(() => {
+    if (aiSuggested && aiSuggested.inventoryHash === inventory.inventoryHash) {
+      return aiSuggested;
+    }
+    return selectSuggestedControls(
+      inventory,
+      intent,
+      5,
+      "Rules fallback active until AI control selection is requested.",
+    );
+  }, [aiSuggested, inventory, intent]);
 
   const bindingById = useMemo(() => {
     const map = new Map<string, ComponentBinding>();
@@ -125,6 +170,21 @@ export function LiveComponentPanel({
     [inventory, activeValues, reducedMotion],
   );
 
+  // Push instant (<16 ms) CSS var, prop, and reduced-motion updates into the isolated component mount iframe.
+  useEffect(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win || !previewHtml) return;
+    win.postMessage(
+      {
+        type: "STUDIO_LIVE_PREVIEW_UPDATE",
+        cssVars: previewOverrides.cssVars,
+        props: previewOverrides.props,
+        reducedMotion,
+      },
+      "*",
+    );
+  }, [previewHtml, previewOverrides, reducedMotion]);
+
   const repoFiles = useMemo(
     () => Object.entries(sourceFiles).map(([path, content]) => ({ path, content })),
     [sourceFiles],
@@ -137,8 +197,9 @@ export function LiveComponentPanel({
         scope,
         values,
         files: repoFiles,
+        ...(callSiteMatcher ? { callSiteMatcher } : {}),
       }),
-    [inventory, scope, values, repoFiles],
+    [inventory, scope, values, repoFiles, callSiteMatcher],
   );
 
   const targetFiles = useMemo(
@@ -208,6 +269,17 @@ export function LiveComponentPanel({
     setValues(baseline);
   }
 
+  async function handleAskAi() {
+    if (!onRequestAiControls || !intent.trim()) return;
+    setIsSuggesting(true);
+    try {
+      const next = await onRequestAiControls(intent.trim());
+      if (next) setAiSuggested(next);
+    } finally {
+      setIsSuggesting(false);
+    }
+  }
+
   function renderControl(binding: ComponentBinding, rationale?: string) {
     const current = activeValues[binding.id] ?? binding.effectiveValue;
     const isReadOnly =
@@ -233,18 +305,14 @@ export function LiveComponentPanel({
           </span>
         </div>
 
-        {rationale ? (
-          <p className="text-[11px] text-neutral-500">{rationale}</p>
-        ) : null}
+        {rationale ? <p className="text-[11px] text-neutral-500">{rationale}</p> : null}
 
         {binding.widget === "range" || binding.widget === "number" ? (
           <div className="space-y-1">
             <div className="flex items-center justify-between text-xs text-neutral-700">
               <span>{formatBindingDisplayValue(binding, current)}</span>
               {binding.inheritedFrom ? (
-                <span className="text-[10px] text-neutral-400">
-                  via {binding.inheritedFrom}
-                </span>
+                <span className="text-[10px] text-neutral-400">via {binding.inheritedFrom}</span>
               ) : null}
             </div>
             <input
@@ -297,28 +365,20 @@ export function LiveComponentPanel({
     );
   }
 
-  const pressScaleRaw =
-    previewOverrides.cssVars["--press-scale"] ??
-    Object.entries(previewOverrides.cssVars).find(([k]) => k.includes("press-scale"))?.[1] ??
-    "0.97";
-  const pressDurRaw =
-    previewOverrides.cssVars["--dur-instant"] ??
-    Object.entries(previewOverrides.cssVars).find(([k]) => k.includes("dur"))?.[1] ??
-    "160ms";
-  const pressDepthRaw =
-    previewOverrides.cssVars["--press-depth"] ??
-    Object.entries(previewOverrides.cssVars).find(([k]) => k.includes("press-depth"))?.[1] ??
-    "0px";
-
   return (
     <section
-      aria-label="Edit live component"
+      aria-label={`Edit live component ${componentName}`}
       className="flex flex-col gap-3 rounded-panel border border-neutral-200 bg-neutral-50 p-4 text-neutral-900"
     >
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-3">
-        <div>
-          <h2 className="text-sm font-semibold text-neutral-900">Edit live component</h2>
-          <p className="text-xs text-neutral-500">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-neutral-900 truncate">{componentName}</h2>
+            <span className="rounded-md bg-neutral-200 px-1.5 py-0.5 text-[10px] font-medium text-neutral-700">
+              {previewHtml ? "live_preview" : adapterStatus}
+            </span>
+          </div>
+          <p className="text-xs text-neutral-500 truncate">
             {inventory.componentId} · commit {inventory.commitSha.slice(0, 7)} · rev {revision}
             {decisionId ? ` · ${decisionId}` : ""}
           </p>
@@ -354,14 +414,25 @@ export function LiveComponentPanel({
           >
             Reset
           </button>
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md border border-neutral-200 bg-white px-2 py-1 text-xs text-neutral-700"
+            >
+              Close
+            </button>
+          ) : null}
         </div>
       </header>
 
-      {/* Live interactive press preview stage */}
-      <div className="rounded-md border border-neutral-200 bg-white p-4">
-        <div className="flex items-center justify-between gap-2 mb-3">
+      {/* Real isolated component preview stage — ZERO hardcoded sample widgets */}
+      <div className="rounded-md border border-neutral-200 bg-white p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-neutral-700">
-            Interactive preview (press and hold)
+            {previewHtml
+              ? `Isolated live mount · ${componentName} (${compareMode})`
+              : `Source-confirmed inspection · ${componentName}`}
           </span>
           <label className="flex items-center gap-1.5 text-xs text-neutral-600">
             <input
@@ -372,30 +443,38 @@ export function LiveComponentPanel({
             <span>prefers-reduced-motion</span>
           </label>
         </div>
-        <div className="flex items-center justify-center rounded-md border border-dashed border-neutral-200 bg-neutral-50 py-6">
-          <button
-            type="button"
-            onPointerDown={() => setPressed(true)}
-            onPointerUp={() => setPressed(false)}
-            onPointerLeave={() => setPressed(false)}
-            style={{
-              transitionProperty: "transform",
-              transitionDuration: reducedMotion ? "0ms" : pressDurRaw,
-              transform: pressed
-                ? reducedMotion
-                  ? "scale(1) translateY(0px)"
-                  : `scale(${pressScaleRaw}) translateY(${pressDepthRaw})`
-                : "scale(1) translateY(0px)",
-            }}
-            className="rounded-md bg-neutral-900 px-4 py-2 text-xs font-medium text-white shadow-xs select-none"
+
+        {previewHtml ? (
+          <iframe
+            ref={iframeRef}
+            title={`Live preview of ${componentName}`}
+            sandbox="allow-scripts"
+            srcDoc={previewHtml}
+            className="h-44 w-full rounded-md border border-neutral-200 bg-neutral-50"
+          />
+        ) : (
+          <div
+            data-testid="live-mount-unavailable"
+            className="rounded-md border border-dashed border-neutral-300 bg-neutral-50 p-3 text-xs text-neutral-600 space-y-1"
           >
-            Save changes ({compareMode})
-          </button>
-        </div>
-        <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-neutral-500">
-          <span>Active scale: {reducedMotion ? "1 (reduced motion)" : pressScaleRaw}</span>
-          <span>Duration: {reducedMotion ? "0ms" : pressDurRaw}</span>
+            <div className="font-medium text-neutral-800">
+              Live isolated mount not loaded ({adapterStatus})
+            </div>
+            <p className="text-[11px] text-neutral-500">
+              {previewError
+                ? `Preview build unavailable: ${previewError}`
+                : `Inspecting verified bindings for ${componentName} from source (${inventory.bindings.length} bindings discovered). Build a preview bundle to interact with the mounted component.`}
+            </p>
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-3 text-[11px] text-neutral-500">
           <span>Scope: {scope}</span>
+          <span>
+            CSS overrides: {Object.keys(previewOverrides.cssVars).length} · Prop overrides:{" "}
+            {Object.keys(previewOverrides.props).length}
+          </span>
+          {reducedMotion ? <span>Reduced motion: enforced</span> : null}
         </div>
       </div>
 
@@ -425,17 +504,42 @@ export function LiveComponentPanel({
 
       {tab === "suggested" ? (
         <div className="space-y-3">
-          <div>
-            <label className="block text-[11px] font-medium text-neutral-600 mb-1">
-              Ask what you want to tune
-            </label>
-            <input
-              type="text"
-              value={intent}
-              onChange={(e) => setIntent(e.target.value)}
-              placeholder="e.g. Let me play with how this button feels when pressed."
-              className="w-full rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-xs text-neutral-900"
-            />
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[11px] font-medium text-neutral-600">
+                Describe what you want to tune
+              </label>
+              <span className="rounded-md bg-neutral-200 px-1.5 py-0.5 text-[10px] font-medium text-neutral-700">
+                {suggested.mode === "ai"
+                  ? `AI · ${suggested.model ?? "model"}`
+                  : "Rules fallback"}
+              </span>
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={intent}
+                onChange={(e) => {
+                  setIntent(e.target.value);
+                  setAiSuggested(null);
+                }}
+                placeholder={`Ask to tune ${componentName}...`}
+                className="flex-1 rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-xs text-neutral-900"
+              />
+              {onRequestAiControls ? (
+                <button
+                  type="button"
+                  disabled={isSuggesting || !intent.trim()}
+                  onClick={handleAskAi}
+                  className="rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-800 disabled:opacity-40"
+                >
+                  {isSuggesting ? "Selecting..." : "Suggest"}
+                </button>
+              ) : null}
+            </div>
+            {suggested.fallbackReason && suggested.mode === "rules-fallback" ? (
+              <p className="text-[10px] text-neutral-500">{suggested.fallbackReason}</p>
+            ) : null}
           </div>
 
           {suggested.needsCodeAction ? (
@@ -538,17 +642,37 @@ export function LiveComponentPanel({
               </span>
             </div>
             <pre className="max-h-48 overflow-auto rounded-md bg-neutral-950 p-2.5 text-[11px] text-neutral-100">
-              {patchPreview.ok
-                ? patchPreview.unifiedDiff
-                : `// ${patchPreview.error}`}
+              {patchPreview.ok ? patchPreview.unifiedDiff : `// ${patchPreview.error}`}
             </pre>
           </div>
 
+          {annotations.length > 0 ? (
+            <div className="rounded-md border border-neutral-200 bg-white p-3 space-y-1">
+              <div className="text-xs font-medium text-neutral-900">
+                Saved notes ({annotations.length})
+              </div>
+              {annotations.map((pin) => (
+                <div key={pin.id} className="text-[11px] text-neutral-600">
+                  {pin.state ? `[${pin.state}] ` : ""}
+                  {pin.text}
+                </div>
+              ))}
+            </div>
+          ) : null}
+
           <div className="rounded-md border border-neutral-200 bg-white p-3 space-y-2">
-            <div className="text-xs font-medium text-neutral-900">Host & Resume Status</div>
+            <div className="text-xs font-medium text-neutral-900">
+              Approval, Job & Host Status
+            </div>
+            {approvalHash ? (
+              <div className="text-[11px] text-neutral-600 break-all">
+                Frozen approval {approvalId} · hash {approvalHash.slice(0, 12)}… · job:{" "}
+                {jobState ?? "none"} · verification: {verificationStatus}
+              </div>
+            ) : null}
             {resumeUrl ? (
               <div className="text-[11px] text-neutral-600 break-all">
-                Secure link fallback: {resumeUrl}
+                Resume link: {resumeUrl}
               </div>
             ) : null}
             <div className="grid grid-cols-2 gap-1.5">
@@ -575,7 +699,7 @@ export function LiveComponentPanel({
             type="text"
             value={annotationDraft}
             onChange={(e) => setAnnotationDraft(e.target.value)}
-            placeholder="Optional note or pin for alternative B..."
+            placeholder="Optional note or pin for this experiment..."
             className="flex-1 rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-xs text-neutral-900"
           />
           <button
@@ -597,14 +721,16 @@ export function LiveComponentPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
+            disabled={!patchPreview.ok}
             onClick={() =>
               onApproveTarget?.({
                 values,
                 scope,
                 targetFiles,
+                ...(callSiteMatcher ? { callSiteMatcher } : {}),
               })
             }
-            className="rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800"
+            className="rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-40"
           >
             Approve frozen target
           </button>

@@ -16,6 +16,7 @@ export default async function Page({
     item?: string | string[];
     node?: string | string[];
     direction?: string | string[];
+    decision?: string | string[];
   }>;
 }) {
   const params = await Promise.resolve(searchParams);
@@ -29,6 +30,8 @@ export default async function Page({
   const rawItem = Array.isArray(params.item) ? params.item[0] : params.item;
   const rawNode = Array.isArray(params.node) ? params.node[0] : params.node;
   const rawDirection = Array.isArray(params.direction) ? params.direction[0] : params.direction;
+  const rawDecision = Array.isArray(params.decision) ? params.decision[0] : params.decision;
+  const initialDecisionId = rawDecision?.trim() || null;
   if (rawItem) query.set("item", rawItem);
   if (rawNode) query.set("node", rawNode);
   if (rawDirection) query.set("direction", rawDirection);
@@ -45,6 +48,7 @@ export default async function Page({
     if (initialFocusItemId) cleanParams.set("item", initialFocusItemId);
     if (initialFocusItemId && initialFocusNodeId) cleanParams.set("node", initialFocusNodeId);
     if (initialFocusDirectionId) cleanParams.set("direction", initialFocusDirectionId);
+    if (initialDecisionId) cleanParams.set("decision", initialDecisionId);
     redirect(`/canvas?${cleanParams.toString()}`);
   }
 
@@ -54,6 +58,7 @@ export default async function Page({
       initialFocusItemId={initialFocusItemId}
       initialFocusNodeId={initialFocusNodeId}
       initialFocusDirectionId={initialFocusDirectionId}
+      initialDecisionId={initialDecisionId}
       initialOpenClaude={initialOpenClaude}
     />
   );

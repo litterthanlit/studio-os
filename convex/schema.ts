@@ -956,6 +956,10 @@ export default defineSchema({
     prUrl: v.optional(v.string()),
     previewUrl: v.optional(v.string()),
     motionEvidence: v.optional(v.any()),
+    verificationStatus: v.optional(
+      v.union(v.literal("unverified"), v.literal("verified"), v.literal("failed"))
+    ),
+    verifiedBy: v.optional(v.string()),
     checkSummary: v.optional(v.string()),
     checkpoints: v.any(),
     authorizedBy: v.id("users"),

@@ -13,13 +13,16 @@ import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import {
-  defaultHostCompatibilityMatrix,
-  selectSuggestedControls,
-} from "@/lib/components/live-component-controls";
+  buildBindingInventory,
+  discoverComponentCatalog,
+} from "@/lib/components/live-component-adapter";
+import { defaultHostCompatibilityMatrix } from "@/lib/components/live-component-controls";
+import { generateAiSuggestedControls } from "@/lib/components/live-component-ai-controls";
 import type {
   BindingInventory,
   BindingScalarValue,
   EditScopeKind,
+  RepoFileEntry,
 } from "@/lib/components/live-component-types";
 
 const VALID_SCOPES = new Set<EditScopeKind>([
@@ -37,9 +40,12 @@ function isEditScope(value: unknown): value is EditScopeKind {
  * POST /api/agent/components
  *
  * Actions:
- *  - `open`: open or resume a durable live component decision, returning the verified
- *    BindingInventory, SuggestedInspector for `intent`, host compatibility matrix,
- *    and secure web fallback `resumeUrl`.
+ *  - `open`: open or resume a durable live component decision. If `repoFiles` are provided,
+ *    verifies discovery and builds BindingInventory server-side instead of trusting caller data.
+ *    Uses AI contextual control selection (constrained strictly to verified bindings, with
+ *    labeled rules fallback). Returns top-level `projectId`, `decisionId`, `canvasUrl`, and
+ *    `resumeUrl` so both embedded MCP Apps and browser links restore exact decision context.
+ *  - `suggest_controls`: run AI contextual control selection on a verified BindingInventory.
  *  - `save_experiment`: persist verified binding tweaks, named alternatives (e.g. "B"),
  *    or annotations. NEVER approves targets or enqueues cloud implementation jobs.
  *  - `get`: fetch the latest durable decision + background cloud job status/evidence.
@@ -64,6 +70,20 @@ export async function POST(req: NextRequest) {
 
   const body = guarded.body ?? {};
   const action = typeof body.action === "string" ? body.action.trim() : "";
+
+  if (action === "suggest_controls") {
+    const inventory =
+      body.inventory && typeof body.inventory === "object"
+        ? (body.inventory as BindingInventory)
+        : null;
+    const intent = typeof body.intent === "string" ? body.intent.trim() : "";
+    if (!inventory || !Array.isArray(inventory.bindings)) {
+      return NextResponse.json({ error: "Verified inventory is required" }, { status: 400 });
+    }
+    const suggested = await generateAiSuggestedControls(inventory, intent);
+    return NextResponse.json({ ok: true, suggested });
+  }
+
   const requestedProjectId =
     typeof body.projectId === "string" && body.projectId.trim()
       ? body.projectId.trim()
@@ -92,10 +112,14 @@ export async function POST(req: NextRequest) {
         projectId: requestedProjectId as Id<"projects">,
         decisionId: decisionId as Id<"componentDecisions">,
       });
+      const resumeUrl = `${origin}/projects/${requestedProjectId}?decision=${decision.decisionId}`;
       return NextResponse.json({
         ok: true,
+        projectId: requestedProjectId,
+        decisionId: decision.decisionId,
+        canvasUrl: resumeUrl,
+        resumeUrl,
         decision,
-        resumeUrl: `${origin}/projects/${requestedProjectId}?decision=${decision.decisionId}`,
         hostCompatibility: defaultHostCompatibilityMatrix(),
       });
     }
@@ -107,26 +131,79 @@ export async function POST(req: NextRequest) {
           : undefined;
       const intent = typeof body.intent === "string" ? body.intent.trim() : undefined;
       const host = typeof body.host === "string" ? body.host.trim() : undefined;
-      const inventory =
+
+      // Server-side verified discovery when real repoFiles are provided.
+      let verifiedInventory =
         body.inventory && typeof body.inventory === "object"
           ? (body.inventory as BindingInventory)
           : undefined;
+      let resolvedComponentId = typeof body.componentId === "string" ? body.componentId : undefined;
+      let resolvedExampleId = typeof body.exampleId === "string" ? body.exampleId : undefined;
+      let resolvedModulePath = typeof body.modulePath === "string" ? body.modulePath : undefined;
+      let resolvedExportName = typeof body.exportName === "string" ? body.exportName : undefined;
+      let resolvedStack = typeof body.stack === "string" ? body.stack : undefined;
+      let resolvedAdapterStatus =
+        typeof body.adapterStatus === "string" ? body.adapterStatus : "source_confirmed";
+
+      if (Array.isArray(body.repoFiles) && body.repoFiles.length > 0 && typeof body.repoKey === "string") {
+        const repoFiles = body.repoFiles as RepoFileEntry[];
+        const catalog = discoverComponentCatalog({
+          repoKey: body.repoKey,
+          commitSha: typeof body.baseSha === "string" ? body.baseSha : "HEAD",
+          packageRoot: typeof body.packageRoot === "string" ? body.packageRoot : "",
+          files: repoFiles,
+        });
+        resolvedStack = catalog.stack;
+        if (catalog.stack === "unsupported") {
+          resolvedAdapterStatus = "unsupported";
+        } else {
+          const targetComp = resolvedComponentId
+            ? catalog.components.find((c) => c.id === resolvedComponentId)
+            : resolvedExportName
+              ? catalog.components.find((c) => c.exportName === resolvedExportName)
+              : undefined;
+          if (!targetComp) {
+            return NextResponse.json(
+              { error: `COMPONENT_NOT_FOUND: Could not verify component in repository files.` },
+              { status: 404 },
+            );
+          }
+          verifiedInventory = buildBindingInventory({
+            catalog,
+            files: repoFiles,
+            componentId: targetComp.id,
+            exampleId: resolvedExampleId,
+            context:
+              body.context && typeof body.context === "object" && !Array.isArray(body.context)
+                ? (body.context as Record<string, string>)
+                : undefined,
+          });
+          resolvedComponentId = targetComp.id;
+          resolvedExampleId = verifiedInventory.exampleId;
+          resolvedModulePath = targetComp.modulePath;
+          resolvedExportName = targetComp.exportName;
+          resolvedAdapterStatus = targetComp.adapterStatus;
+        }
+      }
+
       const suggested =
-        inventory && intent ? selectSuggestedControls(inventory, intent) : undefined;
+        verifiedInventory && intent
+          ? await generateAiSuggestedControls(verifiedInventory, intent)
+          : undefined;
 
       const decision = await agentOpenOrResumeComponentDecision(convexAuth, {
         projectId: requestedProjectId as Id<"projects">,
         ...(decisionId ? { decisionId } : {}),
-        ...(typeof body.componentId === "string" ? { componentId: body.componentId } : {}),
-        ...(typeof body.exampleId === "string" ? { exampleId: body.exampleId } : {}),
+        ...(resolvedComponentId ? { componentId: resolvedComponentId } : {}),
+        ...(resolvedExampleId ? { exampleId: resolvedExampleId } : {}),
         ...(typeof body.repoKey === "string" ? { repoKey: body.repoKey } : {}),
         ...(typeof body.baseSha === "string" ? { baseSha: body.baseSha } : {}),
         ...(typeof body.packageRoot === "string" ? { packageRoot: body.packageRoot } : {}),
-        ...(typeof body.modulePath === "string" ? { modulePath: body.modulePath } : {}),
-        ...(typeof body.exportName === "string" ? { exportName: body.exportName } : {}),
-        ...(typeof body.stack === "string"
+        ...(resolvedModulePath ? { modulePath: resolvedModulePath } : {}),
+        ...(resolvedExportName ? { exportName: resolvedExportName } : {}),
+        ...(resolvedStack
           ? {
-              stack: body.stack as
+              stack: resolvedStack as
                 | "react-storybook"
                 | "react-vite"
                 | "react-next"
@@ -134,34 +211,38 @@ export async function POST(req: NextRequest) {
                 | "unsupported",
             }
           : {}),
-        ...(typeof body.adapterStatus === "string"
-          ? {
-              adapterStatus: body.adapterStatus as
-                | "indexed"
-                | "live_preview"
-                | "needs_setup"
-                | "source_confirmed"
-                | "unsupported",
-            }
-          : {}),
-        ...(typeof body.inventoryHash === "string" ? { inventoryHash: body.inventoryHash } : {}),
-        ...(inventory ? { inventory } : {}),
+        adapterStatus: resolvedAdapterStatus as
+          | "indexed"
+          | "live_preview"
+          | "needs_setup"
+          | "source_confirmed"
+          | "unsupported",
+        ...(verifiedInventory
+          ? { inventoryHash: verifiedInventory.inventoryHash, inventory: verifiedInventory }
+          : typeof body.inventoryHash === "string"
+            ? { inventoryHash: body.inventoryHash }
+            : {}),
         ...(intent ? { intent } : {}),
         ...(suggested ? { suggested } : {}),
         ...(host ? { host } : {}),
       });
 
       const resolvedSuggested =
+        suggested ??
         decision.lastSuggested ??
         (decision.inventory && intent
-          ? selectSuggestedControls(decision.inventory as BindingInventory, intent)
-          : undefined);
+          ? await generateAiSuggestedControls(decision.inventory as BindingInventory, intent)
+          : null);
 
+      const resumeUrl = `${origin}/projects/${requestedProjectId}?decision=${decision.decisionId}`;
       return NextResponse.json({
         ok: true,
+        projectId: requestedProjectId,
+        decisionId: decision.decisionId,
+        canvasUrl: resumeUrl,
+        resumeUrl,
         decision,
-        suggested: resolvedSuggested ?? null,
-        resumeUrl: `${origin}/projects/${requestedProjectId}?decision=${decision.decisionId}`,
+        suggested: resolvedSuggested,
         hostCompatibility: defaultHostCompatibilityMatrix(),
       });
     }
@@ -217,15 +298,19 @@ export async function POST(req: NextRequest) {
         ...(typeof body.host === "string" ? { host: body.host } : {}),
       });
 
+      const resumeUrl = `${origin}/projects/${requestedProjectId}?decision=${decision.decisionId}`;
       return NextResponse.json({
         ok: true,
+        projectId: requestedProjectId,
+        decisionId: decision.decisionId,
+        canvasUrl: resumeUrl,
+        resumeUrl,
         decision,
-        resumeUrl: `${origin}/projects/${requestedProjectId}?decision=${decision.decisionId}`,
       });
     }
 
     return NextResponse.json(
-      { error: "Unsupported action. Use 'open', 'save_experiment', or 'get'." },
+      { error: "Unsupported action. Use 'open', 'save_experiment', 'suggest_controls', or 'get'." },
       { status: 400 },
     );
   } catch (error) {

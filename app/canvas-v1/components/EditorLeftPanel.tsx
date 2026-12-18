@@ -15,6 +15,7 @@ import { withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 import { IconPlus } from "./EditorIcons";
 import { LayersPanelV3 } from "./LayersPanelV3";
 import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
+import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 import { RepoComponents } from "./RepoComponents";
 import { VariablesPanel } from "./VariablesPanel";
 
@@ -26,6 +27,7 @@ type EditorLeftPanelProps = {
   onFocusItems: (ids: string[]) => void;
   onFitScreens: () => void;
   onTabChange: (tab: EditorLeftTabId) => void;
+  onEditLiveComponent?: (component: RepoComponentSummary) => void;
 };
 
 const REF_IMAGE_MAX_DIM = 400;
@@ -204,6 +206,7 @@ export function EditorLeftPanel({
   onTabChange,
   onFocusItems,
   onFitScreens,
+  onEditLiveComponent,
 }: EditorLeftPanelProps) {
   const { state, dispatch } = useCanvas();
   const imageUploader = useCanvasImageUploader();
@@ -368,7 +371,9 @@ export function EditorLeftPanel({
             )}
           </div>
         )}
-        {activeTab === "sources" && showComponents && <RepoComponents components={components} />}
+        {activeTab === "sources" && showComponents && (
+          <RepoComponents components={components} onEditLiveComponent={onEditLiveComponent} />
+        )}
         {activeTab === "sources" && !showComponents && (
           <SourcesTab
             onAddClick={triggerUpload}

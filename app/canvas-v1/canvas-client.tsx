@@ -10,6 +10,7 @@ export function UnifiedCanvasPage({
   initialFocusItemId,
   initialFocusNodeId,
   initialFocusDirectionId,
+  initialDecisionId,
   initialOpenClaude,
   embedConfig,
 }: {
@@ -17,6 +18,7 @@ export function UnifiedCanvasPage({
   initialFocusItemId?: string | null;
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
+  initialDecisionId?: string | null;
   initialOpenClaude?: boolean;
   embedConfig?: CanvasEmbedConfig;
 }) {
@@ -29,6 +31,7 @@ export function UnifiedCanvasPage({
           initialFocusItemId={initialFocusItemId}
           initialFocusNodeId={initialFocusNodeId}
           initialFocusDirectionId={initialFocusDirectionId}
+          initialDecisionId={initialDecisionId}
           initialOpenClaude={initialOpenClaude}
           embedConfig={embedConfig}
         />

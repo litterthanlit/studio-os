@@ -304,15 +304,18 @@ function normalizeStroke(raw: unknown, idx: number): SketchStroke | null {
 export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
   const { data, inlineImages } = extractPayloadRecord(raw);
   const summary = isRecord(data.summary) ? data.summary : data;
+  const decision = isRecord(data.decision) ? data.decision : null;
   const canvasState = isRecord(data.canvasState) ? data.canvasState : null;
 
   const projectId =
     readString(data.projectId) ||
     readString(summary.projectId) ||
+    readString(decision?.projectId) ||
     null;
   const projectName =
     readString(data.projectName) ||
     readString(summary.projectName) ||
+    readString(decision?.exportName) ||
     (projectId ? `Project ${projectId.slice(0, 8)}` : "Studio OS Canvas");
 
   const projects: CanvasProjectSummary[] = [];
@@ -336,7 +339,8 @@ export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
 
   const canvasUrl =
     (isEditorUrl(data.canvasUrl) ? data.canvasUrl : null) ||
-    (isEditorUrl(summary.canvasUrl) ? summary.canvasUrl : null);
+    (isEditorUrl(summary.canvasUrl) ? summary.canvasUrl : null) ||
+    (isEditorUrl(data.resumeUrl) ? data.resumeUrl : null);
 
   const bpRaw =
     readString(canvasState?.activeBreakpoint) ||

@@ -15,12 +15,13 @@ import type {
   DiscoveredComponentCatalog,
   EditScopeKind,
   ExampleRecord,
+  JsxCallSite,
   RepoFileEntry,
   ScopeImpact,
   SourceTargetRecord,
 } from "./live-component-types";
 
-export const LIVE_COMPONENT_ADAPTER_VERSION = "1.0.0";
+export const LIVE_COMPONENT_ADAPTER_VERSION = "1.1.0";
 
 /** Deterministic isomorphic 64-bit hex hash (ES2021-safe, no Node crypto dependency). */
 export function hashStableJson(value: unknown): string {
@@ -37,6 +38,91 @@ export function hashStableJson(value: unknown): string {
 
 function normalizeSlash(path: string): string {
   return path.replace(/\\/g, "/").replace(/^\/+/, "");
+}
+
+/**
+ * Exact ES2021-safe JSX opening-tag scanner.
+ * Locates every `<ComponentName ...>` or `<ComponentName ... />` range individually
+ * (even when multiple siblings share the same line), respecting strings, template
+ * literals, comments, and balanced `{...}` JSX expressions.
+ */
+export function findJsxOpeningTags(
+  source: string,
+  componentName: string,
+  filePath = "",
+): JsxCallSite[] {
+  const results: JsxCallSite[] = [];
+  if (!componentName) return results;
+  const escaped = componentName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const startRe = new RegExp(`<${escaped}(?=[\\s/>])`, "g");
+
+  let m: RegExpExecArray | null;
+  while ((m = startRe.exec(source)) !== null) {
+    const start = m.index;
+    // Skip matches inside line comments on the same line.
+    const lineStartIdx = source.lastIndexOf("\n", start) + 1;
+    const prefixOnLine = source.slice(lineStartIdx, start);
+    if (prefixOnLine.includes("//")) continue;
+
+    let i = start + componentName.length + 1;
+    let braceDepth = 0;
+    let quote: '"' | "'" | "`" | null = null;
+    let end = -1;
+
+    while (i < source.length) {
+      const ch = source[i]!;
+      if (quote) {
+        if (ch === "\\") {
+          i += 2;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        quote = ch;
+        i += 1;
+        continue;
+      }
+      if (ch === "{") {
+        braceDepth += 1;
+        i += 1;
+        continue;
+      }
+      if (ch === "}") {
+        if (braceDepth > 0) braceDepth -= 1;
+        i += 1;
+        continue;
+      }
+      if (braceDepth === 0 && ch === ">") {
+        end = i + 1;
+        break;
+      }
+      i += 1;
+    }
+
+    if (end === -1) continue;
+    const before = source.slice(0, start);
+    const line = before.split("\n").length;
+    const column = start - lineStartIdx + 1;
+    const lookback = source.slice(Math.max(0, start - 320), start);
+    const insideMap = /\.map\s*\(\s*(?:\([^)]*\)|[a-zA-Z0-9_$]+)\s*=>/.test(lookback);
+
+    results.push({
+      filePath: normalizeSlash(filePath),
+      componentName,
+      start,
+      end,
+      line,
+      column,
+      rawTag: source.slice(start, end),
+      insideMap,
+    });
+    startRe.lastIndex = end;
+  }
+
+  return results;
 }
 
 function toTitleCase(raw: string): string {
@@ -222,11 +308,41 @@ function parseReactComponentExports(file: RepoFileEntry): Array<{
       exportNames.add(m[1]!);
     }
   }
+  // Support bottom named export lists like `export { Badge, badgeVariants }` when a local
+  // PascalCase function/const definition exists in the same module.
+  const exportListRe = /export\s*\{([^}]+)\}/g;
+  let el: RegExpExecArray | null;
+  while ((el = exportListRe.exec(content)) !== null) {
+    const items = el[1]!.split(",");
+    for (const rawItem of items) {
+      const cleaned = rawItem.trim().replace(/^type\s+/, "");
+      const asParts = cleaned.split(/\s+as\s+/);
+      const localName = asParts[0]?.trim() || "";
+      const exportedName = (asParts[1] ?? localName).trim();
+      if (/^[A-Z][A-Za-z0-9_]*$/.test(exportedName)) {
+        const localDeclRe = new RegExp(`\\b(?:function|const)\\s+${localName}\\b`);
+        if (localDeclRe.test(content)) {
+          exportNames.add(exportedName);
+        }
+      }
+    }
+  }
   if (exportNames.size === 0) return [];
 
-  // Extract prop names and slot names from TypeScript interfaces/types in the same module.
+  // Extract prop names and slot names from TypeScript interfaces/types and destructured params.
   const propNames = new Set<string>();
   const slotNames = new Set<string>();
+  const destructureRe = /function\s+[A-Z][A-Za-z0-9_]*\s*\(\s*\{([\s\S]*?)\}/g;
+  let dm: RegExpExecArray | null;
+  while ((dm = destructureRe.exec(content)) !== null) {
+    const parts = dm[1]!.split(",");
+    for (const part of parts) {
+      const trimmed = part.trim();
+      if (!trimmed || trimmed.startsWith("...")) continue;
+      const ident = /^([a-zA-Z_][a-zA-Z0-9_]*)/.exec(trimmed)?.[1];
+      if (ident) propNames.add(ident);
+    }
+  }
   const propsBlockRe = /(?:interface|type)\s+[A-Z][A-Za-z0-9_]*Props[^{]*\{([\s\S]*?)\n\}/g;
   let block: RegExpExecArray | null;
   while ((block = propsBlockRe.exec(content)) !== null) {
@@ -591,13 +707,22 @@ export function buildBindingInventory(input: {
   context?: Record<string, string>;
   state?: string;
 }): BindingInventory {
-  const component =
-    input.catalog.components.find((c) => c.id === input.componentId) ?? input.catalog.components[0];
+  const component = input.catalog.components.find((c) => c.id === input.componentId);
   if (!component) {
-    throw new Error(`Component not found in catalog: ${input.componentId}`);
+    throw new Error(`COMPONENT_NOT_FOUND: Component not found in catalog: ${input.componentId}`);
+  }
+  if (input.exampleId) {
+    const explicitExample = input.catalog.examples.find(
+      (e) => e.id === input.exampleId && e.componentId === component.id,
+    );
+    if (!explicitExample) {
+      throw new Error(`EXAMPLE_NOT_FOUND: Example "${input.exampleId}" not found for ${component.id}`);
+    }
   }
   const example =
-    (input.exampleId ? input.catalog.examples.find((e) => e.id === input.exampleId) : undefined) ??
+    (input.exampleId
+      ? input.catalog.examples.find((e) => e.id === input.exampleId && e.componentId === component.id)
+      : undefined) ??
     input.catalog.examples.find((e) => e.componentId === component.id) ??
     ({
       id: `generated:${component.id}`,
@@ -808,6 +933,21 @@ export function buildBindingInventory(input: {
             ? `Also updates ${consumers.filter((c) => c.role === "affected").map((c) => c.component).join(", ")}.`
             : "Updates the shared CSS token definition.",
       },
+      ...(activeImplFile
+        ? [
+            {
+              scope: "all-uses" as EditScopeKind,
+              label: `All uses of ${component.exportName}`,
+              targetFile: activeImplFile.path,
+              targetSymbol: component.exportName,
+              tokenName: varName,
+              affectedConsumers: [
+                { component: component.exportName, filePath: activeImplFile.path, role: "target" as const },
+              ],
+              note: `Updates ${component.exportName} across all call sites without changing shared tokens.`,
+            },
+          ]
+        : []),
     ];
 
     sourceTargets.push({
@@ -844,6 +984,18 @@ export function buildBindingInventory(input: {
   }
 
   // 2. Typed React props & slot bindings.
+  const NON_SCALAR_PROPS = new Set([
+    "className",
+    "style",
+    "rootProps",
+    "spinner",
+    "fun",
+    "enter",
+    "select",
+    "options",
+    "ref",
+    "children",
+  ]);
   for (const propName of component.propNames) {
     const isSlot = component.slotNames.includes(propName);
     const id = `${isSlot ? "slot" : "prop"}:${propName}`;
@@ -857,11 +1009,13 @@ export function buildBindingInventory(input: {
         : /^on[A-Z]/.test(propName)
           ? "behavior"
           : "props";
+    const requiresCode =
+      category === "behavior" || isSlot || NON_SCALAR_PROPS.has(propName);
     bindings.push({
       id,
       label: toTitleCase(propName),
       category,
-      status: category === "behavior" ? "requires-code" : "editable",
+      status: requiresCode ? "requires-code" : "editable",
       widget: isBool ? "toggle" : "text",
       nativeUnit: isBool ? "boolean" : "string",
       defaultValue: example.props[propName] ?? (isBool ? false : ""),
@@ -869,17 +1023,19 @@ export function buildBindingInventory(input: {
       propName,
       stateGuards: [],
       sourceFile: component.modulePath,
-      scopes: [
-        {
-          scope: "this-use",
-          label: "Only this use",
-          targetFile: example.filePath,
-          targetSymbol: component.exportName,
-          affectedConsumers: [
-            { component: component.exportName, filePath: example.filePath, role: "target" },
+      scopes: requiresCode
+        ? []
+        : [
+            {
+              scope: "this-use",
+              label: "Only this use",
+              targetFile: example.filePath,
+              targetSymbol: component.exportName,
+              affectedConsumers: [
+                { component: component.exportName, filePath: example.filePath, role: "target" },
+              ],
+            },
           ],
-        },
-      ],
     });
   }
 

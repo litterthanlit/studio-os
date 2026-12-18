@@ -6,6 +6,7 @@ import {
 } from "@/lib/agent/agent-api-auth";
 import {
   agentGetComponentDecision,
+  agentLoadRepoSnapshot,
   agentOpenOrResumeComponentDecision,
   agentSaveComponentExperiment,
 } from "@/lib/agent/convex-agent-client";
@@ -18,6 +19,7 @@ import {
 } from "@/lib/components/live-component-adapter";
 import { defaultHostCompatibilityMatrix } from "@/lib/components/live-component-controls";
 import { generateAiSuggestedControls } from "@/lib/components/live-component-ai-controls";
+import { resolveAuthorizedComponentWorkspace } from "@/lib/components/live-component-workspace";
 import type {
   BindingInventory,
   BindingScalarValue,
@@ -132,7 +134,27 @@ export async function POST(req: NextRequest) {
       const intent = typeof body.intent === "string" ? body.intent.trim() : undefined;
       const host = typeof body.host === "string" ? body.host.trim() : undefined;
 
-      // Server-side verified discovery when real repoFiles are provided.
+      // Resolve authoritative linked repository metadata (fullName, rootPath, lastSyncedRef) when available.
+      const snapshot = await agentLoadRepoSnapshot(
+        convexAuth,
+        requestedProjectId as Id<"projects">,
+      ).catch(() => null);
+      const linkedRepo = snapshot?.linkedRepo;
+
+      let resolvedRepoKey =
+        typeof body.repoKey === "string" && body.repoKey.trim()
+          ? body.repoKey.trim()
+          : linkedRepo?.fullName ?? undefined;
+      let resolvedBaseSha =
+        typeof body.baseSha === "string" && body.baseSha.trim() && body.baseSha.trim() !== "HEAD"
+          ? body.baseSha.trim()
+          : linkedRepo?.lastSyncedRef ?? (typeof body.baseSha === "string" ? body.baseSha.trim() : undefined);
+      let resolvedPackageRoot =
+        typeof body.packageRoot === "string" && body.packageRoot.trim()
+          ? body.packageRoot.trim()
+          : linkedRepo?.rootPath ?? undefined;
+
+      // Server-side verified discovery when real repoFiles or modulePath are provided.
       let verifiedInventory =
         body.inventory && typeof body.inventory === "object"
           ? (body.inventory as BindingInventory)
@@ -144,24 +166,45 @@ export async function POST(req: NextRequest) {
       let resolvedStack = typeof body.stack === "string" ? body.stack : undefined;
       let resolvedAdapterStatus =
         typeof body.adapterStatus === "string" ? body.adapterStatus : "source_confirmed";
+      let workspaceFiles: RepoFileEntry[] | undefined;
 
-      if (Array.isArray(body.repoFiles) && body.repoFiles.length > 0 && typeof body.repoKey === "string") {
-        const repoFiles = body.repoFiles as RepoFileEntry[];
+      if (
+        !decisionId &&
+        resolvedRepoKey &&
+        resolvedModulePath &&
+        resolvedExportName &&
+        ((Array.isArray(body.repoFiles) && body.repoFiles.length > 0) || resolvedBaseSha)
+      ) {
+        const callerFiles = Array.isArray(body.repoFiles) ? (body.repoFiles as RepoFileEntry[]) : [];
+        const ws = await resolveAuthorizedComponentWorkspace({
+          repoKey: resolvedRepoKey,
+          baseSha: resolvedBaseSha || "HEAD",
+          packageRoot: resolvedPackageRoot,
+          modulePath: resolvedModulePath,
+          exportName: resolvedExportName,
+          fallbackFiles: callerFiles,
+        });
+        resolvedRepoKey = ws.repoKey;
+        resolvedBaseSha = ws.baseSha;
+        if (ws.packageRoot) resolvedPackageRoot = ws.packageRoot;
+        const repoFiles = ws.files.length > 0 ? ws.files : callerFiles;
+
         const catalog = discoverComponentCatalog({
-          repoKey: body.repoKey,
-          commitSha: typeof body.baseSha === "string" ? body.baseSha : "HEAD",
-          packageRoot: typeof body.packageRoot === "string" ? body.packageRoot : "",
+          repoKey: resolvedRepoKey,
+          commitSha: resolvedBaseSha || "HEAD",
+          packageRoot: resolvedPackageRoot ?? "",
           files: repoFiles,
         });
         resolvedStack = catalog.stack;
         if (catalog.stack === "unsupported") {
           resolvedAdapterStatus = "unsupported";
         } else {
+          const normMod = resolvedModulePath.replace(/\\/g, "/").replace(/^\/+/, "");
           const targetComp = resolvedComponentId
             ? catalog.components.find((c) => c.id === resolvedComponentId)
-            : resolvedExportName
-              ? catalog.components.find((c) => c.exportName === resolvedExportName)
-              : undefined;
+            : catalog.components.find(
+                (c) => c.exportName === resolvedExportName && c.modulePath === normMod,
+              ) ?? catalog.components.find((c) => c.exportName === resolvedExportName);
           if (!targetComp) {
             return NextResponse.json(
               { error: `COMPONENT_NOT_FOUND: Could not verify component in repository files.` },
@@ -183,6 +226,19 @@ export async function POST(req: NextRequest) {
           resolvedModulePath = targetComp.modulePath;
           resolvedExportName = targetComp.exportName;
           resolvedAdapterStatus = targetComp.adapterStatus;
+
+          // Return the key source + tracked usage + target files so the drawer's Source tab and
+          // instance selector operate on the exact same resolved tracked files.
+          const keyPaths = new Set<string>([targetComp.modulePath]);
+          for (const st of verifiedInventory.sourceTargets) {
+            if (st.filePath) keyPaths.add(st.filePath);
+          }
+          for (const b of verifiedInventory.bindings) {
+            for (const s of b.scopes) {
+              if (s.targetFile) keyPaths.add(s.targetFile);
+            }
+          }
+          workspaceFiles = repoFiles.filter((f) => keyPaths.has(f.path)).slice(0, 12);
         }
       }
 
@@ -196,9 +252,9 @@ export async function POST(req: NextRequest) {
         ...(decisionId ? { decisionId } : {}),
         ...(resolvedComponentId ? { componentId: resolvedComponentId } : {}),
         ...(resolvedExampleId ? { exampleId: resolvedExampleId } : {}),
-        ...(typeof body.repoKey === "string" ? { repoKey: body.repoKey } : {}),
-        ...(typeof body.baseSha === "string" ? { baseSha: body.baseSha } : {}),
-        ...(typeof body.packageRoot === "string" ? { packageRoot: body.packageRoot } : {}),
+        ...(resolvedRepoKey ? { repoKey: resolvedRepoKey } : {}),
+        ...(resolvedBaseSha ? { baseSha: resolvedBaseSha } : {}),
+        ...(resolvedPackageRoot ? { packageRoot: resolvedPackageRoot } : {}),
         ...(resolvedModulePath ? { modulePath: resolvedModulePath } : {}),
         ...(resolvedExportName ? { exportName: resolvedExportName } : {}),
         ...(resolvedStack
@@ -242,6 +298,7 @@ export async function POST(req: NextRequest) {
         canvasUrl: resumeUrl,
         resumeUrl,
         decision,
+        ...(workspaceFiles ? { workspaceFiles } : {}),
         suggested: resolvedSuggested,
         hostCompatibility: defaultHostCompatibilityMatrix(),
       });

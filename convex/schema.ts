@@ -898,6 +898,7 @@ export default defineSchema({
       v.literal("all-uses")
     ),
     workingValues: v.any(),
+    workingCallSiteMatcher: v.optional(v.string()),
     activeAlternativeId: v.optional(v.string()),
     alternatives: v.any(),
     annotations: v.any(),

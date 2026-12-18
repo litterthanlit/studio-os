@@ -31,6 +31,9 @@ export type LiveComponentPanelProps = {
   previewError?: string | null;
   /** Explicit JSX call-site matcher for single-use ("this-use") scoped patching. */
   callSiteMatcher?: string;
+  approvedCallSiteMatcher?: string;
+  approvedScope?: EditScopeKind;
+  approvedRevision?: number;
   initialIntent?: string;
   initialSuggested?: SuggestedInspector | null;
   initialScope?: EditScopeKind;
@@ -50,6 +53,7 @@ export type LiveComponentPanelProps = {
   onSaveExperiment?: (payload: {
     values: Record<string, BindingScalarValue>;
     scope: EditScopeKind;
+    callSiteMatcher?: string;
     alternativeLabel?: string;
     annotation?: string;
   }) => void | Promise<void>;
@@ -58,6 +62,7 @@ export type LiveComponentPanelProps = {
     scope: EditScopeKind;
     targetFiles: string[];
     callSiteMatcher?: string;
+    siblingCallSites?: string[];
   }) => void | Promise<void>;
   onAuthorizeCloudJob?: (executor: "studio-cloud" | "codex-cloud" | "claude-cloud") => void | Promise<void>;
   onRevokeCloudJob?: () => void | Promise<void>;
@@ -105,6 +110,9 @@ export function LiveComponentPanel({
   previewHtml = null,
   previewError = null,
   callSiteMatcher,
+  approvedCallSiteMatcher,
+  approvedScope,
+  approvedRevision,
   initialIntent = "",
   initialSuggested = null,
   initialScope = "this-use",
@@ -149,6 +157,7 @@ export function LiveComponentPanel({
   const [values, setValues] = useState<Record<string, BindingScalarValue>>(() => ({
     ...savedSnapshot,
   }));
+  const [selectedCallSite, setSelectedCallSite] = useState<string>(callSiteMatcher ?? "");
   const [undoStack, setUndoStack] = useState<Array<Record<string, BindingScalarValue>>>([]);
   const [redoStack, setRedoStack] = useState<Array<Record<string, BindingScalarValue>>>([]);
   const [compareMode, setCompareMode] = useState<"B" | "Original">("B");
@@ -170,24 +179,39 @@ export function LiveComponentPanel({
     previewHtml && iframeStatusByHtml.html === previewHtml ? iframeStatusByHtml.error : null;
 
   // Sync local working state when resuming a different decision or when a new Convex revision commits.
-  const syncedRevisionKey = `${decisionId ?? ""}::${revision}`;
+  const savedCallSite = (callSiteMatcher ?? "").trim();
+  const syncedRevisionKey = `${decisionId ?? ""}::${revision}::${savedCallSite}`;
   const [lastSyncedKey, setLastSyncedKey] = useState<string>(syncedRevisionKey);
   if (lastSyncedKey !== syncedRevisionKey) {
     setLastSyncedKey(syncedRevisionKey);
     setValues({ ...savedSnapshot });
     setScope(initialScope);
+    setSelectedCallSite(savedCallSite);
     setUndoStack([]);
     setRedoStack([]);
   }
 
+  const effectiveCallSiteMatcher = (selectedCallSite || savedCallSite).trim() || undefined;
+
   const hasUnsavedChanges = useMemo(() => {
     if (scope !== initialScope) return true;
+    if (savedCallSite && selectedCallSite.trim() !== savedCallSite) return true;
     const keys = new Set([...Object.keys(savedSnapshot), ...Object.keys(values)]);
     for (const k of keys) {
       if (values[k] !== savedSnapshot[k]) return true;
     }
     return false;
-  }, [scope, initialScope, savedSnapshot, values]);
+  }, [scope, initialScope, savedCallSite, selectedCallSite, savedSnapshot, values]);
+
+  const targetDivergedFromApproval = Boolean(
+    approvalHash &&
+      ((approvedCallSiteMatcher ?? "").trim() !== (effectiveCallSiteMatcher ?? "").trim() ||
+        (approvedScope !== undefined && approvedScope !== scope) ||
+        (approvedRevision !== undefined && approvedRevision !== revision)),
+  );
+  const approvalMatchesCurrentSelection = Boolean(
+    approvalHash && !hasUnsavedChanges && !targetDivergedFromApproval,
+  );
 
   const suggested = useMemo(() => {
     if (aiSuggested && aiSuggested.inventoryHash === inventory.inventoryHash) {
@@ -274,9 +298,6 @@ export function LiveComponentPanel({
     [sourceFiles],
   );
 
-  const [selectedCallSite, setSelectedCallSite] = useState<string>(callSiteMatcher ?? "");
-  const effectiveCallSiteMatcher = (selectedCallSite || callSiteMatcher || "").trim() || undefined;
-
   // Discover candidate JSX call sites in the `this-use` target file so the user can explicitly
   // disambiguate when multiple instances exist (never silently guessing a sibling!).
   const candidateCallSites = useMemo(() => {
@@ -294,7 +315,6 @@ export function LiveComponentPanel({
     while ((m = tagRe.exec(fileText)) !== null) {
       const opening = m[0]!;
       const lineNum = fileText.slice(0, m.index).split("\n").length;
-      // Include trailing text up to closing tag when single-line for clean matching
       const after = fileText.slice(m.index + opening.length, m.index + opening.length + 60);
       const closeMatch = /^([^<\n]{1,40})<\/[A-Za-z0-9_]+>/.exec(after);
       const snippet = closeMatch ? `${opening}${closeMatch[0]}` : opening;
@@ -311,8 +331,8 @@ export function LiveComponentPanel({
   }, [inventory.bindings, sourceFiles, componentName]);
 
   const intendedChanges = useMemo(
-    () => extractIntendedEditableChanges(inventory, values),
-    [inventory, values],
+    () => extractIntendedEditableChanges(inventory, values, effectiveCallSiteMatcher),
+    [inventory, values, effectiveCallSiteMatcher],
   );
 
   const patchPreview = useMemo(() => {
@@ -902,6 +922,7 @@ export function LiveComponentPanel({
               await onSaveExperiment?.({
                 values,
                 scope,
+                ...(effectiveCallSiteMatcher ? { callSiteMatcher: effectiveCallSiteMatcher } : {}),
                 alternativeLabel: "B",
                 annotation: annotationDraft.trim() || undefined,
               });
@@ -917,6 +938,10 @@ export function LiveComponentPanel({
           <p data-testid="unsaved-approval-guard" className="text-[11px] text-amber-800">
             Unsaved edits — save experiment B before approving so the frozen target matches what you see.
           </p>
+        ) : targetDivergedFromApproval ? (
+          <p data-testid="stale-approval-guard" className="text-[11px] text-amber-800">
+            Target selection changed — approve a fresh frozen target before authorizing a cloud job.
+          </p>
         ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -925,11 +950,15 @@ export function LiveComponentPanel({
             disabled={!patchPreview.ok || hasUnsavedChanges}
             onClick={() => {
               if (hasUnsavedChanges || !patchPreview.ok) return;
+              const siblingCallSites = candidateCallSites
+                .map((c) => c.matcher)
+                .filter((m) => m !== effectiveCallSiteMatcher);
               onApproveTarget?.({
                 values,
                 scope,
                 targetFiles,
                 ...(effectiveCallSiteMatcher ? { callSiteMatcher: effectiveCallSiteMatcher } : {}),
+                ...(siblingCallSites.length > 0 ? { siblingCallSites } : {}),
               });
             }}
             className="rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-40"
@@ -940,8 +969,11 @@ export function LiveComponentPanel({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={!approvalHash || hasUnsavedChanges}
-              onClick={() => onAuthorizeCloudJob?.("studio-cloud")}
+              disabled={!approvalMatchesCurrentSelection}
+              onClick={() => {
+                if (!approvalMatchesCurrentSelection) return;
+                onAuthorizeCloudJob?.("studio-cloud");
+              }}
               className="rounded-md border border-neutral-900 bg-white px-3 py-1.5 text-xs font-medium text-neutral-900 disabled:opacity-40"
             >
               Authorize cloud job

@@ -42,6 +42,7 @@ const EMPTY_PAYLOAD: NormalizedCanvasPayload = {
   selection: { itemId: null, nodeId: null },
   directionPrompt: null,
   activeDirectionId: null,
+  decisionId: null,
 };
 
 function computeFitViewport(
@@ -185,18 +186,21 @@ function StudioCanvasApp() {
       : "light",
   );
   const [liveFrameState, setLiveFrameState] = useState<{
-    projectId: string;
+    sessionKey: string;
     frame: LiveFrameSpec;
   } | null>(null);
-  const [liveReadyProjectId, setLiveReadyProjectId] = useState<string | null>(null);
+  const [liveReadySessionKey, setLiveReadySessionKey] = useState<string | null>(null);
   const [liveFrameNavigate, setLiveFrameNavigate] = useState<LiveFrameNavigateTarget | null>(null);
 
+  const currentSessionKey = payload.projectId
+    ? `${payload.projectId}::${payload.decisionId ?? ""}`
+    : null;
   const liveFrame =
-    liveFrameState && payload.projectId && liveFrameState.projectId === payload.projectId
+    liveFrameState && currentSessionKey && liveFrameState.sessionKey === currentSessionKey
       ? liveFrameState.frame
       : null;
   const isLiveFrameReady = Boolean(
-    liveFrame && payload.projectId && liveReadyProjectId === payload.projectId,
+    liveFrame && currentSessionKey && liveReadySessionKey === currentSessionKey,
   );
 
   const [mode, setMode] = useState<ToolMode>("select");
@@ -335,27 +339,30 @@ function StudioCanvasApp() {
 
   useEffect(() => {
     const projectId = payload.projectId;
-    if (!projectId) {
+    const decisionId = payload.decisionId;
+    const sessionKey = projectId ? `${projectId}::${decisionId ?? ""}` : null;
+    if (!projectId || !sessionKey) {
       liveProjectIdRef.current = null;
       liveRequestSeqRef.current += 1;
       return;
     }
     if (!hostConnected) return;
-    if (liveProjectIdRef.current === projectId) return;
+    if (liveProjectIdRef.current === sessionKey) return;
 
     const app = appRef.current;
     if (!app || app.getHostCapabilities()?.serverTools === undefined) {
-      liveProjectIdRef.current = projectId;
+      liveProjectIdRef.current = sessionKey;
       return;
     }
 
     const requestSeq = ++liveRequestSeqRef.current;
-    liveProjectIdRef.current = projectId;
+    liveProjectIdRef.current = sessionKey;
 
     const args: Record<string, unknown> = { projectId };
     if (payload.selection.itemId) args.itemId = payload.selection.itemId;
     if (payload.selection.nodeId) args.nodeId = payload.selection.nodeId;
     if (payload.activeDirectionId) args.directionId = payload.activeDirectionId;
+    if (decisionId) args.decisionId = decisionId;
 
     void app
       .callServerTool({
@@ -367,20 +374,21 @@ function StudioCanvasApp() {
         const parsed = parseEmbedTicketResult(res);
         if (!parsed) {
           setLiveFrameState(null);
-          setLiveReadyProjectId(null);
+          setLiveReadySessionKey(null);
           return;
         }
-        setLiveReadyProjectId(null);
-        setLiveFrameState({ projectId, frame: parsed });
+        setLiveReadySessionKey(null);
+        setLiveFrameState({ sessionKey, frame: parsed });
       })
       .catch(() => {
         if (requestSeq !== liveRequestSeqRef.current) return;
         setLiveFrameState(null);
-        setLiveReadyProjectId(null);
+        setLiveReadySessionKey(null);
       });
   }, [
     hostConnected,
     payload.activeDirectionId,
+    payload.decisionId,
     payload.projectId,
     payload.selection.itemId,
     payload.selection.nodeId,
@@ -605,7 +613,7 @@ function StudioCanvasApp() {
       liveProjectIdRef.current = null;
       liveRequestSeqRef.current += 1;
       setLiveFrameState(null);
-      setLiveReadyProjectId(null);
+      setLiveReadySessionKey(null);
       setLiveFrameNavigate(null);
       setPayload(next);
       setSelection(next.selection);
@@ -680,13 +688,13 @@ function StudioCanvasApp() {
   }, [fullEditorUrl, openExternalUrl]);
 
   const handleLiveFrameReady = useCallback(() => {
-    setLiveReadyProjectId(payload.projectId);
+    setLiveReadySessionKey(currentSessionKey);
     setStatus(null);
-  }, [payload.projectId]);
+  }, [currentSessionKey]);
 
   const handleLiveFrameFallback = useCallback(() => {
     setLiveFrameState(null);
-    setLiveReadyProjectId(null);
+    setLiveReadySessionKey(null);
   }, []);
 
   const handleLiveFrameSelectionChange = useCallback(

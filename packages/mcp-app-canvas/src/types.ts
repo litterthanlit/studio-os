@@ -138,6 +138,7 @@ export type NormalizedCanvasPayload = {
   selection: SelectionState;
   directionPrompt: string | null;
   activeDirectionId: string | null;
+  decisionId: string | null;
 };
 
 type AnyRecord = Record<string, unknown>;
@@ -830,6 +831,12 @@ export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
         ? canvasState.selection
         : null;
 
+  const decisionId =
+    readString(data.decisionId) ||
+    readString(summary.decisionId) ||
+    readString(decision?.decisionId) ||
+    null;
+
   return {
     revision: typeof data.revision === "number" && Number.isSafeInteger(data.revision) && data.revision >= 0
       ? data.revision : null,
@@ -851,5 +858,6 @@ export function normalizeToolPayload(raw: unknown): NormalizedCanvasPayload {
     },
     directionPrompt,
     activeDirectionId,
+    decisionId,
   };
 }

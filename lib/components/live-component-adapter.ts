@@ -635,13 +635,21 @@ function discoverTrackedUsageExamples(
     byExportName.set(comp.exportName, list);
   }
 
-  const results: Array<{ priority: number; example: ExampleRecord }> = [];
+  const results: Array<{ sharedDepth: number; priority: number; example: ExampleRecord }> = [];
   const seen = new Set<string>();
+
+  const sharedDirDepth = (a: string, b: string): number => {
+    const ap = a.split("/").slice(0, -1);
+    const bp = b.split("/").slice(0, -1);
+    let d = 0;
+    while (d < ap.length && d < bp.length && ap[d] === bp[d]) d += 1;
+    return d;
+  };
 
   for (const file of files) {
     const filePath = normalizeSlash(file.path);
     if (!/\.(?:tsx|jsx)$/.test(filePath)) continue;
-    if (/\.stories\.|\.test\.|\.spec\./.test(filePath)) continue;
+    if (/\.stories\.|\.test\.|\.spec\.|(?:^|\/)(?:scripts|lint-fixtures|fixtures|__fixtures__|__tests__)\//i.test(filePath)) continue;
 
     // Parse ES imports: `import { A, B as C } from "..."` and `import A from "..."`
     const importRe = /import\s+(?:type\s+)?([\s\S]*?)\s+from\s+["']([^"']+)["']/g;
@@ -678,16 +686,19 @@ function discoverTrackedUsageExamples(
         const candidates = byExportName.get(sym.imported);
         if (!candidates || candidates.length === 0) continue;
 
-        // Match candidate whose modulePath aligns with the import specifier
-        const matched = candidates.find((c) => {
-          if (c.modulePath === filePath) return false;
-          const modStem = c.modulePath.replace(/\.(?:tsx|jsx|ts|js)$/, "").toLowerCase();
-          const modBase = modStem.split("/").pop() ?? "";
-          return (
-            (specStem.length > 0 && modStem.endsWith(specStem)) ||
-            (specBase.length > 0 && (modBase === specBase || modStem.endsWith(`/${specBase}/index`)))
-          );
-        });
+        // Match candidate whose modulePath aligns with the import specifier (prefer exact stem suffix)
+        const matched =
+          candidates.find((c) => {
+            if (c.modulePath === filePath) return false;
+            const modStem = c.modulePath.replace(/\.(?:tsx|jsx|ts|js)$/, "").toLowerCase();
+            return specStem.length > 0 && modStem.endsWith(specStem);
+          }) ??
+          candidates.find((c) => {
+            if (c.modulePath === filePath) return false;
+            const modStem = c.modulePath.replace(/\.(?:tsx|jsx|ts|js)$/, "").toLowerCase();
+            const modBase = modStem.split("/").pop() ?? "";
+            return specBase.length > 0 && (modBase === specBase || modStem.endsWith(`/${specBase}/index`));
+          });
         if (!matched) continue;
 
         // Confirm the file actually renders `<LocalName ...>`
@@ -714,9 +725,14 @@ function discoverTrackedUsageExamples(
         }
 
         const baseName = filePath.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "example";
-        const isDedicatedExample = /(?:example|demo|gallery|registry|showcase|preview)/i.test(filePath);
+        const priority = /(?:demo|registry|stories)\.(?:tsx|jsx)$/i.test(filePath)
+          ? 0
+          : /(?:^|\/)(?:examples?|demos?|stories|showcase|preview)\//i.test(filePath)
+            ? 1
+            : 2;
         results.push({
-          priority: isDedicatedExample ? 0 : 1,
+          sharedDepth: sharedDirDepth(filePath, matched.modulePath),
+          priority,
           example: {
             id: `gallery:${filePath}#${matched.exportName}`,
             componentId: matched.id,
@@ -732,7 +748,12 @@ function discoverTrackedUsageExamples(
     }
   }
 
-  results.sort((a, b) => a.priority - b.priority || a.example.filePath.localeCompare(b.example.filePath));
+  results.sort(
+    (a, b) =>
+      a.priority - b.priority ||
+      b.sharedDepth - a.sharedDepth ||
+      a.example.filePath.localeCompare(b.example.filePath),
+  );
   return results.map((r) => r.example);
 }
 

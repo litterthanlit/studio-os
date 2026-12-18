@@ -24,9 +24,12 @@ import type {
 import { validateBindingValues } from "../lib/components/live-component-controls";
 import {
   buildVerificationContract,
+  evaluateVerificationReport,
   extractIntendedEditableChanges,
   parseUnifiedDiffPaths,
-  type IndependentVerificationReport,
+  type ComponentVerificationContract,
+  type ProducerApprovalMetadata,
+  type VisualExpectationSpec,
 } from "../lib/components/verification-contract";
 
 const stackValidator = v.union(
@@ -176,6 +179,7 @@ function summarizeDecision(
     revision: row.revision,
     workingScope: row.workingScope as EditScopeKind,
     workingValues: (row.workingValues ?? {}) as Record<string, BindingScalarValue>,
+    workingCallSiteMatcher: row.workingCallSiteMatcher,
     activeAlternativeId: row.activeAlternativeId,
     alternatives: (Array.isArray(row.alternatives) ? row.alternatives : []) as ComponentAlternative[],
     annotations: (Array.isArray(row.annotations) ? row.annotations : []) as ComponentAnnotationPin[],
@@ -468,6 +472,7 @@ export const saveExperiment = mutation({
     inventoryHash: v.string(),
     values: v.any(),
     scope: scopeValidator,
+    callSiteMatcher: v.optional(v.string()),
     alternativeId: v.optional(v.string()),
     alternativeLabel: v.optional(v.string()),
     annotation: v.optional(
@@ -502,13 +507,18 @@ export const saveExperiment = mutation({
     if (row.revision !== args.expectedRevision) fail("DECISION_REVISION_CONFLICT");
     if (row.inventoryHash !== args.inventoryHash) fail("INVENTORY_HASH_MISMATCH");
 
+    const nextCallSiteMatcher =
+      args.callSiteMatcher !== undefined
+        ? args.callSiteMatcher.trim() || undefined
+        : row.workingCallSiteMatcher;
+
     const rawValues =
       args.values && typeof args.values === "object" && !Array.isArray(args.values)
         ? (args.values as Record<string, BindingScalarValue>)
         : {};
     // Only validate changed / editable values so unchanged requires-code defaults in full UI state don't block saving!
     const inventory = row.inventory as BindingInventory;
-    const editableDelta = extractIntendedEditableChanges(inventory, rawValues);
+    const editableDelta = extractIntendedEditableChanges(inventory, rawValues, nextCallSiteMatcher);
     if (!editableDelta.ok) {
       fail(editableDelta.code, editableDelta.error);
     }
@@ -555,6 +565,7 @@ export const saveExperiment = mutation({
         inventoryHash: row.inventoryHash,
         values: mergedValues,
         scope: args.scope,
+        ...(nextCallSiteMatcher ? { callSiteMatcher: nextCallSiteMatcher } : {}),
         annotations: nextAnnotations,
         createdAt: idx >= 0 ? nextAlts[idx]!.createdAt : time,
       };
@@ -570,6 +581,7 @@ export const saveExperiment = mutation({
       revision: row.revision + 1,
       workingScope: args.scope,
       workingValues: mergedValues,
+      workingCallSiteMatcher: nextCallSiteMatcher,
       activeAlternativeId: activeAltId,
       alternatives: nextAlts,
       annotations: nextAnnotations,
@@ -593,8 +605,8 @@ export const saveExperiment = mutation({
  * its SHA-256 approvalHash.
  * - Freezes ONLY the intended editable changes into `manifest.values` (so unchanged
  *   `requires-code` properties like `prop:className` NEVER break worker execution).
- * - Rejects any explicitly requested unsupported/requires-code edit (`UNSUPPORTED_EDIT`).
- * - Builds and hashes the versioned `ComponentVerificationContract` BEFORE computing `approvalHash`.
+ * - Extracts exact original call-site prop values (e.g. `outline`) when `callSiteMatcher` is set.
+ * - Builds and hashes the Neon 2 v1.2 `live-component-verification-contract/v1` BEFORE `approvalHash`.
  */
 export const approveDecision = mutation({
   args: {
@@ -604,7 +616,11 @@ export const approveDecision = mutation({
     inventoryHash: v.string(),
     alternativeId: v.optional(v.string()),
     callSiteMatcher: v.optional(v.string()),
+    siblingCallSites: v.optional(v.array(v.string())),
     targetFiles: v.array(v.string()),
+    fixtureDigest: v.optional(v.string()),
+    harnessDigest: v.optional(v.string()),
+    visualExpectations: v.optional(v.any()),
     rationale: v.optional(v.string()),
     motionContract: v.optional(
       v.object({
@@ -628,6 +644,7 @@ export const approveDecision = mutation({
     let fullCandidateValues: Record<string, BindingScalarValue>;
     let frozenScope: EditScopeKind;
     let altId: string;
+    let resolvedCallSiteMatcher: string | undefined;
 
     if (args.alternativeId !== undefined) {
       const explicitAlt = alts.find((a) => a.id === args.alternativeId);
@@ -637,21 +654,33 @@ export const approveDecision = mutation({
       fullCandidateValues = explicitAlt.values;
       frozenScope = explicitAlt.scope;
       altId = explicitAlt.id;
+      resolvedCallSiteMatcher = args.callSiteMatcher?.trim() || explicitAlt.callSiteMatcher || row.workingCallSiteMatcher;
     } else {
       fullCandidateValues = (row.workingValues ?? {}) as Record<string, BindingScalarValue>;
       frozenScope = row.workingScope as EditScopeKind;
       altId = row.activeAlternativeId ?? "working";
+      const explicitMatcher = args.callSiteMatcher?.trim();
+      if (row.workingCallSiteMatcher && explicitMatcher && explicitMatcher !== row.workingCallSiteMatcher) {
+        fail(
+          "TARGET_INSTANCE_UNSAVED",
+          "Selected target instance differs from the saved revision. Save the target instance before approving.",
+        );
+      }
+      resolvedCallSiteMatcher = explicitMatcher || row.workingCallSiteMatcher;
     }
 
-    // Freeze ONLY intended editable changes (or explicit baseline values if approving "original" deliberately).
-    const extracted = extractIntendedEditableChanges(inventory, fullCandidateValues);
+    // Freeze ONLY intended editable changes (recording exact instance beforeValue from callSiteMatcher).
+    const extracted = extractIntendedEditableChanges(
+      inventory,
+      fullCandidateValues,
+      resolvedCallSiteMatcher,
+    );
     if (!extracted.ok) {
       fail(extracted.code, extracted.error);
     }
 
     let frozenValues: Record<string, BindingScalarValue> = extracted.changes;
     if (Object.keys(frozenValues).length === 0 && args.alternativeId === "original") {
-      // Deliberately approving "original" freezes its editable/inherited baseline values (excluding requires-code).
       const editableBaseline: Record<string, BindingScalarValue> = {};
       for (let i = 0; i < inventory.bindings.length; i += 1) {
         const b = inventory.bindings[i]!;
@@ -679,6 +708,34 @@ export const approveDecision = mutation({
       }
     }
 
+    // Derive deterministic 64-hex fixture & harness digests BEFORE approvalHash (never from worker output).
+    const isSha64 = (s?: string) => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
+    const fixtureDigest = isSha64(args.fixtureDigest)
+      ? args.fixtureDigest!
+      : await sha256Hex(
+          stableSerialize({
+            repoKey: row.repoKey,
+            baseSha: row.baseSha,
+            packageRoot: row.packageRoot,
+            componentId: row.componentId,
+            exampleId: row.exampleId,
+            targetFiles: normalizedTargets.slice().sort(),
+            context: inventory?.context ?? {},
+            callSiteMatcher: resolvedCallSiteMatcher ?? null,
+          }),
+        );
+    const harnessDigest = isSha64(args.harnessDigest)
+      ? args.harnessDigest!
+      : await sha256Hex(
+          stableSerialize({
+            stack: row.stack,
+            modulePath: row.modulePath,
+            exportName: row.exportName,
+            inventoryHash: row.inventoryHash,
+            revision: row.revision,
+          }),
+        );
+
     const verificationContract = buildVerificationContract({
       repoKey: row.repoKey,
       baseSha: row.baseSha,
@@ -689,13 +746,30 @@ export const approveDecision = mutation({
       inventory,
       revision: row.revision,
       scope: frozenScope,
-      callSiteMatcher: args.callSiteMatcher,
+      callSiteMatcher: resolvedCallSiteMatcher,
+      siblingCallSites: args.siblingCallSites,
       targetFiles: normalizedTargets,
       intendedChanges: frozenValues,
       expectations: extracted.expectations,
+      fixtureDigest,
+      harnessDigest,
+      visualExpectations: Array.isArray(args.visualExpectations)
+        ? (args.visualExpectations as VisualExpectationSpec[])
+        : undefined,
       rationale: args.rationale,
     });
     const verificationContractDigest = await sha256Hex(stableSerialize(verificationContract));
+
+    const producerMetadata: ProducerApprovalMetadata = {
+      packageRoot: row.packageRoot,
+      expectedBehavior: extracted.expectations,
+      expectedAppearance: extracted.expectations.map(
+        (e) => `${e.label}: ${String(e.beforeValue)} -> ${String(e.afterValue)}${e.unit ? ` (${e.unit})` : ""}`,
+      ),
+      ...(Object.keys(extracted.callSiteOriginalProps).length > 0
+        ? { callSiteOriginalProps: extracted.callSiteOriginalProps }
+        : {}),
+    };
 
     const time = now();
     const history = Array.isArray(row.approvalHistory)
@@ -717,11 +791,12 @@ export const approveDecision = mutation({
       alternativeId: altId,
       scope: frozenScope,
       ...(inventory?.context ? { context: inventory.context } : {}),
-      ...(args.callSiteMatcher ? { callSiteMatcher: args.callSiteMatcher } : {}),
+      ...(resolvedCallSiteMatcher ? { callSiteMatcher: resolvedCallSiteMatcher } : {}),
       values: frozenValues,
       targetFiles: normalizedTargets,
       verificationContractDigest,
       verificationContract,
+      producerMetadata,
       ...(args.motionContract ? { motionContract: args.motionContract } : {}),
       approvedBy: String(user._id),
       approvedAt: time,
@@ -736,9 +811,13 @@ export const approveDecision = mutation({
       approvedBy: String(user._id),
       revision: row.revision,
       scope: frozenScope,
+      ...(resolvedCallSiteMatcher ? { callSiteMatcher: resolvedCallSiteMatcher } : {}),
     });
 
     await ctx.db.patch(row._id, {
+      ...(resolvedCallSiteMatcher && !row.workingCallSiteMatcher
+        ? { workingCallSiteMatcher: resolvedCallSiteMatcher }
+        : {}),
       currentApprovalId: approvalId,
       currentApprovalHash: approvalHash,
       currentApprovalManifest: manifest,
@@ -1234,17 +1313,34 @@ export const recordIndependentVerification = mutation({
     approvalHash: v.string(),
     verificationContractDigest: v.string(),
     patchDigest: v.string(),
+    leaseGeneration: v.optional(v.number()),
     report: v.any(),
-    serviceSecret: v.string(),
+    verifierSecret: v.optional(v.string()),
+    serviceSecret: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    assertServiceSecret(args.serviceSecret);
+    const configuredVerifierSecret = process.env.CONVEX_VERIFIER_API_SECRET?.trim() ?? "";
+    const configuredServiceSecret = process.env.CONVEX_INTERNAL_API_SECRET?.trim() ?? "";
+    const hasDistinctVerifierPrincipal =
+      configuredVerifierSecret.length > 0 &&
+      configuredVerifierSecret !== configuredServiceSecret &&
+      typeof args.verifierSecret === "string" &&
+      args.verifierSecret.trim() === configuredVerifierSecret;
+
+    if (!hasDistinctVerifierPrincipal) {
+      // Allow validation error paths for callers passing serviceSecret only,
+      // while strictly prohibiting promotion to "verified" without a distinct verifier principal.
+      assertServiceSecret(args.serviceSecret ?? "");
+    }
     if (await getSessionProjectScope(ctx)) fail("FORBIDDEN");
 
     const job = await ctx.db.get(args.jobId);
     if (!job) fail("JOB_NOT_FOUND");
     if (job.state !== "ready_for_review") {
       fail("JOB_NOT_READY_FOR_VERIFICATION");
+    }
+    if (args.leaseGeneration !== undefined && job.leaseGeneration !== args.leaseGeneration) {
+      fail("STALE_LEASE_GENERATION");
     }
     if (!args.verifierId.trim() || args.verifierId.trim() === job.workerId) {
       fail("VERIFIER_NOT_INDEPENDENT", "Independent verifierId must be distinct from workerId.");
@@ -1268,32 +1364,27 @@ export const recordIndependentVerification = mutation({
       fail("VERIFICATION_CONTRACT_MISMATCH");
     }
 
-    const rep = args.report as Partial<IndependentVerificationReport> | null;
-    const hasMeasurements = Array.isArray(rep?.measurements) && rep.measurements.length > 0;
-    const allPassed =
-      hasMeasurements && rep!.measurements!.every((m) => m && m.passed === true);
-    const missingChecks = Array.isArray(rep?.missingChecks) ? rep!.missingChecks : [];
+    const evaluation = evaluateVerificationReport({
+      report: args.report,
+      expectedApprovalId: args.approvalId,
+      expectedApprovalHash: args.approvalHash,
+      expectedContractDigest: args.verificationContractDigest,
+      expectedPatchDigest: job.patchDigest,
+      expectedBaseSha: manifest?.baseSha ?? job.baseSha,
+      expectedVerifierId: args.verifierId.trim(),
+      contract:
+        (manifest?.verificationContract as Partial<ComponentVerificationContract> | undefined) ?? null,
+    });
+    if (!evaluation.ok) {
+      fail(evaluation.code, evaluation.message);
+    }
 
-    let verdict: ComponentVerificationStatus = "unverified";
-    if (
-      rep?.verdict === "failed" ||
-      rep?.gitApplyClean === false ||
-      rep?.digestMatched === false ||
-      rep?.targetFilesMatched === false ||
-      rep?.buildPassed === false ||
-      (hasMeasurements && !allPassed)
-    ) {
-      verdict = "failed";
-    } else if (
-      rep?.verdict === "verified" &&
-      rep?.gitApplyClean === true &&
-      rep?.digestMatched === true &&
-      rep?.targetFilesMatched === true &&
-      rep?.buildPassed === true &&
-      missingChecks.length === 0 &&
-      allPassed
-    ) {
-      verdict = "verified";
+    const verdict: ComponentVerificationStatus = evaluation.verdict;
+    if (verdict === "verified" && !hasDistinctVerifierPrincipal) {
+      fail(
+        "VERIFIER_PRINCIPAL_REQUIRED",
+        "Promoting a candidate to verified requires an authenticated verifier principal distinct from the worker service secret.",
+      );
     }
 
     const time = now();
@@ -1307,7 +1398,7 @@ export const recordIndependentVerification = mutation({
       patchDigest: job.patchDigest,
       verifierId: args.verifierId.trim(),
       verdict,
-      report: rep,
+      report: args.report,
       createdAt: time,
     });
 

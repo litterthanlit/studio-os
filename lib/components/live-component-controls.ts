@@ -245,6 +245,8 @@ export function computePreviewOverrides(
       }
       cssVars[binding.cssVar] = formatBindingCssValue(binding, value);
     } else if (binding.propName) {
+      if (value === "" && binding.defaultValue === "") continue;
+      if (binding.status === "requires-code") continue;
       props[binding.propName] = value;
     }
   }

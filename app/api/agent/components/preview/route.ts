@@ -1,8 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
+import type { Id } from "@/convex/_generated/dataModel";
+import {
+  agentConvexAuthFromResult,
+  authorizeAgentProjectAccess,
+  authorizeAgentRequest,
+} from "@/lib/agent/agent-api-auth";
+import { agentLoadRepoSnapshot } from "@/lib/agent/convex-agent-client";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { buildLiveComponentPreviewDocument } from "@/lib/components/live-component-preview";
+import { resolveAuthorizedComponentWorkspace } from "@/lib/components/live-component-workspace";
 import type { BindingScalarValue, RepoFileEntry } from "@/lib/components/live-component-types";
 
 export const runtime = "nodejs";
@@ -10,14 +17,19 @@ export const runtime = "nodejs";
 /**
  * POST /api/agent/components/preview
  * Compiles an isolated HTML/CSS/JS live preview bundle for a real repository React component.
+ * Resolves the authorized immutable checkout, package root, style entry points, and real
+ * dependencies server-side; NEVER accepts client filesystem paths (`repoDir` / `nodeModulesDirs`).
  */
 export async function POST(req: NextRequest) {
-  const auth = await authorizeAgentRequest(req);
-  if (!auth.ok) {
-    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  const preAuth = await authorizeAgentRequest(req);
+  if (!preAuth.ok) {
+    return NextResponse.json({ error: preAuth.error }, { status: preAuth.status });
   }
 
   const guarded = await readGuardedJson<{
+    projectId?: string;
+    repoKey?: string;
+    baseSha?: string;
     files?: RepoFileEntry[];
     modulePath?: string;
     exportName?: string;
@@ -28,6 +40,9 @@ export async function POST(req: NextRequest) {
     context?: Record<string, string>;
     stylePaths?: string[];
     childrenText?: string;
+    // Explicitly ignored / rejected if a client ever attempts to supply host paths
+    repoDir?: unknown;
+    nodeModulesDirs?: unknown;
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.compositionRequestBytes,
@@ -35,29 +50,100 @@ export async function POST(req: NextRequest) {
       namespace: "agent-components-preview",
       limit: 60,
       windowMs: 60 * 60 * 1000,
-      subjectKey: agentRateLimitSubject(auth),
+      subjectKey: agentRateLimitSubject(preAuth),
     },
   });
   if (!guarded.ok) return guarded.response;
 
   const body = guarded.body ?? {};
-  if (!Array.isArray(body.files) || !body.modulePath || !body.exportName) {
+  if (body.repoDir !== undefined || body.nodeModulesDirs !== undefined) {
     return NextResponse.json(
-      { error: "files, modulePath, and exportName are required" },
+      { error: "Client filesystem paths (repoDir/nodeModulesDirs) are not permitted." },
+      { status: 400 },
+    );
+  }
+  if (!body.modulePath || !body.exportName) {
+    return NextResponse.json(
+      { error: "modulePath and exportName are required" },
+      { status: 400 },
+    );
+  }
+
+  const callerFiles = Array.isArray(body.files) ? body.files : [];
+  let resolvedRepoDir: string | undefined;
+  let resolvedPackageRoot = body.packageRoot;
+  let resolvedNodeModulesDirs: string[] | undefined;
+  let resolvedStylePaths = body.stylePaths;
+  let resolvedFiles: RepoFileEntry[] = callerFiles;
+
+  // Authorize project & resolve immutable pinned checkout on the server when projectId is present.
+  const projectId =
+    typeof body.projectId === "string" && body.projectId.trim()
+      ? body.projectId.trim()
+      : preAuth.boundProjectId ?? "";
+
+  if (projectId) {
+    const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+    const convexAuth = agentConvexAuthFromResult(auth);
+    const snapshot = await agentLoadRepoSnapshot(
+      convexAuth,
+      (auth.projectId ?? projectId) as Id<"projects">,
+    ).catch(() => null);
+    const linkedRepo = snapshot?.linkedRepo;
+    const repoKey = linkedRepo?.fullName ?? (typeof body.repoKey === "string" ? body.repoKey : "");
+    const baseSha =
+      (typeof body.baseSha === "string" && body.baseSha.trim() && body.baseSha.trim() !== "HEAD"
+        ? body.baseSha.trim()
+        : linkedRepo?.lastSyncedRef) ?? "";
+    const packageRoot = linkedRepo?.rootPath ?? body.packageRoot ?? "";
+
+    if (repoKey && baseSha) {
+      const ws = await resolveAuthorizedComponentWorkspace({
+        repoKey,
+        baseSha,
+        packageRoot,
+        modulePath: body.modulePath,
+        exportName: body.exportName,
+        fallbackFiles: callerFiles,
+      });
+      resolvedRepoDir = ws.immutableCheckoutDir;
+      resolvedPackageRoot = ws.packageRoot || resolvedPackageRoot;
+      resolvedNodeModulesDirs = ws.nodeModulesDirs.length > 0 ? ws.nodeModulesDirs : undefined;
+      if ((!resolvedStylePaths || resolvedStylePaths.length === 0) && ws.stylePaths.length > 0) {
+        resolvedStylePaths = ws.stylePaths;
+      }
+      if (ws.immutableCheckoutDir) {
+        // When backed by the immutable git archive checkout on disk, let the preview bundler
+        // resolve directly from the immutable tree (only overlaying non-checkout files if needed).
+        resolvedFiles = [];
+      } else if (ws.files.length > 0) {
+        resolvedFiles = ws.files;
+      }
+    }
+  }
+
+  if (!resolvedRepoDir && resolvedFiles.length === 0) {
+    return NextResponse.json(
+      { error: "files or an authorized pinned repository projectId is required" },
       { status: 400 },
     );
   }
 
   const built = await buildLiveComponentPreviewDocument({
-    files: body.files,
+    files: resolvedFiles,
+    repoDir: resolvedRepoDir,
+    packageRoot: resolvedPackageRoot,
+    nodeModulesDirs: resolvedNodeModulesDirs,
     modulePath: body.modulePath,
     exportName: body.exportName,
-    packageRoot: body.packageRoot,
     initialProps: body.initialProps,
     initialCssVars: body.initialCssVars,
     initialReducedMotion: body.initialReducedMotion,
     context: body.context,
-    stylePaths: body.stylePaths,
+    stylePaths: resolvedStylePaths,
     childrenText: body.childrenText,
   });
 

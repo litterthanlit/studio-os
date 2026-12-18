@@ -54,6 +54,7 @@ function parseRepoFilesResponse(
 ): {
   ok: true;
   repoKey: string;
+  rootPath: string | null;
   ref: string;
   filesMap: Record<string, string>;
   filesList: Array<{ path: string; content: string }>;
@@ -66,6 +67,10 @@ function parseRepoFilesResponse(
     (typeof fileJson.fullName === "string" && fileJson.fullName.trim()) ||
     (typeof fileJson.repo === "string" && fileJson.repo.trim()) ||
     "linked/repo";
+  const rootPath =
+    typeof fileJson.rootPath === "string" && fileJson.rootPath.trim()
+      ? normalizeSlash(fileJson.rootPath.trim())
+      : null;
   const ref =
     (typeof fileJson.ref === "string" && fileJson.ref.trim()) || "HEAD";
 
@@ -109,7 +114,7 @@ function parseRepoFilesResponse(
   }
 
   const filesList = Object.entries(filesMap).map(([path, content]) => ({ path, content }));
-  return { ok: true, repoKey, ref, filesMap, filesList, warnings };
+  return { ok: true, repoKey, rootPath, ref, filesMap, filesList, warnings };
 }
 
 export function LiveComponentDrawer({
@@ -193,6 +198,7 @@ export function LiveComponentDrawer({
             action: "open",
             projectId,
             repoKey: parsed.repoKey,
+            ...(parsed.rootPath ? { packageRoot: parsed.rootPath } : {}),
             baseSha: parsed.ref,
             modulePath: normalizeSlash(selectedComponent.filePath),
             exportName: selectedComponent.name,
@@ -203,12 +209,24 @@ export function LiveComponentDrawer({
         const openJson = (await openRes.json().catch(() => ({}))) as {
           ok?: boolean;
           decisionId?: string;
+          workspaceFiles?: Array<{ path: string; content: string }>;
           error?: string;
         };
         if (!openRes.ok || !openJson.decisionId) {
           throw new Error(openJson.error || "Could not open live component decision");
         }
         if (!cancelled) {
+          if (Array.isArray(openJson.workspaceFiles) && openJson.workspaceFiles.length > 0) {
+            setSourceFiles((prev) => {
+              const merged = { ...prev };
+              for (const wf of openJson.workspaceFiles!) {
+                if (wf.path && typeof wf.content === "string") {
+                  merged[normalizeSlash(wf.path)] = wf.content;
+                }
+              }
+              return merged;
+            });
+          }
           onDecisionChange(openJson.decisionId);
           setStatusNote(null);
         }
@@ -399,6 +417,12 @@ export function LiveComponentDrawer({
           initialSuggested={(decision.lastSuggested as SuggestedInspector | null) ?? null}
           initialScope={decision.workingScope as EditScopeKind}
           initialValues={decision.workingValues as Record<string, BindingScalarValue>}
+          callSiteMatcher={
+            decision.workingCallSiteMatcher ?? decision.currentApprovalManifest?.callSiteMatcher
+          }
+          approvedCallSiteMatcher={decision.currentApprovalManifest?.callSiteMatcher}
+          approvedScope={decision.currentApprovalManifest?.scope as EditScopeKind | undefined}
+          approvedRevision={decision.currentApprovalManifest?.revision}
           annotations={decision.annotations as ComponentAnnotationPin[]}
           decisionId={String(decision.decisionId)}
           revision={decision.revision}
@@ -429,6 +453,7 @@ export function LiveComponentDrawer({
               inventoryHash: decision.inventoryHash,
               values: payload.values,
               scope: payload.scope,
+              ...(payload.callSiteMatcher ? { callSiteMatcher: payload.callSiteMatcher } : {}),
               ...(payload.alternativeLabel
                 ? { alternativeId: "B", alternativeLabel: payload.alternativeLabel }
                 : {}),
@@ -445,6 +470,9 @@ export function LiveComponentDrawer({
               inventoryHash: decision.inventoryHash,
               targetFiles: payload.targetFiles,
               ...(payload.callSiteMatcher ? { callSiteMatcher: payload.callSiteMatcher } : {}),
+              ...(payload.siblingCallSites && payload.siblingCallSites.length > 0
+                ? { siblingCallSites: payload.siblingCallSites }
+                : {}),
             });
           }}
           onAuthorizeCloudJob={async (executor) => {

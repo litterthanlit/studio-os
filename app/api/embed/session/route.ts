@@ -52,6 +52,7 @@ export async function POST(req: NextRequest) {
     itemId?: string;
     nodeId?: string;
     directionId?: string;
+    decisionId?: string;
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
@@ -64,7 +65,7 @@ export async function POST(req: NextRequest) {
   });
   if (!guarded.ok) return guarded.response;
 
-  const { projectId, hostKind, itemId, nodeId, directionId } = guarded.body;
+  const { projectId, hostKind, itemId, nodeId, directionId, decisionId } = guarded.body;
   if (typeof projectId !== "string" || !projectId.trim()) {
     return NextResponse.json({ error: "projectId is required" }, { status: 400 });
   }
@@ -90,12 +91,14 @@ export async function POST(req: NextRequest) {
       itemId,
       nodeId,
       directionId,
+      decisionId,
     });
     return NextResponse.json(
       {
         ticket: null,
         expiresAt: null,
         projectId,
+        ...(decisionId ? { decisionId } : {}),
         embedUrl,
         devBypass: true,
       },
@@ -131,6 +134,7 @@ export async function POST(req: NextRequest) {
       itemId,
       nodeId,
       directionId,
+      decisionId,
     });
 
     return NextResponse.json(
@@ -139,6 +143,7 @@ export async function POST(req: NextRequest) {
         expiresAt,
         projectId,
         ...(projectSlug ? { projectSlug } : {}),
+        ...(decisionId ? { decisionId } : {}),
         embedUrl,
       },
       { headers: { "Cache-Control": "no-store" } },

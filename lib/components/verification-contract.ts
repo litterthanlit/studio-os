@@ -1,23 +1,23 @@
 // lib/components/verification-contract.ts
-// Shared, versioned, ES2021-safe verification contract between Neon 1 (editor / approval / cloud worker)
-// and Neon 2 (independent verifier).
+// Shared, versioned, ES2021-safe verification contract aligned with Neon 2 v1.2
+// (`live-component-verification-contract/v1` / `EmbeddedVerificationContractSchema`).
 //
 // Digest naming discipline (never conflate these hashes):
-//  - `patchDigest`: ALWAYS the lowercase hex SHA-256 of the exact UTF-8 bytes of the final
+//  - `patchDigest`: ALWAYS the lowercase 64-hex SHA-256 of the exact UTF-8 bytes of the final
 //    worker `git diff` patch. Preserved byte-for-byte from worker -> Convex -> Neon 2 verifier.
-//  - `verificationContractDigest`: lowercase hex SHA-256 of canonical stableSerialize(contract),
+//  - `verificationContractDigest`: lowercase 64-hex SHA-256 of canonical stableSerialize(contract),
 //    frozen inside ComponentApprovalManifest BEFORE computing `approvalHash`.
+//  - `fixtureDigest` / `harnessDigest`: lowercase 64-hex SHA-256 digests pinned before approvalHash.
 //  - `changePreviewHash`: short non-cryptographic fingerprint of local previewed file states
 //    from generateScopedPatch (diagnostic only, never used as `patchDigest`).
 
 import type {
-  AffectedConsumer,
   BindingInventory,
   BindingScalarValue,
   EditScopeKind,
 } from "./live-component-types";
 
-export const COMPONENT_VERIFICATION_CONTRACT_VERSION = 1 as const;
+export const COMPONENT_VERIFICATION_CONTRACT_VERSION = "live-component-verification-contract/v1" as const;
 
 export type VerificationExpectation = {
   bindingId: string;
@@ -29,44 +29,136 @@ export type VerificationExpectation = {
   unit?: string;
 };
 
+export type AssertionCategory =
+  | "target-effect"
+  | "protected-invariant"
+  | "release"
+  | "activation"
+  | "keyboard"
+  | "reduced-motion"
+  | "disabled"
+  | "loading"
+  | "runtime";
+
+export type InteractionTrigger =
+  | "idle"
+  | "pointer-hold"
+  | "pointer-press-release"
+  | "pointer-click"
+  | "keyboard-enter"
+  | "keyboard-space"
+  | "reduced-motion-pointer-hold"
+  | "reduced-motion-keyboard-space";
+
+export type AssertionMeasurement =
+  | { kind: "css-scale"; expected: number | "none"; tolerance?: number }
+  | { kind: "css-translate-y"; expectedPx: number; tolerancePx?: number }
+  | { kind: "css-property"; property: string; expected: string }
+  | { kind: "activation-count-delta"; expected: number }
+  | { kind: "attribute"; name: string; expected: string | null }
+  | { kind: "focusable"; expected: boolean }
+  | { kind: "no-runtime-errors" };
+
+export type BehaviorAssertion = {
+  id: string;
+  label: string;
+  category: AssertionCategory;
+  controlId?: string;
+  trigger: InteractionTrigger;
+  holdMs?: number;
+  measurement: AssertionMeasurement;
+};
+
+export type ProtectedConsumerSpec = {
+  controlId: string;
+  label: string;
+  reason: string;
+  expectedSummary: string;
+};
+
+export type KnownAffectedConsumerSpec = {
+  id: string;
+  label: string;
+  filePath: string;
+  role: "in-scope" | "protected";
+  controlId?: string;
+  reason: string;
+};
+
+export type VisualExpectationSpec = {
+  id: string;
+  label: string;
+  mode: "idle" | "held-control";
+  controlId?: string;
+  route?: string;
+  holdMs?: number;
+  expectedRgbSha256?: string;
+  baselinePngPath?: string;
+  maxDiffShare?: number;
+};
+
+/** Exact Neon 2 v1.2 `EmbeddedVerificationContractSchema` wire format. */
 export type ComponentVerificationContract = {
-  version: typeof COMPONENT_VERIFICATION_CONTRACT_VERSION;
-  repoKey: string;
-  baseSha: string;
+  contractVersion: typeof COMPONENT_VERIFICATION_CONTRACT_VERSION;
+  repositoryName: string;
+  repositoryUrl?: string;
+  rationale: string;
+  sourceIdentity: {
+    componentName: string;
+    filePath: string;
+    exportName?: string;
+    instanceId?: string;
+    tokenName?: string;
+  };
+  exampleState: {
+    fixtureId: string;
+    fixtureDigest: string;
+    harnessDigest?: string;
+    route: string;
+    stateDescription: string;
+    viewport: {
+      width: number;
+      height: number;
+      dpr: number;
+    };
+    pauseUnrelatedAnimations: string[];
+  };
+  scopeSpec: {
+    summary: string;
+    targetControlId: string;
+    inScopeControlIds: string[];
+    protectedControlIds: string[];
+    knownAffectedConsumers?: KnownAffectedConsumerSpec[];
+    requireFullConsumerCoverage?: boolean;
+  };
+  visualExpectations: VisualExpectationSpec[];
+  behaviorAssertions: BehaviorAssertion[];
+  protectedConsumers: ProtectedConsumerSpec[];
+};
+
+/** Producer-side metadata stored separately from `verificationContract` on the manifest. */
+export type ProducerApprovalMetadata = {
   packageRoot: string;
-  modulePath: string;
-  exportName: string;
-  componentId: string;
-  exampleId: string;
-  context: Record<string, string>;
-  scope: EditScopeKind;
-  callSiteMatcher?: string;
-  fixtureIdentity: {
-    trackedFiles: string[];
-    inventoryHash: string;
-    revision: number;
-  };
-  harnessIdentity: {
-    stack: string;
-    mountTarget: string;
-  };
-  intendedChanges: Record<string, BindingScalarValue>;
   expectedBehavior: VerificationExpectation[];
   expectedAppearance: string[];
-  affectedConsumers: AffectedConsumer[];
-  protectedConsumers: AffectedConsumer[];
-  requiredChecks: {
-    gitApplyClean: true;
-    patchDigestExactSha256: true;
-    targetFilesWithinApproval: true;
-    reducedMotionIntact: boolean;
-    disabledAndLoadingIntact: boolean;
-  };
-  rationale: string;
+  callSiteOriginalProps?: Record<string, BindingScalarValue>;
+};
+
+export type VerificationMeasurementEntry = {
+  assertionId?: string;
+  controlId?: string;
+  target: string;
+  role: "target" | "affected" | "protected";
+  metric?: string;
+  observed?: string;
+  expected?: string;
+  scale?: string;
+  translate?: string;
+  passed: boolean;
 };
 
 export type IndependentVerificationReport = {
-  version: typeof COMPONENT_VERIFICATION_CONTRACT_VERSION;
+  version: 1;
   verifierId: string;
   approvalId: string;
   approvalHash: string;
@@ -79,34 +171,60 @@ export type IndependentVerificationReport = {
   buildPassed: boolean;
   checksCompleted: string[];
   missingChecks: string[];
-  measurements: Array<{
-    target: string;
-    role: "target" | "affected" | "protected";
-    metric: string;
-    observed: string;
-    expected: string;
-    passed: boolean;
-  }>;
+  measurements: VerificationMeasurementEntry[];
   verdict: "verified" | "unverified" | "failed";
   summary: string;
-  verifiedAt: number;
+  verifiedAt?: number;
 };
 
 /**
+ * Extracts literal JSX prop values directly from a selected `callSiteMatcher` tag snippet
+ * (e.g. `<Badge variant="outline">Outline</Badge>` -> `{ variant: "outline" }`).
+ */
+export function extractCallSiteLiteralProps(
+  callSiteMatcher?: string,
+): Record<string, BindingScalarValue> {
+  if (!callSiteMatcher) return {};
+  const openEnd = callSiteMatcher.indexOf(">");
+  const openTag = openEnd >= 0 ? callSiteMatcher.slice(0, openEnd + 1) : callSiteMatcher;
+  const props: Record<string, BindingScalarValue> = {};
+  const propRe =
+    /\b([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{(true|false|-?\d+(?:\.\d+)?)\})/g;
+  let m: RegExpExecArray | null;
+  while ((m = propRe.exec(openTag)) !== null) {
+    const key = m[1]!;
+    if (key === "className" || key === "style" || key === "key") continue;
+    if (m[2] !== undefined) props[key] = m[2];
+    else if (m[3] !== undefined) props[key] = m[3];
+    else if (m[4] === "true" || m[4] === "false") props[key] = m[4] === "true";
+    else if (m[4] !== undefined) props[key] = Number(m[4]);
+  }
+  return props;
+}
+
+/**
  * Extracts ONLY the intended editable/inherited changes from a full working value map.
- * Unchanged defaults and unchanged `requires-code` / `preview-only` properties are excluded
- * so approving a single variant or press-scale edit never drags in `prop:className`.
- * Throws `UNSUPPORTED_EDIT` if the caller explicitly modified a `requires-code` or `unresolved` binding.
+ * Uses `callSiteMatcher` literal props (when present) to record accurate `beforeValue`
+ * (e.g., `"outline"` instead of `""` for `<Badge variant="outline">Outline</Badge>`).
  */
 export function extractIntendedEditableChanges(
   inventory: BindingInventory,
   workingValues: Record<string, BindingScalarValue>,
-): { ok: true; changes: Record<string, BindingScalarValue>; expectations: VerificationExpectation[] } | { ok: false; code: string; error: string } {
+  callSiteMatcher?: string,
+):
+  | {
+      ok: true;
+      changes: Record<string, BindingScalarValue>;
+      expectations: VerificationExpectation[];
+      callSiteOriginalProps: Record<string, BindingScalarValue>;
+    }
+  | { ok: false; code: string; error: string } {
   const byId = new Map<string, (typeof inventory.bindings)[number]>();
   for (let i = 0; i < inventory.bindings.length; i += 1) {
     const b = inventory.bindings[i];
     if (b) byId.set(b.id, b);
   }
+  const callSiteOriginalProps = extractCallSiteLiteralProps(callSiteMatcher);
 
   const changes: Record<string, BindingScalarValue> = {};
   const expectations: VerificationExpectation[] = [];
@@ -125,13 +243,14 @@ export function extractIntendedEditableChanges(
       };
     }
 
-    const baseline = binding.effectiveValue;
-    const isChanged = val !== baseline;
+    const instanceBaseline =
+      binding.propName && callSiteOriginalProps[binding.propName] !== undefined
+        ? callSiteOriginalProps[binding.propName]!
+        : binding.effectiveValue;
+    const isChanged = val !== binding.effectiveValue || val !== instanceBaseline;
     if (!isChanged) continue;
 
     if (binding.status === "preview-only") {
-      // Preview-only inspection toggles (viewport, hover state, reduced-motion preview)
-      // are never source edits and do not block approval.
       continue;
     }
 
@@ -147,19 +266,38 @@ export function extractIntendedEditableChanges(
     expectations.push({
       bindingId: id,
       label: binding.label,
-      beforeValue: baseline,
+      beforeValue: instanceBaseline,
       afterValue: val,
       ...(binding.cssVar ? { cssVar: binding.cssVar } : {}),
       ...(binding.propName ? { propName: binding.propName } : {}),
-      ...(binding.displayUnit ?? binding.nativeUnit ? { unit: binding.displayUnit ?? binding.nativeUnit } : {}),
+      ...(binding.displayUnit ?? binding.nativeUnit
+        ? { unit: binding.displayUnit ?? binding.nativeUnit }
+        : {}),
     });
   }
 
-  return { ok: true, changes, expectations };
+  return { ok: true, changes, expectations, callSiteOriginalProps };
+}
+
+function slugControlId(raw: string): string {
+  const cleaned = raw
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase();
+  return cleaned || "control";
+}
+
+function extractTagLabel(snippet: string, fallback: string): string {
+  const textMatch = />([^<]{1,40})<\//.exec(snippet);
+  if (textMatch && textMatch[1]!.trim()) return textMatch[1]!.trim();
+  const propMatch = /\bvariant=["']([^"']+)["']/.exec(snippet);
+  if (propMatch && propMatch[1]) return propMatch[1];
+  return fallback;
 }
 
 /**
- * Builds the versioned verification contract frozen into ComponentApprovalManifest before approvalHash.
+ * Builds the Neon 2 v1.2 `live-component-verification-contract/v1` embedded contract
+ * frozen into `ComponentApprovalManifest` BEFORE computing `approvalHash`.
  */
 export function buildVerificationContract(input: {
   repoKey: string;
@@ -175,83 +313,451 @@ export function buildVerificationContract(input: {
   targetFiles: string[];
   intendedChanges: Record<string, BindingScalarValue>;
   expectations: VerificationExpectation[];
+  fixtureDigest: string;
+  harnessDigest: string;
+  siblingCallSites?: string[];
+  visualExpectations?: VisualExpectationSpec[];
   rationale?: string;
 }): ComponentVerificationContract {
-  const affected: AffectedConsumer[] = [];
-  const protectedList: AffectedConsumer[] = [];
-  const seenAffected = new Set<string>();
-  const seenProtected = new Set<string>();
-  let hasReducedMotionGuard = false;
-  let hasDisabledOrLoadingGuard = false;
+  const targetLabel = input.callSiteMatcher
+    ? extractTagLabel(input.callSiteMatcher, input.exportName)
+    : input.exportName;
+  const targetControlId = slugControlId(`target-${input.exportName}-${targetLabel}`);
+  const inScopeControlIds: string[] = [targetControlId];
+  const protectedControlIds: string[] = [];
+  const protectedConsumers: ProtectedConsumerSpec[] = [];
+  const knownAffectedConsumers: KnownAffectedConsumerSpec[] = [
+    {
+      id: `in-scope-${targetControlId}`,
+      label: `Target ${input.exportName} (${targetLabel})`,
+      filePath: input.targetFiles[0] ?? input.modulePath,
+      role: "in-scope",
+      controlId: targetControlId,
+      reason: input.callSiteMatcher
+        ? `Selected call site (${input.callSiteMatcher}) approved for ${input.scope} update.`
+        : `Approved target for ${input.scope} update.`,
+    },
+  ];
 
+  const seenProtected = new Set<string>([targetControlId]);
+  const addProtected = (spec: {
+    controlId: string;
+    label: string;
+    filePath: string;
+    reason: string;
+    expectedSummary: string;
+  }) => {
+    const cid = slugControlId(spec.controlId);
+    if (seenProtected.has(cid)) return;
+    seenProtected.add(cid);
+    protectedControlIds.push(cid);
+    protectedConsumers.push({
+      controlId: cid,
+      label: spec.label,
+      reason: spec.reason,
+      expectedSummary: spec.expectedSummary,
+    });
+    knownAffectedConsumers.push({
+      id: `protected-${cid}`,
+      label: spec.label,
+      filePath: spec.filePath,
+      role: "protected",
+      controlId: cid,
+      reason: spec.reason,
+    });
+  };
+
+  // 1. Add sibling call sites from the same tracked usage file as protected controls in `this-use` scope.
+  if (input.scope === "this-use" && Array.isArray(input.siblingCallSites)) {
+    for (let i = 0; i < input.siblingCallSites.length; i += 1) {
+      const sibling = input.siblingCallSites[i]!;
+      if (!sibling || sibling === input.callSiteMatcher) continue;
+      const sibLabel = extractTagLabel(sibling, `sibling-${i + 1}`);
+      const sibProps = extractCallSiteLiteralProps(sibling);
+      const propSummary = Object.entries(sibProps)
+        .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
+        .join(", ");
+      addProtected({
+        controlId: `protected-${input.exportName}-${sibLabel}-${i + 1}`,
+        label: `${input.exportName} (${sibLabel})`,
+        filePath: input.targetFiles[0] ?? input.modulePath,
+        reason: `Sibling ${input.exportName} call site outside this-use scope.`,
+        expectedSummary: propSummary
+          ? `Retains unmodified ${propSummary}`
+          : `Retains unmodified baseline appearance and behavior`,
+      });
+    }
+  }
+
+  // 2. Add protected & affected consumers discovered from inventory bindings.
+  let hasReducedMotionGuard = false;
+  let tokenName: string | undefined;
   const changedIds = new Set(Object.keys(input.intendedChanges));
   for (let i = 0; i < input.inventory.bindings.length; i += 1) {
     const b = input.inventory.bindings[i]!;
     if (changedIds.size > 0 && !changedIds.has(b.id)) continue;
+    if (b.cssVar && !tokenName) tokenName = b.cssVar;
     if (b.stateGuards.includes("prefers-reduced-motion")) hasReducedMotionGuard = true;
-    if (b.stateGuards.includes("disabled") || b.stateGuards.includes("loading")) {
-      hasDisabledOrLoadingGuard = true;
-    }
     const scopeInfo = b.scopes.find((s) => s.scope === input.scope);
     if (!scopeInfo) continue;
     for (let j = 0; j < scopeInfo.affectedConsumers.length; j += 1) {
       const c = scopeInfo.affectedConsumers[j]!;
-      const key = `${c.filePath}:${c.component}:${c.role}`;
+      const cid = slugControlId(`${c.role}-${c.component}-${c.context ?? j}`);
       if (c.role === "protected") {
-        if (!seenProtected.has(key)) {
-          seenProtected.add(key);
-          protectedList.push(c);
-        }
-      } else {
-        if (!seenAffected.has(key)) {
-          seenAffected.add(key);
-          affected.push(c);
-        }
+        addProtected({
+          controlId: cid,
+          label: c.context ? `${c.component} (${c.context})` : c.component,
+          filePath: c.filePath,
+          reason: c.reason ?? `Protected consumer outside ${input.scope} scope.`,
+          expectedSummary: `Retains unmodified baseline behavior`,
+        });
+      } else if (c.role === "affected" && !seenProtected.has(cid)) {
+        knownAffectedConsumers.push({
+          id: `affected-${cid}`,
+          label: c.context ? `${c.component} (${c.context})` : c.component,
+          filePath: c.filePath,
+          role: "in-scope",
+          reason: c.reason ?? `Affected consumer within ${input.scope} scope.`,
+        });
       }
     }
   }
 
-  const expectedAppearance = input.expectations.map(
-    (e) => `${e.label}: ${String(e.beforeValue)} -> ${String(e.afterValue)}${e.unit ? ` (${e.unit})` : ""}`,
-  );
+  // Ensure every contract explicitly identifies at least one protected sibling/context invariant
+  // so scope isolation is always verifiable.
+  if (protectedConsumers.length === 0) {
+    addProtected({
+      controlId: `protected-${input.exportName}-sibling`,
+      label: `Sibling ${input.exportName} outside ${input.scope} scope`,
+      filePath: input.targetFiles[0] ?? input.modulePath,
+      reason: `Unselected ${input.exportName} instances must remain untouched.`,
+      expectedSummary: `Retains unmodified baseline props and styles`,
+    });
+  }
+
+  // 3. Build edit-specific measurable behaviorAssertions (never hardcoding button motion for non-motion edits!).
+  const behaviorAssertions: BehaviorAssertion[] = [];
+  let hasPressScaleEdit = false;
+
+  for (let i = 0; i < input.expectations.length; i += 1) {
+    const exp = input.expectations[i]!;
+    if (exp.cssVar && /scale/i.test(exp.cssVar) && typeof exp.afterValue === "number") {
+      hasPressScaleEdit = true;
+      behaviorAssertions.push({
+        id: `target-${slugControlId(exp.bindingId)}`,
+        label: `Target ${input.exportName} (${targetLabel}) applies ${exp.cssVar}=${exp.afterValue} on press`,
+        category: "target-effect",
+        controlId: targetControlId,
+        trigger: "pointer-hold",
+        holdMs: 275,
+        measurement: { kind: "css-scale", expected: exp.afterValue, tolerance: 0.005 },
+      });
+      if (typeof exp.beforeValue === "number" && protectedControlIds[0]) {
+        behaviorAssertions.push({
+          id: `protected-${slugControlId(protectedControlIds[0])}-scale`,
+          label: `Protected ${protectedConsumers[0]!.label} keeps ${exp.cssVar}=${exp.beforeValue}`,
+          category: "protected-invariant",
+          controlId: protectedControlIds[0],
+          trigger: "pointer-hold",
+          holdMs: 275,
+          measurement: { kind: "css-scale", expected: exp.beforeValue, tolerance: 0.005 },
+        });
+      }
+      if (hasReducedMotionGuard) {
+        behaviorAssertions.push({
+          id: `reduced-motion-${slugControlId(exp.bindingId)}`,
+          label: `Reduced motion preserves 100% scale on ${input.exportName}`,
+          category: "reduced-motion",
+          controlId: targetControlId,
+          trigger: "reduced-motion-pointer-hold",
+          holdMs: 275,
+          measurement: { kind: "css-scale", expected: 1, tolerance: 0.005 },
+        });
+      }
+    } else if (exp.propName) {
+      const attrName = exp.propName === "variant" ? "data-variant" : `data-${slugControlId(exp.propName)}`;
+      behaviorAssertions.push({
+        id: `target-${slugControlId(exp.propName)}-${slugControlId(String(exp.afterValue))}`,
+        label: `Target ${input.exportName} (${targetLabel}) switches ${exp.propName} from "${String(exp.beforeValue)}" to "${String(exp.afterValue)}"`,
+        category: "target-effect",
+        controlId: targetControlId,
+        trigger: "idle",
+        measurement: { kind: "attribute", name: attrName, expected: String(exp.afterValue) },
+      });
+      // Add protected sibling invariant assertions when sibling literal prop values are known
+      if (input.scope === "this-use" && Array.isArray(input.siblingCallSites)) {
+        let sibAdded = 0;
+        for (let sIdx = 0; sIdx < input.siblingCallSites.length && sibAdded < 3; sIdx += 1) {
+          const sibling = input.siblingCallSites[sIdx]!;
+          if (!sibling || sibling === input.callSiteMatcher) continue;
+          const sibProps = extractCallSiteLiteralProps(sibling);
+          const sibVal = sibProps[exp.propName];
+          const sibControlId = protectedControlIds[sibAdded];
+          if (sibControlId && sibVal !== undefined) {
+            behaviorAssertions.push({
+              id: `protected-${sibControlId}-${slugControlId(exp.propName)}`,
+              label: `Protected ${protectedConsumers[sibAdded]?.label ?? sibControlId} keeps ${exp.propName}="${String(sibVal)}"`,
+              category: "protected-invariant",
+              controlId: sibControlId,
+              trigger: "idle",
+              measurement: { kind: "attribute", name: attrName, expected: String(sibVal) },
+            });
+            sibAdded += 1;
+          }
+        }
+      }
+    } else if (exp.cssVar) {
+      behaviorAssertions.push({
+        id: `target-${slugControlId(exp.bindingId)}`,
+        label: `Target ${input.exportName} updates ${exp.cssVar} to ${String(exp.afterValue)}`,
+        category: "target-effect",
+        controlId: targetControlId,
+        trigger: "idle",
+        measurement: { kind: "css-property", property: exp.cssVar, expected: String(exp.afterValue) },
+      });
+    }
+  }
+
+  // Always include runtime cleanliness assertion
+  behaviorAssertions.push({
+    id: "no-runtime-errors",
+    label: "Zero unexpected console, page, or local request errors",
+    category: "runtime",
+    trigger: "idle",
+    measurement: { kind: "no-runtime-errors" },
+  });
+
+  // 4. Pre-approved visual expectations (never derived from worker output!)
+  const visualExpectations: VisualExpectationSpec[] =
+    input.visualExpectations && input.visualExpectations.length > 0
+      ? input.visualExpectations
+      : [
+          {
+            id: `${slugControlId(input.exportName)}-${hasPressScaleEdit ? "held" : "idle"}`,
+            label: hasPressScaleEdit
+              ? `${input.exportName} held-control frame matches pre-approved target`
+              : `${input.exportName} resting viewport matches pre-approved target`,
+            mode: hasPressScaleEdit ? "held-control" : "idle",
+            ...(hasPressScaleEdit ? { controlId: targetControlId, holdMs: 275 } : {}),
+          },
+        ];
+
+  const contextSummary = Object.entries(input.inventory.context ?? {})
+    .map(([k, v]) => `${k}=${v}`)
+    .join(", ");
+  const changesSummary = input.expectations
+    .map((e) => `${e.label}: ${String(e.beforeValue)} -> ${String(e.afterValue)}`)
+    .join("; ");
+
+  const repoUrl = /^[^/\s]+\/[^/\s]+$/.test(input.repoKey)
+    ? `https://github.com/${input.repoKey}`
+    : undefined;
 
   return {
-    version: COMPONENT_VERIFICATION_CONTRACT_VERSION,
-    repoKey: input.repoKey,
-    baseSha: input.baseSha,
-    packageRoot: input.packageRoot,
-    modulePath: input.modulePath,
-    exportName: input.exportName,
-    componentId: input.inventory.componentId,
-    exampleId: input.inventory.exampleId,
-    context: input.inventory.context ?? {},
-    scope: input.scope,
-    ...(input.callSiteMatcher ? { callSiteMatcher: input.callSiteMatcher } : {}),
-    fixtureIdentity: {
-      trackedFiles: input.targetFiles.slice().sort(),
-      inventoryHash: input.inventory.inventoryHash,
-      revision: input.revision,
-    },
-    harnessIdentity: {
-      stack: input.stack,
-      mountTarget: `${input.modulePath}#${input.exportName}`,
-    },
-    intendedChanges: input.intendedChanges,
-    expectedBehavior: input.expectations,
-    expectedAppearance,
-    affectedConsumers: affected,
-    protectedConsumers: protectedList,
-    requiredChecks: {
-      gitApplyClean: true,
-      patchDigestExactSha256: true,
-      targetFilesWithinApproval: true,
-      reducedMotionIntact: hasReducedMotionGuard,
-      disabledAndLoadingIntact: hasDisabledOrLoadingGuard,
-    },
+    contractVersion: COMPONENT_VERIFICATION_CONTRACT_VERSION,
+    repositoryName: input.repoKey,
+    ...(repoUrl ? { repositoryUrl: repoUrl } : {}),
     rationale:
       input.rationale?.trim() ||
-      `Apply ${input.scope} update to ${input.exportName} (${expectedAppearance.join("; ") || "approved baseline"}).`,
+      `Apply ${input.scope} update to ${input.exportName} (${targetLabel}): ${changesSummary || "approved baseline"}.`,
+    sourceIdentity: {
+      componentName: input.exportName,
+      filePath: input.modulePath,
+      exportName: input.exportName,
+      instanceId: targetControlId,
+      ...(tokenName ? { tokenName } : {}),
+    },
+    exampleState: {
+      fixtureId: `${slugControlId(input.repoKey)}-${slugControlId(input.exportName)}-v1`,
+      fixtureDigest: input.fixtureDigest,
+      harnessDigest: input.harnessDigest,
+      route: `/${slugControlId(input.exportName)}-preview.html`,
+      stateDescription: contextSummary
+        ? `${input.exportName} tracked example (${input.inventory.exampleId}) under context ${contextSummary}.`
+        : `${input.exportName} tracked example (${input.inventory.exampleId}) in default state.`,
+      viewport: { width: 960, height: 320, dpr: 1 },
+      pauseUnrelatedAnimations: [],
+    },
+    scopeSpec: {
+      summary: `Scope "${input.scope}" targeting ${input.exportName} (${targetLabel}) in ${input.targetFiles.join(", ")}.`,
+      targetControlId,
+      inScopeControlIds,
+      protectedControlIds,
+      knownAffectedConsumers,
+    },
+    visualExpectations,
+    behaviorAssertions,
+    protectedConsumers,
   };
+}
+
+/**
+ * Shared report acceptance logic used by `convex/componentDecisions.ts` (`recordIndependentVerification`)
+ * to validate a verifier report against the trusted approval, job, base SHA, patch digest,
+ * required checks, and approved behavior assertions.
+ */
+export function evaluateVerificationReport(input: {
+  report: unknown;
+  expectedApprovalId: string;
+  expectedApprovalHash: string;
+  expectedContractDigest: string;
+  expectedPatchDigest: string;
+  expectedBaseSha: string;
+  expectedVerifierId: string;
+  contract?: Partial<ComponentVerificationContract> | null;
+}):
+  | { ok: true; verdict: "verified" | "unverified" | "failed"; reason?: string }
+  | { ok: false; code: string; message: string } {
+  const rep = input.report as Partial<IndependentVerificationReport> | null;
+  if (!rep || typeof rep !== "object" || Array.isArray(rep)) {
+    return { ok: false, code: "INVALID_VERIFICATION_REPORT", message: "Verification report must be an object." };
+  }
+
+  // 1. Strict provenance cross-checks: reject contradictory report metadata immediately!
+  if (typeof rep.observedSha !== "string" || rep.observedSha.trim() !== input.expectedBaseSha) {
+    return {
+      ok: false,
+      code: "OBSERVED_SHA_MISMATCH",
+      message: `Report observedSha (${String(rep.observedSha)}) does not match pinned baseSha (${input.expectedBaseSha}).`,
+    };
+  }
+  if (typeof rep.patchDigest === "string" && rep.patchDigest.trim().toLowerCase() !== input.expectedPatchDigest) {
+    return {
+      ok: false,
+      code: "REPORT_PATCH_DIGEST_MISMATCH",
+      message: `Report patchDigest (${rep.patchDigest}) does not match candidate patchDigest (${input.expectedPatchDigest}).`,
+    };
+  }
+  if (typeof rep.approvalId === "string" && rep.approvalId.trim() !== input.expectedApprovalId) {
+    return {
+      ok: false,
+      code: "REPORT_APPROVAL_MISMATCH",
+      message: `Report approvalId (${rep.approvalId}) does not match expected approvalId (${input.expectedApprovalId}).`,
+    };
+  }
+  if (typeof rep.approvalHash === "string" && rep.approvalHash.trim() !== input.expectedApprovalHash) {
+    return {
+      ok: false,
+      code: "REPORT_APPROVAL_MISMATCH",
+      message: `Report approvalHash does not match expected approvalHash.`,
+    };
+  }
+  if (
+    typeof rep.verificationContractDigest === "string" &&
+    rep.verificationContractDigest.trim() !== input.expectedContractDigest
+  ) {
+    return {
+      ok: false,
+      code: "REPORT_CONTRACT_MISMATCH",
+      message: `Report verificationContractDigest does not match frozen contract digest.`,
+    };
+  }
+  if (typeof rep.verifierId === "string" && rep.verifierId.trim() !== input.expectedVerifierId) {
+    return {
+      ok: false,
+      code: "REPORT_VERIFIER_MISMATCH",
+      message: `Report verifierId (${rep.verifierId}) does not match caller verifierId (${input.expectedVerifierId}).`,
+    };
+  }
+
+  const measurements = Array.isArray(rep.measurements) ? rep.measurements : [];
+  const hasExplicitFailure =
+    rep.verdict === "failed" ||
+    rep.gitApplyClean === false ||
+    rep.digestMatched === false ||
+    rep.targetFilesMatched === false ||
+    rep.buildPassed === false ||
+    measurements.some((m) => m && m.passed === false);
+  if (hasExplicitFailure) {
+    return { ok: true, verdict: "failed", reason: "One or more verification checks or measurements failed." };
+  }
+
+  // 2. Require non-empty real structured measurements (reject nameless `{ passed: true }` stubs!)
+  if (measurements.length === 0) {
+    return { ok: true, verdict: "unverified", reason: "No measurements recorded." };
+  }
+  const validMeasurements = measurements.filter((m) => {
+    if (!m || typeof m !== "object") return false;
+    const hasIdentity =
+      (typeof m.target === "string" && m.target.trim().length > 0) ||
+      (typeof m.assertionId === "string" && m.assertionId.trim().length > 0);
+    const hasRole = m.role === "target" || m.role === "affected" || m.role === "protected";
+    const hasObservation =
+      (typeof m.observed === "string" && m.observed.trim().length > 0) ||
+      (typeof m.scale === "string" && m.scale.trim().length > 0) ||
+      (typeof m.translate === "string" && m.translate.trim().length > 0);
+    return hasIdentity && hasRole && hasObservation && m.passed === true;
+  });
+  if (validMeasurements.length !== measurements.length) {
+    return {
+      ok: false,
+      code: "INCOMPLETE_MEASUREMENT",
+      message: "Every verification measurement must include target/assertionId, role, real observed value, and passed boolean.",
+    };
+  }
+
+  // 3. Require explicit completed checks and zero missing checks.
+  const checksCompleted = Array.isArray(rep.checksCompleted)
+    ? rep.checksCompleted.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+    : [];
+  const missingChecks = Array.isArray(rep.missingChecks)
+    ? rep.missingChecks.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+    : [];
+  if (checksCompleted.length === 0 || missingChecks.length > 0) {
+    return {
+      ok: true,
+      verdict: "unverified",
+      reason: "Verification report is missing required completed checks.",
+    };
+  }
+
+  // 4. Verify measurements cover the approved contract's expected target-effect assertions
+  // (preventing unrelated measurements from passing verification).
+  const assertions = Array.isArray(input.contract?.behaviorAssertions)
+    ? input.contract!.behaviorAssertions!
+    : [];
+  const requiredAssertions = assertions.filter(
+    (a) => a.category === "target-effect" || a.category === "protected-invariant" || a.category === "reduced-motion",
+  );
+  if (requiredAssertions.length > 0) {
+    for (let i = 0; i < requiredAssertions.length; i += 1) {
+      const reqA = requiredAssertions[i]!;
+      const matched = validMeasurements.some((m) => {
+        if (m.assertionId && m.assertionId === reqA.id) return true;
+        if (m.controlId && reqA.controlId && m.controlId === reqA.controlId) return true;
+        const targetLower = (m.target ?? "").toLowerCase();
+        if (reqA.category === "target-effect" && m.role === "target") {
+          if (reqA.measurement.kind === "attribute" && m.observed === reqA.measurement.expected) return true;
+          if (reqA.measurement.kind === "css-scale" && m.scale) return true;
+        }
+        if (reqA.category === "protected-invariant" && m.role === "protected") {
+          if (reqA.measurement.kind === "attribute" && m.observed === reqA.measurement.expected) return true;
+          if (reqA.measurement.kind === "css-scale" && m.scale) return true;
+        }
+        if (reqA.category === "reduced-motion" && targetLower.includes("reduced")) return true;
+        return false;
+      });
+      if (!matched) {
+        return {
+          ok: false,
+          code: "UNMATCHED_EXPECTED_ASSERTION",
+          message: `Verification measurements did not cover approved assertion "${reqA.id}" (${reqA.label}).`,
+        };
+      }
+    }
+  }
+
+  if (
+    rep.verdict === "verified" &&
+    rep.gitApplyClean === true &&
+    rep.digestMatched === true &&
+    rep.targetFilesMatched === true &&
+    rep.buildPassed === true
+  ) {
+    return { ok: true, verdict: "verified" };
+  }
+
+  return { ok: true, verdict: "unverified", reason: "Not all required verification gates succeeded." };
 }
 
 /**

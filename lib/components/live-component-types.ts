@@ -192,6 +192,7 @@ export type ComponentAlternative = {
   inventoryHash: string;
   values: Record<string, BindingScalarValue>;
   scope: EditScopeKind;
+  callSiteMatcher?: string;
   annotations: ComponentAnnotationPin[];
   createdAt: number;
 };
@@ -235,6 +236,8 @@ export type ComponentApprovalManifest = {
   /** SHA-256 digest of the versioned verification contract frozen before approvalHash. */
   verificationContractDigest?: string;
   verificationContract?: unknown;
+  /** Producer-side metadata stored separately from verificationContract. */
+  producerMetadata?: unknown;
   motionContract?: {
     reducedMotionIntact: boolean;
     disabledIntact: boolean;

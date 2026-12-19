@@ -35,6 +35,16 @@ Run `/mcp`, choose `studio-os`, then Authenticate. Your browser opens; choose Al
 
 To create or switch projects, choose **All my projects** during OAuth sign-in. Ask the agent to show the project gallery (`open_canvas` with `mode: "gallery"`) or create a named project (`create_project`). If the host cannot display Studio OS inline, open the returned browser link.
 
+## Try a real component
+
+With the plugin, run `/studio-os:component Button`. You can also ask Claude directly.
+
+> Open the Button from my linked repo in Studio OS and show me its press controls. Let me choose a change before saving it.
+
+After a save, use `/studio-os:component resume` in a fresh conversation. The default MCP endpoint exposes `get_repo_index`, `list_component_decisions`, `open_component` and `save_experiment`. If the host only returns text, use the component’s `resumeUrl` in Studio. Saving leaves the repository unchanged.
+
+For Claude on the web, add `https://studio-os.io/api/mcp` as a custom connector in **Settings → Connectors** if available in your workspace. Sign in to the same Studio account, grant access to the project and enable the connector in the conversation. Claude Code configuration applies only to Claude Code.
+
 ## Commands & surgical co-editing
 
 - `/studio-os:pull-canvas-changes [revision]` applies the designer's canvas edits to your code.

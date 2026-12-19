@@ -6,7 +6,7 @@ One command connects **Gemini CLI**, **Antigravity**, **Cursor**, **Claude Code*
 
 ```bash
 # Connect Antigravity / Claude Code with browser OAuth (no token required)
-npx tsx packages/connect/src/cli.ts connect --client antigravity --oauth
+npx tsx packages/connect/src/cli.ts connect --client antigravity,claude --oauth
 
 # Connect detected tools with a personal access token (or pass --client gemini,antigravity,cursor,claude,codex,all)
 npx tsx packages/connect/src/cli.ts connect --token "$STUDIO_OS_API_TOKEN"
@@ -14,12 +14,20 @@ npx tsx packages/connect/src/cli.ts connect --token "$STUDIO_OS_API_TOKEN"
 # Also write a project-scoped .mcp.json (never writes a plaintext token)
 npx tsx packages/connect/src/cli.ts connect --token "$STUDIO_OS_API_TOKEN" --project .
 
-# Check configured tools, OAuth/token validity, and live MCP tool discovery
+# Check saved configs, OAuth metadata or token access, and available tools for a token
 npx tsx packages/connect/src/cli.ts doctor
 
 # Remove only Studio OS entries added by connect
 npx tsx packages/connect/src/cli.ts uninstall
 ```
+
+## Continue a component experiment in another app
+
+Use `--url https://your-studio-host.example` with `connect` for a deployment other than Studio OS. Close Claude Code before changing its configuration. Authenticate each host with the same Studio account and project. The CLI checks OAuth discovery and leaves the sign-in and authenticated tool list to each host.
+
+For ChatGPT or Claude on the web, add the hosted MCP endpoint `https://studio-os.io/api/mcp` as an OAuth app or custom connector where your workspace supports it. Local CLI settings only affect the local tools above.
+
+Ask Studio OS to list your recent component decisions in each host. An empty list is valid for a new project. To open a saved experiment, ask the agent to resume it by path and export. Use the returned `resumeUrl` for browser interaction when the host only shows text. Opening an uncached component can use metered sandbox time. Tool discovery and listing decisions do not start a build.
 
 ## Capture a running app
 

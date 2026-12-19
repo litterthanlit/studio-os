@@ -145,8 +145,13 @@ test("MCP can resume preparation without claiming a decision or a URL prematurel
     pending("building", 8000),
     Response.json({
       ok: true,
+      projectId: "bound",
       decisionId: "done",
-      resumeUrl: "https://studio.test/?decision=done",
+      resumeUrl: "https://studio.test/projects/bound?decision=done",
+      decision: {
+        projectId: "bound", decisionId: "done", jobs: [], alternatives: [],
+        inventory: { bindings: [], sourceTargets: [] },
+      },
     }),
   ];
   registerStudioOsMcpTools(

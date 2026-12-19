@@ -1,3 +1,4 @@
+import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { NextRequest, NextResponse } from "next/server";
 
 const PUBLIC_PREFIXES = ["/auth", "/onboarding", "/share", "/published", "/.well-known", "/oauth"];
@@ -19,6 +20,32 @@ export async function proxy(request: NextRequest) {
   // provider is configured, production middleware must not pretend to validate
   // user identity from client-controlled data.
   if (process.env.NODE_ENV === "production" && process.env.STUDIO_OS_REQUIRE_AUTH === "true") {
+    // Convex Auth is client-side. Only allow the ticket-exchange shell and
+    // decision links that mount ComponentProjectGate before the canvas. Never
+    // infer a signed-in identity from a query parameter or client cookie.
+    if (isConvexConfigured()) {
+      if (pathname === "/embed/canvas") return NextResponse.next({ request });
+      const { searchParams } = request.nextUrl;
+      const decision = searchParams.get("decision")?.trim();
+      if (
+        decision && /^[A-Za-z0-9_.:-]{1,120}$/.test(decision) &&
+        searchParams.getAll("decision").length === 1
+      ) {
+        const room = /^\/projects\/([A-Za-z0-9_.:-]{1,120})$/.exec(pathname);
+        if (room) {
+          const canvas = request.nextUrl.clone();
+          canvas.pathname = "/canvas";
+          canvas.search = new URLSearchParams({ project: room[1]!, decision }).toString();
+          return NextResponse.redirect(canvas);
+        }
+        if (
+          pathname === "/canvas" && searchParams.getAll("project").length === 1 &&
+          searchParams.get("project")?.trim()
+        ) {
+          return NextResponse.next({ request });
+        }
+      }
+    }
     const url = request.nextUrl.clone();
     url.pathname = "/auth/login";
     url.searchParams.set("next", pathname);

@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
+import { componentResult, type ComponentResult } from "./mcp-component-result";
 import { preparationDelay, preparationPhase } from "@/lib/components/component-preparation-client";
 import {
   MAX_AGENT_DIRECTION_LABEL_CHARS,
@@ -44,6 +45,7 @@ export type StudioOsMcpContext = {
 export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "Studio OS is a shared web-native design canvas for co-editing with the designer.",
   "Follow this workflow:",
+  "For real components, use list_component_decisions to continue a saved edit in a fresh chat. Resume with open_component(projectId, decisionId). If multiple decisions match, confirm the component, context and revision with the user. For a new component, get_repo_index then open_component with the modulePath, exportName and user intent. Share the returned resumeUrl if inline UI is unavailable. Use save_experiment only with current binding IDs, revision and inventoryHash. On conflict reopen and compare before saving. Saving never approves or runs a job.",
   "When the user asks to browse, use open_canvas(mode: 'gallery'). Use create_project only on explicit request and reuse its requestId for retries. Share canvasUrl when the host cannot show the interactive canvas.",
   "1. Start in one call: call get_workspace_context (omit projectId if your token is bound, or pass repo/rootPath; call list_projects if you need to pick among projects). It returns the matched project, canvas summary, open directions, frozen approvals, selection, comments, and compiled design brief with zero model calls. Call open_canvas at any time to open the interactive canvas (or get a deep-linked canvasUrl with itemId/nodeId/directionId).",
   "2. Visual references & directions: when the project has references, call get_references to inspect the actual pixels, weights, roles, and annotations before designing. Use get_directions for filtered threads or fresh approval state, and update_direction (in_progress -> options_ready / done with reply or agentNote and optional resolveComments: true) as you work.",
@@ -105,6 +107,7 @@ export const COMPACT_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
   "get_render",
   "check_taste",
   "review_implementation",
+  "list_component_decisions",
   "open_component",
   "save_experiment",
 ]);
@@ -127,13 +130,13 @@ export const FULL_ONLY_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
 
 export const MCP_TOOL_COUNTS_BY_PROFILE = {
   compact: {
-    total: 31,
-    modelFacing: 28,
+    total: 32,
+    modelFacing: 29,
     appOnly: 3,
   },
   full: {
-    total: 44,
-    modelFacing: 41,
+    total: 45,
+    modelFacing: 42,
     appOnly: 3,
   },
 } as const;
@@ -193,6 +196,11 @@ async function callStudioApi<T>(
       : null;
     const extra: Record<string, unknown> = {};
     if (record) {
+      if (path === "/api/agent/components" && response.status === 409 &&
+          /DECISION_REVISION_CONFLICT|INVENTORY_HASH_MISMATCH/.test(message)) {
+        extra.code = "COMPONENT_EDIT_CONFLICT";
+        extra.nextAction = "Reopen the decision by ID and compare the latest changes before saving again.";
+      }
       if (path === "/api/agent/components" && record.code === "COMPONENT_PREPARATION_BLOCKED") {
         extra.code = record.code;
         if (typeof record.reason === "string") extra.reason = record.reason;
@@ -1861,10 +1869,27 @@ export function registerStudioOsMcpTools(
   );
 
   server.registerTool(
+    "list_component_decisions",
+    {
+      description:
+        "Find the ten most recently updated component decisions for a project. Resume a specific decision with open_component(projectId, decisionId), or share its signed-in resumeUrl. Ask which one to resume when there are multiple matches.",
+      annotations: { readOnlyHint: true },
+      inputSchema: {
+        projectId: z.string().optional().describe("Studio OS project ID (optional when bound)."),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, async (context) => callStudioApi(context, "/api/agent/components", {
+        action: "recent",
+        projectId: resolveProjectId(context, args.projectId),
+      })),
+  );
+
+  server.registerTool(
     "open_component",
     {
       description:
-        "Open or resume a durable live component decision across ChatGPT, Claude, Antigravity, or web Studio. Returns verified controls (Suggested, All properties, Source), affected consumers by scope, host compatibility matrix, and a secure resumeUrl fallback. If preparation is pending, wait retryAfterMs and repeat the same request without retryPreparation. Never approves or modifies repository code.",
+        "Open or resume a durable live component decision across ChatGPT, Claude, Antigravity, or web Studio. Returns verified controls (Suggested, All properties, Source), affected consumers by scope, host compatibility matrix, and a secure resumeUrl fallback. Use modulePath and exportName from the linked repository for new previews, or decisionId for a saved edit. If preparation is pending, the embedded app polls automatically. In a tools-only host, wait retryAfterMs and repeat with the returned baseSha, omitting retryPreparation. Never approves or modifies repository code.",
       inputSchema: {
         projectId: z.string().optional().describe("Studio OS project ID (optional when bound)."),
         decisionId: z
@@ -1905,7 +1930,10 @@ export function registerStudioOsMcpTools(
       try {
         const context = resolveContext(extra);
         const resolvedProjectId = resolveProjectId(context, args.projectId);
-        const res = await callStudioApi<JsonRecord>(context, "/api/agent/components", {
+        const res = await callStudioApi<
+          | (ComponentResult & { code?: undefined })
+          | { code: "COMPONENT_PREPARING"; phase?: string; retryAfterMs?: number; baseSha?: string }
+        >(context, "/api/agent/components", {
           action: "open",
           projectId: resolvedProjectId,
           ...(args.decisionId ? { decisionId: args.decisionId } : {}),
@@ -1925,20 +1953,34 @@ export function registerStudioOsMcpTools(
           ...(args.intent ? { intent: args.intent } : {}),
           ...(args.host ? { host: args.host } : {}),
         });
-        const result = res.code === "COMPONENT_PREPARING"
-          ? {
-              ok: false,
-              code: res.code,
-              projectId: resolvedProjectId,
-              phase: preparationPhase(res.phase),
-              retryAfterMs: preparationDelay(res.retryAfterMs),
-              nextAction: "Wait retryAfterMs, then call open_component with the same arguments and omit retryPreparation.",
-            }
-          : res;
-        return {
-          content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
-          structuredContent: result,
-        };
+        if (res.code === "COMPONENT_PREPARING") {
+          const baseSha = res.baseSha ?? args.baseSha;
+          const result = {
+            ok: false,
+            code: res.code,
+            projectId: resolvedProjectId,
+            baseSha,
+            phase: preparationPhase(res.phase),
+            retryAfterMs: preparationDelay(res.retryAfterMs),
+            nextAction: "The embedded app checks progress. Without an app, wait retryAfterMs and repeat open_component with this baseSha and no retryPreparation.",
+          };
+          // Hand the widget only the selectors needed to poll this pinned build.
+          // An explicit retry is a one-shot action, never a polling option.
+          return {
+            ...textResult(result),
+            structuredContent: result,
+            _meta: {
+              componentRequest: {
+                projectId: resolvedProjectId, baseSha,
+                decisionId: args.decisionId, modulePath: args.modulePath, exportName: args.exportName,
+                repoKey: args.repoKey, packageRoot: args.packageRoot, componentId: args.componentId,
+                exampleId: args.exampleId, context: args.context, host: args.host, intent: args.intent,
+              },
+            },
+          };
+        }
+        const result = componentResult(res, resolvedProjectId, args.decisionId);
+        return { ...textResult(result), structuredContent: result };
       } catch (error) {
         return errorResult(
           error instanceof Error ? error.message : "open_component failed",
@@ -1980,7 +2022,7 @@ export function registerStudioOsMcpTools(
     async (args, extra) =>
       withContext(extra, async (context) => {
         const resolvedProjectId = resolveProjectId(context, args.projectId);
-        return await callStudioApi<JsonRecord>(context, "/api/agent/components", {
+        const result = await callStudioApi<ComponentResult>(context, "/api/agent/components", {
           action: "save_experiment",
           projectId: resolvedProjectId,
           decisionId: args.decisionId,
@@ -1994,6 +2036,7 @@ export function registerStudioOsMcpTools(
           ...(args.requestId ? { requestId: args.requestId } : {}),
           ...(args.host ? { host: args.host } : {}),
         });
+        return componentResult(result, resolvedProjectId, args.decisionId);
       }),
   );
 

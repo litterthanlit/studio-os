@@ -392,7 +392,7 @@ async function authorizeConvexJwt(token: string): Promise<AgentAuthResult> {
       client.query(api.users.current, {}),
       client.query(api.embedSessions.currentScope, {}),
     ]);
-    if (!user) {
+    if (!user || scope?.expired) {
       return { ok: false, status: 401, error: "Invalid auth token" };
     }
     return {

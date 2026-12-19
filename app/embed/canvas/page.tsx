@@ -79,6 +79,7 @@ export default async function EmbedCanvasPage({
 
   return (
     <EmbedCanvasShell
+      key={JSON.stringify([rawProject, initialDecisionId])}
       projectId={rawProject}
       initialFocusItemId={initialFocusItemId}
       initialFocusNodeId={initialFocusNodeId}

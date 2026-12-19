@@ -1,5 +1,6 @@
 "use client";
 
+import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 import * as React from "react";
 import { motion } from "framer-motion";
 import { AnimatePresence } from "framer-motion";
@@ -546,15 +547,15 @@ function Selectable({
   React.useEffect(() => {
     setTooltipPhase("hidden");
     if (!selected || editing || !isTextNodeValue) return;
-    if (typeof window !== "undefined" && localStorage.getItem("studio-os:edit-hint-seen") === "true") return;
+    if (typeof window !== "undefined" && readCanvasPreference("studio-os:edit-hint-seen", "true") === "true") return;
 
     const showTimer = setTimeout(() => {
-      const count = parseInt(localStorage.getItem("studio-os:edit-hint-count") || "0", 10);
+      const count = parseInt(readCanvasPreference("studio-os:edit-hint-count", "3") || "0", 10);
       if (count >= 3) {
-        localStorage.setItem("studio-os:edit-hint-seen", "true");
+        writeCanvasPreference("studio-os:edit-hint-seen", "true");
         return;
       }
-      localStorage.setItem("studio-os:edit-hint-count", String(count + 1));
+      writeCanvasPreference("studio-os:edit-hint-count", String(count + 1));
       setTooltipPhase("visible");
     }, 600);
 

@@ -8,6 +8,7 @@
  * Handles pan/zoom gestures, item dragging, file drop, and clipboard paste.
  */
 
+import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 import { useReferenceXray } from "../hooks/useReferenceXray";
 import * as React from "react";
 import { cn } from "@/lib/utils";
@@ -44,7 +45,8 @@ import { CanvasSketch } from "./CanvasSketch";
 import { CanvasPenOverlay } from "./CanvasPenOverlay";
 import { CanvasSketchOverlay } from "./CanvasSketchOverlay";
 import { LiveComponentDrawer } from "./LiveComponentDrawer";
-import type { RepoComponentSummary } from "@/lib/repo/repo-types";
+import { ComponentProjectGate, ComponentSessionBoundary } from "./ComponentProjectGate";
+import { useLiveComponentSession } from "../hooks/useLiveComponentSession";
 import { SketchSubBar, type SketchSwatchId } from "./SketchSubBar";
 import { isEditableVectorFrame, isVectorFrameItem } from "@/lib/canvas/pen-path";
 import { CanvasRulersOverlay, type CanvasGuide } from "./CanvasRulersOverlay";
@@ -302,16 +304,8 @@ export function UnifiedCanvasView({
   initialOpenClaude,
   embedConfig,
 }: UnifiedCanvasViewProps) {
-  const [liveComponentDecisionId, setLiveComponentDecisionId] = React.useState<string | null>(
-    initialDecisionId,
-  );
-  const [selectedLiveComponent, setSelectedLiveComponent] =
-    React.useState<RepoComponentSummary | null>(null);
-  React.useEffect(() => {
-    if (initialDecisionId) {
-      setLiveComponentDecisionId(initialDecisionId);
-    }
-  }, [initialDecisionId]);
+  const componentSession = useLiveComponentSession(projectId, initialDecisionId, embedConfig);
+  const componentOpen = Boolean(componentSession.decisionId || componentSession.selectedComponent);
   const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
@@ -1342,7 +1336,7 @@ export function UnifiedCanvasView({
     if (typeof window === "undefined") return;
 
     const storageKey = `studio-os:comfort-zoom-v2:${projectId}`;
-    if (window.localStorage.getItem(storageKey) === "done") {
+    if (readCanvasPreference(storageKey, "done") === "done") {
       comfortZoomCheckedProjectRef.current = projectId;
       return;
     }
@@ -1355,7 +1349,7 @@ export function UnifiedCanvasView({
     const zoomRatio = targetZoom / current.zoom;
 
     comfortZoomCheckedProjectRef.current = projectId;
-    window.localStorage.setItem(storageKey, "done");
+    writeCanvasPreference(storageKey, "done");
     triggerDiscreteZoom();
     commitViewport({
       pan: {
@@ -1568,7 +1562,7 @@ export function UnifiedCanvasView({
   // captured references are framed rather than under the Layers panel. Marks comfort zoom done.
   React.useEffect(() => {
     if (items.length === 0 || !containerRef.current || !takeFitOnOpen(projectId)) return;
-    window.localStorage.setItem(`studio-os:comfort-zoom-v2:${projectId}`, "done");
+    writeCanvasPreference(`studio-os:comfort-zoom-v2:${projectId}`, "done");
     fitScreens();
   }, [items, projectId, containerRef, fitScreens]);
 
@@ -2791,10 +2785,7 @@ export function UnifiedCanvasView({
           onTabChange={setLeftPanelTab}
           onFocusItems={focusCanvasItems}
           onFitScreens={fitScreens}
-          onEditLiveComponent={(component) => {
-            setLiveComponentDecisionId(null);
-            setSelectedLiveComponent(component);
-          }}
+          onEditLiveComponent={componentSession.edit}
         />
       )}
 
@@ -2964,21 +2955,33 @@ export function UnifiedCanvasView({
       )}
 
       {/* Live component editing & cross-host decision drawer */}
-      {(liveComponentDecisionId || selectedLiveComponent) && (
-        <LiveComponentDrawer
-          projectId={projectId}
-          decisionId={liveComponentDecisionId}
-          selectedComponent={selectedLiveComponent}
-          onDecisionChange={setLiveComponentDecisionId}
-          onClose={() => {
-            setLiveComponentDecisionId(null);
-            setSelectedLiveComponent(null);
-          }}
-        />
+      {componentOpen && (
+        <ComponentSessionBoundary
+          target={componentSession.decisionId ?? componentSession.selectedComponent?.filePath ?? ""}
+          onClose={componentSession.close}
+        >
+          <ComponentProjectGate projectId={projectId}>
+            {(canonicalId) => (
+              <LiveComponentDrawer
+                projectId={canonicalId}
+                decisionId={componentSession.decisionId}
+                selectedComponent={componentSession.selectedComponent}
+                onDecisionChange={componentSession.onDecisionChange}
+                onClose={componentSession.close}
+                embedConfig={embedConfig}
+                onExperimentSaved={componentSession.onExperimentSaved}
+              />
+            )}
+          </ComponentProjectGate>
+        </ComponentSessionBoundary>
       )}
 
-      {/* Welcome overlay for first-time users */}
-      <WelcomeOverlay visible={welcomeVisible} onDismiss={dismissWelcome} projectId={projectId} />
+      {/* Never cover a resumed decision or an embedded session with onboarding. */}
+      <WelcomeOverlay
+        visible={welcomeVisible && !componentOpen && !embedConfig}
+        onDismiss={dismissWelcome}
+        projectId={projectId}
+      />
 
     </div>
     </CanvasAssetUploadContext.Provider>

@@ -6,7 +6,7 @@
   "description": "Co-design on a live Studio OS canvas: read taste briefs and selections, author or patch screens, run visual checks, and sync React + Tailwind code.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Read my current Studio OS selection and explain its layout and taste rules",
+    "Resume my Studio OS button experiment and show the saved controls",
     "Pull my latest Studio OS canvas edits into the matching React components",
     "Check this page against our Studio OS taste profile and fix any drift"
   ],

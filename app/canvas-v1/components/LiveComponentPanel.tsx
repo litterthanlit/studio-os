@@ -56,6 +56,7 @@ export type LiveComponentPanelProps = {
   patchDigest?: string;
   verificationStatus?: ComponentVerificationStatus;
   resumeUrl?: string;
+  embedded?: boolean;
   hostCompatibility?: HostCompatibilityEntry[];
   onRetryLoad?: () => void;
   onRequestAiControls?: (intent: string) => Promise<SuggestedInspector | null>;
@@ -141,6 +142,7 @@ export function LiveComponentPanel({
   patchDigest,
   verificationStatus = "unverified",
   resumeUrl,
+  embedded = false,
   hostCompatibility,
   onRetryLoad,
   onRequestAiControls,
@@ -178,6 +180,8 @@ export function LiveComponentPanel({
   const [redoStack, setRedoStack] = useState<Array<Record<string, BindingScalarValue>>>([]);
   const [compareMode, setCompareMode] = useState<"B" | "Original">("B");
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
   const [annotationDraft, setAnnotationDraft] = useState("");
   const [iframeStatusByHtml, setIframeStatusByHtml] = useState<{
     html: string | null;
@@ -1015,22 +1019,36 @@ export function LiveComponentPanel({
           />
           <button
             type="button"
+            disabled={saving}
             onClick={async () => {
-              await onSaveExperiment?.({
-                values,
-                scope,
-                ...(effectiveCallSiteMatcher ? { callSiteMatcher: effectiveCallSiteMatcher } : {}),
-                alternativeLabel: "B",
-                annotation: annotationDraft.trim() || undefined,
-              });
-              setAnnotationDraft("");
+              setSaving(true);
+              setSaveError(false);
+              try {
+                await onSaveExperiment?.({
+                  values,
+                  scope,
+                  ...(effectiveCallSiteMatcher ? { callSiteMatcher: effectiveCallSiteMatcher } : {}),
+                  alternativeLabel: "B",
+                  annotation: annotationDraft.trim() || undefined,
+                });
+                setAnnotationDraft("");
+              } catch {
+                setSaveError(true);
+              } finally {
+                setSaving(false);
+              }
             }}
             className="rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-900 hover:bg-neutral-100"
           >
-            Save experiment B
+            {saving ? "Saving…" : "Save experiment B"}
           </button>
         </div>
 
+        {saveError && (
+          <p role="alert" className="text-[11px] text-red-700">
+            Save unconfirmed. Check the latest revision before retrying.
+          </p>
+        )}
         {approvalError ? (
           <p role="alert" className="text-[11px] text-red-700">
             Approval blocked. {approvalError}
@@ -1048,51 +1066,57 @@ export function LiveComponentPanel({
           </p>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            disabled={preparing || Boolean(previewStatus) || !patchPreview.ok || hasUnsavedChanges}
-            onClick={() => {
-              if (hasUnsavedChanges || !patchPreview.ok) return;
-              const siblingCallSites = candidateCallSites
-                .map((c) => c.matcher)
-                .filter((m) => m !== effectiveCallSiteMatcher);
-              onApproveTarget?.({
-                values,
-                scope,
-                targetFiles,
-                ...(effectiveCallSiteMatcher ? { callSiteMatcher: effectiveCallSiteMatcher } : {}),
-                ...(siblingCallSites.length > 0 ? { siblingCallSites } : {}),
-              });
-            }}
-            className="rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-40"
-          >
-            {preparing ? "Preparing verification…" : "Approve frozen target"}
-          </button>
-
-          <div className="flex items-center gap-1.5">
+        {embedded ? (
+          <p className="text-[11px] text-neutral-600">
+            Open in Studio OS to approve this revision or manage cloud jobs.
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
-              disabled={!approvalMatchesCurrentSelection}
+              disabled={preparing || Boolean(previewStatus) || !patchPreview.ok || hasUnsavedChanges}
               onClick={() => {
-                if (!approvalMatchesCurrentSelection) return;
-                onAuthorizeCloudJob?.("studio-cloud");
+                if (hasUnsavedChanges || !patchPreview.ok) return;
+                const siblingCallSites = candidateCallSites
+                  .map((c) => c.matcher)
+                  .filter((m) => m !== effectiveCallSiteMatcher);
+                onApproveTarget?.({
+                  values,
+                  scope,
+                  targetFiles,
+                  ...(effectiveCallSiteMatcher ? { callSiteMatcher: effectiveCallSiteMatcher } : {}),
+                  ...(siblingCallSites.length > 0 ? { siblingCallSites } : {}),
+                });
               }}
-              className="rounded-md border border-neutral-900 bg-white px-3 py-1.5 text-xs font-medium text-neutral-900 disabled:opacity-40"
+              className="rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-40"
             >
-              Authorize cloud job
+              {preparing ? "Preparing verification…" : "Approve frozen target"}
             </button>
-            {jobState && jobState !== "cancelled" && jobState !== "ready_for_review" ? (
+
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => onRevokeCloudJob?.()}
-                className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700"
+                disabled={!approvalMatchesCurrentSelection}
+                onClick={() => {
+                  if (!approvalMatchesCurrentSelection) return;
+                  onAuthorizeCloudJob?.("studio-cloud");
+                }}
+                className="rounded-md border border-neutral-900 bg-white px-3 py-1.5 text-xs font-medium text-neutral-900 disabled:opacity-40"
               >
-                Revoke ({jobState})
+                Authorize cloud job
               </button>
-            ) : null}
+              {jobState && jobState !== "cancelled" && jobState !== "ready_for_review" ? (
+                <button
+                  type="button"
+                  onClick={() => onRevokeCloudJob?.()}
+                  className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700"
+                >
+                  Revoke ({jobState})
+                </button>
+              ) : null}
+            </div>
           </div>
-        </div>
+        )}
       </footer>
     </section>
   );

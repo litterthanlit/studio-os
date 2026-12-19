@@ -737,6 +737,12 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
 ): void {
   const { callStudioApi, resolveProjectId, withContext, resourceOrigin } = helpers;
   const resourceMeta = studioCanvasResourceMeta(resourceOrigin ?? "https://studio-os.io");
+  // Trust only the deployment selected by the server, never a URL supplied in a tool result.
+  const frameOrigin = resourceMeta.ui.csp.frameDomains[0] ?? "";
+  const resourceHtml = STUDIO_CANVAS_APP_HTML.replace(
+    '<meta name="studio-os-origin" content="https://studio-os.io">',
+    () => `<meta name="studio-os-origin" content="${frameOrigin}">`,
+  );
 
   // Mock McpServer objects in older proof scripts only implement `registerTool`.
   if (typeof server.registerResource === "function") {
@@ -755,7 +761,7 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
           {
             uri: STUDIO_CANVAS_APP_URI,
             mimeType: STUDIO_CANVAS_APP_MIME_TYPE,
-            text: STUDIO_CANVAS_APP_HTML,
+            text: resourceHtml,
             _meta: resourceMeta,
           },
         ],
@@ -783,10 +789,14 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
         },
       },
     },
-    async (args, extra) =>
-      withContext(extra, async (context) => {
+    async (args, extra) => {
+      // Only the app receives _meta. Neither model-facing content nor links
+      // should carry the credential, even if a host exposes private tools.
+      let ticket: string | null = null;
+      const result = await withContext(extra, async (context) => {
         const projectId = resolveProjectId(context, args.projectId);
         const session = await callStudioApi<{
+          projectId: string;
           ticket: string | null;
           expiresAt: number | null;
           embedUrl: string;
@@ -801,29 +811,28 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
           ...(args.directionId ? { directionId: args.directionId } : {}),
           ...(args.decisionId ? { decisionId: args.decisionId } : {}),
         });
-        let embedUrl = session.embedUrl;
-        if (session.projectSlug && embedUrl) {
-          try {
-            const parsed = new URL(embedUrl);
-            if (parsed.pathname === "/embed/canvas") {
-              parsed.searchParams.set("project", session.projectSlug);
-              embedUrl = parsed.toString();
-            }
-          } catch {
-            // Keep original embedUrl if parsing fails
-          }
-        }
+        const url = new URL(session.embedUrl);
+        const expected = session.projectSlug || projectId;
+        if (
+          session.projectId !== projectId || session.decisionId !== args.decisionId ||
+          url.origin !== frameOrigin || url.username || url.password || url.hash ||
+          url.pathname !== "/embed/canvas" || url.searchParams.get("host") !== "mcp-app" ||
+          url.searchParams.get("project") !== expected ||
+          url.searchParams.get("decision") !== (args.decisionId ?? null) ||
+          url.searchParams.has("ticket")
+        ) throw new Error("The embed session does not match the requested Studio project.");
+        ticket = session.ticket;
         return {
-          ticket: session.ticket,
+          projectId,
           expiresAt: session.expiresAt,
-          embedUrl,
+          embedUrl: url.href,
           ...(session.projectSlug ? { projectSlug: session.projectSlug } : {}),
-          ...(session.decisionId ?? args.decisionId
-            ? { decisionId: session.decisionId ?? args.decisionId }
-            : {}),
+          ...(session.decisionId ? { decisionId: session.decisionId } : {}),
           ...(session.devBypass ? { devBypass: true } : {}),
         };
-      }),
+      });
+      return ticket && !result.isError ? { ...result, _meta: { ticket } } : result;
+    },
   );
 
   server.registerTool(

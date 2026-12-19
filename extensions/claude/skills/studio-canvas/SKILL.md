@@ -1,6 +1,6 @@
 ---
 name: studio-canvas
-description: Use when working with a live Studio OS canvas from Claude Code - reading the design brief or taste, authoring or patching screens, checking taste, or pulling the designer's canvas edits into code.
+description: Use when working with a live Studio OS canvas from Claude Code - tuning or resuming real component experiments, reading the design brief or taste, authoring or patching screens, checking taste, or pulling the designer's canvas edits into code.
 ---
 
 # Studio canvas
@@ -39,6 +39,16 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 - Only on an explicit request for a new project, call `create_project` with `name` (1–100 characters) and a fresh UUID as `requestId` (8–100 ASCII letters, digits, underscores or hyphens). Reuse that ID and name on retries. Continue with the returned `projectId`.
 - Compatible MCP Apps hosts can show the canvas inline. Otherwise share the returned `canvasUrl` as a browser link.
 
+## Real components and saved experiments
+
+Use this path when the builder wants to change an existing component or resume one from another app. Use the connected project, or resolve it with `list_projects` first. Omit `projectId` for a project-bound connection.
+
+1. For a handoff, call `list_component_decisions({projectId})`. Match the repo, path, export and context in `decisions`. If ambiguous, let the builder choose. Resume with `open_component({projectId, decisionId, host: "claude"})`. A known decision ID works even if it is outside the ten recent results.
+2. For a new request, call `get_repo_index({projectId, query: "Button"})` with the requested component name. From the selected row in `components`, call `open_component({projectId, modulePath: row.filePath, exportName: row.name, intent, host: "claude"})`. Use the builder’s words as `intent`. Choose context values only from `decision.inventory.contextDimensions`.
+3. On `COMPONENT_PREPARING`, let the embedded app poll. In a tools-only host, wait `retryAfterMs` and repeat `open_component` with the returned `baseSha`, omitting `retryPreparation`. On a blocked result, explain the reason. Use `retryPreparation: true` once only for a retryable failure. Share the returned `resumeUrl` for browser interaction when the host only shows text or a canvas. Keep any approximate styling warning visible.
+4. Save only requested changes. For an editable binding `b` in `decision.inventory.bindings`, use its native units and a scope from `b.scopes[].scope`. Call `save_experiment({projectId, decisionId: decision.decisionId, expectedRevision: decision.revision, inventoryHash: decision.inventoryHash, values: { [b.id]: value }, scope, requestId, host: "claude"})`. Use a fresh UUID per save and reuse it only for identical retries. On a conflict, reopen and reconcile before writing.
+5. Check the returned revision and `decision.workingValues`. A saved experiment does not authorize implementation. Leave approval and job authorization to the owner in Studio.
+
 ## Steps
 
 1. **Resolve the project.** If the connection is bound to a project, omit `projectId` on every tool call. Otherwise call `list_projects` and pass `Project.id`, or pass `repo` (e.g. `owner/repo` or git remote URL) and optional `rootPath` to `list_projects` or `open_canvas` to auto-match a Studio OS project linked to the current repository (especially helpful in Cloud Agents without `.studio-os.json`).
@@ -68,6 +78,6 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 - Default to compact `get_canvas`; full `canvasState` is opt-in.
 - Always share `canvasUrl` with the designer when returned by a tool.
 - Never treat a queued generation run as finished; call `get_run` with `waitSeconds: 20` to long-poll server-side.
-- Default compact MCP tools at `/api/mcp` (do not create local stubs): `list_projects`, `create_project`, `get_workspace_context`, `open_canvas`, `open_component`, `save_experiment`, `get_canvas`, `get_node`, `get_code`, `get_selection`, `select_on_canvas`, `get_directions`, `update_direction`, `present_visual_options`, `get_canvas_changes`, `get_screen_design`, `get_render`, `get_repo_index`, `get_repo_file`, `get_references`, `submit_design`, `import_html`, `generate_screen`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `check_taste`.
+- Default compact MCP tools at `/api/mcp` (do not create local stubs): `list_projects`, `create_project`, `get_workspace_context`, `open_canvas`, `list_component_decisions`, `open_component`, `save_experiment`, `get_canvas`, `get_node`, `get_code`, `get_selection`, `select_on_canvas`, `get_directions`, `update_direction`, `present_visual_options`, `get_canvas_changes`, `get_screen_design`, `get_render`, `get_repo_index`, `get_repo_file`, `get_references`, `submit_design`, `import_html`, `generate_screen`, `get_run`, `review_implementation`, `write_canvas`, `patch_node`, `check_taste`.
 - Full / compatibility mode (`/api/mcp?tools=full` or `X-Studio-OS-Tools: full`): `get_design_brief`, `get_design_contract`, `critique_design`, `generate_screen_set`, `insert_node`, `delete_node`, `move_node`, `move_item`, `delete_item`, `add_code_item`, `patch_code`, `request_design`, `submit_screenshot_for_review`.
 - MCP Apps support: `open_canvas`, `open_component`, `create_project`, `present_visual_options`, `submit_design`, `generate_screen`, `generate_screen_set`, and `get_render` reference the `ui://studio-os/canvas` MCP App resource so compatible hosts render the interactive canvas view inline.

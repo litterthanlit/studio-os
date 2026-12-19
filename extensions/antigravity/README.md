@@ -12,15 +12,25 @@ Connect **Google Antigravity** (App, IDE, and CLI `agy`) to your live [Studio OS
 1. After installing, open **Customizations → Installed** in Antigravity App (or run `/mcp` in Antigravity CLI).
 2. Click **Authenticate** next to **Studio OS** (`studio-os_canvas`).
 3. Your browser opens Studio OS — choose a single project (or **All my projects**) and click **Allow**.
-4. Copy the authorization code shown in your browser, paste it into the **Enter authorization code** field in Antigravity, and click **Submit**.
+4. If prompted for a code, paste the browser authorization code into **Enter authorization code** in Antigravity and click **Submit**. Keep the code out of chat.
 
 Revoke access at any time in Studio OS → **Settings → Agent connections**.
+
+## Try a real component
+
+Run `/studio-canvas` with the plugin, or ask the connected agent directly.
+
+> Find Button in my linked repo. Show the matching exports, then open my choice and let me adjust the press feel. Show the browser link if the controls are unavailable here.
+
+After saving, start a new conversation and ask to resume that experiment. The agent can find it by project and component without a local checkout. A saved experiment leaves source files unchanged.
 
 ## Included MCP tools (`studio-os_canvas`)
 
 To create or switch projects, choose **All my projects** during OAuth sign-in. Ask the agent to show the project gallery (`open_canvas` with `mode: "gallery"`) or create a named project (`create_project`). If the host cannot display Studio OS inline, open the returned browser link.
 
-Studio OS exposes a compact default toolset at `/api/mcp` (26 model-facing tools + 3 app-only UI tools) to minimize context overhead. Append `?tools=full` (or send `X-Studio-OS-Tools: full`) for compatibility mode with all 39 model-facing tools.
+The default `/api/mcp` connection includes component tools. You can append `?tools=full` or send `X-Studio-OS-Tools: full` for additional canvas tools.
+
+- **Real components (default)** — `get_repo_index`, `list_component_decisions`, `open_component`, `save_experiment`
 
 - **Context & discovery (default):** `list_projects`, `get_workspace_context`, `open_canvas`, `get_repo_index`, `get_repo_file`, `get_references`, `get_canvas`, `get_selection`, `select_on_canvas`, `get_node`, `get_code`, `get_directions`
 - **Authoring & editing (default):** `create_project`, `submit_design`, `import_html`, `present_visual_options`, `patch_node` (desktop & mobile overrides, `null` style clears, `hidden`), `write_canvas` (batched & atomic ops), `generate_screen`, `get_run`, `update_direction`

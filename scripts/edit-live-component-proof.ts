@@ -1997,7 +1997,13 @@ async function proofContinuousLittDrawerWorkflow(browser: Browser, scale = 0.94)
   assert.equal(
     littRun.report.overall,
     "passed",
-    `Drawer-generated litt.md Button candidate failed clean Chromium verification: ${JSON.stringify(littRun.report.staleReasons)}`,
+    `Drawer-generated litt.md Button candidate failed clean Chromium verification: ${JSON.stringify({
+      staleReasons: littRun.report.staleReasons,
+      visual: littRun.report.visual,
+      behavior: littRun.report.behavior,
+      scope: littRun.report.scope,
+      runtimeErrors: littRun.report.runtimeErrors,
+    })}`,
   );
   assert.equal(littRun.report.visual.status, "passed");
   assert.equal(littRun.report.behavior.status, "passed");

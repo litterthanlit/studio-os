@@ -19,6 +19,8 @@ import type * as canvasPresence from "../canvasPresence.js";
 import type * as captureSchema from "../captureSchema.js";
 import type * as captures from "../captures.js";
 import type * as componentDecisions from "../componentDecisions.js";
+import type * as componentPreparationSchema from "../componentPreparationSchema.js";
+import type * as componentPreparations from "../componentPreparations.js";
 import type * as crons from "../crons.js";
 import type * as designMemory from "../designMemory.js";
 import type * as designState from "../designState.js";
@@ -59,6 +61,8 @@ declare const fullApi: ApiFromModules<{
   captureSchema: typeof captureSchema;
   captures: typeof captures;
   componentDecisions: typeof componentDecisions;
+  componentPreparationSchema: typeof componentPreparationSchema;
+  componentPreparations: typeof componentPreparations;
   crons: typeof crons;
   designMemory: typeof designMemory;
   designState: typeof designState;

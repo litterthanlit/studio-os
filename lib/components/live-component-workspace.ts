@@ -354,21 +354,26 @@ function discoverStyleEntryPoints(
  * Resolves the authorized, immutable component workspace on the server for a given project's
  * linked repository, pinned commit SHA, package root, and target module/export.
  */
-export async function resolveAuthorizedComponentWorkspace(input: {
-  repoKey: string;
-  baseSha: string;
-  packageRoot?: string | null;
-  modulePath: string;
-  exportName: string;
-  fallbackFiles?: readonly RepoFileEntry[];
-}): Promise<AuthorizedComponentWorkspace> {
+export async function resolveAuthorizedComponentWorkspace(
+  input: {
+    repoKey: string;
+    baseSha: string;
+    packageRoot?: string | null;
+    modulePath: string;
+    exportName: string;
+    fallbackFiles?: readonly RepoFileEntry[];
+  },
+  // Only the isolated worker supplies this argument, after validating and extracting
+  // a single pinned archive. It must never come from the API request body.
+  archive?: { directory: string; trackedPaths: readonly string[] },
+): Promise<AuthorizedComponentWorkspace> {
   const normModule = normalizeRel(input.modulePath);
-  const sourceGitDir = findGitRepoContainingCommit(input.baseSha);
+  const sourceGitDir = archive ? null : findGitRepoContainingCommit(input.baseSha);
 
-  if (sourceGitDir) {
-    const immutableDir = ensureImmutableArchiveCheckout(sourceGitDir, input.baseSha);
-    const trackedPaths = execFileSync("git", ["ls-tree", "-r", "--name-only", input.baseSha], {
-      cwd: sourceGitDir,
+  if (sourceGitDir || archive) {
+    const immutableDir = archive?.directory ?? ensureImmutableArchiveCheckout(sourceGitDir!, input.baseSha);
+    const trackedPaths = archive?.trackedPaths ?? execFileSync("git", ["ls-tree", "-r", "--name-only", input.baseSha], {
+      cwd: sourceGitDir!,
       encoding: "utf8",
       maxBuffer: 32 * 1024 * 1024,
     })
@@ -455,34 +460,40 @@ export async function resolveAuthorizedComponentWorkspace(input: {
       }
     }
 
-    // 5. Generic tracked usage/example discovery via `git grep` on exact commit SHA
-    const escapedExport = input.exportName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // 5. Find the same tracked usages in a pinned GitHub archive or a Git tree.
     let grepPaths: string[] = [];
-    try {
-      const grepArgs = ["grep", "-l", `<${escapedExport}`, input.baseSha];
-      if (packageRoot) grepArgs.push("--", `${packageRoot}/*.tsx`, `${packageRoot}/*.jsx`, `${packageRoot}/**/*.tsx`, `${packageRoot}/**/*.jsx`);
-      else grepArgs.push("--", "*.tsx", "*.jsx");
-      const rawGrep = execFileSync("git", grepArgs, {
-        cwd: sourceGitDir,
-        encoding: "utf8",
-        maxBuffer: 8 * 1024 * 1024,
-      });
-      grepPaths = rawGrep
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => {
-          const colon = line.indexOf(":");
-          return colon >= 0 ? line.slice(colon + 1) : line;
-        })
-        .filter(
-          (p) =>
-            p !== normModule &&
-            !/\.test\.|\.spec\.|(?:^|\/)(?:scripts|lint-fixtures|fixtures|__fixtures__|__tests__)\//i.test(p),
-        );
-    } catch {
-      // git grep exits 1 when no matches found
+    if (!sourceGitDir) {
+      grepPaths = trackedPaths.filter((p) =>
+        p.startsWith(pkgPrefix) && /\.[jt]sx$/.test(p) && readTracked(p)?.includes(`<${input.exportName}`),
+      );
+    } else {
+      const escapedExport = input.exportName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      try {
+        const grepArgs = ["grep", "-l", `<${escapedExport}`, input.baseSha];
+        if (packageRoot) grepArgs.push("--", `${packageRoot}/*.tsx`, `${packageRoot}/*.jsx`, `${packageRoot}/**/*.tsx`, `${packageRoot}/**/*.jsx`);
+        else grepArgs.push("--", "*.tsx", "*.jsx");
+        const rawGrep = execFileSync("git", grepArgs, {
+          cwd: sourceGitDir,
+          encoding: "utf8",
+          maxBuffer: 8 * 1024 * 1024,
+        });
+        grepPaths = rawGrep
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => {
+            const colon = line.indexOf(":");
+            return colon >= 0 ? line.slice(colon + 1) : line;
+          });
+      } catch {
+        // git grep exits 1 when no matches found
+      }
     }
+    grepPaths = grepPaths.filter(
+      (p) =>
+        p !== normModule &&
+        !/\.test\.|\.spec\.|(?:^|\/)(?:scripts|lint-fixtures|fixtures|__fixtures__|__tests__)\//i.test(p),
+    );
 
     // Prioritize dedicated demo/registry/stories/example files first, then rank by closest
     // directory proximity to modulePath (so same-registry examples win over unrelated ones).
@@ -518,17 +529,17 @@ export async function resolveAuthorizedComponentWorkspace(input: {
     }
 
     const requiredDeps = readPackageDependencies(pkgJsonText);
-    const nodeModulesDirs = rankNodeModulesDirs(
+    const nodeModulesDirs = sourceGitDir ? rankNodeModulesDirs(
       getServerNodeModulesCandidates(sourceGitDir, packageRoot),
       requiredDeps,
-    );
+    ) : [];
 
     return {
       repoKey: input.repoKey,
       baseSha: input.baseSha,
       packageRoot,
       immutableCheckoutDir: immutableDir,
-      sourceGitRepoDir: sourceGitDir,
+      ...(sourceGitDir ? { sourceGitRepoDir: sourceGitDir } : {}),
       nodeModulesDirs,
       stylePaths,
       files: [...collected.entries()].map(([p, content]) => ({ path: p, content })),

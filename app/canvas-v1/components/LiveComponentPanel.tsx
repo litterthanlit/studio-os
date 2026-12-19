@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import type { ApproximateTheme } from "@/lib/components/component-preparation-client";
 import type {
   BindingCategory,
   BindingInventory,
@@ -32,6 +33,8 @@ export type LiveComponentPanelProps = {
   /** Isolated compiled HTML document mounting the ACTUAL repository component. */
   previewHtml?: string | null;
   previewError?: string | null;
+  previewStatus?: string | null;
+  approximateTheme?: ApproximateTheme;
   /** Explicit JSX call-site matcher for single-use ("this-use") scoped patching. */
   callSiteMatcher?: string;
   approvedCallSiteMatcher?: string;
@@ -116,6 +119,8 @@ export function LiveComponentPanel({
   adapterStatus = "source_confirmed",
   previewHtml = null,
   previewError = null,
+  previewStatus = null,
+  approximateTheme,
   callSiteMatcher,
   approvedCallSiteMatcher,
   approvedScope,
@@ -181,6 +186,10 @@ export function LiveComponentPanel({
   }>({ html: null, state: "mounting", error: null });
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
+  if (!previewHtml && iframeStatusByHtml.html) {
+    // A retry can return byte-identical HTML. Wait for the new frame's own READY message.
+    setIframeStatusByHtml({ html: null, state: "mounting", error: null });
+  }
   const iframeMountState: "idle" | "mounting" | "ready" | "error" = !previewHtml
     ? "idle"
     : iframeStatusByHtml.html === previewHtml
@@ -291,23 +300,22 @@ export function LiveComponentPanel({
   useEffect(() => {
     if (!previewHtml) return;
     const onMessage = (event: MessageEvent) => {
+      const win = iframeRef.current?.contentWindow;
+      if (!win || event.source !== win) return;
       const msg = event.data;
       if (!msg || typeof msg !== "object") return;
       if (msg.type === "STUDIO_LIVE_PREVIEW_READY") {
         setIframeStatusByHtml({ html: previewHtml, state: "ready", error: null });
-        const win = iframeRef.current?.contentWindow;
-        if (win) {
-          const latest = latestOverridesRef.current;
-          win.postMessage(
-            {
-              type: "STUDIO_LIVE_PREVIEW_UPDATE",
-              cssVars: latest.previewOverrides.cssVars,
-              props: latest.previewOverrides.props,
-              reducedMotion: latest.reducedMotion,
-            },
-            "*",
-          );
-        }
+        const latest = latestOverridesRef.current;
+        win.postMessage(
+          {
+            type: "STUDIO_LIVE_PREVIEW_UPDATE",
+            cssVars: latest.previewOverrides.cssVars,
+            props: latest.previewOverrides.props,
+            reducedMotion: latest.reducedMotion,
+          },
+          "*",
+        );
       } else if (msg.type === "STUDIO_LIVE_PREVIEW_ERROR") {
         setIframeStatusByHtml({
           html: previewHtml,
@@ -638,6 +646,7 @@ export function LiveComponentPanel({
                 <span className="font-medium text-neutral-700">{dim.label}</span>
                 <select
                   aria-label={`Context ${dim.label}`}
+                  disabled={Boolean(previewStatus)}
                   value={currentVal}
                   onChange={(e) => {
                     const nextCtx = { ...(inventory.context ?? {}), [dim.key]: e.target.value };
@@ -679,15 +688,27 @@ export function LiveComponentPanel({
           </label>
         </div>
 
-        {previewHtml ? (
+        {previewStatus ? (
+          <p role="status" className="editor-group p-3 text-xs text-[var(--ed-text-secondary)]">
+            {previewStatus}
+          </p>
+        ) : previewHtml ? (
           <div className="space-y-1.5">
             <iframe
               ref={iframeRef}
               title={`Live preview of ${componentName}`}
               sandbox="allow-scripts"
               srcDoc={previewHtml}
-              className="h-44 w-full rounded-md border border-neutral-200 bg-neutral-50"
+              className={`h-44 w-full rounded-md border border-neutral-200 ${
+                inventory.context?.theme === "dark" ? "bg-neutral-900" : "bg-neutral-50"
+              }`}
             />
+            {approximateTheme ? (
+              <p role="status" className="editor-group p-2 text-xs text-[var(--ed-text-secondary)] break-words">
+                <strong>Approximate styles.</strong> The repository is missing {approximateTheme.missing}.
+                Studio used {approximateTheme.inferred} for this preview.
+              </p>
+            ) : null}
             {iframeRuntimeError ? (
               <div
                 data-testid="live-mount-runtime-error"
@@ -714,7 +735,7 @@ export function LiveComponentPanel({
             <div className="font-medium text-neutral-800">
               Live isolated mount not loaded ({adapterStatus})
             </div>
-            <p className="text-[11px] text-neutral-500">
+            <p role={previewError ? "alert" : undefined} className="text-[11px] text-neutral-500">
               {previewError
                 ? `Preview build unavailable: ${previewError}`
                 : `Inspecting verified bindings for ${componentName} from source (${inventory.bindings.length} bindings discovered). Build a preview bundle to interact with the mounted component.`}
@@ -1030,7 +1051,7 @@ export function LiveComponentPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
-            disabled={preparing || !patchPreview.ok || hasUnsavedChanges}
+            disabled={preparing || Boolean(previewStatus) || !patchPreview.ok || hasUnsavedChanges}
             onClick={() => {
               if (hasUnsavedChanges || !patchPreview.ok) return;
               const siblingCallSites = candidateCallSites

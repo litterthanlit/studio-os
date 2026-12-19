@@ -29,4 +29,4 @@ This is a local experiment for authorized repositories. The host fetches a fresh
 
 The diagnostic covers a subset of npm v3 and pnpm v9 lockfiles with one compatible resolution per required package, supported source imports and simple text children. It cannot guarantee complete rendering for apps with providers, generated code, remote fonts, arbitrary CSS plugins, native packages, nested dependencies or workspace links. Its CSS check covers simple relative imports in entry files. Source size checks occur after Git fetch. The output is untrusted local evidence only.
 
-The Studio app, authenticated API and agent tools are unchanged. Production still needs owner-scoped provisioning, durable progress and retry, an isolated hosted runner and independent verification.
+For the application integration, provider configuration, limits and offline tests, see [Hosted component previews](HOSTED.md).

@@ -5,8 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import { chromium } from "playwright";
-import { readPlan, verifyPackage } from "./locks.mjs";
-import { previewStyles } from "./styles.mjs";
+import { verifyPackage } from "./locks.mjs";
 
 // esbuild records its working directory on import. Keep it aligned with the
 // preview compiler so Tailwind finds every file in the bundle's metafile.
@@ -16,79 +15,11 @@ symlinkSync(
   "/tmp/host/node_modules/tailwindcss",
 );
 process.chdir("/tmp/host");
-const { build } = await import("esbuild");
+const { discover } = await import("./workspace.mjs");
 const load = createRequire(import.meta.url);
-const { resolveAuthorizedComponentWorkspace } = load(
-  "../../lib/components/live-component-workspace.ts",
-);
-const { discoverComponentCatalog, buildBindingInventory } = load(
-  "../../lib/components/live-component-adapter.ts",
-);
 const { buildLiveComponentPreviewDocument } = load(
   "../../lib/components/live-component-preview.ts",
 );
-
-async function discover(input) {
-  const ws = await resolveAuthorizedComponentWorkspace(input);
-  const { immutableCheckoutDir: dir, files, packageRoot, stylePaths } = ws;
-  if (!dir || !files.some((f) => f.path === input.modulePath))
-    throw new Error("Missing module at pinned revision");
-  const catalog = discoverComponentCatalog({
-    repoKey: input.repoKey,
-    commitSha: input.baseSha,
-    packageRoot,
-    files,
-  });
-  const component = catalog.components.find(
-    (c) =>
-      c.modulePath === input.modulePath && c.exportName === input.exportName,
-  );
-  if (!component)
-    throw new Error(
-      "Selected export was not discovered in its declared module",
-    );
-  const inv = buildBindingInventory({
-    catalog,
-    componentId: component.id,
-    files,
-    context: input.context,
-  });
-  for (const [k, v] of Object.entries(input.context)) {
-    if (
-      !inv.contextDimensions?.some((d) => d.key === k && d.options.includes(v))
-    )
-      throw new Error("Unsupported context " + k);
-  }
-  const { metafile } = await build({
-    absWorkingDir: dir,
-    entryPoints: [input.modulePath],
-    bundle: true,
-    metafile: true,
-    write: false,
-    packages: "external",
-    jsx: "automatic",
-    logLevel: "silent",
-  });
-  const roots = new Set(["react", "react-dom"]);
-  for (const output of Object.values(metafile.outputs)) {
-    for (const entry of output.imports) {
-      const parts = entry.path.split("/");
-      roots.add(parts.slice(0, entry.path.startsWith("@") ? 2 : 1).join("/"));
-    }
-  }
-  const plan = readPlan(dir, packageRoot, [...roots].sort());
-  const stylePlan = previewStyles(dir, stylePaths);
-  const summary = {
-    componentId: component.id,
-    exampleId: inv.exampleId,
-    inventoryHash: inv.inventoryHash,
-    context: inv.context,
-    ...stylePlan,
-    bindings: inv.bindings.length,
-    sourceFiles: files.length,
-  };
-  return { dir, packageRoot, stylePaths: stylePlan.styles, summary, plan };
-}
 
 function unpack(packages) {
   // No lifecycle hooks, project build scripts, package-manager configuration or writable host mounts.

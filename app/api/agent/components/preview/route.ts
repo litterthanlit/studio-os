@@ -12,7 +12,11 @@ import { buildLiveComponentPreviewDocument } from "@/lib/components/live-compone
 import { resolveAuthorizedComponentWorkspace } from "@/lib/components/live-component-workspace";
 import type { BindingScalarValue, RepoFileEntry } from "@/lib/components/live-component-types";
 
+import { needsHostedWorkspace, prepareComponent } from "@/lib/components/sandbox/prepare";
+import { previewMetadata, renderPreparedDocument } from "@/lib/components/sandbox/document";
+
 export const runtime = "nodejs";
+export const maxDuration = 300;
 
 /**
  * POST /api/agent/components/preview
@@ -28,6 +32,7 @@ export async function POST(req: NextRequest) {
 
   const guarded = await readGuardedJson<{
     projectId?: string;
+    retryPreparation?: boolean;
     repoKey?: string;
     baseSha?: string;
     files?: RepoFileEntry[];
@@ -83,6 +88,9 @@ export async function POST(req: NextRequest) {
       ? body.projectId.trim()
       : preAuth.boundProjectId ?? "";
 
+  if (!projectId && needsHostedWorkspace()) {
+    return NextResponse.json({ error: "A linked project is required." }, { status: 400 });
+  }
   if (projectId) {
     const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
     if (!auth.ok) {
@@ -93,6 +101,23 @@ export async function POST(req: NextRequest) {
       convexAuth,
       (auth.projectId ?? projectId) as Id<"projects">,
     ).catch(() => null);
+    if (needsHostedWorkspace()) {
+      const prepared = await prepareComponent({
+        snapshot,
+        projectId: (auth.projectId ?? projectId) as Id<"projects">,
+        actingUserId: auth.actingUserId,
+        body,
+      });
+      if (prepared instanceof NextResponse) return prepared;
+      const html = renderPreparedDocument(prepared, body);
+      if (!html) {
+        return NextResponse.json({ error: "Invalid preview settings." }, { status: 400 });
+      }
+      return NextResponse.json({
+        ok: true, html, compiledBytes: Buffer.byteLength(html), mountedExport: prepared.exportName,
+        mountedModule: prepared.modulePath, preparation: previewMetadata(prepared),
+      }, { headers: { "Cache-Control": "private, no-store" } });
+    }
     const linkedRepo = snapshot?.linkedRepo;
     const repoKey = linkedRepo?.fullName ?? (typeof body.repoKey === "string" ? body.repoKey : "");
     const baseSha =

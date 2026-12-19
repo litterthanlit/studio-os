@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-// A clean tree can be missing generated CSS. For local diagnostics only, use
+// A clean tree can be missing generated CSS. For preview only, use
 // a single tracked Tailwind theme paired with a discovered token stylesheet.
 // Preserve the missing path in the report. Never manufacture the missing file.
 export function previewStyles(dir, styles) {

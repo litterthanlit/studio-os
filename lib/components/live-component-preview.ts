@@ -32,6 +32,8 @@ export type LiveComponentPreviewRequest = {
   context?: Record<string, string>;
   stylePaths?: string[];
   childrenText?: string;
+  /** Emit a reusable document with a separate JSON data slot for hosted previews. */
+  reusableTemplate?: boolean;
 };
 
 export type LiveComponentPreviewResult =
@@ -488,6 +490,9 @@ export async function buildLiveComponentPreviewDocument(
       }
     }
 
+    if (req.reusableTemplate && rawCssChunks.some((css) => /@(config|plugin)\b/i.test(css))) {
+      return { ok: false, error: "Executable stylesheet directives are unsupported in isolated previews." };
+    }
     const contextAttrs = Object.entries(req.context ?? {})
       .map(([k, v]) => `data-${k.replace(/[^a-zA-Z0-9_-]/g, "")}=${JSON.stringify(v)}`)
       .join(" ");
@@ -514,11 +519,22 @@ const TargetComponent = (modRecord[EXPORT_NAME] ?? modRecord[DEFAULT_KEY]) as
   | React.ComponentType<Record<string, unknown>>
   | undefined;
 
-const INITIAL_PROPS: Record<string, unknown> = ${JSON.stringify(req.initialProps ?? {})};
-const INITIAL_CSS_VARS: Record<string, string> = ${JSON.stringify(initialCssVars)};
-const INITIAL_REDUCED_MOTION = ${JSON.stringify(Boolean(req.initialReducedMotion))};
-const HAS_DEFAULT_CHILDREN = ${JSON.stringify(req.childrenText !== undefined ? req.childrenText !== "" : true)};
-const DEFAULT_CHILDREN = ${JSON.stringify(req.childrenText ?? req.exportName)};
+const initialState = ${req.reusableTemplate
+  ? 'JSON.parse(document.getElementById("studio-preview-state")!.textContent || "{}")'
+  : JSON.stringify({
+      initialProps: req.initialProps,
+      initialCssVars,
+      initialReducedMotion: req.initialReducedMotion,
+      childrenText: req.childrenText,
+    })};
+const INITIAL_PROPS: Record<string, unknown> = initialState.initialProps ?? {};
+const INITIAL_CSS_VARS: Record<string, string> = initialState.initialCssVars ?? {};
+const INITIAL_REDUCED_MOTION = Boolean(initialState.initialReducedMotion);
+const HAS_DEFAULT_CHILDREN = initialState.childrenText !== "";
+const DEFAULT_CHILDREN = initialState.childrenText ?? ${JSON.stringify(req.exportName)};
+const liveContext = Object.fromEntries(
+  Object.entries(initialState.context ?? {}).map(([key, value]) => ["data-" + key, value]),
+);
 
 function applyCssVars(vars: Record<string, string>) {
   for (const [k, v] of Object.entries(vars)) {
@@ -698,6 +714,7 @@ function PreviewHost() {
       data-studio-live-mount={mountError ? "false" : "true"}
       data-studio-reduced-motion={reducedMotion ? "true" : "false"}
       ${contextAttrs}
+      {...liveContext}
       style={{ ...liveCssVars, minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, boxSizing: "border-box" }}
     >
       <PreviewErrorBoundary
@@ -817,6 +834,7 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
 <html lang="en" ${contextAttrs}${req.initialReducedMotion ? ' data-studio-reduced-motion="true"' : ""}>
   <head>
     <meta charset="utf-8" />
+    ${req.reusableTemplate ? '<script type="application/json" id="studio-preview-state">{}</script>' : ""}
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <style>${cssResult.css}</style>
   </head>

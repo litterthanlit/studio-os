@@ -15,6 +15,8 @@ import type { CommentCommitInput, SketchCommitInput } from "./RedlineOverlay";
 import { OptionPicker, type SavedOptionPick } from "./option-picks";
 import { ProjectGallery, type ProjectAction } from "./ProjectGallery";
 import { Toolbar } from "./Toolbar";
+import { ComponentSession } from "./ComponentSession";
+import { isComponentResult, matchesComponentInput, parseEmbedTicket, studioOrigin } from "./component-session";
 import {
   isEditorUrl,
   normalizeToolPayload,
@@ -74,71 +76,6 @@ function computeFitViewport(
   return { pan: { x: panX, y: panY }, zoom };
 }
 
-function parseEmbedTicketResult(raw: unknown): LiveFrameSpec | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const res = raw as Record<string, unknown>;
-  if (res.isError === true) return null;
-
-  let record: Record<string, unknown> | null = null;
-  if (
-    res.structuredContent &&
-    typeof res.structuredContent === "object" &&
-    !Array.isArray(res.structuredContent)
-  ) {
-    record = res.structuredContent as Record<string, unknown>;
-  } else if (Array.isArray(res.content)) {
-    for (const block of res.content) {
-      if (
-        block &&
-        typeof block === "object" &&
-        !Array.isArray(block) &&
-        (block as Record<string, unknown>).type === "text" &&
-        typeof (block as Record<string, unknown>).text === "string"
-      ) {
-        try {
-          const parsed: unknown = JSON.parse((block as Record<string, unknown>).text as string);
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            record = parsed as Record<string, unknown>;
-            break;
-          }
-        } catch {
-          // Ignore non-JSON text blocks
-        }
-      }
-    }
-  }
-
-  if (!record) return null;
-  const embedUrl = typeof record.embedUrl === "string" ? record.embedUrl.trim() : "";
-  if (!embedUrl) return null;
-
-  try {
-    const parsed = new URL(embedUrl);
-    if (
-      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
-      parsed.username ||
-      parsed.password ||
-      parsed.pathname !== "/embed/canvas" ||
-      parsed.searchParams.has("ticket")
-    ) {
-      return null;
-    }
-  } catch {
-    return null;
-  }
-
-  const rawTicket = typeof record.ticket === "string" ? record.ticket.trim() : "";
-  const devBypass = record.devBypass === true;
-  if (!rawTicket && !devBypass) {
-    return null;
-  }
-
-  return {
-    embedUrl,
-    ticket: rawTicket,
-  };
-}
-
 function deriveFullEditorUrl(
   canvasUrl: string | null,
   liveFrame: LiveFrameSpec | null,
@@ -163,7 +100,14 @@ function StudioCanvasApp() {
   const didInitialFitRef = useRef(false);
   const liveProjectIdRef = useRef<string | null>(null);
   const liveRequestSeqRef = useRef(0);
+  const componentRequest = useRef<AbortController | null>(null);
 
+  const [componentSession, setComponentSession] = useState<{
+    seq: number;
+    app: App;
+    result: unknown;
+    signal: AbortSignal;
+  } | null>(null);
   const [payload, setPayload] = useState<NormalizedCanvasPayload>(EMPTY_PAYLOAD);
   const [selection, setSelection] = useState<SelectionState>({ itemId: null, nodeId: null });
   const [localComments, setLocalComments] = useState<CanvasCommentPin[]>([]);
@@ -225,6 +169,7 @@ function StudioCanvasApp() {
   useEffect(() => {
     const app = new App({ name: "studio-os-canvas", version: "1.0.0" }, {});
     appRef.current = app;
+    let active = true;
 
     const applyHostCtx = (ctx: ReturnType<App["getHostContext"]> | undefined) => {
       if (!ctx) return;
@@ -250,15 +195,43 @@ function StudioCanvasApp() {
       setGalleryOpen(false);
     };
 
-    app.ontoolinput = () => {
+    let requested: Record<string, unknown> | null = null;
+    const showComponent = (result: unknown) => {
+      picker.cancel();
+      liveProjectIdRef.current = null;
+      liveRequestSeqRef.current++;
+      setLiveFrameState(null);
+      setLiveReadySessionKey(null);
+      setLiveFrameNavigate(null);
+      setPayload(EMPTY_PAYLOAD);
+      setStatus(null);
+      componentRequest.current = new AbortController();
+      setComponentSession({ seq: projectRequest.current, app, result, signal: componentRequest.current.signal });
+    };
+
+    app.ontoolinput = (params) => {
+      if (!active) return;
+      componentRequest.current?.abort();
       resetProjectRequest();
+      const input = params.arguments;
+      requested = input && (input.decisionId || input.modulePath || input.componentId) ? input : null;
+      if (requested) return showComponent(null);
+      setComponentSession(null);
       picker.cancel();
       setPickingOptionId(null);
       setStatus({ text: "Loading canvas...", tone: "info" });
     };
 
     app.ontoolresult = (result) => {
+      if (!active) return;
       resetProjectRequest();
+      componentRequest.current?.abort();
+      const expected = requested;
+      requested = null;
+      if (expected || isComponentResult(result)) {
+        return showComponent(expected && !matchesComponentInput(result, expected) ? { isError: true } : result);
+      }
+      setComponentSession(null);
       if (result.isError) {
         setStatus({ text: "Could not load the project. Ask your agent to try again.", tone: "error" });
         return;
@@ -279,7 +252,7 @@ function StudioCanvasApp() {
       setPickingOptionId(null);
       setSavedPicks({});
       setStatus(null);
-      if (normalized.projectId && normalized.projectId === liveProjectIdRef.current) {
+      if (normalized.projectId && `${normalized.projectId}::` === liveProjectIdRef.current) {
         if (
           normalized.selection.itemId ||
           normalized.selection.nodeId ||
@@ -303,6 +276,14 @@ function StudioCanvasApp() {
     };
 
     app.ontoolcancelled = (params) => {
+      if (!active) return;
+      componentRequest.current?.abort();
+      requested = null;
+      const seq = ++projectRequest.current;
+      const { signal } = new AbortController();
+      setComponentSession((previous) => previous ? {
+        ...previous, seq, result: { isError: true }, signal,
+      } : null);
       picker.cancel();
       setPickingOptionId(null);
       setStatus({
@@ -311,11 +292,19 @@ function StudioCanvasApp() {
       });
     };
 
+    app.onteardown = () => {
+      active = false;
+      componentRequest.current?.abort();
+      liveRequestSeqRef.current++;
+      picker.cancel();
+      setComponentSession(null);
+      return {};
+    };
+
     app.onhostcontextchanged = (ctx) => {
       applyHostCtx(ctx);
     };
 
-    let active = true;
     app
       .connect()
       .then(() => {
@@ -331,6 +320,7 @@ function StudioCanvasApp() {
 
     return () => {
       active = false;
+      componentRequest.current?.abort();
       appRef.current = null;
       picker.cancel();
       void app.close().catch(() => undefined);
@@ -371,7 +361,7 @@ function StudioCanvasApp() {
       })
       .then((res) => {
         if (requestSeq !== liveRequestSeqRef.current) return;
-        const parsed = parseEmbedTicketResult(res);
+        const parsed = parseEmbedTicket(res, studioOrigin(), projectId);
         if (!parsed) {
           setLiveFrameState(null);
           setLiveReadySessionKey(null);
@@ -759,6 +749,11 @@ function StudioCanvasApp() {
       if (seq === projectRequest.current) setIsSwitchingProject(false);
     }
   };
+
+  if (componentSession) {
+    return <ComponentSession key={componentSession.seq} app={componentSession.app}
+      result={componentSession.result} theme={hostTheme} sessionSignal={componentSession.signal} />;
+  }
 
   return (
     <div

@@ -13,6 +13,7 @@ import {
   installConvexAuthStub,
   seedOwner,
 } from "./lib/fake-convex";
+import { handleStudioOsMcpHttpRequest } from "../lib/agent/mcp-http-server";
 import { attachInProcessPreAuthContext } from "../lib/agent/agent-api-auth";
 import {
   getConvexClient,
@@ -169,7 +170,14 @@ async function exercise(dir?: string) {
     body: input,
   };
   try {
-    proto.query = (async (ref: Parameters<typeof getFunctionName>[0]) => {
+    proto.query = (async (
+      ref: Parameters<typeof getFunctionName>[0],
+      args: Record<string, unknown>,
+    ) => {
+      if (getFunctionName(ref) === "componentDecisions:recentDecisions")
+        return db.run(decisions.recentDecisions, args);
+      if (getFunctionName(ref) === "componentDecisions:getDecision")
+        return db.run(decisions.getDecision, args);
       assert.equal(
         getFunctionName(ref),
         "githubRepos:getProjectRepoSnapshotForUserAgent",
@@ -189,8 +197,61 @@ async function exercise(dir?: string) {
         return db.run(state.update, args);
       if (key === "componentDecisions:openOrResumeDecision")
         return db.run(decisions.openOrResumeDecision, args);
+      if (key === "componentDecisions:saveExperiment")
+        return db.run(decisions.saveExperiment, args);
+      if (key === "embedSessions:mintTicket")
+        return db.run(
+          (await import("../convex/embedSessions")).mintTicket,
+          args,
+        );
       throw new Error("Unexpected mutation " + key);
     }) as typeof proto.mutation;
+
+    // Fresh, stateless HTTP transports. Model calls use the same project grant,
+    // with no shared chat history, browser storage or prior widget instance.
+    let requestId = 0;
+    async function tool(
+      name: string,
+      args: Record<string, unknown>,
+      error = false,
+    ) {
+      const request = new Request("https://studio.test/api/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: ++requestId,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      const response = await handleStudioOsMcpHttpRequest(
+        request,
+        {
+          token: "offline",
+          clientId: "test",
+          scopes: [],
+          extra: { boundProjectId: projectId },
+        },
+        {
+          auth: { ...auth, bearerToken: "offline", boundProjectId: projectId },
+          verifiedProjectIds: new Set([projectId]),
+        },
+      );
+      const envelope = await response.json();
+      assert.equal(envelope.error, undefined, JSON.stringify(envelope.error));
+      const data = envelope.result;
+      assert.equal(
+        Boolean(data.isError),
+        error,
+        JSON.stringify(data).slice(0, 340),
+      );
+      assert.doesNotMatch(
+        JSON.stringify(data.content),
+        /workspaceFiles|patchDiff|sos_et_|currentApprovalManifest/,
+      );
+      return { data: JSON.parse(data.content[0].text), meta: data._meta };
+    }
 
     const open = await import("../app/api/agent/components/route");
     const preview = await import("../app/api/agent/components/preview/route");
@@ -238,6 +299,23 @@ async function exercise(dir?: string) {
     assert.ok(start instanceof NextResponse && start.status === 202);
     const pending = await call(open, {}, 202);
     assert.equal(pending.code, "COMPONENT_PREPARING");
+    const empty = await tool("list_component_decisions", {});
+    assert.deepEqual(empty.data.decisions, []);
+    await tool("list_component_decisions", { projectId: "other" }, true);
+    const polling = await tool("open_component", {
+      modulePath,
+      exportName,
+      host: "chatgpt",
+    });
+    assert.equal(polling.data.code, "COMPONENT_PREPARING");
+    assert.equal(polling.data.decisionId, undefined);
+    assert.deepEqual(polling.meta.componentRequest, {
+      projectId,
+      modulePath,
+      exportName,
+      baseSha,
+      host: "chatgpt",
+    });
     await call(
       preview,
       { files: [{ path: modulePath, content: "caller content" }] },
@@ -247,11 +325,15 @@ async function exercise(dir?: string) {
     await tasks.shift()!();
     assert.deepEqual(phases, ["plan", "build"]);
     assert.equal(uploads.size, plan.packages.length + 2);
+    const first = await tool("open_component", polling.meta.componentRequest);
+    assert.equal(first.data.decision.lastOpenedHost, "chatgpt");
+    assert.equal(first.data.decision.baseSha, baseSha);
     const opened = await call(open, {
       inventory: { inventoryHash: "caller" },
       repoFiles: [{ path: modulePath, content: "caller content" }],
     });
     assert.ok(opened.decisionId);
+    assert.equal(first.data.decisionId, opened.decisionId);
     assert.notEqual(opened.decision.inventoryHash, "caller");
     assert.ok(
       opened.workspaceFiles.some(
@@ -272,6 +354,96 @@ async function exercise(dir?: string) {
       });
       assert.deepEqual(updated.decision.inventory.context, theme);
     }
+    const decisionId = opened.decisionId;
+    const { data: current } = await tool("open_component", {
+      decisionId,
+      host: "chatgpt",
+    });
+    const press = "css:--press-scale";
+    const hasPress = current.decision.inventory.bindings.some(
+      (b: { id: string }) => b.id === press,
+    );
+    if (result.approximateTheme) assert.ok(hasPress);
+    const experiment = {
+      decisionId,
+      requestId: "save-once",
+      expectedRevision: current.decision.revision,
+      inventoryHash: current.decision.inventoryHash,
+      host: "chatgpt",
+      scope: hasPress ? "shared-token" : "this-use",
+      values: hasPress ? { [press]: 0.92 } : {},
+      alternativeId: "B",
+      alternativeLabel: "Handoff",
+      annotation: { text: "Check the press." },
+    };
+    const saved = (await tool("save_experiment", experiment)).data;
+    assert.equal(saved.decision.revision, experiment.expectedRevision + 1);
+    assert.equal(
+      (await tool("save_experiment", experiment)).data.decision.revision,
+      saved.decision.revision,
+    );
+    const stale = await tool(
+      "save_experiment",
+      { ...experiment, requestId: "older-chat" },
+      true,
+    );
+    assert.equal(stale.data.code, "COMPONENT_EDIT_CONFLICT");
+    for (const host of ["claude", "antigravity"]) {
+      const recent = (await tool("list_component_decisions", {})).data;
+      assert.equal(recent.decisions.length, 1);
+      const [entry] = recent.decisions;
+      assert.equal(entry.decisionId, decisionId);
+      assert.equal(entry.resumeUrl, saved.resumeUrl);
+      assert.equal(entry.inventory, undefined);
+      const url = new URL(entry.resumeUrl);
+      assert.equal(url.origin, "https://studio.test");
+      assert.equal(url.searchParams.get("decision"), decisionId);
+      assert.equal(url.searchParams.size, 1);
+      const { decision } = (
+        await tool("open_component", { decisionId: entry.decisionId, host })
+      ).data;
+      assert.equal(decision.lastOpenedHost, host);
+      assert.equal(decision.revision, saved.decision.revision);
+      assert.equal(decision.activeAlternativeId, "B");
+      assert.equal(decision.annotations.length, 1);
+      assert.equal(decision.workingScope, experiment.scope);
+      assert.equal(decision.baseSha, baseSha);
+      assert.deepEqual(decision.inventory.context, theme);
+      assert.deepEqual(decision.workingValues, saved.decision.workingValues);
+      if (hasPress) assert.equal(decision.workingValues[press], 0.92);
+    }
+    // The repo picker uses a path instead of an ID. Its default context must
+    // not undo the prior host's selected theme, alternative or saved revision.
+    const reselected = (
+      await tool("open_component", { modulePath, exportName })
+    ).data;
+    assert.equal(reselected.decisionId, decisionId);
+    assert.deepEqual(reselected.decision.inventory.context, theme);
+    assert.equal(reselected.decision.revision, saved.decision.revision);
+    assert.deepEqual(
+      reselected.decision.workingValues,
+      saved.decision.workingValues,
+    );
+    const refresh = (
+      await tool("open_component", { decisionId, intent: "Tune press feel" })
+    ).data;
+    assert.equal(refresh.suggested?.intent, "Tune press feel");
+    const fresh = (
+      await tool("open_component", { decisionId, intent: "Adjust color" })
+    ).data;
+    assert.equal(fresh.suggested?.intent, "Adjust color");
+    assert.equal(fresh.suggested?.inventoryHash, saved.decision.inventoryHash);
+    assert.equal(fresh.decision.adapterStatus, opened.decision.adapterStatus);
+    const ticket = await tool("app_create_embed_ticket", {
+      projectId,
+      decisionId,
+    });
+    assert.match(ticket.meta.ticket, /^sos_et_/);
+    assert.equal(
+      new URL(ticket.data.embedUrl).searchParams.get("decision"),
+      decisionId,
+    );
+    assert.equal(db.rows("componentJobs").length, 0);
     const edited = await call(preview, {
       packageRoot: opened.decision.packageRoot,
       context: theme,
@@ -339,11 +511,27 @@ async function exercise(dir?: string) {
     console.log(
       "PASS",
       exportName,
-      "shared open/preview, authorized revision, resume, saved settings,",
+      "HTTP MCP polling, cross-host resume, conflict rejection, scoped ticket, preview,",
       plan.packages.length,
       "packages",
       dir ? "(recorded worker output + Chromium)" : "(synthetic)",
     );
+    if (hasPress) {
+      const reset = (
+        await tool("save_experiment", {
+          decisionId,
+          expectedRevision: saved.decision.revision,
+          inventoryHash: saved.decision.inventoryHash,
+          values: { [press]: current.decision.workingValues[press] },
+          scope: "shared-token",
+          host: "claude",
+        })
+      ).data;
+      assert.equal(
+        reset.decision.workingValues[press],
+        current.decision.workingValues[press],
+      );
+    }
     const stored = db.rows("componentPreparations")[0]!.result;
     assert.throws(
       () => unpackPrepared({ ...input, exportName: "Other" }, stored),
@@ -370,6 +558,10 @@ async function exercise(dir?: string) {
 
 async function main() {
   Object.assign(process.env, {
+    OPENROUTER_API_KEY: "",
+    OPENAI_API_KEY: "",
+    ANTHROPIC_API_KEY: "",
+    SITE_URL: "https://studio.test",
     NEXT_PUBLIC_CONVEX_URL: "https://offline.convex.cloud",
     CONVEX_INTERNAL_API_SECRET: serviceSecret,
     STUDIO_COMPONENT_SANDBOX: "vercel",

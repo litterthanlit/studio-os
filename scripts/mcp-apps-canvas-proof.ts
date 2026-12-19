@@ -589,6 +589,7 @@ async function testMockServerCompatAndToolDispatch() {
   )) as {
     isError?: boolean;
     content: Array<{ type: string; text: string }>;
+    _meta?: { ticket?: string };
   };
   assert.notEqual(ticketRes.isError, true, ticketRes.content[0]?.text);
   const parsedTicket = JSON.parse(ticketRes.content[0]?.text ?? "{}") as {
@@ -597,7 +598,9 @@ async function testMockServerCompatAndToolDispatch() {
     embedUrl?: string;
     projectSlug?: string;
   };
-  assert.equal(parsedTicket.ticket, "sos_et_proof_ticket_123");
+  assert.equal(ticketRes._meta?.ticket, "sos_et_proof_ticket_123");
+  assert.equal(parsedTicket.ticket, undefined);
+  assert.ok(!JSON.stringify(ticketRes.content).includes("sos_et_"));
   assert.equal(typeof parsedTicket.expiresAt, "number");
   assert.equal(parsedTicket.projectSlug, "studio-flagship");
   assert.equal(

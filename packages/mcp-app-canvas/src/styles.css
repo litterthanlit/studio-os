@@ -920,3 +920,40 @@ body,
   .sos-gallery-row { flex-wrap: wrap; }
   .sos-toolbar .sos-seg-btn { width: 44px; }
 }
+
+.sos-component-stage {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+
+.sos-session-note {
+  max-width: 34ch;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--sos-text-secondary);
+  text-align: center;
+}
+
+.sos-session-note strong {
+  display: block;
+  color: var(--sos-text-primary);
+}
+
+.sos-session-note p {
+  margin: 6px 0 0;
+}
+
+.sos-session-note .sos-brand-dot {
+  display: inline-block;
+  margin-right: 8px;
+}
+
+.sos-session-link {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  background: var(--sos-surface);
+}

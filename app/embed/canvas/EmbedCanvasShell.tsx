@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useConvexAuth } from "convex/react";
+import { useConvexAuth, useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
 import { useAuthActions, type ConvexAuthActionsContext } from "@convex-dev/auth/react";
 import { UnifiedCanvasPage } from "@/app/canvas-v1/canvas-client";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
@@ -88,6 +89,7 @@ function EmbedCanvasShellInner({
   const [focusDirectionId, setFocusDirectionId] = React.useState<string | null>(
     initialFocusDirectionId,
   );
+  const [decision, setDecision] = React.useState({ id: initialDecisionId, seq: 0 });
   const [navigateSeq, setNavigateSeq] = React.useState(0);
   const [parentOrigin, setParentOrigin] = React.useState<string | null>(() => inferEmbedParentOrigin());
   const [pendingTicket, setPendingTicket] = React.useState<string | null>(null);
@@ -113,19 +115,27 @@ function EmbedCanvasShellInner({
   React.useEffect(() => {
     if (window.parent !== window) {
       const inferred = inferEmbedParentOrigin();
-      postToEmbedHost({ type: "studio-os:embed-ready", projectId }, inferred ?? "*");
+      postToEmbedHost({
+        type: "studio-os:embed-ready",
+        projectId,
+        ...(initialDecisionId ? { decisionId: initialDecisionId } : {}),
+      }, inferred ?? "*");
     }
 
+    let initializedOrigin: string | null = null;
     const handleMessage = (event: MessageEvent) => {
+      if (window.parent === window || event.source !== window.parent) return;
+      if (initializedOrigin && event.origin !== initializedOrigin) return;
       if (!isAllowedEmbedParentOrigin(event.origin, undefined, window.location.origin)) {
         return;
       }
       const message = parseEmbedHostMessage(event.data);
-      if (!message) return;
+      if (!message || (!initializedOrigin && message.type !== "studio-os:embed-init")) return;
 
       setParentOrigin(event.origin);
 
       if (message.type === "studio-os:embed-init") {
+        initializedOrigin = event.origin;
         setInitReceived(true);
         if (message.hostKind) {
           setHost(message.hostKind);
@@ -173,13 +183,15 @@ function EmbedCanvasShellInner({
         if (message.directionId !== undefined) {
           setFocusDirectionId(message.directionId);
         }
+        const id = message.decisionId;
+        if (id !== undefined) setDecision((current) => ({ id, seq: current.seq + 1 }));
         setNavigateSeq((seq) => seq + 1);
       }
     };
 
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [projectId]);
+  }, [initialDecisionId, projectId]);
 
   React.useEffect(() => {
     if (!pendingTicket) return;
@@ -209,15 +221,11 @@ function EmbedCanvasShellInner({
         }
         setAuthStatus("idle");
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (!mountedRef.current) return;
         setPendingTicket(null);
         setAuthStatus("error");
-        setAuthError(
-          error instanceof Error && error.message
-            ? error.message
-            : "Could not establish an embedded session.",
-        );
+        setAuthError("Could not establish an embedded session.");
       });
   }, [convexConfigured, isAuthLoading, pendingTicket, signIn]);
 
@@ -230,42 +238,50 @@ function EmbedCanvasShellInner({
       compactBreakpoints: true,
       parentOrigin,
       navigateSeq,
+      decisionSeq: decision.seq,
     }),
-    [forcedTheme, host, navigateSeq, parentOrigin],
+    [decision.seq, forcedTheme, host, navigateSeq, parentOrigin],
   );
 
-  const missingAuthProvider = Boolean(
-    pendingTicket && convexConfigured && !isAuthLoading && !signIn,
+  const allowDevPreview = process.env.NODE_ENV !== "production" && devAuthBypass &&
+    !isAuthenticated && !pendingTicket && !isAuthLoading;
+  const canCheckScope = convexConfigured && isAuthenticated && initReceived &&
+    !isAuthLoading && !pendingTicket && !signedOutByHost && authStatus === "idle";
+  const target = useQuery(
+    api.embedSessions.resolveCanvas,
+    canCheckScope ? { project: projectId, ...(decision.id ? { decisionId: decision.id } : {}) } : "skip",
   );
-  const effectiveAuthStatus = missingAuthProvider ? "error" : authStatus;
+  const missingAuthProvider = (!convexConfigured && !allowDevPreview) ||
+    (pendingTicket && !isAuthLoading && !signIn);
   const effectiveAuthError = missingAuthProvider
     ? "Authentication provider is unavailable."
-    : authError;
-
+    : canCheckScope && target === null
+      ? "This project or component is unavailable in this session. Reopen it from the host."
+      : authError;
+  const effectiveAuthStatus = effectiveAuthError ? "error" : authStatus;
   const isSigningIn = effectiveAuthStatus === "signing-in";
-  const canMountCanvas =
-    !signedOutByHost &&
-    !isSigningIn &&
-    !missingAuthProvider &&
-    (!convexConfigured ||
-      (!isAuthLoading &&
-        !pendingTicket &&
-        effectiveAuthStatus !== "error" &&
-        (isAuthenticated || devAuthBypass)));
+  const canMountCanvas = !signedOutByHost && effectiveAuthStatus === "idle" &&
+    (allowDevPreview || (canCheckScope && Boolean(target)));
+  const projectSlug = target?.projectSlug ?? projectId;
 
-  const canvasReadyPostedRef = React.useRef(false);
+  const canvasReadyPostedRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (!canMountCanvas || !initReceived) {
-      canvasReadyPostedRef.current = false;
+    if (!canMountCanvas || !initReceived || !parentOrigin) {
+      canvasReadyPostedRef.current = null;
       return;
     }
-    if (canvasReadyPostedRef.current) return;
-    canvasReadyPostedRef.current = true;
+    const key = JSON.stringify([projectSlug, decision.id, decision.seq]);
+    if (canvasReadyPostedRef.current === key) return;
+    canvasReadyPostedRef.current = key;
     postToEmbedHost(
-      { type: "studio-os:canvas-ready", projectId },
-      parentOrigin ?? inferEmbedParentOrigin() ?? "*",
+      {
+        type: "studio-os:canvas-ready",
+        projectId: projectSlug,
+        ...(decision.id ? { decisionId: decision.id } : {}),
+      },
+      parentOrigin,
     );
-  }, [canMountCanvas, initReceived, parentOrigin, projectId]);
+  }, [canMountCanvas, decision, initReceived, parentOrigin, projectSlug]);
 
   const lastReportedErrorRef = React.useRef<string | null>(null);
   React.useEffect(() => {
@@ -285,11 +301,11 @@ function EmbedCanvasShellInner({
   if (canMountCanvas) {
     return (
       <UnifiedCanvasPage
-        projectId={projectId}
+        projectId={projectSlug}
         initialFocusItemId={focusItemId}
         initialFocusNodeId={focusNodeId}
         initialFocusDirectionId={focusDirectionId}
-        initialDecisionId={initialDecisionId}
+        initialDecisionId={decision.id}
         embedConfig={embedConfig}
       />
     );
@@ -314,7 +330,7 @@ function EmbedCanvasShellInner({
         ? "Verifying host session ticket..."
         : initReceived && !isAuthenticated
           ? "No active session or embed ticket was provided by the host."
-          : "Waiting for host handshake...";
+          : canCheckScope ? "Checking project access..." : "Waiting for host handshake...";
 
   return (
     <div
@@ -350,7 +366,11 @@ function EmbedCanvasShellInner({
               setAuthStatus("idle");
               setAuthError(null);
               postToEmbedHost(
-                { type: "studio-os:embed-ready", projectId },
+                {
+                  type: "studio-os:embed-ready",
+                  projectId,
+                  ...(decision.id ? { decisionId: decision.id } : {}),
+                },
                 parentOrigin ?? "*",
               );
             }}

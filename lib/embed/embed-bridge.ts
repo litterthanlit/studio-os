@@ -22,6 +22,7 @@ export type CanvasEmbedConfig = {
   compactBreakpoints?: boolean;
   parentOrigin?: string | null;
   navigateSeq?: number;
+  decisionSeq?: number;
 };
 
 export type EmbedOptionPick = {
@@ -40,10 +41,18 @@ export type EmbedChildToHostMessage =
   | {
       type: "studio-os:embed-ready";
       projectId?: string;
+      decisionId?: string;
     }
   | {
       type: "studio-os:canvas-ready";
       projectId?: string;
+      decisionId?: string;
+    }
+  | {
+      type: "studio-os:component-saved";
+      projectId: string;
+      decisionId: string;
+      revision: number;
     }
   | {
       type: "studio-os:embed-error";
@@ -77,6 +86,7 @@ export type EmbedHostToChildMessage =
       itemId?: string;
       nodeId?: string;
       directionId?: string;
+      decisionId?: string | null;
     }
   | {
       type: "studio-os:sign-out";
@@ -279,8 +289,13 @@ export function parseEmbedHostMessage(data: unknown): EmbedHostToChildMessage | 
       directionId = record.directionId;
     }
 
+    const decisionId = record.decisionId;
+    if (decisionId !== undefined && decisionId !== null &&
+        (typeof decisionId !== "string" || !SAFE_NAV_ID_RE.test(decisionId))) return null;
+
     return {
       type: "studio-os:navigate",
+      ...(decisionId !== undefined ? { decisionId } : {}),
       ...(itemId !== undefined ? { itemId } : {}),
       ...(nodeId !== undefined ? { nodeId } : {}),
       ...(directionId !== undefined ? { directionId } : {}),
@@ -338,7 +353,8 @@ export function postToEmbedHost(
   }
 
   // A decision may include private project text. Require the exact initialized host.
-  if (msg.type === "studio-os:option-picked" && (!targetOrigin || targetOrigin === "*")) {
+  if ((msg.type === "studio-os:option-picked" || msg.type === "studio-os:component-saved") &&
+      (!targetOrigin || targetOrigin === "*")) {
     return false;
   }
   const currentOrigin = window.location?.origin;

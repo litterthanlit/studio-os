@@ -41,7 +41,7 @@ export async function hashEmbedTicket(ticket: string): Promise<string> {
   ).join("");
 }
 
-function isValidCanvasId(value: string | null | undefined): value is string {
+export function isValidCanvasId(value: unknown): value is string {
   return typeof value === "string" && CANVAS_ID_PATTERN.test(value);
 }
 

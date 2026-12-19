@@ -283,6 +283,9 @@ async function main() {
       bridge.parseEmbedHostMessage({ type: "studio-os:navigate", itemId: "../bad/path" }),
       null,
     );
+    for (const decisionId of ["", "../bad/path", 0, [], {}]) {
+      assert.equal(bridge.parseEmbedHostMessage({ type: "studio-os:navigate", decisionId }), null);
+    }
   });
 
   await check("3. EmbedCanvasShell & page.tsx have zero ticket URL query handling and follow Studio OS tokens", () => {
@@ -583,9 +586,16 @@ async function main() {
     assert.equal(posted.length, 1, "never send a decision to an unknown parent");
     assert.equal(postToEmbedHost(saved, "https://app.cursor.sh"), true);
     assert.deepEqual(posted[1], { msg: saved, origin: "https://app.cursor.sh" });
+    const componentSaved = {
+      type: "studio-os:component-saved", decisionId: "d1", projectId: "p1", revision: 2,
+    } as const;
+    assert.equal(postToEmbedHost(componentSaved, "*"), false);
+    assert.equal(postToEmbedHost(componentSaved), false);
+    assert.equal(postToEmbedHost(componentSaved, "https://app.cursor.sh"), true);
+    assert.deepEqual(posted[2], { msg: componentSaved, origin: "https://app.cursor.sh" });
     Object.defineProperty(happyWindow, "parent", { value: happyWindow, configurable: true });
     assert.equal(postToEmbedHost(saved, "https://app.cursor.sh"), false);
-    assert.equal(posted.length, 2, "no host available");
+    assert.equal(posted.length, 3, "no host available");
   });
 
   await check("7. EmbedCanvasShell renders under plain ConvexProvider when NEXT_PUBLIC_CONVEX_URL is unset", async () => {

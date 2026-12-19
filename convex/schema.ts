@@ -917,6 +917,7 @@ export default defineSchema({
   })
     .index("by_project", ["projectId"])
     .index("by_owner", ["ownerId"])
+    .index("by_project_updated", ["projectId", "updatedAt"])
     .index("by_project_component_example", ["projectId", "componentId", "exampleId"])
     .index("by_project_component_source", [
       "projectId", "componentId", "exampleId", "repoKey", "baseSha", "modulePath", "exportName", "packageRoot",

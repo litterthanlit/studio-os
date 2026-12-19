@@ -1048,6 +1048,7 @@ export async function agentOpenOrResumeComponentDecision(
     adapterStatus?: "indexed" | "live_preview" | "needs_setup" | "source_confirmed" | "unsupported";
     inventoryHash?: string;
     inventory?: unknown;
+    preserveInventory?: boolean;
     intent?: string;
     suggested?: unknown;
     host?: string;
@@ -1064,6 +1065,23 @@ export async function agentOpenOrResumeComponentDecision(
     return await client.mutation(api.componentDecisions.openOrResumeDecision, {
       ...input,
       ...authPayload,
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentRecentComponentDecisions(
+  auth: AgentConvexAuth,
+  projectId: Id<"projects">,
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  try {
+    return await client.query(api.componentDecisions.recentDecisions, {
+      projectId,
+      ...(auth.serviceSecret ? { serviceSecret: auth.serviceSecret } : {}),
+      ...(usesOwnerScopedAgentAuth(auth) ? { actingUserId: auth.actingUserId as Id<"users"> } : {}),
     });
   } finally {
     client.clearAuth();

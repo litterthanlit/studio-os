@@ -11,6 +11,7 @@ import {
   agentLoadRepoSnapshot,
   agentOpenOrResumeComponentDecision,
   agentRecordPreparedApproval,
+  agentRecentComponentDecisions,
   agentSaveComponentExperiment,
 } from "@/lib/agent/convex-agent-client";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
@@ -64,6 +65,7 @@ function isEditScope(value: unknown): value is EditScopeKind {
  *  - `suggest_controls`: run AI contextual control selection on a verified BindingInventory.
  *  - `save_experiment`: persist verified binding tweaks, named alternatives (e.g. "B"),
  *    or annotations. NEVER approves targets or enqueues cloud implementation jobs.
+ *  - `recent`: find a saved decision from a new host without a prior conversation.
  *  - `get`: fetch the latest durable decision + background cloud job status/evidence.
  */
 export async function POST(req: NextRequest) {
@@ -117,8 +119,22 @@ export async function POST(req: NextRequest) {
 
   const convexAuth = agentConvexAuthFromResult(auth);
   const origin = canonicalOriginFromRequest(req);
+  const decisionUrl = (decisionId: string) =>
+    `${origin}/projects/${encodeURIComponent(requestedProjectId)}?decision=${encodeURIComponent(decisionId)}`;
 
   try {
+    if (action === "recent") {
+      const { decisions, hasMore } = await agentRecentComponentDecisions(
+        convexAuth, requestedProjectId as Id<"projects">,
+      );
+      return NextResponse.json({
+        ok: true,
+        projectId: requestedProjectId,
+        hasMore,
+        decisions: decisions.map((entry) => ({ ...entry, resumeUrl: decisionUrl(entry.decisionId) })),
+      });
+    }
+
     if (action === "get") {
       const decisionId = typeof body.decisionId === "string" ? body.decisionId.trim() : "";
       if (!decisionId) {
@@ -128,7 +144,7 @@ export async function POST(req: NextRequest) {
         projectId: requestedProjectId as Id<"projects">,
         decisionId: decisionId as Id<"componentDecisions">,
       });
-      const resumeUrl = `${origin}/projects/${requestedProjectId}?decision=${decision.decisionId}`;
+      const resumeUrl = decisionUrl(decision.decisionId);
       return NextResponse.json({
         ok: true,
         projectId: requestedProjectId,
@@ -148,8 +164,13 @@ export async function POST(req: NextRequest) {
       const intent = typeof body.intent === "string" ? body.intent.trim() : undefined;
       const host = typeof body.host === "string" ? body.host.trim() : undefined;
 
-      // Resolve authoritative linked repository metadata (fullName, rootPath, lastSyncedRef) when available.
-      const snapshot = await agentLoadRepoSnapshot(
+      // An ID-only resume must keep its original source, even after a repository re-sync.
+      const hasContextOverride = Boolean(
+        body.context && typeof body.context === "object" && !Array.isArray(body.context) &&
+        Object.keys(body.context).length,
+      );
+      const resuming = Boolean(decisionId && !hasContextOverride);
+      const snapshot = resuming ? null : await agentLoadRepoSnapshot(
         convexAuth,
         requestedProjectId as Id<"projects">,
       ).catch(() => null);
@@ -182,37 +203,24 @@ export async function POST(req: NextRequest) {
         typeof body.adapterStatus === "string" ? body.adapterStatus : "source_confirmed";
       let workspaceFiles: RepoFileEntry[] | undefined;
 
-      const hasContextOverride = Boolean(
-        body.context &&
-          typeof body.context === "object" &&
-          !Array.isArray(body.context) &&
-          Object.keys(body.context as Record<string, unknown>).length > 0,
-      );
-
       const hosted = needsHostedWorkspace();
       let prepared: BuiltComponent | undefined;
-      if (hosted) {
-        // Only prepared, owner-scoped source can supply inventory in hosted mode.
-        verifiedInventory = undefined;
-        if (!decisionId || hasContextOverride) {
-          const result = await prepareComponent({
-            snapshot,
-            projectId: requestedProjectId as Id<"projects">,
-            actingUserId: auth.actingUserId,
-            body,
-          });
-          if (result instanceof NextResponse) return result;
-          prepared = result;
-          resolvedRepoKey = result.repoKey;
-          resolvedBaseSha = result.baseSha;
-          resolvedPackageRoot = result.packageRoot;
-        } else {
-          // A resume by ID reads its own immutable target, even after a re-sync.
-          if (!body.repoKey) resolvedRepoKey = undefined;
-          if (!body.baseSha || body.baseSha === "HEAD") resolvedBaseSha = undefined;
-          if (!body.packageRoot) resolvedPackageRoot = undefined;
-        }
+      // Only prepared, owner-scoped source can supply inventory in hosted mode.
+      if (hosted || resuming) verifiedInventory = undefined;
+      if (hosted && !resuming) {
+        const result = await prepareComponent({
+          snapshot,
+          projectId: requestedProjectId as Id<"projects">,
+          actingUserId: auth.actingUserId,
+          body,
+        });
+        if (result instanceof NextResponse) return result;
+        prepared = result;
+        resolvedRepoKey = result.repoKey;
+        resolvedBaseSha = result.baseSha;
+        resolvedPackageRoot = result.packageRoot;
       }
+      if (resuming && body.baseSha === "HEAD") resolvedBaseSha = undefined;
 
       if (
         (!decisionId || hasContextOverride) &&
@@ -301,10 +309,17 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const suggested =
-        verifiedInventory && intent
-          ? await generateAiSuggestedControls(verifiedInventory, intent)
-          : undefined;
+      // A new intent from another host must replace earlier suggestions in
+      // the drawer too. Never pass a stale inventory back into the mutation.
+      const resumeInventory = resuming && decisionId && intent
+        ? (await agentGetComponentDecision(convexAuth, {
+            projectId: requestedProjectId as Id<"projects">, decisionId,
+          })).inventory
+        : undefined;
+      const controlsInventory = verifiedInventory ?? resumeInventory;
+      const suggested = controlsInventory && intent
+        ? await generateAiSuggestedControls(controlsInventory, intent)
+        : undefined;
 
       const decision = await agentOpenOrResumeComponentDecision(convexAuth, {
         projectId: requestedProjectId as Id<"projects">,
@@ -326,12 +341,11 @@ export async function POST(req: NextRequest) {
                 | "unsupported",
             }
           : {}),
-        adapterStatus: resolvedAdapterStatus as
-          | "indexed"
-          | "live_preview"
-          | "needs_setup"
-          | "source_confirmed"
-          | "unsupported",
+        ...(!resuming ? {
+          adapterStatus: resolvedAdapterStatus as
+            | "indexed" | "live_preview" | "needs_setup" | "source_confirmed" | "unsupported",
+        } : {}),
+        ...(!decisionId && !hasContextOverride ? { preserveInventory: true } : {}),
         ...(verifiedInventory
           ? { inventoryHash: verifiedInventory.inventoryHash, inventory: verifiedInventory }
           : !hosted && typeof body.inventoryHash === "string"
@@ -342,14 +356,11 @@ export async function POST(req: NextRequest) {
         ...(host ? { host } : {}),
       });
 
-      const resolvedSuggested =
-        suggested ??
-        decision.lastSuggested ??
-        (decision.inventory && intent
-          ? await generateAiSuggestedControls(decision.inventory as BindingInventory, intent)
-          : null);
+      const resolvedSuggested = decision.lastSuggested?.inventoryHash === decision.inventoryHash
+        ? decision.lastSuggested
+        : null;
 
-      const resumeUrl = `${origin}/projects/${requestedProjectId}?decision=${decision.decisionId}`;
+      const resumeUrl = decisionUrl(decision.decisionId);
       return NextResponse.json({
         ok: true,
         projectId: requestedProjectId,
@@ -415,7 +426,7 @@ export async function POST(req: NextRequest) {
         ...(typeof body.host === "string" ? { host: body.host } : {}),
       });
 
-      const resumeUrl = `${origin}/projects/${requestedProjectId}?decision=${decision.decisionId}`;
+      const resumeUrl = decisionUrl(decision.decisionId);
       return NextResponse.json({
         ok: true,
         projectId: requestedProjectId,
@@ -594,7 +605,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Unsupported action. Use 'open', 'save_experiment', 'prepare_approval', 'suggest_controls', or 'get'.",
+          "Unsupported action. Use 'open', 'save_experiment', 'prepare_approval', 'suggest_controls', 'recent', or 'get'.",
       },
       { status: 400 },
     );

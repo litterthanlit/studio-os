@@ -115,8 +115,8 @@ async function checkInstallation() {
 }
 
 async function checkDecisionRevisions() {
-  const { openOrResumeDecision } = await import("../convex/componentDecisions");
-  const { db, alice } = await setup();
+  const { openOrResumeDecision, recentDecisions } = await import("../convex/componentDecisions");
+  const { db, alice, bob } = await setup();
   db.as(alice.userId);
   const same = { projectId: alice.projectId, componentId: "button", exampleId: "demo" };
   const request = (baseSha: string) => ({
@@ -188,6 +188,20 @@ async function checkDecisionRevisions() {
   }
   const repoRoot = await open({ ...current, packageRoot: "" });
   assert.equal((await open({ ...current, packageRoot: "." })).decisionId, repoRoot.decisionId);
+
+  for (let i = 0; i < 10; i++) await open({ ...current, modulePath: `app/Button${i}.tsx` });
+  // An old, just-edited decision must outrank the newest creation.
+  await db.ctx().db.patch(first.decisionId, { updatedAt: Date.now() + 1000 });
+  const recent = await db.run(recentDecisions, { projectId: alice.projectId });
+  assert.equal(recent.hasMore, true);
+  assert.equal(recent.decisions.length, 10);
+  assert.equal(recent.decisions[0].decisionId, first.decisionId);
+  assert.equal(recent.decisions[0].revision, 5);
+  for (const key of ["inventory", "workingValues", "currentApprovalId", "jobs", "annotations"])
+    assert.ok(!(key in recent.decisions[0]));
+  db.as(bob.userId);
+  await assert.rejects(db.run(recentDecisions, { projectId: alice.projectId }), /PROJECT_FORBIDDEN/);
+  assert.deepEqual(await db.run(recentDecisions, { projectId: bob.projectId }), { decisions: [], hasMore: false });
 }
 
 async function checkProgressAndFencing() {

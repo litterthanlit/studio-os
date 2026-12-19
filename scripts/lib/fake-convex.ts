@@ -76,6 +76,9 @@ const TABLE_INDEX_FIELDS: Record<string, Record<string, string[]>> = {
   publishedExports: {
     by_owner_active_meta_created_id: ["ownerId", "isActive", "hasMeta", "createdAt", "publicId"],
   },
+  componentDecisions: {
+    by_project_updated: ["projectId", "updatedAt"],
+  },
   canvasSnapshots: {
     by_document_revision: ["canvasDocumentId", "revision"],
   },
@@ -212,6 +215,7 @@ export class FakeConvex {
     const self = this;
     const db = {
       get: async (id: string) => self.find(id)?.doc ?? null,
+      normalizeId: (table: string, value: string) => value.startsWith(table + ":") ? value : null,
       insert: async (table: string, doc: Record<string, unknown>) => self.insertRaw(table, strip(doc)),
       patch: async (id: string, patch: Record<string, unknown>) => {
         const found = self.find(id);

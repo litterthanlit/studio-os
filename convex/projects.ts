@@ -113,6 +113,7 @@ const OAUTH_SPENT_TOKEN_DELETE_BUDGET = 200;
 const PROJECT_CHILD_TABLES = [
   // Heavy tables first (up to ~512 KiB – 1 MiB JSON/state per row)
   { table: "canvasDocuments", index: "by_project", heavy: true, maxBatch: 1 },
+  { table: "componentPreparations", index: "by_project_and_key", heavy: true, maxBatch: 4 },
   { table: "canvasSnapshots", index: "by_project", heavy: true, maxBatch: 4 },
   { table: "generationRuns", index: "by_project", heavy: true, maxBatch: 4 },
   { table: "generationRunCheckpoints", index: "by_project", heavy: true, maxBatch: 4 },

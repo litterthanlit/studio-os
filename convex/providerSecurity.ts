@@ -45,7 +45,7 @@ export const consumeServerRoute = mutation({
   },
 });
 
-async function consumeBucket(
+export async function consumeBucket(
   ctx: any,
   args: {
     namespace: string;

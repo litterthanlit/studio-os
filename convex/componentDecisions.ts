@@ -280,18 +280,53 @@ export const openOrResumeDecision = mutation({
       }
       existing = byId;
     } else if (args.componentId && args.exampleId) {
-      const matches = await ctx.db
-        .query("componentDecisions")
-        .withIndex("by_project_component_example", (q) =>
-          q
-            .eq("projectId", args.projectId)
-            .eq("componentId", args.componentId!)
-            .eq("exampleId", args.exampleId!)
-        )
-        .collect();
-      if (matches.length > 0) {
-        existing = matches[0]!;
+      const { projectId, componentId, exampleId, repoKey, baseSha, modulePath, exportName } = args;
+      if (repoKey && baseSha && modulePath && exportName) {
+        // Component/example identifiers survive a sync. A new source revision
+        // needs its own decision so edits and approvals remain on the old one.
+        const pinned = (root: string) => ctx.db
+          .query("componentDecisions")
+          .withIndex("by_project_component_source", (q) =>
+            q.eq("projectId", projectId).eq("componentId", componentId).eq("exampleId", exampleId)
+              .eq("repoKey", repoKey).eq("baseSha", baseSha).eq("modulePath", modulePath)
+              .eq("exportName", exportName).eq("packageRoot", root)
+          )
+          .order("desc")
+          .first();
+        const root = args.packageRoot || ".";
+        existing = await pinned(root);
+        // Both representations of the repo root have been persisted.
+        if (!existing && root === ".") existing = await pinned("");
+      } else {
+        existing = await ctx.db
+          .query("componentDecisions")
+          .withIndex("by_project_component_example", (q) =>
+            q.eq("projectId", projectId).eq("componentId", componentId).eq("exampleId", exampleId)
+          )
+          .order("desc")
+          .first();
       }
+    }
+
+    if (existing) {
+      for (const field of ["componentId", "exampleId", "repoKey", "baseSha", "modulePath", "exportName"] as const) {
+        if (args[field] !== undefined && args[field] !== existing[field]) {
+          fail("DECISION_IDENTITY_CONFLICT");
+        }
+      }
+      if (args.packageRoot !== undefined && (args.packageRoot || ".") !== (existing.packageRoot || ".")) {
+        fail("DECISION_IDENTITY_CONFLICT");
+      }
+    }
+    const sourceSha = existing?.baseSha ?? args.baseSha;
+    if (args.inventory && sourceSha && /^[a-f0-9]{40}$/i.test(sourceSha)) {
+      const provided = args.inventory as Partial<BindingInventory>;
+      if (
+        (provided.commitSha !== undefined && provided.commitSha !== sourceSha) ||
+        (provided.componentId !== undefined && provided.componentId !== (existing?.componentId ?? args.componentId)) ||
+        (provided.exampleId !== undefined && provided.exampleId !== (existing?.exampleId ?? args.exampleId)) ||
+        (provided.inventoryHash !== undefined && provided.inventoryHash !== args.inventoryHash)
+      ) fail("DECISION_IDENTITY_CONFLICT");
     }
 
     if (existing) {

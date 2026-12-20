@@ -139,9 +139,12 @@ export async function measurePage(input: {
 
     try {
       await page.setContent(withRenderCsp(input.html, "design"), {
-        waitUntil: "networkidle0",
+        waitUntil: "load",
         timeout: LOAD_TIMEOUT_MS,
       });
+      // The design policy disables page scripts. Measure once the static page
+      // and the fonts used by its layout are ready.
+      await page.evaluate(async () => { await document.fonts.ready; });
     } catch (error) {
       if (isTimeoutError(error)) {
         throw new TasteCheckRefusal("the page timed out while loading");

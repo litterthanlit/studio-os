@@ -1,8 +1,11 @@
 /** Offline browser proof. Real project gate, navigation, drawer and panel with mocked Convex and Next router. */
 import assert from "node:assert/strict";
+import path from "node:path";
+import tailwindcss from "@tailwindcss/postcss";
 import { build } from "esbuild";
 import { NextRequest } from "next/server";
 import { chromium } from "playwright";
+import postcss from "postcss";
 import { resolveChromiumExecutable } from "./lib/component-proof-browser";
 import projectRoom from "../app/(dashboard)/projects/[id]/page";
 import { proxy } from "../proxy";
@@ -141,16 +144,22 @@ async function checkBrowser() {
 
   const browser = await chromium.launch({ executablePath: resolveChromiumExecutable() });
   try {
+    // Compile the actual drawer utilities without requiring a Next build.
+    const styles = await postcss([tailwindcss()]).process(
+      '@import "tailwindcss" source(none); @source "../app/canvas-v1/components/LiveComponentPanel.tsx"; @source "../app/canvas-v1/components/LiveComponentDrawer.tsx";',
+      { from: path.resolve("scripts/component-web-resume-proof.css") },
+    );
     const page = await browser.newPage();
     page.setDefaultTimeout(4500);
     await page.route("**/*", (route) => route.fulfill({
       contentType: "text/html",
       body: route.request().url() === origin + "/"
-        ? `<script>window.saved=[]; addEventListener("message",e=>saved.push(e.data));</script><iframe src="${link}&item=keep"></iframe>`
+        ? `<script>window.saved=[]; addEventListener("message",e=>saved.push(e.data));</script><iframe width="320" height="640" src="${link}&item=keep"></iframe>`
         : "<main></main>",
     }));
     await page.goto(origin);
     const frame = page.frames()[1]!;
+    await frame.addStyleTag({ content: styles.css });
     await frame.addScriptTag({ content: bundle.outputFiles[0]!.text });
     await frame.getByText("Checking project access…").waitFor();
     await frame.evaluate('show("signed-out", "d1")');
@@ -170,6 +179,15 @@ async function checkBrowser() {
     await frame.getByText("rev 5 · d1", {exact: false}).waitFor();
     await frame.getByText("Approve frozen target").waitFor();
     await frame.waitForFunction("previewFiles === 12");
+    const drawer = frame.getByRole("complementary", { name: "Live component inspector drawer" });
+    for (const tab of [/^All properties/, /^Source & Approval$/, /^Suggested$/]) {
+      await drawer.getByRole("button", { name: tab }).click();
+      const bounds = await drawer.evaluate((el) => ({
+        width: el.clientWidth,
+        overflow: el.scrollWidth - el.clientWidth,
+      }));
+      assert.deepEqual(bounds, { width: 296, overflow: 0 }, `drawer controls fit a 320px host on ${tab}`);
+    }
     assert.deepEqual(await frame.evaluate("fileReads.map(r => [r.projectId, r.ref, r.paths.length])"), [
       ["canonical", "a".repeat(40), 8], ["canonical", "a".repeat(40), 4],
     ]);

@@ -579,7 +579,7 @@ export function LiveComponentPanel({
   return (
     <section
       aria-label={`Edit live component ${componentName}`}
-      className="flex flex-col gap-3 rounded-panel border border-neutral-200 bg-neutral-50 p-4 text-neutral-900"
+      className="@container flex flex-col gap-3 rounded-panel border border-neutral-200 bg-neutral-50 p-4 text-neutral-900"
     >
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-3">
         <div className="min-w-0">
@@ -600,11 +600,11 @@ export function LiveComponentPanel({
             {decisionId ? ` · ${decisionId}` : ""}
           </p>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className={`flex flex-wrap items-center gap-1.5 @max-[360px]:grid @max-[360px]:w-full ${onClose ? "grid-cols-4" : "grid-cols-3"}`}>
           <button
             type="button"
             onClick={() => setCompareMode(compareMode === "B" ? "Original" : "B")}
-            className="rounded-md border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-800 hover:bg-neutral-100"
+            className="col-span-full rounded-md border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-800 hover:bg-neutral-100"
           >
             Viewing: {compareMode}
           </button>
@@ -651,7 +651,7 @@ export function LiveComponentPanel({
           {dimensions.map((dim) => {
             const currentVal = inventory.context?.[dim.key] ?? dim.options[0] ?? "";
             return (
-              <label key={dim.key} className="flex items-center gap-1.5 text-[11px] text-neutral-600">
+              <label key={dim.key} className="flex min-w-0 max-w-full items-center gap-1.5 text-[11px] text-neutral-600">
                 <span className="font-medium text-neutral-700">{dim.label}</span>
                 <select
                   aria-label={`Context ${dim.label}`}
@@ -661,7 +661,7 @@ export function LiveComponentPanel({
                     const nextCtx = { ...(inventory.context ?? {}), [dim.key]: e.target.value };
                     void onChangeContext?.(nextCtx);
                   }}
-                  className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[11px] text-neutral-900"
+                  className="min-w-0 rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[11px] text-neutral-900"
                 >
                   {dim.options.map((opt) => (
                     <option key={opt} value={opt}>
@@ -677,8 +677,8 @@ export function LiveComponentPanel({
 
       {/* Real isolated component preview stage — ZERO hardcoded sample widgets */}
       <div className="rounded-md border border-neutral-200 bg-white p-3 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-neutral-700">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="break-all text-xs font-medium text-neutral-700">
             {previewHtml && iframeMountState === "ready"
               ? `Isolated live mount · ${componentName} (${compareMode})`
               : iframeMountState === "error"
@@ -693,7 +693,7 @@ export function LiveComponentPanel({
               checked={reducedMotion}
               onChange={(e) => setReducedMotion(e.target.checked)}
             />
-            <span>prefers-reduced-motion</span>
+            <span>Reduce motion</span>
           </label>
         </div>
 
@@ -784,7 +784,7 @@ export function LiveComponentPanel({
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+            className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors @max-[320px]:px-1 ${
               tab === key
                 ? "bg-white text-neutral-900 shadow-xs"
                 : "text-neutral-600 hover:text-neutral-900"
@@ -817,7 +817,7 @@ export function LiveComponentPanel({
                   setAiSuggested(null);
                 }}
                 placeholder={`Ask to tune ${componentName}...`}
-                className="flex-1 rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-xs text-neutral-900"
+                className="min-w-0 flex-1 rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-xs text-neutral-900"
               />
               {onRequestAiControls ? (
                 <button
@@ -1014,13 +1014,14 @@ export function LiveComponentPanel({
 
       {/* Experiment save + explicit separated Owner Approval & Cloud Job Authorization */}
       <footer className="space-y-2 border-t border-neutral-200 pt-3">
-        <div className="flex gap-2">
+        <div className="flex gap-2 @max-[340px]:flex-col">
           <input
             type="text"
             value={annotationDraft}
             onChange={(e) => setAnnotationDraft(e.target.value)}
+            aria-label="Experiment note"
             placeholder="Optional note or pin for this experiment..."
-            className="flex-1 rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-xs text-neutral-900"
+            className="min-w-0 flex-1 rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-xs text-neutral-900"
           />
           <button
             type="button"
@@ -1098,7 +1099,7 @@ export function LiveComponentPanel({
               {preparing ? "Preparing verification…" : "Approve frozen target"}
             </button>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 disabled={!approvalMatchesCurrentSelection}

@@ -5,19 +5,8 @@ import { buildPortabilityInventoryWithNewAnalyzer } from "../../lib/components/a
 import { buildLiveComponentPreviewDocument } from "../../lib/components/live-component-preview";
 import { renderPreparedDocument } from "../../lib/components/sandbox/document";
 
-/**
- * Exact 7-check portability suite from `checks/component-portability.test.ts`,
- * routing ONLY the 4 discovery checks through the explicit test adapter
- * (`buildPortabilityInventoryWithNewAnalyzer`) while leaving the untouched
- * PR #188 browser renderer (`buildLiveComponentPreviewDocument` + `renderPreparedDocument`)
- * visible for M3.
- *
- * Expected outcome on untouched PR #188 production renderer:
- * - Tests 1–4 (discovery via new TS AST + CSS context analyzer): PASS
- * - Tests 5–6 (M3 browser rendering: class `.dark` & CSS Modules): FAIL (visible for M3)
- * - Test 7 (positive data-attribute control): PASS
- */
-
+// The four discovery checks use the static analyzer. Browser checks exercise
+// the production preview builder and the prepared document renderer together.
 const pkg = {
   path: "package.json",
   content: JSON.stringify({
@@ -163,7 +152,7 @@ async function sample(
   }
 }
 
-test("5. [M3 visible failure] Real class-based dark mode must change computed color in the prepared document", async () => {
+test("5. Real class-based dark mode must change computed color in the prepared document", async () => {
   const files = [
     styles,
     {
@@ -178,7 +167,7 @@ test("5. [M3 visible failure] Real class-based dark mode must change computed co
   assert.equal(dark.color, "rgb(201, 202, 203)");
 });
 
-test("6. [M3 visible failure] Imported CSS Module assigns a class and renders its intended background", async () => {
+test("6. Imported CSS Module assigns a class and renders its intended background", async () => {
   const result = await sample(
     [
       {

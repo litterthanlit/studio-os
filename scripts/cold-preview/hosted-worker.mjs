@@ -184,6 +184,17 @@ async function run(phase) {
     const { buildLiveComponentPreviewDocument } = load(
       "../../lib/components/live-component-preview.ts",
     );
+    const { analyzeComponentStatic } = load(
+      "../../lib/components/analyzer/ts-component-analyzer.ts",
+    );
+    const analysis = analyzeComponentStatic({
+      repoKey: input.repoKey,
+      commitSha: input.baseSha,
+      modulePath: input.modulePath,
+      exportName: input.exportName,
+      packageRoot,
+      files,
+    });
     const built = await buildLiveComponentPreviewDocument({
       files: [],
       repoDir: directory,
@@ -201,6 +212,7 @@ async function run(phase) {
       packageRoot,
       lockSha256: plan.lockSha256,
       files,
+      analysis,
       html: built.html,
       approximateTheme: summary.approximateTheme,
     });

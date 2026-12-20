@@ -7,7 +7,7 @@ import type {
   EditScopeKind,
 } from "../live-component-types";
 
-export const STATIC_ANALYZER_VERSION = "2.1.0-alpha.1";
+export const STATIC_ANALYZER_VERSION = "2.1.0-alpha.2";
 
 export type OperationKind = "preview" | "patch" | "verify";
 
@@ -166,7 +166,7 @@ export type DiscoveredContextDescriptor = {
    * Always false until an actual Chromium preview/verification confirms visual effect.
    */
   runtimeEffectVerified: false;
-  /** True only if the current unmodified PR #188 preview renderer can apply this mechanism. */
+  /** True when the preview renderer can apply this mechanism. */
   supportedByCurrentPreviewRenderer: boolean;
   note?: string;
 };

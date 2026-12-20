@@ -9,6 +9,7 @@ import {
   tracedCompletion,
   type ChatClient,
 } from "@/lib/ai/model-router";
+import { getSupportedBindingIds } from "./analyzer/ai-control-guard";
 import { selectSuggestedControls } from "./live-component-controls";
 import type {
   BindingInventory,
@@ -61,9 +62,10 @@ export async function generateAiSuggestedControls(
 ): Promise<SuggestedInspector> {
   const maxControls = options?.maxControls ?? 5;
   const cleanIntent = intent.trim();
+  const supported = new Set(getSupportedBindingIds(inventory.bindings));
   const editableById = new Map(
     inventory.bindings
-      .filter((b) => b.status === "editable" || b.status === "inherited")
+      .filter((b) => supported.has(b.id))
       .map((b) => [b.id, b]),
   );
 

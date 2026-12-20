@@ -387,6 +387,7 @@ export function createVirtualRepoWorkspace(input: {
   function expandCandidateFiles(baseRel: string): string[] {
     const clean = sanitizeRepoRelPath(baseRel);
     if (!clean) return [];
+    if (/\.css$/i.test(clean)) return [clean];
     const out: string[] = [];
     if (/\.(?:ts|tsx|d\.ts|mts|cts|js|jsx|mjs|cjs)$/.test(clean)) {
       out.push(clean);

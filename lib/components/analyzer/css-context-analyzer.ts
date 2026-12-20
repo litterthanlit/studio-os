@@ -178,6 +178,7 @@ function collectReachableNodesForExport(
 export function analyzeCssAndProviderContexts(input: {
   files: readonly RepoFileEntry[];
   targetModulePath?: string;
+  resolveStyle?: (specifier: string, fromFile: string) => string | undefined;
   targetSourceFile?: ts.SourceFile;
   selectedExportDecl?: ts.Declaration;
   importedModulePaths?: readonly string[];
@@ -217,7 +218,7 @@ export function analyzeCssAndProviderContexts(input: {
   let hasRootTokenBlock = false;
 
   for (const { rel, content } of canonicalFiles) {
-    if (!rel.endsWith(".css")) continue;
+    if (!rel.endsWith(".css") || /\.module\.css$/i.test(rel)) continue;
     const cleaned = stripCssComments(content);
 
     // Track missing relative `@import "./generated.css";` references (e.g. litt.md matter.css)
@@ -361,9 +362,7 @@ export function analyzeCssAndProviderContexts(input: {
       },
       evidence: darkEvidence.slice(0, 6),
       runtimeEffectVerified: false,
-      supportedByCurrentPreviewRenderer: false,
-      note:
-        'Applies class "dark" on <html>. Current PR #188 preview renderer only writes data-* attributes and ignores class contexts.',
+      supportedByCurrentPreviewRenderer: true,
     });
   }
 
@@ -397,8 +396,7 @@ export function analyzeCssAndProviderContexts(input: {
       },
       evidence: evidence.slice(0, 12),
       runtimeEffectVerified: false,
-      supportedByCurrentPreviewRenderer: false,
-      note: `Applies class ".${prefix}-<value>" on <html>. Not supported by current data-attribute-only preview renderer.`,
+      supportedByCurrentPreviewRenderer: true,
     });
   }
 
@@ -474,9 +472,7 @@ export function analyzeCssAndProviderContexts(input: {
       },
       evidence: evidence.slice(0, 4),
       runtimeEffectVerified: false,
-      supportedByCurrentPreviewRenderer: false,
-      note:
-        'Applies HTML attribute dir="ltr"|"rtl" on <html>. Never translate to data-direction.',
+      supportedByCurrentPreviewRenderer: true,
     });
   }
 
@@ -566,29 +562,17 @@ export function analyzeCssAndProviderContexts(input: {
       const spec = stmt.moduleSpecifier.text;
       const pos = targetSf.getLineAndCharacterOfPosition(stmt.getStart(targetSf));
 
-      if (/\.module\.css$/i.test(spec)) {
-        const resolved = spec.startsWith(".")
+      if (/\.css$/i.test(spec)) {
+        const resolved = input.resolveStyle?.(spec, targetRel) ?? (spec.startsWith(".")
           ? sanitizeRepoRelPath(posixJoin(posixDirname(targetRel), spec)) ?? undefined
-          : undefined;
+          : undefined);
         styleImports.push({
-          kind: "css-module",
+          kind: /\.module\.css$/i.test(spec) ? "css-module" : "stylesheet",
           specifier: spec,
           resolvedPath: resolved,
           fromFile: targetRel,
           line: pos.line + 1,
-          supportedByCurrentPreviewRenderer: false,
-        });
-      } else if (/\.css$/i.test(spec)) {
-        const resolved = spec.startsWith(".")
-          ? sanitizeRepoRelPath(posixJoin(posixDirname(targetRel), spec)) ?? undefined
-          : undefined;
-        styleImports.push({
-          kind: "stylesheet",
-          specifier: spec,
-          resolvedPath: resolved,
-          fromFile: targetRel,
-          line: pos.line + 1,
-          supportedByCurrentPreviewRenderer: false,
+          supportedByCurrentPreviewRenderer: Boolean(resolved && fileSet.has(resolved)),
         });
       }
 

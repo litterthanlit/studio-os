@@ -3,6 +3,7 @@
 // calculator, exact JSX-range & CSS-token scoped patch generator producing git-apply-clean
 // unified diffs, and honest host compatibility matrix.
 
+import { getSupportedBindingIds } from "./analyzer/ai-control-guard";
 import { findJsxOpeningTags, hashStableJson } from "./live-component-adapter";
 import type {
   BindingInventory,
@@ -63,9 +64,8 @@ export function selectSuggestedControls(
   fallbackReason = "Deterministic keyword matcher over verified bindings (AI selector not invoked).",
 ): SuggestedInspector {
   const cleanIntent = intent.trim();
-  const editableBindings = inventory.bindings.filter(
-    (b) => b.status === "editable" || b.status === "inherited",
-  );
+  const supported = new Set(getSupportedBindingIds(inventory.bindings));
+  const editableBindings = inventory.bindings.filter((b) => supported.has(b.id));
   const scored: Array<{ binding: ComponentBinding; score: number; rationale: string }> = [];
 
   for (const rule of INTENT_RULES) {

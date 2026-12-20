@@ -433,7 +433,8 @@ test("Real repo [shadcn/ui @ b19754f]: Badge exposes real variant options, zero 
   );
   assert.ok(darkCtx, "Missing shadcn .dark class context");
   assert.equal(darkCtx.attributeName, undefined);
-  assert.equal(darkCtx.supportedByCurrentPreviewRenderer, false);
+  assert.equal(darkCtx.supportedByCurrentPreviewRenderer, true);
+  assert.equal(darkCtx.runtimeEffectVerified, false);
 
   const styleCtx = inv.contextDimensions.find(
     (c) => c.mechanism === "class" && c.key === "style",
@@ -502,11 +503,10 @@ test("Real repo [vercel/next-learn]: Tailwind Button has zero hallucinated props
     layoutAnalysis.styleImports.some((s) => s.kind === "css-module" && s.specifier === "./layout.module.css"),
     "Must detect CSS Module import",
   );
-  assert.ok(
-    layoutAnalysis.diagnostics.some((d) => d.code === "CSS_MODULE_PREVIEW_UNSUPPORTED"),
-    "Must flag CSS Module preview limitation explicitly",
-  );
-  assert.equal(layoutAnalysis.capabilities.previewable, false);
+  assert.ok(layoutAnalysis.styleImports.find((s) => s.kind === "css-module")?.supportedByCurrentPreviewRenderer);
+  assert.equal(layoutAnalysis.diagnostics.some((d) => d.code === "CSS_MODULE_PREVIEW_UNSUPPORTED"), false);
+  assert.equal(layoutAnalysis.capabilities.previewable, true);
+  assert.equal(layoutAnalysis.capabilities.independentlyVerifiable, false);
 });
 
 test("Real repo [litterthanlit/litt.md @ f38ac18]: Button resolves variant/size unions without leaking ButtonBodyProps and detects data-* + MaterialProvider", { skip: !fs.existsSync(LITT_DIR) }, () => {

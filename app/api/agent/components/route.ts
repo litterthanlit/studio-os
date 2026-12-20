@@ -25,6 +25,11 @@ import {
   defaultHostCompatibilityMatrix,
   generateScopedPatch,
 } from "@/lib/components/live-component-controls";
+import {
+  mergeStaticAnalysisIntoTrackedInventory,
+  toIntegratedContextDimension,
+} from "@/lib/components/analyzer/inventory-integrator";
+import { inventoryAnalysis } from "@/lib/components/analyzer/validated-analysis";
 import { generateAiSuggestedControls } from "@/lib/components/live-component-ai-controls";
 import {
   getComponentPreparationStatus,
@@ -385,6 +390,33 @@ export async function POST(req: NextRequest) {
           if (hosted && !contextValues.safeParse(body.context ?? {}).success) {
             return NextResponse.json({ error: "Invalid component context." }, { status: 400 });
           }
+          // Never compile caller-provided files on the API server. Hosted metadata
+          // comes only from the isolated, revision-bound worker. Local compilation
+          // requires an explicitly trusted immutable checkout.
+          let analysis = prepared?.analysis;
+          if (!hosted && "immutableCheckoutDir" in ws && ws.immutableCheckoutDir && isTrustedLocalWorkspaceAllowed()) {
+            const { analyzeComponentStatic } = await import("@/lib/components/analyzer/ts-component-analyzer");
+            analysis = inventoryAnalysis.parse(analyzeComponentStatic({
+              repoKey: resolvedRepoKey,
+              commitSha: resolvedBaseSha,
+              packageRoot: catalog.packageRoot,
+              modulePath: targetComp.modulePath,
+              exportName: targetComp.exportName,
+              files: repoFiles,
+            }));
+          }
+          const example = catalog.examples.find((item) =>
+            item.componentId === targetComp.id && (!resolvedExampleId || item.id === resolvedExampleId),
+          );
+          // Generated previews can switch a discovered theme, but cannot obtain
+          // a tracked instance or edit scope through static analysis.
+          if (analysis && example?.source === "generated") {
+            for (const dim of analysis.contexts.filter((c) => c.supportedByCurrentPreviewRenderer)) {
+              if (!catalog.contextDimensions.some((d) => d.key === dim.key)) {
+                catalog.contextDimensions.push(toIntegratedContextDimension(dim));
+              }
+            }
+          }
           verifiedInventory = buildBindingInventory({
             catalog,
             files: repoFiles,
@@ -395,10 +427,26 @@ export async function POST(req: NextRequest) {
                 ? (body.context as Record<string, string>)
                 : undefined,
           });
+          if (analysis && example && example.source !== "generated") {
+            const merged = mergeStaticAnalysisIntoTrackedInventory({
+              trackedInventory: verifiedInventory,
+              analysis,
+              selectedUsage: {
+                exampleId: example.id,
+                filePath: example.filePath,
+                componentName: targetComp.exportName,
+              },
+            });
+            if (!merged.ok) {
+              return NextResponse.json({ code: merged.code, error: merged.error }, { status: 422 });
+            }
+            verifiedInventory = merged.inventory;
+          }
+          const dimensions = verifiedInventory.contextDimensions ?? [];
           if (hosted && (
             (resolvedExampleId && verifiedInventory.exampleId !== resolvedExampleId) ||
             Object.entries((body.context ?? {}) as Record<string, string>).some(([key, value]) =>
-              !catalog.contextDimensions.some((d) => d.key === key && d.options.includes(value)))
+              !dimensions.some((d) => d.key === key && d.options.includes(value)))
           )) {
             return NextResponse.json({ error: "Unknown component example or context." }, { status: 422 });
           }

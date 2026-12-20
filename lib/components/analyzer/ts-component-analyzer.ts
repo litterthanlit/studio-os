@@ -848,13 +848,13 @@ function classifyPropType(input: {
 
 function buildPropCapabilities(input: {
   status: BindingStatus;
-  hasCssModules: boolean;
+  hasMissingCssModule: boolean;
   returnsNullOnly: boolean;
   hasTrackedUsage: boolean;
 }): OperationCapabilities {
-  const { status, hasCssModules, returnsNullOnly, hasTrackedUsage } = input;
+  const { status, hasMissingCssModule, returnsNullOnly, hasTrackedUsage } = input;
   const editable = status === "editable";
-  const previewable = editable && !hasCssModules && !returnsNullOnly;
+  const previewable = editable && !hasMissingCssModule && !returnsNullOnly;
   const patchable = editable && hasTrackedUsage;
 
   return {
@@ -869,8 +869,8 @@ function buildPropCapabilities(input: {
     reasons: {
       ...(returnsNullOnly
         ? { preview: "Selected export statically returns null/undefined and mounts no visible UI." }
-        : hasCssModules
-          ? { preview: "Target component imports CSS Modules, which current preview renderer stubs out." }
+        : hasMissingCssModule
+          ? { preview: "A CSS Module is missing from the tracked files." }
           : !editable
             ? { preview: `Binding status "${status}" is not scalar-editable in preview.` }
             : {}),
@@ -1060,20 +1060,21 @@ export function analyzeComponentStatic(input: {
     files: input.files,
     targetModulePath: safeModulePath,
     targetSourceFile: targetSf,
+    resolveStyle: (specifier, fromFile) => workspace.resolveModuleSpecifier(specifier, fromFile).resolvedRelPath,
     selectedExportDecl: targetDecl,
     importedModulePaths,
   });
 
-  const hasCssModules = styleImports.some((s) => s.kind === "css-module");
-  if (hasCssModules) {
+  const hasMissingCssModule = styleImports.some((s) => s.kind === "css-module" && !s.supportedByCurrentPreviewRenderer);
+  if (hasMissingCssModule) {
     diagnostics.push({
       code: "CSS_MODULE_PREVIEW_UNSUPPORTED",
       severity: "warning",
       message:
-        "Component imports CSS Modules (*.module.css). Static analysis succeeded, but the current unmodified preview renderer stubs CSS imports to empty strings.",
+        "An imported CSS Module could not be resolved from the tracked source files.",
       filePath: safeModulePath,
       relatedFiles: styleImports
-        .filter((s) => s.kind === "css-module")
+        .filter((s) => s.kind === "css-module" && !s.supportedByCurrentPreviewRenderer)
         .map((s) => s.resolvedPath ?? s.specifier),
     });
   }
@@ -1332,7 +1333,7 @@ export function analyzeComponentStatic(input: {
         evidence,
         capabilities: buildPropCapabilities({
           status: classified.status,
-          hasCssModules,
+          hasMissingCssModule,
           returnsNullOnly,
           hasTrackedUsage,
         }),
@@ -1376,7 +1377,7 @@ export function analyzeComponentStatic(input: {
         },
         capabilities: buildPropCapabilities({
           status,
-          hasCssModules,
+          hasMissingCssModule,
           returnsNullOnly,
           hasTrackedUsage,
         }),
@@ -1411,7 +1412,7 @@ export function analyzeComponentStatic(input: {
       evidence: axis.evidence,
       capabilities: buildPropCapabilities({
         status: classified.status,
-        hasCssModules,
+        hasMissingCssModule,
         returnsNullOnly,
         hasTrackedUsage,
       }),
@@ -1441,7 +1442,7 @@ export function analyzeComponentStatic(input: {
       a.message.localeCompare(b.message),
   );
 
-  const previewable = !hasCssModules && !hasUnresolvedWholeProps && !returnsNullOnly;
+  const previewable = !hasMissingCssModule && !hasUnresolvedWholeProps && !returnsNullOnly;
   const patchable = hasEditableProp && !hasUnresolvedWholeProps && hasTrackedUsage;
 
   const componentCapabilities: OperationCapabilities = {
@@ -1456,8 +1457,8 @@ export function analyzeComponentStatic(input: {
     reasons: {
       ...(returnsNullOnly
         ? { preview: "Selected export statically returns null/undefined and mounts no visible UI." }
-        : hasCssModules
-          ? { preview: "CSS Module imports are stubbed by the current unmodified preview renderer." }
+        : hasMissingCssModule
+          ? { preview: "A CSS Module is missing from the tracked files." }
           : hasUnresolvedWholeProps
             ? { preview: "Unresolved imported prop types; worker must supply missing source files." }
             : {}),

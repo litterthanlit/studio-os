@@ -8,10 +8,9 @@ import type {
   AnnotatedComponentBinding,
   ContextApplyInstruction,
   ContextMechanism,
-  DiscoveredContextDescriptor,
   SelectedUsageTarget,
-  StaticComponentAnalysis,
 } from "./types";
+import type { InventoryAnalysis } from "./validated-analysis";
 
 /**
  * Pure browser/Convex-safe deterministic 64-bit hex hash matching
@@ -117,8 +116,8 @@ function parseComponentId(componentId: string): {
   };
 }
 
-function toIntegratedContextDimension(
-  ctx: DiscoveredContextDescriptor,
+export function toIntegratedContextDimension(
+  ctx: InventoryAnalysis["contexts"][number],
 ): IntegratedContextDimension {
   const firstEv = ctx.evidence[0];
   const sourceEvidence = firstEv
@@ -161,7 +160,7 @@ function toIntegratedContextDimension(
  */
 export function mergeStaticAnalysisIntoTrackedInventory(input: {
   trackedInventory: BindingInventory;
-  analysis: StaticComponentAnalysis;
+  analysis: InventoryAnalysis;
   selectedUsage: SelectedUsageTarget;
   /** Before enrichment, compare to the saved inventory's baseInventoryHash. */
   expectedInventoryHash?: string;
@@ -310,7 +309,7 @@ export function mergeStaticAnalysisIntoTrackedInventory(input: {
       ],
     };
 
-  const hasCssModules = analysis.styleImports.some((s) => s.kind === "css-module");
+  const hasMissingCssModule = analysis.styleImports.some((s) => s.kind === "css-module" && !s.supportedByCurrentPreviewRenderer);
 
   for (const existing of trackedInventory.bindings) {
     if (!existing.id.startsWith("prop:") && !existing.id.startsWith("slot:")) {
@@ -330,7 +329,7 @@ export function mergeStaticAnalysisIntoTrackedInventory(input: {
     enrichedPropIds.push(existing.id);
 
     const editable = analyzed.status === "editable";
-    const previewable = editable && !hasCssModules && !analysis.returnsNullOnly;
+    const previewable = editable && !hasMissingCssModule && !analysis.returnsNullOnly;
     const hasTrackedScope = existing.scopes.some(
       (s) => s.scope === "this-use" && normalizeRel(s.targetFile) === usageFile,
     );
@@ -391,7 +390,7 @@ export function mergeStaticAnalysisIntoTrackedInventory(input: {
     addedPropIds.push(analyzed.id);
 
     const editable = analyzed.status === "editable";
-    const previewable = editable && !hasCssModules && !analysis.returnsNullOnly;
+    const previewable = editable && !hasMissingCssModule && !analysis.returnsNullOnly;
     const scopes = editable ? [trackedThisUseScopeTemplate] : [];
 
     mergedBindings.push({

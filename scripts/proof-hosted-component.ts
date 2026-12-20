@@ -26,6 +26,7 @@ import {
   type BuiltComponent,
 } from "../lib/components/sandbox/build";
 import { prepareComponent } from "../lib/components/sandbox/prepare";
+import { analyzeComponentStatic } from "../lib/components/analyzer/ts-component-analyzer";
 import { renderPreparedDocument } from "../lib/components/sandbox/document";
 import type { PreviewSandbox } from "../lib/components/sandbox/transport";
 import type { Id } from "../convex/_generated/dataModel";
@@ -50,7 +51,13 @@ const fixture: BuiltComponent = {
     {
       path: "src/Button.tsx",
       content:
-        "export function Button({children}: {children: string}) {return <button>{children}</button>}",
+        'import css from "./Button.module.css"; export function Button({children}: {children: string}) {return <button className={css.primary}>{children}</button>}',
+    },
+    { path: "src/Button.module.css", content: ".primary { color: var(--ink) }" },
+    { path: "src/index.css", content: ":root { --ink: blue } .dark { --ink: white }" },
+    {
+      path: "src/examples/demo.tsx",
+      content: 'import { Button } from "../Button"; export function Demo() {return <Button>Save</Button>}',
     },
     {
       path: "package.json",
@@ -59,6 +66,8 @@ const fixture: BuiltComponent = {
   ],
   html: '<!doctype html>\n<html lang="en" >\n  <head><script type="application/json" id="studio-preview-state">{}</script></head><body></body></html>',
 };
+
+fixture.analysis = analyzeComponentStatic({ ...fixture, commitSha: fixture.baseSha });
 
 async function exercise(dir?: string) {
   const read = (name: string) => readFileSync(path.join(dir!, name));
@@ -336,6 +345,11 @@ async function exercise(dir?: string) {
     assert.ok(opened.decisionId);
     assert.equal(first.data.decisionId, opened.decisionId);
     assert.notEqual(opened.decision.inventoryHash, "caller");
+    if (result.analysis && !opened.decision.inventory.exampleId.startsWith("generated:")) {
+      assert.equal(opened.decision.inventory.staticAnalyzerVersion, result.analysis.analyzerVersion);
+      assert.ok(opened.decision.inventory.baseInventoryHash);
+      assert.notEqual(opened.decision.inventoryHash, opened.decision.inventory.baseInventoryHash);
+    }
     assert.ok(
       opened.workspaceFiles.some(
         (f: { path: string; content: string }) =>
@@ -344,8 +358,15 @@ async function exercise(dir?: string) {
     );
     const resumed = await call(open, { decisionId: opened.decisionId });
     assert.equal(resumed.decisionId, opened.decisionId);
+    if (!dir) {
+      assert.equal(opened.decision.inventory.exampleId, "gallery:src/examples/demo.tsx#Button");
+      assert.equal(opened.decision.inventory.contextDimensions.find(
+        (dim: { key: string }) => dim.key === "theme",
+      )?.mechanism, "class");
+    }
     const theme = {
       ...opened.decision.inventory.context,
+      ...(!dir ? { theme: "dark" } : {}),
       ...(result.approximateTheme ? { material: "matte" } : {}),
     };
     if (Object.keys(theme).length) {

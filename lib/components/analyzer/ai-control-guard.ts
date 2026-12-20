@@ -38,7 +38,7 @@ function isBindingAllowedForOperation(
     };
   }
 
-  // Component-level capability gate (e.g. CSS Modules make preview unavailable)
+  // Component-level capability gate (e.g. a missing stylesheet makes preview unavailable)
   if (analysis) {
     if (operation === "preview" && !analysis.capabilities.previewable) {
       return {
@@ -73,7 +73,7 @@ function isBindingAllowedForOperation(
       return {
         ok: false,
         reason:
-          caps.reasons.preview ??
+          caps.reasons?.preview ??
           `Binding "${binding.id}" is not previewable in the current renderer.`,
       };
     }
@@ -81,7 +81,7 @@ function isBindingAllowedForOperation(
       return {
         ok: false,
         reason:
-          caps.reasons.patch ??
+          caps.reasons?.patch ??
           `Binding "${binding.id}" has no authorized tracked usage target for patching.`,
       };
     }
@@ -89,7 +89,7 @@ function isBindingAllowedForOperation(
       return {
         ok: false,
         reason:
-          caps.reasons.verify ??
+          caps.reasons?.verify ??
           `Binding "${binding.id}" is not independently verifiable without a mounted fixture and measurement.`,
       };
     }
@@ -107,7 +107,7 @@ function isBindingAllowedForOperation(
  * Returns the exact set of real supported binding IDs for the requested operation
  * (`preview` by default). Excludes `requires-code`, `unresolved`, `preview-only`,
  * and any binding whose capability for the requested operation is false (for example,
- * CSS Module components where preview is unavailable).
+ * a missing CSS Module).
  */
 export function getSupportedBindingIds(
   bindings: readonly AnnotatedComponentBinding[],

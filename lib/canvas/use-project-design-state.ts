@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { isDefaultDesignTokens } from "@/lib/agent/default-design-tokens";
+import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { sanitizeConvexValue } from "@/lib/convex/sanitize-value";
 import {
@@ -81,10 +82,7 @@ type RemoteDesignState = {
   designTokens: DesignSystemTokens | null;
 } | null;
 
-export function useProjectDesignState(
-  projectId: string | null | undefined,
-  options: { onRemoteTaste?: (taste: TasteProfile) => void } = {},
-) {
+export function useProjectDesignState(projectId: string | null | undefined) {
   const configured = isConvexCanvasSyncConfigured();
   const currentUser = useQuery(api.users.current, configured ? {} : "skip");
   const signedIn = configured && Boolean(currentUser);
@@ -108,26 +106,18 @@ export function useProjectDesignState(
   ) as RemoteDesignState | undefined;
   const saveDesignState = useMutation(api.designState.save);
 
-  const [tasteProfile, setTasteProfile] = useState<TasteProfile | null>(() =>
-    projectId ? ((getProjectState(projectId).canvas?.tasteProfile as TasteProfile | null) ?? null) : null,
-  );
-  const [designTokens, setDesignTokens] = useState<DesignSystemTokens | null>(() =>
-    projectId
-      ? ((getProjectState(projectId).canvas?.designTokens as DesignSystemTokens | null) ?? null)
-      : null,
-  );
+  // Match the server on first render. The subscription below reads the cache on mount.
+  const [tasteProfile, setTasteProfile] = useState<TasteProfile | null>(null);
+  const [designTokens, setDesignTokens] = useState<DesignSystemTokens | null>(null);
+  const [fidelityMode, setFidelityMode] = useState<FidelityMode>("balanced");
 
   // Stay reactive to local taste extraction / token updates on this device.
   useEffect(() => {
-    if (!projectId) {
-      setTasteProfile(null);
-      setDesignTokens(null);
-      return;
-    }
     let lastTasteJson: string | null = null;
     let lastTokensJson: string | null = null;
     const syncLocal = () => {
-      const local = getProjectState(projectId).canvas;
+      const local = projectId ? getProjectState(projectId).canvas : undefined;
+      setFidelityMode(local?.fidelityMode ?? "balanced");
       const nextTaste = (local?.tasteProfile as TasteProfile | null) ?? null;
       const nextTokens = (local?.designTokens as DesignSystemTokens | null) ?? null;
       const tasteJson = JSON.stringify(nextTaste);
@@ -142,6 +132,7 @@ export function useProjectDesignState(
       }
     };
     syncLocal();
+    if (!projectId) return;
     window.addEventListener(PROJECT_STATE_UPDATED_EVENT, syncLocal);
     return () => window.removeEventListener(PROJECT_STATE_UPDATED_EVENT, syncLocal);
   }, [projectId]);
@@ -176,15 +167,12 @@ export function useProjectDesignState(
   // Seed the server once per project when remote has nothing, and continuously
   // mirror newer remote taste/tokens into local state across devices & agent runs.
   const seededProjectRef = useRef<string | null>(null);
-  const lastRemoteTasteRef = useRef<string | null>(null);
-  const onRemoteTaste = options.onRemoteTaste;
   useEffect(() => {
     if (!projectId || !serverBacked || remote === undefined) return;
     const local = getProjectState(projectId).canvas;
 
     if (seededProjectRef.current !== projectId) {
       seededProjectRef.current = projectId;
-      lastRemoteTasteRef.current = null;
       const seed: DesignStatePatch = {};
       if (local?.tasteProfile && !remote?.tasteProfile) {
         seed.tasteProfile = local.tasteProfile as TasteProfile;
@@ -206,12 +194,6 @@ export function useProjectDesignState(
       if (remoteTasteJson !== localTasteJson) {
         hydrate.tasteProfile = remote.tasteProfile;
       }
-      if (remoteTasteJson !== lastRemoteTasteRef.current) {
-        lastRemoteTasteRef.current = remoteTasteJson;
-        if (remoteTasteJson !== localTasteJson) {
-          onRemoteTaste?.(remote.tasteProfile);
-        }
-      }
     }
     if (remote?.designTokens) {
       const remoteTokensJson = JSON.stringify(remote.designTokens);
@@ -223,11 +205,15 @@ export function useProjectDesignState(
     if (Object.keys(hydrate).length > 0) {
       upsertProjectState(projectId, { canvas: hydrate });
     }
-  }, [onRemoteTaste, projectId, pushRemote, remote, serverBacked]);
+  }, [projectId, pushRemote, remote, serverBacked]);
 
   return {
-    tasteProfile,
-    designTokens,
+    tasteProfile: tasteProfile ?? remote?.tasteProfile ?? null,
+    designTokens: designTokens ?? remote?.designTokens ?? null,
+    fidelityMode,
+    // Let the composer reflect edits immediately, including while a slider save is pending.
+    setTasteProfile,
+    setFidelityMode,
     persistDesignState,
     serverBacked,
     cloudSyncStatus,

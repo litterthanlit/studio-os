@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import sharp from "sharp";
 import { CAPTURE_REFERENCE_ID_PREFIX } from "../lib/canvas/reference-selection";
+import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
 import { resolveChromiumExecutable } from "./lib/component-proof-browser";
 
 async function main() {
@@ -55,21 +56,32 @@ async function main() {
     assert.equal(await tab("Options").getAttribute("aria-expanded"), "true");
     await tab("Close Direction").click();
 
-    await page.evaluate(() => {
+    const design = analyzeRepoFiles({
+      source: "folder-upload",
+      fullName: "responsive",
+      files: [{ path: "app/globals.css", content: ":root { --primary: #123456; --background: #ffffff; }" }],
+    });
+    await page.evaluate((canvas) => {
       localStorage.setItem("studio-os:projects", JSON.stringify([{
         id: "responsive", name: "A long project name ".repeat(5), createdAt: new Date().toISOString(),
         color: "#235", brief: "", linkedRepo: {
           source: "github", fullName: "example/long-repository-name-for-responsive-layout", defaultBranch: "main",
         },
       }]));
-      localStorage.setItem("studio-os:project-state:responsive", JSON.stringify({ repoIndex: {
+      localStorage.setItem("studio-os:project-state:responsive", JSON.stringify({ canvas, repoIndex: {
         previewUrl: "https://example.invalid",
         routes: ["/", "/(site)/pricing", "/pricing", "/api/info", "/posts/[id]", "/@modal/dialog", "/404"].map((path) =>
           ({ path, filePath: "app" + path + "/page.tsx", kind: "app" })),
         components: [{ name: "Button", filePath: "src/button.tsx", importPath: "@/button" }],
       } }));
-    });
-    await page.goto("/canvas?project=responsive");
+    }, { designTokens: design.designTokens, tasteProfile: { ...design.tasteProfile, summary: "Saved local palette" } });
+    await page.goto("/canvas?project=responsive&welcome=1");
+    await button("Redesign /pricing").waitFor();
+    await button("Close Claude panel").click();
+    await page.setViewportSize({ width: 1366, height: 720 });
+    await page.reload();
+    await page.locator(".editor-inspector").getByText("Saved local palette", { exact: true }).waitFor();
+    assert.deepEqual(errors, [], "saved colors and the repo welcome hydrate cleanly on a direct visit and reload");
     const layers = button(/^Toggle Layers/);
     const inspector = button(/^Toggle Inspector/);
     await button(/^Re-sync /).waitFor();

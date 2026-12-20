@@ -12,7 +12,6 @@ import {
   formatToolEventLabel,
   type WelcomeRepoSnapshot,
 } from "@/lib/claude-panel/welcome";
-import { getProjectById } from "@/lib/project-store";
 import { cn } from "@/lib/utils";
 import { STUDIO_INSPECTOR_ROOT_PROPS } from "../hooks/canvas-keyboard-scope";
 
@@ -77,7 +76,7 @@ export function ClaudePanel({
   onClose: () => void;
 }) {
   const { state } = useCanvas();
-  const { convexProjectId, snapshot } = useRepoSnapshot(projectId);
+  const { convexProjectId, snapshot, localRepoName } = useRepoSnapshot(projectId);
   const pages = React.useMemo(
     () => Array.isArray(snapshot?.routes) ? listRepoPages(snapshot.routes) : [],
     [snapshot?.routes],
@@ -105,14 +104,13 @@ export function ClaudePanel({
       };
     }
 
-    const localProject = getProjectById(projectId);
-    if (localProject?.linkedRepo?.fullName) {
+    if (localRepoName) {
       const artboards = state.items.filter((item) => item.kind === "artboard");
       const routes = artboards
         .map((item) => item.captureSourceRoute || item.name)
         .filter((route) => route.startsWith("/"));
       return {
-        repoName: localProject.linkedRepo.fullName,
+        repoName: localRepoName,
         components: state.components.length,
         tokens: state.variables?.variables?.length ?? 0,
         pages: routes.length || artboards.length,
@@ -121,7 +119,7 @@ export function ClaudePanel({
     }
 
     return null;
-  }, [projectId, snapshot, pages, state.components.length, state.items, state.variables?.variables?.length]);
+  }, [projectId, snapshot, localRepoName, pages, state.components.length, state.items, state.variables?.variables?.length]);
 
   const welcome = React.useMemo(() => buildWelcome(welcomeSnapshot), [welcomeSnapshot]);
 

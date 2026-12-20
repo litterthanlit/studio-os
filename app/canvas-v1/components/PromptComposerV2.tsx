@@ -617,23 +617,20 @@ export function PromptComposerV2({
   const [error, setError] = React.useState<string | null>(null);
   const [intentOpen, setIntentOpen] = React.useState(false);
   const historyEndRef = React.useRef<HTMLDivElement>(null);
-  const projectTokens = React.useMemo(
-    () => (projectId ? getProjectState(projectId).canvas?.designTokens ?? null : null),
-    [projectId]
-  );
-  // Taste profile: seed from project state, then update in-memory when extraction runs
-  const [tasteProfile, setTasteProfile] = React.useState<TasteProfile | null>(
-    () => (projectId ? getProjectState(projectId).canvas?.tasteProfile ?? null : null)
-  );
   // Taste + tokens: localStorage cache, written through to Convex when signed in (agents read it).
   // `cloudSyncStatus` ("cloud" | "local" | "pending") tracks the exact same Convex-sync
   // predicate as `CanvasProvider` without collapsing pending lookups into local-only.
   const {
+    designTokens: projectTokens,
+    tasteProfile,
+    setTasteProfile,
+    fidelityMode,
+    setFidelityMode,
     persistDesignState,
     serverBacked: designServerBacked,
     cloudSyncStatus,
     convexProjectId,
-  } = useProjectDesignState(projectId, { onRemoteTaste: setTasteProfile });
+  } = useProjectDesignState(projectId);
   const latestCloudSyncStatusRef = React.useRef<CanvasCloudSyncStatus>(cloudSyncStatus);
   const cloudSyncWaitersRef = React.useRef<Set<(status: "cloud" | "local" | "aborted") => void>>(
     new Set(),
@@ -642,15 +639,16 @@ export function PromptComposerV2({
 
   React.useEffect(() => {
     const controller = new AbortController();
+    const pending = cloudSyncWaitersRef.current;
     activeProjectAbortRef.current = controller;
     return () => {
       controller.abort();
       if (activeProjectAbortRef.current === controller) {
         activeProjectAbortRef.current = null;
       }
-      if (cloudSyncWaitersRef.current.size > 0) {
-        const waiters = Array.from(cloudSyncWaitersRef.current);
-        cloudSyncWaitersRef.current.clear();
+      if (pending.size > 0) {
+        const waiters = Array.from(pending);
+        pending.clear();
         for (const resolve of waiters) {
           resolve("aborted");
         }
@@ -765,15 +763,6 @@ export function PromptComposerV2({
   );
   const convex = useConvex();
 
-  // Fidelity mode: persisted in project state, same pattern as tasteProfile
-  const [fidelityMode, setFidelityMode] = React.useState<FidelityMode>(
-    () => {
-      if (!projectId) return "balanced";
-      const ps = getProjectState(projectId);
-      return ps.canvas?.fidelityMode ?? "balanced";
-    }
-  );
-
   // Detect if the selected node is a root-level section (direct child of page root)
   const selectedSection = React.useMemo(() => {
     if (!selection.activeItemId || !selection.selectedNodeId) return null;
@@ -795,7 +784,7 @@ export function PromptComposerV2({
         upsertProjectState(projectId, { canvas: { fidelityMode: mode } });
       }
     },
-    [projectId]
+    [projectId, setFidelityMode]
   );
 
   // Reference context: selected references, or all references if none selected
@@ -848,7 +837,7 @@ export function PromptComposerV2({
 
       dispatch({ type: "SET_PENDING_TASTE_EDITS", edits: [] });
     },
-    [tasteProfile, projectId, dispatch, persistDesignState, items]
+    [tasteProfile, projectId, dispatch, persistDesignState, items, setTasteProfile]
   );
 
   const [isRefreshingTaste, setIsRefreshingTaste] = React.useState(false);
@@ -890,7 +879,7 @@ export function PromptComposerV2({
     } finally {
       setIsRefreshingTaste(false);
     }
-  }, [isRefreshingTaste, usableRefCount, referenceItems, projectId, prompt.value, tasteProfile, persistDesignState]);
+  }, [isRefreshingTaste, usableRefCount, referenceItems, projectId, prompt.value, tasteProfile, persistDesignState, setTasteProfile]);
 
   const hasArtboards = items.some((i) => i.kind === "artboard");
 
@@ -1382,7 +1371,7 @@ export function PromptComposerV2({
         });
       }
     }
-  }, [dispatch, projectId, projectTokens, tasteProfile, fidelityMode, prompt.siteType, prompt.value, referenceItems, selection.selectedNodeId, selectedSection, items, persistDesignState, convex, convexProjectId, designServerBacked, briefAnswers, recordSessionRunSnapshot, resolveApplyCloudSaveLimit]);
+  }, [dispatch, projectId, projectTokens, tasteProfile, fidelityMode, prompt.siteType, prompt.value, referenceItems, selection.selectedNodeId, selectedSection, items, persistDesignState, convex, convexProjectId, designServerBacked, briefAnswers, recordSessionRunSnapshot, resolveApplyCloudSaveLimit, setTasteProfile, unresolvedComments]);
 
   // Expose handleGenerate to parent via ref for retry wiring
   React.useEffect(() => {
@@ -1422,7 +1411,7 @@ export function PromptComposerV2({
         if (projectId) persistDesignState({ tasteProfile: updated });
       }, 400);
     },
-    [tasteProfile, projectId, persistDesignState],
+    [tasteProfile, projectId, persistDesignState, setTasteProfile],
   );
 
   // Restyle (B-18): regenerate with a dedicated restyle instruction derived from

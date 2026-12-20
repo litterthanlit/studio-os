@@ -26,9 +26,8 @@ export function SettingsAccountAuth() {
   if (!isConvexConfigured()) {
     return (
       <p className="text-[13px] text-text-secondary">
-        Cloud auth is not configured on this deployment. Set{" "}
-        <code className="font-mono text-[11.5px] text-text-primary">NEXT_PUBLIC_CONVEX_URL</code>{" "}
-        and Convex Auth environment variables.
+        You’re working locally. Projects and preferences stay in this browser.{" "}
+        <a href="/auth/login" className="text-accent-text underline underline-offset-2">Sign-in options</a>
       </p>
     );
   }

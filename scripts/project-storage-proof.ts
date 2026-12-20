@@ -1,11 +1,12 @@
 /** Regression checks for project-local canvas migrations and deletion. */
 import assert from "node:assert/strict";
 import { getNodeTree } from "../lib/canvas/canvas-item-conversion";
+import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import { loadCanvasSyncMetadata, saveCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
 import { buildProjectPreviewSummary, sanitizePreviewImageUrl, sanitizePreviewPalette } from "../lib/canvas/canvas-preview-summary";
 import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { migrateToSingleArtboard } from "../lib/canvas/migrate-responsive";
-import { hydrateStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "../lib/canvas/starter-canvas";
+import { hydrateStarterCanvas, persistStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "../lib/canvas/starter-canvas";
 import { hydrateSampleProjectCanvas, SAMPLE_PROJECT_ID } from "../lib/canvas/sample-project";
 import {
   createEmptyCanvas,
@@ -14,7 +15,7 @@ import {
   saveUnifiedCanvas,
   type ArtboardItem,
 } from "../lib/canvas/unified-canvas-state";
-import { deleteProject, getProjectById, saveProject, uniqueProjectSlug, upsertProjectState } from "../lib/project-store";
+import { clearProjectCache, deleteProject, getProjectById, saveProject, uniqueProjectSlug, upsertProjectState } from "../lib/project-store";
 import { mergeStudioProjects } from "../lib/studio-projects";
 import { createProjectFromAnalysis } from "../lib/repo/create-project-from-analysis";
 
@@ -202,6 +203,45 @@ function checkDemoIsolation() {
   assert.ok(hydrateSampleProjectCanvas(SAMPLE_PROJECT_ID, loadUnifiedCanvas(SAMPLE_PROJECT_ID)).items.length > 0);
 }
 
+function checkCacheCleanup() {
+  values.clear();
+  session.clear();
+  for (const id of ["synced", "local", "dirty", "stale", "legacy", "unknown"]) {
+    if (id !== "unknown") {
+      saveProject({
+        id, name: id, brief: "", color: "#4B57DB", createdAt: new Date().toISOString(),
+        convexProjectId: id === "local" ? undefined : `projects:${id}`,
+      });
+    }
+    const canvas = createEmptyCanvas();
+    canvas.items = [board(id, "desktop")];
+    saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+    const contentHash = hashStoredCanvasState(storage.getItem(`studio-os:canvas-v3:${id}`));
+    saveCanvasSyncMetadata(id, {
+      source: id === "dirty" ? "local" : "remote", revision: 1, savedAt: 1,
+      contentHash: id === "legacy" ? undefined : contentHash,
+    });
+    if (id === "stale") {
+      canvas.prompt.value = "Don't lose the edit made after the last remote save";
+      saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+    }
+  }
+  upsertProjectState("local", { coverImage: "cover.png", canvas: { designTokens: {} as never } });
+  storage.setItem("studio-os:canvas-conflict-backup:synced", "saved draft");
+  storage.setItem("studio-os:canvas-before-responsive:synced", "original screens");
+  storage.setItem("studio-os:cover:legacy", "only copy");
+  storage.setItem("studio-os:profile", "profile");
+  storage.setItem("studio-os-tasks", "[]");
+  storage.setItem("other", "unrelated");
+  const expected = new Map(values);
+  for (const key of ["cover:local", "canvas-system:local", "canvas-v3:synced", "canvas-v3-sync:synced"]) {
+    assert.ok(expected.delete(`studio-os:${key}`), `precondition: ${key}`);
+  }
+  assert.equal(clearProjectCache(), 3);
+  assert.deepEqual(values, expected, "only duplicates and a verified cloud body with its metadata are removed");
+  assert.equal(clearProjectCache(), 0, "safe to repeat");
+}
+
 function checkQuotaEvictionAndCloudFallback() {
   values.clear();
   session.clear();
@@ -223,10 +263,14 @@ function checkQuotaEvictionAndCloudFallback() {
   assert.equal(saveProject(guestOnly), true);
 
   // Seed caches: legacy mirror + orphan + clean synced cloud canvas + unsynced local draft + guest-only canvas
-  storage.setItem("studio-os:canvas-system:synced-old", "x".repeat(400));
+  upsertProjectState("synced-old", { coverImage: "x".repeat(400) });
   storage.setItem("studio-os:canvas-v3:deleted-orphan", "o".repeat(500));
-  storage.setItem("studio-os:canvas-v3:synced-old", "r".repeat(900));
-  saveCanvasSyncMetadata("synced-old", { revision: 3, savedAt: 1000, source: "remote" });
+  storage.setItem("studio-os:canvas-conflict-backup:synced-old", "only recovery copy");
+  saveUnifiedCanvas("synced-old", createEmptyCanvas(), { touchSyncMeta: false });
+  saveCanvasSyncMetadata("synced-old", {
+    revision: 3, savedAt: 1000, source: "remote",
+    contentHash: hashStoredCanvasState(storage.getItem("studio-os:canvas-v3:synced-old")),
+  });
   storage.setItem("studio-os:canvas-v3:dirty-draft", "d".repeat(900));
   saveCanvasSyncMetadata("dirty-draft", { revision: 2, savedAt: 2000, source: "local" });
   storage.setItem("studio-os:canvas-v3:guest-only", "g".repeat(900));
@@ -248,9 +292,10 @@ function checkQuotaEvictionAndCloudFallback() {
     palette: ["#000000", "#FFFFFF"],
     canvas: { designTokens: { colors: { primary: "#000", secondary: "#111", accent: "#4B57DB", background: "#fff", surface: "#f5f5f5", text: "#000", muted: "#666" } } as never },
   });
-  if (storage.getItem("studio-os:canvas-v3:synced-old") === null) {
-    assert.equal(loadCanvasSyncMetadata("synced-old"), null, "evicted remote canvas clears sync metadata");
-  }
+  assert.equal(storage.getItem("studio-os:canvas-v3:synced-old"), null);
+  assert.equal(loadCanvasSyncMetadata("synced-old"), null, "evicted remote canvas clears sync metadata");
+  assert.equal(storage.getItem("studio-os:canvas-v3:deleted-orphan"), "o".repeat(500), "unknown drafts survive quota recovery");
+  assert.equal(storage.getItem("studio-os:canvas-conflict-backup:synced-old"), "only recovery copy");
   assert.equal(storage.getItem("studio-os:canvas-v3:dirty-draft"), "d".repeat(900));
   assert.equal(storage.getItem("studio-os:canvas-v3:guest-only"), "g".repeat(900));
 
@@ -506,6 +551,35 @@ async function checkPr183ReviewRegressions() {
     tasteProfile: {},
     stats: { scannedFileCount: 1, cssVarCount: 0, routeCount: 0, componentCount: 0, hasDarkMode: false },
   });
+
+  // Fail each local-only write separately. Neither the project list nor a
+  // partial index should survive to make the next import look like a duplicate.
+  values.clear();
+  session.clear();
+  full = true;
+  assert.equal(persistStarterCanvas(), null);
+  full = false;
+  const setItem = storage.setItem;
+  for (const blocked of ["projects", "project-state:local-test", "canvas-v3:local-test"]) {
+    storage.setItem = (key, value) => {
+      if (key === `studio-os:${blocked}`) throw new DOMException("Full", "QuotaExceededError");
+      setItem(key, value);
+    };
+    try {
+      await assert.rejects(
+        () => createProjectFromAnalysis(makeAnalysis("Local test", "acme/local") as never, { convex: null }),
+        /free up browser storage/,
+      );
+      assert.equal(getProjectById("local-test"), null);
+      assert.equal(storage.getItem("studio-os:project-state:local-test"), null);
+      assert.equal(loadSavedUnifiedCanvas("local-test"), null);
+    } finally {
+      storage.setItem = setItem;
+    }
+  }
+  const retry = await createProjectFromAnalysis(makeAnalysis("Local test", "acme/local") as never, { convex: null });
+  assert.equal(retry.projectId, "local-test");
+  assert.ok(loadSavedUnifiedCanvas("local-test"));
 
   const makeSixScreens = () =>
     Array.from({ length: 6 }, (_, i) => ({
@@ -767,6 +841,7 @@ Object.defineProperties(globalThis, {
 checkScreenSets();
 checkLegacyPairAndDeletion();
 checkDemoIsolation();
+checkCacheCleanup();
 checkQuotaEvictionAndCloudFallback();
 checkProjectPreviewSummaryAndMerge();
 void checkNonAbortGhostCleanup()

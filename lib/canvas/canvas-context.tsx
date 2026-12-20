@@ -128,6 +128,7 @@ function confirmedOption(state: UnifiedCanvasState, { pick, confirmationId }: Pe
 }
 
 type CanvasContextValue = {
+  flushLocalDraft?: () => boolean;
   queueEmbedPick?: (pick: EmbedOptionPick, onSaved: PendingEmbedPick["onSaved"]) => string | undefined;
   state: UnifiedCanvasState;
   dispatch: React.Dispatch<CanvasAction>;
@@ -520,6 +521,7 @@ export function CanvasProvider({
   );
   const [externalUpdateVisible, setExternalUpdateVisible] = useState(false);
   const [saveFailure, setSaveFailure] = useState<"visible" | "dismissed" | null>(null);
+  const [localSaveFailure, setLocalSaveFailure] = useState<{ edit: number; dismissed: boolean } | null>(null);
   const masterEditActive = reducerState.masterEditSession != null;
   // Conflicts where the agent's version replaced a designer edit since the designer last clicked OK.
   const [mergeConflicts, setMergeConflicts] = useState<{
@@ -603,6 +605,7 @@ export function CanvasProvider({
   const currentUser = useQuery(api.users.current, isConvexCanvasSyncConfigured() ? {} : "skip");
   const convexSyncEnabled = isConvexCanvasSyncConfigured() && Boolean(currentUser);
   const convexProjectId = useConvexProjectId(projectId, convexSyncEnabled);
+  const localOnly = !convexSyncEnabled || !convexProjectId;
   const storedRemoteDoc = useQuery(
     api.projects.loadCanvas,
     convexSyncEnabled && convexProjectId ? { projectId: convexProjectId } : "skip"
@@ -677,6 +680,7 @@ export function CanvasProvider({
     pendingConvexEditSeqRef.current = 0;
     localEditSeqRef.current = 0;
     persistedLocalEditSeqRef.current = 0;
+    setLocalSaveFailure(null);
     lastSavedHashRef.current = null;
     lastSyncedStateRef.current = null;
     lastCleanPersistSnapshotRef.current = null;
@@ -1316,8 +1320,17 @@ export function CanvasProvider({
     // subscription catches up. Do not tag this draft with that tab's revision.
     const revision = appliedRemoteRevisionRef.current ?? initialLocalMetaRef.current?.revision ?? 0;
     if (!canUpdateCache(revision)) return false;
-    return saveUnifiedCanvas(projectId, state, { touchSyncMeta: dirty });
-  }, [canUpdateCache, projectId]);
+    const saved = saveUnifiedCanvas(projectId, state, { touchSyncMeta: dirty });
+    if (localOnly && !isUnmountedRef.current) {
+      const edit = localEditSeqRef.current;
+      if (saved) setLocalSaveFailure(null);
+      else if (edit > persistedLocalEditSeqRef.current) {
+        // Dismiss applies to this edit. Panning alone shouldn't reopen the warning.
+        setLocalSaveFailure((prev) => prev?.edit === edit ? prev : { edit, dismissed: false });
+      }
+    }
+    return saved;
+  }, [canUpdateCache, localOnly, projectId]);
 
   // Debounced localStorage cache. Viewport/selection still persist locally without
   // re-hashing during render; dirty detection runs lazily on the debounced write boundary.
@@ -1606,6 +1619,24 @@ export function CanvasProvider({
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [flushLocalAndConvexNow]);
+
+  // Give local-only edits one last chance to save on both in-app and browser navigation.
+  const flushLocalDraft = useCallback(() => {
+    if (!localOnly || localEditSeqRef.current <= persistedLocalEditSeqRef.current) return true;
+    flushLocalAndConvexNow(true);
+    return localEditSeqRef.current <= persistedLocalEditSeqRef.current;
+  }, [flushLocalAndConvexNow, localOnly]);
+
+  useEffect(() => {
+    if (!localOnly) return;
+    function beforeUnload(event: BeforeUnloadEvent) {
+      if (flushLocalDraft()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [flushLocalDraft, localOnly]);
 
   // A pointer gesture or inline text edit ended, or a release was missed.
   // Apply a remote change that was waiting for it.
@@ -1964,6 +1995,7 @@ export function CanvasProvider({
     () => ({
       state: canvasState,
       dispatch: dispatchGuarded,
+      flushLocalDraft,
       queueEmbedPick,
       canUndo: canUndoState(reducerState),
       canRedo: canRedoState(reducerState),
@@ -1971,7 +2003,7 @@ export function CanvasProvider({
       isHydrated,
       initialReconcileDone,
     }),
-    [agentPresence, canvasState, dispatchGuarded, initialReconcileDone, isHydrated, queueEmbedPick, reducerState],
+    [agentPresence, canvasState, dispatchGuarded, flushLocalDraft, initialReconcileDone, isHydrated, queueEmbedPick, reducerState],
   );
 
   return (
@@ -1986,7 +2018,15 @@ export function CanvasProvider({
           meta={presence.meta}
         />
         <ExternalCanvasUpdateToast
-          visible={saveFailure === "visible" && !toastVisible && failedPicks.length === 0}
+          visible={localOnly && localSaveFailure?.dismissed === false && !toastVisible && failedPicks.length === 0}
+          placement="top"
+          message="Changes haven’t saved. Allow site data or free up browser storage, then retry."
+          actionLabel="Retry"
+          onReload={() => flushLocalAndConvexNow(true)}
+          onDismiss={() => setLocalSaveFailure((prev) => prev && { ...prev, dismissed: true })}
+        />
+        <ExternalCanvasUpdateToast
+          visible={!localOnly && saveFailure === "visible" && !toastVisible && failedPicks.length === 0}
           message="Couldn’t sync canvas changes"
           actionLabel="Retry"
           onReload={() => {

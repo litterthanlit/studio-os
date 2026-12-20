@@ -314,7 +314,7 @@ export function UnifiedCanvasView({
 }: UnifiedCanvasViewProps) {
   const componentSession = useLiveComponentSession(projectId, initialDecisionId, embedConfig);
   const componentOpen = Boolean(componentSession.decisionId || componentSession.selectedComponent);
-  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick } = useCanvas();
+  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick, flushLocalDraft } = useCanvas();
   const getCanvasState = useCanvasStateGetter();
   const projectIdRef = React.useRef(projectId);
   const viewportEpochRef = React.useRef(0);
@@ -2980,6 +2980,7 @@ export function UnifiedCanvasView({
         onCycleEditorTheme={forcedEmbedTheme ? undefined : cyclePreference}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         hideHomeLink={embedConfig?.hideHomeLink}
+        flushLocalDraft={flushLocalDraft}
         hideAgentConnect={embedConfig?.hideAgentConnect}
       />
 

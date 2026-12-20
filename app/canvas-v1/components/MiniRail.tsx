@@ -111,6 +111,7 @@ type MiniRailProps = {
   onCycleEditorTheme?: () => void;
   onOpenShortcuts?: () => void;
   hideHomeLink?: boolean;
+  flushLocalDraft?: () => boolean;
   hideAgentConnect?: boolean;
   claudeVisible?: boolean;
   onToggleClaude?: () => void;
@@ -216,6 +217,7 @@ export function MiniRail({
   onCycleEditorTheme,
   onOpenShortcuts,
   hideHomeLink = false,
+  flushLocalDraft,
   hideAgentConnect = false,
   claudeVisible = false,
   onToggleClaude,
@@ -482,6 +484,11 @@ export function MiniRail({
           ) : (
             <Link
               href="/home"
+              onNavigate={(event) => {
+                if (flushLocalDraft?.() === false && !window.confirm("Your latest edits haven’t saved. Leave this canvas and discard them?")) {
+                  event.preventDefault();
+                }
+              }}
               title="Back to projects"
               aria-label="Studio OS Home"
               className="flex size-9 shrink-0 items-center justify-center rounded-[8px] bg-[var(--ed-panel)] shadow-[var(--ed-shadow-row)] transition-colors hover:bg-[var(--ed-group)]"

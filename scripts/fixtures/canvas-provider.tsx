@@ -321,6 +321,37 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     saved(10);
   },
+  async "local storage failures warn before leaving and retry the latest edit"() {
+    server.signedIn = false;
+    await publish(undefined);
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === `studio-os:canvas-v3:${slug}`) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+    const mayLeave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    try {
+      await advance(debounce);
+      equal(!!findButton("Retry"), false, "No warning on hydration alone");
+      await move(12);
+      await advance(debounce);
+      equal(loadUnifiedCanvas(slug).items[0].x, 0, "Previous save survives");
+      equal(!!findButton("Retry"), true, "Failed local save offers retry");
+      await click("Dismiss");
+      equal(!!findButton("Retry"), false, "Dismiss hides this warning");
+      await move(22);
+      await advance(debounce);
+      equal(!!findButton("Retry"), true, "New edit offers retry again");
+      await act(async () => equal(mayLeave(), false, "Warn before losing unsaved work"));
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
+    await click("Retry");
+    equal(!!findButton("Retry"), false, "Successful retry clears warning");
+    equal(loadUnifiedCanvas(slug).items[0].x, 22, "Latest edit persisted");
+    equal(mayLeave(), true, "No warning once saved");
+    equal(server.writes.length, 0, "A local draft never writes to the cloud");
+  },
   async "failed cache writes never mark stale content as synced"() {
     await publish(remote());
     const setItem = Storage.prototype.setItem;
@@ -332,6 +363,7 @@ const cases: Record<string, () => Promise<void>> = {
       await move(12);
       await advance(debounce);
       equal(server.doc?.revision, 3, "Remote save still succeeded");
+      equal(!!findButton("Retry"), false, "Cloud save needs no local retry");
       equal(localStorage.getItem(`studio-os:canvas-v3:${slug}`), null, "Stale cache cleared");
       equal(loadCanvasSyncMetadata(slug), null, "Stale metadata cleared");
       await act(async () => root.render(null));
@@ -444,6 +476,7 @@ export async function run() {
     sessionStorage.clear();
     timers.clear();
     server.writes = [];
+    server.signedIn = true;
     server.failure = "";
     server.hold = null;
     saveUnifiedCanvas(slug, canvas(), { touchSyncMeta: false });

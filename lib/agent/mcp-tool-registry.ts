@@ -1932,7 +1932,13 @@ export function registerStudioOsMcpTools(
         const resolvedProjectId = resolveProjectId(context, args.projectId);
         const res = await callStudioApi<
           | (ComponentResult & { code?: undefined })
-          | { code: "COMPONENT_PREPARING"; phase?: string; retryAfterMs?: number; baseSha?: string }
+          | {
+              code: "COMPONENT_PREPARING";
+              phase?: string;
+              retryAfterMs?: number;
+              baseSha?: string;
+              repoKey?: string;
+            }
         >(context, "/api/agent/components", {
           action: "open",
           projectId: resolvedProjectId,
@@ -1955,10 +1961,12 @@ export function registerStudioOsMcpTools(
         });
         if (res.code === "COMPONENT_PREPARING") {
           const baseSha = res.baseSha ?? args.baseSha;
+          const repoKey = res.repoKey ?? args.repoKey;
           const result = {
             ok: false,
             code: res.code,
             projectId: resolvedProjectId,
+            ...(repoKey ? { repoKey } : {}),
             baseSha,
             phase: preparationPhase(res.phase),
             retryAfterMs: preparationDelay(res.retryAfterMs),
@@ -1973,7 +1981,7 @@ export function registerStudioOsMcpTools(
               componentRequest: {
                 projectId: resolvedProjectId, baseSha,
                 decisionId: args.decisionId, modulePath: args.modulePath, exportName: args.exportName,
-                repoKey: args.repoKey, packageRoot: args.packageRoot, componentId: args.componentId,
+                repoKey, packageRoot: args.packageRoot, componentId: args.componentId,
                 exampleId: args.exampleId, context: args.context, host: args.host, intent: args.intent,
               },
             },

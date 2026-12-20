@@ -198,14 +198,15 @@ export async function POST(req: NextRequest) {
             : undefined;
         const normReqRoot = reqRoot === "." ? "" : reqRoot;
         const linkedRoot = linked.rootPath ?? "";
+        const expectedInstall = linked.installationId ?? null;
         if (
           (body.repoKey !== undefined && body.repoKey !== linked.fullName) ||
           (body.baseSha !== undefined &&
             body.baseSha !== "HEAD" &&
             linked.lastSyncedRef &&
             body.baseSha !== linked.lastSyncedRef) ||
-          (body.installationId !== undefined &&
-            body.installationId !== linked.installationId) ||
+          (body.rootPath !== undefined && body.rootPath !== linkedRoot) ||
+          (body.installationId !== undefined && body.installationId !== expectedInstall) ||
           (normReqRoot !== undefined && linkedRoot && normReqRoot !== linkedRoot)
         ) {
           return NextResponse.json(
@@ -225,7 +226,9 @@ export async function POST(req: NextRequest) {
         {
           ok: true,
           status: isTrustedLocalWorkspaceAllowed() ? "idle" : "blocked",
+          ...(linked?.fullName ? { repoKey: linked.fullName } : {}),
           ...(linked?.lastSyncedRef ? { baseSha: linked.lastSyncedRef } : {}),
+          ...(linked ? { rootPath: linked.rootPath ?? "", installationId: linked.installationId ?? null } : {}),
           ...(!isTrustedLocalWorkspaceAllowed()
             ? {
                 code: "COMPONENT_PREPARATION_BLOCKED",
@@ -265,12 +268,15 @@ export async function POST(req: NextRequest) {
           typeof body.baseSha === "string" && body.baseSha.trim() && body.baseSha.trim() !== "HEAD"
             ? body.baseSha.trim()
             : undefined;
+        const linkedRoot = linkedRepo.rootPath ?? "";
+        const expectedInstall = linkedRepo.installationId ?? null;
         if (
           (reqRepo !== undefined && reqRepo !== linkedRepo.fullName) ||
           (reqSha !== undefined &&
             linkedRepo.lastSyncedRef &&
             reqSha !== linkedRepo.lastSyncedRef) ||
-          (body.installationId !== undefined && body.installationId !== linkedRepo.installationId)
+          (body.rootPath !== undefined && body.rootPath !== linkedRoot) ||
+          (body.installationId !== undefined && body.installationId !== expectedInstall)
         ) {
           return NextResponse.json(
             {

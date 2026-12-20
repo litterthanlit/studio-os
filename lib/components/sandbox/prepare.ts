@@ -85,9 +85,23 @@ function blocked(
     { status },
   );
 }
-function pending(phase: PreparationPhase, baseSha: string) {
+type PinnedIdentity = {
+  repoKey: string;
+  baseSha: string;
+  rootPath: string;
+  installationId: number | null;
+};
+
+function pending(phase: PreparationPhase, identity: PinnedIdentity) {
   return NextResponse.json(
-    { ok: false, code: "COMPONENT_PREPARING", baseSha, phase, retryAfterMs: 5000 },
+    {
+      ok: false,
+      code: "COMPONENT_PREPARING",
+      ...identity,
+      phase,
+      retryAfterMs: 5000,
+      statusAction: "preparation_status",
+    },
     {
       status: 202,
       headers: { "Cache-Control": "no-store", "Retry-After": "5" },
@@ -105,6 +119,7 @@ type Request = {
     modulePath?: unknown;
     exportName?: unknown;
     packageRoot?: unknown;
+    rootPath?: unknown;
     installationId?: unknown;
     retryPreparation?: unknown;
   };
@@ -152,12 +167,16 @@ function validateHostedTarget({ snapshot, projectId, actingUserId, body }: Reque
       ? body.packageRoot.trim().replace(/^\/+|\/+$/g, "")
       : undefined;
   const normalizedReqRoot = reqRoot === "." ? "" : reqRoot;
+  const expectedInstallationId = linked.installationId ?? null;
   if (
     (body.repoKey !== undefined && body.repoKey !== input.repoKey) ||
     (body.baseSha !== undefined &&
       body.baseSha !== "HEAD" &&
-      body.baseSha !== input.baseSha) ||
-    (body.installationId !== undefined && body.installationId !== linked.installationId) ||
+      (typeof body.baseSha !== "string" ||
+        !/^[0-9a-f]{40}$/.test(body.baseSha) ||
+        body.baseSha !== input.baseSha)) ||
+    (body.rootPath !== undefined && body.rootPath !== rootPath) ||
+    (body.installationId !== undefined && body.installationId !== expectedInstallationId) ||
     (normalizedReqRoot !== undefined &&
       rootPath &&
       normalizedReqRoot !== rootPath) ||
@@ -185,11 +204,19 @@ function validateHostedTarget({ snapshot, projectId, actingUserId, body }: Reque
     )
     .digest("hex");
 
+  const pinnedIdentity: PinnedIdentity = {
+    repoKey: input.repoKey,
+    baseSha: input.baseSha,
+    rootPath,
+    installationId: expectedInstallationId,
+  };
+
   return {
     ok: true as const,
     input,
     linked,
     rootPath,
+    pinnedIdentity,
     key,
     ownerId: actingUserId as Id<"users">,
   };
@@ -206,7 +233,7 @@ export async function getComponentPreparationStatus(
 ): Promise<NextResponse> {
   const validated = validateHostedTarget(req);
   if (!validated.ok) return validated.response;
-  const { input, linked, rootPath, key, ownerId } = validated;
+  const { input, linked, rootPath, pinnedIdentity, key, ownerId } = validated;
 
   const client = deps.client(),
     serviceSecret = deps.secret();
@@ -235,7 +262,7 @@ export async function getComponentPreparationStatus(
     const current = await client.query(api.componentPreparations.status, readIdentity);
     if (current.status === "idle") {
       return NextResponse.json(
-        { ok: true, status: "idle", baseSha: input.baseSha },
+        { ok: true, status: "idle", ...pinnedIdentity },
         { headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -245,7 +272,7 @@ export async function getComponentPreparationStatus(
           ok: true,
           status: "pending",
           code: "COMPONENT_PREPARING",
-          baseSha: input.baseSha,
+          ...pinnedIdentity,
           phase: current.phase,
           retryAfterMs: 5000,
         },
@@ -263,7 +290,7 @@ export async function getComponentPreparationStatus(
       {
         ok: true,
         status: "ready",
-        baseSha: input.baseSha,
+        ...pinnedIdentity,
         lockSha256: unpacked.lockSha256,
         packageRoot: unpacked.packageRoot,
       },
@@ -280,7 +307,7 @@ export async function prepareComponent(
 ): Promise<NextResponse | BuiltComponent> {
   const validated = validateHostedTarget(req);
   if (!validated.ok) return validated.response;
-  const { input, linked, rootPath, key, ownerId } = validated;
+  const { input, linked, rootPath, pinnedIdentity, key, ownerId } = validated;
   const { projectId, actingUserId, body } = req;
 
   const client = deps.client(),
@@ -311,7 +338,7 @@ export async function prepareComponent(
       ...identity,
       retry: body.retryPreparation === true,
     });
-    if (claim.status === "pending") return pending(claim.phase, input.baseSha);
+    if (claim.status === "pending") return pending(claim.phase, pinnedIdentity);
     if (claim.status === "blocked") return blocked(claim.code, claim.retryable);
     if (claim.status === "ready") {
       const result = unpackPrepared(input, claim);
@@ -370,7 +397,7 @@ export async function prepareComponent(
       });
       return blocked("SANDBOX_UNAVAILABLE", true);
     }
-    return pending("fetching", input.baseSha);
+    return pending("fetching", pinnedIdentity);
   } catch {
     return blocked("SANDBOX_UNAVAILABLE", true);
   }

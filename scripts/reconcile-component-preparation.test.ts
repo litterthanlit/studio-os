@@ -532,7 +532,10 @@ test("4. Two simultaneous opens claim one cold preparation, status query never s
     assert.deepEqual(await statusIdle.json(), {
       ok: true,
       status: "idle",
+      repoKey: REPO_KEY,
       baseSha: BASE_SHA,
+      rootPath: PACKAGE_ROOT,
+      installationId: 55,
     });
     assert.equal(db.rows("componentPreparations").length, 0);
     assert.deepEqual(counts(), { tokenCalls: 0, sandboxCalls: 0, scheduledCount: 0 });

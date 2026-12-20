@@ -19,15 +19,17 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import path from "node:path";
 import esbuild from "esbuild";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex";
 import { localComponentRoutes } from "./lib/local-component-routes";
 
 const ROOT = process.cwd();
 const LITT_FIXTURE_DIR = process.env.LITT_MD_FIXTURE_DIR ?? "/tmp/litt-md-fixture";
 const LITT_NODE_MODULES = process.env.LITT_MD_NODE_MODULES ?? "/tmp/litt-gallery-deps/node_modules";
+const SCREENSHOTS_DIR = process.env.SCREENSHOTS_DIR ?? "";
 
 installConvexAuthStub();
 const SECRET = "reconcile-acceptance-secret";
@@ -40,6 +42,35 @@ function resolveChromiumExecutable(): string | undefined {
     "/opt/ms-playwright/chromium-1255/chrome-linux64/chrome",
   ];
   return candidates.find((p): p is string => Boolean(p && existsSync(p)));
+}
+
+async function measureHeldScale(page: Page): Promise<{ scale: number | null; bodyMaterial: string | null }> {
+  const btn = page.frameLocator("iframe").locator("button").first();
+  await btn.hover();
+  await page.mouse.down();
+  await page.waitForTimeout(430);
+  const measured = await btn.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    const cssScale = cs.scale && cs.scale !== "none" ? Number.parseFloat(cs.scale) : NaN;
+    const mat = /^matrix\(([^,]+),/.exec(cs.transform);
+    const scaleVal = Number.isFinite(cssScale)
+      ? Number(cssScale.toFixed(3))
+      : mat
+        ? Number(Number(mat[1]).toFixed(3))
+        : null;
+    return {
+      scale: scaleVal,
+      bodyMaterial: el.getAttribute("data-body"),
+    };
+  });
+  await page.mouse.up();
+  return measured;
+}
+
+async function maybeShot(page: Page, name: string) {
+  if (!SCREENSHOTS_DIR) return;
+  mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, name), fullPage: false });
 }
 
 async function main() {
@@ -270,6 +301,7 @@ async function main() {
     const s0 = await openFreshSession({ initialDecisionId: null });
     await s0.page.locator("summary").click();
     await s0.page.getByRole("button", { name: "Use in prompt" }).waitFor({ state: "visible" });
+    await maybeShot(s0.page, "03-pages-components-browser.png");
     await s0.page.getByRole("button", { name: "Edit live" }).click();
 
     // Wait for real component preview iframe to mount
@@ -281,17 +313,36 @@ async function main() {
     await materialSelect.waitFor({ state: "visible" });
     await materialSelect.selectOption("matte");
     await frame0.locator('button[data-body="matte"]').first().waitFor({ state: "visible" });
+    await s0.page.waitForTimeout(150);
 
-    // Change press scale to supported value 0.94
+    // Measure actual pointer-hold scale on the unmodified Matte Button (~0.97)
+    const originalHold = await measureHeldScale(s0.page);
+    assert.equal(originalHold.bodyMaterial, "matte", "Original preview must mount matte body");
+    assert.ok(
+      originalHold.scale !== null && Math.abs(originalHold.scale - 0.97) < 0.015,
+      `Expected Original Matte Button pointer-hold scale ~0.97, got ${originalHold.scale}`,
+    );
+
+    // Change press scale to supported value 0.94 and measure actual pointer hold (~0.94)
     await s0.page.getByText(/All properties/).click();
     const pressCtrl = s0.page.getByLabel(/press scale/i).first();
     await pressCtrl.waitFor({ state: "visible" });
     await pressCtrl.fill("0.94");
     await pressCtrl.dispatchEvent("change");
+    await s0.page.waitForTimeout(150);
+
+    const editedHold = await measureHeldScale(s0.page);
+    assert.equal(editedHold.bodyMaterial, "matte", "Edited preview must remain matte body");
+    assert.ok(
+      editedHold.scale !== null && Math.abs(editedHold.scale - 0.94) < 0.015,
+      `Expected customized Matte Button pointer-hold scale ~0.94, got ${editedHold.scale}`,
+    );
 
     // Save ONCE
     await s0.page.getByText("Save experiment B", { exact: true }).click();
     await s0.page.getByText(/rev 2/).waitFor();
+    await s0.page.evaluate(() => window.scrollTo(0, 0));
+    await maybeShot(s0.page, "04-matte-button-094-saved.png");
     assert.equal(saveCalls, 1, "experiment must be saved exactly once");
     assert.ok(createdDecisionId, "decisionId must be created");
 
@@ -332,6 +383,7 @@ async function main() {
     // 2. Reopen in TWO completely fresh sessions (Session 1: Web, Session 2: Embedded MCP App host)
     const inspectFreshSession = async (
       label: string,
+      shotName: string,
       embedConfig?: { host: string; parentOrigin: string; decisionSeq: number },
     ) => {
       const session = await openFreshSession({
@@ -347,6 +399,16 @@ async function main() {
         await session.page.getByText(/All properties/).click();
         const uiSliderVal = await session.page.getByLabel(/press scale/i).first().inputValue();
         assert.equal(Number(uiSliderVal), 0.94, `${label}: UI press scale must match 0.94`);
+
+        // Measure actual pointer-hold scale in the fresh resumed session (~0.94)
+        await session.page.waitForTimeout(150);
+        const resumedHold = await measureHeldScale(session.page);
+        assert.equal(resumedHold.bodyMaterial, "matte", `${label}: resumed preview must be matte`);
+        assert.ok(
+          resumedHold.scale !== null && Math.abs(resumedHold.scale - 0.94) < 0.015,
+          `${label}: expected resumed pointer-hold scale ~0.94, got ${resumedHold.scale}`,
+        );
+        await maybeShot(session.page, shotName);
 
         // Also inspect authoritative persisted decision read for this fresh session
         db.as(userId);
@@ -366,21 +428,25 @@ async function main() {
           value: resumed.workingValues[pressKey],
         };
         assert.deepEqual(actualSnapshot, expectedSnapshot, `${label}: resumed snapshot mismatch`);
-        return actualSnapshot;
+        return { snapshot: actualSnapshot, heldScale: resumedHold.scale };
       } finally {
         await session.ctx.close();
       }
     };
 
-    const freshWeb = await inspectFreshSession("Fresh Session 1 (Web)");
-    const freshEmbed = await inspectFreshSession("Fresh Session 2 (Embedded Host)", {
-      host: "claude",
-      parentOrigin: "https://claude.ai",
-      decisionSeq: 1,
-    });
+    const freshWeb = await inspectFreshSession("Fresh Session 1 (Web)", "05-fresh-resume-web.png");
+    const freshEmbed = await inspectFreshSession(
+      "Fresh Session 2 (Embedded Host)",
+      "06-fresh-resume-embedded.png",
+      {
+        host: "claude",
+        parentOrigin: "https://claude.ai",
+        decisionSeq: 1,
+      },
+    );
 
-    assert.deepEqual(freshWeb, expectedSnapshot);
-    assert.deepEqual(freshEmbed, expectedSnapshot);
+    assert.deepEqual(freshWeb.snapshot, expectedSnapshot);
+    assert.deepEqual(freshEmbed.snapshot, expectedSnapshot);
     assert.equal(saveCalls, 1, "reopening in two fresh sessions must not trigger extra saves");
     assert.equal(db.rows("componentJobs").length, 0, "experiment must create ZERO implementation jobs");
     assert.equal(db.rows("componentApprovals").length, 0, "experiment must create ZERO approvals");
@@ -389,7 +455,9 @@ async function main() {
       `PASS Acceptance Journey: ${expectedSnapshot.repoKey}@${expectedSnapshot.baseSha.slice(0, 7)} ` +
         `decision=${expectedSnapshot.decisionId} rev=${expectedSnapshot.revision} ` +
         `context=${JSON.stringify(expectedSnapshot.context)} inv=${expectedSnapshot.inventoryHash.slice(0, 12)} ` +
-        `scope=${expectedSnapshot.scope} ${pressKey}=${expectedSnapshot.value} jobs=0 (verified across 2 fresh Chromium sessions)`,
+        `scope=${expectedSnapshot.scope} ${pressKey}=${expectedSnapshot.value} ` +
+        `holdScale(orig=${originalHold.scale}->edited=${editedHold.scale}->web=${freshWeb.heldScale}->embed=${freshEmbed.heldScale}) ` +
+        `jobs=0 (verified across 2 fresh Chromium sessions)`,
     );
   } finally {
     await browser.close();

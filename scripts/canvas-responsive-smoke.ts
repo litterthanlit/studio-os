@@ -4,11 +4,65 @@
  * Pass --local-only for a production build with no configured sign-in.
  */
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import sharp from "sharp";
 import { CAPTURE_REFERENCE_ID_PREFIX } from "../lib/canvas/reference-selection";
 import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
 import { resolveChromiumExecutable } from "./lib/component-proof-browser";
+
+async function checkStarterExport(page: Page) {
+  const root = page.locator('[data-node-id="starter-proof-page"]');
+  const sections = () => root.evaluate((el) => Array.from(el.children, (wrapper) => ({
+    id: wrapper.querySelector<HTMLElement>("[data-node-id]")?.dataset.nodeId,
+    top: (wrapper as HTMLElement).offsetTop,
+  })));
+  const initial = await sections();
+  assert.deepEqual(initial.map((section) => section.top), [0, 420, 780, 1070]);
+  assert.equal(await root.evaluate((el) => el.clientHeight), 1380);
+
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Export", exact: true });
+  const press = (name: string) => dialog.getByRole("button", { name, exact: true }).click();
+  for (const [format, scale] of [["PNG", 1], ["WebP", 2]] as const) {
+    await press(format);
+    await press(scale + "x");
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      press(`Download ${format} @${scale}x`),
+    ]);
+    const raster = sharp(await download.path());
+    const metadata = await raster.metadata();
+    assert.equal(metadata.format, format.toLowerCase());
+    assert.equal(metadata.width, 1440 * scale);
+    assert.equal(metadata.height, 1380 * scale, "insertion controls must not change exported dimensions");
+    assert.ok((await raster.stats()).channels[0].stdev > 12, "export contains the design");
+    await download.delete();
+  }
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+
+  // No artboard is selected. The clicked insertion control owns the target and index.
+  await root.getByRole("button", { name: "Insert section at position 2" }).click();
+  await page.getByRole("menuitem", { name: /^Hero\b/ }).click();
+  await page.getByRole("menu").waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.querySelector('[data-node-id="starter-proof-page"]')?.childElementCount === 5);
+  const after = await sections();
+  assert.match(after[1].id ?? "", /::/, "a linked component was inserted at the clicked position");
+  assert.deepEqual(after.filter((_, i) => i !== 1).map((child) => child.id), initial.map((child) => child.id));
+  const item = page.locator('[data-canvas-item-id="starter-desktop-proof"]').first();
+  const height = await item.locator("[data-canvas-artboard-body]").evaluate((el) => el.clientHeight);
+  assert.ok(height > 1380);
+  const currentSize = "1440 × " + height;
+  await item.getByText(currentSize, { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await dialog.getByText(currentSize, { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.keyboard.press("Control+z");
+  await page.waitForFunction(() => document.querySelector('[data-node-id="starter-proof-page"]')?.childElementCount === 4);
+  await item.getByText("1440 × 1380", { exact: true }).waitFor();
+  assert.deepEqual(await sections(), initial, "Undo restores the original sections and geometry");
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -45,6 +99,7 @@ async function main() {
     await starter.waitFor();
     const box = await starter.boundingBox();
     assert.ok(box && box.x >= 0 && box.x + box.width <= 375, "starter fits on first visit");
+    await checkStarterExport(page);
     const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
     await page.setViewportSize({ width: 320, height: 720 });
     await button(/^Direction \(K\)/).click();
@@ -162,7 +217,7 @@ async function main() {
       return rect && Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 5;
     }, CAPTURE_REFERENCE_ID_PREFIX);
     assert.deepEqual(errors, []);
-    console.log("Responsive canvas, linked sources, component recovery and screenshot refresh passed.");
+    console.log("Responsive canvas, raster exports, section insertion, undo, sources and screenshot refresh passed.");
   } finally {
     await browser.close();
   }

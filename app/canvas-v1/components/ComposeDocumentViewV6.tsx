@@ -138,53 +138,57 @@ function createBlankDesignSection(): DesignNode {
 
 // ── Insertion Bar ──────────────────────────────────────────────────
 function V6InsertionBar({
+  itemId,
+  index,
+  row,
+  zoom,
+  end = false,
   onInsert,
   onOpenGallery,
 }: {
+  itemId: string;
+  index: number;
+  row: boolean;
+  zoom: number;
+  end?: boolean;
   onInsert: (node: DesignNode) => void;
   onOpenGallery?: () => void;
 }) {
-  const [hovered, setHovered] = React.useState(false);
-  const [pickerOpen, setPickerOpen] = React.useState(false);
-  const [pickerAnchorRect, setPickerAnchorRect] = React.useState<DOMRect | null>(null);
-  const buttonRef = React.useRef<HTMLButtonElement>(null);
+  const [anchor, setAnchor] = React.useState<DOMRect | null>(null);
+  const position = row
+    ? { top: 0, bottom: 0, width: 8, left: end ? "100%" : 0, transform: "translateX(-50%)" }
+    : { left: 0, right: 0, height: 8, top: end ? "100%" : 0, transform: "translateY(-50%)" };
 
   return (
     <div
       data-editor-overlay="true"
-      className="relative flex items-center justify-center"
-      style={{ height: 8 }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      className="group/insert absolute z-10 flex items-center justify-center"
+      style={position}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
     >
-      {/* Dashed line */}
       <div
-        className={`absolute inset-x-0 top-1/2 border-t border-dashed transition-colors transition-opacity duration-100 ${hovered ? "border-[#D1E4FC]" : "border-[#E5E5E0]"}`}
-        style={{ opacity: hovered ? 0.8 : 0 }}
+        className={`absolute border-dashed border-[var(--accent)] opacity-0 group-hover/insert:opacity-80 group-focus-within/insert:opacity-80 ${row ? "inset-y-0 border-l" : "inset-x-0 border-t"}`}
       />
-      {/* Plus button */}
       <button
-        ref={buttonRef}
         type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setPickerAnchorRect(e.currentTarget.getBoundingClientRect());
-          setPickerOpen(true);
-        }}
-        className={`relative z-10 flex h-5 w-5 items-center justify-center rounded-full bg-white transition-all duration-100 ${hovered ? "border border-[#4B57DB] text-[#4B57DB]" : "border border-[#E5E5E0] text-text-muted hover:border-[#4B57DB] hover:text-[#4B57DB]"}`}
-        style={{ opacity: hovered || pickerOpen ? 1 : 0, transform: hovered || pickerOpen ? "scale(1)" : "scale(0.8)" }}
+        aria-label={end ? "Insert section at end" : `Insert section at position ${index + 1}`}
+        aria-expanded={Boolean(anchor)}
+        aria-haspopup="menu"
+        style={{ transform: `scale(${1 / Math.max(zoom, 0.25)})` }}
+        onClick={(event) => setAnchor(event.currentTarget.getBoundingClientRect())}
+        className="relative flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--accent)] bg-[var(--card-bg)] text-[var(--accent)] opacity-0 transition-opacity group-hover/insert:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"
       >
         <Plus size={12} />
       </button>
-      {pickerOpen && pickerAnchorRect && (
+      {anchor && (
         <ComponentQuickPicker
-          anchorRect={pickerAnchorRect}
-          onInsert={(node) => { onInsert(node); setPickerOpen(false); }}
-          onBrowseAll={() => { onOpenGallery?.(); setPickerOpen(false); }}
-          onDismiss={() => {
-            setPickerOpen(false);
-            setPickerAnchorRect(null);
-          }}
+          anchorRect={anchor}
+          itemId={itemId}
+          index={index}
+          onInsert={onInsert}
+          onBrowseAll={() => onOpenGallery?.()}
+          onDismiss={() => setAnchor(null)}
         />
       )}
     </div>
@@ -1635,7 +1639,7 @@ function BreakoutBadge({ zoom = 1 }: { zoom?: number }) {
 
 // ── Main Render Function ───────────────────────────────────────────
 
-function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStore = null, shaderPaused = false, activeInteractionState = "default", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onLiveRichText, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
+function RenderDesignNode({ node, itemId, breakpoint = "desktop", zoom = 1, variableStore = null, shaderPaused = false, activeInteractionState = "default", selectedNodeId, selectedNodeIds, editingNodeId, interactive, onSelect, onToggleSelect, onStartEdit, onCommitEdit, onLiveRichText, onDiscardTextEdit, onContextMenu, rootNodeId, hideRootSelectionChrome = false, onInsertSection, onOpenGallery, liveHits }: {
   node: DesignNode;
   breakpoint?: Breakpoint;
   zoom?: number;
@@ -1655,6 +1659,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
   onLiveRichText?: (nodeId: string, newText: string, richText?: TextSpan[]) => void;
   onDiscardTextEdit?: (nodeId: string) => void;
   onContextMenu?: (node: DesignNode, event: React.MouseEvent) => void;
+  itemId?: string | null;
   /** ID of the root node — used to detect root frame for insertion bars */
   rootNodeId?: string;
   /** Suppress root frame selection outline when rendered inside CanvasFrame */
@@ -1739,13 +1744,36 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
       }
     : {};
 
-  const renderChildren = (hasBgLayer: boolean) =>
-    node.children?.map((child) => {
-      if (child.hidden?.[breakpoint]) return null;
-      if (child.type === "image" && !safeImageSrc(child.content?.src)) return null;
+  const renderChildren = (hasBgLayer: boolean) => {
+    const children = node.children ?? [];
+    const visible = (child: DesignNode) =>
+      !child.hidden?.[breakpoint] && (child.type !== "image" || Boolean(safeImageSrc(child.content?.src)));
+    const insert = isRootNode && interactive && itemId && onInsertSection
+      ? (index: number, end = false) => (
+          <V6InsertionBar
+            itemId={itemId}
+            index={index}
+            row={cssStyle.flexDirection === "row"}
+            zoom={zoom}
+            end={end}
+            onInsert={(section) => onInsertSection(index, section, node.id)}
+            onOpenGallery={onOpenGallery}
+          />
+        )
+      : null;
+    // Insertion controls must never become flex/grid items or add pixels to
+    // exported screens. Anchor them to visible, in-flow section edges.
+    const lastFlowIndex = insert
+      ? children.findLastIndex((child) => visible(child) && child.style.position !== "absolute")
+      : -1;
+    const rendered = children.map((child, index) => {
+      if (!visible(child)) return null;
       const wrapper = childWrapperStyle(node, child, hasBgLayer);
+      const insertAtEdge = child.style.position === "absolute" ? null : insert;
+      if (insertAtEdge) wrapper.position = "relative";
       return (
         <div key={child.id} style={wrapper}>
+          {insertAtEdge?.(index)}
           <RenderDesignNode
             node={child}
             breakpoint={breakpoint}
@@ -1767,9 +1795,15 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
             onOpenGallery={onOpenGallery}
             liveHits={liveHits}
           />
+          {index === lastFlowIndex && insertAtEdge?.(children.length, true)}
         </div>
       );
     });
+    // A canvas containing only absolute layers still needs an append control.
+    return insert && children.length && lastFlowIndex < 0
+      ? <>{rendered}{insert(children.length, true)}</>
+      : rendered;
+  };
 
   switch (node.type) {
     case "frame": {
@@ -1784,9 +1818,6 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           : isLightColor(renderNode.style.foreground)
       );
 
-      // Check if this is the root frame — interleave insertion bars only when populated
-      const isRootFrame = isRootNode;
-
       const frameStyle: React.CSSProperties = {
         ...cssStyle,
         ...(hasBgLayer
@@ -1800,62 +1831,6 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
       if (showBreakoutBadge && !hasBgLayer && frameStyle.position !== "absolute") {
         frameStyle.position = "relative";
       }
-
-      const showInsertionBars =
-        isRootFrame && interactive && onInsertSection && (node.children?.length ?? 0) > 0;
-
-      const renderedChildren =
-        showInsertionBars && onInsertSection
-        ? (() => {
-            const children = node.children ?? [];
-            const elements: React.ReactNode[] = [];
-            children.forEach((child, index) => {
-              elements.push(
-                <V6InsertionBar
-                  key={`insert-${index}`}
-                  onInsert={(sect) => onInsertSection(index, sect, node.id)}
-                  onOpenGallery={onOpenGallery}
-                />
-              );
-              if (child.hidden?.[breakpoint]) return;
-              if (child.type === "image" && !safeImageSrc(child.content?.src)) return;
-              const wrapper = childWrapperStyle(node, child, hasBgLayer);
-              elements.push(
-                <div key={child.id} style={wrapper}>
-                  <RenderDesignNode
-                    node={child}
-                    breakpoint={breakpoint}
-                    zoom={zoom}
-                    variableStore={variableStore}
-                    shaderPaused={shaderPaused}
-                    activeInteractionState={activeInteractionState}
-                    selectedNodeId={selectedNodeId}
-                    selectedNodeIds={selectedNodeIds}
-                    editingNodeId={editingNodeId}
-                    interactive={interactive}
-                    onSelect={onSelect}
-                    onToggleSelect={onToggleSelect}
-                    onStartEdit={onStartEdit}
-                    onCommitEdit={onCommitEdit}
-                    onLiveRichText={onLiveRichText}
-                    onDiscardTextEdit={onDiscardTextEdit}
-                    onContextMenu={onContextMenu}
-                    onOpenGallery={onOpenGallery}
-                    liveHits={liveHits}
-                  />
-                </div>
-              );
-            });
-            elements.push(
-              <V6InsertionBar
-                key="insert-end"
-                onInsert={(sect) => onInsertSection(children.length, sect, node.id)}
-                onOpenGallery={onOpenGallery}
-              />
-            );
-            return elements;
-          })()
-        : renderChildren(hasBgLayer);
 
       return (
         <div
@@ -1883,7 +1858,7 @@ function RenderDesignNode({ node, breakpoint = "desktop", zoom = 1, variableStor
           )}
           {hasCover && <CoverImage src={coverSrc} size={renderNode.style.coverSize} position={renderNode.style.coverPosition} />}
           {needsScrim && <CoverScrim background={resolveCoverScrimBackground(renderNode.style)} />}
-          {renderedChildren}
+          {renderChildren(hasBgLayer)}
         </div>
       );
     }
@@ -3742,6 +3717,7 @@ export function ComposeDocumentViewV6({
           onLiveRichText={handleLiveRichText}
           onDiscardTextEdit={handleDiscardTextEditInner}
           onContextMenu={onContextMenu}
+          itemId={itemId}
           rootNodeId={tree.id}
           hideRootSelectionChrome={hideRootSelectionChrome}
           onInsertSection={onInsertSection}

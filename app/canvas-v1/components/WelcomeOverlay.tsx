@@ -6,6 +6,7 @@
  * and offers two paths: open a starter canvas or start from scratch.
  */
 
+import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 import * as React from "react";
 import { persistStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
 
@@ -28,7 +29,7 @@ export function useWelcomeOverlay() {
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    const seen = window.localStorage.getItem(ONBOARDING_KEY);
+    const seen = readCanvasPreference(ONBOARDING_KEY, "true");
     if (!seen) {
       setVisible(true);
     }
@@ -36,14 +37,14 @@ export function useWelcomeOverlay() {
 
   const dismiss = React.useCallback(() => {
     if (typeof window !== "undefined") {
-      window.localStorage.setItem(ONBOARDING_KEY, "true");
+      writeCanvasPreference(ONBOARDING_KEY, "true");
     }
     setVisible(false);
   }, []);
 
   const show = React.useCallback(() => {
     if (typeof window !== "undefined") {
-      window.localStorage.removeItem(ONBOARDING_KEY);
+      writeCanvasPreference(ONBOARDING_KEY, null);
     }
     setVisible(true);
   }, []);

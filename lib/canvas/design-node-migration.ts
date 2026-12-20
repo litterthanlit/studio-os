@@ -55,8 +55,16 @@ function migrateNodeAutoToHug(node: DesignNode): boolean {
 
 /** Run the auto→hug migration on all stored canvas states and the component library. */
 export function runAutoToHugMigration(): void {
-  // Version gate — only run once
   if (typeof window === "undefined") return;
+  try {
+    migrateStoredCanvases(window.localStorage);
+  } catch {
+    // Third-party frames can deny storage entirely, including the getter.
+    // Cloud hydration can continue even when the local cache is unavailable.
+  }
+}
+
+function migrateStoredCanvases(localStorage: Storage): void {
   if (localStorage.getItem(MIGRATION_KEY)) return;
 
   let totalMigrated = 0;

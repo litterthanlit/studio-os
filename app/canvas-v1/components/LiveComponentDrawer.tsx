@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -21,6 +21,7 @@ import type {
   EditScopeKind,
   SuggestedInspector,
 } from "@/lib/components/live-component-types";
+import type { CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
 import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 
 type LiveComponentDrawerProps = {
@@ -29,6 +30,8 @@ type LiveComponentDrawerProps = {
   selectedComponent: RepoComponentSummary | null;
   onDecisionChange: (decisionId: string | null) => void;
   onClose: () => void;
+  embedConfig?: CanvasEmbedConfig;
+  onExperimentSaved?: (saved: { projectId: string; decisionId: string; revision: number }) => void;
 };
 
 type RepoFileApiEntry = {
@@ -156,6 +159,8 @@ function ComponentSession({
   selectedComponent,
   onDecisionChange,
   onClose,
+  embedConfig,
+  onExperimentSaved,
   opened,
   onOpened,
 }: LiveComponentDrawerProps & {
@@ -202,6 +207,15 @@ function ComponentSession({
         }
       : "skip",
   );
+
+  const host = embedConfig?.host ?? "web";
+  // A mutation may resolve after this frame is closed, navigated to a new
+  // decision, or attached to a different host. Never notify a stale session.
+  const activeSession = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    activeSession.current = {};
+    return () => { activeSession.current = null; };
+  }, [projectId, decisionId, host, embedConfig?.parentOrigin, embedConfig?.decisionSeq]);
 
   const approvalReady = hasPreparedIntent(decision?.currentApprovalManifest?.producerMetadata);
   const approvalKey = `${decisionId}:${decision?.revision}`;
@@ -253,7 +267,7 @@ function ComponentSession({
           } : {}),
           modulePath: normalizeSlash(filePath),
           exportName: name,
-          host: "web",
+          host,
         }, { signal, onProgress: setStatusNote, retry: retryCounter > 0 });
         if (signal.aborted) return;
         if (!result.decisionId) throw new Error("Could not open live component decision.");
@@ -274,7 +288,7 @@ function ComponentSession({
       }
     })();
     return () => controller.abort();
-  }, [filePath, name, decisionId, projectId, retryCounter]);
+  }, [filePath, name, decisionId, projectId, host, retryCounter]);
 
   // Fresh resume flow: decision loaded from Convex, fetch pinned source files at decision.baseSha.
   const decisionModulePath = decision?.modulePath ? normalizeSlash(decision.modulePath) : null;
@@ -309,25 +323,31 @@ function ComponentSession({
           }
         }
         const pathsToFetch = [...candidatePaths].slice(0, 12);
-        const fileRes = await fetch("/api/agent/repo-file", {
-          method: "POST",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            projectId,
-            path: decisionModulePath,
-            paths: pathsToFetch,
-            ...(decision.baseSha && decision.baseSha !== "HEAD" ? { ref: decision.baseSha } : {}),
-          }),
-        });
-        const fileJson = (await fileRes.json().catch(() => ({}))) as RepoFileApiResponse;
-        if (!fileRes.ok) {
-          throw new Error(
-            fileJson.error ||
-              `Could not restore ${decisionModulePath} at ${decision.baseSha.slice(0, 7)} (HTTP ${fileRes.status})`,
-          );
+        // The repo-file reader caps a request at eight unique paths. Load the
+        // rest of the binding targets at the same revision before showing B.
+        const files: RepoFileApiEntry[] = [];
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+        for (let offset = 0; offset < pathsToFetch.length; offset += 8) {
+          const paths = pathsToFetch.slice(offset, offset + 8);
+          const fileRes = await fetch("/api/agent/repo-file", {
+            method: "POST",
+            signal,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ projectId, paths, ref: decision.baseSha }),
+          });
+          const batch = (await fileRes.json().catch(() => ({}))) as RepoFileApiResponse;
+          if (!fileRes.ok) {
+            throw new Error(
+              batch.error ||
+                `Could not restore ${decisionModulePath} at ${decision.baseSha.slice(0, 7)} (HTTP ${fileRes.status})`,
+            );
+          }
+          if (batch.projectId !== projectId || batch.fullName !== decision.repoKey || batch.ref !== decision.baseSha) {
+            throw new PreparationError("This project no longer matches the saved repository revision.", false);
+          }
+          files.push(...(batch.files ?? []));
         }
-        const parsed = parseRepoFilesResponse(fileJson, decisionModulePath);
+        const parsed = parseRepoFilesResponse({ files }, decisionModulePath);
         if (!parsed.ok) {
           throw new Error(parsed.error);
         }
@@ -365,7 +385,7 @@ function ComponentSession({
       decision.workingCallSiteMatcher ?? decision.currentApprovalManifest?.callSiteMatcher,
     );
     return {
-      open: { ...component, action: "open", decisionId, repoFiles: entries, host: "web" },
+      open: { ...component, action: "open", decisionId, repoFiles: entries, host },
       preview: {
         ...component,
         files: entries,
@@ -505,8 +525,10 @@ function ComponentSession({
           }
           onRetryLoad={loadError?.retryable === false ? undefined : retry}
           onRequestAiControls={handleRequestAiControls}
+          embedded={Boolean(embedConfig)}
           onSaveExperiment={async (payload) => {
-            await saveExperimentMutation({
+            const session = activeSession.current;
+            const saved = await saveExperimentMutation({
               projectId: projectId as Id<"projects">,
               decisionId: decision.decisionId as Id<"componentDecisions">,
               expectedRevision: decision.revision,
@@ -518,9 +540,17 @@ function ComponentSession({
                 ? { alternativeId: "B", alternativeLabel: payload.alternativeLabel }
                 : {}),
               ...(payload.annotation ? { annotation: { text: payload.annotation } } : {}),
-              requestId: `web-${decision.revision}-${Date.now()}`,
-              host: "web",
+              requestId: `${host}-${decision.revision}-${crypto.getRandomValues(new Uint32Array(4)).join("-")}`,
+              host,
             });
+            if (!session || activeSession.current !== session) return;
+            if (
+              !saved || saved.projectId !== projectId || saved.decisionId !== decisionId ||
+              !Number.isSafeInteger(saved.revision) || saved.revision !== decision.revision + 1
+            ) {
+              throw new Error("Could not confirm the saved component revision.");
+            }
+            onExperimentSaved?.({ projectId, decisionId: saved.decisionId, revision: saved.revision });
           }}
           onApproveTarget={async (payload) => {
             setPreparing(true);

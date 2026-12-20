@@ -85,9 +85,9 @@ function blocked(
     { status },
   );
 }
-function pending(phase: PreparationPhase) {
+function pending(phase: PreparationPhase, baseSha: string) {
   return NextResponse.json(
-    { ok: false, code: "COMPONENT_PREPARING", phase, retryAfterMs: 5000 },
+    { ok: false, code: "COMPONENT_PREPARING", baseSha, phase, retryAfterMs: 5000 },
     {
       status: 202,
       headers: { "Cache-Control": "no-store", "Retry-After": "5" },
@@ -197,7 +197,7 @@ export async function prepareComponent(
       ...identity,
       retry: body.retryPreparation === true,
     });
-    if (claim.status === "pending") return pending(claim.phase);
+    if (claim.status === "pending") return pending(claim.phase, input.baseSha);
     if (claim.status === "blocked") return blocked(claim.code, claim.retryable);
     if (claim.status === "ready") {
       const result = unpackPrepared(input, claim);
@@ -256,7 +256,7 @@ export async function prepareComponent(
       });
       return blocked("SANDBOX_UNAVAILABLE", true);
     }
-    return pending("fetching");
+    return pending("fetching", input.baseSha);
   } catch {
     return blocked("SANDBOX_UNAVAILABLE", true);
   }

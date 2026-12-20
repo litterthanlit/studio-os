@@ -78,7 +78,7 @@ export default function RootLayout({
         {/* Prevent flash of wrong theme — runs before React hydrates */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){var t=localStorage.getItem('theme')||'light';document.documentElement.setAttribute('data-theme',t);})();`,
+            __html: `(function(){var t='light';try{t=localStorage.getItem('theme')||t;}catch{}document.documentElement.setAttribute('data-theme',t);})();`,
           }}
         />
       </head>

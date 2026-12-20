@@ -341,8 +341,8 @@ async function testConvexEmbedSessions() {
       userId: alice.userId,
       projectId: alice.projectId,
       hostKind: "vscode",
-      createdAt: nowMs - 180_000,
-      expiresAt: nowMs - 120_000,
+      createdAt: nowMs - 3_780_000,
+      expiresAt: nowMs - 3_720_000,
     });
   }
   const purge1 = await db.run<{ deletedTickets: number; deletedScopes: number }>(
@@ -571,6 +571,61 @@ async function testSessionApiRoute() {
   );
   assert.equal(parsedMcpEmbedUrl.searchParams.get("host"), "mcp-app");
   assert.equal(parsedMcpEmbedUrl.searchParams.get("item"), "ab-pricing");
+
+  // A decision target is validated at ticket mint and again against the
+  // authenticated iframe session. Tampering with the URL must fail closed.
+  const decisionId = db.insertRaw("componentDecisions", {
+    projectId: alice.projectId, ownerId: alice.userId,
+  });
+  const unrelated = db.insertRaw("componentDecisions", {
+    projectId: sluglessProjectId, ownerId: alice.userId,
+  });
+  const foreign = db.insertRaw("componentDecisions", {
+    projectId: alice.projectId, ownerId: bob.userId,
+  });
+  const componentRequest = (id: string) => POST(sessionRequest(
+    { projectId: alice.projectId, hostKind: "mcp-app", decisionId: id },
+    { Authorization: `Bearer ${oauthToken}` },
+  ));
+  const ticketCount = db.rows("embedTickets").length;
+  assert.equal((await componentRequest("bad/id")).status, 400);
+  for (const id of [unrelated, foreign, "componentDecisions:unknown", alice.projectId]) {
+    assert.equal((await componentRequest(id)).status, 403);
+  }
+  assert.equal(db.rows("embedTickets").length, ticketCount);
+  const componentRes = await componentRequest(decisionId);
+  assert.equal(componentRes.status, 200);
+  const component = await componentRes.json();
+  assert.equal(component.decisionId, decisionId);
+  assert.equal(component.projectId, alice.projectId);
+  assert.equal(component.projectSlug, "alice-project");
+  const url = new URL(component.embedUrl);
+  assert.equal(url.searchParams.get("project"), "alice-project");
+  assert.equal(url.searchParams.get("decision"), decisionId);
+  assert.ok(!component.embedUrl.includes(component.ticket));
+
+  const session = await db.run(embedSessions.consumeTicket, {
+    ticketHash: await hashEmbedTicket(component.ticket),
+  });
+  const resolve = (project: string, id = decisionId) =>
+    db.run(embedSessions.resolveCanvas, { project, decisionId: id });
+  db.as(alice.userId);
+  assert.equal(await resolve("alice-project"), null, "an ordinary browser session cannot unlock the iframe");
+  db.as(bob.userId, session.sessionId);
+  assert.equal(await resolve("alice-project"), null);
+  db.as(alice.userId, session.sessionId);
+  for (const project of [alice.projectId, "alice-project"]) {
+    assert.deepEqual(await resolve(project), { projectSlug: "alice-project" });
+    for (const id of [unrelated, foreign, alice.projectId, "bad/id"]) {
+      assert.equal(await resolve(project, id), null);
+    }
+  }
+  assert.equal(await resolve(sluglessProjectId), null);
+  assert.equal(await resolve("bob-project"), null);
+  await db.ctx().db.delete(session.sessionId);
+  assert.equal(await resolve("alice-project"), null, "revoked session cannot unlock an iframe");
+  assert.equal((await db.run(embedSessions.currentScope, {})).expired, true);
+  db.as(null);
 
   // Rate limit 429 response
   forceRateLimited = true;
@@ -820,9 +875,12 @@ async function testProjectScopeEnforcement() {
 
   // Expired embedSessionScopes row rejects with UNAUTHORIZED & 401
   const scopeDoc = db.rows("embedSessionScopes").find((r) => r.sessionId === consumed.sessionId)!;
-  await db.ctx().db.patch(scopeDoc._id, { expiresAt: Date.now() - 1 });
+  await db.ctx().db.patch(scopeDoc._id, { expiresAt: Date.now() - 120_000 });
+  await db.run(embedSessions.purgeExpiredTickets, {});
   db.as(alice.userId, consumed.sessionId);
-  assert.equal(await db.run(embedSessions.currentScope, {}), null);
+  assert.deepEqual(await db.run(embedSessions.currentScope, {}), {
+    projectId: projectA, expired: true,
+  }, "an expired JWT scope cannot be purged while the token may still be accepted");
   assert.match(await db.fails(projects.loadCanvas, { projectId: projectA }), /UNAUTHORIZED/);
   const expiredJwtAuth = await authorizeAgentBearerToken(`${alice.userId}|${consumed.sessionId}`);
   assert.equal(expiredJwtAuth.ok, false);

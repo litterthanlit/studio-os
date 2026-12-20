@@ -15,6 +15,7 @@ import {
   generateEmbedTicket,
   hashEmbedTicket,
   isValidEmbedHostKind,
+  isValidCanvasId,
 } from "@/lib/embed/embed-ticket";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
@@ -70,6 +71,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "projectId is required" }, { status: 400 });
   }
 
+  if (decisionId !== undefined && !isValidCanvasId(decisionId)) {
+    return NextResponse.json({ error: "Invalid decisionId" }, { status: 400 });
+  }
+
   const auth = await authorizeAgentProjectAccess(req, projectId, preAuth);
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status });
@@ -119,6 +124,7 @@ export async function POST(req: NextRequest) {
       serviceSecret,
       userId: userId as Id<"users">,
       projectId: auth.projectId!,
+      ...(decisionId ? { decisionId } : {}),
       ticketHash,
       hostKind,
     });
@@ -127,7 +133,7 @@ export async function POST(req: NextRequest) {
     // Keep the Convex projectId for ticket authorization, and put the canonical slug in
     // the embed URL for all host kinds (IDE + MCP App) so `/embed/canvas` loads the
     // authorized project instead of an empty slug lookup.
-    const embedUrlProject = projectSlug ?? projectId;
+    const embedUrlProject = projectSlug ?? auth.projectId!;
     const embedUrl = buildEmbedCanvasUrl(origin, {
       projectId: embedUrlProject,
       hostKind,
@@ -141,7 +147,7 @@ export async function POST(req: NextRequest) {
       {
         ticket,
         expiresAt,
-        projectId,
+        projectId: auth.projectId!,
         ...(projectSlug ? { projectSlug } : {}),
         ...(decisionId ? { decisionId } : {}),
         embedUrl,
@@ -149,7 +155,7 @@ export async function POST(req: NextRequest) {
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
-    if (isConvexErrorCode(error, "PROJECT_NOT_FOUND", "PROJECT_FORBIDDEN", "USER_NOT_ACTIVE")) {
+    if (isConvexErrorCode(error, "PROJECT_NOT_FOUND", "PROJECT_FORBIDDEN", "USER_NOT_ACTIVE", "DECISION_NOT_FOUND")) {
       return NextResponse.json({ error: "Project not found or access denied" }, { status: 403 });
     }
     const message =

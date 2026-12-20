@@ -543,6 +543,11 @@ export async function doctor(
           : "OAuth metadata ready"
         : oauthCheck.detail,
     });
+    if (oauthCheck.ok) {
+      env.log(
+        "OAuth metadata is available. Sign in inside each host and ask Studio OS to list saved component decisions. Only the host can verify its signed-in tools.",
+      );
+    }
   }
 
   let envTokenGroup: string | null = null;
@@ -599,6 +604,13 @@ export async function doctor(
   if (firstPassingToken) {
     const tools = await listTools(env, targetMcpUrl, firstPassingToken);
     if (tools && tools.length > 0) {
+      const componentTools = ["get_repo_index", "list_component_decisions", "open_component", "save_experiment"];
+      const missing = componentTools.filter((tool) => !tools.includes(tool));
+      env.log(
+        missing.length
+          ? `Component tools missing from this token's tool list — ${missing.join(", ")}. Check the deployment and refresh tool discovery.`
+          : "Component tools discovered. No component was opened or changed.",
+      );
       checks.push({
         name: "Tools",
         ok: true,

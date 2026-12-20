@@ -3,6 +3,7 @@
 import { CanvasProvider } from "@/lib/canvas/canvas-context";
 import { PreferenceLearning } from "@/lib/taste/use-preference-learning";
 import type { CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
+import { ComponentProjectGate } from "./components/ComponentProjectGate";
 import { UnifiedCanvasView } from "./components/UnifiedCanvasView";
 
 export function UnifiedCanvasPage({
@@ -22,7 +23,7 @@ export function UnifiedCanvasPage({
   initialOpenClaude?: boolean;
   embedConfig?: CanvasEmbedConfig;
 }) {
-  return (
+  const canvas = (
     <CanvasProvider key={projectId} projectId={projectId}>
       <PreferenceLearning projectId={projectId} />
       <div className="relative flex h-full w-full min-w-0 flex-col overflow-hidden">
@@ -38,4 +39,15 @@ export function UnifiedCanvasPage({
       </div>
     </CanvasProvider>
   );
+
+  // The ticket-exchange shell gates embeds. For browser links, hold back even
+  // locally cached canvas state until the active account owns this project.
+  if (!embedConfig && initialDecisionId) {
+    return (
+      <ComponentProjectGate projectId={projectId} loginDecisionId={initialDecisionId}>
+        {() => canvas}
+      </ComponentProjectGate>
+    );
+  }
+  return canvas;
 }

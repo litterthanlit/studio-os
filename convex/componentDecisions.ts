@@ -258,6 +258,7 @@ export const openOrResumeDecision = mutation({
     adapterStatus: v.optional(adapterStatusValidator),
     inventoryHash: v.optional(v.string()),
     inventory: v.optional(v.any()),
+    preserveInventory: v.optional(v.boolean()),
     intent: v.optional(v.string()),
     suggested: v.optional(v.any()),
     host: v.optional(v.string()),
@@ -333,9 +334,15 @@ export const openOrResumeDecision = mutation({
       const patch: Record<string, unknown> = { updatedAt: time };
       if (args.host) patch.lastOpenedHost = args.host;
       if (args.intent) patch.lastIntent = args.intent;
-      if (args.suggested !== undefined) patch.lastSuggested = args.suggested;
+      // Reopening by module name in a fresh host must not reset a selected
+      // context, its edits or its approval to the repository defaults.
+      const replaceInventory = !args.preserveInventory && args.inventory && args.inventoryHash &&
+        args.inventoryHash !== existing.inventoryHash;
+      const hash = replaceInventory ? args.inventoryHash : existing.inventoryHash;
+      if (args.suggested?.inventoryHash === hash) patch.lastSuggested = args.suggested;
+      else if (replaceInventory || (args.intent && args.intent !== existing.lastIntent)) patch.lastSuggested = undefined;
       if (args.adapterStatus) patch.adapterStatus = args.adapterStatus;
-      if (args.inventory && args.inventoryHash && args.inventoryHash !== existing.inventoryHash) {
+      if (replaceInventory) {
         const nextInv = args.inventory as BindingInventory;
         patch.inventory = nextInv;
         patch.inventoryHash = args.inventoryHash;
@@ -444,6 +451,41 @@ export const getDecision = query({
       .order("desc")
       .collect();
     return summarizeDecision(row, jobs, verifications);
+  },
+});
+
+// A fresh host knows the project, but may have no prior conversation or decision ID.
+// Keep the read bounded and do not load source inventories, job reports or approvals into chat.
+export const recentDecisions = query({
+  args: {
+    projectId: v.id("projects"),
+    serviceSecret: v.optional(v.string()),
+    actingUserId: v.optional(v.id("users")),
+  },
+  handler: async (ctx, args) => {
+    await authorizeDecisionAccess(ctx, args);
+    const limit = 10;
+    const rows = await ctx.db
+      .query("componentDecisions")
+      .withIndex("by_project_updated", (q) => q.eq("projectId", args.projectId))
+      .order("desc")
+      .take(limit + 1);
+    return {
+      hasMore: rows.length > limit,
+      decisions: rows.slice(0, limit).map((row) => ({
+        decisionId: row._id,
+        repoKey: row.repoKey,
+        baseSha: row.baseSha,
+        modulePath: row.modulePath,
+        exportName: row.exportName,
+        context: (row.inventory as BindingInventory)?.context ?? {},
+        revision: row.revision,
+        workingScope: row.workingScope,
+        activeAlternativeId: row.activeAlternativeId,
+        lastOpenedHost: row.lastOpenedHost,
+        updatedAt: row.updatedAt,
+      })),
+    };
   },
 });
 
@@ -578,7 +620,17 @@ export const saveExperiment = mutation({
     if (!editableDelta.ok) {
       fail(editableDelta.code, editableDelta.error);
     }
-    const validation = validateBindingValues(inventory, editableDelta.changes);
+    // A second host can explicitly reset a saved binding to the source
+    // value. That reset is absent from the source-relative edit delta.
+    const changes = editableDelta.changes;
+    for (const binding of inventory.bindings) {
+      if ((binding.status === "editable" || binding.status === "inherited") &&
+          Object.prototype.hasOwnProperty.call(rawValues, binding.id) && rawValues[binding.id] === binding.effectiveValue &&
+          row.workingValues?.[binding.id] !== binding.effectiveValue) {
+        changes[binding.id] = binding.effectiveValue;
+      }
+    }
+    const validation = validateBindingValues(inventory, changes);
     if (!validation.ok) {
       fail("INVALID_BINDING_VALUES", validation.errors.join("; "));
     }

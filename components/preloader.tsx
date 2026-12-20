@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 
 const SESSION_KEY = "studio-os:preloader-shown";
@@ -50,26 +51,33 @@ function LogoStackAnimation() {
 }
 
 export function Preloader({ children }: { children: React.ReactNode }) {
+  const isEmbed = usePathname()?.startsWith("/embed/");
   const [skip, setSkip] = React.useState(false);
   const [overlay, setOverlay] = React.useState(true);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (sessionStorage.getItem(SESSION_KEY)) {
-      setSkip(true);
-      setOverlay(false);
-      return;
+    if (isEmbed || typeof window === "undefined") return;
+    try {
+      if (!sessionStorage.getItem(SESSION_KEY)) {
+        const t = window.setTimeout(() => {
+          try {
+            sessionStorage.setItem(SESSION_KEY, "1");
+          } catch {
+            // Storage access can change during the animation.
+          }
+          setOverlay(false);
+        }, OVERLAY_MS);
+        return () => window.clearTimeout(t);
+      }
+    } catch {
+      // Browsers can deny storage even before the first read.
     }
-    const t = window.setTimeout(() => {
-      sessionStorage.setItem(SESSION_KEY, "1");
-      setOverlay(false);
-    }, OVERLAY_MS);
-    return () => window.clearTimeout(t);
-  }, []);
+    setSkip(true);
+    setOverlay(false);
+  }, [isEmbed]);
 
-  if (skip) {
-    return <>{children}</>;
-  }
+  // Avoid remounting an iframe after its one-use session handshake.
+  if (isEmbed || skip) return <>{children}</>;
 
   return (
     <>

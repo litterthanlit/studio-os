@@ -1661,3 +1661,221 @@ export const recordIndependentVerification = mutation({
     };
   },
 });
+
+const workspacePrepStateValidator = v.union(
+  v.literal("queued"),
+  v.literal("fetching_source"),
+  v.literal("installing_dependencies"),
+  v.literal("discovering_components"),
+  v.literal("ready"),
+  v.literal("failed"),
+);
+
+const workspacePrepStepValidator = v.object({
+  id: v.string(),
+  label: v.string(),
+  status: v.union(
+    v.literal("pending"),
+    v.literal("running"),
+    v.literal("done"),
+    v.literal("failed"),
+  ),
+  detail: v.optional(v.string()),
+  startedAt: v.optional(v.number()),
+  completedAt: v.optional(v.number()),
+});
+
+/**
+ * Returns the durable zero-setup repository workspace preparation record for a project
+ * (optionally filtered to a specific repoKey + baseSha + packageRoot).
+ */
+export const getWorkspacePreparation = query({
+  args: {
+    projectId: v.id("projects"),
+    repoKey: v.optional(v.string()),
+    baseSha: v.optional(v.string()),
+    packageRoot: v.optional(v.string()),
+    serviceSecret: v.optional(v.string()),
+    actingUserId: v.optional(v.id("users")),
+  },
+  handler: async (ctx, args) => {
+    await authorizeDecisionAccess(ctx, args);
+    const normPkg = args.packageRoot !== undefined ? normalizePath(args.packageRoot) : undefined;
+    if (args.repoKey && args.baseSha && normPkg !== undefined) {
+      const exact = await ctx.db
+        .query("repoWorkspacePreparations")
+        .withIndex("by_project_revision", (q) =>
+          q
+            .eq("projectId", args.projectId)
+            .eq("repoKey", args.repoKey!)
+            .eq("baseSha", args.baseSha!)
+            .eq("packageRoot", normPkg),
+        )
+        .first();
+      if (exact) return exact;
+    }
+    const all = await ctx.db
+      .query("repoWorkspacePreparations")
+      .withIndex("by_project", (q) => q.eq("projectId", args.projectId))
+      .collect();
+    const filtered = all.filter((row) => {
+      if (args.repoKey && row.repoKey !== args.repoKey) return false;
+      if (args.baseSha && row.baseSha !== args.baseSha) return false;
+      if (normPkg !== undefined && row.packageRoot !== normPkg) return false;
+      return true;
+    });
+    filtered.sort((a, b) => b.updatedAt - a.updatedAt);
+    return filtered[0] ?? null;
+  },
+});
+
+/**
+ * Creates or resumes a durable zero-setup workspace preparation job for `(projectId, repoKey, baseSha, packageRoot)`.
+ * Idempotent when already `ready` unless `forceRetry: true`; increments `attemptCount` on retries.
+ */
+export const upsertWorkspacePreparation = mutation({
+  args: {
+    projectId: v.id("projects"),
+    repoKey: v.string(),
+    baseSha: v.string(),
+    packageRoot: v.string(),
+    forceRetry: v.optional(v.boolean()),
+    serviceSecret: v.optional(v.string()),
+    actingUserId: v.optional(v.id("users")),
+  },
+  handler: async (ctx, args) => {
+    const { ownerId } = await authorizeDecisionAccess(ctx, args);
+    const repoKey = args.repoKey.trim();
+    const baseSha = args.baseSha.trim().toLowerCase();
+    const packageRoot = normalizePath(args.packageRoot);
+    if (!repoKey || !/^[0-9a-f]{40}$/.test(baseSha)) {
+      fail("INVALID_REPO_SPEC", "Valid repoKey and 40-character baseSha are required.");
+    }
+
+    const existing = await ctx.db
+      .query("repoWorkspacePreparations")
+      .withIndex("by_project_revision", (q) =>
+        q
+          .eq("projectId", args.projectId)
+          .eq("repoKey", repoKey)
+          .eq("baseSha", baseSha)
+          .eq("packageRoot", packageRoot),
+      )
+      .first();
+
+    const time = now();
+    const initialSteps = [
+      { id: "fetching_source", label: "Fetch pinned repository revision", status: "pending" as const },
+      { id: "installing_dependencies", label: "Install isolated dependencies (--ignore-scripts)", status: "pending" as const },
+      { id: "discovering_components", label: "Discover components, styles & providers", status: "pending" as const },
+    ];
+
+    if (existing) {
+      if (existing.state === "ready" && !args.forceRetry) {
+        return existing;
+      }
+      if (
+        (existing.state === "queued" ||
+          existing.state === "fetching_source" ||
+          existing.state === "installing_dependencies" ||
+          existing.state === "discovering_components") &&
+        !args.forceRetry &&
+        time - existing.updatedAt < 5 * 60 * 1000
+      ) {
+        return existing;
+      }
+      await ctx.db.patch(existing._id, {
+        state: "queued",
+        progressPct: 0,
+        stepMessage: "Queued workspace preparation…",
+        steps: initialSteps,
+        attemptCount: existing.attemptCount + 1,
+        lastErrorCode: undefined,
+        lastErrorMessage: undefined,
+        retryable: undefined,
+        completedAt: undefined,
+        updatedAt: time,
+      });
+      return (await ctx.db.get(existing._id))!;
+    }
+
+    const id = await ctx.db.insert("repoWorkspacePreparations", {
+      projectId: args.projectId,
+      ownerId,
+      repoKey,
+      baseSha,
+      packageRoot,
+      state: "queued",
+      progressPct: 0,
+      stepMessage: "Queued workspace preparation…",
+      steps: initialSteps,
+      attemptCount: 1,
+      startedAt: time,
+      updatedAt: time,
+    });
+    return (await ctx.db.get(id))!;
+  },
+});
+
+/**
+ * Server-side mutation (`serviceSecret` required) updating step-by-step progress, discovered
+ * metadata, or actionable error state for a durable workspace preparation job.
+ */
+export const updateWorkspacePreparationProgress = mutation({
+  args: {
+    serviceSecret: v.string(),
+    actingUserId: v.optional(v.id("users")),
+    projectId: v.id("projects"),
+    preparationId: v.id("repoWorkspacePreparations"),
+    state: workspacePrepStateValidator,
+    progressPct: v.number(),
+    stepMessage: v.string(),
+    steps: v.array(workspacePrepStepValidator),
+    depsFingerprint: v.optional(v.string()),
+    stack: v.optional(v.string()),
+    componentCount: v.optional(v.number()),
+    stylePaths: v.optional(v.array(v.string())),
+    discoveredProviders: v.optional(v.array(v.string())),
+    lastErrorCode: v.optional(v.string()),
+    lastErrorMessage: v.optional(v.string()),
+    retryable: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    let resolvedActingUserId = args.actingUserId;
+    if (resolvedActingUserId === undefined) {
+      const identity = await ctx.auth.getUserIdentity();
+      if (identity) {
+        const user = await requireUnscopedUser(ctx);
+        resolvedActingUserId = user._id;
+      }
+    }
+    assertServiceSecret(args.serviceSecret, { userlessAgent: resolvedActingUserId === undefined });
+    if (await getSessionProjectScope(ctx)) fail("FORBIDDEN");
+
+    const row = await ctx.db.get(args.preparationId);
+    if (!row || row.projectId !== args.projectId) fail("PREPARATION_NOT_FOUND");
+    if (resolvedActingUserId !== undefined && row.ownerId !== resolvedActingUserId) {
+      fail("PROJECT_FORBIDDEN");
+    }
+
+    const time = now();
+    await ctx.db.patch(row._id, {
+      state: args.state,
+      progressPct: Math.max(0, Math.min(100, Math.round(args.progressPct))),
+      stepMessage: args.stepMessage,
+      steps: args.steps,
+      ...(args.depsFingerprint !== undefined ? { depsFingerprint: args.depsFingerprint } : {}),
+      ...(args.stack !== undefined ? { stack: args.stack } : {}),
+      ...(args.componentCount !== undefined ? { componentCount: args.componentCount } : {}),
+      ...(args.stylePaths !== undefined ? { stylePaths: args.stylePaths } : {}),
+      ...(args.discoveredProviders !== undefined ? { discoveredProviders: args.discoveredProviders } : {}),
+      ...(args.lastErrorCode !== undefined ? { lastErrorCode: args.lastErrorCode } : {}),
+      ...(args.lastErrorMessage !== undefined ? { lastErrorMessage: args.lastErrorMessage } : {}),
+      ...(args.retryable !== undefined ? { retryable: args.retryable } : {}),
+      ...(args.state === "ready" || args.state === "failed" ? { completedAt: time } : {}),
+      updatedAt: time,
+    });
+    return (await ctx.db.get(row._id))!;
+  },
+});
+

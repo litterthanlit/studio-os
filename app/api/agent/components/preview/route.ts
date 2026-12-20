@@ -6,6 +6,7 @@ import {
   authorizeAgentRequest,
 } from "@/lib/agent/agent-api-auth";
 import { agentLoadRepoSnapshot } from "@/lib/agent/convex-agent-client";
+import { resolveReadOnlyRepoTokenForProject } from "@/lib/agent/agent-repo-context";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { buildLiveComponentPreviewDocument } from "@/lib/components/live-component-preview";
@@ -102,6 +103,13 @@ export async function POST(req: NextRequest) {
     const packageRoot = linkedRepo?.rootPath ?? body.packageRoot ?? "";
 
     if (repoKey && baseSha) {
+      let githubToken: string | null = null;
+      if (linkedRepo?.installationId) {
+        githubToken = await resolveReadOnlyRepoTokenForProject({
+          ownerId: auth.actingUserId,
+          installationId: linkedRepo.installationId,
+        }).catch(() => null);
+      }
       const ws = await resolveAuthorizedComponentWorkspace({
         repoKey,
         baseSha,
@@ -109,6 +117,7 @@ export async function POST(req: NextRequest) {
         modulePath: body.modulePath,
         exportName: body.exportName,
         fallbackFiles: callerFiles,
+        githubToken,
       });
       resolvedRepoDir = ws.immutableCheckoutDir;
       missingSnapshot = !resolvedRepoDir;

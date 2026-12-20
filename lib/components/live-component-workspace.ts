@@ -8,6 +8,16 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } fro
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { RepoFileEntry } from "./live-component-types";
+import {
+  buildSanitizedDependencyManifest,
+  collectImportedPackages,
+  discoverWorkspaceProviders,
+  findCachedProvisionedSource,
+  listCachedProvisionedDeps,
+  provisionAuthorizedRepoRevision,
+  provisionIsolatedDependencies,
+  resolveWorkspaceCacheRoot,
+} from "./repo-workspace-provisioner";
 
 export type AuthorizedComponentWorkspace = {
   repoKey: string;
@@ -19,12 +29,15 @@ export type AuthorizedComponentWorkspace = {
   sourceGitRepoDir?: string;
   nodeModulesDirs: string[];
   stylePaths: string[];
+  discoveredProviders?: string[];
+  depsFingerprint?: string;
+  provisionedFromCache?: boolean;
   files: RepoFileEntry[];
 };
 
 function normalizeRel(p: string): string {
   const clean = p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "").trim();
-  if (clean.includes("..")) {
+  if (clean.split("/").some((seg) => seg === "..")) {
     throw new Error(`Unsafe repository path: ${p}`);
   }
   return clean;
@@ -189,19 +202,29 @@ function readPackageDependencies(pkgJsonText: string | null): string[] {
 function rankNodeModulesDirs(
   candidates: readonly string[],
   requiredDeps: readonly string[],
+  extraDeps: readonly string[] = [],
 ): string[] {
   if (candidates.length === 0) return [];
-  const scored = candidates.map((dir) => {
-    let hits = 0;
-    for (const dep of requiredDeps) {
+  const requiredSet = new Set(requiredDeps);
+  const extraOnly = extraDeps.filter((d) => !requiredSet.has(d));
+  const scored = candidates.map((dir, index) => {
+    let requiredHits = 0;
+    for (const dep of requiredSet) {
       if (existsSync(/*turbopackIgnore: true*/ path.join(dir, dep))) {
-        hits += 1;
+        requiredHits += 1;
       }
     }
-    return { dir, hits };
+    let extraHits = 0;
+    for (const dep of extraOnly) {
+      if (existsSync(/*turbopackIgnore: true*/ path.join(dir, dep))) {
+        extraHits += 1;
+      }
+    }
+    const score = requiredHits * 1000 + extraHits;
+    return { dir, score, requiredHits, index };
   });
-  scored.sort((a, b) => b.hits - a.hits);
-  const matched = scored.filter((s) => s.hits > 0).map((s) => s.dir);
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  const matched = scored.filter((s) => s.score > 0).map((s) => s.dir);
   return matched.length > 0 ? matched : candidates.slice(0, 2);
 }
 
@@ -350,9 +373,20 @@ function discoverStyleEntryPoints(
   return chosen;
 }
 
+function nodeModulesSatisfiesPackages(nmDir: string, requiredPkgs: Iterable<string>): boolean {
+  for (const pkg of requiredPkgs) {
+    if (!existsSync(/*turbopackIgnore: true*/ path.join(nmDir, pkg, "package.json"))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Resolves the authorized, immutable component workspace on the server for a given project's
  * linked repository, pinned commit SHA, package root, and target module/export.
+ * Automatically provisions the pinned Git revision and isolated `--ignore-scripts` dependencies
+ * from empty caches when no local checkout or compatible dependency cache exists.
  */
 export async function resolveAuthorizedComponentWorkspace(input: {
   repoKey: string;
@@ -361,12 +395,47 @@ export async function resolveAuthorizedComponentWorkspace(input: {
   modulePath: string;
   exportName: string;
   fallbackFiles?: readonly RepoFileEntry[];
+  githubToken?: string | null;
+  autoProvision?: boolean;
+  cacheRoot?: string;
 }): Promise<AuthorizedComponentWorkspace> {
   const normModule = normalizeRel(input.modulePath);
-  const sourceGitDir = findGitRepoContainingCommit(input.baseSha);
+  const allowAutoProvision =
+    input.autoProvision !== false && process.env.STUDIO_OS_DISABLE_AUTO_PROVISION !== "true";
+
+  let sourceGitDir = findGitRepoContainingCommit(input.baseSha);
+  let immutableDir: string | undefined;
+  let provisionedFromCache = true;
+
+  if (!sourceGitDir) {
+    const cached = findCachedProvisionedSource(input.repoKey, input.baseSha, input.cacheRoot);
+    if (cached) {
+      sourceGitDir = cached.sourceGitRepoDir;
+      immutableDir = cached.immutableCheckoutDir;
+    } else if (
+      allowAutoProvision &&
+      /^[0-9a-f]{40}$/i.test(input.baseSha) &&
+      /^[^/\s]+\/[^/\s]+$/.test(input.repoKey)
+    ) {
+      try {
+        const provisioned = await provisionAuthorizedRepoRevision({
+          repoKey: input.repoKey,
+          baseSha: input.baseSha,
+          packageRoot: input.packageRoot ?? undefined,
+          githubToken: input.githubToken,
+          cacheRoot: input.cacheRoot,
+        });
+        sourceGitDir = provisioned.sourceGitRepoDir;
+        immutableDir = provisioned.immutableCheckoutDir;
+        provisionedFromCache = provisioned.fromCache;
+      } catch {
+        // Fall through to caller fallback files when auto-provisioning fails (surface explicitly via prepare_workspace).
+      }
+    }
+  }
 
   if (sourceGitDir) {
-    const immutableDir = ensureImmutableArchiveCheckout(sourceGitDir, input.baseSha);
+    immutableDir = immutableDir ?? ensureImmutableArchiveCheckout(sourceGitDir, input.baseSha);
     const trackedPaths = execFileSync("git", ["ls-tree", "-r", "--name-only", input.baseSha], {
       cwd: sourceGitDir,
       encoding: "utf8",
@@ -381,7 +450,7 @@ export async function resolveAuthorizedComponentWorkspace(input: {
 
     const readTracked = (relPath: string): string | null => {
       if (!trackedSet.has(relPath)) return null;
-      const abs = path.join(/*turbopackIgnore: true*/ immutableDir, relPath);
+      const abs = path.join(/*turbopackIgnore: true*/ immutableDir!, relPath);
       try {
         if (!existsSync(/*turbopackIgnore: true*/ abs) || !statSync(/*turbopackIgnore: true*/ abs).isFile()) {
           return null;
@@ -421,30 +490,46 @@ export async function resolveAuthorizedComponentWorkspace(input: {
       : [];
 
     // 2. Target module + transitive local/alias imports (BFS capped at 48 files)
-    const queue: string[] = [normModule];
-    const visited = new Set<string>();
-    while (queue.length > 0 && visited.size < 48) {
-      const current = queue.shift()!;
-      if (visited.has(current)) continue;
-      visited.add(current);
-      addFile(current);
-      const src = collected.get(current);
-      if (!src) continue;
-      const importRe = /(?:import|export)\s+(?:type\s+)?[\s\S]*?\s+from\s+["']([^"']+)["']/g;
-      let im: RegExpExecArray | null;
-      while ((im = importRe.exec(src)) !== null) {
-        const spec = im[1]!;
-        if (spec.endsWith(".css")) continue;
-        const resolved = resolveSpecInTrackedTree(spec, current, aliases, trackedSet);
-        if (resolved && !visited.has(resolved)) {
-          queue.push(resolved);
+    const traceLocalImports = (seeds: string[], limit: number) => {
+      const queue: string[] = [...seeds];
+      const visited = new Set<string>();
+      while (queue.length > 0 && visited.size < limit) {
+        const current = queue.shift()!;
+        if (visited.has(current)) continue;
+        visited.add(current);
+        addFile(current);
+        const src = collected.get(current);
+        if (!src) continue;
+        const importRe = /(?:import|export)\s+(?:type\s+)?[\s\S]*?\s+from\s+["']([^"']+)["']|import\s+["']([^"']+)["']/g;
+        let im: RegExpExecArray | null;
+        while ((im = importRe.exec(src)) !== null) {
+          const spec = im[1] ?? im[2] ?? "";
+          if (!spec) continue;
+          if (spec.endsWith(".css")) {
+            const cssRel = resolveSpecInTrackedTree(spec, current, aliases, trackedSet);
+            if (cssRel) addFile(cssRel);
+            continue;
+          }
+          const resolved = resolveSpecInTrackedTree(spec, current, aliases, trackedSet);
+          if (resolved && !visited.has(resolved)) {
+            queue.push(resolved);
+          }
         }
       }
-    }
+    };
+
+    traceLocalImports([normModule], 48);
 
     // 3. Style entry points & tokens CSS
     const stylePaths = discoverStyleEntryPoints(trackedPaths, packageRoot);
     for (const cssPath of stylePaths) addFile(cssPath);
+
+    // Snapshot core component + transitive local imports + CSS entry points BEFORE adding
+    // sibling usage examples so dependency satisfaction checks only what the component itself needs.
+    const coreComponentFiles: RepoFileEntry[] = [...collected.entries()].map(([p, content]) => ({
+      path: p,
+      content,
+    }));
 
     // 4. Context-specific component implementation variants (same basename in packageRoot)
     const compBaseName = path.posix.basename(normModule).toLowerCase();
@@ -507,9 +592,12 @@ export async function resolveAuthorizedComponentWorkspace(input: {
       if (depthDiff !== 0) return depthDiff;
       return a.localeCompare(b);
     });
-    for (const usagePath of grepPaths.slice(0, 10)) {
+    const topUsagePaths = grepPaths.slice(0, 10);
+    for (const usagePath of topUsagePaths) {
       addFile(usagePath);
     }
+    // Trace transitive imports of the top 3 tracked example files (captures providers & example styles)
+    traceLocalImports(topUsagePaths.slice(0, 3), 24);
 
     // Also include any fallback files provided by caller that aren't already collected
     for (const f of input.fallbackFiles ?? []) {
@@ -517,11 +605,84 @@ export async function resolveAuthorizedComponentWorkspace(input: {
       if (!collected.has(rel)) collected.set(rel, f.content);
     }
 
-    const requiredDeps = readPackageDependencies(pkgJsonText);
-    const nodeModulesDirs = rankNodeModulesDirs(
-      getServerNodeModulesCandidates(sourceGitDir, packageRoot),
-      requiredDeps,
+    const filesList = [...collected.entries()].map(([p, content]) => ({ path: p, content }));
+    const discoveredProviders = discoverWorkspaceProviders(filesList);
+
+    // Include core component files + primary tracked example (e.g. badge-demo.tsx / registry.tsx)
+    // so packages imported by the tracked example (icons, animation helpers, etc.) are always resolved.
+    const primaryExampleFiles: RepoFileEntry[] = [...coreComponentFiles];
+    const primarySeen = new Set(primaryExampleFiles.map((f) => f.path));
+    for (const usagePath of topUsagePaths.slice(0, 1)) {
+      const content = collected.get(usagePath);
+      if (content !== undefined && !primarySeen.has(usagePath)) {
+        primaryExampleFiles.push({ path: usagePath, content });
+        primarySeen.add(usagePath);
+      }
+    }
+
+    const declaredDeps = readPackageDependencies(pkgJsonText);
+    const jsTsExampleFiles = primaryExampleFiles.filter((f) => !f.path.endsWith(".css"));
+    const importedJsPackages = collectImportedPackages(jsTsExampleFiles);
+    const requiredForComponent = new Set<string>(
+      [...importedJsPackages].filter((pkg) => declaredDeps.includes(pkg)),
     );
+    for (const essential of ["react", "react-dom"]) {
+      if (declaredDeps.includes(essential)) requiredForComponent.add(essential);
+    }
+
+    const exactManifest = buildSanitizedDependencyManifest({
+      immutableCheckoutDir: immutableDir,
+      packageRoot,
+      files: primaryExampleFiles,
+    });
+    const cacheRoot = input.cacheRoot ? path.resolve(input.cacheRoot) : resolveWorkspaceCacheRoot();
+    const exactCachedDir = path.join(cacheRoot, "deps", exactManifest.depsFingerprint, "node_modules");
+    const exactCachedReady = path.join(cacheRoot, "deps", exactManifest.depsFingerprint, ".studio-os-deps-ready");
+    const exactCachedCandidates =
+      existsSync(/*turbopackIgnore: true*/ exactCachedReady) &&
+      existsSync(/*turbopackIgnore: true*/ exactCachedDir)
+        ? [exactCachedDir]
+        : [];
+
+    const serverCandidates = getServerNodeModulesCandidates(sourceGitDir, packageRoot);
+    const candidateNmDirs = [
+      ...new Set([
+        ...serverCandidates,
+        ...exactCachedCandidates,
+        ...listCachedProvisionedDeps(input.cacheRoot),
+      ]),
+    ];
+    // Rank strictly by required JS/TS component/example packages first, preserving source priority
+    // (explicit server-configured node_modules -> exact-fingerprint cache -> other caches) on ties.
+    let nodeModulesDirs = rankNodeModulesDirs(candidateNmDirs, [...requiredForComponent]);
+    let depsFingerprint: string | undefined =
+      exactCachedCandidates.length > 0 && nodeModulesDirs[0] === exactCachedDir
+        ? exactManifest.depsFingerprint
+        : undefined;
+
+    const topSatisfies =
+      nodeModulesDirs.length > 0 &&
+      requiredForComponent.size > 0 &&
+      nodeModulesSatisfiesPackages(nodeModulesDirs[0]!, requiredForComponent);
+
+    if (!topSatisfies && allowAutoProvision && declaredDeps.length > 0) {
+      try {
+        const provisionedDeps = await provisionIsolatedDependencies({
+          immutableCheckoutDir: immutableDir,
+          packageRoot,
+          files: primaryExampleFiles,
+          cacheRoot: input.cacheRoot,
+        });
+        depsFingerprint = provisionedDeps.depsFingerprint;
+        provisionedFromCache = provisionedFromCache && provisionedDeps.fromCache;
+        nodeModulesDirs = [
+          provisionedDeps.nodeModulesDir,
+          ...nodeModulesDirs.filter((d) => d !== provisionedDeps.nodeModulesDir),
+        ];
+      } catch {
+        // Leave existing candidates intact; explicit prepare_workspace reports actionable errors.
+      }
+    }
 
     return {
       repoKey: input.repoKey,
@@ -531,7 +692,10 @@ export async function resolveAuthorizedComponentWorkspace(input: {
       sourceGitRepoDir: sourceGitDir,
       nodeModulesDirs,
       stylePaths,
-      files: [...collected.entries()].map(([p, content]) => ({ path: p, content })),
+      discoveredProviders,
+      ...(depsFingerprint ? { depsFingerprint } : {}),
+      provisionedFromCache,
+      files: filesList,
     };
   }
 
@@ -547,6 +711,276 @@ export async function resolveAuthorizedComponentWorkspace(input: {
     packageRoot: input.packageRoot ? normalizeRel(input.packageRoot) : "",
     nodeModulesDirs: [],
     stylePaths,
+    discoveredProviders: discoverWorkspaceProviders(files),
     files,
   };
+}
+
+export type ProvisionedWorkspaceSummary = {
+  repoKey: string;
+  baseSha: string;
+  packageRoot: string;
+  sourceGitRepoDir: string;
+  immutableCheckoutDir: string;
+  nodeModulesDir: string;
+  depsFingerprint: string;
+  stack: string;
+  componentCount: number;
+  stylePaths: string[];
+  discoveredProviders: string[];
+  installedPackages: string[];
+  skippedSpecifiers: Array<{ name: string; spec: string; reason: string }>;
+  fromCache: boolean;
+};
+
+/**
+ * Full zero-setup workspace provisioning orchestrator:
+ *  1. `fetching_source` — fetches exact authorized `baseSha` and extracts credential-free immutable tree.
+ *  2. `installing_dependencies` — traces component/example/style imports and installs sanitized
+ *     registry packages strictly with `--ignore-scripts`.
+ *  3. `discovering_components` — discovers components, styles, and React providers.
+ *
+ * Emits structured `WorkspaceProvisionProgress` updates at each transition so callers can persist
+ * resumable preparation jobs in Convex for both web UI and cloud MCP agents.
+ */
+export async function provisionZeroSetupWorkspace(input: {
+  repoKey: string;
+  baseSha: string;
+  packageRoot?: string | null;
+  modulePath?: string;
+  exportName?: string;
+  githubToken?: string | null;
+  cacheRoot?: string;
+  onProgress?: (
+    progress: import("./repo-workspace-provisioner").WorkspaceProvisionProgress,
+  ) => void | Promise<void>;
+}): Promise<ProvisionedWorkspaceSummary> {
+  const {
+    buildInitialPreparationSteps,
+    WorkspaceProvisionError,
+  } = await import("./repo-workspace-provisioner");
+  const { discoverComponentCatalog } = await import("./live-component-adapter");
+
+  const steps = buildInitialPreparationSteps();
+  const markStep = (
+    id: (typeof steps)[number]["id"],
+    status: "pending" | "running" | "done" | "failed",
+    detail?: string,
+  ) => {
+    const now = Date.now();
+    for (const step of steps) {
+      if (step.id === id) {
+        step.status = status;
+        if (detail !== undefined) step.detail = detail;
+        if (status === "running" && !step.startedAt) step.startedAt = now;
+        if (status === "done" || status === "failed") step.completedAt = now;
+      }
+    }
+  };
+
+  try {
+    // Stage 1: Fetch authorized pinned Git revision + extract credential-free immutable tree
+    markStep("fetching_source", "running", `Fetching ${input.repoKey}@${input.baseSha.slice(0, 7)}…`);
+    await input.onProgress?.({
+      state: "fetching_source",
+      progressPct: 15,
+      stepMessage: `Fetching pinned revision ${input.baseSha.slice(0, 7)} from ${input.repoKey}…`,
+      steps: steps.map((s) => ({ ...s })),
+    });
+
+    const source = await provisionAuthorizedRepoRevision({
+      repoKey: input.repoKey,
+      baseSha: input.baseSha,
+      packageRoot: input.packageRoot ?? undefined,
+      githubToken: input.githubToken,
+      cacheRoot: input.cacheRoot,
+    });
+
+    markStep(
+      "fetching_source",
+      "done",
+      source.fromCache ? "Loaded pinned revision from immutable cache" : "Fetched and verified pinned revision",
+    );
+
+    const trackedPaths = execFileSync("git", ["ls-tree", "-r", "--name-only", input.baseSha], {
+      cwd: source.sourceGitRepoDir,
+      encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024,
+    })
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const trackedSet = new Set(trackedPaths);
+
+    const effectiveModule = input.modulePath ? normalizeRel(input.modulePath) : "";
+    let packageRoot = input.packageRoot ? normalizeRel(input.packageRoot) : "";
+    if (!packageRoot && effectiveModule) {
+      packageRoot = inferPackageRoot(null, effectiveModule, trackedSet);
+    } else if (!packageRoot) {
+      // Auto-detect package root containing react if root package.json doesn't declare react
+      const pkgPaths = trackedPaths
+        .filter((p) => p === "package.json" || p.endsWith("/package.json"))
+        .filter((p) => !/(?:^|\/)(?:node_modules|fixtures|__fixtures__|test|tests)\//i.test(p))
+        .sort((a, b) => a.split("/").length - b.split("/").length);
+      for (const pkgPath of pkgPaths) {
+        const abs = path.join(/*turbopackIgnore: true*/ source.immutableCheckoutDir, pkgPath);
+        try {
+          const text = readFileSync(/*turbopackIgnore: true*/ abs, "utf8");
+          if (/"react"\s*:/.test(text)) {
+            packageRoot = pkgPath === "package.json" ? "" : pkgPath.slice(0, -"/package.json".length);
+            break;
+          }
+        } catch {
+          // ignore unreadable
+        }
+      }
+    }
+
+    const pkgPrefix = packageRoot ? `${packageRoot}/` : "";
+    const stylePaths = discoverStyleEntryPoints(trackedPaths, packageRoot);
+
+    // Collect relevant files (component + transitive imports if specified, or top React source files + styles)
+    let filesForDiscovery: RepoFileEntry[];
+    if (effectiveModule && input.exportName) {
+      const ws = await resolveAuthorizedComponentWorkspace({
+        repoKey: input.repoKey,
+        baseSha: input.baseSha,
+        packageRoot,
+        modulePath: effectiveModule,
+        exportName: input.exportName,
+        autoProvision: false,
+        cacheRoot: input.cacheRoot,
+      });
+      filesForDiscovery = ws.files;
+    } else {
+      const collected: RepoFileEntry[] = [];
+      const addPath = (rel: string) => {
+        const abs = path.join(/*turbopackIgnore: true*/ source.immutableCheckoutDir, rel);
+        try {
+          if (existsSync(/*turbopackIgnore: true*/ abs) && statSync(/*turbopackIgnore: true*/ abs).isFile()) {
+            const st = statSync(/*turbopackIgnore: true*/ abs);
+            if (st.size <= 512 * 1024) {
+              collected.push({ path: rel, content: readFileSync(/*turbopackIgnore: true*/ abs, "utf8") });
+            }
+          }
+        } catch {
+          // skip unreadable
+        }
+      };
+      for (const cfg of [
+        ...(pkgPrefix ? [`${pkgPrefix}package.json`, `${pkgPrefix}tsconfig.json`] : []),
+        "package.json",
+        "tsconfig.json",
+        ...stylePaths,
+      ]) {
+        if (trackedSet.has(cfg)) addPath(cfg);
+      }
+      const sourceFiles = trackedPaths
+        .filter((p) => (!pkgPrefix || p.startsWith(pkgPrefix)) && /\.(?:tsx|jsx)$/.test(p))
+        .filter((p) => !/\.test\.|\.spec\.|(?:^|\/)(?:node_modules|dist|build|\.next|__tests__|scripts)\//i.test(p))
+        .slice(0, 60);
+      for (const sf of sourceFiles) addPath(sf);
+      filesForDiscovery = collected;
+    }
+
+    // Stage 2: Isolated dependency installation (--ignore-scripts, sanitized registry specs)
+    markStep("installing_dependencies", "running", "Installing isolated dependencies with --ignore-scripts…");
+    await input.onProgress?.({
+      state: "installing_dependencies",
+      progressPct: 45,
+      stepMessage: "Installing isolated component dependencies (--ignore-scripts)…",
+      steps: steps.map((s) => ({ ...s })),
+      stylePaths,
+    });
+
+    const deps = await provisionIsolatedDependencies({
+      immutableCheckoutDir: source.immutableCheckoutDir,
+      packageRoot,
+      files: filesForDiscovery,
+      cacheRoot: input.cacheRoot,
+    });
+
+    markStep(
+      "installing_dependencies",
+      "done",
+      deps.fromCache
+        ? `Reused cached isolated dependencies (${deps.installedPackages.length} packages)`
+        : `Installed ${deps.installedPackages.length} isolated packages (--ignore-scripts)`,
+    );
+
+    // Stage 3: Component, style, and provider discovery
+    markStep("discovering_components", "running", "Discovering components, styles, and React providers…");
+    await input.onProgress?.({
+      state: "discovering_components",
+      progressPct: 80,
+      stepMessage: "Discovering components, styles, and providers…",
+      steps: steps.map((s) => ({ ...s })),
+      depsFingerprint: deps.depsFingerprint,
+      stylePaths,
+    });
+
+    const catalog = discoverComponentCatalog({
+      repoKey: input.repoKey,
+      commitSha: input.baseSha,
+      packageRoot,
+      files: filesForDiscovery,
+    });
+    const discoveredProviders = discoverWorkspaceProviders(filesForDiscovery);
+
+    markStep(
+      "discovering_components",
+      "done",
+      `Discovered ${catalog.components.length} components, ${stylePaths.length} styles, ${discoveredProviders.length} providers (${catalog.stack})`,
+    );
+
+    await input.onProgress?.({
+      state: "ready",
+      progressPct: 100,
+      stepMessage: `Workspace ready (${catalog.stack}, ${catalog.components.length} components)`,
+      steps: steps.map((s) => ({ ...s })),
+      depsFingerprint: deps.depsFingerprint,
+      stack: catalog.stack,
+      componentCount: catalog.components.length,
+      stylePaths,
+      discoveredProviders,
+    });
+
+    return {
+      repoKey: input.repoKey,
+      baseSha: input.baseSha,
+      packageRoot,
+      sourceGitRepoDir: source.sourceGitRepoDir,
+      immutableCheckoutDir: source.immutableCheckoutDir,
+      nodeModulesDir: deps.nodeModulesDir,
+      depsFingerprint: deps.depsFingerprint,
+      stack: catalog.stack,
+      componentCount: catalog.components.length,
+      stylePaths,
+      discoveredProviders,
+      installedPackages: deps.installedPackages,
+      skippedSpecifiers: deps.skippedSpecifiers,
+      fromCache: source.fromCache && deps.fromCache,
+    };
+  } catch (err) {
+    const provErr =
+      err instanceof WorkspaceProvisionError
+        ? err
+        : new WorkspaceProvisionError(
+            "SOURCE_FETCH_FAILED",
+            err instanceof Error ? err.message : "Workspace preparation failed.",
+            true,
+          );
+    const activeStep = steps.find((s) => s.status === "running")?.id ?? "fetching_source";
+    markStep(activeStep, "failed", provErr.message);
+    await input.onProgress?.({
+      state: "failed",
+      progressPct: activeStep === "fetching_source" ? 15 : activeStep === "installing_dependencies" ? 45 : 80,
+      stepMessage: provErr.message,
+      steps: steps.map((s) => ({ ...s })),
+      lastErrorCode: provErr.code,
+      lastErrorMessage: provErr.message,
+      retryable: provErr.retryable,
+    });
+    throw provErr;
+  }
 }

@@ -1019,4 +1019,54 @@ export default defineSchema({
   })
     .index("by_project", ["projectId"])
     .index("by_decision", ["decisionId", "createdAt"]),
+
+  // Persistent, resumable zero-setup repository workspace preparation jobs
+  // tracking source fetch, isolated --ignore-scripts dependency install, and discovery.
+  repoWorkspacePreparations: defineTable({
+    projectId: v.id("projects"),
+    ownerId: v.id("users"),
+    repoKey: v.string(),
+    baseSha: v.string(),
+    packageRoot: v.string(),
+    state: v.union(
+      v.literal("queued"),
+      v.literal("fetching_source"),
+      v.literal("installing_dependencies"),
+      v.literal("discovering_components"),
+      v.literal("ready"),
+      v.literal("failed"),
+    ),
+    progressPct: v.number(),
+    stepMessage: v.string(),
+    steps: v.array(
+      v.object({
+        id: v.string(),
+        label: v.string(),
+        status: v.union(
+          v.literal("pending"),
+          v.literal("running"),
+          v.literal("done"),
+          v.literal("failed"),
+        ),
+        detail: v.optional(v.string()),
+        startedAt: v.optional(timestamp),
+        completedAt: v.optional(timestamp),
+      }),
+    ),
+    depsFingerprint: v.optional(v.string()),
+    stack: v.optional(v.string()),
+    componentCount: v.optional(v.number()),
+    stylePaths: v.optional(v.array(v.string())),
+    discoveredProviders: v.optional(v.array(v.string())),
+    attemptCount: v.number(),
+    lastErrorCode: v.optional(v.string()),
+    lastErrorMessage: v.optional(v.string()),
+    retryable: v.optional(v.boolean()),
+    startedAt: timestamp,
+    completedAt: v.optional(timestamp),
+    updatedAt: timestamp,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_project_revision", ["projectId", "repoKey", "baseSha", "packageRoot"])
+    .index("by_owner", ["ownerId"]),
 });

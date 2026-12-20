@@ -106,6 +106,7 @@ export const COMPACT_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
   "review_implementation",
   "open_component",
   "save_experiment",
+  "prepare_repo_workspace",
 ]);
 
 export const FULL_ONLY_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
@@ -126,13 +127,13 @@ export const FULL_ONLY_MCP_MODEL_TOOLS: ReadonlySet<string> = new Set([
 
 export const MCP_TOOL_COUNTS_BY_PROFILE = {
   compact: {
-    total: 31,
-    modelFacing: 28,
+    total: 32,
+    modelFacing: 29,
     appOnly: 3,
   },
   full: {
-    total: 44,
-    modelFacing: 41,
+    total: 45,
+    modelFacing: 42,
     appOnly: 3,
   },
 } as const;
@@ -1970,6 +1971,44 @@ export function registerStudioOsMcpTools(
           ...(args.annotation ? { annotation: args.annotation } : {}),
           ...(args.requestId ? { requestId: args.requestId } : {}),
           ...(args.host ? { host: args.host } : {}),
+        });
+      }),
+  );
+
+  server.registerTool(
+    "prepare_repo_workspace",
+    {
+      description:
+        "Zero-setup repository workspace preparation for cloud agents and Studio OS. Fetches the authorized pinned Git revision, installs isolated dependencies with --ignore-scripts, and discovers components, styles, and React providers from empty caches. Pass statusOnly=true to check durable progress or forceRetry=true to retry a failed preparation.",
+      inputSchema: {
+        projectId: z.string().optional().describe("Studio OS project ID (optional when bound)."),
+        repoKey: z.string().optional().describe("Optional linked repository owner/repo override."),
+        baseSha: z.string().optional().describe("Optional pinned 40-character Git commit SHA."),
+        packageRoot: z.string().optional().describe("Optional package root subfolder (e.g. gallery or apps/v4)."),
+        modulePath: z.string().optional().describe("Optional component file path to trace dependencies for."),
+        exportName: z.string().optional().describe("Optional component export name to trace dependencies for."),
+        statusOnly: z
+          .boolean()
+          .optional()
+          .describe("If true, returns current durable preparation progress without starting a new run."),
+        forceRetry: z
+          .boolean()
+          .optional()
+          .describe("If true, retries preparation even if a previous attempt failed or completed."),
+      },
+    },
+    async (args, extra) =>
+      withContext(extra, async (context) => {
+        const resolvedProjectId = resolveProjectId(context, args.projectId);
+        return await callStudioApi<JsonRecord>(context, "/api/agent/components", {
+          action: args.statusOnly ? "get_workspace_status" : "prepare_workspace",
+          projectId: resolvedProjectId,
+          ...(args.repoKey ? { repoKey: args.repoKey } : {}),
+          ...(args.baseSha ? { baseSha: args.baseSha } : {}),
+          ...(args.packageRoot !== undefined ? { packageRoot: args.packageRoot } : {}),
+          ...(args.modulePath ? { modulePath: args.modulePath } : {}),
+          ...(args.exportName ? { exportName: args.exportName } : {}),
+          ...(args.forceRetry ? { forceRetry: true } : {}),
         });
       }),
   );

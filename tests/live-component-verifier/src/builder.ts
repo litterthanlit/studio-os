@@ -282,7 +282,10 @@ export function buildCandidateCleanly(
   };
 
   try {
-    const isGitRepo = fs.existsSync(path.join(candidate.baseRepoPath, ".git"));
+    const isGitRepo =
+      fs.existsSync(path.join(candidate.baseRepoPath, ".git")) ||
+      (fs.existsSync(path.join(candidate.baseRepoPath, "HEAD")) &&
+        fs.existsSync(path.join(candidate.baseRepoPath, "objects")));
     let baseRevision = candidate.expectedBaseRevision ?? "workspace-snapshot";
     let resolvedRevision = baseRevision;
     let builtFromGitTree = false;

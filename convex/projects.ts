@@ -135,6 +135,7 @@ const PROJECT_CHILD_TABLES = [
   { table: "componentJobs", index: "by_project", heavy: false, maxBatch: 30 },
   { table: "componentJobVerifications", index: "by_project", heavy: false, maxBatch: 30 },
   { table: "componentApprovalPreparations", index: "by_project", heavy: false, maxBatch: 30 },
+  { table: "repoWorkspacePreparations", index: "by_project", heavy: false, maxBatch: 30 },
 ] as const;
 
 async function purgeProjectChildrenBatch(

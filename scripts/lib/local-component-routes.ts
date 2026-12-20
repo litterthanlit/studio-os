@@ -57,6 +57,12 @@ export function localComponentRoutes(
         }
         return db.run(decisions.recordPreparedApproval, { ...args, serviceSecret, actingUserId: userId });
       },
+      agentGetWorkspacePreparation: async (_: unknown, args: Record<string, unknown>) =>
+        db.run(decisions.getWorkspacePreparation, { ...args, serviceSecret, actingUserId: userId }),
+      agentUpsertWorkspacePreparation: async (_: unknown, args: Record<string, unknown>) =>
+        db.run(decisions.upsertWorkspacePreparation, { ...args, serviceSecret, actingUserId: userId }),
+      agentUpdateWorkspacePreparationProgress: async (_: unknown, args: Record<string, unknown>) =>
+        db.run(decisions.updateWorkspacePreparationProgress, { ...args, serviceSecret, actingUserId: userId }),
     });
     replace("repo/github-app", {
       fetchGitHubRepoFileContentsWithToken: async ({ paths, ref }: { paths: string[]; ref: string }) => ({
@@ -90,6 +96,8 @@ export function localComponentRoutes(
         saved.set("STUDIO_OS_BASELINES_DIR", process.env.STUDIO_OS_BASELINES_DIR);
         if (fixture.output) process.env.STUDIO_OS_BASELINES_DIR = path.join(fixture.output, "baselines");
         if (process.env.STUDIO_DRAWER_PROOF === "blocked") {
+          saved.set("STUDIO_OS_DISABLE_AUTO_PROVISION", process.env.STUDIO_OS_DISABLE_AUTO_PROVISION);
+          process.env.STUDIO_OS_DISABLE_AUTO_PROVISION = "true";
           for (const key of Object.keys(process.env)) {
             if (key === "STUDIO_OS_CHECKOUT_DIRS" || /_(FIXTURE|REPO)_DIR$/.test(key)) {
               saved.set(key, process.env[key]);

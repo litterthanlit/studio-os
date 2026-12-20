@@ -118,6 +118,28 @@ function parseRepoFilesResponse(
   return { ok: true, repoKey, rootPath, ref, filesMap, filesList, warnings };
 }
 
+type WorkspacePrepStepView = {
+  id: string;
+  label: string;
+  status: "pending" | "running" | "done" | "failed";
+  detail?: string;
+};
+
+type WorkspacePreparationView = {
+  state: "queued" | "fetching_source" | "installing_dependencies" | "discovering_components" | "ready" | "failed";
+  progressPct: number;
+  stepMessage: string;
+  steps?: WorkspacePrepStepView[];
+  stack?: string;
+  componentCount?: number;
+  stylePaths?: string[];
+  discoveredProviders?: string[];
+  attemptCount?: number;
+  lastErrorCode?: string;
+  lastErrorMessage?: string;
+  retryable?: boolean;
+};
+
 export function LiveComponentDrawer({
   projectId,
   decisionId,
@@ -130,10 +152,13 @@ export function LiveComponentDrawer({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
+  const [preparingWorkspace, setPreparingWorkspace] = useState(false);
+  const [workspacePrep, setWorkspacePrep] = useState<WorkspacePreparationView | null>(null);
   const [approvalFailure, setApprovalFailure] = useState<{ key: string; message: string } | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
   const lastPreviewBuildKeyRef = useRef<string | null>(null);
+  const autoProvisionedKeysRef = useRef<Set<string>>(new Set());
 
   const decision = useQuery(
     api.componentDecisions.getDecision,
@@ -153,6 +178,85 @@ export function LiveComponentDrawer({
   const approveDecisionMutation = useMutation(api.componentDecisions.approveDecision);
   const authorizeJobMutation = useMutation(api.componentDecisions.authorizeImplementationJob);
   const revokeJobMutation = useMutation(api.componentDecisions.revokeImplementationJob);
+
+  const runWorkspacePreparation = useCallback(
+    async (opts?: { forceRetry?: boolean; repoKey?: string; baseSha?: string; packageRoot?: string; modulePath?: string; exportName?: string }) => {
+      const repoKey = opts?.repoKey ?? decision?.repoKey ?? "";
+      const baseSha = opts?.baseSha ?? decision?.baseSha ?? "";
+      const packageRoot = opts?.packageRoot ?? decision?.packageRoot ?? "";
+      const modulePath = opts?.modulePath ?? decision?.modulePath;
+      const exportName = opts?.exportName ?? decision?.exportName;
+      if (!repoKey || !/^[0-9a-f]{40}$/i.test(baseSha)) return false;
+
+      setPreparingWorkspace(true);
+      setWorkspacePrep({
+        state: "fetching_source",
+        progressPct: 15,
+        stepMessage: `Provisioning ${repoKey}@${baseSha.slice(0, 7)} from empty cache…`,
+        steps: [
+          { id: "fetching_source", label: "Fetch pinned repository revision", status: "running" },
+          { id: "installing_dependencies", label: "Install isolated dependencies (--ignore-scripts)", status: "pending" },
+          { id: "discovering_components", label: "Discover components, styles & providers", status: "pending" },
+        ],
+      });
+      try {
+        const res = await fetch("/api/agent/components", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "prepare_workspace",
+            projectId,
+            repoKey,
+            baseSha,
+            packageRoot,
+            ...(modulePath ? { modulePath } : {}),
+            ...(exportName ? { exportName } : {}),
+            ...(opts?.forceRetry ? { forceRetry: true } : {}),
+          }),
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          code?: string;
+          error?: string;
+          retryable?: boolean;
+          preparation?: WorkspacePreparationView;
+        };
+        if (json.preparation) {
+          setWorkspacePrep(json.preparation);
+        }
+        if (!res.ok || !json.ok) {
+          setWorkspacePrep((prev) => ({
+            ...(prev ?? { state: "failed", progressPct: 0, stepMessage: json.error || "Workspace preparation failed." }),
+            state: "failed",
+            stepMessage: json.error || "Workspace preparation failed.",
+            lastErrorCode: json.code || "WORKSPACE_PREPARATION_FAILED",
+            lastErrorMessage: json.error || `Workspace preparation failed (HTTP ${res.status})`,
+            retryable: json.retryable ?? true,
+          }));
+          return false;
+        }
+        lastPreviewBuildKeyRef.current = null;
+        setPreviewError(null);
+        setLoadError(null);
+        setRetryCounter((n) => n + 1);
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Workspace preparation request failed";
+        setWorkspacePrep({
+          state: "failed",
+          progressPct: 0,
+          stepMessage: msg,
+          lastErrorCode: "NETWORK_ERROR",
+          lastErrorMessage: msg,
+          retryable: true,
+        });
+        return false;
+      } finally {
+        setPreparingWorkspace(false);
+      }
+    },
+    [decision, projectId],
+  );
 
   // Reset loaded files/preview when switching to a different decision.
   const prevDecisionIdRef = useRef<string | null>(decisionId);
@@ -374,6 +478,7 @@ export function LiveComponentDrawer({
         const json = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           html?: string;
+          code?: string;
           error?: string;
         };
         if (!cancelled) {
@@ -383,6 +488,20 @@ export function LiveComponentDrawer({
           } else {
             setPreviewHtml(null);
             setPreviewError(json.error || "Isolated preview unavailable");
+            const autoKey = `${decision.repoKey}@${decision.baseSha}:${decision.packageRoot}`;
+            if (
+              json.code === "SERVER_CHECKOUT_UNAVAILABLE" &&
+              !autoProvisionedKeysRef.current.has(autoKey)
+            ) {
+              autoProvisionedKeysRef.current.add(autoKey);
+              void runWorkspacePreparation({
+                repoKey: decision.repoKey,
+                baseSha: decision.baseSha,
+                packageRoot: decision.packageRoot,
+                modulePath: decision.modulePath,
+                exportName: decision.exportName,
+              });
+            }
           }
         }
       } catch (err) {
@@ -395,7 +514,7 @@ export function LiveComponentDrawer({
     return () => {
       cancelled = true;
     };
-  }, [decision, projectId, sourceFiles, sourceFilesKey, retryCounter]);
+  }, [decision, projectId, sourceFiles, sourceFilesKey, retryCounter, runWorkspacePreparation]);
 
   const handleRequestAiControls = useCallback(
     async (intent: string): Promise<SuggestedInspector | null> => {
@@ -463,6 +582,61 @@ export function LiveComponentDrawer({
       aria-label="Live component inspector drawer"
       className="fixed top-14 right-4 z-40 max-h-[calc(100vh-5rem)] w-[420px] max-w-[calc(100vw-2rem)] overflow-y-auto shadow-lg"
     >
+      {workspacePrep && (workspacePrep.state !== "ready" || preparingWorkspace) ? (
+        <div
+          data-testid="workspace-preparation-banner"
+          className={`mb-2 rounded-panel border p-3 text-xs space-y-2 ${
+            workspacePrep.state === "failed"
+              ? "border-red-200 bg-red-50 text-red-900"
+              : "border-neutral-200 bg-white text-neutral-800"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium">
+              {workspacePrep.state === "failed"
+                ? "Workspace setup failed"
+                : "Preparing isolated repository workspace…"}
+            </span>
+            <span className="tabular-nums text-[11px] text-neutral-500">
+              {workspacePrep.progressPct}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-200">
+            <div
+              className={`h-full transition-all ${
+                workspacePrep.state === "failed" ? "bg-red-600" : "bg-neutral-900"
+              }`}
+              style={{ width: `${Math.max(4, Math.min(100, workspacePrep.progressPct))}%` }}
+            />
+          </div>
+          <p className="text-[11px]">
+            {workspacePrep.lastErrorCode ? `[${workspacePrep.lastErrorCode}] ` : ""}
+            {workspacePrep.lastErrorMessage || workspacePrep.stepMessage}
+          </p>
+          {workspacePrep.steps && workspacePrep.steps.length > 0 ? (
+            <ul className="space-y-1 text-[11px] text-neutral-600">
+              {workspacePrep.steps.map((step) => (
+                <li key={step.id} className="flex items-center justify-between gap-2">
+                  <span>{step.label}</span>
+                  <span className="font-mono text-[10px] uppercase">
+                    {step.status}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {workspacePrep.state === "failed" && workspacePrep.retryable !== false ? (
+            <button
+              type="button"
+              disabled={preparingWorkspace}
+              onClick={() => void runWorkspacePreparation({ forceRetry: true })}
+              className="rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+            >
+              {preparingWorkspace ? "Retrying setup…" : "Retry workspace setup"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {decision ? (
         <LiveComponentPanel
           inventory={decision.inventory as BindingInventory}

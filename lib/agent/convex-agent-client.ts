@@ -1165,5 +1165,102 @@ export async function agentRecordPreparedApproval(
   }
 }
 
+export async function agentGetWorkspacePreparation(
+  auth: AgentConvexAuth,
+  input: {
+    projectId: Id<"projects">;
+    repoKey?: string;
+    baseSha?: string;
+    packageRoot?: string;
+  },
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  try {
+    const authPayload = usesOwnerScopedAgentAuth(auth)
+      ? { actingUserId: auth.actingUserId as Id<"users">, serviceSecret: auth.serviceSecret! }
+      : auth.serviceSecret
+        ? { serviceSecret: auth.serviceSecret }
+        : {};
+    return await client.query(api.componentDecisions.getWorkspacePreparation, {
+      ...input,
+      ...authPayload,
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentUpsertWorkspacePreparation(
+  auth: AgentConvexAuth,
+  input: {
+    projectId: Id<"projects">;
+    repoKey: string;
+    baseSha: string;
+    packageRoot: string;
+    forceRetry?: boolean;
+  },
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  try {
+    const authPayload = usesOwnerScopedAgentAuth(auth)
+      ? { actingUserId: auth.actingUserId as Id<"users">, serviceSecret: auth.serviceSecret! }
+      : auth.serviceSecret
+        ? { serviceSecret: auth.serviceSecret }
+        : {};
+    return await client.mutation(api.componentDecisions.upsertWorkspacePreparation, {
+      ...input,
+      ...authPayload,
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentUpdateWorkspacePreparationProgress(
+  auth: AgentConvexAuth,
+  input: {
+    projectId: Id<"projects">;
+    preparationId: Id<"repoWorkspacePreparations">;
+    state: "queued" | "fetching_source" | "installing_dependencies" | "discovering_components" | "ready" | "failed";
+    progressPct: number;
+    stepMessage: string;
+    steps: Array<{
+      id: string;
+      label: string;
+      status: "pending" | "running" | "done" | "failed";
+      detail?: string;
+      startedAt?: number;
+      completedAt?: number;
+    }>;
+    depsFingerprint?: string;
+    stack?: string;
+    componentCount?: number;
+    stylePaths?: string[];
+    discoveredProviders?: string[];
+    lastErrorCode?: string;
+    lastErrorMessage?: string;
+    retryable?: boolean;
+  },
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  const serviceSecret = auth.serviceSecret || process.env.CONVEX_INTERNAL_API_SECRET?.trim();
+  if (!serviceSecret) {
+    throw new Error("Server-side workspace preparation requires CONVEX_INTERNAL_API_SECRET.");
+  }
+  try {
+    return await client.mutation(api.componentDecisions.updateWorkspacePreparationProgress, {
+      ...input,
+      serviceSecret,
+      ...(auth.actingUserId ? { actingUserId: auth.actingUserId as Id<"users"> } : {}),
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+
 
 

@@ -8,11 +8,15 @@ import {
 } from "@/lib/agent/agent-api-auth";
 import {
   agentGetComponentDecision,
+  agentGetWorkspacePreparation,
   agentLoadRepoSnapshot,
   agentOpenOrResumeComponentDecision,
   agentRecordPreparedApproval,
   agentSaveComponentExperiment,
+  agentUpdateWorkspacePreparationProgress,
+  agentUpsertWorkspacePreparation,
 } from "@/lib/agent/convex-agent-client";
+import { resolveReadOnlyRepoTokenForProject } from "@/lib/agent/agent-repo-context";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
@@ -25,7 +29,11 @@ import {
   generateScopedPatch,
 } from "@/lib/components/live-component-controls";
 import { generateAiSuggestedControls } from "@/lib/components/live-component-ai-controls";
-import { resolveAuthorizedComponentWorkspace } from "@/lib/components/live-component-workspace";
+import {
+  provisionZeroSetupWorkspace,
+  resolveAuthorizedComponentWorkspace,
+} from "@/lib/components/live-component-workspace";
+import { WorkspaceProvisionError } from "@/lib/components/repo-workspace-provisioner";
 import { extractIntendedEditableChanges } from "@/lib/components/verification-contract";
 import { buildPreApprovalVerificationDescriptor } from "@/lib/components/verification-descriptor";
 import type {
@@ -192,6 +200,13 @@ export async function POST(req: NextRequest) {
         ((Array.isArray(body.repoFiles) && body.repoFiles.length > 0) || resolvedBaseSha)
       ) {
         const callerFiles = Array.isArray(body.repoFiles) ? (body.repoFiles as RepoFileEntry[]) : [];
+        let githubToken: string | null = null;
+        if (linkedRepo?.installationId) {
+          githubToken = await resolveReadOnlyRepoTokenForProject({
+            ownerId: auth.actingUserId,
+            installationId: linkedRepo.installationId,
+          }).catch(() => null);
+        }
         const ws = await resolveAuthorizedComponentWorkspace({
           repoKey: resolvedRepoKey,
           baseSha: resolvedBaseSha || "HEAD",
@@ -199,6 +214,7 @@ export async function POST(req: NextRequest) {
           modulePath: resolvedModulePath,
           exportName: resolvedExportName,
           fallbackFiles: callerFiles,
+          githubToken,
         });
         resolvedRepoKey = ws.repoKey;
         resolvedBaseSha = ws.baseSha;
@@ -472,12 +488,25 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `${extracted.code}: ${extracted.error}` }, { status: 409 });
       }
 
+      const snapForPrep = await agentLoadRepoSnapshot(
+        convexAuth,
+        requestedProjectId as Id<"projects">,
+      ).catch(() => null);
+      let prepGithubToken: string | null = null;
+      if (snapForPrep?.linkedRepo?.installationId) {
+        prepGithubToken = await resolveReadOnlyRepoTokenForProject({
+          ownerId: auth.actingUserId,
+          installationId: snapForPrep.linkedRepo.installationId,
+        }).catch(() => null);
+      }
+
       const ws = await resolveAuthorizedComponentWorkspace({
         repoKey: decision.repoKey,
         baseSha: decision.baseSha,
         packageRoot: decision.packageRoot,
         modulePath: decision.modulePath,
         exportName: decision.exportName,
+        githubToken: prepGithubToken,
       });
 
       let status: "ready" | "blocked" = "blocked";
@@ -560,10 +589,185 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (action === "get_workspace_status") {
+      const snapshot = await agentLoadRepoSnapshot(
+        convexAuth,
+        requestedProjectId as Id<"projects">,
+      ).catch(() => null);
+      const linkedRepo = snapshot?.linkedRepo;
+      const repoKey =
+        typeof body.repoKey === "string" && body.repoKey.trim()
+          ? body.repoKey.trim()
+          : linkedRepo?.fullName ?? undefined;
+      const baseSha =
+        typeof body.baseSha === "string" && body.baseSha.trim() && body.baseSha.trim() !== "HEAD"
+          ? body.baseSha.trim()
+          : linkedRepo?.lastSyncedRef ?? undefined;
+      const packageRoot =
+        typeof body.packageRoot === "string"
+          ? body.packageRoot.trim()
+          : linkedRepo?.rootPath ?? undefined;
+
+      const preparation = await agentGetWorkspacePreparation(convexAuth, {
+        projectId: requestedProjectId as Id<"projects">,
+        ...(repoKey ? { repoKey } : {}),
+        ...(baseSha ? { baseSha } : {}),
+        ...(packageRoot !== undefined ? { packageRoot } : {}),
+      });
+
+      return NextResponse.json({
+        ok: true,
+        projectId: requestedProjectId,
+        preparation,
+      });
+    }
+
+    if (action === "prepare_workspace") {
+      const snapshot = await agentLoadRepoSnapshot(
+        convexAuth,
+        requestedProjectId as Id<"projects">,
+      ).catch(() => null);
+      const linkedRepo = snapshot?.linkedRepo;
+      const repoKey =
+        typeof body.repoKey === "string" && body.repoKey.trim()
+          ? body.repoKey.trim()
+          : linkedRepo?.fullName ?? "";
+      const baseSha =
+        typeof body.baseSha === "string" && body.baseSha.trim() && body.baseSha.trim() !== "HEAD"
+          ? body.baseSha.trim()
+          : linkedRepo?.lastSyncedRef ?? "";
+      const packageRoot =
+        typeof body.packageRoot === "string"
+          ? body.packageRoot.trim()
+          : linkedRepo?.rootPath ?? "";
+      const forceRetry = body.forceRetry === true;
+      const modulePath = typeof body.modulePath === "string" ? body.modulePath.trim() : undefined;
+      const exportName = typeof body.exportName === "string" ? body.exportName.trim() : undefined;
+
+      if (!repoKey || !/^[0-9a-f]{40}$/i.test(baseSha)) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "INVALID_REPO_SPEC",
+            error: "A linked repository with a pinned 40-character commit SHA is required to prepare the workspace.",
+            retryable: false,
+          },
+          { status: 400 },
+        );
+      }
+
+      let githubToken: string | null = null;
+      if (linkedRepo?.installationId) {
+        try {
+          githubToken = await resolveReadOnlyRepoTokenForProject({
+            ownerId: auth.actingUserId,
+            installationId: linkedRepo.installationId,
+          });
+        } catch (err) {
+          return NextResponse.json(
+            {
+              ok: false,
+              code: "REPO_AUTH_REQUIRED",
+              error:
+                err instanceof Error
+                  ? `Read-only GitHub access unavailable (${err.message}). Reconnect the repository and retry.`
+                  : "Read-only GitHub access unavailable.",
+              retryable: true,
+            },
+            { status: 403 },
+          );
+        }
+      }
+
+      const prepRow = await agentUpsertWorkspacePreparation(convexAuth, {
+        projectId: requestedProjectId as Id<"projects">,
+        repoKey,
+        baseSha,
+        packageRoot,
+        forceRetry,
+      });
+
+      let latestPrep = prepRow;
+      try {
+        const summary = await provisionZeroSetupWorkspace({
+          repoKey,
+          baseSha,
+          packageRoot,
+          modulePath,
+          exportName,
+          githubToken,
+          onProgress: async (progress) => {
+            latestPrep = await agentUpdateWorkspacePreparationProgress(convexAuth, {
+              projectId: requestedProjectId as Id<"projects">,
+              preparationId: prepRow._id as Id<"repoWorkspacePreparations">,
+              state: progress.state,
+              progressPct: progress.progressPct,
+              stepMessage: progress.stepMessage,
+              steps: progress.steps,
+              ...(progress.depsFingerprint ? { depsFingerprint: progress.depsFingerprint } : {}),
+              ...(progress.stack ? { stack: progress.stack } : {}),
+              ...(progress.componentCount !== undefined ? { componentCount: progress.componentCount } : {}),
+              ...(progress.stylePaths ? { stylePaths: progress.stylePaths } : {}),
+              ...(progress.discoveredProviders ? { discoveredProviders: progress.discoveredProviders } : {}),
+              ...(progress.lastErrorCode ? { lastErrorCode: progress.lastErrorCode } : {}),
+              ...(progress.lastErrorMessage ? { lastErrorMessage: progress.lastErrorMessage } : {}),
+              ...(progress.retryable !== undefined ? { retryable: progress.retryable } : {}),
+            });
+          },
+        });
+
+        return NextResponse.json({
+          ok: true,
+          projectId: requestedProjectId,
+          preparation: latestPrep,
+          workspace: {
+            repoKey: summary.repoKey,
+            baseSha: summary.baseSha,
+            packageRoot: summary.packageRoot,
+            depsFingerprint: summary.depsFingerprint,
+            stack: summary.stack,
+            componentCount: summary.componentCount,
+            stylePaths: summary.stylePaths,
+            discoveredProviders: summary.discoveredProviders,
+            installedPackageCount: summary.installedPackages.length,
+            skippedSpecifiers: summary.skippedSpecifiers,
+            fromCache: summary.fromCache,
+          },
+        });
+      } catch (err) {
+        const provErr =
+          err instanceof WorkspaceProvisionError
+            ? err
+            : new WorkspaceProvisionError(
+                "SOURCE_FETCH_FAILED",
+                err instanceof Error ? err.message : "Workspace preparation failed.",
+                true,
+              );
+        const status =
+          provErr.code === "REPO_AUTH_REQUIRED"
+            ? 403
+            : provErr.code === "REVISION_NOT_FOUND"
+              ? 404
+              : provErr.code === "INVALID_REPO_SPEC" || provErr.code === "UNSAFE_REPO_TREE"
+                ? 422
+                : 500;
+        return NextResponse.json(
+          {
+            ok: false,
+            code: provErr.code,
+            error: provErr.message,
+            retryable: provErr.retryable,
+            preparation: latestPrep,
+          },
+          { status },
+        );
+      }
+    }
+
     return NextResponse.json(
       {
         error:
-          "Unsupported action. Use 'open', 'save_experiment', 'prepare_approval', 'suggest_controls', or 'get'.",
+          "Unsupported action. Use 'open', 'save_experiment', 'prepare_approval', 'prepare_workspace', 'get_workspace_status', 'suggest_controls', or 'get'.",
       },
       { status: 400 },
     );

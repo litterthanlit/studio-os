@@ -40,6 +40,7 @@ import { getFunctionName } from "convex/server";
 import esbuild from "esbuild";
 import { NextRequest } from "next/server";
 import { chromium } from "playwright";
+import { analyzeComponentStatic } from "../lib/components/analyzer/ts-component-analyzer";
 import { buildLiveComponentPreviewDocument } from "../lib/components/live-component-preview";
 import { resolveAuthorizedComponentWorkspace } from "../lib/components/live-component-workspace";
 import type { BuildTarget, BuiltComponent, PreparedBytes } from "../lib/components/sandbox/build";
@@ -123,6 +124,10 @@ async function main() {
     packageRoot: rootPath,
     lockSha256,
     files: fixtureFiles,
+    analysis: analyzeComponentStatic({
+      repoKey, commitSha: baseSha, packageRoot: rootPath,
+      modulePath: buttonPath, exportName: "Button", files: fixtureFiles,
+    }),
     html: (prebuiltPreview as { ok: true; html: string }).html,
   };
   const compressed = gzipSync(Buffer.from(JSON.stringify(builtComponent), "utf8"));

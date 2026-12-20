@@ -237,6 +237,9 @@ export function LiveComponentPanel({
     approvalHash && approvalReady && !preparing && !approvalError && !hasUnsavedChanges && !targetDivergedFromApproval,
   );
 
+  const dimensions = inventory.contextDimensions?.filter(
+    (dim) => dim.options.length && dim.supportedByCurrentPreviewRenderer !== false,
+  );
   const suggested = useMemo(() => {
     if (aiSuggested && aiSuggested.inventoryHash === inventory.inventoryHash) {
       return aiSuggested;
@@ -295,10 +298,10 @@ export function LiveComponentPanel({
       },
     };
   }, [inventory, activeValues, reducedMotion, selectedInstance, compareMode, values, baseline]);
-  const latestOverridesRef = useRef({ previewOverrides, reducedMotion });
+  const latestOverridesRef = useRef({ previewOverrides, reducedMotion, context: inventory.context });
   useEffect(() => {
-    latestOverridesRef.current = { previewOverrides, reducedMotion };
-  }, [previewOverrides, reducedMotion]);
+    latestOverridesRef.current = { previewOverrides, reducedMotion, context: inventory.context };
+  }, [previewOverrides, reducedMotion, inventory.context]);
 
   // Listen for iframe STUDIO_LIVE_PREVIEW_READY / STUDIO_LIVE_PREVIEW_ERROR before claiming live.
   useEffect(() => {
@@ -314,6 +317,7 @@ export function LiveComponentPanel({
         win.postMessage(
           {
             type: "STUDIO_LIVE_PREVIEW_UPDATE",
+            context: latest.context,
             cssVars: latest.previewOverrides.cssVars,
             props: latest.previewOverrides.props,
             reducedMotion: latest.reducedMotion,
@@ -342,13 +346,14 @@ export function LiveComponentPanel({
     win.postMessage(
       {
         type: "STUDIO_LIVE_PREVIEW_UPDATE",
+        context: inventory.context,
         cssVars: previewOverrides.cssVars,
         props: previewOverrides.props,
         reducedMotion,
       },
       "*",
     );
-  }, [previewHtml, iframeMountState, previewOverrides, reducedMotion]);
+  }, [previewHtml, iframeMountState, previewOverrides, reducedMotion, inventory.context]);
 
   const repoFiles = useMemo(
     () => Object.entries(sourceFiles).map(([path, content]) => ({ path, content })),
@@ -638,12 +643,12 @@ export function LiveComponentPanel({
         </div>
       </header>
 
-      {inventory.contextDimensions && inventory.contextDimensions.length > 0 ? (
+      {dimensions && dimensions.length > 0 ? (
         <div
           aria-label="Component context dimensions"
           className="flex flex-wrap items-center gap-2 rounded-md border border-neutral-200 bg-white px-2.5 py-2"
         >
-          {inventory.contextDimensions.map((dim) => {
+          {dimensions.map((dim) => {
             const currentVal = inventory.context?.[dim.key] ?? dim.options[0] ?? "";
             return (
               <label key={dim.key} className="flex items-center gap-1.5 text-[11px] text-neutral-600">

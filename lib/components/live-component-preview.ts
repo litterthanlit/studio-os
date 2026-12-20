@@ -11,6 +11,7 @@ import path from "node:path";
 import esbuild from "esbuild";
 import postcss from "postcss";
 import tailwindcss from "@tailwindcss/postcss";
+import { analyzeCssAndProviderContexts } from "./analyzer/css-context-analyzer";
 import type {
   BindingScalarValue,
   RepoFileEntry,
@@ -295,9 +296,13 @@ function resolveFileCandidate(absCandidate: string): string | null {
 function createPreviewResolverPlugin(opts: {
   workDir: string;
   repoDir?: string;
+  nodePaths: readonly string[];
   aliases: readonly TsconfigAlias[];
 }): esbuild.Plugin {
   const { workDir, repoDir, aliases } = opts;
+  const styleRoots = [workDir, ...(repoDir ? [repoDir] : []), ...opts.nodePaths]
+    .filter((dir) => existsSync(dir))
+    .map((dir) => realpathSync(dir) + path.sep);
 
   const tryRoots = (relPath: string): string | null => {
     const clean = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
@@ -313,16 +318,23 @@ function createPreviewResolverPlugin(opts: {
   return {
     name: "studio-preview-resolver",
     setup(build) {
-      // 0. Ignore CSS imports inside JS/TS components BEFORE relative resolution
-      // (CSS is compiled separately via PostCSS/Tailwind).
-      build.onResolve({ filter: /\.css(?:\?.*)?$/ }, (args) => ({
-        path: args.path,
-        namespace: "studio-ignored-css",
-      }));
+      // Global styles are handled by PostCSS. CSS Modules need esbuild's
+      // normal resolution (including aliases) to generate their JS exports.
+      build.onResolve({ filter: /\.css(?:\?.*)?$/ }, (args) => {
+        if (/\.module\.css(?:\?.*)?$/.test(args.path) || args.importer.endsWith(".css")) return null;
+        return { path: args.path, namespace: "studio-ignored-css" };
+      });
       build.onLoad({ filter: /.*/, namespace: "studio-ignored-css" }, () => ({
         contents: "",
         loader: "js",
       }));
+      build.onLoad({ filter: /\.css$/, namespace: "file" }, (args) => {
+        const file = realpathSync(args.path);
+        if (!styleRoots.some((root) => file.startsWith(root))) {
+          return { errors: [{ text: "Stylesheet outside preview workspace." }] };
+        }
+        return null;
+      });
 
       // 1. Resolve tsconfig path aliases (e.g. `@/*`, `@/app/(create)/*`) against workDir then repoDir.
       if (aliases.length > 0) {
@@ -374,16 +386,6 @@ function createPreviewResolverPlugin(opts: {
         }
         return null;
       });
-
-      // 3. Ignore CSS imports inside JS/TS components (CSS is compiled separately via PostCSS/Tailwind).
-      build.onResolve({ filter: /\.css$/ }, (args) => ({
-        path: args.path,
-        namespace: "studio-ignored-css",
-      }));
-      build.onLoad({ filter: /.*/, namespace: "studio-ignored-css" }, () => ({
-        contents: "",
-        loader: "js",
-      }));
     },
   };
 }
@@ -396,7 +398,7 @@ function inlineRelativeCssImports(
   visited: Set<string>,
 ): string {
   const normSelf = normalizeRel(cssRelPath);
-  if (visited.has(normSelf)) return "";
+  if (visited.has(normSelf) || normSelf.endsWith(".module.css")) return "";
   visited.add(normSelf);
   const baseDir = path.posix.dirname(normSelf) === "." ? "" : path.posix.dirname(normSelf);
 
@@ -439,7 +441,7 @@ function inlineRelativeCssImports(
  * `STUDIO_LIVE_PREVIEW_ERROR` and does NOT falsely claim ready.
  *
  * Supports live `postMessage` updates from the parent Studio inspector:
- * `{ type: "STUDIO_LIVE_PREVIEW_UPDATE", cssVars, props, reducedMotion }`
+ * `{ type: "STUDIO_LIVE_PREVIEW_UPDATE", cssVars, props, reducedMotion, context }`
  */
 export async function buildLiveComponentPreviewDocument(
   req: LiveComponentPreviewRequest,
@@ -467,9 +469,11 @@ export async function buildLiveComponentPreviewDocument(
         ? req.stylePaths.map(normalizeRel)
         : writtenCssPaths;
 
-    const rawCssChunks: string[] = [];
+    const globalStyles: RepoFileEntry[] = [];
     const visitedCss = new Set<string>();
     for (const cssPath of requestedCssPaths) {
+      // Only imported modules belong in the preview, and never as globals.
+      if (cssPath.endsWith(".module.css")) continue;
       const fromFiles = req.files.find((f) => normalizeRel(f.path) === cssPath);
       let cssContent: string | null = fromFiles ? fromFiles.content : null;
       if (cssContent === null && req.repoDir) {
@@ -486,16 +490,15 @@ export async function buildLiveComponentPreviewDocument(
           req.repoDir,
           visitedCss,
         );
-        rawCssChunks.push(`/* ${cssPath} */\n${inlined}`);
+        globalStyles.push({ path: cssPath, content: inlined });
       }
     }
 
-    if (req.reusableTemplate && rawCssChunks.some((css) => /@(config|plugin)\b/i.test(css))) {
+    if (req.reusableTemplate && globalStyles.some(({ content }) => /@(config|plugin)\b/i.test(content))) {
       return { ok: false, error: "Executable stylesheet directives are unsupported in isolated previews." };
     }
-    const contextAttrs = Object.entries(req.context ?? {})
-      .map(([k, v]) => `data-${k.replace(/[^a-zA-Z0-9_-]/g, "")}=${JSON.stringify(v)}`)
-      .join(" ");
+    const { contexts } = analyzeCssAndProviderContexts({ files: globalStyles });
+    const contextRules = contexts.map(({ key, apply }) => [key, apply]);
 
     const initialCssVars = req.initialCssVars ?? {};
     const initialCssVarRules = Object.entries(initialCssVars)
@@ -506,7 +509,60 @@ export async function buildLiveComponentPreviewDocument(
     const mountEntryPath = path.join(workDir, "__studio_preview_entry.tsx");
     const relImport = `./${normModule.replace(/\.(?:tsx|ts|jsx|js)$/, "")}`;
 
+    // Load before the target module so even module-level reads see the
+    // requested context. Only the analyzer's application rules enter the frame.
+    const stateSource = `
+export const initialState = ${req.reusableTemplate
+  ? 'JSON.parse(document.getElementById("studio-preview-state")!.textContent || "{}")'
+  : JSON.stringify({
+      context: req.context,
+      initialProps: req.initialProps,
+      initialCssVars,
+      initialReducedMotion: req.initialReducedMotion,
+      childrenText: req.childrenText,
+    })};
+const rules = new Map(${JSON.stringify(contextRules)});
+const appliedClasses = new Set<string>();
+const appliedAttributes = new Set<string>();
+
+export function applyContext(context: Record<string, string>) {
+  const root = document.documentElement;
+  for (const name of appliedClasses) root.classList.remove(name);
+  for (const name of appliedAttributes) root.removeAttribute(name);
+  appliedClasses.clear();
+  appliedAttributes.clear();
+
+  const mountAttrs: Record<string, string> = {};
+  for (const [key, value] of Object.entries(context)) {
+    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(key) || typeof value !== "string" ||
+        !/^[a-zA-Z0-9_.-]{1,120}$/.test(value)) continue;
+    const rule = rules.get(key);
+    if (rule?.mechanism === "class") {
+      const name = rule.valueToClass[value];
+      if (typeof name === "string" && !root.classList.contains(name)) {
+        root.classList.add(name);
+        appliedClasses.add(name);
+      }
+      continue;
+    }
+    // Keep legacy data attributes for contexts with no CSS descriptor.
+    const name = rule?.attributeName ?? "data-" + key;
+    const attr = rule ? rule.valueToAttribute[value] : value;
+    if (typeof attr !== "string" || /^data-studio-/i.test(name)) continue;
+    root.setAttribute(name, attr);
+    appliedAttributes.add(name);
+    if (name.startsWith("data-")) mountAttrs[name] = attr;
+  }
+  return mountAttrs;
+}
+
+export const INITIAL_CONTEXT = applyContext(initialState.context ?? {});
+if (initialState.initialReducedMotion) document.documentElement.dataset.studioReducedMotion = "true";
+`;
+    writeFileSync(path.join(workDir, "__studio_preview_state.ts"), stateSource, "utf8");
+
     const mountSource = `
+import { initialState, INITIAL_CONTEXT, applyContext } from "./__studio_preview_state.ts";
 import React, { Component, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as TargetMod from ${JSON.stringify(relImport)};
@@ -519,22 +575,11 @@ const TargetComponent = (modRecord[EXPORT_NAME] ?? modRecord[DEFAULT_KEY]) as
   | React.ComponentType<Record<string, unknown>>
   | undefined;
 
-const initialState = ${req.reusableTemplate
-  ? 'JSON.parse(document.getElementById("studio-preview-state")!.textContent || "{}")'
-  : JSON.stringify({
-      initialProps: req.initialProps,
-      initialCssVars,
-      initialReducedMotion: req.initialReducedMotion,
-      childrenText: req.childrenText,
-    })};
 const INITIAL_PROPS: Record<string, unknown> = initialState.initialProps ?? {};
 const INITIAL_CSS_VARS: Record<string, string> = initialState.initialCssVars ?? {};
 const INITIAL_REDUCED_MOTION = Boolean(initialState.initialReducedMotion);
 const HAS_DEFAULT_CHILDREN = initialState.childrenText !== "";
 const DEFAULT_CHILDREN = initialState.childrenText ?? ${JSON.stringify(req.exportName)};
-const liveContext = Object.fromEntries(
-  Object.entries(initialState.context ?? {}).map(([key, value]) => ["data-" + key, value]),
-);
 
 function applyCssVars(vars: Record<string, string>) {
   for (const [k, v] of Object.entries(vars)) {
@@ -544,11 +589,8 @@ function applyCssVars(vars: Record<string, string>) {
   }
 }
 
-// Apply initial CSS vars and reduced-motion flag synchronously before first paint.
+// Apply initial CSS vars synchronously before first paint.
 applyCssVars(INITIAL_CSS_VARS);
-if (INITIAL_REDUCED_MOTION) {
-  document.documentElement.dataset.studioReducedMotion = "true";
-}
 
 function reportPreviewError(message: string) {
   window.parent?.postMessage(
@@ -650,6 +692,7 @@ function MissingExportNotice({ message }: { message: string }) {
 }
 
 function PreviewHost() {
+  const [liveContext, setLiveContext] = useState(INITIAL_CONTEXT);
   const [liveProps, setLiveProps] = useState<Record<string, unknown>>(INITIAL_PROPS);
   const [liveCssVars, setLiveCssVars] = useState<Record<string, string>>(INITIAL_CSS_VARS);
   const [reducedMotion, setReducedMotion] = useState<boolean>(INITIAL_REDUCED_MOTION);
@@ -659,6 +702,9 @@ function PreviewHost() {
     const onMessage = (event: MessageEvent) => {
       const msg = event.data;
       if (!msg || typeof msg !== "object" || msg.type !== "STUDIO_LIVE_PREVIEW_UPDATE") return;
+      if (msg.context && typeof msg.context === "object" && !Array.isArray(msg.context)) {
+        setLiveContext(applyContext(msg.context));
+      }
       if (msg.cssVars && typeof msg.cssVars === "object") {
         const cleanVars: Record<string, string> = {};
         for (const [k, v] of Object.entries(msg.cssVars)) {
@@ -713,7 +759,6 @@ function PreviewHost() {
     <div
       data-studio-live-mount={mountError ? "false" : "true"}
       data-studio-reduced-motion={reducedMotion ? "true" : "false"}
-      ${contextAttrs}
       {...liveContext}
       style={{ ...liveCssVars, minHeight: "100vh", display: "grid", placeItems: "center", padding: 24, boxSizing: "border-box" }}
     >
@@ -764,6 +809,7 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
 
     const jsBuild = await esbuild.build({
       entryPoints: [mountEntryPath],
+      outfile: path.join(workDir, "__studio_preview_bundle.js"),
       metafile: true,
       bundle: true,
       write: false,
@@ -774,6 +820,7 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
         createPreviewResolverPlugin({
           workDir,
           repoDir: req.repoDir,
+          nodePaths,
           aliases,
         }),
       ],
@@ -788,6 +835,7 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
         "process.env.NODE_ENV": '"production"',
       },
       loader: {
+        ".module.css": "local-css",
         ".tsx": "tsx",
         ".ts": "ts",
         ".jsx": "jsx",
@@ -812,14 +860,31 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
       }
     }
 
+    // esbuild has already scoped module selectors. Only send modules using
+    // @apply through the existing Tailwind pass, which also emits theme vars.
+    const moduleCss = jsBuild.outputFiles.find((file) => file.path.endsWith(".css"))?.text;
+    let tailwindModuleCss = "";
+    if (moduleCss?.includes("@apply")) {
+      const modules = postcss.parse(moduleCss);
+      modules.walkAtRules((rule) => {
+        if (rule.name === "reference" && /^(?:"tailwindcss"|'tailwindcss')$/.test(rule.params)) {
+          rule.remove(); // The preview already supplies this reference.
+        } else if (/^(import|reference|source|plugin|config|theme|tailwind|utility|custom-variant)$/i.test(rule.name)) {
+          throw new Error("Unsupported stylesheet directive in CSS Module.");
+        }
+      });
+      tailwindModuleCss = modules.toString();
+    }
+
     const entryCss = [
       `@import "${path.join(repoRoot, "node_modules/tailwindcss/index.css")}";`,
       ...tailwindSources,
       `@custom-variant data-loading (&[data-loading]);`,
-      ...rawCssChunks,
+      ...globalStyles.map((file) => `/* ${file.path} */\n${file.content}`),
       ...(initialCssVarRules ? [`:root {\n${initialCssVarRules}\n}`] : []),
       `html[data-studio-reduced-motion="true"] * { transition-duration: 0ms !important; animation-duration: 0ms !important; }`,
       `html[data-studio-reduced-motion="true"], [data-studio-live-mount][data-studio-reduced-motion="true"] { --press-scale: 1 !important; --press-depth: 0px !important; }`,
+      ...(tailwindModuleCss ? [tailwindModuleCss] : []),
     ].join("\n");
 
     const cssEntryPath = path.join(workDir, "__studio_preview.css");
@@ -829,14 +894,15 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
       from: cssEntryPath,
     });
 
-    const jsBundle = jsBuild.outputFiles[0]?.text ?? "";
+    const jsBundle = jsBuild.outputFiles.find((file) => file.path.endsWith(".js"))!.text;
     const html = `<!doctype html>
-<html lang="en" ${contextAttrs}${req.initialReducedMotion ? ' data-studio-reduced-motion="true"' : ""}>
+<html lang="en" >
   <head>
     <meta charset="utf-8" />
     ${req.reusableTemplate ? '<script type="application/json" id="studio-preview-state">{}</script>' : ""}
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <style>${cssResult.css}</style>
+    ${moduleCss && !tailwindModuleCss ? `<style>${moduleCss}</style>` : ""}
   </head>
   <body style="margin:0;background:transparent;">
     <div id="root"></div>

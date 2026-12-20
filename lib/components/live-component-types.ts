@@ -71,6 +71,7 @@ export type ExampleRecord = {
 
 /** 3. Context: open-ended key/value settings discovered dynamically from the repo (never hardcoded). */
 export type ContextDimension = {
+  supportedByCurrentPreviewRenderer?: boolean;
   key: string;
   label: string;
   attributeName?: string;

@@ -7,7 +7,9 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { createBlankProjectWithUniqueSlug } from "../components/new-project/ExistingRepoView";
 import { isConvexConfigured, getPublicConvexUrl } from "../lib/convex/is-configured";
 import { mergeStudioProjects } from "../lib/studio-projects";
 import {
@@ -207,10 +209,25 @@ function testAuthWiring() {
   assert.match(login, /signIn\("github"/);
 }
 
-function testProjectCreateAwaitsConvex() {
+async function testProjectCreateAwaitsConvex() {
   const modal = read("components/new-project-modal.tsx");
-  assert.match(modal, /await upsertProject/);
-  assert.match(modal, /convexProjectId/);
+  const create = modal.search(/await\s+createBlankProjectWithUniqueSlug\s*\(/);
+  const save = modal.indexOf("saveProject(", create);
+  const navigate = modal.indexOf("router.push(", create);
+  assert.ok(create >= 0 && create < save && save < navigate, "await cloud creation before saving and opening");
+  assert.match(modal.slice(create, save), /upsert:\s*\(args\) => upsertProject\(args\)/);
+  assert.match(modal.slice(save, navigate), /saveProject\(\{[^}]*id: slug,[^}]*convexProjectId/);
+
+  const input = { baseSlug: "demo", takenSlugs: new Set<string>(), name: "Demo", color: "#123456" };
+  const pending = Promise.withResolvers<string>();
+  const result = createBlankProjectWithUniqueSlug({ ...input, upsert: () => pending.promise });
+  assert.equal(await Promise.race([result, nextTurn("pending")]), "pending", "creation must wait for the cloud id");
+  pending.resolve("cloud-id");
+  assert.deepEqual(await result, { slug: "demo", convexProjectId: "cloud-id" });
+  await assert.rejects(createBlankProjectWithUniqueSlug({
+    ...input, upsert: async () => { throw new Error("UNAUTHENTICATED"); },
+  }), /UNAUTHENTICATED/);
+
   // The copy lives in SIGN_IN_MESSAGE; the modal blocks a signed-out create with it, and the repo
   // setup flow throws it before the repo is read.
   assert.match(read("lib/repo/repo-picker.ts"), /export const SIGN_IN_MESSAGE = "Sign in to create a project/);
@@ -406,7 +423,7 @@ async function main() {
   testConfiguredUrl();
   testAuthWiring();
   await testVerifiedGitHubProviderRuntime();
-  testProjectCreateAwaitsConvex();
+  await testProjectCreateAwaitsConvex();
   testAgentUiTruth();
   testHomeSidebarNotFake();
   testMergeProjects();

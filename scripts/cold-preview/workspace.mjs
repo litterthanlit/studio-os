@@ -49,6 +49,8 @@ export async function discover(input, archive) {
     bundle: true,
     metafile: true,
     write: false,
+    outfile: "component.js",
+    loader: { ".module.css": "local-css" },
     packages: "external",
     jsx: "automatic",
     logLevel: "silent",

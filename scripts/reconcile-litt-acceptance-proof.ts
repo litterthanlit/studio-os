@@ -351,6 +351,9 @@ async function main() {
       projectId,
       decisionId: createdDecisionId,
     });
+    assert.match(savedDecision.inventory.adapterVersion, /\+static-/);
+    assert.ok(savedDecision.inventory.baseInventoryHash);
+    assert.notEqual(savedDecision.inventory.baseInventoryHash, savedDecision.inventoryHash);
     const pressKey = Object.keys(savedDecision.workingValues).find(
       (k) => Number(savedDecision.workingValues[k]) === 0.94,
     );

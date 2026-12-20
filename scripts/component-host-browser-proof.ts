@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { chromium } from "playwright";
+import { resolveChromiumExecutable } from "./lib/component-proof-browser";
 import { handleStudioOsMcpHttpRequest } from "../lib/agent/mcp-http-server";
 import { STUDIO_CANVAS_APP_URI } from "../lib/mcp-apps/studio-canvas-app-html";
 
@@ -100,11 +101,7 @@ async function main() {
   const contexts: string[] = [];
   const links: string[] = [];
   const failures: string[] = [];
-  const browser = await chromium.launch({
-    executablePath:
-      process.env.CHROMIUM_PATH ||
-      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-  });
+  const browser = await chromium.launch({ executablePath: resolveChromiumExecutable() });
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(12000);

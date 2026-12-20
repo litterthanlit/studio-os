@@ -44,7 +44,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -53,6 +52,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import esbuild from "esbuild";
 import { chromium, type Browser, type Page } from "playwright";
+import { resolveChromiumExecutable } from "./lib/component-proof-browser";
+import { LITT_PINNED_SHA, SHADCN_PINNED_SHA, provisionComponentProofFixtures } from "./lib/component-proof-fixtures";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -84,12 +85,13 @@ import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex"
 import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 
 const ROOT = process.cwd();
+if (process.env.GITHUB_ACTIONS === "true" || process.argv.includes("--provision")) {
+  provisionComponentProofFixtures();
+}
 const LITT_FIXTURE_DIR = process.env.LITT_MD_FIXTURE_DIR || "/tmp/litt-md-fixture";
 const LITT_NODE_MODULES = process.env.LITT_MD_NODE_MODULES || "/tmp/litt-gallery-deps/node_modules";
 const SHADCN_FIXTURE_DIR = process.env.SHADCN_UI_FIXTURE_DIR || "/tmp/shadcn-ui-fixture";
 const SHADCN_NODE_MODULES = process.env.SHADCN_UI_NODE_MODULES || "/tmp/shadcn-v4-deps/node_modules";
-const LITT_PINNED_SHA = "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b";
-const SHADCN_PINNED_SHA = "b19754fa65a9b47d361d1c4c3d4167505fdaf41c";
 const TRACE_DIR = process.env.STUDIO_TRACE_DIR || "";
 const HANDOFF_DIR = process.env.NEON2_HANDOFF_DIR || "";
 
@@ -105,41 +107,6 @@ function readFileText(absPath: string): string {
 
 function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
-}
-
-function resolveChromiumExecutable(): string | undefined {
-  // Prefer chrome-headless-shell when available (stable with srcdoc + route interception).
-  const msRoot = "/opt/ms-playwright";
-  const explicit = [
-    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-    process.env.PUPPETEER_EXECUTABLE_PATH,
-  ];
-  for (const c of explicit) {
-    if (c && existsSync(c)) return c;
-  }
-  if (existsSync(msRoot)) {
-    const entries = readdirSync(msRoot);
-    for (const dir of entries) {
-      const headlessShell = path.join(msRoot, dir, "chrome-headless-shell-linux64/chrome-headless-shell");
-      if (existsSync(headlessShell)) return headlessShell;
-    }
-    for (const dir of entries) {
-      for (const rel of ["chrome-linux64/chrome", "chrome-linux/chrome"]) {
-        const full = path.join(msRoot, dir, rel);
-        if (existsSync(full)) return full;
-      }
-    }
-  }
-  for (const fallback of ["/usr/bin/chromium", "/usr/bin/google-chrome"]) {
-    if (existsSync(fallback)) return fallback;
-  }
-  try {
-    const p = chromium.executablePath();
-    if (p && existsSync(p)) return p;
-  } catch {
-    // ignore
-  }
-  return undefined;
 }
 
 /** 1. Static gate: adapter & control modules must NEVER hardcode litt.md world names. */

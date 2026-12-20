@@ -451,7 +451,7 @@ function discoverStyleEntryPoints(
   packageRoot: string,
 ): string[] {
   const prefix = packageRoot ? `${packageRoot}/` : "";
-  const cssFiles = trackedPaths.filter((p) => p.endsWith(".css"));
+  const cssFiles = trackedPaths.filter((p) => p.endsWith(".css") && !/\.module\.css$/i.test(p));
   const chosen: string[] = [];
   const addIfExists = (p: string) => {
     if (!chosen.includes(p)) chosen.push(p);
@@ -576,8 +576,12 @@ export async function resolveAuthorizedComponentWorkspace(
       let im: RegExpExecArray | null;
       while ((im = importRe.exec(src)) !== null) {
         const spec = im[1]!;
-        if (spec.endsWith(".css")) continue;
         const resolved = resolveSpecInTrackedTree(spec, current, aliases, trackedSet);
+        if (spec.endsWith(".css")) {
+          // Keep the module in the tracked input without mounting its rules globally.
+          if (resolved) addFile(resolved);
+          continue;
+        }
         if (resolved && !visited.has(resolved)) {
           queue.push(resolved);
         }
@@ -688,7 +692,7 @@ export async function resolveAuthorizedComponentWorkspace(
     path: normalizeRel(f.path),
     content: f.content,
   }));
-  const stylePaths = files.map((f) => f.path).filter((p) => p.endsWith(".css"));
+  const stylePaths = files.map((f) => f.path).filter((p) => p.endsWith(".css") && !/\.module\.css$/i.test(p));
   return {
     repoKey: input.repoKey,
     baseSha: input.baseSha,

@@ -13,12 +13,14 @@
  * Skips cleanly without Chromium (set PUPPETEER_EXECUTABLE_PATH, or install Playwright's).
  *
  * Run: npm run proof:render-parity
+ * Match GitHub Actions locally: npm run proof:render-parity -- --pinned-browser
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { chromium } from "playwright";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import sharp from "sharp";
@@ -348,11 +350,12 @@ async function pixels(dataUrl: string) {
   return { data, width: info.width, height: info.height };
 }
 
-async function diffShare(a: string, b: string): Promise<{ share: number; sizeA: string; sizeB: string }> {
+async function diffShare(a: string, b: string) {
   const [pa, pb] = await Promise.all([pixels(a), pixels(b)]);
   const width = Math.min(pa.width, pb.width);
   const height = Math.min(pa.height, pb.height);
   let differing = 0;
+  let left = width, top = height, right = -1, bottom = -1;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const ia = (y * pa.width + x) * 4;
@@ -361,12 +364,22 @@ async function diffShare(a: string, b: string): Promise<{ share: number; sizeA: 
         Math.abs(pa.data[ia]! - pb.data[ib]!) > CHANNEL_TOLERANCE ||
         Math.abs(pa.data[ia + 1]! - pb.data[ib + 1]!) > CHANNEL_TOLERANCE ||
         Math.abs(pa.data[ia + 2]! - pb.data[ib + 2]!) > CHANNEL_TOLERANCE
-      ) differing++;
+      ) {
+        differing++;
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+      }
     }
   }
   // Area outside the overlap counts as differing: a size mismatch is a parity failure.
   const union = Math.max(pa.width, pb.width) * Math.max(pa.height, pb.height);
-  return { share: (differing + union - width * height) / union, sizeA: `${pa.width}x${pa.height}`, sizeB: `${pb.width}x${pb.height}` };
+  return {
+    share: (differing + union - width * height) / union,
+    sizeA: `${pa.width}x${pa.height}`, sizeB: `${pb.width}x${pb.height}`,
+    differing, bounds: differing ? { left, top, right, bottom } : null,
+  };
 }
 
 function dumpParityFailurePngs(label: string, expectedDataUrl: string, actualDataUrl: string): void {
@@ -400,15 +413,22 @@ function boxMismatches(tree: DesignNode, a: DocumentRender, b: DocumentRender): 
 }
 
 function chromiumAvailable(): boolean {
-  if (process.env.PUPPETEER_EXECUTABLE_PATH) return true;
-  try {
-    const execPath = execFileSync(process.execPath, ["-p", "require('playwright').chromium.executablePath()"], { encoding: "utf8" }).trim();
-    if (existsSync(execPath)) {
-      process.env.PUPPETEER_EXECUTABLE_PATH = execPath;
-      return true;
+  // Pixel comparisons need a reproducible browser. Only this process uses the
+  // lockfile's Chrome for Testing build. The other smoke proofs use system Chrome.
+  const pinned = process.env.GITHUB_ACTIONS === "true" || process.argv.includes("--pinned-browser");
+  if (!pinned && process.env.PUPPETEER_EXECUTABLE_PATH) return true;
+  const executable = chromium.executablePath();
+  if (pinned) {
+    if (!existsSync(executable)) {
+      execFileSync(process.execPath, ["node_modules/playwright/cli.js", "install", "chromium", "--no-shell"], {
+        stdio: "inherit",
+      });
     }
-  } catch {
-    // no Playwright browser
+    console.log("[render-parity]", execFileSync(executable, ["--version"], { encoding: "utf8" }).trim());
+  }
+  if (existsSync(executable)) {
+    process.env.PUPPETEER_EXECUTABLE_PATH = executable;
+    return true;
   }
   return ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].some(existsSync);
 }
@@ -507,6 +527,9 @@ async function main() {
     const reference = await renderDesignTree(fixture.tree, viewport);
     const diff = await diffShare(exported.png, reference.png);
     if (diff.share > 0) {
+      console.error("[render-parity] Export mismatch", {
+        fixture: fixture.name, ...diff, exportedFonts: exported.fonts, referenceFonts: reference.fonts,
+      });
       dumpParityFailurePngs(`${fixture.name}-export-parity`, reference.png, exported.png);
     }
     assert.equal(diff.share, 0, `${fixture.name}: exported document matches the renderer (${(diff.share * 100).toFixed(2)}% differ, ${diff.sizeA} vs ${diff.sizeB})`);

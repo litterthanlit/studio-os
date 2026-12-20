@@ -5,6 +5,7 @@ const distDir = process.env.NEXT_DIST_DIR?.trim();
 // Both routes can start a build, including in-process MCP dispatch.
 const sandboxTools = [
   "./lib/components/live-component-{preview,workspace,adapter,types}.ts",
+  "./lib/components/analyzer/{types,posix-path,virtual-repo-fs,css-context-analyzer,ts-component-analyzer}.ts",
   "./scripts/cold-preview/{workspace,hosted-worker,styles,locks}.mjs",
   "./scripts/cold-preview/toolchain/package*.json",
 ];
@@ -17,6 +18,7 @@ const nextConfig: NextConfig = {
   serverExternalPackages: [
     "@vercel/sandbox",
     "esbuild",
+    "typescript",
     "postcss",
     "@tailwindcss/postcss",
     "@tailwindcss/oxide",

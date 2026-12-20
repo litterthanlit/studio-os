@@ -4,6 +4,7 @@ import {
   tarball,
   verifyPackage,
 } from "../../../scripts/cold-preview/locks.mjs";
+import { inventoryAnalysis } from "../analyzer/validated-analysis";
 import type { PreparationPhase } from "../component-preparation-client";
 import type { withPreviewSandbox } from "./transport";
 
@@ -26,6 +27,7 @@ export const target = z.object({
 });
 export type BuildTarget = z.infer<typeof target>;
 const result = target.extend({
+  analysis: inventoryAnalysis.optional(),
   files: z
     .array(z.object({ path: relative, content: z.string() }))
     .min(1)
@@ -134,6 +136,13 @@ function validateResult(input: BuildTarget, lockSha256: string, bytes: Buffer) {
   if (!parsed.success) throw new Error("INVALID_RESULT");
   const output = parsed.data;
   if (
+    (output.analysis && (
+      output.analysis.repoKey !== output.repoKey ||
+      output.analysis.commitSha !== output.baseSha ||
+      output.analysis.packageRoot !== output.packageRoot ||
+      output.analysis.modulePath !== output.modulePath ||
+      output.analysis.exportName !== output.exportName
+    )) ||
     output.repoKey !== input.repoKey ||
     output.baseSha !== input.baseSha ||
     output.exportName !== input.exportName ||

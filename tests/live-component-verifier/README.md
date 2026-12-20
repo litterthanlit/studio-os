@@ -10,6 +10,14 @@ Isolated headless browser verification layer for **Edit Live Component**. Coordi
 - **Pinned `litterthanlit/litt.md` commit:** `f38ac18be0f7d7d67cce10e22e9951c7c2022c8b`
 - **Pinned `shadcn-ui/ui` commit:** `b19754fa65a9b47d361d1c4c3d4167505fdaf41c`
 
+### Run the editor proof from a clean checkout
+
+After `npm ci`, run `npm run proof:edit-live-component -- --provision` with Git and Chrome or Chromium installed.
+GitHub Actions runs this setup automatically. It fetches both public commits into a temporary directory,
+checks the revisions and runs `npm ci --ignore-scripts` using the gallery lockfile and the Badge demo's
+locked subset of the shadcn workspace dependencies in `fixtures/shadcn-badge/deps`. The process removes
+the directory at exit. Without the flag, local runs continue to use the configured fixture paths.
+
 ## What changed in v1.3
 
 1. **Isolated minimal build & browser environments (`src/builder.ts`, `src/browser-verifier.ts`, `src/verifier.ts`):** Replaced inherited `process.env` with an explicit minimal allowlist (`buildMinimalSubprocessEnv`) across both repo build and Chromium subprocesses; rejects sensitive/unsafe `fixture.build.buildEnv` overrides (`UNSAFE_BUILD_ENV_OVERRIDE`); removes in-process hosted signing (`HOSTED_ISOLATION_BLOCKED`). Hosted mode remains blocked locally until an uncredentialed disposable sandbox with no shared writable dependency store is separated from the trusted signing & publishing service.

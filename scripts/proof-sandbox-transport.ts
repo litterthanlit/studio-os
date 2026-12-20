@@ -112,6 +112,10 @@ test("deliver only locked tools while online, then use one ephemeral isolated se
     assert.ok(
       vm.files.has("/vercel/sandbox/scripts/cold-preview/hosted-worker.mjs"),
     );
+    assert.ok(lock.packages["node_modules/typescript"]);
+    for (const file of ["types", "posix-path", "virtual-repo-fs", "css-context-analyzer", "ts-component-analyzer"]) {
+      assert.ok(vm.files.has(`/vercel/sandbox/lib/components/analyzer/${file}.ts`));
+    }
     await job.write("input.json", Buffer.from("{}"));
     await job.write("source.tar.gz", Buffer.from("source"));
     await job.run("plan");

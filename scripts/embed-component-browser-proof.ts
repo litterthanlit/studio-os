@@ -4,9 +4,9 @@
  * navigation and editor view are stubbed. See embed-auth-proof for handlers.
  */
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { build } from "esbuild";
 import { chromium } from "playwright";
+import { resolveChromiumExecutable } from "./lib/component-proof-browser";
 
 const origin = "https://studio-os.test";
 const host = "https://fixture.web-sandbox.oaiusercontent.com";
@@ -100,9 +100,7 @@ async function bundle() {
 
 async function main() {
   const js = await bundle();
-  const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
-    (existsSync("/usr/bin/chromium") ? "/usr/bin/chromium" : undefined);
-  const browser = await chromium.launch({ executablePath });
+  const browser = await chromium.launch({ executablePath: resolveChromiumExecutable() });
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);

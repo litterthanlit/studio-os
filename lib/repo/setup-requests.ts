@@ -43,6 +43,22 @@ export async function analyzeTarget(
   signal: AbortSignal,
   convexReady: boolean,
 ): Promise<Analyzed> {
+  // The folder picker already filters the selection and enforces the file and byte limits.
+  // In a local workspace, keep the source files in this browser even when the API is reachable.
+  if (target.kind === "folder" && !convexReady) {
+    signal.throwIfAborted();
+    const { analyzeRepoFiles } = await import("@/lib/repo/analyze-repo");
+    signal.throwIfAborted();
+    const analysis = analyzeRepoFiles({
+      source: "folder-upload",
+      fullName: target.payload.folderName.trim().slice(0, 120),
+      ...(target.rootPath ? { rootPath: target.rootPath } : {}),
+      files: target.payload.files,
+      allPaths: target.payload.allPaths,
+    });
+    return { analysis, appRoots: [], previewUrl: null };
+  }
+
   // "" (the repo root, chosen) is sent too, so the server does not ask Which app? again.
   const root = rootPath !== undefined ? { rootPath } : {};
   const body =
@@ -69,32 +85,12 @@ export async function analyzeTarget(
             files: target.payload.files,
             allPaths: target.payload.allPaths,
           };
-  const localFolderAnalysis = async (): Promise<Analyzed | null> => {
-    if (target.kind !== "folder" || convexReady) return null;
-    const { analyzeRepoFiles } = await import("@/lib/repo/analyze-repo");
-    const analysis = analyzeRepoFiles({
-      source: "folder-upload",
-      fullName: target.payload.folderName,
-      ...(target.rootPath ? { rootPath: target.rootPath } : {}),
-      files: target.payload.files,
-      allPaths: target.payload.allPaths,
-    });
-    return { analysis, appRoots: [], previewUrl: null };
-  };
-  let res: Response;
-  try {
-    res = await fetch("/api/projects/analyze-repo", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal,
-    });
-  } catch (err) {
-    if (signal.aborted) throw err;
-    const local = await localFolderAnalysis();
-    if (local) return local;
-    throw err;
-  }
+  const res = await fetch("/api/projects/analyze-repo", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
   const data = (await res.json().catch(() => ({}))) as Partial<Analyzed> & { error?: string };
   const appRoots = Array.isArray(data.appRoots) ? data.appRoots.filter((r): r is string => typeof r === "string") : [];
   const warnings = Array.isArray(data.warnings)
@@ -110,8 +106,6 @@ export async function analyzeTarget(
       ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
-  const local = await localFolderAnalysis();
-  if (local) return local;
   const coded = analyzeRepoError(res.status, {
     publicRepo: target.kind === "public",
     githubConnected: target.kind !== "public" || target.githubConnected,

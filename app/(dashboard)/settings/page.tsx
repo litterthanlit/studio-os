@@ -14,6 +14,8 @@ import {
 } from "@/lib/editor-theme-preference";
 import { useUserDisplayProfile, writeStoredProfile } from "@/lib/profile-store";
 import { clearProjectCache } from "@/lib/project-store";
+import { canImportFromGitHub } from "@/lib/repo/repo-picker";
+import { useNewProjectModal } from "@/components/new-project-modal";
 import { AgentConnectionsSection } from "./AgentConnectionsSection";
 import { GitHubConnectionSection } from "./GitHubConnectionSection";
 import { SettingsAccountAuth } from "./SettingsAccountAuth";
@@ -189,6 +191,8 @@ export default function SettingsPage() {
 }
 
 function SettingsContent() {
+  const { openModal } = useNewProjectModal();
+  const githubAvailable = canImportFromGitHub();
   const { theme, setTheme } = useTheme();
   const profile = useUserDisplayProfile();
   const searchParams = useSearchParams();
@@ -514,11 +518,17 @@ function SettingsContent() {
               <div>
                 <h2 className="text-[13.5px] font-medium text-text-primary">GitHub</h2>
                 <p className="mt-0.5 text-[12px] text-text-muted">
-                  Connect repositories to import tokens, fonts, routes, and component catalogs.
+                  {githubAvailable
+                    ? "Connect repositories to import tokens, fonts, routes, and component catalogs."
+                    : "GitHub connections require a Studio account. This workspace can read a project folder in your browser."}
                 </p>
               </div>
               <div className="rounded-[6px] border border-border bg-card-bg p-5">
-                <GitHubConnectionSection />
+                {githubAvailable ? <GitHubConnectionSection /> : (
+                  <button type="button" className="shell-button-primary h-11 px-4 text-[14px]" onClick={() => openModal("folder")}>
+                    Import a folder
+                  </button>
+                )}
               </div>
             </section>
           ) : null}

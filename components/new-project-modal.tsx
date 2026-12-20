@@ -31,7 +31,7 @@ import { getProjects, LOCAL_PROJECT_SAVE_ERROR, saveProject, trySaveLocalProject
 import { normalizeRepoKey, normalizeRootPath } from "@/lib/repo/repo-types";
 import { REPO_MAX_FILES, REPO_MAX_FILE_BYTES } from "@/lib/repo/repo-file-filter";
 import { readFolderSelection } from "@/lib/repo/read-folder-selection";
-import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
+import { canImportFromGitHub, SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 
 export const ACCENT_COLORS = ["#4B57DB", "#0F172A", "#0D9488", "#D97706", "#DC2626", "#7C3AED", "#2563EB", "#64748B"] as const;
 
@@ -130,7 +130,7 @@ function BackLink({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       className={cn("flex min-h-11 items-center self-start rounded-panel px-1 text-[13px] text-shell-secondary hover:text-shell-text", FOCUS)}
     >
-      ← Back to repos
+      ← {canImportFromGitHub() ? "Back to repos" : "Back to project options"}
     </button>
   );
 }
@@ -444,14 +444,14 @@ function NewProjectModalInner({
                 <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
                   Start a project
                 </h2>
-                <p className="text-[14px] text-shell-secondary">Pick a repo and we’ll read its design for you.</p>
+                <p className="text-[14px] text-shell-secondary">
+                  {canImportFromGitHub() ? "Pick a repo and we’ll read its design for you." : "Import a folder or start blank. Your project stays in this browser."}
+                </p>
               </div>
               <RepoPicker
                 hintRepoKey={hintRepoKey}
                 connectedRepoKeys={connectedRepoKeys}
-                onPick={(pick) => {
-                  void handlePickRepo(pick);
-                }}
+                onPick={(pick) => void handlePickRepo(pick)}
                 onStartBlank={() => setView("blank")}
                 onUploadFolder={() => setView("folder")}
               />
@@ -563,13 +563,13 @@ function NewProjectModalInner({
           {view === "folder" ? (
             <div className="flex flex-col gap-6">
               <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
-                Upload a folder
+                {convexReady ? "Upload a folder" : "Import a folder"}
               </h2>
               <div className="flex flex-col gap-4">
                 <div className="flex items-center gap-2 text-[13px] text-text-muted">
                   <Lock size={16} strokeWidth={1.5} className="shrink-0 text-accent" aria-hidden="true" />
                   <span>
-                    Filtered locally before reading. <code className="font-mono text-[12px]">node_modules</code>,{" "}
+                    {convexReady ? "Filtered locally before upload." : "Analyzed in this browser."} <code className="font-mono text-[12px]">node_modules</code>,{" "}
                     <code className="font-mono text-[12px]">.git</code> and <code className="font-mono text-[12px]">.env</code> secrets
                     are never read.
                   </span>
@@ -627,7 +627,7 @@ function NewProjectModalInner({
             </div>
           ) : null}
         </div>
-        {view === "pick" ? (
+        {view === "pick" && canImportFromGitHub() ? (
           <p className="text-center text-[13px] text-shell-secondary">Read-only access. Studio OS never writes to your repo.</p>
         ) : null}
       </div>

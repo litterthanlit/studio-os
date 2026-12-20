@@ -41,7 +41,7 @@ import {
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
 import { captureBasePath, capturePageUrl } from "../lib/repo/capture-paths";
-import { resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
+import { analyzeTarget, resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RepoSyncErrorPopover } from "../app/canvas-v1/components/RepoSyncChip";
@@ -969,6 +969,41 @@ const fixtureAnalysis = analyzeRepoFiles({
     },
   ],
 });
+
+async function proveFolderAnalysis() {
+  const files = [
+    { path: "apps/site/package.json", content: '{"dependencies":{"next":"^15.1.0"}}' },
+    { path: "apps/site/app/pricing/page.tsx", content: "export default function Pricing() { return <main />; }" },
+  ];
+  const folder = {
+    kind: "folder" as const,
+    payload: { folderName: "design-app", files, allPaths: files.map((file) => file.path) },
+    rootPath: "apps/site",
+  };
+  const originalFetch = globalThis.fetch;
+  const requests: unknown[] = [];
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "/api/projects/analyze-repo");
+    requests.push(JSON.parse(String(init?.body)));
+    return Response.json({ analysis: fixtureAnalysis, appRoots: [], previewUrl: null });
+  };
+  try {
+    const controller = new AbortController();
+    const local = await analyzeTarget(folder, undefined, controller.signal, false);
+    assert.equal(local.analysis?.linkedRepo.source, "folder-upload");
+    assert.equal(local.analysis.linkedRepo.rootPath, folder.rootPath);
+    assert.ok(local.analysis.routes.some((route) => route.path === "/pricing"));
+    controller.abort();
+    await assert.rejects(analyzeTarget(folder, undefined, controller.signal, false), { name: "AbortError" });
+    assert.equal(requests.length, 0, "local folder analysis never sends the files to the server");
+
+    await analyzeTarget(folder, undefined, new AbortController().signal, true);
+    assert.deepEqual(requests, [{ mode: "folder", ...folder.payload, rootPath: folder.rootPath }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  console.log("folder analysis: local files stay in the browser, configured workspaces use the API");
+}
 
 async function proveSetupProgress() {
   const tokenCount = fixtureAnalysis.variableStore.variables.length;
@@ -4827,6 +4862,7 @@ async function proveStep3ScreenshotFirstAndPagesBrowser() {
 
 proveDeployedSite()
   .then(proveCapturePages)
+  .then(proveFolderAnalysis)
   .then(proveSetupProgress)
   .then(proveProjectPayload)
   .then(proveAnalyzeResponse)

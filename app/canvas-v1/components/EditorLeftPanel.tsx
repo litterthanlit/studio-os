@@ -376,7 +376,7 @@ export function EditorLeftPanel({
         {activeTab === "layers" && <LayersPanelV3 projectId={projectId} embedded onFocusItems={onFocusItems} onFitScreens={onFitScreens} />}
 
         {activeTab === "sources" && (
-          <div className="flex items-center gap-1 px-2 py-1 text-[12px] text-[var(--text-secondary)]">
+          <div className="flex shrink-0 flex-wrap items-center gap-1 px-2 py-1 text-[12px] text-[var(--text-secondary)]">
             {hasPagesTab && (
               <button
                 type="button"

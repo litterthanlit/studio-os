@@ -47,7 +47,7 @@ export function RepoSyncErrorPopover({
   return (
     <div
       role="alert"
-      className="editor-menu absolute left-0 top-full z-50 mt-2 flex w-[300px] flex-col gap-2.5 p-3 text-[13px] text-[var(--text-primary)]"
+      className="editor-menu absolute left-0 top-full z-50 mt-2 flex max-h-[calc(100dvh-112px)] w-[300px] max-w-[calc(100dvw-1rem)] flex-col gap-2.5 overflow-y-auto p-3 text-[13px] text-[var(--text-primary)]"
     >
       <div className="flex items-start gap-2">
         <span className="min-w-0 flex-1 leading-snug">{error.message}</span>
@@ -215,7 +215,7 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
   const announcement = syncing ? `Re-syncing ${repo.fullName}…` : status?.status === "synced" ? `${repo.fullName} synced just now` : "";
 
   return (
-    <div className="relative hidden min-w-0 md:block">
+    <div className="min-w-0 max-w-[420px] max-lg:shrink-0 sm:relative">
       <button
         type="button"
         onClick={() => {
@@ -224,18 +224,18 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
         aria-disabled={unavailable}
         aria-label={`Re-sync ${visible}`}
         title="Re-read the repo and retake the page captures"
-        className="group flex h-8 min-w-0 max-w-[420px] cursor-pointer items-center gap-2 text-[13px] text-[var(--text-secondary)] aria-disabled:cursor-default"
+        className="group flex h-8 min-w-0 max-w-full cursor-pointer items-center gap-2 text-[13px] text-[var(--text-secondary)] aria-disabled:cursor-default"
       >
-        <span className="editor-chip flex h-8 shrink-0 items-center gap-1.5 px-3 transition-colors group-hover:bg-[var(--ed-group)] group-aria-disabled:group-hover:bg-[var(--ed-panel)]">
+        <span className="editor-chip flex h-8 shrink-0 items-center gap-1.5 px-2 transition-colors group-hover:bg-[var(--ed-group)] group-aria-disabled:group-hover:bg-[var(--ed-panel)] lg:px-3">
           <RefreshCw
             size={14}
             strokeWidth={1.6}
             aria-hidden="true"
             className={syncing ? "shrink-0 animate-spin text-[var(--ed-icon)] motion-reduce:animate-none" : "shrink-0 text-[var(--ed-icon)]"}
           />
-          <span>{label.charAt(0).toUpperCase() + label.slice(1)}</span>
+          <span className="hidden lg:inline">{label.charAt(0).toUpperCase() + label.slice(1)}</span>
         </span>
-        <span className="editor-chip flex h-8 min-w-0 items-center px-3 transition-colors group-hover:bg-[var(--ed-group)] group-aria-disabled:group-hover:bg-[var(--ed-panel)]">
+        <span className="editor-chip hidden h-8 min-w-0 items-center px-3 transition-colors group-hover:bg-[var(--ed-group)] group-aria-disabled:group-hover:bg-[var(--ed-panel)] lg:flex">
           <span className="truncate">
             {repo.fullName}
             {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""}
@@ -261,7 +261,7 @@ export function RepoSyncChip({ project }: { project: ResyncProjectRef & { linked
       ) : status?.status === "synced" && status.warnings && status.warnings.length > 0 ? (
         <div
           role="status"
-          className="editor-menu absolute left-0 top-full z-50 mt-2 flex w-[300px] items-start gap-2 p-3 text-[12.5px] leading-snug text-[var(--text-primary)]"
+          className="editor-menu absolute left-0 top-full z-50 mt-2 flex w-[300px] max-w-[calc(100dvw-1rem)] items-start gap-2 p-3 text-[12.5px] leading-snug text-[var(--text-primary)]"
         >
           <span className="min-w-0 flex-1">{status.warnings[0]}</span>
           <button

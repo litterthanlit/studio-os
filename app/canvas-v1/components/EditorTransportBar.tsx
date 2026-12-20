@@ -35,7 +35,7 @@ function DockIcon({ icon: Icon, className }: { icon: React.ComponentType<EditorI
  */
 function dockCellClass(active: boolean) {
   return cn(
-    "flex h-9 cursor-pointer items-center justify-center rounded-[6px] transition-colors duration-100",
+    "flex h-9 cursor-pointer items-center justify-center rounded-[6px] transition-colors duration-100 max-[540px]:min-w-0 max-[540px]:flex-1",
     active
       ? "bg-[var(--ed-ink)] text-[var(--ed-ink-text)]"
       : "text-[var(--ed-text-secondary)] hover:bg-[var(--ed-group)] hover:text-[var(--ed-text)]"
@@ -43,7 +43,7 @@ function dockCellClass(active: boolean) {
 }
 
 function DockDivider() {
-  return <div className="mx-0.5 h-5 w-0 shrink-0" aria-hidden="true" />;
+  return <div className="mx-0.5 hidden h-5 w-0 shrink-0 min-[540px]:block" aria-hidden="true" />;
 }
 
 type CanvasToolDef = {
@@ -135,7 +135,7 @@ export function EditorTransportBar({
 
   return (
     <div
-      className="absolute bottom-3 left-1/2 z-30 flex h-12 -translate-x-1/2 items-center gap-0.5 rounded-[10px] bg-[var(--ed-panel)] px-1.5 shadow-[var(--ed-shadow-panel)]"
+      className="absolute bottom-3 left-1/2 z-30 flex h-12 -translate-x-1/2 items-center gap-0.5 rounded-[10px] bg-[var(--ed-panel)] px-1.5 shadow-[var(--ed-shadow-panel)] max-[540px]:w-[calc(100%-16px)] max-[540px]:max-w-[420px] max-[540px]:gap-0 max-[540px]:px-1"
       role="toolbar"
       aria-label="Canvas tools"
     >
@@ -171,15 +171,15 @@ export function EditorTransportBar({
         aria-label="Direction (K)"
         title="Toggle Direction & Taste Prompt (K)"
         onClick={onTogglePrompt}
-        className={cn(dockCellClass(promptOpen), "gap-2 pl-2.5 pr-3 text-[13px] font-medium")}
+        className={cn(dockCellClass(promptOpen), "relative gap-2 text-[13px] font-medium min-[540px]:pl-2.5 min-[540px]:pr-3")}
       >
         <DockIcon icon={IconPrompt} />
-        <span>Direction</span>
+        <span className="hidden min-[540px]:inline">Direction</span>
         {dockBadgeCount > 0 && (
           <span
             data-testid="direction-dock-badge"
             className={cn(
-              "rounded-[4px] px-1.5 py-[3px] text-[12px] leading-none tabular-nums",
+              "rounded-[4px] px-1.5 py-[3px] text-[12px] leading-none tabular-nums max-[540px]:absolute max-[540px]:-top-3 max-[540px]:right-0",
               pendingDirectionCount > 0 || promptOpen
                 ? "bg-[var(--ed-panel)] text-[var(--ed-text)] shadow-[var(--ed-shadow-row)]"
                 : "bg-[var(--ed-group)] text-[var(--ed-text)]"

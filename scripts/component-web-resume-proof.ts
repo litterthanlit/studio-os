@@ -57,7 +57,7 @@ async function checkBrowser() {
         window.Shell = function Shell({initialDecisionId: id, embedConfig: config, projectId: project}) {
           const session = useLiveComponentSession(project, id, config);
           window.session = session;
-          return <ComponentProjectGate projectId={project}>
+          return <ComponentProjectGate projectId={project} onClose={session.close}>
             {canonical => session.decisionId ? (
               <ComponentSessionBoundary target={session.decisionId} onClose={session.close}>
                 <LiveComponentDrawer {...session} projectId={canonical} embedConfig={config} onClose={session.close} />
@@ -162,6 +162,10 @@ async function checkBrowser() {
 
     await frame.evaluate('show("signed-in","d1",undefined,"wrong-account")');
     await frame.getByText("Project unavailable for this account.").waitFor();
+    assert.equal(await frame.getByRole("link", { name: "Back to projects" }).getAttribute("href"), "/home");
+    await frame.evaluate('show("signed-in","d1",1,"wrong-account")');
+    await frame.getByRole("button", { name: "Close" }).waitFor();
+    assert.equal(await frame.getByRole("link").count(), 0, "an embedded error never navigates the host");
     await frame.evaluate('show("signed-in","d1")');
     await frame.getByText("rev 5 · d1", {exact: false}).waitFor();
     await frame.getByText("Approve frozen target").waitFor();

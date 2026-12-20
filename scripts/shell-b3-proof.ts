@@ -896,8 +896,8 @@ function proof5SourceRouteAndDeadCodeHygiene() {
   assert.doesNotMatch(privacyPage, /\brounded-lg\b/);
 
   const cursorSite = readSource("components/marketing-cursor/cursor-site.tsx");
-  assert.match(cursorSite, /href="\/auth\/login"/);
-  assert.match(cursorSite, /Sign in/);
+  assert.match(cursorSite, /href=\{cloud \? "\/auth\/login" : "\/home"\}/);
+  assert.match(cursorSite, /\{cloud \? "Sign in" : "Open app"\}/);
 
   // 5e. 12 prototype/test route dirs + marketing-gemini-v3 + 4 X-21 files absent & unused deps uninstalled
   const deletedPaths = [

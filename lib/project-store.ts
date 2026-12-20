@@ -663,14 +663,9 @@ export function upsertProjectState(
     JSON.stringify(sanitizeForStorage(merged)),
     projectId,
   );
-  if (!primaryWrite.ok && primaryWrite.quota) {
-    // Last-resort: if quota still exceeded even after sanitization & eviction
-    // (e.g. large analysis object or many variants), drop the canvas state
-    // entirely and keep the rest of the project data intact.
-    console.warn("[project-store] localStorage quota exceeded; dropping canvas state for", projectId);
-    const fallback: ProjectState = { ...merged, canvas: undefined };
-    writeStorageWithEviction(storage, projectStateKey(projectId), JSON.stringify(fallback), projectId);
-  }
+  // Keep the entire last good state, including local design settings. A
+  // partial retry without the canvas would discard unrelated user edits.
+  if (!primaryWrite.ok) return false;
 
   // Legacy mirror keys are best-effort only (already persisted inside projectStateKey).
   if (typeof nextState.coverImage !== "undefined") {
@@ -694,7 +689,7 @@ export function upsertProjectState(
   }
 
   emit(PROJECT_STATE_UPDATED_EVENT);
-  return primaryWrite.ok;
+  return true;
 }
 
 export function getProjectCover(projectId: string): string | null {

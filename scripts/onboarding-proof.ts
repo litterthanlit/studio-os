@@ -2082,6 +2082,22 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
     } });
     assert.equal(applied, 1, "the editor applies the merge once");
 
+    // A failed Pages/Components index write must not advance the linked revision.
+    const savedIndex = localStorage.getItem(`studio-os:project-state:${projectId}`);
+    const savedLink = getProjectById(projectId)!.linkedRepo;
+    const setItem = localStorage.setItem;
+    localStorage.setItem = (key, value) => {
+      if (key === `studio-os:project-state:${projectId}`) throw new DOMException("Full", "QuotaExceededError");
+      setItem(key, value);
+    };
+    try {
+      await assert.rejects(resyncProject(project, { convex: null }), /Pages and Components/);
+      assert.equal(localStorage.getItem(`studio-os:project-state:${projectId}`), savedIndex);
+      assert.deepEqual(getProjectById(projectId)!.linkedRepo, savedLink);
+    } finally {
+      localStorage.setItem = setItem;
+    }
+
     // Errors use onboarding's copy.
     globalThis.fetch = (async () => new Response(JSON.stringify({ error: "nope" }), { status: 401 })) as typeof fetch;
     await assert.rejects(resyncProject(project, { convex: null }), (err: Error) => err.message === analyzeRepoError(401, { publicRepo: false, githubConnected: true, githubConfigured: true })!.message);

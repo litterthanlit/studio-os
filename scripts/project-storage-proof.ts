@@ -240,6 +240,14 @@ function checkCacheCleanup() {
   assert.equal(clearProjectCache(), 3);
   assert.deepEqual(values, expected, "only duplicates and a verified cloud body with its metadata are removed");
   assert.equal(clearProjectCache(), 0, "safe to repeat");
+
+  const before = storage.getItem("studio-os:project-state:local");
+  maxBytes = totalBytes() + 80;
+  assert.equal(upsertProjectState("local", {
+    canvas: { designTokens: { note: "x".repeat(1000) } as never },
+  }), false);
+  maxBytes = null;
+  assert.equal(storage.getItem("studio-os:project-state:local"), before, "a failed write keeps previous canvas settings");
 }
 
 function checkQuotaEvictionAndCloudFallback() {

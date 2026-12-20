@@ -41,6 +41,19 @@ async function main() {
     await starter.waitFor();
     const box = await starter.boundingBox();
     assert.ok(box && box.x >= 0 && box.x + box.width <= 375, "starter fits on first visit");
+    const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
+    await page.setViewportSize({ width: 320, height: 720 });
+    await button(/^Direction \(K\)/).click();
+    const drawer = page.getByRole("dialog", { name: "Direction & Taste Prompt" });
+    const tab = (name: string) => drawer.getByRole("button", { name, exact: true });
+    await tab("Agent").click();
+    await drawer.getByText(/Agent queue/).first().waitFor();
+    await tab("Brainstorm").click();
+    await tab("Direction").click();
+    await tab("Engine").click();
+    await tab("Options").click();
+    assert.equal(await tab("Options").getAttribute("aria-expanded"), "true");
+    await tab("Close Direction").click();
 
     await page.evaluate(() => {
       localStorage.setItem("studio-os:projects", JSON.stringify([{
@@ -57,7 +70,6 @@ async function main() {
       } }));
     });
     await page.goto("/canvas?project=responsive");
-    const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
     const layers = button(/^Toggle Layers/);
     const inspector = button(/^Toggle Inspector/);
     await button(/^Re-sync /).waitFor();
@@ -96,6 +108,10 @@ async function main() {
     await page.locator(".editor-left-panel").waitFor({ state: "hidden" });
     assert.deepEqual(requests, ["image", "image"]);
     assert.equal(await capture.count(), 1);
+    await button("Claude").click();
+    await page.getByText(/I found 3 routes and captured 1 screen/).waitFor();
+    await button("Redesign /pricing").waitFor();
+    await button("Close Claude panel").click();
     await inspector.click();
     await page.locator(".editor-inspector").waitFor();
     await layers.click();

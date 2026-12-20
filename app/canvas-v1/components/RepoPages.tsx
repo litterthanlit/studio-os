@@ -6,7 +6,7 @@ import { Camera, Check, ExternalLink, Loader2, RefreshCw, Search } from "lucide-
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { useCanvasStateGetter } from "@/lib/canvas/canvas-store";
-import { prioritizeCapturablePaths, repoPageRoute } from "@/lib/repo/capture-paths";
+import { listRepoPages } from "@/lib/repo/capture-paths";
 import {
   capturePageOnDemand,
   findCapturedScreenForRoute,
@@ -50,23 +50,7 @@ export function RepoPages({
     };
   }, [projectId]);
 
-  // Deduplicate routes by clean display path, keeping prioritized static routes first and dynamic
-  // routes afterward so builders can search and capture any screen in the repo.
-  const orderedRoutes = React.useMemo(() => {
-    const priorityOrder = new Map(
-      prioritizeCapturablePaths(routes, Math.max(routes.length, 1)).map((p, idx) => [p, idx]),
-    );
-    const seen = new Set<string>();
-    const list: Array<{ displayPath: string; filePath: string; isDynamic: boolean; rank: number }> = [];
-    for (const route of routes) {
-      const page = repoPageRoute(route);
-      if (!page || seen.has(page.displayPath)) continue;
-      seen.add(page.displayPath);
-      const rank = priorityOrder.get(page.displayPath) ?? priorityOrder.size;
-      list.push({ ...page, filePath: route.filePath, rank });
-    }
-    return list.sort((a, b) => a.rank - b.rank);
-  }, [routes]);
+  const orderedRoutes = React.useMemo(() => listRepoPages(routes), [routes]);
 
   const search = query.trim().toLowerCase();
   const matches = React.useMemo(

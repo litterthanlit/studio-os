@@ -5,6 +5,7 @@ import { ArrowUp, RotateCcw, Square, X } from "lucide-react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
+import { listRepoPages } from "@/lib/repo/capture-paths";
 import type { ClaudePanelEvent, ClaudePanelSelection } from "@/lib/claude-panel/run-turn";
 import {
   buildWelcome,
@@ -77,22 +78,18 @@ export function ClaudePanel({
 }) {
   const { state } = useCanvas();
   const { convexProjectId, snapshot } = useRepoSnapshot(projectId);
+  const pages = React.useMemo(
+    () => Array.isArray(snapshot?.routes) ? listRepoPages(snapshot.routes) : [],
+    [snapshot?.routes],
+  );
 
   const welcomeSnapshot = React.useMemo<WelcomeRepoSnapshot | null>(() => {
     if (snapshot) {
-      const routes = Array.isArray(snapshot.routes)
-        ? snapshot.routes
-            .map((r) => (r && typeof r === "object" && "path" in r ? String(r.path) : ""))
-            .filter(Boolean)
-        : [];
+      const routes = pages.filter((page) => !page.isDynamic).map((page) => page.displayPath);
       const components = Array.isArray(snapshot.components)
         ? snapshot.components.length
         : 0;
       const variableCount = state.variables?.variables?.length ?? 0;
-      const extractedVars =
-        snapshot.extractedCssVars && typeof snapshot.extractedCssVars === "object"
-          ? Object.keys(snapshot.extractedCssVars).length
-          : 0;
       const artboardRoutes = state.items
         .filter((item) => item.kind === "artboard")
         .map((item) => item.captureSourceRoute || item.name)
@@ -101,9 +98,9 @@ export function ClaudePanel({
       return {
         repoName: snapshot.fullName || projectId,
         components,
-        tokens: variableCount || extractedVars,
+        tokens: variableCount,
         screens: state.items.filter((item) => item.kind === "reference" && isCapturedPageReference(item)).length,
-        pages: mergedRoutes.length || state.items.filter((i) => i.kind === "artboard").length,
+        pages: pages.length,
         routes: mergedRoutes,
       };
     }
@@ -124,7 +121,7 @@ export function ClaudePanel({
     }
 
     return null;
-  }, [projectId, snapshot, state.components.length, state.items, state.variables?.variables?.length]);
+  }, [projectId, snapshot, pages, state.components.length, state.items, state.variables?.variables?.length]);
 
   const welcome = React.useMemo(() => buildWelcome(welcomeSnapshot), [welcomeSnapshot]);
 

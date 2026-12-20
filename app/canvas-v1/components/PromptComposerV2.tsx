@@ -510,7 +510,7 @@ function RunButtonWithHint({
         ) : (
           <>
             <span>Run</span>
-            <span className="font-mono text-[9.5px] opacity-80">⌘↵</span>
+            <span className="font-mono text-[9.5px] opacity-80 @max-[360px]:hidden">⌘↵</span>
           </>
         )}
       </button>
@@ -1969,7 +1969,7 @@ export function PromptComposerV2({
     <div
       className={
         compactFloating
-          ? "flex flex-col bg-[var(--topbar-bg)]"
+          ? "@container flex flex-col bg-[var(--topbar-bg)]"
           : "flex h-full min-h-0 flex-col bg-[var(--card-bg)]"
       }
     >
@@ -2065,14 +2065,14 @@ export function PromptComposerV2({
       {compactFloating ? (
         <>
           {/* Compact header bar: Direction | Brainstorm + Engine | Agent + status + close */}
-          <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
-            <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-h-9 shrink-0 items-center justify-between gap-1.5 px-3 py-1 @max-[360px]:px-2">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 @max-[360px]:gap-1 @max-[360px]:[&_button]:px-1">
               {drawerViewToggle}
               {!isBrainstormView && directionTargetToggle}
             </div>
 
             <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+              <span className="truncate font-mono text-[10px] text-[var(--text-muted)] @max-[426px]:sr-only">
                 {isBrainstormView
                   ? agentPresence
                     ? "Agent connected"
@@ -2176,13 +2176,13 @@ export function PromptComposerV2({
           )}
 
           {/* Single unified compact bottom toolbar */}
-          <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2.5">
+          <div className="flex min-h-9 shrink-0 items-center justify-between gap-2 px-2.5 py-1 @max-[360px]:gap-1 @max-[360px]:px-2">
             {isAgentMode ? (
               <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)]">
                 <span>{designServerBacked ? "Read via MCP or copy brief" : "Copy brief to share from this device"}</span>
               </div>
             ) : (
-              <div className="flex min-w-0 items-center gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 @max-[360px]:gap-1">
                 {referenceItems.length > 0 && (
                   <button
                     type="button"
@@ -2191,7 +2191,7 @@ export function PromptComposerV2({
                     title="Toggle reference & taste details"
                     className="flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 text-[10.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
                   >
-                    <span className="flex shrink-0 -space-x-1">
+                    <span className="flex shrink-0 -space-x-1 @max-[360px]:hidden">
                       {previewRefs.map((ref) =>
                         ref.imageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element

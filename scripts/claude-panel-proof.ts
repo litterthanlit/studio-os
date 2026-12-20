@@ -511,6 +511,13 @@ function proveWelcome() {
   assert.equal(wSingle.asks.length, 3);
   assert.ok(wSingle.asks[1].includes("/"));
 
+  const dynamic = buildWelcome({
+    repoName: "posts", pages: 3, components: 0, tokens: 0, screens: 0,
+    routes: ["/post/[id]", "/blog/:slug", "/docs/*"],
+  });
+  assert.equal(dynamic.asks[0], "Redesign this screen");
+  assert.equal(dynamic.asks[1], "Do a dark-mode pass on this screen");
+
   const wNull = buildWelcome(null);
   assert.match(wNull.text, /What do you want to design\?/);
   assert.equal(wNull.asks.length, 3);

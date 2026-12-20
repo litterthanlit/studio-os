@@ -99,6 +99,7 @@ export type DiscoveredNavLink = {
 /** Use the same public routes in the Pages browser and automatic capture.
  * The analyzer may already have removed a parallel slot from the URL. */
 export function repoPageRoute(route: RepoRouteSummary) {
+  if (!route || typeof route.path !== "string" || !route.path.trim()) return null;
   const raw = route.path.split("/").filter(Boolean);
   const fileSegments = (route.filePath ?? "").split("/");
   if ([...raw, ...fileSegments].some((segment) => segment.startsWith("@") || INTERCEPTING_SEGMENT.test(segment))) {
@@ -112,6 +113,21 @@ export function repoPageRoute(route: RepoRouteSummary) {
     displayPath: `/${segments.join("/")}`,
     isDynamic: segments.some((segment) => segment.includes("[") || /^[:*]/.test(segment)),
   };
+}
+
+/** A route group or duplicate source file should describe just one screen in
+ * Pages and in the in-canvas assistant. Keep parameterized paths searchable. */
+export function listRepoPages(routes: RepoRouteSummary[]) {
+  const seen = new Set<string>();
+  const pages: { displayPath: string; isDynamic: boolean; filePath: string }[] = [];
+  for (const route of routes) {
+    const page = repoPageRoute(route);
+    if (!page || seen.has(page.displayPath)) continue;
+    seen.add(page.displayPath);
+    pages.push({ ...page, filePath: route.filePath ?? "" });
+  }
+  const rank = new Map(prioritizeCapturablePaths(routes, routes.length).map((path, i) => [path, i]));
+  return pages.sort((a, b) => (rank.get(a.displayPath) ?? rank.size) - (rank.get(b.displayPath) ?? rank.size));
 }
 
 /** Automatic capture needs concrete URLs. The Pages browser can ask for parameters. */

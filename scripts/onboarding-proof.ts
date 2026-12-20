@@ -102,7 +102,7 @@ import { createEmptyCanvas, getArtboardStartX, getMoodboardBounds, getNextMoodbo
 import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route";
 import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
-import { repoPageRoute } from "../lib/repo/capture-paths";
+import { listRepoPages, repoPageRoute } from "../lib/repo/capture-paths";
 import { generateKeyPairSync } from "node:crypto";
 import { isCaptureArtboard, isCaptureReference, mergeResync, resolveResyncTarget, resyncActions, resyncProject } from "../lib/repo/resync-project";
 import {
@@ -421,6 +421,12 @@ async function proveCapturePages() {
     assert.equal(repoPageRoute(route), null, "Pages excludes non-page routes even when the path was pre-stripped");
   }
   assert.deepEqual(repoPageRoute(r("/(public)/api-docs")), { displayPath: "/api-docs", isDynamic: false });
+  assert.deepEqual(
+    listRepoPages([r("/posts/:id"), r("/(site)/pricing"), r("/pricing"), r("/api/test"), r("/")])
+      .map((page) => page.displayPath),
+    ["/", "/pricing", "/posts/:id"],
+    "Pages and the assistant share one route list with static screens first",
+  );
   for (const path of ["/posts/:id", "/files/*", "/post/[id]", "/blog/[[...slug]]"]) {
     assert.deepEqual(repoPageRoute(r(path)), { displayPath: path, isDynamic: true });
   }
@@ -4794,7 +4800,7 @@ async function proveStep3ScreenshotFirstAndPagesBrowser() {
   assert.match(leftPanelSrc, /RepoComponents/, "EditorLeftPanel renders RepoComponents");
   assert.match(leftPanelSrc, /hasPagesTab = routes\.length > 0 \|\| Boolean\(siteBaseUrl\)/, "Pages tab remains available for zero-route sites with a preview URL");
   const repoPagesSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/RepoPages.tsx"), "utf8");
-  assert.match(repoPagesSrc, /repoPageRoute\(route\)/, "Pages shares the tested public route filter");
+  assert.match(repoPagesSrc, /listRepoPages\(routes\)/, "Pages shares the tested public route filter");
   const canvasRefSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/CanvasReference.tsx"), "utf8");
   assert.match(canvasRefSrc, /Create editable copy/, "CanvasReference exposes Create editable copy action");
 

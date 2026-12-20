@@ -119,6 +119,23 @@ export async function POST(req: NextRequest) {
       }, { headers: { "Cache-Control": "private, no-store" } });
     }
     const linkedRepo = snapshot?.linkedRepo;
+    if (
+      linkedRepo?.source === "github" &&
+      typeof body.repoKey === "string" &&
+      body.repoKey.trim() &&
+      body.repoKey.trim() !== linkedRepo.fullName
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: "COMPONENT_PREPARATION_BLOCKED",
+          reason: "PREPARATION_LINK_CHANGED",
+          error: "The linked repository changed. Reopen the component from the current revision.",
+          retryable: false,
+        },
+        { status: 409 },
+      );
+    }
     const repoKey = linkedRepo?.fullName ?? (typeof body.repoKey === "string" ? body.repoKey : "");
     const baseSha =
       (typeof body.baseSha === "string" && body.baseSha.trim() && body.baseSha.trim() !== "HEAD"

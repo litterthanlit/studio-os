@@ -1,7 +1,7 @@
 import { ConvexError, v, type Infer, type ObjectType } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { internalMutation, mutation, type MutationCtx } from "./_generated/server";
+import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertServiceSecret, now } from "./authHelpers";
 import { preparationIdentity, preparationResult } from "./componentPreparationSchema";
 import { consumeBucket } from "./providerSecurity";
@@ -13,15 +13,23 @@ const MAX_PAYLOAD_BYTES = 850_000;
 const digest = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 type Identity = ObjectType<typeof preparationIdentity>;
+type ReadIdentity = Omit<Identity, "lease">;
 type Result = Infer<typeof preparationResult>;
 const phases = ["fetching", "discovering", "downloading", "building"];
+const { lease: _leaseValidator, ...readPreparationIdentity } = preparationIdentity;
+void _leaseValidator;
 
-async function currentLink(ctx: MutationCtx, serviceSecret: string, job: Identity) {
+async function currentLink(
+  ctx: QueryCtx | MutationCtx,
+  serviceSecret: string,
+  job: ReadIdentity & { lease?: string },
+  requireLease = true,
+) {
   // The Next.js server resolves the authenticated owner's link before calling
   // Convex. Clients cannot read a bundle or drive the state machine directly.
   assertServiceSecret(serviceSecret);
   if (await ctx.auth.getUserIdentity()) throw new ConvexError({ code: "FORBIDDEN" });
-  if (!digest.test(job.key) || !uuid.test(job.lease)) {
+  if (!digest.test(job.key) || (requireLease && (!job.lease || !uuid.test(job.lease)))) {
     throw new ConvexError({ code: "INVALID_PREPARATION_ID" });
   }
   const project = await ctx.db.get(job.projectId);
@@ -51,14 +59,14 @@ async function currentLink(ctx: MutationCtx, serviceSecret: string, job: Identit
   return !!grant && grant.suspendedAt === undefined;
 }
 
-function lookup(ctx: MutationCtx, job: Identity) {
+function lookup(ctx: QueryCtx | MutationCtx, job: ReadIdentity) {
   return ctx.db
     .query("componentPreparations")
     .withIndex("by_project_and_key", (q) => q.eq("projectId", job.projectId).eq("key", job.key))
     .unique();
 }
 
-function sameLink(row: Doc<"componentPreparations">, job: Identity) {
+function sameLink(row: Doc<"componentPreparations">, job: ReadIdentity) {
   return (
     row.ownerId === job.ownerId &&
     row.installationId === job.installationId &&
@@ -67,6 +75,41 @@ function sameLink(row: Doc<"componentPreparations">, job: Identity) {
     row.baseSha === job.baseSha
   );
 }
+
+// Read-only status query: verifies the current link and returns existing preparation
+// state without claiming a lease, writing rows, or consuming rate-limit budget.
+export const status = query({
+  args: {
+    ...readPreparationIdentity,
+    serviceSecret: v.string(),
+  },
+  returns: v.union(v.object({ status: v.literal("idle") }), preparationResult),
+  handler: async (
+    ctx,
+    { serviceSecret, ...job },
+  ): Promise<Result | { status: "idle" }> => {
+    if (!(await currentLink(ctx, serviceSecret, job, false))) {
+      return {
+        status: "blocked",
+        code: "PREPARATION_LINK_CHANGED",
+        retryable: false,
+      };
+    }
+    const time = now();
+    const row = await lookup(ctx, job);
+    if (!row || !sameLink(row, job) || row.expiresAt <= time) {
+      return { status: "idle" };
+    }
+    if (row.result.status === "pending" && row.leaseUntil <= time) {
+      return {
+        status: "blocked",
+        code: "PREPARATION_EXPIRED",
+        retryable: true,
+      };
+    }
+    return row.result;
+  },
+});
 
 // Convex serializes conflicting index reads and writes. Only one caller can
 // insert a row for a project and key. All others receive progress or a result.

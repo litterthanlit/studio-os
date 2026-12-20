@@ -11,7 +11,7 @@ import type {
   UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
-import { captureBasePath, capturePageUrl, siteRelativePath } from "@/lib/repo/capture-paths";
+import { captureBasePath, capturePageUrl, hasRouteParameters, siteRelativePath } from "@/lib/repo/capture-paths";
 import { isCaptureArtboard, isCaptureReference } from "@/lib/repo/resync-project";
 import { CAPTURE_SERVER_DEADLINE_MS, requestCapture, uploadCaptures } from "@/lib/repo/setup-requests";
 import {
@@ -78,6 +78,9 @@ export function validateUserCapturePath(
   const prefixed = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
   const cleaned = prefixed.replace(/\/{2,}/g, "/");
   const normalized = cleaned.length > 1 ? cleaned.replace(/\/+$/, "") || "/" : "/";
+  if (hasRouteParameters(normalized)) {
+    return { ok: false, error: "Replace route parameters with real values, for example /posts/welcome." };
+  }
   return { ok: true, path: normalized };
 }
 

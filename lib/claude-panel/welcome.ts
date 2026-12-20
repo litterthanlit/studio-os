@@ -1,3 +1,5 @@
+import { hasRouteParameters } from "@/lib/repo/capture-paths";
+
 export type WelcomeRepoSnapshot = {
   repoName: string;
   components: number;
@@ -22,16 +24,12 @@ function normalizeRoute(route: string): string | null {
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
 }
 
-function isStaticRoute(route: string): boolean {
-  return !route.includes("[") && !route.includes(":") && !route.includes("*");
-}
-
 function pickWelcomeRoutes(routes: string[]): [string, string] {
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const raw of routes) {
     const normalized = normalizeRoute(raw);
-    if (!normalized || !isStaticRoute(normalized) || seen.has(normalized)) continue;
+    if (!normalized || hasRouteParameters(normalized) || seen.has(normalized)) continue;
     seen.add(normalized);
     unique.push(normalized);
   }

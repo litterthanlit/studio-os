@@ -429,7 +429,9 @@ async function proveCapturePages() {
   );
   for (const path of ["/posts/:id", "/files/*", "/post/[id]", "/blog/[[...slug]]"]) {
     assert.deepEqual(repoPageRoute(r(path)), { displayPath: path, isDynamic: true });
+    assert.equal(normalizeUserCapturePath(path), null, "manual captures also need filled route parameters");
   }
+  assert.equal(normalizeUserCapturePath("/posts/welcome"), "/posts/welcome");
   assert.deepEqual(capturablePaths([r("/"), r("/pricing"), r("/share/[id]"), r("/api/health"), r("/(marketing)/about"), r("/[...slug]")]), ["/", "/pricing", "/about"]);
   assert.equal(capturablePaths(Array.from({ length: 10 }, (_, i) => r(`/p${i}`))).length, 6);
   assert.deepEqual(capturablePaths([r("/(a)/x"), r("/(b)/x"), r("/api"), r("/y")], 1), ["/x"], "dedupes after stripping groups; limit applies");

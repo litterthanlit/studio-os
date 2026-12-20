@@ -166,7 +166,10 @@ export function RepoPages({
             placeholder="/path to capture"
             aria-label="Capture any route path"
             value={customPath}
-            onChange={(event) => setCustomPath(event.target.value)}
+            onChange={(event) => {
+              setCustomPath(event.target.value);
+              setCaptureError(null);
+            }}
             className="h-7 min-w-0 flex-1 rounded-[4px] border border-[var(--border-subtle)] bg-transparent px-2 font-mono text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           />
           <button
@@ -227,9 +230,11 @@ export function RepoPages({
                       placeholder={displayPath.replace(/\/(:|\[|\*)[^/]*/g, "/example")}
                       aria-label={`Live path for ${displayPath}`}
                       value={draft}
-                      onChange={(event) =>
-                        setDynamicInputs((prev) => ({ ...prev, [displayPath]: event.target.value }))
-                      }
+                      onChange={(event) => {
+                        const path = event.target.value;
+                        setDynamicInputs((prev) => ({ ...prev, [displayPath]: path }));
+                        setCaptureError(null);
+                      }}
                       className="h-7 min-w-0 flex-1 rounded-[4px] border border-[var(--border-subtle)] bg-transparent px-2 font-mono text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
                     <button

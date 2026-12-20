@@ -96,6 +96,11 @@ export type DiscoveredNavLink = {
   isActive?: boolean;
 };
 
+/** Unfilled Next.js and React Router segments need a concrete URL before capture. */
+export function hasRouteParameters(path: string) {
+  return path.split("/").some((segment) => /\[[^\]]+\]|^[:*]/.test(segment));
+}
+
 /** Use the same public routes in the Pages browser and automatic capture.
  * The analyzer may already have removed a parallel slot from the URL. */
 export function repoPageRoute(route: RepoRouteSummary) {
@@ -109,10 +114,8 @@ export function repoPageRoute(route: RepoRouteSummary) {
   if (segments[0] === "api") return null;
   const last = segments.at(-1)?.toLowerCase();
   if (last && ERROR_ROUTE_SEGMENTS.has(last)) return null;
-  return {
-    displayPath: `/${segments.join("/")}`,
-    isDynamic: segments.some((segment) => segment.includes("[") || /^[:*]/.test(segment)),
-  };
+  const displayPath = `/${segments.join("/")}`;
+  return { displayPath, isDynamic: hasRouteParameters(displayPath) };
 }
 
 /** A route group or duplicate source file should describe just one screen in

@@ -1,10 +1,63 @@
 import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
 import { buildLiveComponentPreviewDocument } from "../../lib/components/live-component-preview";
 import { renderPreparedDocument } from "../../lib/components/sandbox/document";
 
 const target = { modulePath: "src/notice.tsx", exportName: "Notice" };
+
+test("nested stylesheets load checkout fonts in a network-isolated preview", async (t) => {
+  const repoDir = mkdtempSync(path.join(tmpdir(), "studio-preview-fonts-"));
+  t.after(() => rmSync(repoDir, { recursive: true, force: true }));
+  mkdirSync(path.join(repoDir, "src/assets"), { recursive: true });
+  const font = path.resolve("node_modules/geist/dist/fonts/geist-sans/Geist-Regular.woff2");
+  copyFileSync(font, path.join(repoDir, "src/assets/face.woff2"));
+  symlinkSync(font, path.join(repoDir, "src/assets/outside.woff2"));
+  writeFileSync(path.join(repoDir, "src/assets/not-a-font.woff2"), "invalid".repeat(12));
+  const built = await buildLiveComponentPreviewDocument({
+    ...target,
+    repoDir,
+    reusableTemplate: true,
+    stylePaths: ["src/globals.css"],
+    files: [
+      { path: "src/globals.css", content: '@import "./theme/fonts.css";' },
+      { path: "src/theme/fonts.css", content: `
+        @font-face { font-family: FixtureFace; src:
+          url("https://example.invalid/blocked.woff2"),
+          url(../assets/outside.woff2),
+          url(../assets/not-a-font.woff2),
+          url("../assets/face.woff2?v=1") format("woff2"); }
+        button { font-family: FixtureFace, sans-serif; }` },
+      { path: "src/notice.module.css", content: `
+        @font-face { font-family: ModuleFace; src: url(./assets/face.woff2); }
+        .label { font-family: ModuleFace, sans-serif; }` },
+      { path: target.modulePath, content: `
+        import styles from "./notice.module.css"
+        export function Notice() { return <button><span className={styles.label}>Note</span></button> }` },
+    ],
+  });
+  assert.ok(built.ok, built.ok ? "" : built.error);
+  const html = renderPreparedDocument(built, {});
+  assert.ok(html);
+  assert.match(html, /font-src data:/);
+  assert.match(html, /data:font\/woff2;base64,/);
+  assert.doesNotMatch(html, /blocked\.woff2|not-a-font\.woff2|outside\.woff2/);
+  assert.equal(html.match(/data:font\/woff2;base64,/g)?.length, 2);
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/*", (route) => route.abort());
+  await page.setContent('<iframe sandbox="allow-scripts"></iframe>');
+  await page.locator("iframe").evaluate((frame, html) => { (frame as HTMLIFrameElement).srcdoc = html; }, html);
+  const fonts = await page.frameLocator("iframe").locator("button").evaluate(async () => {
+    await document.fonts.ready;
+    return Array.from(document.fonts, (face) => [face.family, face.status]).sort();
+  });
+  assert.deepEqual(fonts, [["FixtureFace", "loaded"], ["ModuleFace", "loaded"]]);
+});
 
 test("prepared preview replaces only the selected context classes and attributes", async (t) => {
   const built = await buildLiveComponentPreviewDocument({

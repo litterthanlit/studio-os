@@ -296,13 +296,16 @@ function resolveFileCandidate(absCandidate: string): string | null {
 function createPreviewResolverPlugin(opts: {
   workDir: string;
   repoDir?: string;
+  inlineFonts: ReturnType<typeof previewFonts>;
   nodePaths: readonly string[];
   aliases: readonly TsconfigAlias[];
 }): esbuild.Plugin {
   const { workDir, repoDir, aliases } = opts;
-  const styleRoots = [workDir, ...(repoDir ? [repoDir] : []), ...opts.nodePaths]
+  const resolvedRoots = (dirs: readonly string[]) => dirs
     .filter((dir) => existsSync(dir))
     .map((dir) => realpathSync(dir) + path.sep);
+  const sourceRoots = resolvedRoots(repoDir ? [workDir, repoDir] : [workDir]);
+  const styleRoots = [...sourceRoots, ...resolvedRoots(opts.nodePaths)];
 
   const tryRoots = (relPath: string): string | null => {
     const clean = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
@@ -330,8 +333,21 @@ function createPreviewResolverPlugin(opts: {
       }));
       build.onLoad({ filter: /\.css$/, namespace: "file" }, (args) => {
         const file = realpathSync(args.path);
-        if (!styleRoots.some((root) => file.startsWith(root))) {
+        const root = styleRoots.find((dir) => file.startsWith(dir));
+        if (!root) {
           return { errors: [{ text: "Stylesheet outside preview workspace." }] };
+        }
+        // CSS Modules go through esbuild instead of the global stylesheet pass.
+        // An overlay in workDir uses the same relative path as the checkout.
+        if (sourceRoots.includes(root)) {
+          const css = readFileSync(/*turbopackIgnore: true*/ file, "utf8");
+          if (/@font-face\b/i.test(css)) {
+            return {
+              contents: opts.inlineFonts(css, path.relative(root, file)),
+              loader: file.endsWith(".module.css") ? "local-css" : "css",
+              resolveDir: path.dirname(file),
+            };
+          }
         }
         return null;
       });
@@ -390,19 +406,64 @@ function createPreviewResolverPlugin(opts: {
   };
 }
 
+// The isolated iframe allows data fonts only. Resolve each face relative to
+// its own stylesheet before imports are flattened, even for nested imports.
+// Keep room for the JS bundle in the worker's 3 MiB document budget.
+function previewFonts(repoDir: string | undefined) {
+  const root = repoDir ? realpathSync(/*turbopackIgnore: true*/ repoDir) : null;
+  let bytesLeft = 512 * 1024;
+  function resolveSource(source: string, cssPath: string): string | null {
+    if (/^local\(|^url\(\s*["']?data:/i.test(source)) return source;
+    const url = /^url\(\s*(["']?)([^"')?#]+\.woff2?)(?:[?#][^"')]*?)?\1\s*\)/i.exec(source);
+    if (!root || !url || /^(?:\/|[a-z]+:)|\\/i.test(url[2])) return null;
+    const file = path.resolve(root, path.dirname(cssPath), url[2]);
+    if (!file.startsWith(root + path.sep)) return null;
+    try {
+      const real = realpathSync(/*turbopackIgnore: true*/ file);
+      if (!real.startsWith(root + path.sep)) return null;
+      const info = statSync(/*turbopackIgnore: true*/ real);
+      if (!info.isFile() || info.size < 44 || info.size > bytesLeft) return null;
+      const bytes = readFileSync(/*turbopackIgnore: true*/ real);
+      const woff2 = /\.woff2$/i.test(file);
+      if (bytes.toString("ascii", 0, 4) !== (woff2 ? "wOF2" : "wOFF") ||
+          bytes.readUInt32BE(8) !== bytes.length) return null;
+      bytesLeft -= bytes.length;
+      return 'url("data:font/' + (woff2 ? "woff2" : "woff") + ';base64,' +
+        bytes.toString("base64") + '")' + source.slice(url[0].length);
+    } catch {
+      // Missing optional assets should fall through to the next font source.
+      return null;
+    }
+  }
+  return (css: string, cssPath: string) => {
+    if (!/@font-face\b/i.test(css)) return css;
+    const sheet = postcss.parse(css);
+    sheet.walkAtRules(/^font-face$/i, (face) => {
+      face.walkDecls(/^src$/i, (decl) => {
+        const sources = postcss.list.comma(decl.value)
+          .map((source) => resolveSource(source, cssPath)).filter(Boolean);
+        if (sources.length) decl.value = sources.join(", ");
+        else decl.remove();
+      });
+    });
+    return sheet.toString();
+  };
+}
+
 function inlineRelativeCssImports(
   cssContent: string,
   cssRelPath: string,
   files: readonly RepoFileEntry[],
   repoDir: string | undefined,
   visited: Set<string>,
+  inlineFonts: ReturnType<typeof previewFonts>,
 ): string {
   const normSelf = normalizeRel(cssRelPath);
   if (visited.has(normSelf) || normSelf.endsWith(".module.css")) return "";
   visited.add(normSelf);
   const baseDir = path.posix.dirname(normSelf) === "." ? "" : path.posix.dirname(normSelf);
 
-  const sanitized = cssContent
+  const sanitized = inlineFonts(cssContent, normSelf)
     .replace(/@import\s+["']tailwindcss["']\s*;/g, "/* tailwindcss provided by preview host */")
     .replace(/@import\s+["']tw-animate-css["']\s*;/g, "/* tw-animate-css omitted */")
     .replace(/@import\s+["']shadcn\/tailwind\.css["']\s*;/g, "/* shadcn/tailwind.css omitted */")
@@ -426,7 +487,7 @@ function inlineRelativeCssImports(
       if (nestedContent === null) {
         return `/* unresolved relative css import ${relTarget} */`;
       }
-      return `/* inlined ${joined} */\n${inlineRelativeCssImports(nestedContent, joined, files, repoDir, visited)}`;
+      return `/* inlined ${joined} */\n${inlineRelativeCssImports(nestedContent, joined, files, repoDir, visited, inlineFonts)}`;
     },
   );
 }
@@ -471,6 +532,7 @@ export async function buildLiveComponentPreviewDocument(
 
     const globalStyles: RepoFileEntry[] = [];
     const visitedCss = new Set<string>();
+    const inlineFonts = previewFonts(req.repoDir);
     for (const cssPath of requestedCssPaths) {
       // Only imported modules belong in the preview, and never as globals.
       if (cssPath.endsWith(".module.css")) continue;
@@ -489,6 +551,7 @@ export async function buildLiveComponentPreviewDocument(
           req.files,
           req.repoDir,
           visitedCss,
+          inlineFonts,
         );
         globalStyles.push({ path: cssPath, content: inlined });
       }
@@ -820,6 +883,7 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
         createPreviewResolverPlugin({
           workDir,
           repoDir: req.repoDir,
+          inlineFonts,
           nodePaths,
           aliases,
         }),

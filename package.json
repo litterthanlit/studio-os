@@ -118,7 +118,7 @@
     "proof:running-screen": "npx tsx scripts/running-screen-proof.ts && npx tsx scripts/running-screen-import-proof.ts && npx tsx scripts/approval-diff-proof.ts",
     "proof:component-hosts": "node --import tsx --test scripts/component-widget.test.ts && tsx scripts/component-host-browser-proof.ts && tsx scripts/component-web-resume-proof.ts && tsx scripts/embed-component-browser-proof.ts",
     "proof:component-preparation": "node --import tsx --test scripts/cold-preview/*.test.mjs scripts/component-preparation-client.test.ts && tsx scripts/proof-component-preparation-state.ts && tsx scripts/proof-sandbox-transport.ts && tsx scripts/proof-hosted-component.ts",
-    "proof:edit-live-component": "npx tsx scripts/edit-live-component-proof.ts",
+    "proof:edit-live-component": "node --import tsx --test scripts/component-scale.test.ts && tsx scripts/edit-live-component-proof.ts",
     "proof:canvas-interaction-fixes": "npx tsx scripts/canvas-interaction-fixes-proof.ts",
     "proof:canvas-gestures-lifecycle": "npx tsx scripts/canvas-gestures-lifecycle-proof.ts",
     "proof:editor-polish": "npx tsx scripts/editor-polish-proof.ts",

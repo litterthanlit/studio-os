@@ -310,7 +310,7 @@ export function analyzeCssAndProviderContexts(input: {
     }
 
     // 1c. Detect `[data-<key>="<value>"]` rules
-    const dataAttrRe = /\[data-([a-z0-9-]+)=["']([^"'\s]+)["']\]([^{};]*\{[^}]*\})?/gi;
+    const dataAttrRe = /\[\s*data-([a-z0-9-]+)\s*=\s*["']([^"'\s]+)["']\s*\]([^{};]*\{[^}]*\})?/gi;
     for (const m of cleaned.matchAll(dataAttrRe)) {
       const key = m[1].toLowerCase();
       const val = m[2].trim();

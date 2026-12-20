@@ -51,7 +51,7 @@ async function main() {
       }]));
       localStorage.setItem("studio-os:project-state:responsive", JSON.stringify({ repoIndex: {
         previewUrl: "https://example.invalid",
-        routes: ["/", "/(site)/pricing", "/pricing", "/api/info", "/posts/[id]"].map((path) =>
+        routes: ["/", "/(site)/pricing", "/pricing", "/api/info", "/posts/[id]", "/@modal/dialog", "/404"].map((path) =>
           ({ path, filePath: "app" + path + "/page.tsx", kind: "app" })),
         components: [{ name: "Button", filePath: "src/button.tsx", importPath: "@/button" }],
       } }));
@@ -82,6 +82,12 @@ async function main() {
     await page.getByText("Cloud component sessions are unavailable.").waitFor();
     await button("Close").click();
     await button("Pages").click();
+    await page.getByText("3 routes", { exact: true }).waitFor();
+    await page.locator("summary").filter({ hasText: "/posts/[id]" }).click();
+    await page.getByRole("textbox", { name: "Live path for /posts/[id]" }).fill("/posts/article?secret=1");
+    await page.getByRole("textbox", { name: "Live path for /posts/[id]" }).press("Enter");
+    await page.getByText(/Query parameters and hash fragments/).waitFor();
+    assert.deepEqual(requests, [], "query strings never reach capture");
     await button("Capture /pricing").click();
     const capture = page.locator('[data-canvas-item-id^="' + CAPTURE_REFERENCE_ID_PREFIX + '"]');
     await capture.waitFor();

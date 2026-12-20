@@ -6,7 +6,7 @@ import { Camera, Check, ExternalLink, Loader2, RefreshCw, Search } from "lucide-
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { useCanvasStateGetter } from "@/lib/canvas/canvas-store";
-import { prioritizeCapturablePaths } from "@/lib/repo/capture-paths";
+import { prioritizeCapturablePaths, repoPageRoute } from "@/lib/repo/capture-paths";
 import {
   capturePageOnDemand,
   findCapturedScreenForRoute,
@@ -23,18 +23,6 @@ type RepoPagesProps = {
   convexProjectId: Id<"projects"> | null;
   onFocusItems: (ids: string[]) => void;
 };
-
-function stripRouteGroups(rawPath: string): string {
-  const segments = rawPath
-    .split("/")
-    .filter(Boolean)
-    .filter((segment) => !/^\(.*\)$/.test(segment));
-  return `/${segments.join("/")}`;
-}
-
-function isApiRoutePath(displayPath: string): boolean {
-  return displayPath === "/api" || displayPath.startsWith("/api/");
-}
 
 export function RepoPages({
   projectId,
@@ -71,13 +59,11 @@ export function RepoPages({
     const seen = new Set<string>();
     const list: Array<{ displayPath: string; filePath: string; isDynamic: boolean; rank: number }> = [];
     for (const route of routes) {
-      const displayPath = stripRouteGroups(route.path);
-      if (isApiRoutePath(displayPath)) continue;
-      if (seen.has(displayPath)) continue;
-      seen.add(displayPath);
-      const isDynamic = displayPath.includes("[") || displayPath.includes(":");
-      const rank = priorityOrder.get(displayPath) ?? (isDynamic ? 10_000 + list.length : 5_000 + list.length);
-      list.push({ displayPath, filePath: route.filePath, isDynamic, rank });
+      const page = repoPageRoute(route);
+      if (!page || seen.has(page.displayPath)) continue;
+      seen.add(page.displayPath);
+      const rank = priorityOrder.get(page.displayPath) ?? priorityOrder.size;
+      list.push({ ...page, filePath: route.filePath, rank });
     }
     return list.sort((a, b) => a.rank - b.rank);
   }, [routes]);
@@ -125,7 +111,7 @@ export function RepoPages({
         });
         if (controller.signal.aborted || projectIdRef.current !== startedProjectId) return;
         if (!result.ok) {
-          if (!result.stale) setCaptureError(result.error);
+          setCaptureError(result.error);
           return;
         }
         const { placement, canonicalPath } = result;
@@ -148,7 +134,10 @@ export function RepoPages({
           setCaptureError("Could not capture this page right now. Try again.");
         }
       } finally {
-        setCapturingKey((current) => (current === key ? null : current));
+        if (abortRef.current === controller || !abortRef.current) {
+          abortRef.current = null;
+          setCapturingKey(null);
+        }
       }
     },
     [capturingKey, convex, convexProjectId, dispatch, getCanvasState, onFocusItems, siteBaseUrl],
@@ -251,7 +240,7 @@ export function RepoPages({
                   >
                     <input
                       type="text"
-                      placeholder={displayPath.replace(/\[[^\]]+\]/g, "example")}
+                      placeholder={displayPath.replace(/\/(:|\[|\*)[^/]*/g, "/example")}
                       aria-label={`Live path for ${displayPath}`}
                       value={draft}
                       onChange={(event) =>

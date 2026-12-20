@@ -1,9 +1,9 @@
 /** Offline browser proof. Real project gate, navigation, drawer and panel with mocked Convex and Next router. */
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { build } from "esbuild";
 import { NextRequest } from "next/server";
 import { chromium } from "playwright";
+import { resolveChromiumExecutable } from "./lib/component-proof-browser";
 import projectRoom from "../app/(dashboard)/projects/[id]/page";
 import { proxy } from "../proxy";
 
@@ -139,9 +139,7 @@ async function checkBrowser() {
     }],
   });
 
-  const browser = await chromium.launch({
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || (existsSync("/usr/bin/chromium") ? "/usr/bin/chromium" : undefined),
-  });
+  const browser = await chromium.launch({ executablePath: resolveChromiumExecutable() });
   try {
     const page = await browser.newPage();
     page.setDefaultTimeout(4500);

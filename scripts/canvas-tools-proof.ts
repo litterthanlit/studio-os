@@ -153,8 +153,10 @@ function main() {
     }),
   );
   assert.ok(
-    openDockHtml.includes("bg-[var(--ed-ink)] text-[var(--ed-ink-text)]") && openDockHtml.includes("<span>Direction</span>"),
-    "Open Direction cell fills with the editor ink and its label inherits the ink text color",
+    openDockHtml.includes("bg-[var(--ed-ink)] text-[var(--ed-ink-text)]") &&
+      openDockHtml.includes('<span class="hidden min-[540px]:inline">Direction</span>') &&
+      openDockHtml.includes('aria-label="Direction (K)"'),
+    "Direction inherits the active ink color and keeps its accessible name when the label is hidden",
   );
   console.log("[PASS] 3-dock-tools: All 8 primary tools + Inspect + Direction K at one shared icon size and stroke");
 

@@ -668,6 +668,14 @@ export function HomeClient() {
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => openModal("blank")}
+                  className="flex h-11 items-center gap-1.5 rounded-panel px-3 text-[14px] font-medium text-shell-text transition-colors duration-(--duration-fast) hover:bg-shell-hover shell-focus sm:h-10"
+                >
+                  <IconPlus size={14} strokeWidth={1.5} />
+                  Start blank
+                </button>
+                <button
+                  type="button"
                   onClick={openStarterCanvas}
                   className="flex h-11 items-center rounded-panel px-3 text-[14px] text-shell-secondary transition-colors duration-(--duration-fast) hover:bg-shell-hover hover:text-shell-text shell-focus sm:h-10"
                 >

@@ -58,7 +58,7 @@ export function Preloader({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     if (isEmbed || typeof window === "undefined") return;
     try {
-      if (!sessionStorage.getItem(SESSION_KEY)) {
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches && !sessionStorage.getItem(SESSION_KEY)) {
         const t = window.setTimeout(() => {
           try {
             sessionStorage.setItem(SESSION_KEY, "1");
@@ -73,43 +73,29 @@ export function Preloader({ children }: { children: React.ReactNode }) {
       // Browsers can deny storage even before the first read.
     }
     setSkip(true);
-    setOverlay(false);
   }, [isEmbed]);
 
-  // Avoid remounting an iframe after its one-use session handshake.
-  if (isEmbed || skip) return <>{children}</>;
-
+  // Keep the entire app mounted in the same position, including while checking
+  // storage. Remounting can repeat requests or consume a single-use ticket twice.
   return (
     <>
-      <AnimatePresence>
-        {overlay && (
-          <motion.div
-            key="preloader"
-            initial={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.28, ease: [0.25, 0.1, 0.25, 1] }}
-            style={{
-              position: "fixed",
-              inset: 0,
-              zIndex: 99999,
-              background: "#0F1729",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <LogoStackAnimation />
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: overlay ? 0 : 1 }}
-        transition={{ duration: 0.28, ease: "easeOut" }}
-      >
-        {children}
-      </motion.div>
+      {children}
+      {!isEmbed && !skip && (
+        <AnimatePresence>
+          {overlay && (
+            <motion.div
+              key="preloader"
+              aria-hidden="true"
+              className="fixed inset-0 z-[99999] flex items-center justify-center bg-[#0F1729] motion-reduce:hidden [@media(scripting:none)]:hidden"
+              initial={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.28, ease: [0.25, 0.1, 0.25, 1] }}
+            >
+              <LogoStackAnimation />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      )}
     </>
   );
 }

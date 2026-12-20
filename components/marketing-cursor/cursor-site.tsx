@@ -21,6 +21,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { LogoMark } from "@/components/marketing-v2/logo-mark";
+import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { TasteMoodboardGallery } from "@/components/marketing-cursor/taste-moodboard-gallery";
 import { WaitlistProvider, useOpenWaitlist } from "@/components/marketing-cursor/waitlist-dialog";
 import { cn } from "@/lib/utils";
@@ -38,6 +39,7 @@ const ctaSecondaryOnDark =
 
 function Nav() {
   const openWaitlist = useOpenWaitlist();
+  const cloud = isConvexConfigured();
   const links = [
     { href: "#harness", label: "Harness" },
     { href: "#editor", label: "Editor" },
@@ -61,7 +63,7 @@ function Nav() {
             }}
           >
             <LogoMark />
-            <span className="studio-os-wordmark text-[14px] text-[#FAFAFA] md:text-[15px]">
+            <span className="studio-os-wordmark text-[14px] text-[#FAFAFA] max-[360px]:sr-only md:text-[15px]">
               studio OS
             </span>
           </Link>
@@ -71,17 +73,17 @@ function Nav() {
                 <a
                   key={l.href}
                   href={l.href}
-                  className="rounded-[4px] px-2.5 py-1.5 text-[13px] font-medium text-white/45 transition-colors hover:bg-white/[0.04] hover:text-white/90"
+                  className="rounded-[4px] px-2.5 py-1.5 text-[13px] font-medium text-white/70 transition-colors hover:bg-white/[0.04] hover:text-white/90"
                 >
                   {l.label}
                 </a>
               ))}
             </nav>
             <Link
-              href="/auth/login"
-              className="rounded-[4px] px-2.5 py-1.5 text-[13px] font-medium text-white/65 transition-colors hover:bg-white/[0.04] hover:text-white"
+              href={cloud ? "/auth/login" : "/home"}
+              className="rounded-[4px] px-2.5 py-1.5 text-[13px] font-medium text-white/80 transition-colors hover:bg-white/[0.04] hover:text-white"
             >
-              Sign in
+              {cloud ? "Sign in" : "Open app"}
             </Link>
             <button type="button" onClick={openWaitlist} className={`ml-1 ${ctaPrimaryOnDarkNav}`}>
               Join waitlist
@@ -727,8 +729,8 @@ function HarnessStepCard({
 }) {
   return (
     <motion.article
-      initial={{ opacity: 0, y: 16 }}
-      whileInView={{ opacity: 1, y: 0 }}
+      initial={{ y: 16 }}
+      whileInView={{ y: 0 }}
       viewport={{ once: true, margin: "-10%" }}
       transition={{ duration: 0.5, ease }}
       className="group flex h-full flex-col overflow-hidden rounded-[14px] border border-[#3A48B5]/15 bg-[#FAFAFA] shadow-[0_2px_12px_-4px_rgba(0,0,0,0.06)] transition-all hover:-translate-y-1 hover:border-[#3A48B5]/30 hover:shadow-[0_8px_24px_-8px_rgba(58,72,181,0.15)]"
@@ -1051,8 +1053,8 @@ function PricingCard({
 }) {
   return (
     <motion.article
-      initial={{ opacity: 0, y: 16 }}
-      whileInView={{ opacity: 1, y: 0 }}
+      initial={{ y: 16 }}
+      whileInView={{ y: 0 }}
       viewport={{ once: true, margin: "-10%" }}
       transition={{ duration: 0.45, ease }}
       className={`relative flex flex-col rounded-[6px] border p-6 md:p-7 ${
@@ -1178,7 +1180,7 @@ function ExportPanel() {
   const str = "text-[#F5F5F0]";
 
   return (
-    <div className="flex w-full flex-col gap-4">
+    <div className="flex w-full min-w-0 flex-col gap-4">
       <div className="overflow-hidden rounded-[10px] border border-white/[0.12] bg-[#0C0C14] shadow-[0_24px_60px_-12px_rgba(0,0,0,0.45)]">
         <div className="flex h-10 items-center border-b border-white/[0.08] bg-[#12121A] px-3">
           <div className="flex gap-1.5">
@@ -1270,22 +1272,22 @@ function CursorSiteContent() {
       <section className="relative flex min-h-[100vh] flex-col overflow-hidden bg-[#010206]">
         <HeroAmbient />
         <Nav />
-        <div className="relative z-10 flex w-full flex-1 flex-col px-5 pb-12 pt-28 md:px-10 md:pb-16 md:pt-36 lg:px-12 lg:pt-44">
+        <div className="relative z-10 flex w-full flex-1 flex-col px-5 pb-12 pt-28 md:px-10 md:pb-16 md:pt-36 lg:px-12 lg:pt-40">
           <div className="mx-auto flex w-full max-w-[1200px] flex-col items-start">
             <motion.div
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={{ y: 16 }}
+              animate={{ y: 0 }}
               transition={{ duration: 0.55, ease }}
               className="w-full max-w-[56rem] text-left"
             >
-              <h1 className="mt-16 mb-6 max-w-[920px] font-['Noto_Serif'] text-[clamp(2.35rem,4.8vw,3.5rem)] font-normal leading-[1.05] tracking-[-0.035em] text-[#E8ECF5] [text-shadow:0_1px_20px_rgba(0,0,0,0.28)]">
+              <h1 className="mb-6 max-w-[920px] font-['Noto_Serif'] text-[clamp(2rem,4.8vw,3.5rem)] font-normal leading-[1.08] tracking-[-0.035em] text-[#E8ECF5] [text-shadow:0_1px_20px_rgba(0,0,0,0.28)]">
                 Design with References,
                 <br />
                 <span className="bg-gradient-to-r from-[#D6DFF8] via-[#B4C2F2] to-[#7D8DDC] bg-clip-text text-transparent [text-shadow:none] drop-shadow-[0_1px_18px_rgba(75,87,219,0.18)]">
                   Now You Can.
                 </span>
               </h1>
-              <p className="mb-8 max-w-[480px] font-light text-[15px] leading-[1.6] text-white/38 md:mb-10 md:text-[16px]">
+              <p className="mb-8 max-w-[480px] text-[15px] leading-[1.6] text-white/70 md:mb-10 md:text-[16px]">
                 Purpose-built for design-led teams. Taste, canvas, and handoff — in one calm system.
               </p>
               <div className="flex flex-wrap items-center gap-3">
@@ -1302,8 +1304,8 @@ function CursorSiteContent() {
               Linear’s marketing grid is typically ~1200px content; 1440px is often full-bleed artboard — we stay at 1200 for alignment.
             */}
             <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
+              initial={{ y: 20 }}
+              animate={{ y: 0 }}
               transition={{ duration: 0.6, ease, delay: 0.05 }}
               className="relative mt-10 w-full max-w-[1200px] self-stretch md:mt-14"
             >
@@ -1383,7 +1385,7 @@ function CursorSiteContent() {
       <PricingSection />
 
       <section id="export" className="scroll-mt-24 bg-[#3A48B5] py-20 md:py-28">
-        <div className="mx-auto grid max-w-[1200px] gap-12 px-5 md:grid-cols-2 md:items-center md:gap-16 md:px-10">
+        <div className="mx-auto grid max-w-[1200px] grid-cols-1 gap-12 px-5 md:grid-cols-2 md:items-center md:gap-16 md:px-10">
           <div>
             <p className="mb-3 font-mono text-[10px] uppercase tracking-[1px] text-[#D1E2F6]/70">Handoff</p>
             <h2 className="mb-5 font-['Noto_Serif'] text-[clamp(1.75rem,3vw,2.5rem)] font-normal leading-tight text-[#FAFAFA]">

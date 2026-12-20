@@ -137,7 +137,7 @@
 
 :root {
   --font-geist-sans: "Geist", system-ui, sans-serif;
-  --font-geist-mono: var(--font-ibm-plex-mono), "IBM Plex Mono", SFMono-Regular, monospace;
+  --font-geist-mono: "IBM Plex Mono", SFMono-Regular, monospace;
   --font-instrument-sans: var(--font-geist-sans);
   --font-instrument-serif: "Noto Serif", Georgia, serif;
 

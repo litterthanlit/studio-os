@@ -21,26 +21,12 @@ type OAuthState = "idle" | "loading" | "error";
 type PasswordFlow = "signIn" | "signUp";
 
 export default function LoginPage() {
+  // The server layout handles local-only and unavailable installations.
+  if (!isConvexConfigured()) return null;
   return (
     <React.Suspense>
-      {isConvexConfigured() ? <LoginContent /> : <LoginUnconfigured />}
+      <LoginContent />
     </React.Suspense>
-  );
-}
-
-function LoginUnconfigured() {
-  return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-bg-primary px-6">
-      <div className="relative w-full max-w-[360px] space-y-4 text-center">
-        <h1 className="text-[22px] font-medium tracking-[-0.02em] text-text-primary">
-          Cloud auth isn’t configured
-        </h1>
-        <p className="text-[13px] text-text-tertiary">
-          Set <code className="font-mono text-[12px]">NEXT_PUBLIC_CONVEX_URL</code> and Convex Auth
-          env vars, then reload. See <code className="font-mono text-[12px]">.env.example</code>.
-        </p>
-      </div>
-    </div>
   );
 }
 

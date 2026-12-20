@@ -12,13 +12,15 @@ import { registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
 
 const route = "/api/agent/components";
 const body = { action: "open", modulePath: "src/Widget.tsx", exportName: "Widget" };
-const pending = (phase: string, retryAfterMs = 0) =>
+const pending = (phase: string, retryAfterMs = 0, extra: Record<string, unknown> = {}) =>
   Response.json(
     {
       ok: false,
       code: "COMPONENT_PREPARING",
+      baseSha: "a".repeat(40),
       phase,
       retryAfterMs,
+      ...extra,
     },
     { status: 202 },
   );
@@ -50,7 +52,8 @@ test("polls preserve the original target and only the first call retries a faile
   assert.equal(calls.length, 2);
   t.mock.timers.tick(1);
   assert.equal((await result).decisionId, "done");
-  assert.deepEqual(calls, [{ ...body, retryPreparation: true }, body, body]);
+  const pinned = { ...body, baseSha: "a".repeat(40) };
+  assert.deepEqual(calls, [{ ...body, retryPreparation: true }, pinned, pinned]);
   assert.match(notes[0], /Fetching/);
   assert.match(notes[1], /Building/);
   assert.equal(preparationDelay(50, 8), 12000);
@@ -193,4 +196,40 @@ test("MCP can resume preparation without claiming a decision or a URL prematurel
   assert.deepEqual(calls[0].context, args.context);
   assert.deepEqual(calls[1], { ...calls[0], retryPreparation: true });
   assert.deepEqual(calls[2], calls[0]);
+});
+
+test("invalid or conflicting pending identities stop before a second request", async (t) => {
+  const badResponses = [
+    { ok: false, code: "COMPONENT_PREPARING", baseSha: undefined, phase: "building" },
+    { ok: false, code: "COMPONENT_PREPARING", baseSha: "HEAD", phase: "building" },
+    { ok: false, code: "COMPONENT_PREPARING", baseSha: "b".repeat(40), phase: "building" },
+    { ok: false, code: "COMPONENT_PREPARING", baseSha: "a".repeat(40), repoKey: "other/repo", phase: "building" },
+    { ok: false, code: "COMPONENT_PREPARING", baseSha: "a".repeat(40), repoKey: "not a repo", phase: "building" },
+    { ok: false, code: "COMPONENT_PREPARING", baseSha: "a".repeat(40), installationId: 99, phase: "building" },
+    { ok: false, code: "COMPONENT_PREPARING", baseSha: "a".repeat(40), rootPath: "other", phase: "building" },
+  ];
+  for (const payload of badResponses) {
+    const mock = t.mock.method(globalThis, "fetch", async () =>
+      Response.json(payload, { status: 202 }),
+    );
+    await assert.rejects(
+      requestComponent(
+        "/api/agent/components/preview",
+        {
+          ...body,
+          baseSha: "a".repeat(40),
+          repoKey: "sample/repo",
+          rootPath: "",
+          installationId: 42,
+        },
+        {
+          signal: new AbortController().signal,
+          onProgress() {},
+        },
+      ),
+      (e) => e instanceof PreparationError && !e.retryable,
+    );
+    assert.equal(mock.mock.callCount(), 1);
+    mock.mock.restore();
+  }
 });

@@ -311,6 +311,7 @@ async function exercise(dir?: string) {
     assert.equal(polling.data.decisionId, undefined);
     assert.deepEqual(polling.meta.componentRequest, {
       projectId,
+      repoKey,
       modulePath,
       exportName,
       baseSha,

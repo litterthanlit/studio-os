@@ -85,9 +85,23 @@ function blocked(
     { status },
   );
 }
-function pending(phase: PreparationPhase, baseSha: string) {
+type PinnedIdentity = {
+  repoKey: string;
+  baseSha: string;
+  rootPath: string;
+  installationId: number | null;
+};
+
+function pending(phase: PreparationPhase, identity: PinnedIdentity) {
   return NextResponse.json(
-    { ok: false, code: "COMPONENT_PREPARING", baseSha, phase, retryAfterMs: 5000 },
+    {
+      ok: false,
+      code: "COMPONENT_PREPARING",
+      ...identity,
+      phase,
+      retryAfterMs: 5000,
+      statusAction: "preparation_status",
+    },
     {
       status: 202,
       headers: { "Cache-Control": "no-store", "Retry-After": "5" },
@@ -105,6 +119,8 @@ type Request = {
     modulePath?: unknown;
     exportName?: unknown;
     packageRoot?: unknown;
+    rootPath?: unknown;
+    installationId?: unknown;
     retryPreparation?: unknown;
   };
 };
@@ -117,20 +133,21 @@ const services = {
   withSandbox: withPreviewSandbox,
 };
 
-export async function prepareComponent(
-  { snapshot, projectId, actingUserId, body }: Request,
-  deps = services,
-): Promise<NextResponse | BuiltComponent> {
+function validateHostedTarget({ snapshot, projectId, actingUserId, body }: Request) {
   const linked = snapshot?.linkedRepo;
   if (
     !actingUserId ||
     actingUserId !== snapshot?.ownerId ||
     snapshot.projectId !== projectId ||
     linked?.source !== "github"
-  )
-    return blocked("PREPARATION_LINK_CHANGED", false, 403);
+  ) {
+    return { ok: false as const, response: blocked("PREPARATION_LINK_CHANGED", false, 403) };
+  }
 
   const rootPath = linked.rootPath ?? "";
+  if (!linked.lastSyncedRef?.match(/^[0-9a-f]{40}$/)) {
+    return { ok: false as const, response: blocked("REVISION_UNAVAILABLE", false) };
+  }
   const parsed = target.safeParse({
     repoKey: linked.fullName,
     baseSha: linked.lastSyncedRef,
@@ -138,31 +155,39 @@ export async function prepareComponent(
     modulePath: body.modulePath,
     exportName: body.exportName,
   });
-  if (!linked.lastSyncedRef?.match(/^[0-9a-f]{40}$/))
-    return blocked("REVISION_UNAVAILABLE", false);
   if (
     !parsed.success ||
     (rootPath && !parsed.data.modulePath.startsWith(rootPath + "/"))
-  )
-    return blocked("INVALID_COMPONENT", false);
+  ) {
+    return { ok: false as const, response: blocked("INVALID_COMPONENT", false) };
+  }
   const input = parsed.data;
+  const reqRoot =
+    typeof body.packageRoot === "string"
+      ? body.packageRoot.trim().replace(/^\/+|\/+$/g, "")
+      : undefined;
+  const normalizedReqRoot = reqRoot === "." ? "" : reqRoot;
+  const expectedInstallationId = linked.installationId ?? null;
   if (
     (body.repoKey !== undefined && body.repoKey !== input.repoKey) ||
     (body.baseSha !== undefined &&
       body.baseSha !== "HEAD" &&
-      body.baseSha !== input.baseSha) ||
-    (body.packageRoot && rootPath && body.packageRoot !== rootPath)
-  )
-    return blocked("PREPARATION_LINK_CHANGED", false, 409);
+      (typeof body.baseSha !== "string" ||
+        !/^[0-9a-f]{40}$/.test(body.baseSha) ||
+        body.baseSha !== input.baseSha)) ||
+    (body.rootPath !== undefined && body.rootPath !== rootPath) ||
+    (body.installationId !== undefined && body.installationId !== expectedInstallationId) ||
+    (normalizedReqRoot !== undefined &&
+      rootPath &&
+      normalizedReqRoot !== rootPath) ||
+    (normalizedReqRoot !== undefined &&
+      !rootPath &&
+      normalizedReqRoot.length > 0 &&
+      !input.modulePath.startsWith(normalizedReqRoot + "/"))
+  ) {
+    return { ok: false as const, response: blocked("PREPARATION_LINK_CHANGED", false, 409) };
+  }
 
-  const client = deps.client(),
-    serviceSecret = deps.secret();
-  if (
-    !client ||
-    !serviceSecret ||
-    process.env.STUDIO_COMPONENT_SANDBOX !== "vercel"
-  )
-    return blocked("NOT_CONFIGURED", true);
   // An immutable commit pins the lockfile. Store its digest alongside the
   // result and check it on every read. No user props, files or host paths
   // participate in the sandbox build or the cache identity.
@@ -178,10 +203,126 @@ export async function prepareComponent(
       ]),
     )
     .digest("hex");
+
+  const pinnedIdentity: PinnedIdentity = {
+    repoKey: input.repoKey,
+    baseSha: input.baseSha,
+    rootPath,
+    installationId: expectedInstallationId,
+  };
+
+  return {
+    ok: true as const,
+    input,
+    linked,
+    rootPath,
+    pinnedIdentity,
+    key,
+    ownerId: actingUserId as Id<"users">,
+  };
+}
+
+/**
+ * Read-only hosted preparation status query. Uses the exact same authorization
+ * and artifact identity check as `prepareComponent`, and NEVER claims a lease
+ * or starts external sandbox work.
+ */
+export async function getComponentPreparationStatus(
+  req: Request,
+  deps = services,
+): Promise<NextResponse> {
+  const validated = validateHostedTarget(req);
+  if (!validated.ok) return validated.response;
+  const { input, linked, rootPath, pinnedIdentity, key, ownerId } = validated;
+
+  const client = deps.client(),
+    serviceSecret = deps.secret();
+  if (
+    !client ||
+    !serviceSecret ||
+    process.env.STUDIO_COMPONENT_SANDBOX !== "vercel"
+  ) {
+    return blocked("NOT_CONFIGURED", true);
+  }
+
+  const readIdentity = {
+    serviceSecret,
+    projectId: req.projectId,
+    ownerId,
+    repoKey: input.repoKey,
+    baseSha: input.baseSha,
+    rootPath,
+    key,
+    ...(linked.installationId != null
+      ? { installationId: linked.installationId }
+      : {}),
+  };
+
+  try {
+    const current = await client.query(api.componentPreparations.status, readIdentity);
+    if (current.status === "idle") {
+      return NextResponse.json(
+        { ok: true, status: "idle", ...pinnedIdentity },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (current.status === "pending") {
+      return NextResponse.json(
+        {
+          ok: true,
+          status: "pending",
+          code: "COMPONENT_PREPARING",
+          ...pinnedIdentity,
+          phase: current.phase,
+          retryAfterMs: 5000,
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (current.status === "blocked") {
+      return blocked(current.code, current.retryable);
+    }
+    const unpacked = unpackPrepared(input, current);
+    if (req.body.packageRoot && req.body.packageRoot !== (unpacked.packageRoot || ".")) {
+      return blocked("PREPARATION_LINK_CHANGED", false, 409);
+    }
+    return NextResponse.json(
+      {
+        ok: true,
+        status: "ready",
+        ...pinnedIdentity,
+        lockSha256: unpacked.lockSha256,
+        packageRoot: unpacked.packageRoot,
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch {
+    return blocked("SANDBOX_UNAVAILABLE", true);
+  }
+}
+
+export async function prepareComponent(
+  req: Request,
+  deps = services,
+): Promise<NextResponse | BuiltComponent> {
+  const validated = validateHostedTarget(req);
+  if (!validated.ok) return validated.response;
+  const { input, linked, rootPath, pinnedIdentity, key, ownerId } = validated;
+  const { projectId, actingUserId, body } = req;
+
+  const client = deps.client(),
+    serviceSecret = deps.secret();
+  if (
+    !client ||
+    !serviceSecret ||
+    process.env.STUDIO_COMPONENT_SANDBOX !== "vercel"
+  )
+    return blocked("NOT_CONFIGURED", true);
+
   const identity = {
     serviceSecret,
     projectId,
-    ownerId: actingUserId as Id<"users">,
+    ownerId,
     repoKey: input.repoKey,
     baseSha: input.baseSha,
     rootPath,
@@ -197,7 +338,7 @@ export async function prepareComponent(
       ...identity,
       retry: body.retryPreparation === true,
     });
-    if (claim.status === "pending") return pending(claim.phase, input.baseSha);
+    if (claim.status === "pending") return pending(claim.phase, pinnedIdentity);
     if (claim.status === "blocked") return blocked(claim.code, claim.retryable);
     if (claim.status === "ready") {
       const result = unpackPrepared(input, claim);
@@ -209,7 +350,7 @@ export async function prepareComponent(
       try {
         const token = await deps
           .token({
-            ownerId: actingUserId,
+            ownerId: actingUserId!,
             installationId: linked.installationId,
           })
           .catch(() => {
@@ -256,7 +397,7 @@ export async function prepareComponent(
       });
       return blocked("SANDBOX_UNAVAILABLE", true);
     }
-    return pending("fetching", input.baseSha);
+    return pending("fetching", pinnedIdentity);
   } catch {
     return blocked("SANDBOX_UNAVAILABLE", true);
   }

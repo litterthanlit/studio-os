@@ -24,10 +24,28 @@ export type AuthorizedComponentWorkspace = {
 
 function normalizeRel(p: string): string {
   const clean = p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "").trim();
-  if (clean.includes("..")) {
+  if (clean.split("/").some((seg) => seg === "..")) {
     throw new Error(`Unsafe repository path: ${p}`);
   }
   return clean;
+}
+
+/**
+ * Trusted local checkouts and preinstalled local node_modules are strictly for
+ * explicit local development/testing and are unconditionally unavailable in
+ * hosted deployments (Vercel or when STUDIO_COMPONENT_SANDBOX is configured).
+ */
+export function isTrustedLocalWorkspaceAllowed(): boolean {
+  if (process.env.VERCEL === "1" || Boolean(process.env.STUDIO_COMPONENT_SANDBOX)) {
+    return false;
+  }
+  if (process.env.STUDIO_OS_TRUSTED_LOCAL_WORKSPACE === "false") {
+    return false;
+  }
+  if (process.env.STUDIO_OS_TRUSTED_LOCAL_WORKSPACE === "true") {
+    return true;
+  }
+  return getServerCheckoutCandidates().length > 0;
 }
 
 /** Strips JSONC comments and trailing commas for tsconfig.json parsing. */
@@ -170,39 +188,157 @@ function ensureImmutableArchiveCheckout(sourceGitDir: string, commitSha: string)
   }
 }
 
-function readPackageDependencies(pkgJsonText: string | null): string[] {
-  if (!pkgJsonText) return [];
+type SemverTuple = [number, number, number];
+
+function parseSemver(version: string): SemverTuple | null {
+  const clean = version.trim().replace(/^v/i, "").split(/[+-]/)[0] ?? "";
+  const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(clean);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)];
+}
+
+function cmpSemver(a: SemverTuple, b: SemverTuple): number {
+  if (a[0] !== b[0]) return a[0] - b[0];
+  if (a[1] !== b[1]) return a[1] - b[1];
+  return a[2] - b[2];
+}
+
+function satisfiesComparator(installed: SemverTuple, token: string): boolean {
+  const t = token.trim();
+  if (!t || t === "*" || t === "x" || t === "X" || t === "latest") return true;
+  if (/^(?:workspace:|catalog:|file:|link:|git|ssh:|http:|https:|npm:)/i.test(t)) return false;
+
+  const caret = /^\^(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(t);
+  if (caret) {
+    const maj = Number(caret[1]);
+    const min = Number(caret[2] ?? 0);
+    const pat = Number(caret[3] ?? 0);
+    const lower: SemverTuple = [maj, min, pat];
+    const upper: SemverTuple =
+      maj > 0 ? [maj + 1, 0, 0] : min > 0 ? [0, min + 1, 0] : [0, 0, pat + 1];
+    return cmpSemver(installed, lower) >= 0 && cmpSemver(installed, upper) < 0;
+  }
+
+  const tilde = /^~(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(t);
+  if (tilde) {
+    const maj = Number(tilde[1]);
+    const hasMin = tilde[2] !== undefined;
+    const min = Number(tilde[2] ?? 0);
+    const pat = Number(tilde[3] ?? 0);
+    const lower: SemverTuple = [maj, min, pat];
+    const upper: SemverTuple = hasMin ? [maj, min + 1, 0] : [maj + 1, 0, 0];
+    return cmpSemver(installed, lower) >= 0 && cmpSemver(installed, upper) < 0;
+  }
+
+  const opMatch = /^(>=|<=|>|<|=)\s*(\d+(?:\.\d+){0,2})/.exec(t);
+  if (opMatch) {
+    const target = parseSemver(opMatch[2]!);
+    if (!target) return false;
+    const diff = cmpSemver(installed, target);
+    switch (opMatch[1]) {
+      case ">=":
+        return diff >= 0;
+      case "<=":
+        return diff <= 0;
+      case ">":
+        return diff > 0;
+      case "<":
+        return diff < 0;
+      case "=":
+        return diff === 0;
+    }
+  }
+
+  const xRange = /^(\d+)(?:\.(\d+|x|X|\*))?(?:\.(\d+|x|X|\*))?$/.exec(t);
+  if (xRange) {
+    const maj = Number(xRange[1]);
+    if (installed[0] !== maj) return false;
+    if (xRange[2] !== undefined && !/^[xX*]$/.test(xRange[2])) {
+      if (installed[1] !== Number(xRange[2])) return false;
+      if (xRange[3] !== undefined && !/^[xX*]$/.test(xRange[3])) {
+        return installed[2] === Number(xRange[3]);
+      }
+    }
+    return true;
+  }
+
+  const exact = parseSemver(t);
+  return exact ? cmpSemver(installed, exact) === 0 : false;
+}
+
+export function installedVersionSatisfiesSpec(installedVersion: string, spec: string): boolean {
+  const installed = parseSemver(installedVersion);
+  if (!installed) return false;
+  const trimmed = spec.trim();
+  if (!trimmed) return false;
+  return trimmed
+    .split("||")
+    .some((branch) => {
+      const parts = branch.trim().split(/\s+/).filter(Boolean);
+      return parts.length > 0 && parts.every((part) => satisfiesComparator(installed, part));
+    });
+}
+
+function readPackageDependencySpecs(pkgJsonText: string | null): Record<string, string> {
+  if (!pkgJsonText) return {};
   try {
     const parsed = JSON.parse(pkgJsonText) as {
       dependencies?: Record<string, string>;
       peerDependencies?: Record<string, string>;
     };
-    return [
-      ...Object.keys(parsed.dependencies ?? {}),
-      ...Object.keys(parsed.peerDependencies ?? {}),
-    ];
+    const out: Record<string, string> = {};
+    for (const [name, spec] of Object.entries(parsed.peerDependencies ?? {})) {
+      if (typeof spec === "string" && spec.trim()) out[name] = spec.trim();
+    }
+    for (const [name, spec] of Object.entries(parsed.dependencies ?? {})) {
+      if (typeof spec === "string" && spec.trim()) out[name] = spec.trim();
+    }
+    return out;
   } catch {
-    return [];
+    return {};
+  }
+}
+
+function readInstalledPackageVersion(nodeModulesDir: string, depName: string): string | null {
+  try {
+    const pkgPath = path.join(/*turbopackIgnore: true*/ nodeModulesDir, depName, "package.json");
+    if (!existsSync(/*turbopackIgnore: true*/ pkgPath)) return null;
+    const parsed = JSON.parse(readFileSync(/*turbopackIgnore: true*/ pkgPath, "utf8")) as {
+      version?: unknown;
+    };
+    return typeof parsed.version === "string" ? parsed.version : null;
+  } catch {
+    return null;
   }
 }
 
 function rankNodeModulesDirs(
   candidates: readonly string[],
-  requiredDeps: readonly string[],
+  requiredDeps: Record<string, string>,
 ): string[] {
   if (candidates.length === 0) return [];
-  const scored = candidates.map((dir) => {
+  const entries = Object.entries(requiredDeps);
+  if (entries.length === 0) return [];
+  const scored: Array<{ dir: string; hits: number; index: number }> = [];
+  for (let index = 0; index < candidates.length; index += 1) {
+    const dir = candidates[index]!;
     let hits = 0;
-    for (const dep of requiredDeps) {
-      if (existsSync(/*turbopackIgnore: true*/ path.join(dir, dep))) {
-        hits += 1;
+    let versionConflict = false;
+    for (const [dep, spec] of entries) {
+      if (!existsSync(/*turbopackIgnore: true*/ path.join(dir, dep))) continue;
+      const installedVersion = readInstalledPackageVersion(dir, dep);
+      if (!installedVersion || !installedVersionSatisfiesSpec(installedVersion, spec)) {
+        versionConflict = true;
+        break;
       }
+      hits += 1;
     }
-    return { dir, hits };
-  });
-  scored.sort((a, b) => b.hits - a.hits);
-  const matched = scored.filter((s) => s.hits > 0).map((s) => s.dir);
-  return matched.length > 0 ? matched : candidates.slice(0, 2);
+    if (!versionConflict && hits > 0) {
+      scored.push({ dir, hits, index });
+    }
+  }
+  scored.sort((a, b) => b.hits - a.hits || a.index - b.index);
+  return scored.map((s) => s.dir);
 }
 
 function inferPackageRoot(
@@ -368,7 +504,8 @@ export async function resolveAuthorizedComponentWorkspace(
   archive?: { directory: string; trackedPaths: readonly string[] },
 ): Promise<AuthorizedComponentWorkspace> {
   const normModule = normalizeRel(input.modulePath);
-  const sourceGitDir = archive ? null : findGitRepoContainingCommit(input.baseSha);
+  const sourceGitDir =
+    archive || !isTrustedLocalWorkspaceAllowed() ? null : findGitRepoContainingCommit(input.baseSha);
 
   if (sourceGitDir || archive) {
     const immutableDir = archive?.directory ?? ensureImmutableArchiveCheckout(sourceGitDir!, input.baseSha);
@@ -528,7 +665,7 @@ export async function resolveAuthorizedComponentWorkspace(
       if (!collected.has(rel)) collected.set(rel, f.content);
     }
 
-    const requiredDeps = readPackageDependencies(pkgJsonText);
+    const requiredDeps = readPackageDependencySpecs(pkgJsonText);
     const nodeModulesDirs = sourceGitDir ? rankNodeModulesDirs(
       getServerNodeModulesCandidates(sourceGitDir, packageRoot),
       requiredDeps,

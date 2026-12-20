@@ -1,9 +1,11 @@
 "use client";
 
 import * as React from "react";
+import { useConvex } from "convex/react";
 import { useRailResize } from "../hooks/useRailResize";
 import { Star, EyeOff, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import {
   createMoodboardReferenceItem,
@@ -12,11 +14,13 @@ import {
 } from "@/lib/canvas/unified-canvas-state";
 import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
 import { withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
+import { inferSiteBaseUrl } from "@/lib/repo/on-demand-capture";
 import { IconPlus } from "./EditorIcons";
 import { LayersPanelV3 } from "./LayersPanelV3";
 import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
 import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 import { RepoComponents } from "./RepoComponents";
+import { RepoPages } from "./RepoPages";
 import { VariablesPanel } from "./VariablesPanel";
 
 export type EditorLeftTabId = "layers" | "sources" | "tokens";
@@ -27,6 +31,7 @@ type EditorLeftPanelProps = {
   onFocusItems: (ids: string[]) => void;
   onFitScreens: () => void;
   onTabChange: (tab: EditorLeftTabId) => void;
+  onInsertPromptSnippet?: (snippet: string) => void;
   onEditLiveComponent?: (component: RepoComponentSummary) => void;
 };
 
@@ -206,14 +211,34 @@ export function EditorLeftPanel({
   onTabChange,
   onFocusItems,
   onFitScreens,
+  onInsertPromptSnippet,
   onEditLiveComponent,
 }: EditorLeftPanelProps) {
   const { state, dispatch } = useCanvas();
+  const convex = useConvex();
+  const convexClient = isConvexConfigured() ? convex : null;
   const imageUploader = useCanvasImageUploader();
-  const { snapshot } = useRepoSnapshot(projectId);
+  const { convexProjectId, snapshot, previewUrl } = useRepoSnapshot(projectId);
+  const routes = snapshot?.routes ?? [];
   const components = snapshot?.components ?? [];
-  const [sourceView, setSourceView] = React.useState<"components" | "images">("components");
-  const showComponents = components.length > 0 && sourceView === "components";
+  const siteBaseUrl = React.useMemo(
+    () => inferSiteBaseUrl(previewUrl, state.items),
+    [previewUrl, state.items],
+  );
+  const hasPagesTab = routes.length > 0 || Boolean(siteBaseUrl);
+  const [sourceView, setSourceView] = React.useState<"pages" | "components" | "images" | null>(null);
+  const activeSourceView: "pages" | "components" | "images" =
+    sourceView === "pages" && hasPagesTab
+      ? "pages"
+      : sourceView === "components" && components.length > 0
+        ? "components"
+        : sourceView === "images"
+          ? "images"
+          : hasPagesTab
+            ? "pages"
+            : components.length > 0
+              ? "components"
+              : "images";
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [isUploading, setIsUploading] = React.useState(false);
   const [uploadError, setUploadError] = React.useState<string | null>(null);
@@ -352,29 +377,71 @@ export function EditorLeftPanel({
 
         {activeTab === "sources" && (
           <div className="flex items-center gap-1 px-2 py-1 text-[12px] text-[var(--text-secondary)]">
+            {hasPagesTab && (
+              <button
+                type="button"
+                aria-pressed={activeSourceView === "pages"}
+                onClick={() => setSourceView("pages")}
+                className="cursor-pointer rounded-[4px] px-1.5 py-1 hover:bg-[var(--ed-group)] aria-pressed:bg-[var(--ed-group)] aria-pressed:text-[var(--text-primary)]"
+              >
+                Pages
+              </button>
+            )}
             {!!components.length && (
-              <button type="button" aria-pressed={showComponents} onClick={() => setSourceView("components")}
-                className="cursor-pointer rounded-[4px] p-1.5 hover:bg-[var(--ed-group)] aria-pressed:bg-[var(--ed-group)]">
+              <button
+                type="button"
+                aria-pressed={activeSourceView === "components"}
+                onClick={() => setSourceView("components")}
+                className="cursor-pointer rounded-[4px] px-1.5 py-1 hover:bg-[var(--ed-group)] aria-pressed:bg-[var(--ed-group)] aria-pressed:text-[var(--text-primary)]"
+              >
                 Components
               </button>
             )}
-            <button type="button" aria-pressed={!showComponents} onClick={() => setSourceView("images")}
-              className="cursor-pointer rounded-[4px] p-1.5 hover:bg-[var(--ed-group)] aria-pressed:bg-[var(--ed-group)]">
+            <button
+              type="button"
+              aria-pressed={activeSourceView === "images"}
+              onClick={() => setSourceView("images")}
+              className="cursor-pointer rounded-[4px] px-1.5 py-1 hover:bg-[var(--ed-group)] aria-pressed:bg-[var(--ed-group)] aria-pressed:text-[var(--text-primary)]"
+            >
               Images {refCount || ""}
             </button>
-            {!showComponents && (
-              <button type="button" onClick={triggerUpload} disabled={!imageUploader || isUploading}
-                title="Add reference images" aria-label="Add reference images"
-                className="ml-auto cursor-pointer rounded-[4px] p-1.5 hover:bg-[var(--ed-group)] disabled:opacity-45">
+            {activeSourceView === "images" && (
+              <button
+                type="button"
+                onClick={triggerUpload}
+                disabled={!imageUploader || isUploading}
+                title="Add reference images"
+                aria-label="Add reference images"
+                className="ml-auto cursor-pointer rounded-[4px] p-1.5 hover:bg-[var(--ed-group)] disabled:opacity-45"
+              >
                 <IconPlus size={14} strokeWidth={1.4} />
               </button>
             )}
           </div>
         )}
-        {activeTab === "sources" && showComponents && (
-          <RepoComponents components={components} onEditLiveComponent={onEditLiveComponent} />
+        {activeTab === "sources" && activeSourceView === "pages" && (
+          <RepoPages
+            projectId={projectId}
+            routes={routes}
+            siteBaseUrl={siteBaseUrl}
+            convex={convexClient}
+            convexProjectId={convexProjectId}
+            onFocusItems={onFocusItems}
+          />
         )}
-        {activeTab === "sources" && !showComponents && (
+        {activeTab === "sources" && activeSourceView === "components" && (
+          <RepoComponents
+            components={components}
+            onUseComponent={
+              onInsertPromptSnippet
+                ? (component) =>
+                    onInsertPromptSnippet(`Use ${component.name} (${component.importPath})`)
+                : undefined
+            }
+            onEditLiveComponent={onEditLiveComponent}
+          />
+        )}
+        {activeTab === "sources" && activeSourceView === "images" && (
           <SourcesTab
             onAddClick={triggerUpload}
             isUploading={isUploading}

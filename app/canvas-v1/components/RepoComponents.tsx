@@ -1,14 +1,16 @@
 "use client";
 
 import * as React from "react";
-import { Check, Copy, Search } from "lucide-react";
+import { Check, Copy, Search, Sparkles } from "lucide-react";
 import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 
 export function RepoComponents({
   components,
+  onUseComponent,
   onEditLiveComponent,
 }: {
   components: RepoComponentSummary[];
+  onUseComponent?: (component: RepoComponentSummary) => void;
   onEditLiveComponent?: (component: RepoComponentSummary) => void;
 }) {
   const [query, setQuery] = React.useState("");
@@ -48,7 +50,7 @@ export function RepoComponents({
               </summary>
               <p className="mt-2 break-all">{filePath}</p>
               {!!props?.length && <p className="mt-1 break-words">Props · {props.join(", ")}</p>}
-              <div className="mt-2 flex items-center gap-3">
+              <div className="mt-2 flex flex-wrap items-center gap-3">
                 {onEditLiveComponent ? (
                   <button
                     type="button"
@@ -74,6 +76,16 @@ export function RepoComponents({
                   {copied === key ? <Check size={12} /> : <Copy size={12} />}
                   {copied === key ? "Copied" : "Copy import path"}
                 </button>
+                {onUseComponent && (
+                  <button
+                    type="button"
+                    className="flex cursor-pointer items-center gap-1 text-[var(--text-primary)] hover:text-[var(--accent-text)]"
+                    onClick={() => onUseComponent(component)}
+                  >
+                    <Sparkles size={11} />
+                    <span>Use in prompt</span>
+                  </button>
+                )}
               </div>
             </details>
           );

@@ -58,14 +58,22 @@ export function readVerificationIntent(input: VerificationIntentInput, recipe: R
   const matches = inventory.bindings.filter((b) => b.id === key);
   const binding = matches[0];
   const impact = binding?.scopes.find((s) => s.scope === scope);
+  const pkgIdVariants =
+    input.packageRoot === "." || input.packageRoot === ""
+      ? [
+          `${input.repoKey}::${input.modulePath}#${exportName}`,
+          `${input.repoKey}:.:${input.modulePath}#${exportName}`,
+        ]
+      : [`${input.repoKey}:${input.packageRoot}:${input.modulePath}#${exportName}`];
   requireIntent(
     matches.length === 1 &&
       binding &&
       (binding.status === "editable" || binding.status === "inherited") &&
       impact?.targetFile === file &&
       impact.targetSymbol === exportName &&
-      inventory.componentId === `${input.repoKey}:${input.packageRoot}:${input.modulePath}#${exportName}` &&
-      inventory.exampleId === `gallery:${file}#${exportName}` &&
+      pkgIdVariants.includes(inventory.componentId) &&
+      /^(?:gallery|storybook|example|usage):/.test(inventory.exampleId) &&
+      inventory.exampleId.endsWith(`:${file}#${exportName}`) &&
       inventory.commitSha === input.baseSha &&
       /^[a-f0-9]{40}$/.test(input.baseSha),
     "VERIFICATION_SOURCE_MISMATCH",

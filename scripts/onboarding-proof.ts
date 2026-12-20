@@ -104,6 +104,17 @@ import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
 import { generateKeyPairSync } from "node:crypto";
 import { isCaptureArtboard, isCaptureReference, mergeResync, resolveResyncTarget, resyncActions, resyncProject } from "../lib/repo/resync-project";
+import {
+  capturePageOnDemand,
+  convertScreenToEditableOnDemand,
+  findConvertedArtboardForScreen,
+  fitsFullCanvasBudget,
+  inferSiteBaseUrl,
+  insertIntoPromptDraft,
+  normalizeUserCapturePath,
+  resolveCaptureTargetFromScreen,
+  validateUserCapturePath,
+} from "../lib/repo/on-demand-capture";
 import { withRepoBaseline } from "../lib/repo/repo-variables";
 import { decideSignedInCanvasSource, reconcileCanvasSources } from "../lib/canvas/canvas-convex-sync";
 import { loadCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
@@ -1541,7 +1552,9 @@ async function proveCaptureLimits() {
   assert.equal(captureDeadlineMs("22000"), 45_000, "not a number: the default");
   const captureRouteSrc = readFileSync(path.join(ROOT, "app/api/projects/capture-pages/route.ts"), "utf8");
   assert.match(captureRouteSrc, /deadlineMs: captureDeadlineMs\(body\.deadlineMs\),\s*signal: req\.signal,/, "the route passes the clamped deadline and the request's signal");
-  assert.match(setupSrc, /body: JSON\.stringify\(\{\s*baseUrl,\s*paths,[\s\S]*?mode: "image\+design",\s*deadlineMs: CAPTURE_SERVER_DEADLINE_MS,?\s*\}\)/, "the client asks for a reply before its own wait ends");
+  assert.match(setupSrc, /const mode: CaptureMode = opts\?\.mode \?\? "image";/, "default repo captures are screenshot-first");
+  assert.match(setupSrc, /const serverDeadlineMs = opts\?\.deadlineMs \?\? CAPTURE_SERVER_DEADLINE_MS;/, "the client asks for a reply before its own wait ends");
+  assert.match(setupSrc, /body: JSON\.stringify\(\{\s*baseUrl,\s*paths,[\s\S]*?mode,\s*deadlineMs: serverDeadlineMs,?\s*\}\)/, "the request forwards mode and serverDeadlineMs");
   assert.match(setupSrc, /CAPTURE_SERVER_DEADLINE_MS = CAPTURE_WAIT_MS - 3_000/);
   assert.match(setupSrc, /uploadCanvasImage\(blob, null, \{ maxSide: LOCAL_CAPTURE_MAX_SIDE, quality: LOCAL_CAPTURE_QUALITY \}\)/, "local only: captures are downscaled");
   assert.match(setupSrc, /used \+ local\.imageUrl\.length > LOCAL_CAPTURE_BUDGET/, "local only: total data-URL size is capped");
@@ -4405,6 +4418,345 @@ async function proveStep2NavigationDiscoveryAndResyncLayout() {
   console.log("step 2 nav discovery, redirect deduplication and re-sync layout fixes: passed");
 }
 
+async function proveStep3ScreenshotFirstAndPagesBrowser() {
+  // 1. Default requestCapture sends mode: "image" (screenshot-first); opt-in overrides to "image+design".
+  const sentBodies: Array<Record<string, unknown>> = [];
+  const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+  };
+  globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    sentBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+    return new Response(JSON.stringify({ pages: [] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const { requestCapture } = await import("../lib/repo/setup-requests");
+    await requestCapture("https://litt.md", ["/"], new AbortController().signal, { discoverNavigation: true });
+    await requestCapture("https://litt.md", ["/matte/components"], new AbortController().signal, {
+      mode: "image+design",
+      deadlineMs: 30_000,
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = originalWindow;
+  }
+  assert.equal(sentBodies[0]?.mode, "image", "default onboarding/re-sync capture is screenshot-first");
+  assert.equal(sentBodies[0]?.discoverNavigation, true);
+  assert.equal(sentBodies[1]?.mode, "image+design", "opt-in conversion explicitly requests image+design");
+  assert.equal(sentBodies[1]?.deadlineMs, 30_000);
+
+  // 2. Site base URL inference, plain-route validation, and Screen target resolution (including GitHub Pages subpaths).
+  assert.equal(normalizeUserCapturePath("matte/components"), "/matte/components");
+  assert.equal(normalizeUserCapturePath("matte/components#buttons"), null, "hash variants rejected before capture");
+  assert.equal(normalizeUserCapturePath("/pricing?plan=pro"), null, "query variants rejected before capture");
+  const queryCheck = validateUserCapturePath("/pricing?plan=pro");
+  assert.ok(!queryCheck.ok && /query parameters/i.test(queryCheck.error), "query rejection explains unsupported variant");
+  assert.equal(normalizeUserCapturePath("https://evil.com/x"), null);
+  assert.equal(normalizeUserCapturePath("//evil.com/x"), null);
+
+  const ghPagesScreen = buildCaptureReferences(
+    [{ path: "/about", imageUrl: "https://cdn/about.jpg", contentHash: "aaa111222333", width: 1440, height: 900 }],
+    "https://u.github.io/repo",
+  )[0]!;
+  assert.deepEqual(
+    resolveCaptureTargetFromScreen(ghPagesScreen, null),
+    { baseUrl: "https://u.github.io/repo", path: "/about" },
+    "derives subpath baseUrl and route cleanly for older GitHub Pages projects",
+  );
+  assert.equal(
+    inferSiteBaseUrl(null, [ghPagesScreen]),
+    "https://u.github.io/repo",
+    "falls back to existing captured screens when previewUrl was not persisted",
+  );
+  assert.equal(inferSiteBaseUrl("https://litt.md", []), "https://litt.md");
+
+  // 3. On-demand single-page capture: adds new screen clear of Moodboard & existing items, refreshes existing in place.
+  const moodInsp: ReferenceItem = {
+    id: "insp-1",
+    kind: "reference",
+    x: 100,
+    y: 146,
+    width: 180,
+    height: 120,
+    zIndex: 1,
+    locked: false,
+    imageUrl: "https://example.com/insp.jpg",
+    title: "Inspiration",
+    source: "url",
+    referenceKind: "inspiration",
+  };
+  let capturedMode: string | undefined;
+  const added = await capturePageOnDemand({
+    baseUrl: "https://litt.md",
+    path: "matte/components",
+    convex: null,
+    convexProjectId: null,
+    existingItems: [moodInsp],
+    signal: new AbortController().signal,
+    requestCaptureImpl: async (_base, paths, _sig, opts) => {
+      capturedMode = opts?.mode ?? "image";
+      return [{ path: paths[0]!, ok: true, jpegBase64: "AAAA", width: 1440, height: 900 }];
+    },
+    uploadCapturesImpl: async (pages, base) =>
+      buildCaptureReferences(
+        pages.filter((p): p is Extract<CapturedPage, { ok: true }> => p.ok).map((p) => ({
+          path: p.path,
+          imageUrl: `https://cdn${p.path}.jpg`,
+          contentHash: "newhash123456",
+          width: 1440,
+          height: 900,
+        })),
+        base,
+      ),
+  });
+  assert.ok(added.ok && added.placement.action === "add", "captures a new page onto the canvas");
+  assert.equal(capturedMode, "image", "on-demand Pages browser capture is screenshot-first");
+  assert.ok(added.placement.item.x >= 852, "new on-demand screen clears the Moodboard");
+  assert.equal(added.placement.item.title, "/matte/components");
+
+  // Capturing the same route again refreshes the existing Screen in place (no duplicate).
+  const refreshed = await capturePageOnDemand({
+    baseUrl: "https://litt.md",
+    path: "/matte/components",
+    convex: null,
+    convexProjectId: null,
+    existingItems: [moodInsp, added.placement.item],
+    signal: new AbortController().signal,
+    requestCaptureImpl: async (_base, paths) => [{ path: paths[0]!, ok: true, jpegBase64: "BBBB", width: 1440, height: 900 }],
+    uploadCapturesImpl: async (pages, base) =>
+      buildCaptureReferences(
+        pages.filter((p): p is Extract<CapturedPage, { ok: true }> => p.ok).map((p) => ({
+          path: p.path,
+          imageUrl: `https://cdn${p.path}-v2.jpg`,
+          contentHash: "v2hash123456",
+          width: 1440,
+          height: 900,
+        })),
+        base,
+      ),
+  });
+  assert.ok(refreshed.ok && refreshed.placement.action === "update", "re-capturing an existing route refreshes in place");
+  assert.equal(refreshed.placement.itemId, added.placement.item.id);
+  assert.equal(refreshed.placement.changes.imageUrl, "https://cdn/matte/components-v2.jpg");
+
+  // Invalid path & login wall surface clear user errors.
+  const badPath = await capturePageOnDemand({
+    baseUrl: "https://litt.md",
+    path: "https://evil.com/steal",
+    convex: null,
+    convexProjectId: null,
+    existingItems: [],
+    signal: new AbortController().signal,
+  });
+  assert.ok(!badPath.ok && /starting with \//.test(badPath.error));
+  const loginWall = await capturePageOnDemand({
+    baseUrl: "https://litt.md",
+    path: "/admin",
+    convex: null,
+    convexProjectId: null,
+    existingItems: [],
+    signal: new AbortController().signal,
+    requestCaptureImpl: async () => [{ path: "/admin", ok: false, reason: "login_wall" }],
+  });
+  assert.ok(!loginWall.ok && /sign-in/i.test(loginWall.error));
+
+  // 4. Opt-in Screen -> editable Design conversion requests image+design, avoids overlaps, and handles dense/non-convertible pages gracefully.
+  const secondScreen = {
+    ...added.placement.item,
+    id: "ref-capture-2-next",
+    x: added.placement.item.x + 1440 + 160,
+    title: "/depth",
+    sourceUrl: "https://litt.md/depth",
+  };
+  let convertMode: string | undefined;
+  const converted = await convertScreenToEditableOnDemand({
+    screen: added.placement.item,
+    existingItems: [moodInsp, added.placement.item, secondScreen],
+    signal: new AbortController().signal,
+    requestCaptureImpl: async (_base, paths, _sig, opts) => {
+      convertMode = opts?.mode;
+      return [{
+        path: paths[0]!,
+        ok: true,
+        jpegBase64: "AAAA",
+        width: 1440,
+        height: 900,
+        losses: 0,
+        tree: { id: "root", type: "frame", name: "Components", style: { width: 1440, height: 900 }, children: [] },
+      }];
+    },
+  });
+  assert.equal(convertMode, "image+design", "opt-in conversion explicitly uses image+design");
+  assert.ok(converted.ok, "editable conversion returns a valid DesignNode artboard");
+  assert.ok(
+    converted.artboard.x >= secondScreen.x + secondScreen.width,
+    "when another screen sits immediately to the right, converted artboard shifts cleanly past existing items without overlap",
+  );
+  assert.equal(
+    findConvertedArtboardForScreen([moodInsp, added.placement.item, secondScreen, converted.artboard], added.placement.item)?.id,
+    converted.artboard.id,
+  );
+
+  // Dense page that succeeds as a screenshot without a layer tree reports a calm, helpful message.
+  const denseFail = await convertScreenToEditableOnDemand({
+    screen: added.placement.item,
+    existingItems: [moodInsp, added.placement.item],
+    signal: new AbortController().signal,
+    requestCaptureImpl: async (_base, paths) => [{
+      path: paths[0]!,
+      ok: true,
+      jpegBase64: "AAAA",
+      width: 1440,
+      height: 900,
+    }],
+  });
+  assert.ok(!denseFail.ok && /editable layers/i.test(denseFail.error));
+
+  // 5. Late results after source removal, replacement, or project switch are discarded silently.
+  let liveCanvasState: UnifiedCanvasState = { ...createEmptyCanvas(), items: [moodInsp, added.placement.item] };
+  const removedMidFlight = await convertScreenToEditableOnDemand({
+    screen: added.placement.item,
+    existingItems: liveCanvasState.items,
+    getLatestState: () => liveCanvasState,
+    signal: new AbortController().signal,
+    requestCaptureImpl: async (_base, paths) => {
+      // Simulate the user deleting the source screen while conversion is in flight.
+      liveCanvasState = { ...liveCanvasState, items: [moodInsp] };
+      return [{
+        path: paths[0]!,
+        ok: true,
+        jpegBase64: "AAAA",
+        width: 1440,
+        height: 900,
+        losses: 0,
+        tree: { id: "root", type: "frame", name: "Components", style: { width: 1440, height: 900 }, children: [] },
+      }];
+    },
+  });
+  assert.ok(!removedMidFlight.ok && removedMidFlight.stale === true, "late conversion after source removal is discarded as stale");
+
+  let activeProject = "proj-a";
+  const switchedMidFlight = await capturePageOnDemand({
+    baseUrl: "https://litt.md",
+    path: "/depth",
+    convex: null,
+    convexProjectId: null,
+    existingItems: [moodInsp],
+    getLatestState: () => ({ ...createEmptyCanvas(), items: [moodInsp] }),
+    isStillCurrent: () => activeProject === "proj-a",
+    signal: new AbortController().signal,
+    requestCaptureImpl: async (_base, paths) => {
+      activeProject = "proj-b";
+      return [{ path: paths[0]!, ok: true, jpegBase64: "AAAA", width: 1440, height: 900 }];
+    },
+  });
+  assert.ok(!switchedMidFlight.ok && switchedMidFlight.stale === true, "late capture after project change is discarded as stale");
+
+  // 6. Full serialized canvas size guard includes variables/metadata, not just the items array.
+  const bulkyVariables = {
+    ...fixtureAnalysis.variableStore,
+    variables: Array.from({ length: 1200 }, (_, i) => ({
+      id: `v-${i}`,
+      name: `Token ${i}`,
+      cssVar: `--token-${i}`,
+      type: "color" as const,
+      scope: "color" as const,
+      values: { light: "#112233", dark: "#ddeeff", extra: "x".repeat(650) },
+    })),
+  };
+  const nearLimitCanvas: UnifiedCanvasState = { ...createEmptyCanvas(), items: [moodInsp], variables: bulkyVariables };
+  assert.equal(
+    fitsFullCanvasBudget(nearLimitCanvas, [moodInsp, added.placement.item]),
+    false,
+    "full-state size guard catches canvases near MAX_MERGED_CANVAS_BYTES when variables carry most bytes",
+  );
+  const overBudgetAdd = await capturePageOnDemand({
+    baseUrl: "https://litt.md",
+    path: "/depth",
+    convex: null,
+    convexProjectId: null,
+    existingItems: nearLimitCanvas.items,
+    getLatestState: () => nearLimitCanvas,
+    signal: new AbortController().signal,
+    requestCaptureImpl: async (_base, paths) => [{ path: paths[0]!, ok: true, jpegBase64: "AAAA", width: 1440, height: 900 }],
+    uploadCapturesImpl: async (pages, base) =>
+      buildCaptureReferences(
+        pages.filter((p): p is Extract<CapturedPage, { ok: true }> => p.ok).map((p) => ({
+          path: p.path,
+          imageUrl: `https://cdn${p.path}.jpg`,
+          contentHash: "bigbudget123",
+          width: 1440,
+          height: 900,
+        })),
+        base,
+      ),
+  });
+  assert.ok(!overBudgetAdd.ok && /size limit/i.test(overBudgetAdd.error), "Add rejects when full canvas exceeds size limit");
+
+  // 7. On-demand alias redirect (/old -> /pricing under /app) updates existing /pricing once without duplicating.
+  const appPricing = buildCaptureReferences(
+    [{ path: "/pricing", imageUrl: "https://cdn/pricing.jpg", contentHash: "oldpricing123", width: 1440, height: 900 }],
+    "https://site.invalid/app",
+  )[0]!;
+  const aliasCapture = await capturePageOnDemand({
+    baseUrl: "https://site.invalid/app",
+    path: "/old",
+    convex: null,
+    convexProjectId: null,
+    existingItems: [appPricing],
+    signal: new AbortController().signal,
+    requestCaptureImpl: async () => [{
+      path: "/pricing",
+      requestedPath: "/old",
+      ok: true,
+      jpegBase64: "AAAA",
+      width: 1440,
+      height: 900,
+    }],
+    uploadCapturesImpl: async (pages, base) =>
+      buildCaptureReferences(
+        pages.filter((p): p is Extract<CapturedPage, { ok: true }> => p.ok).map((p) => ({
+          path: p.path,
+          imageUrl: `https://cdn${p.path}-new.jpg`,
+          contentHash: "newpricing456",
+          width: 1440,
+          height: 900,
+        })),
+        base,
+      ),
+  });
+  assert.ok(aliasCapture.ok && aliasCapture.canonicalPath === "/pricing");
+  assert.equal(aliasCapture.placement.action, "update", "canonicalized alias updates existing /pricing instead of duplicating");
+  if (aliasCapture.placement.action === "update") {
+    assert.equal(aliasCapture.placement.itemId, appPricing.id);
+  }
+
+  // 8. "Use in prompt" preserves existing non-empty drafts at caret or appended, including two components.
+  const firstInsert = insertIntoPromptDraft("", "Use SaveButton (@/components/button)", null);
+  assert.equal(firstInsert.value, "Use SaveButton (@/components/button) ");
+  const draft = "Make the card 12px smaller but keep typography unchanged.";
+  const appended = insertIntoPromptDraft(draft, "Use Card (@/components/card)", null);
+  assert.ok(appended.value.includes(draft) && appended.value.includes("Use Card (@/components/card)"), "unfocused insert appends without discarding draft");
+  const atCaret = insertIntoPromptDraft("Refine button press feel", "Use Button (@/ui/button)", { start: 6, end: 6 });
+  assert.equal(atCaret.value, "Refine Use Button (@/ui/button) button press feel");
+  assert.equal(atCaret.cursor, "Refine Use Button (@/ui/button)".length);
+
+  // 9. Left panel Pages & Components browser, /api-docs preservation, and Create editable copy CTA wiring.
+  const leftPanelSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/EditorLeftPanel.tsx"), "utf8");
+  assert.match(leftPanelSrc, /RepoPages/, "EditorLeftPanel renders RepoPages");
+  assert.match(leftPanelSrc, /RepoComponents/, "EditorLeftPanel renders RepoComponents");
+  assert.match(leftPanelSrc, /hasPagesTab = routes\.length > 0 \|\| Boolean\(siteBaseUrl\)/, "Pages tab remains available for zero-route sites with a preview URL");
+  const repoPagesSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/RepoPages.tsx"), "utf8");
+  assert.match(repoPagesSrc, /displayPath === "\/api" \|\| displayPath\.startsWith\("\/api\/"\)/, "exact /api filter preserves routes like /api-docs");
+  const canvasRefSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/CanvasReference.tsx"), "utf8");
+  assert.match(canvasRefSrc, /Create editable copy/, "CanvasReference exposes Create editable copy action");
+
+  console.log("step 3 screenshot-first defaults, opt-in conversion and Pages & Components browser: passed");
+}
+
 proveDeployedSite()
   .then(proveCapturePages)
   .then(proveSetupProgress)
@@ -4422,6 +4774,7 @@ proveDeployedSite()
   .then(proveResyncEdgeCasePolish)
   .then(proveCaptureReferencePriorityAndResync)
   .then(proveStep2NavigationDiscoveryAndResyncLayout)
+  .then(proveStep3ScreenshotFirstAndPagesBrowser)
   .then(
   () => console.log("onboarding proof: all checks passed"),
   (error) => {

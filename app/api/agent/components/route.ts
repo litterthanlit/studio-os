@@ -26,10 +26,17 @@ import {
   generateScopedPatch,
 } from "@/lib/components/live-component-controls";
 import { generateAiSuggestedControls } from "@/lib/components/live-component-ai-controls";
-import { needsHostedWorkspace, prepareComponent } from "@/lib/components/sandbox/prepare";
+import {
+  getComponentPreparationStatus,
+  needsHostedWorkspace,
+  prepareComponent,
+} from "@/lib/components/sandbox/prepare";
 import { previewMetadata, contextValues } from "@/lib/components/sandbox/document";
 import type { BuiltComponent } from "@/lib/components/sandbox/build";
-import { resolveAuthorizedComponentWorkspace } from "@/lib/components/live-component-workspace";
+import {
+  isTrustedLocalWorkspaceAllowed,
+  resolveAuthorizedComponentWorkspace,
+} from "@/lib/components/live-component-workspace";
 import { extractIntendedEditableChanges } from "@/lib/components/verification-contract";
 import { buildPreApprovalVerificationDescriptor } from "@/lib/components/verification-descriptor";
 import type {
@@ -156,6 +163,84 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (action === "preparation_status") {
+      const snapshot = await agentLoadRepoSnapshot(
+        convexAuth,
+        requestedProjectId as Id<"projects">,
+      ).catch(() => null);
+      if (needsHostedWorkspace()) {
+        return getComponentPreparationStatus({
+          snapshot,
+          projectId: requestedProjectId as Id<"projects">,
+          actingUserId: auth.actingUserId,
+          body,
+        });
+      }
+      const linked = snapshot?.linkedRepo;
+      const modPath = typeof body.modulePath === "string" ? body.modulePath.trim() : "";
+      const expName = typeof body.exportName === "string" ? body.exportName.trim() : "";
+      if (!modPath || !expName) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "COMPONENT_PREPARATION_BLOCKED",
+            reason: "INVALID_COMPONENT",
+            error: "A concrete component target (modulePath and exportName) is required.",
+            retryable: false,
+          },
+          { status: 422 },
+        );
+      }
+      if (linked?.source === "github") {
+        const reqRoot =
+          typeof body.packageRoot === "string"
+            ? body.packageRoot.trim().replace(/^\/+|\/+$/g, "")
+            : undefined;
+        const normReqRoot = reqRoot === "." ? "" : reqRoot;
+        const linkedRoot = linked.rootPath ?? "";
+        const expectedInstall = linked.installationId ?? null;
+        if (
+          (body.repoKey !== undefined && body.repoKey !== linked.fullName) ||
+          (body.baseSha !== undefined &&
+            body.baseSha !== "HEAD" &&
+            linked.lastSyncedRef &&
+            body.baseSha !== linked.lastSyncedRef) ||
+          (body.rootPath !== undefined && body.rootPath !== linkedRoot) ||
+          (body.installationId !== undefined && body.installationId !== expectedInstall) ||
+          (normReqRoot !== undefined && linkedRoot && normReqRoot !== linkedRoot)
+        ) {
+          return NextResponse.json(
+            {
+              ok: false,
+              code: "COMPONENT_PREPARATION_BLOCKED",
+              reason: "PREPARATION_LINK_CHANGED",
+              error: "The linked repository changed. Reopen the component from the current revision.",
+              retryable: false,
+            },
+            { status: 409 },
+          );
+        }
+      }
+      // Read-only local status check: never starts builds, git fetches, or npm installs.
+      return NextResponse.json(
+        {
+          ok: true,
+          status: isTrustedLocalWorkspaceAllowed() ? "idle" : "blocked",
+          ...(linked?.fullName ? { repoKey: linked.fullName } : {}),
+          ...(linked?.lastSyncedRef ? { baseSha: linked.lastSyncedRef } : {}),
+          ...(linked ? { rootPath: linked.rootPath ?? "", installationId: linked.installationId ?? null } : {}),
+          ...(!isTrustedLocalWorkspaceAllowed()
+            ? {
+                code: "COMPONENT_PREPARATION_BLOCKED",
+                reason: "TRUSTED_WORKSPACE_UNAVAILABLE",
+                retryable: false,
+              }
+            : {}),
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     if (action === "open") {
       const decisionId =
         typeof body.decisionId === "string" && body.decisionId.trim()
@@ -175,6 +260,36 @@ export async function POST(req: NextRequest) {
         requestedProjectId as Id<"projects">,
       ).catch(() => null);
       const linkedRepo = snapshot?.linkedRepo;
+
+      const hosted = needsHostedWorkspace();
+      if (!hosted && !resuming && linkedRepo?.source === "github") {
+        const reqRepo = typeof body.repoKey === "string" ? body.repoKey.trim() : undefined;
+        const reqSha =
+          typeof body.baseSha === "string" && body.baseSha.trim() && body.baseSha.trim() !== "HEAD"
+            ? body.baseSha.trim()
+            : undefined;
+        const linkedRoot = linkedRepo.rootPath ?? "";
+        const expectedInstall = linkedRepo.installationId ?? null;
+        if (
+          (reqRepo !== undefined && reqRepo !== linkedRepo.fullName) ||
+          (reqSha !== undefined &&
+            linkedRepo.lastSyncedRef &&
+            reqSha !== linkedRepo.lastSyncedRef) ||
+          (body.rootPath !== undefined && body.rootPath !== linkedRoot) ||
+          (body.installationId !== undefined && body.installationId !== expectedInstall)
+        ) {
+          return NextResponse.json(
+            {
+              ok: false,
+              code: "COMPONENT_PREPARATION_BLOCKED",
+              reason: "PREPARATION_LINK_CHANGED",
+              error: "The linked repository changed. Reopen the component from the current revision.",
+              retryable: false,
+            },
+            { status: 409 },
+          );
+        }
+      }
 
       let resolvedRepoKey =
         typeof body.repoKey === "string" && body.repoKey.trim()
@@ -203,7 +318,6 @@ export async function POST(req: NextRequest) {
         typeof body.adapterStatus === "string" ? body.adapterStatus : "source_confirmed";
       let workspaceFiles: RepoFileEntry[] | undefined;
 
-      const hosted = needsHostedWorkspace();
       let prepared: BuiltComponent | undefined;
       // Only prepared, owner-scoped source can supply inventory in hosted mode.
       if (hosted || resuming) verifiedInventory = undefined;
@@ -502,6 +616,19 @@ export async function POST(req: NextRequest) {
       } else {
         fullCandidateValues = (decision.workingValues ?? {}) as Record<string, BindingScalarValue>;
         frozenScope = decision.workingScope as EditScopeKind;
+        if (
+          decision.workingCallSiteMatcher &&
+          callSiteMatcher &&
+          callSiteMatcher !== decision.workingCallSiteMatcher
+        ) {
+          return NextResponse.json(
+            {
+              error:
+                "TARGET_INSTANCE_UNSAVED: Selected target instance differs from the saved revision. Save the target instance before preparing approval.",
+            },
+            { status: 409 },
+          );
+        }
         resolvedCallSiteMatcher = callSiteMatcher || decision.workingCallSiteMatcher;
       }
 
@@ -514,65 +641,74 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `${extracted.code}: ${extracted.error}` }, { status: 409 });
       }
 
-      const ws = await resolveAuthorizedComponentWorkspace({
-        repoKey: decision.repoKey,
-        baseSha: decision.baseSha,
-        packageRoot: decision.packageRoot,
-        modulePath: decision.modulePath,
-        exportName: decision.exportName,
-      });
-
       let status: "ready" | "blocked" = "blocked";
       let blockers: Array<{ code: string; message: string }> = [];
       let descriptor: unknown = undefined;
 
-      if (!ws.sourceGitRepoDir) {
+      if (needsHostedWorkspace() || !isTrustedLocalWorkspaceAllowed()) {
         blockers = [
           {
-            code: "SERVER_CHECKOUT_UNAVAILABLE",
-            message: `No server-side immutable git checkout is available for ${decision.repoKey}@${decision.baseSha}. Independent verification remains blocked.`,
+            code: "TRUSTED_WORKSPACE_UNAVAILABLE",
+            message: `Independent approval verification requires a trusted isolated verification workspace for ${decision.repoKey}@${decision.baseSha}. Hosted preview bundles cannot verify approvals and local checkouts are disabled in hosted deployments.`,
           },
         ];
       } else {
-        const patch = generateScopedPatch({
-          inventory,
-          values: extracted.changes,
-          scope: frozenScope,
-          files: ws.files,
-          ...(resolvedCallSiteMatcher ? { callSiteMatcher: resolvedCallSiteMatcher } : {}),
+        const ws = await resolveAuthorizedComponentWorkspace({
+          repoKey: decision.repoKey,
+          baseSha: decision.baseSha,
+          packageRoot: decision.packageRoot,
+          modulePath: decision.modulePath,
+          exportName: decision.exportName,
         });
-        if (!patch.ok) {
+
+        if (!ws.sourceGitRepoDir) {
           blockers = [
             {
-              code: "PREVIEW_PATCH_GENERATION_FAILED",
-              message: `Could not derive intended preview patch for pre-approval baseline capture: ${patch.error}`,
+              code: "SERVER_CHECKOUT_UNAVAILABLE",
+              message: `No server-side immutable git checkout is available for ${decision.repoKey}@${decision.baseSha}. Independent verification remains blocked.`,
             },
           ];
         } else {
-          const baselinesDir =
-            process.env.STUDIO_OS_BASELINES_DIR?.trim() ||
-            path.join(os.tmpdir(), "studio-os-approved-baselines");
-          const built = await buildPreApprovalVerificationDescriptor({
+          const patch = generateScopedPatch({
             inventory,
             values: extracted.changes,
-            callSiteMatcher: resolvedCallSiteMatcher,
-            repoKey: decision.repoKey,
-            baseSha: decision.baseSha,
-            packageRoot: decision.packageRoot,
-            modulePath: decision.modulePath,
-            exportName: decision.exportName,
             scope: frozenScope,
-            targetFiles: rawTargetFiles,
-            baseRepoPath: ws.sourceGitRepoDir,
-            nodeModulesDir: ws.nodeModulesDirs[0],
-            intendedPreviewDiff: patch.unifiedDiff,
-            baselinesDir,
+            files: ws.files,
+            ...(resolvedCallSiteMatcher ? { callSiteMatcher: resolvedCallSiteMatcher } : {}),
           });
-          if (built.ok) {
-            status = "ready";
-            descriptor = built.descriptor;
+          if (!patch.ok) {
+            blockers = [
+              {
+                code: "PREVIEW_PATCH_GENERATION_FAILED",
+                message: `Could not derive intended preview patch for pre-approval baseline capture: ${patch.error}`,
+              },
+            ];
           } else {
-            blockers = built.blockers;
+            const baselinesDir =
+              process.env.STUDIO_OS_BASELINES_DIR?.trim() ||
+              path.join(os.tmpdir(), "studio-os-approved-baselines");
+            const built = await buildPreApprovalVerificationDescriptor({
+              inventory,
+              values: extracted.changes,
+              callSiteMatcher: resolvedCallSiteMatcher,
+              repoKey: decision.repoKey,
+              baseSha: decision.baseSha,
+              packageRoot: decision.packageRoot,
+              modulePath: decision.modulePath,
+              exportName: decision.exportName,
+              scope: frozenScope,
+              targetFiles: rawTargetFiles,
+              baseRepoPath: ws.sourceGitRepoDir,
+              nodeModulesDir: ws.nodeModulesDirs[0],
+              intendedPreviewDiff: patch.unifiedDiff,
+              baselinesDir,
+            });
+            if (built.ok) {
+              status = "ready";
+              descriptor = built.descriptor;
+            } else {
+              blockers = built.blockers;
+            }
           }
         }
       }
@@ -605,7 +741,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Unsupported action. Use 'open', 'save_experiment', 'prepare_approval', 'suggest_controls', 'recent', or 'get'.",
+          "Unsupported action. Use 'open', 'preparation_status', 'save_experiment', 'prepare_approval', 'suggest_controls', 'recent', or 'get'.",
       },
       { status: 400 },
     );

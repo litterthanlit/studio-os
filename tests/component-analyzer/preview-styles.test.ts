@@ -103,3 +103,44 @@ test("direct preview scopes identically named CSS Module classes and leaves glob
   );
   assert.deepEqual(colors, ["rgb(70, 80, 90)", "rgb(3, 4, 5)", "rgba(0, 0, 0, 0)"]);
 });
+
+test("CSS Modules compile Tailwind @apply into scoped styles in direct and reusable previews", async () => {
+  for (const reusableTemplate of [false, true]) {
+    const built = await buildLiveComponentPreviewDocument({
+      ...target,
+      reusableTemplate,
+      files: [
+        { path: "src/notice.module.css", content: '@reference "tailwindcss"; .badge { @apply flex bg-red-500; }' },
+        {
+          path: target.modulePath,
+          content: 'import styles from "./notice.module.css"; export function Notice() { return <span className={styles.badge} /> }',
+        },
+      ],
+    });
+    assert.ok(built.ok, built.ok ? "" : built.error);
+    const html = reusableTemplate ? renderPreparedDocument(built, {}) : built.html;
+    assert.ok(html);
+    const css = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((match) => match[1]).join("\n");
+    const scoped = css.match(/\.[\w-]+_badge\s*\{([^}]+)\}/)?.[1] ?? "";
+    assert.match(scoped, /display:\s*flex/);
+    assert.match(scoped, /background-color:\s*var\(--color-red-500\)/);
+    assert.match(css, /--color-red-500\s*:/);
+    assert.doesNotMatch(css, /@apply\b|\.badge\s*\{/);
+  }
+});
+
+test("Tailwind @apply in a module does not enable external stylesheet references", async () => {
+  const built = await buildLiveComponentPreviewDocument({
+    ...target,
+    reusableTemplate: true,
+    files: [
+      { path: "src/notice.module.css", content: '@reference "./other.css"; .badge { @apply flex; }' },
+      {
+        path: target.modulePath,
+        content: 'import styles from "./notice.module.css"; export function Notice() { return <span className={styles.badge} /> }',
+      },
+    ],
+  });
+  assert.equal(built.ok, false);
+  if (!built.ok) assert.match(built.error, /Unsupported stylesheet directive in CSS Module/);
+});

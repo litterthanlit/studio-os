@@ -860,6 +860,22 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
       }
     }
 
+    // esbuild has already scoped module selectors. Only send modules using
+    // @apply through the existing Tailwind pass, which also emits theme vars.
+    const moduleCss = jsBuild.outputFiles.find((file) => file.path.endsWith(".css"))?.text;
+    let tailwindModuleCss = "";
+    if (moduleCss?.includes("@apply")) {
+      const modules = postcss.parse(moduleCss);
+      modules.walkAtRules((rule) => {
+        if (rule.name === "reference" && /^(?:"tailwindcss"|'tailwindcss')$/.test(rule.params)) {
+          rule.remove(); // The preview already supplies this reference.
+        } else if (/^(import|reference|source|plugin|config|theme|tailwind|utility|custom-variant)$/i.test(rule.name)) {
+          throw new Error("Unsupported stylesheet directive in CSS Module.");
+        }
+      });
+      tailwindModuleCss = modules.toString();
+    }
+
     const entryCss = [
       `@import "${path.join(repoRoot, "node_modules/tailwindcss/index.css")}";`,
       ...tailwindSources,
@@ -868,6 +884,7 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
       ...(initialCssVarRules ? [`:root {\n${initialCssVarRules}\n}`] : []),
       `html[data-studio-reduced-motion="true"] * { transition-duration: 0ms !important; animation-duration: 0ms !important; }`,
       `html[data-studio-reduced-motion="true"], [data-studio-live-mount][data-studio-reduced-motion="true"] { --press-scale: 1 !important; --press-depth: 0px !important; }`,
+      ...(tailwindModuleCss ? [tailwindModuleCss] : []),
     ].join("\n");
 
     const cssEntryPath = path.join(workDir, "__studio_preview.css");
@@ -878,7 +895,6 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
     });
 
     const jsBundle = jsBuild.outputFiles.find((file) => file.path.endsWith(".js"))!.text;
-    const moduleCss = jsBuild.outputFiles.find((file) => file.path.endsWith(".css"))?.text;
     const html = `<!doctype html>
 <html lang="en" >
   <head>
@@ -886,7 +902,7 @@ createRoot(document.getElementById("root")!).render(<PreviewHost />);
     ${req.reusableTemplate ? '<script type="application/json" id="studio-preview-state">{}</script>' : ""}
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <style>${cssResult.css}</style>
-    ${moduleCss ? `<style>${moduleCss}</style>` : ""}
+    ${moduleCss && !tailwindModuleCss ? `<style>${moduleCss}</style>` : ""}
   </head>
   <body style="margin:0;background:transparent;">
     <div id="root"></div>

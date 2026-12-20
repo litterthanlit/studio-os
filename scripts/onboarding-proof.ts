@@ -974,6 +974,7 @@ async function proveFolderAnalysis() {
   const files = [
     { path: "apps/site/package.json", content: '{"dependencies":{"next":"^15.1.0"}}' },
     { path: "apps/site/app/pricing/page.tsx", content: "export default function Pricing() { return <main />; }" },
+    { path: "apps/site/components/Badge.tsx", content: "export function Badge() { return <span>New</span>; }" },
   ];
   const folder = {
     kind: "folder" as const,
@@ -993,6 +994,7 @@ async function proveFolderAnalysis() {
     assert.equal(local.analysis?.linkedRepo.source, "folder-upload");
     assert.equal(local.analysis.linkedRepo.rootPath, folder.rootPath);
     assert.ok(local.analysis.routes.some((route) => route.path === "/pricing"));
+    assert.match(local.analysis.suggestedBrief, /1 route and 1 component indexed\./);
     controller.abort();
     await assert.rejects(analyzeTarget(folder, undefined, controller.signal, false), { name: "AbortError" });
     assert.equal(requests.length, 0, "local folder analysis never sends the files to the server");

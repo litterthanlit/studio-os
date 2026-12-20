@@ -17,8 +17,7 @@ import {
   describeProjectAge,
   type StudioProjectListItem,
 } from "@/lib/studio-projects";
-import { isConvexConfigured } from "@/lib/convex/is-configured";
-import { canImportFromGitHub } from "@/lib/repo/repo-picker";
+import { isConvexConfigured, isLocalOnlyDeployment } from "@/lib/convex/is-configured";
 import {
   PROJECT_REFERENCES_UPDATED_EVENT,
   PROJECT_STATE_UPDATED_EVENT,
@@ -376,7 +375,7 @@ export function HomeClient() {
   const { openModal, setSyncError } = useNewProjectModal();
   const { projects, signedIn, loading } = useStudioProjects();
   const convexReady = isConvexConfigured();
-  const githubAvailable = canImportFromGitHub();
+  const githubAvailable = !isLocalOnlyDeployment();
   const deleteProjectMutation = useMutation(api.projects.deleteProject);
   const ensurePreviewMutation = useMutation(api.projects.ensureProjectPreview);
 

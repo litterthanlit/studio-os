@@ -12,3 +12,8 @@ export function getPublicConvexUrl(): string | null {
 export function isConvexConfigured(): boolean {
   return getPublicConvexUrl() !== null;
 }
+
+/** GitHub and Claude require a Studio session in production. Dev servers allow local requests. */
+export function isLocalOnlyDeployment(): boolean {
+  return process.env.NODE_ENV === "production" && !isConvexConfigured();
+}

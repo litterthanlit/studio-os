@@ -4,12 +4,12 @@ import * as React from "react";
 import { useQuery } from "convex/react";
 import { ChevronDown, Loader2, Search } from "lucide-react";
 import { api } from "@/convex/_generated/api";
-import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { isConvexConfigured, isLocalOnlyDeployment } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
 import { relativeProjectTime } from "@/lib/studio-projects";
-import { canImportFromGitHub, findInstalledRepo, parseRepoQuery, rankReposForPicker, type PickerRepo } from "@/lib/repo/repo-picker";
+import { findInstalledRepo, parseRepoQuery, rankReposForPicker, type PickerRepo } from "@/lib/repo/repo-picker";
 import { normalizeRepoKey } from "@/lib/repo/repo-types";
 
 export type InstalledRepo = GithubRepoSummary & { installationId: number; accountLogin: string };
@@ -74,7 +74,7 @@ type RepoPickerProps = {
 };
 
 export function RepoPicker(props: RepoPickerProps) {
-  if (canImportFromGitHub()) return <GitHubRepoPicker {...props} />;
+  if (!isLocalOnlyDeployment()) return <GitHubRepoPicker {...props} />;
   return (
     <div className="flex flex-col gap-2">
       <button type="button" className="shell-button-primary h-11 text-[14px]" onClick={props.onUploadFolder}>

@@ -2286,7 +2286,8 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
   const twLabel = tailwindVersion === "none" ? "" : ` with Tailwind ${tailwindVersion}`;
   const uiLabel = uiLibraries.length > 0 ? ` (${uiLibraries.slice(0, 3).join(", ")})` : "";
   const suggestedBrief = stripSecretsFromText(
-    `${frameworkLabel[framework]}${twLabel}${uiLabel}. ${fonts.length > 0 ? `Typography: ${fonts.map((f) => f.family).slice(0, 2).join(", ")}. ` : ""}${routes.length} routes and ${components.length} components indexed.`,
+    `${frameworkLabel[framework]}${twLabel}${uiLabel}. ${fonts.length > 0 ? `Typography: ${fonts.map((f) => f.family).slice(0, 2).join(", ")}. ` : ""}` +
+      `${routes.length} ${routes.length === 1 ? "route" : "routes"} and ${components.length} ${components.length === 1 ? "component" : "components"} indexed.`,
   );
 
   const ctaShape: TasteProfile["ctaTone"]["shape"] =

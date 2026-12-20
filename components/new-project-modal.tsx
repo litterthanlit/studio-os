@@ -8,7 +8,7 @@ import { useConvex, useMutation, useQuery } from "convex/react";
 import { FolderUp, Loader2, Lock } from "lucide-react";
 import { CloseIcon as X } from "@/components/ui/icon";
 import { api } from "@/convex/_generated/api";
-import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { isConvexConfigured, isLocalOnlyDeployment } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
 import { LogoMark } from "@/components/navigation/logo-mark";
@@ -31,7 +31,7 @@ import { getProjects, LOCAL_PROJECT_SAVE_ERROR, saveProject, trySaveLocalProject
 import { normalizeRepoKey, normalizeRootPath } from "@/lib/repo/repo-types";
 import { REPO_MAX_FILES, REPO_MAX_FILE_BYTES } from "@/lib/repo/repo-file-filter";
 import { readFolderSelection } from "@/lib/repo/read-folder-selection";
-import { canImportFromGitHub, SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
+import { SIGN_IN_MESSAGE } from "@/lib/repo/repo-picker";
 
 export const ACCENT_COLORS = ["#4B57DB", "#0F172A", "#0D9488", "#D97706", "#DC2626", "#7C3AED", "#2563EB", "#64748B"] as const;
 
@@ -130,7 +130,7 @@ function BackLink({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       className={cn("flex min-h-11 items-center self-start rounded-panel px-1 text-[13px] text-shell-secondary hover:text-shell-text", FOCUS)}
     >
-      ← {canImportFromGitHub() ? "Back to repos" : "Back to project options"}
+      ← {isLocalOnlyDeployment() ? "Back to project options" : "Back to repos"}
     </button>
   );
 }
@@ -445,7 +445,7 @@ function NewProjectModalInner({
                   Start a project
                 </h2>
                 <p className="text-[14px] text-shell-secondary">
-                  {canImportFromGitHub() ? "Pick a repo and we’ll read its design for you." : "Import a folder or start blank. Your project stays in this browser."}
+                  {isLocalOnlyDeployment() ? "Import a folder or start blank. Your project stays in this browser." : "Pick a repo and we’ll read its design for you."}
                 </p>
               </div>
               <RepoPicker
@@ -627,7 +627,7 @@ function NewProjectModalInner({
             </div>
           ) : null}
         </div>
-        {view === "pick" && canImportFromGitHub() ? (
+        {view === "pick" && !isLocalOnlyDeployment() ? (
           <p className="text-center text-[13px] text-shell-secondary">Read-only access. Studio OS never writes to your repo.</p>
         ) : null}
       </div>

@@ -22,6 +22,7 @@ import {
   getMoodboardBounds,
 } from "@/lib/canvas/unified-canvas-state";
 import { convertScreenToEditableOnDemand, insertIntoPromptDraft } from "@/lib/repo/on-demand-capture";
+import { isLocalOnlyDeployment } from "@/lib/convex/is-configured";
 import type { AgentDirection, CanvasItem, ReferenceItem, ArtboardItem, FrameItem, NoteItem, TextItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import {
   SKETCH_INK_SWATCHES,
@@ -402,7 +403,10 @@ export function UnifiedCanvasView({
   const overlayPanels = compactBreakpoints && compactContainerWidth !== null
     ? compactContainerWidth < EMBED_COMPACT_RIGHT_THRESHOLD
     : layout === "overlay";
-  const [overlayPanel, setOverlayPanel] = React.useState<"layers" | "inspector" | null>(null);
+  const localOnly = isLocalOnlyDeployment();
+  const claudeAvailable = !embedConfig && !localOnly;
+  const welcomeSources = initialOpenClaude && !embedConfig && localOnly;
+  const [overlayPanel, setOverlayPanel] = React.useState<"layers" | "inspector" | null>(welcomeSources ? "layers" : null);
   const layersAutoOpen = compactBreakpoints
     ? compactContainerWidth === null
       ? layersWideByDefault
@@ -414,8 +418,8 @@ export function UnifiedCanvasView({
       : compactContainerWidth >= EMBED_COMPACT_RIGHT_THRESHOLD
     : true;
 
-  const [layersUserChoice, setLayersUserChoice] = React.useState<boolean | null>(null);
-  const [leftPanelTab, setLeftPanelTab] = React.useState<EditorLeftTabId>("layers");
+  const [layersUserChoice, setLayersUserChoice] = React.useState<boolean | null>(welcomeSources ? true : null);
+  const [leftPanelTab, setLeftPanelTab] = React.useState<EditorLeftTabId>(welcomeSources ? "sources" : "layers");
   const [promptDrawerOpen, setPromptDrawerOpen] = React.useState(false);
   const [drawerView, setDrawerView] = React.useState<"direction" | "brainstorm">("direction");
   const [activeBrainstormDirectionId, setActiveBrainstormDirectionId] = React.useState<string | null>(null);
@@ -440,7 +444,7 @@ export function UnifiedCanvasView({
 
   const [inspectorUserChoice, setInspectorUserChoice] = React.useState<boolean | null>(null);
   const [claudeOpen, setClaudeOpen] = React.useState<boolean>(() =>
-    Boolean(initialOpenClaude && !embedConfig),
+    Boolean(initialOpenClaude && claudeAvailable),
   );
   React.useEffect(() => {
     if (!initialOpenClaude || embedConfig || typeof window === "undefined") return;
@@ -2543,7 +2547,9 @@ export function UnifiedCanvasView({
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
               {state.variables?.repoVariableIds ? (
-                "Studio needs a public deployment to capture pages. Re-sync a linked GitHub repo after deploying, or paste a screenshot of a local or signed-in page."
+                localOnly
+                  ? "Paste or drop a public screenshot, or browse your imported files in Sources."
+                  : "Paste or drop a public screenshot, or re-sync a linked GitHub repo after deploying. Use Brainstorm approvals for private captures."
               ) : (
                 <>Paste or drop images to anchor taste, press <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1 font-mono text-[10px]">K</kbd> for Direction, or connect via MCP.</>
               )}
@@ -2945,15 +2951,15 @@ export function UnifiedCanvasView({
         onToggleLayers={handleToggleLayers}
         inspectorVisible={showInspector && !claudeOpen}
         onToggleInspector={handleToggleInspector}
-        claudeVisible={claudeOpen && !embedConfig}
-        onToggleClaude={embedConfig ? undefined : () => {
+        claudeVisible={claudeOpen && claudeAvailable}
+        onToggleClaude={!claudeAvailable ? undefined : () => {
           if (overlayPanels) {
             setOverlayPanel(null);
             setPromptDrawerOpen(false);
           }
           setClaudeOpen((v) => !v);
         }}
-        hideClaude={Boolean(embedConfig)}
+        hideClaude={!claudeAvailable}
         hasArtboards={hasArtboards}
         activeBreakpoint={state.activeBreakpoint ?? "desktop"}
         onBreakpointChange={(bp) => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: bp })}
@@ -3004,7 +3010,7 @@ export function UnifiedCanvasView({
       )}
 
       {/* Floating Right Island: Claude panel and Design Inspector share the right rail; Claude wins while open. */}
-      {claudeOpen && !embedConfig ? (
+      {claudeOpen && claudeAvailable ? (
         <ClaudePanel
           projectId={projectId}
           onClose={() => setClaudeOpen(false)}

@@ -2,12 +2,6 @@ import type { GithubRepoSummary } from "./github-app";
 import { parsePublicGithubRepo } from "./github-app";
 import { isBlockedSecretPath, sanitizeRelativeRepoPath } from "./repo-file-filter";
 import { normalizeRepoKey, normalizeRootPath } from "./repo-types";
-import { isConvexConfigured } from "../convex/is-configured";
-
-/** GitHub routes require a Studio session in production, even for public repos. */
-export function canImportFromGitHub(): boolean {
-  return isConvexConfigured() || process.env.NODE_ENV !== "production";
-}
 
 export type RepoQuery = { kind: "url"; fullName: string } | { kind: "search"; term: string };
 

@@ -1,6 +1,7 @@
 /**
  * Run against a local, unconfigured Studio server, with real app CSS and no
- * external requests. npx tsx scripts/canvas-responsive-smoke.ts [base URL]
+ * external requests. npx tsx scripts/canvas-responsive-smoke.ts [base URL] [--local-only]
+ * Pass --local-only for a production build with no configured sign-in.
  */
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -10,7 +11,9 @@ import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
 import { resolveChromiumExecutable } from "./lib/component-proof-browser";
 
 async function main() {
-  const baseURL = process.argv[2] ?? "http://localhost:3000";
+  const args = process.argv.slice(2);
+  const baseURL = args.find((arg) => !arg.startsWith("--")) ?? "http://localhost:3000";
+  const localOnly = args.includes("--local-only");
   const browser = await chromium.launch({ executablePath: resolveChromiumExecutable() });
   try {
     const page = await browser.newPage({ baseURL, viewport: { width: 375, height: 720 } });
@@ -76,13 +79,23 @@ async function main() {
       } }));
     }, { designTokens: design.designTokens, tasteProfile: { ...design.tasteProfile, summary: "Saved local palette" } });
     await page.goto("/canvas?project=responsive&welcome=1");
-    await button("Redesign /pricing").waitFor();
-    await button("Close Claude panel").click();
+    const layers = button(/^Toggle Layers/);
+    if (localOnly) {
+      await page.getByRole("tab", { name: "Sources", selected: true }).waitFor();
+      await page.getByText("3 routes", { exact: true }).waitFor();
+      await button("Components").waitFor();
+      assert.equal(await button("Claude").count(), 0);
+      assert.equal(await button("Redesign /pricing").count(), 0);
+      await layers.click();
+    } else {
+      await button("Redesign /pricing").waitFor();
+      await button("Close Claude panel").click();
+    }
+    await page.waitForURL((url) => !url.searchParams.has("welcome"));
     await page.setViewportSize({ width: 1366, height: 720 });
     await page.reload();
     await page.locator(".editor-inspector").getByText("Saved local palette", { exact: true }).waitFor();
     assert.deepEqual(errors, [], "saved colors and the repo welcome hydrate cleanly on a direct visit and reload");
-    const layers = button(/^Toggle Layers/);
     const inspector = button(/^Toggle Inspector/);
     await button(/^Re-sync /).waitFor();
     for (const width of [1366, 1024, 921, 920, 768, 640, 639, 540, 539, 375, 320]) {
@@ -129,10 +142,16 @@ async function main() {
     await page.locator(".editor-left-panel").waitFor({ state: "hidden" });
     assert.deepEqual(requests, ["image", "image"]);
     assert.equal(await capture.count(), 1);
-    await button("Claude").click();
-    await page.getByText(/I found 3 routes and captured 1 screen/).waitFor();
-    await button("Redesign /pricing").waitFor();
-    await button("Close Claude panel").click();
+    if (localOnly) {
+      await layers.click();
+      await button("Recapture /pricing").waitFor();
+      await layers.click();
+    } else {
+      await button("Claude").click();
+      await page.getByText(/I found 3 routes and captured 1 screen/).waitFor();
+      await button("Redesign /pricing").waitFor();
+      await button("Close Claude panel").click();
+    }
     await inspector.click();
     await page.locator(".editor-inspector").waitFor();
     await layers.click();

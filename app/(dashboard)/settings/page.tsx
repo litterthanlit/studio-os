@@ -14,7 +14,7 @@ import {
 } from "@/lib/editor-theme-preference";
 import { useUserDisplayProfile, writeStoredProfile } from "@/lib/profile-store";
 import { clearProjectCache } from "@/lib/project-store";
-import { canImportFromGitHub } from "@/lib/repo/repo-picker";
+import { isLocalOnlyDeployment } from "@/lib/convex/is-configured";
 import { useNewProjectModal } from "@/components/new-project-modal";
 import { AgentConnectionsSection } from "./AgentConnectionsSection";
 import { GitHubConnectionSection } from "./GitHubConnectionSection";
@@ -192,7 +192,7 @@ export default function SettingsPage() {
 
 function SettingsContent() {
   const { openModal } = useNewProjectModal();
-  const githubAvailable = canImportFromGitHub();
+  const githubAvailable = !isLocalOnlyDeployment();
   const { theme, setTheme } = useTheme();
   const profile = useUserDisplayProfile();
   const searchParams = useSearchParams();

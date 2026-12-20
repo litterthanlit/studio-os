@@ -183,7 +183,7 @@ export function RepoPages({
         </form>
       ) : (
         <p className="rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 py-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
-          Link a public deployment on GitHub to capture pages on demand.
+          Automatic capture needs a public deployment. You can paste a public screenshot on the canvas.
         </p>
       )}
 
@@ -195,7 +195,7 @@ export function RepoPages({
 
       <p className="px-1 text-[11px]" aria-live="polite">
         {orderedRoutes.length === 0
-          ? "No indexed routes — enter any live path above to capture."
+          ? (siteBaseUrl ? "No indexed routes. Enter a live path to capture." : "No indexed pages.")
           : `${search ? `${matches.length} of ` : ""}${orderedRoutes.length} ${orderedRoutes.length === 1 ? "route" : "routes"}${onCanvasCount > 0 ? ` · ${onCanvasCount} on canvas` : ""}`}
       </p>
 

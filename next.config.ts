@@ -2,12 +2,20 @@ import type { NextConfig } from "next";
 
 const distDir = process.env.NEXT_DIST_DIR?.trim();
 
+// Both routes can start a build, including in-process MCP dispatch.
+const sandboxTools = [
+  "./lib/components/live-component-{preview,workspace,adapter,types}.ts",
+  "./scripts/cold-preview/{workspace,hosted-worker,styles,locks}.mjs",
+  "./scripts/cold-preview/toolchain/package*.json",
+];
+
 const nextConfig: NextConfig = {
   distDir: distDir || ".next",
   // @react-pdf/renderer requires transpilation in Next.js App Router
   transpilePackages: ["@react-pdf/renderer"],
   // Native binaries/addons used by the Node-only isolated component preview route.
   serverExternalPackages: [
+    "@vercel/sandbox",
     "esbuild",
     "postcss",
     "@tailwindcss/postcss",
@@ -18,7 +26,10 @@ const nextConfig: NextConfig = {
   // Only the component route reads these recipes dynamically. Checkout files and
   // Chromium come from the runtime, outside the Studio OS source tree.
   outputFileTracingIncludes: {
+    "/api/mcp": sandboxTools,
+    "/api/agent/components/preview": sandboxTools,
     "/api/agent/components": [
+      ...sandboxTools,
       "./tests/live-component-verifier/fixtures/*/*.json",
       "./tests/live-component-verifier/fixtures/*/decisions/*.json",
     ],

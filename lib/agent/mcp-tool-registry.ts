@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { z } from "zod";
+import { preparationDelay, preparationPhase } from "@/lib/components/component-preparation-client";
 import {
   MAX_AGENT_DIRECTION_LABEL_CHARS,
   MAX_AGENT_DIRECTION_NOTE_CHARS,
@@ -192,6 +193,14 @@ async function callStudioApi<T>(
       : null;
     const extra: Record<string, unknown> = {};
     if (record) {
+      if (path === "/api/agent/components" && record.code === "COMPONENT_PREPARATION_BLOCKED") {
+        extra.code = record.code;
+        if (typeof record.reason === "string") extra.reason = record.reason;
+        extra.retryable = record.retryable === true;
+        if (extra.retryable) {
+          extra.nextAction = "Retry open_component once with the same arguments and retryPreparation set to true.";
+        }
+      }
       for (const key of ["details", "availableItems", "availableTopLevelNodes", "atomicAborted", "appliedBeforeAbort"]) {
         if (record[key] !== undefined) extra[key] = record[key];
       }
@@ -1855,7 +1864,7 @@ export function registerStudioOsMcpTools(
     "open_component",
     {
       description:
-        "Open or resume a durable live component decision across ChatGPT, Claude, Antigravity, or web Studio. Returns verified controls (Suggested, All properties, Source), affected consumers by scope, host compatibility matrix, and a secure resumeUrl fallback. Never approves or modifies repository code.",
+        "Open or resume a durable live component decision across ChatGPT, Claude, Antigravity, or web Studio. Returns verified controls (Suggested, All properties, Source), affected consumers by scope, host compatibility matrix, and a secure resumeUrl fallback. If preparation is pending, wait retryAfterMs and repeat the same request without retryPreparation. Never approves or modifies repository code.",
       inputSchema: {
         projectId: z.string().optional().describe("Studio OS project ID (optional when bound)."),
         decisionId: z
@@ -1869,6 +1878,8 @@ export function registerStudioOsMcpTools(
         packageRoot: z.string().optional().describe("Package root directory inside the repo."),
         modulePath: z.string().optional().describe("Component module file path."),
         exportName: z.string().optional().describe("Exported React symbol name."),
+        context: z.record(z.string(), z.string()).optional().describe("Discovered context dimensions for this component."),
+        retryPreparation: z.boolean().optional().describe("Set once only after a retryable preparation failure."),
         stack: z
           .enum(["react-storybook", "react-vite", "react-next", "react-generic", "unsupported"])
           .optional()
@@ -1905,6 +1916,8 @@ export function registerStudioOsMcpTools(
           ...(args.packageRoot ? { packageRoot: args.packageRoot } : {}),
           ...(args.modulePath ? { modulePath: args.modulePath } : {}),
           ...(args.exportName ? { exportName: args.exportName } : {}),
+          ...(args.context ? { context: args.context } : {}),
+          ...(args.retryPreparation ? { retryPreparation: true } : {}),
           ...(args.stack ? { stack: args.stack } : {}),
           ...(args.adapterStatus ? { adapterStatus: args.adapterStatus } : {}),
           ...(args.inventoryHash ? { inventoryHash: args.inventoryHash } : {}),
@@ -1912,9 +1925,19 @@ export function registerStudioOsMcpTools(
           ...(args.intent ? { intent: args.intent } : {}),
           ...(args.host ? { host: args.host } : {}),
         });
+        const result = res.code === "COMPONENT_PREPARING"
+          ? {
+              ok: false,
+              code: res.code,
+              projectId: resolvedProjectId,
+              phase: preparationPhase(res.phase),
+              retryAfterMs: preparationDelay(res.retryAfterMs),
+              nextAction: "Wait retryAfterMs, then call open_component with the same arguments and omit retryPreparation.",
+            }
+          : res;
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(res, null, 2) }],
-          structuredContent: res,
+          content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
+          structuredContent: result,
         };
       } catch (error) {
         return errorResult(

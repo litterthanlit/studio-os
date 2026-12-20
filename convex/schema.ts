@@ -2,6 +2,7 @@ import { authTables } from "@convex-dev/auth/server";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { captureMetadata, capturesTable } from "./captureSchema";
+import { componentPreparationsTable } from "./componentPreparationSchema";
 
 const timestamp = v.number();
 const reviewResult = {
@@ -153,7 +154,8 @@ export default defineSchema({
     updatedAt: timestamp,
   })
     .index("by_user", ["userId"])
-    .index("by_installation", ["installationId"]),
+    .index("by_installation", ["installationId"])
+    .index("by_user_and_installation", ["userId", "installationId"]),
 
   repoSnapshots: defineTable({
     ownerId: v.id("users"),
@@ -915,7 +917,10 @@ export default defineSchema({
   })
     .index("by_project", ["projectId"])
     .index("by_owner", ["ownerId"])
-    .index("by_project_component_example", ["projectId", "componentId", "exampleId"]),
+    .index("by_project_component_example", ["projectId", "componentId", "exampleId"])
+    .index("by_project_component_source", [
+      "projectId", "componentId", "exampleId", "repoKey", "baseSha", "modulePath", "exportName", "packageRoot",
+    ]),
 
   // Separately owner-authorized, revocable cloud implementation jobs pinned
   // to an immutable approvalHash and baseSha with lease fencing and drift checks.
@@ -991,6 +996,8 @@ export default defineSchema({
     .index("by_project", ["projectId"])
     .index("by_job", ["jobId"])
     .index("by_decision", ["decisionId"]),
+
+  componentPreparations: componentPreparationsTable,
 
   // Immutable server-prepared pre-approval verification descriptors bound to exact
   // owner, project, decision, repo/SHA, inventoryHash, revision, scope, target, and context.

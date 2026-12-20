@@ -25,6 +25,9 @@ import {
   generateScopedPatch,
 } from "@/lib/components/live-component-controls";
 import { generateAiSuggestedControls } from "@/lib/components/live-component-ai-controls";
+import { needsHostedWorkspace, prepareComponent } from "@/lib/components/sandbox/prepare";
+import { previewMetadata, contextValues } from "@/lib/components/sandbox/document";
+import type { BuiltComponent } from "@/lib/components/sandbox/build";
 import { resolveAuthorizedComponentWorkspace } from "@/lib/components/live-component-workspace";
 import { extractIntendedEditableChanges } from "@/lib/components/verification-contract";
 import { buildPreApprovalVerificationDescriptor } from "@/lib/components/verification-descriptor";
@@ -35,6 +38,8 @@ import type {
   EditScopeKind,
   RepoFileEntry,
 } from "@/lib/components/live-component-types";
+
+export const maxDuration = 300;
 
 const VALID_SCOPES = new Set<EditScopeKind>([
   "this-use",
@@ -184,6 +189,31 @@ export async function POST(req: NextRequest) {
           Object.keys(body.context as Record<string, unknown>).length > 0,
       );
 
+      const hosted = needsHostedWorkspace();
+      let prepared: BuiltComponent | undefined;
+      if (hosted) {
+        // Only prepared, owner-scoped source can supply inventory in hosted mode.
+        verifiedInventory = undefined;
+        if (!decisionId || hasContextOverride) {
+          const result = await prepareComponent({
+            snapshot,
+            projectId: requestedProjectId as Id<"projects">,
+            actingUserId: auth.actingUserId,
+            body,
+          });
+          if (result instanceof NextResponse) return result;
+          prepared = result;
+          resolvedRepoKey = result.repoKey;
+          resolvedBaseSha = result.baseSha;
+          resolvedPackageRoot = result.packageRoot;
+        } else {
+          // A resume by ID reads its own immutable target, even after a re-sync.
+          if (!body.repoKey) resolvedRepoKey = undefined;
+          if (!body.baseSha || body.baseSha === "HEAD") resolvedBaseSha = undefined;
+          if (!body.packageRoot) resolvedPackageRoot = undefined;
+        }
+      }
+
       if (
         (!decisionId || hasContextOverride) &&
         resolvedRepoKey &&
@@ -192,7 +222,7 @@ export async function POST(req: NextRequest) {
         ((Array.isArray(body.repoFiles) && body.repoFiles.length > 0) || resolvedBaseSha)
       ) {
         const callerFiles = Array.isArray(body.repoFiles) ? (body.repoFiles as RepoFileEntry[]) : [];
-        const ws = await resolveAuthorizedComponentWorkspace({
+        const ws = prepared ?? await resolveAuthorizedComponentWorkspace({
           repoKey: resolvedRepoKey,
           baseSha: resolvedBaseSha || "HEAD",
           packageRoot: resolvedPackageRoot,
@@ -212,6 +242,9 @@ export async function POST(req: NextRequest) {
           files: repoFiles,
         });
         resolvedStack = catalog.stack;
+        if (hosted && catalog.stack === "unsupported") {
+          return NextResponse.json({ error: "The linked component stack is unsupported." }, { status: 422 });
+        }
         if (catalog.stack === "unsupported") {
           resolvedAdapterStatus = "unsupported";
         } else {
@@ -221,11 +254,14 @@ export async function POST(req: NextRequest) {
             : catalog.components.find(
                 (c) => c.exportName === resolvedExportName && c.modulePath === normMod,
               ) ?? catalog.components.find((c) => c.exportName === resolvedExportName);
-          if (!targetComp) {
+          if (!targetComp || (hosted && (targetComp.modulePath !== normMod || targetComp.exportName !== resolvedExportName))) {
             return NextResponse.json(
               { error: `COMPONENT_NOT_FOUND: Could not verify component in repository files.` },
               { status: 404 },
             );
+          }
+          if (hosted && !contextValues.safeParse(body.context ?? {}).success) {
+            return NextResponse.json({ error: "Invalid component context." }, { status: 400 });
           }
           verifiedInventory = buildBindingInventory({
             catalog,
@@ -237,6 +273,13 @@ export async function POST(req: NextRequest) {
                 ? (body.context as Record<string, string>)
                 : undefined,
           });
+          if (hosted && (
+            (resolvedExampleId && verifiedInventory.exampleId !== resolvedExampleId) ||
+            Object.entries((body.context ?? {}) as Record<string, string>).some(([key, value]) =>
+              !catalog.contextDimensions.some((d) => d.key === key && d.options.includes(value)))
+          )) {
+            return NextResponse.json({ error: "Unknown component example or context." }, { status: 422 });
+          }
           resolvedComponentId = targetComp.id;
           resolvedExampleId = verifiedInventory.exampleId;
           resolvedModulePath = targetComp.modulePath;
@@ -291,7 +334,7 @@ export async function POST(req: NextRequest) {
           | "unsupported",
         ...(verifiedInventory
           ? { inventoryHash: verifiedInventory.inventoryHash, inventory: verifiedInventory }
-          : typeof body.inventoryHash === "string"
+          : !hosted && typeof body.inventoryHash === "string"
             ? { inventoryHash: body.inventoryHash }
             : {}),
         ...(intent ? { intent } : {}),
@@ -315,6 +358,7 @@ export async function POST(req: NextRequest) {
         resumeUrl,
         decision,
         ...(workspaceFiles ? { workspaceFiles } : {}),
+        ...(prepared ? { preparation: previewMetadata(prepared) } : {}),
         suggested: resolvedSuggested,
         hostCompatibility: defaultHostCompatibilityMatrix(),
       });

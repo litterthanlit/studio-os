@@ -1009,7 +1009,7 @@ export function UnifiedCanvasView({
   const dragStartPositionsRef = React.useRef<Array<{ itemId: string; x: number; y: number }> | null>(null);
 
   // Auto-extract colors/fonts/tags from references
-  const { isAnalyzing } = useReferenceExtractor(items, dispatch);
+  const { isAnalyzing } = useReferenceExtractor(projectId, items, dispatch);
 
   const dragHandlers = useDrag({
     zoom: viewport.zoom,

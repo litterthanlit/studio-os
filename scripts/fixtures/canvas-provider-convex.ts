@@ -18,6 +18,10 @@ export const server = {
   hold: null as Promise<void> | null,
 };
 
+export function useAuthToken() {
+  return server.signedIn ? "fixture" : null;
+}
+
 export function useQuery(query: Ref, args: unknown) {
   if (args === "skip") return undefined;
   switch (getFunctionName(query)) {

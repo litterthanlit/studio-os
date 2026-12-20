@@ -1,0 +1,130 @@
+{
+  "pr186Commit": "64e4300",
+  "provenance": {
+    "pr186Handlers": "simulated (PR #186 FakeConvex)",
+    "workerExecution": "local (PR #186 executeApprovedComponentJob on pinned litt.md @ f38ac18)",
+    "diffCheck": "local (real git archive + git apply --check)"
+  },
+  "rawApprovalId": "comp-appr-1-1797585111981",
+  "rawApprovalHash": "fec33aca621a3f3cb4b18b1edf25beecaa99ecb49a5a6ae6c67067a361651d2e",
+  "realWorkerOutcome": {
+    "ok": false,
+    "state": "needs_attention",
+    "driftDetected": false,
+    "error": "Scoped patch generation failed: Binding \"prop:className\" has status \"requires-code\" and requires a source patch. Binding \"prop:fun\" has status \"requires-code\" and requires a source patch. Binding \"slot:children\" has status \"requires-code\" and requires a source patch. Binding \"prop:spinner\" has status \"requires-code\" and requires a source patch. Binding \"prop:rootProps\" has status \"requires-code\" and requires a source patch."
+  },
+  "rawWorkerIngestion": {
+    "ok": false,
+    "mode": "worker",
+    "eligibleForTrustedSuccess": false,
+    "preservedApprovalId": "comp-appr-1-1797585111981",
+    "preservedApprovalHash": "fec33aca621a3f3cb4b18b1edf25beecaa99ecb49a5a6ae6c67067a361651d2e",
+    "ownerHashVerified": true,
+    "contractDigestVerified": null,
+    "computedPatchDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "observedChangedFiles": [],
+    "incompatibleContractPaths": [],
+    "issues": [
+      {
+        "code": "MISSING_PATCH_DIGEST",
+        "field": "patchDigest",
+        "message": "Worker/caller omitted patchDigest. Must provide 64-hex SHA-256 of exact UTF-8 diff bytes (e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855)."
+      },
+      {
+        "code": "DIFF_MISSING_TRAILING_NEWLINE",
+        "field": "unifiedDiff",
+        "message": "Generated unifiedDiff lacks a trailing newline."
+      },
+      {
+        "code": "INVALID_UNIFIED_DIFF",
+        "field": "unifiedDiff",
+        "message": "Exact generated diff failed `git apply --check` without repair: error: No valid patches in input (allow with \"--allow-empty\")"
+      },
+      {
+        "code": "WORKER_EXECUTION_FAILED",
+        "field": "workerResult",
+        "message": "Worker did not produce a valid candidate (state=\"needs_attention\"): Scoped patch generation failed: Binding \"prop:className\" has status \"requires-code\" and requires a source patch. Binding \"prop:fun\" has status \"requires-code\" and requires a source patch. Binding \"slot:children\" has status \"requires-code\" and requires a source patch. Binding \"prop:spinner\" has status \"requires-code\" and requires a source patch. Binding \"prop:rootProps\" has status \"requires-code\" and requires a source patch."
+      },
+      {
+        "code": "WORKER_NOT_READY",
+        "field": "workerResult.state",
+        "message": "Worker state must be \"candidate_ready\", got \"needs_attention\"."
+      },
+      {
+        "code": "WORKER_PATCH_BYTES_MISMATCH",
+        "field": "workerResult.patchDiff",
+        "message": "Worker patchDiff bytes are missing or do not match the exact UTF-8 rawUnifiedDiff bytes received."
+      },
+      {
+        "code": "WORKER_PATCH_DIGEST_MISMATCH",
+        "field": "workerResult.patchDigest",
+        "message": "Worker patchDigest (absent) does not match exact UTF-8 SHA-256 of the verified patch (e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855)."
+      },
+      {
+        "code": "WORKER_TARGET_FILES_MISMATCH",
+        "field": "workerResult.targetFiles",
+        "message": "Worker result omitted targetFiles."
+      },
+      {
+        "code": "MISSING_VERIFICATION_CONTRACT",
+        "field": "manifest.verificationContract",
+        "message": "PR #186 ComponentApprovalManifest does not include a versioned verificationContract inside the owner-hashed manifest. Refusing to fabricate verification criteria after approval."
+      },
+      {
+        "code": "MISSING_REPOSITORY_IDENTITY",
+        "field": "manifest.verificationContract.repositoryName",
+        "message": "Repository identifier (repositoryName) is absent from ComponentApprovalManifest."
+      },
+      {
+        "code": "MISSING_EXAMPLE_STATE",
+        "field": "manifest.verificationContract.exampleState",
+        "message": "Manifest lacks fixtureId, pinned fixtureDigest, harnessDigest, route, viewport, DPR, and pauseUnrelatedAnimations."
+      },
+      {
+        "code": "MISSING_VISUAL_EXPECTATIONS",
+        "field": "manifest.verificationContract.visualExpectations",
+        "message": "Manifest carries no frozen visual expectations or approved baseline digests/PNG references."
+      },
+      {
+        "code": "MISSING_BEHAVIOR_ASSERTIONS",
+        "field": "manifest.verificationContract.behaviorAssertions",
+        "message": "Manifest carries no edit-specific measurable behaviorAssertions."
+      },
+      {
+        "code": "MISSING_STRUCTURED_SCOPE",
+        "field": "manifest.verificationContract.scopeSpec",
+        "message": "Manifest lacks targetControlId, inScopeControlIds, protectedControlIds, and knownAffectedConsumers."
+      },
+      {
+        "code": "MISSING_RATIONALE",
+        "field": "manifest.verificationContract.rationale",
+        "message": "Manifest does not carry owner rationale."
+      }
+    ]
+  },
+  "deltaPatchFormatCheckAt64e4300": {
+    "note": "Diagnostic delta-only generateScopedPatch check (NOT substituted for failed real worker run).",
+    "rawDiffAppliedCleanly": true,
+    "localPatcherShortDigest": "2e90057eac39247c",
+    "exactUtf8PatchDigest": "62b897aba83bc6211b6be6272dcd38f44b3858dda67c19a3465986a06b2c203b",
+    "shortHashRejectedCodes": [
+      "NON_SHA256_PATCH_DIGEST",
+      "MISSING_VERIFICATION_CONTRACT",
+      "MISSING_REPOSITORY_IDENTITY",
+      "MISSING_EXAMPLE_STATE",
+      "MISSING_VISUAL_EXPECTATIONS",
+      "MISSING_BEHAVIOR_ASSERTIONS",
+      "MISSING_STRUCTURED_SCOPE",
+      "MISSING_RATIONALE"
+    ],
+    "exactDigestRemainingCodes": [
+      "MISSING_VERIFICATION_CONTRACT",
+      "MISSING_REPOSITORY_IDENTITY",
+      "MISSING_EXAMPLE_STATE",
+      "MISSING_VISUAL_EXPECTATIONS",
+      "MISSING_BEHAVIOR_ASSERTIONS",
+      "MISSING_STRUCTURED_SCOPE",
+      "MISSING_RATIONALE"
+    ]
+  }
+}

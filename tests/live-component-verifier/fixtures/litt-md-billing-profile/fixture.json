@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "live-component-fixture/v1",
+  "fixtureId": "litt-md-billing-profile-v1",
+  "repository": "litterthanlit/litt.md",
+  "description": "Two-route Vite/Tailwind fixture mounting real litt.md public Button, Segmented, and MaterialProvider across Billing (default route) and Profile (#profile) forms sharing forms.css and .form-submit.",
+  "build": {
+    "workingDir": "gallery",
+    "buildCommand": "node scripts/sync-tokens.mjs && ./node_modules/.bin/vite build --config vite.billing-profile.config.mjs",
+    "distDir": "dist-billing-profile",
+    "entryFile": "billing-profile.html",
+    "forbiddenPreviewFiles": [
+      "gallery/src/studio-preview-overrides.css",
+      "gallery/public/studio-preview-overrides.js"
+    ],
+    "stripEnvVars": [
+      "STUDIO_PREVIEW_OVERRIDES",
+      "VITE_STUDIO_PREVIEW_OVERRIDES",
+      "NEXT_PUBLIC_STUDIO_PREVIEW_OVERRIDES",
+      "STUDIO_LIVE_PATCH"
+    ],
+    "buildEnv": {
+      "NODE_ENV": "production"
+    }
+  },
+  "readySelector": "#billing-save",
+  "previewOverrideGlobal": "__STUDIO_PREVIEW_OVERRIDES__",
+  "controls": {
+    "billingSave": {
+      "id": "billingSave",
+      "label": "Billing Save",
+      "selector": "#billing-save",
+      "route": "/billing-profile.html",
+      "activationCounterSelector": "#count-billing-save"
+    },
+    "cancel": {
+      "id": "cancel",
+      "label": "Billing Cancel",
+      "selector": "#cancel",
+      "route": "/billing-profile.html",
+      "activationCounterSelector": "#count-cancel"
+    },
+    "segmented": {
+      "id": "segmented",
+      "label": "Billing Segmented",
+      "selector": "[data-testid='billing-segmented'] label:nth-of-type(2)",
+      "route": "/billing-profile.html",
+      "activationCounterSelector": "#count-segmented"
+    },
+    "device": {
+      "id": "device",
+      "label": "Device button",
+      "selector": "#device",
+      "route": "/billing-profile.html",
+      "activationCounterSelector": "#count-device"
+    },
+    "disabled": {
+      "id": "disabled",
+      "label": "Billing Disabled",
+      "selector": "#off",
+      "route": "/billing-profile.html",
+      "activationCounterSelector": "#count-disabled"
+    },
+    "loading": {
+      "id": "loading",
+      "label": "Billing Loading",
+      "selector": "#busy",
+      "route": "/billing-profile.html",
+      "activationCounterSelector": "#count-loading"
+    },
+    "profileSave": {
+      "id": "profileSave",
+      "label": "Profile Save",
+      "selector": "#profile-save",
+      "route": "/billing-profile.html#profile",
+      "activationCounterSelector": "#count-profile-save"
+    }
+  }
+}

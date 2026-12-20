@@ -7,9 +7,11 @@ import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 export function RepoComponents({
   components,
   onUseComponent,
+  onEditLiveComponent,
 }: {
   components: RepoComponentSummary[];
   onUseComponent?: (component: RepoComponentSummary) => void;
+  onEditLiveComponent?: (component: RepoComponentSummary) => void;
 }) {
   const [query, setQuery] = React.useState("");
   const [copied, setCopied] = React.useState<string | null>(null);
@@ -49,6 +51,15 @@ export function RepoComponents({
               <p className="mt-2 break-all">{filePath}</p>
               {!!props?.length && <p className="mt-1 break-words">Props · {props.join(", ")}</p>}
               <div className="mt-2 flex flex-wrap items-center gap-3">
+                {onEditLiveComponent ? (
+                  <button
+                    type="button"
+                    className="cursor-pointer rounded-[4px] bg-[var(--ed-group)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:opacity-90"
+                    onClick={() => onEditLiveComponent(component)}
+                  >
+                    Edit live
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   title={importPath}

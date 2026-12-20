@@ -66,6 +66,7 @@ export function buildEmbedCanvasUrl(
     itemId?: string | null;
     nodeId?: string | null;
     directionId?: string | null;
+    decisionId?: string | null;
   },
 ): string {
   const base = normalizeOrigin(origin);
@@ -80,6 +81,9 @@ export function buildEmbedCanvasUrl(
   }
   if (isValidCanvasId(params.directionId)) {
     search.set("direction", params.directionId);
+  }
+  if (isValidCanvasId(params.decisionId)) {
+    search.set("decision", params.decisionId);
   }
   return `${base}/embed/canvas?${search.toString()}`;
 }

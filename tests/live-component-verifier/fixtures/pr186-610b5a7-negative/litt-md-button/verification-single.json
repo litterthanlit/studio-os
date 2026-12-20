@@ -1,0 +1,88 @@
+{
+  "verified": true,
+  "verifiedBy": "independent-git-verifier",
+  "observedSha": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b",
+  "patchAppliedCleanly": true,
+  "digestMatched": true,
+  "targetFilesMatched": true,
+  "modifiedFiles": [
+    "gallery/src/canvas/registry.tsx"
+  ],
+  "computedPatchDigest": "586e1c2c3ee12c5427c0c2e4ec03aa9287b46c10485f00738e94203d990fbe5a",
+  "motionEvidence": [
+    {
+      "initialState": "single-94:rest",
+      "heldState": "single-94:active",
+      "inputType": "pointer",
+      "motionPreference": "no-preference",
+      "holdMs": 275,
+      "measurements": [
+        {
+          "target": "Matte Save",
+          "role": "target",
+          "scale": "0.94",
+          "translate": "0px",
+          "passed": true
+        },
+        {
+          "target": "Matte Cancel",
+          "role": "protected",
+          "scale": "0.97",
+          "translate": "0px",
+          "passed": true
+        },
+        {
+          "target": "Matte Segmented",
+          "role": "affected",
+          "scale": "0.97",
+          "translate": "none",
+          "passed": true
+        },
+        {
+          "target": "Device Button",
+          "role": "protected",
+          "scale": "none",
+          "translate": "none",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "initialState": "single-94:rest",
+      "heldState": "single-94:active",
+      "inputType": "pointer",
+      "motionPreference": "reduce",
+      "holdMs": 275,
+      "measurements": [
+        {
+          "target": "Matte Save",
+          "role": "target",
+          "scale": "1",
+          "translate": "0px",
+          "passed": true
+        },
+        {
+          "target": "Matte Cancel",
+          "role": "protected",
+          "scale": "1",
+          "translate": "0px",
+          "passed": true
+        },
+        {
+          "target": "Matte Segmented",
+          "role": "affected",
+          "scale": "1",
+          "translate": "none",
+          "passed": true
+        },
+        {
+          "target": "Device Button",
+          "role": "protected",
+          "scale": "none",
+          "translate": "none",
+          "passed": true
+        }
+      ]
+    }
+  ]
+}

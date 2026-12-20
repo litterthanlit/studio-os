@@ -1,0 +1,252 @@
+{
+  "schemaVersion": "live-component-verification-report/v1",
+  "scopeKind": "this-use",
+  "scopeSummary": "Only tracked Save button in gallery/src/canvas/registry.tsx presses to 0.94; Cancel and Segmented stay at 0.97; Device, reduced-motion, disabled, and loading remain intact.",
+  "overall": "unverified",
+  "visual": {
+    "status": "unverified",
+    "summary": "2 visual capture(s) unverified (no approved baseline digest/PNG).",
+    "checks": [
+      {
+        "id": "registry-idle",
+        "label": "SettingsToday idle stage",
+        "mode": "idle",
+        "route": "/registry-verifier.html",
+        "status": "unverified",
+        "observedRgbSha256": "25007d0467b5020c62890422c3a3d4c904e4f528da207cebc59cf576b0f54041",
+        "expectedRgbSha256": null,
+        "diffShare": null,
+        "pausedAnimations": [
+          "spin"
+        ],
+        "reason": "No approved visual baseline digest or PNG was provided; cannot verify visual fidelity."
+      },
+      {
+        "id": "registry-held-save",
+        "label": "SettingsToday held Save button",
+        "mode": "held-control",
+        "controlId": "save",
+        "route": "/registry-verifier.html",
+        "status": "unverified",
+        "observedRgbSha256": "a7a09a4ce85133a31524c35739e03f8dd9a49d2bc4b25e60f35f176c427ccf44",
+        "expectedRgbSha256": null,
+        "diffShare": null,
+        "pausedAnimations": [
+          "spin"
+        ],
+        "reason": "No approved visual baseline digest or PNG was provided; cannot verify visual fidelity."
+      }
+    ]
+  },
+  "behavior": {
+    "status": "passed",
+    "summary": "All 7 behavioral & runtime check(s) passed.",
+    "checks": [
+      {
+        "id": "save-press-94",
+        "label": "Tracked Save button presses to 0.94",
+        "category": "target-effect",
+        "controlId": "save",
+        "route": "/registry-verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "0.94",
+        "observed": "0.940208",
+        "reason": "Observed scale 0.940208 matches expected 0.94 (±0.005)."
+      },
+      {
+        "id": "save-release-restores",
+        "label": "Tracked Save button restores to 1.0 on release",
+        "category": "keyboard",
+        "controlId": "save",
+        "route": "/registry-verifier.html",
+        "trigger": "pointer-press-release",
+        "status": "passed",
+        "expected": "1",
+        "observed": "0.999814",
+        "reason": "Observed scale 0.999814 matches expected 1 (±0.005)."
+      },
+      {
+        "id": "save-reduced-motion-1",
+        "label": "Tracked Save button stays at scale 1.0 under prefers-reduced-motion",
+        "category": "reduced-motion",
+        "controlId": "save",
+        "route": "/registry-verifier.html",
+        "trigger": "reduced-motion-pointer-hold",
+        "status": "passed",
+        "expected": "1",
+        "observed": "1",
+        "reason": "Observed scale 1 matches expected 1 (±0.005)."
+      },
+      {
+        "id": "cancel-stays-97",
+        "label": "Protected Cancel button in registry.tsx stays at 0.97",
+        "category": "protected-invariant",
+        "controlId": "cancel",
+        "route": "/registry-verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "0.97",
+        "observed": "0.970104",
+        "reason": "Observed scale 0.970104 matches expected 0.97 (±0.005)."
+      },
+      {
+        "id": "segmented-stays-97",
+        "label": "Protected Segmented option in registry.tsx stays at 0.97",
+        "category": "protected-invariant",
+        "controlId": "segmented",
+        "route": "/registry-verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "0.97",
+        "observed": "0.970104",
+        "reason": "Observed scale 0.970104 matches expected 0.97 (±0.005)."
+      },
+      {
+        "id": "device-stays-1",
+        "label": "Protected Device button remains unscaled (none)",
+        "category": "protected-invariant",
+        "controlId": "device",
+        "route": "/registry-verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "none",
+        "observed": "none",
+        "reason": "No CSS scale transform applied."
+      },
+      {
+        "id": "disabled-no-scale",
+        "label": "Disabled Matte button does not scale on press",
+        "category": "disabled",
+        "controlId": "disabled",
+        "route": "/registry-verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "none",
+        "observed": "none",
+        "reason": "No CSS scale transform applied."
+      },
+      {
+        "id": "disabled-no-focus",
+        "label": "Disabled Matte button cannot receive keyboard focus",
+        "category": "disabled",
+        "controlId": "disabled",
+        "route": "/registry-verifier.html",
+        "trigger": "idle",
+        "status": "passed",
+        "expected": "false",
+        "observed": "false",
+        "reason": "Keyboard focusability matched (false)."
+      },
+      {
+        "id": "loading-no-scale",
+        "label": "Loading Matte button does not scale on press",
+        "category": "loading",
+        "controlId": "loading",
+        "route": "/registry-verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "none",
+        "observed": "none",
+        "reason": "No CSS scale transform applied."
+      },
+      {
+        "id": "loading-no-click",
+        "label": "Loading Matte button does not fire click activation",
+        "category": "loading",
+        "controlId": "loading",
+        "route": "/registry-verifier.html",
+        "trigger": "pointer-click",
+        "status": "passed",
+        "expected": "+0",
+        "observed": "+0",
+        "reason": "Activation count changed by +0 as expected."
+      },
+      {
+        "id": "no-runtime-errors",
+        "label": "Zero runtime/console/network errors",
+        "category": "runtime",
+        "route": "/registry-verifier.html",
+        "trigger": "idle",
+        "status": "passed",
+        "expected": "0 runtime/console/network errors",
+        "observed": "0 errors",
+        "reason": "No page errors, console errors, or failed local requests occurred."
+      }
+    ]
+  },
+  "scope": {
+    "status": "passed",
+    "summary": "All 1 in-scope control(s) matched and all 3 sampled protected control(s) remained intact.",
+    "intendedChanges": [
+      {
+        "controlId": "save",
+        "label": "Save (registry.tsx SettingsToday)",
+        "role": "in-scope",
+        "status": "passed",
+        "expected": "0.94",
+        "observed": "0.940208",
+        "detail": "Observed scale 0.940208 matches expected 0.94 (±0.005)."
+      }
+    ],
+    "unintendedChanges": [],
+    "unverifiedControls": [],
+    "coverage": {
+      "sampledControlIds": [
+        "cancel",
+        "device",
+        "save",
+        "segmented"
+      ],
+      "totalKnownAffectedConsumers": 4,
+      "sampledKnownAffectedConsumers": 4,
+      "untestedAffectedConsumers": [],
+      "coverageComplete": true,
+      "note": "Sampled 4/4 known affected consumer(s); no untested affected uses declared."
+    }
+  },
+  "runtimeErrors": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "failedRequests": []
+  },
+  "binding": {
+    "approvalId": "local-registry-save-diagnostic",
+    "approvalHash": "c4a819505f528cdeeecb2ad47ab3e173f60c058a4f586a2b2bb05455c46a75d0",
+    "verificationSpecDigest": "c4a819505f528cdeeecb2ad47ab3e173f60c058a4f586a2b2bb05455c46a75d0",
+    "repository": "litterthanlit/litt.md",
+    "baseRevision": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b",
+    "candidateLabel": "tracked-save-only",
+    "candidateRevision": "f38ac18be0f7+patch:586e1c2c3ee1",
+    "patchDigest": "586e1c2c3ee12c5427c0c2e4ec03aa9287b46c10485f00738e94203d990fbe5a",
+    "overlayBundleDigest": null,
+    "harnessDigest": "d96a7441711b8a3613a5aaa4ef9149c66fb48c31a874b69d67d74443b1f79a70",
+    "approvedBaselinesDigest": "f70a2e0cd22d659ef15c9d5c54dc873f13dad5940f3e653075e37c35a1bd064f",
+    "verifiedInputsDigest": "03ff6348c154f23920ed0fb209b5b8186a643d58af0d837c11e05f8e9925a1e8",
+    "approvedTargetFiles": [
+      "gallery/src/canvas/registry.tsx"
+    ],
+    "observedChangedFiles": [
+      "gallery/src/canvas/registry.tsx"
+    ],
+    "unapprovedChangedFiles": [],
+    "bundleDigest": "0718e2a75a591f7809739a9ffb1a02aae4027b7437d0d6dece8aaa53640b6ea3",
+    "fixtureId": "litt-md-registry-settings-today-v1",
+    "fixtureDigest": "0b9c628ce2067fba1efc15ec09a2ecf9b144f49431fc1729e4e34bc8fcfc16d6",
+    "acceptanceCriteriaDigest": "d86ccea4c603865444f9c00f78fdb1e6bcded4cc2608f1f20f19ebc7a0c31280"
+  },
+  "provenance": {
+    "environment": "local",
+    "executionTrust": "untrusted-local",
+    "runner": "studio-os-live-component-verifier/v1.3",
+    "browserVersion": "Chrome/158.0.8127.36",
+    "builtFromGitTree": true,
+    "independentCleanBuild": true,
+    "previewOverridesStripped": true,
+    "previewOverridesDetectedAtRuntime": false,
+    "executedAt": "2026-12-18T09:11:04.773Z",
+    "durationMs": 14587
+  },
+  "acceptanceCriteriaMarkdown": "# Acceptance Criteria · Only tracked Save button in gallery/src/canvas/registry.tsx presses to 0.94; Cancel and Segmented stay at 0.97; Device, reduced-motion, disabled, and loading remain intact.\n\n- **Schema:** `live-component-decision/v1`\n- **Approval:** `local-registry-save-diagnostic` (approvalHash `c4a819505f52…`)\n- **Verification spec digest:** `c4a819505f52…`\n- **Repository:** `litterthanlit/litt.md` @ `f38ac18be0f7`\n- **Source target:** `Button` in `gallery/src/canvas/registry.tsx` (instance `settings-today-save`)\n- **Approved target files:** `gallery/src/canvas/registry.tsx`\n- **Scope:** `this-use` — in-scope: `save`\n- **Example state:** fixture `litt-md-registry-settings-today-v1`, route `/registry-verifier.html`, viewport `960x840@1x` — Tracked SettingsToday panel in gallery/src/canvas/registry.tsx (Matte material) with Device, Disabled, and Loading controls.\n- **Rationale:** Narrow single-instance press scale edit on tracked Save button in SettingsToday (gallery/src/canvas/registry.tsx).\n\n## Visual fidelity checks\n- [ ] **SettingsToday idle stage** (`idle`)\n- [ ] **SettingsToday held Save button** (`held-control` on `save` @ 120ms)\n\n## Behavioral & interaction checks\n- [ ] **[target-effect] Tracked Save button presses to 0.94** (`save`): on `pointer-hold` (120ms), expect CSS transform scale = 0.94 (±0.005)\n- [ ] **[keyboard] Tracked Save button restores to 1.0 on release** (`save`): on `pointer-press-release` (100ms), expect CSS transform scale = 1 (±0.005)\n- [ ] **[reduced-motion] Tracked Save button stays at scale 1.0 under prefers-reduced-motion** (`save`): on `reduced-motion-pointer-hold` (120ms), expect CSS transform scale = 1 (±0.005)\n- [ ] **[protected-invariant] Protected Cancel button in registry.tsx stays at 0.97** (`cancel`): on `pointer-hold` (120ms), expect CSS transform scale = 0.97 (±0.005)\n- [ ] **[protected-invariant] Protected Segmented option in registry.tsx stays at 0.97** (`segmented`): on `pointer-hold` (120ms), expect CSS transform scale = 0.97 (±0.005)\n- [ ] **[protected-invariant] Protected Device button remains unscaled (none)** (`device`): on `pointer-hold` (120ms), expect CSS transform scale = none (no scaling)\n- [ ] **[disabled] Disabled Matte button does not scale on press** (`disabled`): on `pointer-hold` (120ms), expect CSS transform scale = none (no scaling)\n- [ ] **[disabled] Disabled Matte button cannot receive keyboard focus** (`disabled`): on `idle`, expect control does not receive keyboard focus\n- [ ] **[loading] Loading Matte button does not scale on press** (`loading`): on `pointer-hold` (120ms), expect CSS transform scale = none (no scaling)\n- [ ] **[loading] Loading Matte button does not fire click activation** (`loading`): on `pointer-click`, expect activation count changes by +0\n- [ ] **[runtime] Zero runtime/console/network errors**: on `idle`, expect zero uncaught page errors, console errors, or failed local requests\n\n## Protected consumers (must remain unchanged)\n- [ ] **Cancel (registry.tsx SettingsToday)** (`cancel`): Press scale remains 0.97 — _Adjacent ghost button in SettingsToday must remain at 0.97._\n- [ ] **Segmented (registry.tsx SettingsToday)** (`segmented`): Press scale remains 0.97 — _Segmented control in SettingsToday must remain at 0.97._\n- [ ] **Device Button** (`device`): Press scale remains 1.0 — _Device material must remain unaffected (scale 1.0)._\n",
+  "staleReasons": []
+}

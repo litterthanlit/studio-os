@@ -45,6 +45,8 @@ import { CanvasText } from "./CanvasText";
 import { CanvasSketch } from "./CanvasSketch";
 import { CanvasPenOverlay } from "./CanvasPenOverlay";
 import { CanvasSketchOverlay } from "./CanvasSketchOverlay";
+import { LiveComponentDrawer } from "./LiveComponentDrawer";
+import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 import { SketchSubBar, type SketchSwatchId } from "./SketchSubBar";
 import { isEditableVectorFrame, isVectorFrameItem } from "@/lib/canvas/pen-path";
 import { CanvasRulersOverlay, type CanvasGuide } from "./CanvasRulersOverlay";
@@ -122,6 +124,7 @@ type UnifiedCanvasViewProps = {
   initialFocusItemId?: string | null;
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
+  initialDecisionId?: string | null;
   initialOpenClaude?: boolean;
   embedConfig?: CanvasEmbedConfig;
 };
@@ -297,9 +300,20 @@ export function UnifiedCanvasView({
   initialFocusItemId,
   initialFocusNodeId,
   initialFocusDirectionId,
+  initialDecisionId = null,
   initialOpenClaude,
   embedConfig,
 }: UnifiedCanvasViewProps) {
+  const [liveComponentDecisionId, setLiveComponentDecisionId] = React.useState<string | null>(
+    initialDecisionId,
+  );
+  const [selectedLiveComponent, setSelectedLiveComponent] =
+    React.useState<RepoComponentSummary | null>(null);
+  React.useEffect(() => {
+    if (initialDecisionId) {
+      setLiveComponentDecisionId(initialDecisionId);
+    }
+  }, [initialDecisionId]);
   const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick } = useCanvas();
   const getCanvasState = useCanvasStateGetter();
   const projectIdRef = React.useRef(projectId);
@@ -2945,6 +2959,10 @@ export function UnifiedCanvasView({
           onFocusItems={focusCanvasItems}
           onFitScreens={fitScreens}
           onInsertPromptSnippet={insertPromptSnippet}
+          onEditLiveComponent={(component) => {
+            setLiveComponentDecisionId(null);
+            setSelectedLiveComponent(component);
+          }}
         />
       )}
 
@@ -3110,6 +3128,20 @@ export function UnifiedCanvasView({
           activeInteractionState={state.activeInteractionState ?? "default"}
           variableStore={state.variables ?? null}
           selectedNodeId={state.selection.selectedNodeId}
+        />
+      )}
+
+      {/* Live component editing & cross-host decision drawer */}
+      {(liveComponentDecisionId || selectedLiveComponent) && (
+        <LiveComponentDrawer
+          projectId={projectId}
+          decisionId={liveComponentDecisionId}
+          selectedComponent={selectedLiveComponent}
+          onDecisionChange={setLiveComponentDecisionId}
+          onClose={() => {
+            setLiveComponentDecisionId(null);
+            setSelectedLiveComponent(null);
+          }}
         />
       )}
 

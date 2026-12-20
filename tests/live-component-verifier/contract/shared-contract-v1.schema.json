@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://studio-os.io/schemas/live-component-shared-contract/v1.schema.json",
+  "title": "Studio OS Live Component Shared Contract (v1)",
+  "description": "Stable machine-readable wire specification for Neon 1 <-> Neon 2 handoff: EmbeddedVerificationContract (frozen before approvalHash), Pr186WorkerResult, JobBindingRecord, and VerificationReport.",
+  "$defs": {
+    "Sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "ScopeKind": {
+      "type": "string",
+      "enum": ["instance", "component", "shared-token", "this-use", "this-context", "all-uses"]
+    },
+    "DimensionStatus": {
+      "type": "string",
+      "enum": ["passed", "failed", "unverified"]
+    },
+    "Viewport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height", "dpr"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 320, "maximum": 2560 },
+        "height": { "type": "integer", "minimum": 240, "maximum": 2000 },
+        "dpr": { "type": "number", "minimum": 1, "maximum": 3 }
+      }
+    },
+    "KnownAffectedConsumer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "filePath", "role"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "filePath": { "type": "string", "minLength": 1 },
+        "controlId": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "enum": ["in-scope", "protected"] },
+        "reason": { "type": "string" }
+      }
+    },
+    "VisualExpectation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "mode"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "mode": { "type": "string", "enum": ["idle", "held-control"] },
+        "controlId": { "type": "string", "minLength": 1 },
+        "route": { "type": "string", "minLength": 1 },
+        "holdMs": { "type": "integer", "minimum": 20, "maximum": 1000 },
+        "expectedRgbSha256": { "$ref": "#/$defs/Sha256Hex" },
+        "maxDiffShare": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "BehaviorAssertion": {
+      "type": "object",
+      "required": ["id", "label", "category", "trigger", "measurement"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "category": {
+          "type": "string",
+          "enum": ["target-effect", "protected-invariant", "keyboard", "reduced-motion", "disabled", "loading", "runtime"]
+        },
+        "controlId": { "type": "string", "minLength": 1 },
+        "route": { "type": "string", "minLength": 1 },
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "pointer-hold",
+            "pointer-press-release",
+            "pointer-click",
+            "keyboard-enter",
+            "keyboard-space",
+            "reduced-motion-pointer-hold",
+            "reduced-motion-keyboard-space"
+          ]
+        },
+        "holdMs": { "type": "integer", "minimum": 20, "maximum": 1000 },
+        "measurement": { "type": "object" }
+      }
+    },
+    "ProtectedConsumer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["controlId", "label", "reason", "expectedSummary"],
+      "properties": {
+        "controlId": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 },
+        "expectedSummary": { "type": "string", "minLength": 1 }
+      }
+    },
+    "EmbeddedVerificationContract": {
+      "type": "object",
+      "required": [
+        "contractVersion",
+        "repositoryName",
+        "rationale",
+        "sourceIdentity",
+        "exampleState",
+        "scopeSpec",
+        "visualExpectations",
+        "behaviorAssertions",
+        "protectedConsumers"
+      ],
+      "properties": {
+        "contractVersion": { "const": "live-component-verification-contract/v1" },
+        "repositoryName": { "type": "string", "minLength": 1 },
+        "repositoryUrl": { "type": "string", "format": "uri" },
+        "rationale": { "type": "string", "minLength": 1 },
+        "sourceIdentity": {
+          "type": "object",
+          "required": ["componentName", "filePath"],
+          "properties": {
+            "componentName": { "type": "string", "minLength": 1 },
+            "filePath": { "type": "string", "minLength": 1 },
+            "exportName": { "type": "string", "minLength": 1 },
+            "instanceId": { "type": "string", "minLength": 1 },
+            "tokenName": { "type": "string", "minLength": 1 }
+          }
+        },
+        "exampleState": {
+          "type": "object",
+          "required": ["fixtureId", "fixtureDigest", "route", "stateDescription", "viewport"],
+          "properties": {
+            "fixtureId": { "type": "string", "minLength": 1 },
+            "fixtureDigest": { "$ref": "#/$defs/Sha256Hex" },
+            "harnessDigest": { "$ref": "#/$defs/Sha256Hex" },
+            "route": { "type": "string", "minLength": 1 },
+            "stateDescription": { "type": "string", "minLength": 1 },
+            "viewport": { "$ref": "#/$defs/Viewport" },
+            "pauseUnrelatedAnimations": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "scopeSpec": {
+          "type": "object",
+          "required": ["summary", "targetControlId", "inScopeControlIds", "protectedControlIds"],
+          "properties": {
+            "summary": { "type": "string", "minLength": 1 },
+            "targetControlId": { "type": "string", "minLength": 1 },
+            "inScopeControlIds": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "protectedControlIds": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "knownAffectedConsumers": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/KnownAffectedConsumer" }
+            },
+            "requireFullConsumerCoverage": { "type": "boolean" }
+          }
+        },
+        "visualExpectations": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/VisualExpectation" }
+        },
+        "behaviorAssertions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/BehaviorAssertion" }
+        },
+        "protectedConsumers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ProtectedConsumer" }
+        }
+      }
+    },
+    "Pr186WorkerResult": {
+      "type": "object",
+      "required": ["ok", "state", "observedSha", "driftDetected", "patchDiff", "patchDigest", "targetFiles"],
+      "properties": {
+        "workerId": { "type": "string", "minLength": 1 },
+        "ok": { "const": true },
+        "state": { "const": "candidate_ready" },
+        "observedSha": { "type": "string", "minLength": 7 },
+        "driftDetected": { "const": false },
+        "patchDiff": { "type": "string", "minLength": 1 },
+        "patchDigest": { "$ref": "#/$defs/Sha256Hex" },
+        "targetFiles": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "JobBindingRecord": {
+      "type": "object",
+      "required": ["jobId", "leaseGeneration", "workerId", "baseSha", "approvalId", "approvalHash", "patchDigest"],
+      "properties": {
+        "jobId": { "type": "string", "minLength": 1 },
+        "leaseGeneration": { "type": "integer", "minimum": 0 },
+        "workerId": { "type": "string", "minLength": 1 },
+        "repoKey": { "type": "string", "minLength": 1 },
+        "baseSha": { "type": "string", "minLength": 7 },
+        "approvalId": { "type": "string", "minLength": 1 },
+        "approvalHash": { "$ref": "#/$defs/Sha256Hex" },
+        "verificationContractDigest": { "$ref": "#/$defs/Sha256Hex" },
+        "patchDigest": { "$ref": "#/$defs/Sha256Hex" }
+      }
+    },
+    "VerificationReportEnvelope": {
+      "type": "object",
+      "required": ["schemaVersion", "overall", "visual", "behavior", "scope", "runtimeErrors", "binding", "provenance"],
+      "properties": {
+        "schemaVersion": { "const": "live-component-verification-report/v1" },
+        "overall": { "$ref": "#/$defs/DimensionStatus" },
+        "provenance": {
+          "type": "object",
+          "required": ["environment", "executionTrust", "builtFromGitTree", "independentCleanBuild", "previewOverridesStripped"],
+          "properties": {
+            "environment": { "type": "string", "enum": ["local", "hosted", "simulated"] },
+            "executionTrust": { "type": "string", "enum": ["untrusted-local", "simulated", "attested-hosted"] },
+            "builtFromGitTree": { "type": "boolean" },
+            "independentCleanBuild": { "type": "boolean" },
+            "previewOverridesStripped": { "type": "boolean" },
+            "hostedAttestation": {
+              "type": "object",
+              "required": ["workerId", "verifierId", "jobId", "leaseGeneration", "issuer", "issuedAt", "signatureAlg", "signature"],
+              "properties": {
+                "workerId": { "type": "string", "minLength": 1 },
+                "verifierId": { "type": "string", "minLength": 1, "description": "Must be distinct from workerId" },
+                "jobId": { "type": "string", "minLength": 1 },
+                "leaseGeneration": { "type": "integer", "minimum": 0 },
+                "issuer": { "type": "string", "minLength": 1 },
+                "issuedAt": { "type": "string", "minLength": 1 },
+                "signatureAlg": { "const": "hmac-sha256" },
+                "signature": { "$ref": "#/$defs/Sha256Hex" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

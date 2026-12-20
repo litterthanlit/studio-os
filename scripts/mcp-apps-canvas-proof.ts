@@ -218,6 +218,7 @@ async function testStreamableHttpResourcesAndToolMetadata() {
 
   const expectedCompactUiTools = [
     "open_canvas",
+    "open_component",
     "create_project",
     "present_visual_options",
     "submit_design",
@@ -232,10 +233,10 @@ async function testStreamableHttpResourcesAndToolMetadata() {
   assert.deepEqual(
     actualUiTools,
     expectedCompactUiTools,
-    "exactly the 6 compact model-facing UI tools must carry _meta.ui.resourceUri",
+    "exactly the 7 compact model-facing UI tools must carry _meta.ui.resourceUri",
   );
 
-  for (const name of ["open_canvas", "create_project"]) {
+  for (const name of ["open_canvas", "open_component", "create_project"]) {
     const meta = tools.find((tool) => tool.name === name)?._meta;
     assert.equal(meta?.["openai/outputTemplate"], STUDIO_CANVAS_APP_URI);
     assert.equal(meta?.["openai/widgetAccessible"], true);

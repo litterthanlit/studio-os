@@ -1,0 +1,143 @@
+{
+  "note": "Minimal edit-specific shared contract sample for Neon 1 (Badge variant change, zero button-motion assumptions). Freeze expectedRgbSha256 and expectedCriteria before worker execution and hash inside ComponentApprovalManifest.",
+  "baseRevision": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+  "verificationContract": {
+    "contractVersion": "live-component-verification-contract/v1",
+    "repositoryName": "shadcn-ui/ui",
+    "repositoryUrl": "https://github.com/shadcn-ui/ui",
+    "rationale": "Change only the fourth Badge call site in BadgeDemo from variant='outline' to variant='destructive' without modifying Badge component defaults or sibling Badges.",
+    "sourceIdentity": {
+      "componentName": "Badge",
+      "filePath": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+      "exportName": "Badge",
+      "instanceId": "badge-demo-outline"
+    },
+    "exampleState": {
+      "fixtureId": "shadcn-badge-demo-v1",
+      "fixtureDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "route": "/badge-demo.html",
+      "stateDescription": "Light-mode BadgeDemo rendering Default, Secondary, Destructive, and target Outline Badge.",
+      "viewport": {
+        "width": 960,
+        "height": 320,
+        "dpr": 1
+      },
+      "pauseUnrelatedAnimations": []
+    },
+    "scopeSpec": {
+      "summary": "Only the target Outline Badge in BadgeDemo should render as variant='destructive'.",
+      "targetControlId": "targetBadge",
+      "inScopeControlIds": ["targetBadge"],
+      "protectedControlIds": ["defaultBadge", "secondaryBadge", "existingDestructiveBadge"],
+      "knownAffectedConsumers": [
+        {
+          "id": "badge-demo-target",
+          "label": "Target Outline Badge in BadgeDemo",
+          "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+          "role": "in-scope",
+          "controlId": "targetBadge",
+          "reason": "Selected call site (<Badge variant=\"outline\">Outline</Badge>)."
+        },
+        {
+          "id": "badge-demo-default",
+          "label": "Default Badge in BadgeDemo",
+          "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+          "role": "protected",
+          "controlId": "defaultBadge",
+          "reason": "Sibling Badge outside this-use scope."
+        },
+        {
+          "id": "badge-demo-secondary",
+          "label": "Secondary Badge in BadgeDemo",
+          "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+          "role": "protected",
+          "controlId": "secondaryBadge",
+          "reason": "Sibling Badge outside this-use scope."
+        },
+        {
+          "id": "badge-demo-destructive",
+          "label": "Existing Destructive Badge in BadgeDemo",
+          "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+          "role": "protected",
+          "controlId": "existingDestructiveBadge",
+          "reason": "Sibling Badge outside this-use scope."
+        },
+        {
+          "id": "badge-other-examples",
+          "label": "Other Badge usages across registry examples",
+          "filePath": "apps/v4/registry/new-york-v4/examples/badge-outline.tsx",
+          "role": "protected",
+          "reason": "Additional repo consumer outside this fixture; flagged as untested coverage."
+        }
+      ]
+    },
+    "visualExpectations": [
+      {
+        "id": "badge-demo-idle",
+        "label": "BadgeDemo resting viewport matches pre-execution frozen target",
+        "mode": "idle"
+      }
+    ],
+    "behaviorAssertions": [
+      {
+        "id": "target-badge-variant-destructive",
+        "label": "Target Outline badge switches to destructive variant",
+        "category": "target-effect",
+        "controlId": "targetBadge",
+        "trigger": "idle",
+        "measurement": { "kind": "attribute", "name": "data-variant", "expected": "destructive" }
+      },
+      {
+        "id": "default-badge-preserved",
+        "label": "Default sibling badge remains default",
+        "category": "protected-invariant",
+        "controlId": "defaultBadge",
+        "trigger": "idle",
+        "measurement": { "kind": "attribute", "name": "data-variant", "expected": "default" }
+      },
+      {
+        "id": "secondary-badge-preserved",
+        "label": "Secondary sibling badge remains secondary",
+        "category": "protected-invariant",
+        "controlId": "secondaryBadge",
+        "trigger": "idle",
+        "measurement": { "kind": "attribute", "name": "data-variant", "expected": "secondary" }
+      },
+      {
+        "id": "existing-destructive-preserved",
+        "label": "Existing destructive sibling badge remains destructive",
+        "category": "protected-invariant",
+        "controlId": "existingDestructiveBadge",
+        "trigger": "idle",
+        "measurement": { "kind": "attribute", "name": "data-variant", "expected": "destructive" }
+      },
+      {
+        "id": "no-runtime-errors",
+        "label": "Zero unexpected console, page, or local request errors",
+        "category": "runtime",
+        "trigger": "idle",
+        "measurement": { "kind": "no-runtime-errors" }
+      }
+    ],
+    "protectedConsumers": [
+      {
+        "controlId": "defaultBadge",
+        "label": "Default Badge",
+        "reason": "Sibling Badge outside this-use scope.",
+        "expectedSummary": "Retains data-variant='default'"
+      },
+      {
+        "controlId": "secondaryBadge",
+        "label": "Secondary Badge",
+        "reason": "Sibling Badge outside this-use scope.",
+        "expectedSummary": "Retains data-variant='secondary'"
+      },
+      {
+        "controlId": "existingDestructiveBadge",
+        "label": "Existing Destructive Badge",
+        "reason": "Sibling Badge outside this-use scope.",
+        "expectedSummary": "Retains data-variant='destructive'"
+      }
+    ]
+  }
+}

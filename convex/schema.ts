@@ -861,4 +861,162 @@ export default defineSchema({
   })
     .index("by_session", ["sessionId"])
     .index("by_expires_at", ["expiresAt"]),
+
+  // Durable live-component design decisions that survive client disconnects
+  // and transfer cleanly across ChatGPT, Claude, Antigravity, and web Studio.
+  componentDecisions: defineTable({
+    projectId: v.id("projects"),
+    ownerId: v.id("users"),
+    componentId: v.string(),
+    exampleId: v.string(),
+    repoKey: v.string(),
+    baseSha: v.string(),
+    packageRoot: v.string(),
+    modulePath: v.string(),
+    exportName: v.string(),
+    stack: v.union(
+      v.literal("react-storybook"),
+      v.literal("react-vite"),
+      v.literal("react-next"),
+      v.literal("react-generic"),
+      v.literal("unsupported")
+    ),
+    adapterStatus: v.union(
+      v.literal("indexed"),
+      v.literal("live_preview"),
+      v.literal("needs_setup"),
+      v.literal("source_confirmed"),
+      v.literal("unsupported")
+    ),
+    inventoryHash: v.string(),
+    inventory: v.any(),
+    revision: v.number(),
+    workingScope: v.union(
+      v.literal("this-use"),
+      v.literal("this-context"),
+      v.literal("shared-token"),
+      v.literal("all-uses")
+    ),
+    workingValues: v.any(),
+    workingCallSiteMatcher: v.optional(v.string()),
+    activeAlternativeId: v.optional(v.string()),
+    alternatives: v.any(),
+    annotations: v.any(),
+    lastIntent: v.optional(v.string()),
+    lastSuggested: v.optional(v.any()),
+    lastRequestId: v.optional(v.string()),
+    currentApprovalId: v.optional(v.string()),
+    currentApprovalHash: v.optional(v.string()),
+    currentApprovalManifest: v.optional(v.any()),
+    approvalHistory: v.optional(v.any()),
+    lastOpenedHost: v.optional(v.string()),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_owner", ["ownerId"])
+    .index("by_project_component_example", ["projectId", "componentId", "exampleId"]),
+
+  // Separately owner-authorized, revocable cloud implementation jobs pinned
+  // to an immutable approvalHash and baseSha with lease fencing and drift checks.
+  componentJobs: defineTable({
+    projectId: v.id("projects"),
+    ownerId: v.id("users"),
+    decisionId: v.id("componentDecisions"),
+    approvalId: v.string(),
+    approvalHash: v.string(),
+    baseSha: v.string(),
+    observedSha: v.optional(v.string()),
+    executor: v.union(
+      v.literal("studio-cloud"),
+      v.literal("codex-cloud"),
+      v.literal("claude-cloud"),
+      v.literal("local-agent")
+    ),
+    idempotencyKey: v.string(),
+    state: v.union(
+      v.literal("queued"),
+      v.literal("claimed"),
+      v.literal("working"),
+      v.literal("verifying"),
+      v.literal("ready_for_review"),
+      v.literal("needs_attention"),
+      v.literal("cancelled"),
+      v.literal("failed")
+    ),
+    leaseGeneration: v.number(),
+    workerId: v.optional(v.string()),
+    leaseExpiresAt: v.optional(timestamp),
+    revokedAt: v.optional(timestamp),
+    revokedBy: v.optional(v.id("users")),
+    revokeReason: v.optional(v.string()),
+    driftDetected: v.optional(v.boolean()),
+    patchDiff: v.optional(v.string()),
+    patchDigest: v.optional(v.string()),
+    targetFiles: v.optional(v.array(v.string())),
+    prUrl: v.optional(v.string()),
+    previewUrl: v.optional(v.string()),
+    motionEvidence: v.optional(v.any()),
+    verificationStatus: v.optional(
+      v.union(v.literal("unverified"), v.literal("verified"), v.literal("failed"))
+    ),
+    verifiedBy: v.optional(v.string()),
+    checkSummary: v.optional(v.string()),
+    checkpoints: v.any(),
+    authorizedBy: v.id("users"),
+    authorizedAt: timestamp,
+    completedAt: v.optional(timestamp),
+    updatedAt: timestamp,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_decision", ["decisionId"])
+    .index("by_project_idempotency", ["projectId", "idempotencyKey"])
+    .index("by_owner", ["ownerId"]),
+
+  // Separate, immutable independent verification records bound to an exact
+  // jobId, approvalId, approvalHash, patchDigest, and verificationContractDigest.
+  componentJobVerifications: defineTable({
+    projectId: v.id("projects"),
+    decisionId: v.id("componentDecisions"),
+    jobId: v.id("componentJobs"),
+    approvalId: v.string(),
+    approvalHash: v.string(),
+    verificationContractDigest: v.string(),
+    patchDigest: v.string(),
+    verifierId: v.string(),
+    verdict: v.union(v.literal("verified"), v.literal("unverified"), v.literal("failed")),
+    report: v.any(),
+    createdAt: timestamp,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_job", ["jobId"])
+    .index("by_decision", ["decisionId"]),
+
+  // Immutable server-prepared pre-approval verification descriptors bound to exact
+  // owner, project, decision, repo/SHA, inventoryHash, revision, scope, target, and context.
+  componentApprovalPreparations: defineTable({
+    // Optional only for rows written before preparations were bound to saved values.
+    intentDigest: v.optional(v.string()),
+    projectId: v.id("projects"),
+    decisionId: v.id("componentDecisions"),
+    ownerId: v.id("users"),
+    repoKey: v.string(),
+    baseSha: v.string(),
+    packageRoot: v.string(),
+    modulePath: v.string(),
+    exportName: v.string(),
+    inventoryHash: v.string(),
+    revision: v.number(),
+    scope: v.string(),
+    callSiteMatcher: v.optional(v.string()),
+    targetFiles: v.array(v.string()),
+    context: v.any(),
+    status: v.union(v.literal("ready"), v.literal("blocked")),
+    blockers: v.optional(v.array(v.object({ code: v.string(), message: v.string() }))),
+    descriptor: v.optional(v.any()),
+    descriptorDigest: v.optional(v.string()),
+    createdAt: timestamp,
+  })
+    .index("by_project", ["projectId"])
+    .index("by_decision", ["decisionId", "createdAt"]),
 });

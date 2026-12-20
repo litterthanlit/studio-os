@@ -18,6 +18,7 @@ import { inferSiteBaseUrl } from "@/lib/repo/on-demand-capture";
 import { IconPlus } from "./EditorIcons";
 import { LayersPanelV3 } from "./LayersPanelV3";
 import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
+import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 import { RepoComponents } from "./RepoComponents";
 import { RepoPages } from "./RepoPages";
 import { VariablesPanel } from "./VariablesPanel";
@@ -31,6 +32,7 @@ type EditorLeftPanelProps = {
   onFitScreens: () => void;
   onTabChange: (tab: EditorLeftTabId) => void;
   onInsertPromptSnippet?: (snippet: string) => void;
+  onEditLiveComponent?: (component: RepoComponentSummary) => void;
 };
 
 const REF_IMAGE_MAX_DIM = 400;
@@ -210,6 +212,7 @@ export function EditorLeftPanel({
   onFocusItems,
   onFitScreens,
   onInsertPromptSnippet,
+  onEditLiveComponent,
 }: EditorLeftPanelProps) {
   const { state, dispatch } = useCanvas();
   const convex = useConvex();
@@ -435,6 +438,7 @@ export function EditorLeftPanel({
                     onInsertPromptSnippet(`Use ${component.name} (${component.importPath})`)
                 : undefined
             }
+            onEditLiveComponent={onEditLiveComponent}
           />
         )}
         {activeTab === "sources" && activeSourceView === "images" && (

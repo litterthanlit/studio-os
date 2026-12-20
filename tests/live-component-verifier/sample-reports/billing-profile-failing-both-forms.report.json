@@ -1,0 +1,319 @@
+{
+  "schemaVersion": "live-component-verification-report/v1",
+  "scopeKind": "instance",
+  "scopeSummary": "Only Billing Save should press to 94%. Profile Save must stay at 97%.",
+  "overall": "failed",
+  "visual": {
+    "status": "passed",
+    "summary": "All 2 visual capture(s) matched approved baselines.",
+    "checks": [
+      {
+        "id": "billing-idle",
+        "label": "Billing resting viewport matches approved idle frame",
+        "mode": "idle",
+        "route": "/billing-profile.html",
+        "status": "passed",
+        "observedRgbSha256": "386c2db070078ae04b3521fe1e8f1992745a88345d09f7163de3f6c83a4620fd",
+        "expectedRgbSha256": "386c2db070078ae04b3521fe1e8f1992745a88345d09f7163de3f6c83a4620fd",
+        "diffShare": 0,
+        "pausedAnimations": [
+          "spin"
+        ],
+        "reason": "Exact RGB viewport digest match."
+      },
+      {
+        "id": "billing-held-save",
+        "label": "Billing Save held for 275ms matches approved held frame",
+        "mode": "held-control",
+        "controlId": "billingSave",
+        "route": "/billing-profile.html",
+        "status": "passed",
+        "observedRgbSha256": "2f6e1c73a949a8315134745bb317d16b5fb7b6bb038364a325405e08110f56a3",
+        "expectedRgbSha256": "2f6e1c73a949a8315134745bb317d16b5fb7b6bb038364a325405e08110f56a3",
+        "diffShare": 0,
+        "pausedAnimations": [
+          "spin"
+        ],
+        "reason": "Exact RGB viewport digest match."
+      }
+    ]
+  },
+  "behavior": {
+    "status": "passed",
+    "summary": "All 10 behavioral & runtime check(s) passed.",
+    "checks": [
+      {
+        "id": "billing-save-press-94",
+        "label": "Billing Save presses to 94% scale",
+        "category": "target-effect",
+        "controlId": "billingSave",
+        "route": "/billing-profile.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "0.94",
+        "observed": "0.94",
+        "reason": "Observed scale 0.94 matches expected 0.94 (±0.005)."
+      },
+      {
+        "id": "billing-save-release",
+        "label": "Billing Save returns to resting scale after release",
+        "category": "release",
+        "controlId": "billingSave",
+        "route": "/billing-profile.html",
+        "trigger": "pointer-press-release",
+        "status": "passed",
+        "expected": "none",
+        "observed": "none",
+        "reason": "No CSS scale transform applied."
+      },
+      {
+        "id": "billing-save-click",
+        "label": "Billing Save activates on pointer click",
+        "category": "activation",
+        "controlId": "billingSave",
+        "route": "/billing-profile.html",
+        "trigger": "pointer-click",
+        "status": "passed",
+        "expected": "+1",
+        "observed": "+1",
+        "reason": "Activation count changed by +1 as expected."
+      },
+      {
+        "id": "billing-save-enter",
+        "label": "Billing Save activates on Enter key",
+        "category": "keyboard",
+        "controlId": "billingSave",
+        "route": "/billing-profile.html",
+        "trigger": "keyboard-enter",
+        "status": "passed",
+        "expected": "+1",
+        "observed": "+1",
+        "reason": "Activation count changed by +1 as expected."
+      },
+      {
+        "id": "billing-save-space",
+        "label": "Billing Save activates on Space key",
+        "category": "keyboard",
+        "controlId": "billingSave",
+        "route": "/billing-profile.html",
+        "trigger": "keyboard-space",
+        "status": "passed",
+        "expected": "+1",
+        "observed": "+1",
+        "reason": "Activation count changed by +1 as expected."
+      },
+      {
+        "id": "billing-save-reduced-motion",
+        "label": "Billing Save respects prefers-reduced-motion (scale 1)",
+        "category": "reduced-motion",
+        "controlId": "billingSave",
+        "route": "/billing-profile.html",
+        "trigger": "reduced-motion-pointer-hold",
+        "status": "passed",
+        "expected": "1",
+        "observed": "1",
+        "reason": "Observed scale 1 matches expected 1 (±0.005)."
+      },
+      {
+        "id": "billing-cancel-stays-97",
+        "label": "Billing Cancel keeps 97% press scale",
+        "category": "protected-invariant",
+        "controlId": "cancel",
+        "route": "/billing-profile.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "0.97",
+        "observed": "0.97",
+        "reason": "Observed scale 0.97 matches expected 0.97 (±0.005)."
+      },
+      {
+        "id": "billing-segmented-stays-97",
+        "label": "Billing Segmented keeps 97% press scale",
+        "category": "protected-invariant",
+        "controlId": "segmented",
+        "route": "/billing-profile.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "0.97",
+        "observed": "0.97",
+        "reason": "Observed scale 0.97 matches expected 0.97 (±0.005)."
+      },
+      {
+        "id": "device-no-scale",
+        "label": "Device button has no CSS scale transform",
+        "category": "protected-invariant",
+        "controlId": "device",
+        "route": "/billing-profile.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "none",
+        "observed": "none",
+        "reason": "No CSS scale transform applied."
+      },
+      {
+        "id": "disabled-no-scale",
+        "label": "Disabled button does not scale",
+        "category": "disabled",
+        "controlId": "disabled",
+        "route": "/billing-profile.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "none",
+        "observed": "none",
+        "reason": "No CSS scale transform applied."
+      },
+      {
+        "id": "disabled-no-focus",
+        "label": "Disabled button is not focusable",
+        "category": "disabled",
+        "controlId": "disabled",
+        "route": "/billing-profile.html",
+        "trigger": "idle",
+        "status": "passed",
+        "expected": "false",
+        "observed": "false",
+        "reason": "Keyboard focusability matched (false)."
+      },
+      {
+        "id": "loading-no-scale",
+        "label": "Loading button does not scale while busy",
+        "category": "loading",
+        "controlId": "loading",
+        "route": "/billing-profile.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "none",
+        "observed": "none",
+        "reason": "No CSS scale transform applied."
+      },
+      {
+        "id": "loading-no-click",
+        "label": "Loading button ignores clicks while busy",
+        "category": "loading",
+        "controlId": "loading",
+        "route": "/billing-profile.html",
+        "trigger": "pointer-click",
+        "status": "passed",
+        "expected": "+0",
+        "observed": "+0",
+        "reason": "Activation count changed by +0 as expected."
+      },
+      {
+        "id": "profile-save-stays-97",
+        "label": "Profile Save keeps original 97% press scale",
+        "category": "protected-invariant",
+        "controlId": "profileSave",
+        "route": "/billing-profile.html#profile",
+        "trigger": "pointer-hold",
+        "status": "failed",
+        "expected": "0.97",
+        "observed": "0.94",
+        "reason": "Expected scale 0.97 (±0.005), observed 0.94."
+      },
+      {
+        "id": "no-runtime-errors",
+        "label": "Zero unexpected browser console, page, or network errors",
+        "category": "runtime",
+        "route": "/billing-profile.html",
+        "trigger": "idle",
+        "status": "passed",
+        "expected": "0 runtime/console/network errors",
+        "observed": "0 errors",
+        "reason": "No page errors, console errors, or failed local requests occurred."
+      }
+    ]
+  },
+  "scope": {
+    "status": "failed",
+    "summary": "Unintended changes on: Profile Save (expected 0.97, got 0.94)",
+    "intendedChanges": [
+      {
+        "controlId": "billingSave",
+        "label": "Billing Save",
+        "role": "in-scope",
+        "status": "passed",
+        "expected": "0.94",
+        "observed": "0.94",
+        "detail": "Observed scale 0.94 matches expected 0.94 (±0.005)."
+      }
+    ],
+    "unintendedChanges": [
+      {
+        "controlId": "profileSave",
+        "label": "Profile Save",
+        "role": "protected",
+        "status": "failed",
+        "expected": "0.97",
+        "observed": "0.94",
+        "detail": "Expected scale 0.97 (±0.005), observed 0.94. (Same primary Matte Button with className='form-submit' in #profile form; a broad .form-submit rule silently mutates it.)"
+      }
+    ],
+    "unverifiedControls": [],
+    "coverage": {
+      "sampledControlIds": [
+        "billingSave",
+        "cancel",
+        "device",
+        "disabled",
+        "loading",
+        "profileSave",
+        "segmented"
+      ],
+      "totalKnownAffectedConsumers": 5,
+      "sampledKnownAffectedConsumers": 4,
+      "untestedAffectedConsumers": [
+        {
+          "id": "consumer-team-settings-save",
+          "label": "Team Settings Save (unmounted route)",
+          "filePath": "gallery/src/forms/team-settings-form.tsx",
+          "role": "protected",
+          "reason": "Not mounted in this browser fixture (Another form using .form-submit outside this two-route fixture; flagged explicitly as untested affected coverage.)."
+        }
+      ],
+      "coverageComplete": false,
+      "note": "Sampled 4/5 known affected consumer(s); 1 other affected use(s) not tested in this fixture (Team Settings Save (unmounted route))."
+    }
+  },
+  "runtimeErrors": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "failedRequests": []
+  },
+  "binding": {
+    "approvalId": "apr_litt_billing_save_only_94_v1",
+    "approvalHash": "91f339e641cf0856513f51c7b315ae057f1b5656400110c71b7ca63680f88594",
+    "verificationSpecDigest": "91f339e641cf0856513f51c7b315ae057f1b5656400110c71b7ca63680f88594",
+    "repository": "litterthanlit/litt.md",
+    "baseRevision": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b",
+    "candidateLabel": "bothForms",
+    "candidateRevision": "f38ac18be0f7+overlay:e194d6ebf96e",
+    "patchDigest": null,
+    "overlayBundleDigest": "e194d6ebf96efceea3e5736dac93bd135cf3afe006aa84c66f48c48edf3eb708",
+    "harnessDigest": "73f7ccea877077f6ac79b7482fb7903f9d3e54bc333a882466bbf913cffa840a",
+    "approvedBaselinesDigest": "ecfb8d07effc9902ea9ece5d30354dc87488fbd4ecdf65781ca81fcb09dde0f5",
+    "verifiedInputsDigest": "d962c06c052282f54b7a41ac1926b1ffd6cd3e19b8e90c4e8d969341c518ca4d",
+    "approvedTargetFiles": [],
+    "observedChangedFiles": [
+      "gallery/src/forms.css"
+    ],
+    "unapprovedChangedFiles": [],
+    "bundleDigest": "fac5d4d254795df6ec51460dd9d21fe5ddfa0e06ac26c0f62080bbd1cbe489e9",
+    "fixtureId": "litt-md-billing-profile-v1",
+    "fixtureDigest": "671b3991a2d1f652a796cc9d39c7ee284fbba6e4073a87d8bc1d3734b333c2b6",
+    "acceptanceCriteriaDigest": "8ea9583e17bf31ea4b7e2434937320d61268c133243c02ee337392d35704600e"
+  },
+  "provenance": {
+    "environment": "local",
+    "executionTrust": "untrusted-local",
+    "runner": "studio-os-live-component-verifier/v1.3",
+    "browserVersion": "Chrome/158.0.8127.36",
+    "builtFromGitTree": true,
+    "independentCleanBuild": true,
+    "previewOverridesStripped": true,
+    "previewOverridesDetectedAtRuntime": false,
+    "executedAt": "2026-12-18T09:13:42.711Z",
+    "durationMs": 15424
+  },
+  "acceptanceCriteriaMarkdown": "# Acceptance Criteria · Only Billing Save should press to 94%. Profile Save must stay at 97%.\n\n- **Schema:** `live-component-decision/v1`\n- **Approval:** `apr_litt_billing_save_only_94_v1` (approvalHash `91f339e641cf…`)\n- **Verification spec digest:** `91f339e641cf…`\n- **Repository:** `litterthanlit/litt.md` @ `f38ac18be0f7`\n- **Source target:** `Button` in `gallery/src/forms.css` (instance `billing-save`)\n- **Scope:** `instance` — in-scope: `billingSave`\n- **Example state:** fixture `litt-md-billing-profile-v1`, route `/billing-profile.html`, viewport `1160x425@1x` — Billing and Profile forms sharing Button(variant=primary, className='form-submit') via forms.css. Only Billing Save should press to 94%; Profile Save must stay at 97%.\n- **Rationale:** Scope the 94% press scale strictly to .billing .form-submit so Billing Save feels firmer without affecting Profile Save (same component, label, and class in another form) or other Matte/Device controls.\n\n## Visual fidelity checks\n- [ ] **Billing resting viewport matches approved idle frame** (`idle` at `/billing-profile.html`)\n- [ ] **Billing Save held for 275ms matches approved held frame** (`held-control` on `billingSave` at `/billing-profile.html` @ 275ms)\n\n## Behavioral & interaction checks\n- [ ] **[target-effect] Billing Save presses to 94% scale** (`billingSave`): on `pointer-hold` (275ms), expect CSS transform scale = 0.94 (±0.005)\n- [ ] **[release] Billing Save returns to resting scale after release** (`billingSave`): on `pointer-press-release` (275ms), expect CSS transform scale = none (no scaling)\n- [ ] **[activation] Billing Save activates on pointer click** (`billingSave`): on `pointer-click`, expect activation count changes by +1\n- [ ] **[keyboard] Billing Save activates on Enter key** (`billingSave`): on `keyboard-enter`, expect activation count changes by +1\n- [ ] **[keyboard] Billing Save activates on Space key** (`billingSave`): on `keyboard-space`, expect activation count changes by +1\n- [ ] **[reduced-motion] Billing Save respects prefers-reduced-motion (scale 1)** (`billingSave`): on `reduced-motion-pointer-hold` (275ms), expect CSS transform scale = 1 (±0.005)\n- [ ] **[protected-invariant] Billing Cancel keeps 97% press scale** (`cancel`): on `pointer-hold` (275ms), expect CSS transform scale = 0.97 (±0.005)\n- [ ] **[protected-invariant] Billing Segmented keeps 97% press scale** (`segmented`): on `pointer-hold` (275ms), expect CSS transform scale = 0.97 (±0.005)\n- [ ] **[protected-invariant] Device button has no CSS scale transform** (`device`): on `pointer-hold` (275ms), expect CSS transform scale = none (no scaling)\n- [ ] **[disabled] Disabled button does not scale** (`disabled`): on `pointer-hold` (275ms), expect CSS transform scale = none (no scaling)\n- [ ] **[disabled] Disabled button is not focusable** (`disabled`): on `idle`, expect control does not receive keyboard focus\n- [ ] **[loading] Loading button does not scale while busy** (`loading`): on `pointer-hold` (275ms), expect CSS transform scale = none (no scaling)\n- [ ] **[loading] Loading button ignores clicks while busy** (`loading`): on `pointer-click`, expect activation count changes by +0\n- [ ] **[protected-invariant] Profile Save keeps original 97% press scale** (`profileSave`): on `pointer-hold` (275ms), expect CSS transform scale = 0.97 (±0.005)\n- [ ] **[runtime] Zero unexpected browser console, page, or network errors**: on `idle`, expect zero uncaught page errors, console errors, or failed local requests\n\n## Protected consumers (must remain unchanged)\n- [ ] **Profile Save** (`profileSave`): Retains original 0.97 press scale — _Same primary Matte Button with className='form-submit' in #profile form; a broad .form-submit rule silently mutates it._\n- [ ] **Billing Cancel** (`cancel`): Retains original 0.97 press scale — _Sibling Matte Button in Billing form._\n- [ ] **Billing Segmented** (`segmented`): Retains original 0.97 press scale — _Shares Matte --press-scale token._\n- [ ] **Device button** (`device`): No CSS scale transform (none) — _Separate Device world._\n- [ ] **Billing Disabled** (`disabled`): Scale none, non-focusable — _Disabled buttons must never scale or focus._\n- [ ] **Billing Loading** (`loading`): Scale none, 0 activations — _Loading buttons must never scale or activate._\n\n## Untested affected uses (outside current browser fixture coverage)\n- [ ] **Team Settings Save (unmounted route)** (`gallery/src/forms/team-settings-form.tsx`, role `protected`): _Another form using .form-submit outside this two-route fixture; flagged explicitly as untested affected coverage._\n",
+  "staleReasons": []
+}

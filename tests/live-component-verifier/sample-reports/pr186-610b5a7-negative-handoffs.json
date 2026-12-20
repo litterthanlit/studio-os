@@ -1,0 +1,67 @@
+{
+  "pr186Commit": "610b5a78d1be8214c6fec6edfa37b4e025ccfceb",
+  "provenance": "local (unmodified 610b5a7 handoff exports — zero repair or approval regeneration)",
+  "shadcnBadgeDemo": {
+    "ok": false,
+    "mode": "worker",
+    "eligibleForTrustedSuccess": false,
+    "preservedApprovalId": "comp-appr-1-1797558858742",
+    "preservedApprovalHash": "5c671c179e23b68d5b0f783d94ef3a118833972dc0b41c6f8dd2771706b1963e",
+    "ownerHashVerified": true,
+    "contractDigestVerified": true,
+    "computedPatchDigest": "bede59318e01f5b2f7aa3020aaa045f3c38c0351d79eb080184c44c66c3a5f34",
+    "observedChangedFiles": [
+      "apps/v4/registry/new-york-v4/examples/badge-demo.tsx"
+    ],
+    "incompatibleContractPaths": [
+      "contractVersion",
+      "repositoryName",
+      "sourceIdentity",
+      "exampleState",
+      "scopeSpec",
+      "visualExpectations",
+      "behaviorAssertions"
+    ],
+    "issues": [
+      {
+        "code": "INCOMPATIBLE_VERIFICATION_CONTRACT",
+        "field": "manifest.verificationContract",
+        "message": "Embedded verificationContract does not match shared wire schema live-component-verification-contract/v1. Incompatible/missing paths: contractVersion, repositoryName, sourceIdentity, exampleState, scopeSpec, visualExpectations, behaviorAssertions."
+      }
+    ]
+  },
+  "littMdButton": {
+    "ok": false,
+    "mode": "worker",
+    "eligibleForTrustedSuccess": false,
+    "preservedApprovalId": "comp-appr-1-1797558843340",
+    "preservedApprovalHash": "9a775b3815ddab71f8e9d0905d4f14253036112784896b3848c5d2c69e12d2c9",
+    "ownerHashVerified": true,
+    "contractDigestVerified": true,
+    "computedPatchDigest": "586e1c2c3ee12c5427c0c2e4ec03aa9287b46c10485f00738e94203d990fbe5a",
+    "observedChangedFiles": [
+      "gallery/src/canvas/registry.tsx"
+    ],
+    "incompatibleContractPaths": [
+      "contractVersion",
+      "repositoryName",
+      "sourceIdentity",
+      "exampleState",
+      "scopeSpec",
+      "visualExpectations",
+      "behaviorAssertions"
+    ],
+    "issues": [
+      {
+        "code": "MISSING_WORKER_RESULT",
+        "field": "workerResult",
+        "message": "Real verification requires a complete worker result record (state='candidate_ready', driftDetected=false, observedSha, patchDiff, patchDigest, targetFiles). Use mode='local-patch-diagnostic' only for untrusted local diagnostics."
+      },
+      {
+        "code": "INCOMPATIBLE_VERIFICATION_CONTRACT",
+        "field": "manifest.verificationContract",
+        "message": "Embedded verificationContract does not match shared wire schema live-component-verification-contract/v1. Incompatible/missing paths: contractVersion, repositoryName, sourceIdentity, exampleState, scopeSpec, visualExpectations, behaviorAssertions."
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "jobId": "componentJobs:4",
+  "leaseGeneration": 1,
+  "workerId": "worker-litt-single",
+  "repoKey": "litterthanlit/litt.md",
+  "packageRoot": "gallery",
+  "baseSha": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b",
+  "observedFiles": [
+    "gallery/src/canvas/registry.tsx"
+  ],
+  "approvalId": "comp-appr-1-1797585967123",
+  "approvalHash": "27dc7d79d0de9f6d64b6dc1a66f5fcfb7a6564ddd0e1b012376fcdcfcca4fe06",
+  "verificationContractDigest": "5897acb386e4d24a6a5ce1625dd5b73f19add2ee355f31751184f61f0efc3ecc",
+  "patchDigest": "586e1c2c3ee12c5427c0c2e4ec03aa9287b46c10485f00738e94203d990fbe5a"
+}

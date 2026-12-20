@@ -1,0 +1,193 @@
+{
+  "decisionId": "componentDecisions:3",
+  "approvalId": "comp-appr-1-1797585989414",
+  "approvalHash": "59111bb1eedc99c9a20b75a71f9585c824cd5eb725e3eca9af5dad665b7f4035",
+  "verificationContractDigest": "59c0515e3903d1f10a4c7a6cd8da702f3cdac790ba4ba3ed7e3c637fbf78ca96",
+  "manifest": {
+    "version": 1,
+    "decisionId": "componentDecisions:3",
+    "projectId": "projects:2",
+    "componentId": "shadcn-ui/ui:apps/v4:apps/v4/registry/new-york-v4/ui/badge.tsx#Badge",
+    "exampleId": "gallery:apps/v4/registry/new-york-v4/examples/badge-demo.tsx#Badge",
+    "baseSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+    "inventoryHash": "492bd04dfc9d307e",
+    "revision": 1,
+    "alternativeId": "B",
+    "scope": "this-use",
+    "context": {},
+    "callSiteMatcher": "<Badge variant=\"outline\">Outline</Badge>",
+    "values": {
+      "prop:variant": "destructive"
+    },
+    "targetFiles": [
+      "apps/v4/registry/new-york-v4/examples/badge-demo.tsx"
+    ],
+    "verificationContractDigest": "59c0515e3903d1f10a4c7a6cd8da702f3cdac790ba4ba3ed7e3c637fbf78ca96",
+    "verificationContract": {
+      "contractVersion": "live-component-verification-contract/v1",
+      "repositoryName": "shadcn-ui/ui",
+      "repositoryUrl": "https://github.com/shadcn-ui/ui",
+      "rationale": "Apply this-use update to Badge (Outline): Variant: outline -> destructive.",
+      "sourceIdentity": {
+        "componentName": "Badge",
+        "filePath": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "exportName": "Badge",
+        "instanceId": "target-badge-outline"
+      },
+      "exampleState": {
+        "fixtureId": "shadcn-ui-ui-badge-v1",
+        "fixtureDigest": "266ac524d214f7c7dd5f22cad30c64c5eb1c592e37d948b3292c18e7170b7b7a",
+        "harnessDigest": "32f878da666b8ea0b6129945d2dc9c3cce7ef7837208009de307447d35db734a",
+        "route": "/badge-preview.html",
+        "stateDescription": "Badge tracked example (gallery:apps/v4/registry/new-york-v4/examples/badge-demo.tsx#Badge) in default state.",
+        "viewport": {
+          "width": 960,
+          "height": 320,
+          "dpr": 1
+        },
+        "pauseUnrelatedAnimations": []
+      },
+      "scopeSpec": {
+        "summary": "Scope \"this-use\" targeting Badge (Outline) in apps/v4/registry/new-york-v4/examples/badge-demo.tsx.",
+        "targetControlId": "target-badge-outline",
+        "inScopeControlIds": [
+          "target-badge-outline"
+        ],
+        "protectedControlIds": [
+          "protected-badge-badge-1",
+          "protected-badge-secondary-2",
+          "protected-badge-destructive-3"
+        ],
+        "knownAffectedConsumers": [
+          {
+            "id": "in-scope-target-badge-outline",
+            "label": "Target Badge (Outline)",
+            "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "role": "in-scope",
+            "controlId": "target-badge-outline",
+            "reason": "Selected call site (<Badge variant=\"outline\">Outline</Badge>) approved for this-use update."
+          },
+          {
+            "id": "protected-protected-badge-badge-1",
+            "label": "Badge (Badge)",
+            "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "role": "protected",
+            "controlId": "protected-badge-badge-1",
+            "reason": "Sibling Badge call site outside this-use scope."
+          },
+          {
+            "id": "protected-protected-badge-secondary-2",
+            "label": "Badge (Secondary)",
+            "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "role": "protected",
+            "controlId": "protected-badge-secondary-2",
+            "reason": "Sibling Badge call site outside this-use scope."
+          },
+          {
+            "id": "protected-protected-badge-destructive-3",
+            "label": "Badge (Destructive)",
+            "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "role": "protected",
+            "controlId": "protected-badge-destructive-3",
+            "reason": "Sibling Badge call site outside this-use scope."
+          }
+        ]
+      },
+      "visualExpectations": [
+        {
+          "id": "badge-idle",
+          "label": "Badge resting viewport matches pre-approved target",
+          "mode": "idle"
+        }
+      ],
+      "behaviorAssertions": [
+        {
+          "id": "target-variant-destructive",
+          "label": "Target Badge (Outline) switches variant from \"outline\" to \"destructive\"",
+          "category": "target-effect",
+          "controlId": "target-badge-outline",
+          "trigger": "idle",
+          "measurement": {
+            "kind": "attribute",
+            "name": "data-variant",
+            "expected": "destructive"
+          }
+        },
+        {
+          "id": "protected-protected-badge-badge-1-variant",
+          "label": "Protected Badge (Badge) keeps variant=\"secondary\"",
+          "category": "protected-invariant",
+          "controlId": "protected-badge-badge-1",
+          "trigger": "idle",
+          "measurement": {
+            "kind": "attribute",
+            "name": "data-variant",
+            "expected": "secondary"
+          }
+        },
+        {
+          "id": "protected-protected-badge-secondary-2-variant",
+          "label": "Protected Badge (Secondary) keeps variant=\"destructive\"",
+          "category": "protected-invariant",
+          "controlId": "protected-badge-secondary-2",
+          "trigger": "idle",
+          "measurement": {
+            "kind": "attribute",
+            "name": "data-variant",
+            "expected": "destructive"
+          }
+        },
+        {
+          "id": "no-runtime-errors",
+          "label": "Zero unexpected console, page, or local request errors",
+          "category": "runtime",
+          "trigger": "idle",
+          "measurement": {
+            "kind": "no-runtime-errors"
+          }
+        }
+      ],
+      "protectedConsumers": [
+        {
+          "controlId": "protected-badge-badge-1",
+          "label": "Badge (Badge)",
+          "reason": "Sibling Badge call site outside this-use scope.",
+          "expectedSummary": "Retains unmodified baseline appearance and behavior"
+        },
+        {
+          "controlId": "protected-badge-secondary-2",
+          "label": "Badge (Secondary)",
+          "reason": "Sibling Badge call site outside this-use scope.",
+          "expectedSummary": "Retains unmodified variant=\"secondary\""
+        },
+        {
+          "controlId": "protected-badge-destructive-3",
+          "label": "Badge (Destructive)",
+          "reason": "Sibling Badge call site outside this-use scope.",
+          "expectedSummary": "Retains unmodified variant=\"destructive\""
+        }
+      ]
+    },
+    "producerMetadata": {
+      "packageRoot": "apps/v4",
+      "expectedBehavior": [
+        {
+          "bindingId": "prop:variant",
+          "label": "Variant",
+          "beforeValue": "outline",
+          "afterValue": "destructive",
+          "propName": "variant",
+          "unit": "string"
+        }
+      ],
+      "expectedAppearance": [
+        "Variant: outline -> destructive (string)"
+      ],
+      "callSiteOriginalProps": {
+        "variant": "outline"
+      }
+    },
+    "approvedBy": "users:1",
+    "approvedAt": 1797585989414
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "package": "studio-os-live-component-verifier",
+  "version": "1.3.0",
+  "studioOsBaseCommit": "debf54e2286a4633423b33cfae2a6bed06b4b089",
+  "pr186FrozenNegativeCommit": "64e43006d66a6438a73a680e63ac503f1e7956d2",
+  "pr186HandoffNegativeCommit": "610b5a78d1be8214c6fec6edfa37b4e025ccfceb",
+  "littMdPinnedCommit": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b",
+  "shadcnUiPinnedCommit": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+  "isolatedDirectory": "tests/live-component-verifier",
+  "trackedFilesModifiedInStudioOs": 0,
+  "sharedContract": {
+    "specMarkdown": "contract/shared-contract-v1.md",
+    "jsonSchema": "contract/shared-contract-v1.schema.json",
+    "sharedValidationCli": "contract/validate-shared-contract.ts",
+    "positiveHandoffCli": "cli.ts accept-handoff",
+    "badgeSample": "fixtures/shadcn-badge/sample-shared-contract-badge-v1.json",
+    "pr186610b5a7NegativeFixtures": [
+      "fixtures/pr186-610b5a7-negative/shadcn-badge-demo/",
+      "fixtures/pr186-610b5a7-negative/litt-md-button/"
+    ]
+  },
+  "provenanceSummary": {
+    "local": [
+      "Permanent v1.3 security, worker-binding, authoritative-gate, and 610b5a7 handoff regressions (proof/run-v13-security-regressions.ts)",
+      "Core deterministic regressions R1-R7 (proof/run-regressions.ts)",
+      "Real headless Chromium runs on shadcn-ui/ui @ b19754f BadgeDemo (original, fourth-only, sibling-edited) + accept-handoff blocked exit 3",
+      "Real headless Chromium runs on litt.md @ f38ac18 tracked gallery/src/canvas/registry.tsx SettingsToday Save (original, tracked-save-only, save-and-cancel) + accept-handoff blocked exit 3",
+      "Real headless Chromium runs on litt.md Billing/Profile two-route builds (baseline, onlyBilling, bothForms, no-Profile)",
+      "Real headless Chromium runs on litt.md 4-build scope disambiguation + unrelated acme/billing-ui CLI portability",
+      "Real git archive + git apply --check on PR #186 64e4300 and 610b5a7 raw diffs"
+    ],
+    "simulated": [
+      "PR #186 Convex handlers executed via PR #186 FakeConvex in proof/run-pr186-integration.ts",
+      "Isolated synthetic contract control manifest in Step 2 of proof/run-pr186-integration.ts",
+      "Complete-evidence HMAC attestation signing and prepareTrustedHostedCheckRun payload preparation (readyToPublish: true, published: false) verified locally with an ephemeral test key"
+    ],
+    "genuinelyHosted": []
+  },
+  "testCommands": [
+    "SHADCN_UI_FIXTURE_DIR=/path/to/shadcn-ui LITT_MD_REPO_PATH=/path/to/litt.md npx tsx tests/live-component-verifier/proof/run-v13-security-regressions.ts",
+    "npx tsx tests/live-component-verifier/proof/run-regressions.ts",
+    "SHADCN_UI_FIXTURE_DIR=/path/to/shadcn-ui BADGE_NODE_MODULES=/path/to/badge-deps/node_modules npx tsx tests/live-component-verifier/proof/run-badge-browser-proof.ts",
+    "LITT_MD_REPO_PATH=/path/to/litt.md npx tsx tests/live-component-verifier/proof/run-litt-registry-proof.ts",
+    "LITT_MD_REPO_PATH=/path/to/litt.md npx tsx tests/live-component-verifier/proof/run-billing-profile-proof.ts",
+    "LITT_MD_REPO_PATH=/path/to/litt.md npx tsx tests/live-component-verifier/proof/run-proof.ts",
+    "PR186_REPO_PATH=/path/to/studio-os-pr186-64e4300 LITT_MD_REPO_PATH=/path/to/litt.md npx tsx tests/live-component-verifier/proof/run-pr186-integration.ts",
+    "npx tsc --noEmit && npx eslint tests/live-component-verifier/"
+  ],
+  "sampleReports": {
+    "passing": [
+      "sample-reports/billing-profile-passing.report.json",
+      "sample-reports/pr186-control-passing-report.json",
+      "sample-reports/pr186-control-github-check.json",
+      "sample-reports/regression-build-isolation.json"
+    ],
+    "failing": [
+      "sample-reports/billing-profile-failing-both-forms.report.json",
+      "sample-reports/billing-profile-failing-github-check.json",
+      "sample-reports/badge-original.report.json",
+      "sample-reports/badge-sibling-edited.report.json",
+      "sample-reports/litt-registry-original.report.json",
+      "sample-reports/litt-registry-save-and-cancel.report.json",
+      "sample-reports/pr186-64e4300-raw-worker-integration.json",
+      "sample-reports/pr186-610b5a7-negative-handoffs.json",
+      "sample-reports/pr186-spoofed-hosted-rejection.json",
+      "sample-reports/badge-negative-case-report.json"
+    ],
+    "unverified": [
+      "sample-reports/billing-profile-unverified-no-profile.report.json",
+      "sample-reports/badge-requested-fourth-only.report.json",
+      "sample-reports/litt-registry-tracked-save-only.report.json"
+    ]
+  }
+}

@@ -1,0 +1,171 @@
+{
+  "schemaVersion": "live-component-verification-report/v1",
+  "scopeKind": "this-use",
+  "scopeSummary": "Only the target Outline Badge in BadgeDemo should render as variant='destructive'.",
+  "overall": "unverified",
+  "visual": {
+    "status": "unverified",
+    "summary": "1 visual capture(s) unverified (no approved baseline digest/PNG).",
+    "checks": [
+      {
+        "id": "badge-demo-idle",
+        "label": "BadgeDemo resting viewport matches pre-execution frozen target",
+        "mode": "idle",
+        "route": "/badge-demo.html",
+        "status": "unverified",
+        "observedRgbSha256": "efc0990aee7062f721c8af5ba8fe7c957b4a79a1ddda5e9cff62cd07b081a7c0",
+        "expectedRgbSha256": null,
+        "diffShare": null,
+        "pausedAnimations": [],
+        "reason": "No approved visual baseline digest or PNG was provided; cannot verify visual fidelity."
+      }
+    ]
+  },
+  "behavior": {
+    "status": "passed",
+    "summary": "All 1 behavioral & runtime check(s) passed.",
+    "checks": [
+      {
+        "id": "target-badge-variant-destructive",
+        "label": "Target Outline badge switches to destructive variant",
+        "category": "target-effect",
+        "controlId": "targetBadge",
+        "route": "/badge-demo.html",
+        "trigger": "idle",
+        "status": "passed",
+        "expected": "destructive",
+        "observed": "destructive",
+        "reason": "Attribute \"data-variant\" matched expected value."
+      },
+      {
+        "id": "default-badge-preserved",
+        "label": "Default sibling badge remains default",
+        "category": "protected-invariant",
+        "controlId": "defaultBadge",
+        "route": "/badge-demo.html",
+        "trigger": "idle",
+        "status": "passed",
+        "expected": "default",
+        "observed": "default",
+        "reason": "Attribute \"data-variant\" matched expected value."
+      },
+      {
+        "id": "secondary-badge-preserved",
+        "label": "Secondary sibling badge remains secondary",
+        "category": "protected-invariant",
+        "controlId": "secondaryBadge",
+        "route": "/badge-demo.html",
+        "trigger": "idle",
+        "status": "passed",
+        "expected": "secondary",
+        "observed": "secondary",
+        "reason": "Attribute \"data-variant\" matched expected value."
+      },
+      {
+        "id": "existing-destructive-preserved",
+        "label": "Existing destructive sibling badge remains destructive",
+        "category": "protected-invariant",
+        "controlId": "existingDestructiveBadge",
+        "route": "/badge-demo.html",
+        "trigger": "idle",
+        "status": "passed",
+        "expected": "destructive",
+        "observed": "destructive",
+        "reason": "Attribute \"data-variant\" matched expected value."
+      },
+      {
+        "id": "no-runtime-errors",
+        "label": "Zero unexpected console, page, or local request errors",
+        "category": "runtime",
+        "route": "/badge-demo.html",
+        "trigger": "idle",
+        "status": "passed",
+        "expected": "0 runtime/console/network errors",
+        "observed": "0 errors",
+        "reason": "No page errors, console errors, or failed local requests occurred."
+      }
+    ]
+  },
+  "scope": {
+    "status": "passed",
+    "summary": "All 1 in-scope control(s) matched and all 3 sampled protected control(s) remained intact. Note: 1 additional known use(s) remain untested (Other Badge usages across registry examples).",
+    "intendedChanges": [
+      {
+        "controlId": "targetBadge",
+        "label": "Fourth Badge (Outline -> destructive)",
+        "role": "in-scope",
+        "status": "passed",
+        "expected": "destructive",
+        "observed": "destructive",
+        "detail": "Attribute \"data-variant\" matched expected value."
+      }
+    ],
+    "unintendedChanges": [],
+    "unverifiedControls": [],
+    "coverage": {
+      "sampledControlIds": [
+        "defaultBadge",
+        "existingDestructiveBadge",
+        "secondaryBadge",
+        "targetBadge"
+      ],
+      "totalKnownAffectedConsumers": 5,
+      "sampledKnownAffectedConsumers": 4,
+      "untestedAffectedConsumers": [
+        {
+          "id": "badge-other-examples",
+          "label": "Other Badge usages across registry examples",
+          "filePath": "apps/v4/registry/new-york-v4/examples/badge-outline.tsx",
+          "role": "protected",
+          "reason": "Not mounted in this browser fixture (Additional repo consumer outside this fixture; flagged as untested coverage.)."
+        }
+      ],
+      "coverageComplete": false,
+      "note": "Sampled 4/5 known affected consumer(s); 1 other affected use(s) not tested in this fixture (Other Badge usages across registry examples)."
+    }
+  },
+  "runtimeErrors": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "failedRequests": []
+  },
+  "binding": {
+    "approvalId": "local-badge-diagnostic",
+    "approvalHash": "3cc35c1383c4b81c6f22a1768f5cc0552e0dba57dead6dc20e1ca84ff26ca258",
+    "verificationSpecDigest": "3cc35c1383c4b81c6f22a1768f5cc0552e0dba57dead6dc20e1ca84ff26ca258",
+    "repository": "shadcn-ui/ui",
+    "baseRevision": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+    "candidateLabel": "requested-fourth-only",
+    "candidateRevision": "b19754fa65a9+patch:bede59318e01",
+    "patchDigest": "bede59318e01f5b2f7aa3020aaa045f3c38c0351d79eb080184c44c66c3a5f34",
+    "overlayBundleDigest": null,
+    "harnessDigest": "8cf04a223ecfc29ec2d7ba2901da591f3bec5d7a15432922d22524b6540428c3",
+    "approvedBaselinesDigest": "86bbeca7a8623cebb955fee4f12aa13efef6c8db7c1d382d68e35a797a51018c",
+    "verifiedInputsDigest": "f863149def42ecbaddab9c9c6747704babca43f05268a135d1975570d505f4d8",
+    "approvedTargetFiles": [
+      "apps/v4/registry/new-york-v4/examples/badge-demo.tsx"
+    ],
+    "observedChangedFiles": [
+      "apps/v4/registry/new-york-v4/examples/badge-demo.tsx"
+    ],
+    "unapprovedChangedFiles": [],
+    "bundleDigest": "d8df4acac4ab0460e1cbe8358d432a2fefe65d1473a102bf381cd6b6798354c9",
+    "fixtureId": "shadcn-badge-demo-v1",
+    "fixtureDigest": "cbc42c26cc03cf7b505ee28c4238e6d9187e0a045997278e5e4b362f12318b6e",
+    "acceptanceCriteriaDigest": "63a9bf727eefa9b6cb1a36ad3936b70991a18b9e0db9d54a07b27d46945408b4"
+  },
+  "provenance": {
+    "environment": "local",
+    "executionTrust": "untrusted-local",
+    "runner": "studio-os-live-component-verifier/v1.3",
+    "browserVersion": "Chrome/158.0.8127.36",
+    "builtFromGitTree": true,
+    "independentCleanBuild": true,
+    "previewOverridesStripped": true,
+    "previewOverridesDetectedAtRuntime": false,
+    "executedAt": "2026-12-18T09:08:10.816Z",
+    "durationMs": 5759
+  },
+  "acceptanceCriteriaMarkdown": "# Acceptance Criteria · Only the target Outline Badge in BadgeDemo should render as variant='destructive'.\n\n- **Schema:** `live-component-decision/v1`\n- **Approval:** `local-badge-diagnostic` (approvalHash `3cc35c1383c4…`)\n- **Verification spec digest:** `3cc35c1383c4…`\n- **Repository:** `shadcn-ui/ui` @ `b19754fa65a9`\n- **Source target:** `Badge` in `apps/v4/registry/new-york-v4/ui/badge.tsx` (instance `badge-demo-outline`)\n- **Approved target files:** `apps/v4/registry/new-york-v4/examples/badge-demo.tsx`\n- **Scope:** `this-use` — in-scope: `targetBadge`\n- **Example state:** fixture `shadcn-badge-demo-v1`, route `/badge-demo.html`, viewport `960x320@1x` — Light-mode BadgeDemo rendering Default, Secondary, Destructive, and target Outline Badge.\n- **Rationale:** Change only the fourth Badge call site in BadgeDemo from variant='outline' to variant='destructive' without modifying Badge component defaults or sibling Badges.\n\n## Visual fidelity checks\n- [ ] **BadgeDemo resting viewport matches pre-execution frozen target** (`idle`)\n\n## Behavioral & interaction checks\n- [ ] **[target-effect] Target Outline badge switches to destructive variant** (`targetBadge`): on `idle`, expect attribute \"data-variant\" = \"destructive\"\n- [ ] **[protected-invariant] Default sibling badge remains default** (`defaultBadge`): on `idle`, expect attribute \"data-variant\" = \"default\"\n- [ ] **[protected-invariant] Secondary sibling badge remains secondary** (`secondaryBadge`): on `idle`, expect attribute \"data-variant\" = \"secondary\"\n- [ ] **[protected-invariant] Existing destructive sibling badge remains destructive** (`existingDestructiveBadge`): on `idle`, expect attribute \"data-variant\" = \"destructive\"\n- [ ] **[runtime] Zero unexpected console, page, or local request errors**: on `idle`, expect zero uncaught page errors, console errors, or failed local requests\n\n## Protected consumers (must remain unchanged)\n- [ ] **Default Badge** (`defaultBadge`): Retains data-variant='default' — _Sibling Badge outside this-use scope._\n- [ ] **Secondary Badge** (`secondaryBadge`): Retains data-variant='secondary' — _Sibling Badge outside this-use scope._\n- [ ] **Existing Destructive Badge** (`existingDestructiveBadge`): Retains data-variant='destructive' — _Sibling Badge outside this-use scope._\n\n## Untested affected uses (outside current browser fixture coverage)\n- [ ] **Other Badge usages across registry examples** (`apps/v4/registry/new-york-v4/examples/badge-outline.tsx`, role `protected`): _Additional repo consumer outside this fixture; flagged as untested coverage._\n",
+  "staleReasons": []
+}

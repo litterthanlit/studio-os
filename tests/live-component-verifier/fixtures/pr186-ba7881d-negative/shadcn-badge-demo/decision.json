@@ -1,0 +1,701 @@
+{
+  "decisionId": "componentDecisions:3",
+  "projectId": "projects:2",
+  "componentId": "shadcn-ui/ui:apps/v4:apps/v4/registry/new-york-v4/ui/badge.tsx#Badge",
+  "exampleId": "gallery:apps/v4/registry/new-york-v4/examples/badge-demo.tsx#Badge",
+  "repoKey": "shadcn-ui/ui",
+  "baseSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+  "packageRoot": "apps/v4",
+  "modulePath": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+  "exportName": "Badge",
+  "stack": "react-next",
+  "adapterStatus": "source_confirmed",
+  "inventoryHash": "492bd04dfc9d307e",
+  "inventory": {
+    "inventoryHash": "492bd04dfc9d307e",
+    "adapterVersion": "1.1.0",
+    "componentId": "shadcn-ui/ui:apps/v4:apps/v4/registry/new-york-v4/ui/badge.tsx#Badge",
+    "exampleId": "gallery:apps/v4/registry/new-york-v4/examples/badge-demo.tsx#Badge",
+    "commitSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+    "context": {},
+    "state": "default",
+    "bindings": [
+      {
+        "id": "prop:className",
+        "label": "ClassName",
+        "category": "props",
+        "status": "requires-code",
+        "widget": "text",
+        "nativeUnit": "string",
+        "defaultValue": "",
+        "effectiveValue": "",
+        "propName": "className",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": []
+      },
+      {
+        "id": "prop:variant",
+        "label": "Variant",
+        "category": "props",
+        "status": "editable",
+        "widget": "text",
+        "nativeUnit": "string",
+        "defaultValue": "",
+        "effectiveValue": "",
+        "propName": "variant",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": [
+          {
+            "scope": "this-use",
+            "label": "Only this use",
+            "targetFile": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "targetSymbol": "Badge",
+            "affectedConsumers": [
+              {
+                "component": "Badge",
+                "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+                "role": "target"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "prop:asChild",
+        "label": "AsChild",
+        "category": "props",
+        "status": "editable",
+        "widget": "text",
+        "nativeUnit": "string",
+        "defaultValue": "",
+        "effectiveValue": "",
+        "propName": "asChild",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": [
+          {
+            "scope": "this-use",
+            "label": "Only this use",
+            "targetFile": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "targetSymbol": "Badge",
+            "affectedConsumers": [
+              {
+                "component": "Badge",
+                "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+                "role": "target"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "prop:variants",
+        "label": "Variants",
+        "category": "props",
+        "status": "editable",
+        "widget": "text",
+        "nativeUnit": "string",
+        "defaultValue": "",
+        "effectiveValue": "",
+        "propName": "variants",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": [
+          {
+            "scope": "this-use",
+            "label": "Only this use",
+            "targetFile": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "targetSymbol": "Badge",
+            "affectedConsumers": [
+              {
+                "component": "Badge",
+                "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+                "role": "target"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "prop:default",
+        "label": "Default",
+        "category": "props",
+        "status": "editable",
+        "widget": "text",
+        "nativeUnit": "string",
+        "defaultValue": "",
+        "effectiveValue": "",
+        "propName": "default",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": [
+          {
+            "scope": "this-use",
+            "label": "Only this use",
+            "targetFile": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "targetSymbol": "Badge",
+            "affectedConsumers": [
+              {
+                "component": "Badge",
+                "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+                "role": "target"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "prop:secondary",
+        "label": "Secondary",
+        "category": "props",
+        "status": "editable",
+        "widget": "text",
+        "nativeUnit": "string",
+        "defaultValue": "",
+        "effectiveValue": "",
+        "propName": "secondary",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": [
+          {
+            "scope": "this-use",
+            "label": "Only this use",
+            "targetFile": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "targetSymbol": "Badge",
+            "affectedConsumers": [
+              {
+                "component": "Badge",
+                "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+                "role": "target"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "prop:destructive",
+        "label": "Destructive",
+        "category": "props",
+        "status": "editable",
+        "widget": "text",
+        "nativeUnit": "string",
+        "defaultValue": "",
+        "effectiveValue": "",
+        "propName": "destructive",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": [
+          {
+            "scope": "this-use",
+            "label": "Only this use",
+            "targetFile": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "targetSymbol": "Badge",
+            "affectedConsumers": [
+              {
+                "component": "Badge",
+                "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+                "role": "target"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "prop:outline",
+        "label": "Outline",
+        "category": "props",
+        "status": "editable",
+        "widget": "text",
+        "nativeUnit": "string",
+        "defaultValue": "",
+        "effectiveValue": "",
+        "propName": "outline",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": [
+          {
+            "scope": "this-use",
+            "label": "Only this use",
+            "targetFile": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "targetSymbol": "Badge",
+            "affectedConsumers": [
+              {
+                "component": "Badge",
+                "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+                "role": "target"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "prop:ghost",
+        "label": "Ghost",
+        "category": "props",
+        "status": "editable",
+        "widget": "text",
+        "nativeUnit": "string",
+        "defaultValue": "",
+        "effectiveValue": "",
+        "propName": "ghost",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": [
+          {
+            "scope": "this-use",
+            "label": "Only this use",
+            "targetFile": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "targetSymbol": "Badge",
+            "affectedConsumers": [
+              {
+                "component": "Badge",
+                "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+                "role": "target"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "prop:link",
+        "label": "Link",
+        "category": "props",
+        "status": "editable",
+        "widget": "text",
+        "nativeUnit": "string",
+        "defaultValue": "",
+        "effectiveValue": "",
+        "propName": "link",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": [
+          {
+            "scope": "this-use",
+            "label": "Only this use",
+            "targetFile": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "targetSymbol": "Badge",
+            "affectedConsumers": [
+              {
+                "component": "Badge",
+                "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+                "role": "target"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "prop:defaultVariants",
+        "label": "DefaultVariants",
+        "category": "props",
+        "status": "editable",
+        "widget": "text",
+        "nativeUnit": "string",
+        "defaultValue": "",
+        "effectiveValue": "",
+        "propName": "defaultVariants",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": [
+          {
+            "scope": "this-use",
+            "label": "Only this use",
+            "targetFile": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "targetSymbol": "Badge",
+            "affectedConsumers": [
+              {
+                "component": "Badge",
+                "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+                "role": "target"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "breakpoint:viewport",
+        "label": "Viewport width",
+        "category": "breakpoints",
+        "status": "preview-only",
+        "widget": "select",
+        "nativeUnit": "px",
+        "options": [
+          "375",
+          "768",
+          "1280",
+          "1440"
+        ],
+        "defaultValue": "1440",
+        "effectiveValue": "1440",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": []
+      },
+      {
+        "id": "state:interaction",
+        "label": "Preview state",
+        "category": "states",
+        "status": "preview-only",
+        "widget": "select",
+        "nativeUnit": "state",
+        "options": [
+          "default",
+          "hover",
+          "active",
+          "focus-visible",
+          "disabled",
+          "loading"
+        ],
+        "defaultValue": "default",
+        "effectiveValue": "default",
+        "stateGuards": [],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": []
+      },
+      {
+        "id": "behavior:reduced-motion",
+        "label": "Reduced motion",
+        "category": "behavior",
+        "status": "preview-only",
+        "widget": "toggle",
+        "nativeUnit": "boolean",
+        "defaultValue": false,
+        "effectiveValue": false,
+        "stateGuards": [
+          "prefers-reduced-motion"
+        ],
+        "sourceFile": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "scopes": []
+      }
+    ],
+    "sourceTargets": [
+      {
+        "targetId": "impl:apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "kind": "component-impl",
+        "filePath": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "symbol": "Badge",
+        "affectedConsumers": [
+          {
+            "component": "Badge",
+            "filePath": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+            "role": "target"
+          }
+        ]
+      }
+    ],
+    "unsupportedLimits": []
+  },
+  "revision": 1,
+  "workingScope": "this-use",
+  "workingValues": {
+    "prop:className": "",
+    "prop:variant": "destructive",
+    "prop:asChild": "",
+    "prop:variants": "",
+    "prop:default": "",
+    "prop:secondary": "",
+    "prop:destructive": "",
+    "prop:outline": "",
+    "prop:ghost": "",
+    "prop:link": "",
+    "prop:defaultVariants": "",
+    "breakpoint:viewport": "1440",
+    "state:interaction": "default",
+    "behavior:reduced-motion": false
+  },
+  "workingCallSiteMatcher": "<Badge variant=\"outline\">Outline</Badge>",
+  "activeAlternativeId": "B",
+  "alternatives": [
+    {
+      "id": "original",
+      "label": "Original",
+      "inventoryHash": "492bd04dfc9d307e",
+      "values": {
+        "prop:className": "",
+        "prop:variant": "",
+        "prop:asChild": "",
+        "prop:variants": "",
+        "prop:default": "",
+        "prop:secondary": "",
+        "prop:destructive": "",
+        "prop:outline": "",
+        "prop:ghost": "",
+        "prop:link": "",
+        "prop:defaultVariants": "",
+        "breakpoint:viewport": "1440",
+        "state:interaction": "default",
+        "behavior:reduced-motion": false
+      },
+      "scope": "this-use",
+      "annotations": [],
+      "createdAt": 1797585989412
+    },
+    {
+      "id": "B",
+      "label": "Destructive alert badge",
+      "parentId": "original",
+      "inventoryHash": "492bd04dfc9d307e",
+      "values": {
+        "prop:className": "",
+        "prop:variant": "destructive",
+        "prop:asChild": "",
+        "prop:variants": "",
+        "prop:default": "",
+        "prop:secondary": "",
+        "prop:destructive": "",
+        "prop:outline": "",
+        "prop:ghost": "",
+        "prop:link": "",
+        "prop:defaultVariants": "",
+        "breakpoint:viewport": "1440",
+        "state:interaction": "default",
+        "behavior:reduced-motion": false
+      },
+      "scope": "this-use",
+      "annotations": [
+        {
+          "id": "pin-1-1797585989412",
+          "text": "Change only the Outline badge in BadgeDemo to destructive",
+          "createdAt": 1797585989412
+        }
+      ],
+      "createdAt": 1797585989412
+    }
+  ],
+  "annotations": [
+    {
+      "id": "pin-1-1797585989412",
+      "text": "Change only the Outline badge in BadgeDemo to destructive",
+      "createdAt": 1797585989412
+    }
+  ],
+  "currentApprovalId": "comp-appr-1-1797585989414",
+  "currentApprovalHash": "59111bb1eedc99c9a20b75a71f9585c824cd5eb725e3eca9af5dad665b7f4035",
+  "currentApprovalManifest": {
+    "version": 1,
+    "decisionId": "componentDecisions:3",
+    "projectId": "projects:2",
+    "componentId": "shadcn-ui/ui:apps/v4:apps/v4/registry/new-york-v4/ui/badge.tsx#Badge",
+    "exampleId": "gallery:apps/v4/registry/new-york-v4/examples/badge-demo.tsx#Badge",
+    "baseSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+    "inventoryHash": "492bd04dfc9d307e",
+    "revision": 1,
+    "alternativeId": "B",
+    "scope": "this-use",
+    "context": {},
+    "callSiteMatcher": "<Badge variant=\"outline\">Outline</Badge>",
+    "values": {
+      "prop:variant": "destructive"
+    },
+    "targetFiles": [
+      "apps/v4/registry/new-york-v4/examples/badge-demo.tsx"
+    ],
+    "verificationContractDigest": "59c0515e3903d1f10a4c7a6cd8da702f3cdac790ba4ba3ed7e3c637fbf78ca96",
+    "verificationContract": {
+      "contractVersion": "live-component-verification-contract/v1",
+      "repositoryName": "shadcn-ui/ui",
+      "repositoryUrl": "https://github.com/shadcn-ui/ui",
+      "rationale": "Apply this-use update to Badge (Outline): Variant: outline -> destructive.",
+      "sourceIdentity": {
+        "componentName": "Badge",
+        "filePath": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+        "exportName": "Badge",
+        "instanceId": "target-badge-outline"
+      },
+      "exampleState": {
+        "fixtureId": "shadcn-ui-ui-badge-v1",
+        "fixtureDigest": "266ac524d214f7c7dd5f22cad30c64c5eb1c592e37d948b3292c18e7170b7b7a",
+        "harnessDigest": "32f878da666b8ea0b6129945d2dc9c3cce7ef7837208009de307447d35db734a",
+        "route": "/badge-preview.html",
+        "stateDescription": "Badge tracked example (gallery:apps/v4/registry/new-york-v4/examples/badge-demo.tsx#Badge) in default state.",
+        "viewport": {
+          "width": 960,
+          "height": 320,
+          "dpr": 1
+        },
+        "pauseUnrelatedAnimations": []
+      },
+      "scopeSpec": {
+        "summary": "Scope \"this-use\" targeting Badge (Outline) in apps/v4/registry/new-york-v4/examples/badge-demo.tsx.",
+        "targetControlId": "target-badge-outline",
+        "inScopeControlIds": [
+          "target-badge-outline"
+        ],
+        "protectedControlIds": [
+          "protected-badge-badge-1",
+          "protected-badge-secondary-2",
+          "protected-badge-destructive-3"
+        ],
+        "knownAffectedConsumers": [
+          {
+            "id": "in-scope-target-badge-outline",
+            "label": "Target Badge (Outline)",
+            "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "role": "in-scope",
+            "controlId": "target-badge-outline",
+            "reason": "Selected call site (<Badge variant=\"outline\">Outline</Badge>) approved for this-use update."
+          },
+          {
+            "id": "protected-protected-badge-badge-1",
+            "label": "Badge (Badge)",
+            "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "role": "protected",
+            "controlId": "protected-badge-badge-1",
+            "reason": "Sibling Badge call site outside this-use scope."
+          },
+          {
+            "id": "protected-protected-badge-secondary-2",
+            "label": "Badge (Secondary)",
+            "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "role": "protected",
+            "controlId": "protected-badge-secondary-2",
+            "reason": "Sibling Badge call site outside this-use scope."
+          },
+          {
+            "id": "protected-protected-badge-destructive-3",
+            "label": "Badge (Destructive)",
+            "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+            "role": "protected",
+            "controlId": "protected-badge-destructive-3",
+            "reason": "Sibling Badge call site outside this-use scope."
+          }
+        ]
+      },
+      "visualExpectations": [
+        {
+          "id": "badge-idle",
+          "label": "Badge resting viewport matches pre-approved target",
+          "mode": "idle"
+        }
+      ],
+      "behaviorAssertions": [
+        {
+          "id": "target-variant-destructive",
+          "label": "Target Badge (Outline) switches variant from \"outline\" to \"destructive\"",
+          "category": "target-effect",
+          "controlId": "target-badge-outline",
+          "trigger": "idle",
+          "measurement": {
+            "kind": "attribute",
+            "name": "data-variant",
+            "expected": "destructive"
+          }
+        },
+        {
+          "id": "protected-protected-badge-badge-1-variant",
+          "label": "Protected Badge (Badge) keeps variant=\"secondary\"",
+          "category": "protected-invariant",
+          "controlId": "protected-badge-badge-1",
+          "trigger": "idle",
+          "measurement": {
+            "kind": "attribute",
+            "name": "data-variant",
+            "expected": "secondary"
+          }
+        },
+        {
+          "id": "protected-protected-badge-secondary-2-variant",
+          "label": "Protected Badge (Secondary) keeps variant=\"destructive\"",
+          "category": "protected-invariant",
+          "controlId": "protected-badge-secondary-2",
+          "trigger": "idle",
+          "measurement": {
+            "kind": "attribute",
+            "name": "data-variant",
+            "expected": "destructive"
+          }
+        },
+        {
+          "id": "no-runtime-errors",
+          "label": "Zero unexpected console, page, or local request errors",
+          "category": "runtime",
+          "trigger": "idle",
+          "measurement": {
+            "kind": "no-runtime-errors"
+          }
+        }
+      ],
+      "protectedConsumers": [
+        {
+          "controlId": "protected-badge-badge-1",
+          "label": "Badge (Badge)",
+          "reason": "Sibling Badge call site outside this-use scope.",
+          "expectedSummary": "Retains unmodified baseline appearance and behavior"
+        },
+        {
+          "controlId": "protected-badge-secondary-2",
+          "label": "Badge (Secondary)",
+          "reason": "Sibling Badge call site outside this-use scope.",
+          "expectedSummary": "Retains unmodified variant=\"secondary\""
+        },
+        {
+          "controlId": "protected-badge-destructive-3",
+          "label": "Badge (Destructive)",
+          "reason": "Sibling Badge call site outside this-use scope.",
+          "expectedSummary": "Retains unmodified variant=\"destructive\""
+        }
+      ]
+    },
+    "producerMetadata": {
+      "packageRoot": "apps/v4",
+      "expectedBehavior": [
+        {
+          "bindingId": "prop:variant",
+          "label": "Variant",
+          "beforeValue": "outline",
+          "afterValue": "destructive",
+          "propName": "variant",
+          "unit": "string"
+        }
+      ],
+      "expectedAppearance": [
+        "Variant: outline -> destructive (string)"
+      ],
+      "callSiteOriginalProps": {
+        "variant": "outline"
+      }
+    },
+    "approvedBy": "users:1",
+    "approvedAt": 1797585989414
+  },
+  "approvalHistory": [
+    {
+      "approvalId": "comp-appr-1-1797585989414",
+      "approvalHash": "59111bb1eedc99c9a20b75a71f9585c824cd5eb725e3eca9af5dad665b7f4035",
+      "verificationContractDigest": "59c0515e3903d1f10a4c7a6cd8da702f3cdac790ba4ba3ed7e3c637fbf78ca96",
+      "approvedAt": 1797585989414,
+      "approvedBy": "users:1",
+      "revision": 1,
+      "scope": "this-use",
+      "callSiteMatcher": "<Badge variant=\"outline\">Outline</Badge>"
+    }
+  ],
+  "createdAt": 1797585989412,
+  "updatedAt": 1797585989414,
+  "jobs": [
+    {
+      "jobId": "componentJobs:4",
+      "decisionId": "componentDecisions:3",
+      "approvalId": "comp-appr-1-1797585989414",
+      "approvalHash": "59111bb1eedc99c9a20b75a71f9585c824cd5eb725e3eca9af5dad665b7f4035",
+      "baseSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+      "executor": "studio-cloud",
+      "idempotencyKey": "shadcn-badge-59111bb1eedc99c9",
+      "state": "queued",
+      "verificationStatus": "unverified",
+      "verifications": [],
+      "leaseGeneration": 0,
+      "checkpoints": [
+        {
+          "at": 1797585989414,
+          "state": "queued",
+          "note": "Authorized by owner for studio-cloud"
+        }
+      ],
+      "authorizedAt": 1797585989414,
+      "updatedAt": 1797585989414
+    }
+  ]
+}

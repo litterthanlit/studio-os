@@ -1,0 +1,313 @@
+{
+  "schemaVersion": "live-component-verification-report/v1",
+  "scopeKind": "shared-token",
+  "scopeSummary": "Shared Matte --press-scale token should press to 94% across all Matte controls.",
+  "overall": "passed",
+  "visual": {
+    "status": "passed",
+    "summary": "All 2 visual capture(s) matched approved baselines.",
+    "checks": [
+      {
+        "id": "idle-stage",
+        "label": "Resting fixture viewport matches approved idle frame",
+        "mode": "idle",
+        "route": "/verifier.html",
+        "status": "passed",
+        "observedRgbSha256": "f360026041abf6c7a4bc896a6249e29d8afb6031b0c7669203f141674bf481c6",
+        "expectedRgbSha256": "f360026041abf6c7a4bc896a6249e29d8afb6031b0c7669203f141674bf481c6",
+        "diffShare": 0,
+        "pausedAnimations": [
+          "spin"
+        ],
+        "reason": "Exact RGB viewport digest match."
+      },
+      {
+        "id": "held-save",
+        "label": "Save button held for 275ms matches approved held frame",
+        "mode": "held-control",
+        "controlId": "save",
+        "route": "/verifier.html",
+        "status": "passed",
+        "observedRgbSha256": "d7fa18102dea11ea18bc2950194b9e8039e4ca20016c3e66117f023cd759b49d",
+        "expectedRgbSha256": "d7fa18102dea11ea18bc2950194b9e8039e4ca20016c3e66117f023cd759b49d",
+        "diffShare": 0,
+        "pausedAnimations": [
+          "spin"
+        ],
+        "reason": "Exact RGB viewport digest match."
+      }
+    ]
+  },
+  "behavior": {
+    "status": "passed",
+    "summary": "All 10 behavioral & runtime check(s) passed.",
+    "checks": [
+      {
+        "id": "save-press-scale-94",
+        "label": "Save button presses to 94% scale",
+        "category": "target-effect",
+        "controlId": "save",
+        "route": "/verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "0.94",
+        "observed": "0.94",
+        "reason": "Observed scale 0.94 matches expected 0.94 (±0.005)."
+      },
+      {
+        "id": "cancel-press-scale-94",
+        "label": "Cancel Matte button also presses to 94% via shared token",
+        "category": "target-effect",
+        "controlId": "cancel",
+        "route": "/verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "0.94",
+        "observed": "0.94",
+        "reason": "Observed scale 0.94 matches expected 0.94 (±0.005)."
+      },
+      {
+        "id": "segmented-press-scale-94",
+        "label": "Matte Segmented control also presses to 94% via shared token",
+        "category": "target-effect",
+        "controlId": "segmented",
+        "route": "/verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "0.94",
+        "observed": "0.94",
+        "reason": "Observed scale 0.94 matches expected 0.94 (±0.005)."
+      },
+      {
+        "id": "save-release-restores",
+        "label": "Save button returns to resting scale after release",
+        "category": "release",
+        "controlId": "save",
+        "route": "/verifier.html",
+        "trigger": "pointer-press-release",
+        "status": "passed",
+        "expected": "none",
+        "observed": "none",
+        "reason": "No CSS scale transform applied."
+      },
+      {
+        "id": "save-pointer-activates",
+        "label": "Save button activates on pointer click",
+        "category": "activation",
+        "controlId": "save",
+        "route": "/verifier.html",
+        "trigger": "pointer-click",
+        "status": "passed",
+        "expected": "+1",
+        "observed": "+1",
+        "reason": "Activation count changed by +1 as expected."
+      },
+      {
+        "id": "save-keyboard-enter",
+        "label": "Save button activates on Enter key",
+        "category": "keyboard",
+        "controlId": "save",
+        "route": "/verifier.html",
+        "trigger": "keyboard-enter",
+        "status": "passed",
+        "expected": "+1",
+        "observed": "+1",
+        "reason": "Activation count changed by +1 as expected."
+      },
+      {
+        "id": "save-keyboard-space",
+        "label": "Save button activates on Space key",
+        "category": "keyboard",
+        "controlId": "save",
+        "route": "/verifier.html",
+        "trigger": "keyboard-space",
+        "status": "passed",
+        "expected": "+1",
+        "observed": "+1",
+        "reason": "Activation count changed by +1 as expected."
+      },
+      {
+        "id": "save-reduced-motion",
+        "label": "Save button respects prefers-reduced-motion (stays at scale 1)",
+        "category": "reduced-motion",
+        "controlId": "save",
+        "route": "/verifier.html",
+        "trigger": "reduced-motion-pointer-hold",
+        "status": "passed",
+        "expected": "1",
+        "observed": "1",
+        "reason": "Observed scale 1 matches expected 1 (±0.005)."
+      },
+      {
+        "id": "device-no-scale",
+        "label": "Device world button stays unaffected (no scale transform)",
+        "category": "protected-invariant",
+        "controlId": "device",
+        "route": "/verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "none",
+        "observed": "none",
+        "reason": "No CSS scale transform applied."
+      },
+      {
+        "id": "disabled-no-scale",
+        "label": "Disabled Matte button does not scale on pointer press",
+        "category": "disabled",
+        "controlId": "disabled",
+        "route": "/verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "none",
+        "observed": "none",
+        "reason": "No CSS scale transform applied."
+      },
+      {
+        "id": "disabled-no-activation",
+        "label": "Disabled Matte button ignores clicks",
+        "category": "disabled",
+        "controlId": "disabled",
+        "route": "/verifier.html",
+        "trigger": "pointer-click",
+        "status": "passed",
+        "expected": "+0",
+        "observed": "+0",
+        "reason": "Activation count changed by +0 as expected."
+      },
+      {
+        "id": "loading-no-scale",
+        "label": "Loading Matte button does not scale while busy",
+        "category": "loading",
+        "controlId": "loading",
+        "route": "/verifier.html",
+        "trigger": "pointer-hold",
+        "status": "passed",
+        "expected": "none",
+        "observed": "none",
+        "reason": "No CSS scale transform applied."
+      },
+      {
+        "id": "loading-no-activation",
+        "label": "Loading Matte button ignores clicks",
+        "category": "loading",
+        "controlId": "loading",
+        "route": "/verifier.html",
+        "trigger": "pointer-click",
+        "status": "passed",
+        "expected": "+0",
+        "observed": "+0",
+        "reason": "Activation count changed by +0 as expected."
+      },
+      {
+        "id": "no-runtime-errors",
+        "label": "No unexpected console errors, page errors, or failed requests",
+        "category": "runtime",
+        "route": "/verifier.html",
+        "trigger": "idle",
+        "status": "passed",
+        "expected": "0 runtime/console/network errors",
+        "observed": "0 errors",
+        "reason": "No page errors, console errors, or failed local requests occurred."
+      }
+    ]
+  },
+  "scope": {
+    "status": "passed",
+    "summary": "All 3 in-scope control(s) matched and all 3 sampled protected control(s) remained intact.",
+    "intendedChanges": [
+      {
+        "controlId": "save",
+        "label": "Save button (Matte primary)",
+        "role": "in-scope",
+        "status": "passed",
+        "expected": "0.94",
+        "observed": "0.94",
+        "detail": "Observed scale 0.94 matches expected 0.94 (±0.005)."
+      },
+      {
+        "controlId": "cancel",
+        "label": "Cancel button (Matte secondary)",
+        "role": "in-scope",
+        "status": "passed",
+        "expected": "0.94",
+        "observed": "0.94",
+        "detail": "Observed scale 0.94 matches expected 0.94 (±0.005)."
+      },
+      {
+        "controlId": "segmented",
+        "label": "Segmented option (Matte)",
+        "role": "in-scope",
+        "status": "passed",
+        "expected": "0.94",
+        "observed": "0.94",
+        "detail": "Observed scale 0.94 matches expected 0.94 (±0.005)."
+      }
+    ],
+    "unintendedChanges": [],
+    "unverifiedControls": [],
+    "coverage": {
+      "sampledControlIds": [
+        "cancel",
+        "device",
+        "disabled",
+        "loading",
+        "save",
+        "segmented"
+      ],
+      "totalKnownAffectedConsumers": 6,
+      "sampledKnownAffectedConsumers": 6,
+      "untestedAffectedConsumers": [],
+      "coverageComplete": true,
+      "note": "Sampled 6/6 known affected consumer(s); no untested affected uses declared."
+    }
+  },
+  "runtimeErrors": {
+    "consoleErrors": [],
+    "pageErrors": [],
+    "failedRequests": []
+  },
+  "binding": {
+    "approvalId": "comp-appr-1-1797585111981",
+    "approvalHash": "f3a28c4f2c7d289518b0ef9a9659f46c56b5af75dc5a6ff7f2c9038249fe3516",
+    "verificationSpecDigest": "5c57e0044fce91964b2ab39c7bb31fd740c47b4e1828cfdd71c0ecba9b59df52",
+    "repository": "litterthanlit/litt.md",
+    "baseRevision": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b",
+    "candidateLabel": "PR #186 64e4300 Shared Matte token (synthetic contract control)",
+    "candidateRevision": "f38ac18be0f7+patch:62b897aba83b",
+    "patchDigest": "62b897aba83bc6211b6be6272dcd38f44b3858dda67c19a3465986a06b2c203b",
+    "overlayBundleDigest": null,
+    "harnessDigest": "fb798ded24fcaf565e0cf94e496cd4294ea1ad29eae491c1b5b7e17d06277f6f",
+    "approvedBaselinesDigest": "af403120fa18ba8bb55f83f28afc4cfd4a45aec116ecdee672c68cc169f0bb36",
+    "verifiedInputsDigest": "41dab762cadda633de7af223851526c44db4128bbdbb5adcaad4aae94b712ba3",
+    "approvedTargetFiles": [
+      "skills/matter-ui/assets/tokens.css"
+    ],
+    "observedChangedFiles": [
+      "skills/matter-ui/assets/tokens.css"
+    ],
+    "unapprovedChangedFiles": [],
+    "bundleDigest": "6f2b5976740dbbb706b3c52cc77f8d1f2fb79c966e4b8f21e02e16d8371cc182",
+    "fixtureId": "litt-md-matte-press-v1",
+    "fixtureDigest": "32b3a080ef60a92b3b99734f7f1e9b3752fed63eb1d472144f8d5421cd33a316",
+    "acceptanceCriteriaDigest": "9016f24c28499b2d43e6b52c2fd27da2d0349faf4ca1f9678b5e2e77cecb3f17",
+    "jobContext": {
+      "jobId": "job-control-1",
+      "leaseGeneration": 1,
+      "workerId": "local-worker-sim"
+    }
+  },
+  "provenance": {
+    "environment": "local",
+    "executionTrust": "untrusted-local",
+    "runner": "studio-os-live-component-verifier/v1.3",
+    "browserVersion": "Chrome/158.0.8127.36",
+    "builtFromGitTree": true,
+    "independentCleanBuild": true,
+    "previewOverridesStripped": true,
+    "previewOverridesDetectedAtRuntime": false,
+    "executedAt": "2026-12-18T09:12:25.141Z",
+    "durationMs": 15058
+  },
+  "acceptanceCriteriaMarkdown": "# Acceptance Criteria · Shared Matte --press-scale token should press to 94% across all Matte controls.\n\n- **Schema:** `live-component-decision/v1`\n- **Approval:** `comp-appr-1-1797585111981` (approvalHash `f3a28c4f2c7d…`, preserved from Studio manifest)\n- **Verification spec digest:** `5c57e0044fce…`\n- **Repository:** `litterthanlit/litt.md` @ `f38ac18be0f7`\n- **Source target:** `Button` in `skills/matter-ui/assets/tokens.css` (token `--press-scale`)\n- **Approved target files:** `skills/matter-ui/assets/tokens.css`\n- **Scope:** `shared-token` — in-scope: `save`, `cancel`, `segmented`\n- **Example state:** fixture `litt-md-matte-press-v1`, route `/verifier.html`, viewport `1160x425@1x` — Light Matte settings fixture verifying shared Matte --press-scale token update across all Matte consumers.\n- **Rationale:** Update Matte's shared --press-scale token from 0.97 to 0.94 so Save, Cancel, and Matte Segmented controls move together while Device, Disabled, Loading, and reduced motion remain protected.\n\n## Visual fidelity checks\n- [ ] **Resting fixture viewport matches approved idle frame** (`idle`)\n- [ ] **Save button held for 275ms matches approved held frame** (`held-control` on `save` @ 275ms)\n\n## Behavioral & interaction checks\n- [ ] **[target-effect] Save button presses to 94% scale** (`save`): on `pointer-hold` (275ms), expect CSS transform scale = 0.94 (±0.005)\n- [ ] **[target-effect] Cancel Matte button also presses to 94% via shared token** (`cancel`): on `pointer-hold` (275ms), expect CSS transform scale = 0.94 (±0.005)\n- [ ] **[target-effect] Matte Segmented control also presses to 94% via shared token** (`segmented`): on `pointer-hold` (275ms), expect CSS transform scale = 0.94 (±0.005)\n- [ ] **[release] Save button returns to resting scale after release** (`save`): on `pointer-press-release` (275ms), expect CSS transform scale = none (no scaling)\n- [ ] **[activation] Save button activates on pointer click** (`save`): on `pointer-click`, expect activation count changes by +1\n- [ ] **[keyboard] Save button activates on Enter key** (`save`): on `keyboard-enter`, expect activation count changes by +1\n- [ ] **[keyboard] Save button activates on Space key** (`save`): on `keyboard-space`, expect activation count changes by +1\n- [ ] **[reduced-motion] Save button respects prefers-reduced-motion (stays at scale 1)** (`save`): on `reduced-motion-pointer-hold` (275ms), expect CSS transform scale = 1 (±0.005)\n- [ ] **[protected-invariant] Device world button stays unaffected (no scale transform)** (`device`): on `pointer-hold` (275ms), expect CSS transform scale = none (no scaling)\n- [ ] **[disabled] Disabled Matte button does not scale on pointer press** (`disabled`): on `pointer-hold` (275ms), expect CSS transform scale = none (no scaling)\n- [ ] **[disabled] Disabled Matte button ignores clicks** (`disabled`): on `pointer-click`, expect activation count changes by +0\n- [ ] **[loading] Loading Matte button does not scale while busy** (`loading`): on `pointer-hold` (275ms), expect CSS transform scale = none (no scaling)\n- [ ] **[loading] Loading Matte button ignores clicks** (`loading`): on `pointer-click`, expect activation count changes by +0\n- [ ] **[runtime] No unexpected console errors, page errors, or failed requests**: on `idle`, expect zero uncaught page errors, console errors, or failed local requests\n\n## Protected consumers (must remain unchanged)\n- [ ] **Device button (Device world)** (`device`): No CSS scale transform (none) — _Different design world; must never adopt Matte's scale token._\n- [ ] **Disabled Matte button** (`disabled`): Scale none, 0 activations — _Disabled buttons must never scale or activate._\n- [ ] **Loading Matte button** (`loading`): Scale none, 0 activations — _Loading buttons must never scale or activate while busy._\n",
+  "staleReasons": []
+}

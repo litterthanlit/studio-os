@@ -41,7 +41,7 @@ const policy =
   "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'\">";
 
 export function renderPreparedDocument(
-  build: BuiltComponent,
+  build: Pick<BuiltComponent, "html">,
   request: unknown,
 ): string | null {
   const state = initialState.safeParse(request);
@@ -53,13 +53,11 @@ export function renderPreparedDocument(
     return null;
   const json = JSON.stringify(state.data).replace(/</g, "\\u003c");
   if (Buffer.byteLength(json) > 64 * 1024) return null;
-  const attrs = Object.entries(state.data.context ?? {})
-    .map(([k, v]) => "data-" + k + '="' + v + '"')
-    .join(" ");
-  const prefix =
-    '<!doctype html>\n<html lang="en" ' + attrs + ">\n  <head>" + policy;
+  // The frame applies each context's actual CSS mechanism before importing
+  // the component. A class selection must never synthesize a data-* selector.
   return (
-    prefix +
+    start +
+    policy +
     build.html
       .slice(start.length)
       .replace(

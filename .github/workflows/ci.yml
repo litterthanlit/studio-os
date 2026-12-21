@@ -18,8 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      convex: ${{ steps.scope.outputs.convex }}
-      chromium: ${{ steps.scope.outputs.chromium }}
+      mode: ${{ steps.scope.outputs.mode }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,41 +43,34 @@ jobs:
       - run: npm ci
       - name: Dependency advisories
         run: npm audit --omit=dev --audit-level=critical
+      - name: Documentation checks
+        if: steps.scope.outputs.mode == 'docs'
+        run: npm run proof:all -- proof:session-continuity proof:repo-invariants proof:onboarding
+        env:
+          STUDIO_OS_DISABLE_SCREENSHOT: "true"
       - name: Build Connect CLI
-        if: steps.scope.outputs.mode != 'docs'
+        if: steps.scope.outputs.mode == 'full'
         run: npm --prefix packages/connect run build && node packages/connect/dist/cli.js --help > /dev/null
       - run: npm run lint
-        if: steps.scope.outputs.mode != 'docs'
+        if: steps.scope.outputs.mode == 'full'
       - run: npm run typecheck
-        if: steps.scope.outputs.mode != 'docs'
+        if: steps.scope.outputs.mode == 'full'
       - name: Check embedded canvas bundle
-        if: steps.scope.outputs.chromium == 'true'
+        if: steps.scope.outputs.mode == 'full'
         run: npm run build:mcp-app && git diff --exit-code --stat -- lib/mcp-apps/studio-canvas-app-html.ts
-      - name: Targeted checks
-        if: steps.scope.outputs.mode != 'full'
-        env:
-          CHECKS: ${{ steps.scope.outputs.checks }}
-          STUDIO_OS_DISABLE_SCREENSHOT: "true"
-        run: |
-          for check in $CHECKS; do
-            npm run "$check"
-          done
       - name: Proof scripts
         if: steps.scope.outputs.mode == 'full'
         run: npm run proof:all
         env:
           STUDIO_OS_DISABLE_SCREENSHOT: "true"
-      - name: Build
-        if: steps.scope.outputs.mode == 'full'
-        run: npm run build
 
-  convex-codegen:
+  app:
     needs: verify
-    if: needs.verify.outputs.convex == 'true'
-    # convex/_generated is committed real codegen output. Regenerate it against a
-    # throwaway local deployment and fail if the committed files are stale.
+    if: needs.verify.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CONVEX_AGENT_MODE: anonymous
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -86,10 +78,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # convex/_generated is committed real codegen output. Regenerate it against a
+      # throwaway local deployment and fail if the committed files are stale.
       - name: Regenerate convex/_generated
         run: npx convex dev --once
-        env:
-          CONVEX_AGENT_MODE: anonymous
       - name: Committed codegen is up to date
         run: |
           if [ -n "$(git status --porcelain -- convex/_generated)" ]; then
@@ -98,11 +90,23 @@ jobs:
             echo "convex/_generated is stale: run 'npx convex dev --once' and commit the result." >&2
             exit 1
           fi
-      - run: npm run typecheck
+      - name: Build the app and use it in a browser
+        run: |
+          npx convex dev --tail-logs disable &
+          npm run smoke:app
+        env:
+          PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: app-smoke-failure
+          path: .next/app-smoke-failure.png
+          include-hidden-files: true
+          if-no-files-found: ignore
 
   chromium-smoke:
     needs: verify
-    if: needs.verify.outputs.chromium == 'true'
+    if: needs.verify.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -136,37 +140,23 @@ jobs:
             echo "PUPPETEER_EXECUTABLE_PATH is not executable: ${PUPPETEER_EXECUTABLE_PATH:-<empty>}" >&2
             exit 1
           fi
-          run_no_skip() {
-            local script="$1"
-            local out
-            local status=0
-            out=$(npm run "$script" 2>&1) || status=$?
-            printf '%s\n' "$out"
-            if (( status != 0 )); then
-              echo "::error::Chromium proof $script failed with exit code $status" >&2
-              return "$status"
-            fi
-            if grep -Eq '(^|[[:space:]])SKIP([[:space:]:]|$)' <<< "$out"; then
-              echo "::error::Chromium proof $script printed SKIP in chromium-smoke" >&2
-              exit 1
-            fi
-          }
-          for proof in \
+          # Longest first. --strict fails the job when a check skips its browser part.
+          npm run proof:all -- --strict \
+            proof:html-import \
+            proof:render-lockdown \
+            proof:render-parity \
+            proof:onboarding \
+            proof:taste-check \
+            proof:flex-grow \
+            proof:responsive-export \
             proof:canvas-provider \
             proof:cloud-gallery \
             proof:editor-input \
             proof:render-fonts \
-            proof:flex-grow \
-            proof:responsive-export \
-            proof:render-lockdown \
-            proof:render-parity \
-            proof:taste-check \
             proof:verify-checks \
             proof:agent-render \
-            proof:html-import \
             proof:impl-review \
             proof:inspector-taste \
             proof:mcp-surgical-connect \
-            proof:onboarding; do
-            run_no_skip "$proof"
-          done
+            proof:approval \
+            proof:visual-loop-mcp

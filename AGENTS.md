@@ -83,7 +83,7 @@ Recruit ten builders now. After both phases pass, compare Studio with their usua
 - [README](README.md) covers setup. [GitHub deployment](docs/deploy/github.md) covers operator configuration. The files under `extensions/` ship to agents using the product.
 - Follow [DESIGN.md](DESIGN.md) and [design tokens](lib/design/tokens.ts) for UI changes. Convex owns signed-in project state. The browser holds drafts and cache.
 - Run the relevant `proof:*` scripts in [package.json](package.json). Use `npm run proof:session-continuity` and `npm run proof:repo-invariants` for guide, link and MCP documentation changes.
-- Full checks are `npm run verify` and `STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:all`. For capture and visual review changes, also run `npm run proof:onboarding` and `npm run proof:impl-review` with screenshots enabled. Report skipped checks separately.
+- Full checks are `npm run verify` and `STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:all`. For sign-in, routing, layout or canvas start-up changes, also run `npm run smoke:app` ([setup](README.md#continuous-integration)). For capture and visual review changes, also run `npm run proof:onboarding` and `npm run proof:impl-review` with screenshots enabled. Report skipped checks separately.
 - After editing `convex/`, regenerate bindings with `npx convex dev --once` and include the generated changes.
 
 <!-- BEGIN:nextjs-agent-rules -->

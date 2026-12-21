@@ -10,6 +10,8 @@ import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
 import {
   collectDesignFontFamilies,
   designFontLinkTags,
+  isWebFontFamily,
+  primaryFontFamily,
   SYMBOL_FALLBACK_FAMILIES,
   treeUsesUnicodeSymbols,
 } from "@/lib/canvas/font-links";
@@ -101,6 +103,20 @@ export function designVariablesHash(variableStore?: DesignVariableStore | null):
   return createHash("sha1").update(JSON.stringify(canonical)).digest("hex").slice(0, 12);
 }
 
+/** A system-font design shouldn't block on an unused remote base stylesheet.
+ * Keep the fallback for inherited text, custom fonts, and responsive font changes. */
+function usesOnlySystemFonts(node: DesignNode): boolean {
+  if (node.type === "text" || node.type === "button" || node.type === "input" || (node.type === "image" && node.content?.alt)) {
+    const stack = node.style?.fontFamily;
+    if (typeof stack !== "string" || Object.values(node.responsiveOverrides ?? {}).some((style) => style?.fontFamily !== undefined)) return false;
+    for (const entry of stack.split(",")) {
+      const family = primaryFontFamily(entry);
+      if (!family || isWebFontFamily(family) || /^(inherit|initial|unset|revert)$/i.test(family)) return false;
+    }
+  }
+  return !node.children || node.children.every(usesOnlySystemFonts);
+}
+
 /** The page the renderer loads: design font links, base font, `data-node-id` on every node. */
 export function buildRenderDocument(
   tree: DesignNode,
@@ -122,7 +138,7 @@ export function buildRenderDocument(
 ${renderCspMetaTag("design")}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-${designFontLinkTags(tree, [BASE_FONT_FAMILY])}
+${designFontLinkTags(tree, usesOnlySystemFonts(tree) ? [] : [BASE_FONT_FAMILY])}
 <style>
   html, body { margin: 0; padding: 0; background: #FAFAF8; }
   body { font-family: "${BASE_FONT_FAMILY}"${symbolStack}, system-ui, sans-serif; }${variableCss ? `\n${indentCssBlock(variableCss)}` : ""}

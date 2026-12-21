@@ -137,7 +137,7 @@
 
 :root {
   --font-geist-sans: "Geist", system-ui, sans-serif;
-  --font-geist-mono: var(--font-ibm-plex-mono), "IBM Plex Mono", SFMono-Regular, monospace;
+  --font-geist-mono: "IBM Plex Mono", SFMono-Regular, monospace;
   --font-instrument-sans: var(--font-geist-sans);
   --font-instrument-serif: "Noto Serif", Georgia, serif;
 
@@ -969,15 +969,28 @@ html[data-theme] [data-surface="shell"] {
 }
 
 @media (max-width: 920px) {
-  .editor-shell .editor-left-panel {
-    width: 40px !important;
-    min-width: 40px !important;
-    max-width: 40px !important;
+  .editor-shell {
+    --rail-top: 68px;
   }
 
-  .editor-shell .editor-left-panel-content,
-  .editor-shell .editor-inspector {
-    display: none !important;
+  .editor-shell :is(.editor-left-panel, .editor-inspector, .editor-claude-panel) {
+    top: var(--rail-top);
+    max-width: calc(100% - 24px);
+    max-height: calc(100% - var(--rail-top) - 72px);
+  }
+
+  .editor-shell :is(.editor-left-panel, .editor-claude-panel) {
+    bottom: 72px;
+  }
+
+  .editor-shell .editor-left-panel {
+    min-width: min(300px, 100% - 24px);
+  }
+}
+
+@media (width < 40rem) {
+  .editor-shell {
+    --rail-top: 102px;
   }
 }
 

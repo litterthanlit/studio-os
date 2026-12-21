@@ -8,6 +8,7 @@ import { useCanvas } from "@/lib/canvas/canvas-context";
 import { useProjectDesignState } from "@/lib/canvas/use-project-design-state";
 import { isConvexCanvasSyncConfigured } from "@/lib/canvas/canvas-convex-sync";
 import { InspectorSegmentedControl } from "./inspector/InspectorField";
+import { ArtboardDimensions } from "./ArtboardDimensions";
 import { designNodeToHTML } from "@/lib/canvas/design-node-to-html";
 import { designNodeToTSX } from "@/lib/canvas/design-node-to-tsx";
 import {
@@ -686,7 +687,11 @@ export function ExportPopover({ projectId, open }: ExportPopoverProps) {
         </span>
         {effectiveScope === "screen" && sourceArtboard ? (
           <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
-            {Math.round(sourceArtboard.width)} × {Math.round(sourceArtboard.height)}
+            <ArtboardDimensions
+              itemId={sourceCanvasItem?.kind === "artboard" ? sourceCanvasItem.id : undefined}
+              width={sourceArtboard.width}
+              height={sourceArtboard.height}
+            />
           </span>
         ) : null}
       </div>

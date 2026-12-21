@@ -6,7 +6,7 @@ import { Camera, Check, ExternalLink, Loader2, RefreshCw, Search } from "lucide-
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { useCanvasStateGetter } from "@/lib/canvas/canvas-store";
-import { prioritizeCapturablePaths } from "@/lib/repo/capture-paths";
+import { listRepoPages } from "@/lib/repo/capture-paths";
 import {
   capturePageOnDemand,
   findCapturedScreenForRoute,
@@ -23,18 +23,6 @@ type RepoPagesProps = {
   convexProjectId: Id<"projects"> | null;
   onFocusItems: (ids: string[]) => void;
 };
-
-function stripRouteGroups(rawPath: string): string {
-  const segments = rawPath
-    .split("/")
-    .filter(Boolean)
-    .filter((segment) => !/^\(.*\)$/.test(segment));
-  return `/${segments.join("/")}`;
-}
-
-function isApiRoutePath(displayPath: string): boolean {
-  return displayPath === "/api" || displayPath.startsWith("/api/");
-}
 
 export function RepoPages({
   projectId,
@@ -62,25 +50,7 @@ export function RepoPages({
     };
   }, [projectId]);
 
-  // Deduplicate routes by clean display path, keeping prioritized static routes first and dynamic
-  // routes afterward so builders can search and capture any screen in the repo.
-  const orderedRoutes = React.useMemo(() => {
-    const priorityOrder = new Map(
-      prioritizeCapturablePaths(routes, Math.max(routes.length, 1)).map((p, idx) => [p, idx]),
-    );
-    const seen = new Set<string>();
-    const list: Array<{ displayPath: string; filePath: string; isDynamic: boolean; rank: number }> = [];
-    for (const route of routes) {
-      const displayPath = stripRouteGroups(route.path);
-      if (isApiRoutePath(displayPath)) continue;
-      if (seen.has(displayPath)) continue;
-      seen.add(displayPath);
-      const isDynamic = displayPath.includes("[") || displayPath.includes(":");
-      const rank = priorityOrder.get(displayPath) ?? (isDynamic ? 10_000 + list.length : 5_000 + list.length);
-      list.push({ displayPath, filePath: route.filePath, isDynamic, rank });
-    }
-    return list.sort((a, b) => a.rank - b.rank);
-  }, [routes]);
+  const orderedRoutes = React.useMemo(() => listRepoPages(routes), [routes]);
 
   const search = query.trim().toLowerCase();
   const matches = React.useMemo(
@@ -125,7 +95,7 @@ export function RepoPages({
         });
         if (controller.signal.aborted || projectIdRef.current !== startedProjectId) return;
         if (!result.ok) {
-          if (!result.stale) setCaptureError(result.error);
+          setCaptureError(result.error);
           return;
         }
         const { placement, canonicalPath } = result;
@@ -148,7 +118,10 @@ export function RepoPages({
           setCaptureError("Could not capture this page right now. Try again.");
         }
       } finally {
-        setCapturingKey((current) => (current === key ? null : current));
+        if (abortRef.current === controller || !abortRef.current) {
+          abortRef.current = null;
+          setCapturingKey(null);
+        }
       }
     },
     [capturingKey, convex, convexProjectId, dispatch, getCanvasState, onFocusItems, siteBaseUrl],
@@ -193,7 +166,10 @@ export function RepoPages({
             placeholder="/path to capture"
             aria-label="Capture any route path"
             value={customPath}
-            onChange={(event) => setCustomPath(event.target.value)}
+            onChange={(event) => {
+              setCustomPath(event.target.value);
+              setCaptureError(null);
+            }}
             className="h-7 min-w-0 flex-1 rounded-[4px] border border-[var(--border-subtle)] bg-transparent px-2 font-mono text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           />
           <button
@@ -207,7 +183,7 @@ export function RepoPages({
         </form>
       ) : (
         <p className="rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2 py-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
-          Link a public deployment on GitHub to capture pages on demand.
+          Automatic capture needs a public deployment. You can paste a public screenshot on the canvas.
         </p>
       )}
 
@@ -219,7 +195,7 @@ export function RepoPages({
 
       <p className="px-1 text-[11px]" aria-live="polite">
         {orderedRoutes.length === 0
-          ? "No indexed routes — enter any live path above to capture."
+          ? (siteBaseUrl ? "No indexed routes. Enter a live path to capture." : "No indexed pages.")
           : `${search ? `${matches.length} of ` : ""}${orderedRoutes.length} ${orderedRoutes.length === 1 ? "route" : "routes"}${onCanvasCount > 0 ? ` · ${onCanvasCount} on canvas` : ""}`}
       </p>
 
@@ -251,12 +227,14 @@ export function RepoPages({
                   >
                     <input
                       type="text"
-                      placeholder={displayPath.replace(/\[[^\]]+\]/g, "example")}
+                      placeholder={displayPath.replace(/\/(:|\[|\*)[^/]*/g, "/example")}
                       aria-label={`Live path for ${displayPath}`}
                       value={draft}
-                      onChange={(event) =>
-                        setDynamicInputs((prev) => ({ ...prev, [displayPath]: event.target.value }))
-                      }
+                      onChange={(event) => {
+                        const path = event.target.value;
+                        setDynamicInputs((prev) => ({ ...prev, [displayPath]: path }));
+                        setCaptureError(null);
+                      }}
                       className="h-7 min-w-0 flex-1 rounded-[4px] border border-[var(--border-subtle)] bg-transparent px-2 font-mono text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
                     <button

@@ -13,6 +13,9 @@ import {
   type EditorThemePreference,
 } from "@/lib/editor-theme-preference";
 import { useUserDisplayProfile, writeStoredProfile } from "@/lib/profile-store";
+import { clearProjectCache } from "@/lib/project-store";
+import { isLocalOnlyDeployment } from "@/lib/convex/is-configured";
+import { useNewProjectModal } from "@/components/new-project-modal";
 import { AgentConnectionsSection } from "./AgentConnectionsSection";
 import { GitHubConnectionSection } from "./GitHubConnectionSection";
 import { SettingsAccountAuth } from "./SettingsAccountAuth";
@@ -188,6 +191,8 @@ export default function SettingsPage() {
 }
 
 function SettingsContent() {
+  const { openModal } = useNewProjectModal();
+  const githubAvailable = !isLocalOnlyDeployment();
   const { theme, setTheme } = useTheme();
   const profile = useUserDisplayProfile();
   const searchParams = useSearchParams();
@@ -200,6 +205,8 @@ function SettingsContent() {
   const [name, setName] = React.useState("");
   const [nameDirty, setNameDirty] = React.useState(false);
   const [clearConfirm, setClearConfirm] = React.useState(false);
+  const [cacheNotice, setCacheNotice] = React.useState("");
+  const [nameError, setNameError] = React.useState("");
   const [editorChromeTheme, setEditorChromeTheme] = React.useState<EditorThemePreference>("system");
   const [hasStoredEditorTheme, setHasStoredEditorTheme] = React.useState(false);
   const [showEditorChrome, setShowEditorChrome] = React.useState(false);
@@ -278,6 +285,8 @@ function SettingsContent() {
 
   function selectTab(nextTab: SettingsSectionId) {
     if (nextTab === activeTab) return;
+    setClearConfirm(false);
+    setCacheNotice("");
     const url = new URL(window.location.href);
     url.searchParams.delete("github");
     if (nextTab === "general") {
@@ -290,7 +299,13 @@ function SettingsContent() {
 
   function saveName() {
     const trimmed = name.trim();
-    writeStoredProfile({ name: trimmed });
+    try {
+      writeStoredProfile({ name: trimmed });
+    } catch {
+      setNameError("Couldn’t save your name. Check browser storage and try again.");
+      return;
+    }
+    setNameError("");
     setName(trimmed);
     setNameDirty(false);
     setSavedNotice("name");
@@ -312,21 +327,22 @@ function SettingsContent() {
   }
 
   function handleClearCache() {
-    const keysToRemove = Object.keys(localStorage).filter((k) =>
-      k.startsWith("studio-os")
-    );
-    keysToRemove.forEach((k) => localStorage.removeItem(k));
+    try {
+      const count = clearProjectCache();
+      setCacheNotice(count ? "Cached copies cleared." : "No cached copies to clear.");
+    } catch {
+      setCacheNotice("Couldn’t clear cached copies. Check browser storage and try again.");
+    }
     setClearConfirm(false);
-    window.location.reload();
   }
 
   const themeOptions = ["light", "dark", "system"] as const;
 
   return (
-    <div className="@container relative z-10 mx-auto max-w-[960px] pt-12 pb-20 text-text-primary">
+    <div className="@container relative z-10 mx-auto max-w-[960px] pt-2 pb-20 text-text-primary sm:pt-6">
       {/* ── Header ── */}
-      <div className="mb-8 border-b border-border pb-6">
-        <h1 className="font-serif text-[30px] font-normal leading-[1.1] tracking-[-0.02em] text-text-primary">
+      <div className="mb-5">
+        <h1 className="text-[22px] font-medium leading-tight tracking-[-0.02em] text-shell-text sm:text-[24px]">
           Settings
         </h1>
         <p className="mt-1.5 text-[13px] text-text-secondary">
@@ -335,11 +351,11 @@ function SettingsContent() {
       </div>
 
       {/* ── 2-Column Workspace ── */}
-      <div className="grid grid-cols-1 gap-8 @min-[720px]:grid-cols-[196px_minmax(0,1fr)] @min-[720px]:gap-12">
-        {/* Sticky Left Nav / Mobile Strip */}
+      <div className="grid grid-cols-1 gap-6 @min-[720px]:grid-cols-[196px_minmax(0,1fr)] @min-[720px]:gap-12">
+        {/* All four sections stay visible on phones. */}
         <nav
           aria-label="Settings sections"
-          className="flex gap-1 overflow-x-auto pb-1 @min-[720px]:sticky @min-[720px]:top-10 @min-[720px]:flex-col @min-[720px]:self-start @min-[720px]:overflow-visible @min-[720px]:pb-0"
+          className="grid grid-cols-2 gap-1 @min-[520px]:grid-cols-4 @min-[720px]:sticky @min-[720px]:top-10 @min-[720px]:grid-cols-1 @min-[720px]:self-start"
         >
           {SETTINGS_NAV.map((item) => {
             const Icon = item.icon;
@@ -351,7 +367,7 @@ function SettingsContent() {
                 onClick={() => selectTab(item.id)}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "group relative flex shrink-0 items-center gap-2.5 rounded-[4px] px-3 py-2 text-[13px] transition-colors duration-150",
+                  "group relative flex min-h-10 items-center gap-2 rounded-[4px] px-2.5 py-2 text-[13px] transition-colors duration-150 shell-focus",
                   active
                     ? "bg-accent-light/35 font-medium text-accent"
                     : "text-text-secondary hover:bg-surface-hover hover:text-text-primary"
@@ -397,7 +413,7 @@ function SettingsContent() {
                       Display name
                     </label>
                     <p className="mt-0.5 text-[11.5px] text-text-muted">
-                      Shown on your home greeting and sidebar profile.
+                      Used for your profile in this browser.
                     </p>
                   </div>
                   <div className="flex min-w-0 items-center gap-2 @min-[460px]:shrink-0">
@@ -409,9 +425,11 @@ function SettingsContent() {
                       onChange={(e) => {
                         setName(e.target.value);
                         setNameDirty(true);
+                        setNameError("");
+                        setSavedNotice("");
                       }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") saveName();
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) saveName();
                       }}
                       className="w-52 min-w-0 rounded-[4px] border border-border bg-bg-input px-3 py-1.5 text-[13px] text-text-primary placeholder:text-text-muted outline-none transition-colors focus:border-border-hover focus:ring-2 focus:ring-accent-light/40"
                     />
@@ -425,12 +443,13 @@ function SettingsContent() {
                       </button>
                     ) : null}
                     {savedNotice === "name" ? (
-                      <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                      <span role="status" className="text-xs text-shell-secondary">
                         Saved
                       </span>
                     ) : null}
                   </div>
                 </div>
+                {nameError && <p role="alert" className="px-5 py-3 text-[13px] text-destructive">{nameError}</p>}
               </SectionGroup>
 
               <SectionGroup
@@ -499,11 +518,17 @@ function SettingsContent() {
               <div>
                 <h2 className="text-[13.5px] font-medium text-text-primary">GitHub</h2>
                 <p className="mt-0.5 text-[12px] text-text-muted">
-                  Connect repositories to import tokens, fonts, routes, and component catalogs.
+                  {githubAvailable
+                    ? "Connect repositories to import tokens, fonts, routes, and component catalogs."
+                    : "GitHub connections require a Studio account. This workspace can read a project folder in your browser."}
                 </p>
               </div>
               <div className="rounded-[6px] border border-border bg-card-bg p-5">
-                <GitHubConnectionSection />
+                {githubAvailable ? <GitHubConnectionSection /> : (
+                  <button type="button" className="shell-button-primary h-11 px-4 text-[14px]" onClick={() => openModal("folder")}>
+                    Import a folder
+                  </button>
+                )}
               </div>
             </section>
           ) : null}
@@ -524,16 +549,16 @@ function SettingsContent() {
             <>
               <SectionGroup
                 title="Storage"
-                description="Manage local browser state cached on this device."
+                description="Manage cached copies in this browser."
               >
-                <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                <div className="flex flex-col items-start gap-4 px-5 py-4 @min-[480px]:flex-row @min-[480px]:items-center @min-[480px]:justify-between">
                   <div className="min-w-0 flex-1">
                     <div className="text-[13px] font-medium text-text-primary">
                       Clear local cache
                     </div>
-                    <p className="mt-0.5 text-[11.5px] text-text-muted">
-                      Clears local browser drafts and preferences. Cloud-synced projects stay safe
-                      in your account.
+                    <p className="mt-1 text-[13px] leading-relaxed text-shell-secondary">
+                      Removes duplicate files and copies of canvases saved to the cloud. Local projects,
+                      unsynced edits, backups and preferences stay in this browser.
                     </p>
                   </div>
                   {clearConfirm ? (
@@ -556,13 +581,17 @@ function SettingsContent() {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setClearConfirm(true)}
+                      onClick={() => {
+                        setCacheNotice("");
+                        setClearConfirm(true);
+                      }}
                       className="shrink-0 rounded-[4px] border border-border px-3 py-1.5 text-[12px] text-red-500 transition-colors duration-150 hover:border-red-500/40 hover:bg-red-500/5 hover:text-red-600"
                     >
                       Clear cache
                     </button>
                   )}
                 </div>
+                {cacheNotice && <p role="status" className="px-5 py-3 text-[13px] text-shell-secondary">{cacheNotice}</p>}
               </SectionGroup>
 
               <SectionGroup title="About">

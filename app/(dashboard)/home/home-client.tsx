@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
-import { ChevronRight, GitBranch, Trash2, X } from "lucide-react";
+import { ChevronRight, FolderOpen, GitBranch, Trash2, X } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
@@ -17,7 +17,7 @@ import {
   describeProjectAge,
   type StudioProjectListItem,
 } from "@/lib/studio-projects";
-import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { isConvexConfigured, isLocalOnlyDeployment } from "@/lib/convex/is-configured";
 import {
   PROJECT_REFERENCES_UPDATED_EVENT,
   PROJECT_STATE_UPDATED_EVENT,
@@ -25,6 +25,7 @@ import {
   getProjectById,
   getProjectState,
   listProjectReferences,
+  LOCAL_PROJECT_SAVE_ERROR,
 } from "@/lib/project-store";
 import {
   STARTER_CANVAS_PROJECT_ID,
@@ -371,9 +372,10 @@ function buildCanvasPreviewRects(items: CanvasItem[]): PreviewCanvasRect[] {
 
 export function HomeClient() {
   const router = useRouter();
-  const { openModal } = useNewProjectModal();
+  const { openModal, setSyncError } = useNewProjectModal();
   const { projects, signedIn, loading } = useStudioProjects();
   const convexReady = isConvexConfigured();
+  const githubAvailable = !isLocalOnlyDeployment();
   const deleteProjectMutation = useMutation(api.projects.deleteProject);
   const ensurePreviewMutation = useMutation(api.projects.ensureProjectPreview);
 
@@ -515,7 +517,11 @@ export function HomeClient() {
   }, [filteredProjects, metaTick]);
 
   function openStarterCanvas() {
-    persistStarterCanvas();
+    if (!persistStarterCanvas()) {
+      setSyncError(LOCAL_PROJECT_SAVE_ERROR);
+      return;
+    }
+    setSyncError(null);
     router.push(`/canvas?project=${STARTER_CANVAS_PROJECT_ID}`);
   }
 
@@ -637,25 +643,27 @@ export function HomeClient() {
           <div className="py-2 sm:py-6">
             <div className="max-w-[520px]">
               <h2 className="text-[22px] font-medium leading-tight text-shell-text sm:text-[24px]">
-                Begin with a repo or reference.
+                {githubAvailable ? "Begin with a repo or reference." : "Start a local project"}
               </h2>
               <p className="mt-2 max-w-[460px] text-[14px] leading-relaxed text-shell-secondary">
-                {convexReady && !signedIn
-                  ? "Sign in to sync projects across sessions, connect a repository, or explore the starter canvas."
-                  : "Import tokens from a repository, start collecting references, or explore the starter canvas."}
+                {!githubAvailable
+                  ? "Projects are saved in this browser. Import a project folder, start blank or explore the starter canvas."
+                  : convexReady && !signedIn
+                    ? "Sign in to sync projects across sessions, connect a repository, or explore the starter canvas."
+                    : "Import tokens from a repository, start collecting references, or explore the starter canvas."}
               </p>
               <button
                 type="button"
-                onClick={() => openModal("github")}
+                onClick={() => openModal(githubAvailable ? "github" : "folder")}
                 className="group mt-6 flex w-full max-w-[440px] items-center gap-3.5 rounded-card bg-shell-surface p-3 text-left shadow-shell-panel transition-colors duration-(--duration-fast) shell-focus"
               >
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-panel bg-shell-input text-shell-text">
-                  <GitHubMark className="h-4 w-4" />
+                  {githubAvailable ? <GitHubMark className="h-4 w-4" /> : <FolderOpen size={18} strokeWidth={1.5} aria-hidden="true" />}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="text-[14px] font-medium text-shell-text">Start from a repo</span>
+                  <span className="text-[14px] font-medium text-shell-text">{githubAvailable ? "Start from a repo" : "Import a folder"}</span>
                   <span className="text-[13px] text-shell-secondary">
-                    Pick a GitHub repo and land on the canvas with its tokens.
+                    {githubAvailable ? "Import design tokens from a GitHub repo or a local folder." : "Find design tokens, pages and components in your code."}
                   </span>
                 </span>
                 <ChevronRight
@@ -666,6 +674,14 @@ export function HomeClient() {
                 />
               </button>
               <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openModal("blank")}
+                  className="flex h-11 items-center gap-1.5 rounded-panel px-3 text-[14px] font-medium text-shell-text transition-colors duration-(--duration-fast) hover:bg-shell-hover shell-focus sm:h-10"
+                >
+                  <IconPlus size={14} strokeWidth={1.5} />
+                  Start blank
+                </button>
                 <button
                   type="button"
                   onClick={openStarterCanvas}

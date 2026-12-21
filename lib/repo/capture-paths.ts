@@ -96,28 +96,52 @@ export type DiscoveredNavLink = {
   isActive?: boolean;
 };
 
-/**
- * Static page paths worth capturing, in order: no dynamic segments, no /api, no error pages
- * (`/404`, `/500`, `/_error`, `/not-found`, etc.), no parallel-route slots (`@modal`) or
- * intercepting routes (`(.)photo`), route groups `(x)` removed, deduplicated.
- */
-export function capturablePaths(routes: RepoRouteSummary[], limit: number = MAX_CAPTURE_PATHS): string[] {
-  const paths: string[] = [];
-  for (const route of routes) {
-    if (paths.length >= limit) break;
-    if (route.path.includes("[")) continue;
-    const fileSegments = (route.filePath ?? "").split("/").filter(Boolean);
-    if (fileSegments.some((segment) => segment.startsWith("@") || INTERCEPTING_SEGMENT.test(segment))) continue;
-    const raw = route.path.split("/").filter(Boolean);
-    if (raw.some((segment) => segment.startsWith("@") || INTERCEPTING_SEGMENT.test(segment))) continue;
-    const segments = raw.filter((segment) => !/^\(.*\)$/.test(segment));
-    if (segments[0] === "api") continue;
-    const lastSegment = segments[segments.length - 1]?.toLowerCase();
-    if (lastSegment && ERROR_ROUTE_SEGMENTS.has(lastSegment)) continue;
-    const path = `/${segments.join("/")}`;
-    if (!paths.includes(path)) paths.push(path);
+/** Unfilled Next.js and React Router segments need a concrete URL before capture. */
+export function hasRouteParameters(path: string) {
+  return path.split("/").some((segment) => /\[[^\]]+\]|^[:*]/.test(segment));
+}
+
+/** Use the same public routes in the Pages browser and automatic capture.
+ * The analyzer may already have removed a parallel slot from the URL. */
+export function repoPageRoute(route: RepoRouteSummary) {
+  if (!route || typeof route.path !== "string" || !route.path.trim()) return null;
+  const raw = route.path.split("/").filter(Boolean);
+  const fileSegments = (route.filePath ?? "").split("/");
+  if ([...raw, ...fileSegments].some((segment) => segment.startsWith("@") || INTERCEPTING_SEGMENT.test(segment))) {
+    return null;
   }
-  return paths;
+  const segments = raw.filter((segment) => !/^\(.*\)$/.test(segment));
+  if (segments[0] === "api") return null;
+  const last = segments.at(-1)?.toLowerCase();
+  if (last && ERROR_ROUTE_SEGMENTS.has(last)) return null;
+  const displayPath = `/${segments.join("/")}`;
+  return { displayPath, isDynamic: hasRouteParameters(displayPath) };
+}
+
+/** A route group or duplicate source file should describe just one screen in
+ * Pages and in the in-canvas assistant. Keep parameterized paths searchable. */
+export function listRepoPages(routes: RepoRouteSummary[]) {
+  const seen = new Set<string>();
+  const pages: { displayPath: string; isDynamic: boolean; filePath: string }[] = [];
+  for (const route of routes) {
+    const page = repoPageRoute(route);
+    if (!page || seen.has(page.displayPath)) continue;
+    seen.add(page.displayPath);
+    pages.push({ ...page, filePath: route.filePath ?? "" });
+  }
+  const rank = new Map(prioritizeCapturablePaths(routes, routes.length).map((path, i) => [path, i]));
+  return pages.sort((a, b) => (rank.get(a.displayPath) ?? rank.size) - (rank.get(b.displayPath) ?? rank.size));
+}
+
+/** Automatic capture needs concrete URLs. The Pages browser can ask for parameters. */
+export function capturablePaths(routes: RepoRouteSummary[], limit: number = MAX_CAPTURE_PATHS): string[] {
+  const paths = new Set<string>();
+  for (const route of routes) {
+    if (paths.size >= limit) break;
+    const page = repoPageRoute(route);
+    if (page && !page.isDynamic) paths.add(page.displayPath);
+  }
+  return [...paths];
 }
 
 /**

@@ -9,6 +9,7 @@ type Save = { state: UnifiedCanvasState; expectedRevision?: number };
 type DocumentResult = RemoteCanvasDocument | null | undefined;
 
 export const server = {
+  signedIn: true,
   // A mutation can finish before the reactive query delivers that revision.
   doc: undefined as DocumentResult,
   published: undefined as DocumentResult,
@@ -17,11 +18,15 @@ export const server = {
   hold: null as Promise<void> | null,
 };
 
+export function useAuthToken() {
+  return server.signedIn ? "fixture" : null;
+}
+
 export function useQuery(query: Ref, args: unknown) {
   if (args === "skip") return undefined;
   switch (getFunctionName(query)) {
     case "canvasPresence:getForProject": return null;
-    case "users:current": return { _id: "user" };
+    case "users:current": return server.signedIn ? { _id: "user" } : null;
     case "projects:getBySlug": return { _id: "project" };
     case "projects:loadCanvas": return server.published;
     default: throw new Error(`Unexpected query ${getFunctionName(query)}`);

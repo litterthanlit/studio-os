@@ -484,7 +484,7 @@ function ComponentSession({
   return (
     <aside
       aria-label="Live component inspector drawer"
-      className="fixed top-14 right-4 z-40 max-h-[calc(100vh-5rem)] w-[420px] max-w-[calc(100vw-2rem)] overflow-y-auto shadow-lg"
+      className="fixed top-[var(--rail-top,68px)] right-3 z-40 max-h-[calc(100dvh-var(--rail-top,68px)-12px)] w-[420px] max-w-[calc(100dvw-24px)] overflow-y-auto overscroll-contain rounded-panel shadow-lg"
     >
       {decision ? (
         <LiveComponentPanel

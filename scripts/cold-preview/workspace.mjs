@@ -50,7 +50,9 @@ export async function discover(input, archive) {
     metafile: true,
     write: false,
     outfile: "component.js",
-    loader: { ".module.css": "local-css" },
+    // This pass only identifies package dependencies. The preview compiler
+    // resolves and bounds font data against the immutable checkout.
+    loader: { ".module.css": "local-css", ".woff": "empty", ".woff2": "empty" },
     packages: "external",
     jsx: "automatic",
     logLevel: "silent",
@@ -58,6 +60,7 @@ export async function discover(input, archive) {
   const roots = new Set(["react", "react-dom"]);
   for (const output of Object.values(metafile.outputs)) {
     for (const entry of output.imports) {
+      if (entry.kind === "url-token") continue;
       const parts = entry.path.split("/");
       roots.add(parts.slice(0, entry.path.startsWith("@") ? 2 : 1).join("/"));
     }

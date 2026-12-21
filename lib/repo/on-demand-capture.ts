@@ -11,7 +11,7 @@ import type {
   UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
-import { captureBasePath, capturePageUrl, siteRelativePath } from "@/lib/repo/capture-paths";
+import { captureBasePath, capturePageUrl, hasRouteParameters, siteRelativePath } from "@/lib/repo/capture-paths";
 import { isCaptureArtboard, isCaptureReference } from "@/lib/repo/resync-project";
 import { CAPTURE_SERVER_DEADLINE_MS, requestCapture, uploadCaptures } from "@/lib/repo/setup-requests";
 import {
@@ -78,6 +78,9 @@ export function validateUserCapturePath(
   const prefixed = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
   const cleaned = prefixed.replace(/\/{2,}/g, "/");
   const normalized = cleaned.length > 1 ? cleaned.replace(/\/+$/, "") || "/" : "/";
+  if (hasRouteParameters(normalized)) {
+    return { ok: false, error: "Replace route parameters with real values, for example /posts/welcome." };
+  }
   return { ok: true, path: normalized };
 }
 
@@ -374,11 +377,11 @@ function captureFailureMessage(reason: Extract<CapturedPage, { ok: false }>["rea
 
 function sameScreenRevision(
   started: Pick<ReferenceItem, "id" | "sourceUrl" | "contentHash" | "imageUrl">,
-  current: CanvasItem | undefined,
+  current: CanvasItem | undefined | null,
 ): current is ReferenceItem {
-  if (!current || current.kind !== "reference" || current.id !== started.id) return false;
+  if (!current || !isCaptureReference(current) || current.id !== started.id) return false;
   if (started.sourceUrl !== current.sourceUrl) return false;
-  if (started.contentHash && current.contentHash && started.contentHash !== current.contentHash) return false;
+  if (started.contentHash !== current.contentHash) return false;
   if (started.imageUrl !== current.imageUrl) return false;
   return true;
 }
@@ -420,6 +423,17 @@ export async function capturePageOnDemand(input: {
   const page = pages[0]!;
   if (!page.ok) return { ok: false, error: captureFailureMessage(page.reason) };
 
+  // The destination may only become known after a redirect. A custom path,
+  // dynamic route or alias can refresh the same screen as a static row.
+  const original = findCapturedScreenForRoute(input.existingItems, page.path, input.baseUrl);
+  const stillCurrent = (items: readonly CanvasItem[]) => {
+    const expected = input.expectedScreen;
+    if (expected && !sameScreenRevision(expected, items.find((item) => item.id === expected.id))) return false;
+    const current = findCapturedScreenForRoute(items, page.path, input.baseUrl);
+    return original ? sameScreenRevision(original, current) : !current;
+  };
+  const changed = { ok: false, error: "This screen changed while capturing. Review it and try again.", stale: true } as const;
+  if (!stillCurrent(input.getLatestState?.().items ?? input.existingItems)) return changed;
   const refs = await doUpload([page], input.baseUrl, input.convex, input.convexProjectId, input.signal);
   if (input.signal.aborted || (input.isStillCurrent && !input.isStillCurrent())) {
     return { ok: false, error: "Capture cancelled.", stale: true };
@@ -431,12 +445,7 @@ export async function capturePageOnDemand(input: {
 
   const latestState = input.getLatestState ? input.getLatestState() : null;
   const latestItems = latestState ? latestState.items : input.existingItems;
-  if (input.expectedScreen) {
-    const current = latestItems.find((item) => item.id === input.expectedScreen!.id);
-    if (!sameScreenRevision(input.expectedScreen, current)) {
-      return { ok: false, error: "Source screen changed before recapture finished.", stale: true };
-    }
-  }
+  if (!stillCurrent(latestItems)) return changed;
 
   const placement = placeSingleCapturedScreen(latestItems, ref, input.baseUrl);
   const nextItems =

@@ -13,7 +13,10 @@ async function main() {
   const { outputFiles } = await build({
     absWorkingDir: fileURLToPath(new URL("../", import.meta.url)),
     entryPoints: ["scripts/fixtures/canvas-provider.tsx"],
-    alias: { "convex/react": "./scripts/fixtures/canvas-provider-convex.ts" },
+    alias: {
+      "convex/react": "./scripts/fixtures/canvas-provider-convex.ts",
+      "@convex-dev/auth/react": "./scripts/fixtures/canvas-provider-convex.ts",
+    },
     define: {
       "process.env.NODE_ENV": '"development"', // React.act
       "process.env.NEXT_PUBLIC_CONVEX_URL": '"https://convex.invalid"',

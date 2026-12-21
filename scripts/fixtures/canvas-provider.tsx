@@ -1,6 +1,7 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { CanvasProvider, useCanvas } from "../../lib/canvas/canvas-context";
+import { useReferenceExtractor } from "../../app/canvas-v1/hooks/useReferenceExtractor";
 import { hashCanvasPersistState } from "../../lib/canvas/canvas-content-hash";
 import type { RemoteCanvasDocument } from "../../lib/canvas/canvas-convex-sync";
 import { loadCanvasSyncMetadata, saveCanvasSyncMetadata } from "../../lib/canvas/canvas-persistence";
@@ -67,8 +68,9 @@ let root: Root;
 let current: ReturnType<typeof useCanvas>;
 function Probe() {
   const value = useCanvas();
+  const { isAnalyzing } = useReferenceExtractor(slug, value.state.items, value.dispatch);
   useEffect(() => { current = value; }, [value]);
-  return null;
+  return isAnalyzing("screen") ? <span data-analyzing /> : null;
 }
 
 async function publish(doc: RemoteCanvasDocument | null | undefined) {
@@ -138,6 +140,45 @@ function otherTabSaves(revision: number) {
 }
 
 const cases: Record<string, () => Promise<void>> = {
+  async "screen analysis follows recaptures and ignores late responses"() {
+    await publish(remote());
+    const fetch = window.fetch;
+    const calls: { signal: AbortSignal; finish: (tag: string) => void }[] = [];
+    window.fetch = (url, init) => new Promise<Response>((resolve) => {
+      equal(url, "/api/ai/tag", "Only the reference tagger is stubbed");
+      calls.push({ signal: init!.signal!, finish: (tag) => resolve(Response.json({ tags: [tag] })) });
+    });
+    const busy = () => !!document.querySelector("[data-analyzing]");
+    try {
+      await dispatch({ type: "ADD_ITEM", item: {
+        kind: "reference", id: "screen", referenceKind: "current-screen",
+        imageUrl: "https://example.invalid/screen.png", contentHash: "v1",
+        x: 0, y: 0, width: 720, height: 420, locked: false, zIndex: 2,
+      } });
+      await dispatch({ type: "MOVE_ITEM", itemId: "screen", x: 10, y: 15 });
+      equal(calls.length, 1, "Moving the same image doesn't restart analysis");
+      equal(busy(), true, "Busy indicator appears while analyzing");
+      await dispatch({ type: "UPDATE_ITEM", itemId: "screen", changes: { contentHash: "v2" } });
+      equal(calls[0].signal.aborted, true, "Recapture cancels the previous request");
+      equal(calls.length, 2, "Same URL with changed image bytes is analyzed");
+      await act(async () => calls[1].finish("new"));
+      await act(async () => calls[0].finish("stale"));
+      const screen = current.state.items.find((item) => item.id === "screen");
+      equal(screen?.kind === "reference" && screen.extracted?.tags, ["new"], "Only current tags survive");
+      equal(busy(), false, "Busy indicator cleared after a response");
+      await dispatch({ type: "UPDATE_ITEM", itemId: "screen", changes: {
+        imageUrl: "https://example.invalid/fresh.png", extracted: undefined,
+      } });
+      equal(calls.length, 3, "Changed URL starts a fresh request");
+      await dispatch({ type: "REMOVE_ITEM", itemId: "screen" });
+      equal(calls[2].signal.aborted, true, "Deleting a reference cancels analysis");
+      await act(async () => calls[2].finish("deleted"));
+      equal(current.state.items.some((item) => item.id === "screen"), false, "Deleted screen stays gone");
+      equal(busy(), false, "No lingering busy indicator");
+    } finally {
+      window.fetch = fetch;
+    }
+  },
   async "local edits coalesce, remote updates do not echo"() {
     await publish(remote());
     await move(1);
@@ -321,6 +362,37 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     saved(10);
   },
+  async "local storage failures warn before leaving and retry the latest edit"() {
+    server.signedIn = false;
+    await publish(undefined);
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === `studio-os:canvas-v3:${slug}`) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+    const mayLeave = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    try {
+      await advance(debounce);
+      equal(!!findButton("Retry"), false, "No warning on hydration alone");
+      await move(12);
+      await advance(debounce);
+      equal(loadUnifiedCanvas(slug).items[0].x, 0, "Previous save survives");
+      equal(!!findButton("Retry"), true, "Failed local save offers retry");
+      await click("Dismiss");
+      equal(!!findButton("Retry"), false, "Dismiss hides this warning");
+      await move(22);
+      await advance(debounce);
+      equal(!!findButton("Retry"), true, "New edit offers retry again");
+      await act(async () => equal(mayLeave(), false, "Warn before losing unsaved work"));
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
+    await click("Retry");
+    equal(!!findButton("Retry"), false, "Successful retry clears warning");
+    equal(loadUnifiedCanvas(slug).items[0].x, 22, "Latest edit persisted");
+    equal(mayLeave(), true, "No warning once saved");
+    equal(server.writes.length, 0, "A local draft never writes to the cloud");
+  },
   async "failed cache writes never mark stale content as synced"() {
     await publish(remote());
     const setItem = Storage.prototype.setItem;
@@ -332,6 +404,7 @@ const cases: Record<string, () => Promise<void>> = {
       await move(12);
       await advance(debounce);
       equal(server.doc?.revision, 3, "Remote save still succeeded");
+      equal(!!findButton("Retry"), false, "Cloud save needs no local retry");
       equal(localStorage.getItem(`studio-os:canvas-v3:${slug}`), null, "Stale cache cleared");
       equal(loadCanvasSyncMetadata(slug), null, "Stale metadata cleared");
       await act(async () => root.render(null));
@@ -444,6 +517,7 @@ export async function run() {
     sessionStorage.clear();
     timers.clear();
     server.writes = [];
+    server.signedIn = true;
     server.failure = "";
     server.hold = null;
     saveUnifiedCanvas(slug, canvas(), { touchSyncMeta: false });

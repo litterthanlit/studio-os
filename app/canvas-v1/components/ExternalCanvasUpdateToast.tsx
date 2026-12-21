@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 type ExternalCanvasUpdateToastProps = {
   visible: boolean;
   message?: string;
+  placement?: "top" | "bottom";
   /** Text of the action button. "OK" when the toast reports a finished merge. */
   actionLabel?: string;
   onReload: () => void;
@@ -14,6 +15,7 @@ type ExternalCanvasUpdateToastProps = {
 export function ExternalCanvasUpdateToast({
   visible,
   message = "Canvas updated externally",
+  placement = "bottom",
   actionLabel = "Reload",
   onReload,
   onDismiss,
@@ -23,7 +25,7 @@ export function ExternalCanvasUpdateToast({
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed bottom-[68px] left-1/2 z-[9999] -translate-x-1/2"
+      className={`pointer-events-none fixed left-1/2 z-[9999] -translate-x-1/2 ${placement === "top" ? "top-[102px] sm:top-[68px]" : "bottom-[68px]"}`}
     >
       {visible ? (
         <div

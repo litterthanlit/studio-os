@@ -3,7 +3,9 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
   deleteProject as deleteLocalProject,
+  LOCAL_PROJECT_SAVE_ERROR,
   saveProject,
+  trySaveLocalProject,
   uniqueProjectSlug,
   upsertProjectState,
   type StoredProject,
@@ -11,7 +13,6 @@ import {
 import {
   clearLocalCanvasCache,
   createEmptyCanvas,
-  loadSavedUnifiedCanvas,
   saveUnifiedCanvas,
   type ArtboardItem,
   type ReferenceItem,
@@ -263,13 +264,14 @@ export async function createProjectFromAnalysis(
       localProjectSaved = saveProject({ ...project, convexProjectId });
     } else {
       await throwIfAborted();
-      localProjectSaved = saveProject(project);
+      localProjectSaved = trySaveLocalProject(project);
+      if (!localProjectSaved) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
     }
 
     await throwIfAborted();
 
     const { colors } = analysis.designTokens;
-    upsertProjectState(id, {
+    const savedState = upsertProjectState(id, {
       repoIndex: convexProjectId
         ? undefined
         : {
@@ -285,6 +287,8 @@ export async function createProjectFromAnalysis(
         tasteProfile: analysis.tasteProfile as unknown as TasteProfile,
       },
     });
+
+    if (!convexProjectId && !savedState) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
 
     // Always upload captures and initialize the new project's canvas: never let a stale
     // orphan browser cache under a reused slug skip screenshot uploads or cloud persistence.
@@ -306,23 +310,24 @@ export async function createProjectFromAnalysis(
     canvas.variables = variables;
     const baseItems = canvas.items;
     canvas.items = [...baseItems, ...addedItems];
-    saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+    let savedCanvas = saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
     let kept = addedItems;
-    if (!loadSavedUnifiedCanvas(id) && addedItems.length > 0) {
+    if (!savedCanvas && addedItems.length > 0) {
       // Over the localStorage quota (local-only captures are data URLs): drop inline capture
       // images first so editable artboards and variables still land, then drop artboards only if
       // still over quota. Only here; saveUnifiedCanvas itself never drops content.
       const withoutInlineData = [...references.filter((ref) => !ref.imageUrl.startsWith("data:")), ...artboards];
       kept = withoutInlineData;
       canvas.items = [...baseItems, ...kept];
-      saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
-      if (!loadSavedUnifiedCanvas(id) && artboards.length > 0) {
+      savedCanvas = saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+      if (!savedCanvas && artboards.length > 0) {
         kept = references.filter((ref) => !ref.imageUrl.startsWith("data:"));
         canvas.items = [...baseItems, ...kept];
-        saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+        savedCanvas = saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
       }
     }
-    let fit = kept.length > 0 && loadSavedUnifiedCanvas(id) !== null;
+    if (!convexProjectId && !savedCanvas) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
+    let fit = kept.length > 0 && savedCanvas;
     if (convex && convexProjectId) {
       await throwIfAborted();
       // Signed in, the Convex document is the source of truth: propagate any cloud save failure

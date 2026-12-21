@@ -300,28 +300,30 @@ async function getControlHitPoint(
   };
 }
 
-async function sampleComputedScale(page: Page, selector: string): Promise<number | "none" | null> {
+async function sampleComputedScale(page: Page, selector: string): Promise<number | "none" | "unsupported" | null> {
   return page.evaluate((sel) => {
     const el = document.querySelector(sel);
     if (!el) return null;
     const style = getComputedStyle(el);
-    const scaleProp = style.scale?.trim();
-    if (scaleProp && scaleProp !== "none") {
-      const first = Number.parseFloat(scaleProp.split(/\s+/)[0] ?? "");
-      if (Number.isFinite(first)) return first;
+    const scaleProp = style.scale.trim();
+    const transform = style.transform.trim();
+    if (!scaleProp || !transform) return "unsupported";
+    if (scaleProp === "none" && transform === "none") return "none";
+
+    // The individual scale property and transform compose. A single number
+    // cannot describe a non-uniform, skewed or three-dimensional transform.
+    const axes = scaleProp === "none" ? [1] : scaleProp.split(/\s+/).map(Number);
+    if (!axes.every(Number.isFinite) || axes.length > 2 || (axes.length === 2 && axes[0] !== axes[1])) {
+      return "unsupported";
     }
-    const transform = style.transform?.trim();
-    if (transform && transform !== "none") {
-      const m = /^matrix\(([^)]+)\)$/.exec(transform);
-      if (m) {
-        const nums = m[1]!.split(",").map((part) => Number.parseFloat(part.trim()));
-        if (nums.length === 6 && nums.every(Number.isFinite)) {
-          const sx = Math.hypot(nums[0]!, nums[1]!);
-          if (Math.abs(sx - 1) > 0.0005) return Number(sx.toFixed(4));
-        }
-      }
+    if (transform === "none") return axes[0]!;
+    const matrix = new DOMMatrixReadOnly(transform);
+    if (!matrix.is2D || Math.abs(matrix.a - matrix.d) > 1e-6 || Math.abs(matrix.b + matrix.c) > 1e-6) {
+      return "unsupported";
     }
-    return "none";
+    const scale = axes[0]! * Math.hypot(matrix.a, matrix.b);
+    if (scaleProp === "none" && Math.abs(scale - 1) < 1e-6) return "none";
+    return scale;
   }, selector);
 }
 
@@ -454,15 +456,20 @@ async function evaluateMeasurement(
 
   switch (measurement.kind) {
     case "css-scale": {
-      const observed = await sampleComputedScale(page, styleSel);
-      if (observed === null) {
+      const sample = await sampleComputedScale(page, styleSel);
+      if (sample === null || sample === "unsupported") {
         return {
           status: "unverified",
           expected: String(measurement.expected),
-          observed: "element-not-found",
-          reason: `Selector "${styleSel}" was not found in the rendered DOM.`,
+          observed: sample ?? "element-not-found",
+          reason: sample === null
+            ? `Selector "${styleSel}" was not found in the rendered DOM.`
+            : `Selector "${styleSel}" has no measurable uniform 2D scale.`,
         };
       }
+      // When a transition completes, Chrome reports "none" for an unscaled
+      // control. Its numeric scale is 1. Keep literal checks distinct.
+      const observed = sample === "none" && measurement.expected !== "none" ? 1 : sample;
       if (measurement.expected === "none") {
         const ok = observed === "none";
         return {

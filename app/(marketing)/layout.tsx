@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Preloader } from "@/components/marketing/preloader";
 import { ScrollReveal } from "@/components/marketing/scroll-reveal";
 
 export const metadata: Metadata = {
@@ -21,7 +20,6 @@ export default function MarketingLayout({
 }) {
   return (
     <>
-      <Preloader />
       <ScrollReveal />
       {children}
     </>

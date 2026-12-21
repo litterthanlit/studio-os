@@ -32,7 +32,7 @@ export function ShellTopBar() {
         className="-ml-1 flex min-h-11 items-center gap-2.5 rounded-panel px-1 shell-focus"
       >
         <LogoMark size={26} />
-        <span className="text-[14px] font-medium text-shell-text">Studio OS</span>
+        <span className="whitespace-nowrap text-[14px] font-medium text-shell-text max-[340px]:sr-only">Studio OS</span>
       </Link>
 
       <nav aria-label="Account and tools" className="flex items-center gap-1">

@@ -194,7 +194,7 @@ function validateHostedTarget({ snapshot, projectId, actingUserId, body }: Reque
   const key = createHash("sha256")
     .update(
       JSON.stringify([
-        "component-preview-v2",
+        "component-preview-v3",
         process.env.VERCEL_GIT_COMMIT_SHA ?? "",
         actingUserId,
         projectId,

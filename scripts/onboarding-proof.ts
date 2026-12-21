@@ -41,7 +41,7 @@ import {
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
 import { captureBasePath, capturePageUrl } from "../lib/repo/capture-paths";
-import { resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
+import { analyzeTarget, resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RepoSyncErrorPopover } from "../app/canvas-v1/components/RepoSyncChip";
@@ -102,6 +102,7 @@ import { createEmptyCanvas, getArtboardStartX, getMoodboardBounds, getNextMoodbo
 import { POST as analyzeRepoPOST } from "../app/api/projects/analyze-repo/route";
 import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { takeFitOnOpen } from "../lib/canvas/fit-on-open";
+import { listRepoPages, repoPageRoute } from "../lib/repo/capture-paths";
 import { generateKeyPairSync } from "node:crypto";
 import { isCaptureArtboard, isCaptureReference, mergeResync, resolveResyncTarget, resyncActions, resyncProject } from "../lib/repo/resync-project";
 import {
@@ -414,6 +415,23 @@ async function proveDeployedSite() {
 // Capture pages: which paths, login walls, and the route's input checks (offline).
 async function proveCapturePages() {
   const r = (path: string) => ({ path, filePath: "", kind: "page" });
+  assert.deepEqual(capturablePaths([r("/posts/:id"), r("/files/*"), r("/api-docs")]), ["/api-docs"]);
+  for (const route of [r("/api"), r("/api/health"), r("/@modal/login"), r("/feed/(.)photo"), r("/404"),
+    { ...r("/internal"), filePath: "app/@modal/internal/page.tsx" }]) {
+    assert.equal(repoPageRoute(route), null, "Pages excludes non-page routes even when the path was pre-stripped");
+  }
+  assert.deepEqual(repoPageRoute(r("/(public)/api-docs")), { displayPath: "/api-docs", isDynamic: false });
+  assert.deepEqual(
+    listRepoPages([r("/posts/:id"), r("/(site)/pricing"), r("/pricing"), r("/api/test"), r("/")])
+      .map((page) => page.displayPath),
+    ["/", "/pricing", "/posts/:id"],
+    "Pages and the assistant share one route list with static screens first",
+  );
+  for (const path of ["/posts/:id", "/files/*", "/post/[id]", "/blog/[[...slug]]"]) {
+    assert.deepEqual(repoPageRoute(r(path)), { displayPath: path, isDynamic: true });
+    assert.equal(normalizeUserCapturePath(path), null, "manual captures also need filled route parameters");
+  }
+  assert.equal(normalizeUserCapturePath("/posts/welcome"), "/posts/welcome");
   assert.deepEqual(capturablePaths([r("/"), r("/pricing"), r("/share/[id]"), r("/api/health"), r("/(marketing)/about"), r("/[...slug]")]), ["/", "/pricing", "/about"]);
   assert.equal(capturablePaths(Array.from({ length: 10 }, (_, i) => r(`/p${i}`))).length, 6);
   assert.deepEqual(capturablePaths([r("/(a)/x"), r("/(b)/x"), r("/api"), r("/y")], 1), ["/x"], "dedupes after stripping groups; limit applies");
@@ -951,6 +969,43 @@ const fixtureAnalysis = analyzeRepoFiles({
     },
   ],
 });
+
+async function proveFolderAnalysis() {
+  const files = [
+    { path: "apps/site/package.json", content: '{"dependencies":{"next":"^15.1.0"}}' },
+    { path: "apps/site/app/pricing/page.tsx", content: "export default function Pricing() { return <main />; }" },
+    { path: "apps/site/components/Badge.tsx", content: "export function Badge() { return <span>New</span>; }" },
+  ];
+  const folder = {
+    kind: "folder" as const,
+    payload: { folderName: "design-app", files, allPaths: files.map((file) => file.path) },
+    rootPath: "apps/site",
+  };
+  const originalFetch = globalThis.fetch;
+  const requests: unknown[] = [];
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "/api/projects/analyze-repo");
+    requests.push(JSON.parse(String(init?.body)));
+    return Response.json({ analysis: fixtureAnalysis, appRoots: [], previewUrl: null });
+  };
+  try {
+    const controller = new AbortController();
+    const local = await analyzeTarget(folder, undefined, controller.signal, false);
+    assert.equal(local.analysis?.linkedRepo.source, "folder-upload");
+    assert.equal(local.analysis.linkedRepo.rootPath, folder.rootPath);
+    assert.ok(local.analysis.routes.some((route) => route.path === "/pricing"));
+    assert.match(local.analysis.suggestedBrief, /1 route and 1 component indexed\./);
+    controller.abort();
+    await assert.rejects(analyzeTarget(folder, undefined, controller.signal, false), { name: "AbortError" });
+    assert.equal(requests.length, 0, "local folder analysis never sends the files to the server");
+
+    await analyzeTarget(folder, undefined, new AbortController().signal, true);
+    assert.deepEqual(requests, [{ mode: "folder", ...folder.payload, rootPath: folder.rootPath }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  console.log("folder analysis: local files stay in the browser, configured workspaces use the API");
+}
 
 async function proveSetupProgress() {
   const tokenCount = fixtureAnalysis.variableStore.variables.length;
@@ -2065,6 +2120,22 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
       return next;
     } });
     assert.equal(applied, 1, "the editor applies the merge once");
+
+    // A failed Pages/Components index write must not advance the linked revision.
+    const savedIndex = localStorage.getItem(`studio-os:project-state:${projectId}`);
+    const savedLink = getProjectById(projectId)!.linkedRepo;
+    const setItem = localStorage.setItem;
+    localStorage.setItem = (key, value) => {
+      if (key === `studio-os:project-state:${projectId}`) throw new DOMException("Full", "QuotaExceededError");
+      setItem(key, value);
+    };
+    try {
+      await assert.rejects(resyncProject(project, { convex: null }), /Pages and Components/);
+      assert.equal(localStorage.getItem(`studio-os:project-state:${projectId}`), savedIndex);
+      assert.deepEqual(getProjectById(projectId)!.linkedRepo, savedLink);
+    } finally {
+      localStorage.setItem = setItem;
+    }
 
     // Errors use onboarding's copy.
     globalThis.fetch = (async () => new Response(JSON.stringify({ error: "nope" }), { status: 401 })) as typeof fetch;
@@ -4734,6 +4805,40 @@ async function proveStep3ScreenshotFirstAndPagesBrowser() {
     assert.equal(aliasCapture.placement.itemId, appPricing.id);
   }
 
+  // The destination is known only after a redirect, and may change again during upload.
+  for (const phase of ["capture", "upload"]) {
+    for (const change of ["deleted", "replaced", "added", "retagged"]) {
+      const initial = change === "added" ? [] : [appPricing];
+      let items = initial;
+      const update = () => {
+        if (change === "deleted") items = [];
+        else if (change === "retagged") items = [{ ...appPricing, referenceKind: "inspiration" }];
+        else items = [{ ...appPricing, contentHash: "more-recent" }];
+      };
+      let uploaded = false;
+      const late = await capturePageOnDemand({
+        baseUrl: "https://site.invalid/app",
+        path: "/old",
+        convex: null,
+        convexProjectId: null,
+        existingItems: initial,
+        getLatestState: () => ({ ...createEmptyCanvas(), items }),
+        signal: new AbortController().signal,
+        requestCaptureImpl: async () => {
+          if (phase === "capture") update();
+          return [{ path: "/pricing", requestedPath: "/old", ok: true, jpegBase64: "AAAA", width: 1440, height: 900 }];
+        },
+        uploadCapturesImpl: async () => {
+          uploaded = true;
+          if (phase === "upload") update();
+          return [{ ...appPricing, imageUrl: "https://cdn/delayed.jpg" }];
+        },
+      });
+      assert.ok(!late.ok && late.stale, `ignore a late alias response when the screen was ${change} during ${phase}`);
+      assert.equal(uploaded, phase === "upload", "avoid uploading a stale screenshot");
+    }
+  }
+
   // 8. "Use in prompt" preserves existing non-empty drafts at caret or appended, including two components.
   const firstInsert = insertIntoPromptDraft("", "Use SaveButton (@/components/button)", null);
   assert.equal(firstInsert.value, "Use SaveButton (@/components/button) ");
@@ -4750,7 +4855,7 @@ async function proveStep3ScreenshotFirstAndPagesBrowser() {
   assert.match(leftPanelSrc, /RepoComponents/, "EditorLeftPanel renders RepoComponents");
   assert.match(leftPanelSrc, /hasPagesTab = routes\.length > 0 \|\| Boolean\(siteBaseUrl\)/, "Pages tab remains available for zero-route sites with a preview URL");
   const repoPagesSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/RepoPages.tsx"), "utf8");
-  assert.match(repoPagesSrc, /displayPath === "\/api" \|\| displayPath\.startsWith\("\/api\/"\)/, "exact /api filter preserves routes like /api-docs");
+  assert.match(repoPagesSrc, /listRepoPages\(routes\)/, "Pages shares the tested public route filter");
   const canvasRefSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/CanvasReference.tsx"), "utf8");
   assert.match(canvasRefSrc, /Create editable copy/, "CanvasReference exposes Create editable copy action");
 
@@ -4759,6 +4864,7 @@ async function proveStep3ScreenshotFirstAndPagesBrowser() {
 
 proveDeployedSite()
   .then(proveCapturePages)
+  .then(proveFolderAnalysis)
   .then(proveSetupProgress)
   .then(proveProjectPayload)
   .then(proveAnalyzeResponse)

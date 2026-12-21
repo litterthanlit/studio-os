@@ -4,7 +4,7 @@ import * as React from "react";
 import { useQuery } from "convex/react";
 import { ChevronDown, Loader2, Search } from "lucide-react";
 import { api } from "@/convex/_generated/api";
-import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { isConvexConfigured, isLocalOnlyDeployment } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
@@ -65,19 +65,35 @@ type Row =
   | { key: string; kind: "public"; fullName: string }
   | { key: string; kind: "installed"; repo: PickerRepo<InstalledRepo> };
 
-export function RepoPicker({
-  onPick,
-  onStartBlank,
-  onUploadFolder,
-  hintRepoKey = null,
-  connectedRepoKeys,
-}: {
+type RepoPickerProps = {
   onPick: (target: RepoPickTarget) => void;
   onStartBlank: () => void;
   onUploadFolder: () => void;
   hintRepoKey?: string | null;
   connectedRepoKeys?: ReadonlySet<string>;
-}) {
+};
+
+export function RepoPicker(props: RepoPickerProps) {
+  if (!isLocalOnlyDeployment()) return <GitHubRepoPicker {...props} />;
+  return (
+    <div className="flex flex-col gap-2">
+      <button type="button" className="shell-button-primary h-11 text-[14px]" onClick={props.onUploadFolder}>
+        Import a folder
+      </button>
+      <button type="button" className="shell-focus h-11 rounded-panel text-[14px] text-shell-text hover:bg-shell-hover" onClick={props.onStartBlank}>
+        Start blank
+      </button>
+    </div>
+  );
+}
+
+function GitHubRepoPicker({
+  onPick,
+  onStartBlank,
+  onUploadFolder,
+  hintRepoKey = null,
+  connectedRepoKeys,
+}: RepoPickerProps) {
   const convexReady = isConvexConfigured();
   const currentUser = useQuery(api.users.current, convexReady ? {} : "skip");
   const signedOutOfStudio = convexReady && currentUser === null;
@@ -566,7 +582,7 @@ export function RepoPicker({
             Start blank
           </button>
           <button type="button" onClick={onUploadFolder} className={cn(footerLink, "min-h-11 underline underline-offset-2 hover:text-shell-text")}>
-            Upload a folder
+            {convexReady ? "Upload a folder" : "Import a folder"}
           </button>
           {status?.configured ? (
             <button

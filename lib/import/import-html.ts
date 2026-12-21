@@ -213,7 +213,9 @@ async function preparePage(page: Page, height: number, lookup?: AddressLookup): 
 /** setContent; null when loaded, else the refusal reason. */
 async function loadPage(page: Page, html: string): Promise<string | null> {
   try {
-    await page.setContent(withRenderCsp(html, "design"), { waitUntil: "networkidle0", timeout: IMPORT_LIMITS.loadTimeoutMs });
+    // Page scripts are disabled. Wait for the document and its actual resources
+    // instead of an extra network-idle interval on both sides of the comparison.
+    await page.setContent(withRenderCsp(html, "design"), { waitUntil: "load", timeout: IMPORT_LIMITS.loadTimeoutMs });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     return /timeout/i.test(message) ? "the page did not finish loading within 15 seconds" : "the page could not be loaded";

@@ -9,6 +9,7 @@
 import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 import * as React from "react";
 import { persistStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
+import { LOCAL_PROJECT_SAVE_ERROR } from "@/lib/project-store";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -62,6 +63,7 @@ type WelcomeOverlayProps = {
 
 export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlayProps) {
   const isStarter = projectId === STARTER_CANVAS_PROJECT_ID;
+  const [saveFailed, setSaveFailed] = React.useState(false);
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   const primaryRef = React.useRef<HTMLButtonElement>(null);
 
@@ -87,6 +89,11 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
       return;
     }
     const starterId = persistStarterCanvas();
+    if (!starterId) {
+      setSaveFailed(true);
+      return;
+    }
+    setSaveFailed(false);
     onDismiss();
     // Navigate to the starter canvas
     window.location.href = `/canvas?project=${encodeURIComponent(starterId)}`;
@@ -148,6 +155,7 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
           </ol>
         </div>
 
+        {saveFailed && <p role="alert" className="px-4 text-[13px] text-[var(--text-primary)] sm:px-7">{LOCAL_PROJECT_SAVE_ERROR}</p>}
         {/* CTAs */}
         <div className="flex shrink-0 gap-2.5 px-4 py-4 sm:px-7">
           <button

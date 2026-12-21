@@ -8,7 +8,7 @@ import { useConvex, useMutation, useQuery } from "convex/react";
 import { FolderUp, Loader2, Lock } from "lucide-react";
 import { CloseIcon as X } from "@/components/ui/icon";
 import { api } from "@/convex/_generated/api";
-import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { isConvexConfigured, isLocalOnlyDeployment } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
 import { LogoMark } from "@/components/navigation/logo-mark";
@@ -27,7 +27,7 @@ import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
 import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
-import { getProjects, saveProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
+import { getProjects, LOCAL_PROJECT_SAVE_ERROR, saveProject, trySaveLocalProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
 import { normalizeRepoKey, normalizeRootPath } from "@/lib/repo/repo-types";
 import { REPO_MAX_FILES, REPO_MAX_FILE_BYTES } from "@/lib/repo/repo-file-filter";
 import { readFolderSelection } from "@/lib/repo/read-folder-selection";
@@ -130,7 +130,7 @@ function BackLink({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       className={cn("flex min-h-11 items-center self-start rounded-panel px-1 text-[13px] text-shell-secondary hover:text-shell-text", FOCUS)}
     >
-      ← Back to repos
+      ← {isLocalOnlyDeployment() ? "Back to project options" : "Back to repos"}
     </button>
   );
 }
@@ -316,24 +316,21 @@ function NewProjectModalInner({
       return;
     }
 
-    const takenSlugs = new Set<string>([
-      ...getProjects().map((p) => p.id),
-      ...projects.map((p) => p.id),
-    ]);
-    const baseSlug = uniqueProjectSlug(name);
+    const takenSlugs = new Set([...getProjects(), ...projects].map((project) => project.id));
+    const baseSlug = uniqueProjectSlug(name, takenSlugs);
     const trimmedName = name.trim();
     const trimmedBrief = brief.trim();
     const createdAt = new Date().toISOString();
 
     if (!convexReady) {
-      let id = baseSlug;
-      for (let suffix = 2; takenSlugs.has(id) && suffix <= 50; suffix += 1) id = `${baseSlug}-${suffix}`;
-      const project: StoredProject = { id, name: trimmedName, brief: trimmedBrief, color, createdAt };
-      saveProject(project);
-      window.dispatchEvent(new Event("projects-updated"));
+      const project: StoredProject = { id: baseSlug, name: trimmedName, brief: trimmedBrief, color, createdAt };
+      if (!trySaveLocalProject(project)) {
+        setFormError(LOCAL_PROJECT_SAVE_ERROR);
+        return;
+      }
       onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
-      router.push(`/canvas?project=${encodeURIComponent(id)}`);
+      router.push(`/canvas?project=${encodeURIComponent(project.id)}`);
       return;
     }
 
@@ -367,6 +364,7 @@ function NewProjectModalInner({
   // Keyboard: Escape closes, Enter creates in the blank form, Tab stays inside the dialog.
   React.useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if (e.isComposing) return;
       if (e.key === "Escape") {
         close();
         return;
@@ -446,14 +444,14 @@ function NewProjectModalInner({
                 <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
                   Start a project
                 </h2>
-                <p className="text-[14px] text-shell-secondary">Pick a repo and we’ll read its design for you.</p>
+                <p className="text-[14px] text-shell-secondary">
+                  {isLocalOnlyDeployment() ? "Import a folder or start blank. Your project stays in this browser." : "Pick a repo and we’ll read its design for you."}
+                </p>
               </div>
               <RepoPicker
                 hintRepoKey={hintRepoKey}
                 connectedRepoKeys={connectedRepoKeys}
-                onPick={(pick) => {
-                  void handlePickRepo(pick);
-                }}
+                onPick={(pick) => void handlePickRepo(pick)}
                 onStartBlank={() => setView("blank")}
                 onUploadFolder={() => setView("folder")}
               />
@@ -565,13 +563,13 @@ function NewProjectModalInner({
           {view === "folder" ? (
             <div className="flex flex-col gap-6">
               <h2 id="new-project-title" ref={headingRef} tabIndex={-1} className={TITLE}>
-                Upload a folder
+                {convexReady ? "Upload a folder" : "Import a folder"}
               </h2>
               <div className="flex flex-col gap-4">
                 <div className="flex items-center gap-2 text-[13px] text-text-muted">
                   <Lock size={16} strokeWidth={1.5} className="shrink-0 text-accent" aria-hidden="true" />
                   <span>
-                    Filtered locally before reading. <code className="font-mono text-[12px]">node_modules</code>,{" "}
+                    {convexReady ? "Filtered locally before upload." : "Analyzed in this browser."} <code className="font-mono text-[12px]">node_modules</code>,{" "}
                     <code className="font-mono text-[12px]">.git</code> and <code className="font-mono text-[12px]">.env</code> secrets
                     are never read.
                   </span>
@@ -629,7 +627,7 @@ function NewProjectModalInner({
             </div>
           ) : null}
         </div>
-        {view === "pick" ? (
+        {view === "pick" && !isLocalOnlyDeployment() ? (
           <p className="text-center text-[13px] text-shell-secondary">Read-only access. Studio OS never writes to your repo.</p>
         ) : null}
       </div>

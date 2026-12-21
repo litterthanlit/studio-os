@@ -2,6 +2,12 @@ import type { Metadata } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import { GeistPixelCircle } from "geist/font/pixel";
+import "@fontsource/ibm-plex-mono/latin-400.css";
+import "@fontsource/ibm-plex-mono/latin-500.css";
+import "@fontsource/noto-serif/latin-400.css";
+import "@fontsource/noto-serif/latin-500.css";
+import "@fontsource/noto-serif/latin-600.css";
+import "@fontsource/noto-serif/latin-700.css";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Preloader } from "@/components/preloader";
@@ -9,10 +15,7 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 import { StudioConvexProvider } from "./convex-provider";
 
 export const metadata: Metadata = {
-  title: {
-    default: "Studio OS",
-    template: "%s | Studio OS",
-  },
+  title: "Studio OS",
   description:
     "Studio OS is the all-in-one workspace built for creative professionals. Manage projects, assets, clients, and your entire studio — beautifully.",
   keywords: [
@@ -70,25 +73,13 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`${GeistSans.variable} ${GeistMono.variable} ${GeistPixelCircle.variable} h-full`}
     >
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        {/* Runtime stylesheet avoids build-time font fetches while keeping the V3.1 mono stack available everywhere. */}
-        <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Noto+Serif:wght@400..700&display=swap" rel="stylesheet" />
-        {/* Prevent flash of wrong theme — runs before React hydrates */}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){var t='light';try{t=localStorage.getItem('theme')||t;}catch{}document.documentElement.setAttribute('data-theme',t);})();`,
-          }}
-        />
-      </head>
       <body className={`${GeistSans.className} h-full`} suppressHydrationWarning>
         <StudioConvexProvider>
           <ThemeProvider>
             <Preloader>
               <div className="h-full">{children}</div>
             </Preloader>
-            <SpeedInsights />
+            {process.env.VERCEL === "1" && <SpeedInsights />}
           </ThemeProvider>
         </StudioConvexProvider>
       </body>

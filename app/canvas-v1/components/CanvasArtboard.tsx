@@ -25,6 +25,7 @@ import { GenerationAnimation } from "./GenerationAnimation";
 import { VariantCarousel } from "./VariantCarousel";
 import { VerificationStrip } from "./verify/VerificationStrip";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
+import { ArtboardDimensions } from "./ArtboardDimensions";
 import { BrainstormOptionBadge, useBrainstormOptionForItem } from "./BrainstormOptionBadge";
 
 type CanvasArtboardProps = {
@@ -94,6 +95,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const isActiveArtboard = useCanvasSelector((s) => s.selection.activeItemId === item.id);
   const brainstormMatch = useBrainstormOptionForItem(item.id);
   const contentRef = React.useRef<HTMLDivElement>(null);
+  const bodyRef = React.useRef<HTMLDivElement>(null);
 
   // Variant preview: if this artboard is showing variants, display the active variant tree
   const variantPreview = useCanvasSelector((s) =>
@@ -567,7 +569,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
             {artboardName}{item.captureViewportOnly ? " · Editable viewport" : item.captureSourceRoute ? " · Editable copy" : ""}
           </span>
           <span className="shrink-0 text-[12px] tabular-nums leading-none text-[var(--text-muted)]">
-            {breakpointWidth} × {breakpointHeight}
+            <ArtboardDimensions itemId={item.id} bodyRef={bodyRef} width={breakpointWidth} height={breakpointHeight} />
           </span>
           {hasReplayableMotion && (
             <button
@@ -606,6 +608,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
 
       {/* Artboard body */}
       <div
+        ref={bodyRef}
         data-canvas-artboard-body="true"
         className={cn(
           "canvas-artboard relative",

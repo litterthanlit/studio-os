@@ -1221,7 +1221,7 @@ export function InspectorPanelV3({
       <div
         {...resizeHandleProps}
         aria-label="Resize inspector panel"
-        className="group absolute top-0 bottom-0 left-0 z-30 w-1.5 cursor-col-resize touch-none select-none"
+        className="group absolute top-0 bottom-0 left-0 z-30 w-1.5 cursor-col-resize touch-none select-none [@media(max-width:920px)]:hidden"
       >
         <span
           className={`pointer-events-none absolute top-0 bottom-0 left-0 w-px transition-colors ${

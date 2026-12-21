@@ -87,6 +87,17 @@ function checkCollection() {
   assert.ok(!screenshotDoc.includes("Geist+Sans"), "screenshot wrapper must not request `Geist Sans` (HTTP 400)");
   assert.match(screenshotDoc, /fonts\.googleapis\.com\/css2\?family=Geist:wght@/, "screenshot wrapper loads the Geist base font");
   assert.ok(screenshotDoc.includes("Playfair+Display"), "screenshot wrapper links the design serif");
+  const body: DesignNode = {
+    id: "body", type: "text", name: "Body", content: { text: "Body" }, style: { fontFamily: "Arial, sans-serif" },
+  };
+  const systemTree = { ...sampleTree, children: [body] };
+  assert.doesNotMatch(buildRenderDocument(systemTree), /rel="stylesheet"/, "system fonts need no external stylesheet");
+  for (const fontFamily of [undefined, "inherit", "Arial, Geist"]) {
+    const tree = { ...systemTree, children: [body, { ...body, id: "extra", style: { fontFamily } }] };
+    assert.match(buildRenderDocument(tree), /family=Geist:wght@/, "a descendant can still need the base font");
+  }
+  const responsive = { ...body, responsiveOverrides: { mobile: { fontFamily: "inherit" } } };
+  assert.match(buildRenderDocument(responsive), /family=Geist:wght@/, "responsive overrides keep the fallback");
   console.log("[proof] font collection + link resolution OK:", families.join(", "));
 }
 

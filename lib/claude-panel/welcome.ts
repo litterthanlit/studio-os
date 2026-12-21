@@ -1,3 +1,5 @@
+import { hasRouteParameters } from "@/lib/repo/capture-paths";
+
 export type WelcomeRepoSnapshot = {
   repoName: string;
   components: number;
@@ -22,31 +24,27 @@ function normalizeRoute(route: string): string | null {
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
 }
 
-function isStaticRoute(route: string): boolean {
-  return !route.includes("[") && !route.includes(":");
-}
-
 function pickWelcomeRoutes(routes: string[]): [string, string] {
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const raw of routes) {
     const normalized = normalizeRoute(raw);
-    if (!normalized || seen.has(normalized)) continue;
+    if (!normalized || hasRouteParameters(normalized) || seen.has(normalized)) continue;
     seen.add(normalized);
     unique.push(normalized);
   }
 
-  const staticNonRoot = unique.filter((r) => r !== "/" && isStaticRoute(r));
+  const staticNonRoot = unique.filter((r) => r !== "/");
   const nonHomeNonRoot = staticNonRoot.filter(
     (r) => r.toLowerCase() !== "/home" && r.toLowerCase() !== "/index",
   );
 
-  const firstRoute = nonHomeNonRoot[0] ?? staticNonRoot[0] ?? unique[0] ?? "/";
+  const firstRoute = nonHomeNonRoot[0] ?? staticNonRoot[0] ?? unique[0] ?? "this screen";
   const remainingNonRoot = staticNonRoot.filter((r) => r !== firstRoute);
   const secondRoute =
     remainingNonRoot[0] ??
-    unique.find((r) => r !== firstRoute && isStaticRoute(r)) ??
-    "/";
+    unique.find((r) => r !== firstRoute) ??
+    firstRoute;
 
   return [firstRoute, secondRoute];
 }

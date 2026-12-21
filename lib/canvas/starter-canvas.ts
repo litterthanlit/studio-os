@@ -3,7 +3,7 @@ import type { ImageAnalysis } from "@/lib/canvas/analyze-images";
 import type { TasteProfile } from "@/types/taste-profile";
 import {
   getProjectById,
-  saveProject,
+  trySaveLocalProject,
   upsertProjectState,
   type StoredProject,
 } from "@/lib/project-store";
@@ -91,6 +91,27 @@ const MAP_HEIGHT = 310;
  *   mobile     x 250 + 2802 * 0.33 = 1175, one pan away
  */
 const STARTER_VIEWPORT = { pan: { x: 250, y: 189 }, zoom: 0.33 };
+
+// On phones the desktop pan puts the main artboard completely off screen.
+// Frame that artboard between the toolbar and dock only when seeding a project.
+function starterViewport(display?: Pick<Window, "innerWidth" | "innerHeight">) {
+  if (!display?.innerWidth || !display.innerHeight || display.innerWidth > 920) return STARTER_VIEWPORT;
+  const { innerWidth, innerHeight } = display;
+  const top = innerWidth < 640 ? 112 : 80;
+  const height = innerHeight - top - 80;
+  const zoom = Math.max(0.1, Math.min(
+    (innerWidth - 32) / DESKTOP_WIDTH,
+    height / (DESKTOP_HEIGHT + LABEL),
+    STARTER_VIEWPORT.zoom,
+  ));
+  return {
+    zoom,
+    pan: {
+      x: innerWidth / 2 - (DESKTOP_X + DESKTOP_WIDTH / 2) * zoom,
+      y: top + height / 2 - (ROW_TOP + (DESKTOP_HEIGHT - LABEL) / 2) * zoom,
+    },
+  };
+}
 
 function svgDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
@@ -1310,7 +1331,7 @@ const starterAnalysis: ImageAnalysis = {
   summary: "The reference set points to a system-led SaaS direction: quiet surfaces, crisp borders, and confident hierarchy. Use the blue accent sparingly and avoid decorative startup tropes or dense dashboard noise.",
 };
 
-export function createStarterCanvasProject(): {
+export function createStarterCanvasProject(display?: Pick<Window, "innerWidth" | "innerHeight">): {
   project: StoredProject;
   canvasState: UnifiedCanvasState;
 } {
@@ -1327,7 +1348,7 @@ export function createStarterCanvasProject(): {
     createMobileProofFrame(),
     ...createArrows(),
   ];
-  canvasState.viewport = STARTER_VIEWPORT;
+  canvasState.viewport = starterViewport(display);
   canvasState.activeBreakpoint = "desktop";
   // Open calm: nothing selected, so the inspector is empty until the user picks something.
   canvasState.selection = {
@@ -1358,18 +1379,16 @@ export function createStarterCanvasProject(): {
   return { project, canvasState };
 }
 
-export function persistStarterCanvas(): string {
+export function persistStarterCanvas(): string | null {
   const existing = getProjectById(STARTER_CANVAS_PROJECT_ID);
   const saved = loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID);
   if (existing && saved) return STARTER_CANVAS_PROJECT_ID;
 
-  const { project, canvasState } = createStarterCanvasProject();
-  if (!saved) {
-    saveUnifiedCanvas(project.id, canvasState, { touchSyncMeta: false });
-  }
+  const { project, canvasState } = createStarterCanvasProject(typeof window === "undefined" ? undefined : window);
+  if (!saved && !saveUnifiedCanvas(project.id, canvasState, { touchSyncMeta: false })) return null;
 
   if (!existing) {
-    saveProject(project);
+    if (!trySaveLocalProject(project)) return null;
     upsertProjectState(project.id, {
       canvas: {
         tasteProfile: starterTasteProfile,
@@ -1391,7 +1410,7 @@ export function hydrateStarterCanvas(
   if (projectId !== STARTER_CANVAS_PROJECT_ID || typeof window === "undefined") return state;
   if (state.items.length > 0 || loadSavedUnifiedCanvas(projectId)) return state;
   // Direct links bypass persistStarterCanvas. Seed the cache before a remount.
-  const { canvasState } = createStarterCanvasProject();
+  const { canvasState } = createStarterCanvasProject(window);
   saveUnifiedCanvas(projectId, canvasState, { touchSyncMeta: false });
   return canvasState;
 }

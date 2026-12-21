@@ -17,7 +17,7 @@ import {
   type ReferenceItem,
   type UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
-import { getProjectById, saveProject, upsertProjectState } from "@/lib/project-store";
+import { getProjectById, saveProject, trySaveLocalProject, upsertProjectState } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { captureBasePath, splitCaptureCandidates } from "@/lib/repo/capture-paths";
 import { saveRepoBootstrap } from "@/lib/repo/create-project-from-analysis";
@@ -688,13 +688,16 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
       });
     }
     if (!project.convexProjectId) {
-      upsertProjectState(project.id, {
+      const savedIndex = upsertProjectState(project.id, {
         repoIndex: {
           components: analysis.components,
           routes: analysis.routes,
           ...(result.previewUrl ? { previewUrl: result.previewUrl } : {}),
         },
       });
+      if (!savedIndex) {
+        throw new Error("The canvas refreshed, but Pages and Components couldn’t be saved. Free up browser storage and re-sync.");
+      }
     }
     recordSync(project.id, repo, analysis, target);
     return "applied";
@@ -707,8 +710,7 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
 /** Local only: saveUnifiedCanvas keeps the last good canvas when storage is full; say so. */
 function saveLocalCanvas(projectId: string, merge: (canvas: UnifiedCanvasState) => UnifiedCanvasState): UnifiedCanvasState {
   const merged = { ...merge(loadSavedUnifiedCanvas(projectId) ?? createEmptyCanvas()), updatedAt: new Date().toISOString() };
-  saveUnifiedCanvas(projectId, merged);
-  if (loadSavedUnifiedCanvas(projectId)?.updatedAt !== merged.updatedAt) {
+  if (!saveUnifiedCanvas(projectId, merged)) {
     throw new Error("Browser storage is full, so the re-synced canvas was not saved. Your canvas is unchanged.");
   }
   return merged;
@@ -728,6 +730,12 @@ function recordSync(
     linkedRepo.installationId = target.repo.installationId;
   }
   const local = getProjectById(projectId);
-  if (local) saveProject({ ...local, linkedRepo, linkedRepoKey: linkedRepo.repoKey ?? local.linkedRepoKey });
+  if (local) {
+    const updated = { ...local, linkedRepo, linkedRepoKey: linkedRepo.repoKey ?? local.linkedRepoKey };
+    if (local.convexProjectId) saveProject(updated);
+    else if (!trySaveLocalProject(updated)) {
+      throw new Error("The canvas refreshed, but the repository link couldn’t be saved. Free up browser storage and re-sync.");
+    }
+  }
   window.dispatchEvent(new Event("projects-updated"));
 }

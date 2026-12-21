@@ -22,6 +22,7 @@ import {
   getMoodboardBounds,
 } from "@/lib/canvas/unified-canvas-state";
 import { convertScreenToEditableOnDemand, insertIntoPromptDraft } from "@/lib/repo/on-demand-capture";
+import { isLocalOnlyDeployment } from "@/lib/convex/is-configured";
 import type { AgentDirection, CanvasItem, ReferenceItem, ArtboardItem, FrameItem, NoteItem, TextItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import {
   SKETCH_INK_SWATCHES,
@@ -160,8 +161,8 @@ function createLoadingArtboards(currentItems: CanvasItem[]) {
 // ── Visible canvas rect ─────────────────────────────────────────────
 // The canvas surface is full-bleed under floating chrome (top pills, bottom
 // tool dock, left/right islands). Fit and zoom math target the uncovered
-// rect. The islands are measured from the DOM so hidden panels and the
-// <=920px collapse (left panel 40px, inspector display:none) are handled.
+// rect. On small screens the side panels are temporary overlays and the
+// header wraps to two rows. Fit to the space available after closing them.
 
 const CHROME_GAP = 12;
 const TOP_CHROME_INSET = 56; // MiniRail: top-3 (12px) + h-11 (44px)
@@ -177,12 +178,14 @@ function getVisibleCanvasRect(container: HTMLElement): VisibleCanvasRect {
 
   let left = 0;
   let right = viewW;
-  const leftPanel = shell?.querySelector<HTMLElement>(":scope > .editor-left-panel");
+  const rail = shell?.querySelector<HTMLElement>(":scope > header");
+  const overlays = shell?.hasAttribute("data-overlay-panels");
+  const leftPanel = !overlays && shell?.querySelector<HTMLElement>(":scope > .editor-left-panel");
   if (leftPanel) {
     const r = leftPanel.getBoundingClientRect();
     if (r.width > 0) left = Math.max(left, r.right - containerRect.left + CHROME_GAP);
   }
-  const inspector = shell?.querySelector<HTMLElement>(
+  const inspector = !overlays && shell?.querySelector<HTMLElement>(
     ":scope > .editor-inspector, :scope > .editor-claude-panel",
   );
   if (inspector) {
@@ -190,7 +193,8 @@ function getVisibleCanvasRect(container: HTMLElement): VisibleCanvasRect {
     if (r.width > 0) right = Math.min(right, r.left - containerRect.left - CHROME_GAP);
   }
 
-  const top = TOP_CHROME_INSET + CHROME_GAP;
+  const railBottom = rail ? rail.getBoundingClientRect().bottom - containerRect.top : 0;
+  const top = Math.max(TOP_CHROME_INSET, railBottom) + CHROME_GAP;
   const bottom = viewH - BOTTOM_CHROME_INSET - CHROME_GAP;
 
   // Degenerate viewport (tiny window): fall back to the whole surface.
@@ -288,13 +292,16 @@ function isTypingInEditableElement(): boolean {
 }
 
 const LAYERS_DEFAULT_OPEN_QUERY = "(min-width: 1200px)";
+const OVERLAY_PANELS_QUERY = "(max-width: 920px)";
 const EMBED_COMPACT_LEFT_THRESHOLD = 1100;
 const EMBED_COMPACT_RIGHT_THRESHOLD = 860;
 
-function subscribeLayersDefaultQuery(onChange: () => void): () => void {
-  const query = window.matchMedia(LAYERS_DEFAULT_OPEN_QUERY);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
+function subscribePanelQueries(onChange: () => void): () => void {
+  const queries = [LAYERS_DEFAULT_OPEN_QUERY, OVERLAY_PANELS_QUERY].map((q) => window.matchMedia(q));
+  for (const query of queries) query.addEventListener("change", onChange);
+  return () => {
+    for (const query of queries) query.removeEventListener("change", onChange);
+  };
 }
 
 export function UnifiedCanvasView({
@@ -308,7 +315,7 @@ export function UnifiedCanvasView({
 }: UnifiedCanvasViewProps) {
   const componentSession = useLiveComponentSession(projectId, initialDecisionId, embedConfig);
   const componentOpen = Boolean(componentSession.decisionId || componentSession.selectedComponent);
-  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick } = useCanvas();
+  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick, flushLocalDraft } = useCanvas();
   const getCanvasState = useCanvasStateGetter();
   const projectIdRef = React.useRef(projectId);
   const viewportEpochRef = React.useRef(0);
@@ -386,11 +393,20 @@ export function UnifiedCanvasView({
   // through useSyncExternalStore (server snapshot: open), so hydration never mismatches. Once the
   // user toggles (MiniRail button or shortcut), that choice wins and resizing no longer changes
   // it. Visibility is not persisted across loads.
-  const layersWideByDefault = React.useSyncExternalStore(
-    subscribeLayersDefaultQuery,
-    () => window.matchMedia(LAYERS_DEFAULT_OPEN_QUERY).matches,
-    () => true,
+  const layout = React.useSyncExternalStore(
+    subscribePanelQueries,
+    () => window.matchMedia(OVERLAY_PANELS_QUERY).matches
+      ? "overlay" : window.matchMedia(LAYERS_DEFAULT_OPEN_QUERY).matches ? "wide" : "standard",
+    () => "wide",
   );
+  const layersWideByDefault = layout === "wide";
+  const overlayPanels = compactBreakpoints && compactContainerWidth !== null
+    ? compactContainerWidth < EMBED_COMPACT_RIGHT_THRESHOLD
+    : layout === "overlay";
+  const localOnly = isLocalOnlyDeployment();
+  const claudeAvailable = !embedConfig && !localOnly;
+  const welcomeSources = initialOpenClaude && !embedConfig && localOnly;
+  const [overlayPanel, setOverlayPanel] = React.useState<"layers" | "inspector" | null>(welcomeSources ? "layers" : null);
   const layersAutoOpen = compactBreakpoints
     ? compactContainerWidth === null
       ? layersWideByDefault
@@ -402,14 +418,8 @@ export function UnifiedCanvasView({
       : compactContainerWidth >= EMBED_COMPACT_RIGHT_THRESHOLD
     : true;
 
-  const [layersUserChoice, setLayersUserChoice] = React.useState<boolean | null>(null);
-  const showLayers = layersUserChoice ?? layersAutoOpen;
-  const setShowLayers = React.useCallback(
-    (next: (visible: boolean) => boolean) =>
-      setLayersUserChoice((prev) => next(prev ?? layersAutoOpen)),
-    [layersAutoOpen],
-  );
-  const [leftPanelTab, setLeftPanelTab] = React.useState<EditorLeftTabId>("layers");
+  const [layersUserChoice, setLayersUserChoice] = React.useState<boolean | null>(welcomeSources ? true : null);
+  const [leftPanelTab, setLeftPanelTab] = React.useState<EditorLeftTabId>(welcomeSources ? "sources" : "layers");
   const [promptDrawerOpen, setPromptDrawerOpen] = React.useState(false);
   const [drawerView, setDrawerView] = React.useState<"direction" | "brainstorm">("direction");
   const [activeBrainstormDirectionId, setActiveBrainstormDirectionId] = React.useState<string | null>(null);
@@ -434,7 +444,7 @@ export function UnifiedCanvasView({
 
   const [inspectorUserChoice, setInspectorUserChoice] = React.useState<boolean | null>(null);
   const [claudeOpen, setClaudeOpen] = React.useState<boolean>(() =>
-    Boolean(initialOpenClaude && !embedConfig),
+    Boolean(initialOpenClaude && claudeAvailable),
   );
   React.useEffect(() => {
     if (!initialOpenClaude || embedConfig || typeof window === "undefined") return;
@@ -444,23 +454,31 @@ export function UnifiedCanvasView({
       window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
     }
   }, [initialOpenClaude, embedConfig]);
-  const showInspector = compactBreakpoints ? (inspectorUserChoice ?? inspectorAutoOpen) : (inspectorUserChoice ?? true);
-  const setShowInspector = React.useCallback(
-    (next: React.SetStateAction<boolean>) =>
-      setInspectorUserChoice((prev) => {
-        const current = prev ?? (compactBreakpoints ? inspectorAutoOpen : true);
-        return typeof next === "function" ? next(current) : next;
-      }),
-    [compactBreakpoints, inspectorAutoOpen],
-  );
-  const handleToggleInspector = React.useCallback(() => {
-    if (claudeOpen) {
+  // Keep the user's desktop layout independent from the single open mobile panel.
+  const showLayers = overlayPanels
+    ? overlayPanel === "layers" && !claudeOpen && !promptDrawerOpen
+    : layersUserChoice ?? layersAutoOpen;
+  const showInspector = overlayPanels
+    ? overlayPanel === "inspector" && !claudeOpen && !promptDrawerOpen
+    : inspectorUserChoice ?? inspectorAutoOpen;
+  const handleToggleLayers = React.useCallback(() => {
+    if (overlayPanels) {
       setClaudeOpen(false);
-      setShowInspector(true);
-      return;
+      setPromptDrawerOpen(false);
+      setOverlayPanel(showLayers ? null : "layers");
+    } else {
+      setLayersUserChoice(!showLayers);
     }
-    setShowInspector((v) => !v);
-  }, [claudeOpen, setShowInspector]);
+  }, [overlayPanels, showLayers]);
+  const handleToggleInspector = React.useCallback(() => {
+    setClaudeOpen(false);
+    if (overlayPanels) {
+      setPromptDrawerOpen(false);
+      setOverlayPanel(showInspector ? null : "inspector");
+    } else {
+      setInspectorUserChoice(claudeOpen || !showInspector);
+    }
+  }, [claudeOpen, overlayPanels, showInspector]);
 
   React.useLayoutEffect(() => {
     if (!compactBreakpoints) return;
@@ -935,7 +953,7 @@ export function UnifiedCanvasView({
     state,
     dispatch,
     activeTool,
-    onToggleLayers: () => setShowLayers((v) => !v),
+    onToggleLayers: handleToggleLayers,
     onToggleInspector: handleToggleInspector,
     onFocusPrompt: openPromptDrawer,
     onSetActiveTool: handleToolChange,
@@ -995,7 +1013,7 @@ export function UnifiedCanvasView({
   const dragStartPositionsRef = React.useRef<Array<{ itemId: string; x: number; y: number }> | null>(null);
 
   // Auto-extract colors/fonts/tags from references
-  const { isAnalyzing } = useReferenceExtractor(items, dispatch);
+  const { isAnalyzing } = useReferenceExtractor(projectId, items, dispatch);
 
   const dragHandlers = useDrag({
     zoom: viewport.zoom,
@@ -1379,6 +1397,24 @@ export function UnifiedCanvasView({
     onZoom: handleGestureZoom,
   });
   const { containerRef, handlePointerDown, spaceHeldRef, isPanningRef } = gestureHandlers;
+
+  // Keep the same point under the center when rotating a phone or resizing a
+  // window. A software keyboard or pinch zoom must not move the saved viewport.
+  const previousWindowSize = React.useRef<{ width: number; height: number } | null>(null);
+  React.useLayoutEffect(() => {
+    const { innerWidth: width, innerHeight: height } = window;
+    const previous = previousWindowSize.current;
+    previousWindowSize.current = { width, height };
+    if (!previous || previous.width === width || !isHydrated || !items.length || isPanningRef.current) return;
+    const { pan, zoom } = viewportRef.current;
+    commitViewport({
+      zoom,
+      pan: {
+        x: pan.x + (width - previous.width) / 2,
+        y: pan.y + (height - previous.height) / 2,
+      },
+    });
+  }, [viewportChrome.width, isHydrated, items.length, commitViewport, isPanningRef]);
 
   const comfortZoomCheckedProjectRef = React.useRef<string | null>(null);
   React.useEffect(() => {
@@ -2406,6 +2442,7 @@ export function UnifiedCanvasView({
     <div
       ref={shellRef}
       className="editor-shell relative flex h-full min-h-0 w-[100dvw] min-w-0 max-w-[100dvw] overflow-hidden bg-[var(--canvas-workspace)] text-[var(--text-primary)]"
+      data-overlay-panels={overlayPanels || undefined}
       style={shellViewportStyle}
       data-theme={effectiveTheme}
       data-editor-theme={effectiveTheme}
@@ -2510,7 +2547,9 @@ export function UnifiedCanvasView({
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
               {state.variables?.repoVariableIds ? (
-                "Studio needs a public deployment to capture pages. Re-sync a linked GitHub repo after deploying, or paste a screenshot of a local or signed-in page."
+                localOnly
+                  ? "Paste or drop a public screenshot, or browse your imported files in Sources."
+                  : "Paste or drop a public screenshot, or re-sync a linked GitHub repo after deploying. Use Brainstorm approvals for private captures."
               ) : (
                 <>Paste or drop images to anchor taste, press <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1 font-mono text-[10px]">K</kbd> for Direction, or connect via MCP.</>
               )}
@@ -2909,12 +2948,18 @@ export function UnifiedCanvasView({
       <MiniRail
         projectId={projectId}
         layersVisible={showLayers}
-        onToggleLayers={() => setShowLayers((v) => !v)}
+        onToggleLayers={handleToggleLayers}
         inspectorVisible={showInspector && !claudeOpen}
         onToggleInspector={handleToggleInspector}
-        claudeVisible={claudeOpen && !embedConfig}
-        onToggleClaude={embedConfig ? undefined : () => setClaudeOpen((v) => !v)}
-        hideClaude={Boolean(embedConfig)}
+        claudeVisible={claudeOpen && claudeAvailable}
+        onToggleClaude={!claudeAvailable ? undefined : () => {
+          if (overlayPanels) {
+            setOverlayPanel(null);
+            setPromptDrawerOpen(false);
+          }
+          setClaudeOpen((v) => !v);
+        }}
+        hideClaude={!claudeAvailable}
         hasArtboards={hasArtboards}
         activeBreakpoint={state.activeBreakpoint ?? "desktop"}
         onBreakpointChange={(bp) => dispatch({ type: "SET_ACTIVE_BREAKPOINT", breakpoint: bp })}
@@ -2941,6 +2986,7 @@ export function UnifiedCanvasView({
         onCycleEditorTheme={forcedEmbedTheme ? undefined : cyclePreference}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         hideHomeLink={embedConfig?.hideHomeLink}
+        flushLocalDraft={flushLocalDraft}
         hideAgentConnect={embedConfig?.hideAgentConnect}
       />
 
@@ -2950,15 +2996,21 @@ export function UnifiedCanvasView({
           projectId={projectId}
           activeTab={leftPanelTab}
           onTabChange={setLeftPanelTab}
-          onFocusItems={focusCanvasItems}
-          onFitScreens={fitScreens}
+          onFocusItems={(ids) => {
+            if (overlayPanels) setOverlayPanel(null);
+            return focusCanvasItems(ids);
+          }}
+          onFitScreens={() => {
+            if (overlayPanels) setOverlayPanel(null);
+            fitScreens();
+          }}
           onInsertPromptSnippet={insertPromptSnippet}
           onEditLiveComponent={componentSession.edit}
         />
       )}
 
       {/* Floating Right Island: Claude panel and Design Inspector share the right rail; Claude wins while open. */}
-      {claudeOpen && !embedConfig ? (
+      {claudeOpen && claudeAvailable ? (
         <ClaudePanel
           projectId={projectId}
           onClose={() => setClaudeOpen(false)}
@@ -3128,7 +3180,7 @@ export function UnifiedCanvasView({
           target={componentSession.decisionId ?? componentSession.selectedComponent?.filePath ?? ""}
           onClose={componentSession.close}
         >
-          <ComponentProjectGate projectId={projectId}>
+          <ComponentProjectGate projectId={projectId} onClose={componentSession.close}>
             {(canonicalId) => (
               <LiveComponentDrawer
                 projectId={canonicalId}

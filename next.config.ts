@@ -12,6 +12,8 @@ const sandboxTools = [
 
 const nextConfig: NextConfig = {
   distDir: distDir || ".next",
+  // The floating dev badge intercepts the Select tool on narrow canvases.
+  devIndicators: false,
   // @react-pdf/renderer requires transpilation in Next.js App Router
   transpilePackages: ["@react-pdf/renderer"],
   // Native binaries/addons used by the Node-only isolated component preview route.

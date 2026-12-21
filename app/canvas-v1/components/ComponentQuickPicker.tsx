@@ -9,9 +9,8 @@ import {
   loadSavedComponents,
   type DesignComponent,
 } from "@/lib/canvas/design-component-library";
-import { cloneDesignNode } from "@/lib/canvas/design-node";
+import { cloneDesignNode, type ComponentMaster, type DesignNode } from "@/lib/canvas/design-node";
 import { getBuiltinMasters } from "@/lib/canvas/component-builtins";
-import type { ComponentMaster } from "@/lib/canvas/design-node";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
 
 const BUILTIN_ICONS: Record<string, React.ElementType> = {
@@ -26,21 +25,24 @@ const BUILTIN_ICONS: Record<string, React.ElementType> = {
 
 type ComponentQuickPickerProps = {
   anchorRect: DOMRect;
+  itemId: string;
+  index: number;
   onBrowseAll: () => void;
   onDismiss: () => void;
-  /** @deprecated Pass itemId instead; kept for backward compat. If provided, legacy INSERT_SECTION path is used. */
-  onInsert?: (node: import("@/lib/canvas/design-node").DesignNode) => void;
+  onInsert: (node: DesignNode) => void;
 };
 
 export function ComponentQuickPicker({
   anchorRect,
+  itemId,
+  index,
   onBrowseAll,
   onDismiss,
   onInsert,
 }: ComponentQuickPickerProps) {
   const dispatch = useCanvasDispatch();
   const components = useCanvasSelector((s) => s.components);
-  const itemId = useCanvasSelector((s) => s.selection.activeItemId);
+  const isArtboard = useCanvasSelector((s) => s.items.some((item) => item.id === itemId && item.kind === "artboard"));
   const menuRef = React.useRef<HTMLDivElement>(null);
 
   const builtinMasters: ComponentMaster[] = getBuiltinMasters();
@@ -92,19 +94,21 @@ export function ComponentQuickPicker({
     };
   }, [onDismiss]);
 
-  function handleMasterClick(masterId: string) {
-    if (itemId) {
-      dispatch({ type: "INSERT_INSTANCE", itemId, masterId });
-      onDismiss();
+  function handleMasterClick(master: ComponentMaster) {
+    // The insertion control belongs to a particular page, independently of
+    // selection. Only artboards support linked instances.
+    if (isArtboard) {
+      dispatch({ type: "INSERT_INSTANCE", itemId, index, masterId: master.id });
+    } else {
+      onInsert(cloneDesignNode(master.tree));
     }
+    onDismiss();
   }
 
   function handleLegacyClick(component: DesignComponent) {
-    if (itemId) {
-      const cloned = cloneDesignNode(component.node);
-      // Legacy path: insert node + promote to master
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      dispatch({ type: "INSERT_SECTION", itemId, section: cloned as any });
+    const cloned = cloneDesignNode(component.node);
+    onInsert(cloned);
+    if (isArtboard) {
       dispatch({
         type: "CREATE_MASTER",
         itemId,
@@ -112,9 +116,6 @@ export function ComponentQuickPicker({
         name: component.name,
         category: component.category,
       });
-    } else if (onInsert) {
-      // Fallback if no itemId
-      onInsert(cloneDesignNode(component.node));
     }
     onDismiss();
   }
@@ -146,7 +147,7 @@ export function ComponentQuickPicker({
             key={m.id}
             type="button"
             role="menuitem"
-            onClick={() => handleMasterClick(m.id)}
+            onClick={() => handleMasterClick(m)}
             className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
           >
             <Icon size={13} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />
@@ -172,7 +173,7 @@ export function ComponentQuickPicker({
               key={m.id}
               type="button"
               role="menuitem"
-              onClick={() => handleMasterClick(m.id)}
+              onClick={() => handleMasterClick(m)}
               className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left text-[11.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
             >
               <Layout size={13} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />

@@ -1313,6 +1313,14 @@ async function main() {
     const layoutFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-layout-tokens")!;
     const synthesisFrame = canvasState.items.find((i): i is FrameItem => i.id === "starter-frame-synthesis")!;
     const desktopProof = canvasState.items.find((i): i is ArtboardItem => i.id === "starter-desktop-proof")!;
+    for (const [innerWidth, innerHeight] of [[320, 568], [390, 844], [820, 390], [920, 1024]]) {
+      const { pan, zoom } = createStarterCanvasProject({ innerWidth, innerHeight }).canvasState.viewport;
+      const left = pan.x + desktopProof.x * zoom;
+      const top = pan.y + desktopProof.y * zoom;
+      assert.ok(left > 0 && left + desktopProof.width * zoom < innerWidth, "fresh starter fits the phone width");
+      assert.ok(top >= (innerWidth < 640 ? 102 : 68) && top + desktopProof.height * zoom <= innerHeight - 72,
+        "fresh starter clears both floating toolbars");
+    }
     assert.ok(typeFrame.y - (heroFrame.y + heroFrame.height) >= 24, "02 / Type System has >= 24px vertical gap below 01 / Cover");
     assert.ok(layoutFrame.y - (heroFrame.y + heroFrame.height) >= 24, "03 / Layout Tokens has >= 24px vertical gap below 01 / Cover");
     assert.ok(synthesisFrame.y - (typeFrame.y + typeFrame.height) >= 24, "04 / System Map has >= 24px vertical gap below 02 / Type System");

@@ -19,6 +19,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex";
 
 installConvexAuthStub();
@@ -828,7 +829,16 @@ function proof5SourceRouteAndDeadCodeHygiene() {
   assert.doesNotMatch(homeClient, /Generate Brief/);
   assert.doesNotMatch(homeClient, /Type Explorer/);
   assert.doesNotMatch(homeClient, /\/component-gallery/);
-  assert.doesNotMatch(homeClient, /\{project\.convexProjectId\}/);
+  // The preview backfill needs a projectId prop. Keep the raw id out of visible JSX.
+  const home = ts.createSourceFile("home-client.tsx", homeClient, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  function checkProjectId(node: ts.Node) {
+    if (ts.isJsxExpression(node) && node.expression?.getText(home) === "project.convexProjectId") {
+      assert.ok(ts.isJsxAttribute(node.parent) && node.parent.name.getText(home) === "projectId",
+        "Home must not display raw project IDs");
+    }
+    ts.forEachChild(node, checkProjectId);
+  }
+  checkProjectId(home);
   assert.match(homeClient, /\/canvas\?project=/);
 
   const modalSrc = readSource("components/new-project-modal.tsx");

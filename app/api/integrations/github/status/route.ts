@@ -5,6 +5,7 @@ import {
   getGithubAuthMode,
   listUserGithubInstallationsFromConvex,
 } from "@/lib/repo/github-app";
+import { INSTALLATION_BLOCK_MESSAGE, installationBlock } from "@/lib/repo/installation-access";
 import { guardRequest } from "@/lib/security/api-guard";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 
@@ -41,21 +42,26 @@ export async function GET(req: NextRequest) {
   try {
     const config = getGithubAppConfig()!;
     const rows = await listUserGithubInstallationsFromConvex(req, guarded.userId);
-    const installations = rows.map((row) => ({
-      installationId: row.installationId,
-      accountLogin: row.accountLogin,
-      accountType: row.accountType,
-      repositorySelection: row.repositorySelection,
-      suspendedAt: row.suspendedAt ?? null,
-    }));
+    const installations = rows.map((row) => {
+      const block = installationBlock(row);
+      return {
+        installationId: row.installationId,
+        accountLogin: row.accountLogin,
+        accountType: row.accountType,
+        repositorySelection: row.repositorySelection,
+        suspendedAt: row.suspendedAt ?? null,
+        blockedReason: block ? INSTALLATION_BLOCK_MESSAGE[block] : null,
+      };
+    });
+    const readable = installations.filter((inst) => inst.blockedReason === null);
 
     return NextResponse.json({
       configured: true,
       authMode,
       permissionModel: "read-only",
       publicRepoImportEnabled: true,
-      connected: installations.length > 0,
-      accountLogin: installations[0]?.accountLogin ?? null,
+      connected: readable.length > 0,
+      accountLogin: readable[0]?.accountLogin ?? null,
       appSlug: config.appSlug,
       installations,
     });

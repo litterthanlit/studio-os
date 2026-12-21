@@ -9,7 +9,9 @@ import { getConvexClient } from "@/lib/convex/server";
 import {
   getGithubAuthMode,
   mintReadOnlyInstallationToken,
+  type StoredGithubInstallation,
 } from "@/lib/repo/github-app";
+import { INSTALLATION_BLOCK_MESSAGE, installationBlock } from "@/lib/repo/installation-access";
 import { normalizeRootPath, type LinkedRepoInfo } from "@/lib/repo/repo-types";
 
 export type IndexedComponentWithGroup = {
@@ -213,7 +215,7 @@ export function buildAgentRepoIndexPayload(input: {
 
 /**
  * Resolves a read-only GitHub App installation token for a project's linked repository
- * after verifying the project owner still owns that installation and it is not suspended.
+ * after verifying the project owner may still read that installation.
  * Returns `null` for public GitHub repositories without an `installationId`.
  */
 export async function resolveReadOnlyRepoTokenForProject(input: {
@@ -234,14 +236,15 @@ export async function resolveReadOnlyRepoTokenForProject(input: {
   const installations = (await client.query(api.githubRepos.listInstallationsForServer, {
     serviceSecret,
     userId: input.ownerId as Id<"users">,
-  })) as Array<{ installationId: number; suspendedAt?: number }>;
+  })) as StoredGithubInstallation[];
 
   const owned = installations.find((row) => row.installationId === input.installationId);
   if (!owned) {
     throw new Error("GITHUB_INSTALLATION_NOT_FOUND");
   }
-  if (owned.suspendedAt) {
-    throw new Error("GITHUB_INSTALLATION_SUSPENDED");
+  const block = installationBlock(owned);
+  if (block) {
+    throw new Error(`GITHUB_INSTALLATION_${block.toUpperCase()}: ${INSTALLATION_BLOCK_MESSAGE[block]}`);
   }
 
   const { token } = await mintReadOnlyInstallationToken(input.installationId);

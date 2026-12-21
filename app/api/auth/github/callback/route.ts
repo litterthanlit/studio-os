@@ -6,6 +6,7 @@ import { getConvexClient } from "@/lib/convex/server";
 import {
   assertReadOnlyGithubPermissions,
   exchangeGithubUserCode,
+  fetchGithubUserId,
   getGithubAppConfig,
   getGithubAuthMode,
   listAllUserInstallations,
@@ -63,8 +64,24 @@ type ValidatedGithubInstallation = {
   accountType: "User" | "Organization";
   repositorySelection: "all" | "selected";
   readOnlyPerms: { contents: "read"; metadata: "read" };
+  ownAccount: boolean;
   suspendedAt?: number;
 };
+
+/** The user's installations, each marked with whether it sits on the user's own GitHub account. */
+async function listInstallationsWithOwnership(userAccessToken: string) {
+  const [userId, { installations, complete }] = await Promise.all([
+    fetchGithubUserId(userAccessToken),
+    listAllUserInstallations(userAccessToken),
+  ]);
+  return {
+    complete,
+    installations: installations.map((inst) => ({
+      ...inst,
+      ownAccount: inst.accountType === "User" && inst.accountId === userId,
+    })),
+  };
+}
 
 function isMissingConvexFunctionError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
@@ -91,6 +108,7 @@ async function persistGithubInstallations(
           accountType: inst.accountType,
           repositorySelection: inst.repositorySelection,
           permissionsSnapshot: inst.readOnlyPerms,
+          ownAccount: inst.ownAccount,
           ...(inst.suspendedAt !== undefined ? { suspendedAt: inst.suspendedAt } : {}),
         })),
       });
@@ -118,6 +136,7 @@ async function persistGithubInstallations(
       accountType: inst.accountType,
       repositorySelection: inst.repositorySelection,
       permissionsSnapshot: inst.readOnlyPerms,
+      ownAccount: inst.ownAccount,
       ...(inst.suspendedAt !== undefined ? { suspendedAt: inst.suspendedAt } : {}),
     });
   }
@@ -256,7 +275,7 @@ export async function GET(req: NextRequest) {
     // If GitHub returned from installation/update without an OAuth `code`, sync
     // installations using the user's already-stored GitHub OAuth token when available.
     if (setupAction === "install" || setupAction === "update") {
-      let listed: Awaited<ReturnType<typeof listAllUserInstallations>> | null = null;
+      let listed: Awaited<ReturnType<typeof listInstallationsWithOwnership>> | null = null;
       try {
         const storedToken = await client.action(api.providerTokens.getAccessTokenForServer, {
           serviceSecret,
@@ -264,7 +283,7 @@ export async function GET(req: NextRequest) {
           provider: "github",
         });
         if (storedToken) {
-          listed = await listAllUserInstallations(storedToken);
+          listed = await listInstallationsWithOwnership(storedToken);
         }
       } catch (err) {
         console.warn(
@@ -326,7 +345,7 @@ export async function GET(req: NextRequest) {
     const callbackUrl = `${origin}/api/auth/github/callback`;
 
     const oauth = await exchangeGithubUserCode(code, callbackUrl);
-    const { installations, complete } = await listAllUserInstallations(oauth.accessToken);
+    const { installations, complete } = await listInstallationsWithOwnership(oauth.accessToken);
 
     const validatedInstallations = installations.map((inst) => ({
       ...inst,

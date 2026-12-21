@@ -22,6 +22,7 @@ import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { captureBasePath, splitCaptureCandidates } from "@/lib/repo/capture-paths";
 import { saveRepoBootstrap } from "@/lib/repo/create-project-from-analysis";
 import { mergeIntoRemoteCanvas } from "@/lib/repo/remote-canvas";
+import { INSTALLATION_BLOCKED_CODE } from "@/lib/repo/installation-access";
 import { findInstalledRepo, repoInputError } from "@/lib/repo/repo-picker";
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
 import { mergeRepoVariables } from "@/lib/repo/repo-variables";
@@ -596,7 +597,8 @@ async function analyzeResyncTargetWithRecovery(
       }
       if (
         refreshedTarget.kind === "public" &&
-        (retryError as { action?: unknown } | null)?.action !== "connect_github"
+        ((retryError as { action?: unknown } | null)?.action !== "connect_github" ||
+          (initialError as { code?: unknown } | null)?.code === INSTALLATION_BLOCKED_CODE)
       ) {
         throw initialError;
       }

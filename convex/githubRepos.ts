@@ -221,6 +221,7 @@ const installationSnapshotValidator = v.object({
     contents: v.literal("read"),
     metadata: v.literal("read"),
   }),
+  ownAccount: v.optional(v.boolean()),
   suspendedAt: v.optional(v.number()),
 });
 
@@ -236,6 +237,7 @@ export const upsertInstallationForServer = mutation({
       contents: v.literal("read"),
       metadata: v.literal("read"),
     }),
+    ownAccount: v.optional(v.boolean()),
     suspendedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -263,6 +265,7 @@ export const upsertInstallationForServer = mutation({
         accountType: args.accountType,
         repositorySelection: args.repositorySelection,
         permissionsSnapshot: args.permissionsSnapshot,
+        ownAccount: args.ownAccount,
         suspendedAt: args.suspendedAt,
         updatedAt: time,
       });
@@ -276,6 +279,7 @@ export const upsertInstallationForServer = mutation({
       accountType: args.accountType,
       repositorySelection: args.repositorySelection,
       permissionsSnapshot: args.permissionsSnapshot,
+      ...(args.ownAccount !== undefined ? { ownAccount: args.ownAccount } : {}),
       ...(args.suspendedAt !== undefined ? { suspendedAt: args.suspendedAt } : {}),
       createdAt: time,
       updatedAt: time,
@@ -340,6 +344,7 @@ export const syncInstallationsForServer = mutation({
           accountType: inst.accountType,
           repositorySelection: inst.repositorySelection,
           permissionsSnapshot: inst.permissionsSnapshot,
+          ownAccount: inst.ownAccount,
           suspendedAt: inst.suspendedAt,
           updatedAt: time,
         });
@@ -351,6 +356,7 @@ export const syncInstallationsForServer = mutation({
           accountType: inst.accountType,
           repositorySelection: inst.repositorySelection,
           permissionsSnapshot: inst.permissionsSnapshot,
+          ...(inst.ownAccount !== undefined ? { ownAccount: inst.ownAccount } : {}),
           ...(inst.suspendedAt !== undefined ? { suspendedAt: inst.suspendedAt } : {}),
           createdAt: time,
           updatedAt: time,

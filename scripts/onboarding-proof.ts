@@ -40,6 +40,7 @@ import {
   RESYNC_SIGN_IN_MESSAGE,
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
+import { INSTALLATION_BLOCKED_CODE, INSTALLATION_BLOCK_MESSAGE } from "../lib/repo/installation-access";
 import { captureBasePath, capturePageUrl } from "../lib/repo/capture-paths";
 import { resolveResyncErrorActions, setupErrorFrom, uploadCaptures } from "../lib/repo/setup-requests";
 import * as React from "react";
@@ -2197,6 +2198,20 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
       (err: Error & { action?: string }) => err.action === "connect_github",
       "disconnected user whose private repo 403s is prompted to connect GitHub",
     );
+
+    // A blocked installation keeps its own reason, even when no readable account is connected.
+    const blockedReason = INSTALLATION_BLOCK_MESSAGE.organization;
+    const withoutCode = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/projects/analyze-repo" && JSON.parse(String(init?.body)).mode === "github"
+        ? new Response(JSON.stringify({ error: blockedReason, code: INSTALLATION_BLOCKED_CODE }), { status: 403 })
+        : withoutCode(input, init)) as typeof fetch;
+    for (const connected of [true, false]) {
+      await assert.rejects(
+        resyncProject(staleProject, { convex: null, github: { connected, configured: true } }),
+        { message: blockedReason, action: "adjust_access" },
+      );
+    }
 
     // Installed Re-sync 404 -> no replacement installation found -> public fallback succeeds & clears stale installationId.
     const publicFallback404Bodies: Array<Record<string, unknown>> = [];

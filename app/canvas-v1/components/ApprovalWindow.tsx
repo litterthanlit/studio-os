@@ -218,7 +218,7 @@ export function CopyText({ text, label = "Copy message", className = primary, on
   if (failed === text) {
     return (
       <label className="block w-full text-xs">Your browser didn’t copy it. Select and copy it here.
-        <textarea readOnly rows={4} value={text} className={`${field} mt-1 min-w-64`} onFocus={(e) => e.currentTarget.select()} />
+        <textarea readOnly autoFocus rows={4} value={text} className={`${field} mt-1 min-w-64`} onFocus={(e) => e.currentTarget.select()} />
       </label>
     );
   }
@@ -376,7 +376,7 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
     <label className="block min-w-0 flex-[1_1_280px]">
       <span className="mb-1 block text-[var(--ed-text-secondary)]">{label} (optional)</span>
       <textarea className={cn(field, "max-h-28 supports-[field-sizing:content]:resize-none supports-[field-sizing:content]:[field-sizing:content]")}
-        rows={Math.min(4, draft.text.split("\n").length)} value={draft.text} maxLength={maxLength}
+        dir="auto" rows={Math.min(4, draft.text.split("\n").length)} value={draft.text} maxLength={maxLength}
         onChange={(e) => draft.write(e.target.value)} />
     </label>
   );
@@ -395,7 +395,7 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
   );
 
   return (
-    <CaptureFieldset disabled={Boolean(busy) || !destination} className="min-w-0">
+    <CaptureFieldset disabled={Boolean(busy) || !destination} className={cn("min-w-0", notesInView && "[--picture-room:356px]")}>
       <Taking busy={busy} />
       <PictureArea>
         {target ? <OnePicture png={target.png} alt="The design you are approving" stage={stage} onReady={() => setSeen(target.png)} /> : !canDraw ? (
@@ -819,7 +819,10 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
             }, "Could not discard the picture.", question)}>Discard this result</button>
           )}
           <button type="button" className={cn(small, "text-error")} onClick={() => {
-            if (window.confirm("Delete this approval, your reason and the private pictures? Your agents won’t be told about this choice again. This cannot be undone.")) {
+            const forgotten = `${approval.reason ? ", your reason" : ""} and the private pictures?`;
+            if (window.confirm(approval.current
+              ? `Delete this approval${forgotten} Your agents won’t be told about this choice again.${approval.previousApprovalId ? " Older versions stay." : ""} This cannot be undone.`
+              : `Delete this older version${forgotten} This cannot be undone.`)) {
               void run(async () => {
                 await remove({ projectId, approvalId });
                 onRemoved();

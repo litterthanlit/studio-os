@@ -27,18 +27,19 @@ const HOLD_MS = 300;
 
 export type Stage = { width: number; height: number; actualSize: boolean };
 
-/** Leaves room for the title, the question and its buttons. */
+/** Leaves room for the title, the question and its buttons. A view with more to show sets its own room. */
+const pictureHeight = "max(24dvh, 92dvh - var(--picture-room, 248px))";
 export function stageStyle({ width, height, actualSize }: Stage): React.CSSProperties {
   return actualSize
     ? { width, aspectRatio: `${width} / ${height}` }
-    : { width: `min(100%, calc((92dvh - 248px) * ${width / height}))`, aspectRatio: `${width} / ${height}` };
+    : { width: `min(100%, calc(${pictureHeight} * ${width / height}))`, aspectRatio: `${width} / ${height}` };
 }
 
 const frame = "relative mx-auto block shrink-0 overflow-visible rounded-[4px] bg-[var(--ed-group)] shadow-[0_0_0_1px_var(--ed-chip-border)]";
 
 /** Scrolls at actual size. The padding leaves room for the marks, which sit just outside the areas they point at. */
 export function PictureArea({ children }: { children: React.ReactNode }) {
-  return <div className="-m-2 max-h-[calc(92dvh-232px)] overflow-auto p-2">{children}</div>;
+  return <div className="-m-2 overflow-auto p-2" style={{ maxHeight: `calc(${pictureHeight} + 16px)` }}>{children}</div>;
 }
 
 export function OnePicture({ png, alt, stage, onReady }: { png: ArrayBuffer; alt: string; stage: Stage; onReady?: () => void }) {

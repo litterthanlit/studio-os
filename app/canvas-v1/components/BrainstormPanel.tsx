@@ -312,11 +312,17 @@ export function BrainstormPanel({
     );
   }, [activeDirection, itemIdsSet, pickedRound]);
 
+  const threadId = activeDirection?.id;
   const messageCount = activeDirection?.messages?.length ?? 0;
   React.useEffect(() => {
     const timeline = timelineRef.current;
     const content = timeline?.firstElementChild;
     if (!timeline || !content) return;
+    // A new thread starts with its question. Only a conversation starts at its end.
+    if (!threadId) {
+      timeline.scrollTop = 0;
+      return;
+    }
     // The approval loads after the thread opens, so follow the end until the builder scrolls.
     const follow = new ResizeObserver(() => {
       timeline.scrollTop = timeline.scrollHeight;
@@ -329,7 +335,7 @@ export function BrainstormPanel({
       stop();
       for (const type of takeOver) timeline.removeEventListener(type, stop);
     };
-  }, [activeDirection?.id, messageCount]);
+  }, [threadId, messageCount]);
 
   // Resolve target metadata when starting a new brainstorm
   const selectedItemId =

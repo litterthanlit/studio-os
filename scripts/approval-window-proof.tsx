@@ -499,6 +499,41 @@ async function main() {
     await act(async () => finish());
     await settle();
     assert.deepEqual(opened, []);
+
+    // From a new thread, a past choice still opens with its own thread.
+    let agrees = false;
+    const warnings: string[] = [];
+    Object.assign(window, { confirm: (warning: string) => { warnings.push(warning); return agrees; } });
+    const older = approval({ approvalId: "older", current: false });
+    approvals = [approval({ reason: "People scan 50 rows", previousApprovalId: "older" }), older];
+    state = { ...state, agentDirections: [thread("A")] };
+    await render(null);
+    await render(<ApprovalPanel projectId={"p" as Id<"projects">} direction={null} selection={null} />);
+    const row = (at: number) => mount.querySelectorAll<HTMLButtonElement>('button[aria-label="Open Idea A"]')[at]!;
+    const click = async (target: HTMLButtonElement) => { await act(async () => { target.focus(); target.click(); }); await settle(); };
+    const close = () => click(mount.querySelector('[aria-label="Close"]')!);
+    await click(row(0));
+    await press("Approve the current design instead");
+    assert.match(text(), /Approve this one instead\?/);
+    assert.doesNotMatch(text(), /The pick changed/);
+    await close();
+
+    // The warning promises only what deleting does.
+    for (const at of [0, 1]) {
+      await click(row(at));
+      await press("Delete approval");
+      await close();
+    }
+    assert.equal(take("approvals:remove").length, 0);
+    assert.match(warnings[0]!, /approval, your reason and .* won’t be told about this choice again\. Older versions stay\./);
+    assert.match(warnings[1]!, /older version and the private pictures\?/);
+    assert.doesNotMatch(warnings[1]!, /reason|agents/, "agents only ever hear about the current one");
+    agrees = true;
+    replies.set("approvals:remove", async () => { approvals = approvals.slice(0, 1); for (const listener of listeners) listener(); });
+    await click(row(1));
+    await press("Delete approval");
+    assert.deepEqual(take("approvals:remove"), [{ projectId: "p", approvalId: "older" }]);
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Past choices", "the focus stays with the list");
     if (crash) throw crash;
     console.log("proof:approval-window passed");
   } finally {

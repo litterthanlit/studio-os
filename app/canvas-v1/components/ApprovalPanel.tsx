@@ -111,7 +111,15 @@ export function ApprovalPanel({ projectId, direction, selection }: {
 }) {
   const approvals = useApprovals(projectId);
   const { state } = useCanvas();
-  const [view, setView] = React.useState<ApprovalView | null>(null);
+  // Remembers the thread too, because a past choice opens from outside its own.
+  const [open, setOpen] = React.useState<{ directionId?: string; view: ApprovalView } | null>(null);
+  const section = React.useRef<HTMLElement>(null);
+  const wasOpen = React.useRef(false);
+  // Deleting a choice removes the button that opened it, and the focus would leave with it.
+  React.useEffect(() => {
+    if (wasOpen.current && !open && document.activeElement === document.body) section.current?.focus();
+    wasOpen.current = open !== null;
+  }, [open]);
   if (approvals === "denied") {
     return selection ? <p className="text-xs">Open Studio directly as the project owner to approve this version.</p> : null;
   }
@@ -126,34 +134,41 @@ export function ApprovalPanel({ projectId, direction, selection }: {
 
   return (
     <RunningScreenProvider projectId={projectId}>
-      <section aria-label={direction ? "Approvals" : "Past choices"} className="editor-group space-y-1 p-2 text-[13px] text-[var(--ed-text-secondary)]">
+      <section ref={section} tabIndex={-1} aria-label={direction ? "Approvals" : "Past choices"} className="editor-group outline-none space-y-1 p-2 text-[13px] text-[var(--ed-text-secondary)]">
         {!direction && (
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-medium text-[var(--ed-text)]">Past choices</h3>
             {forRepo && <CopyText label="Copy for your repo" className={quiet} text={forRepo} />}
           </div>
         )}
-        {visible.map((a) => (
-          <div key={a.approvalId} className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p role="status" className="truncate">{(direction ? nameOf : pastNameOf)(a, directionOf(a))} · {status[approvalStep(a, directionOf(a)?.messages)]}</p>
-              {a.reason && <p className="line-clamp-2 text-xs text-[var(--ed-text-muted)]">{a.reason}</p>}
+        {visible.map((a) => {
+          const name = (direction ? nameOf : pastNameOf)(a, directionOf(a));
+          return (
+            <div key={a.approvalId} className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p role="status" className="flex">
+                  <span className="truncate">{name}</span>
+                  <span className="shrink-0 whitespace-pre"> · {status[approvalStep(a, directionOf(a)?.messages)]}</span>
+                </p>
+                {a.reason && <p dir="auto" className="line-clamp-2 break-words text-xs text-[var(--ed-text-muted)]">{a.reason}</p>}
+              </div>
+              <button type="button" aria-label={`Open ${name}`} className={quiet}
+                onClick={() => setOpen({ directionId: a.directionId, view: a.approvalId })}>
+                Open
+              </button>
             </div>
-            <button type="button" onClick={() => setView(a.approvalId)}
-              className={quiet}>
-              Open
-            </button>
-          </div>
-        ))}
+          );
+        })}
         {selection && !approved && (
-          <button type="button" onClick={() => setView("approve")}
+          <button type="button" onClick={() => setOpen({ directionId: direction?.id, view: "approve" })}
             className="editor-ink-button h-8 cursor-pointer px-3 focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]">
             Approve {selection.option.label}{current ? " instead" : ""}
           </button>
         )}
-        {view && (
-          <OpenApproval projectId={projectId} approvals={approvals} view={view} onView={setView}
-            direction={view === "approve" ? direction : directionOf(approvals.find((a) => a.approvalId === view))} />
+        {open && (
+          <OpenApproval projectId={projectId} approvals={approvals} view={open.view}
+            direction={open.directionId === direction?.id ? direction : state.agentDirections?.find((d) => d.id === open.directionId)}
+            onView={(view) => setOpen(view && { ...open, view })} />
         )}
       </section>
     </RunningScreenProvider>

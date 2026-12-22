@@ -1900,7 +1900,29 @@ async function main() {
     console.log("[proof:mcp-roundtrips] 9. gallery, scope, project creation, retry and browser link verified");
   }
 
-  console.log("proof:mcp-roundtrips passed (9/9)");
+  // 10. The idea a round grew from survives MCP, the route and Convex.
+  {
+    const projectId = aliceSecondProjectId;
+    const present = async (title: string, extra: Record<string, unknown>) => {
+      const { json } = await mcpToolCall(mcpPost, pat, "present_visual_options", {
+        projectId, ...extra,
+        options: [{ id: "B", title, summary: title, code: { language: "html", content: `<div>${title}</div>` } }],
+      });
+      assert.equal(json.result?.isError, undefined, JSON.stringify(json));
+      return json.result.structuredContent;
+    };
+    const { directionId, optionMessageId } = await present("Idea", { prompt: "Improve billing" });
+    const basedOn = { optionMessageId, optionId: "B" };
+    const variation = await present("Variation", { directionId, basedOn });
+    const doc = await agentLoadCanvas({ bearerToken: alice.userId }, projectId);
+    const round = (doc?.state as UnifiedCanvasState).agentDirections!
+      .find((d) => d.id === directionId)!.messages!.at(-1)!;
+    assert.equal(round.id, variation.optionMessageId);
+    assert.deepEqual(round.basedOn, basedOn);
+    console.log("[proof:mcp-roundtrips] 10. a round keeps the idea it grew from");
+  }
+
+  console.log("proof:mcp-roundtrips passed (10/10)");
 }
 
 main().catch((error) => {

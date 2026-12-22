@@ -46,7 +46,7 @@ export const STUDIO_OS_MCP_INSTRUCTIONS = [
   "When the user asks to browse, use open_canvas(mode: 'gallery'). Use create_project only on explicit request and reuse its requestId for retries. Share canvasUrl when the host cannot show the interactive canvas.",
   "1. Start in one call: call get_workspace_context (omit projectId if your token is bound, or pass repo/rootPath; call list_projects if you need to pick among projects). It returns the matched project, canvas summary, open directions, frozen approvals, selection, comments, and compiled design brief with zero model calls. Call open_canvas at any time to open the interactive canvas (or get a deep-linked canvasUrl with itemId/nodeId/directionId).",
   "2. Visual references & directions: when the project has references, call get_references to inspect the actual pixels, weights, roles, and annotations before designing. Use get_directions for filtered threads or fresh approval state, and update_direction (in_progress -> options_ready / done with reply or agentNote and optional resolveComments: true) as you work.",
-  "3. Visual brainstorming: after reading workspace context, references, and any sketches (get_render with sketchId), call present_visual_options to place 2-4 taste-calibrated visual options side-by-side on the canvas. Immediately open (when an open/browser tool is available) and print the returned canvasUrl (&direction=...) so the designer can compare, pick, or sketch over.",
+  "3. Visual brainstorming: after reading workspace context, references, and any sketches (get_render with sketchId), call present_visual_options to place 2-4 taste-calibrated visual options side-by-side on the canvas. Immediately open (when an open/browser tool is available) and print the returned canvasUrl (&direction=...) so the designer can compare, pick, or sketch over. When get_directions returns requestedVariation, the designer asked for more like that idea. Inspect its itemId with get_render, keep what works, change one thing per option, and present the next round on the same directionId.",
   "4. Author, generate, or edit designs: submit complete IR v7 DesignNode screens with submit_design (or import_html for HTML/CSS), generate async screens with generate_screen + get_run(waitSeconds: 20), make single-node edits with patch_node (supports breakpoint: \"mobile\", null clears, hidden), and batch multi-node/structural/code/reference edits with write_canvas(atomic: true). Inspect 1-32 layers at once with get_node(nodeIds, maxDepth) or read live previews with get_code.",
   "5. Inspect & check taste: inspect visually with get_render (overlays redline sketches; supports sketchId or region) and verify taste rules with check_taste (re-checking with previousIssueIds until clean).",
   "6. Linked repository source: call get_repo_index (filterable by query/group, optional includeTree: true) and get_repo_file to inspect exact components, routes, and CSS tokens at Studio OS's synced commit (lastSyncedRef) instead of guessing from a local working tree.",
@@ -1489,7 +1489,7 @@ export function registerStudioOsMcpTools(
     "get_directions",
     {
       description:
-        "Read designer instructions and visual brainstorm threads queued in the Studio OS Direction (K) drawer, including active selection target, linked sketches/references, multi-turn thread messages, picked options, and linked canvas comment threads. Defaults to open (pending, in_progress, options_ready, picked) directions. The top-level approvals array lists current project approvals independently of thread filters or message history. It contains metadata only. If approvals is null, stop and check access. Use the exact directionId, approvalId and approvalHash for progress. A builder upload adds pendingImplementationCaptureId to the matching approval. Pass it as implementationCaptureId for the implemented event.",
+        "Read designer instructions and visual brainstorm threads queued in the Studio OS Direction (K) drawer, including active selection target, linked sketches/references, multi-turn thread messages, picked options, requestedVariation (the idea the designer wants more of), and linked canvas comment threads. Defaults to open (pending, in_progress, options_ready, picked) directions. The top-level approvals array lists current project approvals independently of thread filters or message history. It contains metadata only. If approvals is null, stop and check access. Use the exact directionId, approvalId and approvalHash for progress. A builder upload adds pendingImplementationCaptureId to the matching approval. Pass it as implementationCaptureId for the implemented event.",
       inputSchema: {
         projectId: z.string().optional(),
         status: z
@@ -1585,7 +1585,7 @@ export function registerStudioOsMcpTools(
     "present_visual_options",
     {
       description:
-        "Atomically place 1 to 4 (typically 2 to 4) taste-calibrated visual options side-by-side on the Studio OS canvas (each either a validated IR v7 DesignNode artboard tree or a live interactive CodeItem preview), create or update a brainstorm direction thread with status 'options_ready', and return { directionId, optionMessageId, status, optionItems, canvasUrl } where canvasUrl deep-links to &direction=<id>. Before calling this, inspect taste, references, and any sketches (get_design_brief, get_references, get_render). Immediately open (when an open/browser tool is available) and share canvasUrl so the designer can visually compare, pick, or sketch over.",
+        "Atomically place 1 to 4 (typically 2 to 4) taste-calibrated visual options side-by-side on the Studio OS canvas (each either a validated IR v7 DesignNode artboard tree or a live interactive CodeItem preview), create or update a brainstorm direction thread with status 'options_ready', and return { directionId, optionMessageId, status, optionItems, canvasUrl } where canvasUrl deep-links to &direction=<id>. Before calling this, inspect taste, references, and any sketches (get_design_brief, get_references, get_render). Immediately open (when an open/browser tool is available) and share canvasUrl so the designer can visually compare, pick, or sketch over. Pass directionId to answer a thread. A pending requestedVariation is answered automatically and the round is placed under that idea. To vary a different idea, pass basedOn with its optionMessageId and optionId.",
       inputSchema: {
         projectId: z.string().optional(),
         directionId: z.string().optional(),
@@ -1600,6 +1600,12 @@ export function registerStudioOsMcpTools(
         actorLabel: z.string().trim().max(MAX_AGENT_DIRECTION_LABEL_CHARS).optional(),
         sketchItemIds: z.array(z.string().trim().min(1)).max(MAX_DIRECTION_LINKED_IDS).optional(),
         referenceItemIds: z.array(z.string().trim().min(1)).max(MAX_DIRECTION_LINKED_IDS).optional(),
+        basedOn: z
+          .object({
+            optionMessageId: z.string().trim().min(1).max(MAX_AGENT_DIRECTION_LABEL_CHARS),
+            optionId: z.string().trim().min(1).max(MAX_AGENT_DIRECTION_LABEL_CHARS),
+          })
+          .optional(),
         options: z
           .array(
             z.object({
@@ -1644,6 +1650,7 @@ export function registerStudioOsMcpTools(
           ...(args.actorLabel !== undefined ? { actorLabel: args.actorLabel } : {}),
           ...(args.sketchItemIds !== undefined ? { sketchItemIds: args.sketchItemIds } : {}),
           ...(args.referenceItemIds !== undefined ? { referenceItemIds: args.referenceItemIds } : {}),
+          ...(args.basedOn !== undefined ? { basedOn: args.basedOn } : {}),
           options: args.options,
           ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
         });

@@ -66,9 +66,11 @@ import type {
 import {
   trimDirectionMessages,
   canQueueAgentDirection,
+  getRequestedVariation,
   isOpenAgentDirection,
   isValidAgentDirectionStatus,
   MAX_DIRECTION_LINKED_IDS,
+  resolveBrainstormOptionRef,
   resolveBrainstormPickChange,
   resolvePickedBrainstormOption,
   sanitizeAgentDirections,
@@ -381,6 +383,13 @@ export type CanvasAction =
       status?: AgentDirectionStatus;
       sketchItemIds?: string[];
       referenceItemIds?: string[];
+    }
+  | {
+      type: "REQUEST_MORE_LIKE_OPTION";
+      directionId: string;
+      optionId: string;
+      optionMessageId: string;
+      nextRowY?: number;
     }
   | {
       type: "PICK_BRAINSTORM_OPTION";
@@ -1280,7 +1289,7 @@ const AI_PREVIEW_SAFE_ACTIONS = new Set([
   "SET_PROMPT", "SET_SITE_TYPE", "TOGGLE_PROMPT_PANEL", "SET_SPLIT_RATIO",
   "SET_PROMPT_STATUS", "ADD_PROMPT_HISTORY", "REPLACE_SITE", "RESTORE_SITE",
   "ADD_AGENT_DIRECTION", "UPDATE_AGENT_DIRECTION", "REMOVE_AGENT_DIRECTION", "CLEAR_RESOLVED_AGENT_DIRECTIONS",
-  "APPEND_DIRECTION_MESSAGE", "PICK_BRAINSTORM_OPTION",
+  "APPEND_DIRECTION_MESSAGE", "REQUEST_MORE_LIKE_OPTION", "PICK_BRAINSTORM_OPTION",
 ]);
 
 export function canvasReducer(
@@ -4813,6 +4822,38 @@ function canvasReducerInner(
       return {
         ...state,
         ...(sanitizedList ? { agentDirections: sanitizedList } : {}),
+        updatedAt: timestamp,
+      };
+    }
+
+    case "REQUEST_MORE_LIKE_OPTION": {
+      const direction = state.agentDirections?.find((entry) => entry.id === action.directionId);
+      const basedOn = { optionMessageId: action.optionMessageId, optionId: action.optionId };
+      const idea = direction && resolveBrainstormOptionRef(direction, basedOn);
+      if (!idea || getRequestedVariation(direction)?.option === idea.option) return state;
+      const timestamp = now();
+      const message: DirectionMessage = {
+        id: uid("dmsg"),
+        role: "user",
+        text: `More like ${idea.option.label} — ${idea.option.title}`,
+        basedOn,
+        createdAt: timestamp,
+      };
+      return {
+        ...state,
+        agentDirections: sanitizeAgentDirections(
+          state.agentDirections!.map((entry) =>
+            entry === direction
+              ? {
+                  ...entry,
+                  status: "pending" as const,
+                  nextRowY: action.nextRowY,
+                  messages: trimDirectionMessages([...(entry.messages ?? []), message], idea.messageId),
+                  updatedAt: timestamp,
+                }
+              : entry,
+          ),
+        ),
         updatedAt: timestamp,
       };
     }

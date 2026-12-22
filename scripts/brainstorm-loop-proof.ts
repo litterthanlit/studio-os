@@ -15,6 +15,7 @@ import {
   buildCanvasSummary,
   getCanvasDirections,
   getSavedBrainstormPick,
+  type CanvasAgentOperation,
 } from "../lib/agent/canvas-agent-ops";
 import { buildCanvasUrl, parseCanvasDeepLink } from "../lib/agent/canvas-url";
 import { defaultDesignTokens } from "../lib/agent/default-design-tokens";
@@ -26,7 +27,9 @@ import {
 } from "../lib/agent/mcp-tool-registry";
 import {
   findActiveBrainstormOptionForItem,
+  findBrainstormOptionForItem,
   formatAgentDirectionBrief,
+  getRequestedVariation,
   isOpenAgentDirection,
   MAX_AGENT_DIRECTIONS,
   MAX_BRAINSTORM_OPTIONS,
@@ -43,6 +46,7 @@ import {
   sanitizeBrainstormOption,
   sanitizeDirectionMessage,
 } from "../lib/canvas/agent-direction";
+import { getIdeaLinks, IDEA_ROW_GAP } from "../lib/canvas/idea-tree";
 import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
 import { applyCanvasDocumentWrite } from "../lib/canvas/canvas-document";
 import { mergeAgentDirections } from "../lib/canvas/canvas-merge";
@@ -55,6 +59,7 @@ import {
   type CodeItem,
   type DirectionMessage,
   type SketchItem,
+  type UnifiedCanvasState,
 } from "../lib/canvas/unified-canvas-state";
 
 function makeValidTree(idPrefix: string, headline: string): DesignNode {
@@ -1174,6 +1179,114 @@ function testPhase3bEyesTokensAndUiContracts() {
   console.log("  ✓ Phase 3B Eyes token injection, CSS sanitization, ?direction= forwarding, and UI contracts");
 }
 
+function testMoreLikeThis() {
+  const page = (id: string, x: number, y: number, height = 900): CodeItem => ({
+    id, kind: "code", name: id, x, y, width: 1000, height, zIndex: 1, locked: false,
+    content: `<main>${id}</main>`, language: "html", viewMode: "preview",
+  });
+  const options = (names: string[]) => names.map((name) => ({
+    id: `opt-${name}`, title: name, summary: `${name} idea`,
+    code: { language: "html", content: `<main>${name}</main>`, width: 1000, height: 900 },
+  }));
+  const at = "2026-12-22T01:00:00.000Z";
+  const thread: AgentDirection = {
+    id: "dir-tree", kind: "brainstorm", prompt: "Make overdue invoices stand out", status: "pending",
+    targetItemId: "today", createdAt: at, updatedAt: at,
+  };
+  const start: UnifiedCanvasState = { ...createEmptyCanvas(), items: [page("today", 0, 0)], agentDirections: [thread] };
+  const present = (state: UnifiedCanvasState, names: string[], extra: Record<string, unknown> = {}) =>
+    applyCanvasDocumentWrite(state, [
+      { type: "present_visual_options", directionId: thread.id, options: options(names), ...extra } as CanvasAgentOperation,
+    ]);
+  const itemFor = (state: UnifiedCanvasState, name: string) => {
+    const option = state.agentDirections![0]!.messages!
+      .flatMap((message) => message.options ?? []).find((entry) => entry.title === name)!;
+    return state.items.find((item) => item.id === option.artifactItemId)!;
+  };
+  const linkNames = (state: UnifiedCanvasState) => getIdeaLinks(state.agentDirections, state.items)
+    .map(({ from, to }) => [from, to].map((item) => ("name" in item ? item.name : item.id)).join(" > "));
+
+  // The first ideas sit in a centred row under the screen they came from.
+  const first = present(start, ["List", "Cards", "Number"]);
+  assert.deepEqual(first.errors, []);
+  const cards = itemFor(first.state, "Cards");
+  assert.equal(cards.x, 0, "the middle idea lines up with the screen above it");
+  assert.equal(cards.y, 900 + IDEA_ROW_GAP);
+  assert.deepEqual(linkNames(first.state), [
+    "today > Option A · List", "today > Option B · Cards", "today > Option C · Number",
+  ]);
+
+  // Asking for more names one idea in one round, and survives a save.
+  const round = first.state.agentDirections![0]!.messages![0]!.id;
+  const asked = canvasReducer(createInitialReducerState(first.state), {
+    type: "REQUEST_MORE_LIKE_OPTION", directionId: thread.id, optionId: "opt-Cards", optionMessageId: round, nextRowY: 5000,
+  });
+  const askedDirection = sanitizeAgentDirections(JSON.parse(JSON.stringify(asked.agentDirections)))![0]!;
+  assert.equal(askedDirection.status, "pending");
+  assert.deepEqual(askedDirection.messages!.at(-1)!.basedOn, { optionMessageId: round, optionId: "opt-Cards" });
+  assert.equal(getRequestedVariation(askedDirection)?.option.title, "Cards");
+  assert.match(formatAgentDirectionBrief({ direction: askedDirection }), /Wanted next:.*Cards.*`opt-Cards`/);
+  const [read] = getCanvasDirections(asked).directions;
+  assert.equal(read!.requestedVariation?.itemId, cards.id, "the agent can look at the idea it should vary");
+  assert.equal(canvasReducer(asked, {
+    type: "REQUEST_MORE_LIKE_OPTION", directionId: thread.id, optionId: "opt-Cards", optionMessageId: round,
+  }), asked, "asking twice is one request");
+  for (const [optionId, optionMessageId] of [["opt-Cards", "unknown"], ["unknown", round]] as const) {
+    assert.equal(canvasReducer(asked, {
+      type: "REQUEST_MORE_LIKE_OPTION", directionId: thread.id, optionId, optionMessageId,
+    }), asked, "an unknown idea changes nothing");
+  }
+  const pickedInstead = canvasReducer(asked, {
+    type: "PICK_BRAINSTORM_OPTION", directionId: thread.id, optionId: "opt-List", optionMessageId: round,
+  });
+  assert.equal(getRequestedVariation(pickedInstead.agentDirections![0]!), null, "a pick replaces the request");
+
+  // The agent's answer attaches itself and lands under its parent.
+  const doc = { ...first.state, agentDirections: [askedDirection] };
+  const second = present(doc, ["Calmer", "Bolder"]);
+  assert.deepEqual(second.errors, []);
+  const answered = second.state.agentDirections![0]!;
+  assert.deepEqual(answered.messages!.at(-1)!.basedOn, { optionMessageId: round, optionId: "opt-Cards" });
+  assert.equal(getRequestedVariation(answered), null);
+  const calmer = itemFor(second.state, "Calmer");
+  assert.equal(calmer.y, 5000, "a long page drawn past its stored height keeps its space");
+  assert.equal(calmer.x, cards.x + 500 - (1000 * 2 + 72) / 2);
+  assert.deepEqual(linkNames(second.state).slice(3), [
+    "Option B · Cards > Option A · Calmer", "Option B · Cards > Option B · Bolder",
+  ]);
+
+  // An agent can name another idea. The next row clears the one already there.
+  const other = present(second.state, ["Dense"], { basedOn: { optionMessageId: round, optionId: "opt-List" } });
+  assert.deepEqual(other.errors, []);
+  assert.equal(linkNames(other.state).at(-1), "Option A · List > Option A · Dense");
+  const again = present(second.state, ["Softer"], { basedOn: { optionMessageId: round, optionId: "opt-Cards" } });
+  assert.equal(itemFor(again.state, "Softer").y, 5000 + 900 + IDEA_ROW_GAP);
+  for (const basedOn of [{ optionMessageId: "unknown", optionId: "opt-List" }, { optionId: "opt-List" }, "opt-List"]) {
+    const rejected = present(doc, ["Lost"], { basedOn });
+    assert.equal(rejected.errors.length, 1);
+    assert.deepEqual(rejected.applied, []);
+    assert.equal(rejected.state.items.length, doc.items.length, "a wrong parent places nothing");
+  }
+
+  // Ideas from earlier rounds can be reopened, and a deleted parent leaves no dangling line.
+  assert.equal(findActiveBrainstormOptionForItem(second.state.agentDirections, cards.id), null);
+  assert.equal(findBrainstormOptionForItem(second.state.agentDirections, cards.id)?.messageId, round);
+  assert.equal(findBrainstormOptionForItem(second.state.agentDirections, "today"), null);
+  const withoutCards = { ...second.state, items: second.state.items.filter((item) => item.id !== cards.id) };
+  assert.deepEqual(linkNames(withoutCards), ["today > Option A · List", "today > Option C · Number"]);
+
+  // The builder asks while the agent replies. Both survive the merge.
+  const base = first.state.agentDirections!;
+  const replied = [{ ...base[0]!, updatedAt: "2026-12-22T03:00:00.000Z", messages: [
+    ...base[0]!.messages!, { id: "note", role: "agent" as const, text: "One more thought", createdAt: at },
+  ] }];
+  const merged = mergeAgentDirections({ base, local: asked.agentDirections, remote: replied }).directions![0]!;
+  assert.equal(getRequestedVariation({ ...merged, status: "pending" })?.option.title, "Cards");
+  assert.ok(merged.messages!.some((message) => message.id === "note"));
+
+  console.log("  ✓ more like this (request, agent brief, placement, lines, earlier ideas, merge)");
+}
+
 function testMultiRoundReusedOptionIdDisambiguation() {
   const makeOptionCode = (id: string, x: number): CodeItem => ({
     id,
@@ -1344,6 +1457,7 @@ async function main() {
   testDirectionDeepLink();
   testReducerActionsAndSketchDetach();
   testMultiRoundReusedOptionIdDisambiguation();
+  testMoreLikeThis();
   testPresentVisualOptionsAndUpdateReply();
   await testMcpRegistryAndDispatch();
   testPhase3bEyesTokensAndUiContracts();

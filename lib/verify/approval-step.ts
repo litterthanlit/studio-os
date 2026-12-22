@@ -70,7 +70,7 @@ export function fixMessage(args: {
 /** The message the owner pastes to their agent. The agent reads exact IDs and hashes from Studio itself. */
 export function agentMessage(
   kind: "build" | "fix" | "link" | "check",
-  { projectId, approvalId, fix = "" }: { projectId: string; approvalId: string; fix?: string },
+  { projectId, approvalId, fix = "", openApp = "" }: { projectId: string; approvalId: string; fix?: string; openApp?: string },
 ): string {
   const source = `Studio OS project ${projectId}, approval ${approvalId}.`;
   if (kind === "link" || kind === "check") {
@@ -78,7 +78,8 @@ export function agentMessage(
       `${kind === "link" ? "link your code revision to the pending capture with update_direction, then " : ""}run review_implementation.`;
   }
   const goal = "Refresh get_directions for the approval and my notes, and use get_screen_design for the approved picture.";
-  const finish = "Tell me when it is running so I can look at it.";
+  const finish = "When it is running, open it for me. Run this on my computer with the address of the finished screen, " +
+    `then tell me to choose Show the result in Studio. If you can’t run it, give me the command.\n${openApp}`;
   return kind === "build"
     ? `Build the design I approved in Studio OS. ${source}\n${goal} Acknowledge the approval with update_direction before you start. ${finish}`
     : `${fix}\n${source}\n${goal} ${finish}`;

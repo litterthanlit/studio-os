@@ -11,6 +11,7 @@ import { CanvasApproval, ApprovalPanel, type ApprovalView } from "../app/canvas-
 import { isModalDialogOpen } from "../app/canvas-v1/hooks/useCanvasKeyboard";
 import { CanvasContext, computeMemoizedPersistInputs } from "../lib/canvas/canvas-context";
 import { createEmptyCanvas, type AgentDirection } from "../lib/canvas/unified-canvas-state";
+import { helperPort } from "../packages/connect/src/protocol";
 
 type Args = Record<string, unknown>;
 const picture = async (background: string) => {
@@ -129,6 +130,35 @@ async function main() {
     await act(async () => { input.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event); });
     await settle();
   };
+  // The helper on this computer, as Studio's page sees it. Undefined means that nothing answers.
+  const helperOrigin = `http://127.0.0.1:${helperPort("p")}`;
+  let helper: undefined | ((request: Args) => Args);
+  const asked: Args[] = [];
+  const small: Array<{ closed: boolean }> = [];
+  const say = (source: unknown, data: Args) => { window.dispatchEvent(Object.assign(new window.Event("message"), { source, origin: helperOrigin, data })); };
+  window.open = ((url: string) => {
+    assert.equal(url, `${helperOrigin}/`);
+    const popup = {
+      closed: false, close() { popup.closed = true; },
+      postMessage(request: Args, to: string) {
+        assert.equal(to, helperOrigin);
+        asked.push(request);
+        setTimeout(() => say(popup, helper!(request)));
+      },
+    };
+    small.push(popup);
+    if (helper) setTimeout(() => say(popup, { helper: "ready" }));
+    return popup;
+  }) as unknown as typeof window.open;
+  const takes = (shot: { bytes: Buffer; sha256: string }, meta: Args = {}) => (request: Args): Args => ({
+    helper: "picture", png: new Uint8Array(shot.bytes).buffer, metadata: { ...metadata, stateKey: request.stateKey, sha256: shot.sha256, ...meta },
+  });
+  const photograph = async (label: string, shot: { bytes: Buffer; sha256: string }, meta: Args = {}) => {
+    helper = takes(shot, meta);
+    await press(label);
+    await settle();
+    helper = undefined;
+  };
   const metadata = {
     version: 1, scope: "viewport", stateKey: "11111111-1111-4111-8111-111111111111", width: 1200, height: 900, dpr: 1,
     scrollX: 0, scrollY: 0, pixelWidth: 1200, pixelHeight: 900, sha256: approved!.sha256,
@@ -233,8 +263,12 @@ async function main() {
     await press("Not now");
     button("Show the result").focus();
     await press("Show the result");
-    await settle();
+    assert.ok(has("Taking the picture…"));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
     assert.equal(document.activeElement?.tagName, "H3", "the next question takes the focus of a button that is gone");
+    assert.match(text(), /Open your app for Studio/, "the steps show when no app is open for Studio");
+    assert.match(text(), /look "http:\/\/localhost:3000" --project p --url http:\/\/localhost/);
+    assert.ok(small.every(({ closed }) => closed));
     await press("Cancel");
     assert.doesNotMatch(text(), /Share it with/, "sharing is asked once");
     assert.equal(take("approvals:shareTarget").length, 0);
@@ -244,8 +278,18 @@ async function main() {
     // A picture of the built page stays here until the owner answers.
     await reopen({ acknowledgedAt: 1 });
     calls.length = 0;
+    helper = () => ({ helper: "problem", message: "Your app’s window has more than one tab." });
     await press("Show the result");
-    await choose("Built result", built!);
+    await settle();
+    assert.match(text(), /more than one tab/, "the helper explains itself");
+    assert.ok(has("Show the result"));
+    await photograph("Show the result", { ...built!, sha256: approved!.sha256 });
+    assert.match(text(), /did not arrive whole/);
+    assert.ok(!has("Looks right"), "a damaged picture is never shown");
+    asked.length = 0;
+    await photograph("Show the result", built!);
+    assert.deepEqual(asked, [{ project: "p", width: 1200, height: 900, scrollX: 0, scrollY: 0, stateKey: metadata.stateKey }], "only what the picture needs");
+    assert.ok(small.every(({ closed }) => closed));
     assert.match(text(), /Does this look right\?/);
     assert.ok(button("Looks right").disabled);
     await loadImages("[data-picture]");
@@ -283,15 +327,17 @@ async function main() {
     assert.equal((mount.querySelector("details textarea") as HTMLTextAreaElement).value, "Softer");
 
     // Words about one picture never travel with another.
-    await press("Choose another picture");
-    await choose("Built result", rebuilt!);
+    await photograph("Take it again", rebuilt!);
     assert.equal((mount.querySelector("details textarea") as HTMLTextAreaElement).value, "");
-    await press("Choose another picture");
-    await choose("Built result", rebuilt!, { scrollY: 40 });
+    await photograph("Take it again", rebuilt!, { scrollY: 40 });
     await loadImages("[data-picture]");
     assert.ok(button("Looks right").disabled, "another scroll position");
     assert.ok(button("Fix it").disabled);
-    await press("Choose another picture");
+    await photograph("Take it again", approved!);
+    await loadImages("[data-picture]");
+    assert.ok(!button("Looks right").disabled, "Studio took this picture itself, so an exact match needs no promise");
+    await press("Take it again");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
     await choose("Built result", approved!);
     await loadImages("[data-picture]");
     assert.ok(button("Looks right").disabled, "the approved file is not evidence by itself");
@@ -300,8 +346,7 @@ async function main() {
     await reopen({ acknowledgedAt: 1, implementationCaptureId: "first" });
     for (const [shot, linked] of [[null, "first"], [rebuilt!, "first"]] as const) {
       if (shot) {
-        await press("Show the result");
-        await choose("Built result", shot);
+        await photograph("Show the result", shot);
       }
       await press("Fix it");
       await press("Send");
@@ -315,18 +360,15 @@ async function main() {
     assert.equal(calls.length, 0, "a rejected picture is never uploaded");
 
     // Words typed about one picture stay with it.
-    await press("Show the result");
-    await choose("Built result", built!);
+    await photograph("Show the result", built!);
     await press("Fix it");
     await type("input[data-question]", "Header is too dark");
     await press("Cancel");
-    await press("Choose another picture");
-    await choose("Built result", rebuilt!);
+    await photograph("Take it again", rebuilt!);
     await press("Fix it");
     assert.equal((mount.querySelector("input[data-question]") as HTMLInputElement).value, "");
     await press("Cancel");
-    await press("Choose another picture");
-    await press("Cancel");
+    await reopen({ acknowledgedAt: 1, implementationCaptureId: "first" });
 
     // Changing your mind about the last result accepts it. The server's answer settles the request.
     replies.set("approvals:acceptDifferences", async () => {
@@ -345,8 +387,7 @@ async function main() {
     // Rejecting a newer picture after "Done" says so, instead of still saying "Done".
     await reopen({ acknowledgedAt: 1, implementationCaptureId: "first", latestReview: { verdict: "fail", acceptance: { acceptedAt: 1 } } });
     assert.match(text(), /Done/);
-    await press("Show a newer result");
-    await choose("Built result", rebuilt!);
+    await photograph("Show a newer result", rebuilt!);
     await press("Fix it");
     await press("Send");
     await panel();
@@ -372,6 +413,19 @@ async function main() {
     await press("Approve B");
     assert.equal((mount.querySelector("textarea") as HTMLTextAreaElement).value, "", "notes stay with their idea");
     assert.deepEqual(take("draw").map(({ itemId, width }) => [itemId, width]), [["item-B", 800]]);
+
+    // A picture of the running page can be the one to approve.
+    await loadImages();
+    asked.length = 0;
+    await photograph("Take a picture of the running page", built!);
+    const { stateKey, ...page } = asked[0]!;
+    assert.match(String(stateKey), /^[0-9a-f-]{36}$/);
+    assert.equal(page.width, 800, "at the size of the design");
+    assert.match(text(), /Check it for private data first/);
+    await loadImages();
+    assert.ok(!button("Approve").disabled);
+    await press("Choose another picture");
+    assert.doesNotMatch(text(), /Check it for private data first/);
 
     // An approval that finishes after its window closed must not open in another one.
     const opened: Array<ApprovalView | null> = [];

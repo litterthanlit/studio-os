@@ -1509,7 +1509,7 @@ export function UnifiedCanvasView({
     if (!source || hasBegun || isTypingInEditableElement() || itemsRef.current.length === 0) return;
     const { pan, zoom } = viewportRef.current;
     if (pan.x !== 0 || pan.y !== 0 || zoom !== 1) return;
-    window.localStorage.setItem(`studio-os:comfort-zoom-v2:${projectId}`, "done");
+    writeCanvasPreference(`studio-os:comfort-zoom-v2:${projectId}`, "done");
     fitScreens();
   }, [fitScreens, hasBegun, initialReconcileDone, isFullEditor, isHydrated, projectId]);
 

@@ -559,6 +559,22 @@ const cases: Record<string, () => Promise<void>> = {
       Storage.prototype.setItem = setItem;
     }
   },
+  async "the welcome dialog stays out of the way when storage is blocked"() {
+    function Welcome() {
+      const { visible, show } = useWelcomeOverlay();
+      return <button onClick={show}>{visible ? "Shown" : "Hidden"}</button>;
+    }
+    const { getItem, removeItem } = Storage.prototype;
+    const blocked = () => { throw new DOMException("Blocked", "SecurityError"); };
+    Object.assign(Storage.prototype, { getItem: blocked, removeItem: blocked });
+    try {
+      await act(async () => root.render(<Welcome />));
+      await click("Hidden");
+      equal(!!findButton("Shown"), true, "It can still be opened by hand");
+    } finally {
+      Object.assign(Storage.prototype, { getItem, removeItem });
+    }
+  },
   async "failed cache writes never mark stale content as synced"() {
     await publish(remote());
     const setItem = Storage.prototype.setItem;

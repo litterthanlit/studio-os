@@ -1,17 +1,13 @@
 "use client";
 
 import * as React from "react";
+import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 
 const subscribe = () => () => {};
 
 function read(key: string | null): boolean | null {
-  if (!key) return null;
-  try {
-    const stored = window.localStorage.getItem(key);
-    return stored === null ? null : stored === "true";
-  } catch {
-    return null;
-  }
+  const stored = key ? readCanvasPreference(key) : null;
+  return stored === null ? null : stored === "true";
 }
 
 /**
@@ -24,13 +20,7 @@ export function useRememberedChoice(key: string | null) {
   const choose = React.useCallback(
     (next: boolean | null) => {
       setSession(next);
-      if (!key) return;
-      try {
-        if (next === null) window.localStorage.removeItem(key);
-        else window.localStorage.setItem(key, String(next));
-      } catch {
-        // The choice still holds for this session when storage is unavailable.
-      }
+      if (key) writeCanvasPreference(key, next === null ? null : String(next));
     },
     [key],
   );

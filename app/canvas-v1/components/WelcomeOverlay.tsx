@@ -9,6 +9,7 @@
 import * as React from "react";
 import { persistStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
 import { LOCAL_PROJECT_SAVE_ERROR } from "@/lib/project-store";
+import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -29,25 +30,18 @@ export function useWelcomeOverlay() {
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    const seen = window.localStorage.getItem(ONBOARDING_KEY);
-    if (!seen) {
+    if (!readCanvasPreference(ONBOARDING_KEY, "true")) {
       setVisible(true);
     }
   }, []);
 
   const dismiss = React.useCallback(() => {
     setVisible(false);
-    try {
-      window.localStorage.setItem(ONBOARDING_KEY, "true");
-    } catch {
-      // Full storage must not trap people behind this dialog. It shows again next visit.
-    }
+    writeCanvasPreference(ONBOARDING_KEY, "true");
   }, []);
 
   const show = React.useCallback(() => {
-    if (typeof window !== "undefined") {
-      window.localStorage.removeItem(ONBOARDING_KEY);
-    }
+    writeCanvasPreference(ONBOARDING_KEY, null);
     setVisible(true);
   }, []);
 

@@ -30,53 +30,68 @@ export type PastChoice = {
   asked: string;
   chose: Idea;
   over: Idea[];
+  olderIdeasLeftOut?: number;
   why?: string;
   notes?: string;
 };
 
 export type PastChoices = { howToUse: string; choices: PastChoice[]; olderChoicesLeftOut?: number };
 
-const MAX_OVER = 6;
+const MAX_OVER_SAVED = 24;
+const MAX_OVER_TOLD = 6;
 const MAX_PAST_CHOICES = 10;
 
-const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
-const ideaFrom = ({ title, summary }: BrainstormOption): Idea => ({ title, summary: clip(summary, 300) });
+/** Cutting text at a length can split an emoji, and Convex refuses to save half of one. */
+const whole = (text: string) => text.replace(/\p{Surrogate}/gu, "");
+const clip = (text: string, max: number) => whole(text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+const ideaFrom = ({ title, summary }: BrainstormOption): Idea => ({ title: whole(title), summary: clip(summary, 300) });
 const titleKey = ({ title }: Idea) => title.trim().toLowerCase();
 
-/** An idea the pick grew from did not lose, so "over" leaves it out. */
+/**
+ * An idea the pick grew from did not lose, so "over" leaves it out. Between rounds, a shared name means the
+ * same idea again and the newest one counts. Within a round, options that share a name are still separate ideas.
+ */
 export function choiceFrom(direction: AgentDirection, pick: BrainstormOptionRef): Choice | undefined {
   const picked = resolveBrainstormOptionRef(direction, pick)?.option;
   if (!picked) return undefined;
   const rounds = (direction.messages ?? []).filter(({ options }) => options?.length);
-  const kept = new Set<string>();
-  const walked = new Set<string>();
+  const kept = new Map<string, BrainstormOption>();
   let ref: BrainstormOptionRef | undefined = pick;
   while (ref) {
     const from = resolveBrainstormOptionRef(direction, ref);
-    if (!from || walked.has(from.messageId)) break;
-    walked.add(from.messageId);
-    kept.add(titleKey(from.option));
+    if (!from || kept.has(from.messageId)) break;
+    kept.set(from.messageId, from.option);
     ref = rounds.find(({ id }) => id === from.messageId)?.basedOn;
   }
-  const over = new Map<string, Idea>();
-  for (const option of [...rounds].reverse().flatMap(({ options }) => options ?? [])) {
-    const key = titleKey(option);
-    if (!kept.has(key) && !over.has(key)) over.set(key, ideaFrom(option));
+  const seen = new Set([...kept.values()].map(titleKey));
+  const over: Idea[] = [];
+  for (const { id, options = [] } of [...rounds].reverse()) {
+    const winner = kept.get(id);
+    const lost = options.filter((option) => option.id !== winner?.id
+      && (!seen.has(titleKey(option)) || (winner && titleKey(option) === titleKey(winner))));
+    over.push(...lost.map(ideaFrom));
+    for (const option of lost) seen.add(titleKey(option));
   }
   const screen = direction.targetName?.trim();
   return {
     asked: clip(direction.prompt, 400),
-    ...(screen ? { screen } : {}),
-    picked: { label: picked.label, ...ideaFrom(picked) },
-    over: [...over.values()].slice(0, MAX_OVER),
+    ...(screen ? { screen: whole(screen) } : {}),
+    picked: { label: whole(picked.label), ...ideaFrom(picked) },
+    over: over.slice(0, MAX_OVER_SAVED),
   };
 }
 
-/** Approvals from before choices were saved can still be read from their thread, while it is there. */
+/**
+ * Approvals from before choices were saved can still be read from their thread, while it is there.
+ * Rounds that came after the approval are still open, so they are not part of what was decided.
+ */
 export function savedChoice(approval: ApprovedChoice, directions: readonly AgentDirection[] = []): Choice | undefined {
   if (approval.choice) return approval.choice;
   const direction = directions.find(({ id }) => id === approval.directionId);
-  return direction && choiceFrom(direction, { optionMessageId: approval.pickedOptionMessageId, optionId: approval.optionId });
+  if (!direction) return undefined;
+  const messages = direction.messages?.filter(({ id, createdAt }) =>
+    id === approval.pickedOptionMessageId || Date.parse(createdAt) <= approval.approvedAt);
+  return choiceFrom({ ...direction, messages }, { optionMessageId: approval.pickedOptionMessageId, optionId: approval.optionId });
 }
 
 /** What an agent that was not there needs to know. Expects the current approvals, newest first. */
@@ -87,13 +102,15 @@ export function pastChoices(approvals: readonly ApprovedChoice[], directions?: r
     const { asked, screen, picked: { title, summary }, over } = choice;
     const why = approval.reason?.trim();
     const notes = approval.annotations.trim();
+    const untold = over.length - MAX_OVER_TOLD;
     return [{
       chosenOn: new Date(approval.approvedAt).toISOString().slice(0, 10),
       directionId: approval.directionId,
       ...(screen ? { screen } : {}),
       asked,
       chose: { title, summary },
-      over,
+      over: over.slice(0, MAX_OVER_TOLD),
+      ...(untold > 0 ? { olderIdeasLeftOut: untold } : {}),
       ...(why ? { why: clip(why, 1000) } : {}),
       ...(notes ? { notes: clip(notes, 500) } : {}),
     }];
@@ -110,14 +127,15 @@ export function pastChoices(approvals: readonly ApprovedChoice[], directions?: r
 
 /** The same record as text the builder can keep in their repo. Empty when no choice stands. */
 export function choicesAsText(approvals: readonly ApprovedChoice[], directions?: readonly AgentDirection[]): string {
-  const line = (label: string, text?: string) => text?.trim() ? [`- ${label}: ${text.trim().replace(/\s*\n\s*/g, " ")}`] : [];
+  const flat = (text: string) => text.trim().replace(/\s*\n\s*/g, " ");
+  const line = (label: string, text?: string) => text?.trim() ? [`- ${label}: ${flat(text)}`] : [];
   const named = ({ title, summary }: Idea) => summary ? `${title}. ${summary}` : title;
   const entries = approvals.flatMap((approval) => {
     const choice = savedChoice(approval, directions);
     if (!choice) return [];
-    const day = new Date(approval.approvedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    const day = new Date(approval.approvedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
     return [[
-      `## ${choice.picked.title}${choice.screen ? ` · ${choice.screen}` : ""}`, "",
+      `## ${flat(choice.picked.title)}${choice.screen ? ` · ${flat(choice.screen)}` : ""}`, "",
       ...line("Date", day),
       ...line("Asked", choice.asked),
       ...line("Chose", named(choice.picked)),

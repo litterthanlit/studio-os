@@ -2008,9 +2008,17 @@ async function main() {
     assert.equal(picked.json.result?.isError, undefined, JSON.stringify(picked.json));
     assert.deepEqual((await brief("get_design_brief")).brief.pastChoices.choices.map((c: { chose: { title: string } }) => c.chose.title), ["First B"]);
 
+    // The newest approval comes first. One saved before choices were kept is read from its thread.
+    const row: Record<string, unknown> = { ...db.rows("approvals").find((entry) => entry.projectId === projectId && entry.current)! };
+    for (const key of ["_id", "_creationTime", "choice"]) delete row[key];
+    db.insertRaw("approvals", { ...row, directionId, pickedOptionMessageId: optionMessageId, optionId: "B", reason: "Fewer steps", approvedAt: Date.now() + 1000 });
+    for (const tool of ["get_workspace_context", "get_design_brief"]) {
+      const { choices } = (await brief(tool)).brief.pastChoices;
+      assert.deepEqual(choices.map((c: { chose: { title: string }; why: string }) => [c.chose.title, c.why]), [["Agent B", "Fewer steps"], ["First B", "People filter first"]]);
+    }
+
     db.as(alice.userId);
-    const [{ approvalId }] = await db.run(approvals.list, { projectId });
-    await db.run(approvals.remove, { projectId, approvalId });
+    for (const { approvalId } of await db.run(approvals.list, { projectId })) await db.run(approvals.remove, { projectId, approvalId });
     assert.equal((await brief("get_workspace_context")).brief.pastChoices, undefined, "deleting the approval forgets the choice");
     console.log("[proof:mcp-roundtrips] 11. a later agent reads the choice, what lost and why, and only while the owner keeps it");
   }

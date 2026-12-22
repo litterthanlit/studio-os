@@ -1,19 +1,41 @@
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 
+const LIGHT_NEUTRALS: DesignSystemTokens["colors"] = {
+  primary: "#111111",
+  secondary: "#2A2A2A",
+  accent: "#111111",
+  background: "#FAFAFA",
+  surface: "#FFFFFF",
+  text: "#111111",
+  textMuted: "#6B6B6B",
+  border: "#E5E5E5",
+};
+const DARK_NEUTRALS: DesignSystemTokens["colors"] = {
+  primary: "#F5F5F5",
+  secondary: "#262626",
+  accent: "#F5F5F5",
+  background: "#111111",
+  surface: "#1C1C1C",
+  text: "#F5F5F5",
+  textMuted: "#A3A3A3",
+  border: "#2E2E2E",
+};
+
+/** A complete palette to draw with where nobody has chosen colors. */
+export function neutralColors(isDark: boolean): DesignSystemTokens["colors"] {
+  return { ...(isDark ? DARK_NEUTRALS : LIGHT_NEUTRALS) };
+}
+
+export function isPlaceholderColor(role: keyof DesignSystemTokens["colors"], value: string | undefined): boolean {
+  return sameColor(value, LIGHT_NEUTRALS[role]) || sameColor(value, DARK_NEUTRALS[role]);
+}
+
+/** Neutral values to draw with when a project has none. They say nothing about the project. */
 export function defaultDesignTokens(): DesignSystemTokens {
   return {
-    colors: {
-      primary: "#111111",
-      secondary: "#2A2A2A",
-      accent: "#4B57DB",
-      background: "#FAFAF8",
-      surface: "#FFFFFF",
-      text: "#111111",
-      textMuted: "#6B6B6B",
-      border: "#E5E5E0",
-    },
+    colors: neutralColors(false),
     typography: {
-      fontFamily: "Geist Sans",
+      fontFamily: "system-ui",
       scale: {
         xs: "0.75rem",
         sm: "0.875rem",
@@ -39,6 +61,34 @@ export function defaultDesignTokens(): DesignSystemTokens {
       },
     },
   };
+}
+
+/** Studio's own colors and font, stored as the defaults of projects from before the neutral ones. */
+export const STUDIO_DEFAULT_COLORS = { accent: "#4B57DB", background: "#FAFAF8", border: "#E5E5E0" };
+
+function earlierDefaults(): DesignSystemTokens[] {
+  const neutral = defaultDesignTokens();
+  const studio: DesignSystemTokens = {
+    ...neutral,
+    colors: { ...neutral.colors, ...STUDIO_DEFAULT_COLORS },
+    typography: { ...neutral.typography, fontFamily: "Geist Sans" },
+  };
+  // What the repo analyzer stored for a repo it found nothing in.
+  const emptyRepo: DesignSystemTokens = {
+    ...studio,
+    spacing: { unit: 8, scale: { "0": "0", "1": "8px", "2": "16px", "3": "24px", "4": "32px", "6": "48px", "8": "64px" } },
+    radii: { sm: "4px", md: "6px", lg: "9px", xl: "12px", full: "9999px" },
+    shadows: { sm: "0 1px 2px rgba(0,0,0,0.06)", md: "0 4px 6px -1px rgba(0,0,0,0.1)", lg: "0 10px 15px -3px rgba(0,0,0,0.1)" },
+    animation: {
+      spring: {
+        smooth: { stiffness: 220, damping: 26 },
+        snappy: { stiffness: 320, damping: 22 },
+        gentle: { stiffness: 160, damping: 28 },
+        bouncy: { stiffness: 400, damping: 16 },
+      },
+    },
+  };
+  return [studio, emptyRepo];
 }
 
 function sameColor(actual: string | undefined, expected: string): boolean {
@@ -69,7 +119,7 @@ function sameJsonValue(actual: unknown, expected: unknown): boolean {
 }
 
 /**
- * True only for the editor's unmodified default tokens (Studio OS chrome defaults).
+ * True only for unmodified default tokens, today's or an earlier version's.
  * Comparing all colors plus typography/spacing/radii/shadows/animation ensures a designer
  * who keeps #4B57DB/#FAFAF8 while customizing primary, fontFamily, spacing, or radii
  * never has their custom token set discarded.
@@ -78,7 +128,13 @@ export function isDefaultDesignTokens(
   tokens: (Pick<DesignSystemTokens, "colors"> & Partial<Omit<DesignSystemTokens, "colors">>) | null | undefined,
 ): boolean {
   if (!tokens?.colors) return true;
-  const defaults = defaultDesignTokens();
+  return [defaultDesignTokens(), ...earlierDefaults()].some((defaults) => matchesDefaults(tokens, defaults));
+}
+
+function matchesDefaults(
+  tokens: Pick<DesignSystemTokens, "colors"> & Partial<Omit<DesignSystemTokens, "colors">>,
+  defaults: DesignSystemTokens,
+): boolean {
   const colorKeys = Object.keys(defaults.colors) as Array<keyof DesignSystemTokens["colors"]>;
   for (const key of colorKeys) {
     if (!sameColor(tokens.colors[key], defaults.colors[key])) {

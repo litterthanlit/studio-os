@@ -108,7 +108,7 @@ export function pastChoices(approvals: readonly ApprovedChoice[], directions?: r
   };
 }
 
-/** The same record as text the builder can keep in their repo. */
+/** The same record as text the builder can keep in their repo. Empty when no choice stands. */
 export function choicesAsText(approvals: readonly ApprovedChoice[], directions?: readonly AgentDirection[]): string {
   const line = (label: string, text?: string) => text?.trim() ? [`- ${label}: ${text.trim().replace(/\s*\n\s*/g, " ")}`] : [];
   const named = ({ title, summary }: Idea) => summary ? `${title}. ${summary}` : title;
@@ -126,5 +126,6 @@ export function choicesAsText(approvals: readonly ApprovedChoice[], directions?:
       ...line("Notes", approval.annotations),
     ].join("\n")];
   });
+  if (!entries.length) return "";
   return ["# Design choices", "Approved in Studio OS, newest first. Follow these on similar screens unless the builder asks for something else.", ...entries].join("\n\n") + "\n";
 }

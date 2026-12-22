@@ -172,6 +172,44 @@ async function main() {
       assert.match(mount.textContent!, /You asked for a fix/);
       assert.ok(!offered());
     }
+    // A new thread lists what was chosen before, with the owner's reason, and copies what still stands.
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { copied = value; } } });
+    const offers = (name: string) => Array.from(mount.querySelectorAll("button")).some(b => b.textContent === name);
+    const list = async (fields: typeof extra) => {
+      extra = fields;
+      copied = "";
+      await act(async () => root.render(panel("reviewed", `list${JSON.stringify(fields)}`)));
+      if (error) throw error;
+      assert.equal(mount.querySelector("h3")?.textContent, "Past choices");
+      if (offers("Copy for your repo")) await act(async () => button("Copy for your repo").click());
+      return mount.querySelector("section")!.textContent!;
+    };
+    const choice = {
+      asked: "Make orders easier to scan", screen: "Orders",
+      picked: { label: "Option B", title: "Dense table", summary: "One line per order" },
+      over: [{ title: "Cards", summary: "One card per order" }],
+    };
+    const shown = await list({ choice, reason: "Support reads 50 at a time" });
+    assert.match(shown, /Dense table · Orders · Approved/);
+    assert.match(shown, /Support reads 50 at a time/);
+    assert.doesNotMatch(shown, /Option B/, "a letter means nothing outside its thread");
+    for (const line of ["## Dense table", "Not chosen: Cards. One card per order", "Why: Support reads 50 at a time"]) assert.ok(copied.includes(line), line);
+
+    assert.match(await list({ choice }), /Dense table/);
+    assert.doesNotMatch(copied, /Why:/, "a missing reason stays missing");
+
+    assert.match(await list({ choice, reason: "Old reason", current: false }), /Dense table · Orders · Older version/);
+    assert.ok(!offers("Copy for your repo"), "a replaced choice is not one to follow");
+
+    // Approvals saved before choices were kept still have their thread.
+    direction.messages = [{
+      id: "round", author: "agent", createdAt: "2026-12-01T00:00:00.000Z", text: "", options: [
+        { id: "a", label: "Option A", title: "Tabs", summary: "Three tabs" }, { id: "b", label: "Option B", title: "Timeline", summary: "By day" },
+      ],
+    }] as never;
+    assert.match(await list({ optionId: "b", pickedOptionMessageId: "round" }), /Timeline · Approved/);
+    assert.match(copied, /Not chosen: Tabs/);
     console.log("The owner can answer only after both pictures load. A fix request accepts nothing.");
     console.log("Approval history survives rerenders, project switches and denied reads.");
   } finally {

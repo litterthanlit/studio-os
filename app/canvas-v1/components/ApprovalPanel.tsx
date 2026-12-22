@@ -121,6 +121,7 @@ export function ApprovalPanel({ projectId, direction, selection }: {
   if (!selection && !visible.length) return null;
   const directionOf = (approval?: Approval) => state.agentDirections?.find((d) => d.id === approval?.directionId);
   const current = visible.find((a) => a.current);
+  const forRepo = direction ? "" : choicesAsText(visible.filter((a) => a.current), state.agentDirections);
   const approved = current && current.optionId === selection?.option.id && current.pickedOptionMessageId === selection?.messageId;
 
   return (
@@ -129,7 +130,7 @@ export function ApprovalPanel({ projectId, direction, selection }: {
         {!direction && (
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-medium text-[var(--ed-text)]">Past choices</h3>
-            <CopyText label="Copy for your repo" className={quiet} text={choicesAsText(visible.filter((a) => a.current), state.agentDirections)} />
+            {forRepo && <CopyText label="Copy for your repo" className={quiet} text={forRepo} />}
           </div>
         )}
         {visible.map((a) => (

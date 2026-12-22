@@ -9,7 +9,7 @@ import { loadCanvasSyncMetadata, saveCanvasSyncMetadata } from "../../lib/canvas
 import type { CanvasAction } from "../../lib/canvas/canvas-reducer";
 import { CONVEX_SAVE_DEBOUNCE_MS as debounce } from "../../lib/canvas/canvas-save-policy";
 import {
-  createCodeItem, createEmptyCanvas, loadUnifiedCanvas, saveUnifiedCanvas, type ReferenceItem,
+  createCodeItem, createEmptyCanvas, loadUnifiedCanvas, clearLocalCanvasCache, saveUnifiedCanvas, type ReferenceItem,
 } from "../../lib/canvas/unified-canvas-state";
 import { server, session } from "./canvas-provider-convex";
 
@@ -139,9 +139,16 @@ function otherTabSaves(revision: number) {
   server.doc = remote(80, revision);
 }
 
+/** False when the page asks before closing. */
+async function closeTab() {
+  let allowed = true;
+  await act(async () => { allowed = window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
+  return allowed;
+}
+
 /** Move the item in a synced canvas that opened without reaching the cloud, then leave. */
-async function editWithoutCloud({ signedIn = true, contentHash = hashCanvasPersistState(loadUnifiedCanvas(slug)), savedAt = 100 } = {}) {
-  saveCanvasSyncMetadata(slug, { revision: 2, source: "remote", savedAt, contentHash });
+async function editWithoutCloud({ signedIn = true, contentHash = hashCanvasPersistState(loadUnifiedCanvas(slug)) } = {}) {
+  saveCanvasSyncMetadata(slug, { revision: 2, source: "remote", savedAt: 100, contentHash, cloudId: "project" });
   server.signedIn = signedIn;
   await publish(undefined);
   await move(12);
@@ -353,8 +360,8 @@ const cases: Record<string, () => Promise<void>> = {
     saved(12);
   },
   async "a slow device clock does not discard an edit made without the cloud"() {
+    await editWithoutCloud();
     const ahead = now + 60_000;
-    await editWithoutCloud({ savedAt: ahead });
     await publish({ ...remote(), lastSavedAt: ahead, updatedAt: ahead });
     await advance(debounce);
     saved(12);
@@ -365,6 +372,64 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     equal(current.state.items[0].x, 60, "Cloud copy kept");
     saved();
+  },
+  async "an offline draft never replaces another project with the same name"() {
+    await editWithoutCloud();
+    server.projectId = "recreated";
+    await publish(remote(60));
+    await advance(debounce);
+    equal(current.state.items[0].x, 60, "The other project's canvas");
+    saved();
+  },
+  async "closing the tab straight after an offline edit marks it for upload"() {
+    saveCanvasSyncMetadata(slug, {
+      revision: 2, source: "remote", savedAt: 100, contentHash: hashCanvasPersistState(loadUnifiedCanvas(slug)), cloudId: "project",
+    });
+    await publish(undefined);
+    await move(12);
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    equal(loadCanvasSyncMetadata(slug)?.source, "local", "Marked on pagehide");
+  },
+  async "an early edit does not stop the cache following a recreated cloud canvas"() {
+    saveCanvasSyncMetadata(slug, {
+      revision: 5, source: "remote", savedAt: 100, contentHash: hashCanvasPersistState(loadUnifiedCanvas(slug)), cloudId: "project",
+    });
+    await publish(undefined);
+    await move(12);
+    await advance(550);
+    await publish(remote(0, 1));
+    await advance(debounce);
+    saved(12);
+  },
+  async "a draft survives another tab clearing the cache"() {
+    await publish(remote());
+    clearLocalCanvasCache(slug);
+    server.failure = "offline";
+    await move(12);
+    await advance(550);
+    equal(loadCanvasSyncMetadata(slug)?.revision, 2, "Draft keeps the revision it started from");
+    await act(async () => root.render(null));
+    server.failure = "";
+    server.writes = [];
+    await publish(remote());
+    await advance(debounce);
+    saved(12);
+  },
+  async "an undone edit leaves the cache ready for the next offline visit"() {
+    await publish(remote());
+    await move(10);
+    await advance(550);
+    await dispatch({ type: "UNDO" });
+    await advance(debounce);
+    equal(server.writes.length, 0, "Nothing to send");
+    await act(async () => root.render(null));
+    await publish(undefined);
+    await move(12);
+    await advance(debounce);
+    await act(async () => root.render(null));
+    await publish(remote());
+    await advance(debounce);
+    saved(12);
   },
   async "delete the last item"() {
     await publish(remote());
@@ -512,11 +577,6 @@ const cases: Record<string, () => Promise<void>> = {
       if (key === `studio-os:canvas-v3:${slug}`) throw new DOMException("Full", "QuotaExceededError");
       setItem.call(this, key, value);
     };
-    const closeTab = async () => {
-      let allowed = true;
-      await act(async () => { allowed = window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
-      return allowed;
-    };
     try {
       await advance(debounce);
       equal(!!findButton("Retry"), false, "Opening a canvas does not warn");
@@ -541,6 +601,26 @@ const cases: Record<string, () => Promise<void>> = {
     equal(loadUnifiedCanvas(slug).items[0].x, 22, "Latest edit stored");
     equal(await closeTab(), true, "Free to leave once stored");
     equal(server.writes.length, 0, "Nothing sent to the cloud");
+  },
+  async "work already in the cloud can be left after the session ends"() {
+    await publish(remote());
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === `studio-os:canvas-v3:${slug}`) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+    try {
+      await move(12);
+      await advance(debounce);
+      equal(server.doc?.revision, 3, "Saved to the cloud");
+      server.signedIn = false;
+      await publish(server.doc);
+      equal(await closeTab(), true, "Nothing to lose");
+      await advance(debounce);
+      equal(!!findButton("Retry"), false, "No false warning");
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
   },
   async "the welcome dialog reports a full browser and still closes"() {
     function Welcome() {
@@ -700,6 +780,7 @@ export async function run() {
     server.writes = [];
     server.failure = "";
     server.signedIn = true;
+    server.projectId = "project";
     server.hold = null;
     saveUnifiedCanvas(slug, canvas(), { touchSyncMeta: false });
     const host = document.body.appendChild(document.createElement("div"));

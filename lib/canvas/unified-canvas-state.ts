@@ -44,6 +44,7 @@ import {
   saveCanvasSyncMetadata,
   stripCanvasForPersistence,
   touchLocalCanvasSyncMetadata,
+  type CanvasDraftBase,
   type CanvasSyncMetadata,
 } from "./canvas-persistence";
 import { hashCanvasPersistState } from "./canvas-content-hash";
@@ -1177,7 +1178,7 @@ function syncLegacyProjectReferencesIfChanged(
 export function saveUnifiedCanvas(
   projectId: string,
   state: UnifiedCanvasState,
-  options?: { touchSyncMeta?: boolean },
+  options?: { touchSyncMeta?: boolean; draftBase?: CanvasDraftBase },
 ): boolean {
   if (typeof window === "undefined") return false;
 
@@ -1220,7 +1221,7 @@ export function saveUnifiedCanvas(
   }
 
   if (options?.touchSyncMeta !== false) {
-    touchLocalCanvasSyncMetadata(projectId, hashCanvasPersistState(savedPayload));
+    touchLocalCanvasSyncMetadata(projectId, hashCanvasPersistState(savedPayload), options?.draftBase);
   }
   return true;
 }

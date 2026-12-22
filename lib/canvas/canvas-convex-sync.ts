@@ -116,15 +116,17 @@ export type SignedInCanvasDecision =
  * Conflict rule when the user is signed in and the project has a Convex id.
  *
  * 1. No usable remote document → seed Convex from the local cache (first write).
- * 2. No local sync meta → adopt remote. Cache cannot prove it is the same revision.
+ * 2. No local sync meta, or meta from another Convex project that had the same slug →
+ *    adopt remote. Cache cannot prove it is the same revision.
  * 3. `remote.revision !== local.revision` → adopt remote. localStorage NEVER
  *    wins over a newer remote revision, and a higher local revision is treated
  *    as stale cache metadata, not authority.
  * 4. Stored body hash mismatch (`localMeta.contentHash !== localStateHash`) →
  *    adopt remote. Sync metadata does not match the cached canvas body.
- * 5. Same revision, `localMeta.source === "local"`, and local `savedAt` is newer →
- *    unsynced draft of the revision we last pulled; keep local and push with
- *    `expectedRevision = that revision`.
+ * 5. Same revision, `localMeta.source === "local"`, and either the cache proves it is a
+ *    draft of this project or local `savedAt` is newer → unsynced draft of the revision we
+ *    last pulled; keep local and push with `expectedRevision = that revision`. Proof beats
+ *    the timestamps because this device's clock can be behind the server's.
  * 6. Same revision and either `source === "remote"` (already synced with Convex,
  *    even if the client clock is ahead of the server clock) or local is not newer →
  *    already in sync; keep local, do not push.
@@ -136,15 +138,21 @@ export function decideSignedInCanvasSource({
   localMeta,
   remoteDoc,
   localStateHash,
+  cloudId,
 }: {
   localMeta: CanvasSyncMetadata | null;
   remoteDoc: RemoteCanvasDocument | null | undefined;
   localStateHash?: string | null;
+  /** Convex project `remoteDoc` was read from. */
+  cloudId?: string | null;
 }): SignedInCanvasDecision {
   if (!remoteDoc || !isValidRemoteCanvasState(remoteDoc.state)) {
     return "seed-local";
   }
   if (localMeta == null) {
+    return "adopt-remote";
+  }
+  if (cloudId && localMeta.cloudId && localMeta.cloudId !== cloudId) {
     return "adopt-remote";
   }
   if (remoteDoc.revision !== localMeta.revision) {
@@ -158,7 +166,8 @@ export function decideSignedInCanvasSource({
     return "adopt-remote";
   }
   const remoteTimestamp = remoteDoc.lastSavedAt || remoteDoc.updatedAt;
-  if (localMeta.source === "local" && localMeta.savedAt > remoteTimestamp) {
+  const provenDraft = Boolean(cloudId && localMeta.cloudId && localMeta.contentHash && localStateHash);
+  if (localMeta.source === "local" && (provenDraft || localMeta.savedAt > remoteTimestamp)) {
     return "keep-local-push-unsynced";
   }
   return "keep-local-in-sync";
@@ -169,12 +178,14 @@ export function reconcileCanvasSources({
   localMeta,
   remoteDoc,
   cachedLocalHash,
+  cloudId,
 }: {
   localState: UnifiedCanvasState;
   localMeta: CanvasSyncMetadata | null;
   remoteDoc: RemoteCanvasDocument | null | undefined;
   /** Persist hash of the baseline localStorage body described by `localMeta`. */
   cachedLocalHash?: string | null;
+  cloudId?: string | null;
 }): ReconcileResult {
   const now = Date.now();
   const localStateHash =
@@ -183,7 +194,7 @@ export function reconcileCanvasSources({
       : localMeta?.contentHash
         ? hashCanvasPersistState(localState)
         : undefined;
-  const decision = decideSignedInCanvasSource({ localMeta, remoteDoc, localStateHash });
+  const decision = decideSignedInCanvasSource({ localMeta, remoteDoc, localStateHash, cloudId });
 
   if (decision === "seed-local") {
     return {

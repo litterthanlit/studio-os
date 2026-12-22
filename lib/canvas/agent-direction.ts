@@ -460,7 +460,7 @@ export function resolveBrainstormOptionRef(
 export function getRequestedVariation(direction: AgentDirection): ResolvedBrainstormOption | null {
   if (direction.pickedOptionId || (direction.status !== "pending" && direction.status !== "in_progress")) return null;
   const messages = direction.messages ?? [];
-  const asked = messages.findLastIndex((message) => message.basedOn && !message.options);
+  const asked = messages.map((message) => Boolean(message.basedOn && !message.options)).lastIndexOf(true);
   const basedOn = messages[asked]?.basedOn;
   // A round the agent sent before it saw the request does not answer it.
   const answered = messages.slice(asked + 1).some(

@@ -1,0 +1,329 @@
+/** Drives the mounted approval window: what is frozen, what is uploaded, and what stays on this device. */
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { Window } from "happy-dom";
+import React, { act } from "react";
+import { ConvexProvider, type ConvexReactClient } from "convex/react";
+import { getFunctionName, type FunctionReference } from "convex/server";
+import sharp from "sharp";
+import type { Id } from "../convex/_generated/dataModel";
+import { CanvasApproval, ApprovalPanel, type ApprovalView } from "../app/canvas-v1/components/ApprovalPanel";
+import { CanvasContext, computeMemoizedPersistInputs } from "../lib/canvas/canvas-context";
+import { createEmptyCanvas, type AgentDirection } from "../lib/canvas/unified-canvas-state";
+
+type Args = Record<string, unknown>;
+const picture = async (background: string) => {
+  const bytes = await sharp({ create: { width: 1200, height: 900, channels: 3, background } }).png().toBuffer();
+  return { bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+};
+
+async function main() {
+  const window = new Window({ url: "http://localhost/canvas" });
+  Object.assign(globalThis, {
+    window, document: window.document, requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    createImageBitmap: async () => ({ close() {} }), IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const { createRoot } = await import("react-dom/client");
+  const mount = document.createElement("div");
+  document.body.append(mount);
+  let crash: unknown;
+  const root = createRoot(mount, { onUncaughtError: (e) => { crash = e; } });
+  const [approved, changed, built, rebuilt] = await Promise.all(["#fff", "#eee", "#123", "#456"].map(picture));
+
+  const option = (id: string, width: number) => ({ id, label: id, title: `Idea ${id}`, summary: "", artifactItemId: `item-${id}`, width });
+  const items = [option("A", 1200), option("B", 800)].map(({ artifactItemId, width }) => ({
+    id: artifactItemId, kind: "artboard", name: artifactItemId, breakpoint: "desktop", x: 0, y: 0, width, height: 900, zIndex: 1, locked: false,
+    pageTree: { id: `${artifactItemId}-root`, type: "frame", name: "Page", style: {}, children: [] },
+  }));
+  const thread = (pickedOptionId: string) => ({
+    id: "thread", prompt: "Invoices", kind: "brainstorm", status: "picked", pickedOptionId, pickedOptionMessageId: "round", createdAt: "", updatedAt: "",
+    messages: [{ id: "round", role: "agent", text: "", createdAt: "", options: [option("A", 1200), option("B", 800)] }],
+  }) as unknown as AgentDirection;
+
+  let state = { ...createEmptyCanvas(), items, agentDirections: [thread("A")] } as unknown as ReturnType<typeof createEmptyCanvas>;
+  let doc = { revision: 3, state: computeMemoizedPersistInputs(state) as unknown };
+  let approvals: Args[] = [];
+  let drawing = approved!;
+  let drawFails = false;
+  let connections = [{ id: "one", label: "PAT · Walk · sos_1" }];
+  let sharedWith: string | undefined;
+  let destination: string | undefined = "Billing";
+  const calls: Array<[name: string, args: Args]> = [];
+  const replies = new Map<string, () => Promise<unknown>>();
+  const listeners = new Set<() => void>();
+  const notify = () => act(async () => { for (const listener of listeners) listener(); });
+  const take = (name: string) => {
+    const found = calls.filter(([called]) => called === name).map(([, args]) => args);
+    for (let i = calls.length - 1; i >= 0; i--) if (calls[i]![0] === name) calls.splice(i, 1);
+    return found;
+  };
+  const client = {
+    action: (fn: FunctionReference<"action">, args: Args) => perform(getFunctionName(fn), args),
+    mutation: (fn: FunctionReference<"mutation">, args: Args) => perform(getFunctionName(fn), args),
+    watchQuery(query: FunctionReference<"query">) {
+      return {
+        onUpdate(listener: () => void) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        localQueryResult: () => ({
+          "embedSessions:currentScope": null, "approvals:reviewHistory": [], "captures:destination": destination, "projects:getBySlug": { _id: "p" },
+          "projects:loadCanvas": doc, "approvals:history": approvals,
+          "approvals:targetConnections": { sharedWith, connections },
+        } as Record<string, unknown>)[getFunctionName(query)],
+      };
+    },
+  } as unknown as ConvexReactClient;
+  async function perform(name: string, args: Args) {
+    if (name === "captures:read") return new Uint8Array(args.captureId === "target" ? approved!.bytes : built!.bytes).buffer;
+    calls.push([name, args]);
+    return replies.get(name)?.();
+  }
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    calls.push(["draw", JSON.parse(init.body)]);
+    return drawFails ? { ok: false } : { ok: true, json: async () => ({ png: `data:image/png;base64,${drawing.bytes.toString("base64")}` }) };
+  }) as unknown as typeof fetch;
+
+  const sent: Args[] = [];
+  const render = (node: React.ReactNode) => act(async () => root.render(
+    <ConvexProvider client={client}>
+      <CanvasContext.Provider value={{ state, dispatch: (action: Args) => sent.push(action) } as unknown as React.ContextType<typeof CanvasContext>}>
+        {node}
+      </CanvasContext.Provider>
+    </ConvexProvider>,
+  ));
+  const panel = () => {
+    const direction = state.agentDirections![0]!;
+    const picked = direction.messages![0]!.options!.find((o) => o.id === direction.pickedOptionId)!;
+    return render(<ApprovalPanel projectId={"p" as Id<"projects">} direction={direction} selection={{ messageId: "round", option: picked }} />);
+  };
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  const button = (label: string) => {
+    const found = Array.from(mount.querySelectorAll("button")).find((b) => b.textContent === label);
+    assert.ok(found, `button ${label}`);
+    return found;
+  };
+  const has = (label: string) => Array.from(mount.querySelectorAll("button")).some((b) => b.textContent === label);
+  const press = async (label: string) => { await act(async () => button(label).click()); await settle(); };
+  const loadImages = async (selector = "img") => act(async () => {
+    for (const image of mount.querySelectorAll(selector)) image.dispatchEvent(new window.Event("load") as unknown as Event);
+  });
+  const type = async (selector: string, value: string) => act(async () => {
+    const input = mount.querySelector(selector) as HTMLTextAreaElement;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
+    input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  const choose = async (label: string, shot: { bytes: Buffer; sha256: string }, meta: Args = {}, names = ["screen.png", "screen.json"]) => {
+    const input = Array.from(mount.querySelectorAll("label")).find((l) => l.textContent!.startsWith(label))!.querySelector("input")!;
+    const files = [
+      new File([new Uint8Array(shot.bytes)], "screen.png"),
+      new File([JSON.stringify({ ...metadata, sha256: shot.sha256, ...meta })], "screen.json"),
+    ].filter((file) => names.includes(file.name));
+    Object.defineProperty(input, "files", { configurable: true, value: files });
+    await act(async () => { input.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event); });
+    await settle();
+  };
+  const metadata = {
+    version: 1, scope: "viewport", stateKey: "11111111-1111-4111-8111-111111111111", width: 1200, height: 900, dpr: 1,
+    scrollX: 0, scrollY: 0, pixelWidth: 1200, pixelHeight: 900, sha256: approved!.sha256,
+  };
+  const approval = (fields: Args = {}) => ({
+    approvalId: "approval", approvalHash: "hash", current: true, directionId: "thread", optionId: "A", pickedOptionMessageId: "round",
+    targetCaptureId: "target", expectedRevision: 3, approvedAt: 1, metadata, ...fields,
+  });
+  const reopen = async (fields: Args = {}) => {
+    await render(null);
+    approvals = [approval(fields)];
+    await panel();
+    await press("Open");
+  };
+  const text = () => mount.textContent!;
+
+  try {
+    // Approve exactly what was seen, at the revision it was drawn from.
+    await panel();
+    await press("Approve A");
+    assert.deepEqual(take("draw"), [{ projectId: "p", itemId: "item-A", expectedRevision: 3, width: 1200, height: 900 }]);
+    assert.ok(button("Approve").disabled, "the picture has not been seen");
+    await loadImages();
+    assert.ok(!button("Approve").disabled);
+    await type("textarea", "Keep the red");
+
+    doc = { ...doc, revision: 4 };
+    drawFails = true;
+    await notify();
+    await settle();
+    assert.ok(button("Approve").disabled, "the picture is from an older revision");
+    assert.match(text(), /couldn’t draw this design/);
+    drawFails = false;
+    await press("Try again");
+    assert.ok(!button("Approve").disabled, "the same pixels need no second look");
+
+    drawing = changed!;
+    doc = { ...doc, revision: 5 };
+    await notify();
+    await settle();
+    assert.ok(button("Approve").disabled);
+    assert.match(text(), /This design just changed/);
+    await press("Show the latest");
+    assert.ok(button("Approve").disabled, "the new picture has not been seen");
+    await loadImages();
+    assert.ok(!button("Approve").disabled);
+
+    for (const label of ["Before (optional)", "Use a picture of the running page instead"]) {
+      await choose(label, built!, {}, ["screen.png"]);
+      assert.match(text(), /matching JSON together/);
+      assert.ok(!button("Approve").disabled, `a wrong file under "${label}" keeps the drawn picture`);
+    }
+
+    state = { ...state, items: [...state.items].reverse() };
+    await panel();
+    assert.ok(button("Approve").disabled, "an unsaved canvas cannot be approved");
+    assert.match(text(), /Saving your latest changes/);
+    doc = { revision: 6, state: computeMemoizedPersistInputs(state) };
+    await notify();
+    await settle();
+
+    let saved = 0;
+    replies.set("captures:save", async () => `capture-${++saved}`);
+    replies.set("approvals:approve", async () => { throw new Error("offline"); });
+    await press("Approve");
+    assert.deepEqual(take("captures:remove"), [{ projectId: "p", captureId: "capture-1" }], "a failed approval leaves no picture behind");
+    assert.match(text(), /Approval failed/);
+    assert.equal((mount.querySelector("textarea") as HTMLTextAreaElement).value, "Keep the red");
+    replies.set("approvals:approve", async () => { approvals = [approval()]; return "approval"; });
+    take("approvals:approve");
+    take("captures:save");
+    await press("Approve");
+    const [upload] = take("captures:save");
+    assert.equal((upload!.metadata as Args).sha256, changed!.sha256, "the picture that was seen is the one frozen");
+    const [{ expectedRevision, targetCaptureId, annotations, optionId, itemId }] = take("approvals:approve") as [Args];
+    assert.deepEqual({ expectedRevision, targetCaptureId, annotations, optionId, itemId }, {
+      expectedRevision: 6, targetCaptureId: "capture-2", annotations: "Keep the red", optionId: "A", itemId: "item-A",
+    });
+    await notify();
+
+    // Sharing is a separate, deliberate choice.
+    await reopen();
+    connections = [...connections, { id: "two", label: "OAuth · Claude · 2" }];
+    await reopen();
+    assert.match(text(), /Every tool using that connection can read it/);
+    assert.ok(button("Share picture").disabled, "nobody is chosen for the owner");
+    assert.equal(take("approvals:shareTarget").length, 0);
+
+    sharedWith = "one";
+
+    // A picture of the built page stays here until the owner answers.
+    await reopen({ acknowledgedAt: 1 });
+    calls.length = 0;
+    await press("Show the result");
+    await choose("Built result", built!);
+    assert.match(text(), /Does this look right\?/);
+    assert.ok(button("Looks right").disabled);
+    await loadImages("[data-picture]");
+    assert.ok(!button("Looks right").disabled);
+    assert.equal(calls.length, 0, "looking uploads nothing");
+    destination = undefined;
+    await notify();
+    assert.ok(button("Looks right").disabled, "the owner has to know where it is saved");
+    destination = "Billing";
+    await notify();
+
+    // The upload lands and its reply is lost. Studio shows the saved answer and no error.
+    replies.set("captures:save", async () => {
+      approvals = [approval({ acknowledgedAt: 1, pendingImplementationCaptureId: "result", uncheckedAcceptance: { acceptedAt: 1, reason: "Softer" } })];
+      throw new Error("Connection lost");
+    });
+    await type("details textarea", "Softer");
+    await press("Looks right");
+    await notify();
+    await settle();
+    const [answered, ...extra] = take("captures:save");
+    assert.equal(extra.length, 0);
+    assert.deepEqual(answered!.answer, { reason: "Softer" });
+    assert.equal((answered!.metadata as Args).sha256, built!.sha256);
+    assert.equal(take("approvals:acceptDifferences").length, 0, "the picture carries its own answer");
+    assert.match(text(), /You said it looks right/);
+    assert.doesNotMatch(text(), /Could not save/);
+
+    // Undo deletes the upload and asks again about the same picture, with the same words.
+    replies.set("captures:remove", async () => { approvals = [approval({ acknowledgedAt: 1 })]; });
+    await press("Undo");
+    await notify();
+    assert.deepEqual(take("captures:remove"), [{ projectId: "p", captureId: "result" }]);
+    assert.match(text(), /Does this look right\?/);
+    assert.equal((mount.querySelector("details textarea") as HTMLTextAreaElement).value, "Softer");
+
+    // Words about one picture never travel with another.
+    await press("Choose another picture");
+    await choose("Built result", rebuilt!);
+    assert.equal((mount.querySelector("details textarea") as HTMLTextAreaElement).value, "");
+    await press("Choose another picture");
+    await choose("Built result", rebuilt!, { scrollY: 40 });
+    await loadImages("[data-picture]");
+    assert.ok(button("Looks right").disabled, "another scroll position");
+    assert.ok(button("Fix it").disabled);
+    await press("Choose another picture");
+    await choose("Built result", approved!);
+    await loadImages("[data-picture]");
+    assert.ok(button("Looks right").disabled, "the approved file is not evidence by itself");
+
+    // A second fix request must not bring back the first, rejected result.
+    await reopen({ acknowledgedAt: 1, implementationCaptureId: "first" });
+    for (const [shot, linked] of [[null, "first"], [rebuilt!, "first"]] as const) {
+      if (shot) {
+        await press("Show the result");
+        await choose("Built result", shot);
+      }
+      await press("Fix it");
+      await press("Send");
+      const [{ message, directionId }] = sent.splice(0) as [{ message: { id: string }; directionId: string }];
+      assert.equal(directionId, "thread");
+      assert.ok(message.id.startsWith(`fix-approval-${linked}-`));
+      assert.match(text(), /You asked for a fix/);
+      assert.ok(!has("Looks right"));
+    }
+    assert.equal(calls.length, 0, "a rejected picture is never uploaded");
+
+    // A pick that changes elsewhere starts over instead of carrying notes across.
+    await render(null);
+    approvals = [];
+    await panel();
+    await press("Approve A");
+    await type("textarea", "Only about A");
+    state = { ...state, agentDirections: [thread("B")] };
+    doc = { revision: 7, state: computeMemoizedPersistInputs(state) };
+    take("draw");
+    await panel();
+    await settle();
+    assert.equal((mount.querySelector("textarea") as HTMLTextAreaElement).value, "");
+    assert.deepEqual(take("draw").map(({ itemId, width }) => [itemId, width]), [["item-B", 800]]);
+
+    // An approval that finishes after its window closed must not open in another one.
+    const opened: Array<ApprovalView | null> = [];
+    let finish = () => {};
+    const host = (directionId: string) => (
+      <CanvasApproval projectId="slug" open={{ directionId, view: "approve" }} onView={(next) => opened.push(next)} />
+    );
+    state = { ...state, agentDirections: [thread("B"), { ...thread("A"), id: "other" }] };
+    doc = { revision: 8, state: computeMemoizedPersistInputs(state) };
+    await render(host("thread"));
+    await settle();
+    replies.set("captures:save", async () => "late");
+    replies.set("approvals:approve", () => new Promise((resolve) => { finish = () => resolve("late-approval"); }));
+    await loadImages();
+    await press("Approve");
+    assert.equal(take("approvals:approve").length, 1);
+    await render(host("other"));
+    await act(async () => finish());
+    await settle();
+    assert.deepEqual(opened, []);
+    if (crash) throw crash;
+    console.log("proof:approval-window passed");
+  } finally {
+    await act(async () => root.unmount());
+    await window.happyDOM.close();
+  }
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1; });

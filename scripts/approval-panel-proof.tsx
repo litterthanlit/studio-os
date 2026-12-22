@@ -124,7 +124,7 @@ async function main() {
     const linked = { implementationCaptureId: "result" };
     for (const [why, fields, text] of [
       ["before there is a result", {}, /Your agent is building this/],
-      ["for an exact match", { ...linked, latestReview: { ...differs, verdict: "pass" }, verifiedAt: 1 }, /Visually verified/],
+      ["for an exact match", { ...linked, latestReview: { ...differs, verdict: "pass" }, verifiedAt: 1 }, /matches your pick exactly/],
       ["twice", { ...linked, latestReview: { ...differs, acceptance } }, /You said it looks right on .* · Softer shadow/],
       ["again before the check", { ...linked, uncheckedAcceptance: acceptance }, /Your agent still has to run the check/],
       ["on a superseded version", { ...linked, latestReview: differs, current: false }, /You approved a newer version/],
@@ -133,9 +133,8 @@ async function main() {
       assert.ok(!offered(), `no answer ${why}`);
       assert.match(mount.textContent!, text);
       if (why === "twice") {
-        assert.match(mount.textContent!, /Accepted with differences/);
         assert.match(mount.textContent!, /Check · inconclusive/);
-        assert.doesNotMatch(mount.textContent!, /Visually verified|matches your pick exactly/);
+        assert.doesNotMatch(mount.textContent!, /matches your pick exactly/);
       }
     }
     for (const fields of [

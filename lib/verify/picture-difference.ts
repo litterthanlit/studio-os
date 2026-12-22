@@ -92,10 +92,11 @@ export function describeDifference(target: Pixels, built: Pixels): Difference | 
     };
   }
   if (spread) {
+    const share = visible / (width * height);
     return {
-      sentence: visible / (width * height) >= 0.3
-        ? "Much of the screen looks different."
-        : "There are small differences across the screen.",
+      sentence: share >= 0.3 ? "Much of the screen looks different."
+        : share >= 0.03 ? "Many areas look different."
+          : "There are small differences across the screen.",
       areas: [],
     };
   }

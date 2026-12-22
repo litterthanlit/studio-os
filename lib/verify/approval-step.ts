@@ -14,7 +14,7 @@ type ApprovalState = {
   verifiedAt?: number;
 };
 
-/** Names the linked result a request is about. A picture that was never linked has no ID to name. */
+/** Names the result that was linked when the owner asked, so that result is not a question again. */
 const fixPrefix = (approvalId: string, linkedCaptureId = "") => `fix-${approvalId}-${linkedCaptureId}`;
 
 /** The owner's latest request to fix a result of this approval. */
@@ -58,13 +58,13 @@ export function fixMessage(args: {
 
 /** The message the owner pastes to their agent. The agent reads exact IDs and hashes from Studio itself. */
 export function agentMessage(
-  kind: "build" | "fix" | "finish",
+  kind: "build" | "fix" | "link" | "check",
   { projectId, approvalId, fix = "" }: { projectId: string; approvalId: string; fix?: string },
 ): string {
   const source = `Studio OS project ${projectId}, approval ${approvalId}.`;
-  if (kind === "finish") {
-    return `I checked the built result in Studio OS and it looks right. ${source}\n` +
-      "Refresh get_directions, link your code revision to the pending capture with update_direction, then run review_implementation.";
+  if (kind === "link" || kind === "check") {
+    return `I checked the built result in Studio OS and it looks right. ${source}\nRefresh get_directions, ` +
+      `${kind === "link" ? "link your code revision to the pending capture with update_direction, then " : ""}run review_implementation.`;
   }
   const goal = "Refresh get_directions for the approval and my notes, and use get_screen_design for the approved picture.";
   const finish = "Tell me when it is running so I can look at it.";

@@ -27,7 +27,7 @@ assert.equal(approvalStep({ ...linked, approvalId: "a2" }, fix), "look", "a requ
 assert.equal(approvalStep({ ...linked, pendingImplementationCaptureId: "c3" }, fix), "look");
 const unlinked = [1, 2].map(() => fixMessage({ approvalId: "a1", name: "B", request: "" }));
 assert.notEqual(unlinked[0]!.id, unlinked[1]!.id, "two requests are two messages");
-assert.equal(approvalStep(linked, unlinked[0]), "look", "a request about an earlier picture does not answer for this one");
+assert.equal(approvalStep(linked, unlinked[0]), "look", "a request made before this result was linked does not answer for it");
 const again = fixMessage({ approvalId: "a1", linkedCaptureId: "c1", name: "B", request: "And smaller" });
 assert.notEqual(again.id, fix.id, "a second request about the same result is a second message");
 assert.equal(approvalStep(linked, again), "building");
@@ -38,10 +38,11 @@ const ids = { approvalId: "k".repeat(32), linkedCaptureId: "j".repeat(32) };
 const long = fixMessage({ ...ids, name: "n".repeat(130), request: "r".repeat(2000) });
 assert.deepEqual(sanitizeDirectionMessage(long), long, "saving keeps the request and the ID it is found by");
 
-for (const kind of ["build", "fix", "finish"] as const) {
+for (const kind of ["build", "fix", "link", "check"] as const) {
   const text = agentMessage(kind, { projectId: "p1", approvalId: "a1", fix: fix.text });
   assert.match(text, /project p1, approval a1/);
   assert.equal(text.includes("Darker button"), kind === "fix");
+  assert.equal(text.includes("pending capture"), kind === "link", "a linked result cannot be linked again");
 }
 
 const [width, height] = [640, 480];
@@ -71,6 +72,8 @@ assert.equal(describe([40, 20, 9, 14, 0], [60, 20, 9, 14, 0], [80, 20, 9, 14, 0]
 assert.equal(describe([40, 400, 120, 40, 100], [500, 40, 60, 60, 205]).sentence, one.sentence, "a clear change is not hidden by a faint one");
 const letters = Array.from({ length: 8 }, (_, i) => [60 + (i % 4) * 150, i < 4 ? 40 : 300, 12, 12, 0] as [number, number, number, number, number]);
 assert.deepEqual(describe(...letters), { sentence: "There are small differences across the screen.", areas: [] });
+const blocks = Array.from({ length: 8 }, (_, i) => [20 + (i % 4) * 160, i < 4 ? 20 : 280, 90, 90, 0] as [number, number, number, number, number]);
+assert.equal(describe(...blocks).sentence, "Many areas look different.", "a fifth of the screen is not a small difference");
 assert.deepEqual(describe([0, 0, width, 400, 0]), { sentence: "Much of the screen looks different.", areas: [] });
 assert.equal(describeDifference(screen(), { ...screen(), width: 480, height: 640 }), null);
 const start = performance.now();

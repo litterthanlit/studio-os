@@ -29,17 +29,30 @@ function OpenApproval({ projectId, approvals, direction, view, onView }: {
   projectId: Id<"projects">; approvals: Approval[]; direction?: AgentDirection | null;
   view: ApprovalView; onView: (view: ApprovalView | null) => void;
 }) {
-  const close = () => onView(null);
+  // A save can finish after the window closes. By then another one may be open.
+  const open = React.useRef(true);
+  React.useEffect(() => {
+    open.current = true;
+    return () => { open.current = false; };
+  }, []);
+  const show = (next: ApprovalView | null) => { if (open.current) onView(next); };
+  const close = () => show(null);
   const selection: Selection | null = direction?.status === "picked" ? resolvePickedBrainstormOption(direction) : null;
   const current = approvals.find((a) => a.current && a.directionId === direction?.id);
   if (view === "approve") {
-    if (!direction || !selection) return null;
-    const { label, title } = selection.option;
+    if (!direction || !selection) {
+      return (
+        <ApprovalWindow title="Approve" onClose={close}>
+          {() => <p>This idea is no longer picked. Close this window and pick an idea again.</p>}
+        </ApprovalWindow>
+      );
+    }
+    const { label, title, id, artifactItemId } = selection.option;
     return (
       <ApprovalWindow title={`${label} · ${title}`} onClose={close}>
         {(actualSize) => (
-          <ApproveView projectId={projectId} direction={direction} selection={selection} previous={current}
-            actualSize={actualSize} onApproved={onView} />
+          <ApproveView key={JSON.stringify([selection.messageId, id, artifactItemId])} projectId={projectId} direction={direction}
+            selection={selection} previous={current} actualSize={actualSize} onApproved={show} />
         )}
       </ApprovalWindow>
     );
@@ -52,7 +65,7 @@ function OpenApproval({ projectId, approvals, direction, view, onView }: {
       {(actualSize) => (
         <ResultView key={approval.approvalId} projectId={projectId} approval={approval} direction={direction} name={name}
           actualSize={actualSize} onRemoved={close}
-          onApproveAgain={approval.current && selection ? () => onView("approve") : undefined} />
+          onApproveAgain={approval.current && selection ? () => show("approve") : undefined} />
       )}
     </ApprovalWindow>
   );
@@ -65,7 +78,7 @@ function ApprovalFor({ projectId, directionId, ...props }: {
   const { state } = useCanvas();
   if (!approvals || approvals === "denied") return null;
   const direction = state.agentDirections?.find((d) => d.id === directionId);
-  return <OpenApproval projectId={projectId} approvals={approvals} direction={direction} {...props} />;
+  return <OpenApproval key={directionId} projectId={projectId} approvals={approvals} direction={direction} {...props} />;
 }
 
 /** The window opened from the canvas. It outlives the selection and the hint that opened it. */

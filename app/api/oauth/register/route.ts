@@ -7,20 +7,13 @@ import { api } from "@/convex/_generated/api";
 import { getConvexClient } from "@/lib/convex/server";
 import { clientIp, oauthError, oauthJson, oauthOptions, oauthRateLimit, readCappedBody } from "@/lib/oauth/http";
 import { ANTIGRAVITY_OAUTH_REDIRECT_URI } from "@/lib/oauth/known-clients";
-import { MAX_REDIRECT_URIS, isAllowedRedirectUri } from "@/lib/oauth/redirect-uri";
+import { CURSOR_APP_REDIRECT_URI, MAX_REDIRECT_URIS, isAllowedRedirectUri } from "@/lib/oauth/redirect-uri";
 import { OAUTH_SCOPE } from "@/lib/oauth/tokens";
 
 export const runtime = "nodejs";
 
 const SUPPORTED_GRANT_TYPES = new Set(["authorization_code", "refresh_token"]);
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const ANTHROPIC_HOSTS = new Set(["claude.ai", "anthropic.com"]);
-// Exact ChatGPT connector and app review callbacks. DCR identifies public clients,
-// so accepting a callback never verifies the registering app or bypasses consent.
-const CHATGPT_CALLBACKS = new Set([
-  "https://chatgpt.com/connector_platform_oauth_redirect",
-  "https://platform.openai.com/apps-manage/oauth",
-]);
 const MAX_CLIENT_NAME_LENGTH = 80;
 
 function normalizeClientName(raw: string | undefined): {
@@ -50,20 +43,55 @@ function isLoopbackUri(uri: string): boolean {
   }
 }
 
-function isAnthropicHttpsUri(uri: string): boolean {
-  try {
-    const parsed = new URL(uri);
-    return parsed.protocol === "https:" && ANTHROPIC_HOSTS.has(parsed.hostname.toLowerCase());
-  } catch {
-    return false;
-  }
-}
-
 // Only called after isAllowedRedirectUri has rejected fragments and credentials.
 // Treat operator entries as complete URIs, never host suffixes or regexes.
 function isConfiguredCallback(uri: string, callbacks: string | undefined): boolean {
   return uri.startsWith("https://") && !uri.includes("*") && !!callbacks?.split(/\s+/).includes(uri);
 }
+
+// The callbacks each host sends. Whole addresses only, so a lookalike host or path never matches.
+// DCR identifies public clients: accepting a callback verifies no app and never skips consent.
+const CLAUDE_CALLBACKS = new Set([
+  "https://claude.ai/api/mcp/auth_callback",
+  "https://claude.com/api/mcp/auth_callback",
+]);
+const CHATGPT_CALLBACKS = new Set([
+  "https://chatgpt.com/connector_platform_oauth_redirect",
+  "https://platform.openai.com/apps-manage/oauth",
+]);
+const CHATGPT_CONNECTOR_CALLBACK = /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,128}$/;
+const CURSOR_CALLBACKS = new Set([CURSOR_APP_REDIRECT_URI, "https://www.cursor.com/agents/mcp/oauth/callback"]);
+
+/** A name that claims a brand may return only to this computer or to that brand's own callbacks. */
+const BRANDS: Array<{ claims: (name: string) => boolean; accepts: (uri: string) => boolean }> = [
+  {
+    claims: (name) => /\bantigravity\b/i.test(name),
+    accepts: (uri) => uri === ANTIGRAVITY_OAUTH_REDIRECT_URI,
+  },
+  {
+    claims: (name) => /\bclaude(\s+code)?\b/i.test(name),
+    accepts: (uri) => CLAUDE_CALLBACKS.has(uri),
+  },
+  {
+    claims: (name) => /\bcursor\b/i.test(name),
+    accepts: (uri) => CURSOR_CALLBACKS.has(uri) || isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_CURSOR_REDIRECT_URIS),
+  },
+  {
+    claims: (name) => /\bgemini\s+cli\b/i.test(name),
+    accepts: (uri) => isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_GEMINI_CLI_REDIRECT_URIS),
+  },
+  {
+    claims: (name) => /\bcodex\b/i.test(name),
+    accepts: (uri) => isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_CODEX_REDIRECT_URIS),
+  },
+  {
+    claims: (name) => /\bchat\s*gpt\b/i.test(name) || (/\bopen\s*ai\b/i.test(name) && !/\bcodex\b/i.test(name)),
+    accepts: (uri) =>
+      CHATGPT_CALLBACKS.has(uri) ||
+      CHATGPT_CONNECTOR_CALLBACK.test(uri) ||
+      isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_CHATGPT_REDIRECT_URIS),
+  },
+];
 
 function isSpoofedClientBrand(clientName: string | undefined, redirectUris: readonly string[]): boolean {
   const normalized = (clientName ?? "")
@@ -73,34 +101,9 @@ function isSpoofedClientBrand(clientName: string | undefined, redirectUris: read
     .replace(/\s+/g, " ");
   if (!normalized) return false;
 
-  if (/\bantigravity\b/i.test(normalized)) {
-    const allowed = redirectUris.every(
-      (uri) => isLoopbackUri(uri) || uri === ANTIGRAVITY_OAUTH_REDIRECT_URI,
-    );
-    if (!allowed) return true;
-  }
-
-  if (/\bclaude(\s+code)?\b/i.test(normalized)) {
-    const allowed = redirectUris.every((uri) => isLoopbackUri(uri) || isAnthropicHttpsUri(uri));
-    if (!allowed) return true;
-  }
-
-  const codex = /\bcodex\b/i.test(normalized);
-  const chatgpt = /\bchat\s*gpt\b/i.test(normalized);
-  const openai = /\bopen\s*ai\b/i.test(normalized);
-  for (const uri of redirectUris) {
-    if (isLoopbackUri(uri)) continue;
-    if (/\bcursor\b/i.test(normalized) && !isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_CURSOR_REDIRECT_URIS)) return true;
-    if (/\bgemini\s+cli\b/i.test(normalized) && !isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_GEMINI_CLI_REDIRECT_URIS)) return true;
-    if (codex && !isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_CODEX_REDIRECT_URIS)) return true;
-    if (
-      (chatgpt || (openai && !codex)) &&
-      !CHATGPT_CALLBACKS.has(uri) &&
-      !isConfiguredCallback(uri, process.env.STUDIO_OS_OAUTH_CHATGPT_REDIRECT_URIS)
-    ) return true;
-  }
-
-  return false;
+  return BRANDS.some(
+    (brand) => brand.claims(normalized) && !redirectUris.every((uri) => isLoopbackUri(uri) || brand.accepts(uri)),
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -132,7 +135,7 @@ export async function POST(req: NextRequest) {
     return oauthError(400, "invalid_redirect_uri", `At most ${MAX_REDIRECT_URIS} redirect URIs`);
   }
   if (metadata.redirect_uris.length === 0 || !metadata.redirect_uris.every(isAllowedRedirectUri)) {
-    return oauthError(400, "invalid_redirect_uri", "Redirect URIs must be https, or http on localhost, 127.0.0.1 or [::1]");
+    return oauthError(400, "invalid_redirect_uri", "Redirect URIs must be https, http on localhost, 127.0.0.1 or [::1], or Cursor's app address");
   }
   const { preSlice: preSliceClientName, sanitized: sanitizedClientName } = normalizeClientName(
     metadata.client_name,

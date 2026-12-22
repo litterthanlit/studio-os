@@ -1,9 +1,11 @@
 /**
- * Redirect URI rules for public OAuth clients: loopback http (RFC 8252) or https.
- * Custom schemes, http to other hosts, fragments and userinfo are refused.
+ * Redirect URI rules for public OAuth clients: loopback http (RFC 8252), https, or
+ * Cursor's one app address. Other custom schemes, http to other hosts, fragments and
+ * userinfo are refused.
  */
 
 export const MAX_REDIRECT_URIS = 10;
+export const CURSOR_APP_REDIRECT_URI = "cursor://anysphere.cursor-mcp/oauth/callback";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -21,6 +23,7 @@ function isLoopback(url: URL): boolean {
 }
 
 export function isAllowedRedirectUri(uri: string): boolean {
+  if (uri === CURSOR_APP_REDIRECT_URI) return true;
   const url = parse(uri);
   if (!url || url.username || url.password) return false;
   if (url.protocol === "https:") return Boolean(url.hostname);
@@ -45,6 +48,9 @@ export function matchesRegisteredRedirectUri(registered: readonly string[], requ
   });
 }
 
+/** What the consent page names. An app address keeps its scheme so it does not read as a website. */
 export function redirectUriHost(uri: string): string {
-  return parse(uri)?.host ?? "";
+  const url = parse(uri);
+  if (!url) return "";
+  return url.protocol === "http:" || url.protocol === "https:" ? url.host : `${url.protocol}//${url.host}`;
 }

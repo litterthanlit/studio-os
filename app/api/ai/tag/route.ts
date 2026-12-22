@@ -40,9 +40,10 @@ export async function POST(req: NextRequest) {
     const { code, providerStatus, retryAfterSeconds } = error instanceof TagError ? error : new TagError("AI_UNAVAILABLE");
     console.error(JSON.stringify({ event: "ai_failure", route: "/api/ai/tag", code, providerStatus }));
     const { status, error: message } = FAILURES[code];
+    const retryAfter = retryAfterSeconds ?? (code === "AI_BUSY" ? 10 : null);
     return NextResponse.json(
       { error: message, code },
-      { status, ...(code === "AI_BUSY" ? { headers: { "Retry-After": String(retryAfterSeconds ?? 10) } } : {}) },
+      { status, ...(retryAfter ? { headers: { "Retry-After": String(retryAfter) } } : {}) },
     );
   }
 }

@@ -25,6 +25,7 @@ let reply: Reply = { status: 200, text: TAGS };
 let providerCalls = 0;
 let routeCalls = 0;
 const logs: string[] = [];
+const sent = new Map<string, number>();
 
 const provider = createServer((req, res) => {
   providerCalls++;
@@ -42,30 +43,45 @@ async function tag(body: string) {
   return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() };
 }
 
+/** Requests to lose on the way, and an image the provider always fails on. */
+let drops = 0;
+let badImage: string | null = null;
+
+async function tagFromEditor(body: string) {
+  const { referenceId } = JSON.parse(body) as { referenceId: string };
+  sent.set(referenceId, (sent.get(referenceId) ?? 0) + 1);
+  if (drops > 0) {
+    drops--;
+    return null;
+  }
+  if (referenceId !== badImage) return tag(body);
+  return { status: 503, headers: { "retry-after": "1" }, body: '{"error":"AI is unavailable","code":"AI_UNAVAILABLE"}' };
+}
+
 async function routeAnswers() {
-  const cases: [string, Reply, number, string | undefined][] = [
+  const cases: [string, Reply, number, string | undefined, string?][] = [
     ["rejected key", { status: 401 }, 503, "AI_UNAVAILABLE"],
     ["no permission", { status: 403 }, 503, "AI_UNAVAILABLE"],
     ["no credit", { status: 400, error: "Your credit balance is too low" }, 503, "AI_UNAVAILABLE"],
     ["payment required", { status: 402 }, 503, "AI_UNAVAILABLE"],
     ["unknown model", { status: 404 }, 503, "AI_UNAVAILABLE"],
-    ["provider down", { status: 500 }, 503, "AI_UNAVAILABLE"],
-    ["rate limit", { status: 429 }, 429, "AI_BUSY"],
-    ["overloaded", { status: 529 }, 429, "AI_BUSY"],
+    ["provider down", { status: 500 }, 503, "AI_UNAVAILABLE", "1"],
+    ["rate limit", { status: 429 }, 429, "AI_BUSY", "1"],
+    ["overloaded", { status: 529 }, 429, "AI_BUSY", "1"],
     ["rejected image", { status: 400, error: "image exceeds 5 MB maximum" }, 422, "IMAGE_UNREADABLE"],
     ["prose answer", { status: 200, text: "I cannot help with that" }, 502, "AI_UNREADABLE"],
     ["cut-off answer", { status: 200, text: '{"tags":{"confirmed":["po' }, 502, "AI_UNREADABLE"],
     ["other JSON", { status: 200, text: '{"error":"no"}' }, 502, "AI_UNREADABLE"],
     ["nothing to say", { status: 200, text: '{"tags":[],"colors":[]}' }, 200, undefined],
   ];
-  for (const [name, next, status, code] of cases) {
+  for (const [name, next, status, code, retryAfter] of cases) {
     reply = next;
     logs.length = 0;
     const res = await tag(JSON.stringify({ imageUrl: PNG }));
     assert.equal(res.status, status, `${name}: status`);
     assert.equal(JSON.parse(res.body).code, code, `${name}: code`);
     assert.ok(!res.body.includes(KEY) && !res.body.includes("provider said"), `${name}: no provider details`);
-    assert.equal(res.headers["retry-after"], code === "AI_BUSY" ? "1" : undefined, `${name}: Retry-After`);
+    assert.equal(res.headers["retry-after"], retryAfter, `${name}: Retry-After`);
     assert.deepEqual(
       logs.map((line) => JSON.parse(line)),
       code ? [{ event: "ai_failure", route: "/api/ai/tag", code, providerStatus: next.status === 200 ? null : next.status }] : [],
@@ -99,11 +115,12 @@ async function inTheEditor() {
     await page.setRequestInterception(true);
     page.on("request", (req) => req.respond({ contentType: "text/html", body: "<!doctype html><body>" }));
     await page.goto("https://canvas.invalid/");
-    await page.exposeFunction("tagRoute", tag);
+    await page.exposeFunction("tagRoute", tagFromEditor);
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.evaluate(() => {
       window.fetch = async (_url, init) => {
-        const res = await (window as unknown as { tagRoute: (body: string) => Promise<{ status: number; headers: Record<string, string>; body: string }> }).tagRoute(init!.body as string);
+        const res = await (window as unknown as { tagRoute: (body: string) => Promise<{ status: number; headers: Record<string, string>; body: string } | null> }).tagRoute(init!.body as string);
+        if (!res) throw new TypeError("Failed to fetch");
         return new Response(res.body, { status: res.status, headers: res.headers });
       };
     });
@@ -113,14 +130,15 @@ async function inTheEditor() {
     /** Wait for the line or for all analyses, then check nothing else is sent. */
     const settle = async () => {
       await page.waitForFunction(() => aiProof.snapshot().busy === 0, { timeout: 30_000, polling: 100 });
-      const sent = routeCalls;
+      const before = [...sent];
       await pause(2_500);
-      assert.equal(routeCalls, sent, "Nothing sent after settling");
+      assert.deepEqual([...sent], before, "Nothing sent after settling");
       return snapshot();
     };
     const visit = async (next: Reply, ids: string[]) => {
       reply = next;
       routeCalls = providerCalls = 0;
+      sent.clear();
       await page.evaluate((url, ids) => aiProof.open(url, ids), PNG, ids);
     };
     const eight = ["a", "b", "c", "d", "e", "f", "g", "h"];
@@ -172,6 +190,36 @@ async function inTheEditor() {
     assert.equal(seen.message, "AI is busy, so 8 images weren't analyzed.");
     assert.deepEqual(seen.analyzed, []);
     console.log("[ai-failure] busy ok");
+
+    drops = 3;
+    await visit({ status: 200, text: TAGS }, eight);
+    seen = await settle();
+    assert.equal(seen.analyzed.length, 8, "Three dropped requests do not stop the rest");
+    assert.equal(seen.message, null);
+
+    drops = 100;
+    await visit({ status: 200, text: TAGS }, eight);
+    seen = await settle();
+    drops = 0;
+    assert.equal([...sent.values()].reduce((a, b) => a + b, 0), 9, "Out of reach for three rounds, then stops");
+    assert.equal(seen.message, "AI is unavailable, so 8 images weren't analyzed.");
+    console.log("[ai-failure] dropped requests ok");
+
+    badImage = "a";
+    await page.evaluate(() => aiProof.watch());
+    await visit({ status: 200, text: TAGS }, eight);
+    seen = await settle();
+    badImage = null;
+    assert.equal(seen.analyzed.length, 7, "One bad image does not hold back the others");
+    assert.equal(sent.get("a"), 3, "It is sent three times");
+    assert.equal(seen.message, "Couldn't analyze 1 image.");
+    assert.deepEqual(await page.evaluate(() => aiProof.shown()), [seen.message], "No other message on the way");
+    await page.click('[aria-label="Dismiss"]');
+    assert.equal((await snapshot()).message, null, "The line can be put away");
+    await page.evaluate((url) => aiProof.add("i", url), PNG);
+    await page.waitForFunction(() => aiProof.snapshot().analyzed.includes("i"));
+    assert.equal((await settle()).message, null, "And stays away while nothing about it changed");
+    console.log("[ai-failure] one bad image ok");
 
     // An older version saved a failure as three empty lists.
     reply = { status: 200, text: '{"tags":[],"colors":[]}' };

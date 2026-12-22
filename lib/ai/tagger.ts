@@ -51,7 +51,11 @@ function providerFailure(error: unknown): TagError {
   if (timedOut || status === 408 || status === 429 || status === 529) return new TagError("AI_BUSY", status, retryAfter);
   // The provider rejected this request's content, not our access to it.
   if (status === 400 || status === 413 || status === 422) return new TagError("IMAGE_UNREADABLE", status);
-  return new TagError("AI_UNAVAILABLE", status);
+  // An outage passes by itself, so it says when to ask again. A rejected key or missing credit does not.
+  const outage = status === null
+    ? error instanceof Anthropic.APIConnectionError || error instanceof OpenAI.APIConnectionError
+    : status >= 500;
+  return new TagError("AI_UNAVAILABLE", status, outage ? retryAfter ?? 2 : null);
 }
 
 const PROMPT = `Analyze this design reference image. You are tagging it for a designer's personal reference library. Think like a senior creative director categorizing their inspiration.

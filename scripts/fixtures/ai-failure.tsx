@@ -53,6 +53,19 @@ export function legacy(imageUrl: string): CanvasItem[] {
   return [reference("legacy", imageUrl, { colors: [], fonts: [], tags: [] })];
 }
 
+const messages: string[] = [];
+
+/** Record every line shown from now on. */
+export function watch() {
+  messages.length = 0;
+  new MutationObserver(() => {
+    const text = document.querySelector("[role=status] span")?.textContent;
+    if (text && messages.at(-1) !== text) messages.push(text);
+  }).observe(document.body, { subtree: true, childList: true, characterData: true });
+}
+
+export const shown = () => messages;
+
 export function snapshot() {
   return {
     saved: items,

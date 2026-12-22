@@ -9,9 +9,9 @@
  * for the image it shows, via UPDATE_ITEM on `item.extracted`.
  *
  * A failed image stays unanalyzed. In one visit an image is sent at most
- * MAX_TRIES times, and nothing more is sent once the service is unavailable or
- * has been busy MAX_TRIES times in a row. "Try again", a new session or a new
- * visit starts over.
+ * MAX_TRIES times. Nothing more is sent once the service says it cannot answer,
+ * or has been busy or out of reach MAX_TRIES times in a row. "Try again", a new
+ * session or a new visit starts over.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -33,7 +33,8 @@ const MAX_WAIT_MS = 60_000;
 type ImageFailure = { code: TagFailureCode | null; tries: number; waiting: boolean };
 type ServiceFailure = { code: "AI_UNAVAILABLE" | "AI_BUSY"; strikes: number; hold: "none" | "wait" | "stop" };
 type Visit = { images: ReadonlyMap<string, ImageFailure>; service: ServiceFailure | null };
-type Outcome = { extracted: Extracted } | { code: TagFailureCode | null; retryAfterMs: number };
+/** `isFinal` marks a service that will not answer until someone fixes it. */
+type Outcome = { extracted: Extracted } | { code: TagFailureCode | null; retryAfterMs: number; isFinal?: boolean };
 
 const NO_FAILURES: Visit = { images: new Map(), service: null };
 
@@ -72,7 +73,7 @@ async function analyze(ref: ReferenceItem, signal: AbortSignal): Promise<Outcome
       return { extracted };
     }
     const retryAfterMs = Number(res.headers?.get("retry-after")) * 1000 || 0;
-    if (data?.code) return { code: data.code, retryAfterMs };
+    if (data?.code) return { code: data.code, retryAfterMs, isFinal: data.code === "AI_UNAVAILABLE" && !retryAfterMs };
     // No code: the route's own guard, or the platform in front of it.
     if (res.status === 429 || res.status === 504) return { code: "AI_BUSY", retryAfterMs };
     if (res.status >= 400 && res.status < 500) return { code: null, retryAfterMs };
@@ -120,14 +121,10 @@ export function useReferenceExtractor(
     if ("extracted" in outcome) {
       setAnswers((prev) => new Map(prev).set(key, outcome.extracted));
       // An answer proves the service is back, but does not cut a requested wait short.
-      if (service && !waiting) save({ images, service: null });
+      if (service) save({ images, service: waiting ? { ...service, strikes: 0 } : null });
       return;
     }
-    const { code, retryAfterMs } = outcome;
-    if (code === "AI_UNAVAILABLE") {
-      save({ images, service: { code, strikes: service?.strikes ?? 0, hold: "stop" } });
-      return;
-    }
+    const { code, retryAfterMs, isFinal } = outcome;
     const tries = code ? (images.get(key)?.tries ?? 0) + 1 : MAX_TRIES;
     const backoff = code === "AI_UNREADABLE" || code === "IMAGE_UNREADABLE" ? BACKOFF_MS[tries - 1] : undefined;
     const next = new Map(images).set(key, { code, tries, waiting: backoff !== undefined });
@@ -137,11 +134,15 @@ export function useReferenceExtractor(
         if (failure) save({ ...latest.current, images: new Map(latest.current.images).set(key, { ...failure, waiting: false }) });
       });
     }
-    if (code !== "AI_BUSY") {
+    if (code !== "AI_BUSY" && code !== "AI_UNAVAILABLE") {
       save({ images: next, service: waiting || service?.hold === "stop" ? service : null });
       return;
     }
-    // Requests that were already out when the first one came back busy count once.
+    if (isFinal) {
+      save({ images: next, service: { code, strikes: MAX_TRIES, hold: "stop" } });
+      return;
+    }
+    // Requests that were already out when the first one failed count once.
     if (service && service.hold !== "none") {
       save({ images: next, service });
       return;

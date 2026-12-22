@@ -33,7 +33,7 @@ npx --allow-remote=root -y https://<your Studio>/helper/<build>.tgz look "http:/
 2. In Studio, choose **Show the result**. Studio takes the picture at the size and scroll position you approved, then asks **Does this look right?**
 3. Run the command again to load the latest version or another address in the same window. Close the window when you are done.
 
-The picture shows what is in the window, with the account, filters and dialogs you left there. Studio doesn’t reload the page. For a moment it uses the approved size and scroll position, stops endless animations, and hides scrollbars, the text cursor and the Next.js development badge. Then it puts everything back. Keep one tab open in that window and its zoom at 100%.
+The picture shows what is in the window, with the account, filters and dialogs you left there. Studio doesn’t reload the page. For a moment it uses the approved size and scroll position, holds endless animations at their start, and hides scrollbars, the text cursor and the Next.js development badge. Then it puts everything back. Keep one tab open in that window and its zoom at 100%.
 
 - **What leaves your computer.** Nothing until you choose **Looks right** or approve the picture. Then Studio saves it privately in your project. Studio never receives the address of your app, your sign-in or anything else from the window.
 - **Who can ask for a picture.** The only website that can is the Studio address in the command, from a tab on the same computer. The helper listens on this computer only and stops when you close the window. Other programs on the computer can reach it while it is open, including from another person’s account. Don’t use it on a computer you share.

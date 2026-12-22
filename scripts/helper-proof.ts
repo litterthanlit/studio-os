@@ -68,13 +68,16 @@ const send = (method: string, target: string, headers: Record<string, string> = 
     }).on("error", reject).end(body);
   });
 
+declare const ownList: () => HTMLElement;
 const appPage = `<!doctype html><body style="margin:0;height:2000px;background:linear-gradient(#ffe,#eef)">
   <h1>Invoices</h1><p id="size"></p><button onclick="document.querySelector('dialog').showModal()">Inspect</button><dialog>Overdue</dialog>
   <div id="list" style="height:80px;overflow:auto"><div style="height:900px">Rows</div></div>
+  <my-list><template shadowrootmode="open"><div style="height:50vh;overflow:auto"><div style="height:100vh">Own rows</div></div></template></my-list>
   <style>@keyframes spin { from { transform: translateX(9px) } to { transform: translateX(400px) } } @keyframes leave { to { opacity: 0 } }
-    #spinner { position: fixed; top: 9px; width: 9px; height: 9px; background: #00f; animation: spin 1s infinite } #toast { animation: leave 60s }</style>
+    #spinner { position: fixed; top: 9px; width: 9px; height: 9px; background: #00f; animation: spin 1s infinite } #toast { position: absolute; top: 0; animation: leave 60s }</style>
   <div id="spinner"></div><div id="toast" onanimationend="this.remove()">Saved</div>
   <nextjs-portal></nextjs-portal><script>
+    const ownList = () => document.querySelector("my-list").shadowRoot.firstChild;
     const badge = document.querySelector("nextjs-portal").attachShadow({ mode: "open" });
     if (!location.search.includes("clean")) badge.innerHTML = "<div data-next-badge-root style='position:fixed;left:20px;bottom:20px;width:40px;height:40px;background:#000'></div>";
     let timer; const moving = document.querySelector("#size");
@@ -117,10 +120,11 @@ async function browserProof(home: string) {
     const page = appWindow.pages()[0]!;
     assert.equal(page.url(), `${app.url}/invoices`);
     await page.click("button");
-    await page.evaluate(() => { scrollTo(0, 90); document.querySelector("#list")!.scrollTop = 333; });
-    const leftAs = () => page.evaluate(() => [
-      innerWidth, innerHeight, scrollY, document.querySelector("#list")!.scrollTop, document.querySelector("dialog")!.open,
-      Boolean(document.querySelector("#toast")), document.querySelector("#spinner")!.getAnimations()[0]?.playState,
+    await page.getByText(/^\d+ wide$/).waitFor();
+    await page.evaluate(() => { scrollTo(0, 90); document.querySelector("#list")!.scrollTop = 333; ownList().scrollTop = 9999; });
+    const leftAs = () => page.evaluate((): unknown[] => [
+      innerWidth, innerHeight, scrollY, document.querySelector("#list")!.scrollTop, ownList().scrollTop, document.querySelector("dialog")!.open,
+      Boolean(document.querySelector("#toast")), document.querySelector("#spinner")!.getAnimations()[0]?.playState, document.querySelector("#spinner")!.getAnimations()[0]?.playbackRate,
     ]);
     const natural = await leftAs();
 
@@ -150,15 +154,18 @@ async function browserProof(home: string) {
     assert.match(sha256, /^[0-9a-f]{64}$/);
     assert.deepEqual(metadata, { version: 1, scope: "viewport", dpr: 1, pixelWidth: 800, pixelHeight: 600, ...wanted });
     assert.deepEqual(await leftAs(), natural, "the window goes back to how the person left it");
-    assert.deepEqual(natural.slice(2), [90, 333, true, true, "running"]);
+    await page.evaluate(() => { document.querySelector<HTMLElement>("#spinner")!.style.animationPlayState = "paused"; });
+    assert.equal((await leftAs()).at(-2), "paused", "the page still decides when its own animations rest");
+    assert.deepEqual([natural.slice(2, 4), natural.slice(5)], [[90, 333], [true, true, "running", 1]]);
+    assert.ok(Number(natural[4]) > 300, "a place that the smaller picture cannot show");
 
     // The same state in a plain 800 × 600 browser is the picture Studio compares with.
     const plain = await people.newPage({ viewport: { width: 800, height: 600 } });
     await plain.goto(`${app.url}/login`);
     await plain.goto(`${app.url}/invoices?clean`);
     await plain.click("button");
-    await plain.evaluate(() => { scrollTo(0, 240); document.querySelector("#list")!.scrollTop = 333; document.querySelector("#spinner")!.getAnimations()[0]!.cancel(); });
     await plain.getByText("800 wide").waitFor();
+    await plain.evaluate(() => { scrollTo(0, 240); document.querySelector("#list")!.scrollTop = 333; ownList().scrollTop = 9999; Object.assign(document.querySelector("#spinner")!.getAnimations()[0]!, { playbackRate: 0, currentTime: 0 }); });
     const [mine, theirs] = [await pixels(taken.png!), await pixels(await plain.screenshot())];
     assert.deepEqual(mine.info, theirs.info);
     assert.ok(mine.data.equals(theirs.data), "no scrollbar, no development badge, and nothing still moving");
@@ -220,6 +227,8 @@ async function browserProof(home: string) {
     }
 
     // Screens draw at other scales, and people zoom. The picture keeps the approved size, or says why it cannot.
+    // 1117 is a height that a page at 125% reports as 1118.
+    const tall = { ...wanted, width: 1728, height: 1117 };
     for (const [scale, zoom] of [[2, 0], [1.25, 0], [1, -1]] as const) {
       const folder = path.join(home, `scale${scale}${zoom}`);
       await mkdir(path.join(folder, "Default"), { recursive: true });
@@ -230,12 +239,12 @@ async function browserProof(home: string) {
       await scaled.open(`${app.url}/login`);
       const ratio = await context.pages()[0]!.evaluate(() => devicePixelRatio);
       assert.ok(Math.abs(ratio - (zoom ? 1 / 1.2 : scale)) < 0.01, `the window has scale ${ratio}`);
-      const answer = await ask(person, wanted, into);
+      const answer = await ask(person, tall, into);
       if (zoom) assert.match(answer.problem!, /zoom of your app’s window to 100%/);
       else {
         assert.equal(answer.problem, undefined, `scale ${scale}`);
         const { info } = await pixels(answer.png!);
-        assert.deepEqual([info.width, info.height, answer.metadata!.dpr], [800, 600, 1]);
+        assert.deepEqual([info.width, info.height, answer.metadata!.dpr], [1728, 1117, 1]);
       }
       await context.close();
       await scaled.closed;
@@ -247,11 +256,19 @@ async function browserProof(home: string) {
     assert.equal(await open(`${app.url}/invoices`), true);
     assert.deepEqual(visits, ["/invoices"], "the same address reloads");
     assert.equal(appWindow.pages().length, 1);
+    // A page that hangs is replaced.
+    void appWindow.pages()[0]!.evaluate(() => { for (;;); }).catch(() => undefined);
+    assert.equal(await open(`${app.url}/invoices`), true);
+    assert.equal(appWindow.pages().length, 1);
+    assert.equal((await ask(person, wanted)).problem, undefined, "and can be pictured again");
+
     app.close();
     assert.equal(await open(`${app.url}/invoices`), false);
     assert.match(logs.at(-1)!, /Start your app, then run this again/);
     assert.equal(logs.join().includes(app.url), false, "addresses stay out of the output");
 
+    await appWindow.pages()[0]!.waitForURL(/^chrome-error:/);
+    await appWindow.pages()[0]!.goto(studio.url);
     const last = ask(person, wanted);
     await person.waitForEvent("popup");
     await appWindow.pages()[0]!.close();

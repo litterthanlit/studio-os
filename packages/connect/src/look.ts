@@ -39,27 +39,43 @@ function onlyPage(context: BrowserContext): Page {
 
 /** Makes the page hold still without changing its content. Returns how to put everything back. */
 const holdStill = (page: Page) => page.evaluateHandle((css) => {
-  const [x, y] = [window.scrollX, window.scrollY];
-  const scrolled = Array.from(document.querySelectorAll("*"))
-    .filter(({ scrollLeft, scrollTop }) => scrollLeft || scrollTop)
-    .map((element) => ({ element, left: element.scrollLeft, top: element.scrollTop }));
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(css);
-  const roots = [document, ...Array.from(document.querySelectorAll("nextjs-portal"), (portal) => portal.shadowRoot)]
-    .filter((root) => root !== null);
-  roots.forEach((root) => { root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet]; });
-  // An animation without an end never holds still. The others are left to finish.
-  const endless = document.getAnimations()
+  const [x, y] = [window.scrollX, window.scrollY];
+  const scrolled: Array<{ element: Element; left: number; top: number }> = [];
+  const moving = new Set<Animation>();
+  // Components can keep their own scroll areas and animations in a shadow root. The list grows while it is read.
+  const roots: DocumentOrShadowRoot[] & ParentNode[] = [document];
+  for (const root of roots) {
+    root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+    root.getAnimations().forEach((animation) => moving.add(animation));
+    root.querySelectorAll("*").forEach((element) => {
+      const { scrollLeft: left, scrollTop: top, shadowRoot } = element;
+      if (left || top) scrolled.push({ element, left, top });
+      if (shadowRoot) roots.push(shadowRoot);
+    });
+  }
+  // An animation without an end never holds still, so it waits at its start. The others are left to finish.
+  const endless = Array.from(moving)
     .filter((animation) => animation.playState === "running" && animation.effect?.getComputedTiming().endTime === Infinity)
-    .map((animation) => ({ animation, time: animation.currentTime }));
-  endless.forEach(({ animation }) => animation.cancel());
+    .map((animation) => ({ animation, rate: animation.playbackRate, time: animation.currentTime }));
+  // Unlike pause() and play(), this leaves a page that pauses its own animations in charge of them.
+  endless.forEach(({ animation }) => Object.assign(animation, { playbackRate: 0, currentTime: 0 }));
   return () => {
     roots.forEach((root) => { root.adoptedStyleSheets = root.adoptedStyleSheets.filter((each) => each !== sheet); });
-    endless.forEach(({ animation, time }) => { animation.play(); animation.currentTime = time; });
+    endless.forEach(({ animation, rate, time }) => {
+      if (animation.playState !== "idle") Object.assign(animation, { playbackRate: rate, currentTime: time });
+    });
     window.scrollTo({ left: x, top: y, behavior: "instant" });
     scrolled.forEach(({ element, left, top }) => element.scrollTo({ left, top, behavior: "instant" }));
   };
 }, HIDE);
+
+type Size = { width: number; height: number; dpr?: number };
+
+/** At a screen scale such as 125%, a page can report one pixel more than it was given. The picture itself is exact. */
+const hasSize = ({ width, height, dpr }: Size) => Math.abs(innerWidth - width) <= 1 && Math.abs(innerHeight - height) <= 1 &&
+  (!dpr || Math.abs(devicePixelRatio - dpr) < 0.01);
 
 /** Pictures the page as it stands, at the approved size and scroll position. */
 async function photograph(page: Page, { width, height, scrollX, scrollY, stateKey }: PictureRequest) {
@@ -67,17 +83,17 @@ async function photograph(page: Page, { width, height, scrollX, scrollY, stateKe
   const cdp = await page.context().newCDPSession(page);
   // The size below belongs to this session. Playwright's own screenshot would go back to the scale of the screen.
   const shoot = async () => Buffer.from((await cdp.send("Page.captureScreenshot", { format: "png" })).data, "base64");
-  const atSize = (size: { width: number; height: number }, dpr?: number) =>
-    page.waitForFunction(([w, h, scale]) => innerWidth === w && innerHeight === h && (!scale || Math.abs(devicePixelRatio - scale) < 0.01),
-      [size.width, size.height, dpr] as const, { timeout: 3000, polling: 50 });
+  const atSize = async (size: Size) => {
+    const waited = page.waitForFunction(hasSize, size, { timeout: 3000, polling: 50 });
+    // A busy page may only answer later.
+    return waited.then(() => true, () => within(5000, page.evaluate(hasSize, size)));
+  };
   const own = await within(5000, page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
   const release = await holdStill(page);
   try {
     await cdp.send("Emulation.setScrollbarsHidden", { hidden: true });
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-    await atSize({ width, height }, 1).catch(() => {
-      throw new Problem("Set the zoom of your app’s window to 100%, then try again.");
-    });
+    if (!await atSize({ width, height, dpr: 1 })) throw new Problem("Set the zoom of your app’s window to 100%, then try again.");
     await page.evaluate(([left, top]) => {
       window.scrollTo({ left, top, behavior: "instant" });
       // After a resize, Chrome keeps the old rounding of some edges. Measuring once at another zoom clears it before anything is drawn.
@@ -122,7 +138,13 @@ async function photograph(page: Page, { width, height, scrollX, scrollY, stateKe
 }
 
 async function show(context: BrowserContext, url: string) {
-  const page = context.pages().at(-1) ?? await context.newPage();
+  let page = context.pages().at(-1) ?? await context.newPage();
+  // A page that hangs cannot be left, only replaced.
+  if (!await within(2000, page.evaluate(() => true).catch(() => true)).catch(() => false)) {
+    const stuck = page;
+    page = await context.newPage();
+    await stuck.close();
+  }
   await page.bringToFront();
   // Only a page that is being replaced on purpose may skip its "Leave site?" question.
   const leave = (dialog: Dialog) => { if (dialog.type() === "beforeunload") void dialog.accept().catch(() => undefined); };

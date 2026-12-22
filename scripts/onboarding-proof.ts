@@ -1188,6 +1188,9 @@ const MONO_CONTENTS: Record<string, string> = {
   "apps/docs/vite.config.ts": "export default {};",
   "src/app/page.tsx": "export default function Home() { return <main />; }",
 };
+const COMMIT_SHA = "c".repeat(40);
+const TREE_SHA = "d".repeat(40);
+const COMMIT = { sha: COMMIT_SHA, commit: { tree: { sha: TREE_SHA } } };
 type GithubCall = { url: string; auth: string | null; body?: string };
 /** A stub of the GitHub API for acme/mono. `deployments` are newest first; every one succeeded in Production. */
 function stubGithub(opts: { deploymentIds?: number[]; mintDeploymentsStatus?: number; deploymentEnv?: string } = {}) {
@@ -1209,7 +1212,8 @@ function stubGithub(opts: { deploymentIds?: number[]; mintDeploymentsStatus?: nu
       return json({ token: "tok-contents", permissions });
     }
     if (url === "https://api.github.com/repos/acme/mono") return json({ default_branch: "main", homepage: "https://93.184.216.34" });
-    if (url.includes("/git/trees/")) return json({ sha: "abc1234", tree: MONO_TREE.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 100 })) });
+    if (url.endsWith("/commits?sha=main&per_page=1")) return json([COMMIT]);
+    if (url.endsWith(`/git/trees/${TREE_SHA}?recursive=1`)) return json({ sha: TREE_SHA, tree: MONO_TREE.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 100 })) });
     if (url.includes("/git/blobs/")) {
       const p = decodeURIComponent(url.split("/git/blobs/")[1]!).replace(/^sha-/, "");
       return json({ content: Buffer.from(MONO_CONTENTS[p] ?? "").toString("base64"), encoding: "base64" });
@@ -1255,7 +1259,7 @@ async function proveAnalyzeResponse() {
     assert.equal(data.analysis, null, "no analysis before the app is chosen");
     assert.equal(data.previewUrl, null);
     assert.deepEqual(data.appRoots, ["", "apps/docs", "apps/web"], "app roots from the whole tree");
-    assert.deepEqual(gh.calls.map((c) => c.url.replace("https://api.github.com/repos/acme/mono", "")), ["", "/git/trees/main?recursive=1"], `2 GitHub calls (got ${gh.calls.length})`);
+    assert.deepEqual(gh.calls.map((c) => c.url.replace("https://api.github.com/repos/acme/mono", "")), ["", "/commits?sha=main&per_page=1", `/git/trees/${TREE_SHA}?recursive=1`], `3 GitHub calls (got ${gh.calls.length})`);
   } finally {
     gh.restore();
   }
@@ -1345,7 +1349,8 @@ async function proveAnalyzeResponse() {
     const url = String(input);
     const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
     if (url === "https://api.github.com/repos/acme/nested") return json({ default_branch: "main", homepage: null });
-    if (url.includes("/git/trees/")) return json({ sha: "nest123", tree: nestedTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 120 })) });
+    if (url.endsWith("/commits?sha=main&per_page=1")) return json([COMMIT]);
+    if (url.endsWith(`/git/trees/${TREE_SHA}?recursive=1`)) return json({ sha: TREE_SHA, tree: nestedTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 120 })) });
     if (url.includes("/git/blobs/")) {
       const p = decodeURIComponent(url.split("/git/blobs/")[1]!).replace(/^sha-/, "");
       return json({ content: Buffer.from(nestedContents[p] ?? "").toString("base64"), encoding: "base64" });
@@ -1373,7 +1378,8 @@ async function proveAnalyzeResponse() {
       const url = String(input);
       const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
       if (url === "https://api.github.com/repos/acme/root-html-demo") return json({ default_branch: "main", homepage: null });
-      if (url.includes("/git/trees/")) return json({ sha: "rhd123", tree: rootHtmlTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 80 })) });
+      if (url.endsWith("/commits?sha=main&per_page=1")) return json([COMMIT]);
+      if (url.endsWith(`/git/trees/${TREE_SHA}?recursive=1`)) return json({ sha: TREE_SHA, tree: rootHtmlTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 80 })) });
       return json({ message: "not found" }, 404);
     }) as typeof fetch;
     const rootHtmlRes = await post({ mode: "github-public", repo: "acme/root-html-demo" });
@@ -1392,7 +1398,8 @@ async function proveAnalyzeResponse() {
       const url = String(input);
       const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
       if (url === "https://api.github.com/repos/acme/with-dist") return json({ default_branch: "main", homepage: null });
-      if (url.includes("/git/trees/")) return json({ sha: "dist123", tree: distTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 80 })) });
+      if (url.endsWith("/commits?sha=main&per_page=1")) return json([COMMIT]);
+      if (url.endsWith(`/git/trees/${TREE_SHA}?recursive=1`)) return json({ sha: TREE_SHA, tree: distTree.map((p) => ({ path: p, type: "blob", sha: `sha-${p}`, size: 80 })) });
       if (url.includes("/git/blobs/")) {
         const p = decodeURIComponent(url.split("/git/blobs/")[1]!).replace(/^sha-/, "");
         return json({ content: Buffer.from(distContents[p] ?? "").toString("base64"), encoding: "base64" });
@@ -1442,9 +1449,10 @@ async function proveAnalyzeResponse() {
       const url = String(input);
       const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
       if (url === "https://api.github.com/repos/acme/trunc-api") return json({ default_branch: "main", homepage: null });
-      if (url.includes("/git/trees/")) {
+      if (url.endsWith("/commits?sha=main&per_page=1")) return json([COMMIT]);
+      if (url.endsWith(`/git/trees/${TREE_SHA}?recursive=1`)) {
         return json({
-          sha: "trunc-api-sha",
+          sha: TREE_SHA,
           truncated: true,
           tree: [{ path: "package.json", type: "blob", sha: "sha-package.json", size: 80 }],
         });
@@ -1468,7 +1476,7 @@ async function proveAnalyzeResponse() {
   } finally {
     globalThis.fetch = realFetch;
   }
-  console.log("analyze-repo: roots only before the choice (2 calls), frugal lookup after the files, homepage reused, single nested app auto-detected");
+  console.log("analyze-repo: roots only before the choice (3 calls including commit resolution), frugal lookup after the files, homepage reused, single nested app auto-detected");
 }
 
 // Installed repos: files with a contents token, the deployed-site lookup with a second token minted
@@ -1495,7 +1503,7 @@ async function proveInstalledPreview() {
     ], "a contents token for files, a deployments token for the lookup");
     const deploymentCalls = gh.calls.filter((c) => c.url.includes("/deployments"));
     assert.ok(deploymentCalls.length > 0 && deploymentCalls.every((c) => c.auth === "Bearer tok-deploy"), "deployments are read with the deployments token");
-    assert.ok(gh.calls.filter((c) => c.url.includes("/git/")).every((c) => c.auth === "Bearer tok-contents"), "files are read with the contents token");
+    assert.ok(gh.calls.filter((c) => /\/(git\/|commits\?)/.test(c.url)).every((c) => c.auth === "Bearer tok-contents"), "commits and files are read with the contents token");
     assert.ok(!JSON.stringify(result).includes("tok-"), "no token in the result");
 
     gh = stubGithub({ deploymentIds: [2, 1], mintDeploymentsStatus: 422 });
@@ -3671,10 +3679,11 @@ async function proveResyncEdgeCasePolish() {
       if (url === "https://api.github.com/repos/acme/branched-public") {
         return new Response(JSON.stringify({ default_branch: "main", pushed_at: "2026-12-10T00:00:00Z" }), { status: 200 });
       }
-      if (url.includes("/git/trees/release%2Fv2?recursive=1")) {
+      if (url.endsWith("/commits?sha=release%2Fv2&per_page=1")) return Response.json([COMMIT]);
+      if (url.endsWith(`/git/trees/${TREE_SHA}?recursive=1`)) {
         return new Response(
           JSON.stringify({
-            sha: "branch-tree-sha",
+            sha: TREE_SHA,
             truncated: false,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: "blob1", size: 60 },
@@ -3703,7 +3712,9 @@ async function proveResyncEdgeCasePolish() {
     }) as typeof fetch;
 
     const branchedResult = await analyzeGithubRepo({ fullName: "acme/branched-public", branch: "release/v2" });
-    assert.ok(requestedUrls.some((u) => u.includes("/git/trees/release%2Fv2?recursive=1")), "analyzeGithubRepo fetches tree for requested branch");
+    assert.ok(requestedUrls.some((u) => u.endsWith("/commits?sha=release%2Fv2&per_page=1")), "analyzeGithubRepo pins the requested branch");
+    assert.ok(requestedUrls.some((u) => u.endsWith(`/git/trees/${TREE_SHA}?recursive=1`)), "analyzeGithubRepo fetches the pinned tree");
+    assert.equal(branchedResult.analysis?.linkedRepo.lastSyncedRef, COMMIT_SHA, "the project records a checkoutable commit");
     assert.equal(branchedResult.analysis?.linkedRepo.defaultBranch, "release/v2", "analyzeGithubRepo records requested branch in linkedRepo.defaultBranch");
   } finally {
     globalThis.fetch = realFetch;

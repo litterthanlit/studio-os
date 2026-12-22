@@ -851,7 +851,6 @@ export function computeGitBlobSha(buf: Buffer, algorithm: "sha1" | "sha256" = "s
 }
 
 type ParsedGitTree = {
-  sha: string;
   rootTreeSha: string | null;
   truncated: boolean;
   allPaths: string[];
@@ -861,6 +860,7 @@ type ParsedGitTree = {
 };
 
 export type PrefetchedGithubTree = {
+  /** Root tree object ID from GitHub. An unpinned or stale prefetch is ignored. */
   sha?: string;
   truncated?: boolean;
   allPaths: string[];
@@ -1024,7 +1024,7 @@ async function fetchPublicRawGithubFile(input: {
     if (contentLengthHeader) {
       const declaredBytes = Number(contentLengthHeader);
       if (Number.isFinite(declaredBytes) && declaredBytes > REPO_MAX_FILE_BYTES) {
-        // Branch may have advanced to a larger file; fall back to immutable /git/blobs/{sha}.
+        // The raw host sent a larger file than the pinned blob; fall back to immutable /git/blobs/{sha}.
         return { ok: false, fallback: true, disableRaw: false };
       }
     }
@@ -1042,7 +1042,7 @@ async function fetchPublicRawGithubFile(input: {
   }
   const actualSha = computeGitBlobSha(buf, hashAlgorithm);
   if (actualSha !== input.expectedSha.toLowerCase()) {
-    // Branch advanced between git/trees and raw fetch: fall back to immutable /git/blobs/{sha}
+    // The raw host sent other bytes than the pinned blob: fall back to immutable /git/blobs/{sha}
     // without disabling raw fetches for other unchanged files.
     return { ok: false, fallback: true, disableRaw: false };
   }
@@ -1158,6 +1158,31 @@ async function fetchBlobsViaGraphQL(input: {
 }
 
 /**
+ * Pins `ref` to one commit and its root tree. Uses the commit list because `/commits/{ref}` also
+ * builds the commit's diff, which can fail on a huge commit, and answers 422 for a missing branch.
+ */
+async function resolveImportCommit(
+  repoApi: string,
+  ref: string,
+  headers: Record<string, string>,
+): Promise<{ commitSha: string; treeSha: string }> {
+  const res = await fetch(`${repoApi}/commits?sha=${encodeURIComponent(ref)}&per_page=1`, { headers });
+  if (isGithubRateLimitedResponse(res)) {
+    throw new Error("GITHUB_RATE_LIMITED:429");
+  }
+  if (!res.ok) {
+    throw new Error(`GITHUB_COMMIT_FETCH_FAILED:${res.status}`);
+  }
+  const commits = (await res.json()) as Array<{ sha?: string; commit?: { tree?: { sha?: string } } }>;
+  const commitSha = commits[0]?.sha ?? "";
+  const treeSha = commits[0]?.commit?.tree?.sha ?? "";
+  if (!HEX_OID_REGEX.test(commitSha) || !HEX_OID_REGEX.test(treeSha)) {
+    throw new Error("GITHUB_COMMIT_INVALID:502");
+  }
+  return { commitSha: commitSha.toLowerCase(), treeSha: treeSha.toLowerCase() };
+}
+
+/**
  * Reads a repo's tree and its allowlisted files. `stopAfterTree` sees every path in the tree
  * and, when it returns true, the read stops there (no file fetches): `stoppedAfterTree` is set
  * and `files` is empty. `homepage` comes from the repo record, read anyway, so callers need not
@@ -1192,10 +1217,8 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   const normRoot = normalizeRootPath(input.rootPath);
   const headers = githubHeaders(input.token);
 
-  const repoRes = await fetch(
-    `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
-    { headers },
-  );
+  const repoApi = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const repoRes = await fetch(repoApi, { headers });
   if (isGithubRateLimitedResponse(repoRes)) {
     throw new Error("GITHUB_RATE_LIMITED:429");
   }
@@ -1212,27 +1235,23 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   const homepage = typeof repoMeta.homepage === "string" ? repoMeta.homepage.trim() || null : null;
   const pushedAt = typeof repoMeta.pushed_at === "string" ? repoMeta.pushed_at : "";
   const targetRef = input.branch?.trim() ? validateGitRef(input.branch) : defaultBranch;
+  const { commitSha: resolvedRef, treeSha } = await resolveImportCommit(repoApi, targetRef, headers);
 
   const authScope =
     input.cacheScope ??
     (input.token
       ? `tok:${crypto.createHash("sha256").update(input.token).digest("hex").slice(0, 16)}`
       : "public");
-  const treeCacheKey = `${authScope}:${owner.toLowerCase()}/${repo.toLowerCase()}:${targetRef}:${pushedAt}`;
+  const treeCacheKey = `${authScope}:${owner.toLowerCase()}/${repo.toLowerCase()}:${treeSha}:${pushedAt}`;
 
   let parsedTree: ParsedGitTree | null = null;
-  if (input.prefetchedTree) {
+  if (input.prefetchedTree?.sha === treeSha) {
     const blobByPath = new Map<string, { sha: string; size: number }>();
     for (const item of input.prefetchedTree.blobs) {
       blobByPath.set(item.path, { sha: item.sha, size: item.size });
     }
-    const prefetchedSha =
-      typeof input.prefetchedTree.sha === "string" && input.prefetchedTree.sha.trim()
-        ? input.prefetchedTree.sha.trim()
-        : null;
     parsedTree = {
-      sha: prefetchedSha || targetRef,
-      rootTreeSha: prefetchedSha,
+      rootTreeSha: treeSha,
       truncated: Boolean(input.prefetchedTree.truncated),
       allPaths: [...input.prefetchedTree.allPaths],
       blobByPath,
@@ -1244,10 +1263,7 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   }
 
   if (!parsedTree) {
-    const treeRes = await fetch(
-      `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(targetRef)}?recursive=1`,
-      { headers },
-    );
+    const treeRes = await fetch(`${repoApi}/git/trees/${treeSha}?recursive=1`, { headers });
     if (isGithubRateLimitedResponse(treeRes)) {
       throw new Error("GITHUB_RATE_LIMITED:429");
     }
@@ -1271,7 +1287,6 @@ export async function fetchGitHubRepoFilesWithToken(input: {
     const rootTreeSha =
       typeof treeData.sha === "string" && treeData.sha.trim() ? treeData.sha.trim() : null;
     parsedTree = {
-      sha: rootTreeSha || targetRef,
       rootTreeSha,
       truncated: Boolean(treeData.truncated),
       allPaths,
@@ -1285,9 +1300,8 @@ export async function fetchGitHubRepoFilesWithToken(input: {
   let allPaths = parsedTree.allPaths;
   let blobByPath = parsedTree.blobByPath;
   let effectiveTruncated = parsedTree.truncated;
-  const resolvedRef = parsedTree.sha || targetRef;
 
-  let rawFetchDisabled = Boolean(input.token);
+  let rawFetchDisabled = Boolean(input.token) || !sanitizeGitRef(targetRef);
   const blobContentCache = new Map<string, string | null>();
 
   type SingleFileReadResult =
@@ -1330,7 +1344,7 @@ export async function fetchGitHubRepoFilesWithToken(input: {
       const rawRes = await fetchPublicRawGithubFile({
         owner,
         repo,
-        ref: targetRef,
+        ref: resolvedRef,
         path,
         expectedSha: sha,
       });
@@ -1491,7 +1505,6 @@ export async function fetchGitHubRepoFilesWithToken(input: {
                 ? subtreeData.sha.trim()
                 : folderTreeSha;
             parsedSubtree = {
-              sha: resolvedSubSha,
               rootTreeSha: resolvedSubSha,
               truncated: Boolean(subtreeData.truncated),
               allPaths: parsed.allPaths,
@@ -1700,7 +1713,8 @@ export async function fetchGitHubRepoTreeWithToken(input: {
 
   return {
     paths,
-    resolvedRef: treeData.sha || targetRef,
+    // An exact ID stays as asked: the response names the tree, not the synced commit.
+    resolvedRef: HEX_OID_REGEX.test(targetRef) ? targetRef : treeData.sha || targetRef,
     defaultBranch,
     truncated: Boolean(treeData.truncated),
   };

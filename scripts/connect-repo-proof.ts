@@ -94,6 +94,9 @@ import {
 } from "../packages/ide-extension/src/workspace-config";
 
 const ROOT = path.resolve(__dirname, "..");
+const COMMIT_SHA = "c".repeat(40);
+const TREE_SHA = "d".repeat(40);
+const COMMIT = { sha: COMMIT_SHA, commit: { tree: { sha: TREE_SHA } } };
 
 function readRepoFile(relPath: string): string {
   return readFileSync(path.join(ROOT, relPath), "utf8");
@@ -962,10 +965,11 @@ async function main() {
             headers: { "Content-Type": "application/json" },
           });
         }
+        if (url.endsWith("/commits?sha=main&per_page=1")) return Response.json([COMMIT]);
         if (url.startsWith("https://api.github.com/repos/acme/rate-limited/git/trees/")) {
           return new Response(
             JSON.stringify({
-              sha: "abc123",
+              sha: TREE_SHA,
               tree: [{ path: "package.json", type: "blob", sha: "blob-pkg", size: 64 }],
             }),
             { status: 200, headers: { "Content-Type": "application/json" } },
@@ -2757,9 +2761,13 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/truncated-symlink") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-08T10:00:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/truncated-symlink/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/truncated-symlink/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (
+          url === "https://api.github.com/repos/acme/truncated-symlink/git/trees/main?recursive=1" ||
+          url === `https://api.github.com/repos/acme/truncated-symlink/git/trees/${TREE_SHA}?recursive=1`
+        ) {
           return jsonRes({
-            sha: "tree-trunc-sha",
+            sha: TREE_SHA,
             truncated: true,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(truncPkgContent)), size: Buffer.byteLength(truncPkgContent) },
@@ -2769,10 +2777,10 @@ async function main() {
             ],
           });
         }
-        if (url.startsWith("https://raw.githubusercontent.com/acme/truncated-symlink/main/")) {
+        if (url.startsWith(`https://raw.githubusercontent.com/acme/truncated-symlink/${COMMIT_SHA}/`)) {
           assert.equal(init?.redirect, "manual", "raw fetches must disable redirects to prevent foreign-host hops");
           assert.equal(new Headers(init?.headers).get("authorization"), null, "raw fetches must never send auth headers");
-          const rel = url.replace("https://raw.githubusercontent.com/acme/truncated-symlink/main/", "");
+          const rel = url.replace(`https://raw.githubusercontent.com/acme/truncated-symlink/${COMMIT_SHA}/`, "");
           if (rel === "package.json") {
             return new Response(truncPkgContent, { status: 200 });
           }
@@ -2931,9 +2939,10 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/npm-mono") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-08T11:00:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/npm-mono/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/npm-mono/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/npm-mono/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "npm-mono-tree",
+            sha: TREE_SHA,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(npmMonoRootPkg)), size: Buffer.byteLength(npmMonoRootPkg) },
               { path: "apps/web/package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(npmMonoWebPkg)), size: Buffer.byteLength(npmMonoWebPkg) },
@@ -2942,8 +2951,8 @@ async function main() {
             ],
           });
         }
-        if (url.startsWith("https://raw.githubusercontent.com/acme/npm-mono/main/")) {
-          const rel = url.replace("https://raw.githubusercontent.com/acme/npm-mono/main/", "");
+        if (url.startsWith(`https://raw.githubusercontent.com/acme/npm-mono/${COMMIT_SHA}/`)) {
+          const rel = url.replace(`https://raw.githubusercontent.com/acme/npm-mono/${COMMIT_SHA}/`, "");
           if (rel === "package.json") {
             pkgFetchCount += 1;
             return new Response(npmMonoRootPkg, { status: 200 });
@@ -3005,11 +3014,12 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/quota-public") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: publicPushedAt });
         }
-        if (url === "https://api.github.com/repos/acme/quota-public/git/trees/main?recursive=1") {
-          return jsonRes({ sha: "quota-tree-sha", tree: multiAppTreeEntries });
+        if (url === "https://api.github.com/repos/acme/quota-public/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/quota-public/git/trees/${TREE_SHA}?recursive=1`) {
+          return jsonRes({ sha: TREE_SHA, tree: multiAppTreeEntries });
         }
-        if (url.startsWith("https://raw.githubusercontent.com/acme/quota-public/main/")) {
-          const rel = url.replace("https://raw.githubusercontent.com/acme/quota-public/main/", "");
+        if (url.startsWith(`https://raw.githubusercontent.com/acme/quota-public/${COMMIT_SHA}/`)) {
+          const rel = url.replace(`https://raw.githubusercontent.com/acme/quota-public/${COMMIT_SHA}/`, "");
           if (rel === "package.json") {
             return new Response(quotaRootPkg, { status: 200 });
           }
@@ -3066,9 +3076,10 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/raw-redirect") {
           return jsonRes({ default_branch: "main", homepage: null });
         }
-        if (url === "https://api.github.com/repos/acme/raw-redirect/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/raw-redirect/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/raw-redirect/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "redir-tree",
+            sha: TREE_SHA,
             tree: [{ path: "package.json", mode: "100644", type: "blob", sha: hexSha(50), size: 40 }],
           });
         }
@@ -3113,8 +3124,9 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/private-batch") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-08T13:00:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/private-batch/git/trees/main?recursive=1") {
-          return jsonRes({ sha: "priv-tree-sha", tree: installedTreeEntries });
+        if (url === "https://api.github.com/repos/acme/private-batch/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/private-batch/git/trees/${TREE_SHA}?recursive=1`) {
+          return jsonRes({ sha: TREE_SHA, tree: installedTreeEntries });
         }
         if (url === "https://api.github.com/graphql") {
           assert.equal(new Headers(init?.headers).get("authorization"), "Bearer ghs_inst_token");
@@ -3179,9 +3191,10 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/transient-read") {
           return jsonRes({ default_branch: "main", homepage: null });
         }
-        if (url === "https://api.github.com/repos/acme/transient-read/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/transient-read/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/transient-read/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "transient-tree",
+            sha: TREE_SHA,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: hexSha(201), size: 64 },
               { path: "link", mode: "120000", type: "blob", sha: hexSha(202), size: 12 },
@@ -3229,9 +3242,10 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/persistent-503") {
           return jsonRes({ default_branch: "main", homepage: null });
         }
-        if (url === "https://api.github.com/repos/acme/persistent-503/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/persistent-503/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/persistent-503/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "p503-tree",
+            sha: TREE_SHA,
             tree: [{ path: "package.json", mode: "100644", type: "blob", sha: hexSha(204), size: 64 }],
           });
         }
@@ -3290,9 +3304,10 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/single-rev") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-08T14:00:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/single-rev/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/single-rev/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/single-rev/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "pinned-tree-sha-1",
+            sha: TREE_SHA,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: pkgSha, size: Buffer.byteLength(pkgPinned) },
               { path: "src/app/globals.css", mode: "100644", type: "blob", sha: cssSha, size: Buffer.byteLength(cssPinned) },
@@ -3300,11 +3315,11 @@ async function main() {
             ],
           });
         }
-        if (url.startsWith("https://raw.githubusercontent.com/acme/single-rev/main/")) {
-          const rel = url.replace("https://raw.githubusercontent.com/acme/single-rev/main/", "");
+        if (url.startsWith(`https://raw.githubusercontent.com/acme/single-rev/${COMMIT_SHA}/`)) {
+          const rel = url.replace(`https://raw.githubusercontent.com/acme/single-rev/${COMMIT_SHA}/`, "");
           rawHits.push(rel);
           if (rel === "package.json") return new Response(pkgPinned, { status: 200 });
-          // Simulate branch moving mid-import for globals.css only
+          // Simulate a stale raw-host response for globals.css only
           if (rel === "src/app/globals.css") return new Response(cssDrifted, { status: 200 });
           if (rel === "src/components/Card.tsx") return new Response(cardPinned, { status: 200 });
         }
@@ -3413,9 +3428,10 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/root-next-with-docs") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-08T15:00:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/root-next-with-docs/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/root-next-with-docs/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/root-next-with-docs/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "ws-root-next-tree",
+            sha: TREE_SHA,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(wsRootAppPkg)), size: Buffer.byteLength(wsRootAppPkg) },
               { path: "pnpm-workspace.yaml", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("packages:\n  - docs\n")), size: 18 },
@@ -3424,7 +3440,7 @@ async function main() {
             ],
           });
         }
-        if (url === "https://raw.githubusercontent.com/acme/root-next-with-docs/main/package.json") {
+        if (url === `https://raw.githubusercontent.com/acme/root-next-with-docs/${COMMIT_SHA}/package.json`) {
           return new Response(wsRootAppPkg, { status: 200 });
         }
         return new Response("Not found", { status: 404 });
@@ -3451,10 +3467,11 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/huge-mono") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-08T16:00:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/huge-mono/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/huge-mono/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/huge-mono/git/trees/${TREE_SHA}?recursive=1`) {
           // Root tree is truncated and omits apps/web/src/app/pricing/page.tsx and apps/web/src/components/PricingCard.tsx!
           return jsonRes({
-            sha: "huge-root-tree",
+            sha: TREE_SHA,
             truncated: true,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("{}")), size: 2 },
@@ -3477,8 +3494,8 @@ async function main() {
             ],
           });
         }
-        if (url.startsWith("https://raw.githubusercontent.com/acme/huge-mono/main/apps/web/")) {
-          const rel = url.replace("https://raw.githubusercontent.com/acme/huge-mono/main/apps/web/", "");
+        if (url.startsWith(`https://raw.githubusercontent.com/acme/huge-mono/${COMMIT_SHA}/apps/web/`)) {
+          const rel = url.replace(`https://raw.githubusercontent.com/acme/huge-mono/${COMMIT_SHA}/apps/web/`, "");
           if (rel === "package.json") return new Response(subPkg, { status: 200 });
           if (rel === "src/app/globals.css") return new Response(subCss, { status: 200 });
           if (rel === "src/app/pricing/page.tsx") return new Response(subPage, { status: 200 });
@@ -3518,18 +3535,19 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/still-truncated") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-08T16:30:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/still-truncated/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/still-truncated/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/still-truncated/git/trees/${TREE_SHA}?recursive=1`) {
           // Root tree omits both apps and apps/web tree entries -> must walk immutable still-trunc-root
           return jsonRes({
-            sha: "still-trunc-root",
+            sha: TREE_SHA,
             truncated: true,
             tree: [{ path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("{}")), size: 2 }],
           });
         }
-        if (url === "https://api.github.com/repos/acme/still-truncated/git/trees/still-trunc-root") {
+        if (url === `https://api.github.com/repos/acme/still-truncated/git/trees/${TREE_SHA}`) {
           walkedUrls.push(url);
           return jsonRes({
-            sha: "still-trunc-root",
+            sha: TREE_SHA,
             tree: [{ path: "apps", mode: "040000", type: "tree", sha: "still-trunc-apps" }],
           });
         }
@@ -3551,8 +3569,8 @@ async function main() {
             ],
           });
         }
-        if (url.startsWith("https://raw.githubusercontent.com/acme/still-truncated/main/apps/web/")) {
-          const rel = url.replace("https://raw.githubusercontent.com/acme/still-truncated/main/apps/web/", "");
+        if (url.startsWith(`https://raw.githubusercontent.com/acme/still-truncated/${COMMIT_SHA}/apps/web/`)) {
+          const rel = url.replace(`https://raw.githubusercontent.com/acme/still-truncated/${COMMIT_SHA}/apps/web/`, "");
           if (rel === "package.json") return new Response(subPkg, { status: 200 });
           if (rel === "src/app/globals.css") return new Response(subCss, { status: 200 });
         }
@@ -3565,7 +3583,7 @@ async function main() {
       assert.deepEqual(
         walkedUrls,
         [
-          "https://api.github.com/repos/acme/still-truncated/git/trees/still-trunc-root",
+          `https://api.github.com/repos/acme/still-truncated/git/trees/${TREE_SHA}`,
           "https://api.github.com/repos/acme/still-truncated/git/trees/still-trunc-apps",
           "https://api.github.com/repos/acme/still-truncated/git/trees/still-trunc-web?recursive=1",
         ],
@@ -3633,9 +3651,10 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/prefix-walk") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-09T01:00:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/prefix-walk/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/prefix-walk/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/prefix-walk/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "immutable-root-sha",
+            sha: TREE_SHA,
             truncated: true,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("{}")), size: 2 },
@@ -3663,11 +3682,11 @@ async function main() {
             ],
           });
         }
-        if (url === "https://raw.githubusercontent.com/acme/prefix-walk/main/package.json") {
+        if (url === `https://raw.githubusercontent.com/acme/prefix-walk/${COMMIT_SHA}/package.json`) {
           return new Response("{}", { status: 200 });
         }
-        if (url.startsWith("https://raw.githubusercontent.com/acme/prefix-walk/main/apps/web/")) {
-          const rel = url.replace("https://raw.githubusercontent.com/acme/prefix-walk/main/apps/web/", "");
+        if (url.startsWith(`https://raw.githubusercontent.com/acme/prefix-walk/${COMMIT_SHA}/apps/web/`)) {
+          const rel = url.replace(`https://raw.githubusercontent.com/acme/prefix-walk/${COMMIT_SHA}/apps/web/`, "");
           if (rel === "package.json") return new Response(webPkg, { status: 200 });
           if (rel === "src/app/globals.css") return new Response(webCss, { status: 200 });
           if (rel === "src/app/page.tsx") return new Response(webPage, { status: 200 });
@@ -3689,7 +3708,7 @@ async function main() {
         ],
         "reuses already-known `apps` tree SHA to walk directly to `web` without re-fetching root tree",
       );
-      assert.equal(prefixRecovered.resolvedRef, "immutable-root-sha", "preserves immutable root tree SHA");
+      assert.equal(prefixRecovered.resolvedRef, COMMIT_SHA, "subtree walks preserve the selected commit");
       assert.equal(prefixRecovered.truncated, false, "clears truncated once immutable subfolder tree is complete");
       assert.ok(
         prefixRecovered.allPaths.includes("apps/web/src/app/page.tsx"),
@@ -3708,22 +3727,23 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/symlink-walk") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-09T01:05:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/symlink-walk/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/symlink-walk/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/symlink-walk/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "sym-root-sha",
+            sha: TREE_SHA,
             truncated: true,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("{}")), size: 2 },
             ],
           });
         }
-        if (url === "https://api.github.com/repos/acme/symlink-walk/git/trees/sym-root-sha") {
+        if (url === `https://api.github.com/repos/acme/symlink-walk/git/trees/${TREE_SHA}`) {
           return jsonRes({
-            sha: "sym-root-sha",
+            sha: TREE_SHA,
             tree: [{ path: "apps", mode: "120000", type: "blob", sha: "sym-apps-blob" }],
           });
         }
-        if (url === "https://raw.githubusercontent.com/acme/symlink-walk/main/package.json") {
+        if (url === `https://raw.githubusercontent.com/acme/symlink-walk/${COMMIT_SHA}/package.json`) {
           return new Response("{}", { status: 200 });
         }
         return new Response("Not found", { status: 404 });
@@ -3744,7 +3764,8 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/no-root-sha") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-09T01:10:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/no-root-sha/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/no-root-sha/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/no-root-sha/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
             truncated: true,
             tree: [
@@ -3755,7 +3776,7 @@ async function main() {
         if (url.includes("/git/trees/")) {
           extraTreeFetched = true;
         }
-        if (url === "https://raw.githubusercontent.com/acme/no-root-sha/main/package.json") {
+        if (url === `https://raw.githubusercontent.com/acme/no-root-sha/${COMMIT_SHA}/package.json`) {
           return new Response("{}", { status: 200 });
         }
         return new Response("Not found", { status: 404 });
@@ -3814,15 +3835,16 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/plus-branch") {
           return jsonRes({ default_branch: "release+stable", homepage: null, pushed_at: "2026-12-09T01:20:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/plus-branch/git/trees/release%2Bstable?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/plus-branch/commits?sha=release%2Bstable&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/plus-branch/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "plus-tree-sha",
+            sha: TREE_SHA,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: plusPkgSha, size: Buffer.byteLength(plusPkg) },
             ],
           });
         }
-        if (url === "https://raw.githubusercontent.com/acme/plus-branch/release%2Bstable/package.json") {
+        if (url === `https://raw.githubusercontent.com/acme/plus-branch/${COMMIT_SHA}/package.json`) {
           plusRawHit = true;
           return new Response(plusPkg, { status: 200 });
         }
@@ -3836,7 +3858,7 @@ async function main() {
         token: null,
         fullName: "acme/plus-branch",
       });
-      assert.equal(plusRawHit, true, "public import fetches release+stable via encoded raw.githubusercontent.com URL");
+      assert.equal(plusRawHit, true, "public import resolves release+stable before fetching raw files");
       assert.equal(plusBlobHit, false, "release+stable succeeds without falling back to /git/blobs");
       assert.equal(plusImport.files.length, 1, "release+stable returns package.json cleanly");
 
@@ -3850,9 +3872,10 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/odd-ref") {
           return jsonRes({ default_branch: "odd?branch", homepage: null, pushed_at: "2026-12-09T01:25:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/odd-ref/git/trees/odd%3Fbranch?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/odd-ref/commits?sha=odd%3Fbranch&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/odd-ref/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "odd-tree-sha",
+            sha: TREE_SHA,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: plusPkgSha, size: Buffer.byteLength(plusPkg) },
             ],
@@ -3937,9 +3960,10 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/vitest-mono") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-09T01:30:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/vitest-mono/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/vitest-mono/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/vitest-mono/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "vitest-mono-tree",
+            sha: TREE_SHA,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from(vitestRootPkg)), size: Buffer.byteLength(vitestRootPkg) },
               { path: "vitest.config.ts", mode: "100644", type: "blob", sha: computeGitBlobSha(Buffer.from("export default {};")), size: 18 },
@@ -3949,16 +3973,16 @@ async function main() {
             ],
           });
         }
-        if (url === "https://raw.githubusercontent.com/acme/vitest-mono/main/package.json") {
+        if (url === `https://raw.githubusercontent.com/acme/vitest-mono/${COMMIT_SHA}/package.json`) {
           return new Response(vitestRootPkg, { status: 200 });
         }
-        if (url === "https://raw.githubusercontent.com/acme/vitest-mono/main/apps/web/package.json") {
+        if (url === `https://raw.githubusercontent.com/acme/vitest-mono/${COMMIT_SHA}/apps/web/package.json`) {
           return new Response(nestedAppPkg, { status: 200 });
         }
-        if (url === "https://raw.githubusercontent.com/acme/vitest-mono/main/apps/web/next.config.ts") {
+        if (url === `https://raw.githubusercontent.com/acme/vitest-mono/${COMMIT_SHA}/apps/web/next.config.ts`) {
           return new Response("export default {};", { status: 200 });
         }
-        if (url === "https://raw.githubusercontent.com/acme/vitest-mono/main/apps/web/src/app/page.tsx") {
+        if (url === `https://raw.githubusercontent.com/acme/vitest-mono/${COMMIT_SHA}/apps/web/src/app/page.tsx`) {
           return new Response(nestedAppPage, { status: 200 });
         }
         if (url.includes("/deployments")) return jsonRes([]);
@@ -4003,16 +4027,17 @@ async function main() {
         if (url === "https://api.github.com/repos/acme/stream-abort") {
           return jsonRes({ default_branch: "main", homepage: null, pushed_at: "2026-12-09T02:00:00Z" });
         }
-        if (url === "https://api.github.com/repos/acme/stream-abort/git/trees/main?recursive=1") {
+        if (url === "https://api.github.com/repos/acme/stream-abort/commits?sha=main&per_page=1") return jsonRes([COMMIT]);
+        if (url === `https://api.github.com/repos/acme/stream-abort/git/trees/${TREE_SHA}?recursive=1`) {
           return jsonRes({
-            sha: "stream-abort-tree",
+            sha: TREE_SHA,
             tree: [
               { path: "package.json", mode: "100644", type: "blob", sha: pkgSha, size: Buffer.byteLength(pkg) },
               { path: "src/app/globals.css", mode: "100644", type: "blob", sha: cssSha, size: Buffer.byteLength(css) },
             ],
           });
         }
-        if (url === "https://raw.githubusercontent.com/acme/stream-abort/main/package.json") {
+        if (url === `https://raw.githubusercontent.com/acme/stream-abort/${COMMIT_SHA}/package.json`) {
           pkgRawAttempted = true;
           // Simulate HTTP 200 headers arriving, followed by body stream abort on arrayBuffer().
           return {
@@ -4031,7 +4056,7 @@ async function main() {
             content: Buffer.from(pkg, "utf8").toString("base64"),
           });
         }
-        if (url === "https://raw.githubusercontent.com/acme/stream-abort/main/src/app/globals.css") {
+        if (url === `https://raw.githubusercontent.com/acme/stream-abort/${COMMIT_SHA}/src/app/globals.css`) {
           cssRawSucceeded = true;
           return new Response(css, { status: 200 });
         }
@@ -5104,6 +5129,187 @@ async function main() {
       });
       if (prevGlobals.NEXT_PUBLIC_CONVEX_URL === undefined) delete process.env.NEXT_PUBLIC_CONVEX_URL;
       else process.env.NEXT_PUBLIC_CONVEX_URL = prevGlobals.NEXT_PUBLIC_CONVEX_URL;
+    }
+  });
+
+  // A public repo whose branch `release/v2` moves from `before` to `after` when a push lands.
+  // `pushed_at` never changes: GitHub can answer with the old value just after a push.
+  const BEFORE = {
+    commit: "1".repeat(40),
+    tree: "2".repeat(40),
+    files: {
+      "package.json": JSON.stringify({ name: "before", dependencies: { next: "16.0.0" } }),
+      "src/app/globals.css": ":root { --accent: #111111; }",
+      "src/components/Card.tsx": "export function Card() { return <div>before</div>; }",
+    } as Record<string, string>,
+  };
+  const AFTER = {
+    commit: "3".repeat(40),
+    tree: "4".repeat(40),
+    files: {
+      "package.json": BEFORE.files["package.json"]!,
+      "src/app/globals.css": ":root { --accent: #999999; }",
+      "src/components/Panel.tsx": "export function Panel() { return <div>after</div>; }",
+    } as Record<string, string>,
+  };
+  const withPushedRepo = async (
+    opts: { revisions?: Array<typeof BEFORE>; pushAfter?: string; commitStatus?: number },
+    run: (repo: { calls: string[]; push: () => void }) => Promise<void>,
+  ) => {
+    const revisions = opts.revisions ?? [BEFORE, AFTER];
+    const api = "https://api.github.com/repos/acme/pushed";
+    const raw = "https://raw.githubusercontent.com/acme/pushed/";
+    const calls: string[] = [];
+    let head = revisions[0]!;
+    const push = () => {
+      head = revisions[1]!;
+    };
+    const at = (ref: string) =>
+      ref === "release/v2" ? head : revisions.find((r) => r.commit === ref || r.tree === ref);
+    const answer = (url: string): Response => {
+      const notFound = () => Response.json({ message: "Not Found" }, { status: 404 });
+      if (url === api) return Response.json({ default_branch: "main", pushed_at: "2026-12-09T02:00:00Z" });
+      const commits = url.startsWith(`${api}/commits?`) ? new URL(url).searchParams : null;
+      if (commits) {
+        if (opts.commitStatus) return Response.json({}, { status: opts.commitStatus });
+        const revision = at(commits.get("sha")!);
+        return revision
+          ? Response.json([{ sha: revision.commit, commit: { tree: { sha: revision.tree } } }])
+          : notFound();
+      }
+      const tree = url.match(/\/git\/trees\/([^?]+)/);
+      if (tree) {
+        const revision = at(decodeURIComponent(tree[1]!));
+        if (!revision) return notFound();
+        return Response.json({
+          sha: revision.tree,
+          tree: Object.entries(revision.files).map(([p, text]) => ({
+            path: p,
+            mode: "100644",
+            type: "blob",
+            sha: computeGitBlobSha(Buffer.from(text)),
+            size: Buffer.byteLength(text),
+          })),
+        });
+      }
+      const blob = url.match(/\/git\/blobs\/(\w+)/);
+      if (blob) {
+        const text = revisions.flatMap((r) => Object.values(r.files)).find((t) => computeGitBlobSha(Buffer.from(t)) === blob[1]);
+        return text === undefined
+          ? notFound()
+          : Response.json({ encoding: "base64", content: Buffer.from(text).toString("base64") });
+      }
+      if (url.startsWith(raw)) {
+        const rest = url.slice(raw.length);
+        const ref = ["release/v2", ...revisions.map((r) => r.commit)].find((r) => rest.startsWith(`${r}/`));
+        const text = ref ? at(ref)?.files[rest.slice(ref.length + 1)] : undefined;
+        if (text !== undefined) return new Response(text);
+      }
+      return notFound();
+    };
+    const originalFetch = globalThis.fetch;
+    clearGithubTreeCache();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      const response = answer(url);
+      if (opts.pushAfter && url.includes(opts.pushAfter)) push();
+      return response;
+    }) as typeof fetch;
+    try {
+      await run({ calls, push });
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearGithubTreeCache();
+    }
+  };
+  const pushedRequest = { token: null, fullName: "acme/pushed", branch: "release/v2" };
+  const byPath = (files: Array<{ path: string; content: string }>) =>
+    Object.fromEntries(files.map((f) => [f.path, f.content]));
+
+  await check("25a. A push landing mid-import leaves every file on the commit the import started from", async () => {
+    await withPushedRepo({ pushAfter: "/git/trees/" }, async ({ calls }) => {
+      const imported = await fetchGitHubRepoFilesWithToken(pushedRequest);
+      assert.deepEqual(byPath(imported.files), BEFORE.files);
+      assert.equal(
+        calls.filter((u) => u.includes("/git/blobs/")).length,
+        0,
+        "a push that deletes a file must not move the import onto GitHub's metered API",
+      );
+      assert.equal(imported.resolvedRef, BEFORE.commit, "the import records the commit it read");
+    });
+    await withPushedRepo({ pushAfter: "/commits?" }, async () => {
+      const imported = await fetchGitHubRepoFilesWithToken(pushedRequest);
+      assert.deepEqual(byPath(imported.files), BEFORE.files, "a push right after the commit lookup is left for the next sync");
+      assert.equal(imported.resolvedRef, BEFORE.commit);
+    });
+  });
+
+  await check("25b. A stale file listing, prefetched or cached, never stands in for the current commit", async () => {
+    const prefetchedTree = {
+      sha: BEFORE.tree,
+      allPaths: Object.keys(BEFORE.files),
+      blobs: Object.entries(BEFORE.files).map(([p, text]) => ({
+        path: p,
+        sha: computeGitBlobSha(Buffer.from(text)),
+        size: Buffer.byteLength(text),
+      })),
+    };
+    await withPushedRepo({}, async ({ calls, push }) => {
+      await fetchGitHubRepoFilesWithToken({ ...pushedRequest, prefetchedTree });
+      assert.equal(calls.filter((u) => u.includes("/git/trees/")).length, 0, "a current prefetched tree is reused");
+      push();
+      const imported = await fetchGitHubRepoFilesWithToken({ ...pushedRequest, prefetchedTree });
+      assert.deepEqual(byPath(imported.files), AFTER.files, "a stale prefetched tree is ignored");
+    });
+    await withPushedRepo({}, async ({ push }) => {
+      await fetchGitHubRepoFilesWithToken(pushedRequest);
+      push();
+      const imported = await fetchGitHubRepoFilesWithToken(pushedRequest);
+      assert.deepEqual(byPath(imported.files), AFTER.files, "an unchanged pushed_at cannot serve the old cached tree");
+    });
+  });
+
+  await check("25c. The synced ref is a commit, and a tree ID stored by an older import still reads", async () => {
+    const revert = { ...BEFORE, commit: "5".repeat(40) };
+    await withPushedRepo({ revisions: [BEFORE, revert] }, async ({ calls, push }) => {
+      assert.equal((await fetchGitHubRepoFilesWithToken(pushedRequest)).resolvedRef, BEFORE.commit);
+      push();
+      assert.equal((await fetchGitHubRepoFilesWithToken(pushedRequest)).resolvedRef, revert.commit);
+      assert.equal(calls.filter((u) => u.includes("/git/trees/")).length, 1, "commits with the same tree share one listing");
+    });
+    const sha256 = { ...BEFORE, commit: "6".repeat(64), tree: "7".repeat(64) };
+    await withPushedRepo({ revisions: [sha256] }, async () => {
+      assert.equal((await fetchGitHubRepoFilesWithToken(pushedRequest)).resolvedRef, sha256.commit, "SHA-256 repos import");
+    });
+    await withPushedRepo({}, async () => {
+      for (const ref of [BEFORE.commit, BEFORE.tree]) {
+        const listing = await fetchGitHubRepoTreeWithToken({ token: null, fullName: "acme/pushed", ref });
+        assert.deepEqual(listing.paths, Object.keys(BEFORE.files));
+        assert.equal(listing.resolvedRef, ref, "the agent's file listing names the ref the project stored");
+        const read = await fetchGitHubRepoFileContentsWithToken({
+          token: null,
+          fullName: "acme/pushed",
+          ref,
+          paths: ["package.json"],
+        });
+        assert.equal(read.files[0]?.content, BEFORE.files["package.json"]);
+      }
+    });
+  });
+
+  await check("25d. A failed commit lookup stops the import instead of reading the branch", async () => {
+    const failures = [
+      { request: { ...pushedRequest, branch: "deleted" }, error: /^Error: GITHUB_COMMIT_FETCH_FAILED:404$/ },
+      { request: pushedRequest, commitStatus: 409, error: /^Error: GITHUB_COMMIT_FETCH_FAILED:409$/ },
+      { request: pushedRequest, commitStatus: 429, error: /^Error: GITHUB_RATE_LIMITED:429$/ },
+      { request: pushedRequest, commitStatus: 200, error: /^Error: GITHUB_COMMIT_INVALID:502$/ },
+    ];
+    for (const { request, commitStatus, error } of failures) {
+      await withPushedRepo({ commitStatus }, async ({ calls }) => {
+        await assert.rejects(() => fetchGitHubRepoFilesWithToken(request), error);
+        assert.equal(calls.length, 2, "nothing is read after the failed lookup");
+      });
     }
   });
 

@@ -9,13 +9,18 @@
  *    overrides still win over derived knobs).
  * 4. Restyle describes the delta; the composer renders the sliders and wires
  *    Restyle to regeneration; the control is accessible.
+ * 5. The mounted composer always edits the newest taste: a copy saved elsewhere is never
+ *    overwritten by an older one, whichever component reads it first and whatever is pending.
  *
  * Run: npm run proof:intent-sliders
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { ConvexProvider } from "convex/react";
+import { getFunctionName } from "convex/server";
 import { installConvexAuthStub, FakeConvex, seedOwner } from "./lib/fake-convex";
+import { installHappyDom } from "./lib/happy-dom-globals";
 
 installConvexAuthStub();
 
@@ -82,7 +87,255 @@ async function main() {
   }
   assert.doesNotMatch(ui, /rounded-(xl|lg|full)|gradient|blur/, "design system: no pills, gradients or blur");
   console.log("[proof] 4. Restyle describes the knob delta (section-level when a section is selected); sliders are labelled, keyboard-operable ranges");
+
+  await checkMountedComposer();
   console.log("intent-sliders proof passed");
+}
+
+async function checkMountedComposer() {
+  const React = await import("react");
+  const { act } = React;
+  const { createRoot, hydrateRoot } = await import("react-dom/client");
+  const { renderToString } = await import("react-dom/server");
+  const { CanvasProvider, useCanvas } = await import("../lib/canvas/canvas-context");
+  const { createEmptyCanvas, saveUnifiedCanvas } = await import("../lib/canvas/unified-canvas-state");
+  const { getProjectState, upsertProjectState } = await import("../lib/project-store");
+  const { sliderValues } = await import("../lib/taste/intent-sliders");
+  const { PromptComposerV2 } = await import("../app/canvas-v1/components/PromptComposerV2");
+  const { InspectorPanelV3 } = await import("../app/canvas-v1/components/InspectorPanelV3");
+  const { VariablesPanel } = await import("../app/canvas-v1/components/VariablesPanel");
+  const { LEGACY_PROFILES } = await import("./fixtures/legacy-taste-profiles");
+  type TasteProfile = import("../types/taste-profile").TasteProfile;
+
+  const old: TasteProfile = { ...LEGACY_PROFILES.editorial, summary: "Last week" };
+  const newer: TasteProfile = { ...old, summary: "Saved elsewhere", userOverrides: { headingFont: "Zodiak" } };
+  const heading = (profile: TasteProfile) => profile.userOverrides?.headingFont;
+
+  /** A Convex client whose saved taste the test controls. */
+  function fakeClient({ signedIn = true } = {}) {
+    const listeners = new Set<() => void>();
+    const answers: Record<string, unknown> = {
+      "users:current": signedIn ? { _id: "user" } : null,
+      "projects:getBySlug": { _id: "project" },
+      "designState:get": undefined,
+    };
+    const saves: TasteProfile[] = [];
+    const publish = async (query: string, answer: unknown) => {
+      answers[query] = answer;
+      await act(async () => { for (const notify of [...listeners]) notify(); });
+    };
+    return {
+      saves,
+      publish,
+      publishTaste: (tasteProfile: TasteProfile | null) =>
+        publish("designState:get", tasteProfile && { tasteProfile, designTokens: null }),
+      watchQuery: (query: any) => ({
+        onUpdate: (notify: () => void) => { listeners.add(notify); return () => { listeners.delete(notify); }; },
+        localQueryResult: () => getFunctionName(query) in answers ? answers[getFunctionName(query)] : null,
+        localQueryLogs: () => undefined,
+      }),
+      async mutation(mutation: any, args: any) {
+        if (getFunctionName(mutation) === "designState:save") saves.push(args.tasteProfile);
+        return getFunctionName(mutation) === "projects:saveCanvas" ? { id: "doc", revision: 1, unchanged: false } : null;
+      },
+    };
+  }
+
+  let dispatch!: ReturnType<typeof useCanvas>["dispatch"];
+  const Probe = () => { dispatch = useCanvas().dispatch; return null; };
+  const inCanvas = (projectId: string, client: ReturnType<typeof fakeClient>, ...children: React.ReactNode[]) =>
+    React.createElement(ConvexProvider, { client: client as any },
+      React.createElement(CanvasProvider as any, { projectId }, React.createElement(Probe), ...children));
+  const composer = (projectId: string) => React.createElement(PromptComposerV2, {
+    textareaRef: { current: null }, selectedNode: null, projectId, varySignal: 0, retryRef: { current: null },
+    directionTarget: "engine", onDirectionTargetChange: () => {},
+  });
+  const inspector = (projectId: string) => React.createElement(InspectorPanelV3, { projectId });
+
+  // Rendered before there is a window, as on the server.
+  const serverHtml = renderToString(inCanvas("reopened", fakeClient({ signedIn: false }), composer("reopened")));
+  const window = installHappyDom("http://localhost:3000/canvas?project=proof");
+  process.env.NEXT_PUBLIC_CONVEX_URL = "https://proof.convex.cloud";
+  const element = () => window.document.createElement("div") as unknown as HTMLElement;
+  const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+
+  /** Opens the composer's sliders on a project whose browser copy is the old taste. */
+  async function open(projectId: string, client: ReturnType<typeof fakeClient>, ...beside: React.ReactNode[]) {
+    upsertProjectState(projectId, { canvas: { tasteProfile: old } });
+    const host = element();
+    const root = createRoot(host);
+    await act(async () => root.render(inCanvas(projectId, client, ...beside, composer(projectId))));
+    const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith(label));
+    await act(async () => button("Taste")!.click());
+    await act(async () => button("Intent")!.click());
+    const slider = (label: string) => {
+      const id = [...host.querySelectorAll("label")].find((l) => l.textContent === label)!.getAttribute("for");
+      return host.querySelector<HTMLInputElement>(`input[id="${id}"]`)!;
+    };
+    const fidelity = () => host.querySelector<HTMLSelectElement>('select[aria-label="Fidelity mode"]')!;
+    return {
+      host,
+      button,
+      position: (label: string) => Number(slider(label).value),
+      async move(label: string, value: number) {
+        const input = slider(label);
+        const props = (input as any)[Object.keys(input).find((key) => key.startsWith("__reactProps"))!];
+        await act(async () => props.onChange({ target: { value: String(value) } }));
+      },
+      fidelity: () => fidelity().value,
+      setFidelity: (value: string) => act(async () => {
+        fidelity().value = value;
+        fidelity().dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+      }),
+      close: () => act(async () => root.unmount()),
+    };
+  }
+
+  const cases: [string, () => Promise<void>][] = [
+    // Either component can store the newer copy first. The composer must adopt it in both orders.
+    ...[true, false].map((inspectorOpen): [string, () => Promise<void>] => [`newer taste, Inspector ${inspectorOpen ? "open" : "closed"}`, async () => {
+      const id = `newer-${inspectorOpen}`;
+      const client = fakeClient();
+      const view = await open(id, client, inspectorOpen ? inspector(id) : null);
+      await client.publishTaste(newer);
+      await view.move("Density", 90);
+      await wait(450);
+      const saved = client.saves.at(-1)!;
+      assert.equal(saved.summary, newer.summary, "a slider edits the newer taste");
+      assert.equal(heading(saved), "Zodiak", "and keeps the overrides saved elsewhere");
+      assert.equal(sliderValues(saved).density, 90);
+      await view.close();
+    }]),
+
+    ["a newer copy between a slider move and its save", async () => {
+      const client = fakeClient();
+      const view = await open("pending", client);
+      await client.publishTaste(old);
+      await view.move("Density", 90);
+      await view.move("Asymmetry", 10);
+      await client.publishTaste(newer);
+      assert.equal(view.position("Density"), 90, "the slider does not jump back while its save is pending");
+      await wait(450);
+      assert.equal(client.saves.length, 1, "one save for the whole gesture");
+      const saved = client.saves[0];
+      assert.equal(heading(saved), "Zodiak", "the pending save lands on the taste that arrived meanwhile");
+      assert.deepEqual([sliderValues(saved).density, sliderValues(saved).asymmetry], [90, 10]);
+      await view.close();
+    }],
+
+    ["leaving straight after a slider move", async () => {
+      const client = fakeClient();
+      const view = await open("leaving", client);
+      await client.publishTaste(old);
+      await view.move("Density", 90);
+      await view.close();
+      assert.equal(client.saves.length, 1, "a pending slider is saved");
+      assert.equal(sliderValues(client.saves[0]).density, 90);
+    }],
+
+    ["a newer copy while a taste refresh runs", async () => {
+      const canvas = createEmptyCanvas();
+      canvas.items = [{
+        id: "ref", kind: "reference", x: 0, y: 0, width: 100, height: 100, zIndex: 1, locked: false,
+        imageUrl: "https://example.com/a.png", source: "url",
+      } as unknown as (typeof canvas.items)[number]];
+      saveUnifiedCanvas("refresh", canvas);
+      const client = fakeClient();
+      const view = await open("refresh", client);
+      let answer!: (response: Response) => void;
+      globalThis.fetch = () => new Promise<Response>((resolve) => { answer = resolve; });
+      await act(async () => view.host.querySelector<HTMLButtonElement>('button[title="Refresh taste profile"]')!.click());
+      await client.publishTaste(newer);
+      answer(Response.json({ ...old, summary: "Refreshed" }));
+      await wait(10);
+      const saved = client.saves.at(-1)!;
+      assert.equal(saved.summary, "Refreshed");
+      assert.equal(heading(saved), "Zodiak", "the refresh keeps overrides that arrived while it ran");
+      await view.close();
+    }],
+
+    // The run already saved its own taste, so the copy in its result is older than anything since.
+    ["a newer copy while a signed-in run finishes", async () => {
+      const client = fakeClient();
+      const view = await open("run", client);
+      const run = { _id: "run", status: "running", updatedAt: 1, progress: [], outputs: [], result: null as unknown };
+      await client.publish("generationRuns:get", run);
+      globalThis.fetch = async () => Response.json({ runId: "run", serverBacked: true });
+      await act(async () => dispatch({ type: "SET_PROMPT", value: "A landing page" }));
+      await act(async () => view.button("Run")!.click());
+      await client.publishTaste(newer);
+      const payload = {
+        kind: "variants", siteName: "Proof", breakpoint: "desktop", briefId: null, warnings: [], analyses: [],
+        tasteProfile: { ...old, summary: "From the run" }, designTokens: {},
+        sources: { tasteProfile: "extracted", designTokens: "default" },
+        intent: { outputType: "marketing-site", businessGoal: "", confidence: 1, alternatives: [] },
+        variants: [{ name: "A", pageTree: { id: "root", type: "frame", name: "A", style: { width: 1440 }, children: [] } }],
+      };
+      await client.publish("generationRuns:get", { ...run, status: "complete", updatedAt: 2, result: { target: "editor", json: JSON.stringify(payload) } });
+      await wait(20);
+      await view.move("Density", 90);
+      await wait(450);
+      assert.equal(heading(client.saves.at(-1)!), "Zodiak", "a finished run does not bring back older taste");
+      await view.close();
+    }],
+
+    ["taste cleared elsewhere", async () => {
+      const client = fakeClient();
+      const view = await open("cleared", client);
+      await client.publishTaste(newer);
+      await client.publishTaste(null);
+      assert.ok(view.button("Options"), "the composer has no taste left to edit");
+      assert.equal(getProjectState("cleared").canvas?.tasteProfile ?? null, null, "nor does this browser's copy");
+      await view.close();
+      const root = createRoot(element());
+      await act(async () => root.render(inCanvas("cleared", client, React.createElement(VariablesPanel, { projectId: "cleared" }))));
+      assert.equal(client.saves.length, 0, "and a panel opened later does not upload it again");
+      await act(async () => root.unmount());
+    }],
+
+    ...[false, true].map((signedIn): [string, () => Promise<void>] => [`full storage, signed ${signedIn ? "in" : "out"}`, async () => {
+      const id = `full-${signedIn}`;
+      const client = fakeClient({ signedIn });
+      const view = await open(id, client, inspector(id));
+      const { setItem } = window.localStorage;
+      const replaceSetItem = (value: unknown) => Object.defineProperty(window.localStorage, "setItem", { configurable: true, value });
+      replaceSetItem(() => { throw new DOMException("full", "QuotaExceededError"); });
+      try {
+        if (signedIn) await client.publishTaste(newer);
+        await view.move("Density", 90);
+        await wait(450);
+        await view.setFidelity("push");
+        assert.equal(view.position("Density"), 90, "a slider keeps its value");
+        assert.equal(view.fidelity(), "push", "and so does fidelity");
+        if (signedIn) assert.equal(heading(client.saves.at(-1)!), "Zodiak", "newer taste still arrives");
+      } finally {
+        replaceSetItem(setItem);
+      }
+      await view.close();
+    }]),
+
+    ["reopening a project", async () => {
+      upsertProjectState("reopened", { canvas: { tasteProfile: old, fidelityMode: "close" } });
+      const host = element();
+      host.innerHTML = serverHtml;
+      const problems: string[] = [];
+      const { error } = console;
+      console.error = (...args: unknown[]) => problems.push(String(args[0]));
+      const root = await act(async () =>
+        hydrateRoot(host, inCanvas("reopened", fakeClient({ signedIn: false }), composer("reopened")), {
+          onRecoverableError: (problem) => problems.push(String(problem)),
+        }));
+      console.error = error;
+      assert.deepEqual(problems, [], "the first render matches the server's");
+      assert.equal(host.querySelector<HTMLSelectElement>('select[aria-label="Fidelity mode"]')!.value, "close");
+      assert.ok([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Taste"), "then the saved taste shows");
+      await act(async () => root.unmount());
+    }],
+  ];
+  for (const [name, check] of cases) {
+    await check();
+    console.log(`[proof] 5. newest taste wins: ${name}`);
+  }
 }
 
 main().catch((error) => {

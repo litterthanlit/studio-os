@@ -117,12 +117,21 @@ export function TasteCard({
                   : "cursor-pointer text-[var(--text-muted)] hover:bg-[var(--inspector-control-bg)] hover:text-[var(--accent-text)]"
           }`}
           title="Refresh taste profile"
+          aria-label="Refresh taste profile"
         >
           <RotateCw
             size={12}
             className={isRefreshing ? "animate-spin" : ""}
           />
         </button>
+      </div>
+
+      <div role="status">
+        {refreshError && !isRefreshing && (
+          <p className="mb-2 text-[12px] leading-snug text-[var(--text-secondary)]">
+            Couldn&apos;t read your images just now. Your taste is unchanged.
+          </p>
+        )}
       </div>
 
       <div className="mb-2 rounded-[4px] border border-[var(--inspector-border)] bg-[var(--inspector-control-bg)] px-2.5 py-2">

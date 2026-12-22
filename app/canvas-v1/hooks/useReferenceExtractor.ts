@@ -8,7 +8,7 @@
  * or undo keeps the item id and swaps its image. An item only takes the answer
  * for the image it shows, via UPDATE_ITEM on `item.extracted`.
  *
- * A failed image stays unanalysed. In one visit an image is sent at most
+ * A failed image stays unanalyzed. In one visit an image is sent at most
  * MAX_TRIES times, and nothing more is sent once the service is unavailable or
  * has been busy MAX_TRIES times in a row. "Try again", a new session or a new
  * visit starts over.
@@ -52,7 +52,7 @@ function imageKey(ref: ReferenceItem): string {
   return `${ref.contentHash ?? ""} ${ref.imageUrl}`;
 }
 
-async function analyse(ref: ReferenceItem, signal: AbortSignal): Promise<Outcome> {
+async function analyze(ref: ReferenceItem, signal: AbortSignal): Promise<Outcome> {
   try {
     const res = await fetch("/api/ai/tag", {
       signal,
@@ -198,7 +198,7 @@ export function useReferenceExtractor(
       if (active.has(key) || failure?.waiting || (failure && failure.tries >= MAX_TRIES)) continue;
       const controller = new AbortController();
       active.set(key, controller);
-      void analyse(ref, controller.signal).then((outcome) => {
+      void analyze(ref, controller.signal).then((outcome) => {
         if (controller.signal.aborted) return;
         active.delete(key);
         record(key, outcome);
@@ -211,13 +211,13 @@ export function useReferenceExtractor(
     const failure = visit.images.get(imageKey(ref));
     return !!failure && failure.tries >= MAX_TRIES;
   };
-  const unanalysed = (ref: ReferenceItem) => enabled && needsAnalysis(ref) && !answers.has(imageKey(ref));
+  const unanalyzed = (ref: ReferenceItem) => enabled && needsAnalysis(ref) && !answers.has(imageKey(ref));
   const failed = items.filter((item): item is ReferenceItem =>
-    item.kind === "reference" && unanalysed(item) && visit.images.get(imageKey(item))?.code !== null
+    item.kind === "reference" && unanalyzed(item) && visit.images.get(imageKey(item))?.code !== null
     && (!!stopped || gaveUp(item))).length;
 
   return {
-    isAnalyzing: (ref: ReferenceItem) => unanalysed(ref) && !stopped && !gaveUp(ref),
+    isAnalyzing: (ref: ReferenceItem) => unanalyzed(ref) && !stopped && !gaveUp(ref),
     failure: failed ? failureMessage(stopped, failed) : null,
     retry: startOver,
   };
@@ -225,6 +225,6 @@ export function useReferenceExtractor(
 
 function failureMessage(stopped: ServiceFailure["code"] | null, count: number): string {
   const images = count === 1 ? "1 image" : `${count} images`;
-  if (!stopped) return `Couldn't analyse ${images}.`;
-  return `AI is ${stopped === "AI_BUSY" ? "busy" : "unavailable"}, so ${images} ${count === 1 ? "wasn't" : "weren't"} analysed.`;
+  if (!stopped) return `Couldn't analyze ${images}.`;
+  return `AI is ${stopped === "AI_BUSY" ? "busy" : "unavailable"}, so ${images} ${count === 1 ? "wasn't" : "weren't"} analyzed.`;
 }

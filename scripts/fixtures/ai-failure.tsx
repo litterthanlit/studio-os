@@ -56,7 +56,7 @@ export function legacy(imageUrl: string): CanvasItem[] {
 export function snapshot() {
   return {
     saved: items,
-    analysed: items.filter((item) => item.kind === "reference" && item.extracted).map((item) => item.id),
+    analyzed: items.filter((item) => item.kind === "reference" && item.extracted).map((item) => item.id),
     busy: document.querySelectorAll("[data-busy]").length,
     message: document.querySelector("[role=status] span")?.textContent ?? null,
     regions: document.querySelectorAll("[role=status]").length,

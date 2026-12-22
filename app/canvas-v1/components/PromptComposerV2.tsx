@@ -889,7 +889,6 @@ export function PromptComposerV2({
     } catch (err) {
       console.error("[TasteCard] Refresh failed:", err);
       setRefreshError(true);
-      setTimeout(() => setRefreshError(false), 1500);
     } finally {
       setIsRefreshingTaste(false);
     }

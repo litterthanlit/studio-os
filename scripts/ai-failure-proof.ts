@@ -127,22 +127,22 @@ async function inTheEditor() {
 
     await visit({ status: 401 }, eight);
     let seen = await settle();
-    assert.deepEqual(seen.analysed, [], "Nothing stored as analysed");
+    assert.deepEqual(seen.analyzed, [], "Nothing stored as analyzed");
     assert.equal(routeCalls, 3, "A rejected key costs one round of three");
     assert.equal(providerCalls, 3);
-    assert.equal(seen.message, "AI is unavailable, so 8 images weren't analysed.");
+    assert.equal(seen.message, "AI is unavailable, so 8 images weren't analyzed.");
     assert.equal(seen.regions, 1, "One message for all of them");
     await page.evaluate((url) => aiProof.add("i", url), PNG);
     seen = await settle();
     assert.equal(routeCalls, 3, "A new image waits while the service is down");
-    assert.equal(seen.message, "AI is unavailable, so 9 images weren't analysed.");
+    assert.equal(seen.message, "AI is unavailable, so 9 images weren't analyzed.");
 
     reply = { status: 200, text: TAGS };
     await page.keyboard.press("Tab");
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Try again", "Button reached by Tab");
     await page.keyboard.press("Enter");
     seen = await settle();
-    assert.equal(seen.analysed.length, 9, "Try again works once the key is fixed");
+    assert.equal(seen.analyzed.length, 9, "Try again works once the key is fixed");
     assert.equal(seen.message, null);
     assert.equal(seen.regions, 1, "The status region stays mounted");
     assert.equal(routeCalls, 12);
@@ -152,7 +152,7 @@ async function inTheEditor() {
     reply = { status: 200, text: TAGS };
     await page.evaluate((url) => aiProof.open(url, ["a"]), PNG);
     seen = await settle();
-    assert.deepEqual(seen.analysed, ["a"], "A later visit tries again");
+    assert.deepEqual(seen.analyzed, ["a"], "A later visit tries again");
     console.log("[ai-failure] unavailable ok");
 
     await visit({ status: 200, text: "no" }, ["a", "b"]);
@@ -160,8 +160,8 @@ async function inTheEditor() {
     assert.equal(routeCalls, 2, "Backs off before the second try");
     seen = await settle();
     assert.equal(routeCalls, 6, "Three tries an image");
-    assert.equal(seen.message, "Couldn't analyse 2 images.");
-    assert.deepEqual(seen.analysed, []);
+    assert.equal(seen.message, "Couldn't analyze 2 images.");
+    assert.deepEqual(seen.analyzed, []);
     console.log("[ai-failure] unreadable ok");
 
     await visit({ status: 429 }, eight);
@@ -169,8 +169,8 @@ async function inTheEditor() {
     assert.equal(routeCalls, 3, "Waits while busy");
     seen = await settle();
     assert.equal(routeCalls, 9, "Three busy rounds, then stops");
-    assert.equal(seen.message, "AI is busy, so 8 images weren't analysed.");
-    assert.deepEqual(seen.analysed, []);
+    assert.equal(seen.message, "AI is busy, so 8 images weren't analyzed.");
+    assert.deepEqual(seen.analyzed, []);
     console.log("[ai-failure] busy ok");
 
     // An older version saved a failure as three empty lists.
@@ -178,7 +178,7 @@ async function inTheEditor() {
     routeCalls = 0;
     await page.evaluate((url) => aiProof.open(url, [], aiProof.legacy(url)), PNG);
     seen = await settle();
-    assert.equal(routeCalls, 1, "An empty record from before is analysed again");
+    assert.equal(routeCalls, 1, "An empty record from before is analyzed again");
     await page.evaluate((url, saved) => aiProof.open(url, [], saved), PNG, seen.saved);
     seen = await settle();
     assert.equal(routeCalls, 1, "Once only, even when there is nothing to say");

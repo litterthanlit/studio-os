@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * One line for every reference image that could not be analysed. The status
+ * One line for every reference image that could not be analyzed. The status
  * region stays mounted so screen readers announce the line when it appears.
  */
 export function ReferenceAnalysisNotice({ message, onRetry }: { message: string | null; onRetry: () => void }) {

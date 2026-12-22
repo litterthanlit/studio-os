@@ -65,6 +65,7 @@ import { IconPrompt } from "./EditorIcons";
 import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree, type Breakpoint, type PageNode } from "@/lib/canvas/compose";
 import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
+import { ReferenceAnalysisNotice } from "./ReferenceAnalysisNotice";
 import { isModalDialogOpen, useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
 import { AnimatePresence } from "framer-motion";
 import { Plug, X } from "lucide-react";
@@ -885,7 +886,7 @@ export function UnifiedCanvasView({
   const dragStartPositionsRef = React.useRef<Array<{ itemId: string; x: number; y: number }> | null>(null);
 
   // Auto-extract colors/fonts/tags from references
-  const { isAnalyzing } = useReferenceExtractor(items, dispatch);
+  const { isAnalyzing, failure: analysisFailure, retry: retryAnalysis } = useReferenceExtractor(items, dispatch);
 
   const dragHandlers = useDrag({
     zoom: viewport.zoom,
@@ -2825,6 +2826,8 @@ export function UnifiedCanvasView({
           />
         </div>
       </div>
+
+      <ReferenceAnalysisNotice message={analysisFailure} onRetry={retryAnalysis} />
 
       {/* What to do next: choose an idea, tell the agent, or approve */}
       {promptDrawerOpen ? null : ideaArrival ? (

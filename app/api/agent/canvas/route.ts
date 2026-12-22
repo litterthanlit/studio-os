@@ -44,7 +44,7 @@ import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
 import { withOpenFixes } from "@/lib/verify/approval-step";
 import { openAppCommand } from "@/lib/verify/helper";
 import { approvalProgressSchema, originFromRequest } from "@/lib/agent/mcp-tool-registry";
-import { getConvexErrorCode, isConvexErrorCode, isMissingConvexFunctionError } from "@/lib/convex/convex-error";
+import { getConvexErrorCode, isConvexErrorCode } from "@/lib/convex/convex-error";
 import { API_LIMITS, guardRequest, readGuardedJson } from "@/lib/security/api-guard";
 
 const SURGICAL_WRITE_OPS = new Set([
@@ -646,12 +646,7 @@ export async function POST(req: NextRequest) {
     try {
       const [doc, approvals] = await Promise.all([
         agentLoadCanvas(convexAuth, auth.projectId!),
-        agentListApprovals(convexAuth, auth.projectId!).catch((error) => {
-          // A shared canvas reader can see directions without access to private decisions.
-          // During rollout distinguish unavailable metadata from a confirmed empty list.
-          if (isConvexErrorCode(error, "PROJECT_FORBIDDEN") || isMissingConvexFunctionError(error)) return null;
-          throw error;
-        }),
+        agentListApprovals(convexAuth, auth.projectId!),
       ]);
       const canvasState = doc?.state
         ? normalizeRemoteCanvasState(doc.state)

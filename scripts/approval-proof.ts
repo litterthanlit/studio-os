@@ -141,8 +141,12 @@ async function main() {
   const approvalId = await db.run(approvals.approve, draft);
   const [approved] = await db.run(approvals.list, { projectId });
   assert.equal(approved.approvalId, approvalId);
+  const choice = {
+    asked: "Improve billing", picked: { label: "B", title: "first", summary: "Billing" }, over: [{ title: "second", summary: "Billing" }],
+  };
+  assert.deepEqual(approved.choice, choice, "the server reads the choice from the saved thread");
   const manifest = {
-    version: 1, ...draft, approvalId, approvedBy: userId, approvedAt: approved.approvedAt,
+    version: 1, ...draft, choice, approvalId, approvedBy: userId, approvedAt: approved.approvedAt,
     metadata, beforeMetadata: metadata,
   };
   assert.equal(approved.approvalHash, createHash("sha256").update(stableSerialize(manifest)).digest("hex"));
@@ -165,6 +169,7 @@ async function main() {
   assert.deepEqual(recovered.metadata, metadata);
   assert.equal(recovered.annotations, draft.annotations);
   assert.equal(recovered.pickedOptionMessageId, "first");
+  assert.deepEqual(recovered.choice, choice, "what was chosen outlives the round it came from");
   assert.doesNotMatch(JSON.stringify(recovered), /storageId|data:image|https?:\/\//);
   assert.match(await db.fails(captures.read, readTarget), /UNAUTHENTICATED/);
   db.as(userId);
@@ -514,6 +519,7 @@ async function main() {
   assert.equal(current.length, 1);
   assert.equal(current[0].approvalId, newApprovalId);
   assert.equal(current[0].previousApprovalId, approvalId);
+  assert.equal(current[0].choice.picked.title, "second");
   assert.notEqual(current[0].approvalHash, approved.approvalHash);
   assert.ok(!current[0].verifiedAt);
   assert.match(await db.fails(approvals.history, agent), /UNAUTHENTICATED/);

@@ -10,6 +10,7 @@ import { buildAgentDesignBrief } from "@/lib/agent/agent-design-brief";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasSummary } from "@/lib/agent/canvas-agent-ops";
 import {
+  agentListApprovals,
   agentLoadCanvas,
   agentLoadLinkedRepoFallback,
   agentLoadRepoSnapshot,
@@ -22,6 +23,7 @@ import {
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
+import { pastChoices } from "@/lib/verify/choice";
 
 /**
  * POST /api/agent/design-brief
@@ -87,7 +89,7 @@ export async function POST(req: NextRequest) {
         ? normalizeRemoteCanvasState(canvasDoc.state)
         : normalizeRemoteCanvasState(null),
     );
-    const [doc, canvasState, effectiveState, repoSnapshot] = await Promise.all([
+    const [doc, canvasState, effectiveState, approvals, repoSnapshot] = await Promise.all([
       canvasDocPromise,
       canvasStatePromise,
       loadEffectiveAgentDesignState({
@@ -98,6 +100,7 @@ export async function POST(req: NextRequest) {
           .then((state) => extractEffectiveReferenceHints(state.items))
           .catch(() => []),
       }),
+      agentListApprovals(convexAuth, auth.projectId!),
       agentLoadRepoSnapshot(convexAuth, auth.projectId!),
     ]);
 
@@ -127,6 +130,7 @@ export async function POST(req: NextRequest) {
       existingScreens: summary.artboards,
       sketches: summary.sketches,
       pendingDirections: summary.pendingDirections,
+      pastChoices: approvals ? pastChoices(approvals, canvasState.agentDirections) : undefined,
       repoSnapshot,
       linkedRepoFallback,
       fidelityMode: resolvedFidelityMode,

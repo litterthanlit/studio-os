@@ -12,6 +12,14 @@ const reviewResult = {
   acceptance: v.optional(ownerAnswer),
 };
 
+const chosenIdea = { title: v.string(), summary: v.string() };
+const approvedChoice = v.object({
+  asked: v.string(),
+  screen: v.optional(v.string()),
+  picked: v.object({ label: v.string(), ...chosenIdea }),
+  over: v.array(v.object(chosenIdea)),
+});
+
 const role = v.union(v.literal("admin"), v.literal("member"));
 const roleSource = v.union(v.literal("allowlist"), v.literal("manual"), v.literal("claim"));
 const projectVisibility = v.union(v.literal("private"), v.literal("shared"), v.literal("published"));
@@ -254,6 +262,8 @@ export default defineSchema({
     beforeMetadata: v.optional(captureMetadata),
     annotations: v.string(),
     reason: v.optional(v.string()),
+    // Rows from before this field have none. Their thread may still say what was chosen.
+    choice: v.optional(approvedChoice),
     approvedBy: v.id("users"),
     approvedAt: timestamp,
     previousApprovalId: v.optional(v.id("approvals")),

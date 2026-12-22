@@ -1,4 +1,5 @@
 import type { AgentDirection, DirectionMessage } from "@/lib/canvas/unified-canvas-state";
+import type { Choice } from "./choice";
 import type { Difference } from "./picture-difference";
 
 /** Where an approved design is for its owner. Only "look" asks them something. */
@@ -26,11 +27,11 @@ export function openFix(approval: ApprovalState, messages: DirectionMessage[] = 
   return last?.id.startsWith(fixPrefix(approval)) ? last : undefined;
 }
 
-/** Gives agents the same answer the owner sees, so they need not work it out from the thread. */
-export function withOpenFixes<T extends ApprovalState & { directionId: string }>(
+/** Gives agents the same answer the owner sees. What was chosen, and over what, is in the brief. */
+export function withOpenFixes<T extends ApprovalState & { directionId: string; choice?: Choice }>(
   approvals: T[] | null, directions: AgentDirection[] = [],
-): Array<T & { openFix?: string }> | null {
-  return approvals && approvals.map((approval) => {
+): Array<Omit<T, "choice"> & { openFix?: string }> | null {
+  return approvals && approvals.map(({ choice: _choice, ...approval }) => {
     const fix = openFix(approval, directions.find(({ id }) => id === approval.directionId)?.messages);
     return fix ? { ...approval, openFix: fix.text } : approval;
   });

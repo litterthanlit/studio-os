@@ -26,12 +26,13 @@ import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { isValidAgentDirectionStatus } from "@/lib/canvas/agent-direction";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
-import { getConvexErrorCode, isConvexErrorCode, isMissingConvexFunctionError } from "@/lib/convex/convex-error";
+import { getConvexErrorCode } from "@/lib/convex/convex-error";
 import { referenceTasteStatus } from "@/lib/engine/reference-taste";
 import { engineReferencesFromCanvas } from "@/lib/engine/references";
 import { normalizeRepoKey } from "@/lib/repo/repo-types";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { withOpenFixes } from "@/lib/verify/approval-step";
+import { pastChoices } from "@/lib/verify/choice";
 import { openAppCommand } from "@/lib/verify/helper";
 
 type AgentProject = Awaited<ReturnType<typeof agentListProjects>>[number];
@@ -198,12 +199,7 @@ export async function POST(req: NextRequest) {
           .then((state) => extractEffectiveReferenceHints(state.items))
           .catch(() => []),
       }),
-      agentListApprovals(convexAuth, resolvedProjectId).catch((error) => {
-        if (isConvexErrorCode(error, "PROJECT_FORBIDDEN") || isMissingConvexFunctionError(error)) {
-          return null;
-        }
-        throw error;
-      }),
+      agentListApprovals(convexAuth, resolvedProjectId),
       agentLoadRepoSnapshot(convexAuth, resolvedProjectId),
       resolveProjectSlug(convexAuth, resolvedProjectId),
     ]);
@@ -237,6 +233,7 @@ export async function POST(req: NextRequest) {
       existingScreens: summary.artboards,
       sketches: summary.sketches,
       pendingDirections: summary.pendingDirections,
+      pastChoices: approvals ? pastChoices(approvals, canvasState.agentDirections) : undefined,
       repoSnapshot,
       linkedRepoFallback,
       fidelityMode: resolvedFidelityMode,

@@ -57,3 +57,9 @@ export function useMutation(mutation: Ref) {
   if (getFunctionName(mutation) !== "projects:saveCanvas") throw new Error("Unexpected mutation");
   return save;
 }
+
+export const session = { token: "first" };
+
+export function useAuthToken() {
+  return session.token;
+}

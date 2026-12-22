@@ -1,5 +1,6 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { useReferenceExtractor } from "../../app/canvas-v1/hooks/useReferenceExtractor";
 import { CanvasProvider, useCanvas } from "../../lib/canvas/canvas-context";
 import { hashCanvasPersistState } from "../../lib/canvas/canvas-content-hash";
 import type { RemoteCanvasDocument } from "../../lib/canvas/canvas-convex-sync";
@@ -7,9 +8,9 @@ import { loadCanvasSyncMetadata, saveCanvasSyncMetadata } from "../../lib/canvas
 import type { CanvasAction } from "../../lib/canvas/canvas-reducer";
 import { CONVEX_SAVE_DEBOUNCE_MS as debounce } from "../../lib/canvas/canvas-save-policy";
 import {
-  createCodeItem, createEmptyCanvas, loadUnifiedCanvas, saveUnifiedCanvas,
+  createCodeItem, createEmptyCanvas, loadUnifiedCanvas, saveUnifiedCanvas, type ReferenceItem,
 } from "../../lib/canvas/unified-canvas-state";
-import { server } from "./canvas-provider-convex";
+import { server, session } from "./canvas-provider-convex";
 
 // This script runs once in a disposable browser page. React.act drains effects
 // and promises after each event before the next timer is allowed to fire.
@@ -137,7 +138,149 @@ function otherTabSaves(revision: number) {
   server.doc = remote(80, revision);
 }
 
+type TagCall = { image: string; signal: AbortSignal; respond: (tag: string, ok?: boolean) => void };
+const tagCalls: TagCall[] = [];
+const shotUrl = (name: string) => `https://example.invalid/${name}.png`;
+
+/** The canvas's screens with image analysis on, as UnifiedCanvasView mounts it. */
+function Analysis() {
+  const { state, dispatch } = useCanvas();
+  const { isAnalyzing } = useReferenceExtractor(state.items, dispatch);
+  return state.items.map((item) => item.kind === "reference" && isAnalyzing(item) && <i key={item.id} data-busy={item.id} />);
+}
+
+async function openScreen(projectId: string, name: string) {
+  const state = createEmptyCanvas();
+  state.items = [{
+    kind: "reference", id: "screen", referenceKind: "current-screen", imageUrl: shotUrl(name),
+    x: 0, y: 0, width: 720, height: 420, locked: false, zIndex: 1,
+  }];
+  saveUnifiedCanvas(projectId, state, { touchSyncMeta: false });
+  server.doc = server.published = { ...remote(), state };
+  await act(async () => root.render(<CanvasProvider projectId={projectId}><Probe /><Analysis /></CanvasProvider>));
+}
+
+/** Open a screen named "old" with a tagger that answers only when told to. */
+async function withTagger(test: () => Promise<void>) {
+  const fetch = window.fetch;
+  tagCalls.length = 0;
+  window.fetch = (url, init) => new Promise((resolve) => {
+    equal(url, "/api/ai/tag", "Only the tagger is called");
+    tagCalls.push({
+      image: JSON.parse(init!.body as string).imageUrl,
+      signal: init!.signal!,
+      respond: (tag, ok = true) => resolve({ ok, json: async () => ({ tags: [tag] }) } as Response),
+    });
+  });
+  try {
+    await openScreen(slug, "old");
+    analysis({ calls: ["old"], tags: undefined, busy: true });
+    await test();
+  } finally {
+    window.fetch = fetch;
+  }
+}
+
+function analysis(expected: { calls: string[]; tags: string[] | undefined; busy: boolean }) {
+  const screen = current.state.items.find((item): item is ReferenceItem => item.id === "screen");
+  equal(screen?.extracted?.tags, expected.tags, "Tags on the screen");
+  equal(tagCalls.map((call) => call.image), expected.calls.map(shotUrl), "Images sent for analysis");
+  equal(!!document.querySelector("[data-busy=screen]"), expected.busy, "Analyzing indicator");
+}
+
+function respond(call: number, tag: string, ok?: boolean) {
+  return act(async () => tagCalls[call].respond(tag, ok));
+}
+
+function resync(name: string): CanvasAction[] {
+  return [
+    { type: "PUSH_HISTORY", description: "Re-sync from repo" },
+    { type: "UPDATE_ITEM", itemId: "screen", changes: { imageUrl: shotUrl(name), extracted: undefined } },
+  ];
+}
+
 const cases: Record<string, () => Promise<void>> = {
+  "image analysis restarts when a re-sync swaps the image": () => withTagger(async () => {
+    await dispatch(...resync("new"));
+    await respond(0, "old");
+    analysis({ calls: ["old", "new"], tags: undefined, busy: true });
+    equal(tagCalls[0].signal.aborted, true, "Old image's request cancelled");
+    await respond(1, "new");
+    analysis({ calls: ["old", "new"], tags: ["new"], busy: false });
+    // Same URL, new bytes.
+    await dispatch({ type: "UPDATE_ITEM", itemId: "screen", changes: { contentHash: "v2", extracted: undefined } });
+    analysis({ calls: ["old", "new", "new"], tags: undefined, busy: true });
+  }),
+  "an image swapped in the same update as an answer stays untagged": () => withTagger(async () => {
+    await act(async () => {
+      resync("new").forEach(current.dispatch);
+      tagCalls[0].respond("old");
+    });
+    analysis({ calls: ["old", "new"], tags: undefined, busy: true });
+  }),
+  "moving, resizing or annotating a screen keeps its analysis running": () => withTagger(async () => {
+    await dispatch({ type: "MOVE_ITEM", itemId: "screen", x: 10, y: 15 });
+    await dispatch({ type: "UPDATE_ITEM", itemId: "screen", changes: { width: 360, height: 210 } });
+    await dispatch({ type: "UPDATE_ITEM", itemId: "screen", changes: { annotation: "Keep" } });
+    equal(tagCalls[0].signal.aborted, false, "Request still running");
+    analysis({ calls: ["old"], tags: undefined, busy: true });
+    await respond(0, "old");
+    analysis({ calls: ["old"], tags: ["old"], busy: false });
+  }),
+  "a failed analysis stops the indicator and is not retried by edits": () => withTagger(async () => {
+    await respond(0, "error", false);
+    analysis({ calls: ["old"], tags: undefined, busy: false });
+    await dispatch({ type: "MOVE_ITEM", itemId: "screen", x: 10, y: 15 });
+    analysis({ calls: ["old"], tags: undefined, busy: false });
+  }),
+  "deleting a screen cancels its analysis and undo starts it again": () => withTagger(async () => {
+    await dispatch({ type: "PUSH_HISTORY", description: "Delete" }, { type: "REMOVE_ITEM", itemId: "screen" });
+    equal(tagCalls[0].signal.aborted, true, "Deleted screen's request cancelled");
+    await respond(0, "old");
+    equal(current.state.items, [], "Deleted screen stays gone");
+    await dispatch({ type: "UNDO" });
+    analysis({ calls: ["old", "old"], tags: undefined, busy: true });
+    await respond(1, "again");
+    analysis({ calls: ["old", "old"], tags: ["again"], busy: false });
+  }),
+  "undo past an answer restores the tags without paying for them again": () => withTagger(async () => {
+    await dispatch({ type: "PUSH_HISTORY", description: "Move" }, { type: "MOVE_ITEM", itemId: "screen", x: 10, y: 15 });
+    await respond(0, "old");
+    await dispatch({ type: "UNDO" });
+    equal(current.state.items[0].x, 0, "Move undone");
+    analysis({ calls: ["old"], tags: ["old"], busy: false });
+    await dispatch(...resync("new"));
+    await respond(1, "new");
+    await dispatch({ type: "UNDO" });
+    analysis({ calls: ["old", "new"], tags: ["old"], busy: false });
+    await dispatch({ type: "REDO" });
+    analysis({ calls: ["old", "new"], tags: ["new"], busy: false });
+  }),
+  "an answer does not replace tags the screen already has": () => withTagger(async () => {
+    await dispatch({ type: "UPDATE_ITEM", itemId: "screen", changes: { extracted: { colors: [], fonts: [], tags: ["mine"] } } });
+    await respond(0, "old");
+    analysis({ calls: ["old"], tags: ["mine"], busy: false });
+  }),
+  "switching project mid-analysis leaves the other project's screen alone": () => withTagger(async () => {
+    await openScreen("other-project", "other");
+    await respond(0, "old");
+    analysis({ calls: ["old", "other"], tags: undefined, busy: true });
+    equal(tagCalls[0].signal.aborted, true, "Previous project's request cancelled");
+    await respond(1, "other");
+    analysis({ calls: ["old", "other"], tags: ["other"], busy: false });
+  }),
+  "a new sign-in token restarts running and failed analyses": () => withTagger(async () => {
+    session.token = "second";
+    await openScreen(slug, "old");
+    equal(tagCalls[0].signal.aborted, true, "Previous session's request cancelled");
+    await respond(0, "stale");
+    analysis({ calls: ["old", "old"], tags: undefined, busy: true });
+    await respond(1, "error", false);
+    session.token = "third";
+    await openScreen(slug, "old");
+    await respond(2, "old");
+    analysis({ calls: ["old", "old", "old"], tags: ["old"], busy: false });
+  }),
   async "local edits coalesce, remote updates do not echo"() {
     await publish(remote());
     await move(1);

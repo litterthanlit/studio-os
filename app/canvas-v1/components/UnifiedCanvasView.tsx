@@ -2355,7 +2355,7 @@ export function UnifiedCanvasView({
                   item={item}
                   isDragging={draggingId === item.id}
                   isResizing={resizingId === item.id}
-                  isAnalyzing={isAnalyzing(item.id)}
+                  isAnalyzing={isAnalyzing(item)}
                   xray={xray}
                   onPointerDown={handleItemPointerDown}
                   onResizeHandlePointerDown={handleResizePointerDown}

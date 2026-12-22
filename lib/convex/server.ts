@@ -14,6 +14,18 @@ export function getConvexInternalApiSecret(): string | null {
   return secret ? secret : null;
 }
 
+const COUNT_ATTEMPTS = 5;
+const COUNT_RETRY_MS = 5_000;
+
+/** Convex gave up on a row that parallel calls kept changing. Nothing was written. */
+function isWriteConflict(error: unknown): boolean {
+  return error instanceof Error && error.message.includes("OptimisticConcurrencyControlFailure");
+}
+
+/**
+ * Counts one call. Never throws: a call that cannot be counted is refused with `unavailable` and
+ * a short wait, so callers answer 429 or 503 with Retry-After.
+ */
 export async function consumeServerRouteLimit(input: {
   namespace: string;
   subjectKey: string;
@@ -34,11 +46,21 @@ export async function consumeServerRouteLimit(input: {
       remaining: 0,
     };
   }
-  const result = await client.mutation(api.providerSecurity.consumeServerRoute, {
-    serviceSecret,
-    ...input,
-  });
-  return { configured: true, ...result };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const result = await client.mutation(api.providerSecurity.consumeServerRoute, {
+        serviceSecret,
+        ...input,
+      });
+      return { configured: true, ...result };
+    } catch (error) {
+      if (!isWriteConflict(error) || attempt === COUNT_ATTEMPTS) {
+        console.error(`[rate-limit] could not count a ${input.route} call`, error);
+        return { configured: true, allowed: false, unavailable: true, retryAfterMs: COUNT_RETRY_MS, remaining: 0 };
+      }
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * 100 * attempt));
+    }
+  }
 }
 
 export async function convexQuery<T>(queryRef: unknown, args: Record<string, unknown>): Promise<T | null> {

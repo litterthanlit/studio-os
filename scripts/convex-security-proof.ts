@@ -1500,6 +1500,21 @@ async function proof6MaintenanceCronsAndBoundedQueries() {
   assert.equal(db.rows("rateLimitBuckets").length, allNamespaces.length);
   assert.ok(db.rows("rateLimitBuckets").every((b) => b.bucketKey.endsWith(":fresh")));
 
+  // A busy day leaves more rows than one batch. The job keeps going until none is left.
+  for (let i = 0; i < 2 * maintenance.PURGE_BATCH_LIMIT + 1; i++) {
+    db.insertRaw("rateLimitBuckets", {
+      bucketKey: `mcp:backlog:${i}`,
+      namespace: "mcp",
+      subjectKey: `user:${i}`,
+      windowStart: time - 2 * 60 * 60 * 1000,
+      windowEnd: time - 60 * 60 * 1000,
+      count: 1,
+      updatedAt: time,
+    });
+  }
+  await db.run(maintenance.purgeExpiredRateLimitBuckets, {});
+  assert.equal(db.rows("rateLimitBuckets").length, allNamespaces.length, "one run clears a backlog of finished windows");
+
   // Waitlist count works & static query bounds check
   await db.run(waitlist.add, { serviceSecret: SECRET, email: "a@example.com" });
   assert.equal(await db.run(waitlist.count, {}), 1);

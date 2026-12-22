@@ -104,8 +104,9 @@ const authedHandler = withMcpAuth(
         costCategory: "standard",
       });
       if (!limited.allowed) {
-        return new Response(JSON.stringify({ error: "Too many requests" }), {
-          status: 429,
+        const error = limited.unavailable ? "Studio is busy. Try again in a few seconds." : "Too many requests";
+        return new Response(JSON.stringify({ error }), {
+          status: limited.unavailable ? 503 : 429,
           headers: {
             "Content-Type": "application/json",
             "Retry-After": String(Math.ceil(limited.retryAfterMs / 1000)),

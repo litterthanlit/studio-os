@@ -12,6 +12,7 @@ import { useReferenceXray } from "../hooks/useReferenceXray";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
+import { useCanvasStateGetter } from "@/lib/canvas/canvas-store";
 import { getProjectState, PROJECT_STATE_UPDATED_EVENT } from "@/lib/project-store";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import {
@@ -19,6 +20,7 @@ import {
   getArtboardStartX,
   getMoodboardBounds,
 } from "@/lib/canvas/unified-canvas-state";
+import { convertScreenToEditableOnDemand, insertIntoPromptDraft } from "@/lib/repo/on-demand-capture";
 import type { AgentDirection, CanvasItem, ReferenceItem, ArtboardItem, FrameItem, NoteItem, TextItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import {
   SKETCH_INK_SWATCHES,
@@ -299,6 +301,17 @@ export function UnifiedCanvasView({
   embedConfig,
 }: UnifiedCanvasViewProps) {
   const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick } = useCanvas();
+  const getCanvasState = useCanvasStateGetter();
+  const projectIdRef = React.useRef(projectId);
+  const viewportEpochRef = React.useRef(0);
+  const focusTokenRef = React.useRef(0);
+  const [pendingFocus, setPendingFocus] = React.useState<{
+    ids: string[];
+    token: number;
+    epoch: number;
+    projectId: string;
+  } | null>(null);
+  const pendingFocusRef = React.useRef(pendingFocus);
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
@@ -739,6 +752,36 @@ export function UnifiedCanvasView({
       }
     }, 0);
   }, [dispatch]);
+
+  const insertPromptSnippet = React.useCallback(
+    (snippet: string) => {
+      const existingTextarea = promptTextareaRef.current;
+      const isFocused =
+        typeof document !== "undefined" &&
+        existingTextarea !== null &&
+        document.activeElement === existingTextarea;
+      const currentDraft = existingTextarea?.value ?? getCanvasState().prompt.value ?? "";
+      const selection = isFocused
+        ? {
+            start: existingTextarea.selectionStart ?? currentDraft.length,
+            end: existingTextarea.selectionEnd ?? currentDraft.length,
+          }
+        : null;
+      const { value, cursor } = insertIntoPromptDraft(currentDraft, snippet, selection);
+      setDrawerView("direction");
+      setDirectionMode("engine");
+      setPromptDrawerOpen(true);
+      dispatch({ type: "SET_PROMPT", value });
+      setTimeout(() => {
+        const textarea = promptTextareaRef.current;
+        if (textarea) {
+          textarea.focus();
+          textarea.setSelectionRange(cursor, cursor);
+        }
+      }, 0);
+    },
+    [dispatch, getCanvasState],
+  );
 
   const bumpPromptVary = React.useCallback(() => {
     setDrawerView("direction");
@@ -1281,6 +1324,11 @@ export function UnifiedCanvasView({
   const handleGesturePan = React.useCallback(
     (delta: { dx: number; dy: number }) => {
       if (delta.dx === 0 && delta.dy === 0) return;
+      viewportEpochRef.current += 1;
+      if (pendingFocusRef.current) {
+        pendingFocusRef.current = null;
+        setPendingFocus(null);
+      }
       const current = viewportRef.current;
       commitViewport({
         pan: {
@@ -1297,6 +1345,11 @@ export function UnifiedCanvasView({
     (newZoom: number, center: { x: number; y: number }) => {
       const current = viewportRef.current;
       if (newZoom === current.zoom) return;
+      viewportEpochRef.current += 1;
+      if (pendingFocusRef.current) {
+        pendingFocusRef.current = null;
+        setPendingFocus(null);
+      }
       // Zoom centered on cursor position
       const zoomRatio = newZoom / current.zoom;
       commitViewport({
@@ -1703,7 +1756,7 @@ export function UnifiedCanvasView({
     currentY: number;
   } | null>(null);
 
-  const focusCanvasItems = React.useCallback(
+  const applyFocusNow = React.useCallback(
     (itemIds: string[]): boolean => {
       const container = containerRef.current;
       if (
@@ -1714,7 +1767,7 @@ export function UnifiedCanvasView({
       ) {
         return false;
       }
-      const currentItems = itemsRef.current;
+      const currentItems = getCanvasState().items;
       const idSet = new Set(itemIds);
       const targets = currentItems.filter((item) => idSet.has(item.id));
       if (targets.length === 0) return false;
@@ -1747,8 +1800,77 @@ export function UnifiedCanvasView({
       }
       return true;
     },
-    [commitViewport, containerRef, dispatch, triggerDiscreteZoom],
+    [commitViewport, containerRef, dispatch, getCanvasState, triggerDiscreteZoom],
   );
+
+  const focusCanvasItems = React.useCallback(
+    (itemIds: string[]): boolean => {
+      if (itemIds.length === 0) return false;
+      const token = ++focusTokenRef.current;
+      const container = containerRef.current;
+      const committedItems = itemsRef.current;
+      const committedIds = new Set(committedItems.map((item) => item.id));
+      const allCommitted = itemIds.every((id) => committedIds.has(id));
+      const containerReady =
+        container !== null && container.clientWidth >= 1 && container.clientHeight >= 1;
+
+      if (allCommitted && containerReady) {
+        if (pendingFocusRef.current) {
+          pendingFocusRef.current = null;
+          setPendingFocus(null);
+        }
+        return applyFocusNow(itemIds);
+      }
+
+      // Queue focus for newly dispatched items so it runs after React commits both the
+      // new item and any selection-driven panel layout (e.g. Inspector opening).
+      const next = {
+        ids: itemIds,
+        token,
+        epoch: viewportEpochRef.current,
+        projectId: projectIdRef.current,
+      };
+      pendingFocusRef.current = next;
+      setPendingFocus(next);
+      return true;
+    },
+    [applyFocusNow, containerRef],
+  );
+
+  React.useEffect(() => {
+    if (!pendingFocus) return;
+    if (
+      pendingFocus.projectId !== projectId ||
+      viewportEpochRef.current !== pendingFocus.epoch ||
+      pendingFocusRef.current?.token !== pendingFocus.token
+    ) {
+      return;
+    }
+    const committedIds = new Set(items.map((item) => item.id));
+    if (!pendingFocus.ids.every((id) => committedIds.has(id))) return;
+
+    let innerRaf = 0;
+    const outerRaf = requestAnimationFrame(() => {
+      // Wait a second frame when selection opens/resizes floating rails so getVisibleCanvasRect
+      // measures the settled unobstructed canvas bounds.
+      innerRaf = requestAnimationFrame(() => {
+        if (
+          pendingFocusRef.current?.token !== pendingFocus.token ||
+          projectIdRef.current !== pendingFocus.projectId ||
+          viewportEpochRef.current !== pendingFocus.epoch
+        ) {
+          return;
+        }
+        pendingFocusRef.current = null;
+        setPendingFocus(null);
+        applyFocusNow(pendingFocus.ids);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(outerRaf);
+      if (innerRaf) cancelAnimationFrame(innerRaf);
+    };
+  }, [applyFocusNow, items, pendingFocus, projectId]);
 
   const handleSketchOver = React.useCallback(
     (itemId: string, directionId?: string) => {
@@ -1764,6 +1886,50 @@ export function UnifiedCanvasView({
       setActiveTool("sketch");
     },
     [focusCanvasItems],
+  );
+
+  const convertAbortRef = React.useRef<AbortController | null>(null);
+  React.useEffect(() => {
+    projectIdRef.current = projectId;
+    viewportEpochRef.current += 1;
+    pendingFocusRef.current = null;
+    return () => {
+      convertAbortRef.current?.abort();
+      convertAbortRef.current = null;
+    };
+  }, [projectId]);
+
+  const handleConvertScreen = React.useCallback(
+    async (screen: ReferenceItem): Promise<{ ok: boolean; error?: string }> => {
+      convertAbortRef.current?.abort();
+      const controller = new AbortController();
+      convertAbortRef.current = controller;
+      const startedProjectId = projectIdRef.current;
+      const startedEpoch = viewportEpochRef.current;
+      const result = await convertScreenToEditableOnDemand({
+        screen,
+        existingItems: getCanvasState().items,
+        getLatestState: getCanvasState,
+        isStillCurrent: () => projectIdRef.current === startedProjectId,
+        signal: controller.signal,
+      });
+      if (
+        controller.signal.aborted ||
+        projectIdRef.current !== startedProjectId ||
+        (!result.ok && result.stale)
+      ) {
+        return { ok: false };
+      }
+      if (!result.ok) return { ok: false, error: result.error };
+      dispatch({ type: "PUSH_HISTORY", description: `Created editable copy of ${screen.title || "screen"}` });
+      dispatch({ type: "ADD_ITEM", item: result.artboard });
+      dispatch({ type: "SELECT_ITEM", itemId: result.artboard.id });
+      if (viewportEpochRef.current === startedEpoch) {
+        focusCanvasItems([result.artboard.id]);
+      }
+      return { ok: true };
+    },
+    [dispatch, focusCanvasItems, getCanvasState],
   );
 
   const userBusyRef = React.useRef(false);
@@ -2413,6 +2579,7 @@ export function UnifiedCanvasView({
                   isResizing={resizingId === item.id}
                   isAnalyzing={isAnalyzing(item.id)}
                   xray={xray}
+                  onConvertScreen={handleConvertScreen}
                   onPointerDown={handleItemPointerDown}
                   onResizeHandlePointerDown={handleResizePointerDown}
                 />
@@ -2777,6 +2944,7 @@ export function UnifiedCanvasView({
           onTabChange={setLeftPanelTab}
           onFocusItems={focusCanvasItems}
           onFitScreens={fitScreens}
+          onInsertPromptSnippet={insertPromptSnippet}
         />
       )}
 

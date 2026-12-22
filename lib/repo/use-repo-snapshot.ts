@@ -11,7 +11,21 @@ function localSnapshot(projectId: string) {
   const project = getProjectById(projectId);
   if (!project?.linkedRepo || project.convexProjectId) return null;
   const index = getProjectState(projectId).repoIndex;
-  return index ? { ...index, projectId, fullName: project.linkedRepo.fullName, extractedCssVars: null } : null;
+  return index
+    ? {
+        ...index,
+        projectId,
+        fullName: project.linkedRepo.fullName,
+        extractedCssVars: null,
+        summary: index.previewUrl ? { previewUrl: index.previewUrl } : null,
+      }
+    : null;
+}
+
+function readPreviewUrl(summary: unknown): string | null {
+  if (!summary || typeof summary !== "object") return null;
+  const raw = (summary as { previewUrl?: unknown }).previewUrl;
+  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 }
 
 export function useRepoSnapshot(projectId: string) {
@@ -33,8 +47,12 @@ export function useRepoSnapshot(projectId: string) {
     return () => window.removeEventListener(PROJECT_STATE_UPDATED_EVENT, update);
   }, [projectId, convexProjectId]);
 
+  const snapshot = convexProjectId ? remoteSnapshot : local?.projectId === projectId ? local : null;
+  const previewUrl = readPreviewUrl(snapshot?.summary);
+
   return {
     convexProjectId,
-    snapshot: convexProjectId ? remoteSnapshot : local?.projectId === projectId ? local : null,
+    snapshot,
+    previewUrl,
   };
 }

@@ -142,6 +142,7 @@ export function useRepoSetup({
       const { projectId } = await createProjectFromAnalysis(analysis, {
         convex: db,
         signal,
+        previewUrl,
         treeTruncated: result.treeTruncated,
         warnings: result.warnings,
         failIfRepoExists: !allowDuplicate && next.kind !== "folder",

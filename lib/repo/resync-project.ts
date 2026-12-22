@@ -684,12 +684,19 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
         : saveLocalCanvas(project.id, merge);
     if (convex && convexProjectId) {
       await saveRepoBootstrap(convex, convexProjectId, analysis, saved.variables ?? analysis.variableStore, {
+        previewUrl: result.previewUrl,
         treeTruncated: result.treeTruncated,
         warnings: resyncWarnings,
       });
     }
     if (!project.convexProjectId) {
-      upsertProjectState(project.id, { repoIndex: { components: analysis.components, routes: analysis.routes } });
+      upsertProjectState(project.id, {
+        repoIndex: {
+          components: analysis.components,
+          routes: analysis.routes,
+          ...(result.previewUrl ? { previewUrl: result.previewUrl } : {}),
+        },
+      });
     }
     recordSync(project.id, repo, analysis, target);
     return "applied";

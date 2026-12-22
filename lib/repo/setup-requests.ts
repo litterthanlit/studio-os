@@ -7,7 +7,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { dataUrlToBlob, uploadCanvasImage, type CanvasAssetTransport } from "@/lib/canvas/reference-upload";
 import type { ArtboardItem, ReferenceItem } from "@/lib/canvas/unified-canvas-state";
-import type { CapturedPage } from "@/lib/repo/capture-pages";
+import type { CapturedPage, CaptureMode } from "@/lib/repo/capture-pages";
 import type { FolderPayload } from "@/lib/repo/read-folder-selection";
 import { INSTALLATION_BLOCKED_CODE } from "@/lib/repo/installation-access";
 import { RESYNC_SIGN_IN_MESSAGE, SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
@@ -206,11 +206,17 @@ export async function requestCapture(
   opts?: {
     fallbackPaths?: string[];
     discoverNavigation?: boolean;
+    /** Defaults to "image" (screenshot-first). Pass "image+design" only for explicit editable conversion. */
+    mode?: CaptureMode;
+    deadlineMs?: number;
   },
 ): Promise<CapturedPage[] | null> {
+  const mode: CaptureMode = opts?.mode ?? "image";
+  const serverDeadlineMs = opts?.deadlineMs ?? CAPTURE_SERVER_DEADLINE_MS;
+  const waitMs = opts?.deadlineMs ? Math.max(CAPTURE_WAIT_MS, opts.deadlineMs + 3_000) : CAPTURE_WAIT_MS;
   const controller = new AbortController();
   const stop = () => controller.abort();
-  const timer = window.setTimeout(stop, CAPTURE_WAIT_MS);
+  const timer = window.setTimeout(stop, waitMs);
   signal.addEventListener("abort", stop);
   try {
     const res = await fetch("/api/projects/capture-pages", {
@@ -221,8 +227,8 @@ export async function requestCapture(
         paths,
         ...(opts?.fallbackPaths?.length ? { fallbackPaths: opts.fallbackPaths } : {}),
         ...(opts?.discoverNavigation ? { discoverNavigation: true } : {}),
-        mode: "image+design",
-        deadlineMs: CAPTURE_SERVER_DEADLINE_MS,
+        mode,
+        deadlineMs: serverDeadlineMs,
       }),
       signal: controller.signal,
     });

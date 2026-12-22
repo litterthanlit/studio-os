@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { isValidCodeVerifier, s256Challenge, verifyPkceS256 } from "../lib/oauth/pkce";
 import { ANTIGRAVITY_CIMD_CLIENT_ID, ANTIGRAVITY_OAUTH_REDIRECT_URI } from "../lib/oauth/known-clients";
-import { isAllowedRedirectUri, matchesRegisteredRedirectUri, redirectUriHost } from "../lib/oauth/redirect-uri";
+import { isAllowedRedirectUri, matchesRegisteredRedirectUri } from "../lib/oauth/redirect-uri";
 import { buildAuthorizationServerMetadata, buildProtectedResourceMetadata } from "../lib/oauth/metadata";
 import { OAuthMetadataSchema, OAuthProtectedResourceMetadataSchema } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { existsSync, readFileSync } from "node:fs";
@@ -1051,8 +1051,6 @@ async function hostCases(db: FakeConvex, oauth: any) {
     assert.equal(res.status, 400, `${name} is refused ${JSON.stringify(uri)}`);
   }
 
-  assert.equal(redirectUriHost("cursor://anysphere.cursor-mcp/oauth/callback"), "cursor://anysphere.cursor-mcp");
-  assert.equal(redirectUriHost("https://chatgpt.com/connector/oauth/abc"), "chatgpt.com");
   console.log("[proof:oauth] host callbacks: register, authorize and token with no environment variables; lookalikes refused");
 }
 

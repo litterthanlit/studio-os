@@ -48,9 +48,12 @@ export function matchesRegisteredRedirectUri(registered: readonly string[], requ
   });
 }
 
-/** What the consent page names. An app address keeps its scheme so it does not read as a website. */
 export function redirectUriHost(uri: string): string {
-  const url = parse(uri);
-  if (!url) return "";
-  return url.protocol === "http:" || url.protocol === "https:" ? url.host : `${url.protocol}//${url.host}`;
+  return parse(uri)?.host ?? "";
+}
+
+/** An address that opens an app: the browser hands it over and stays on the current page. */
+export function isAppRedirectUri(uri: string): boolean {
+  const protocol = parse(uri)?.protocol;
+  return Boolean(protocol) && protocol !== "http:" && protocol !== "https:";
 }

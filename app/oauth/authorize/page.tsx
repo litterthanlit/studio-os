@@ -8,8 +8,9 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { authorizePathForSignIn, buildAuthorizeRedirect, checkAuthorizeRequest } from "@/lib/oauth/authorize";
 import { ANTIGRAVITY_OAUTH_REDIRECT_URI, getKnownOAuthClient } from "@/lib/oauth/known-clients";
-import { redirectUriHost } from "@/lib/oauth/redirect-uri";
-import { ALL_PROJECTS, ConsentCard, ConsentMessage, type ConsentProject } from "./ConsentCard";
+import { CURSOR_APP_REDIRECT_URI, isAppRedirectUri, redirectUriHost } from "@/lib/oauth/redirect-uri";
+import { OAUTH_CODE_TTL_MS } from "@/lib/oauth/tokens";
+import { ALL_PROJECTS, ConsentCard, ConsentMessage, ConsentSentToApp, type ConsentProject } from "./ConsentCard";
 
 function isLoopbackRedirectUri(uri: string): boolean {
   try {
@@ -47,6 +48,8 @@ function AuthorizeContent() {
   const [chosenProjectId, setChosenProjectId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // Set once an app address has been opened. A web redirect leaves the page, so it never needs this.
+  const [handedOver, setHandedOver] = React.useState<{ allowedUrl: string | null } | null>(null);
 
   const origin = typeof window === "undefined" ? "" : window.location.origin;
   const check = React.useMemo(
@@ -89,6 +92,7 @@ function AuthorizeContent() {
     window.location.assign(
       buildAuthorizeRedirect(request.redirectUri, { error: "access_denied", state: request.state, iss: origin }),
     );
+    if (isAppRedirectUri(request.redirectUri)) setHandedOver({ allowedUrl: null });
   }, [request, origin]);
 
   async function handleAllow() {
@@ -103,7 +107,9 @@ function AuthorizeContent() {
         projectId: projectId ? (projectId as Id<"projects">) : undefined,
         resource: request.resource,
       });
-      window.location.assign(buildAuthorizeRedirect(request.redirectUri, { code, state: request.state, iss: origin }));
+      const url = buildAuthorizeRedirect(request.redirectUri, { code, state: request.state, iss: origin });
+      window.location.assign(url);
+      if (isAppRedirectUri(request.redirectUri)) setHandedOver({ allowedUrl: url });
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
       setError(
@@ -115,6 +121,17 @@ function AuthorizeContent() {
     }
   }
 
+  const clientName = client?.clientName ?? "An app";
+  if (handedOver) {
+    return handedOver.allowedUrl ? (
+      <ConsentSentToApp clientName={clientName} url={handedOver.allowedUrl} expiresInMs={OAUTH_CODE_TTL_MS} />
+    ) : (
+      <ConsentMessage announce title="Nothing was connected" body="You can close this tab." />
+    );
+  }
+  if (check?.kind === "redirect-error" && isAppRedirectUri(check.redirectUri)) {
+    return <ConsentMessage announce title="This connection cannot continue" body={`Nothing was connected. Start again from ${clientName}.`} />;
+  }
   if (check?.kind === "show-error") {
     return <ConsentMessage title="This connection cannot continue" body={check.message} />;
   }
@@ -124,8 +141,9 @@ function AuthorizeContent() {
 
   return (
     <ConsentCard
-      clientName={client?.clientName ?? "An app"}
+      clientName={clientName}
       redirectHost={redirectUriHost(request.redirectUri)}
+      cursorApp={request.redirectUri === CURSOR_APP_REDIRECT_URI}
       verified={
         Boolean(getKnownOAuthClient(request.clientId)) ||
         request.redirectUri === ANTIGRAVITY_OAUTH_REDIRECT_URI ||

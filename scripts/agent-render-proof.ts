@@ -584,7 +584,7 @@ async function testChromiumRenderAndCrop() {
     process.env.STUDIO_OS_DISABLE_SCREENSHOT = "true";
     const disabledResult = await tryRenderDesignTree(SAMPLE_IR_V7_TREE, { width: 1440 });
     assert.equal(disabledResult, null, "tryRenderDesignTree must return null when STUDIO_OS_DISABLE_SCREENSHOT=true");
-    console.log("  ✓ STUDIO_OS_DISABLE_SCREENSHOT=true graceful skip");
+    console.log("  ✓ STUDIO_OS_DISABLE_SCREENSHOT=true turns rendering off cleanly");
   } finally {
     if (previousDisable === undefined) delete process.env.STUDIO_OS_DISABLE_SCREENSHOT;
     else process.env.STUDIO_OS_DISABLE_SCREENSHOT = previousDisable;

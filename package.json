@@ -87,6 +87,7 @@
     "qa:launch-benchmark:strict": "npx tsx scripts/launch-benchmark-preflight.ts --strict",
     "qa:preview": "npx tsx scripts/qa/preview.ts",
     "proof:all": "npx tsx scripts/run-all-proofs.ts",
+    "smoke:app": "npx tsx scripts/app-smoke.ts",
     "proof:brief-tone": "npx tsx scripts/brief-tone-proof.ts",
     "proof:screen-set-continuation": "npx tsx scripts/screen-set-continuation-proof.ts",
     "proof:media-fallback": "npx tsx scripts/media-fallback-proof.ts",

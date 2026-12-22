@@ -52,14 +52,16 @@ Optional keys enable additional services.
 
 ## Continuous integration
 
-Pull requests run the dependency audit and repository checks. Code changes also build the Connect CLI, run lint, type checks and security checks, and select proofs by changed path. Convex and Chromium jobs start after verification succeeds when the change affects those areas. For the exact rules, see [the selector](scripts/ci-scope.mjs).
+Every push to `main` and every pull request runs every check. That covers the dependency audit, lint, types, all proofs, the browser proofs, Convex codegen and a production build. A pull request that only changes Markdown at the root or in `docs/` runs the checks that read those files. See [the selector](scripts/ci-scope.mjs).
 
-Changes to CI, root dependencies or build configuration select the full suite. Every push to `main` also runs it. To request full verification on a feature branch, choose **Actions → CI → Run workflow** and select that branch.
-
-Preview the checks for your committed changes locally after fetching `origin/main`.
+The `app` job opens the built app in Chrome against a throwaway Convex deployment. It signs up, creates a project, writes on the canvas and finds the work again from a second browser. To run it locally, use two terminals. It refuses any Convex deployment that is not on your machine.
 
 ```bash
-git diff --no-renames --name-only -z origin/main...HEAD -- | node scripts/ci-scope.mjs
+CONVEX_AGENT_MODE=anonymous npx convex dev
+```
+
+```bash
+npm run smoke:app
 ```
 
 ## For AI Agents

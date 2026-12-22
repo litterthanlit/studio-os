@@ -724,7 +724,7 @@ async function runTests(mock: MockServerControl) {
     const pkg = JSON.parse(
       fs.readFileSync(path.join(ROOT, "packages", "connect", "package.json"), "utf8"),
     ) as Record<string, unknown>;
-    assert.equal("dependencies" in pkg, false);
+    assert.deepEqual(Object.keys(pkg.dependencies as object), ["playwright-core"], "only the browser commands need a package");
     assert.ok(
       typeof pkg.bin === "object" &&
         pkg.bin !== null &&

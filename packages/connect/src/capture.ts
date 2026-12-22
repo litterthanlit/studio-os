@@ -2,13 +2,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
-import type { Browser, Page } from "playwright";
+import type { Browser, Page } from "playwright-core";
+import { openBrowser } from "./browser";
 import type { CaptureManifest, CaptureOptions, ConnectEnv } from "./types";
 
 type LocalEnv = Pick<ConnectEnv, "home" | "log">;
 type Ask = (prompt: string) => Promise<string>;
 
-function validSize(width: number, height: number) {
+export function validSize(width: number, height: number) {
   return Number.isInteger(width) && width >= 320 && width <= 2560 &&
     Number.isInteger(height) && height >= 240 && height <= 2000;
 }
@@ -138,8 +139,7 @@ export async function captureSession(browser: Browser, env: LocalEnv, options: C
 }
 
 export async function capture(env: LocalEnv, options: CaptureOptions) {
-  const { chromium } = await import("playwright");
-  const browser = await chromium.launch({ headless: false, chromiumSandbox: true });
+  const browser = await openBrowser();
   const input = createInterface({ input: process.stdin, output: process.stdout });
   const stop = new AbortController();
   input.on("SIGINT", () => stop.abort());

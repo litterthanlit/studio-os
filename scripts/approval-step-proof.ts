@@ -55,9 +55,10 @@ const long = fixMessage({ approval, name: "n".repeat(130), request: "r".repeat(2
 assert.deepEqual(sanitizeDirectionMessage(long), long, "saving keeps the request and the ID it is found by");
 
 for (const kind of ["build", "fix", "link", "check"] as const) {
-  const text = agentMessage(kind, { projectId: "p1", approvalId: "a1", fix: fix.text });
+  const text = agentMessage(kind, { projectId: "p1", approvalId: "a1", fix: fix.text, openApp: "npx look" });
   assert.match(text, /project p1, approval a1/);
   assert.equal(text.includes("Darker button"), kind === "fix");
+  assert.equal(text.endsWith("\nnpx look"), kind === "build" || kind === "fix", "the command stands alone on the last line");
   assert.equal(text.includes("pending capture"), kind === "link", "a linked result cannot be linked again");
 }
 

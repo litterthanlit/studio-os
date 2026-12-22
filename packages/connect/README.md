@@ -21,23 +21,40 @@ npx tsx packages/connect/src/cli.ts doctor
 npx tsx packages/connect/src/cli.ts uninstall
 ```
 
-## Capture a running app
+## Show your running app to Studio
 
-For a localhost or signed-in screen, use Node 20+ and a desktop terminal. The capture command uses optional Playwright and requires its local Chromium browser. From a Studio OS checkout with dependencies installed, run the following.
+Studio shows the command for your project when you choose **Show the result**, and your agent gets the same one. It needs Node 20+ and Google Chrome or Microsoft Edge on the computer where you use Studio. There is nothing to install.
 
 ```bash
-npx playwright install chromium
-npx tsx packages/connect/src/cli.ts capture --viewport 1440x900
+npx --allow-remote=root -y https://<your Studio>/helper/<build>.tgz look "http://localhost:3000" --project <project ID> --url https://<your Studio>
+```
+
+1. Your app opens in its own window. Sign in if you need to, open the screen and leave the window open. The command finishes and the window stays.
+2. In Studio, choose **Show the result**. Studio takes the picture at the size and scroll position you approved, then asks **Does this look right?**
+3. Run the command again to load the latest version or another address in the same window. Close the window when you are done.
+
+The picture shows what is in the window, with the account, filters and dialogs you left there. Studio doesn’t reload the page. For a moment it uses the approved size and scroll position, holds endless animations at their start, and hides scrollbars, the text cursor and the Next.js development badge. Then it puts everything back. Keep one tab open in that window and its zoom at 100%.
+
+- **What leaves your computer.** Nothing until you choose **Looks right** or approve the picture. Then Studio saves it privately in your project. Studio never receives the address of your app, your sign-in or anything else from the window.
+- **Who can ask for a picture.** The only website that can is the Studio address in the command, from a tab on the same computer. The helper listens on this computer only and stops when you close the window. Other programs on the computer can reach it while it is open, including from another person’s account. Don’t use it on a computer you share.
+- **Where sign-in is kept.** In `~/.studio-os/browser/<project ID>`, apart from your own browser. Delete that folder to forget it. Some sign-in providers refuse a window that a program opened. Sign in another way there, such as with a test account.
+
+### Save the picture as files
+
+Use this when the app runs on another computer, or when you want to check a picture before Studio sees it. Studio shows the full command under **Use files instead**.
+
+```bash
+npx --allow-remote=root -y https://<your Studio>/helper/<build>.tgz capture --viewport 1440x900
 ```
 
 1. Navigate in the original browser tab, sign in, and stage your screen. Type `preview` in the terminal.
 2. Check the offline preview for private data. Press Enter to discard it or type `export` to save `screen.png` and `screen.json` in a new private folder under `~/.studio-os/captures/`. Keep the terminal open.
 3. In Studio, open the intended project. On supported browsers, click **Choose ~/.studio-os/captures**, select that folder and use **Preview latest** for the relevant screen. The latest export can come from any project. Check the image before sharing. You can also select both files from one export manually. Use **Forget folder** to clear the folder selection.
 4. After the code changes, type `recapture` at the main prompt. The CLI checks the original tab’s URL locally, restores the viewport and reloads. Restore the same account, data, filters and modal, then type `ready`. The CLI restores the scroll position and opens a new offline preview.
-5. Type `same` only if the intended state matches, then `export` to save the new pair. Press Enter at either prompt to discard. In Studio, open the approved idea, choose **Show the result** and select the new export.
+5. Type `same` only if the intended state matches, then `export` to save the new pair. Press Enter at either prompt to discard. In Studio, open the approved idea, choose **Show the result**, then **Use files instead**, and select the new export.
 6. Press Enter at the main prompt to close the temporary browser. Delete local exports when you no longer need them.
 
-To continue later, run `studio-os capture --resume /path/to/screen.json` with the installed CLI. For a rendered design, run `studio-os capture --state-key <UUID> --viewport 1440x900` with the approved key and dimensions. In either case you must manually recreate the original route and confirm the state. The manifest contains no URL or credentials. Visible screen content remains in the PNG. The CLI makes no upload.
+To continue later, add `--resume /path/to/screen.json` in place of `--viewport`. For a rendered design, add `--state-key <UUID>` with the approved key. In either case you must manually recreate the original route and confirm the state. The manifest contains no URL or credentials. Visible screen content remains in the PNG. The CLI makes no upload.
 
 Supported viewports are 320–2560 CSS pixels wide and 240–2000 high at DPR 1. PNGs are limited to 8 MiB.
 
@@ -45,7 +62,7 @@ Supported viewports are 320–2560 CSS pixels wide and 240–2000 high at DPR 1.
 
 Choose **Share picture** after approving to let one connection read only the approved target. You can change this later under **Details**. Use a dedicated token if you want to limit access to one tool. Every tool using that credential can read the image. Revoking access blocks new reads and leaves existing copies with the recipient.
 
-Ask the agent to read the approval via `get_directions`, fetch its exact target with `get_screen_design` and acknowledge it. After you upload the running result, the agent can refresh `get_directions` and link the pending capture to the code revision without asking you to paste an ID. Unlinked uploads expire after 24 hours. Studio compares the two images on your device and asks **Does this look right?** Hold the picture to see your pick. **Looks right** saves the running result privately. **Fix it** sends your note and where the pictures differ, and keeps the picture on your device.
+Ask the agent to read the approval via `get_directions`, fetch its exact target with `get_screen_design` and acknowledge it. `get_directions` also returns `openAppCommand`, which the agent runs on your computer once the screen is running. After you upload the running result, the agent can refresh `get_directions` and link the pending capture to the code revision without asking you to paste an ID. Unlinked uploads expire after 24 hours. Studio compares the two images on your device and asks **Does this look right?** Hold the picture to see your pick. **Looks right** saves the running result privately. **Fix it** sends your note and where the pictures differ, and keeps the picture on your device.
 
 ## Configuration files managed
 

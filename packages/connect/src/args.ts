@@ -1,9 +1,11 @@
-import { CLIENT_IDS, type CaptureOptions, type ClientId } from "./types";
+import { CLIENT_IDS, type CaptureOptions, type ClientId, type LookOptions } from "./types";
+import { normalizeApiUrl } from "./verify-server";
 
-export type CommandName = "capture" | "connect" | "doctor" | "uninstall" | "help";
+export type CommandName = "look" | "capture" | "connect" | "doctor" | "uninstall" | "help";
 
 export type ParsedArgs = {
   command: CommandName;
+  look?: LookOptions;
   capture?: CaptureOptions;
   apiUrl?: string;
   token?: string;
@@ -17,6 +19,7 @@ export type ParsedArgs = {
 };
 
 const VALID_COMMANDS = new Set<CommandName>([
+  "look",
   "connect",
   "capture",
   "doctor",
@@ -52,6 +55,7 @@ const BOOLEAN_FLAGS = new Set<string>([
  */
 export function parseArgs(argv: string[]): ParsedArgs {
   let command: CommandName | null = null;
+  let page: string | undefined;
   const capture: CaptureOptions = {};
   let apiUrl: string | undefined;
   let token: string | undefined;
@@ -124,6 +128,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
         throw new Error("Unknown command. Run studio-os --help.");
       }
       command = arg as CommandName;
+    } else if (command === "look" && page === undefined) {
+      page = arg;
     } else {
       throw new Error("Unexpected argument. Run studio-os --help.");
     }
@@ -144,7 +150,16 @@ export function parseArgs(argv: string[]): ParsedArgs {
     };
   }
 
-  if (command === "capture") {
+  let look: LookOptions | undefined;
+  if (command === "look") {
+    if (token || clients || repo || tokenInEnv || oauth || skipVerify || capture.viewport || capture.resume || capture.stateKey) {
+      throw new Error("Look accepts only an address, --project and --url.");
+    }
+    if (!projectDir || !/^[a-z0-9]{1,64}$/i.test(projectDir)) {
+      throw new Error("Copy the whole command from Studio OS. It names the project after --project.");
+    }
+    look = { url: appAddress(page), project: projectDir, studio: normalizeApiUrl(apiUrl) };
+  } else if (command === "capture") {
     if (apiUrl || token || clients || projectDir || repo || homeDir || tokenInEnv || oauth || skipVerify) {
       throw new Error("Capture accepts only --viewport, --state-key or --resume. Navigate inside the local browser.");
     }
@@ -157,6 +172,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
   return {
     command,
     ...(command === "capture" ? { capture } : {}),
+    ...(look ? { look } : {}),
     apiUrl,
     token,
     clients,
@@ -167,6 +183,16 @@ export function parseArgs(argv: string[]): ParsedArgs {
     oauth,
     skipVerify,
   };
+}
+
+export function appAddress(value = ""): string {
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `http://${value}`);
+    if (url.protocol === "http:" || url.protocol === "https:") return url.href;
+  } catch {
+    // The message below never repeats what was typed.
+  }
+  throw new Error("Write the address of your running app after look, such as http://localhost:3000.");
 }
 
 function parseClientList(raw: string): ClientId[] {

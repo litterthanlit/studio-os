@@ -14,6 +14,7 @@ import {
   clearCanvasSyncMetadata,
   loadCanvasSyncMetadata,
 } from "@/lib/canvas/canvas-persistence";
+import { hashStoredCanvasState } from "@/lib/canvas/canvas-content-hash";
 import type { UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
 import type { LinkedRepoInfo, RepoAnalysisResult } from "@/lib/repo/repo-types";
 
@@ -117,7 +118,6 @@ const RESPONSIVE_BACKUP_PREFIX = "studio-os:canvas-before-responsive:";
 const CANVAS_CONFLICT_BACKUP_PREFIX = "studio-os:canvas-conflict-backup:";
 const COMFORT_ZOOM_PREFIX = "studio-os:comfort-zoom-v2:";
 const FIT_ON_OPEN_PREFIX = "studio-os:fit-on-open:";
-const BUILTIN_PROJECT_IDS = new Set(["starter-canvas", "sample-project"]);
 
 function getStorage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -142,46 +142,66 @@ function isQuotaExceededError(err: unknown): boolean {
   );
 }
 
-function listStorageKeys(storage: Storage): string[] {
-  const keys = new Set<string>();
-  try {
-    for (let i = 0; i < storage.length; i += 1) {
-      const key = storage.key(i);
-      if (key) keys.add(key);
-    }
-  } catch {
-    // Ignore storage iteration failures
-  }
-  try {
-    for (const key of Object.keys(storage)) {
-      keys.add(key);
-    }
-  } catch {
-    // Ignore enumerable-key fallback failures
-  }
-  return Array.from(keys);
+/** True when the stored canvas is still the one last confirmed in the cloud. Edits made while
+ * signed out change the canvas but not its metadata, so `source: "remote"` alone is not proof. */
+function isCloudCopy(storage: Storage, projectId: string): boolean {
+  const meta = loadCanvasSyncMetadata(projectId);
+  if (meta?.source !== "remote" || !meta.contentHash) return false;
+  const body = storage.getItem(`${CANVAS_V3_PREFIX}${projectId}`);
+  return body !== null && hashStoredCanvasState(body) === meta.contentHash;
 }
 
-function storageItemSize(storage: Storage, key: string): number {
-  try {
-    return storage.getItem(key)?.length ?? 0;
-  } catch {
-    return 0;
-  }
+function hasReadableCanvas(storage: Storage, projectId: string): boolean {
+  const canvas = safeParse<{ schemaVersion?: number; items?: unknown } | null>(
+    storage.getItem(`${CANVAS_V3_PREFIX}${projectId}`),
+    null,
+  );
+  return (canvas?.schemaVersion === 3 || canvas?.schemaVersion === 4) && Array.isArray(canvas.items);
 }
-
-type EvictionCandidate = {
-  key: string;
-  size: number;
-  clearSyncProjectId?: string;
-};
 
 /**
- * Incrementally evict regenerable Studio OS browser caches when localStorage
- * hits its ~5 MB quota, stopping as soon as `storage.setItem(key, value)` fits.
- * Never evicts unsaved local drafts (`source === "local"`) or local-only
- * projects without a `convexProjectId`.
+ * What can go without losing work: exact duplicates, inputs a saved canvas has replaced, and
+ * canvases that match their last cloud save. Quota recovery and Settings cleanup share this list.
+ * Everything else stays, because a project missing from the list can still be someone's draft.
+ * Canvases come last, so quota recovery can stop before hashing them.
  */
+function* findRemovableCopies(
+  storage: Storage,
+  protectProjectId?: string,
+): Generator<{ key: string; cloudCanvasId?: string }> {
+  const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i) ?? "");
+  const idsWith = (prefix: string) =>
+    keys.filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+  const savedState = (id: string) =>
+    safeParse<ProjectState | null>(storage.getItem(projectStateKey(id)), null);
+
+  for (const id of idsWith(LEGACY_COVER_PREFIX)) {
+    const key = legacyCoverKey(id);
+    if (savedState(id)?.coverImage === storage.getItem(key)) yield { key };
+  }
+  for (const id of idsWith(LEGACY_CANVAS_SYSTEM_PREFIX)) {
+    const key = `${LEGACY_CANVAS_SYSTEM_PREFIX}${id}`;
+    const tokens = savedState(id)?.canvas?.designTokens;
+    if (tokens && JSON.stringify(tokens) === storage.getItem(key)) yield { key };
+  }
+
+  // `migrateToV3` reads these only while the project has no saved canvas.
+  for (const prefix of [COMPOSE_WORKSPACE_PREFIX, CANVAS_SESSION_PREFIX, REFERENCES_PREFIX]) {
+    for (const id of idsWith(prefix)) {
+      if (hasReadableCanvas(storage, id)) yield { key: `${prefix}${id}` };
+    }
+  }
+
+  // Projects opened from another device never enter the local list, so only a listed project
+  // without a cloud id is known to be local.
+  const localOnly = new Set(getProjects().filter((p) => !p.convexProjectId).map((p) => p.id));
+  for (const id of idsWith(CANVAS_V3_PREFIX)) {
+    if (id === protectProjectId || localOnly.has(id)) continue;
+    if (isCloudCopy(storage, id)) yield { key: `${CANVAS_V3_PREFIX}${id}`, cloudCanvasId: id };
+  }
+}
+
+/** Write, removing one proven copy at a time when localStorage is full until the value fits. */
 function writeStorageWithEviction(
   storage: Storage,
   key: string,
@@ -196,101 +216,14 @@ function writeStorageWithEviction(
       return { ok: false, error: initialError, quota: false };
     }
 
-    const projects = safeParse<StoredProject[]>(storage.getItem(PROJECTS_KEY) ?? null, []);
-    const knownIds = new Set<string>();
-    const cloudSyncedIds = new Set<string>();
-    for (const proj of projects) {
-      knownIds.add(proj.id);
-      if (proj.convexProjectId) {
-        knownIds.add(proj.convexProjectId);
-        cloudSyncedIds.add(proj.id);
-      }
-    }
-
-    const allKeys = listStorageKeys(storage);
-    const seen = new Set<string>([key]);
-    const tier1: EvictionCandidate[] = [];
-    const tier2: EvictionCandidate[] = [];
-    const tier3: EvictionCandidate[] = [];
-
-    const pushCandidate = (tier: EvictionCandidate[], candidateKey: string, clearSyncProjectId?: string) => {
-      if (seen.has(candidateKey)) return;
-      seen.add(candidateKey);
-      tier.push({
-        key: candidateKey,
-        size: storageItemSize(storage, candidateKey),
-        clearSyncProjectId,
-      });
-    };
-
-    for (const k of allKeys) {
-      if (k === key || !k.startsWith("studio-os:")) continue;
-
-      // Tier 1: Legacy / duplicate mirrors that never hold unique user edits.
-      if (
-        k.startsWith(CANVAS_SESSION_PREFIX) ||
-        k.startsWith(COMPOSE_WORKSPACE_PREFIX) ||
-        k.startsWith(COMFORT_ZOOM_PREFIX) ||
-        k.startsWith(LEGACY_CANVAS_SYSTEM_PREFIX) ||
-        k.startsWith(LEGACY_COVER_PREFIX) ||
-        (k.startsWith(FIT_ON_OPEN_PREFIX) && k !== `${FIT_ON_OPEN_PREFIX}${protectProjectId ?? ""}`)
-      ) {
-        pushCandidate(tier1, k);
-        continue;
-      }
-
-      // Per-project cached payloads.
-      const prefix = [
-        CANVAS_V3_PREFIX,
-        PROJECT_STATE_PREFIX,
-        REFERENCES_PREFIX,
-        RESPONSIVE_BACKUP_PREFIX,
-        CANVAS_CONFLICT_BACKUP_PREFIX,
-      ].find((p) => k.startsWith(p));
-      if (!prefix) continue;
-
-      const ownerProjectId = k.slice(prefix.length);
-      if (!ownerProjectId || ownerProjectId === protectProjectId) continue;
-
-      const syncMeta = prefix === CANVAS_V3_PREFIX ? loadCanvasSyncMetadata(ownerProjectId) : null;
-      const hasUnsyncedLocalDraft = syncMeta?.source === "local";
-
-      // Tier 2: Orphaned caches for deleted / unknown projects (excluding built-ins and unsynced drafts).
-      if (!knownIds.has(ownerProjectId) && !BUILTIN_PROJECT_IDS.has(ownerProjectId)) {
-        if (!hasUnsyncedLocalDraft) {
-          pushCandidate(tier2, k, prefix === CANVAS_V3_PREFIX ? ownerProjectId : undefined);
-        }
-        continue;
-      }
-
-      // Tier 3: Clean cloud-synced caches for OTHER Convex projects (Convex owns their state).
-      if (cloudSyncedIds.has(ownerProjectId)) {
-        if (prefix === CANVAS_V3_PREFIX) {
-          if (syncMeta?.source === "remote") {
-            pushCandidate(tier3, k, ownerProjectId);
-          }
-        } else {
-          pushCandidate(tier3, k);
-        }
-      }
-    }
-
-    const byLargest = (a: EvictionCandidate, b: EvictionCandidate) => b.size - a.size;
-    const ordered = [
-      ...tier1.sort(byLargest),
-      ...tier2.sort(byLargest),
-      ...tier3.sort(byLargest),
-    ];
-
     let lastError: unknown = initialError;
-    for (const candidate of ordered) {
+    for (const candidate of findRemovableCopies(storage, protectProjectId)) {
+      if (candidate.key === key) continue;
       try {
         storage.removeItem(candidate.key);
-        if (candidate.clearSyncProjectId) {
-          clearCanvasSyncMetadata(candidate.clearSyncProjectId);
-        }
+        if (candidate.cloudCanvasId) clearCanvasSyncMetadata(candidate.cloudCanvasId);
       } catch {
-        // Ignore individual removal errors
+        continue;
       }
       try {
         storage.setItem(key, value);
@@ -383,7 +316,9 @@ export function uniqueProjectSlug(name: string, extraTaken?: Iterable<string>): 
   const isAvailable = (slug: string) => {
     if (existing.has(slug)) return false;
     if (!storage || storage.getItem(`${CANVAS_V3_PREFIX}${slug}`) === null) return true;
-    return loadCanvasSyncMetadata(slug)?.source === "remote";
+    const meta = loadCanvasSyncMetadata(slug);
+    // Metadata from before content hashes can only be taken at its word.
+    return meta?.source === "remote" && (!meta.contentHash || isCloudCopy(storage, slug));
   };
   if (isAvailable(base)) return base;
   let suffix = 2;
@@ -433,6 +368,18 @@ export function saveProject(project: StoredProject): boolean {
   }
   emit(PROJECTS_UPDATED_EVENT);
   return true;
+}
+
+export const LOCAL_PROJECT_SAVE_ERROR =
+  "Couldn’t save this project. Allow site data or free up browser storage, then try again.";
+
+/** For projects whose only copy is this browser: false when it was not stored, for any reason. */
+export function trySaveLocalProject(project: StoredProject): boolean {
+  try {
+    return saveProject(project);
+  } catch {
+    return false;
+  }
 }
 
 export function setProjectConvexId(projectId: string, convexProjectId: string) {
@@ -521,6 +468,19 @@ export function deleteProject(projectId: string) {
   emit(PROJECT_REFERENCES_UPDATED_EVENT);
   emit(PROJECT_STATE_UPDATED_EVENT);
   emit(PROJECT_TASKS_UPDATED_EVENT);
+}
+
+/** Settings cleanup. Returns how many entries were removed. */
+export function clearCachedCopies(): number {
+  const storage = getStorage();
+  if (!storage) return 0;
+  let cleared = 0;
+  for (const { key, cloudCanvasId } of findRemovableCopies(storage)) {
+    storage.removeItem(key);
+    if (cloudCanvasId) clearCanvasSyncMetadata(cloudCanvasId);
+    cleared += 1;
+  }
+  return cleared;
 }
 
 export function clearUserSessionStorage() {
@@ -697,12 +657,13 @@ function sanitizeForStorage(state: ProjectState): ProjectState {
   return { ...state, canvas };
 }
 
+/** Returns false, leaving the previously stored state as it was, when the update does not fit. */
 export function upsertProjectState(
   projectId: string,
   nextState: Partial<ProjectState>
-) {
+): boolean {
   const storage = getStorage();
-  if (!storage) return;
+  if (!storage) return false;
 
   const current = getProjectState(projectId);
   const merged: ProjectState = {
@@ -725,13 +686,9 @@ export function upsertProjectState(
     JSON.stringify(sanitizeForStorage(merged)),
     projectId,
   );
-  if (!primaryWrite.ok && primaryWrite.quota) {
-    // Last-resort: if quota still exceeded even after sanitization & eviction
-    // (e.g. large analysis object or many variants), drop the canvas state
-    // entirely and keep the rest of the project data intact.
-    console.warn("[project-store] localStorage quota exceeded; dropping canvas state for", projectId);
-    const fallback: ProjectState = { ...merged, canvas: undefined };
-    writeStorageWithEviction(storage, projectStateKey(projectId), JSON.stringify(fallback), projectId);
+  if (!primaryWrite.ok) {
+    console.warn("[project-store] could not save project state in localStorage:", projectId);
+    return false;
   }
 
   // Legacy mirror keys are best-effort only (already persisted inside projectStateKey).
@@ -756,6 +713,7 @@ export function upsertProjectState(
   }
 
   emit(PROJECT_STATE_UPDATED_EVENT);
+  return true;
 }
 
 export function getProjectCover(projectId: string): string | null {

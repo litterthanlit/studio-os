@@ -1,5 +1,6 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { useWelcomeOverlay, WelcomeOverlay } from "../../app/canvas-v1/components/WelcomeOverlay";
 import { useReferenceExtractor } from "../../app/canvas-v1/hooks/useReferenceExtractor";
 import { CanvasProvider, useCanvas } from "../../lib/canvas/canvas-context";
 import { hashCanvasPersistState } from "../../lib/canvas/canvas-content-hash";
@@ -464,6 +465,61 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     saved(10);
   },
+  async "a browser-only edit that cannot be stored warns, asks before leaving and can be retried"() {
+    server.signedIn = false;
+    await publish(undefined);
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === `studio-os:canvas-v3:${slug}`) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+    const closeTab = async () => {
+      let allowed = true;
+      await act(async () => { allowed = window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
+      return allowed;
+    };
+    try {
+      await advance(debounce);
+      equal(!!findButton("Retry"), false, "Opening a canvas does not warn");
+      equal(await closeTab(), true, "Nothing to lose yet");
+      await move(12);
+      equal(await closeTab(), false, "Asks before the first failed edit is lost");
+      equal(!!findButton("Retry"), true, "Failed edit offers Retry");
+      equal(loadUnifiedCanvas(slug).items[0].x, 0, "The last saved canvas survives");
+      await click("Dismiss");
+      await dispatch({ type: "SET_VIEWPORT", pan: { x: 50, y: 0 }, zoom: 1 });
+      await advance(debounce);
+      equal(!!findButton("Retry"), false, "Panning does not reopen a dismissed warning");
+      await move(22);
+      await advance(debounce);
+      equal(!!findButton("Retry"), true, "A new edit warns again");
+      await act(async () => equal(current.flushLocalDraft?.(), false, "In-app navigation can tell the edit is unsaved"));
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
+    await click("Retry");
+    equal(!!findButton("Retry"), false, "Saving clears the warning");
+    equal(loadUnifiedCanvas(slug).items[0].x, 22, "Latest edit stored");
+    equal(await closeTab(), true, "Free to leave once stored");
+    equal(server.writes.length, 0, "Nothing sent to the cloud");
+  },
+  async "the welcome dialog reports a full browser and still closes"() {
+    function Welcome() {
+      const { visible, dismiss } = useWelcomeOverlay();
+      return <WelcomeOverlay visible={visible} onDismiss={dismiss} projectId={slug} />;
+    }
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+    try {
+      await act(async () => root.render(<Welcome />));
+      await click("Open starter canvas");
+      equal(!!document.querySelector("[role=alert]"), true, "Says the starter canvas was not saved");
+      await click("Start from scratch");
+      equal(!!document.querySelector("dialog"), false, "Dialog closes");
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
+  },
   async "failed cache writes never mark stale content as synced"() {
     await publish(remote());
     const setItem = Storage.prototype.setItem;
@@ -588,6 +644,7 @@ export async function run() {
     timers.clear();
     server.writes = [];
     server.failure = "";
+    server.signedIn = true;
     server.hold = null;
     saveUnifiedCanvas(slug, canvas(), { touchSyncMeta: false });
     const host = document.body.appendChild(document.createElement("div"));

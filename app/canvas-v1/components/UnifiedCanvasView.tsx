@@ -236,7 +236,7 @@ export function UnifiedCanvasView({
   initialOpenClaude,
   embedConfig,
 }: UnifiedCanvasViewProps) {
-  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick } = useCanvas();
+  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick, flushLocalDraft } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
@@ -2733,6 +2733,7 @@ export function UnifiedCanvasView({
         onCycleEditorTheme={forcedEmbedTheme ? undefined : cyclePreference}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         hideHomeLink={embedConfig?.hideHomeLink}
+        flushLocalDraft={flushLocalDraft}
         hideAgentConnect={embedConfig?.hideAgentConnect}
       />
 

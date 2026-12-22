@@ -8,6 +8,7 @@
 
 import * as React from "react";
 import { persistStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
+import { LOCAL_PROJECT_SAVE_ERROR } from "@/lib/project-store";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -35,10 +36,12 @@ export function useWelcomeOverlay() {
   }, []);
 
   const dismiss = React.useCallback(() => {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(ONBOARDING_KEY, "true");
-    }
     setVisible(false);
+    try {
+      window.localStorage.setItem(ONBOARDING_KEY, "true");
+    } catch {
+      // Full storage must not trap people behind this dialog. It shows again next visit.
+    }
   }, []);
 
   const show = React.useCallback(() => {
@@ -61,6 +64,7 @@ type WelcomeOverlayProps = {
 
 export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlayProps) {
   const isStarter = projectId === STARTER_CANVAS_PROJECT_ID;
+  const [saveFailed, setSaveFailed] = React.useState(false);
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   const primaryRef = React.useRef<HTMLButtonElement>(null);
 
@@ -86,6 +90,10 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
       return;
     }
     const starterId = persistStarterCanvas();
+    if (!starterId) {
+      setSaveFailed(true);
+      return;
+    }
     onDismiss();
     // Navigate to the starter canvas
     window.location.href = `/canvas?project=${encodeURIComponent(starterId)}`;
@@ -146,6 +154,12 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
             ))}
           </ol>
         </div>
+
+        {saveFailed ? (
+          <p role="alert" className="px-7 text-[13px] leading-[1.45] text-[var(--text-primary)]">
+            {LOCAL_PROJECT_SAVE_ERROR}
+          </p>
+        ) : null}
 
         {/* CTAs */}
         <div className="flex shrink-0 gap-2.5 px-4 py-4 sm:px-7">

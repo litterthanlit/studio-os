@@ -8,7 +8,9 @@ Start here when developing Studio OS. This file owns current product direction, 
 
 **The visual decision is the fundamental unit.** The Builder Canvas lets the builder compare and approve a change. The AI Design Director explains tradeoffs. Design Memory preserves the choice and its rationale. Verification checks the running result. A compatible agent embed and the full canvas should share one decision.
 
-Keep three inputs distinct. The current screen shows what exists, repo constraints say what to preserve, and inspiration says what to change. Defer more drawing tools, inspector controls, polish passes and agent surfaces unless a specific task calls for them.
+Keep three inputs distinct. The current screen shows what exists, repo constraints say what to preserve, and inspiration says what to change.
+
+**Exploring comes first, and the interface stays out of the way.** Studio opens on the person's screens with its panels closed. Ideas appear on the canvas under the design they grew from, and choosing or varying one happens on the design itself. Keep one next step visible, and put anything else behind a control that already exists. Defer more drawing tools, inspector controls and agent surfaces unless a specific task calls for them.
 
 ## What works today
 
@@ -16,7 +18,7 @@ Keep three inputs distinct. The current screen shows what exists, repo constrain
 | --- | --- | --- |
 | Repo and screens | [Onboarding](components/new-project/useRepoSetup.ts), [capture](lib/repo/capture-pages.ts), [re-sync](lib/repo/resync-project.ts) | GitHub access is read-only and covers only the person's own GitHub account. Organization repos stay blocked until access is checked per person and repo ([rule](lib/repo/installation-access.ts)). Hosted capture uses public HTTPS pages. A deployed page can differ from the synced commit. Re-sync protects edited artboards. |
 | References and taste | [Agent state](lib/agent/effective-design-state.ts), [intent](lib/intent/brief.ts), [engine](lib/engine/pipeline.ts) | Inspiration takes priority over untouched page captures. The MCP brief reports stored taste and reference coverage. Generation and manual refresh run extraction. |
-| Options and decisions | [Brainstorm](app/canvas-v1/components/BrainstormPanel.tsx), [MCP tools](lib/agent/mcp-tool-registry.ts), [canvas operations](lib/agent/canvas-agent-ops.ts) | Picking allows refinement. Owner approval freezes a private viewport and notes independently of the canvas. Acknowledgment pins the exact approval ID and hash. |
+| Options and decisions | [Ideas on the canvas](app/canvas-v1/components/IdeaActions.tsx), [family tree](lib/canvas/idea-tree.ts), [Brainstorm thread](app/canvas-v1/components/BrainstormPanel.tsx), [MCP tools](lib/agent/mcp-tool-registry.ts), [canvas operations](lib/agent/canvas-agent-ops.ts) | “More like this” records the parent idea and waits. A person still prompts their agent for each round. Picking allows refinement. Owner approval freezes a private viewport and notes independently of the canvas. Acknowledgment pins the exact approval ID and hash. |
 | Implementation | [Screen export](app/api/agent/screen-design/route.ts), [preview](lib/canvas/code-preview-doc.ts), [review](lib/verify/impl-review.ts) | The agent edits the repo. Only a current frozen target and an independent linked capture can verify a viewport. Mutable artboard comparisons are diagnostic. Behavior remains untested. |
 
 ## Engineering handoff

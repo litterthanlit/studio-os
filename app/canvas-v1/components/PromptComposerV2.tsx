@@ -2107,6 +2107,7 @@ export function PromptComposerV2({
               onFocusItems={onFocusItems}
               onSketchOver={onSketchOver}
               onClose={onClose}
+              textareaRef={textareaRef}
             />
           ) : (
             <>
@@ -2278,6 +2279,7 @@ export function PromptComposerV2({
           onFocusItems={onFocusItems}
           onSketchOver={onSketchOver}
           onClose={onClose}
+          textareaRef={textareaRef}
         />
       ) : (
         <>

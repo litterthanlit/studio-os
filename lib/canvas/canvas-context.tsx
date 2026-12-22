@@ -1461,6 +1461,9 @@ export function CanvasProvider({
     if (convexSaveTimerRef.current) {
       clearTimeout(convexSaveTimerRef.current);
     }
+    // The builder asks for something, then switches to their agent. Save it before the agent looks.
+    const asksAgent =
+      persistSnapshot.agentDirections !== lastCleanPersistSnapshotRef.current?.agentDirections;
     convexSaveTimerRef.current = setTimeout(() => {
       convexSaveTimerRef.current = null;
       if (convexSaveInFlightRef.current) return;
@@ -1478,7 +1481,7 @@ export function CanvasProvider({
         return;
       }
       void flushConvexSave();
-    }, pendingEmbedPicks.current.size ? LOCAL_CANVAS_SAVE_DEBOUNCE_MS : CONVEX_SAVE_DEBOUNCE_MS);
+    }, pendingEmbedPicks.current.size || asksAgent ? LOCAL_CANVAS_SAVE_DEBOUNCE_MS : CONVEX_SAVE_DEBOUNCE_MS);
   }, [
     convexSyncEnabled,
     flushConvexSave,
@@ -1982,6 +1985,7 @@ export function CanvasProvider({
         </FailedEmbedPicksContext.Provider>
         <AgentCanvasPresence
           visible={presence.visible}
+          revision={authorship.lastAgentRevision}
           headline={presence.headline}
           meta={presence.meta}
         />

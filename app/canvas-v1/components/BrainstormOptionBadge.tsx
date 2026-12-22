@@ -1,11 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { Check } from "lucide-react";
+import { Check, GitFork } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useFailedEmbedPick, useQueueEmbedOptionPick } from "@/lib/embed/embed-bridge-context";
 import { useCanvasDispatch, useCanvasSelector } from "@/lib/canvas/canvas-store";
-import { findActiveBrainstormOptionForItem } from "@/lib/canvas/agent-direction";
+import { findBrainstormOptionForItem, getRequestedVariation } from "@/lib/canvas/agent-direction";
 import type { AgentDirection, BrainstormOption } from "@/lib/canvas/unified-canvas-state";
 import { IconSketchBrush } from "./EditorIcons";
 
@@ -20,14 +20,14 @@ export type ActiveBrainstormOptionMatch = {
 
 /**
  * Memoized selector hook that links a canvas item (`ArtboardItem` / `CodeItem`)
- * to its active brainstorm option without subscribing to pan/zoom/drag ticks.
+ * to the brainstorm option it shows, from any round, without subscribing to pan/zoom/drag ticks.
  */
 export function useBrainstormOptionForItem(
   itemId: string,
 ): ActiveBrainstormOptionMatch | null {
   const agentDirections = useCanvasSelector((s) => s.agentDirections);
   return React.useMemo(() => {
-    const match = findActiveBrainstormOptionForItem(agentDirections, itemId);
+    const match = findBrainstormOptionForItem(agentDirections, itemId);
     if (!match) return null;
     return {
       direction: match.direction,
@@ -39,21 +39,95 @@ export function useBrainstormOptionForItem(
   }, [agentDirections, itemId]);
 }
 
+function usePickFailed(directionId: string, optionMessageId: string, optionId: string): boolean {
+  const failedPick = useFailedEmbedPick(directionId);
+  return failedPick?.pickedOptionMessageId === optionMessageId && failedPick.optionId === optionId;
+}
+
+type BrainstormOptionNameProps = {
+  itemId: string;
+  match: ActiveBrainstormOptionMatch;
+  isSelected: boolean;
+};
+
+/** The quiet name above an idea. It selects the whole design, so it also works from the keyboard. */
+export function BrainstormOptionName({ itemId, match, isSelected }: BrainstormOptionNameProps) {
+  const dispatch = useCanvasDispatch();
+  const { direction, option, messageId, isPicked } = match;
+  const failed = usePickFailed(direction.id, messageId, option.id);
+
+  return (
+    <button
+      type="button"
+      data-idea-name="true"
+      aria-pressed={isSelected}
+      title={[option.title, option.summary, option.tradeoffs && `Tradeoffs: ${option.tradeoffs}`]
+        .filter(Boolean)
+        .join("\n\n")}
+      onClick={(e) => {
+        e.stopPropagation();
+        // Enter on the idea that is already open steps into its actions.
+        const actions = isSelected && e.detail === 0 && document.querySelector<HTMLElement>("[data-brainstorm-option-badge] button");
+        if (actions) actions.focus();
+        else dispatch({ type: "SELECT_ITEM", itemId, addToSelection: e.shiftKey });
+      }}
+      className="flex h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[4px] text-left text-[13px] leading-none text-[var(--ed-text-muted)]"
+    >
+      <span className="shrink-0">{option.label}</span>
+      <span className={cn("truncate font-medium", isSelected ? "text-[var(--accent-text)]" : "text-[var(--ed-text)]")}>
+        {option.title}
+      </span>
+      {failed ? (
+        <span className="shrink-0 font-medium text-[var(--destructive)]">Not saved</span>
+      ) : isPicked ? (
+        <span className="inline-flex shrink-0 items-center gap-1 font-medium text-[var(--accent-text)]">
+          <Check size={13} strokeWidth={2} aria-hidden="true" />
+          Picked
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+/** The name placed above a card that has no header row of its own. Follows zoom without re-rendering the card. */
+export function BrainstormOptionNameAbove({ width, ...name }: BrainstormOptionNameProps & { width: number }) {
+  const zoom = useCanvasSelector((s) => s.viewport.zoom);
+  return (
+    <div
+      className="absolute bottom-full left-0"
+      style={{
+        transform: `scale(${1 / zoom})`,
+        transformOrigin: "bottom left",
+        marginBottom: 4 / zoom,
+        maxWidth: Math.max(40, Math.floor(width * zoom)),
+      }}
+    >
+      <BrainstormOptionName {...name} />
+    </div>
+  );
+}
+
+const actionClass =
+  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[6px] text-[13px] font-medium leading-none transition-colors duration-100";
+const quietActionClass = cn(
+  actionClass,
+  "text-[var(--ed-text-secondary)] hover:bg-[var(--ed-group)] hover:text-[var(--ed-text)]",
+);
+
 export type BrainstormOptionBadgeProps = {
   itemId: string;
   direction: AgentDirection;
   option: BrainstormOption;
   optionMessageId: string;
   isPicked: boolean;
-  /** Screen-px gap between the badge bottom and the container top edge. */
+  /** Screen-px gap between the bar and its anchor. */
   offsetY?: number;
+  onMoreLikeThis?: () => void;
   onSketchOver?: (itemId: string, directionId: string) => void;
+  onOpenThread?: () => void;
 };
 
-/**
- * Counter-scaled quiet hardware bar mounted above any `ArtboardItem` or `CodeItem`
- * linked to an active visual brainstorm option (`Option A · Title`, `Pick this`, `Sketch over`).
- */
+/** What the builder can do with one idea: pick it, ask for more like it, or draw over it. */
 export const BrainstormOptionBadge = React.memo(function BrainstormOptionBadge({
   itemId,
   direction,
@@ -61,119 +135,94 @@ export const BrainstormOptionBadge = React.memo(function BrainstormOptionBadge({
   optionMessageId,
   isPicked: selected,
   offsetY = 8,
+  onMoreLikeThis,
   onSketchOver,
+  onOpenThread,
 }: BrainstormOptionBadgeProps) {
   const dispatch = useCanvasDispatch();
   const queueEmbedOptionPick = useQueueEmbedOptionPick();
-  const failedPick = useFailedEmbedPick(direction.id);
-  const failed = failedPick?.pickedOptionMessageId === optionMessageId && failedPick.optionId === option.id;
+  const failed = usePickFailed(direction.id, optionMessageId, option.id);
   const isPicked = selected && !failed;
+  const requested = getRequestedVariation(direction)?.option === option;
   const zoom = useCanvasSelector((s) => s.viewport.zoom);
-  const invZoom = 1 / Math.max(zoom, 0.25);
+  const invZoom = 1 / zoom;
 
-  const tooltip = React.useMemo(() => {
-    const parts = [option.title];
-    if (option.summary) parts.push(option.summary);
-    if (option.tradeoffs) parts.push(`Tradeoffs: ${option.tradeoffs}`);
-    return parts.join("\n\n");
-  }, [option.summary, option.title, option.tradeoffs]);
-
-  const handlePick = React.useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation();
-      dispatch({
-        type: "PICK_BRAINSTORM_OPTION",
+  const handlePick = () => {
+    dispatch({
+      type: "PICK_BRAINSTORM_OPTION",
+      directionId: direction.id,
+      optionId: option.id,
+      optionMessageId,
+      messageId: queueEmbedOptionPick?.({
         directionId: direction.id,
         optionId: option.id,
-        optionMessageId,
-        messageId: queueEmbedOptionPick?.({
-          directionId: direction.id,
-          optionId: option.id,
-          pickedOptionMessageId: optionMessageId,
-        }),
-      });
-    },
-    [direction.id, dispatch, queueEmbedOptionPick, option.id, optionMessageId],
-  );
-
-  const handleSketchOver = React.useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation();
-      onSketchOver?.(itemId, direction.id);
-    },
-    [direction.id, itemId, onSketchOver],
-  );
+        pickedOptionMessageId: optionMessageId,
+      }),
+    });
+  };
 
   return (
     <div
+      role="toolbar"
+      aria-label={`${option.label}, ${option.title}`}
       data-brainstorm-option-badge="true"
       data-brainstorm-option-id={option.id}
       data-brainstorm-picked={isPicked ? "true" : "false"}
-      className={cn(
-        "absolute left-0 bottom-full z-20 flex w-max items-center gap-1.5 rounded-[6px] border px-1.5 py-1 select-none whitespace-nowrap",
-        isPicked
-          ? "border-[#4B57DB] bg-[var(--dock-bg)]"
-          : "border-[var(--dock-border)] bg-[var(--dock-bg)]",
-      )}
+      className="absolute bottom-full left-0 z-20 flex w-max select-none items-center gap-0.5 whitespace-nowrap rounded-[10px] bg-[var(--ed-panel)] p-1 shadow-[var(--ed-shadow-panel)]"
       style={{
         transform: `scale(${invZoom})`,
         transformOrigin: "bottom left",
         marginBottom: offsetY * invZoom,
-        boxShadow: "var(--dock-shadow)",
       }}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
-      <div
-        className="flex min-w-0 items-center gap-1.5 pr-0.5"
-        title={tooltip}
-      >
-        <span
-          className={cn(
-            "shrink-0 rounded-[2px] px-1.5 py-[2px] font-mono text-[9.5px] font-medium leading-none",
-            isPicked
-              ? "bg-[#4B57DB] text-white"
-              : "bg-[var(--accent-subtle)] text-[var(--accent-text)]",
-          )}
-        >
-          {option.label}
-        </span>
-        <span className="max-w-[180px] truncate text-[11px] font-medium leading-none text-[var(--text-primary)]">
-          {option.title}
-        </span>
-      </div>
-
-      <span
-        className="h-3.5 w-px shrink-0 bg-[var(--dock-border)]"
-        aria-hidden="true"
-      />
-
       <button
         type="button"
         aria-pressed={isPicked}
         onClick={handlePick}
-        title={failed ? "Retry save" : isPicked ? "Selected direction" : `Pick ${option.label}`}
         className={cn(
-          "inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[10.5px] font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]",
-          isPicked
-            ? "bg-[#4B57DB] text-white hover:bg-[#3D49C7]"
-            : "border border-[var(--border-control)] bg-[var(--card-bg)] text-[var(--text-primary)] hover:border-[#4B57DB] hover:text-[var(--accent-text)]",
+          actionClass,
+          "px-3",
+          failed
+            ? "text-[var(--destructive)] hover:bg-[var(--ed-group)]"
+            : isPicked
+              ? "bg-[var(--ed-accent-tint)] text-[var(--accent-text)]"
+              : "editor-ink-button",
         )}
       >
-        {isPicked && <Check size={10.5} strokeWidth={2} aria-hidden="true" />}
+        {isPicked && <Check size={14} strokeWidth={2} aria-hidden="true" />}
         <span aria-live="polite">{failed ? "Save failed · agent not notified · retry" : isPicked ? "Picked" : "Pick this"}</span>
       </button>
+
+      {onMoreLikeThis && (
+        <button
+          type="button"
+          aria-disabled={requested}
+          onClick={onMoreLikeThis}
+          className={cn(quietActionClass, "px-2.5", requested && "cursor-default")}
+        >
+          {requested ? <Check size={14} strokeWidth={2} aria-hidden="true" /> : <GitFork size={14} strokeWidth={1.5} className="rotate-180" aria-hidden="true" />}
+          <span>{requested ? "Asked for more" : "More like this"}</span>
+        </button>
+      )}
 
       {onSketchOver && (
         <button
           type="button"
-          onClick={handleSketchOver}
-          title={`Sketch redline over ${option.label}`}
-          className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] px-2 text-[10.5px] font-medium leading-none text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
+          onClick={() => onSketchOver(itemId, direction.id)}
+          aria-label="Sketch over"
+          title="Sketch over"
+          className={cn(quietActionClass, "w-8")}
         >
-          <IconSketchBrush size={12} strokeWidth={1.1} />
-          <span>Sketch over</span>
+          <IconSketchBrush size={16} strokeWidth={1.15} />
+        </button>
+      )}
+
+      {onOpenThread && (
+        <button type="button" onClick={onOpenThread} className={cn(quietActionClass, "px-2.5")}>
+          Details
         </button>
       )}
     </div>

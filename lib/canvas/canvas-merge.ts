@@ -1061,6 +1061,12 @@ function mergeConcurrentDirectionEdits(
     copyPickFields(preferred);
   }
 
+  // The agent has not read a request it does not hold yet, so its round cannot close it.
+  const heldIds = new Set([...(base?.messages ?? []), ...(remote.messages ?? [])].map((m) => m.id));
+  if (local.status === "pending" && local.messages?.some((m) => m.basedOn && !m.options && !heldIds.has(m.id))) {
+    merged.status = "pending";
+  }
+
   // Resolve the winning pick before applying the message cap.
   const messages = mergeDirectionMessages(
     base?.messages, local.messages, remote.messages, preferLocal, merged.pickedOptionMessageId,

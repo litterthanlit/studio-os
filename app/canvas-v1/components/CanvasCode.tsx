@@ -21,7 +21,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { HandlePosition } from "../hooks/useResize";
 import { ResizeHandles } from "./ResizeHandles";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
-import { BrainstormOptionBadge, useBrainstormOptionForItem } from "./BrainstormOptionBadge";
+import { BrainstormOptionNameAbove, useBrainstormOptionForItem } from "./BrainstormOptionBadge";
 
 type CanvasCodeProps = {
   item: CodeItem;
@@ -38,7 +38,6 @@ type CanvasCodeProps = {
     itemW: number,
     itemH: number
   ) => void;
-  onSketchOver?: (itemId: string, directionId?: string) => void;
 };
 
 export const CanvasCode = React.memo(function CanvasCode({
@@ -48,7 +47,6 @@ export const CanvasCode = React.memo(function CanvasCode({
   isResizing,
   onPointerDown,
   onResizeHandlePointerDown,
-  onSketchOver,
 }: CanvasCodeProps) {
   const dispatch = useCanvasDispatch();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
@@ -208,14 +206,11 @@ export const CanvasCode = React.memo(function CanvasCode({
       style={wrapperStyle}
     >
       {brainstormMatch && (
-        <BrainstormOptionBadge
+        <BrainstormOptionNameAbove
           itemId={item.id}
-          direction={brainstormMatch.direction}
-          option={brainstormMatch.option}
-          optionMessageId={brainstormMatch.messageId}
-          isPicked={brainstormMatch.isPicked}
-          offsetY={8}
-          onSketchOver={onSketchOver}
+          match={brainstormMatch}
+          isSelected={isSelected}
+          width={item.width}
         />
       )}
       <div
@@ -223,7 +218,8 @@ export const CanvasCode = React.memo(function CanvasCode({
           "relative flex h-full w-full flex-col overflow-hidden rounded-[4px] border bg-[var(--card-bg)] transition-[border-color,box-shadow] duration-150",
           isSelected
             ? "border-[#4B57DB]"
-            : "border-[var(--border-control)] hover:outline hover:outline-1 hover:outline-[#4B57DB]/45"
+            : "border-[var(--border-control)] hover:outline hover:outline-1 hover:outline-[#4B57DB]/45",
+          brainstormMatch && !isSelected && "cursor-pointer"
         )}
         style={cardStyle}
         onPointerDown={(e) => {
@@ -257,9 +253,11 @@ export const CanvasCode = React.memo(function CanvasCode({
         {/* Compact header */}
         <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--inspector-surface)] px-2">
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
-              {item.name}
-            </span>
+            {!brainstormMatch && (
+              <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
+                {item.name}
+              </span>
+            )}
             <span className="shrink-0 font-mono text-[9.5px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
               {safeUrl ? "LIVE" : item.language}
             </span>

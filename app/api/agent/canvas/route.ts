@@ -34,6 +34,7 @@ import {
   isValidAgentDirectionKind,
   isValidAgentDirectionStatus,
 } from "@/lib/canvas/agent-direction";
+import type { BrainstormOptionRef } from "@/lib/canvas/unified-canvas-state";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
 import { describeDesignChanges, diffCanvasDesign } from "@/lib/canvas/design-changes";
@@ -75,7 +76,7 @@ const CANVAS_WRITE_RATE_LIMIT = {
  * Code: { action: "get_code", projectId, itemId }
  * Directions: { action: "get_directions", projectId, status?, kind? }
  * Approval: { action: "approval_progress", projectId, directionId, approval }
- * Present visual options: { action: "present_visual_options", projectId, directionId?, prompt?, title?, understanding?, summary?, questions?, actorLabel?, sketchItemIds?, referenceItemIds?, options, expectedRevision? }
+ * Present visual options: { action: "present_visual_options", projectId, directionId?, prompt?, title?, understanding?, summary?, questions?, actorLabel?, sketchItemIds?, referenceItemIds?, basedOn?, options, expectedRevision? }
  * Write: { action: "write", projectId, operations, expectedRevision?, includeSummary?, atomic? }
  * Changes: { action: "changes", projectId, sinceRevision }
  *
@@ -115,6 +116,7 @@ export async function POST(req: NextRequest) {
     actorLabel?: string;
     sketchItemIds?: string[];
     referenceItemIds?: string[];
+    basedOn?: BrainstormOptionRef;
     options?: PresentVisualOptionInput[];
   }>(req, {
     requireAuth: false,
@@ -165,6 +167,7 @@ export async function POST(req: NextRequest) {
     actorLabel,
     sketchItemIds,
     referenceItemIds,
+    basedOn,
     options,
   } = guarded.body;
 
@@ -484,6 +487,7 @@ export async function POST(req: NextRequest) {
       ...(actorLabel !== undefined ? { actorLabel } : {}),
       ...(sketchItemIds !== undefined ? { sketchItemIds } : {}),
       ...(referenceItemIds !== undefined ? { referenceItemIds } : {}),
+      ...(basedOn !== undefined ? { basedOn } : {}),
       options,
     };
 

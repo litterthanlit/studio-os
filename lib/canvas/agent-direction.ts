@@ -3,6 +3,7 @@ import type {
   AgentDirectionKind,
   AgentDirectionStatus,
   BrainstormOption,
+  BrainstormOptionRef,
   DirectionArtifactRef,
   DirectionMessage,
   DirectionMessageRole,
@@ -156,6 +157,17 @@ export function sanitizeBrainstormOption(raw: unknown): BrainstormOption | null 
   };
 }
 
+export function sanitizeBrainstormOptionRef(raw: unknown): BrainstormOptionRef | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const { optionMessageId, optionId } = raw as Record<string, unknown>;
+  if (typeof optionMessageId !== "string" || typeof optionId !== "string") return undefined;
+  const ref = {
+    optionMessageId: optionMessageId.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS),
+    optionId: optionId.trim().slice(0, MAX_AGENT_DIRECTION_LABEL_CHARS),
+  };
+  return ref.optionMessageId && ref.optionId ? ref : undefined;
+}
+
 export function sanitizeDirectionArtifactRef(raw: unknown): DirectionArtifactRef | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const entry = raw as Record<string, unknown>;
@@ -244,6 +256,7 @@ export function sanitizeDirectionMessage(raw: unknown): DirectionMessage | null 
     return null;
   }
 
+  const basedOn = sanitizeBrainstormOptionRef(entry.basedOn);
   const createdAt = readDirectionTimestamp(entry.createdAt) ?? UNKNOWN_DIRECTION_TIMESTAMP;
 
   return {
@@ -255,6 +268,7 @@ export function sanitizeDirectionMessage(raw: unknown): DirectionMessage | null 
     ...(understanding !== undefined ? { understanding } : {}),
     ...(questions ? { questions } : {}),
     ...(options ? { options } : {}),
+    ...(basedOn ? { basedOn } : {}),
     ...(artifacts ? { artifacts } : {}),
   };
 }
@@ -345,6 +359,8 @@ export function sanitizeAgentDirections(value: unknown): AgentDirection[] | unde
           ? null
           : undefined;
     const messages = sanitizeDirectionMessages(entry.messages, pickedOptionMessageId);
+    const nextRowY =
+      typeof entry.nextRowY === "number" && Number.isFinite(entry.nextRowY) ? entry.nextRowY : undefined;
     const agentNote =
       typeof entry.agentNote === "string" && entry.agentNote.trim()
         ? entry.agentNote.trim().slice(0, MAX_AGENT_DIRECTION_NOTE_CHARS)
@@ -373,6 +389,7 @@ export function sanitizeAgentDirections(value: unknown): AgentDirection[] | unde
       ...(referenceItemIds && referenceItemIds.length > 0 ? { referenceItemIds } : {}),
       ...(pickedOptionId !== undefined ? { pickedOptionId } : {}),
       ...(pickedOptionMessageId !== undefined ? { pickedOptionMessageId } : {}),
+      ...(nextRowY !== undefined ? { nextRowY } : {}),
       ...(messages && messages.length > 0 ? { messages } : {}),
       ...(agentNote !== undefined ? { agentNote } : {}),
       ...(actorLabel !== undefined ? { actorLabel } : {}),
@@ -425,6 +442,52 @@ export function resolvePickedBrainstormOption(
     }
   }
   return match;
+}
+
+/** Find the idea a "more like this" request or a later round grows from. */
+export function resolveBrainstormOptionRef(
+  direction: Pick<AgentDirection, "messages">,
+  ref: BrainstormOptionRef,
+): ResolvedBrainstormOption | null {
+  return resolvePickedBrainstormOption({
+    messages: direction.messages,
+    pickedOptionId: ref.optionId,
+    pickedOptionMessageId: ref.optionMessageId,
+  });
+}
+
+/** The idea the builder asked for more of, while the agent has not answered. A pick replaces the request. */
+export function getRequestedVariation(direction: AgentDirection): ResolvedBrainstormOption | null {
+  if (direction.pickedOptionId || (direction.status !== "pending" && direction.status !== "in_progress")) return null;
+  const messages = direction.messages ?? [];
+  const asked = messages.map((message) => Boolean(message.basedOn && !message.options)).lastIndexOf(true);
+  const basedOn = messages[asked]?.basedOn;
+  // A round the agent sent before it saw the request does not answer it.
+  const answered = messages.slice(asked + 1).some(
+    ({ options, basedOn: answers }) =>
+      options && answers?.optionMessageId === basedOn?.optionMessageId && answers?.optionId === basedOn?.optionId,
+  );
+  return basedOn && !answered ? resolveBrainstormOptionRef(direction, basedOn) : null;
+}
+
+/**
+ * The newest direction whose latest round is not in `seen` and still waits for a choice.
+ * Adds every round to `seen`, picked ones included, so reopening a choice is not news.
+ */
+export function takeNewestIdeaArrival(
+  directions: readonly AgentDirection[] | undefined,
+  seen: Set<string>,
+): AgentDirection | null {
+  let newest: AgentDirection | null = null;
+  for (const direction of directions ?? []) {
+    const round = getLatestBrainstormRound(direction);
+    const key = `${direction.id}:${round?.messageId}`;
+    if (!round || seen.has(key)) continue;
+    seen.add(key);
+    if (!isOpenAgentDirection(direction) || direction.status === "picked") continue;
+    if (!newest || direction.updatedAt > newest.updatedAt) newest = direction;
+  }
+  return newest;
 }
 
 /** Set or clear both identifiers together. A round-only patch can silently retarget a pick. */
@@ -525,6 +588,25 @@ export function findActiveBrainstormOptionForItem(
   return null;
 }
 
+/** Like `findActiveBrainstormOptionForItem`, and also finds ideas from earlier rounds, so any idea can be reopened. */
+export function findBrainstormOptionForItem(
+  directions: readonly AgentDirection[] | undefined,
+  itemId: string,
+): ReturnType<typeof findActiveBrainstormOptionForItem> {
+  const active = findActiveBrainstormOptionForItem(directions, itemId);
+  if (active || !itemId) return active;
+  for (const direction of directions ?? []) {
+    if (!isOpenAgentDirection(direction) || direction.kind === "direction") continue;
+    for (const message of direction.messages ?? []) {
+      const option = message.options?.find((entry) => entry.artifactItemId === itemId);
+      if (option) {
+        return { direction, option, messageId: message.id, isPicked: false, isInPickedRound: false };
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Format a queued AgentDirection into a copy-paste-ready Markdown handoff brief
  * so designers can either let MCP read `get_directions` or paste the brief directly into agent chat.
@@ -585,6 +667,13 @@ export function formatAgentDirectionBrief(args: {
       picked
         ? `- **Picked Option:** ${picked.option.label} — ${picked.option.title} (\`${picked.option.id}\`) in round \`${picked.messageId}\``
         : "- **Unresolved selection.** Ask the builder to select the option again before implementing.",
+    );
+  }
+
+  const wanted = getRequestedVariation(direction);
+  if (wanted) {
+    lines.push(
+      `- **Wanted next:** 2 to 4 variations of ${wanted.option.label} — ${wanted.option.title} (\`${wanted.option.id}\`) in round \`${wanted.messageId}\`${wanted.option.artifactItemId ? `, canvas item \`${wanted.option.artifactItemId}\`` : ""}. Look at it first, keep what works and change one thing in each. Pass this direction ID to \`present_visual_options\` and Studio places them under it.`,
     );
   }
 

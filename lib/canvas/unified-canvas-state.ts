@@ -111,6 +111,12 @@ export type BrainstormOption = {
   artifactItemId?: string | null;
 };
 
+/** Names one idea: an option inside the exact round that offered it. */
+export type BrainstormOptionRef = {
+  optionMessageId: string;
+  optionId: string;
+};
+
 export type DirectionArtifactRef = {
   itemId: string;
   kind: "artboard" | "frame" | "code" | "sketch" | "reference";
@@ -125,6 +131,8 @@ export type DirectionMessage = {
   understanding?: string | null;
   questions?: string[];
   options?: BrainstormOption[];
+  /** The idea this grows from. Set on a "more like this" request and on the round that answers it. */
+  basedOn?: BrainstormOptionRef;
   artifacts?: DirectionArtifactRef[];
   createdAt: string;
 };
@@ -144,6 +152,8 @@ export type AgentDirection = {
   referenceItemIds?: string[];
   pickedOptionId?: string | null;
   pickedOptionMessageId?: string | null;
+  /** Free space for the next round, measured where the designs are drawn. */
+  nextRowY?: number;
   messages?: DirectionMessage[];
   agentNote?: string | null;
   actorLabel?: string | null;

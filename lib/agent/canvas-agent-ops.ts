@@ -20,6 +20,7 @@ import { getNodeTree, withUpdatedTree } from "@/lib/canvas/canvas-item-conversio
 import {
   trimDirectionMessages,
   canQueueAgentDirection,
+  getRequestedVariation,
   isOpenAgentDirection,
   isValidAgentDirectionKind,
   isValidAgentDirectionStatus,
@@ -31,11 +32,14 @@ import {
   MAX_DIRECTION_LINKED_IDS,
   MAX_OPTION_SUMMARY_CHARS,
   MAX_OPTION_TITLE_CHARS,
+  resolveBrainstormOptionRef,
   resolveBrainstormPickChange,
   resolvePickedBrainstormOption,
   sanitizeAgentDirections,
+  sanitizeBrainstormOptionRef,
   sanitizeDirectionMessage,
 } from "@/lib/canvas/agent-direction";
+import { IDEA_COLUMN_GAP, placeRowUnder } from "@/lib/canvas/idea-tree";
 import { getReferenceKind, sortReferencesByPriority } from "@/lib/canvas/reference-selection";
 import {
   clampCodeContent,
@@ -50,6 +54,7 @@ import {
   type AgentDirectionStatus,
   type ArtboardItem,
   type BrainstormOption,
+  type BrainstormOptionRef,
   type Breakpoint,
   type CanvasItem,
   type CodeItem,
@@ -287,6 +292,7 @@ export type CanvasAgentOperation =
       actorLabel?: string;
       sketchItemIds?: string[];
       referenceItemIds?: string[];
+      basedOn?: BrainstormOptionRef;
       options: PresentVisualOptionInput[];
     };
 
@@ -1012,8 +1018,20 @@ export function getCanvasDirections(
           : {}),
       }));
 
+    const wanted = getRequestedVariation(d);
     return {
       ...d,
+      ...(wanted
+        ? {
+            requestedVariation: {
+              optionMessageId: wanted.messageId,
+              optionId: wanted.option.id,
+              label: wanted.option.label,
+              title: wanted.option.title,
+              itemId: wanted.option.artifactItemId ?? null,
+            },
+          }
+        : {}),
       comments: linkedComments,
     };
   });
@@ -2334,6 +2352,15 @@ export function applyCanvasAgentOperations(
         continue;
       }
 
+      const namedBasis = sanitizeBrainstormOptionRef(operation.basedOn);
+      let basis: ReturnType<typeof getRequestedVariation> = null;
+      if (existingDir && namedBasis) basis = resolveBrainstormOptionRef(existingDir, namedBasis);
+      else if (existingDir && operation.basedOn === undefined) basis = getRequestedVariation(existingDir);
+      if (operation.basedOn !== undefined && !basis) {
+        errors.push("present_visual_options: basedOn must name an option in this direction by optionMessageId and optionId");
+        continue;
+      }
+
       type PreparedOption =
         | {
             kind: "artboard";
@@ -2506,10 +2533,9 @@ export function applyCanvasAgentOperations(
       }
 
       // Compute clean side-by-side row anchor with zero overlap.
-      const OPTION_GAP = 72;
       const totalRowWidth =
         prepared.reduce((sum, opt) => sum + opt.width, 0) +
-        OPTION_GAP * Math.max(0, prepared.length - 1);
+        IDEA_COLUMN_GAP * Math.max(0, prepared.length - 1);
       const maxRowHeight = prepared.reduce((max, opt) => Math.max(max, opt.height), 0);
 
       const mergedSketchIds = Array.from(
@@ -2536,9 +2562,15 @@ export function applyCanvasAgentOperations(
           )
         : undefined;
 
+      const parentItemId = basis ? basis.option.artifactItemId : anchorSketch ? null : existingDir?.targetItemId;
+      const parentItem = parentItemId ? state.items.find((item) => item.id === parentItemId) : undefined;
+
       let startX = 120;
       let startY = 120;
-      if (anchorSketch) {
+      if (parentItem) {
+        const row = { width: totalRowWidth, height: maxRowHeight };
+        ({ x: startX, y: startY } = placeRowUnder(parentItem, row, state.items, existingDir?.nextRowY));
+      } else if (anchorSketch) {
         const sketchRect = resolveSketchWorldRect(anchorSketch, state.items);
         startX = Math.round(sketchRect.x + sketchRect.width + 120);
         startY = Math.round(sketchRect.y);
@@ -2649,7 +2681,7 @@ export function applyCanvasAgentOperations(
           label: itemNameLabel,
         });
 
-        cursorX += opt.width + OPTION_GAP;
+        cursorX += opt.width + IDEA_COLUMN_GAP;
       }
 
       const nowIso = new Date().toISOString();
@@ -2673,6 +2705,7 @@ export function applyCanvasAgentOperations(
         ...(understandingText ? { understanding: understandingText } : {}),
         ...(operation.questions && operation.questions.length > 0 ? { questions: operation.questions } : {}),
         options: brainstormOptions,
+        ...(basis ? { basedOn: { optionMessageId: basis.messageId, optionId: basis.option.id } } : {}),
         artifacts: artifactRefs,
         createdAt: nowIso,
       });

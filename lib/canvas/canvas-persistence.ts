@@ -284,7 +284,8 @@ export function touchLocalCanvasSyncMetadata(projectId: string, contentHash?: st
     projectId,
     {
       revision: existing?.revision ?? 0,
-      savedAt: Math.max(Date.now(), existing?.savedAt ?? 0),
+      // Later than the last cloud save even when this device's clock is behind the server's.
+      savedAt: Math.max(Date.now(), (existing?.savedAt ?? 0) + 1),
       source: "local",
       ...(contentHash ? { contentHash } : {}),
     },

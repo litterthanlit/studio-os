@@ -795,8 +795,20 @@ export function CanvasProvider({
   const canUpdateCache = useCallback((revision: number, stored = loadCanvasSyncMetadata(projectId)) => {
     if (!stored || stored.revision <= revision) return true;
     const initial = initialLocalMetaRef.current;
-    return stored.revision === initial?.revision && stored.savedAt === initial.savedAt;
+    return stored.revision === initial?.revision &&
+      (stored.savedAt === initial.savedAt || hasPreReconcileUserEditRef.current);
   }, [projectId]);
+
+  // Edits made before the cloud answers must upload on a later visit if this one never connects.
+  // Only a cache the cloud confirmed can be marked for upload: a drifted one would replace
+  // cloud work it never saw.
+  const isUnsentDraft = useCallback(() => {
+    const meta = initialLocalMetaRef.current;
+    const initial = initialLocalStateRef.current;
+    if (!hasPreReconcileUserEditRef.current || !meta?.contentHash || !initial) return false;
+    initialLocalHashRef.current ??= hashCanvasPersistState(initial);
+    return initialLocalHashRef.current === meta.contentHash;
+  }, []);
 
   const flushConvexSave = useCallback(async () => {
     if (!convexSyncEnabled || !convexProjectId) return;
@@ -1348,7 +1360,7 @@ export function CanvasProvider({
       if (pendingAdoptedHashRef.current !== null) return;
       const nextState = extractCanvasState(latestStateRef.current);
       const stateEditSeq = localEditSeqRef.current;
-      let persistDirty = false;
+      let persistDirty = !hasInitialReconciledRef.current && isUnsentDraft();
       if (hasInitialReconciledRef.current) {
         const currentHash = getCurrentPersistHash();
         const suppressUnmodifiedCache =
@@ -1383,6 +1395,7 @@ export function CanvasProvider({
     cacheLocalDraft,
     getCurrentPersistHash,
     isHydrated,
+    isUnsentDraft,
     persistSnapshot,
     reducerState.viewport,
     reducerState.selection,
@@ -1530,7 +1543,7 @@ export function CanvasProvider({
 
       const nextState = extractCanvasState(latestStateRef.current);
       const stateEditSeq = localEditSeqRef.current;
-      let persistDirty = false;
+      let persistDirty = !hasInitialReconciledRef.current && isUnsentDraft();
       if (hasInitialReconciledRef.current) {
         const currentHash = getCurrentPersistHash();
         const suppressUnmodifiedCache =
@@ -1568,6 +1581,7 @@ export function CanvasProvider({
       convexSyncEnabled,
       flushConvexSave,
       getCurrentPersistHash,
+      isUnsentDraft,
       projectId,
     ],
   );

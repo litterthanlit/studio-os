@@ -139,6 +139,18 @@ function otherTabSaves(revision: number) {
   server.doc = remote(80, revision);
 }
 
+/** Move the item in a synced canvas that opened without reaching the cloud, then leave. */
+async function editWithoutCloud({ signedIn = true, contentHash = hashCanvasPersistState(loadUnifiedCanvas(slug)), savedAt = 100 } = {}) {
+  saveCanvasSyncMetadata(slug, { revision: 2, source: "remote", savedAt, contentHash });
+  server.signedIn = signedIn;
+  await publish(undefined);
+  await move(12);
+  await advance(debounce);
+  await act(async () => root.render(null));
+  equal(loadUnifiedCanvas(slug).items[0].x, 12, "Edit stored in the browser");
+  server.signedIn = true;
+}
+
 type TagCall = { image: string; signal: AbortSignal; respond: (tag: string, ok?: boolean) => void };
 const tagCalls: TagCall[] = [];
 const shotUrl = (name: string) => `https://example.invalid/${name}.png`;
@@ -326,6 +338,33 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     saved(7);
     equal(server.writes[0].expectedRevision, 2, "Draft revision");
+  },
+  async "an edit made while signed out uploads after signing in"() {
+    await editWithoutCloud({ signedIn: false });
+    await publish(remote());
+    await advance(debounce);
+    saved(12);
+    equal(server.writes[0].expectedRevision, 2, "Draft revision");
+  },
+  async "an edit made before the cloud answers uploads on the next visit"() {
+    await editWithoutCloud();
+    await publish(remote());
+    await advance(debounce);
+    saved(12);
+  },
+  async "a slow device clock does not discard an edit made without the cloud"() {
+    const ahead = now + 60_000;
+    await editWithoutCloud({ savedAt: ahead });
+    await publish({ ...remote(), lastSavedAt: ahead, updatedAt: ahead });
+    await advance(debounce);
+    saved(12);
+  },
+  async "an edit on a cache the cloud never confirmed does not replace the cloud copy"() {
+    await editWithoutCloud({ contentHash: "another-canvas" });
+    await publish(remote(60));
+    await advance(debounce);
+    equal(current.state.items[0].x, 60, "Cloud copy kept");
+    saved();
   },
   async "delete the last item"() {
     await publish(remote());

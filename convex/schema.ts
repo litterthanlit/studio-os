@@ -1,7 +1,7 @@
 import { authTables } from "@convex-dev/auth/server";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { captureMetadata, capturesTable } from "./captureSchema";
+import { captureMetadata, capturesTable, ownerAnswer } from "./captureSchema";
 
 const timestamp = v.number();
 const reviewResult = {
@@ -9,11 +9,7 @@ const reviewResult = {
   reason: v.string(),
   reviewedAt: timestamp,
   // The owner's answer to a result that is not an exact match. The verdict above never changes.
-  acceptance: v.optional(v.object({
-    acceptedBy: v.id("users"),
-    acceptedAt: timestamp,
-    reason: v.optional(v.string()),
-  })),
+  acceptance: v.optional(ownerAnswer),
 };
 
 const role = v.union(v.literal("admin"), v.literal("member"));

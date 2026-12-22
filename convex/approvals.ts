@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertServiceSecret, constantTimeEqual, getSessionProjectScope, now, requireUnscopedUser } from "./authHelpers";
+import { answerFrom } from "./captureSchema";
 import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { stableSerialize } from "../lib/canvas/canvas-content-hash";
 import { resolvePickedBrainstormOption, sanitizeAgentDirections } from "../lib/canvas/agent-direction";
@@ -455,9 +456,7 @@ export const acceptDifferences = mutation({
     if ((pendingImplementationCaptureId ?? approval.implementationCaptureId) !== args.implementationCaptureId) {
       fail("STALE_IMPLEMENTATION");
     }
-    const reason = args.reason?.trim();
-    if (reason && reason.length > 2_000) fail("REVIEW_TOO_LARGE");
-    const acceptance = { acceptedBy, acceptedAt: now(), ...(reason ? { reason } : {}) };
+    const acceptance = answerFrom(acceptedBy, args.reason);
     if (pendingImplementationCaptureId || !latestReview) {
       const result = await ctx.db.get(args.implementationCaptureId);
       if (!result) fail("CAPTURE_NOT_FOUND");

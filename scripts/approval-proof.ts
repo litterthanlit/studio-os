@@ -446,6 +446,33 @@ async function main() {
   await db.as(null).run(approvals.progress, { ...implementation, implementationCaptureId: linkedOnly });
   assert.equal((await listed()).uncheckedAcceptance, undefined, "an answer never moves to the next result");
   previous = linkedOnly;
+  // The picture and the answer land together. Sending both again after a lost reply changes nothing.
+  const answered = {
+    ...handoff, expectedImplementationId: previous, answer: { reason: " Softer shadow " },
+  };
+  const captureRows = () => db.rows("captures").length;
+  const rowsBefore = captureRows();
+  for (const [args, error] of [
+    [{ ...answered, answer: { reason: "x".repeat(2001) } }, /REVIEW_TOO_LARGE/],
+    [{ ...answered, handoffHash: undefined }, /Unexpected answer/],
+    [{ ...target, answer: {} }, /Unexpected answer/],
+  ] as const) assert.match(await db.as(userId).fails(captures.save, args), error);
+  assert.match(await db.as(null).fails(captures.save, answered), /UNAUTHENTICATED/);
+  assert.match(await db.as(userId, "embedded").fails(captures.save, answered), /FORBIDDEN|Open Studio directly/);
+  assert.match(await db.as(other.userId).fails(captures.save, answered), /PROJECT_FORBIDDEN/);
+  assert.equal(captureRows(), rowsBefore, "a refused answer uploads nothing");
+  const together = await db.as(userId).run(captures.save, answered);
+  const first = (await listed()).uncheckedAcceptance;
+  assert.deepEqual([first.acceptedBy, first.reason], [userId, "Softer shadow"]);
+  assert.equal(await db.as(userId).run(captures.save, { ...answered, answer: { reason: "Again" } }), together);
+  assert.deepEqual((await listed()).uncheckedAcceptance, first);
+  assert.equal(captureRows(), rowsBefore + 1);
+  assert.match(await db.as(userId).fails(captures.save, { ...answered, answer: undefined }), /UPLOAD_PENDING/);
+  await db.as(userId).run(captures.remove, { projectId, captureId: together });
+  assert.equal((await listed()).uncheckedAcceptance, undefined);
+  const unanswered = await db.as(userId).run(captures.save, { ...answered, answer: undefined });
+  assert.match(await db.fails(captures.save, answered), /UPLOAD_PENDING/, "an unanswered upload keeps its own question");
+  await db.run(captures.remove, { projectId, captureId: unanswered });
   console.log("  ✓ The owner can answer as soon as they see the result. The answer joins the check and changes nothing in it");
   db.as(userId);
   const changedPng = Uint8Array.from(await sharp(png).negate().png().toBuffer()).buffer;

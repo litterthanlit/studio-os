@@ -1,5 +1,5 @@
 import { defineTable } from "convex/server";
-import { v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 
 export const captureMetadata = v.object({
   version: v.literal(1), scope: v.literal("viewport"), stateKey: v.string(),
@@ -11,6 +11,11 @@ export const captureRole = v.union(v.literal("current-screen"), v.literal("targe
 export const ownerAnswer = v.object({
   acceptedBy: v.id("users"), acceptedAt: v.number(), reason: v.optional(v.string()),
 });
+export function answerFrom(acceptedBy: Infer<typeof ownerAnswer>["acceptedBy"], text?: string): Infer<typeof ownerAnswer> {
+  const reason = text?.trim();
+  if (reason && reason.length > 2_000) throw new ConvexError("REVIEW_TOO_LARGE");
+  return { acceptedBy, acceptedAt: Date.now(), ...(reason ? { reason } : {}) };
+}
 export const capturesTable = defineTable({
   projectId: v.id("projects"), storageId: v.id("_storage"), role: captureRole,
   metadata: captureMetadata, approvalId: v.optional(v.id("approvals")),

@@ -73,11 +73,12 @@ async function analyze(ref: ReferenceItem, signal: AbortSignal): Promise<Outcome
       return { extracted };
     }
     const retryAfterMs = Number(res.headers?.get("retry-after")) * 1000 || 0;
-    if (data?.code) return { code: data.code, retryAfterMs, isFinal: data.code === "AI_UNAVAILABLE" && !retryAfterMs };
+    if (data?.code && data.code !== "AI_UNAVAILABLE") return { code: data.code, retryAfterMs };
     // No code: the route's own guard, or the platform in front of it.
     if (res.status === 429 || res.status === 504) return { code: "AI_BUSY", retryAfterMs };
     if (res.status >= 400 && res.status < 500) return { code: null, retryAfterMs };
-    return { code: "AI_UNAVAILABLE", retryAfterMs };
+    // An answer that names no time to come back will not change by asking again.
+    return { code: "AI_UNAVAILABLE", retryAfterMs, isFinal: !retryAfterMs };
   } catch {
     return { code: "AI_UNAVAILABLE", retryAfterMs: 0 };
   }

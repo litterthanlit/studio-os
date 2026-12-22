@@ -119,6 +119,7 @@ async function inTheEditor() {
     await page.addScriptTag({ content: outputFiles[0].text });
     await page.evaluate(() => {
       window.fetch = async (_url, init) => {
+        aiProof.sentAt.push({ id: JSON.parse(init!.body as string).referenceId, at: performance.now() });
         const res = await (window as unknown as { tagRoute: (body: string) => Promise<{ status: number; headers: Record<string, string>; body: string } | null> }).tagRoute(init!.body as string);
         if (!res) throw new TypeError("Failed to fetch");
         return new Response(res.body, { status: res.status, headers: res.headers });
@@ -135,10 +136,16 @@ async function inTheEditor() {
       assert.deepEqual([...sent], before, "Nothing sent after settling");
       return snapshot();
     };
+    /** The shortest wait before each further try of one image. A slow machine can only make it longer. */
+    const waits = () => page.evaluate(() => {
+      const byImage = Map.groupBy(aiProof.sentAt, ({ id }) => id);
+      return [1, 2].map((attempt) => Math.min(...[...byImage.values()].filter((tries) => tries[attempt]).map((tries) => tries[attempt].at - tries[attempt - 1].at)));
+    });
     const visit = async (next: Reply, ids: string[]) => {
       reply = next;
       routeCalls = providerCalls = 0;
       sent.clear();
+      await page.evaluate(() => { aiProof.sentAt.length = 0; });
       await page.evaluate((url, ids) => aiProof.open(url, ids), PNG, ids);
     };
     const eight = ["a", "b", "c", "d", "e", "f", "g", "h"];
@@ -174,18 +181,18 @@ async function inTheEditor() {
     console.log("[ai-failure] unavailable ok");
 
     await visit({ status: 200, text: "no" }, ["a", "b"]);
-    await pause(1_000);
-    assert.equal(routeCalls, 2, "Backs off before the second try");
     seen = await settle();
     assert.equal(routeCalls, 6, "Three tries an image");
+    let [second, third] = await waits();
+    assert.ok(second >= 1_990 && third >= 7_990, `Backs off before each further try: ${second}, ${third}`);
     assert.equal(seen.message, "Couldn't analyze 2 images.");
     assert.deepEqual(seen.analyzed, []);
     console.log("[ai-failure] unreadable ok");
 
     await visit({ status: 429 }, eight);
-    await pause(1_000);
-    assert.equal(routeCalls, 3, "Waits while busy");
     seen = await settle();
+    [second, third] = await waits();
+    assert.ok(second >= 1_990 && third >= 7_990, `Waits while busy: ${second}, ${third}`);
     assert.equal(routeCalls, 9, "Three busy rounds, then stops");
     assert.equal(seen.message, "AI is busy, so 8 images weren't analyzed.");
     assert.deepEqual(seen.analyzed, []);

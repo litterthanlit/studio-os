@@ -53,6 +53,9 @@ export function legacy(imageUrl: string): CanvasItem[] {
   return [reference("legacy", imageUrl, { colors: [], fonts: [], tags: [] })];
 }
 
+/** Every request, by image. */
+export const sentAt: Array<{ id: string; at: number }> = [];
+
 const messages: string[] = [];
 
 /** Record every line shown from now on. */

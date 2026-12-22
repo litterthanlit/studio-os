@@ -8,6 +8,7 @@ import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { stableSerialize } from "../lib/canvas/canvas-content-hash";
 import { resolvePickedBrainstormOption, sanitizeAgentDirections } from "../lib/canvas/agent-direction";
 import { sameCaptureState, sha256Hex, type CaptureMetadata } from "../lib/verify/approval";
+import { choiceFrom } from "../lib/verify/choice";
 
 const agentArgs = {
   projectId: v.id("projects"),
@@ -114,6 +115,8 @@ export const approve = mutation({
       : null;
     if (before && !sameCaptureState(before.metadata, target.metadata)) fail("CAPTURE_STATE_MISMATCH");
 
+    // Read from the saved thread, so a caller cannot describe a choice the owner never saw.
+    const choice = choiceFrom(direction, { optionMessageId: pickedOptionMessageId, optionId });
     const manifest = {
       version: 1 as const,
       projectId, directionId, pickedOptionMessageId, optionId, itemId,
@@ -123,6 +126,7 @@ export const approve = mutation({
       ...(before ? { beforeCaptureId: before._id, beforeMetadata: before.metadata } : {}),
       annotations: args.annotations,
       ...(args.reason ? { reason: args.reason } : {}),
+      ...(choice ? { choice } : {}),
       approvedBy,
       approvedAt: now(),
       ...(previous ? { previousApprovalId: previous._id } : {}),
@@ -157,6 +161,7 @@ async function publicApproval(ctx: QueryCtx, row: Doc<"approvals">) {
     beforeMetadata: row.beforeMetadata,
     annotations: row.annotations,
     reason: row.reason,
+    choice: row.choice,
     approvedBy: row.approvedBy,
     approvedAt: row.approvedAt,
     previousApprovalId: row.previousApprovalId,

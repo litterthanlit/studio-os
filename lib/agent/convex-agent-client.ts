@@ -3,6 +3,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { assertOwnerProjectAccessWithFallback } from "@/lib/agent/agent-api-auth";
 import type { ApprovalProgress } from "@/lib/agent/mcp-tool-registry";
+import { isConvexErrorCode, isMissingConvexFunctionError } from "@/lib/convex/convex-error";
 import { getConvexClient } from "@/lib/convex/server";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import type { DesignNode } from "@/lib/canvas/design-node";
@@ -125,11 +126,17 @@ function approvalAccess(auth: AgentConvexAuth, projectId: Id<"projects">) {
   return { projectId };
 }
 
+/** Null when this connection may not read them, which is not the same as having none. */
 export async function agentListApprovals(auth: AgentConvexAuth, projectId: Id<"projects">) {
   const client = createAgentConvexClient(auth);
   if (!client) throw new Error("Convex is not configured");
   try {
     return await client.query(api.approvals.list, approvalAccess(auth, projectId));
+  } catch (error) {
+    // A shared canvas reader and an embedded session can see directions without access to private decisions.
+    // The site can also be newer than the Convex functions for a moment during a release.
+    if (isConvexErrorCode(error, "PROJECT_FORBIDDEN", "FORBIDDEN") || isMissingConvexFunctionError(error)) return null;
+    throw error;
   } finally {
     client.clearAuth();
   }

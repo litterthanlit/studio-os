@@ -7,22 +7,29 @@ import { useCanvas } from "@/lib/canvas/canvas-context";
 import { useConvexProjectId } from "@/lib/canvas/use-convex-project-id";
 import { approvalStep, type ApprovalStep } from "@/lib/verify/approval-step";
 import { useApprovals, type Approval } from "../hooks/use-approvals";
-import { ApprovalWindow, ApproveView, Question, ResultView, type Selection } from "./ApprovalWindow";
+import { ApprovalWindow, ApproveView, CopyText, Question, ResultView, type Selection } from "./ApprovalWindow";
 import { RunningScreenProvider } from "./RunningScreenImport";
 import { resolvePickedBrainstormOption } from "@/lib/canvas/agent-direction";
+import { choicesAsText, savedChoice } from "@/lib/verify/choice";
 
 /** What the window is showing. The first approval has no ID yet. */
 export type ApprovalView = "approve" | Id<"approvals">;
+
+const quiet = "h-7 shrink-0 cursor-pointer rounded-[6px] px-2.5 font-medium text-[var(--ed-text)] transition-colors hover:bg-[var(--ed-field)] focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]";
 
 const status: Record<ApprovalStep, string> = {
   building: "Approved", look: "Does it look right?", finishing: "Looks right", matches: "Done", accepted: "Done", replaced: "Older version",
 };
 
 function nameOf(approval: Approval, direction?: AgentDirection | null): string {
-  const option = direction?.messages
-    ?.find((message) => message.id === approval.pickedOptionMessageId)
-    ?.options?.find((candidate) => candidate.id === approval.optionId);
-  return option ? `${option.label} · ${option.title}` : approval.optionId;
+  const picked = savedChoice(approval, direction ? [direction] : [])?.picked;
+  return picked ? `${picked.label} · ${picked.title}` : approval.optionId;
+}
+
+/** Outside its thread, "Option B" says nothing. The idea's name and the screen do. */
+function pastNameOf(approval: Approval, direction?: AgentDirection | null): string {
+  const choice = savedChoice(approval, direction ? [direction] : []);
+  return choice ? [choice.picked.title, choice.screen].filter(Boolean).join(" · ") : approval.optionId;
 }
 
 /** Keeps to the idea it opened for. A pick that changes elsewhere never swaps the design under the owner. */
@@ -104,7 +111,15 @@ export function ApprovalPanel({ projectId, direction, selection }: {
 }) {
   const approvals = useApprovals(projectId);
   const { state } = useCanvas();
-  const [view, setView] = React.useState<ApprovalView | null>(null);
+  // Remembers the thread too, because a past choice opens from outside its own.
+  const [open, setOpen] = React.useState<{ directionId?: string; view: ApprovalView } | null>(null);
+  const section = React.useRef<HTMLElement>(null);
+  const wasOpen = React.useRef(false);
+  // Deleting a choice removes the button that opened it, and the focus would leave with it.
+  React.useEffect(() => {
+    if (wasOpen.current && !open && document.activeElement === document.body) section.current?.focus();
+    wasOpen.current = open !== null;
+  }, [open]);
   if (approvals === "denied") {
     return selection ? <p className="text-xs">Open Studio directly as the project owner to approve this version.</p> : null;
   }
@@ -114,29 +129,46 @@ export function ApprovalPanel({ projectId, direction, selection }: {
   if (!selection && !visible.length) return null;
   const directionOf = (approval?: Approval) => state.agentDirections?.find((d) => d.id === approval?.directionId);
   const current = visible.find((a) => a.current);
+  const forRepo = direction ? "" : choicesAsText(visible.filter((a) => a.current), state.agentDirections);
   const approved = current && current.optionId === selection?.option.id && current.pickedOptionMessageId === selection?.messageId;
 
   return (
     <RunningScreenProvider projectId={projectId}>
-      <section aria-label="Approvals" className="editor-group space-y-1 p-2 text-[13px] text-[var(--ed-text-secondary)]">
-        {visible.map((a) => (
-          <div key={a.approvalId} className="flex items-center justify-between gap-2">
-            <span role="status" className="min-w-0 truncate">{nameOf(a, directionOf(a))} · {status[approvalStep(a, directionOf(a)?.messages)]}</span>
-            <button type="button" onClick={() => setView(a.approvalId)}
-              className="h-7 shrink-0 cursor-pointer rounded-[6px] px-2.5 font-medium text-[var(--ed-text)] transition-colors hover:bg-[var(--ed-field)] focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]">
-              Open
-            </button>
+      <section ref={section} tabIndex={-1} aria-label={direction ? "Approvals" : "Past choices"} className="editor-group outline-none space-y-1 p-2 text-[13px] text-[var(--ed-text-secondary)]">
+        {!direction && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-medium text-[var(--ed-text)]">Past choices</h3>
+            {forRepo && <CopyText label="Copy for your repo" className={quiet} text={forRepo} />}
           </div>
-        ))}
+        )}
+        {visible.map((a) => {
+          const name = (direction ? nameOf : pastNameOf)(a, directionOf(a));
+          return (
+            <div key={a.approvalId} className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p role="status" className="flex">
+                  <span className="truncate">{name}</span>
+                  <span className="shrink-0 whitespace-pre"> · {status[approvalStep(a, directionOf(a)?.messages)]}</span>
+                </p>
+                {a.reason && <p dir="auto" className="line-clamp-2 break-words text-xs text-[var(--ed-text-muted)]">{a.reason}</p>}
+              </div>
+              <button type="button" aria-label={`Open ${name}`} className={quiet}
+                onClick={() => setOpen({ directionId: a.directionId, view: a.approvalId })}>
+                Open
+              </button>
+            </div>
+          );
+        })}
         {selection && !approved && (
-          <button type="button" onClick={() => setView("approve")}
+          <button type="button" onClick={() => setOpen({ directionId: direction?.id, view: "approve" })}
             className="editor-ink-button h-8 cursor-pointer px-3 focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]">
             Approve {selection.option.label}{current ? " instead" : ""}
           </button>
         )}
-        {view && (
-          <OpenApproval projectId={projectId} approvals={approvals} view={view} onView={setView}
-            direction={view === "approve" ? direction : directionOf(approvals.find((a) => a.approvalId === view))} />
+        {open && (
+          <OpenApproval projectId={projectId} approvals={approvals} view={open.view}
+            direction={open.directionId === direction?.id ? direction : state.agentDirections?.find((d) => d.id === open.directionId)}
+            onView={(view) => setOpen(view && { ...open, view })} />
         )}
       </section>
     </RunningScreenProvider>

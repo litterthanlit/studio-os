@@ -40,6 +40,7 @@ Organize every call around returned records. Treat extra fields as opaque; do no
 1. **Resolve the project.** If the connection is bound to a project, omit `projectId` on every tool call. Otherwise call `list_projects` and pass `Project.id`, or pass `repo` (e.g. `owner/repo` or git remote URL) and optional `rootPath` to `list_projects` or `open_canvas` to auto-match a Studio OS project linked to the current repository (especially helpful in Cloud Agents without `.studio-os.json`).
 2. **Read context before editing.**
    - Call `get_workspace_context` to read taste rules and design tokens, and call `get_references` when the project has references so you see the actual reference images, roles, and annotations.
+   - Read `brief.pastChoices` in that result. It lists what the builder approved before, the ideas that lost, and why in their own words. Follow it, leave out what lost, and name the choice that shaped your work in one short line. If the builder wants the choices in the repo, write them to a file there.
    - Call `open_canvas` (with optional `itemId`, `nodeId`, `directionId`, or `mode`) to open the interactive Studio OS MCP App canvas inline in MCP Apps-capable hosts or share a deep-linked `canvasUrl`.
    - Call `get_canvas` for a compact summary and keep `revision` for later writes or change checks.
    - When the user says "this" or "the selected one", call `get_selection` first; use `select_on_canvas` to highlight a node or artboard live without bumping the canvas revision.

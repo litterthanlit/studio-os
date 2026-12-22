@@ -115,8 +115,15 @@ async function main() {
   const loadImages = async (selector = "img") => act(async () => {
     for (const image of mount.querySelectorAll(selector)) image.dispatchEvent(new window.Event("load") as unknown as Event);
   });
-  const type = async (selector: string, value: string) => act(async () => {
-    const input = mount.querySelector(selector) as HTMLTextAreaElement;
+  const box = (label: string) => {
+    const found = Array.from(mount.querySelectorAll("label")).find((l) => l.textContent!.startsWith(label))?.querySelector("textarea");
+    assert.ok(found, `box ${label}`);
+    return found;
+  };
+  const folded = (label: string) => Boolean(box(label).closest("details"));
+  const write = (label: string, value: string) => typeInto(box(label), value);
+  const type = (selector: string, value: string) => typeInto(mount.querySelector(selector) as HTMLTextAreaElement, value);
+  const typeInto = async (input: HTMLTextAreaElement, value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
     input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
   });
@@ -186,7 +193,9 @@ async function main() {
     assert.ok(button("Approve").disabled, "the picture has not been seen");
     await loadImages();
     assert.ok(!button("Approve").disabled);
-    await type("textarea", "Keep the red");
+    assert.deepEqual([folded("Why this one?"), folded("Notes for your agent")], [false, true], "one question at a time");
+    await write("Why this one?", "People scan 50 rows ");
+    await write("Notes for your agent", "Keep the red");
 
     doc = { ...doc, revision: 4 };
     drawFails = true;
@@ -222,7 +231,9 @@ async function main() {
     await panel();
     await press("Approve A");
     await loadImages();
-    assert.equal((mount.querySelector("textarea") as HTMLTextAreaElement).value, "Keep the red", "closing the window keeps the notes");
+    assert.equal(box("Notes for your agent").value, "Keep the red", "closing the window keeps the notes");
+    assert.equal(box("Why this one?").value, "People scan 50 rows ", "and the reason");
+    assert.ok(!folded("Notes for your agent"), "what the agent will read is in view");
 
     state = { ...state, items: [...state.items].reverse() };
     await panel();
@@ -238,22 +249,28 @@ async function main() {
     await press("Approve");
     assert.deepEqual(take("captures:remove"), [{ projectId: "p", captureId: "capture-1" }], "a failed approval leaves no picture behind");
     assert.match(text(), /Approval failed/);
-    assert.equal((mount.querySelector("textarea") as HTMLTextAreaElement).value, "Keep the red");
+    assert.equal(box("Notes for your agent").value, "Keep the red");
     replies.set("approvals:approve", async () => { approvals = [approval()]; return "approval"; });
     take("approvals:approve");
     take("captures:save");
     await press("Approve");
     const [upload] = take("captures:save");
     assert.equal((upload!.metadata as Args).sha256, changed!.sha256, "the picture that was seen is the one frozen");
-    const [{ expectedRevision, targetCaptureId, annotations, optionId, itemId }] = take("approvals:approve") as [Args];
-    assert.deepEqual({ expectedRevision, targetCaptureId, annotations, optionId, itemId }, {
-      expectedRevision: 6, targetCaptureId: "capture-2", annotations: "Keep the red", optionId: "A", itemId: "item-A",
+    const [{ expectedRevision, targetCaptureId, annotations, reason, optionId, itemId }] = take("approvals:approve") as [Args];
+    assert.deepEqual({ expectedRevision, targetCaptureId, annotations, reason, optionId, itemId }, {
+      expectedRevision: 6, targetCaptureId: "capture-2", annotations: "Keep the red", reason: "People scan 50 rows", optionId: "A", itemId: "item-A",
     });
     await notify();
 
-    await reopen({ annotations: "Keep the red" });
+    await reopen({ annotations: "Keep the red", reason: "People scan 50 rows" });
     await press("Approve the current design instead");
-    assert.equal((mount.querySelector("textarea") as HTMLTextAreaElement).value, "Keep the red", "approving again starts from the last notes");
+    assert.equal(box("Notes for your agent").value, "Keep the red", "approving again starts from the last notes");
+    assert.equal(box("Why this one?").value, "People scan 50 rows");
+    await write("Why this one?", " ");
+    await loadImages();
+    take("approvals:approve");
+    await press("Approve");
+    assert.equal(take("approvals:approve")[0]!.reason, undefined, "no reason is a fine answer");
 
     // Sharing is a separate, deliberate choice.
     await reopen();
@@ -408,7 +425,7 @@ async function main() {
     approvals = [];
     await panel();
     await press("Approve A");
-    await type("textarea", "Only about A");
+    await write("Notes for your agent", "Only about A");
     state = { ...state, agentDirections: [thread("B")] };
     doc = { revision: 7, state: computeMemoizedPersistInputs(state) };
     take("draw");
@@ -419,7 +436,8 @@ async function main() {
     await render(null);
     await panel();
     await press("Approve B");
-    assert.equal((mount.querySelector("textarea") as HTMLTextAreaElement).value, "", "notes stay with their idea");
+    assert.equal(box("Notes for your agent").value, "", "notes stay with their idea");
+    assert.equal(box("Why this one?").value, "", "and so does the reason");
     assert.deepEqual(take("draw").map(({ itemId, width }) => [itemId, width]), [["item-B", 800]]);
 
     // A picture of the running page can be the one to approve.
@@ -481,6 +499,41 @@ async function main() {
     await act(async () => finish());
     await settle();
     assert.deepEqual(opened, []);
+
+    // From a new thread, a past choice still opens with its own thread.
+    let agrees = false;
+    const warnings: string[] = [];
+    Object.assign(window, { confirm: (warning: string) => { warnings.push(warning); return agrees; } });
+    const older = approval({ approvalId: "older", current: false });
+    approvals = [approval({ reason: "People scan 50 rows", previousApprovalId: "older" }), older];
+    state = { ...state, agentDirections: [thread("A")] };
+    await render(null);
+    await render(<ApprovalPanel projectId={"p" as Id<"projects">} direction={null} selection={null} />);
+    const row = (at: number) => mount.querySelectorAll<HTMLButtonElement>('button[aria-label="Open Idea A"]')[at]!;
+    const click = async (target: HTMLButtonElement) => { await act(async () => { target.focus(); target.click(); }); await settle(); };
+    const close = () => click(mount.querySelector('[aria-label="Close"]')!);
+    await click(row(0));
+    await press("Approve the current design instead");
+    assert.match(text(), /Approve this one instead\?/);
+    assert.doesNotMatch(text(), /The pick changed/);
+    await close();
+
+    // The warning promises only what deleting does.
+    for (const at of [0, 1]) {
+      await click(row(at));
+      await press("Delete approval");
+      await close();
+    }
+    assert.equal(take("approvals:remove").length, 0);
+    assert.match(warnings[0]!, /approval, your reason and .* won’t be told about this choice again\. Older versions stay\./);
+    assert.match(warnings[1]!, /older version and the private pictures\?/);
+    assert.doesNotMatch(warnings[1]!, /reason|agents/, "agents only ever hear about the current one");
+    agrees = true;
+    replies.set("approvals:remove", async () => { approvals = approvals.slice(0, 1); for (const listener of listeners) listener(); });
+    await click(row(1));
+    await press("Delete approval");
+    assert.deepEqual(take("approvals:remove"), [{ projectId: "p", approvalId: "older" }]);
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Past choices", "the focus stays with the list");
     if (crash) throw crash;
     console.log("proof:approval-window passed");
   } finally {

@@ -31,6 +31,7 @@ import { hasWholePalette, knownColorMode, repoFoundFromSnapshot, repoFoundText, 
 import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 import { tasteTargets } from "@/lib/taste-check/targets";
 import type { TasteTargets } from "@/lib/taste-check/types";
+import type { PastChoices } from "@/lib/verify/choice";
 import type { TasteProfile } from "@/types/taste-profile";
 
 export type AgentDesignBriefReference = {
@@ -192,6 +193,8 @@ export type AgentDesignBrief = {
   sketchCount: number;
   pendingDirections: AgentDesignBriefDirection[];
   pendingDirectionCount: number;
+  /** Absent when nothing was approved yet, or this connection may not read approvals. */
+  pastChoices?: PastChoices;
   repoContext?: AgentDesignBriefRepoContext;
   schemaGuide: {
     version: "ir-v7";
@@ -220,6 +223,7 @@ export type BuildAgentDesignBriefInput = {
   existingScreens?: AgentDesignBriefScreen[];
   sketches?: AgentDesignBriefSketch[];
   pendingDirections?: AgentDesignBriefDirection[];
+  pastChoices?: PastChoices;
   repoSnapshot?: AgentRepoSnapshotInput | null;
   linkedRepoFallback?: {
     fullName?: string | null;
@@ -569,6 +573,7 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
     sketchCount: sketches.length,
     pendingDirections,
     pendingDirectionCount: pendingDirections.length,
+    ...(input.pastChoices ? { pastChoices: input.pastChoices } : {}),
     ...(repoContext
       ? { repoContext: { ...repoContext, ...(repo ? { designNote: describeRepoDesign(repo, resolvedTokens) } : {}) } }
       : {}),

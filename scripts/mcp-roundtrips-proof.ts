@@ -266,6 +266,7 @@ async function mcpToolCall(
   token: string,
   toolName: string,
   args: Record<string, unknown>,
+  headers: Record<string, string> = {},
 ) {
   const req = new Request(`${ORIGIN}/api/mcp`, {
     method: "POST",
@@ -273,6 +274,7 @@ async function mcpToolCall(
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       Authorization: `Bearer ${token}`,
+      ...headers,
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
@@ -1615,7 +1617,7 @@ async function main() {
     db.as(alice.userId);
     const approvalId = await db.run(approvals.approve, {
       projectId, expectedRevision: doc!.revision, directionId, pickedOptionMessageId: round.id,
-      optionId: option.id, itemId: option.artifactItemId, annotations: "Keep filters visible", targetCaptureId,
+      optionId: option.id, itemId: option.artifactItemId, annotations: "Keep filters visible", reason: "People filter first", targetCaptureId,
     });
     const oldDraft = capture("implementation", approvalId);
     const captures = await import("../convex/captures");
@@ -1945,7 +1947,83 @@ async function main() {
     console.log("[proof:mcp-roundtrips] 10. a round keeps the idea it grew from");
   }
 
-  console.log("proof:mcp-roundtrips passed (10/10)");
+  // 11. An agent that was not there learns what the builder chose, what lost and why, after the thread is gone.
+  {
+    const projectId = aliceSecondProjectId;
+    db.as(alice.userId);
+    const { token: newAgent } = await db.run(agentTokens.create, { name: "agent that starts next week" });
+    const revision = (await agentLoadCanvas({ bearerToken: alice.userId }, projectId))!.revision;
+    db.as(alice.userId);
+    await db.run(projects.saveCanvas, { projectId, ...wireCanvas(createEmptyCanvas()), expectedRevision: revision });
+    const brief = async (tool: string, token = newAgent) => {
+      const { json } = await mcpToolCall(mcpPost, token, tool, { projectId }, { "X-Studio-OS-Tools": "full" });
+      assert.equal(json.result?.isError, undefined, JSON.stringify(json));
+      return JSON.parse(json.result.content[0].text);
+    };
+    for (const tool of ["get_workspace_context", "get_design_brief"]) {
+      resetCallLog();
+      const { pastChoices } = (await brief(tool)).brief;
+      assert.equal(pastChoices.choices.length, 1);
+      const { chosenOn, directionId, ...choice } = pastChoices.choices[0];
+      assert.match(chosenOn, /^\d{4}-\d\d-\d\d$/);
+      assert.ok(directionId);
+      assert.deepEqual(choice, {
+        asked: "Improve billing", chose: { title: "First B", summary: "First B" }, over: [{ title: "Second B", summary: "Second B" }],
+        why: "People filter first", notes: "Keep filters visible",
+      });
+      assert.match(pastChoices.howToUse, /Do not offer/);
+      assert.equal(countCalls(/^captures:/), 0, "past choices never touch the private pictures");
+    }
+    const workspace = await brief("get_workspace_context");
+    assert.equal(workspace.directions.length, 0, "the thread is gone");
+    assert.ok(workspace.approvals.every((approval: Record<string, unknown>) => !("choice" in approval)), "said once, in the brief");
+
+    // This project is shared with Bob, who can open the canvas. The owner's reasons stay private.
+    // An embedded canvas acts for the owner but may not read approvals either. Both still get a brief.
+    db.insertRaw("embedSessionScopes", { userId: alice.userId, projectId, sessionId: "embedded-brief", expiresAt: Date.now() + 60_000 });
+    const { POST: briefPost } = await import("../app/api/agent/design-brief/route");
+    const { POST: workspacePost } = await import("../app/api/agent/workspace/route");
+    for (const [path, post] of [["design-brief", briefPost], ["workspace", workspacePost]] as const) {
+      for (const token of [bob.userId, `${alice.userId}|embedded-brief`, newAgent]) {
+        simulateMissingApprovals = token === newAgent;
+        const response = await post(new NextRequest(`${ORIGIN}/api/agent/${path}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ projectId }),
+        }));
+        simulateMissingApprovals = false;
+        const text = await response.text();
+        assert.equal(response.status, 200, text);
+        assert.equal(JSON.parse(text).brief.pastChoices, undefined);
+        assert.doesNotMatch(text, /People filter first|First B/);
+      }
+    }
+    // A pick made by an agent is not the builder's decision.
+    const first = await mcpToolCall(mcpPost, newAgent, "present_visual_options", {
+      projectId, prompt: "Rethink billing",
+      options: ["A", "B"].map((id) => ({ id, title: `Agent ${id}`, summary: id, code: { language: "html", content: `<p>${id}</p>` } })),
+    });
+    const { directionId, optionMessageId } = first.json.result.structuredContent;
+    const picked = await mcpToolCall(mcpPost, newAgent, "app_pick_brainstorm_option", { projectId, directionId, optionId: "A", pickedOptionMessageId: optionMessageId });
+    assert.equal(picked.json.result?.isError, undefined, JSON.stringify(picked.json));
+    assert.deepEqual((await brief("get_design_brief")).brief.pastChoices.choices.map((c: { chose: { title: string } }) => c.chose.title), ["First B"]);
+
+    // The newest approval comes first. One saved before choices were kept is read from its thread.
+    const row: Record<string, unknown> = { ...db.rows("approvals").find((entry) => entry.projectId === projectId && entry.current)! };
+    for (const key of ["_id", "_creationTime", "choice"]) delete row[key];
+    db.insertRaw("approvals", { ...row, directionId, pickedOptionMessageId: optionMessageId, optionId: "B", reason: "Fewer steps", approvedAt: Date.now() + 1000 });
+    for (const tool of ["get_workspace_context", "get_design_brief"]) {
+      const { choices } = (await brief(tool)).brief.pastChoices;
+      assert.deepEqual(choices.map((c: { chose: { title: string }; why: string }) => [c.chose.title, c.why]), [["Agent B", "Fewer steps"], ["First B", "People filter first"]]);
+    }
+
+    db.as(alice.userId);
+    for (const { approvalId } of await db.run(approvals.list, { projectId })) await db.run(approvals.remove, { projectId, approvalId });
+    assert.equal((await brief("get_workspace_context")).brief.pastChoices, undefined, "deleting the approval forgets the choice");
+    console.log("[proof:mcp-roundtrips] 11. a later agent reads the choice, what lost and why, and only while the owner keeps it");
+  }
+
+  console.log("proof:mcp-roundtrips passed (11/11)");
 }
 
 main().catch((error) => {

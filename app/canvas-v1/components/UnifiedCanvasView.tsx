@@ -97,6 +97,7 @@ import { AltSpacingOverlay } from "./AltSpacingOverlay";
 import { CanvasAssetUploadContext, useCanvasAssetUpload } from "@/lib/canvas/use-canvas-asset-upload";
 import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 import { takeFitOnOpen } from "@/lib/canvas/fit-on-open";
+import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 import { useDataUrlAssetMigration, withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 import type { HandlePosition } from "../hooks/useResize";
 import { postToEmbedHost, type CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
@@ -1266,7 +1267,7 @@ export function UnifiedCanvasView({
     if (typeof window === "undefined") return;
 
     const storageKey = `studio-os:comfort-zoom-v2:${projectId}`;
-    if (window.localStorage.getItem(storageKey) === "done") {
+    if (readCanvasPreference(storageKey, "done") === "done") {
       comfortZoomCheckedProjectRef.current = projectId;
       return;
     }
@@ -1279,7 +1280,7 @@ export function UnifiedCanvasView({
     const zoomRatio = targetZoom / current.zoom;
 
     comfortZoomCheckedProjectRef.current = projectId;
-    window.localStorage.setItem(storageKey, "done");
+    writeCanvasPreference(storageKey, "done");
     triggerDiscreteZoom();
     commitViewport({
       pan: {
@@ -1492,7 +1493,7 @@ export function UnifiedCanvasView({
   // captured references are framed rather than under the Layers panel. Marks comfort zoom done.
   React.useEffect(() => {
     if (items.length === 0 || !containerRef.current || !takeFitOnOpen(projectId)) return;
-    window.localStorage.setItem(`studio-os:comfort-zoom-v2:${projectId}`, "done");
+    writeCanvasPreference(`studio-os:comfort-zoom-v2:${projectId}`, "done");
     fitScreens();
   }, [items, projectId, containerRef, fitScreens]);
 

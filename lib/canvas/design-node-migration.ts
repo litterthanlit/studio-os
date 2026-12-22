@@ -55,11 +55,24 @@ function migrateNodeAutoToHug(node: DesignNode): boolean {
 
 /** Run the auto→hug migration on all stored canvas states and the component library. */
 export function runAutoToHugMigration(): void {
-  // Version gate — only run once
   if (typeof window === "undefined") return;
-  if (localStorage.getItem(MIGRATION_KEY)) return;
+  try {
+    // Version gate — only run once
+    if (localStorage.getItem(MIGRATION_KEY)) return;
+  } catch {
+    return; // Storage is blocked, so nothing is stored to migrate.
+  }
 
   let totalMigrated = 0;
+  let allStored = true;
+  // A failed write leaves the previous value in place.
+  const store = (key: string, value: string) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      allStored = false;
+    }
+  };
 
   // 1. Migrate all canvas-v3 states
   for (let i = 0; i < localStorage.length; i++) {
@@ -85,7 +98,7 @@ export function runAutoToHugMigration(): void {
       }
 
       if (stateChanged) {
-        localStorage.setItem(key, JSON.stringify(state));
+        store(key, JSON.stringify(state));
       }
     } catch {
       // Skip corrupted entries
@@ -129,7 +142,7 @@ export function runAutoToHugMigration(): void {
       }
 
       if (changed) {
-        localStorage.setItem(key, JSON.stringify(data));
+        store(key, JSON.stringify(data));
       }
     } catch {
       // Skip corrupted entries
@@ -151,17 +164,17 @@ export function runAutoToHugMigration(): void {
         }
       }
       if (libChanged) {
-        localStorage.setItem(COMPONENT_LIBRARY_KEY, JSON.stringify(components));
+        store(COMPONENT_LIBRARY_KEY, JSON.stringify(components));
       }
     }
   } catch {
     // Skip corrupted library
   }
 
-  // Stamp version flag
-  localStorage.setItem(MIGRATION_KEY, new Date().toISOString());
+  // Stamp version flag, unless something is left to migrate next time
+  if (allStored) store(MIGRATION_KEY, new Date().toISOString());
 
-  if (totalMigrated > 0) {
+  if (allStored && totalMigrated > 0) {
     console.log(`[Track2 Migration] Migrated ${totalMigrated} trees: "auto" → "hug"`);
   }
 }

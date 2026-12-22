@@ -7,6 +7,7 @@
  */
 
 import * as React from "react";
+import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 
 const HINT_PREFIX = "studio-os:hint-";
 
@@ -21,7 +22,7 @@ type OnboardingHintProps = {
  */
 export function isHintSeen(hintKey: string): boolean {
   if (typeof window === "undefined") return true;
-  return window.localStorage.getItem(`${HINT_PREFIX}${hintKey}`) === "true";
+  return readCanvasPreference(`${HINT_PREFIX}${hintKey}`, "true") === "true";
 }
 
 /**
@@ -29,7 +30,7 @@ export function isHintSeen(hintKey: string): boolean {
  */
 export function markHintSeen(hintKey: string): void {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(`${HINT_PREFIX}${hintKey}`, "true");
+  writeCanvasPreference(`${HINT_PREFIX}${hintKey}`, "true");
 }
 
 /**

@@ -55,14 +55,24 @@ export function Preloader({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    if (sessionStorage.getItem(SESSION_KEY)) {
+    let shown = false;
+    try {
+      shown = Boolean(sessionStorage.getItem(SESSION_KEY));
+    } catch {
+      // Blocked storage must not take the page down with it.
+    }
+    if (shown) {
       setSkip(true);
       setOverlay(false);
       return;
     }
     const t = window.setTimeout(() => {
-      sessionStorage.setItem(SESSION_KEY, "1");
       setOverlay(false);
+      try {
+        sessionStorage.setItem(SESSION_KEY, "1");
+      } catch {
+        // It plays again on the next load.
+      }
     }, OVERLAY_MS);
     return () => window.clearTimeout(t);
   }, []);

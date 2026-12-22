@@ -10,7 +10,7 @@ import { ENGINE_STEPS } from "@/lib/engine/types";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
-import { agentRateLimitSubject, consumeAgentDailyCaps } from "@/lib/agent/agent-rate-limit";
+import { agentRateLimitSubject, consumeAgentDailyCaps, dailyLimitMessage } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 
 /**
@@ -65,10 +65,7 @@ export async function POST(req: NextRequest) {
     if (!daily.allowed) {
       return NextResponse.json(
         {
-          error:
-            daily.scope === "user"
-              ? "Daily generation limit reached for this account"
-              : "Studio OS is at its daily generation capacity",
+          error: dailyLimitMessage(daily.scope, "generation"),
         },
         { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
       );

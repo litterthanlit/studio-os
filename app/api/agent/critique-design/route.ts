@@ -14,6 +14,7 @@ import { buildAgentDesignBrief } from "@/lib/agent/agent-design-brief";
 import {
   agentRateLimitSubject,
   consumeAgentDailyCritiqueCaps,
+  dailyLimitMessage,
 } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
 import { agentLoadCanvas, rememberRevision } from "@/lib/agent/convex-agent-client";
@@ -39,10 +40,8 @@ export const maxDuration = 120;
 const inFlight = new Map<string, boolean>();
 
 class DailyCritiqueLimitError extends Error {
-  constructor(scope: "user" | "global", readonly retryAfterSeconds: number) {
-    super(scope === "user"
-      ? "Daily visual critique limit reached for this account"
-      : "Studio OS is at its daily visual critique capacity");
+  constructor(scope: Parameters<typeof dailyLimitMessage>[0], readonly retryAfterSeconds: number) {
+    super(dailyLimitMessage(scope, "visual critique"));
   }
 }
 

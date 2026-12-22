@@ -1,6 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { api } from "@/convex/_generated/api";
-import { consumeServerRouteLimit, getConvexClient, getConvexInternalApiSecret } from "@/lib/convex/server";
+import { BUSY_MESSAGE, consumeServerRouteLimit, getConvexClient, getConvexInternalApiSecret } from "@/lib/convex/server";
 import { getClientIp, readGuardedJson } from "@/lib/security/api-guard";
 import { notifyWaitlistSignup } from "./notifications";
 
@@ -43,8 +43,8 @@ export async function POST(req: NextRequest) {
     });
     if (!limited.allowed) {
       return NextResponse.json(
-        { error: "Too many requests" },
-        { status: 429, headers: { "Retry-After": String(Math.ceil(limited.retryAfterMs / 1000)) } }
+        { error: limited.unavailable ? BUSY_MESSAGE : "Too many requests" },
+        { status: limited.unavailable ? 503 : 429, headers: { "Retry-After": String(Math.ceil(limited.retryAfterMs / 1000)) } }
       );
     }
 

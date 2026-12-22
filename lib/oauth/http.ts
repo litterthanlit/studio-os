@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { consumeServerRouteLimit } from "@/lib/convex/server";
+import { BUSY_MESSAGE, consumeServerRouteLimit } from "@/lib/convex/server";
 
 export const OAUTH_CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -84,7 +84,10 @@ export async function oauthRateLimit(route: string, subjectKey: string, limit: n
     costCategory: "free",
   });
   if (limited.allowed) return null;
-  return oauthError(429, "slow_down", "Too many requests", {
+  const [status, error, description] = limited.unavailable
+    ? [503, "temporarily_unavailable", BUSY_MESSAGE] as const
+    : [429, "slow_down", "Too many requests"] as const;
+  return oauthError(status, error, description, {
     "Retry-After": String(Math.ceil(limited.retryAfterMs / 1000)),
   });
 }

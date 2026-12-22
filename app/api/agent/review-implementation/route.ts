@@ -33,6 +33,7 @@ import type { TasteProfile } from "@/types/taste-profile";
 import {
   agentRateLimitSubject,
   consumeAgentDailyCritiqueCaps,
+  dailyLimitMessage,
 } from "@/lib/agent/agent-rate-limit";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { hasModelKeyFor, modelFor } from "@/lib/ai/model-router";
@@ -176,9 +177,7 @@ export async function POST(req: NextRequest) {
     const daily = await consumeAgentDailyCritiqueCaps(dailySubject);
     if (daily.allowed) return null;
     return NextResponse.json(
-      { error: daily.scope === "user"
-          ? "Daily visual critique limit reached for this account"
-          : "Studio OS is at its daily visual critique capacity" },
+      { error: dailyLimitMessage(daily.scope, "visual critique") },
       { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
     );
   };

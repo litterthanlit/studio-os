@@ -14,6 +14,9 @@ export function getConvexInternalApiSecret(): string | null {
   return secret ? secret : null;
 }
 
+/** For a call refused with `unavailable`: no limit was reached. */
+export const BUSY_MESSAGE = "Studio is busy. Try again in a few seconds.";
+
 const COUNT_ATTEMPTS = 5;
 const COUNT_RETRY_MS = 5_000;
 

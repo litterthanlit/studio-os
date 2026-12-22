@@ -18,6 +18,7 @@ import {
   consumeAgentDailyCaps,
   consumeAgentDailyCritiqueCaps,
   consumeClaudePanelDailyCaps,
+  dailyLimitMessage,
 } from "../lib/agent/agent-rate-limit";
 import { consumeServerRouteLimit } from "../lib/convex/server";
 import { FakeConvex, installConvexAuthStub } from "./lib/fake-convex";
@@ -174,8 +175,11 @@ async function testCounterUnderParallelLoad() {
         const refused = await count("user:down", 1200);
         assert.deepEqual([refused.allowed, refused.unavailable], [false, true]);
         assert.ok(refused.retryAfterMs > 0, "says when to try again");
+        const daily = await consumeAgentDailyCaps("user:down");
+        assert.ok(!daily.allowed && daily.scope === "busy" && daily.retryAfterSeconds < 60, "and does not claim a daily limit was reached");
+        assert.match(dailyLimitMessage(daily.scope, "generation"), /busy/i);
         const guarded = await guardRequest(request(), { rateLimit: { ...HOUR, subjectKey: "user:down" } });
-        assert.ok(!guarded.ok && guarded.response.status === 429 && Number(guarded.response.headers.get("Retry-After")) > 0);
+        assert.ok(!guarded.ok && guarded.response.status === 503 && Number(guarded.response.headers.get("Retry-After")) > 0);
       }
     } finally {
       console.error = log;

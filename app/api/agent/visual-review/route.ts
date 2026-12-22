@@ -12,6 +12,7 @@ import { authorizeAgentRequest } from "@/lib/agent/agent-api-auth";
 import {
   agentRateLimitSubject,
   consumeAgentDailyCritiqueCaps,
+  dailyLimitMessage,
 } from "@/lib/agent/agent-rate-limit";
 import {
   sanitizeVisionReferenceUrl,
@@ -147,10 +148,7 @@ export async function POST(req: NextRequest) {
       if (!daily.allowed) {
         return NextResponse.json(
           {
-            error:
-              daily.scope === "user"
-                ? "Daily visual critique limit reached for this account"
-                : "Studio OS is at its daily visual critique capacity",
+            error: dailyLimitMessage(daily.scope, "visual critique"),
           },
           { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
         );

@@ -10,7 +10,7 @@ import {
   handleStudioOsMcpHttpRequest,
   normalizeMcpAcceptHeader,
 } from "@/lib/agent/mcp-http-server";
-import { consumeServerRouteLimit } from "@/lib/convex/server";
+import { BUSY_MESSAGE, consumeServerRouteLimit } from "@/lib/convex/server";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 
 export const runtime = "nodejs";
@@ -104,7 +104,7 @@ const authedHandler = withMcpAuth(
         costCategory: "standard",
       });
       if (!limited.allowed) {
-        const error = limited.unavailable ? "Studio is busy. Try again in a few seconds." : "Too many requests";
+        const error = limited.unavailable ? BUSY_MESSAGE : "Too many requests";
         return new Response(JSON.stringify({ error }), {
           status: limited.unavailable ? 503 : 429,
           headers: {

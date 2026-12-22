@@ -61,7 +61,7 @@ import {
   resolveCanvasCloudSyncStatus,
   type CanvasCloudSyncStatus,
 } from "../lib/canvas/use-project-design-state";
-import { CONVEX_SAVE_DEBOUNCE_MS } from "../lib/canvas/canvas-save-policy";
+import { CONVEX_SAVE_DEBOUNCE_MS, LOCAL_CANVAS_SAVE_DEBOUNCE_MS } from "../lib/canvas/canvas-save-policy";
 import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import {
   applyCanvasDocumentWrite,
@@ -1023,6 +1023,22 @@ async function testReactMountCachedSnapshotDoesNotUploadStaleCache() {
       (latestObservedState as UnifiedCanvasState).items.find((i) => i.id === "n1") as NoteItem | undefined
     );
     assert.equal(savedNote?.text, "authoritative-convex-copy");
+
+    // A request for the agent is saved before the builder can switch to their agent. Other edits still batch.
+    await act(async () => {
+      capturedDispatch!({ type: "MOVE_ITEM", itemId: "n1", x: 420, y: 260 });
+    });
+    await advanceVirtualTimers(LOCAL_CANVAS_SAVE_DEBOUNCE_MS + 1);
+    assert.equal(saveCanvasCalls.length, 1, "moving an item waits for the normal save window");
+    const askedAt = new Date(0).toISOString();
+    await act(async () => {
+      capturedDispatch!({
+        type: "ADD_AGENT_DIRECTION",
+        direction: { id: "ask", kind: "brainstorm", prompt: "More ideas", status: "pending", createdAt: askedAt, updatedAt: askedAt },
+      });
+    });
+    await advanceVirtualTimers(LOCAL_CANVAS_SAVE_DEBOUNCE_MS + 1);
+    assert.equal(saveCanvasCalls.length, 2, "a request for the agent is saved right away");
     assert.equal(savedNote?.x, 400);
     assert.equal(savedNote?.y, 260);
 

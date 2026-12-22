@@ -460,12 +460,14 @@ export function resolveBrainstormOptionRef(
 export function getRequestedVariation(direction: AgentDirection): ResolvedBrainstormOption | null {
   if (direction.status !== "pending" && direction.status !== "in_progress") return null;
   const messages = direction.messages ?? [];
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const message = messages[i]!;
-    if (message.options?.length) return null;
-    if (message.basedOn) return resolveBrainstormOptionRef(direction, message.basedOn);
-  }
-  return null;
+  const asked = messages.findLastIndex((message) => message.basedOn && !message.options);
+  const basedOn = messages[asked]?.basedOn;
+  // A round the agent sent before it saw the request does not answer it.
+  const answered = messages.slice(asked + 1).some(
+    ({ options, basedOn: answers }) =>
+      options && answers?.optionMessageId === basedOn?.optionMessageId && answers?.optionId === basedOn?.optionId,
+  );
+  return basedOn && !answered ? resolveBrainstormOptionRef(direction, basedOn) : null;
 }
 
 /** Set or clear both identifiers together. A round-only patch can silently retarget a pick. */

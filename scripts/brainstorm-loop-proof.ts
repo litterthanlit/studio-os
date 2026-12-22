@@ -1149,12 +1149,14 @@ function testPhase3bEyesTokensAndUiContracts() {
   );
   assert.ok(canvasCodeSrc.includes("designTokens"), "CanvasCode forwards designTokens to preview doc");
   assert.ok(canvasCodeSrc.includes("BrainstormOptionBadge"), "CanvasCode mounts BrainstormOptionBadge");
+  assert.ok(canvasCodeSrc.includes("<BrainstormOptionNameAbove"), "CanvasCode names the idea it shows");
 
   const canvasArtboardSrc = readFileSync(
     path.join(root, "app/canvas-v1/components/CanvasArtboard.tsx"),
     "utf8",
   );
   assert.ok(canvasArtboardSrc.includes("BrainstormOptionBadge"), "CanvasArtboard mounts BrainstormOptionBadge");
+  assert.ok(canvasArtboardSrc.includes("<BrainstormOptionName"), "CanvasArtboard names the idea it shows");
   assert.ok(canvasArtboardSrc.includes("opacity-55"), "CanvasArtboard dims unpicked options in picked round");
 
   // PR #113 Finding #1 & #4 UI contracts
@@ -1170,6 +1172,7 @@ function testPhase3bEyesTokensAndUiContracts() {
     path.join(root, "app/canvas-v1/components/UnifiedCanvasView.tsx"),
     "utf8",
   );
+  assert.ok(unifiedCanvasSrc.includes("<IdeaActions"), "UnifiedCanvasView mounts the actions for the selected idea");
   assert.match(
     unifiedCanvasSrc,
     /const handleSketchOver = React\.useCallback\(\s*\(itemId: string[\s\S]*?focusCanvasItems\(\[itemId\]\)/,
@@ -1283,6 +1286,13 @@ function testMoreLikeThis() {
   const merged = mergeAgentDirections({ base, local: asked.agentDirections, remote: replied }).directions![0]!;
   assert.equal(getRequestedVariation({ ...merged, status: "pending" })?.option.title, "Cards");
   assert.ok(merged.messages!.some((message) => message.id === "note"));
+
+  // A round sent before the agent saw the request does not answer it.
+  const crossed = mergeAgentDirections({
+    base, local: asked.agentDirections, remote: present(first.state, ["Unrelated"]).state.agentDirections,
+  }).directions![0]!;
+  assert.equal(crossed.messages!.at(-1)!.options?.[0]?.title, "Unrelated");
+  assert.equal(getRequestedVariation(crossed)?.option.title, "Cards");
 
   console.log("  ✓ more like this (request, agent brief, placement, lines, earlier ideas, merge)");
 }

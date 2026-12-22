@@ -36,6 +36,7 @@ import {
   type SketchItem,
 } from "@/lib/canvas/unified-canvas-state";
 import { useProjectDesignState } from "@/lib/canvas/use-project-design-state";
+import { measureNextRowY } from "@/lib/canvas/idea-tree";
 import { ApprovalPanel } from "./ApprovalPanel";
 import { IconSketchBrush } from "./EditorIcons";
 
@@ -361,7 +362,12 @@ export function BrainstormPanel({
         status: "pending",
         createdAt: nowIso,
         updatedAt: nowIso,
-        ...(selectedTargetItem?.id ? { targetItemId: selectedTargetItem.id } : {}),
+        ...(selectedTargetItem?.id
+          ? {
+              targetItemId: selectedTargetItem.id,
+              nextRowY: measureNextRowY(items, selectedTargetItem.id),
+            }
+          : {}),
         ...(selection.selectedNodeId ? { targetNodeId: selection.selectedNodeId } : {}),
         ...(targetName ? { targetName } : {}),
         ...(effectiveAttachedSketchIds.length > 0
@@ -408,6 +414,7 @@ export function BrainstormPanel({
     dispatch,
     draftSketchIds,
     effectiveAttachedSketchIds,
+    items,
     onSelectDirectionId,
     queueIssue,
     selectedTargetItem,

@@ -5,7 +5,7 @@ type Box = { x: number; y: number; width: number; height: number };
 
 export const IDEA_COLUMN_GAP = 72;
 /** Leaves room for the connecting lines and the names above the next row. */
-export const IDEA_ROW_GAP = 240;
+export const IDEA_ROW_GAP = 360;
 
 /** Drawings and notes sit on top of designs, so they never block a row. */
 function blocksRow(item: CanvasItem): boolean {

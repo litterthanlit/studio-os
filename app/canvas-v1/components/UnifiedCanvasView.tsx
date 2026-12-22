@@ -22,7 +22,6 @@ import {
 import type { AgentDirection, CanvasItem, ReferenceItem, ArtboardItem, FrameItem, NoteItem, TextItem, SketchItem } from "@/lib/canvas/unified-canvas-state";
 import {
   SKETCH_INK_SWATCHES,
-  resolveSketchWorldRect,
   type SketchToolStyle,
 } from "@/lib/canvas/sketch-path";
 import { useDrag } from "../hooks/useDrag";
@@ -53,7 +52,7 @@ import { EditorLeftPanel, type EditorLeftTabId } from "./EditorLeftPanel";
 import { EditorTransportBar } from "./EditorTransportBar";
 import { PromptComposerV2 } from "./PromptComposerV2";
 import {
-  findActiveBrainstormOptionForItem,
+  findBrainstormOptionForItem,
   getLatestBrainstormOptions,
   isOpenAgentDirection,
 } from "@/lib/canvas/agent-direction";
@@ -61,7 +60,6 @@ import { useEditorTheme } from "../hooks/useEditorTheme";
 import { EditorShortcutsModal } from "./EditorShortcutsModal";
 import { IconPrompt } from "./EditorIcons";
 import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree, type Breakpoint, type PageNode } from "@/lib/canvas/compose";
-import { artboardDisplayDimensions } from "@/lib/canvas/responsive-tree";
 import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
 import { isModalDialogOpen, useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
@@ -86,6 +84,11 @@ import { resolveTree } from "@/lib/canvas/component-resolver";
 import { canvasItemToDesignNode, getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { MasterEditOverlay } from "./MasterEditOverlay";
 import { AgentSelectionOverlay } from "./AgentSelectionOverlay";
+import { IdeaActions } from "./IdeaActions";
+import { IdeaArrivalHint, IdeaNextStep, type IdeaArrival } from "./IdeaHint";
+import { IdeaLinks } from "./IdeaLinks";
+import { getItemWorldRect, getVisibleCanvasRect } from "../canvas-rects";
+import { measureNextRowY } from "@/lib/canvas/idea-tree";
 import { DimensionPill } from "./DimensionPill";
 import { AltSpacingOverlay } from "./AltSpacingOverlay";
 import { CanvasAssetUploadContext, useCanvasAssetUpload } from "@/lib/canvas/use-canvas-asset-upload";
@@ -150,49 +153,6 @@ function createLoadingArtboards(currentItems: CanvasItem[]) {
   }));
 }
 
-// ── Visible canvas rect ─────────────────────────────────────────────
-// The canvas surface is full-bleed under floating chrome (top pills, bottom
-// tool dock, left/right islands). Fit and zoom math target the uncovered
-// rect. The islands are measured from the DOM so hidden panels and the
-// <=920px collapse (left panel 40px, inspector display:none) are handled.
-
-const CHROME_GAP = 12;
-const TOP_CHROME_INSET = 56; // MiniRail: top-3 (12px) + h-11 (44px)
-const BOTTOM_CHROME_INSET = 56; // EditorTransportBar: bottom-3 (12px) + h-11 (44px)
-
-type VisibleCanvasRect = { x: number; y: number; width: number; height: number };
-
-function getVisibleCanvasRect(container: HTMLElement): VisibleCanvasRect {
-  const viewW = container.clientWidth;
-  const viewH = container.clientHeight;
-  const containerRect = container.getBoundingClientRect();
-  const shell = container.parentElement;
-
-  let left = 0;
-  let right = viewW;
-  const leftPanel = shell?.querySelector<HTMLElement>(":scope > .editor-left-panel");
-  if (leftPanel) {
-    const r = leftPanel.getBoundingClientRect();
-    if (r.width > 0) left = Math.max(left, r.right - containerRect.left + CHROME_GAP);
-  }
-  const inspector = shell?.querySelector<HTMLElement>(
-    ":scope > .editor-inspector, :scope > .editor-claude-panel",
-  );
-  if (inspector) {
-    const r = inspector.getBoundingClientRect();
-    if (r.width > 0) right = Math.min(right, r.left - containerRect.left - CHROME_GAP);
-  }
-
-  const top = TOP_CHROME_INSET + CHROME_GAP;
-  const bottom = viewH - BOTTOM_CHROME_INSET - CHROME_GAP;
-
-  // Degenerate viewport (tiny window): fall back to the whole surface.
-  if (right - left < 120 || bottom - top < 120) {
-    return { x: 0, y: 0, width: viewW, height: viewH };
-  }
-  return { x: left, y: top, width: right - left, height: bottom - top };
-}
-
 /** Pan/zoom that fits a canvas-space box inside the visible rect with padding. */
 function fitBoxInVisibleRect(
   container: HTMLElement,
@@ -222,22 +182,6 @@ function fitBoxInVisibleRect(
 function getVisibleCanvasCenter(container: HTMLElement): { x: number; y: number } {
   const view = getVisibleCanvasRect(container);
   return { x: view.x + view.width / 2, y: view.y + view.height / 2 };
-}
-
-function getItemWorldRect(
-  item: CanvasItem,
-  allItems: readonly CanvasItem[],
-  activeBreakpoint?: Breakpoint,
-): { x: number; y: number; width: number; height: number } {
-  if (item.kind === "sketch") {
-    const resolved = resolveSketchWorldRect(item, allItems);
-    return { x: resolved.x, y: resolved.y, width: resolved.width, height: resolved.height };
-  }
-  if (item.kind === "artboard") {
-    const dims = artboardDisplayDimensions(item, activeBreakpoint);
-    return { x: item.x, y: item.y, width: dims.width, height: dims.height };
-  }
-  return { x: item.x, y: item.y, width: item.width, height: item.height };
 }
 
 function getLatestOptionsMessageId(direction: AgentDirection): string | null {
@@ -280,6 +224,7 @@ function isTypingInEditableElement(): boolean {
   );
 }
 
+const MIN_IDEA_SCREEN_WIDTH = 240;
 const LAYERS_DEFAULT_OPEN_QUERY = "(min-width: 1200px)";
 const EMBED_COMPACT_LEFT_THRESHOLD = 1100;
 const EMBED_COMPACT_RIGHT_THRESHOLD = 860;
@@ -393,11 +338,7 @@ export function UnifiedCanvasView({
   const [drawerView, setDrawerView] = React.useState<"direction" | "brainstorm">("direction");
   const [activeBrainstormDirectionId, setActiveBrainstormDirectionId] = React.useState<string | null>(null);
   const [attachedBrainstormSketchIds, setAttachedBrainstormSketchIds] = React.useState<string[]>([]);
-  const [liveOptionsBanner, setLiveOptionsBanner] = React.useState<{
-    directionId: string;
-    optionCount: number;
-    itemIds: string[];
-  } | null>(null);
+  const [ideaArrival, setIdeaArrival] = React.useState<IdeaArrival | null>(null);
   const [promptVarySignal, setPromptVarySignal] = React.useState(0);
   const pendingDirectionCount = React.useMemo(
     () => (state.agentDirections ?? []).filter(isOpenAgentDirection).length,
@@ -855,7 +796,7 @@ export function UnifiedCanvasView({
           prev.includes(targetSketch.id) ? prev : [...prev, targetSketch.id],
         );
         if (targetSketch.targetItemId) {
-          const matchedOption = findActiveBrainstormOptionForItem(
+          const matchedOption = findBrainstormOptionForItem(
             state.agentDirections,
             targetSketch.targetItemId,
           );
@@ -1766,6 +1707,42 @@ export function UnifiedCanvasView({
     [focusCanvasItems],
   );
 
+  const openIdeaThread = React.useCallback((directionId: string) => {
+    setIdeaArrival(null);
+    setActiveBrainstormDirectionId(directionId);
+    setDrawerView("brainstorm");
+    setPromptDrawerOpen(true);
+  }, []);
+
+  /** Show ideas on the canvas itself, with the thread one click away. */
+  const showIdeas = React.useCallback(
+    (arrival: Omit<IdeaArrival, "shown">) => {
+      dispatch({ type: "DESELECT_ALL" });
+      focusCanvasItems(arrival.itemIds);
+      setActiveBrainstormDirectionId(arrival.directionId);
+      setPromptDrawerOpen(false);
+      setIdeaArrival({ ...arrival, shown: true });
+    },
+    [dispatch, focusCanvasItems],
+  );
+
+  const { selectedItemIds, selectedNodeId } = state.selection;
+  const selectedIdea = React.useMemo(() => {
+    if (selectedItemIds.length !== 1 || selectedNodeId) return null;
+    const item = items.find((candidate) => candidate.id === selectedItemIds[0]);
+    const match = item && findBrainstormOptionForItem(state.agentDirections, item.id);
+    return match ? { item, ...match } : null;
+  }, [items, selectedItemIds, selectedNodeId, state.agentDirections]);
+  const selectedIdeaId = selectedIdea?.item.id ?? null;
+
+  // Three designs fitted on a phone are thumbnails. Choosing one brings it closer.
+  React.useEffect(() => {
+    if (!selectedIdeaId) return;
+    setIdeaArrival(null);
+    const item = itemsRef.current.find((candidate) => candidate.id === selectedIdeaId);
+    if (item && item.width * viewportRef.current.zoom < MIN_IDEA_SCREEN_WIDTH) focusCanvasItems([selectedIdeaId]);
+  }, [focusCanvasItems, selectedIdeaId]);
+
   const userBusyRef = React.useRef(false);
   React.useEffect(() => {
     userBusyRef.current =
@@ -1803,7 +1780,7 @@ export function UnifiedCanvasView({
   }, [embedConfig?.navigateSeq, initialFocusDirectionId]);
 
   // Deep-link focus (?direction=<id>): once canvas hydrates and matches initialFocusDirectionId,
-  // fit the option artifacts (or linked sketches / target) in view and open Brainstorm once.
+  // show its ideas once, or open its thread while there are none to choose from.
   React.useEffect(() => {
     if (appliedInitialDirectionRef.current || !initialFocusDirectionId || isHydrated === false) {
       return;
@@ -1828,9 +1805,11 @@ export function UnifiedCanvasView({
       if (latestMsgId && seenOptionRoundsRef.current) {
         seenOptionRoundsRef.current.add(`${direction.id}:${latestMsgId}`);
       }
-      setActiveBrainstormDirectionId(direction.id);
-      setDrawerView("brainstorm");
-      setPromptDrawerOpen(true);
+      if (direction.status === "options_ready" && focusIds.length > 0) {
+        showIdeas({ directionId: direction.id, optionCount: focusIds.length, itemIds: focusIds });
+      } else {
+        openIdeaThread(direction.id);
+      }
       return true;
     };
 
@@ -1846,9 +1825,7 @@ export function UnifiedCanvasView({
           if (latestMsgId && seenOptionRoundsRef.current) {
             seenOptionRoundsRef.current.add(`${direction.id}:${latestMsgId}`);
           }
-          setActiveBrainstormDirectionId(direction.id);
-          setDrawerView("brainstorm");
-          setPromptDrawerOpen(true);
+          openIdeaThread(direction.id);
         }
       };
       rafId = window.requestAnimationFrame(retry);
@@ -1860,7 +1837,7 @@ export function UnifiedCanvasView({
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [focusCanvasItems, initialFocusDirectionId, isHydrated, items, state.agentDirections]);
+  }, [focusCanvasItems, initialFocusDirectionId, isHydrated, items, openIdeaThread, showIdeas, state.agentDirections]);
 
   // Live agent `options_ready` arrival: seed from hydrated state (and initial Convex reconcile)
   // so initial load never triggers false arrivals; subsequent agent option rounds auto-focus
@@ -1875,7 +1852,7 @@ export function UnifiedCanvasView({
     }> = [];
 
     for (const dir of directions) {
-      if (dir.status !== "options_ready") continue;
+      if (!isOpenAgentDirection(dir) || dir.status === "picked") continue;
       const latestMsgId = getLatestOptionsMessageId(dir);
       if (!latestMsgId) continue;
       currentReadyRounds.push({
@@ -1911,30 +1888,20 @@ export function UnifiedCanvasView({
     }
     newlyArrived.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
     const newest = newlyArrived[0]!.direction;
-    const focusIds = getDirectionFocusItemIds(newest, items);
-    const optionCount = getLatestBrainstormOptions(newest).length;
+    const arrival = {
+      directionId: newest.id,
+      optionCount: getLatestBrainstormOptions(newest).length,
+      itemIds: getDirectionFocusItemIds(newest, items),
+    };
 
     const isBusy =
       userBusyRef.current ||
       isPanningRef.current ||
       isTypingInEditableElement();
 
-    if (!isBusy) {
-      if (focusIds.length > 0) {
-        focusCanvasItems(focusIds);
-      }
-      setActiveBrainstormDirectionId(newest.id);
-      setDrawerView("brainstorm");
-      setPromptDrawerOpen(true);
-      setLiveOptionsBanner(null);
-    } else {
-      setLiveOptionsBanner({
-        directionId: newest.id,
-        optionCount,
-        itemIds: focusIds,
-      });
-    }
-  }, [focusCanvasItems, initialReconcileDone, isHydrated, isPanningRef, items, state.agentDirections]);
+    if (isBusy) setIdeaArrival({ ...arrival, shown: false });
+    else showIdeas(arrival);
+  }, [initialReconcileDone, isHydrated, isPanningRef, items, showIdeas, state.agentDirections]);
 
   // Keep a ref in sync synchronously so fast same-frame mousemove -> mouseup reads
   // the latest selection box without dispatching inside a state updater.
@@ -2402,6 +2369,12 @@ export function UnifiedCanvasView({
             </div>
           </div>
         )}
+        <IdeaLinks
+          directions={state.agentDirections}
+          items={items}
+          activeBreakpoint={state.activeBreakpoint}
+          zoom={viewport.zoom}
+        />
         {items.map((item) => {
           switch (item.kind) {
             case "reference":
@@ -2435,7 +2408,6 @@ export function UnifiedCanvasView({
                   onPointerDown={handleItemPointerDown}
                   onRetry={handleRetryGeneration}
                   onDrawComplete={handleNestedDrawComplete}
-                  onSketchOver={handleSketchOver}
                 />
               );
             case "note": {
@@ -2472,7 +2444,6 @@ export function UnifiedCanvasView({
                   isResizing={resizingId === item.id}
                   onPointerDown={handleItemPointerDown}
                   onResizeHandlePointerDown={handleResizePointerDown}
-                  onSketchOver={handleSketchOver}
                 />
               );
             case "arrow":
@@ -2642,6 +2613,31 @@ export function UnifiedCanvasView({
               zoom={viewport.zoom}
             />
           </div>
+        )}
+
+        {selectedIdea && activeTool === "select" && !draggingId && (
+          <IdeaActions
+            key={selectedIdea.item.id}
+            containerRef={containerRef}
+            viewport={viewport}
+            itemId={selectedIdea.item.id}
+            rect={getItemWorldRect(selectedIdea.item, items, state.activeBreakpoint)}
+            direction={selectedIdea.direction}
+            option={selectedIdea.option}
+            optionMessageId={selectedIdea.messageId}
+            isPicked={selectedIdea.isPicked}
+            onMoreLikeThis={() =>
+              dispatch({
+                type: "REQUEST_MORE_LIKE_OPTION",
+                directionId: selectedIdea.direction.id,
+                optionId: selectedIdea.option.id,
+                optionMessageId: selectedIdea.messageId,
+                nextRowY: measureNextRowY(items, selectedIdea.item.id),
+              })
+            }
+            onSketchOver={handleSketchOver}
+            onOpenThread={() => openIdeaThread(selectedIdea.direction.id)}
+          />
         )}
 
         {/* Alt/Option-hover, Ruler, or Inspect distance spacing guides */}
@@ -2855,50 +2851,26 @@ export function UnifiedCanvasView({
         </div>
       </div>
 
-      {/* Non-blocking live agent visual options arrival banner when user is mid-gesture / typing */}
-      {liveOptionsBanner && !promptDrawerOpen && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-brainstorm-arrival-banner="true"
-          className={cn(
-            "pointer-events-auto absolute left-1/2 z-40 flex w-max max-w-[min(520px,calc(100%-24px))] -translate-x-1/2 items-center gap-2.5 editor-menu px-3 py-1.5 text-[12px] leading-[1.4] text-[var(--text-primary)]",
-            activeTool === "sketch" ? "bottom-[114px]" : "bottom-[70px]",
-          )}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#4B57DB]" aria-hidden="true" />
-          <span className="min-w-0 font-medium">
-            Agent presented {liveOptionsBanner.optionCount}{" "}
-            visual {liveOptionsBanner.optionCount === 1 ? "option" : "options"}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              const banner = liveOptionsBanner;
-              setLiveOptionsBanner(null);
-              if (activeTool === "sketch") exitSketchMode();
-              if (banner.itemIds.length > 0) {
-                focusCanvasItems(banner.itemIds);
-              }
-              setActiveBrainstormDirectionId(banner.directionId);
-              setDrawerView("brainstorm");
-              setPromptDrawerOpen(true);
-            }}
-            className="shrink-0 cursor-pointer whitespace-nowrap rounded-[4px] bg-[#4B57DB] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#3D49C7] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
-          >
-            View
-          </button>
-          <button
-            type="button"
-            onClick={() => setLiveOptionsBanner(null)}
-            aria-label="Dismiss visual options notification"
-            className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#4B57DB]"
-          >
-            <X size={13} strokeWidth={1.5} />
-          </button>
-        </div>
-      )}
+      {/* What to do next: choose an idea, tell the agent, or approve */}
+      {promptDrawerOpen ? null : ideaArrival ? (
+        <IdeaArrivalHint
+          arrival={ideaArrival}
+          raised={activeTool === "sketch"}
+          onView={() => {
+            if (activeTool === "sketch") exitSketchMode();
+            showIdeas(ideaArrival);
+          }}
+          onOpenThread={() => openIdeaThread(ideaArrival.directionId)}
+          onDismiss={() => setIdeaArrival(null)}
+        />
+      ) : selectedIdea && activeTool === "select" ? (
+        <IdeaNextStep
+          projectId={projectId}
+          direction={selectedIdea.direction}
+          pickedTitle={selectedIdea.isPicked ? selectedIdea.option.title : null}
+          onOpenThread={() => openIdeaThread(selectedIdea.direction.id)}
+        />
+      ) : null}
 
       {/* Floating Sketch sub-bar above bottom dock */}
       {activeTool === "sketch" && !promptDrawerOpen && (

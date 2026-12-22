@@ -25,7 +25,7 @@ import { GenerationAnimation } from "./GenerationAnimation";
 import { VariantCarousel } from "./VariantCarousel";
 import { VerificationStrip } from "./verify/VerificationStrip";
 import { SelectionOutlineOverlay } from "./SelectionOutlineOverlay";
-import { BrainstormOptionBadge, useBrainstormOptionForItem } from "./BrainstormOptionBadge";
+import { BrainstormOptionName, useBrainstormOptionForItem } from "./BrainstormOptionBadge";
 
 type CanvasArtboardProps = {
   item: ArtboardItem;
@@ -45,7 +45,6 @@ type CanvasArtboardProps = {
   onFocusPromptWithPrefill?: (prefill: string) => void;
   onRetry?: () => void;
   onDrawComplete?: () => void;
-  onSketchOver?: (itemId: string, directionId?: string) => void;
 };
 
 const EMPTY_SELECTED_NODE_IDS: string[] = [];
@@ -86,13 +85,15 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   onFocusPromptWithPrefill,
   onRetry,
   onDrawComplete,
-  onSketchOver,
 }: CanvasArtboardProps) {
   const dispatch = useCanvasDispatch();
   const getCanvasState = useCanvasStateGetter();
   const isSelected = useCanvasSelector((s) => s.selection.selectedItemIds.includes(item.id));
   const isActiveArtboard = useCanvasSelector((s) => s.selection.activeItemId === item.id);
   const brainstormMatch = useBrainstormOptionForItem(item.id);
+  // An idea is chosen as a whole first. Its layers become clickable once it is selected.
+  const isRestingIdea = Boolean(brainstormMatch) && activeTool === "select" && !isSelected && !isActiveArtboard;
+  const pressedRestingIdeaRef = React.useRef(false);
   const contentRef = React.useRef<HTMLDivElement>(null);
 
   // Variant preview: if this artboard is showing variants, display the active variant tree
@@ -481,6 +482,13 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
     [activeTool, item.id, item.x, item.y, onPointerDown]
   );
 
+  // The press already selected the design, so its layers are live again when the click lands.
+  const handleBodyClickCapture = (e: React.MouseEvent) => {
+    if (!pressedRestingIdeaRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
   const handleBodyClick = React.useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
@@ -500,14 +508,16 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const showVerification =
     usesV6Renderer && !isGenerating && (isSelected || isActiveArtboard) && !variantCarouselCrowded;
   const headerReserve = showVerification ? VERIFICATION_PILL_RESERVE / Math.max(zoom, 0.05) : 0;
-  const artboardHeaderStyle = React.useMemo<React.CSSProperties>(
-    () => ({
-      transform: `scale(${invZoom})`,
+  const isIdea = Boolean(brainstormMatch);
+  const artboardHeaderStyle = React.useMemo<React.CSSProperties>(() => {
+    // Names of ideas stay readable when three of them are fitted on a small screen.
+    const scale = isIdea ? 1 / zoom : invZoom;
+    return {
+      transform: `scale(${scale})`,
       transformOrigin: "bottom left",
-      maxWidth: Math.max(40, Math.floor((breakpointWidth - headerReserve) / invZoom)),
-    }),
-    [invZoom, breakpointWidth, headerReserve]
-  );
+      maxWidth: Math.max(40, Math.floor((breakpointWidth - headerReserve) / scale)),
+    };
+  }, [isIdea, zoom, invZoom, breakpointWidth, headerReserve]);
   const templateBadgeStyle = React.useMemo<React.CSSProperties>(
     () => ({
       ...TEMPLATE_BADGE_STYLE,
@@ -516,12 +526,6 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
     }),
     [invZoom]
   );
-
-  const headerVisualH = hasReplayableMotion || showVerification ? 22 : 14;
-  const badgeOffsetY =
-    Math.ceil(headerVisualH * Math.max(0, 1 - 1 / invZoom)) +
-    8 +
-    (variantPreview ? 44 : 0);
 
   return (
     <div
@@ -532,19 +536,11 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
           "opacity-55 hover:opacity-100 transition-opacity",
       )}
       style={wrapperStyle}
+      onPointerDownCapture={() => {
+        pressedRestingIdeaRef.current = isRestingIdea;
+      }}
       onPointerDown={handleWrapperPointerDown}
     >
-      {brainstormMatch && (
-        <BrainstormOptionBadge
-          itemId={item.id}
-          direction={brainstormMatch.direction}
-          option={brainstormMatch.option}
-          optionMessageId={brainstormMatch.messageId}
-          isPicked={brainstormMatch.isPicked}
-          offsetY={badgeOffsetY}
-          onSketchOver={onSketchOver}
-        />
-      )}
       {/* Artboard header */}
       <div
         className="relative flex items-end justify-between gap-2 select-none"
@@ -556,19 +552,25 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
           className="flex min-w-0 items-center gap-2"
           style={artboardHeaderStyle}
         >
-          <span
-            className={cn(
-              "truncate text-[12px] leading-none transition-colors",
-              isSelected || isActiveArtboard
-                ? "text-[var(--accent-text)]"
-                : "text-[var(--text-secondary)]"
-            )}
-          >
-            {artboardName}{item.captureViewportOnly ? " · Editable viewport" : item.captureSourceRoute ? " · Editable copy" : ""}
-          </span>
-          <span className="shrink-0 text-[12px] tabular-nums leading-none text-[var(--text-muted)]">
-            {breakpointWidth} × {breakpointHeight}
-          </span>
+          {brainstormMatch ? (
+            <BrainstormOptionName itemId={item.id} match={brainstormMatch} isSelected={isSelected || isActiveArtboard} />
+          ) : (
+            <>
+              <span
+                className={cn(
+                  "truncate text-[12px] leading-none transition-colors",
+                  isSelected || isActiveArtboard
+                    ? "text-[var(--accent-text)]"
+                    : "text-[var(--text-secondary)]"
+                )}
+              >
+                {artboardName}{item.captureViewportOnly ? " · Editable viewport" : item.captureSourceRoute ? " · Editable copy" : ""}
+              </span>
+              <span className="shrink-0 text-[12px] tabular-nums leading-none text-[var(--text-muted)]">
+                {breakpointWidth} × {breakpointHeight}
+              </span>
+            </>
+          )}
           {hasReplayableMotion && (
             <button
               type="button"
@@ -609,9 +611,11 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
         data-canvas-artboard-body="true"
         className={cn(
           "canvas-artboard relative",
-          isActiveArtboard && "editing"
+          isActiveArtboard && "editing",
+          isRestingIdea && "cursor-pointer hover:outline-solid hover:outline-[var(--accent)]"
         )}
-        style={bodyStyle}
+        style={isRestingIdea ? { ...bodyStyle, outlineWidth: 1.5 / zoom } : bodyStyle}
+        onClickCapture={handleBodyClickCapture}
         onClick={handleBodyClick}
       >
         {(isTemplateFallback && !isGenerating) || isSelected || isActiveArtboard ? (
@@ -679,7 +683,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   isItemDragging={isDragging}
                   variableStore={variableStore}
                   activeInteractionState={activeInteractionState}
-                  interactive={!variantPreview}
+                  interactive={!variantPreview && !isRestingIdea}
                 />
               ) : tokens ? (
                 <ComposeDocumentView
@@ -693,7 +697,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   onOpenSectionLibrary={variantPreview ? undefined : onOpenSectionLibrary}
                   onFocusPromptWithPrefill={variantPreview ? undefined : onFocusPromptWithPrefill}
                   onReplaceImage={variantPreview ? undefined : handleReplaceNodeImage}
-                  interactive={!variantPreview}
+                  interactive={!variantPreview && !isRestingIdea}
                 />
               ) : (
                 <div

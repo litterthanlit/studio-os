@@ -7,6 +7,7 @@ import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { cn } from "@/lib/utils";
 import type { GithubRepoSummary } from "@/lib/repo/github-app";
+import { BlockedInstallationNotes } from "@/components/github/BlockedInstallationNotes";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
 import { relativeProjectTime } from "@/lib/studio-projects";
 import { findInstalledRepo, parseRepoQuery, rankReposForPicker, type PickerRepo } from "@/lib/repo/repo-picker";
@@ -23,7 +24,7 @@ type GitHubStatus = {
   authMode?: "github-app" | "none";
   connected: boolean;
   accountLogin?: string | null;
-  installations?: Array<{ accountLogin: string }>;
+  installations?: Array<{ installationId: number; accountLogin: string; blockedReason?: string | null }>;
 };
 
 const FOCUS_RING = "shell-focus";
@@ -202,7 +203,9 @@ export function RepoPicker({
 
   const accounts = React.useMemo(() => {
     const logins = new Set<string>();
-    for (const inst of status?.installations ?? []) if (inst.accountLogin) logins.add(inst.accountLogin);
+    for (const inst of status?.installations ?? []) {
+      if (inst.accountLogin && !inst.blockedReason) logins.add(inst.accountLogin);
+    }
     for (const r of repos) logins.add(r.accountLogin);
     if (logins.size === 0 && status?.accountLogin) logins.add(status.accountLogin);
     return [...logins];
@@ -538,6 +541,11 @@ export function RepoPicker({
           </button>
         </div>
       ) : null}
+
+      <BlockedInstallationNotes
+        installations={status?.installations ?? []}
+        className="text-[13px] leading-relaxed text-shell-secondary"
+      />
 
       {connectError ? (
         <p role="alert" className="text-[13px] text-shell-text">

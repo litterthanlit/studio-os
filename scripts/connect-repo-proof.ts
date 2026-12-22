@@ -1144,7 +1144,7 @@ async function main() {
 
     const sampleInstallation = {
       id: 190086586,
-      account: { login: "litterthanlit", type: "User" },
+      account: { id: 7001, login: "litterthanlit", type: "User" },
       repository_selection: "all",
       permissions: { contents: "read", metadata: "read", deployments: "read" },
       suspended_at: null,
@@ -1179,6 +1179,7 @@ async function main() {
         if (url === "https://github.com/login/oauth/access_token") {
           return jsonRes({ access_token: "ghu_proof_token", scope: "", token_type: "bearer" });
         }
+        if (url === "https://api.github.com/user") return jsonRes({ id: 7001, login: "litterthanlit" });
         if (url.startsWith("https://api.github.com/user/installations")) {
           return jsonRes({ installations: githubInstallationsResponse });
         }
@@ -1629,6 +1630,7 @@ async function main() {
       installationId: number;
       accountLogin: string;
       accountType: "User" | "Organization";
+      ownAccount?: boolean;
       repositorySelection: "all" | "selected";
       suspendedAt?: number;
     }> = [];
@@ -1695,8 +1697,8 @@ async function main() {
 
       // Case 1: 1 healthy (101) + 1 uninstalled/404 (202) + 1 suspended (303) -> 200 with healthy repos + warnings + staleInstallationIds
       convexInstallations = [
-        { installationId: 101, accountLogin: "good-org", accountType: "Organization", repositorySelection: "all" },
-        { installationId: 202, accountLogin: "removed-org", accountType: "Organization", repositorySelection: "all" },
+        { installationId: 101, accountLogin: "good-org", accountType: "User", ownAccount: true, repositorySelection: "all" },
+        { installationId: 202, accountLogin: "removed-org", accountType: "User", ownAccount: true, repositorySelection: "all" },
         { installationId: 303, accountLogin: "suspended-org", accountType: "Organization", repositorySelection: "all", suspendedAt: 1_700_000_000_000 },
       ];
       mintBehavior = { 101: { status: 200 }, 202: { status: 404 } };
@@ -1717,8 +1719,8 @@ async function main() {
 
       // Case 2: ALL active installations revoked (404 / 403) -> 200 with empty repos + warnings + staleInstallationIds
       convexInstallations = [
-        { installationId: 202, accountLogin: "removed-org", accountType: "Organization", repositorySelection: "all" },
-        { installationId: 203, accountLogin: "revoked-org", accountType: "Organization", repositorySelection: "all" },
+        { installationId: 202, accountLogin: "removed-org", accountType: "User", ownAccount: true, repositorySelection: "all" },
+        { installationId: 203, accountLogin: "revoked-org", accountType: "User", ownAccount: true, repositorySelection: "all" },
       ];
       mintBehavior = { 202: { status: 404 }, 203: { status: 403, body: { message: "This installation has been suspended" } } };
       const res2 = await githubReposGET(makeReq());
@@ -1734,7 +1736,7 @@ async function main() {
 
       // Case 3: ALL active installations fail with transient 500 (not revoked) -> 502
       convexInstallations = [
-        { installationId: 401, accountLogin: "outage-org", accountType: "Organization", repositorySelection: "all" },
+        { installationId: 401, accountLogin: "outage-org", accountType: "User", ownAccount: true, repositorySelection: "all" },
       ];
       mintBehavior = { 401: { status: 500, body: { message: "Internal Server Error" } } };
       const res3 = await githubReposGET(makeReq());
@@ -1746,8 +1748,8 @@ async function main() {
 
       // Case 4: 1 healthy + 1 transient 500 -> 200 with healthy repos + warning
       convexInstallations = [
-        { installationId: 101, accountLogin: "good-org", accountType: "Organization", repositorySelection: "all" },
-        { installationId: 401, accountLogin: "outage-org", accountType: "Organization", repositorySelection: "all" },
+        { installationId: 101, accountLogin: "good-org", accountType: "User", ownAccount: true, repositorySelection: "all" },
+        { installationId: 401, accountLogin: "outage-org", accountType: "User", ownAccount: true, repositorySelection: "all" },
       ];
       mintBehavior = { 101: { status: 200 }, 401: { status: 500 } };
       const res4 = await githubReposGET(makeReq());
@@ -2170,7 +2172,7 @@ async function main() {
         if (fnPath === "githubRepos:listInstallationsForServer") {
           assert.equal(fnArgs?.userId, "users:owner_alice", "token lookup must use project ownerId from snapshot");
           return new Response(
-            JSON.stringify({ status: "success", value: [{ installationId: 888 }] }),
+            JSON.stringify({ status: "success", value: [{ installationId: 888, accountType: "User", ownAccount: true }] }),
             { status: 200 },
           );
         }
@@ -2565,6 +2567,12 @@ async function main() {
         const url = String(input);
         if (url === "https://github.com/login/oauth/access_token") {
           return new Response(JSON.stringify({ access_token: "ghu_cb_capped", scope: "" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        if (url === "https://api.github.com/user") {
+          return new Response(JSON.stringify({ id: 7002, login: "many-orgs" }), {
             status: 200,
             headers: { "Content-Type": "application/json" },
           });

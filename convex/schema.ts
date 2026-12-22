@@ -148,6 +148,7 @@ export default defineSchema({
       contents: v.literal("read"),
       metadata: v.literal("read"),
     }),
+    ownAccount: v.optional(v.boolean()),
     suspendedAt: v.optional(timestamp),
     createdAt: timestamp,
     updatedAt: timestamp,

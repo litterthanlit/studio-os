@@ -12,6 +12,7 @@ import {
   REPO_MAX_TOTAL_BYTES,
   sanitizeRelativeRepoPath,
 } from "./repo-file-filter";
+import type { InstallationAccessFields } from "./installation-access";
 import { normalizeRootPath, type RepoFileInput } from "./repo-types";
 
 const GITHUB_API_BASE = "https://api.github.com";
@@ -54,6 +55,7 @@ export type GithubOAuthStatePayload = {
 
 export type GithubInstallationSummary = {
   installationId: number;
+  accountId?: number;
   accountLogin: string;
   accountType: "User" | "Organization";
   repositorySelection: "all" | "selected";
@@ -511,6 +513,22 @@ export async function exchangeGithubUserCode(
   };
 }
 
+/** The numeric id of the GitHub account that authorized `userAccessToken`. Logins can be renamed. */
+export async function fetchGithubUserId(userAccessToken: string): Promise<number> {
+  const res = await fetch(`${GITHUB_API_BASE}/user`, { headers: githubHeaders(userAccessToken) });
+  if (isGithubRateLimitedResponse(res)) {
+    throw new Error("GITHUB_RATE_LIMITED:429");
+  }
+  if (!res.ok) {
+    throw new Error(`GITHUB_USER_FETCH_FAILED:${res.status}`);
+  }
+  const data = (await res.json()) as { id?: unknown } | null;
+  if (typeof data?.id !== "number" || !Number.isSafeInteger(data.id) || data.id <= 0) {
+    throw new Error("GITHUB_USER_ID_MISSING");
+  }
+  return data.id;
+}
+
 export async function listAllUserInstallations(
   userAccessToken: string,
   options?: { perPage?: number; maxPages?: number },
@@ -549,7 +567,7 @@ export async function listAllUserInstallations(
     const data = (await res.json()) as {
       installations?: Array<{
         id?: number;
-        account?: { login?: string; type?: string };
+        account?: { id?: number; login?: string; type?: string };
         repository_selection?: string;
         permissions?: Record<string, string>;
         suspended_at?: string | null;
@@ -563,6 +581,7 @@ export async function listAllUserInstallations(
       const suspendedAt = item.suspended_at ? Date.parse(item.suspended_at) : undefined;
       results.push({
         installationId: item.id,
+        ...(typeof item.account.id === "number" ? { accountId: item.account.id } : {}),
         accountLogin: item.account.login,
         accountType: item.account.type === "Organization" ? "Organization" : "User",
         repositorySelection: item.repository_selection === "selected" ? "selected" : "all",
@@ -1880,12 +1899,10 @@ export async function fetchGitHubRepoFileContentsWithToken(input: {
   return { ref: targetRef, files };
 }
 
-export type StoredGithubInstallation = {
+export type StoredGithubInstallation = InstallationAccessFields & {
   installationId: number;
   accountLogin: string;
-  accountType: "User" | "Organization";
   repositorySelection: "all" | "selected";
-  suspendedAt?: number;
 };
 
 export function extractBearerToken(req: NextRequest): string | null {

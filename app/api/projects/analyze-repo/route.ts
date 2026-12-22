@@ -7,6 +7,11 @@ import {
   parsePublicGithubRepo,
 } from "@/lib/repo/github-app";
 import {
+  INSTALLATION_BLOCKED_CODE,
+  INSTALLATION_BLOCK_MESSAGE,
+  installationBlock,
+} from "@/lib/repo/installation-access";
+import {
   isBlockedSecretPath,
   REPO_MAX_FILE_BYTES,
   REPO_MAX_FILES,
@@ -154,9 +159,10 @@ export async function POST(req: NextRequest) {
           { status: 403 },
         );
       }
-      if (owned.suspendedAt) {
+      const block = installationBlock(owned);
+      if (block) {
         return NextResponse.json(
-          { error: "GitHub installation is suspended" },
+          { error: INSTALLATION_BLOCK_MESSAGE[block], code: INSTALLATION_BLOCKED_CODE },
           { status: 403 },
         );
       }

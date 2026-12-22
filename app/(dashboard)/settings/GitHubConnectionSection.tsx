@@ -5,6 +5,7 @@ import { useQuery } from "convex/react";
 import { Check, GitBranch, Lock, RefreshCw, Unlink } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
+import { BlockedInstallationNotes } from "@/components/github/BlockedInstallationNotes";
 import { useGithubConnect } from "@/components/github/useGithubConnect";
 import { syncedLabel, useRepoResync } from "@/components/github/useRepoResync";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
@@ -29,6 +30,7 @@ type GitHubInstallation = {
   accountLogin: string;
   accountType: "User" | "Organization";
   repositorySelection: "all" | "selected";
+  blockedReason?: string | null;
 };
 
 type GitHubStatus = {
@@ -254,10 +256,10 @@ export function GitHubConnectionSection() {
         </p>
       ) : null}
 
-      {visibleStatus?.connected && installations.length > 0 ? (
+      {installations.length > 0 ? (
         <div className="space-y-2">
           <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-text-muted">
-            Connected accounts
+            GitHub accounts
           </div>
           <div className="flex flex-wrap gap-2">
             {installations.map((inst) => (
@@ -265,17 +267,22 @@ export function GitHubConnectionSection() {
                 key={inst.installationId}
                 className="inline-flex items-center gap-2 rounded-[4px] border border-border bg-bg-input px-2.5 py-1.5"
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${inst.blockedReason ? "bg-amber-500" : "bg-emerald-500"}`}
+                />
                 <GitBranch size={12} strokeWidth={1.6} className="text-accent" />
                 <span className="font-mono text-[12px] text-text-primary">
                   @{inst.accountLogin}
                 </span>
                 <span className="font-mono text-[10px] text-text-muted">
-                  {inst.accountType} · {inst.repositorySelection === "all" ? "all repos" : "selected repos"}
+                  {inst.accountType} ·{" "}
+                  {inst.blockedReason ? "paused" : inst.repositorySelection === "all" ? "all repos" : "selected repos"}
                 </span>
               </div>
             ))}
           </div>
+          <BlockedInstallationNotes installations={installations} className="text-[12px] text-text-secondary" />
         </div>
       ) : null}
 
@@ -365,14 +372,14 @@ export function GitHubConnectionSection() {
             <span>
               {connecting
                 ? "Connecting…"
-                : visibleStatus.connected
+                : installations.length > 0
                   ? "Reconnect / Manage Repos"
                   : "Connect GitHub"}
             </span>
           </button>
         ) : null}
 
-        {visibleStatus?.connected ? (
+        {installations.length > 0 ? (
           <button
             type="button"
             onClick={() => void handleDisconnect()}

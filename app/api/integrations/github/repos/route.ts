@@ -4,6 +4,11 @@ import {
   listInstallationRepos,
   listUserGithubInstallationsFromConvex,
 } from "@/lib/repo/github-app";
+import {
+  INSTALLATION_BLOCK_MESSAGE,
+  installationBlock,
+  type InstallationBlock,
+} from "@/lib/repo/installation-access";
 import { guardRequest } from "@/lib/security/api-guard";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +16,7 @@ export const dynamic = "force-dynamic";
 type GithubRepoWarning = {
   installationId: number;
   accountLogin: string;
-  code: "installation_revoked" | "installation_suspended" | "installation_fetch_failed";
+  code: "installation_revoked" | "installation_fetch_failed" | `installation_${InstallationBlock}`;
   message: string;
 };
 
@@ -54,7 +59,7 @@ export async function GET(req: NextRequest) {
     const installations = await listUserGithubInstallationsFromConvex(req, guarded.userId);
     const warnings: GithubRepoWarning[] = [];
     const staleInstallationIds: number[] = [];
-    let targetInstallations = installations.filter((inst) => !inst.suspendedAt);
+    let targetInstallations = installations.filter((inst) => installationBlock(inst) === null);
 
     if (installationIdParam) {
       const requestedId = Number(installationIdParam);
@@ -65,18 +70,20 @@ export async function GET(req: NextRequest) {
       if (!match) {
         return NextResponse.json({ error: "GitHub installation not found" }, { status: 403 });
       }
-      if (match.suspendedAt) {
-        return NextResponse.json({ error: "GitHub installation is suspended" }, { status: 403 });
+      const block = installationBlock(match);
+      if (block) {
+        return NextResponse.json({ error: INSTALLATION_BLOCK_MESSAGE[block] }, { status: 403 });
       }
       targetInstallations = [match];
     } else {
       for (const inst of installations) {
-        if (inst.suspendedAt) {
+        const block = installationBlock(inst);
+        if (block) {
           warnings.push({
             installationId: inst.installationId,
             accountLogin: inst.accountLogin,
-            code: "installation_suspended",
-            message: `GitHub installation for ${inst.accountLogin} is suspended.`,
+            code: `installation_${block}`,
+            message: `${inst.accountLogin}: ${INSTALLATION_BLOCK_MESSAGE[block]}`,
           });
         }
       }
@@ -100,7 +107,6 @@ export async function GET(req: NextRequest) {
     let lastErrorMessage: string | null = null;
 
     for (const inst of targetInstallations) {
-      if (inst.suspendedAt) continue;
       try {
         const list = await listInstallationRepos({
           installationId: inst.installationId,

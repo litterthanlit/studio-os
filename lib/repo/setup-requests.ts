@@ -9,6 +9,7 @@ import { dataUrlToBlob, uploadCanvasImage, type CanvasAssetTransport } from "@/l
 import type { ArtboardItem, ReferenceItem } from "@/lib/canvas/unified-canvas-state";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import type { FolderPayload } from "@/lib/repo/read-folder-selection";
+import { INSTALLATION_BLOCKED_CODE } from "@/lib/repo/installation-access";
 import { RESYNC_SIGN_IN_MESSAGE, SIGN_IN_MESSAGE, analyzeRepoError, repoInputError } from "@/lib/repo/repo-picker";
 import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
 import { buildCaptureArtboards, buildCaptureReferences, type UploadedCapture } from "@/lib/repo/setup-steps";
@@ -95,7 +96,7 @@ export async function analyzeTarget(
     if (local) return local;
     throw err;
   }
-  const data = (await res.json().catch(() => ({}))) as Partial<Analyzed> & { error?: string };
+  const data = (await res.json().catch(() => ({}))) as Partial<Analyzed> & { error?: string; code?: string };
   const appRoots = Array.isArray(data.appRoots) ? data.appRoots.filter((r): r is string => typeof r === "string") : [];
   const warnings = Array.isArray(data.warnings)
     ? data.warnings.filter((w): w is string => typeof w === "string" && w.trim().length > 0)
@@ -117,8 +118,11 @@ export async function analyzeTarget(
     githubConnected: target.kind !== "public" || target.githubConnected,
     githubConfigured: target.kind === "installed" || (target.kind === "public" && target.githubConfigured),
   });
-  throw Object.assign(new Error(coded?.message ?? data.error ?? repoInputError("unknown").message), {
+  const blockedReason = data.code === INSTALLATION_BLOCKED_CODE ? data.error : undefined;
+  throw Object.assign(new Error(blockedReason ?? coded?.message ?? data.error ?? repoInputError("unknown").message), {
     action: coded?.action ?? "retry",
+    status: res.status,
+    code: data.code,
   });
 }
 

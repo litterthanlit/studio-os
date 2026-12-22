@@ -6,6 +6,7 @@ import {
   resolveConvexUserId,
   signGithubOAuthState,
 } from "@/lib/repo/github-app";
+import { installationBlock } from "@/lib/repo/installation-access";
 import { guardRequest } from "@/lib/security/api-guard";
 import { canonicalOriginFromRequest } from "@/lib/security/origin";
 import { safeRedirectPath } from "@/lib/utils";
@@ -76,10 +77,12 @@ export async function POST(req: NextRequest) {
     // Start unconnected users on GitHub App OAuth so returning users who already
     // installed the App on GitHub connect in 1 click (never stuck on GitHub's
     // "updated installation" settings page). Users who already have installations
-    // in Studio OS go straight to the installation picker to adjust repo access.
+    // in Studio OS go straight to the installation picker to adjust repo access. Rows that
+    // still need the account confirmed go through OAuth, which is the step that confirms it.
     try {
       const existing = await listUserGithubInstallationsFromConvex(req, userId);
-      resolvedAction = existing.length > 0 ? "install" : "oauth";
+      const needsConfirmation = existing.some((inst) => installationBlock(inst) === "unconfirmed");
+      resolvedAction = existing.length > 0 && !needsConfirmation ? "install" : "oauth";
     } catch {
       resolvedAction = "oauth";
     }

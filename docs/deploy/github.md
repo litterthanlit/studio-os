@@ -4,6 +4,8 @@ Designers connect GitHub from Settings and the New Project picker. They never cr
 
 The App is read-only: `contents: read` and `metadata: read`. Studio OS never writes to a repository.
 
+Studio OS reads only installations on the connecting person's own GitHub account. An installation token can read every repo the installation covers, so organization installations and other people's accounts stay blocked until each person's access is checked per repo. The rule is in `lib/repo/installation-access.ts`. Accounts connected before this rule need one reconnect.
+
 ## Environment variables
 
 Set all five. If any is missing, `getGithubAppConfig` returns null and private repository access is off. Public URL import and Upload Folder still work.

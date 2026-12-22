@@ -63,3 +63,12 @@ export type CaptureOptions = {
   resume?: string;
   stateKey?: string;
 };
+
+export type LookOptions = {
+  /** The app's address. */
+  url: string;
+  /** The Studio project the picture is for. */
+  project: string;
+  /** The only site that may ask for a picture. */
+  studio: string;
+};

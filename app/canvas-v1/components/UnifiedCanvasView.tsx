@@ -57,6 +57,7 @@ import {
   isOpenAgentDirection,
 } from "@/lib/canvas/agent-direction";
 import { useEditorTheme } from "../hooks/useEditorTheme";
+import { useRememberedChoice } from "../hooks/useRememberedChoice";
 import { EditorShortcutsModal } from "./EditorShortcutsModal";
 import { IconPrompt } from "./EditorIcons";
 import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree, type Breakpoint, type PageNode } from "@/lib/canvas/compose";
@@ -304,35 +305,42 @@ export function UnifiedCanvasView({
   const [compactContainerWidth, setCompactContainerWidth] = React.useState<number | null>(null);
   const prevCompactWidthRef = React.useRef<number | null>(null);
 
+  const { selectedItemIds, selectedNodeId } = state.selection;
+  const selectedIdea = React.useMemo(() => {
+    if (selectedItemIds.length !== 1 || selectedNodeId) return null;
+    const item = items.find((candidate) => candidate.id === selectedItemIds[0]);
+    const match = item && findBrainstormOptionForItem(state.agentDirections, item.id);
+    return match ? { item, ...match } : null;
+  }, [items, selectedItemIds, selectedNodeId, state.agentDirections]);
+  const selectedIdeaId = selectedIdea?.item.id ?? null;
+
   // Panel visibility & tab state
-  // Layers defaults to open at 1200px and wider, collapsed below, so on a narrow window the
-  // artboard isn't squeezed between Layers and the Inspector. The default comes from matchMedia
-  // through useSyncExternalStore (server snapshot: open), so hydration never mismatches. Once the
-  // user toggles (MiniRail button or shortcut), that choice wins and resizing no longer changes
-  // it. Visibility is not persisted across loads.
+  // Studio opens on the screens. Layers stay closed, and the inspector shows up when there is
+  // something to adjust. Once the person toggles a panel (MiniRail button or shortcut), that choice
+  // wins and this browser remembers it. The embed instead opens panels that fit its width and
+  // forgets the choice.
+  const isFullEditor = !embedConfig;
+  const [inspectMode, setInspectMode] = React.useState(false);
   const layersWideByDefault = React.useSyncExternalStore(
     subscribeLayersDefaultQuery,
     () => window.matchMedia(LAYERS_DEFAULT_OPEN_QUERY).matches,
     () => true,
   );
-  const layersAutoOpen = compactBreakpoints
-    ? compactContainerWidth === null
-      ? layersWideByDefault
-      : compactContainerWidth >= EMBED_COMPACT_LEFT_THRESHOLD
-    : layersWideByDefault;
-  const inspectorAutoOpen = compactBreakpoints
-    ? compactContainerWidth === null
-      ? true
-      : compactContainerWidth >= EMBED_COMPACT_RIGHT_THRESHOLD
-    : true;
+  const embedLayersAutoOpen =
+    compactBreakpoints && compactContainerWidth !== null
+      ? compactContainerWidth >= EMBED_COMPACT_LEFT_THRESHOLD
+      : layersWideByDefault;
+  const layersAutoOpen = !isFullEditor && embedLayersAutoOpen;
+  const inspectorAutoOpen = isFullEditor
+    ? inspectMode || (selectedItemIds.length > 0 && !selectedIdea)
+    : compactBreakpoints && compactContainerWidth !== null
+      ? compactContainerWidth >= EMBED_COMPACT_RIGHT_THRESHOLD
+      : true;
 
-  const [layersUserChoice, setLayersUserChoice] = React.useState<boolean | null>(null);
+  const [layersUserChoice, setLayersUserChoice] = useRememberedChoice(isFullEditor ? "studio-os:show-layers" : null);
   const showLayers = layersUserChoice ?? layersAutoOpen;
-  const setShowLayers = React.useCallback(
-    (next: (visible: boolean) => boolean) =>
-      setLayersUserChoice((prev) => next(prev ?? layersAutoOpen)),
-    [layersAutoOpen],
-  );
+  const toggleLayers = () => setLayersUserChoice(!showLayers);
+  const [showAllTools, setShowAllTools] = useRememberedChoice(isFullEditor ? "studio-os:show-all-tools" : null);
   const [leftPanelTab, setLeftPanelTab] = React.useState<EditorLeftTabId>("layers");
   const [promptDrawerOpen, setPromptDrawerOpen] = React.useState(false);
   const [drawerView, setDrawerView] = React.useState<"direction" | "brainstorm">("direction");
@@ -352,7 +360,7 @@ export function UnifiedCanvasView({
   }
   const directionTarget = directionMode === "agent" ? "agent" : "engine";
 
-  const [inspectorUserChoice, setInspectorUserChoice] = React.useState<boolean | null>(null);
+  const [inspectorUserChoice, setInspectorUserChoice] = useRememberedChoice(isFullEditor ? "studio-os:show-inspector" : null);
   const [claudeOpen, setClaudeOpen] = React.useState<boolean>(() =>
     Boolean(initialOpenClaude && !embedConfig),
   );
@@ -364,23 +372,11 @@ export function UnifiedCanvasView({
       window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
     }
   }, [initialOpenClaude, embedConfig]);
-  const showInspector = compactBreakpoints ? (inspectorUserChoice ?? inspectorAutoOpen) : (inspectorUserChoice ?? true);
-  const setShowInspector = React.useCallback(
-    (next: React.SetStateAction<boolean>) =>
-      setInspectorUserChoice((prev) => {
-        const current = prev ?? (compactBreakpoints ? inspectorAutoOpen : true);
-        return typeof next === "function" ? next(current) : next;
-      }),
-    [compactBreakpoints, inspectorAutoOpen],
-  );
-  const handleToggleInspector = React.useCallback(() => {
-    if (claudeOpen) {
-      setClaudeOpen(false);
-      setShowInspector(true);
-      return;
-    }
-    setShowInspector((v) => !v);
-  }, [claudeOpen, setShowInspector]);
+  const showInspector = inspectorUserChoice ?? inspectorAutoOpen;
+  const handleToggleInspector = () => {
+    setClaudeOpen(false);
+    setInspectorUserChoice(claudeOpen || !showInspector);
+  };
 
   React.useLayoutEffect(() => {
     if (!compactBreakpoints) return;
@@ -488,7 +484,6 @@ export function UnifiedCanvasView({
     const found = items.find((i) => i.id === editingVectorItemId && i.kind === "frame");
     return found && found.kind === "frame" ? found : null;
   }, [editingVectorItemId, items]);
-  const [inspectMode, setInspectMode] = React.useState(false);
   const [showRulers, setShowRulers] = React.useState(false);
   const [guides, setGuides] = React.useState<CanvasGuide[]>([]);
   const [openCommentId, setOpenCommentId] = React.useState<string | null>(null);
@@ -607,6 +602,16 @@ export function UnifiedCanvasView({
     setDirectionMode("engine");
     openPromptDrawer();
   }, [openPromptDrawer]);
+
+  const askForIdeas = () => {
+    if (promptDrawerOpen) {
+      setPromptDrawerOpen(false);
+      return;
+    }
+    setActiveBrainstormDirectionId(null);
+    setDrawerView("brainstorm");
+    openPromptDrawer();
+  };
 
   const togglePromptDrawer = React.useCallback(() => {
     // Read the committed value instead of using an updater: the focus side effect
@@ -825,7 +830,7 @@ export function UnifiedCanvasView({
     state,
     dispatch,
     activeTool,
-    onToggleLayers: () => setShowLayers((v) => !v),
+    onToggleLayers: toggleLayers,
     onToggleInspector: handleToggleInspector,
     onFocusPrompt: openPromptDrawer,
     onSetActiveTool: handleToolChange,
@@ -1499,6 +1504,22 @@ export function UnifiedCanvasView({
     fitScreens();
   }, [items, projectId, containerRef, fitScreens]);
 
+  // Open on the screens rather than in the corner of the first one. Checked when the local copy
+  // loads and again when the synced one does, unless the person has moved the view or begun work.
+  const hasBegun = activeTool !== "select" || selectedItemIds.length > 0;
+  const openedFromRef = React.useRef<"cache" | "server" | null>(null);
+  React.useEffect(() => {
+    if (!isFullEditor) return;
+    const source = !isHydrated ? null : initialReconcileDone ? "server" : "cache";
+    if (openedFromRef.current === source) return;
+    openedFromRef.current = source;
+    if (!source || hasBegun || isTypingInEditableElement() || itemsRef.current.length === 0) return;
+    const { pan, zoom } = viewportRef.current;
+    if (pan.x !== 0 || pan.y !== 0 || zoom !== 1) return;
+    window.localStorage.setItem(`studio-os:comfort-zoom-v2:${projectId}`, "done");
+    fitScreens();
+  }, [fitScreens, hasBegun, initialReconcileDone, isFullEditor, isHydrated, projectId]);
+
   // Wire stable refs so keyboard shortcuts can call the real implementations
   React.useEffect(() => {
     zoomToFitRef.current = zoomToFit;
@@ -1725,15 +1746,6 @@ export function UnifiedCanvasView({
     },
     [dispatch, focusCanvasItems],
   );
-
-  const { selectedItemIds, selectedNodeId } = state.selection;
-  const selectedIdea = React.useMemo(() => {
-    if (selectedItemIds.length !== 1 || selectedNodeId) return null;
-    const item = items.find((candidate) => candidate.id === selectedItemIds[0]);
-    const match = item && findBrainstormOptionForItem(state.agentDirections, item.id);
-    return match ? { item, ...match } : null;
-  }, [items, selectedItemIds, selectedNodeId, state.agentDirections]);
-  const selectedIdeaId = selectedIdea?.item.id ?? null;
 
   // Three designs fitted on a phone are thumbnails. Choosing one brings it closer.
   React.useEffect(() => {
@@ -2730,7 +2742,7 @@ export function UnifiedCanvasView({
       <MiniRail
         projectId={projectId}
         layersVisible={showLayers}
-        onToggleLayers={() => setShowLayers((v) => !v)}
+        onToggleLayers={toggleLayers}
         inspectorVisible={showInspector && !claudeOpen}
         onToggleInspector={handleToggleInspector}
         claudeVisible={claudeOpen && !embedConfig}
@@ -2903,6 +2915,11 @@ export function UnifiedCanvasView({
         onTogglePrompt={togglePromptDrawer}
         unresolvedCommentCount={unresolvedCommentCount}
         pendingDirectionCount={pendingDirectionCount}
+        {...(isFullEditor && {
+          onAskForIdeas: askForIdeas,
+          showAllTools: Boolean(showAllTools),
+          onToggleAllTools: () => setShowAllTools(!showAllTools),
+        })}
       />
 
       {/* Master edit mode overlay (Track 3) */}

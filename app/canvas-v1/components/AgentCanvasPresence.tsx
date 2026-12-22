@@ -1,17 +1,31 @@
 "use client";
 
+import * as React from "react";
+
+const SHOWN_MS = 6_000;
+
 type AgentCanvasPresenceProps = {
   visible: boolean;
+  /** The agent write being announced. Each one shows for a moment, then clears the canvas. */
+  revision: number | null;
   headline: string;
   meta: string;
 };
 
 export function AgentCanvasPresence({
   visible,
+  revision,
   headline,
   meta,
 }: AgentCanvasPresenceProps) {
-  if (!visible) return null;
+  const [seenRevision, setSeenRevision] = React.useState<number | null | undefined>(undefined);
+  React.useEffect(() => {
+    if (!visible) return;
+    const timer = window.setTimeout(() => setSeenRevision(revision), SHOWN_MS);
+    return () => window.clearTimeout(timer);
+  }, [visible, revision]);
+
+  if (!visible || seenRevision === revision) return null;
 
   return (
     <div

@@ -83,40 +83,8 @@ export default function CanvasLoading() {
         </div>
       </header>
 
-      {/* Editor body — Left rail (228px) | Dot-grid canvas | Right inspector (264px) */}
+      {/* Studio opens on the canvas, with its panels tucked away */}
       <div className="flex min-h-0 flex-1 flex-row overflow-hidden">
-        <aside
-          className="hidden h-full w-[228px] shrink-0 flex-col border-r p-2.5 sm:flex"
-          style={{
-            backgroundColor: "var(--cl-chrome)",
-            borderColor: "var(--cl-border)",
-          }}
-        >
-          <div className="mb-3 flex items-center gap-1.5">
-            <div
-              className="canvas-loading-pulse h-6 flex-1 rounded-[4px]"
-              style={{ backgroundColor: "var(--cl-block)" }}
-            />
-            <div
-              className="canvas-loading-pulse h-6 flex-1 rounded-[4px]"
-              style={{ backgroundColor: "var(--cl-block-subtle)" }}
-            />
-          </div>
-          <div className="space-y-1.5">
-            {["76%", "62%", "84%", "58%", "70%", "52%", "66%"].map((width, idx) => (
-              <div
-                key={idx}
-                className="canvas-loading-pulse h-[22px] rounded-[4px]"
-                style={{
-                  width,
-                  marginLeft: idx === 0 ? "0px" : idx < 4 ? "10px" : "20px",
-                  backgroundColor: idx === 0 ? "var(--cl-block)" : "var(--cl-block-subtle)",
-                }}
-              />
-            ))}
-          </div>
-        </aside>
-
         <main className="canvas-loading-surface relative flex min-w-0 flex-1 items-center justify-center p-10">
           <div
             className="canvas-loading-pulse h-[420px] w-full max-w-[680px] rounded-[4px] border p-8"
@@ -152,52 +120,6 @@ export default function CanvasLoading() {
             </div>
           </div>
         </main>
-
-        <aside
-          className="hidden h-full w-[264px] shrink-0 flex-col border-l p-3 lg:flex"
-          style={{
-            backgroundColor: "var(--cl-chrome)",
-            borderColor: "var(--cl-border)",
-          }}
-        >
-          <div className="mb-4 flex items-center gap-1.5">
-            {[0, 1, 2].map((tab) => (
-              <div
-                key={tab}
-                className="canvas-loading-pulse h-6 flex-1 rounded-[4px]"
-                style={{
-                  backgroundColor: tab === 0 ? "var(--cl-block)" : "var(--cl-block-subtle)",
-                }}
-              />
-            ))}
-          </div>
-          {[0, 1, 2].map((section) => (
-            <div
-              key={section}
-              className="mb-4 border-t pt-3"
-              style={{ borderColor: "var(--cl-border)" }}
-            >
-              <div
-                className="canvas-loading-pulse mb-2.5 h-2.5 w-16 rounded-[2px]"
-                style={{ backgroundColor: "var(--cl-block)" }}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <div
-                  className="canvas-loading-pulse h-[26px] rounded-[4px]"
-                  style={{ backgroundColor: "var(--cl-block-subtle)" }}
-                />
-                <div
-                  className="canvas-loading-pulse h-[26px] rounded-[4px]"
-                  style={{ backgroundColor: "var(--cl-block-subtle)" }}
-                />
-              </div>
-              <div
-                className="canvas-loading-pulse mt-2 h-[26px] w-full rounded-[4px]"
-                style={{ backgroundColor: "var(--cl-block-subtle)" }}
-              />
-            </div>
-          ))}
-        </aside>
       </div>
     </div>
   );

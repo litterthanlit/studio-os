@@ -29,7 +29,50 @@ import { sanitizeSvgElements } from "../lib/canvas/safe-svg";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-function main() {
+async function testRememberedChoice() {
+  const { Window } = await import("happy-dom");
+  const { createRoot } = await import("react-dom/client");
+  const { useRememberedChoice } = await import("../app/canvas-v1/hooks/useRememberedChoice");
+  const window = new Window({ url: "http://localhost/canvas" });
+  Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
+
+  let choice: ReturnType<typeof useRememberedChoice>;
+  const Probe = ({ storageKey }: { storageKey: string | null }) => {
+    choice = useRememberedChoice(storageKey);
+    return null;
+  };
+  const open = async (storageKey: string | null) => {
+    const root = createRoot(window.document.createElement("div") as never);
+    await React.act(async () => root.render(React.createElement(Probe, { storageKey })));
+    return () => React.act(async () => root.unmount());
+  };
+
+  let close = await open("panel");
+  assert.equal(choice![0], null, "no choice until the person makes one");
+  await React.act(async () => choice[1](false));
+  assert.equal(choice![0], false);
+  await close();
+  close = await open("panel");
+  assert.equal(choice![0], false, "a closed panel is still closed on the next visit");
+  await React.act(async () => choice[1](null));
+  await close();
+  assert.equal(window.localStorage.getItem("panel"), null);
+
+  close = await open(null);
+  await React.act(async () => choice[1](true));
+  assert.equal(choice![0], true);
+  assert.equal(window.localStorage.length, 0, "the embed never writes to the browser");
+  await close();
+
+  window.localStorage.setItem = () => { throw new Error("storage blocked"); };
+  close = await open("panel");
+  await React.act(async () => choice[1](true));
+  assert.equal(choice![0], true, "the choice holds for the session when storage is blocked");
+  await close();
+  console.log("[PASS] 3b-remembered-choice: Panel and tool choices persist per browser and never throw");
+}
+
+async function main() {
   // 1. Bezier Pen path conversion
   const anchors = [
     { x: 100, y: 100 },
@@ -156,7 +199,30 @@ function main() {
     openDockHtml.includes("bg-[var(--ed-ink)] text-[var(--ed-ink-text)]") && openDockHtml.includes("<span>Direction</span>"),
     "Open Direction cell fills with the editor ink and its label inherits the ink text color",
   );
+  const calmDock = (activeTool: string) => renderToStaticMarkup(
+    React.createElement(EditorTransportBar, {
+      activeTool,
+      onToolChange: () => {},
+      inspectMode: false,
+      onToggleInspect: () => {},
+      promptOpen: false,
+      onTogglePrompt: () => {},
+      onAskForIdeas: () => {},
+      showAllTools: false,
+      onToggleAllTools: () => {},
+    }),
+  );
+  const labels = (html: string) => [...html.matchAll(/aria-label="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(
+    labels(calmDock("select")),
+    ["Canvas tools", "Select (V)", "Hand (H)", "Comment (C)", "More tools"],
+    "The simple dock keeps three tools and one way to the rest",
+  );
+  assert.ok(calmDock("select").includes("Ask for ideas"));
+  assert.ok(labels(calmDock("pen")).includes("Pen (P)"), "A tool reached by its shortcut shows while it is in use");
   console.log("[PASS] 3-dock-tools: All 8 primary tools + Inspect + Direction K at one shared icon size and stroke");
+
+  await testRememberedChoice();
 
   // 4. Clickable empty section titles in InspectorDrawerSection
   const emptySectionHtml = renderToStaticMarkup(
@@ -175,4 +241,7 @@ function main() {
   console.log("[proof:canvas-tools] ok (4/4 checks passed)");
 }
 
-main();
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

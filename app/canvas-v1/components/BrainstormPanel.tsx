@@ -166,6 +166,7 @@ export type BrainstormPanelProps = {
   onFocusItems?: (itemIds: string[]) => void;
   onSketchOver?: (itemId: string, directionId?: string) => void;
   onClose?: () => void;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
 };
 
 export function BrainstormPanel({
@@ -177,6 +178,7 @@ export function BrainstormPanel({
   onFocusItems,
   onSketchOver,
   onClose,
+  textareaRef,
 }: BrainstormPanelProps) {
   const { state, dispatch, agentPresence } = useCanvas();
   const queueEmbedOptionPick = useQueueEmbedOptionPick();
@@ -195,8 +197,7 @@ export function BrainstormPanel({
     { directionId: string; manualBrief?: string } | null
   >(null);
 
-  const textareaRef = React.useRef<HTMLTextAreaElement>(null);
-  const timelineEndRef = React.useRef<HTMLDivElement>(null);
+  const timelineRef = React.useRef<HTMLDivElement>(null);
 
   // Single source of truth: when parent owns attached sketch IDs, read/write directly.
   const isControlledSketches = Boolean(onAttachedSketchIdsChange);
@@ -313,12 +314,21 @@ export function BrainstormPanel({
 
   const messageCount = activeDirection?.messages?.length ?? 0;
   React.useEffect(() => {
-    const el = timelineEndRef.current;
-    if (!el) return;
-    const scrollParent = el.closest("[data-brainstorm-timeline]") as HTMLElement | null;
-    if (scrollParent) {
-      scrollParent.scrollTo({ top: scrollParent.scrollHeight, behavior: "smooth" });
-    }
+    const timeline = timelineRef.current;
+    const content = timeline?.firstElementChild;
+    if (!timeline || !content) return;
+    // The approval loads after the thread opens, so follow the end until the builder scrolls.
+    const follow = new ResizeObserver(() => {
+      timeline.scrollTop = timeline.scrollHeight;
+    });
+    follow.observe(content);
+    const stop = () => follow.disconnect();
+    const takeOver = ["wheel", "pointerdown", "keydown"] as const;
+    for (const type of takeOver) timeline.addEventListener(type, stop, { passive: true });
+    return () => {
+      stop();
+      for (const type of takeOver) timeline.removeEventListener(type, stop);
+    };
   }, [activeDirection?.id, messageCount]);
 
   // Resolve target metadata when starting a new brainstorm
@@ -661,332 +671,322 @@ export function BrainstormPanel({
       )}
 
       {/* Multi-turn timeline */}
-      <div
-        data-brainstorm-timeline="true"
-        className="max-h-[260px] space-y-2 overflow-y-auto px-3 py-2.5"
-      >
-        {!activeDirection ? (
-          <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-3 py-2.5">
-            <p className="text-[12px] text-[var(--text-muted)]">
-              Visual Brainstorm
-            </p>
-            <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
-              Describe what you are exploring or sketch a wireframe on the canvas.
-              Your connected agent sees attached sketches and Eyes references via{" "}
-              <code className="font-mono text-[10px] text-[var(--text-primary)]">
-                get_render
-              </code>{" "}
-              and places 2–4 visual options side-by-side with{" "}
-              <code className="font-mono text-[10px] text-[var(--text-primary)]">
-                present_visual_options
-              </code>
-              .
-            </p>
-          </div>
-        ) : (
-          <>
-            {/* Opening prompt turn */}
-            <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 py-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[12px] font-medium text-[var(--text-primary)]">
-                    You
-                  </span>
-                  {activeDirection.targetName && (
-                    <span className="max-w-[160px] truncate rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 py-[1px] font-mono text-[9.5px] text-[var(--text-secondary)]">
-                      {activeDirection.targetName}
-                    </span>
-                  )}
-                </div>
-                <span className="font-mono text-[9.5px] text-[var(--text-muted)]">
-                  {relativeTime(activeDirection.createdAt)}
-                </span>
-              </div>
-              <p className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-[1.45] text-[var(--text-primary)]">
-                {activeDirection.prompt}
+      <div ref={timelineRef} data-brainstorm-timeline="true" className="max-h-[260px] overflow-y-auto">
+        <div className="space-y-2 px-3 py-2.5">
+          {!activeDirection ? (
+            <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-3 py-2.5">
+              <p className="text-[13px] font-medium text-[var(--text-primary)]">
+                What would you like to see differently?
+              </p>
+              <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-secondary)]">
+                Say it in your own words, or attach a sketch. Your agent puts two to
+                four designs side by side on the canvas.
               </p>
             </div>
-
-            {/* Thread messages */}
-            {(activeDirection.messages ?? []).map((msg) => {
-              const isUser = msg.role === "user";
-              const authorName = isUser
-                ? "You"
-                : msg.authorLabel?.trim() || "Agent";
-              return (
-                <div
-                  key={msg.id}
-                  data-brainstorm-message-id={msg.id}
-                  className={cn(
-                    "rounded-[6px] border px-2.5 py-2",
-                    isUser
-                      ? "border-[var(--border-subtle)] bg-[var(--inspector-control-bg)]"
-                      : "border-[var(--border-control)] bg-[var(--card-bg)]",
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={cn(
-                        "text-[12px] font-medium",
-                        isUser
-                          ? "text-[var(--text-primary)]"
-                          : "text-[var(--accent-text)]",
-                      )}
-                    >
-                      {authorName}
+          ) : (
+            <>
+              {/* Opening prompt turn */}
+              <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-2.5 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[12px] font-medium text-[var(--text-primary)]">
+                      You
                     </span>
-                    <span className="font-mono text-[9.5px] text-[var(--text-muted)]">
-                      {relativeTime(msg.createdAt)}
-                    </span>
+                    {activeDirection.targetName && (
+                      <span className="max-w-[160px] truncate rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1.5 py-[1px] font-mono text-[9.5px] text-[var(--text-secondary)]">
+                        {activeDirection.targetName}
+                      </span>
+                    )}
                   </div>
+                  <span className="font-mono text-[9.5px] text-[var(--text-muted)]">
+                    {relativeTime(activeDirection.createdAt)}
+                  </span>
+                </div>
+                <p className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-[1.45] text-[var(--text-primary)]">
+                  {activeDirection.prompt}
+                </p>
+              </div>
 
-                  {msg.understanding && (
-                    <div className="mt-1.5 border-l-2 border-[#4B57DB] bg-[var(--accent-subtle)]/35 px-2 py-1.5">
-                      <div className="text-[12px] text-[var(--accent-text)]">
-                        What I understood
+              {/* Thread messages */}
+              {(activeDirection.messages ?? []).map((msg) => {
+                const isUser = msg.role === "user";
+                const authorName = isUser
+                  ? "You"
+                  : msg.authorLabel?.trim() || "Agent";
+                return (
+                  <div
+                    key={msg.id}
+                    data-brainstorm-message-id={msg.id}
+                    className={cn(
+                      "rounded-[6px] border px-2.5 py-2",
+                      isUser
+                        ? "border-[var(--border-subtle)] bg-[var(--inspector-control-bg)]"
+                        : "border-[var(--border-control)] bg-[var(--card-bg)]",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={cn(
+                          "text-[12px] font-medium",
+                          isUser
+                            ? "text-[var(--text-primary)]"
+                            : "text-[var(--accent-text)]",
+                        )}
+                      >
+                        {authorName}
+                      </span>
+                      <span className="font-mono text-[9.5px] text-[var(--text-muted)]">
+                        {relativeTime(msg.createdAt)}
+                      </span>
+                    </div>
+
+                    {msg.understanding && (
+                      <div className="mt-1.5 border-l-2 border-[#4B57DB] bg-[var(--accent-subtle)]/35 px-2 py-1.5">
+                        <div className="text-[12px] text-[var(--accent-text)]">
+                          What I understood
+                        </div>
+                        <p className="mt-0.5 whitespace-pre-wrap break-words text-[11.5px] leading-[1.4] text-[var(--text-secondary)]">
+                          {msg.understanding}
+                        </p>
                       </div>
-                      <p className="mt-0.5 whitespace-pre-wrap break-words text-[11.5px] leading-[1.4] text-[var(--text-secondary)]">
-                        {msg.understanding}
+                    )}
+
+                    {msg.text && (
+                      <p className="mt-1.5 whitespace-pre-wrap break-words text-[12px] leading-[1.45] text-[var(--text-primary)]">
+                        {msg.text}
                       </p>
-                    </div>
-                  )}
+                    )}
 
-                  {msg.text && (
-                    <p className="mt-1.5 whitespace-pre-wrap break-words text-[12px] leading-[1.45] text-[var(--text-primary)]">
-                      {msg.text}
-                    </p>
-                  )}
-
-                  {msg.questions && msg.questions.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {msg.questions.slice(0, 3).map((question) => (
-                        <button
-                          key={question}
-                          type="button"
-                          onClick={() => handleQuestionClick(question)}
-                          title="Click to answer this question"
-                          className="cursor-pointer rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] px-2 py-1 text-left text-[11px] leading-snug text-[var(--text-secondary)] transition-colors hover:border-[#4B57DB] hover:text-[var(--text-primary)]"
-                        >
-                          {question}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {msg.options && msg.options.length > 0 && (
-                    <div className="mt-2 space-y-1.5">
-                      {msg.options.map((opt) => {
-                        const failed = failedPick?.pickedOptionMessageId === msg.id && failedPick.optionId === opt.id;
-                        const isPicked = Boolean(
-                          !failed && pickedRound &&
-                            pickedRound.messageId === msg.id &&
-                            pickedRound.option.id === opt.id,
-                        );
-                        const hasCanvasItem = Boolean(
-                          opt.artifactItemId &&
-                            itemIdsSet.has(opt.artifactItemId),
-                        );
-                        return (
-                          <div
-                            key={`${msg.id}:${opt.id}`}
-                            data-brainstorm-drawer-option={opt.id}
-                            data-brainstorm-drawer-message={msg.id}
-                            className={cn(
-                              "rounded-[4px] border px-2.5 py-2 transition-colors",
-                              isPicked
-                                ? "border-[#4B57DB] bg-[var(--accent-subtle)]/35"
-                                : "border-[var(--border-subtle)] bg-[var(--inspector-control-bg)]",
-                            )}
+                    {msg.questions && msg.questions.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {msg.questions.slice(0, 3).map((question) => (
+                          <button
+                            key={question}
+                            type="button"
+                            onClick={() => handleQuestionClick(question)}
+                            title="Click to answer this question"
+                            className="cursor-pointer rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-control-bg)] px-2 py-1 text-left text-[11px] leading-snug text-[var(--text-secondary)] transition-colors hover:border-[#4B57DB] hover:text-[var(--text-primary)]"
                           >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="flex min-w-0 items-center gap-1.5">
-                                <span
-                                  className={cn(
-                                    "shrink-0 rounded-[2px] px-1.5 py-[2px] font-mono text-[9.5px] font-medium leading-none",
-                                    isPicked
-                                      ? "bg-[#4B57DB] text-white"
-                                      : "bg-[var(--accent-subtle)] text-[var(--accent-text)]",
-                                  )}
-                                >
-                                  {opt.label}
-                                </span>
-                                <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
-                                  {opt.title}
-                                </span>
+                            {question}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {msg.options && msg.options.length > 0 && (
+                      <div className="mt-2 space-y-1.5">
+                        {msg.options.map((opt) => {
+                          const failed = failedPick?.pickedOptionMessageId === msg.id && failedPick.optionId === opt.id;
+                          const isPicked = Boolean(
+                            !failed && pickedRound &&
+                              pickedRound.messageId === msg.id &&
+                              pickedRound.option.id === opt.id,
+                          );
+                          const hasCanvasItem = Boolean(
+                            opt.artifactItemId &&
+                              itemIdsSet.has(opt.artifactItemId),
+                          );
+                          return (
+                            <div
+                              key={`${msg.id}:${opt.id}`}
+                              data-brainstorm-drawer-option={opt.id}
+                              data-brainstorm-drawer-message={msg.id}
+                              className={cn(
+                                "rounded-[4px] border px-2.5 py-2 transition-colors",
+                                isPicked
+                                  ? "border-[#4B57DB] bg-[var(--accent-subtle)]/35"
+                                  : "border-[var(--border-subtle)] bg-[var(--inspector-control-bg)]",
+                              )}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <span
+                                    className={cn(
+                                      "shrink-0 rounded-[2px] px-1.5 py-[2px] font-mono text-[9.5px] font-medium leading-none",
+                                      isPicked
+                                        ? "bg-[#4B57DB] text-white"
+                                        : "bg-[var(--accent-subtle)] text-[var(--accent-text)]",
+                                    )}
+                                  >
+                                    {opt.label}
+                                  </span>
+                                  <span className="truncate text-[11.5px] font-medium text-[var(--text-primary)]">
+                                    {opt.title}
+                                  </span>
+                                </div>
                               </div>
-                            </div>
 
-                            <p className="mt-1 text-[11px] leading-[1.4] text-[var(--text-secondary)]">
-                              {opt.summary}
-                            </p>
-                            {opt.tradeoffs && (
-                              <p className="mt-0.5 text-[10.5px] leading-[1.35] text-[var(--text-muted)]">
-                                Tradeoffs: {opt.tradeoffs}
+                              <p className="mt-1 text-[11px] leading-[1.4] text-[var(--text-secondary)]">
+                                {opt.summary}
                               </p>
-                            )}
-
-                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                              {hasCanvasItem && opt.artifactItemId && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onFocusItems?.([opt.artifactItemId!])
-                                  }
-                                  className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] px-2 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
-                                >
-                                  <ExternalLink size={10} strokeWidth={1.6} aria-hidden="true" />
-                                  <span>View</span>
-                                </button>
+                              {opt.tradeoffs && (
+                                <p className="mt-0.5 text-[10.5px] leading-[1.35] text-[var(--text-muted)]">
+                                  Tradeoffs: {opt.tradeoffs}
+                                </p>
                               )}
 
-                              <button
-                                type="button"
-                                aria-pressed={isPicked}
-                                onClick={() =>
-                                  handlePickOption(activeDirection.id, opt.id, msg.id)
-                                }
-                                className={cn(
-                                  "inline-flex h-5 cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[10.5px] font-medium transition-colors",
-                                  isPicked
-                                    ? "bg-[#4B57DB] text-white hover:bg-[#3D49C7]"
-                                    : "border border-[var(--border-control)] bg-[var(--card-bg)] text-[var(--text-primary)] hover:border-[#4B57DB] hover:text-[var(--accent-text)]",
-                                )}
-                              >
-                                {isPicked && (
-                                  <Check size={10} strokeWidth={2} aria-hidden="true" />
-                                )}
-                                <span aria-live="polite">{failed ? "Save failed · agent not notified · retry" : isPicked ? "Picked" : "Pick this"}</span>
-                              </button>
-
-                              {hasCanvasItem &&
-                                opt.artifactItemId &&
-                                onSketchOver && (
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                {hasCanvasItem && opt.artifactItemId && (
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      onSketchOver(
-                                        opt.artifactItemId!,
-                                        activeDirection.id,
-                                      )
+                                      onFocusItems?.([opt.artifactItemId!])
                                     }
                                     className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] px-2 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
                                   >
-                                    <IconSketchBrush
-                                      size={11}
-                                      strokeWidth={1.1}
-                                    />
-                                    <span>Sketch over</span>
+                                    <ExternalLink size={10} strokeWidth={1.6} aria-hidden="true" />
+                                    <span>View</span>
                                   </button>
                                 )}
+
+                                <button
+                                  type="button"
+                                  aria-pressed={isPicked}
+                                  onClick={() =>
+                                    handlePickOption(activeDirection.id, opt.id, msg.id)
+                                  }
+                                  className={cn(
+                                    "inline-flex h-5 cursor-pointer items-center gap-1 rounded-[4px] px-2 text-[10.5px] font-medium transition-colors",
+                                    isPicked
+                                      ? "bg-[#4B57DB] text-white hover:bg-[#3D49C7]"
+                                      : "border border-[var(--border-control)] bg-[var(--card-bg)] text-[var(--text-primary)] hover:border-[#4B57DB] hover:text-[var(--accent-text)]",
+                                  )}
+                                >
+                                  {isPicked && (
+                                    <Check size={10} strokeWidth={2} aria-hidden="true" />
+                                  )}
+                                  <span aria-live="polite">{failed ? "Save failed · agent not notified · retry" : isPicked ? "Picked" : "Pick this"}</span>
+                                </button>
+
+                                {hasCanvasItem &&
+                                  opt.artifactItemId &&
+                                  onSketchOver && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onSketchOver(
+                                          opt.artifactItemId!,
+                                          activeDirection.id,
+                                        )
+                                      }
+                                      className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] px-2 text-[10.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
+                                    >
+                                      <IconSketchBrush
+                                        size={11}
+                                        strokeWidth={1.1}
+                                      />
+                                      <span>Sketch over</span>
+                                    </button>
+                                  )}
+                              </div>
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                          );
+                        })}
+                      </div>
+                    )}
 
-                  {msg.artifacts && msg.artifacts.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      {msg.artifacts.map((art) => (
-                        <button
-                          key={`${art.itemId}:${art.kind}`}
-                          type="button"
-                          disabled={!itemIdsSet.has(art.itemId)}
-                          onClick={() => onFocusItems?.([art.itemId])}
-                          className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-secondary)] transition-colors hover:border-[#4B57DB] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
-                        >
-                          <ExternalLink size={9.5} strokeWidth={1.6} aria-hidden="true" />
-                          <span className="max-w-[160px] truncate">
-                            {art.label}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                    {msg.artifacts && msg.artifacts.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {msg.artifacts.map((art) => (
+                          <button
+                            key={`${art.itemId}:${art.kind}`}
+                            type="button"
+                            disabled={!itemIdsSet.has(art.itemId)}
+                            onClick={() => onFocusItems?.([art.itemId])}
+                            className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--inspector-control-bg)] px-1.5 font-mono text-[9.5px] text-[var(--text-secondary)] transition-colors hover:border-[#4B57DB] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <ExternalLink size={9.5} strokeWidth={1.6} aria-hidden="true" />
+                            <span className="max-w-[160px] truncate">
+                              {art.label}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
 
-            {/* Keep only picked cleanup */}
-            {hasUnpickedArtifacts && !failedPick && (
-              <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-surface)] px-2.5 py-1.5">
-                <span className="text-[11px] text-[var(--text-secondary)]">
-                  Unpicked options are still on the canvas.
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCleanupUnpicked}
-                  className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] px-2 text-[10.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[#4B57DB] hover:text-[var(--accent-text)]"
-                >
-                  <Trash2 size={10.5} strokeWidth={1.6} aria-hidden="true" />
-                  <span>Keep only picked</span>
-                </button>
-              </div>
-            )}
-
-            {/* Thread footer actions */}
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyBrief()}
-                  title="Copy brainstorm brief Markdown for agent chat"
-                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-2 font-mono text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
-                >
-                  {isCopied ? (
-                    <Check size={10.5} strokeWidth={1.8} />
-                  ) : (
-                    <Copy size={10.5} strokeWidth={1.6} />
-                  )}
-                  <span aria-live="polite">
-                    {isCopied ? "Copied" : "Copy brief"}
+              {/* Keep only picked cleanup */}
+              {hasUnpickedArtifacts && !failedPick && (
+                <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[var(--border-control)] bg-[var(--inspector-surface)] px-2.5 py-1.5">
+                  <span className="text-[11px] text-[var(--text-secondary)]">
+                    Unpicked options are still on the canvas.
                   </span>
-                </button>
-                {isOpenAgentDirection(activeDirection) && (
                   <button
                     type="button"
-                    onClick={handleMarkDone}
+                    onClick={handleCleanupUnpicked}
+                    className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-control)] bg-[var(--card-bg)] px-2 text-[10.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[#4B57DB] hover:text-[var(--accent-text)]"
+                  >
+                    <Trash2 size={10.5} strokeWidth={1.6} aria-hidden="true" />
+                    <span>Keep only picked</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Thread footer actions */}
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyBrief()}
+                    title="Copy brainstorm brief Markdown for agent chat"
                     className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-2 font-mono text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
                   >
-                    Mark done
+                    {isCopied ? (
+                      <Check size={10.5} strokeWidth={1.8} />
+                    ) : (
+                      <Copy size={10.5} strokeWidth={1.6} />
+                    )}
+                    <span aria-live="polite">
+                      {isCopied ? "Copied" : "Copy brief"}
+                    </span>
                   </button>
+                  {isOpenAgentDirection(activeDirection) && (
+                    <button
+                      type="button"
+                      onClick={handleMarkDone}
+                      className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-2 font-mono text-[10px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      Mark done
+                    </button>
+                  )}
+                </div>
+                {activeDirection.agentNote && (
+                  <span className="truncate font-mono text-[9.5px] text-[var(--text-muted)]">
+                    {activeDirection.agentNote}
+                  </span>
                 )}
               </div>
-              {activeDirection.agentNote && (
-                <span className="truncate font-mono text-[9.5px] text-[var(--text-muted)]">
-                  {activeDirection.agentNote}
-                </span>
-              )}
-            </div>
 
-            {manualBrief && (
-              <label className="block text-[11px] text-[var(--text-secondary)]">
-                <span role="status">
-                  Clipboard unavailable. Select and copy the brief below.
-                </span>
-                <textarea
-                  className="mt-1 w-full resize-y rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-1.5 font-mono text-[10px]"
-                  data-focus-within-input
-                  onFocus={(e) => e.currentTarget.select()}
-                  readOnly
-                  rows={4}
-                  value={manualBrief}
-                />
-              </label>
-            )}
-          </>
-        )}
-        {convexProjectId && !queueEmbedOptionPick ? (
-          <ApprovalPanel
-            key={JSON.stringify([convexProjectId, activeDirection?.id, pickedRound?.messageId, pickedRound?.option.id])}
-            projectId={convexProjectId as Id<"projects">}
-            direction={activeDirection}
-            selection={activeDirection?.status === "picked" && !failedPick ? pickedRound : null}
-          />
-        ) : pickedRound && !failedPick ? (
-          <p className="text-xs text-text-secondary">Open this project in the signed-in canvas to approve the selected version.</p>
-        ) : null}
-        <div ref={timelineEndRef} />
+              {manualBrief && (
+                <label className="block text-[11px] text-[var(--text-secondary)]">
+                  <span role="status">
+                    Clipboard unavailable. Select and copy the brief below.
+                  </span>
+                  <textarea
+                    className="mt-1 w-full resize-y rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] p-1.5 font-mono text-[10px]"
+                    data-focus-within-input
+                    onFocus={(e) => e.currentTarget.select()}
+                    readOnly
+                    rows={4}
+                    value={manualBrief}
+                  />
+                </label>
+              )}
+            </>
+          )}
+          {convexProjectId && !queueEmbedOptionPick ? (
+            <ApprovalPanel
+              key={JSON.stringify([convexProjectId, activeDirection?.id, pickedRound?.messageId, pickedRound?.option.id])}
+              projectId={convexProjectId as Id<"projects">}
+              direction={activeDirection}
+              selection={activeDirection?.status === "picked" && !failedPick ? pickedRound : null}
+            />
+          ) : pickedRound && !failedPick ? (
+            <p className="text-xs text-text-secondary">Open this project in the signed-in canvas to approve the selected version.</p>
+          ) : null}
+        </div>
       </div>
 
       {/* Bottom composer */}
@@ -1010,7 +1010,7 @@ export function BrainstormPanel({
             placeholder={
               activeDirection
                 ? "Reply with feedback, answer a question, or request round 2..."
-                : "Describe what you want to explore visually..."
+                : "For example, make overdue invoices stand out"
             }
             rows={2}
             className="min-h-[42px] max-h-[120px] flex-1 resize-none rounded-[2px] border border-[var(--inspector-control-border)] bg-[var(--inspector-control-bg)] px-2 py-1.5 text-[12px] leading-[1.45] text-[var(--text-primary)] placeholder:text-[var(--text-placeholder)] outline-none focus:border-[#D1E4FC] focus:ring-2 focus:ring-[#D1E4FC]/40"
@@ -1034,15 +1034,10 @@ export function BrainstormPanel({
         )}
 
         {isWaitingForAgent && (
-          <p className="mt-1.5 font-mono text-[9.5px] leading-snug text-[var(--text-muted)]">
-            {agentPresence ? "Waiting for connected agent... " : ""}
-            MCP agent will see your sketches via{" "}
-            <span className="text-[var(--text-secondary)]">get_render</span> and
-            can reply with{" "}
-            <span className="text-[var(--text-secondary)]">
-              present_visual_options
-            </span>
-            .
+          <p className="mt-1.5 text-[12px] leading-snug text-[var(--text-muted)]">
+            {activeDirection
+              ? "Copy the brief and paste it to your agent to start."
+              : "Next, you copy the brief to your agent."}
           </p>
         )}
       </div>

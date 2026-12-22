@@ -5,6 +5,7 @@
  */
 
 import * as React from "react";
+import { Ellipsis } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   IconArtboardFrame,
@@ -84,6 +85,9 @@ const TOOL_GROUPS: CanvasToolDef[][] = [
   ],
 ];
 
+/** What stays on the dock while the other tools are tucked away. The tool in use always shows. */
+const CORE_TOOLS = new Set(["select", "hand", "comment"]);
+
 type EditorTransportBarProps = {
   activeTool: string;
   onToolChange: (tool: string) => void;
@@ -93,6 +97,10 @@ type EditorTransportBarProps = {
   onTogglePrompt: () => void;
   unresolvedCommentCount?: number;
   pendingDirectionCount?: number;
+  /** Opens a new thread for the agent. Shown as a field, because typing is what follows. */
+  onAskForIdeas?: () => void;
+  showAllTools?: boolean;
+  onToggleAllTools?: () => void;
 };
 
 export function EditorTransportBar({
@@ -104,6 +112,9 @@ export function EditorTransportBar({
   onTogglePrompt,
   unresolvedCommentCount = 0,
   pendingDirectionCount = 0,
+  onAskForIdeas,
+  showAllTools = true,
+  onToggleAllTools,
 }: EditorTransportBarProps) {
   const dockBadgeCount = pendingDirectionCount > 0 ? pendingDirectionCount : unresolvedCommentCount;
   const dockBadgeTitle = [
@@ -116,6 +127,7 @@ export function EditorTransportBar({
   ]
     .filter(Boolean)
     .join(" · ");
+  const isShown = (tool: CanvasToolDef) => showAllTools || CORE_TOOLS.has(tool.id) || tool.id === activeTool;
   const renderTool = (tool: CanvasToolDef) => {
     const isActive = activeTool === tool.id;
     return (
@@ -126,7 +138,7 @@ export function EditorTransportBar({
         aria-label={`${tool.label} (${tool.shortcut})`}
         title={tool.title ?? `${tool.label} (${tool.shortcut})`}
         onClick={() => onToolChange(tool.id)}
-        className={cn(dockCellClass(isActive), "w-9")}
+        className={cn(dockCellClass(isActive), "w-9 shrink-0")}
       >
         <DockIcon icon={tool.icon} />
       </button>
@@ -135,61 +147,87 @@ export function EditorTransportBar({
 
   return (
     <div
-      className="absolute bottom-3 left-1/2 z-30 flex h-12 -translate-x-1/2 items-center gap-0.5 rounded-[10px] bg-[var(--ed-panel)] px-1.5 shadow-[var(--ed-shadow-panel)]"
+      className="absolute bottom-3 left-1/2 z-30 flex h-12 max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-0.5 overflow-x-auto rounded-[10px] bg-[var(--ed-panel)] px-1.5 shadow-[var(--ed-shadow-panel)]"
       role="toolbar"
       aria-label="Canvas tools"
     >
       {/* Navigate | Create */}
       {TOOL_GROUPS.slice(0, 2).map((group, index) => (
         <React.Fragment key={index}>
-          {group.map(renderTool)}
-          <DockDivider />
+          {group.filter(isShown).map(renderTool)}
+          {showAllTools && <DockDivider />}
         </React.Fragment>
       ))}
 
       {/* Annotate: Ruler, Comment, Inspect / Dev Mode */}
-      {TOOL_GROUPS[2].map(renderTool)}
-      {onToggleInspect && (
+      {TOOL_GROUPS[2].filter(isShown).map(renderTool)}
+      {onToggleInspect && (showAllTools || inspectMode) && (
         <button
           type="button"
           aria-pressed={inspectMode}
           aria-label="Inspect (⇧D)"
           title="Inspect / Dev Mode (⇧D)"
           onClick={onToggleInspect}
-          className={cn(dockCellClass(inspectMode), "w-9")}
+          className={cn(dockCellClass(inspectMode), "w-9 shrink-0")}
         >
           <DockIcon icon={IconInspectCode} />
+        </button>
+      )}
+
+      {onToggleAllTools && (
+        <button
+          type="button"
+          aria-expanded={showAllTools}
+          aria-label="More tools"
+          title={showAllTools ? "Show fewer tools" : "Show all tools"}
+          onClick={onToggleAllTools}
+          className={cn(dockCellClass(false), "w-9 shrink-0")}
+        >
+          <DockIcon icon={Ellipsis} />
         </button>
       )}
 
       <DockDivider />
 
       {/* Direction / Prompt Drawer toggle (K) */}
-      <button
-        type="button"
-        aria-pressed={promptOpen}
-        aria-label="Direction (K)"
-        title="Toggle Direction & Taste Prompt (K)"
-        onClick={onTogglePrompt}
-        className={cn(dockCellClass(promptOpen), "gap-2 pl-2.5 pr-3 text-[13px] font-medium")}
-      >
-        <DockIcon icon={IconPrompt} />
-        <span>Direction</span>
-        {dockBadgeCount > 0 && (
-          <span
-            data-testid="direction-dock-badge"
-            className={cn(
-              "rounded-[4px] px-1.5 py-[3px] text-[12px] leading-none tabular-nums",
-              pendingDirectionCount > 0 || promptOpen
-                ? "bg-[var(--ed-panel)] text-[var(--ed-text)] shadow-[var(--ed-shadow-row)]"
-                : "bg-[var(--ed-group)] text-[var(--ed-text)]"
-            )}
-            title={dockBadgeTitle}
-          >
-            {dockBadgeCount}
-          </span>
-        )}
-      </button>
+      {showAllTools && (
+        <button
+          type="button"
+          aria-pressed={promptOpen}
+          aria-label="Direction (K)"
+          title="Toggle Direction & Taste Prompt (K)"
+          onClick={onTogglePrompt}
+          className={cn(dockCellClass(promptOpen), "shrink-0 gap-2 pl-2.5 pr-3 text-[13px] font-medium")}
+        >
+          <DockIcon icon={IconPrompt} />
+          <span>Direction</span>
+          {dockBadgeCount > 0 && (
+            <span
+              data-testid="direction-dock-badge"
+              className={cn(
+                "rounded-[4px] px-1.5 py-[3px] text-[12px] leading-none tabular-nums",
+                pendingDirectionCount > 0 || promptOpen
+                  ? "bg-[var(--ed-panel)] text-[var(--ed-text)] shadow-[var(--ed-shadow-row)]"
+                  : "bg-[var(--ed-group)] text-[var(--ed-text)]"
+              )}
+              title={dockBadgeTitle}
+            >
+              {dockBadgeCount}
+            </span>
+          )}
+        </button>
+      )}
+
+      {onAskForIdeas && (
+        <button
+          type="button"
+          aria-expanded={promptOpen}
+          onClick={onAskForIdeas}
+          className="h-9 w-[220px] min-w-[132px] cursor-text rounded-[6px] bg-[var(--ed-group)] px-3 text-left text-[13px] text-[var(--ed-text-muted)] transition-colors duration-100 hover:text-[var(--ed-text)]"
+        >
+          Ask for ideas
+        </button>
+      )}
     </div>
   );
 }

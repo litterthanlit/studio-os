@@ -66,7 +66,10 @@ export function BrainstormOptionName({ itemId, match, isSelected }: BrainstormOp
         .join("\n\n")}
       onClick={(e) => {
         e.stopPropagation();
-        dispatch({ type: "SELECT_ITEM", itemId, addToSelection: e.shiftKey });
+        // Enter on the idea that is already open steps into its actions.
+        const actions = isSelected && e.detail === 0 && document.querySelector<HTMLElement>("[data-brainstorm-option-badge] button");
+        if (actions) actions.focus();
+        else dispatch({ type: "SELECT_ITEM", itemId, addToSelection: e.shiftKey });
       }}
       className="flex h-6 min-w-0 max-w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[4px] text-left text-[13px] leading-none text-[var(--ed-text-muted)]"
     >

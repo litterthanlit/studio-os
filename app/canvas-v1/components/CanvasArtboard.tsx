@@ -677,7 +677,8 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
                   itemId={item.id}
                   zoom={zoom}
                   canvasTool={variantPreview ? "select" : activeTool}
-                  onInsertSection={variantPreview ? NOOP : handleInsertSectionV6}
+                  // Insert bars add height, and a design must not move when it is clicked.
+                  onInsertSection={brainstormMatch ? undefined : variantPreview ? NOOP : handleInsertSectionV6}
                   onOpenGallery={variantPreview ? undefined : onOpenComponentGallery}
                   onDrawComplete={variantPreview ? undefined : onDrawComplete}
                   isItemDragging={isDragging}

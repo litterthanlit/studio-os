@@ -1985,6 +1985,7 @@ export function CanvasProvider({
         </FailedEmbedPicksContext.Provider>
         <AgentCanvasPresence
           visible={presence.visible}
+          revision={authorship.lastAgentRevision}
           headline={presence.headline}
           meta={presence.meta}
         />

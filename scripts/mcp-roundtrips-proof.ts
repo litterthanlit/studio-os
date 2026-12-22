@@ -1979,10 +1979,12 @@ async function main() {
     assert.ok(workspace.approvals.every((approval: Record<string, unknown>) => !("choice" in approval)), "said once, in the brief");
 
     // This project is shared with Bob, who can open the canvas. The owner's reasons stay private.
+    // An embedded canvas acts for the owner but may not read approvals either. Both still get a brief.
+    db.insertRaw("embedSessionScopes", { userId: alice.userId, projectId, sessionId: "embedded-brief", expiresAt: Date.now() + 60_000 });
     const { POST: briefPost } = await import("../app/api/agent/design-brief/route");
     const { POST: workspacePost } = await import("../app/api/agent/workspace/route");
     for (const [path, post] of [["design-brief", briefPost], ["workspace", workspacePost]] as const) {
-      for (const token of [bob.userId, newAgent]) {
+      for (const token of [bob.userId, `${alice.userId}|embedded-brief`, newAgent]) {
         simulateMissingApprovals = token === newAgent;
         const response = await post(new NextRequest(`${ORIGIN}/api/agent/${path}`, {
           method: "POST",

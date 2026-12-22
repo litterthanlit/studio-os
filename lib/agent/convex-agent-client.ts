@@ -133,9 +133,9 @@ export async function agentListApprovals(auth: AgentConvexAuth, projectId: Id<"p
   try {
     return await client.query(api.approvals.list, approvalAccess(auth, projectId));
   } catch (error) {
-    // A shared canvas reader can see directions without access to private decisions.
+    // A shared canvas reader and an embedded session can see directions without access to private decisions.
     // The site can also be newer than the Convex functions for a moment during a release.
-    if (isConvexErrorCode(error, "PROJECT_FORBIDDEN") || isMissingConvexFunctionError(error)) return null;
+    if (isConvexErrorCode(error, "PROJECT_FORBIDDEN", "FORBIDDEN") || isMissingConvexFunctionError(error)) return null;
     throw error;
   } finally {
     client.clearAuth();

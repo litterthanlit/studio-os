@@ -2531,7 +2531,7 @@ async function main() {
         if (fnPath === "projects:loadCanvasForAgent") {
           return new Response(JSON.stringify({ status: "success", value: null }), { status: 200 });
         }
-        if (fnPath === "designMemory:listPreferencesForAgent") {
+        if (fnPath === "designMemory:listPreferencesForAgent" || fnPath === "approvals:list") {
           return new Response(JSON.stringify({ status: "success", value: [] }), { status: 200 });
         }
         if (
@@ -2636,7 +2636,7 @@ async function main() {
         if (fnPath === "projects:loadCanvasForAgent") {
           return new Response(JSON.stringify({ status: "success", value: null }), { status: 200 });
         }
-        if (fnPath === "designMemory:listPreferencesForAgent") {
+        if (fnPath === "designMemory:listPreferencesForAgent" || fnPath === "approvals:list") {
           return new Response(JSON.stringify({ status: "success", value: [] }), { status: 200 });
         }
         if (fnPath === "designMemory:getSnapshotForAgent" || fnPath === "designState:getForAgent") {

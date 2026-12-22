@@ -7,7 +7,7 @@ import { useCanvas } from "@/lib/canvas/canvas-context";
 import { useConvexProjectId } from "@/lib/canvas/use-convex-project-id";
 import { approvalStep, lastFix, type ApprovalStep } from "@/lib/verify/approval-step";
 import { useApprovals, type Approval } from "../hooks/use-approvals";
-import { ApprovalWindow, ApproveView, ResultView, type Selection } from "./ApprovalWindow";
+import { ApprovalWindow, ApproveView, Question, ResultView, type Selection } from "./ApprovalWindow";
 import { RunningScreenProvider } from "./RunningScreenImport";
 import { resolvePickedBrainstormOption } from "@/lib/canvas/agent-direction";
 
@@ -25,6 +25,26 @@ function nameOf(approval: Approval, direction?: AgentDirection | null): string {
   return option ? `${option.label} · ${option.title}` : approval.optionId;
 }
 
+/** Keeps to the idea it opened for. A pick that changes elsewhere never swaps the design under the owner. */
+function Approve({ projectId, direction, selection, previous, onApproved, onClose }: {
+  projectId: Id<"projects">; direction?: AgentDirection | null; selection: Selection | null; previous?: Approval;
+  onApproved: (approvalId: Id<"approvals">) => void; onClose: () => void;
+}) {
+  const pick = selection && JSON.stringify([selection.messageId, selection.option.id, selection.option.artifactItemId]);
+  const [opened] = React.useState(pick);
+  const same = direction && selection && pick === opened;
+  return (
+    <ApprovalWindow title={same ? `${selection.option.label} · ${selection.option.title}` : "Approve"} onClose={onClose}>
+      {(actualSize) => same ? (
+        <ApproveView projectId={projectId} direction={direction} selection={selection} previous={previous}
+          actualSize={actualSize} onApproved={onApproved} />
+      ) : (
+        <Question title="The pick changed while this was open">Close this window, select the idea you want and approve it there.</Question>
+      )}
+    </ApprovalWindow>
+  );
+}
+
 function OpenApproval({ projectId, approvals, direction, view, onView }: {
   projectId: Id<"projects">; approvals: Approval[]; direction?: AgentDirection | null;
   view: ApprovalView; onView: (view: ApprovalView | null) => void;
@@ -40,22 +60,7 @@ function OpenApproval({ projectId, approvals, direction, view, onView }: {
   const selection: Selection | null = direction?.status === "picked" ? resolvePickedBrainstormOption(direction) : null;
   const current = approvals.find((a) => a.current && a.directionId === direction?.id);
   if (view === "approve") {
-    if (!direction || !selection) {
-      return (
-        <ApprovalWindow title="Approve" onClose={close}>
-          {() => <p>This idea is no longer picked. Close this window and pick an idea again.</p>}
-        </ApprovalWindow>
-      );
-    }
-    const { label, title, id, artifactItemId } = selection.option;
-    return (
-      <ApprovalWindow title={`${label} · ${title}`} onClose={close}>
-        {(actualSize) => (
-          <ApproveView key={JSON.stringify([selection.messageId, id, artifactItemId])} projectId={projectId} direction={direction}
-            selection={selection} previous={current} actualSize={actualSize} onApproved={show} />
-        )}
-      </ApprovalWindow>
-    );
+    return <Approve projectId={projectId} direction={direction} selection={selection} previous={current} onApproved={show} onClose={close} />;
   }
   const approval = approvals.find((a) => a.approvalId === view);
   if (!approval) return null;

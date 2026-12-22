@@ -8,6 +8,7 @@ import { getFunctionName, type FunctionReference } from "convex/server";
 import sharp from "sharp";
 import type { Id } from "../convex/_generated/dataModel";
 import { CanvasApproval, ApprovalPanel, type ApprovalView } from "../app/canvas-v1/components/ApprovalPanel";
+import { isModalDialogOpen } from "../app/canvas-v1/hooks/useCanvasKeyboard";
 import { CanvasContext, computeMemoizedPersistInputs } from "../lib/canvas/canvas-context";
 import { createEmptyCanvas, type AgentDirection } from "../lib/canvas/unified-canvas-state";
 
@@ -142,7 +143,9 @@ async function main() {
   try {
     // Approve exactly what was seen, at the revision it was drawn from.
     await panel();
+    assert.ok(!isModalDialogOpen(document));
     await press("Approve A");
+    assert.ok(isModalDialogOpen(document), "canvas shortcuts such as Delete stay off behind the window");
     assert.deepEqual(take("draw"), [{ projectId: "p", itemId: "item-A", expectedRevision: 3, width: 1200, height: 900 }]);
     assert.ok(button("Approve").disabled, "the picture has not been seen");
     await loadImages();
@@ -172,9 +175,15 @@ async function main() {
 
     for (const label of ["Before (optional)", "Use a picture of the running page instead"]) {
       await choose(label, built!, {}, ["screen.png"]);
-      assert.match(text(), /matching JSON together/);
+      assert.match(text(), /Choose one PNG .* and its matching JSON file together/);
       assert.ok(!button("Approve").disabled, `a wrong file under "${label}" keeps the drawn picture`);
     }
+
+    await render(null);
+    await panel();
+    await press("Approve A");
+    await loadImages();
+    assert.equal((mount.querySelector("textarea") as HTMLTextAreaElement).value, "Keep the red", "closing the window keeps the notes");
 
     state = { ...state, items: [...state.items].reverse() };
     await panel();
@@ -202,6 +211,10 @@ async function main() {
       expectedRevision: 6, targetCaptureId: "capture-2", annotations: "Keep the red", optionId: "A", itemId: "item-A",
     });
     await notify();
+
+    await reopen({ annotations: "Keep the red" });
+    await press("Approve the current design instead");
+    assert.equal((mount.querySelector("textarea") as HTMLTextAreaElement).value, "Keep the red", "approving again starts from the last notes");
 
     // Sharing is a separate, deliberate choice.
     await reopen();
@@ -277,7 +290,7 @@ async function main() {
       }
       await press("Fix it");
       await press("Send");
-      const [{ message, directionId }] = sent.splice(0) as [{ message: { id: string }; directionId: string }];
+      const [{ message, directionId }] = sent.splice(0) as unknown as [{ message: { id: string }; directionId: string }];
       assert.equal(directionId, "thread");
       assert.ok(message.id.startsWith(`fix-approval-${linked}-`));
       assert.match(text(), /You asked for a fix/);
@@ -285,7 +298,30 @@ async function main() {
     }
     assert.equal(calls.length, 0, "a rejected picture is never uploaded");
 
-    // A pick that changes elsewhere starts over instead of carrying notes across.
+    // Changing your mind about the last result accepts it and settles the request in the thread.
+    await press("Look at the last result again");
+    await loadImages("[data-picture]");
+    await press("Looks right");
+    assert.deepEqual(take("approvals:acceptDifferences").map((args) => args.implementationCaptureId), ["first"]);
+    const [{ message: settled }] = sent.splice(0) as unknown as [{ message: { id: string; text: string } }];
+    assert.match(settled.id, /^right-approval-/);
+    assert.match(settled.text, /looks right now/);
+
+    // Rejecting a newer picture after "Done" says so, instead of still saying "Done".
+    await reopen({ acknowledgedAt: 1, implementationCaptureId: "first", latestReview: { verdict: "fail", acceptance: { acceptedAt: 1 } } });
+    assert.match(text(), /Done/);
+    await press("Show a newer result");
+    await choose("Built result", rebuilt!);
+    await press("Fix it");
+    await press("Send");
+    assert.match(text(), /You asked for a fix/);
+    await press("Look at the last result again");
+    await loadImages("[data-picture]");
+    await press("Looks right");
+    assert.equal(take("approvals:acceptDifferences").length, 0, "an accepted result needs no second answer");
+    sent.length = 0;
+
+    // A pick that changes elsewhere never swaps the design in the open window.
     await render(null);
     approvals = [];
     await panel();
@@ -296,7 +332,12 @@ async function main() {
     take("draw");
     await panel();
     await settle();
-    assert.equal((mount.querySelector("textarea") as HTMLTextAreaElement).value, "");
+    assert.match(text(), /The pick changed while this was open/);
+    assert.equal(take("draw").length, 0);
+    await render(null);
+    await panel();
+    await press("Approve B");
+    assert.equal((mount.querySelector("textarea") as HTMLTextAreaElement).value, "", "notes stay with their idea");
     assert.deepEqual(take("draw").map(({ itemId, width }) => [itemId, width]), [["item-B", 800]]);
 
     // An approval that finishes after its window closed must not open in another one.

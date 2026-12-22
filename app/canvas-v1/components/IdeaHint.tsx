@@ -93,9 +93,9 @@ export function IdeaArrivalHint({
   );
 }
 
-type Picked = { title: string; optionId: string; messageId: string };
+type Idea = { title: string; optionId: string; messageId: string; isPicked: boolean };
 
-/** The picked idea's next step. The strong button shows only when Studio needs the owner. */
+/** The next step for a picked or approved idea. The strong button shows only when Studio needs the owner. */
 const nextSteps: Record<ApprovalStep, { text: (title: string) => string; button: string; strong?: boolean }> = {
   building: { text: (title) => `${title} is approved.`, button: "Continue", strong: true },
   look: { text: (title) => `${title} is built. Does it look right?`, button: "Take a look", strong: true },
@@ -105,21 +105,21 @@ const nextSteps: Record<ApprovalStep, { text: (title: string) => string; button:
   replaced: { text: (title) => `${title} is picked.`, button: "Approve", strong: true },
 };
 
-function PickedNextStep({ projectId, direction, picked, onReview, onOpenThread }: {
-  projectId: Id<"projects">; direction: AgentDirection; picked: Picked;
+function ApprovalNextStep({ projectId, direction, idea, onReview, onOpenThread }: {
+  projectId: Id<"projects">; direction: AgentDirection; idea: Idea;
   onReview: (view: ApprovalView) => void; onOpenThread: () => void;
 }) {
   const approvals = useApprovals(projectId);
   if (!approvals) return null;
   const approval = approvals !== "denied" && approvals.find((a) => a.current && a.directionId === direction.id &&
-    a.optionId === picked.optionId && a.pickedOptionMessageId === picked.messageId);
-  // A thread that moved on needs a new pick before it can be approved.
-  if (!approval && direction.status !== "picked") return null;
+    a.optionId === idea.optionId && a.pickedOptionMessageId === idea.messageId);
+  // An approved idea keeps its next step after the thread moves on. Any other needs a pick first.
+  if (!approval && !(idea.isPicked && direction.status === "picked")) return null;
   const step = nextSteps[approval ? approvalStep(approval, lastFix(approval.approvalId, direction)) : "replaced"];
   const denied = approvals === "denied";
   return (
     <Hint raised={false}>
-      <span className="mr-2 min-w-0">{step.text(picked.title)}</span>
+      <span className="mr-2 min-w-0">{step.text(idea.title)}</span>
       <button type="button" className={step.strong && !denied ? inkButton : quietButton}
         onClick={() => denied ? onOpenThread() : onReview(approval ? approval.approvalId : "approve")}>
         {denied ? "Details" : step.button}
@@ -132,14 +132,13 @@ function PickedNextStep({ projectId, direction, picked, onReview, onOpenThread }
 export function IdeaNextStep({
   projectId,
   direction,
-  picked,
+  idea,
   onReview,
   onOpenThread,
 }: {
   projectId: string;
   direction: AgentDirection;
-  /** Set when the selected idea is the pick. */
-  picked: Picked | null;
+  idea: Idea;
   onReview: (view: ApprovalView) => void;
   onOpenThread: () => void;
 }) {
@@ -180,16 +179,16 @@ export function IdeaNextStep({
     );
   }
 
-  if (!picked || pickFailed) return null;
+  if (pickFailed) return null;
   if (signedIn && !embedded) {
     return convexProjectId ? (
-      <PickedNextStep projectId={convexProjectId} direction={direction} picked={picked} onReview={onReview} onOpenThread={onOpenThread} />
+      <ApprovalNextStep projectId={convexProjectId} direction={direction} idea={idea} onReview={onReview} onOpenThread={onOpenThread} />
     ) : null;
   }
-  return (
+  return idea.isPicked ? (
     <Hint raised={false}>
-      <span className="mr-2 min-w-0">{picked.title} is picked.</span>
+      <span className="mr-2 min-w-0">{idea.title} is picked.</span>
       <button type="button" onClick={onOpenThread} className={quietButton}>Details</button>
     </Hint>
-  );
+  ) : null;
 }

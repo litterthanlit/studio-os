@@ -16,21 +16,33 @@ type ApprovalState = {
 
 /** Names the result that was linked when the owner asked, so that result is not a question again. */
 const fixPrefix = (approvalId: string, linkedCaptureId = "") => `fix-${approvalId}-${linkedCaptureId}`;
+const rightPrefix = (approvalId: string) => `right-${approvalId}-`;
 
-/** The owner's latest request to fix a result of this approval. */
+/** The owner's request to fix a result of this approval, unless they said it looks right since. */
 export function lastFix(approvalId: string, direction?: AgentDirection | null): DirectionMessage | undefined {
-  return direction?.messages?.findLast((message) => message.id.startsWith(fixPrefix(approvalId)));
+  const last = direction?.messages?.findLast(({ id }) =>
+    id.startsWith(fixPrefix(approvalId)) || id.startsWith(rightPrefix(approvalId)));
+  return last?.id.startsWith(rightPrefix(approvalId)) ? undefined : last;
 }
 
 export function approvalStep(approval: ApprovalState, fix?: DirectionMessage): ApprovalStep {
+  const { approvalId, pendingImplementationCaptureId: pending, implementationCaptureId: linked } = approval;
   if (!approval.current) return "replaced";
+  if (!pending && linked && fix?.id.startsWith(fixPrefix(approvalId, linked))) return "building";
   if (approval.verifiedAt != null) return "matches";
   if (approval.latestReview?.acceptance) return "accepted";
   if (approval.uncheckedAcceptance) return "finishing";
-  if (approval.pendingImplementationCaptureId) return "look";
-  const { approvalId, implementationCaptureId } = approval;
-  if (!implementationCaptureId) return "building";
-  return fix?.id.startsWith(fixPrefix(approvalId, implementationCaptureId)) ? "building" : "look";
+  return pending || linked ? "look" : "building";
+}
+
+/** Tells the agent that an earlier request to fix the result is settled. */
+export function rightMessage(approvalId: string, name: string): DirectionMessage {
+  return {
+    id: rightPrefix(approvalId) + crypto.randomUUID(),
+    role: "user",
+    createdAt: new Date().toISOString(),
+    text: `The built result of ${name} looks right now. Nothing left to fix.`,
+  };
 }
 
 /** What the owner sends back through the thread. */

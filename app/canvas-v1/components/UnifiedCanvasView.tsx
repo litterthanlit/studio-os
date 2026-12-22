@@ -2842,9 +2842,10 @@ export function UnifiedCanvasView({
         <IdeaNextStep
           projectId={projectId}
           direction={selectedIdea.direction}
-          picked={selectedIdea.isPicked
-            ? { title: selectedIdea.option.title, optionId: selectedIdea.option.id, messageId: selectedIdea.messageId }
-            : null}
+          idea={{
+            title: selectedIdea.option.title, optionId: selectedIdea.option.id,
+            messageId: selectedIdea.messageId, isPicked: selectedIdea.isPicked,
+          }}
           onReview={(view) => setOpenApproval({ directionId: selectedIdea.direction.id, view })}
           onOpenThread={() => openIdeaThread(selectedIdea.direction.id)}
         />

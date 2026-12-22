@@ -12,7 +12,7 @@ import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import type { AgentDirection, BrainstormOption, DirectionMessage } from "@/lib/canvas/unified-canvas-state";
 import { cn } from "@/lib/utils";
 import { readCaptureFiles, sameCaptureState, sha256Hex, validViewport, type CaptureMetadata } from "@/lib/verify/approval";
-import { agentMessage, approvalStep, fixMessage, lastFix } from "@/lib/verify/approval-step";
+import { agentMessage, approvalStep, fixMessage, lastFix, rightMessage } from "@/lib/verify/approval-step";
 import type { Approval } from "../hooks/use-approvals";
 import { ApprovalDiff, useDifference } from "./ApprovalDiff";
 import { ComparePicture, OnePicture, PictureArea, PngImage, stageStyle, type Stage } from "./ApprovalPicture";
@@ -27,18 +27,18 @@ const focus = "focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]";
 const control = `min-h-9 cursor-pointer px-4 text-[13px] ${focus} disabled:cursor-not-allowed disabled:opacity-50 max-sm:min-h-11 max-sm:flex-1`;
 const primary = `editor-ink-button ${control}`;
 const secondary = `rounded-[8px] font-medium text-[var(--ed-text)] transition-colors hover:not-disabled:bg-[var(--ed-group)] ${control}`;
-const small = `editor-field min-h-7 cursor-pointer px-2 py-1 text-xs ${focus} disabled:cursor-not-allowed disabled:opacity-50`;
+const small = `min-h-7 cursor-pointer rounded-[4px] px-1 text-xs font-medium text-[var(--ed-text)] underline decoration-[var(--ed-text-muted)] underline-offset-[3px] ${focus} disabled:cursor-not-allowed disabled:opacity-50`;
 const field = `block w-full rounded-[4px] bg-[var(--ed-group)] px-2.5 py-2 text-[13px] placeholder:text-[var(--ed-text-muted)] ${focus}`;
 
 function useOperation() {
   const [busy, setBusy] = React.useState(false);
   const [failure, setFailure] = React.useState<{ message: string; about: string }>();
-  async function run(work: () => Promise<void>, message: string, about = "") {
+  async function run(work: () => Promise<void>, message: string | ((error: unknown) => string), about = "") {
     const pressed = document.activeElement as HTMLElement | null;
     setBusy(true);
     setFailure(undefined);
     try { await work(); }
-    catch { setFailure({ message, about }); }
+    catch (error) { setFailure({ message: typeof message === "string" ? message : message(error), about }); }
     finally {
       setBusy(false);
       // Disabling the pressed button drops its focus. Give it back if the button is still there.
@@ -51,12 +51,36 @@ function useOperation() {
   return { busy, run, problem: (about = "") => failure?.about === about ? failure.message : "" };
 }
 
+/** File checks explain themselves in plain words. */
+const fileProblem = (error: unknown) => error instanceof Error ? error.message : "Choose the two files again.";
+
+/** Typed words survive closing the window, until they are sent. */
+const drafts = new Map<string, string>();
+function useDraft(key: string, initial: () => string) {
+  const [text, setText] = React.useState(() => drafts.get(key) ?? initial());
+  return {
+    text,
+    write: (next: string) => { drafts.set(key, next); setText(next); },
+    clear: () => { drafts.delete(key); setText(""); },
+  };
+}
+
+function subscribeToConnection(update: () => void) {
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  return () => {
+    window.removeEventListener("online", update);
+    window.removeEventListener("offline", update);
+  };
+}
+
 /** The picture is the window. One question sits under it, and everything else is behind Details. */
 export function ApprovalWindow({ title, onClose, children }: {
   title: string; onClose: () => void; children: (actualSize: boolean) => React.ReactNode;
 }) {
   const ref = React.useRef<HTMLDialogElement>(null);
   const [actualSize, setActualSize] = React.useState(false);
+  const online = React.useSyncExternalStore(subscribeToConnection, () => navigator.onLine, () => true);
   // Closing before the dialog leaves the page returns focus to the button that opened it.
   React.useLayoutEffect(() => {
     const dialog = ref.current!;
@@ -65,7 +89,11 @@ export function ApprovalWindow({ title, onClose, children }: {
     return () => dialog.close();
   }, []);
   return (
-    <dialog ref={ref} aria-label={title}
+    <dialog ref={ref} role="dialog" aria-modal="true" aria-label={title}
+      // A pressed button can disappear with its question. The next question takes its focus.
+      onClick={() => requestAnimationFrame(() => {
+        if (document.activeElement === document.body) ref.current?.querySelector<HTMLElement>("[data-question]")?.focus();
+      })}
       // Closing a file picker without choosing also sends "cancel", from the file input.
       onCancel={(e) => { if (e.target === e.currentTarget) onClose(); }} onKeyDown={(e) => e.stopPropagation()}
       className="editor-dialog mx-auto mb-auto mt-[4dvh] max-h-[92dvh] w-[min(96vw,1120px)] max-w-none overflow-y-auto p-4 text-[13px] leading-[1.45] backdrop:bg-black/40 max-sm:p-3">
@@ -80,6 +108,7 @@ export function ApprovalWindow({ title, onClose, children }: {
           <X size={16} strokeWidth={1.5} aria-hidden="true" />
         </button>
       </header>
+      {!online && <p role="status" className="mb-3">You’re offline. Nothing is saved until you reconnect.</p>}
       {children(actualSize)}
     </dialog>
   );
@@ -95,7 +124,7 @@ function Placeholder({ stage, children }: { stage: Stage; children: React.ReactN
 }
 
 /** The one question, or the one thing to do next. */
-function Question({ title, done, children, actions }: {
+export function Question({ title, done, children, actions }: {
   title: string; done?: boolean; children: React.ReactNode; actions?: React.ReactNode;
 }) {
   const heading = React.useRef<HTMLHeadingElement>(null);
@@ -119,6 +148,26 @@ function Question({ title, done, children, actions }: {
 
 function Problem({ children }: { children: React.ReactNode }) {
   return children ? <p role="alert" className="mt-3 text-error">{children}</p> : null;
+}
+
+function CaptureSteps({ metadata, label, onRead }: {
+  metadata: Pick<CaptureMetadata, "width" | "height"> & { stateKey?: string }; label: string; onRead: (files: File[]) => void;
+}) {
+  return (
+    <ol className="editor-group list-decimal space-y-4 py-4 pl-8 pr-4 text-left text-[var(--ed-text)]">
+      <li>Run this in a terminal, open the page and save the picture.
+        <code className="mt-1 block select-all break-words text-xs">
+          studio-os capture {metadata.stateKey && `--state-key ${metadata.stateKey} `}--viewport {metadata.width}x{metadata.height}
+        </code>
+        {metadata.stateKey && (
+          <span className="mt-1 block text-xs text-[var(--ed-text-muted)]">Capture session still open? Type <code>recapture</code> there instead.</span>
+        )}
+      </li>
+      <li>Choose the two files it saved.
+        <RunningScreenImport label={label} onRead={onRead} />
+      </li>
+    </ol>
+  );
 }
 
 function Details({ children }: { children: React.ReactNode }) {
@@ -171,9 +220,12 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
   const [seen, setSeen] = React.useState<ArrayBuffer>();
   const [drawn, setDrawn] = React.useState<{ key: string; target?: Target }>();
   const [attempt, setAttempt] = React.useState(0);
-  const [annotations, setAnnotations] = React.useState(() => state.items.flatMap((i) =>
-    i.kind === "note" && !i.resolved && (direction.commentIds?.includes(i.id) || (item && i.targetItemId === item.id))
-      ? [i.text] : []).join("\n"));
+  const again = previous?.optionId === selection.option.id && previous.pickedOptionMessageId === selection.messageId;
+  const notes = useDraft(JSON.stringify(["notes", projectId, direction.id, selection.messageId, selection.option.id]), () =>
+    again ? previous.annotations : state.items.flatMap((i) =>
+      i.kind === "note" && !i.resolved && (direction.commentIds?.includes(i.id) || (item && i.targetItemId === item.id))
+        ? [i.text] : []).join("\n"));
+  const annotations = notes.text;
   const [reason, setReason] = React.useState("");
   const { busy, run, problem } = useOperation();
   const revision = doc?.revision;
@@ -254,6 +306,7 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
       await Promise.allSettled(uploads.map((captureId) => discard({ projectId, captureId })));
       throw err;
     }
+    notes.clear();
     onApproved(approvalId);
   }
 
@@ -263,9 +316,9 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
     clearChosen();
     if (!files.length) return;
     void run(async () => {
-      if (revision == null || !saved) throw new Error();
+      if (revision == null || !saved) throw new Error("Wait for the canvas to save, then choose the files again.");
       setTarget({ ...await readCaptureFiles(files), revision, fromFile: true });
-    }, "Wait for the canvas to save, then select the PNG and its matching JSON together.");
+    }, fileProblem);
   };
   const sizeField = (name: "width" | "height", label: string, min: number, max: number) => (
     <label className="w-24">{label}
@@ -286,11 +339,11 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
         {target ? <OnePicture png={target.png} alt="The design you are approving" stage={stage} onReady={() => setSeen(target.png)} /> : (
           <Placeholder stage={stage}>
             {!canDraw ? (
-              <div className="max-w-md space-y-2">
+              <div className="max-w-lg space-y-3">
                 <p>{item.kind === "code"
                   ? "Studio can’t draw a running page, so it needs a picture of this one."
                   : "Your before picture is scrolled, so Studio needs a picture of this one at the same position."}</p>
-                <RunningScreenImport label="Picture to approve" onRead={readTarget} />
+                <CaptureSteps metadata={before?.metadata ?? size} label="Picture to approve" onRead={readTarget} />
               </div>
             ) : !validSize ? "Choose a width from 320 to 2560 and a height from 240 to 2000."
               : drawFailed ? <p>{drawFailed}</p> : saved ? "Drawing your design…" : "Saving your latest changes…"}
@@ -319,7 +372,7 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
       <label className="mt-3 block">
         <span className="sr-only">Notes for your agent</span>
         <textarea className={field} rows={Math.min(4, annotations.split("\n").length)} value={annotations} maxLength={16000}
-          onChange={(e) => setAnnotations(e.target.value)} placeholder="Notes for your agent (optional)" />
+          onChange={(e) => notes.write(e.target.value)} placeholder="Notes for your agent (optional)" />
       </label>
       <p className="mt-2 text-xs text-[var(--ed-text-muted)]">
         Saves this picture privately to <strong className="font-medium">{destination}</strong>. Your agent can read the notes.{" "}
@@ -348,7 +401,7 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
               if (width === size.width && height === size.height) return;
               setSize({ width, height });
               setTarget((shown) => shown?.fromFile ? shown : undefined);
-            }, "Select the original PNG and its matching JSON together.");
+            }, fileProblem);
           }} />
           {canDraw && <RunningScreenImport label="Use a picture of the running page instead" onRead={readTarget} />}
         </div>
@@ -406,7 +459,7 @@ function SendToAgent({ projectId, approval, fix, pictureLoaded, onResult }: {
             // The label is "kind · name · identifier". One connection needs only its name.
             <strong className="font-medium">{connection!.label.split(" · ").slice(1, -1).join(" · ") || connection!.label}</strong>
           ) : (
-            <select aria-label="Agent connection" className={small} value={shareWith} onChange={(e) => setShareWith(e.target.value)}>
+            <select aria-label="Agent connection" className="editor-field min-h-7 max-w-full px-1.5 text-[13px]" value={shareWith} onChange={(e) => setShareWith(e.target.value)}>
               <option value="" disabled>Choose a connection</option>
               {connections.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
@@ -440,19 +493,11 @@ function AddResult({ metadata, onPicked, onCancel }: {
       }>
         Use the same account, filters and scroll position ({metadata.scrollX}, {metadata.scrollY}) as the picture you approved.
       </Question>
-      <ol className="editor-group mt-4 list-decimal space-y-4 py-4 pl-8 pr-4">
-        <li>Run this in a terminal, open the page and save the picture.
-          <code className="mt-1 block select-all break-words text-xs">studio-os capture --state-key {metadata.stateKey} --viewport {metadata.width}x{metadata.height}</code>
-          <span className="mt-1 block text-xs text-[var(--ed-text-muted)]">Capture session still open? Type <code>recapture</code> there instead.</span>
-        </li>
-        <li>Choose the two files it saved.
-          <RunningScreenImport label="Built result" onRead={(files) => {
-            if (files.length) {
-              void run(async () => onPicked(await readCaptureFiles(files)), "Select the PNG and its matching JSON together.");
-            }
-          }} />
-        </li>
-      </ol>
+      <div className="mt-4">
+        <CaptureSteps metadata={metadata} label="Built result" onRead={(files) => {
+          if (files.length) void run(async () => onPicked(await readCaptureFiles(files)), fileProblem);
+        }} />
+      </div>
       <Problem>{problem()}</Problem>
     </CaptureFieldset>
   );
@@ -479,7 +524,7 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
   const [sent, setSent] = React.useState<{ id: string; png: ArrayBuffer }>();
   const [mode, setMode] = React.useState<"question" | "fixing" | "adding">("question");
   const [again, setAgain] = React.useState(false);
-  const [request, setRequest] = React.useState("");
+  const request = useDraft(`fix:${approvalId}`, () => "");
   // What the owner says about one result never carries over to the next.
   const [remark, setRemark] = React.useState({ about: "", reason: "", separate: false });
   const [sentFix, setSentFix] = React.useState<DirectionMessage>();
@@ -495,6 +540,7 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
   // A thread can be gone while its approval stays. The request then lives in the message to copy.
   const fix = lastFix(approvalId, direction) ?? sentFix;
   const saved = approvalStep(approval, fix);
+  const settled = ["matches", "accepted", "finishing"].includes(approvalStep(approval));
   const step = approval.current && (picked || (saved === "building" && again && resultId)) ? "look" : saved;
   const showsResult = step !== "building" && Boolean(picked ?? resultId);
   const stage: Stage = { width: metadata.width, height: metadata.height, actualSize };
@@ -502,21 +548,32 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
   const sameFile = Boolean(picked && picked.metadata.sha256 === metadata.sha256);
   const bothSeen = Boolean(target && built && seen?.[0] === target && seen[1] === built);
   const about = picked?.metadata.sha256 ?? resultId ?? "";
+  const question = `${step} ${mode}`;
   const { reason, separate } = remark.about === about ? remark : { reason: "", separate: false };
+
+  function tell(message: DirectionMessage) {
+    if (!direction) return;
+    dispatch({
+      type: "APPEND_DIRECTION_MESSAGE", directionId: direction.id, message,
+      ...(direction.status === "done" ? { status: "picked" } : {}),
+    });
+  }
 
   const looksRight = () => run(async () => {
     const text = reason.trim() || undefined;
-    if (!picked) {
+    if (picked) {
+      const captureId = await save({
+        projectId, approvalId, role: "implementation", handoffHash: approvalHash,
+        expectedImplementationId: implementationCaptureId, png: picked.png, metadata: picked.metadata, answer: { reason: text },
+      });
+      setSent({ id: captureId, png: picked.png });
+      setLocal(undefined);
+    } else if (!settled) {
       await accept({ projectId, approvalId, approvalHash, implementationCaptureId: resultId!, reason: text });
-      return;
     }
-    const captureId = await save({
-      projectId, approvalId, role: "implementation", handoffHash: approvalHash,
-      expectedImplementationId: implementationCaptureId, png: picked.png, metadata: picked.metadata, answer: { reason: text },
-    });
-    setSent({ id: captureId, png: picked.png });
-    setLocal(undefined);
-  }, "Could not save your answer. Check your connection and try again.", step);
+    if (fix) tell(rightMessage(approvalId, name));
+    setSentFix(undefined);
+  }, "Could not save your answer. Check your connection and try again.", question);
 
   // The uploaded picture goes. The question comes back about the copy on this device.
   const undo = () => run(async () => {
@@ -526,25 +583,20 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
       setRemark({ about: sha256, reason: approval.uncheckedAcceptance?.reason ?? "", separate: false });
     }
     await discard({ projectId, captureId: pendingId! });
-  }, "Could not undo this. Check your connection and try again.", step);
+  }, "Could not undo this. Check your connection and try again.", question);
 
   const sendFix = () => run(async () => {
     if (pendingId) await discard({ projectId, captureId: pendingId });
     const message = fixMessage({
-      approvalId, name, request, difference, linkedCaptureId: implementationCaptureId,
+      approvalId, name, request: request.text, difference, linkedCaptureId: implementationCaptureId,
     });
-    if (direction) {
-      dispatch({
-        type: "APPEND_DIRECTION_MESSAGE", directionId: direction.id, message,
-        ...(direction.status === "done" ? { status: "picked" } : {}),
-      });
-    }
+    tell(message);
     setSentFix(message);
     setAgain(false);
-    setRequest("");
+    request.clear();
     setLocal(undefined);
     setMode("question");
-  }, "Could not send this. Check your connection and try again.", step);
+  }, "Could not send this. Check your connection and try again.", question);
 
   const canAdd = approval.current && !pendingId;
 
@@ -557,15 +609,15 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
     );
   }
 
-  let question: React.ReactNode;
+  let asked: React.ReactNode;
   if (step === "replaced") {
-    question = <Question title="You approved a newer version">This one stays here as a record.</Question>;
+    asked = <Question title="You approved a newer version">This one stays here as a record.</Question>;
   } else if (step === "matches") {
-    question = <Question done title="Done">The built screen matches your pick exactly.</Question>;
+    asked = <Question done title="Done">The built screen matches your pick exactly.</Question>;
   } else if (step === "accepted") {
-    question = <Question done title="Done">You said it looks right.</Question>;
+    asked = <Question done title="Done">You said it looks right.</Question>;
   } else if (step === "finishing") {
-    question = (
+    asked = (
       <Question done title="You said it looks right" actions={
         <>
           {pendingId && (
@@ -581,10 +633,16 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
     );
   } else if (step === "look") {
     const ready = bothSeen && !mismatch && (!sameFile || separate) && (!picked || destination);
-    question = mode === "fixing" ? (
-      <form className="mt-4 flex flex-wrap items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); void sendFix(); }}>
+    asked = mode === "fixing" ? (
+      <form className="mt-4 flex flex-wrap items-center gap-1.5"
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          setMode("question");
+        }}
+        onSubmit={(e) => { e.preventDefault(); void sendFix(); }}>
         <input autoFocus aria-label="What should change?" className={`${field} min-h-9 w-auto min-w-0 flex-[1_1_280px]`} maxLength={2000}
-          value={request} onChange={(e) => setRequest(e.target.value)} placeholder="Match my pick, or say what to change" />
+          data-question value={request.text} onChange={(e) => request.write(e.target.value)} placeholder="Match my pick, or say what to change" />
         <button type="button" className={secondary} onClick={() => setMode("question")}>Cancel</button>
         <button type="submit" className={primary}>{busy ? "Sending…" : "Send"}</button>
       </form>
@@ -600,7 +658,7 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
       </Question>
     );
   } else {
-    question = (
+    asked = (
       <SendToAgent projectId={projectId} approval={approval} fix={fix} pictureLoaded={Boolean(target)} onResult={() => setMode("adding")} />
     );
   }
@@ -618,8 +676,8 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
               : <OnePicture png={target} alt="Your pick" stage={stage} />}
         </PictureArea>
       )}
-      {question}
-      <Problem>{problem(step)}</Problem>
+      {asked}
+      <Problem>{problem(question)}</Problem>
       {step === "look" && picked && mode !== "fixing" && (
         <div className="mt-3 space-y-2 text-xs text-[var(--ed-text-muted)]">
           {sameFile && !mismatch && (
@@ -687,14 +745,14 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
           {step === "look" && !picked && pendingId && (
             <button type="button" className={small} onClick={() => void run(async () => {
               await discard({ projectId, captureId: pendingId });
-            }, "Could not discard the picture.", step)}>Discard this result</button>
+            }, "Could not discard the picture.", question)}>Discard this result</button>
           )}
           <button type="button" className={cn(small, "text-error")} onClick={() => {
             if (window.confirm("Delete this approval and its private pictures? This cannot be undone.")) {
               void run(async () => {
                 await remove({ projectId, approvalId });
                 onRemoved();
-              }, "Could not delete the approval.", step);
+              }, "Could not delete the approval.", question);
             }
           }}>Delete approval</button>
         </div>

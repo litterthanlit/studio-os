@@ -3,6 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { assertServiceSecret, constantTimeEqual, getSessionProjectScope, now, requireUnscopedUser } from "./authHelpers";
+import { answerFrom } from "./captureSchema";
 import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { stableSerialize } from "../lib/canvas/canvas-content-hash";
 import { resolvePickedBrainstormOption, sanitizeAgentDirections } from "../lib/canvas/agent-direction";
@@ -137,7 +138,9 @@ export const approve = mutation({
   },
 });
 
-function publicApproval(row: Doc<"approvals">) {
+async function publicApproval(ctx: QueryCtx, row: Doc<"approvals">) {
+  const uncheckedId = row.pendingImplementationCaptureId ?? (row.latestReview ? undefined : row.implementationCaptureId);
+  const unchecked = uncheckedId && await ctx.db.get(uncheckedId);
   // Keep the response limited to the decision and review metadata.
   return {
     approvalId: row._id,
@@ -166,6 +169,8 @@ function publicApproval(row: Doc<"approvals">) {
     implementedAt: row.implementedAt,
     // A staged replacement suspends the previous verdict until linked or discarded.
     latestReview: row.pendingImplementationCaptureId ? undefined : row.latestReview,
+    // The owner's answer to a result that still needs its check.
+    uncheckedAcceptance: unchecked ? unchecked.acceptance : undefined,
     verifiedAt: row.pendingImplementationCaptureId ? undefined : row.verifiedAt,
   };
 }
@@ -176,7 +181,7 @@ export const history = query({
     await builder(ctx, projectId);
     const rows = await ctx.db.query("approvals")
       .withIndex("by_project_current", (q) => q.eq("projectId", projectId)).order("desc").collect();
-    return rows.map(publicApproval);
+    return Promise.all(rows.map((row) => publicApproval(ctx, row)));
   },
 });
 
@@ -198,7 +203,7 @@ export const list = query({
     const rows = await ctx.db.query("approvals").withIndex("by_project_current", (q) =>
       q.eq("projectId", args.projectId).eq("current", true),
     ).order("desc").collect();
-    return rows.map(publicApproval);
+    return Promise.all(rows.map((row) => publicApproval(ctx, row)));
   },
 });
 
@@ -406,11 +411,14 @@ async function appendReview(ctx: MutationCtx, args: Review) {
   if (approval.latestReview) fail("ALREADY_REVIEWED");
   if (reason.length > 2_000) fail("REVIEW_TOO_LARGE");
   const reviewedAt = now();
+  // An exact match needs no acceptance, so an earlier answer only joins a verdict that found differences.
+  const acceptance = verdict === "pass" ? undefined : (await ctx.db.get(implementationCaptureId))?.acceptance;
+  const result = { verdict, reason, reviewedAt, ...(acceptance ? { acceptance } : {}) };
   await ctx.db.insert("approvalReviews", {
-    projectId, approvalId, approvalHash, implementationCaptureId, codeRevision, verdict, reason, reviewedAt,
+    projectId, approvalId, approvalHash, implementationCaptureId, codeRevision, ...result,
   });
   await ctx.db.patch(approval._id, {
-    latestReview: { verdict, reason, reviewedAt },
+    latestReview: result,
     verifiedAt: verdict === "pass" ? reviewedAt : undefined,
   });
   return null;
@@ -437,24 +445,30 @@ export const commitReview = mutation({
 
 // Only the signed-in owner can accept differences. Agents write verdicts with the service secret,
 // which has no route here. verifiedAt stays unset because it means an exact match.
+// Before the check, the answer waits on the exact capture the owner saw and goes when it is discarded.
 export const acceptDifferences = mutation({
   args: { ...reviewIdentity, reason: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const acceptedBy = await builder(ctx, args.projectId);
     const approval = await currentApproval(ctx, args);
-    if (approval.pendingImplementationCaptureId || approval.implementationCaptureId !== args.implementationCaptureId) {
+    const { pendingImplementationCaptureId, latestReview } = approval;
+    if ((pendingImplementationCaptureId ?? approval.implementationCaptureId) !== args.implementationCaptureId) {
       fail("STALE_IMPLEMENTATION");
     }
-    const { latestReview } = approval;
-    if (!latestReview || latestReview.verdict === "pass") fail("NOTHING_TO_ACCEPT");
+    const acceptance = answerFrom(acceptedBy, args.reason);
+    if (pendingImplementationCaptureId || !latestReview) {
+      const result = await ctx.db.get(args.implementationCaptureId);
+      if (!result) fail("CAPTURE_NOT_FOUND");
+      if (result.acceptance) fail("ALREADY_ACCEPTED");
+      await ctx.db.patch(result._id, { acceptance });
+      return null;
+    }
+    if (latestReview.verdict === "pass") fail("NOTHING_TO_ACCEPT");
     if (latestReview.acceptance) fail("ALREADY_ACCEPTED");
-    const reason = args.reason?.trim();
-    if (reason && reason.length > 2_000) fail("REVIEW_TOO_LARGE");
     const review = await ctx.db.query("approvalReviews")
       .withIndex("by_approval", (q) => q.eq("approvalId", approval._id)).order("desc").first();
     if (!review) fail("NOTHING_TO_ACCEPT");
-    const acceptance = { acceptedBy, acceptedAt: now(), ...(reason ? { reason } : {}) };
     await ctx.db.patch(review._id, { acceptance });
     await ctx.db.patch(approval._id, { latestReview: { ...latestReview, acceptance } });
     return null;

@@ -31,6 +31,7 @@ import { referenceTasteStatus } from "@/lib/engine/reference-taste";
 import { engineReferencesFromCanvas } from "@/lib/engine/references";
 import { normalizeRepoKey } from "@/lib/repo/repo-types";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
+import { withOpenFixes } from "@/lib/verify/approval-step";
 
 type AgentProject = Awaited<ReturnType<typeof agentListProjects>>[number];
 
@@ -249,7 +250,7 @@ export async function POST(req: NextRequest) {
       canvasUrl: buildCanvasUrl(origin, { projectId: projectSlug ?? targetProjectId }),
       summary,
       ...directionsResult,
-      approvals,
+      approvals: withOpenFixes(approvals, canvasState.agentDirections),
       ...(approvals === null
         ? { approvalWarning: "Approval metadata unavailable. Stop before implementing a picked option." }
         : {}),

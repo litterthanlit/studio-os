@@ -40,7 +40,7 @@ export async function validateCapture(png: ArrayBuffer, meta: CaptureMetadata) {
       !validViewport(meta.width, meta.height) || meta.dpr !== 1 ||
       meta.pixelWidth !== meta.width || meta.pixelHeight !== meta.height ||
       !Number.isSafeInteger(meta.scrollX) || !Number.isSafeInteger(meta.scrollY)) {
-    throw new Error("Invalid viewport metadata. Export the capture again.");
+    throw new Error("Invalid viewport metadata. Capture the screen again at 1x scale, up to 2560 by 2000 pixels.");
   }
   const header = new DataView(png);
   if (png.byteLength < 57 || png.byteLength > MAX_CAPTURE_BYTES ||
@@ -49,7 +49,7 @@ export async function validateCapture(png: ArrayBuffer, meta: CaptureMetadata) {
       header.getUint32(16) !== meta.pixelWidth || header.getUint32(20) !== meta.pixelHeight ||
       header.getUint32(png.byteLength - 8) !== 0x49454e44 ||
       meta.sha256 !== await sha256Hex(png)) {
-    throw new Error("PNG size, dimensions or digest do not match the reviewed capture.");
+    throw new Error("This PNG does not match its JSON file. Choose two files from the same capture.");
   }
 }
 
@@ -57,12 +57,14 @@ export async function readCaptureFiles(files: File[]) {
   const image = files.find(file => /\.png$/i.test(file.name));
   const manifest = files.find(file => /\.json$/i.test(file.name));
   if (files.length !== 2 || !image || !manifest || image.size > MAX_CAPTURE_BYTES || manifest.size > 4096) {
-    throw new Error("Select the exported PNG (up to 8 MiB) and its JSON file together.");
+    throw new Error("Choose one PNG (up to 8 MB) and its matching JSON file together.");
   }
   const png = await image.arrayBuffer();
-  const metadata: CaptureMetadata = JSON.parse(await manifest.text());
+  let metadata: CaptureMetadata;
+  try { metadata = JSON.parse(await manifest.text()); }
+  catch { throw new SyntaxError("This JSON file did not come with a capture. Choose the one saved next to the PNG."); }
   await validateCapture(png, metadata);
-  const decoded = await createImageBitmap(new Blob([png], { type: "image/png" }));
-  decoded.close();
+  try { (await createImageBitmap(new Blob([png], { type: "image/png" }))).close(); }
+  catch { throw new Error("This PNG could not be opened. Capture the screen again."); }
   return { png, metadata };
 }

@@ -5,6 +5,7 @@
 // while typing and with modifier keys (Cmd+X / Cmd+1 keep their meaning).
 
 import * as React from "react";
+import { isModalDialogOpen } from "./useCanvasKeyboard";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { roleForKey, toggleReferenceRole } from "@/lib/intent/reference-actions";
 
@@ -24,7 +25,7 @@ export function useReferenceXray(): [boolean, (on: boolean) => void] {
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target) || isModalDialogOpen(document)) return;
       if (e.key === "x" || e.key === "X") {
         e.preventDefault();
         setXray((on) => !on);

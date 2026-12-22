@@ -284,7 +284,6 @@ async function main() {
   assert.match(await db.fails(approvals.recordReview, { ...review, codeRevision: "changed" }), /STALE_IMPLEMENTATION/);
   assert.equal(db.rows("approvalReviews").length, 0);
   const accept = { ...version, implementationCaptureId, reason: "  The new shadow is fine  " };
-  assert.match(await db.as(userId).fails(approvals.acceptDifferences, accept), /NOTHING_TO_ACCEPT/, "the check comes first");
   const evidence = { ...agent, ...version, implementationCaptureId, side: "target" };
   const commit = { ...agent, ...review };
   db.as(userId);
@@ -403,6 +402,78 @@ async function main() {
   assert.deepEqual(db.rows("approvalReviews").map(row => [row.verdict, Boolean(row.acceptance)]),
     [["pass", false], ["fail", true], ["inconclusive", true]], "earlier acceptances stay in the history");
   console.log("  ✓ Only the owner accepts differences. The check, its history and exact verification stay unchanged");
+
+  // The owner can answer while looking at the result, before the agent links its code and runs the check.
+  const listed = async () => (await db.as(null).run(approvals.list, agent))[0];
+  for (const verdict of ["fail", "pass"]) {
+    const early = await db.as(userId).run(captures.save, { ...handoff, expectedImplementationId: previous });
+    const answer = { ...accept, implementationCaptureId: early };
+    const reviewsBefore = db.rows("approvalReviews").length;
+    assert.match(await db.as(null).fails(approvals.acceptDifferences, { ...agent, ...answer }), /UNAUTHENTICATED/);
+    assert.match(await db.as(userId, "embedded").fails(approvals.acceptDifferences, answer), /FORBIDDEN/);
+    assert.match(await db.as(other.userId).fails(approvals.acceptDifferences, answer), /PROJECT_FORBIDDEN/);
+    db.as(userId);
+    assert.match(await db.fails(approvals.acceptDifferences, { ...answer, approvalHash: "stale" }), /STALE_APPROVAL/);
+    assert.match(await db.fails(approvals.acceptDifferences, { ...answer, implementationCaptureId: previous }), /STALE_IMPLEMENTATION/);
+    assert.match(await db.fails(approvals.acceptDifferences, { ...answer, reason: "x".repeat(2001) }), /REVIEW_TOO_LARGE/);
+    assert.equal((await listed()).uncheckedAcceptance, undefined, "a refused answer leaves no trace");
+
+    await db.as(userId).run(approvals.acceptDifferences, answer);
+    assert.match(await db.fails(approvals.acceptDifferences, answer), /ALREADY_ACCEPTED/);
+    const waiting = await listed();
+    assert.equal(waiting.uncheckedAcceptance.acceptedBy, userId);
+    assert.equal(waiting.uncheckedAcceptance.reason, "The new shadow is fine");
+    assert.equal(waiting.latestReview, undefined, "an answer is not a check");
+    assert.equal(waiting.verifiedAt, undefined, "an answer is not an exact match");
+    assert.equal(db.rows("approvalReviews").length, reviewsBefore);
+
+    await db.run(approvals.progress, { ...implementation, implementationCaptureId: early });
+    assert.deepEqual((await listed()).uncheckedAcceptance, waiting.uncheckedAcceptance, "linking the code keeps the answer");
+    await db.run(approvals.recordReview, { ...review, implementationCaptureId: early, verdict });
+    const checked = await listed();
+    assert.equal(checked.latestReview.verdict, verdict, "the answer never changes the check");
+    assert.deepEqual(checked.latestReview.acceptance, verdict === "pass" ? undefined : waiting.uncheckedAcceptance);
+    assert.equal(Boolean(checked.verifiedAt), verdict === "pass");
+    assert.equal(checked.uncheckedAcceptance, undefined, "the check takes the answer over");
+    assert.deepEqual(db.rows("approvalReviews").at(-1)!.acceptance, checked.latestReview.acceptance);
+    previous = early;
+  }
+  const dropped = await db.as(userId).run(captures.save, { ...handoff, expectedImplementationId: previous });
+  await db.run(approvals.acceptDifferences, { ...accept, implementationCaptureId: dropped });
+  await db.run(captures.remove, { projectId, captureId: dropped });
+  assert.equal((await listed()).uncheckedAcceptance, undefined, "discarding a result discards its answer");
+  const linkedOnly = await db.as(userId).run(captures.save, { ...upload, expectedImplementationId: previous });
+  await db.as(null).run(approvals.progress, { ...implementation, implementationCaptureId: linkedOnly });
+  assert.equal((await listed()).uncheckedAcceptance, undefined, "an answer never moves to the next result");
+  previous = linkedOnly;
+  // The picture and the answer land together. Sending both again after a lost reply changes nothing.
+  const answered = {
+    ...handoff, expectedImplementationId: previous, answer: { reason: " Softer shadow " },
+  };
+  const captureRows = () => db.rows("captures").length;
+  const rowsBefore = captureRows();
+  for (const [args, error] of [
+    [{ ...answered, answer: { reason: "x".repeat(2001) } }, /REVIEW_TOO_LARGE/],
+    [{ ...answered, handoffHash: undefined }, /Unexpected answer/],
+    [{ ...target, answer: {} }, /Unexpected answer/],
+  ] as const) assert.match(await db.as(userId).fails(captures.save, args), error);
+  assert.match(await db.as(null).fails(captures.save, answered), /UNAUTHENTICATED/);
+  assert.match(await db.as(userId, "embedded").fails(captures.save, answered), /FORBIDDEN|Open Studio directly/);
+  assert.match(await db.as(other.userId).fails(captures.save, answered), /PROJECT_FORBIDDEN/);
+  assert.equal(captureRows(), rowsBefore, "a refused answer uploads nothing");
+  const together = await db.as(userId).run(captures.save, answered);
+  const first = (await listed()).uncheckedAcceptance;
+  assert.deepEqual([first.acceptedBy, first.reason], [userId, "Softer shadow"]);
+  assert.equal(await db.as(userId).run(captures.save, { ...answered, answer: { reason: "Again" } }), together);
+  assert.deepEqual((await listed()).uncheckedAcceptance, first);
+  assert.equal(captureRows(), rowsBefore + 1);
+  assert.match(await db.as(userId).fails(captures.save, { ...answered, answer: undefined }), /UPLOAD_PENDING/);
+  await db.as(userId).run(captures.remove, { projectId, captureId: together });
+  assert.equal((await listed()).uncheckedAcceptance, undefined);
+  const unanswered = await db.as(userId).run(captures.save, { ...answered, answer: undefined });
+  assert.match(await db.fails(captures.save, answered), /UPLOAD_PENDING/, "an unanswered upload keeps its own question");
+  await db.run(captures.remove, { projectId, captureId: unanswered });
+  console.log("  ✓ The owner can answer as soon as they see the result. The answer joins the check and changes nothing in it");
   db.as(userId);
   const changedPng = Uint8Array.from(await sharp(png).negate().png().toBuffer()).buffer;
   const changedMetadata = { ...metadata, sha256: createHash("sha256").update(new Uint8Array(changedPng)).digest("hex") };
@@ -425,7 +496,7 @@ async function main() {
   console.log("  ✓ Private review evidence and verdict writes require the service secret and current pair");
   db.as(userId);
   const attempts = await db.run(approvals.reviewHistory, { projectId, approvalId });
-  assert.deepEqual(attempts.map((r: { verdict: string }) => r.verdict).sort(), ["fail", "inconclusive", "pass"]);
+  assert.deepEqual(attempts.map((r: { verdict: string }) => r.verdict).sort(), ["fail", "fail", "inconclusive", "pass", "pass"]);
   assert.ok(attempts.every((r: { codeRevision: string }) => r.codeRevision === "abc1234"));
   console.log("  ✓ Delayed links preserve verification and earlier reviews survive a new revision");
   const newTargetId = await db.run(captures.save, target);

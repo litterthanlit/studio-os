@@ -41,6 +41,7 @@ import { describeDesignChanges, diffCanvasDesign } from "@/lib/canvas/design-cha
 import type { TasteProfile } from "@/types/taste-profile";
 import { agentRateLimitSubject } from "@/lib/agent/agent-rate-limit";
 import { buildCanvasUrl, resolveProjectSlug } from "@/lib/agent/canvas-url";
+import { withOpenFixes } from "@/lib/verify/approval-step";
 import { approvalProgressSchema, originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { getConvexErrorCode, isConvexErrorCode, isMissingConvexFunctionError } from "@/lib/convex/convex-error";
 import { API_LIMITS, guardRequest, readGuardedJson } from "@/lib/security/api-guard";
@@ -661,7 +662,7 @@ export async function POST(req: NextRequest) {
         projectId,
         revision: doc?.revision ?? null,
         ...directionsResult,
-        approvals,
+        approvals: withOpenFixes(approvals, canvasState.agentDirections),
         ...(approvals === null
           ? { approvalWarning: "Approval metadata unavailable. Stop before implementing a picked option." }
           : {}),

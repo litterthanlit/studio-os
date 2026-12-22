@@ -682,7 +682,7 @@ export function registerStudioOsMcpTools(
     "review_implementation",
     {
       description:
-        "Verify an implementation against frozen target pixels. Send approvalId, approvalHash and implementationCaptureId from get_directions together, without screenshots. Read implementationReview.verdict (pass, fail or inconclusive) and reason. Refresh the decision or recapture if inconclusive. For a diagnostic only, send artboardId and screenshotDataUrl with optional screenshotScope, viewportWidth and expectedArtboardHash. A diagnostic never verifies an approval. Visual review cannot establish functional correctness.",
+        "Verify an implementation against frozen target pixels. Send approvalId, approvalHash and implementationCaptureId from get_directions together, without screenshots. Read implementationReview.verdict (pass, fail or inconclusive) and reason. Refresh the decision or recapture if inconclusive. When only visual differences remain, the project owner can accept them in Studio. You cannot, so describe what differs and ask. For a diagnostic only, send artboardId and screenshotDataUrl with optional screenshotScope, viewportWidth and expectedArtboardHash. A diagnostic never verifies an approval. Visual review cannot establish functional correctness.",
       inputSchema: {
         projectId: z.string().optional(),
         approvalId: approvalIdentity.approvalId.optional(),
@@ -1489,7 +1489,7 @@ export function registerStudioOsMcpTools(
     "get_directions",
     {
       description:
-        "Read designer instructions and visual brainstorm threads queued in the Studio OS Direction (K) drawer, including active selection target, linked sketches/references, multi-turn thread messages, picked options, and linked canvas comment threads. Defaults to open (pending, in_progress, options_ready, picked) directions. The top-level approvals array lists current project approvals independently of thread filters or message history. It contains metadata only. If approvals is null, stop and check access. Use the exact directionId, approvalId and approvalHash for progress. A builder upload adds pendingImplementationCaptureId to the matching approval. Pass it as implementationCaptureId for the implemented event.",
+        "Read designer instructions and visual brainstorm threads queued in the Studio OS Direction (K) drawer, including active selection target, linked sketches/references, multi-turn thread messages, picked options, and linked canvas comment threads. Defaults to open (pending, in_progress, options_ready, picked) directions. The top-level approvals array lists current project approvals independently of thread filters or message history. It contains metadata only. If approvals is null, stop and check access. Use the exact directionId, approvalId and approvalHash for progress. A builder upload adds pendingImplementationCaptureId to the matching approval. Pass it as implementationCaptureId for the implemented event. A latestReview with acceptance means the project owner accepted the remaining differences for that result. Stop there and report it as accepted with differences, never as an exact match or verified.",
       inputSchema: {
         projectId: z.string().optional(),
         status: z

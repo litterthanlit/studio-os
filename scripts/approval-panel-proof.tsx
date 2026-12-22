@@ -16,12 +16,17 @@ async function main() {
   let error: unknown;
   const root = createRoot(mount, { onUncaughtError: e => { error = e; } });
   const grants: unknown[] = [];
+  const accepted: unknown[] = [];
+  let latestReview: Record<string, unknown> | undefined;
+  let extra: Record<string, unknown> = {};
   const client = {
-    async action(fn: FunctionReference<"action">) {
+    async action(fn: FunctionReference<"action">, args: { projectId: string }) {
       assert.equal(getFunctionName(fn), "captures:read");
+      if (args.projectId === "reviewed") return new ArrayBuffer(8);
       throw new Error("Missing image");
     },
     async mutation(fn: FunctionReference<"mutation">, args: unknown) {
+      if (getFunctionName(fn) === "approvals:acceptDifferences") return void accepted.push(args);
       assert.equal(getFunctionName(fn), "approvals:shareTarget");
       grants.push(args);
     },
@@ -37,7 +42,10 @@ async function main() {
           };
           assert.equal(getFunctionName(query), "approvals:history");
           if (args.projectId === "viewer") throw new Error("Forbidden");
-          return [{ approvalId: "id", targetCaptureId: "target", metadata: {}, optionId: args.projectId, approvalHash: "abcdef123", current: true }];
+          return [{
+            approvalId: "id", targetCaptureId: "target", metadata: {}, optionId: args.projectId, approvalHash: "abcdef123", current: true,
+            ...(args.projectId === "reviewed" ? { implementationCaptureId: "result", latestReview, ...extra } : {}),
+          }];
         },
       };
     },
@@ -68,6 +76,57 @@ async function main() {
     assert.deepEqual(grants, [{
       projectId: "owner", approvalId: "id", approvalHash: "abcdef123", expectedConnectionId: "one",
     }]);
+
+    // Reopen the dialog for one saved state at a time.
+    async function open(review: typeof latestReview, fields: typeof extra = {}) {
+      latestReview = review;
+      extra = fields;
+      for (const id of ["owner", "reviewed"]) {
+        await act(async () => root.render(
+          <ConvexProvider client={client} key={`${id}${JSON.stringify([review, fields])}`}>
+            <ApprovalPanel projectId={id as Id<"projects">} direction={null} selection={null} />
+          </ConvexProvider>,
+        ));
+      }
+      await act(async () => button("View approval").click());
+      if (error) throw error;
+    }
+    const label = "Accept the differences";
+    const offered = () => Array.from(mount.querySelectorAll("button")).some(b => b.textContent === label);
+    const differs = { verdict: "inconclusive", reason: "Differs", reviewedAt: 1 };
+    for (const [why, review, fields] of [
+      ["before the check runs", undefined],
+      ["for an exact match", { ...differs, verdict: "pass" }, { verifiedAt: 1 }],
+      ["twice", { ...differs, acceptance: { acceptedBy: "user", acceptedAt: 2, reason: "Softer shadow" } }],
+      ["on a superseded version", differs, { current: false }],
+    ] as const) {
+      await open(review, fields);
+      assert.ok(!offered(), `no acceptance ${why}`);
+      if (why === "twice") {
+        assert.match(mount.textContent!, /Accepted with differences/);
+        assert.match(mount.textContent!, /Visual review · inconclusive/);
+        assert.match(mount.textContent!, /You accepted the differences on .* · Softer shadow/);
+        assert.doesNotMatch(mount.textContent!, /Visually verified/);
+      }
+    }
+    for (const verdict of ["inconclusive", "fail"]) {
+      await open({ ...differs, verdict });
+      const load = async (alt: string) => act(async () => {
+        const image = mount.querySelector(`img[alt="${alt}"]`);
+        assert.ok(image, alt);
+        image.dispatchEvent(new window.Event("load") as unknown as Event);
+      });
+      assert.ok(button(label).disabled, "nothing seen yet");
+      await load("Approved target");
+      assert.ok(button(label).disabled, "the running result has not been seen");
+      await load("Implementation");
+      assert.ok(!button(label).disabled);
+      await act(async () => button(label).click());
+      assert.deepEqual(accepted.pop(), {
+        projectId: "reviewed", approvalId: "id", approvalHash: "abcdef123", implementationCaptureId: "result", reason: undefined,
+      });
+    }
+    console.log("The owner can accept differences only after both images load.");
     console.log("Approval history survives rerenders, project switches and denied reads.");
   } finally {
     await act(async () => root.unmount());

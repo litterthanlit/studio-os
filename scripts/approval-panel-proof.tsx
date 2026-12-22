@@ -29,7 +29,10 @@ async function main() {
   const direction = { id: "thread", prompt: "Invoices", status: "picked", messages: [] } as unknown as AgentDirection;
   const canvas = {
     state: { items: [], agentDirections: [direction] },
-    dispatch: (action: (typeof sent)[number]) => sent.push(action),
+    dispatch: (action: (typeof sent)[number]) => {
+      sent.push(action);
+      direction.messages = [...direction.messages!, action.message as never];
+    },
   } as unknown as React.ContextType<typeof CanvasContext>;
   const client = {
     async action(fn: FunctionReference<"action">, args: { projectId: string }) {
@@ -156,6 +159,7 @@ async function main() {
     }
 
     for (const [fields, removed] of [[linked, 0], [{ pendingImplementationCaptureId: "result" }, 1]] as const) {
+      direction.messages = [];
       await open(fields);
       await act(async () => button("Fix it").click());
       await act(async () => button("Send").click());

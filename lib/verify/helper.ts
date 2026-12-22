@@ -8,13 +8,22 @@ function command(origin: string, args: string) {
   return `npx --allow-remote=root -y ${origin}/helper/${process.env.STUDIO_HELPER_BUILD}.tgz ${args}`;
 }
 
+// An agent can choose an idea's address. Only characters that a shell leaves alone inside double quotes may reach the command.
+export const safeAddress = (address = "") => /^https?:[\w\-.~:/?#[\]@&=+,;]+$/.test(address) ? address : undefined;
+
 /** Opens the running app in a window that Studio can take pictures of. */
-export const openAppCommand = (origin: string, projectId: string) =>
-  command(origin, `look "http://localhost:3000" --project ${projectId}${origin === DEFAULT_ORIGIN ? "" : ` --url ${origin}`}`);
+export const openAppCommand = (origin: string, projectId: string, address?: string) =>
+  command(origin, `look "${safeAddress(address) ?? "http://localhost:3000"}" --project ${projectId}${origin === DEFAULT_ORIGIN ? "" : ` --url ${origin}`}`);
 
 /** Saves a picture as files, for a computer or browser where the window does not work. */
 export const saveFilesCommand = (origin: string, { width, height, stateKey }: Pick<CaptureMetadata, "width" | "height"> & { stateKey?: string }) =>
   command(origin, `capture ${stateKey ? `--state-key ${stateKey} ` : ""}--viewport ${width}x${height}`);
+
+/** Asks the agent to run an idea that has no address of its own, so it can be pictured before it is approved. */
+export const runIdeaMessage = ({ projectId, idea, command }: { projectId: string; idea: { id: string; kind: string; name: string }; command: string }) =>
+  `I picked “${idea.name}” in Studio OS and need a picture of it before I approve it. Studio OS project ${projectId}, canvas item ${idea.id}.\n` +
+  `Read it with ${idea.kind === "code" ? "get_code" : "get_screen_design"}. Serve it on my computer as a page of its own, exactly as it is, and leave my app unchanged. ` +
+  `Then run this with its address in place of http://localhost:3000.\n${command}`;
 
 export class HelperNotRunning extends Error {}
 
@@ -24,7 +33,7 @@ export class HelperNotRunning extends Error {}
  * Call this from a click, or the browser blocks the window.
  */
 export async function takePicture(
-  project: string, wanted: Omit<PictureRequest, "project">, wait = { answer: 2000, picture: 45_000 },
+  project: string, wanted: Omit<PictureRequest, "project">, wait = { answer: 1500, picture: 45_000 },
 ): Promise<{ png: ArrayBuffer; metadata: CaptureMetadata }> {
   const origin = `http://127.0.0.1:${helperPort(project)}`;
   const left = Math.round(window.screenX + (window.outerWidth - 360) / 2);
@@ -49,6 +58,7 @@ export async function takePicture(
           timer = setTimeout(giveUp, wait.picture);
           popup.postMessage(request, origin);
         } else if (data.helper === "problem") reject(new Error(String(data.message).slice(0, 300)));
+        else if (data.helper === "closed") reject(new HelperNotRunning());
         else if (data.helper === "picture") resolve(data);
       }, { signal: stop.signal });
     });

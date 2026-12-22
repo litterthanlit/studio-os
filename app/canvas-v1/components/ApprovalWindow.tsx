@@ -9,11 +9,11 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { computeMemoizedPersistInputs, useCanvas } from "@/lib/canvas/canvas-context";
 import { hashCanvasPersistState, hashStoredCanvasState } from "@/lib/canvas/canvas-content-hash";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
-import type { AgentDirection, BrainstormOption, DirectionMessage } from "@/lib/canvas/unified-canvas-state";
+import type { AgentDirection, BrainstormOption, CanvasItem, DirectionMessage } from "@/lib/canvas/unified-canvas-state";
 import { cn } from "@/lib/utils";
 import { readCaptureFiles, sameCaptureState, sha256Hex, validViewport, type CaptureMetadata } from "@/lib/verify/approval";
 import { agentMessage, approvalStep, fixMessage, openFix } from "@/lib/verify/approval-step";
-import { HelperNotRunning, openAppCommand, saveFilesCommand, takePicture } from "@/lib/verify/helper";
+import { HelperNotRunning, openAppCommand, runIdeaMessage, safeAddress, saveFilesCommand, takePicture } from "@/lib/verify/helper";
 import type { Approval } from "../hooks/use-approvals";
 import { ApprovalDiff, useDifference } from "./ApprovalDiff";
 import { ComparePicture, OnePicture, PictureArea, PngImage, stageStyle, type Stage } from "./ApprovalPicture";
@@ -33,16 +33,16 @@ const small = `min-h-7 cursor-pointer rounded-[4px] px-1 text-xs font-medium tex
 const field = `block w-full rounded-[4px] bg-[var(--ed-group)] px-2.5 py-2 text-[13px] placeholder:text-[var(--ed-text-muted)] ${focus}`;
 
 function useOperation() {
-  const [busy, setBusy] = React.useState(false);
+  const [busy, setBusy] = React.useState<"saving" | "taking">();
   const [failure, setFailure] = React.useState<{ message: string; about: string }>();
-  async function run(work: () => Promise<void>, message: string | ((error: unknown) => string), about = "") {
+  async function run(work: () => Promise<void>, message: string | ((error: unknown) => string), about = "", kind: typeof busy = "saving") {
     const pressed = document.activeElement as HTMLElement | null;
-    setBusy(true);
+    setBusy(kind);
     setFailure(undefined);
     try { await work(); }
     catch (error) { setFailure({ message: typeof message === "string" ? message : message(error), about }); }
     finally {
-      setBusy(false);
+      setBusy(undefined);
       // Disabling the pressed button drops its focus. Give it back if the button is still there.
       requestAnimationFrame(() => {
         if (document.activeElement === document.body && pressed?.isConnected) pressed.focus();
@@ -54,7 +54,7 @@ function useOperation() {
 }
 
 const helperProblem = (error: unknown) => error instanceof HelperNotRunning
-  ? "Your app isn’t open for Studio yet. Run the command first." : fileProblem(error);
+  ? "Studio can’t find that window on this computer. Do step 1 first, then try again." : fileProblem(error);
 
 /** File checks explain themselves in plain words. */
 const fileProblem = (error: unknown) => error instanceof Error ? error.message : "Choose the two files again.";
@@ -156,24 +156,37 @@ function Problem({ children }: { children: React.ReactNode }) {
   return children ? <p role="alert" className="mt-3 text-error">{children}</p> : null;
 }
 
+/** Said aloud, because the button that started it is disabled while the picture is taken. */
+function Taking({ busy }: { busy?: string }) {
+  return <p role="status" className="sr-only">{busy === "taking" ? "Taking the picture…" : ""}</p>;
+}
+
 /** Opens the running app for Studio. Files stay available for a computer where the window does not work. */
-function OpenYourApp({ projectId, metadata, label, onTake, onRead }: {
+function OpenYourApp({ projectId, metadata, label, idea, taking, onTake, onRead }: {
   projectId: Project; metadata: Pick<CaptureMetadata, "width" | "height"> & { stateKey?: string }; label: string;
-  onTake: () => void; onRead: (files: File[]) => void;
+  /** The picked idea when it is not in the app yet. It opens at its own address, or the agent has to run it first. */
+  idea?: CanvasItem & { name: string };
+  taking: boolean; onTake: () => void; onRead: (files: File[]) => void;
 }) {
-  const command = openAppCommand(window.location.origin, projectId);
   const [copied, setCopied] = React.useState(false);
+  const address = idea?.kind === "code" ? safeAddress(idea.previewUrl) : undefined;
+  const command = openAppCommand(window.location.origin, projectId, address);
+  const agentRunsIt = idea && !address;
+  const text = agentRunsIt ? runIdeaMessage({ projectId, idea, command }) : command;
   return (
     <div className="editor-group space-y-3 p-4 text-left text-[var(--ed-text)]">
       <ol className="list-decimal space-y-4 pl-5">
         <li>
-          <p>Paste this to your agent, or into a terminal on the computer where your app runs. Change the address if yours is different.</p>
-          <code className="my-2 block select-all text-xs text-[var(--ed-text-secondary)] [overflow-wrap:anywhere]">{command}</code>
-          <CopyText text={command} label="Copy command" className={copied ? raised : primary} onCopied={() => setCopied(true)} />
+          <p>{agentRunsIt ? "Ask your agent to run this idea on this computer."
+            : <>Paste this to your agent, or into a terminal on this computer. It needs Node and Google Chrome or Edge.
+              {!idea && " Change http://localhost:3000 if your app uses another address."}</>}</p>
+          {!agentRunsIt && <code className="mt-2 block select-all text-xs text-[var(--ed-text-secondary)] [overflow-wrap:anywhere]">{text}</code>}
+          <CopyText text={text} label={agentRunsIt ? "Copy message" : "Copy command"} className={`mt-2 ${copied ? raised : primary}`} onCopied={() => setCopied(true)} />
         </li>
         <li>
-          <p className="mb-2">Your app opens in its own window. Sign in if you need to, and open the screen.</p>
-          <button type="button" className={copied ? primary : raised} onClick={onTake}>Take the picture</button>
+          <p className="mb-2">{idea ? "The idea opens in its own window. Check that it’s the one you picked."
+            : "Your app opens in its own window. Sign in if you need to, and open the screen."}</p>
+          <button type="button" className={copied ? primary : raised} onClick={onTake}>{taking ? "Taking the picture…" : "Take the picture"}</button>
         </li>
       </ol>
       <details>
@@ -240,6 +253,7 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
   const [seen, setSeen] = React.useState<ArrayBuffer>();
   const [drawn, setDrawn] = React.useState<{ key: string; target?: Target }>();
   const [attempt, setAttempt] = React.useState(0);
+  const [steps, setSteps] = React.useState(false);
   const again = previous?.optionId === selection.option.id && previous.pickedOptionMessageId === selection.messageId;
   const notes = useDraft(JSON.stringify(["notes", projectId, direction.id, selection.messageId, selection.option.id]), () =>
     again ? previous.annotations : state.items.flatMap((i) =>
@@ -342,9 +356,18 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
   };
   const takeTarget = () => run(async () => {
     if (revision == null || !saved) throw new Error("Wait for the canvas to save, then try again.");
-    const { width, height, scrollX, scrollY, stateKey } = before?.metadata ?? { ...size, scrollX: 0, scrollY: 0, stateKey: crypto.randomUUID() };
-    setTarget({ ...await takePicture(projectId, { width, height, scrollX, scrollY, stateKey }), revision, fromFile: true });
-  }, helperProblem);
+    const wanted = before?.metadata ?? { ...size, scrollX: 0, scrollY: 0, stateKey: crypto.randomUUID() };
+    try {
+      setTarget({ ...await takePicture(projectId, wanted), revision, fromFile: true });
+    } catch (error) {
+      if (!(error instanceof HelperNotRunning) || !canDraw || steps) throw error;
+      setSteps(true);
+    }
+  }, helperProblem, "", "taking");
+  const openSteps = (
+    <OpenYourApp projectId={projectId} metadata={before?.metadata ?? size} label="Picture to approve" idea={canDraw ? undefined : item}
+      taking={busy === "taking"} onTake={() => void takeTarget()} onRead={readTarget} />
+  );
   const sizeField = (name: "width" | "height", label: string, min: number, max: number) => (
     <label className="w-24">{label}
       <input type="number" className={field} min={min} max={max} disabled={Boolean(before)}
@@ -359,18 +382,19 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
   );
 
   return (
-    <CaptureFieldset disabled={busy || !destination} className="min-w-0">
+    <CaptureFieldset disabled={Boolean(busy) || !destination} className="min-w-0">
+      <Taking busy={busy} />
       <PictureArea>
-        {target ? <OnePicture png={target.png} alt="The design you are approving" stage={stage} onReady={() => setSeen(target.png)} /> : (
+        {target ? <OnePicture png={target.png} alt="The design you are approving" stage={stage} onReady={() => setSeen(target.png)} /> : !canDraw ? (
+          <div className="mx-auto max-w-lg space-y-3 py-4">
+            <p>{item.kind === "code"
+              ? "Studio can’t take this picture by itself."
+              : "Your before picture is scrolled, so Studio needs a picture of this one at the same position."}</p>
+            {openSteps}
+          </div>
+        ) : (
           <Placeholder stage={stage}>
-            {!canDraw ? (
-              <div className="max-w-lg space-y-3">
-                <p>{item.kind === "code"
-                  ? "Studio can’t draw a running page, so it needs a picture of this one."
-                  : "Your before picture is scrolled, so Studio needs a picture of this one at the same position."}</p>
-                <OpenYourApp projectId={projectId} metadata={before?.metadata ?? size} label="Picture to approve" onTake={() => void takeTarget()} onRead={readTarget} />
-              </div>
-            ) : !validSize ? "Choose a width from 320 to 2560 and a height from 240 to 2000."
+            {!validSize ? "Choose a width from 320 to 2560 and a height from 240 to 2000."
               : drawFailed ? <p>{drawFailed}</p> : saved ? "Drawing your design…" : "Saving your latest changes…"}
           </Placeholder>
         )}
@@ -379,10 +403,11 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
         <button type="button" className={primary}
           disabled={!target || seen !== target.png || stale || changed || mismatch || !saved || annotations.length > 16000}
           onClick={() => void run(submit, "Approval failed. Check your connection and try again.")}>
-          {busy ? "Saving…" : "Approve"}
+          {busy === "saving" ? "Saving…" : "Approve"}
         </button>
       }>
         {target && !saved ? "Saving your latest changes…"
+          : target?.fromFile ? "Is this the idea you picked? Your agent will build exactly this."
           : previous ? "It replaces the version you approved before." : "Your agent will match this exact picture."}
       </Question>
       {changed ? (
@@ -431,10 +456,11 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
           {canDraw && (
             <div>
               <RunningScreenImport label="Use a picture of the running page instead" onRead={readTarget} />
-              <button type="button" className={small} onClick={() => void takeTarget()}>Take a picture of the running page</button>
+              <button type="button" className={small} onClick={() => void takeTarget()}>{busy === "taking" ? "Taking the picture…" : "Take a picture of the running page"}</button>
             </div>
           )}
         </div>
+        {canDraw && steps && !target?.fromFile && openSteps}
         {before && <OnePicture png={before.png} alt="Before" stage={{ ...stage, actualSize: false }} />}
         <p className="text-xs text-[var(--ed-text-muted)]">Saved revision {revision ?? "pending"}.</p>
       </Details>
@@ -480,7 +506,7 @@ function SendToAgent({ projectId, approval, fix, pictureLoaded, later, onLater, 
         <Question title={title} done={!fix} actions={
           <>
             <button type="button" className={secondary} onClick={onLater}>Not now</button>
-            <button type="button" className={primary} disabled={busy || !connection || !pictureLoaded} onClick={() => void run(
+            <button type="button" className={primary} disabled={Boolean(busy) || !connection || !pictureLoaded} onClick={() => void run(
               () => share(connection!.id), "Could not share the picture. Check your connection and try again.",
             )}>{busy ? "Sharing…" : "Share picture"}</button>
           </>
@@ -545,7 +571,6 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
   const savedResult = useSavedPicture(projectId, resultId, sent);
   const picked = local && (busy || local.replaces === resultId) ? local : undefined;
   const built = picked?.png ?? savedResult;
-  const difference = useDifference(target, built);
 
   // A thread can be gone while its approval stays. The request then lives in the message to copy.
   const messages = direction ? direction.messages : sentFix && [sentFix];
@@ -557,6 +582,9 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
   const showsResult = step !== "building" && Boolean(picked ?? resultId);
   const stage: Stage = { width: metadata.width, height: metadata.height, actualSize };
   const mismatch = Boolean(picked && !sameCaptureState(metadata, picked.metadata));
+  const compared = useDifference(target, built);
+  // Studio asked for the same size and position. Only the page itself can end up somewhere else.
+  const difference = mismatch && picked?.fromApp ? { sentence: "The built page doesn’t scroll as far as your pick.", areas: [] } : compared;
   const sameFile = Boolean(picked && !picked.fromApp && picked.metadata.sha256 === metadata.sha256);
   const bothSeen = Boolean(target && built && seen?.[0] === target && seen[1] === built);
   const about = picked?.metadata.sha256 ?? resultId ?? "";
@@ -582,7 +610,7 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
   const undo = () => run(async () => {
     if (built) {
       const sha256 = await sha256Hex(built);
-      setLocal({ png: built, metadata: { ...metadata, sha256 }, replaces: implementationCaptureId });
+      setLocal({ png: built, metadata: { ...metadata, sha256 }, replaces: implementationCaptureId, fromApp: true });
       setRemark({ about: sha256, reason: approval.uncheckedAcceptance?.reason ?? "", separate: false });
     }
     await discard({ projectId, captureId: pendingId! });
@@ -618,18 +646,19 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
       if (!(error instanceof HelperNotRunning) || mode === "adding") throw error;
       setMode("adding");
     }
-  }, helperProblem, question);
+  }, helperProblem, question, "taking");
 
   if (mode === "adding" && canAdd) {
     return (
-      <CaptureFieldset disabled={busy} className="min-w-0">
+      <CaptureFieldset disabled={Boolean(busy)} className="min-w-0">
+        <Taking busy={busy} />
         <Question title="Open your app for Studio" actions={
           <button type="button" className={secondary} onClick={() => setMode("question")}>Cancel</button>
         }>
-          You do this once. Use the same account and filters as the picture you approved.
+          Do this once, then leave the window open. Use the same account and filters as in your pick.
         </Question>
         <div className="mt-4">
-          <OpenYourApp projectId={projectId} metadata={metadata} label="Built result" onTake={() => void takeResult()} onRead={(files) => {
+          <OpenYourApp projectId={projectId} metadata={metadata} label="Built result" taking={busy === "taking"} onTake={() => void takeResult()} onRead={(files) => {
             if (files.length) void run(async () => showResult(await readCaptureFiles(files)), fileProblem, question);
           }} />
         </div>
@@ -678,23 +707,24 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
     ) : (
       <Question title="Does this look right?" actions={
         <>
-          <button type="button" className={secondary} disabled={mismatch} onClick={() => setMode("fixing")}>Fix it</button>
-          <button type="button" className={primary} disabled={!ready} onClick={() => void looksRight()}>{busy ? "Saving…" : "Looks right"}</button>
+          <button type="button" className={secondary} disabled={mismatch && !picked?.fromApp} onClick={() => setMode("fixing")}>Fix it</button>
+          <button type="button" className={primary} disabled={!ready} onClick={() => void looksRight()}>{busy === "saving" ? "Saving…" : "Looks right"}</button>
         </>
       }>
-        {mismatch ? "This picture shows a different size or state." : !target || !built ? "Both pictures have to load first."
+        {mismatch && !picked?.fromApp ? "This picture shows a different size or state." : !target || !built ? "Both pictures have to load first."
           : difference === undefined ? "Comparing…" : difference?.sentence ?? "Studio couldn’t compare these pictures. Look closely."}
       </Question>
     );
   } else {
     asked = (
       <SendToAgent projectId={projectId} approval={approval} fix={fix} pictureLoaded={Boolean(target)}
-        later={shareLater} onLater={() => setShareLater(true)} taking={busy} onResult={() => void takeResult()} />
+        later={shareLater} onLater={() => setShareLater(true)} taking={busy === "taking"} onResult={() => void takeResult()} />
     );
   }
 
   return (
-    <CaptureFieldset disabled={busy} className="min-w-0">
+    <CaptureFieldset disabled={Boolean(busy)} className="min-w-0">
+      <Taking busy={busy} />
       {target && built && showsResult ? (
         <ComparePicture target={target} built={built} areas={step === "look" ? difference?.areas ?? [] : []} stage={stage}
           onReady={() => setSeen([target, built])} />
@@ -717,7 +747,8 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
           )}
           <p>
             <strong className="font-medium">Looks right</strong> saves this picture privately to <strong className="font-medium">{destination}</strong>. Check it for private data first.{" "}
-            <button type="button" className={small} onClick={() => void takeResult()}>Take it again</button>
+            Wrong screen? Open the right one in your app’s window.{" "}
+            <button type="button" className={small} onClick={() => void takeResult()}>{busy === "taking" ? "Taking the picture…" : "Take it again"}</button>
           </p>
         </div>
       )}

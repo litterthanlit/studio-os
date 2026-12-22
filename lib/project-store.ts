@@ -315,7 +315,11 @@ export function uniqueProjectSlug(name: string, extraTaken?: Iterable<string>): 
   const storage = getStorage();
   const isAvailable = (slug: string) => {
     if (existing.has(slug)) return false;
-    if (!storage || storage.getItem(`${CANVAS_V3_PREFIX}${slug}`) === null) return true;
+    if (!storage) return true;
+    if (storage.getItem(`${CANVAS_V3_PREFIX}${slug}`) === null) {
+      return [CANVAS_SESSION_PREFIX, COMPOSE_WORKSPACE_PREFIX, REFERENCES_PREFIX, PROJECT_STATE_PREFIX]
+        .every((prefix) => storage.getItem(`${prefix}${slug}`) === null);
+    }
     const meta = loadCanvasSyncMetadata(slug);
     // Metadata from before content hashes can only be taken at its word.
     return meta?.source === "remote" && (!meta.contentHash || isCloudCopy(storage, slug));

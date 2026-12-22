@@ -282,6 +282,10 @@ function checkOnlyCopiesAreRemoved() {
   orphan.prompt.value = "Edited while signed out";
   saveUnifiedCanvas("edited", orphan, { touchSyncMeta: false });
   assert.equal(uniqueProjectSlug("Edited"), "edited-2", "an unlisted edited canvas keeps its slug");
+  for (const key of ["canvas-session", "compose-workspace", "references", "project-state"]) {
+    storage.setItem(`studio-os:${key}:old-${key}`, "{}");
+    assert.equal(uniqueProjectSlug(`Old ${key}`), `old-${key}-2`, `an unlisted draft held only in ${key} keeps its slug`);
+  }
 }
 
 function checkFailedStateWriteKeepsDesignSettings() {

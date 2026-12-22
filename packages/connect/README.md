@@ -34,7 +34,7 @@ npx tsx packages/connect/src/cli.ts capture --viewport 1440x900
 2. Check the offline preview for private data. Press Enter to discard it or type `export` to save `screen.png` and `screen.json` in a new private folder under `~/.studio-os/captures/`. Keep the terminal open.
 3. In Studio, open the intended project. On supported browsers, click **Choose ~/.studio-os/captures**, select that folder and use **Preview latest** for the relevant screen. The latest export can come from any project. Check the image before sharing. You can also select both files from one export manually. Use **Forget folder** to clear the folder selection.
 4. After the code changes, type `recapture` at the main prompt. The CLI checks the original tab’s URL locally, restores the viewport and reloads. Restore the same account, data, filters and modal, then type `ready`. The CLI restores the scroll position and opens a new offline preview.
-5. Type `same` only if the intended state matches, then `export` to save the new pair. Press Enter at either prompt to discard. In Studio, preview the new export for the implementation and confirm the approval it belongs to.
+5. Type `same` only if the intended state matches, then `export` to save the new pair. Press Enter at either prompt to discard. In Studio, open the approved idea, choose **Show the result** and select the new export.
 6. Press Enter at the main prompt to close the temporary browser. Delete local exports when you no longer need them.
 
 To continue later, run `studio-os capture --resume /path/to/screen.json` with the installed CLI. For a rendered design, run `studio-os capture --state-key <UUID> --viewport 1440x900` with the approved key and dimensions. In either case you must manually recreate the original route and confirm the state. The manifest contains no URL or credentials. Visible screen content remains in the PNG. The CLI makes no upload.
@@ -43,9 +43,9 @@ Supported viewports are 320–2560 CSS pixels wide and 240–2000 high at DPR 1.
 
 ### Working with a coding agent
 
-Open **View approval** to share only the approved target with a selected connection. Use a dedicated token if you want to limit access to one tool. Every tool using that credential can read the image. Revoking access blocks new reads and leaves existing copies with the recipient.
+Choose **Share picture** after approving to let one connection read only the approved target. You can change this later under **Details**. Use a dedicated token if you want to limit access to one tool. Every tool using that credential can read the image. Revoking access blocks new reads and leaves existing copies with the recipient.
 
-Ask the agent to read the approval via `get_directions`, fetch its exact target with `get_screen_design` and acknowledge it. After you upload the running result, the agent can refresh `get_directions` and link the pending capture to the code revision without asking you to paste an ID. Unlinked uploads expire after 24 hours. Use **Show pixel differences** to inspect the two images locally.
+Ask the agent to read the approval via `get_directions`, fetch its exact target with `get_screen_design` and acknowledge it. After you upload the running result, the agent can refresh `get_directions` and link the pending capture to the code revision without asking you to paste an ID. Unlinked uploads expire after 24 hours. Studio compares the two images on your device and asks **Does this look right?** Hold the picture to see your pick. **Looks right** saves the running result privately. **Fix it** sends your note and where the pictures differ, and keeps the picture on your device.
 
 ## Configuration files managed
 

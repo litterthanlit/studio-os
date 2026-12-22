@@ -2,7 +2,6 @@
 // Pure reducers for the "Reading your repo" progress view: which step is running, what each found,
 // and which deployed pages were captured. Safe for client components and proofs.
 
-import type { DesignVariableStore } from "@/lib/canvas/design-variables";
 import { isSafeVariableColor } from "@/lib/canvas/design-variables";
 import { withUpdatedTree } from "@/lib/canvas/canvas-item-conversion";
 import { BREAKPOINT_WIDTHS } from "@/lib/canvas/compose";
@@ -15,7 +14,8 @@ import {
 import { CAPTURE_REFERENCE_ID_PREFIX } from "@/lib/canvas/reference-selection";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { capturePageUrl, prioritizeCapturablePaths } from "@/lib/repo/capture-paths";
-import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
+import { COLOR_ROLE_VARS, COLOR_ROLES } from "@/lib/repo/repo-found";
+import { countComponentSources, type RepoAnalysisResult } from "@/lib/repo/repo-types";
 
 export type SetupStepId = "read" | "tokens" | "pages" | "components" | "capture" | "taste";
 export type SetupStepStatus = "todo" | "active" | "done" | "skipped";
@@ -44,7 +44,7 @@ export const SETUP_STEP_IDS: readonly SetupStepId[] = ["read", "tokens", "pages"
 
 const LABELS: Record<SetupStepId, string> = {
   read: "Reading your code",
-  tokens: "Colors, type and spacing",
+  tokens: "Colors and fonts",
   pages: "Finding your pages",
   components: "Indexing components",
   capture: "Capturing pages",
@@ -90,17 +90,32 @@ export function applyWarnings(
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+function foundCount({ stats, fonts }: RepoAnalysisResult): string {
+  if (stats.cssVarCount === 0 && fonts.length === 0) return "None found";
+  return `${plural(stats.cssVarCount, "color", "colors")}, ${plural(fonts.length, "font", "fonts")}`;
+}
+
 /** The analysis answers the first four steps at once; capture starts with the pages it can reach. */
 export function applyAnalysis(state: SetupState, analysis: RepoAnalysisResult): SetupState {
+  const { scannedFileCount, repoFileCount = scannedFileCount } = analysis.stats;
+  const { read, inferred } = countComponentSources(analysis.components);
   return {
     ...state,
     appRoots: null,
     steps: {
       ...state.steps,
-      read: { status: "done", count: plural(analysis.stats.scannedFileCount, "file", "files") },
-      tokens: { status: "done", count: plural(analysis.variableStore.variables.length, "token", "tokens") },
+      read: {
+        status: "done",
+        count: repoFileCount > scannedFileCount
+          ? `${scannedFileCount} of ${repoFileCount} files`
+          : plural(scannedFileCount, "file", "files"),
+      },
+      tokens: { status: "done", count: foundCount(analysis) },
       pages: { status: "done", count: plural(analysis.routes.length, "page", "pages") },
-      components: { status: "done", count: String(analysis.components.length) },
+      components: {
+        status: "done",
+        count: inferred > 0 ? `${read} read, ${inferred} guessed` : String(analysis.components.length),
+      },
       capture: { status: "active" },
     },
     pages: prioritizeCapturablePaths(analysis.routes).map((path) => ({ path, status: "pending" })),
@@ -227,27 +242,20 @@ export function estimateSecondsLeft(state: SetupState, msInActiveStep: number, c
   return null;
 }
 
-/** Light and dark swatches from the variable store: color variables in the first mode and in a dark mode. */
-export function storeSwatches(store: DesignVariableStore, max = 6): { light: string[]; dark: string[] } {
-  const colors = store.variables.filter((variable) => variable.type === "color");
-  const light = store.modes[0]?.id;
-  const dark = store.modes.find((mode) => /dark/i.test(mode.name) || /dark/i.test(mode.id))?.id;
-  const pick = (modeId: string | undefined) => {
-    if (!modeId) return [];
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const variable of colors) {
-      const value = variable.values[modeId];
-      if (typeof value !== "string" || !isSafeVariableColor(value)) continue;
-      const key = value.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push(value);
-      if (out.length >= max) break;
-    }
-    return out;
+/** Light and dark swatches of the colors the repo sets, by role and then the rest. */
+export function foundSwatches(analysis: Pick<RepoAnalysisResult, "found" | "extractedCssVars">, max = 6): { light: string[]; dark: string[] } {
+  const { light, dark } = analysis.extractedCssVars;
+  const pick = (values: Array<string | undefined>) => {
+    const safe = values.filter((value): value is string => typeof value === "string" && isSafeVariableColor(value));
+    return [...new Map(safe.map((value) => [value.toLowerCase(), value])).values()].slice(0, max);
   };
-  return { light: pick(light), dark: dark && dark !== light ? pick(dark) : [] };
+  return {
+    light: pick([...COLOR_ROLES.map((role) => analysis.found.colors[role]?.value), ...Object.values(light)]),
+    dark: pick([
+      ...COLOR_ROLES.map((role) => dark[COLOR_ROLE_VARS[role].find((name) => dark[name]) ?? ""]),
+      ...Object.values(dark),
+    ]),
+  };
 }
 
 export type UploadedCapture = {

@@ -72,6 +72,7 @@ const callLog: ConvexCallRecord[] = [];
 let simulateMissingAssertProjectAccess = false;
 let simulatePreDeploySnapshot = false;
 let simulateMissingApprovals = false;
+let simulateCounterConflicts = 0;
 const runIdAliases = new Map<string, string>();
 
 function resetCallLog() {
@@ -98,6 +99,10 @@ function installCountingConvexBridge(
       const [moduleName, fnName] = fullName.split(":");
 
       if (moduleName === "providerSecurity") {
+        if (simulateCounterConflicts > 0) {
+          simulateCounterConflicts--;
+          throw new Error('{"code":"OptimisticConcurrencyControlFailure","message":"Documents read from or written to the \\"rateLimitBuckets\\" table changed"}');
+        }
         return { allowed: true, retryAfterMs: 0, remaining: 99 };
       }
       if (simulateMissingAssertProjectAccess && fullName === "projects:assertProjectAccess") {
@@ -278,7 +283,7 @@ async function mcpToolCall(
   });
   const res = await mcpPost(req);
   const json = await res.json();
-  return { status: res.status, json };
+  return { status: res.status, json, retryAfter: res.headers.get("Retry-After") };
 }
 
 async function main() {
@@ -419,6 +424,23 @@ async function main() {
       writeRateNamespaces.includes("agent-canvas-write"),
       "stricter route-specific agent-canvas-write (360/hr) rate limit must be preserved",
     );
+
+    // 1a-counter. Parallel calls can collide on the counter. The call goes on once it is counted, and
+    // if it never is, the agent hears when to try again.
+    simulateCounterConflicts = 2;
+    const countedLate = await mcpToolCall(mcpPost, pat, "get_canvas", { projectId: aliceSecondProjectId });
+    assert.equal(countedLate.status, 200);
+    assert.equal(countedLate.json.result?.isError, undefined, JSON.stringify(countedLate.json));
+    simulateCounterConflicts = Infinity;
+    const logError = console.error;
+    console.error = () => {};
+    const uncounted = await mcpToolCall(mcpPost, pat, "get_canvas", { projectId: aliceSecondProjectId }).finally(() => {
+      console.error = logError;
+      simulateCounterConflicts = 0;
+    });
+    assert.equal(uncounted.status, 503);
+    assert.ok(Number(uncounted.retryAfter) > 0);
+    assert.match(uncounted.json.error, /try again/i);
 
     // 1b. MCP get_run (/api/agent/runs/[id], 1200/hr) resolves PAT ONCE AND skips duplicate 1200/hr rate limit
     db.as(alice.userId);
@@ -1724,6 +1746,7 @@ async function main() {
     const savedMulti = await db.run(projects.saveCanvas, {
       projectId: alice.projectId,
       ...wireCanvas(multiSectionCanvas),
+      expectedRevision: db.rows("canvasDocuments").find((doc) => doc.projectId === alice.projectId)!.revision,
     });
 
     // 8a. Batch & shallow get_node reads multiple nodes in 1 canvas load and prunes subtrees

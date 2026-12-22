@@ -912,6 +912,148 @@ async function antigravityCimdCases(db: FakeConvex, oauth: any) {
   console.log("[proof:oauth] antigravity CIMD: resolves without DCR, authorizes, exchanges, lists tools, rotates, revokes");
 }
 
+/** Callbacks each host sends, as it registers them. Sources are in the pull request. */
+const HOST_REGISTRATIONS: Array<[string, string[]]> = [
+  ["ChatGPT", ["https://chatgpt.com/connector/oauth/abc123XYZ_-9"]],
+  ["ChatGPT", ["https://chatgpt.com/connector_platform_oauth_redirect"]],
+  ["Codex", ["http://127.0.0.1:52144/callback/XuuuHAzzHOni"]],
+  ["Claude", ["https://claude.ai/api/mcp/auth_callback"]],
+  ["Claude", ["https://claude.com/api/mcp/auth_callback"]],
+  ["Claude Code (studio-os)", ["http://localhost:3118/callback"]],
+  [
+    "Cursor",
+    [
+      "cursor://anysphere.cursor-mcp/oauth/callback",
+      "https://www.cursor.com/agents/mcp/oauth/callback",
+      "http://localhost:8787/callback",
+    ],
+  ],
+  [
+    "Visual Studio Code",
+    [
+      "https://insiders.vscode.dev/redirect",
+      "https://vscode.dev/redirect",
+      "http://127.0.0.1/",
+      "http://127.0.0.1:33418/",
+    ],
+  ],
+  ["Gemini CLI MCP Client", ["http://localhost:7777/oauth/callback"]],
+];
+
+const LOOKALIKE_REGISTRATIONS: Array<[string, string]> = [
+  // Another host's callback under this name.
+  ["ChatGPT", "https://claude.ai/api/mcp/auth_callback"],
+  ["ChatGPT", "cursor://anysphere.cursor-mcp/oauth/callback"],
+  ["Claude", "https://chatgpt.com/connector/oauth/abc123"],
+  ["Claude", "cursor://anysphere.cursor-mcp/oauth/callback"],
+  ["Cursor", "https://claude.com/api/mcp/auth_callback"],
+  ["Codex", "https://chatgpt.com/connector/oauth/abc123"],
+  ["Antigravity", "cursor://anysphere.cursor-mcp/oauth/callback"],
+  // Host.
+  ["ChatGPT", "https://chatgpt.com.evil.test/connector/oauth/abc123"],
+  ["ChatGPT", "https://evilchatgpt.com/connector/oauth/abc123"],
+  ["ChatGPT", "https://sub.chatgpt.com/connector/oauth/abc123"],
+  ["ChatGPT", "https://chatgpt.com./connector/oauth/abc123"],
+  ["ChatGPT", "https://CHATGPT.com/connector/oauth/abc123"],
+  ["ChatGPT", "https://chatgpt.com:443/connector/oauth/abc123"],
+  ["ChatGPT", "https://chatgpt.com:8443/connector/oauth/abc123"],
+  ["ChatGPT", "https://chatgpt.com@evil.test/connector/oauth/abc123"],
+  ["ChatGPT", "https://user@chatgpt.com/connector/oauth/abc123"],
+  ["ChatGPT", "https://chatg\u0440t.com/connector/oauth/abc123"],
+  ["ChatGPT", "http://chatgpt.com/connector/oauth/abc123"],
+  ["Claude", "https://claude.com.evil.test/api/mcp/auth_callback"],
+  ["Claude", "https://claude.ai./api/mcp/auth_callback"],
+  // Path.
+  ["Claude", "https://claude.ai/cb"],
+  ["Claude", "https://anthropic.com/cb"],
+  ["Claude", "https://claude.com/api/mcp/auth_callback/"],
+  ["Claude", "https://claude.com/API/mcp/auth_callback"],
+  ["Claude", "https://claude.com/api/mcp/auth_callback?next=https://evil.test"],
+  ["Claude", "https://claude.com/api/mcp/auth_callback#frag"],
+  ["ChatGPT", "https://chatgpt.com/connector/oauth/"],
+  ["ChatGPT", "https://chatgpt.com/connector/oauth/abc/def"],
+  ["ChatGPT", "https://chatgpt.com/connector/oauth/abc%2Fdef"],
+  ["ChatGPT", "https://chatgpt.com/connector/oauth%2Fabc123"],
+  ["ChatGPT", "https://chatgpt.com/connector/oauth/.."],
+  ["ChatGPT", "https://chatgpt.com/connector/oauth/%2e%2e"],
+  ["ChatGPT", "https://chatgpt.com/x/../connector/oauth/abc123"],
+  ["ChatGPT", "https://chatgpt.com/connector/oauth/abc123%0A"],
+  ["ChatGPT", `https://chatgpt.com/connector/oauth/${"a".repeat(129)}`],
+  ["Cursor", "https://cursor.com/agents/mcp/oauth/callback"],
+  ["Cursor", "https://www.cursor.com/agents/mcp/oauth/callback/x"],
+  // Custom schemes: one whole address, nothing near it.
+  ["Cursor", "cursor://anysphere.cursor-mcp/oauth/callback/"],
+  ["Cursor", "cursor://anysphere.cursor-mcp/oauth/callback?x=1"],
+  ["Cursor", "cursor://anysphere.cursor-mcp/oauth/other"],
+  ["Cursor", "cursor://evil.cursor-mcp/oauth/callback"],
+  ["Cursor", "cursor://user@anysphere.cursor-mcp/oauth/callback"],
+  ["Cursor", "CURSOR://anysphere.cursor-mcp/oauth/callback"],
+  ["Some app", "vscode://anysphere.cursor-mcp/oauth/callback"],
+];
+
+async function hostCases(db: FakeConvex, oauth: any) {
+  const register = (await import("../app/api/oauth/register/route")).POST;
+  const token = (await import("../app/api/oauth/token/route")).POST;
+  for (const name of ["CHATGPT", "CODEX", "CURSOR", "GEMINI_CLI"]) delete process.env[`STUDIO_OS_OAUTH_${name}_REDIRECT_URIS`];
+
+  const owner = seedOwner(db, "hosts");
+  const verifier = "host-verifier-0123456789-abcdefghijklmnopqrstuvwxyz";
+  const challenge = await s256Challenge(verifier);
+
+  for (const [name, uris] of HOST_REGISTRATIONS) {
+    const res = await register(jsonRequest("/api/oauth/register", { client_name: name, redirect_uris: uris }));
+    assert.equal(res.status, 201, `${name} registers ${uris.join(" ")}`);
+    const { client_id: clientId, redirect_uris: stored } = await res.json();
+    assert.deepEqual(stored, uris);
+    for (const uri of uris) {
+      const check = checkAuthorizeRequest(
+        new URLSearchParams({
+          client_id: clientId,
+          redirect_uri: uri,
+          response_type: "code",
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+          state: "s1",
+        }),
+        { redirectUris: stored },
+        ORIGIN,
+      );
+      assert.equal(check.kind, "ok", `${name} authorizes ${uri}`);
+      const approve = async () => {
+        db.as(owner.userId);
+        const { code } = await db.run<{ code: string }>(oauth.approve, {
+          clientId,
+          redirectUri: uri,
+          codeChallenge: challenge,
+          projectId: owner.projectId,
+        });
+        db.as(null);
+        assert.ok(buildAuthorizeRedirect(uri, { code }).startsWith(`${uri}?code=`), `${name} returns to ${uri}`);
+        return code;
+      };
+      const exchange = (code: string, redirectUri: string) =>
+        token(
+          formRequest("/api/oauth/token", {
+            grant_type: "authorization_code",
+            code,
+            client_id: clientId,
+            redirect_uri: redirectUri,
+            code_verifier: verifier,
+          }),
+        );
+      assert.equal((await exchange(await approve(), `${uri}x`)).status, 400, `${name}: another address at token`);
+      assert.equal((await exchange(await approve(), uri)).status, 200, `${name} exchanges ${uri}`);
+    }
+  }
+
+  for (const [name, uri] of LOOKALIKE_REGISTRATIONS) {
+    const res = await register(jsonRequest("/api/oauth/register", { client_name: name, redirect_uris: [uri] }));
+    assert.equal(res.status, 400, `${name} is refused ${JSON.stringify(uri)}`);
+  }
+
+  console.log("[proof:oauth] host callbacks: register, authorize and token with no environment variables; lookalikes refused");
+}
+
 async function main() {
   await pkceCases();
   redirectUriCases();
@@ -929,6 +1071,7 @@ async function main() {
   await endpointCases(db, modules.oauth);
   await endToEndCases(db, modules.oauth);
   await antigravityCimdCases(db, modules.oauth);
+  await hostCases(db, modules.oauth);
   console.log("[proof:oauth] ok");
 }
 

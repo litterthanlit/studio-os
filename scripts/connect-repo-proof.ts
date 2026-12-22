@@ -31,22 +31,35 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { NextRequest } from "next/server";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RepoComponents } from "../app/canvas-v1/components/RepoComponents";
+import { TasteCard } from "../app/canvas-v1/components/TasteCard";
 import { POST as agentDesignBriefPOST } from "../app/api/agent/design-brief/route";
 import { POST as agentRepoFilePOST } from "../app/api/agent/repo-file/route";
 import { POST as agentRepoIndexPOST } from "../app/api/agent/repo-index/route";
 import { GET as githubCallbackGET } from "../app/api/auth/github/callback/route";
 import { GITHUB_OAUTH_STATE_COOKIE } from "../app/api/auth/github/install/route";
 import { GET as githubReposGET } from "../app/api/integrations/github/repos/route";
+import { AnalysisPreview } from "../components/new-project/AnalysisPreview";
 import { FakeConvex, installConvexAuthStub, seedOwner } from "./lib/fake-convex";
 import { buildAgentDesignBrief } from "../lib/agent/agent-design-brief";
 import { buildAgentRepoIndexPayload } from "../lib/agent/agent-repo-context";
+import { isDefaultDesignTokens } from "../lib/agent/default-design-tokens";
+import { loadEffectiveAgentDesignState } from "../lib/agent/effective-design-state";
 import { resolveRepoMatchedProjectId } from "../lib/agent/convex-agent-client";
 import { MCP_TOOL_COUNTS, registerStudioOsMcpTools } from "../lib/agent/mcp-tool-registry";
+import { buildDesignContract } from "../lib/canvas/agent-design-contract";
 import { decodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
+import { buildDesignTreePrompt } from "../lib/canvas/design-tree-prompt";
+import { buildSpatialEyesContext } from "../lib/render/canvas-snapshot";
+import { inspectorTaste } from "../lib/taste/inspector-taste";
+import { createEmptyCanvas } from "../lib/canvas/unified-canvas-state";
 import { isSafeCssVarName, isSafeVariableColor } from "../lib/canvas/design-variables";
+import { isRepoSeedLayer } from "../lib/design-memory/types";
 import { analyzeGithubRepo } from "../lib/repo/analyze-github";
 import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
-import { createProjectFromAnalysis } from "../lib/repo/create-project-from-analysis";
+import { createProjectFromAnalysis, saveRepoBootstrap } from "../lib/repo/create-project-from-analysis";
 import {
   assertReadOnlyGithubPermissions,
   buildGithubAppManifest,
@@ -76,6 +89,7 @@ import {
   filterAllowlistedPaths,
   isBlockedSecretPath,
   sanitizeRelativeRepoPath,
+  isAllowlistedRepoPath,
 } from "../lib/repo/repo-file-filter";
 import {
   hasRootWebAppMarker,
@@ -86,7 +100,7 @@ import {
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
 import { analyzeTarget, setupErrorFrom } from "../lib/repo/setup-requests";
-import { applyWarnings, initialSetupState } from "../lib/repo/setup-steps";
+import { applyAnalysis, applyWarnings, initialSetupState } from "../lib/repo/setup-steps";
 import { normalizeRepoKey, normalizeRootPath } from "../lib/repo/repo-types";
 import {
   normalizeGitRepoKey,
@@ -340,6 +354,487 @@ async function main() {
     const buttonComp = analysis.components.find((c) => c.name === "Button");
     assert.ok(buttonComp, "Button component extracted");
     assert.equal(buttonComp.importPath, "@/components/ui/button");
+  });
+
+  const analyzeCss = (css: string, extra: Array<{ path: string; content: string }> = []) =>
+    analyzeRepoFiles({
+      source: "folder-upload",
+      fullName: "acme/theme",
+      files: [
+        { path: "package.json", content: JSON.stringify({ name: "theme", dependencies: { react: "19.0.0" } }) },
+        { path: "src/index.css", content: css },
+        ...extra,
+      ],
+    });
+  const darkValue = (analysis: ReturnType<typeof analyzeRepoFiles>, id: string) =>
+    analysis.variableStore.variables.find((variable) => variable.id === id)?.values.dark;
+
+  await check("3b. The accent is the app's brand color in every common theme shape", () => {
+    const shadcnDefault = analyzeCss(`
+      @import "tailwindcss";
+      @custom-variant dark (&:is(.dark *));
+      @theme inline {
+        --color-background: var(--background);
+        --color-primary: var(--primary);
+        --color-accent: var(--accent);
+        --color-ring: var(--ring);
+        --radius-sm: calc(var(--radius) - 4px);
+        --radius-md: calc(var(--radius) - 2px);
+        --radius-lg: var(--radius);
+      }
+      :root {
+        --radius: 0.625rem;
+        --background: oklch(1 0 0);
+        --foreground: oklch(0.145 0 0);
+        --primary: oklch(0.205 0 0);
+        --accent: oklch(0.97 0 0);
+        --ring: oklch(0.708 0 0);
+      }
+      .dark {
+        --background: oklch(0.145 0 0);
+        --foreground: oklch(0.985 0 0);
+        --primary: oklch(0.922 0 0);
+        --accent: oklch(0.269 0 0);
+        --ring: oklch(0.556 0 0);
+      }
+    `);
+    assert.equal(shadcnDefault.designTokens.colors.primary, "#171717");
+    assert.equal(shadcnDefault.designTokens.colors.accent, "#171717", "shadcn's hover grey is not the brand");
+    assert.equal(darkValue(shadcnDefault, "color-accent"), "#E5E5E5", "nor is its dark hover grey");
+    assert.equal(shadcnDefault.designTokens.radii.md, "10px", "an unreadable calc() does not hide the readable --radius");
+
+    const shadcnColored = analyzeCss(`
+      :root { --background: 0 0% 100%; --primary: 221.2 83.2% 53.3%; --accent: 210 40% 96.1%; --ring: 215 20% 65%; }
+      .dark { --background: 222.2 84% 4.9%; --primary: 217.2 91.2% 59.8%; --accent: 217.2 32.6% 17.5%; }
+    `);
+    assert.equal(shadcnColored.designTokens.colors.accent, shadcnColored.designTokens.colors.primary);
+    assert.equal(shadcnColored.designTokens.colors.accent, "#2563EB");
+    assert.equal(darkValue(shadcnColored, "color-accent"), "#3B82F6");
+
+    const plainTheme = analyzeCss(`
+      @import "tailwindcss";
+      @theme { --color-background: #fdfcfb; --color-brand: #7c3aed; --color-ink: #1c1917; }
+    `);
+    assert.equal(plainTheme.designTokens.colors.accent, "#7C3AED");
+
+    const realAccent = analyzeCss(`
+      :root { --background: #ffffff; --primary: #111111; --accent: #e4572e; --ring: #2563eb; }
+    `);
+    assert.equal(realAccent.designTokens.colors.accent, "#E4572E", "a real accent beats a black primary and a blue ring");
+
+    const quietAccent = analyzeCss(":root { --background: #ffffff; --primary: #111111; --accent: #87a08b; }");
+    assert.equal(quietAccent.designTokens.colors.accent, "#87A08B", "a muted accent is still the repo's accent");
+  });
+
+  await check("3c. A value for print, contrast, motion or one width never replaces the normal one", () => {
+    const base = "--background: #ffffff; --primary: #2563eb; --radius: 8px;";
+    for (const condition of [
+      "print",
+      "(prefers-contrast: more)",
+      "(forced-colors: active)",
+      "(prefers-reduced-motion: reduce)",
+      "(min-width: 768px)",
+      "screen and (max-width: 40rem)",
+      "(prefers-color-scheme: dark) and (prefers-contrast: more)",
+    ]) {
+      const analysis = analyzeCss(`
+        :root { ${base} }
+        @media ${condition} { :root { --background: #000001; --primary: #000002; --radius: 0; --only-here: #000003; } }
+      `);
+      const { light, dark } = analysis.extractedCssVars;
+      assert.deepEqual([light["--background"], light["--primary"]], ["#ffffff", "#2563eb"], condition);
+      assert.equal(light["--only-here"], undefined, condition);
+      assert.deepEqual(dark, {}, condition);
+      assert.equal(analysis.designTokens.radii.md, "8px", condition);
+      assert.equal(analysis.stats.hasDarkMode, false, condition);
+    }
+    const container = analyzeCss(`:root { ${base} } @container (min-width: 40rem) { :root { --primary: #000002; } }`);
+    assert.equal(container.extractedCssVars.light["--primary"], "#2563eb");
+
+    for (const wrap of [
+      (css: string) => `@media screen { ${css} }`,
+      (css: string) => `@media not print { ${css} }`,
+      (css: string) => `@media print, screen { ${css} }`,
+      (css: string) => `@layer base { ${css} }`,
+      (css: string) => `@supports (color: oklch(0 0 0)) { ${css} }`,
+      (css: string) => `@layer theme { @supports (display: grid) { ${css} } }`,
+      (css: string) => css.replace(":root", "@theme").replace("--background", "--color-background"),
+    ]) {
+      const light = analyzeCss(wrap(":root { --background: #fefce8; }")).extractedCssVars.light;
+      assert.equal(light["--background"] ?? light["--color-background"], "#fefce8", wrap("…"));
+    }
+
+    for (const dark of [
+      "@media (prefers-color-scheme: dark) { :root { --background: #09090b; } }",
+      "@media screen and (prefers-color-scheme: dark) { :root { --background: #09090b; } }",
+      "@layer base { @media (prefers-color-scheme: dark) { :root { --background: #09090b; } } }",
+      ":root { @media (prefers-color-scheme: dark) { --background: #09090b; } }",
+      ".dark { --background: #09090b; }",
+      "[data-theme='dark'] { --background: #09090b; }",
+    ]) {
+      const analysis = analyzeCss(`:root { ${base} } ${dark}`);
+      assert.equal(analysis.extractedCssVars.light["--background"], "#ffffff", dark);
+      assert.equal(analysis.extractedCssVars.dark["--background"], "#09090b", dark);
+      assert.equal(analysis.stats.hasDarkMode, true, dark);
+    }
+    const lightLast = analyzeCss(`
+      :root { --background: #09090b; }
+      @media (prefers-color-scheme: light) { :root { --background: #ffffff; } }
+    `);
+    assert.equal(lightLast.extractedCssVars.light["--background"], "#ffffff");
+  });
+
+  await check("3d. A component name guessed from a file name is called a guess everywhere", () => {
+    const readme = Array.from({ length: 5 }, (_, i) => `docs/page-${i}.md`);
+    const analysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/library",
+      ref: "abc1234",
+      files: [
+        { path: "package.json", content: JSON.stringify({ name: "library", dependencies: { react: "19.0.0" } }) },
+        { path: "src/components/card.tsx", content: "export function PricingCard() { return <div />; }" },
+      ],
+      allPaths: ["package.json", "src/components/card.tsx", "src/components/data-grid.tsx", "src/components/nav.tsx", ...readme],
+    });
+    assert.deepEqual(
+      analysis.components.map(({ name, source }) => [name, source]),
+      [["PricingCard", "read"], ["DataGrid", "inferred"], ["Nav", "inferred"]],
+    );
+
+    const steps = applyAnalysis(initialSetupState(), analysis).steps;
+    assert.equal(steps.read.count, "2 of 9 files");
+    assert.equal(steps.components.count, "1 read, 2 guessed");
+
+    const summary = { stats: analysis.stats };
+    const markup = renderToStaticMarkup(createElement(RepoComponents, { components: analysis.components, summary }));
+    const text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.match(text, /1 read from source, 2 guessed from file names/);
+    assert.match(text, /2 of 9 files read/);
+    assert.equal(text.match(/· guessed/g)?.length, 2);
+    assert.doesNotMatch(text, /PricingCard · guessed/);
+
+    const snapshot = { ref: "abc1234", linkedRepo: analysis.linkedRepo, components: analysis.components, routes: [], fonts: [], summary };
+    const index = buildAgentRepoIndexPayload({ projectId: "p", snapshot });
+    const brief = buildAgentDesignBrief({ designTokens: analysis.designTokens, repoSnapshot: snapshot }).repoContext!;
+    for (const payload of [index, brief]) {
+      assert.deepEqual(payload.components.map(({ source }) => source), ["read", "inferred", "inferred"]);
+      assert.equal(
+        payload.componentNote,
+        '2 of 9 files read. Component names read from source: 1. Guessed from file names: 2 (source: "inferred"). Open the file with get_repo_file before using a guessed name.',
+      );
+    }
+
+    // Rows stored before the marks existed: neither read nor guessed is claimed.
+    const oldComponents = analysis.components.map(({ name, importPath, filePath }) => ({ name, importPath, filePath }));
+    const oldSummary = { stats: { ...analysis.stats, repoFileCount: undefined } };
+    const oldText = renderToStaticMarkup(createElement(RepoComponents, { components: oldComponents, summary: oldSummary }));
+    assert.match(oldText, /3 found\. Re-sync to see which were read from source\./);
+    assert.doesNotMatch(oldText, /guessed|files read/);
+    const oldIndex = buildAgentRepoIndexPayload({ projectId: "p", snapshot: { ...snapshot, components: oldComponents, summary: oldSummary } });
+    assert.match(oldIndex.componentNote!, /^This sync did not record which files were read/);
+    assert.ok(oldIndex.components.every((component) => !("source" in component)));
+  });
+
+  const SHADCN_CSS = `@import "tailwindcss";
+    :root { --radius: 0.625rem; --background: oklch(1 0 0); --foreground: oklch(0.145 0 0); --card: oklch(1 0 0);
+      --primary: oklch(0.205 0 0); --secondary: oklch(0.97 0 0); --muted-foreground: oklch(0.556 0 0);
+      --accent: oklch(0.97 0 0); --border: oklch(0.922 0 0); }
+    .dark { --background: oklch(0.145 0 0); --foreground: oklch(0.985 0 0); --border: oklch(1 0 0 / 10%); }
+    @theme inline { --radius-md: calc(var(--radius) - 2px); --color-background: var(--background); --color-accent: var(--accent); }`;
+  type StoredAnalysis = ReturnType<typeof analyzeRepoFiles>;
+  const STUDIO_FILLERS = {
+    primary: "#111111", secondary: "#2A2A2A", accent: "#4B57DB", background: "#FAFAF8",
+    surface: "#FFFFFF", text: "#111111", textMuted: "#6B6B6B", border: "#E5E5E0",
+  };
+  /** The same repo as analyzer 1.0.0 saved it: every gap filled with Studio's values, no record of which. */
+  const asSavedBefore = (analysis: StoredAnalysis): StoredAnalysis => {
+    const taste: Record<string, unknown> = { ...analysis.tasteProfile };
+    delete taste.repoFound;
+    const colors = {
+      ...STUDIO_FILLERS,
+      ...Object.fromEntries(Object.entries(analysis.found.colors).map(([role, color]) => [role, color!.value])),
+    };
+    const { background, surface, text, accent, secondary } = colors;
+    return {
+      ...analysis,
+      found: undefined as never,
+      designTokens: {
+        ...analysis.designTokens,
+        colors,
+        typography: {
+          ...analysis.designTokens.typography,
+          fontFamily: analysis.fonts.length > 0 ? analysis.designTokens.typography.fontFamily : "Geist Sans",
+        },
+        spacing: { unit: 8, scale: { "0": "0", "1": "8px", "2": "16px", "3": "24px", "4": "32px", "6": "48px", "8": "64px" } },
+        radii: { sm: "4px", md: "6px", lg: "9px", xl: "12px", full: "9999px" },
+        shadows: { sm: "0 1px 2px rgba(0,0,0,0.06)", md: "0 4px 6px -1px rgba(0,0,0,0.1)", lg: "0 10px 15px -3px rgba(0,0,0,0.1)" },
+        animation: {
+          spring: {
+            smooth: { stiffness: 220, damping: 26 },
+            snappy: { stiffness: 320, damping: 22 },
+            gentle: { stiffness: 160, damping: 28 },
+            bouncy: { stiffness: 400, damping: 16 },
+          },
+        },
+      },
+      tasteProfile: {
+        ...taste,
+        summary: analysis.suggestedBrief,
+        confidence: 0.85,
+        adjectives: ["light-editorial", "structured", "custom-css"],
+        archetypeMatch: "Design-Engineered Web App",
+        archetypeConfidence: 0.85,
+        colorBehavior: {
+          ...(taste.colorBehavior as object),
+          suggestedColors: { background, surface, text, accent, secondary },
+        },
+      },
+    };
+  };
+  /** One project on a fake Convex. `sync` imports, `brief` is what get_design_brief builds from the stored rows. */
+  const repoProject = async (name: string) => {
+    installConvexAuthStub();
+    const [githubRepos, memory, designState] = await Promise.all([
+      import("../convex/githubRepos"), import("../convex/designMemory"), import("../convex/designState"),
+    ]);
+    const db = new FakeConvex();
+    const owner = seedOwner(db, name);
+    db.as(owner.userId);
+    const projectId = owner.projectId as string;
+    const effective = () => loadEffectiveAgentDesignState({
+      projectId, auth: {} as never, loadSnapshot: () => db.run(memory.getSnapshot, { projectId }),
+    });
+    return {
+      sync: (analysis: StoredAnalysis) => saveRepoBootstrap(
+        { mutation: (_ref: unknown, args: Record<string, unknown>) => db.run(githubRepos.saveProjectRepoBootstrap, args) } as never,
+        projectId as never,
+        analysis,
+      ),
+      layer: async () => (await db.run(memory.getSnapshot, { projectId })).tasteLayers.find((row: { kind: string }) => row.kind === "derived"),
+      setTaste: (tasteProfile: unknown) => db.run(designState.save, { projectId, tasteProfile }),
+      taste: async () => (await db.run(designState.get, { projectId }))?.tasteProfile,
+      setLayer: (layer: Record<string, unknown>) => db.run(memory.saveTasteLayer, { projectId, kind: "derived", ...layer }),
+      effective,
+      brief: async () => {
+        const state = await effective();
+        return buildAgentDesignBrief({
+          tasteProfile: state.effectiveTaste, layeredTaste: state.layeredTaste,
+          designTokens: state.effectiveTokens, tokensAlreadyLayered: true,
+          repoSnapshot: await db.run(githubRepos.getProjectRepoSnapshot, { projectId }),
+        });
+      },
+    };
+  };
+  const STUDIO_COLORS = /#4B57DB|#FAFAF8|#E5E5E0|Geist Sans/i;
+
+  await check("3e. A repo with no colors is told so, and Studio's own never stand in for them", async () => {
+    const analysis = analyzeCss("body { margin: 0; }");
+    assert.deepEqual(analysis.found, { colors: {}, fonts: [], radius: null });
+    assert.ok(isDefaultDesignTokens(analysis.designTokens), "values to draw with are the neutral defaults");
+    assert.doesNotMatch(JSON.stringify(analysis), STUDIO_COLORS);
+    const markup = renderToStaticMarkup(createElement(AnalysisPreview, { analysis }));
+    assert.match(markup, /No color variables found\./);
+    assert.match(markup, /No fonts found\./);
+    assert.doesNotMatch(markup, /background-color/);
+    assert.equal(applyAnalysis(initialSetupState(), analysis).steps.tokens.count, "None found");
+
+    const project = await repoProject("empty-repo");
+    await project.sync(analysis);
+    const layer = await project.layer();
+    assert.deepEqual(layer.provenance, [{ source: "fallback", confidence: 0 }], "nothing was measured");
+    assert.ok(isRepoSeedLayer(layer), "a later sync may still replace it");
+
+    const brief = await project.brief();
+    assert.equal(
+      brief.tasteSummary.summary,
+      "No taste profile yet. No color variables found in the files Studio read. No fonts found. No corner radius variable found. The token values are neutral placeholders, so choose colors and type that fit the brief.",
+    );
+    assert.match(brief.repoContext!.designNote!, /^No color variables found in the files Studio read\. No fonts found\. No corner radius variable found\. These token values are neutral placeholders, so choose your own: /);
+    assert.deepEqual([...brief.directives.hard, ...brief.directives.soft], [], "nothing tells the agent what to follow");
+    assert.deepEqual([brief.targets.palette, brief.targets.headingFont, brief.targets.bodyFont], [[], null, null]);
+    assert.doesNotMatch(JSON.stringify(brief), STUDIO_COLORS);
+
+    const { layeredTaste, effectiveTokens, effectiveTaste } = await project.effective();
+    assert.equal(effectiveTaste, null);
+    assert.match(buildDesignTreePrompt(effectiveTokens, "A bakery site", "Bakery", { layeredTaste }), /## Palette and Type \(your choice\)/);
+
+    const seen = buildSpatialEyesContext({
+      items: [], bounds: { x: 0, y: 0, width: 10, height: 10 }, effectiveDesignState: await project.effective(),
+    }).tasteSummary!;
+    assert.deepEqual([seen.palette, seen.density, seen.colorMode], [[], null, null]);
+    const box = { width: 200, height: 100, background: "#ffffff", borderRadius: 40 };
+    assert.deepEqual(inspectorTaste(box, "frame", await project.taste()).hints, [], "unknown corners correct nobody");
+
+    const card = renderToStaticMarkup(createElement(TasteCard, {
+      tasteProfile: await project.taste(), fidelityMode: "balanced", onFidelityChange() {}, onRefresh() {},
+      isRefreshing: false, refreshError: false, hasReferences: false,
+    }));
+    assert.match(card, /No color variables or fonts found in the files Studio read\./);
+    assert.doesNotMatch(card, /85%|Design-Engineered|Density|Hero:|CTA/);
+
+    await project.sync(analyzeCss(":root { --background: #101010; --primary: #ff5500; }"));
+    assert.equal((await project.taste()).repoFound.colors.accent.value, "#FF5500", "colors added later arrive on the next sync");
+  });
+
+  await check("3f. Only what the repo sets is claimed, with its source", async () => {
+    // Set to exactly what Studio used to fill in: still the repo's own values.
+    const same = analyzeCss(":root { --background: #fafaf8; --surface: #ffffff; --foreground: #111111; --accent: #4b57db; }");
+    assert.deepEqual(same.found.colors.background, { value: "#FAFAF8", from: "--background in src/index.css" });
+    assert.deepEqual(same.found.colors.accent, { value: "#4B57DB", from: "--accent in src/index.css" });
+    const sameColors = await repoProject("same-colors");
+    await sameColors.sync(same);
+    const sameBrief = await sameColors.brief();
+    assert.deepEqual(sameBrief.targets.palette, ["#fafaf8", "#ffffff", "#111111", "#4b57db"]);
+    assert.match(sameBrief.repoContext!.designNote!, /accent #4B57DB \(--accent in src\/index\.css\)/);
+
+    const some = await repoProject("some-colors");
+    await some.sync(analyzeCss(":root { --brand: #e11d48; }"));
+    const partial = await some.brief();
+    assert.deepEqual(partial.directives.hard, [], "a start is not a rule");
+    assert.deepEqual(partial.directives.soft.map((d) => d.rule), [
+      "Keep the colors found in this repo: accent #E11D48, primary #E11D48. Not found: background, surface, text, muted text, secondary, border. Choose those to fit. Their token values are placeholders.",
+    ]);
+    assert.deepEqual(partial.targets.palette, [], "colors the agent has to choose cannot fail a palette check");
+    assert.equal(partial.tasteSummary.colorMode, null);
+    assert.match(partial.repoContext!.designNote!, /choose your own: secondary, background, surface, text, textMuted, border, fontFamily, radii\./);
+
+    const shop = await repoProject("shadcn");
+    const shadcn = analyzeCss(SHADCN_CSS, [{
+      path: "app/layout.tsx",
+      content: `import { Geist, Geist_Mono } from "next/font/google"; const a = Geist({ subsets: ["latin"] }); const b = Geist_Mono({ subsets: ["latin"] }); export default function L() { return null; }`,
+    }]);
+    assert.equal(darkValue(shadcn, "color-border"), "#232323", "a 10% white line is drawn as it looks, not as white");
+    await shop.sync(shadcn);
+    const brief = await shop.brief();
+    assert.deepEqual(brief.directives.hard.map((d) => d.rule), [
+      "Primary palette MUST use only: #FFFFFF, #FFFFFF, #0A0A0A, #171717, #F5F5F5",
+      "Heading font MUST be: Geist",
+      "Corner radius found in this repo: 10px",
+    ], "a code font is not the body font");
+    assert.deepEqual(brief.directives.soft.map((d) => d.dimension), ["colorMode"], "no invented layout, imagery or CTA rules");
+    assert.deepEqual([brief.tasteSummary.archetype, brief.tasteSummary.density, brief.tasteSummary.adjectives], [null, null, []]);
+    assert.doesNotMatch(brief.repoContext!.designNote!, /placeholder/, "nothing is missing");
+    assert.match(brief.repoContext!.designNote!, /Studio did not read type scale, spacing, shadows or motion from the repo/);
+
+    const contract = JSON.stringify(buildDesignContract({
+      projectId: "p", projectName: "Shop", state: createEmptyCanvas(),
+      tasteProfile: await shop.taste(), designTokens: (await shop.effective()).effectiveTokens,
+    }));
+    assert.match(contract, /Colors found in this repo: background #FFFFFF/);
+    assert.doesNotMatch(contract, /grid behavior|CTA tone: technical|archetype logic/);
+  });
+
+  await check("3g. A project synced before findings were recorded keeps its real colors and drops Studio's", async () => {
+    const empty = await repoProject("old-empty");
+    const oldEmpty = asSavedBefore(analyzeCss("body { margin: 0; }"));
+    assert.match(JSON.stringify(oldEmpty.designTokens), STUDIO_COLORS, "the fixture holds Studio's fillers");
+    const provenance = [{ source: "measured", confidence: 0.85 }];
+    // With the origin marker, and as rows were before it existed.
+    for (const origin of ["repo-seed", undefined]) {
+      await empty.sync(oldEmpty);
+      await empty.setLayer({ data: { ...oldEmpty.tasteProfile, origin }, provenance });
+      const brief = await empty.brief();
+      assert.doesNotMatch(JSON.stringify(brief), STUDIO_COLORS);
+      assert.match(brief.tasteSummary.summary, /No color variables found in the files Studio read\./);
+      assert.match(brief.repoContext!.designNote!, /Re-sync the project to be sure\./);
+    }
+    // An open tab from before the update still sends the old shape.
+    await empty.sync(oldEmpty);
+    assert.deepEqual((await empty.layer()).provenance, [{ source: "fallback", confidence: 0 }]);
+
+    const branded = await repoProject("old-branded");
+    await branded.sync(asSavedBefore(analyzeCss(":root { --background: #fafaf8; --primary: #e11d48; }")));
+    const brief = await branded.brief();
+    assert.match(brief.repoContext!.designNote!, /background #FAFAF8 \(--background\)/, "a variable proves the color is the repo's");
+    assert.match(brief.repoContext!.designNote!, /accent #E11D48 \(--primary\)/);
+    assert.equal(brief.tokens.colors.background, "#FAFAF8");
+    assert.equal(brief.tokens.colors.border, "#E5E5E5", "Studio's border gives way to a neutral");
+    assert.match(brief.repoContext!.designNote!, /choose your own: [^.]*border/);
+
+    // A designer's profile that happens to hold the same colors is theirs: no re-sync may touch it.
+    const designer = await repoProject("old-designer");
+    await designer.sync(oldEmpty);
+    await designer.setLayer({ data: { ...oldEmpty.tasteProfile, origin: undefined, summary: "Mine" }, provenance: [] });
+    await designer.sync(analyzeCss(":root { --primary: #e11d48; }"));
+    const kept = await designer.taste();
+    assert.equal(kept.summary, "Mine");
+    assert.equal(kept.colorBehavior.suggestedColors.accent, "#4B57DB");
+
+    // Corrections made on top of a seed survive, and they count as taste.
+    await empty.setTaste({ ...(await empty.taste()), userOverrides: { palette: ["#4B57DB", "#FFFFFF"] } });
+    await empty.sync(analyzeCss("body { margin: 0; }"));
+    const corrected = await empty.brief();
+    assert.deepEqual(corrected.targets.palette, ["#4b57db", "#ffffff"]);
+    assert.doesNotMatch(JSON.stringify(corrected.directives), /Choose a palette/, "the designer already chose one");
+  });
+
+  await check("3h. Colors under the repo's own names are kept and passed on, never called missing", async () => {
+    const TRAIL = ":root { --color-page: #f4f1ea; --color-ink: #22301f; --color-moss: #4f6f3a; }";
+    const trail = analyzeCss(TRAIL);
+    assert.deepEqual(trail.found.colors, {}, "no name says what its color is for");
+    assert.deepEqual(trail.found.named, [
+      { name: "--color-page", value: "#F4F1EA", from: "--color-page in src/index.css" },
+      { name: "--color-ink", value: "#22301F", from: "--color-ink in src/index.css" },
+      { name: "--color-moss", value: "#4F6F3A", from: "--color-moss in src/index.css" },
+    ]);
+    const project = await repoProject("trail");
+    await project.sync(trail);
+    const brief = await project.brief();
+    assert.match(brief.repoContext!.designNote!, /^Colors it names without saying what they are for: #F4F1EA \(--color-page in src\/index\.css\), /);
+    assert.deepEqual(brief.directives.hard, []);
+    assert.match(brief.directives.soft[0]!.rule, /^Build the palette from the colors this repo names: --color-page #F4F1EA, --color-ink #22301F, --color-moss #4F6F3A\./);
+    assert.doesNotMatch(JSON.stringify(brief), /No color/);
+    const card = renderToStaticMarkup(createElement(TasteCard, {
+      tasteProfile: await project.taste(), fidelityMode: "balanced", onFidelityChange() {}, onRefresh() {},
+      isRefreshing: false, refreshError: false, hasReferences: false,
+    }));
+    assert.match(card, /title="#4F6F3A"/, "the card shows them");
+    assert.match(card, /No fonts found in the files Studio read\./);
+
+    const some = analyzeCss(":root { --brand: #e11d48; --cream: #fbf7f0; --cream-2: #fbf7f0; }").found;
+    assert.deepEqual(some.named!.map(({ name }) => name), ["--cream"], "each color once, and none that fills a role");
+    const darkOnly = analyzeCss(".dark { --background: #09090b; --primary: #f97316; }").found;
+    assert.deepEqual(darkOnly.named!.map(({ value }) => value), ["#09090B", "#F97316"], "an app that names only its dark colors");
+    assert.equal(analyzeCss(SHADCN_CSS).found.named, undefined, "a whole palette needs no list");
+
+    const old = await repoProject("old-trail");
+    await old.sync(asSavedBefore(trail));
+    assert.match((await old.brief()).repoContext!.designNote!, /--color-moss #4F6F3A/, "also from a sync before this was recorded");
+    const oldBrand = await repoProject("old-brand");
+    const savedBrand = asSavedBefore(analyzeCss(":root { --brand: #b4532a; }"));
+    savedBrand.designTokens.colors.accent = STUDIO_FILLERS.accent;
+    await oldBrand.sync(savedBrand);
+    assert.equal((await oldBrand.brief()).tokens.colors.accent, "#B4532A", "the token agrees with the note");
+  });
+
+  await check("3i. Pale accents, color scales, square corners, page fonts and shared themes are read", async () => {
+    const accent = (css: string) => analyzeCss(`:root { --background: #fff; ${css} }`).found.colors.accent?.value;
+    assert.equal(accent("--primary: #2b2b2b; --accent: #e8dcc4; --ring: #2563eb;"), "#E8DCC4", "sand is the accent of a grey app");
+    assert.equal(accent("--accent: #e8dcc4; --ring: #2563eb;"), "#E8DCC4", "a focus ring does not replace it");
+    assert.equal(accent("--primary: #1d9bf0; --accent: #e3ecf6;"), "#1D9BF0", "a wash behind a hovered row is not the accent");
+    assert.equal(accent("--primary: #4f46e5; --accent: #fde68a;"), "#FDE68A", "a light yellow is");
+    assert.equal(accent("--primary: #171717; --accent: #f1f5f9;"), "#171717");
+
+    const scale = analyzeCss("body { margin: 0; }", [{
+      path: "tailwind.config.js",
+      content: 'module.exports = { theme: { extend: { colors: { primary: { 50: "#eef2ff", 500: "#6366f1", 600: "#4f46e5" } } } } }',
+    }]);
+    assert.equal(scale.found.colors.primary!.value, "#6366F1");
+
+    const { radii } = analyzeCss(":root { --radius: 0; }").designTokens;
+    assert.deepEqual([radii.sm, radii.md, radii.lg, radii.xl], ["0px", "0px", "0px", "0px"]);
+    assert.deepEqual(analyzeCss('/* body { font-family: Comic; } */ html, body { margin: 0; font-family: "Lora", serif; }').found.fonts, ["Lora"]);
+    assert.deepEqual(analyzeCss("body { font-family: system-ui, sans-serif; } .tbody { font-family: Nope; }").found.fonts, []);
+
+    assert.ok(isAllowlistedRepoPath("packages/ui/src/styles/globals.css", "apps/web"));
+    assert.ok(!isAllowlistedRepoPath("apps/docs/src/globals.css", "apps/web"), "another app's styles are not this app's");
+
+    const flat = await repoProject("flat");
+    await flat.sync(analyzeCss(":root { --background: #fff; --card: #f8f8f8; --foreground: #111; --brand: #b4532a; }"));
+    const { directives, repoContext } = await flat.brief();
+    assert.match(directives.hard[0]!.rule, /MUST use only/);
+    assert.match(repoContext!.designNote!, /build what you need from the values found above: /);
+    assert.doesNotMatch(repoContext!.designNote!, /choose your own/, "the note does not contradict the rule");
   });
 
   await check("4. analyzeRepoFiles on Tailwind v3 tailwind.config.ts + Vite React + src/pages/", () => {

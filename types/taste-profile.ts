@@ -1,8 +1,11 @@
 import type { DeepPartial, DesignKnobVector } from "@/lib/canvas/design-knobs";
+import type { RepoFound } from "@/lib/repo/repo-found";
 
 export type TasteProfile = {
   /** Repo analysis supplies defaults before any reference images have been read. */
   origin?: "repo-seed";
+  /** On a repo seed: what the repo sets. The rest of the seed is only there to draw with. */
+  repoFound?: RepoFound;
   /** A reference fingerprint for profiles cached by the editor or manually refreshed. */
   referenceCacheKey?: string;
   // Core identity
@@ -39,11 +42,12 @@ export type TasteProfile = {
     accentStrategy: "single-pop" | "gradient-subtle" | "gradient-bold" | "multi-accent" | "no-accent";
     saturation: "desaturated" | "muted" | "moderate" | "vivid";
     temperature: "cool" | "neutral" | "warm";
+    /** A role is absent when nobody has said what it is. */
     suggestedColors: {
-      background: string;
-      surface: string;
-      text: string;
-      accent: string;
+      background?: string;
+      surface?: string;
+      text?: string;
+      accent?: string;
       secondary?: string;
     };
   };

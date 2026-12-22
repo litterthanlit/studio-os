@@ -18,12 +18,30 @@ export function ConsentShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function ConsentMessage({ title, body }: { children?: never; title: string; body: string }) {
+export function ConsentMessage({
+  title,
+  body,
+  announce,
+}: {
+  title: string;
+  body: string;
+  /** For a message that replaces what the person was using: takes focus and is read out. */
+  announce?: boolean;
+}) {
+  const heading = React.useRef<HTMLHeadingElement>(null);
+  React.useEffect(() => {
+    if (announce) heading.current?.focus();
+  }, [announce]);
+
   return (
     <ConsentShell>
-      <p className="mono-kicker">Connect an agent</p>
-      <h1 className="mt-3 text-[17px] font-medium tracking-[-0.01em] text-text-primary">{title}</h1>
-      <p className="mt-2 text-[13px] leading-relaxed text-text-secondary">{body}</p>
+      <div role={announce ? "status" : undefined}>
+        <p className="mono-kicker">Connect an agent</p>
+        <h1 ref={heading} tabIndex={announce ? -1 : undefined} className="mt-3 break-words text-[17px] font-medium tracking-[-0.01em] text-text-primary outline-none">
+          {title}
+        </h1>
+        <p className="mt-2 break-words text-[13px] leading-relaxed text-text-secondary">{body}</p>
+      </div>
     </ConsentShell>
   );
 }
@@ -31,6 +49,7 @@ export function ConsentMessage({ title, body }: { children?: never; title: strin
 export function ConsentCard({
   clientName,
   redirectHost,
+  cursorApp,
   verified,
   accountLabel,
   projects,
@@ -43,6 +62,8 @@ export function ConsentCard({
 }: {
   clientName: string;
   redirectHost: string;
+  /** The redirect is Cursor's own app address, exactly. */
+  cursorApp?: boolean;
   verified?: boolean;
   accountLabel?: string;
   projects: ConsentProject[];
@@ -87,11 +108,13 @@ export function ConsentCard({
           {clientName} wants to use Studio OS
         </h1>
         <p className="mt-1.5 break-all text-[12px] text-text-secondary">
-          Returns to <span className="font-mono">{redirectHost}</span>
+          {cursorApp ? "Returns to the Cursor app on this computer" : <>Returns to <span className="font-mono">{redirectHost}</span></>}
         </p>
         {showUnverifiedWarning && (
           <p className="mt-2 rounded-[4px] border border-border bg-bg-primary px-2.5 py-2 text-[12px] leading-relaxed text-text-primary">
-            Unverified external app — double-check the return domain before allowing
+            {cursorApp
+              ? "Unverified app. Allow only if you just started this from Cursor."
+              : "Unverified external app — double-check the return domain before allowing"}
           </p>
         )}
 

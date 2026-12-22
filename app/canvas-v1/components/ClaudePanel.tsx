@@ -4,6 +4,7 @@ import * as React from "react";
 import { ArrowUp, RotateCcw, Square, X } from "lucide-react";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
+import { isNothingFound, type RepoFound } from "@/lib/repo/repo-found";
 import { useRepoSnapshot } from "@/lib/repo/use-repo-snapshot";
 import type { ClaudePanelEvent, ClaudePanelSelection } from "@/lib/claude-panel/run-turn";
 import {
@@ -89,6 +90,7 @@ export function ClaudePanel({
         ? snapshot.components.length
         : 0;
       const variableCount = state.variables?.variables?.length ?? 0;
+      const found = (snapshot.summary as { found?: RepoFound } | null)?.found;
       const extractedVars =
         snapshot.extractedCssVars && typeof snapshot.extractedCssVars === "object"
           ? Object.keys(snapshot.extractedCssVars).length
@@ -101,7 +103,8 @@ export function ClaudePanel({
       return {
         repoName: snapshot.fullName || projectId,
         components,
-        tokens: variableCount || extractedVars,
+        // A repo that sets no design values still gets neutral variables to draw with. Those were not found in it.
+        tokens: found && isNothingFound(found) ? 0 : variableCount || extractedVars,
         screens: state.items.filter((item) => item.kind === "reference" && isCapturedPageReference(item)).length,
         pages: mergedRoutes.length || state.items.filter((i) => i.kind === "artboard").length,
         routes: mergedRoutes,

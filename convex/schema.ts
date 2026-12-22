@@ -185,6 +185,7 @@ export default defineSchema({
         importPath: v.string(),
         filePath: v.string(),
         props: v.optional(v.array(v.string())),
+        source: v.optional(v.union(v.literal("read"), v.literal("inferred"))),
       }),
     ),
     extractedCssVars: v.any(),
@@ -690,6 +691,8 @@ export default defineSchema({
     .index("by_subject_day", ["subjectKey", "dayKey"])
     .index("by_user_provider_day", ["userId", "provider", "dayKey"]),
 
+  // One window can have several rows, so parallel calls rarely write the same one.
+  // `usage` moves to `providerUsage` when the window is over.
   rateLimitBuckets: defineTable({
     bucketKey: v.string(),
     namespace: v.string(),
@@ -697,6 +700,13 @@ export default defineSchema({
     windowStart: timestamp,
     windowEnd: timestamp,
     count: v.number(),
+    usage: v.optional(v.array(v.object({
+      provider,
+      route: v.string(),
+      costCategory: v.union(v.literal("free"), v.literal("standard"), v.literal("expensive")),
+      requestCount: v.number(),
+      costUnits: v.number(),
+    }))),
     updatedAt: timestamp,
   })
     .index("by_bucket_key", ["bucketKey"])

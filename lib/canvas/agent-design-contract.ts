@@ -1,8 +1,10 @@
+import { isDefaultDesignTokens } from "@/lib/agent/default-design-tokens";
 import { isDesignNodeTree } from "@/lib/canvas/compose";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { walkDesignTree } from "@/lib/canvas/design-node";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { getEffectiveReferenceWeight, type ArtboardItem, type ReferenceItem, type UnifiedCanvasState } from "@/lib/canvas/unified-canvas-state";
+import { hasWholePalette, repoFoundText, repoPaletteText, type RepoFound } from "@/lib/repo/repo-found";
 import type {
   AgentTask,
   AntiPatternCheck,
@@ -284,12 +286,16 @@ function layoutConstraints(taste: TasteProfile | null, context: ProjectContext):
   return unique(compact(constraints));
 }
 
-function componentRules(taste: TasteProfile | null, tokens: DesignSystemTokens | null): string[] {
+function componentRules(taste: TasteProfile | null, tokens: DesignSystemTokens | null, repoFound?: RepoFound): string[] {
+  const chosen = tokens && !isDefaultDesignTokens(tokens) ? tokens : null;
   const rules = [
     taste ? `CTA tone: ${taste.ctaTone.style}; shape: ${taste.ctaTone.shape}; hierarchy: ${taste.ctaTone.hierarchy}.` : null,
     taste ? `Image treatment: ${taste.imageTreatment.style}, ${taste.imageTreatment.treatment}, ${taste.imageTreatment.cornerRadius} corners.` : null,
-    tokens ? `Use accent ${tokens.colors.accent}, background ${tokens.colors.background}, surface ${tokens.colors.surface}.` : null,
-    tokens ? `Use radius scale ${tokens.radii.sm}/${tokens.radii.md}/${tokens.radii.lg}; do not invent extra radius styles.` : null,
+    repoFound ? repoFoundText(repoFound) : null,
+    repoFound && !hasWholePalette(repoFound)
+      ? repoPaletteText(repoFound)
+      : chosen ? `Use accent ${chosen.colors.accent}, background ${chosen.colors.background}, surface ${chosen.colors.surface}.` : null,
+    chosen && (!repoFound || repoFound.radius) ? `Use radius scale ${chosen.radii.sm}/${chosen.radii.md}/${chosen.radii.lg}; do not invent extra radius styles.` : null,
   ];
   return unique(compact(rules));
 }
@@ -376,14 +382,18 @@ function buildAcceptanceCriteria(taste: TasteProfile | null, checks: AntiPattern
 }
 
 export function buildDesignContract(args: BuildDesignContractArgs): DesignContract {
-  const context = resolveProjectContext(args);
+  // A repo has colors, fonts and corners, but no layout, CTA or imagery to hold a design to.
+  const isRepoSeed = args.tasteProfile?.origin === "repo-seed";
+  const repoFound = isRepoSeed ? args.tasteProfile?.repoFound : undefined;
+  const taste = isRepoSeed ? null : args.tasteProfile ?? null;
+  const context = resolveProjectContext({ ...args, tasteProfile: taste });
   const boards = artboards(args.state);
   const refs = references(args.state);
   const appStructure = buildAppStructure(context, boards);
-  const referenceIntent = buildReferenceIntent(refs, args.tasteProfile ?? null, boards);
-  const layout = layoutConstraints(args.tasteProfile ?? null, context);
-  const components = componentRules(args.tasteProfile ?? null, args.designTokens ?? null);
-  const antiPatternChecks = buildAntiPatternChecks(args.tasteProfile ?? null, context, referenceIntent);
+  const referenceIntent = buildReferenceIntent(refs, taste, boards);
+  const layout = layoutConstraints(taste, context);
+  const components = componentRules(taste, args.designTokens ?? null, repoFound);
+  const antiPatternChecks = buildAntiPatternChecks(taste, context, referenceIntent);
 
   return {
     id: `contract-${args.projectId}-${Date.now()}`,
@@ -398,14 +408,14 @@ export function buildDesignContract(args: BuildDesignContractArgs): DesignContra
       selectedDirection: context.selectedDirection,
     },
     appStructure,
-    tasteProfile: args.tasteProfile ?? null,
+    tasteProfile: taste,
     referenceIntent,
     designTokens: args.designTokens ?? null,
     layoutConstraints: layout,
     componentRules: components,
     screenDirections: buildScreenDirections(boards, referenceIntent, layout, components),
-    flowDirections: buildFlowDirections(appStructure, args.tasteProfile ?? null),
-    acceptanceCriteria: buildAcceptanceCriteria(args.tasteProfile ?? null, antiPatternChecks),
+    flowDirections: buildFlowDirections(appStructure, taste),
+    acceptanceCriteria: buildAcceptanceCriteria(taste, antiPatternChecks),
     screenshotCheckpoints: buildScreenshotCheckpoints(boards),
     antiPatternChecks,
     agentTasks: AGENT_TASKS,
@@ -496,7 +506,7 @@ function mdList(items: string[]): string {
 }
 
 export function formatDesignContractMarkdown(contract: DesignContract): string {
-  const tokenLines = contract.designTokens
+  const tokenLines = contract.designTokens && !isDefaultDesignTokens(contract.designTokens)
     ? [
         `- Accent: ${contract.designTokens.colors.accent}`,
         `- Background: ${contract.designTokens.colors.background}`,
@@ -504,7 +514,7 @@ export function formatDesignContractMarkdown(contract: DesignContract): string {
         `- Text: ${contract.designTokens.colors.text}`,
         `- Radius: ${contract.designTokens.radii.sm} / ${contract.designTokens.radii.md} / ${contract.designTokens.radii.lg}`,
       ]
-    : ["- No token set available yet."];
+    : ["- No colors or corner radius chosen yet."];
 
   return [
     `# Design Contract — ${contract.projectIntent.name}`,

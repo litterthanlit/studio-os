@@ -70,7 +70,8 @@ const ROOT_CSS_FILES = new Set([
 
 const TAILWIND_OR_POSTCSS_REGEX = /^(?:tailwind|postcss)\.config\.(?:js|ts|mjs|cjs)$/;
 const SCOPED_CSS_REGEX = /^(?:src\/)?(?:styles|theme|tokens)\/(?:[^/]+\/)*[^/]+\.css$|^src\/[^/]+\.css$|^(?:src\/)?app\/[^/]+\.css$|^(?:src\/)?app\/(?:[^/]+\/)*globals\.css$/;
-const SHARED_TOKENS_CSS_REGEX = /(?:^|\/)(?:tokens|design-tokens|theme|variables|tailwind)\.css$/i;
+// `packages/ui/src/styles/globals.css` is where shadcn puts the theme of a monorepo.
+const SHARED_TOKENS_CSS_REGEX = /(?:^|\/)(?:tokens|design-tokens|theme|variables|tailwind)\.css$|^packages\/[^/]+\/(?:src\/)?(?:styles\/)?globals\.css$/i;
 const LAYOUT_REGEX = /^(?:src\/)?app\/(?:[^/]+\/)*layout\.(?:tsx|jsx)$|^(?:src\/)?layouts\/(?:[^/]+\/)*[^/]+\.astro$/i;
 const PAGES_WRAPPER_REGEX = /^(?:src\/)?pages\/_(?:document|app)\.(?:tsx|jsx)$|^(?:src\/)?pages\/index\.astro$/i;
 const COMPONENT_REGEX = /^(?:src\/)?(?:components|worlds|ui|primitives)\/(.+)\.(?:tsx|jsx|astro)$/i;

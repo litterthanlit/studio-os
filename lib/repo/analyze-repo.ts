@@ -12,7 +12,9 @@ import {
   slugifyVariableId,
   type DesignVariable,
 } from "../canvas/design-variables";
+import { defaultDesignTokens, neutralColors } from "../agent/default-design-tokens";
 import type { DesignSystemTokens } from "../canvas/generate-system";
+import { chroma, deltaE, hexToRgb, rgbToOklab } from "../intent/measure/color";
 import type { LegacyTasteProfile } from "../design-memory/types";
 import type { TasteProfile } from "../../types/taste-profile";
 import {
@@ -23,6 +25,18 @@ import {
   REPO_MAX_TOTAL_BYTES,
   sanitizeRelativeRepoPath,
 } from "./repo-file-filter";
+import {
+  COLOR_ROLE_VARS,
+  hasWholePalette,
+  HIGHLIGHT_VARS,
+  isNothingFound,
+  namedColors,
+  opaqueHex,
+  textFonts,
+  withRepoFound,
+  type RepoColorRole,
+  type RepoFound,
+} from "./repo-found";
 import {
   normalizeRepoKey,
   normalizeRootPath,
@@ -328,23 +342,6 @@ function normalizeCssColorValue(raw: string): string | null {
   }
 
   return null;
-}
-
-/**
- * Ensures a color is a `#rrggbb` hex string (converting `rgba()`/`rgb()` when possible)
- * so `DesignSystemTokens.colors` stays compatible with luminance helpers.
- */
-function colorToHexOrFallback(value: string | undefined, fallback: string): string {
-  if (!value) return fallback;
-  const norm = normalizeCssColorValue(value);
-  if (!norm) return fallback;
-  if (/^#[0-9a-f]{6}$/i.test(norm)) return norm.toUpperCase();
-  if (/^#[0-9a-f]{8}$/i.test(norm)) return norm.slice(0, 7).toUpperCase();
-  const rgba = norm.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
-  if (rgba) {
-    return rgbToHex(parseInt(rgba[1]!, 10), parseInt(rgba[2]!, 10), parseInt(rgba[3]!, 10)).toUpperCase();
-  }
-  return fallback;
 }
 
 function isLikelyHexColor(val: string | undefined): boolean {
@@ -801,6 +798,23 @@ function parseSingleCssVarDeclaration(statement: string): { name: string; value:
   return { name, value };
 }
 
+/**
+ * The color scheme a media rule styles on every screen. Null when it applies only sometimes
+ * (print, a width, a contrast setting): its values are not the app's normal look.
+ */
+function mediaColorScheme(header: string): "any" | "light" | "dark" | null {
+  for (const query of splitTopLevelCommas(header.slice("@media".length))) {
+    const features = query
+      .replace(/^(?:only\s+)?(?:all|screen)\b|^not\s+print\b/, "")
+      .replace(/^\s*and\b/, "")
+      .trim();
+    if (!features) return "any";
+    const scheme = features.match(/^\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)$/);
+    if (scheme) return scheme[1] as "light" | "dark";
+  }
+  return null;
+}
+
 function parseCssVarBlocks(rawCss: string): {
   blocks: CssVarBlock[];
   hasTailwindV4Directive: boolean;
@@ -906,10 +920,11 @@ function parseCssVarBlocks(rawCss: string): {
         if (
           lowerHeader.startsWith("@media") ||
           lowerHeader.startsWith("@layer") ||
-          lowerHeader.startsWith("@supports") ||
-          lowerHeader.startsWith("@container")
+          lowerHeader.startsWith("@supports")
         ) {
-          const nextDark = inDarkMedia || /prefers-color-scheme\s*:\s*dark/i.test(lowerHeader);
+          const scheme = lowerHeader.startsWith("@media") ? mediaColorScheme(lowerHeader) : "any";
+          if (!scheme) continue;
+          const nextDark = inDarkMedia || scheme === "dark";
           const inheritedTarget = parentSelector
             ? classifySelector(parentSelector, nextDark)
             : parentTarget;
@@ -923,7 +938,7 @@ function parseCssVarBlocks(rawCss: string): {
         }
 
         if (lowerHeader.startsWith("@")) {
-          // Skip @keyframes, @font-face, @property, etc.
+          // Skip @keyframes, @font-face, @property, @container, etc.
           continue;
         }
 
@@ -1229,6 +1244,12 @@ function extractFontsFromText(
       const weights = wt ? wt[1]!.trim().split(/\s+/) : [];
       addFont(fontMap, fam[1]!, "font-face", weights);
     }
+
+    // 5. The font set on the page itself
+    const pageFontRegex = /(?:^|[\s,{}])(?:html|body|:root)(?:\s*,[^{}]{0,200})?\s*\{[^{}]*?[\s;{]font-family\s*:\s*([^;}]+)/gi;
+    for (const [, value] of stripCssComments(content).matchAll(pageFontRegex)) {
+      extractFontsFromCssFontVar(value!, fontMap);
+    }
   }
 }
 
@@ -1526,6 +1547,7 @@ function extractComponentsFromFiles(
         importPath,
         filePath: file.cleanPath,
         ...(props.length > 0 ? { props } : {}),
+        source: "read",
       });
       if (results.length >= MAX_INDEXED_COMPONENTS) return results;
     }
@@ -1553,6 +1575,7 @@ function extractComponentsFromFiles(
       name,
       importPath,
       filePath: clean,
+      source: "inferred",
     });
   }
 
@@ -1561,18 +1584,41 @@ function extractComponentsFromFiles(
 
 // ─── Token & Taste Synthesis ─────────────────────────────────────────────────
 
-function pickFirstColor(
-  vars: Record<string, string>,
-  candidates: string[],
-  fallback: string,
-): string {
-  for (const key of candidates) {
-    const val = vars[key];
-    if (!val) continue;
-    const hex = colorToHexOrFallback(val, "");
-    if (hex) return hex;
+type ColorMatch = { name: string; hex: string };
+
+/** The first variable that holds an acceptable color, as it looks over `background`. */
+function findColor(
+  layers: Array<Record<string, string>>,
+  names: string[],
+  background: string,
+  accept: (hex: string) => boolean = () => true,
+): ColorMatch | null {
+  for (const vars of layers) {
+    for (const name of names) {
+      const hex = opaqueHex(normalizeCssColorValue(vars[name] ?? ""), background);
+      if (hex && accept(hex)) return { name, hex };
+    }
   }
-  return fallback;
+  return null;
+}
+
+/**
+ * The app's own accent. shadcn's `--accent` is the grey behind a hovered row and its brand color is
+ * `--primary`, so a grey close to the background never counts. A clear hue beats a pale one, and
+ * a pale one, such as sand, beats a neutral.
+ */
+function findAccent(layers: Array<Record<string, string>>, background: string): ColorMatch | null {
+  const lab = (hex: string) => rgbToOklab(...hexToRgb(hex));
+  const standsOut = (hex: string) => deltaE(lab(hex), lab(background)) >= 20;
+  // A light yellow is a color. A light wash of the brand color is more likely a hovered row.
+  const hasHue = (hex: string) => chroma(lab(hex)) >= (standsOut(hex) ? 0.05 : 0.09);
+  const hasTint = (hex: string) => chroma(lab(hex)) >= 0.02;
+  return (
+    findColor(layers, COLOR_ROLE_VARS.accent, background, hasHue) ??
+    findColor(layers, COLOR_ROLE_VARS.accent, background, hasTint) ??
+    findColor(layers, COLOR_ROLE_VARS.accent, background, standsOut) ??
+    findColor(layers, HIGHLIGHT_VARS, background, hasHue)
+  );
 }
 
 function parseRadiusToPxString(raw: string | undefined, fallback: string): string {
@@ -1983,6 +2029,8 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
   const externalDarkVars: Record<string, string> = {};
   const localRadii: Record<string, string> = {};
   const externalRadii: Record<string, string> = {};
+  const lightVarSource: Record<string, string> = {};
+  const radiusSource: Record<string, string> = {};
   const fontMap = new Map<string, RepoFontSummary>();
   let hasTailwindV4Css = false;
   let hasDarkMode = false;
@@ -2026,13 +2074,17 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
         const tw = parseTailwindV3Config(file.content);
         if (tw.hasDarkMode) hasDarkMode = true;
         for (const [varName, val] of Object.entries(tw.colors)) {
-          if (!(varName in targetLight)) targetLight[varName] = val;
+          if (varName in targetLight) continue;
+          targetLight[varName] = val;
+          if (isLocal || !(varName in localLightVars)) lightVarSource[varName] = file.cleanPath;
         }
         for (const ff of tw.fontFamilies) {
           addFont(fontMap, ff.family, "tailwind-config");
         }
         for (const [rk, rv] of Object.entries(tw.radii)) {
-          if (!(rk in targetRadii)) targetRadii[rk] = rv;
+          if (rk in targetRadii || !parseRadiusToPxString(rv, "")) continue;
+          targetRadii[rk] = rv;
+          if (isLocal || !(rk in localRadii)) radiusSource[rk] = file.cleanPath;
         }
       }
     }
@@ -2076,8 +2128,10 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
           if (lowerVar.startsWith("--font-")) continue;
           if (lowerVar === "--radius" || lowerVar.startsWith("--radius-")) {
             const radKey = lowerVar === "--radius" ? "md" : lowerVar.slice("--radius-".length);
-            if (!hasSecretValue(decl.value) && isSafeVariableColor(decl.value)) {
+            // `calc(var(--radius) - 2px)` cannot be read, so it must not replace a radius that can.
+            if (parseRadiusToPxString(decl.value, "")) {
               targetRadii[radKey] = decl.value;
+              if (isLocal || !(radKey in localRadii)) radiusSource[radKey] = `${lowerVar} in ${file.cleanPath}`;
             }
           }
 
@@ -2088,6 +2142,7 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
             targetDark[lowerVar] = normalizedVal;
           } else {
             targetLight[lowerVar] = normalizedVal;
+            if (isLocal || !(lowerVar in localLightVars)) lightVarSource[lowerVar] = `${lowerVar} in ${file.cleanPath}`;
           }
         }
       }
@@ -2132,145 +2187,62 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
   const routes = extractRoutesFromPaths(sanitizedAllPaths, normRoot, framework);
   const components = extractComponentsFromFiles(safeFiles, normRoot, aliases, sanitizedAllPaths);
 
-  const pickLightColor = (candidates: string[], fallback: string): string => {
-    const localMatch = pickFirstColor(finalLocalLightVars, candidates, "");
-    return localMatch || pickFirstColor(finalLightVars, candidates, fallback);
+  // Tokens are complete so Studio can draw with them. `found` records which values the repo sets
+  // (app-local declarations take precedence over external defaults).
+  const readColors = (layers: Array<Record<string, string>>, page: string) => {
+    const background = findColor(layers, COLOR_ROLE_VARS.background, page);
+    const over = background?.hex ?? page;
+    const matches: Partial<Record<RepoColorRole, ColorMatch>> = {};
+    for (const role of Object.keys(COLOR_ROLE_VARS) as RepoColorRole[]) {
+      const match = role === "background"
+        ? background
+        : role === "accent"
+          ? findAccent(layers, over)
+          : findColor(layers, COLOR_ROLE_VARS[role], over);
+      if (match) matches[role] = match;
+    }
+    return matches;
   };
-  const pickDarkColor = (candidates: string[], fallback: string): string => {
-    const localMatch = pickFirstColor(finalLocalDarkVars, candidates, "");
-    return localMatch || pickFirstColor(finalDarkVars, candidates, fallback);
-  };
+  const lightMatches = readColors([finalLocalLightVars, finalLightVars], "#FFFFFF");
+  const darkMatches = readColors([finalLocalDarkVars, finalDarkVars], "#111111");
 
-  // Synthesize DesignSystemTokens (app-local tokens take precedence over external defaults)
-  const background = pickLightColor(
-    ["--color-background", "--background", "--bg", "--color-bg", "--canvas", "--flat-canvas", "--well"],
-    "#FAFAF8",
-  );
-  const surface = pickLightColor(
-    [
-      "--color-surface",
-      "--surface",
-      "--surface-1",
-      "--flat-paper",
-      "--flat-surface-1",
-      "--paper",
-      "--surface-2",
-      "--color-card",
-      "--card",
-      "--popover",
-      "--color-muted",
-    ],
-    "#FFFFFF",
-  );
-  const text = pickLightColor(
-    ["--color-foreground", "--foreground", "--fg", "--flat-fg", "--color-text", "--text"],
-    isDarkHex(background) ? "#F4F4F6" : "#111111",
-  );
-  const textMuted = pickLightColor(
-    [
-      "--color-muted-foreground",
-      "--muted-foreground",
-      "--fg-muted",
-      "--fg-subtle",
-      "--flat-fg-muted",
-      "--color-text-muted",
-      "--text-muted",
-    ],
-    isDarkHex(background) ? "#9A9AA6" : "#6B6B6B",
-  );
-  const primary = pickLightColor(
-    ["--color-primary", "--primary", "--color-brand", "--brand", "--fg", "--flat-fg"],
-    "#111111",
-  );
-  const secondary = pickLightColor(
-    ["--color-secondary", "--secondary", "--color-muted", "--muted", "--surface-2", "--surface-3", "--well"],
-    "#2A2A2A",
-  );
-  const accent = pickLightColor(
-    [
-      "--color-accent",
-      "--accent",
-      "--accent-text",
-      "--color-brand",
-      "--color-ring",
-      "--ring",
-      "--select",
-      "--focus",
-      "--color-primary",
-      "--primary",
-    ],
-    "#4B57DB",
-  );
-  const border = pickLightColor(
-    ["--color-border", "--border", "--line", "--line-strong", "--flat-line", "--color-input", "--input"],
-    isDarkHex(background) ? "#2E2E38" : "#E5E5E0",
-  );
+  const colors = neutralColors(isDarkHex(lightMatches.background?.hex ?? "#FFFFFF"));
+  const found: RepoFound = { colors: {}, fonts: fonts.map((font) => font.family), radius: null };
+  for (const [role, { name, hex }] of Object.entries(lightMatches) as Array<[RepoColorRole, ColorMatch]>) {
+    colors[role] = hex;
+    found.colors[role] = { value: hex, from: lightVarSource[name] };
+  }
+  if (!hasWholePalette(found)) {
+    // An app can write its light colors by hand and name only the dark ones.
+    const vars = Object.keys(finalLightVars).length > 0 ? finalLightVars : finalDarkVars;
+    const named = namedColors(vars, found.colors, lightMatches.background?.hex ?? "#FFFFFF", vars === finalLightVars ? lightVarSource : {});
+    if (named.length > 0) found.named = named;
+  }
 
-  const primaryFont = fonts.find((f) => !/mono/i.test(f.family))?.family ?? fonts[0]?.family ?? "Geist Sans";
-  const baseRadiusMd = parseRadiusToPxString(extractedRadii.md ?? finalLocalLightVars["--radius"] ?? finalLightVars["--radius"], "6px");
-  const baseMdNum = parseInt(baseRadiusMd, 10) || 6;
-  const radiusSm = parseRadiusToPxString(extractedRadii.sm ?? finalLocalLightVars["--radius-sm"] ?? finalLightVars["--radius-sm"], `${Math.max(2, Math.round(baseMdNum * 0.65))}px`);
-  const radiusLg = parseRadiusToPxString(extractedRadii.lg ?? finalLocalLightVars["--radius-lg"] ?? finalLightVars["--radius-lg"], `${Math.min(24, Math.round(baseMdNum * 1.5))}px`);
-  const radiusXl = parseRadiusToPxString(extractedRadii.xl ?? finalLocalLightVars["--radius-xl"] ?? finalLightVars["--radius-xl"], `${Math.min(32, Math.round(baseMdNum * 2))}px`);
+  const fill = defaultDesignTokens();
+  const readingFonts = textFonts(found.fonts);
+  const primaryFont = readingFonts[0] ?? fill.typography.fontFamily;
+  const foundRadius = (["md", "lg", "sm", "xl"] as const).find((size) => extractedRadii[size]);
+  if (foundRadius) {
+    found.radius = { value: parseRadiusToPxString(extractedRadii[foundRadius], ""), from: radiusSource[foundRadius] };
+  }
+  const baseRadiusMd = parseRadiusToPxString(extractedRadii.md, "6px");
+  const baseMdNum = parseInt(baseRadiusMd, 10);
+  const radii = foundRadius
+    ? {
+        sm: parseRadiusToPxString(extractedRadii.sm, `${Math.min(baseMdNum, Math.max(2, Math.round(baseMdNum * 0.65)))}px`),
+        md: baseRadiusMd,
+        lg: parseRadiusToPxString(extractedRadii.lg, `${Math.min(24, Math.round(baseMdNum * 1.5))}px`),
+        xl: parseRadiusToPxString(extractedRadii.xl, `${Math.min(32, Math.round(baseMdNum * 2))}px`),
+        full: "9999px",
+      }
+    : fill.radii;
 
   const designTokens: DesignSystemTokens = {
-    colors: {
-      primary,
-      secondary,
-      accent,
-      background,
-      surface,
-      text,
-      textMuted,
-      border,
-    },
-    typography: {
-      fontFamily: primaryFont,
-      scale: {
-        xs: "0.75rem",
-        sm: "0.875rem",
-        base: "1rem",
-        lg: "1.125rem",
-        xl: "1.25rem",
-        "2xl": "1.5rem",
-        "3xl": "1.875rem",
-        "4xl": "2.25rem",
-      },
-      weights: { normal: 400, medium: 500, semibold: 600, bold: 700 },
-      lineHeight: { tight: "1.1", normal: "1.45", relaxed: "1.7" },
-    },
-    spacing: {
-      unit: 8,
-      scale: {
-        "0": "0",
-        "1": "8px",
-        "2": "16px",
-        "3": "24px",
-        "4": "32px",
-        "6": "48px",
-        "8": "64px",
-      },
-    },
-    radii: {
-      sm: radiusSm,
-      md: baseRadiusMd,
-      lg: radiusLg,
-      xl: radiusXl,
-      full: "9999px",
-    },
-    shadows: {
-      sm: "0 1px 2px rgba(0,0,0,0.06)",
-      md: "0 4px 6px -1px rgba(0,0,0,0.1)",
-      lg: "0 10px 15px -3px rgba(0,0,0,0.1)",
-    },
-    animation: {
-      spring: {
-        smooth: { stiffness: 220, damping: 26 },
-        snappy: { stiffness: 320, damping: 22 },
-        gentle: { stiffness: 160, damping: 28 },
-        bouncy: { stiffness: 400, damping: 16 },
-      },
-    },
+    ...fill,
+    colors,
+    typography: { ...fill.typography, fontFamily: primaryFont },
+    radii,
   };
 
   // Synthesize TasteProfile (satisfying both LegacyTasteProfile & TasteProfile)
@@ -2292,16 +2264,13 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
   const ctaShape: TasteProfile["ctaTone"]["shape"] =
     baseMdNum <= 2 ? "sharp" : baseMdNum <= 8 ? "subtle-radius" : baseMdNum <= 16 ? "rounded" : "pill";
 
-  const tasteProfile: TasteProfile & LegacyTasteProfile = {
-    origin: "repo-seed",
+  // The profile shape has no empty state for layout, imagery or tone. `repoFound` says which parts are known.
+  const tasteProfile: TasteProfile & LegacyTasteProfile = withRepoFound({
+    origin: "repo-seed" as const,
     summary: suggestedBrief,
-    adjectives: [
-      isDarkHex(background) ? "dark-canvas" : "light-editorial",
-      uiLibraries.includes("shadcn/ui") ? "component-driven" : "structured",
-      tailwindVersion !== "none" ? "utility-styled" : "custom-css",
-    ],
-    archetypeMatch: uiLibraries.includes("shadcn/ui") ? "Modern Product SaaS" : "Design-Engineered Web App",
-    archetypeConfidence: 0.85,
+    adjectives: [],
+    archetypeMatch: "",
+    archetypeConfidence: 0,
     layoutBias: {
       density: "balanced",
       rhythm: "uniform",
@@ -2316,21 +2285,15 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
       bodyTone: /mono/i.test(primaryFont) ? "technical" : "neutral",
       contrast: "medium",
       casePreference: "mixed",
-      recommendedPairings: fonts.map((f) => f.family).slice(0, 4),
+      recommendedPairings: readingFonts.slice(0, 4),
     },
     colorBehavior: {
-      mode: hasDarkMode ? "mixed" : isDarkHex(background) ? "dark" : "light",
-      palette: accent === primary ? "restrained" : "neutral-plus-accent",
+      mode: hasDarkMode ? "mixed" : isDarkHex(colors.background) ? "dark" : "light",
+      palette: colors.accent === colors.primary ? "restrained" : "neutral-plus-accent",
       accentStrategy: "single-pop",
       saturation: "moderate",
       temperature: "neutral",
-      suggestedColors: {
-        background,
-        surface,
-        text,
-        accent,
-        secondary,
-      },
+      suggestedColors: {},
     },
     imageTreatment: {
       style: "product",
@@ -2347,47 +2310,29 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
       hierarchy: "primary-dominant",
     },
     avoid: [],
-    confidence: 0.85,
+    confidence: isNothingFound(found) ? 0 : 0.85,
     referenceCount: 0,
     dominantReferenceType: "ui-screenshot",
     warnings: [],
-  };
+  } satisfies TasteProfile & LegacyTasteProfile, found);
 
   // Build Light + Dark DesignVariableStore
   const seededStore = createDefaultVariableStore(designTokens, tasteProfile);
+  const darkColors = neutralColors(true);
+  const darkAccent = darkMatches.accent ?? lightMatches.accent;
+  if (darkAccent) darkColors.accent = darkAccent.hex;
+  for (const [role, { hex }] of Object.entries(darkMatches) as Array<[RepoColorRole, ColorMatch]>) {
+    darkColors[role] = hex;
+  }
   const darkOverrides: Record<string, string> = {
-    "color-background": pickDarkColor(
-      ["--color-background", "--background", "--bg", "--color-bg", "--canvas", "--flat-canvas", "--well"],
-      "#111114",
-    ),
-    "color-surface": pickDarkColor(
-      ["--color-surface", "--surface", "--surface-1", "--color-card", "--card", "--popover", "--color-muted"],
-      "#1B1B20",
-    ),
-    "color-text": pickDarkColor(
-      ["--color-foreground", "--foreground", "--fg", "--color-text", "--text"],
-      "#F4F4F6",
-    ),
-    "color-text-muted": pickDarkColor(
-      ["--color-muted-foreground", "--muted-foreground", "--fg-muted", "--color-text-muted", "--text-muted"],
-      "#9A9AA6",
-    ),
-    "color-accent": pickDarkColor(
-      ["--color-accent", "--accent", "--color-brand", "--color-ring", "--ring"],
-      accent,
-    ),
-    "color-primary": pickDarkColor(
-      ["--color-primary", "--primary", "--color-brand", "--brand"],
-      "#FFFFFF",
-    ),
-    "color-secondary": pickDarkColor(
-      ["--color-secondary", "--secondary", "--color-muted", "--muted"],
-      "#26262E",
-    ),
-    "color-border": pickDarkColor(
-      ["--color-border", "--border", "--line", "--color-input", "--input"],
-      "#2E2E38",
-    ),
+    "color-background": darkColors.background,
+    "color-surface": darkColors.surface,
+    "color-text": darkColors.text,
+    "color-text-muted": darkColors.textMuted,
+    "color-accent": darkColors.accent,
+    "color-primary": darkColors.primary,
+    "color-secondary": darkColors.secondary,
+    "color-border": darkColors.border,
   };
 
   const variables: DesignVariable[] = seededStore.variables.map((v) => {
@@ -2512,8 +2457,10 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     variableStore,
     dtcg,
     tasteProfile: tasteProfile as LegacyTasteProfile & Record<string, unknown>,
+    found,
     stats: {
       scannedFileCount: safeFiles.length,
+      repoFileCount: Math.max(sanitizedAllPaths.length, safeFiles.length),
       cssVarCount,
       routeCount: routes.length,
       componentCount: components.length,

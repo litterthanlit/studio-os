@@ -564,6 +564,7 @@ async function checkNonAbortGhostCleanup() {
     variableStore: { activeModeId: "light", modes: [{ id: "light", name: "Light" }], variables: [] },
     dtcg: {},
     tasteProfile: {},
+    found: { colors: {}, fonts: [] },
     stats: { scannedFileCount: 1, cssVarCount: 0, routeCount: 0, componentCount: 0, hasDarkMode: false },
   };
 
@@ -606,6 +607,7 @@ async function checkPr183ReviewRegressions() {
     variableStore: { activeModeId: "light", modes: [{ id: "light", name: "Light" }], variables: [] },
     dtcg: {},
     tasteProfile: {},
+    found: { colors: {}, fonts: [] },
     stats: { scannedFileCount: 1, cssVarCount: 0, routeCount: 0, componentCount: 0, hasDarkMode: false },
   });
 

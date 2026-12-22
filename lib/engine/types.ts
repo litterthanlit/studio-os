@@ -174,7 +174,7 @@ export type EngineDeps = {
     /** Already-loaded document for the first write attempt (a newer save then rebases). */
     initialDoc?: { state?: unknown; revision?: number } | null;
     load: () => Promise<{ state?: unknown; revision?: number } | null>;
-    save: (payload: { state: unknown; expectedRevision?: number; schemaVersion: number }) => Promise<{ revision: number; unchanged: boolean }>;
+    save: (payload: { state: unknown; expectedRevision: number; schemaVersion: number }) => Promise<{ revision: number; unchanged: boolean }>;
   };
 };
 

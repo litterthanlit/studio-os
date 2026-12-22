@@ -61,7 +61,8 @@ export async function writeCanvasWithRebase(args: {
   load: () => Promise<CanvasDoc>;
   /** Already-loaded document for the first attempt (saves one read). */
   initialDoc?: CanvasDoc;
-  save: (payload: { state: unknown; expectedRevision?: number; schemaVersion: number }) => Promise<SaveResult>;
+  /** `expectedRevision` is 0 when no document was found, so a first save never replaces another one. */
+  save: (payload: { state: unknown; expectedRevision: number; schemaVersion: number }) => Promise<SaveResult>;
   /** Operations for the given (latest) state — recomputed on every attempt. */
   buildOperations: (state: UnifiedCanvasState) => CanvasAgentOperation[];
   /**
@@ -104,7 +105,7 @@ export async function writeCanvasWithRebase(args: {
     try {
       const save = await args.save({
         state: written.state,
-        expectedRevision: args.pinnedRevision ?? doc?.revision,
+        expectedRevision: args.pinnedRevision ?? doc?.revision ?? 0,
         schemaVersion: written.schemaVersion,
       });
       return { ...written, save, attempts: attempt, rebased: attempt > 1, ...(selection ? { selection } : {}) };

@@ -1,6 +1,7 @@
 import type { TasteProfile } from "@/types/taste-profile";
 import type { Provenance } from "@/lib/design-memory/types";
 import { getArchetypeBannedNodeTypes } from "./archetype-bans";
+import { hasWholePalette, knownColorMode, repoPaletteText, type RepoFound } from "@/lib/repo/repo-found";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -151,6 +152,37 @@ export function buildStatusColorDirective(taste: TasteProfile | null | undefined
   };
 }
 
+type KeyedDirective = Directive & { _dimKey: string };
+
+/** A repo seed fills every trait so Studio can draw. Only what the repo sets may direct a design. */
+function repoSeedDirectives(directives: KeyedDirective[], taste: TasteProfile, found: RepoFound): KeyedDirective[] {
+  const whole = hasWholePalette(found);
+  const kept = directives.filter(({ _dimKey }) =>
+    _dimKey === "headingFont" || _dimKey === "bodyFont" || (_dimKey === "palette" && whole) ||
+    (_dimKey === "colorMode" && knownColorMode(taste) !== null),
+  );
+  if (!whole && !taste.userOverrides?.palette?.length) {
+    kept.push({
+      _dimKey: "paletteStrategy",
+      dimension: "paletteStrategy",
+      rule: repoPaletteText(found),
+      value: Object.values(found.colors).map(({ value }) => value),
+      source: "extracted",
+    });
+  }
+  if (found.radius) {
+    const px = Number.parseInt(found.radius.value, 10);
+    kept.push({
+      _dimKey: "cornerRadius",
+      dimension: "cornerRadius",
+      rule: `Corner radius found in this repo: ${found.radius.value}`,
+      value: px === 0 ? "0" : `${Math.max(2, Math.round(px * 0.65))}-${px * 2}`,
+      source: "extracted",
+    });
+  }
+  return kept;
+}
+
 function compileTasteDirectivesForPage(
   taste: TasteProfile | null | undefined,
   fidelityMode: FidelityMode,
@@ -165,7 +197,7 @@ function compileTasteDirectivesForPage(
   if (!taste) return result;
 
   // Collect all directives with their natural dimension
-  const allDirectives: Array<Directive & { _dimKey: string }> = [];
+  let allDirectives: KeyedDirective[] = [];
 
   // ── Color ──────────────────────────────────────────────────────────
   const colors = taste.colorBehavior.suggestedColors;
@@ -576,6 +608,9 @@ function compileTasteDirectivesForPage(
       source: "extracted",
     });
   }
+
+  const repoFound = taste.origin === "repo-seed" ? taste.repoFound : undefined;
+  if (repoFound) allDirectives = repoSeedDirectives(allDirectives, taste, repoFound);
 
   // ── Classify each directive as hard / soft based on fidelity mode ──
   for (const directive of allDirectives) {

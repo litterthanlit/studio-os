@@ -72,6 +72,8 @@ Run `npm run proof:helper`, `proof:running-screen`, `proof:approval`, `proof:mcp
 
 - With six [captured pages](lib/repo/setup-steps.ts) followed by three default-weight inspiration images, all three inspirations should reach [MCP inspection](lib/agent/agent-references.ts), [perception](lib/engine/steps/analyzeReferences.ts) and generation. Keep user priorities, muted references and re-sync covered with `proof:agent-references`, `proof:engine-pipeline` and `proof:onboarding`.
 - [Repo defaults](convex/githubRepos.ts) are a fallback until [extraction](lib/engine/steps/compileTaste.ts) succeeds. Reading `get_design_brief` makes no model calls. Check `referenceAnalysis` for the source, status, active count and verified coverage. A partial result covers the first six active images. Run `proof:taste-compile`, `proof:taste-degraded` and `proof:engine-pipeline` for changes to this flow.
+- Say only what the repo sets. [`found`](lib/repo/repo-found.ts) records the colors, fonts and radius Studio read and the file each came from. Colors whose names do not say what they are for go in `found.named`. Every other token is a neutral filler so Studio can draw, and no screen, brief or agent rule may present it as the repo's. When nothing is found, speak for the files Studio read, not for the whole repo. Run `proof:connect-repo`, `proof:onboarding` and `proof:claude-panel`.
+- When AI is off, busy or cannot read an image, [say so](app/canvas-v1/components/ReferenceAnalysisNotice.tsx) and leave the image unanalyzed. Never store a made-up result. Run `proof:ai-failure`.
 
 ## Builder test
 
@@ -87,6 +89,8 @@ Recruit ten builders now. After both phases pass, compare Studio with their usua
 - Run the relevant `proof:*` scripts in [package.json](package.json). Use `npm run proof:session-continuity` and `npm run proof:repo-invariants` for guide, link and MCP documentation changes.
 - Full checks are `npm run verify` and `STUDIO_OS_DISABLE_SCREENSHOT=true npm run proof:all`. For sign-in, routing, layout or canvas start-up changes, also run `npm run smoke:app` ([setup](README.md#continuous-integration)). For capture and visual review changes, also run `npm run proof:onboarding`, `npm run proof:impl-review` and `npm run proof:helper` with screenshots enabled. Report skipped checks separately.
 - After editing `convex/`, regenerate bindings with `npx convex dev --once` and include the generated changes.
+- A canvas save that found no stored canvas sends revision 0, never a missing revision. The server then refuses to replace one that appeared meanwhile.
+- New stored fields are optional, because open tabs and saved rows keep the old shape. Once a merge has written a new field, a git revert fails to deploy. Roll the site back in Vercel, then fix forward.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

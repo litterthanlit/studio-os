@@ -1,8 +1,15 @@
 export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
-import { tagReference } from "@/lib/ai/tagger";
+import { TagError, tagReference, type TagFailureCode } from "@/lib/ai/tagger";
 import { MAX_TAG_URL_LENGTH } from "@/lib/ai/reference-batch";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
+
+const FAILURES: Record<TagFailureCode, { status: number; error: string }> = {
+  AI_UNAVAILABLE: { status: 503, error: "AI is unavailable" },
+  AI_BUSY: { status: 429, error: "AI is busy" },
+  AI_UNREADABLE: { status: 502, error: "The AI answer could not be read" },
+  IMAGE_UNREADABLE: { status: 422, error: "The image could not be read" },
+};
 
 export async function POST(req: NextRequest) {
   const guarded = await readGuardedJson<{ referenceId?: string; imageUrl?: string; archetype?: string }>(req, {
@@ -25,9 +32,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ skipped: true, reason: "blob url" });
   }
 
-  const result = await tagReference(imageUrl, archetype);
-
   void referenceId;
 
-  return NextResponse.json(result);
+  try {
+    return NextResponse.json(await tagReference(imageUrl, archetype));
+  } catch (error) {
+    const { code, providerStatus, retryAfterSeconds } = error instanceof TagError ? error : new TagError("AI_UNAVAILABLE");
+    console.error(JSON.stringify({ event: "ai_failure", route: "/api/ai/tag", code, providerStatus }));
+    const { status, error: message } = FAILURES[code];
+    const retryAfter = retryAfterSeconds ?? (code === "AI_BUSY" ? 10 : null);
+    return NextResponse.json(
+      { error: message, code },
+      { status, ...(retryAfter ? { headers: { "Retry-After": String(retryAfter) } } : {}) },
+    );
+  }
 }

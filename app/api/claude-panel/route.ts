@@ -13,6 +13,7 @@ import {
 import {
   agentRateLimitSubject,
   consumeClaudePanelDailyCaps,
+  dailyLimitMessage,
 } from "@/lib/agent/agent-rate-limit";
 import {
   agentLoadRepoSnapshot,
@@ -232,12 +233,9 @@ export async function POST(req: NextRequest) {
       if (!daily.allowed) {
         return NextResponse.json(
           {
-            error:
-              daily.scope === "user"
-                ? "Daily Claude panel limit reached for this account"
-                : "Studio OS is at its daily Claude panel capacity",
+            error: dailyLimitMessage(daily.scope, "Claude panel"),
           },
-          { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
+          { status: daily.scope === "busy" ? 503 : 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
         );
       }
     }

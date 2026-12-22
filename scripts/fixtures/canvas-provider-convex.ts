@@ -35,7 +35,7 @@ async function save(input: { state: string; expectedRevision?: number }) {
   if (!isValidRemoteCanvasState(state)) throw new Error("INVALID_CANVAS_STATE");
   server.writes.push({ state, expectedRevision: input.expectedRevision, at: Date.now() });
   const revision = server.doc?.revision ?? 0;
-  if (input.expectedRevision !== undefined && input.expectedRevision !== revision) {
+  if ((input.expectedRevision ?? 0) !== revision) {
     throw new Error("CANVAS_REVISION_CONFLICT");
   }
   // The subscription may publish the committed revision before the response.

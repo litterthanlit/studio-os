@@ -3,9 +3,12 @@
 // map between them and the legacy TasteProfile / DesignSystemTokens shapes.
 // Isomorphic: imported by Convex functions, the server pipeline and proofs.
 
+import type { TasteProfile as StoredTasteProfile } from "../../types/taste-profile";
+import { isNothingFound, readRepoSeed, type RepoFound } from "../repo/repo-found";
+
 /**
- * Structural view of the legacy TasteProfile (types/taste-profile.ts). Kept local
- * so this module stays dependency-free for Convex functions.
+ * Structural view of the legacy TasteProfile (types/taste-profile.ts). Kept loose,
+ * because a stored row can hold any earlier version of it.
  */
 export type LegacyTasteProfile = {
   summary: string;
@@ -188,6 +191,26 @@ export function isRepoSeedLayer(layer: ProfileLayer): boolean {
     && layer.provenance[0].confidence === 0.85;
 }
 
+/** A stored seed, marked as one and holding only the colors the repo sets. */
+function repoSeedProfile(data: TasteProfile): TasteProfile {
+  const seed = data as unknown as StoredTasteProfile;
+  // A partial profile has no colors to tell apart.
+  const known = seed.colorBehavior && seed.typographyTraits ? readRepoSeed(seed) : seed;
+  return { ...(known as unknown as TasteProfile), origin: "repo-seed", referenceCount: 0 };
+}
+
+/** What a repo sync stores: the seed, and how much of it is known. */
+export function repoSeedLayer(data: TasteProfile): { data: TasteProfile; provenance: Provenance[] } {
+  const seed = repoSeedProfile(data);
+  const found = seed.repoFound as RepoFound | undefined;
+  return {
+    data: seed,
+    provenance: [
+      found && isNothingFound(found) ? { source: "fallback", confidence: 0 } : { source: "measured", confidence: 0.85 },
+    ],
+  };
+}
+
 /** Rebuild the legacy TasteProfile from layers (explicit overrides on top of derived). */
 export function tasteProfileFromLayers(layers: ProfileLayer[]): TasteProfile | null {
   const layer = layers.find((layer) => layer.kind === "derived");
@@ -197,8 +220,7 @@ export function tasteProfileFromLayers(layers: ProfileLayer[]): TasteProfile | n
     | { userOverrides?: TasteProfile["userOverrides"] }
     | undefined;
   return {
-    ...derived,
-    ...(layer && isRepoSeedLayer(layer) ? { origin: "repo-seed", referenceCount: 0 } : {}),
+    ...(layer && isRepoSeedLayer(layer) ? repoSeedProfile(derived) : derived),
     ...(explicit?.userOverrides ? { userOverrides: explicit.userOverrides } : {}),
   };
 }

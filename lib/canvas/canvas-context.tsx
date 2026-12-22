@@ -875,7 +875,8 @@ export function CanvasProvider({
       const result = await saveCanvasMutation({
         projectId: convexProjectId,
         state: encodeStoredCanvasState(payload.state),
-        expectedRevision: sentRevision ?? undefined,
+        // No applied revision means this browser could not read the document. Name the one being replaced.
+        expectedRevision: sentRevision ?? remoteDocRef.current?.revision ?? 0,
         schemaVersion: payload.schemaVersion,
       });
       if (syncSessionRef.current !== session) return;

@@ -1,5 +1,5 @@
 import { after, NextRequest, NextResponse } from "next/server";
-import { consumeAgentDailyCaps } from "@/lib/agent/agent-rate-limit";
+import { consumeAgentDailyCaps, dailyLimitMessage } from "@/lib/agent/agent-rate-limit";
 import { createEngineDeps } from "@/lib/engine/deps";
 import { continuationFor } from "@/lib/engine/continuation";
 import { startPipelineRun } from "@/lib/engine/pipeline";
@@ -30,10 +30,7 @@ export async function POST(req: NextRequest) {
     if (!daily.allowed) {
       return NextResponse.json(
         {
-          error:
-            daily.scope === "user"
-              ? "Daily generation limit reached for this account"
-              : "Studio OS is at its daily generation capacity",
+          error: dailyLimitMessage(daily.scope, "generation"),
         },
         { status: 429, headers: { "Retry-After": String(daily.retryAfterSeconds) } },
       );

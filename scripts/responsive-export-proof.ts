@@ -12,6 +12,7 @@ import type { DesignNode } from "../lib/canvas/design-node";
 import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
 import { resolveBreakpointTree } from "../lib/canvas/responsive-tree";
 import { buildRenderDocument, renderDocument } from "../lib/render/render";
+import { sameFonts } from "./lib/same-fonts";
 
 const COVER_DATA_URL = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
 const CHANNEL_TOLERANCE = 48;
@@ -553,6 +554,7 @@ async function runPartB(design: DesignNode): Promise<boolean> {
   }
 
   const fontFamilies = ["Inter", "Geist"];
+  const transport = sameFonts();
 
   // 13. At 375 px, 390 px, and 430 px the export is the mobile design
   for (const mobileWidth of [375, 390, 430]) {
@@ -560,11 +562,13 @@ async function runPartB(design: DesignNode): Promise<boolean> {
       html: buildRenderDocument(design),
       fontFamilies,
       viewport: { width: mobileWidth, height: 800 },
+      transport,
     });
     const mobileCanvas = await renderDocument({
       html: buildRenderDocument(strip(resolveBreakpointTree(design, "mobile"))),
       fontFamilies,
       viewport: { width: mobileWidth, height: 800 },
+      transport,
     });
     assert.deepEqual(
       Object.keys(mobileExported.nodes).sort(),
@@ -583,11 +587,13 @@ async function runPartB(design: DesignNode): Promise<boolean> {
     html: buildRenderDocument(design),
     fontFamilies,
     viewport: { width: 1440, height: 800 },
+    transport,
   });
   const desktopCanvas = await renderDocument({
     html: buildRenderDocument(strip(design)),
     fontFamilies,
     viewport: { width: 1440, height: 800 },
+    transport,
   });
   assert.deepEqual(
     Object.keys(desktopExported.nodes).sort(),

@@ -1,5 +1,5 @@
 import type { AgentAuthResult } from "@/lib/agent/agent-api-auth";
-import { consumeServerRouteLimit } from "@/lib/convex/server";
+import { BUSY_MESSAGE, consumeServerRouteLimit } from "@/lib/convex/server";
 
 type OkAuth = Extract<AgentAuthResult, { ok: true }>;
 
@@ -17,6 +17,45 @@ function positiveIntFromEnv(name: string, fallback: number): number {
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+/** `busy` means the call could not be counted. No limit was reached, and it is worth trying again soon. */
+type DailyRefusal = "user" | "global" | "busy";
+type DailyResult = { allowed: true } | { allowed: false; retryAfterSeconds: number; scope: DailyRefusal };
+
+export function dailyLimitMessage(scope: DailyRefusal, what: "generation" | "visual critique" | "Claude panel"): string {
+  if (scope === "busy") return BUSY_MESSAGE;
+  return scope === "user" ? `Daily ${what} limit reached for this account` : `Studio OS is at its daily ${what} capacity`;
+}
+
+async function consumeDaily(
+  namespace: string,
+  caps: { perUser: number; global: number },
+  subjectKey: string,
+  limiter: typeof consumeServerRouteLimit,
+): Promise<DailyResult> {
+  const counters = [
+    { scope: "user" as const, namespace, subjectKey, limit: caps.perUser },
+    { scope: "global" as const, namespace: `${namespace}-global`, subjectKey: "global", limit: caps.global },
+  ];
+  for (const { scope, ...counter } of counters) {
+    const result = await limiter({
+      ...counter,
+      route: counter.namespace,
+      windowMs: DAY_MS,
+      provider: "internal",
+      costCategory: "free",
+      costUnits: 0,
+    });
+    if (!result.allowed) {
+      return {
+        allowed: false,
+        retryAfterSeconds: Math.ceil(result.retryAfterMs / 1000),
+        scope: result.unavailable ? "busy" : scope,
+      };
+    }
+  }
+  return { allowed: true };
+}
+
 export function agentDailyCaps() {
   return {
     perUser: positiveIntFromEnv("STUDIO_OS_AGENT_DAILY_GENERATIONS", 100),
@@ -31,30 +70,8 @@ export function agentDailyCaps() {
 export async function consumeAgentDailyCaps(
   subjectKey: string,
   limiter: typeof consumeServerRouteLimit = consumeServerRouteLimit,
-): Promise<{ allowed: true } | { allowed: false; retryAfterSeconds: number; scope: "user" | "global" }> {
-  const caps = agentDailyCaps();
-  const base = { windowMs: DAY_MS, provider: "internal" as const, costCategory: "free" as const, costUnits: 0 };
-  const user = await limiter({
-    ...base,
-    namespace: "agent-generation-day",
-    route: "agent-generation-day",
-    subjectKey,
-    limit: caps.perUser,
-  });
-  if (!user.allowed) {
-    return { allowed: false, retryAfterSeconds: Math.ceil(user.retryAfterMs / 1000), scope: "user" };
-  }
-  const global = await limiter({
-    ...base,
-    namespace: "agent-generation-day-global",
-    route: "agent-generation-day-global",
-    subjectKey: "global",
-    limit: caps.global,
-  });
-  if (!global.allowed) {
-    return { allowed: false, retryAfterSeconds: Math.ceil(global.retryAfterMs / 1000), scope: "global" };
-  }
-  return { allowed: true };
+): Promise<DailyResult> {
+  return consumeDaily("agent-generation-day", agentDailyCaps(), subjectKey, limiter);
 }
 
 export function agentDailyCritiqueCaps() {
@@ -71,30 +88,8 @@ export function agentDailyCritiqueCaps() {
 export async function consumeAgentDailyCritiqueCaps(
   subjectKey: string,
   limiter: typeof consumeServerRouteLimit = consumeServerRouteLimit,
-): Promise<{ allowed: true } | { allowed: false; retryAfterSeconds: number; scope: "user" | "global" }> {
-  const caps = agentDailyCritiqueCaps();
-  const base = { windowMs: DAY_MS, provider: "internal" as const, costCategory: "free" as const, costUnits: 0 };
-  const user = await limiter({
-    ...base,
-    namespace: "agent-critique-day",
-    route: "agent-critique-day",
-    subjectKey,
-    limit: caps.perUser,
-  });
-  if (!user.allowed) {
-    return { allowed: false, retryAfterSeconds: Math.ceil(user.retryAfterMs / 1000), scope: "user" };
-  }
-  const global = await limiter({
-    ...base,
-    namespace: "agent-critique-day-global",
-    route: "agent-critique-day-global",
-    subjectKey: "global",
-    limit: caps.global,
-  });
-  if (!global.allowed) {
-    return { allowed: false, retryAfterSeconds: Math.ceil(global.retryAfterMs / 1000), scope: "global" };
-  }
-  return { allowed: true };
+): Promise<DailyResult> {
+  return consumeDaily("agent-critique-day", agentDailyCritiqueCaps(), subjectKey, limiter);
 }
 
 export function claudePanelDailyCaps() {
@@ -111,28 +106,6 @@ export function claudePanelDailyCaps() {
 export async function consumeClaudePanelDailyCaps(
   subjectKey: string,
   limiter: typeof consumeServerRouteLimit = consumeServerRouteLimit,
-): Promise<{ allowed: true } | { allowed: false; retryAfterSeconds: number; scope: "user" | "global" }> {
-  const caps = claudePanelDailyCaps();
-  const base = { windowMs: DAY_MS, provider: "internal" as const, costCategory: "free" as const, costUnits: 0 };
-  const user = await limiter({
-    ...base,
-    namespace: "claude-panel-day",
-    route: "claude-panel-day",
-    subjectKey,
-    limit: caps.perUser,
-  });
-  if (!user.allowed) {
-    return { allowed: false, retryAfterSeconds: Math.ceil(user.retryAfterMs / 1000), scope: "user" };
-  }
-  const global = await limiter({
-    ...base,
-    namespace: "claude-panel-day-global",
-    route: "claude-panel-day-global",
-    subjectKey: "global",
-    limit: caps.global,
-  });
-  if (!global.allowed) {
-    return { allowed: false, retryAfterSeconds: Math.ceil(global.retryAfterMs / 1000), scope: "global" };
-  }
-  return { allowed: true };
+): Promise<DailyResult> {
+  return consumeDaily("claude-panel-day", claudePanelDailyCaps(), subjectKey, limiter);
 }

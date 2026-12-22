@@ -90,7 +90,7 @@ import {
   MAX_MERGED_CANVAS_BYTES,
   skipCapture,
   stepLabel,
-  storeSwatches,
+  foundSwatches,
   utf8ByteLength,
   type SetupStepId,
 } from "../lib/repo/setup-steps";
@@ -943,12 +943,11 @@ const fixtureAnalysis = analyzeRepoFiles({
 });
 
 async function proveSetupProgress() {
-  const tokenCount = fixtureAnalysis.variableStore.variables.length;
-  assert.ok(tokenCount > 0 && fixtureAnalysis.routes.length >= 3, "fixture has tokens and routes");
+  assert.ok(fixtureAnalysis.routes.length >= 3, "fixture has routes");
   const ids: SetupStepId[] = ["read", "tokens", "pages", "components", "capture", "taste"];
   assert.deepEqual(ids.map(stepLabel), [
     "Reading your code",
-    "Colors, type and spacing",
+    "Colors and fonts",
     "Finding your pages",
     "Indexing components",
     "Capturing pages",
@@ -964,7 +963,7 @@ async function proveSetupProgress() {
   // The brief's tests, verbatim except the token field: the variable store keeps tokens in `variables`.
   let s = applyAnalysis(initialSetupState(), fixtureAnalysis);
   assert.equal(s.steps.read.status, "done");
-  assert.equal(s.steps.tokens.count, `${tokenCount} tokens`);
+  assert.equal(s.steps.tokens.count, "4 colors, 1 font");
   assert.equal(s.steps.pages.count, `${fixtureAnalysis.routes.length} pages`);
   assert.equal(s.steps.capture.status, "active");
   s = applyCapture(s, [{ path: "/", ok: true } as never, { path: "/x", ok: false, reason: "login_wall" }], 2);
@@ -1012,7 +1011,7 @@ async function proveSetupProgress() {
   assert.deepEqual(roots.appRoots, ["", "apps/docs", "apps/web"]);
 
   const lower = (list: string[]) => list.map((c) => c.toLowerCase());
-  const raw = storeSwatches(fixtureAnalysis.variableStore);
+  const raw = foundSwatches(fixtureAnalysis);
   const swatches = { light: lower(raw.light), dark: lower(raw.dark) };
   assert.ok(swatches.light.includes("#ffffff") && swatches.light.includes("#4f46e5"), `light swatches from the store (${swatches.light.join(",")})`);
   assert.ok(swatches.dark.includes("#0b0b0c"), `dark swatches from the store (${swatches.dark.join(",")})`);
@@ -3368,7 +3367,7 @@ function proveRepoTokenParserHardening() {
   assert.equal(nestedAndColor4.extractedCssVars.dark["--foreground"], "#fafafa", "Bug #15c: nested &.dark extracts dark foreground without .dark-badge pollution");
   assert.equal(nestedAndColor4.extractedCssVars.dark["--primary"], undefined, "Bug #15c: .dark-card never classified as dark");
   assert.match(nestedAndColor4.extractedCssVars.dark["--surface"] ?? "", /^#[0-9a-f]{6}$/, "Bug #15c: nested @media/@supports dark surface extracted");
-  assert.equal(nestedAndColor4.designTokens.colors.accent, "#FF0000", "Bug #15c: Color 4 accent converts to hex in designTokens");
+  assert.equal(nestedAndColor4.designTokens.colors.accent, "#FF8080", "Bug #15c: Color 4 accent converts to hex in designTokens, at half strength over the white background");
   assert.notEqual(nestedAndColor4.designTokens.colors.secondary, "#2A2A2A", "Bug #15c: oklab secondary converts to real hex (not fallback)");
 
   // Verify a stylesheet with ONLY :not(.dark) and .dark-* classes does NOT trigger hasDarkMode

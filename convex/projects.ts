@@ -654,7 +654,8 @@ function computeNextSnapshotRevisions(
  * Editor `saveCanvas`, agent `saveCanvasForAgent`, and user-agent
  * `saveCanvasForUserAgent` all call this. It is the only writer that
  * increments `canvasDocuments.revision`, so UI saves and agent writes
- * share one document and the same `expectedRevision` counter.
+ * share one document and the same `expectedRevision` counter. A caller that
+ * found no document sends 0, and is refused if one exists by then.
  *
  * Snapshot policy (see `lib/canvas/canvas-save-policy.ts`):
  * - Skip the write entirely when the persist fingerprint matches `contentHash`.
@@ -692,13 +693,12 @@ async function persistCanvasState(
       return { id: existing._id, revision: existing.revision, unchanged: true };
     }
 
-    if (
-      typeof args.expectedRevision === "number" &&
-      args.expectedRevision !== existing.revision
-    ) {
+    // Older clients send no revision when they found no document. Both mean the same.
+    const expectedRevision = args.expectedRevision ?? 0;
+    if (expectedRevision !== existing.revision) {
       throw new ConvexError({
         code: "CANVAS_REVISION_CONFLICT",
-        expectedRevision: args.expectedRevision,
+        expectedRevision,
         currentRevision: existing.revision,
       });
     }

@@ -4,7 +4,7 @@ import {
   consumeInProcessRateLimitCoverage,
   getInProcessPreAuthContext,
 } from "@/lib/agent/agent-api-auth";
-import { consumeServerRouteLimit, getConvexClient } from "@/lib/convex/server";
+import { BUSY_MESSAGE, consumeServerRouteLimit, getConvexClient } from "@/lib/convex/server";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 
 type GuardOptions = {
@@ -108,9 +108,9 @@ export async function guardRequest(
         return {
           ok: false,
           response: NextResponse.json(
-            { error: "Too many requests" },
+            { error: limited.unavailable ? BUSY_MESSAGE : "Too many requests" },
             {
-              status: 429,
+              status: limited.unavailable ? 503 : 429,
               headers: {
                 "Retry-After": String(Math.ceil(limited.retryAfterMs / 1000)),
               },

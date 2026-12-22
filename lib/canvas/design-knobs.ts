@@ -1,3 +1,4 @@
+import { hasWholePalette } from "@/lib/repo/repo-found";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { IntentProfile } from "@/types/intent-profile";
 import type { CompositionAnalysis } from "@/types/composition-analysis";
@@ -131,7 +132,8 @@ export function deriveDesignKnobs(args: {
       },
       color: {
         mode: taste.colorBehavior.mode,
-        palette: [
+        // An incomplete palette from a repo is a start, not the only colors allowed.
+        palette: taste.origin === "repo-seed" && taste.repoFound && !hasWholePalette(taste.repoFound) ? [] : [
           taste.colorBehavior.suggestedColors.background,
           taste.colorBehavior.suggestedColors.surface,
           taste.colorBehavior.suggestedColors.text,

@@ -30,6 +30,7 @@ import { designNodeToHTML } from "../lib/canvas/design-node-to-html";
 import type { Breakpoint } from "../lib/canvas/compose";
 import { resolveBreakpointTree } from "../lib/canvas/responsive-tree";
 import { renderDesignTree, renderDocument, type DocumentRender } from "../lib/render/render";
+import { sameFonts } from "./lib/same-fonts";
 
 const BOX_TOLERANCE_PX = 2;
 const MAX_DIFF_PIXEL_SHARE = 0.02;
@@ -418,6 +419,7 @@ async function main() {
     console.log("[proof] SKIP render parity (no Chromium)");
     return;
   }
+  const transport = sameFonts();
 
   // The reported document size is the PNG's size, also when the page is shorter than the
   // viewport: the visual loop scales the judge's bbox fractions (of the PNG) by it.
@@ -428,7 +430,7 @@ async function main() {
     style: { display: "flex", flexDirection: "column", padding: pad(24), background: "#FFFFFF", width: 1440 },
     children: [{ id: "short-text", type: "text", name: "Text", style: { fontFamily: "Geist", fontSize: 16, foreground: "#1A1A1A" }, content: { text: "One line." } }],
   };
-  const short = await renderDesignTree(shortTree, { width: 1440, height: 900 });
+  const short = await renderDesignTree(shortTree, { width: 1440, height: 900 }, { transport });
   const shortPng = await sharp(Buffer.from(short.png.split(",")[1]!, "base64")).metadata();
   assert.equal(short.document.height, shortPng.height, `short page: document height ${short.document.height} equals the PNG height ${shortPng.height}`);
   assert.equal(short.document.width, shortPng.width, `short page: document width ${short.document.width} equals the PNG width ${shortPng.width}`);
@@ -436,7 +438,7 @@ async function main() {
 
   for (const fixture of FIXTURES) {
     const viewport = { width: fixture.width, height: 720 };
-    const rendered = await renderDesignTree(fixture.tree, viewport);
+    const rendered = await renderDesignTree(fixture.tree, viewport, { transport });
     let nodeCount = 0;
     walkDesignTree(fixture.tree, (node) => {
       nodeCount++;
@@ -448,12 +450,14 @@ async function main() {
       fontFamilies: collectDesignFontFamilies(fixture.tree),
       viewport,
       clipSelector: `[data-node-id="${fixture.tree.id}"]`,
+      transport,
     });
     const rendererClip = await renderDocument({
       html: (await import("../lib/render/render")).buildRenderDocument(fixture.tree),
       fontFamilies: collectDesignFontFamilies(fixture.tree),
       viewport,
       clipSelector: `[data-node-id="${fixture.tree.id}"]`,
+      transport,
     });
 
     const mismatches = boxMismatches(fixture.tree, rendered, canvas);
@@ -482,8 +486,9 @@ async function main() {
       html: html.replace(linkOpen, `<a data-node-id="link-hit-area" href="#gallery"`),
       fontFamilies: collectDesignFontFamilies(imageArticle),
       viewport,
+      transport,
     });
-    const canvas = await renderDocument({ html: canvasDocument(imageArticle), fontFamilies: collectDesignFontFamilies(imageArticle), viewport });
+    const canvas = await renderDocument({ html: canvasDocument(imageArticle), fontFamilies: collectDesignFontFamilies(imageArticle), viewport, transport });
     const link = tagged.nodes["link-hit-area"]?.box;
     const image = canvas.nodes["image-linked"]?.box;
     assert.ok(link && image, "image article: the link and the canvas image both have boxes");
@@ -503,8 +508,9 @@ async function main() {
       html: designNodeToHTML(fixture.tree, { outputMode: "document" }),
       fontFamilies: collectDesignFontFamilies(fixture.tree),
       viewport,
+      transport,
     });
-    const reference = await renderDesignTree(fixture.tree, viewport);
+    const reference = await renderDesignTree(fixture.tree, viewport, { transport });
     const diff = await diffShare(exported.png, reference.png);
     if (diff.share > 0) {
       dumpParityFailurePngs(`${fixture.name}-export-parity`, reference.png, exported.png);
@@ -513,13 +519,14 @@ async function main() {
   }
   console.log("[proof] exported documents (ZIP/publish) render pixel-identical to the renderer");
 
-  const first = await renderDesignTree(appDashboard, { width: 1440, height: 720 });
-  const again = await renderDesignTree(structuredClone(appDashboard), { width: 1440, height: 720 });
+  const first = await renderDesignTree(appDashboard, { width: 1440, height: 720 }, { transport });
+  const again = await renderDesignTree(structuredClone(appDashboard), { width: 1440, height: 720 }, { transport });
   assert.equal(again, first, "same tree + viewport is a cache hit");
   const uncached = await renderDocument({
     html: (await import("../lib/render/render")).buildRenderDocument(appDashboard),
     fontFamilies: collectDesignFontFamilies(appDashboard),
     viewport: { width: 1440, height: 720 },
+    transport,
   });
   const uncachedDiff = await diffShare(first.png, uncached.png);
   if (uncachedDiff.share > 0) {

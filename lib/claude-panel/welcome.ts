@@ -77,7 +77,7 @@ export function buildWelcome(
         snapshot.components && `Browse ${plural(snapshot.components, "indexed component", "indexed components")} in Sources.`,
         snapshot.tokens && `Explore ${plural(snapshot.tokens, "design variable", "design variables")} in Tokens.`,
       ].filter(Boolean).join(" ")
-    : `I read ${plural(snapshot.components, "component", "components")}, ${plural(snapshot.tokens, "token", "tokens")} and ${plural(snapshot.pages, "page", "pages")}.`;
+    : `I found ${plural(snapshot.components, "component", "components")}, ${plural(snapshot.tokens, "token", "tokens")} and ${plural(snapshot.pages, "page", "pages")}.`;
   return {
     text: `${shortName} is ready. ${summary}\n\nWhat do you want to work on?`,
     asks: [

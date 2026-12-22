@@ -136,7 +136,7 @@ export async function createProjectFromAnalysis(
   }
 
   const name = opts.name?.trim() || analysis.suggestedName?.trim() || "Untitled Project";
-  const accent = analysis.designTokens?.colors?.accent;
+  const accent = analysis.found.colors.accent?.value;
   const takenSlugs = new Set<string>();
   let id = uniqueProjectSlug(name, takenSlugs);
   const project: StoredProject = {
@@ -393,6 +393,7 @@ export async function saveRepoBootstrap(
       summary: sanitizeConvexValue({
         uiLibraries: analysis.uiLibraries,
         stats: analysis.stats,
+        found: analysis.found,
         ...(meta?.treeTruncated ? { treeTruncated: true } : {}),
         ...(cleanWarnings.length > 0 ? { warnings: cleanWarnings } : {}),
       }),

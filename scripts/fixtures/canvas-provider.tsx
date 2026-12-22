@@ -337,6 +337,16 @@ const cases: Record<string, () => Promise<void>> = {
     await publish(null);
     await advance(debounce);
     saved(0);
+    equal(server.writes[0].expectedRevision, 0, "Says it expects no document");
+  },
+  async "an edit saves over a document this browser cannot read"() {
+    await publish({ ...remote(), state: { schemaVersion: 99, items: [] } } as unknown as RemoteCanvasDocument);
+    await advance(debounce);
+    equal(server.writes.length, 0, "Nothing is sent before an edit");
+    await move(10);
+    await advance(debounce);
+    saved(10);
+    equal(server.writes.map((save) => save.expectedRevision), [2], "One save, at the revision it replaces");
   },
   async "upload a newer draft of the same revision"() {
     saveUnifiedCanvas(slug, canvas(7), { touchSyncMeta: false });

@@ -8,6 +8,8 @@
  * 3. select_on_canvas: a selection-only write hashes identical to the saved
  *    canvas, so the persist path is a no-op, and the result says
  *    selection.persisted: false with an explanation.
+ * 5. Several writers find no document and all save. Every acknowledged write is
+ *    in the document afterwards, whichever caller they came from.
  *
  * The in-memory document mirrors convex/projects.ts persistCanvasState:
  * identical contentHash → unchanged; expectedRevision mismatch → CANVAS_REVISION_CONFLICT.
@@ -16,6 +18,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { hashCanvasPersistState } from "../lib/canvas/canvas-content-hash";
 import { applyCanvasDocumentWrite } from "../lib/canvas/canvas-document";
@@ -27,6 +30,10 @@ import {
   writeCanvasWithRebase,
 } from "../lib/agent/canvas-write-rebase";
 import { getConvexErrorCode, isConvexErrorCode } from "../lib/convex/convex-error";
+import { withDecodedCanvasState } from "../lib/canvas/canvas-state-codec";
+import { mergeIntoRemoteCanvas } from "../lib/repo/remote-canvas";
+import { analyzeRepoFiles } from "../lib/repo/analyze-repo";
+import { saveRepoBootstrap } from "../lib/repo/create-project-from-analysis";
 import {
   defaultAgentGenerationDeps,
   executeAgentGenerateScreen,
@@ -302,11 +309,140 @@ async function testStructuredConvexErrorRedaction() {
   console.log("[proof] 4. structured ConvexError redaction + legacy fallback + projects.saveCanvas ConvexError verified");
 }
 
+/** The real mutations on a new project, with every writer's first load held until all have loaded. */
+async function newCanvasRace(writers: number) {
+  installConvexAuthStub();
+  const projects = await import("../convex/projects");
+  const githubRepos = await import("../convex/githubRepos");
+  const db = new FakeConvex();
+  const { userId, projectId } = seedOwner(db, "ana");
+  db.as(userId);
+  let waiting = writers;
+  let release = () => {};
+  const allLoaded = new Promise<void>((resolve) => { release = resolve; });
+  const handlers: Record<string, unknown> = {
+    "projects:saveCanvas": projects.saveCanvas,
+    "githubRepos:saveProjectRepoBootstrap": githubRepos.saveProjectRepoBootstrap,
+  };
+  // Convex runs mutations as if one after another. The in-memory stand-in would interleave them.
+  let last: Promise<unknown> = Promise.resolve();
+  const mutate = (fn: unknown, args: Record<string, unknown>) => {
+    const next = last.then(() => db.run(fn, args));
+    last = next.catch(() => undefined);
+    return next;
+  };
+  const loadCanvas = async () => {
+    const doc = withDecodedCanvasState(await db.run(projects.loadCanvas, { projectId }));
+    if (waiting > 0) {
+      if (--waiting === 0) release();
+      await allLoaded;
+    }
+    return doc;
+  };
+  return {
+    projectId: projectId as never,
+    db,
+    projects,
+    loadCanvas,
+    save: (payload: { state: unknown; expectedRevision?: number }) =>
+      mutate(projects.saveCanvas, { projectId, state: JSON.stringify(payload.state), expectedRevision: payload.expectedRevision }),
+    browser: {
+      query: loadCanvas,
+      mutation: (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => mutate(handlers[getFunctionName(ref)], args),
+    } as never,
+    stored: async () => withDecodedCanvasState(await db.run(projects.loadCanvas, { projectId })) as { revision: number; state: UnifiedCanvasState },
+  };
+}
+
+async function testFirstSaveRaces() {
+  const codeItem = (name: string) => [{ type: "add_code_item" as const, name, language: "html" as const, content: `<p>${name}</p>` }];
+
+  const agents = await newCanvasRace(3);
+  const writes = await Promise.all(["one", "two", "three"].map((name) =>
+    writeCanvasWithRebase({ load: agents.loadCanvas, save: agents.save, buildOperations: () => codeItem(name) })));
+  assert.deepEqual(writes.map((w) => w.save?.unchanged), [false, false, false], "all three agents are told their write landed");
+  assert.deepEqual(
+    (await agents.stored()).state.items.map((i) => "name" in i && i.name).sort(),
+    ["one", "three", "two"],
+    "and all three are in the document",
+  );
+
+  const mixed = await newCanvasRace(3);
+  const [, , generated] = await Promise.all([
+    writeCanvasWithRebase({ load: mixed.loadCanvas, save: mixed.save, buildOperations: () => codeItem("agent") }),
+    mergeIntoRemoteCanvas(mixed.browser, mixed.projectId, (canvas) => withDesignerNote(canvas, "import")),
+    executeAgentGenerateScreen(
+      { auth: { serviceSecret: "proof" }, projectId: mixed.projectId, prompt: "Settings screen", name: "Generated" },
+      {
+        ...defaultAgentGenerationDeps,
+        loadCanvas: async () => (await mixed.loadCanvas()) as never,
+        saveCanvas: async (_auth, args) => mixed.save(args) as never,
+        loadDesignState: async () => null,
+        generateScreen: async () => ({
+          ok: true,
+          siteName: "Proof",
+          generationResult: "v6",
+          v6Debug: { attempted: true } as never,
+          variants: [{ id: "v1", name: "Base", description: "", pageTree: tree } as never],
+        }),
+      },
+    ),
+  ]);
+  assert.equal(generated.status, 200, JSON.stringify(generated.body).slice(0, 300));
+  const kinds = (await mixed.stored()).state.items.map((i) => i.kind).sort();
+  assert.deepEqual(kinds, ["artboard", "code", "note"], "an agent write, a repo import and a generated screen all survive");
+
+  // Importing a repo creates the shared document. An agent that looked just before must not replace it.
+  const imported = await newCanvasRace(1);
+  const analysis = analyzeRepoFiles({
+    source: "github",
+    fullName: "acme/first-save",
+    files: [
+      { path: "package.json", content: JSON.stringify({ name: "first-save", dependencies: { react: "19.0.0" } }) },
+      { path: "src/globals.css", content: ":root { --color-accent: #4b57db; }" },
+    ],
+  });
+  let isBootstrapped = false;
+  await writeCanvasWithRebase({
+    load: async () => {
+      const doc = await imported.loadCanvas();
+      if (!isBootstrapped) {
+        isBootstrapped = true;
+        await saveRepoBootstrap(imported.browser, imported.projectId, analysis);
+      }
+      return doc;
+    },
+    save: imported.save,
+    buildOperations: () => codeItem("early agent"),
+  });
+  const afterImport = (await imported.stored()).state;
+  assert.equal(afterImport.items.length, 1);
+  assert.ok((afterImport.variables?.variables?.length ?? 0) > 0, "the repo's colors stay on the canvas");
+
+  // Open tabs and servers from before the deploy send no revision. They get the conflict their code already handles.
+  const old = await newCanvasRace(2);
+  let saves = 0;
+  const saveWithoutRevision = async (payload: { state: unknown; expectedRevision?: number }) => {
+    saves++;
+    return old.save({ state: payload.state, expectedRevision: payload.expectedRevision || undefined });
+  };
+  await Promise.all(["old one", "old two"].map((name) =>
+    writeCanvasWithRebase({ load: old.loadCanvas, save: saveWithoutRevision, buildOperations: () => codeItem(name) })));
+  assert.equal((await old.stored()).state.items.length, 2);
+  assert.equal(saves, 3, "one conflict, one retry, then it stops");
+  assert.match(await old.db.fails(old.projects.saveCanvas, { projectId: old.projectId, state: "{}" }), /CANVAS_REVISION_CONFLICT/);
+  const current = await old.stored();
+  const repeated = await old.db.run(old.projects.saveCanvas, { projectId: old.projectId, state: JSON.stringify(current.state) });
+  assert.deepEqual([repeated.revision, repeated.unchanged], [current.revision, true], "sending the same canvas again is still fine");
+  console.log("[proof] 5. first saves on a new canvas: agents, repo import, generation and old clients all keep their work");
+}
+
 async function main() {
   await testDesignerSaveBetweenLoadAndSave();
   await testRetryLimitAndPinnedRevision();
   await testSelectionHonesty();
   await testStructuredConvexErrorRedaction();
+  await testFirstSaveRaces();
   console.log("agent-write-rebase proof passed");
 }
 

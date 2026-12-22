@@ -1,5 +1,7 @@
+import { internal } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
 import { now } from "./authHelpers";
+import { recordUsage } from "./providerSecurity";
 
 export const PURGE_BATCH_LIMIT = 200;
 
@@ -87,15 +89,18 @@ export const purgeExpiredOAuthAndPresence = internalMutation({
 export const purgeExpiredRateLimitBuckets = internalMutation({
   args: {},
   handler: async (ctx) => {
-    const time = now();
-    const expired = await ctx.db
+    const finished = await ctx.db
       .query("rateLimitBuckets")
-      .withIndex("by_window_end", (q) => q.lt("windowEnd", time - 86_400_000))
+      .withIndex("by_window_end", (q) => q.lt("windowEnd", now()))
       .take(PURGE_BATCH_LIMIT);
-    for (const bucket of expired) {
+    for (const bucket of finished) {
+      await recordUsage(ctx, bucket);
       await ctx.db.delete(bucket._id);
     }
+    if (finished.length === PURGE_BATCH_LIMIT) {
+      await ctx.scheduler.runAfter(0, internal.maintenance.purgeExpiredRateLimitBuckets, {});
+    }
 
-    return { deletedBuckets: expired.length };
+    return { deletedBuckets: finished.length };
   },
 });

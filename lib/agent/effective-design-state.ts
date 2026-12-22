@@ -384,7 +384,7 @@ export async function loadEffectiveAgentDesignState(args: {
       })
     : null;
 
-  const effectiveTaste = layeredTaste?.tasteProfile ?? design.tasteProfile;
+  const effectiveTaste = layeredTaste ? layeredTaste.tasteProfile : design.tasteProfile;
   const effectiveTokens =
     layeredTaste && design.source.designTokens === "default"
       ? layeredTokens(design.designTokens, layeredTaste)

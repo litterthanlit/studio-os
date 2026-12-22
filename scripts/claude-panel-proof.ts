@@ -495,7 +495,7 @@ function proveWelcome() {
     pages: 6,
     routes: ["/", "/home", "/pricing"],
   });
-  assert.match(w.text, /studio-os is ready\. I read 42 components, 38 tokens and 6 pages/);
+  assert.match(w.text, /studio-os is ready\. I found 42 components, 38 tokens and 6 pages/);
   assert.equal(w.asks.length, 3);
   assert.ok(w.asks[0].includes("/pricing"), "first ask names a real non-root route");
   assert.ok(w.asks[1].includes("/home"), "second ask targets another route");

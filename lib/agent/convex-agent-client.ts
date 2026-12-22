@@ -346,7 +346,7 @@ export async function agentSaveCanvas(
   args: {
     projectId: Id<"projects">;
     state: unknown;
-    expectedRevision?: number;
+    expectedRevision: number;
     schemaVersion?: number;
   },
 ) {

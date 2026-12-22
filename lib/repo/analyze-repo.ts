@@ -1246,7 +1246,7 @@ function extractFontsFromText(
     }
 
     // 5. The font set on the page itself
-    const pageFontRegex = /(?:^|[\s,{}])(?:html|body|:root)(?:\s*,[^{}]*)?\s*\{[^{}]*?[\s;{]font-family\s*:\s*([^;}]+)/gi;
+    const pageFontRegex = /(?:^|[\s,{}])(?:html|body|:root)(?:\s*,[^{}]{0,200})?\s*\{[^{}]*?[\s;{]font-family\s*:\s*([^;}]+)/gi;
     for (const [, value] of stripCssComments(content).matchAll(pageFontRegex)) {
       extractFontsFromCssFontVar(value!, fontMap);
     }

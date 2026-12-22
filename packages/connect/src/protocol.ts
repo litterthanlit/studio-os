@@ -6,7 +6,8 @@ export type PictureRequest = Pick<CaptureManifest, "width" | "height" | "scrollX
 export type HelperMessage =
   | { helper: "ready" }
   | { helper: "picture"; png: ArrayBuffer; metadata: CaptureManifest }
-  | { helper: "problem"; message: string };
+  | { helper: "problem"; message: string }
+  | { helper: "closed" };
 
 /** Each project has its own port, so Studio finds the right app without being told where it is. */
 export function helperPort(project: string): number {

@@ -185,7 +185,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
   };
 }
 
-function appAddress(value = ""): string {
+export function appAddress(value = ""): string {
   try {
     const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `http://${value}`);
     if (url.protocol === "http:" || url.protocol === "https:") return url.href;

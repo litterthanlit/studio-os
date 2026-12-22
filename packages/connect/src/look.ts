@@ -3,11 +3,13 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
-import type { BrowserContext, Page } from "playwright-core";
+import type { BrowserContext, Dialog, Page } from "playwright-core";
+import { appAddress } from "./args";
 import { openWindow } from "./browser";
 import { validSize } from "./capture";
 import { helperPort, type PictureRequest } from "./protocol";
 import type { CaptureManifest, ConnectEnv, LookOptions } from "./types";
+import { normalizeApiUrl } from "./verify-server";
 
 /** A sentence for the person at the screen. Anything else that goes wrong stays out of what they read. */
 class Problem extends Error {}
@@ -16,8 +18,17 @@ const NO_WINDOW = "Studio couldn’t open a browser window here. Run this on the
 const FROM_CLI = "x-studio-helper";
 const MAX_PNG = 8 * 1024 * 1024;
 
-// Next.js draws this badge over every page it serves in development. Its error dialog stays visible.
-const HIDE_DEV_BADGE = "[data-next-badge-root], [data-nextjs-dev-tools-button] { visibility: hidden !important; }";
+// The text cursor blinks. Next.js draws its badge over every page it serves in development, and its error dialog stays visible.
+const HIDE = "* { caret-color: transparent !important } [data-next-badge-root], [data-nextjs-dev-tools-button] { visibility: hidden !important }";
+
+/** An alert stops a page from answering, and so does a page that hangs. Neither may hold up what comes next. */
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Problem("Your app isn’t answering. If it’s asking you something in its window, answer it, then try again.")), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
 
 /** The browser cannot say which tab the person is looking at, so there has to be one. */
 function onlyPage(context: BrowserContext): Page {
@@ -26,29 +37,56 @@ function onlyPage(context: BrowserContext): Page {
   return page;
 }
 
-/** Pictures the page exactly as it stands. Only its size and scroll position change, and only for a moment. */
+/** Makes the page hold still without changing its content. Returns how to put everything back. */
+const holdStill = (page: Page) => page.evaluateHandle((css) => {
+  const [x, y] = [window.scrollX, window.scrollY];
+  const scrolled = Array.from(document.querySelectorAll("*"))
+    .filter(({ scrollLeft, scrollTop }) => scrollLeft || scrollTop)
+    .map((element) => ({ element, left: element.scrollLeft, top: element.scrollTop }));
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
+  const roots = [document, ...Array.from(document.querySelectorAll("nextjs-portal"), (portal) => portal.shadowRoot)]
+    .filter((root) => root !== null);
+  roots.forEach((root) => { root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet]; });
+  // An animation without an end never holds still. The others are left to finish.
+  const endless = document.getAnimations()
+    .filter((animation) => animation.playState === "running" && animation.effect?.getComputedTiming().endTime === Infinity)
+    .map((animation) => ({ animation, time: animation.currentTime }));
+  endless.forEach(({ animation }) => animation.cancel());
+  return () => {
+    roots.forEach((root) => { root.adoptedStyleSheets = root.adoptedStyleSheets.filter((each) => each !== sheet); });
+    endless.forEach(({ animation, time }) => { animation.play(); animation.currentTime = time; });
+    window.scrollTo({ left: x, top: y, behavior: "instant" });
+    scrolled.forEach(({ element, left, top }) => element.scrollTo({ left, top, behavior: "instant" }));
+  };
+}, HIDE);
+
+/** Pictures the page as it stands, at the approved size and scroll position. */
 async function photograph(page: Page, { width, height, scrollX, scrollY, stateKey }: PictureRequest) {
   if (!/^https?:/.test(page.url())) throw new Problem("Open your app in its window first, then try again.");
-  const scrollTo = ([left, top]: number[]) => window.scrollTo({ left, top, behavior: "instant" });
-  const position = () => [Math.round(window.scrollX), Math.round(window.scrollY)];
-  const shoot = () => page.screenshot({ type: "png", animations: "disabled", style: HIDE_DEV_BADGE, timeout: 15_000 });
   const cdp = await page.context().newCDPSession(page);
-  const before = await page.evaluate(position);
+  // The size below belongs to this session. Playwright's own screenshot would go back to the scale of the screen.
+  const shoot = async () => Buffer.from((await cdp.send("Page.captureScreenshot", { format: "png" })).data, "base64");
+  const atSize = (size: { width: number; height: number }, dpr?: number) =>
+    page.waitForFunction(([w, h, scale]) => innerWidth === w && innerHeight === h && (!scale || Math.abs(devicePixelRatio - scale) < 0.01),
+      [size.width, size.height, dpr] as const, { timeout: 3000, polling: 50 });
+  const own = await within(5000, page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
+  const release = await holdStill(page);
   try {
     await cdp.send("Emulation.setScrollbarsHidden", { hidden: true });
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-    // The new size and scale arrive a moment after the browser accepts them.
-    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h && devicePixelRatio === 1,
-      [width, height], { timeout: 5000, polling: 50 });
-    await page.evaluate(scrollTo, [scrollX, scrollY]);
-    // After a resize, Chrome keeps the old rounding of some edges. Measuring once at another zoom clears it before anything is drawn.
-    await page.evaluate(() => {
+    await atSize({ width, height }, 1).catch(() => {
+      throw new Problem("Set the zoom of your app’s window to 100%, then try again.");
+    });
+    await page.evaluate(([left, top]) => {
+      window.scrollTo({ left, top, behavior: "instant" });
+      // After a resize, Chrome keeps the old rounding of some edges. Measuring once at another zoom clears it before anything is drawn.
       const { style } = document.documentElement;
       const zoom = style.zoom;
       style.zoom = "2";
       document.documentElement.getBoundingClientRect();
       style.zoom = zoom;
-    });
+    }, [scrollX, scrollY] as const);
     // A page that never settles is pictured as it is.
     await Promise.allSettled([
       page.waitForLoadState("networkidle", { timeout: 3000 }),
@@ -65,18 +103,20 @@ async function photograph(page: Page, { width, height, scrollX, scrollY, stateKe
       png = next;
       if (still) break;
     }
-    const [x, y] = await page.evaluate(position);
+    const at = await page.evaluate(() => ({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) }));
     if (png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) throw new Error("Unexpected picture size.");
     if (png.length > MAX_PNG) throw new Problem("This picture is too large to save. Approve a smaller size.");
     const metadata: CaptureManifest = {
       version: 1, sha256: createHash("sha256").update(png).digest("hex"), stateKey, scope: "viewport",
-      width, height, dpr: 1, scrollX: x!, scrollY: y!, pixelWidth: width, pixelHeight: height,
+      width, height, dpr: 1, scrollX: at.x, scrollY: at.y, pixelWidth: width, pixelHeight: height,
     };
     return { png, metadata };
   } finally {
     await cdp.send("Emulation.clearDeviceMetricsOverride").catch(() => undefined);
     await cdp.send("Emulation.setScrollbarsHidden", { hidden: false }).catch(() => undefined);
-    await page.evaluate(scrollTo, before).catch(() => undefined);
+    // Places inside the page can only be put back once it has its own size again.
+    await atSize(own).catch(() => undefined);
+    await release.evaluate((restore) => restore()).catch(() => undefined);
     await cdp.detach().catch(() => undefined);
   }
 }
@@ -84,12 +124,20 @@ async function photograph(page: Page, { width, height, scrollX, scrollY, stateKe
 async function show(context: BrowserContext, url: string) {
   const page = context.pages().at(-1) ?? await context.newPage();
   await page.bringToFront();
+  // Only a page that is being replaced on purpose may skip its "Leave site?" question.
+  const leave = (dialog: Dialog) => { if (dialog.type() === "beforeunload") void dialog.accept().catch(() => undefined); };
+  page.on("dialog", leave);
   try {
     // Going to the same address again reloads it, except when only its #hash is there.
     if (page.url() === url) await page.reload({ waitUntil: "domcontentloaded" });
     else await page.goto(url, { waitUntil: "domcontentloaded" });
-  } catch {
-    throw new Problem("Nothing answered at that address. Start your app, then run this again.");
+  } catch (error) {
+    // Anything else, such as a slow first load or a certificate warning, is in the window for the person to see.
+    if (/ERR_(CONNECTION|NAME|ADDRESS|EMPTY)/.test(String(error))) {
+      throw new Problem("Nothing answered at that address. Start your app, then run this again.");
+    }
+  } finally {
+    page.off("dialog", leave);
   }
 }
 
@@ -131,7 +179,7 @@ addEventListener("message", async (event) => {
     const png = await response.arrayBuffer();
     tell({ helper: "picture", png, metadata: JSON.parse(response.headers.get("x-picture")) }, [png]);
   } catch {
-    tell({ helper: "problem", message: "Your app’s window was closed. Run the command again." });
+    tell({ helper: "closed" });
   }
 });
 if (opener) tell({ helper: "ready" });
@@ -148,6 +196,7 @@ export async function serve(options: Omit<LookOptions, "url">, launch: () => Pro
   const port = helperPort(project);
   const self = `http://127.0.0.1:${port}`;
   let studio = options.studio;
+  let windowClosed = false;
   let queue: Promise<unknown> = Promise.resolve();
   let opened!: (context: BrowserContext) => void;
   let failed!: (error: unknown) => void;
@@ -155,7 +204,7 @@ export async function serve(options: Omit<LookOptions, "url">, launch: () => Pro
   ready.catch(() => undefined);
   // One thing at a time in the window. A failure does not stop the next one.
   const inTurn = <T>(work: (context: BrowserContext) => Promise<T>): Promise<T> => {
-    const next = queue.then(() => ready).then(work);
+    const next = queue.then(() => ready).then((context) => within(40_000, work(context)));
     queue = next.catch(() => undefined);
     return next;
   };
@@ -175,8 +224,9 @@ export async function serve(options: Omit<LookOptions, "url">, launch: () => Pro
     if (req.method === "GET" && req.url === "/status" && req.headers[FROM_CLI]) return res.end(JSON.stringify({ project }));
     if (req.method === "POST" && req.url === "/open" && req.headers[FROM_CLI] && !req.headers.origin) {
       const next = await body(req) as LookOptions;
-      studio = next.studio;
-      await open(next.url);
+      const url = appAddress(next.url);
+      studio = normalizeApiUrl(next.studio);
+      await open(url);
       return res.end();
     }
     if (req.method === "POST" && req.url === "/picture" && req.headers.origin === self) {
@@ -194,7 +244,8 @@ export async function serve(options: Omit<LookOptions, "url">, launch: () => Pro
 
   const server = createServer((req, res) => {
     void answer(req, res).catch((error) => {
-      if (res.headersSent) return res.destroy();
+      // Studio's small window reads a dropped connection as a closed app.
+      if (res.headersSent || windowClosed) return res.destroy();
       res.writeHead(error instanceof Problem ? 409 : 500, { "Content-Type": "text/plain; charset=utf-8" })
         .end(error instanceof Problem ? error.message : "Studio couldn’t take the picture. Bring your app’s window to the front, then try again.");
     });
@@ -211,8 +262,14 @@ export async function serve(options: Omit<LookOptions, "url">, launch: () => Pro
       server.closeAllConnections();
     }));
     // Closing the last window on a Mac leaves the browser running.
-    const watch = (page: Page) => page.on("close", () => { if (!context.pages().length) void context.close(); });
+    const watch = (page: Page) => page.on("close", () => {
+      if (context.pages().length) return;
+      windowClosed = true;
+      void context.close();
+    });
     context.pages().forEach(watch);
+    // Without a listener, alert() and confirm() are answered before the person sees them.
+    context.on("dialog", () => undefined);
     context.on("page", watch);
     opened(context);
     return { open, closed };
@@ -225,8 +282,8 @@ export async function serve(options: Omit<LookOptions, "url">, launch: () => Pro
 }
 
 const READY = [
-  "Your app is open in its own window. Sign in there if you need to, and leave the window open.",
-  "In Studio, choose Show the result. Close the window when you are done.",
+  "Your app is open in its own window. Sign in if you need to, and leave it open.",
+  "Then go back to Studio and take the picture.",
 ];
 
 async function askRunning({ project, studio, url }: LookOptions, fetcher: typeof fetch): Promise<boolean> {
@@ -259,7 +316,10 @@ export async function look(env: Pick<ConnectEnv, "home" | "log" | "fetch" | "get
     return true;
   }
   try {
-    if (!await askRunning(options, env.fetch)) await startInBackground();
+    if (!await askRunning(options, env.fetch)) {
+      // Another run of the same command may have opened the window in the meantime.
+      await startInBackground().catch(async (error) => { if (!await askRunning(options, env.fetch)) throw error; });
+    }
     READY.forEach((line) => env.log(line));
     return true;
   } catch (error) {
@@ -290,7 +350,7 @@ async function runInBackground(home: string, { url, ...options }: LookOptions) {
   try {
     await mkdir(profile, { recursive: true, mode: 0o700 });
     const helper = await serve(options, () => openWindow(profile));
-    await helper.open(url).then(() => report(), (error) => report(error.message));
+    await helper.open(url).then(() => report(), (error) => report(error instanceof Problem ? error.message : NO_WINDOW));
     await helper.closed;
   } catch {
     report(NO_WINDOW);

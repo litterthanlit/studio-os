@@ -17,6 +17,9 @@ async function firstInstalled<T>(launch: (chromium: BrowserType, options: Launch
 
 export const openBrowser = (): Promise<Browser> => firstInstalled((chromium, options) => chromium.launch(options));
 
-/** An ordinary window that stays signed in between runs. */
+/** An ordinary window that stays signed in between runs. It follows the person's own dark mode, motion and contrast settings. */
 export const openWindow = (profile: string): Promise<BrowserContext> => firstInstalled((chromium, options) =>
-  chromium.launchPersistentContext(profile, { ...options, viewport: null, acceptDownloads: false, args: ["--window-size=1440,980"] }));
+  chromium.launchPersistentContext(profile, {
+    ...options, viewport: null, acceptDownloads: false, args: ["--window-size=1440,980"],
+    colorScheme: null, reducedMotion: null, forcedColors: null, contrast: null,
+  }));

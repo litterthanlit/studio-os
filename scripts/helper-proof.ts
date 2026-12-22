@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildSync } from "esbuild";
-import { chromium, type Page } from "playwright";
+import { chromium, type Dialog, type Page } from "playwright";
 import sharp from "sharp";
 import { openAppCommand, saveFilesCommand } from "../lib/verify/helper";
 import type { CaptureMetadata } from "../lib/verify/approval";
@@ -28,6 +28,10 @@ async function commands(home: string) {
   assert.deepEqual(typed(openAppCommand("https://studio-os.io", project)).look,
     { url: "http://localhost:3000/", project, studio: "https://studio-os.io" });
   assert.equal(typed(openAppCommand("http://localhost:3400", project)).look!.studio, "http://localhost:3400");
+  assert.equal(typed(openAppCommand("https://studio-os.io", project, "https://ideas.test/b?v=2#top")).look!.url, "https://ideas.test/b?v=2#top");
+  for (const address of ['https://a.test/"; id; "', "https://a.test/$(id)", "https://a.test/`id`", "https://a.test/a\\b", "https://a.test/!1", "javascript:alert(1)"]) {
+    assert.equal(openAppCommand("https://studio-os.io", project, address), openAppCommand("https://studio-os.io", project), address);
+  }
   assert.deepEqual(typed(saveFilesCommand("https://studio-os.io", wanted)).capture, { stateKey, viewport: { width: 800, height: 600 } });
   assert.equal(parseArgs(["look", "localhost:5173/a?b=1", "--project", project]).look!.url, "http://localhost:5173/a?b=1");
   for (const args of [
@@ -38,8 +42,8 @@ async function commands(home: string) {
     assert.throws(() => parseArgs(args), (error: Error) => !/secret|passwd|elsewhere/.test(error.message), args.join(" "));
   }
 
-  const build = buildHelper(root);
-  assert.equal(buildHelper(root), build, "the same code keeps its address");
+  const build = await buildHelper(root);
+  assert.equal(await buildHelper(root), build, "the same code keeps its address");
   const folder = path.join(home, "package-check");
   await mkdir(folder);
   execFileSync("tar", ["xzf", path.join(root, "public", "helper", `${build}.tgz`), "-C", folder]);
@@ -66,6 +70,10 @@ const send = (method: string, target: string, headers: Record<string, string> = 
 
 const appPage = `<!doctype html><body style="margin:0;height:2000px;background:linear-gradient(#ffe,#eef)">
   <h1>Invoices</h1><p id="size"></p><button onclick="document.querySelector('dialog').showModal()">Inspect</button><dialog>Overdue</dialog>
+  <div id="list" style="height:80px;overflow:auto"><div style="height:900px">Rows</div></div>
+  <style>@keyframes spin { from { transform: translateX(9px) } to { transform: translateX(400px) } } @keyframes leave { to { opacity: 0 } }
+    #spinner { position: fixed; top: 9px; width: 9px; height: 9px; background: #00f; animation: spin 1s infinite } #toast { animation: leave 60s }</style>
+  <div id="spinner"></div><div id="toast" onanimationend="this.remove()">Saved</div>
   <nextjs-portal></nextjs-portal><script>
     const badge = document.querySelector("nextjs-portal").attachShadow({ mode: "open" });
     if (!location.search.includes("clean")) badge.innerHTML = "<div data-next-badge-root style='position:fixed;left:20px;bottom:20px;width:40px;height:40px;background:#000'></div>";
@@ -109,8 +117,12 @@ async function browserProof(home: string) {
     const page = appWindow.pages()[0]!;
     assert.equal(page.url(), `${app.url}/invoices`);
     await page.click("button");
-    await page.evaluate(() => scrollTo(0, 90));
-    const natural = await page.evaluate(() => [innerWidth, innerHeight]);
+    await page.evaluate(() => { scrollTo(0, 90); document.querySelector("#list")!.scrollTop = 333; });
+    const leftAs = () => page.evaluate(() => [
+      innerWidth, innerHeight, scrollY, document.querySelector("#list")!.scrollTop, document.querySelector("dialog")!.open,
+      Boolean(document.querySelector("#toast")), document.querySelector("#spinner")!.getAnimations()[0]?.playState,
+    ]);
+    const natural = await leftAs();
 
     const person = await people.newPage();
     await person.goto(studio.url);
@@ -137,15 +149,15 @@ async function browserProof(home: string) {
     const { sha256, ...metadata } = taken.metadata!;
     assert.match(sha256, /^[0-9a-f]{64}$/);
     assert.deepEqual(metadata, { version: 1, scope: "viewport", dpr: 1, pixelWidth: 800, pixelHeight: 600, ...wanted });
-    assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight, scrollY, document.querySelector("dialog")!.open]), [...natural, 90, true],
-      "the window goes back to how the person left it");
+    assert.deepEqual(await leftAs(), natural, "the window goes back to how the person left it");
+    assert.deepEqual(natural.slice(2), [90, 333, true, true, "running"]);
 
     // The same state in a plain 800 × 600 browser is the picture Studio compares with.
     const plain = await people.newPage({ viewport: { width: 800, height: 600 } });
     await plain.goto(`${app.url}/login`);
     await plain.goto(`${app.url}/invoices?clean`);
     await plain.click("button");
-    await plain.evaluate(() => scrollTo(0, 240));
+    await plain.evaluate(() => { scrollTo(0, 240); document.querySelector("#list")!.scrollTop = 333; document.querySelector("#spinner")!.getAnimations()[0]!.cancel(); });
     await plain.getByText("800 wide").waitFor();
     const [mine, theirs] = [await pixels(taken.png!), await pixels(await plain.screenshot())];
     assert.deepEqual(mine.info, theirs.info);
@@ -157,6 +169,16 @@ async function browserProof(home: string) {
     await second.close();
 
     assert.match((await ask(person, { ...wanted, width: 10 })).problem!, /can’t take/);
+
+    // The person answers their app's questions, not the browser.
+    let question: Dialog | undefined;
+    page.once("dialog", (dialog) => { question = dialog; });
+    const answered = page.evaluate(() => confirm("Delete it?"));
+    assert.match((await ask(person, wanted)).problem!, /isn’t answering/);
+    await question!.accept();
+    assert.equal(await answered, true);
+    assert.equal((await ask(person, wanted)).problem, undefined, "and then it carries on");
+
     await page.goto("about:blank");
     assert.match((await ask(person, wanted)).problem!, /Open your app in its window first/);
 
@@ -189,10 +211,34 @@ async function browserProof(home: string) {
       ["a huge request", 500, "POST", "/picture", own, " ".repeat(20_000)],
       ["a website that opens an address", 404, "POST", "/open", { ...own, "x-studio-helper": "1" }, "{}"],
       ["a website that looks for the helper", 404, "GET", "/status"],
+      ["a file on this computer", 500, "POST", "/open", { "x-studio-helper": "1" }, JSON.stringify({ project, studio: studio.url, url: "file:///etc/passwd" })],
+      ["another website as Studio", 500, "POST", "/open", { "x-studio-helper": "1" }, JSON.stringify({ project, studio: "http://elsewhere.test", url: app.url })],
     ] as Array<[string, number, string, string, Record<string, string>?, string?]>) {
       const answer = await send(...call as Parameters<typeof send>);
       assert.equal(answer.status, status, what);
       assert.equal(answer.headers["access-control-allow-origin"], undefined, what);
+    }
+
+    // Screens draw at other scales, and people zoom. The picture keeps the approved size, or says why it cannot.
+    for (const [scale, zoom] of [[2, 0], [1.25, 0], [1, -1]] as const) {
+      const folder = path.join(home, `scale${scale}${zoom}`);
+      await mkdir(path.join(folder, "Default"), { recursive: true });
+      await writeFile(path.join(folder, "Default", "Preferences"), JSON.stringify({ partition: { default_zoom_level: { x: zoom } } }));
+      const context = await chromium.launchPersistentContext(folder, { executablePath, headless: true, viewport: null, args: [`--force-device-scale-factor=${scale}`] });
+      const into = `${project}scale`;
+      const scaled = await serve({ project: into, studio: studio.url }, async () => context);
+      await scaled.open(`${app.url}/login`);
+      const ratio = await context.pages()[0]!.evaluate(() => devicePixelRatio);
+      assert.ok(Math.abs(ratio - (zoom ? 1 / 1.2 : scale)) < 0.01, `the window has scale ${ratio}`);
+      const answer = await ask(person, wanted, into);
+      if (zoom) assert.match(answer.problem!, /zoom of your app’s window to 100%/);
+      else {
+        assert.equal(answer.problem, undefined, `scale ${scale}`);
+        const { info } = await pixels(answer.png!);
+        assert.deepEqual([info.width, info.height, answer.metadata!.dpr], [800, 600, 1]);
+      }
+      await context.close();
+      await scaled.closed;
     }
 
     // Running the command again brings the same window up to date.
@@ -206,8 +252,11 @@ async function browserProof(home: string) {
     assert.match(logs.at(-1)!, /Start your app, then run this again/);
     assert.equal(logs.join().includes(app.url), false, "addresses stay out of the output");
 
+    const last = ask(person, wanted);
+    await person.waitForEvent("popup");
     await appWindow.pages()[0]!.close();
     await helper.closed;
+    assert.equal((await last).problem, "not running", "closing the window while it is being pictured");
     assert.equal((await ask(person, wanted)).problem, "not running");
   } finally {
     await Promise.allSettled([appWindow.close(), people.close()]);

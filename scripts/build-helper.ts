@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { buildSync } from "esbuild";
 
 function tar(files: Record<string, string>): Buffer {
   const blocks: Buffer[] = [];
@@ -27,7 +26,9 @@ function tar(files: Record<string, string>): Buffer {
  * Packs packages/connect so npx can run it from Studio's own address.
  * npx keeps the copy it downloaded for an address, so every build gets a new one.
  */
-export function buildHelper(root: string): string {
+export async function buildHelper(root: string): Promise<string> {
+  // A development package. next.config.ts loads this file in production too.
+  const { buildSync } = await import("esbuild");
   const source = path.join(root, "packages", "connect");
   const { version, dependencies, engines } = JSON.parse(readFileSync(path.join(source, "package.json"), "utf8"));
   const cli = buildSync({

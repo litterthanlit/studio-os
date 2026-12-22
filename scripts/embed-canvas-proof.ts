@@ -18,6 +18,7 @@
  * Run: npx tsx scripts/embed-canvas-proof.ts
  */
 
+import { PHASE_PRODUCTION_SERVER } from "next/constants";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -107,7 +108,8 @@ async function main() {
       assert.ok(src.includes(header), `next.config.ts missing ${header}`);
     }
 
-    const { default: nextConfig } = await import("../next.config");
+    const { default: config } = await import("../next.config");
+    const nextConfig = await config(PHASE_PRODUCTION_SERVER);
     assert.ok(typeof nextConfig.headers === "function", "nextConfig.headers must be a function");
 
     const env = process.env as Record<string, string | undefined>;

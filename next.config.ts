@@ -1,12 +1,11 @@
 import type { NextConfig } from "next";
+import { PHASE_PRODUCTION_SERVER } from "next/constants";
 import { buildHelper } from "./scripts/build-helper";
 
 const distDir = process.env.NEXT_DIST_DIR?.trim();
-const helperBuild = buildHelper(process.cwd());
 
 const nextConfig: NextConfig = {
   distDir: distDir || ".next",
-  env: { STUDIO_HELPER_BUILD: helperBuild },
   // @react-pdf/renderer requires transpilation in Next.js App Router
   transpilePackages: ["@react-pdf/renderer"],
   // Vercel runs glibc Linux; sharp's musl (Alpine) binaries are dead weight in every function using sharp.
@@ -58,10 +57,6 @@ const nextConfig: NextConfig = {
       },
     ],
   },
-  async rewrites() {
-    // A command copied before the last deploy still runs, with the current helper.
-    return { beforeFiles: [], afterFiles: [], fallback: [{ source: "/helper/:build([0-9a-f]{12}).tgz", destination: `/helper/${helperBuild}.tgz` }] };
-  },
   async headers() {
     const isProd = process.env.NODE_ENV === "production";
     const embedFrameAncestors = [
@@ -111,4 +106,16 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default async function config(phase: string): Promise<NextConfig> {
+  // A running server uses what the build packed. It may have a read-only disk and no development packages.
+  if (phase === PHASE_PRODUCTION_SERVER) return nextConfig;
+  const build = await buildHelper(process.cwd());
+  return {
+    ...nextConfig,
+    env: { STUDIO_HELPER_BUILD: build },
+    // A command copied before the last deploy still finds a helper.
+    rewrites: async () => ({
+      beforeFiles: [], afterFiles: [], fallback: [{ source: "/helper/:build([0-9a-f]{12}).tgz", destination: `/helper/${build}.tgz` }],
+    }),
+  };
+}

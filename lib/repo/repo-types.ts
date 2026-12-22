@@ -5,6 +5,7 @@
 import type { DesignVariableStore } from "../canvas/design-variables";
 import type { DesignSystemTokens } from "../canvas/generate-system";
 import type { LegacyTasteProfile } from "../design-memory/types";
+import type { RepoFound } from "./repo-found";
 
 export type RepoSource = "github" | "folder-upload";
 
@@ -92,6 +93,8 @@ export type RepoAnalysisResult = {
   variableStore: DesignVariableStore;
   dtcg: Record<string, unknown>;
   tasteProfile: LegacyTasteProfile & Record<string, unknown>;
+  /** Which of the values above the repo sets. The rest are neutral fillers. */
+  found: RepoFound;
   stats: {
     scannedFileCount: number;
     /** Files in the repo, read or not. Absent on older syncs. */

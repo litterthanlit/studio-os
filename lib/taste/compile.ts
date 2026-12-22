@@ -25,6 +25,7 @@ import type { DeepPartial, DesignKnobVector } from "@/lib/canvas/design-knobs";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import type { Preference, Provenance } from "@/lib/design-memory/types";
 import type { BriefDirective } from "@/lib/intent/brief";
+import { isNothingFound } from "@/lib/repo/repo-found";
 import type { TasteProfile } from "@/types/taste-profile";
 import { hexToRgb, oklabToRgb, rgbToHex, rgbToOklab } from "@/lib/intent/measure/color";
 
@@ -101,6 +102,11 @@ export function compileLayeredTaste(args: {
   const learned = (args.learned ?? []).filter((rule) => inScope(rule, scope));
   const measured = args.briefDirectives ?? [];
   let tasteProfile = args.derived;
+  // A repo that sets no design values has no taste to follow, unless the designer added some.
+  const hasOverrides = Object.keys({ ...tasteProfile?.userOverrides, ...args.explicit }).length > 0;
+  if (tasteProfile?.origin === "repo-seed" && tasteProfile.repoFound && isNothingFound(tasteProfile.repoFound) && !hasOverrides) {
+    tasteProfile = null;
+  }
   if (tasteProfile && args.explicit) {
     tasteProfile = { ...tasteProfile, userOverrides: { ...tasteProfile.userOverrides, ...args.explicit } };
   }

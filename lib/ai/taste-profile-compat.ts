@@ -65,7 +65,7 @@ export function toLegacy(p: TasteProfile): LegacyTasteProfile {
       ].filter(Boolean) as string[],
       dominantMood: p.colorBehavior.mode,
       contrast: p.typographyTraits.contrast,
-      backgroundPreference: p.colorBehavior.suggestedColors.background,
+      backgroundPreference: p.colorBehavior.suggestedColors.background ?? "",
     },
     imageTreatment: {
       style: p.imageTreatment.style,

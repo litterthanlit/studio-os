@@ -285,7 +285,8 @@ export function inspectorTaste(
   const shorter = Number.isFinite(shorterSide) && shorterSide > 0 ? shorterSide : null;
   const pillThreshold = shorter === null ? Infinity : shorter / 2 - 0.01;
   const stored = uniformRadius(style.borderRadius, shorter);
-  if (stored !== null && gateMeasuresRadius(style, nodeType, context)) {
+  const knowsCorners = profile.origin !== "repo-seed" || Boolean(profile.repoFound?.radius);
+  if (knowsCorners && stored !== null && gateMeasuresRadius(style, nodeType, context)) {
     const radius = measuredRadius(stored, pillThreshold);
     const range = gateRadiusRange(profile);
     const rangeText = range.max >= 999 ? `${range.min}px or more` : range.min === range.max ? `${range.min}px` : `${range.min}–${range.max}px`;

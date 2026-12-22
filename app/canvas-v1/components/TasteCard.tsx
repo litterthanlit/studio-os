@@ -2,6 +2,7 @@
 
 import React from "react";
 import { RotateCw } from "lucide-react";
+import { missingFromRepo } from "@/lib/repo/repo-found";
 import type { TasteProfile } from "@/types/taste-profile";
 import type { FidelityMode } from "@/lib/canvas/directive-compiler";
 import { InspectorSegmentedControl } from "./inspector/InspectorField";
@@ -45,6 +46,8 @@ export function TasteCard({
   }
 
   const {
+    origin,
+    repoFound,
     summary,
     archetypeMatch,
     archetypeConfidence,
@@ -62,6 +65,9 @@ export function TasteCard({
   } = tasteProfile;
 
   const isLowConfidence = archetypeConfidence < 0.5;
+  // A repo has no archetype, layout or imagery to report. It has colors, fonts and a summary.
+  const isRepoSeed = origin === "repo-seed";
+  const repoGaps = isRepoSeed && repoFound ? missingFromRepo(repoFound) : null;
 
   // Color swatches: prefer suggestedColors, fall back to palette name
   const colors: string[] = [];
@@ -88,7 +94,9 @@ export function TasteCard({
           </span>
 
           {/* Archetype badge */}
-          {isLowConfidence ? (
+          {isRepoSeed ? (
+            <span className="truncate text-[11px] text-[var(--text-muted)]">From your repo</span>
+          ) : isLowConfidence ? (
             <span className="truncate text-[11px] text-[var(--text-muted)]">
               {archetypeMatch} · {Math.round(archetypeConfidence * 100)}% (low confidence)
             </span>
@@ -139,13 +147,16 @@ export function TasteCard({
           <span className="text-[12px] text-[var(--text-muted)]">
             Taste brief
           </span>
-          <span className="font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
-            {referenceCount} refs · {Math.round(confidence * 100)}%
-          </span>
+          {!isRepoSeed && (
+            <span className="font-mono text-[9.5px] tabular-nums text-[var(--text-muted)]">
+              {referenceCount} refs · {Math.round(confidence * 100)}%
+            </span>
+          )}
         </div>
         <p className="text-[11px] leading-snug text-[var(--text-secondary)]">
           {summary || `A ${archetypeMatch} direction from ${dominantReferenceType} references.`}
         </p>
+        {repoGaps && <p className="mt-1 text-[11px] leading-snug text-[var(--text-muted)]">{repoGaps}</p>}
       </div>
 
       {/* Adjective pills — limit 5 */}
@@ -177,30 +188,34 @@ export function TasteCard({
       )}
 
       {/* Layout traits */}
-      <div className="mb-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
-        {layoutBias.density && (
-          <span>
-            Density: <span className="text-[var(--text-primary)]">{layoutBias.density}</span>
-          </span>
-        )}
-        {layoutBias.heroStyle && (
-          <span>
-            Hero: <span className="text-[var(--text-primary)]">{layoutBias.heroStyle}</span>
-          </span>
-        )}
-        {layoutBias.whitespaceIntent && (
-          <span>
-            Space: <span className="text-[var(--text-primary)]">{layoutBias.whitespaceIntent}</span>
-          </span>
-        )}
-      </div>
+      {!isRepoSeed && (
+        <>
+          <div className="mb-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
+            {layoutBias.density && (
+              <span>
+                Density: <span className="text-[var(--text-primary)]">{layoutBias.density}</span>
+              </span>
+            )}
+            {layoutBias.heroStyle && (
+              <span>
+                Hero: <span className="text-[var(--text-primary)]">{layoutBias.heroStyle}</span>
+              </span>
+            )}
+            {layoutBias.whitespaceIntent && (
+              <span>
+                Space: <span className="text-[var(--text-primary)]">{layoutBias.whitespaceIntent}</span>
+              </span>
+            )}
+          </div>
 
-      <div className="mb-2 grid grid-cols-2 gap-1.5 text-[10px] leading-snug">
-        <TasteBriefTrait label="Type" value={`${typographyTraits.headingTone} · ${typographyTraits.scale}`} />
-        <TasteBriefTrait label="Images" value={`${imageTreatment.style} · ${imageTreatment.sizing}`} />
-        <TasteBriefTrait label="Color" value={`${colorBehavior.mode} · ${colorBehavior.accentStrategy}`} />
-        <TasteBriefTrait label="CTA" value={`${ctaTone.style} · ${ctaTone.hierarchy}`} />
-      </div>
+          <div className="mb-2 grid grid-cols-2 gap-1.5 text-[10px] leading-snug">
+            <TasteBriefTrait label="Type" value={`${typographyTraits.headingTone} · ${typographyTraits.scale}`} />
+            <TasteBriefTrait label="Images" value={`${imageTreatment.style} · ${imageTreatment.sizing}`} />
+            <TasteBriefTrait label="Color" value={`${colorBehavior.mode} · ${colorBehavior.accentStrategy}`} />
+            <TasteBriefTrait label="CTA" value={`${ctaTone.style} · ${ctaTone.hierarchy}`} />
+          </div>
+        </>
+      )}
 
       {/* Avoid list */}
       {visibleAvoids.length > 0 && (

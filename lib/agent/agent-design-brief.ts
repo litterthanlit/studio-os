@@ -10,6 +10,12 @@ import {
 } from "@/lib/canvas/directive-compiler";
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import {
+  defaultDesignTokens,
+  isDefaultDesignTokens,
+  isPlaceholderColor,
+  STUDIO_DEFAULT_COLORS,
+} from "@/lib/agent/default-design-tokens";
+import {
   buildRepoUnindexedWarning,
   classifyRepoComponentGroup,
   describeComponentSources,
@@ -21,6 +27,7 @@ import {
   layeredTokens,
   type LayeredTaste,
 } from "@/lib/taste/compile";
+import { knownColorMode, repoFoundFromSnapshot, repoFoundText, withRepoFound, type RepoColorRole } from "@/lib/repo/repo-found";
 import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 import { tasteTargets } from "@/lib/taste-check/targets";
 import type { TasteTargets } from "@/lib/taste-check/types";
@@ -116,6 +123,7 @@ export type AgentRepoSnapshotInput = {
       source?: RepoComponentSummary["source"];
     }> | null;
     summary?: Record<string, unknown> | null;
+    extractedCssVars?: unknown;
   } | null;
   ref?: string | null;
   framework?: string | null;
@@ -130,6 +138,7 @@ export type AgentRepoSnapshotInput = {
     source?: RepoComponentSummary["source"];
   }> | null;
   summary?: Record<string, unknown> | null;
+  extractedCssVars?: unknown;
 };
 
 export type AgentDesignBriefRepoContext = {
@@ -143,6 +152,8 @@ export type AgentDesignBriefRepoContext = {
   componentCount: number;
   groups?: Array<{ group: string; world?: string; count: number }>;
   warning?: string;
+  /** Which colors, fonts and corner radius the repo sets, and which token values are placeholders. */
+  designNote?: string;
   componentNote?: string;
   fonts: Array<{ family: string; source?: string; weights?: string[] }>;
   routes: Array<{ path: string; filePath?: string; kind?: string }>;
@@ -240,8 +251,42 @@ function parsePx(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+/** What the repo sets, or null before its first sync. */
+function repoFindings(raw: AgentRepoSnapshotInput | null | undefined, tokens: DesignSystemTokens) {
+  const snap = raw?.snapshot ?? raw;
+  return snap && (snap.summary?.found || snap.extractedCssVars) ? repoFoundFromSnapshot(snap, tokens) : null;
+}
+
+type RepoFindings = NonNullable<ReturnType<typeof repoFindings>>;
+
+/** An older sync stored Studio's own colors for the roles it did not find. Draw those in neutrals. */
+function withoutStudioColors(tokens: DesignSystemTokens, { found, recorded }: RepoFindings): DesignSystemTokens {
+  if (recorded) return tokens;
+  const colors = { ...tokens.colors };
+  for (const [role, filler] of Object.entries(STUDIO_DEFAULT_COLORS) as Array<[RepoColorRole, string]>) {
+    if (!found.colors[role] && colors[role].toUpperCase() === filler) colors[role] = defaultDesignTokens().colors[role];
+  }
+  return { ...tokens, colors };
+}
+
+function describeRepoDesign({ found, recorded }: RepoFindings, tokens: DesignSystemTokens): string {
+  const fill = defaultDesignTokens();
+  const placeholders = [
+    ...(Object.keys(fill.colors) as RepoColorRole[]).filter((role) => !found.colors[role] && isPlaceholderColor(role, tokens.colors[role])),
+    ...(found.fonts.length === 0 && tokens.typography.fontFamily === fill.typography.fontFamily ? ["fontFamily"] : []),
+    ...(found.radius === null && tokens.radii.md === fill.radii.md ? ["radii"] : []),
+  ];
+  return [
+    repoFoundText(found),
+    ...(placeholders.length > 0 ? [`These token values are neutral placeholders, so choose your own: ${placeholders.join(", ")}.`] : []),
+    "Studio did not read type scale, spacing, shadows or motion from the repo, so those token values are not the repo's.",
+    ...(recorded ? [] : ["This sync is from before Studio recorded where each value came from. Re-sync the project to be sure."]),
+  ].join(" ");
+}
+
 function fallbackTargetsFromTokens(tokens: DesignSystemTokens): TasteTargets {
-  const palette = Array.from(
+  const isPlaceholder = isDefaultDesignTokens(tokens);
+  const palette = isPlaceholder ? [] : Array.from(
     new Set(
       [
         tokens.colors.background,
@@ -262,8 +307,8 @@ function fallbackTargetsFromTokens(tokens: DesignSystemTokens): TasteTargets {
 
   return {
     palette,
-    headingFont: tokens.typography.fontFamily || null,
-    bodyFont: tokens.typography.fontFamily || null,
+    headingFont: isPlaceholder ? null : tokens.typography.fontFamily || null,
+    bodyFont: isPlaceholder ? null : tokens.typography.fontFamily || null,
     sectionPadding: { min: unit * 6, max: unit * 12 },
     radius: { min: minRadius, max: maxRadius },
     noShadow: false,
@@ -430,19 +475,25 @@ function buildCompactRepoContext(
 
 export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentDesignBrief {
   const fidelityMode: FidelityMode = input.fidelityMode ?? "balanced";
-  const effectiveTaste = input.layeredTaste?.tasteProfile ?? input.tasteProfile ?? null;
+  const repo = repoFindings(input.repoSnapshot, input.designTokens);
+  // The snapshot can prove a color that an older seed could not tell from a filler.
+  const withFindings = (taste: TasteProfile | null) =>
+    taste?.origin === "repo-seed" && repo ? withRepoFound(taste, repo.found) : taste;
+  const layeredTaste = input.layeredTaste
+    ? { ...input.layeredTaste, tasteProfile: withFindings(input.layeredTaste.tasteProfile) }
+    : null;
+  const effectiveTaste = layeredTaste ? layeredTaste.tasteProfile : withFindings(input.tasteProfile ?? null);
 
-  const compiled = input.layeredTaste
-    ? compileLayeredDirectives(input.layeredTaste, fidelityMode, { appScreen: input.appScreen })
+  const compiled = layeredTaste
+    ? compileLayeredDirectives(layeredTaste, fidelityMode, { appScreen: input.appScreen })
     : compileTasteToDirectives(effectiveTaste, fidelityMode, { appScreen: input.appScreen });
 
+  const baseTokens = repo ? withoutStudioColors(input.designTokens, repo) : input.designTokens;
   const resolvedTokens =
-    input.layeredTaste && !input.tokensAlreadyLayered
-      ? layeredTokens(input.designTokens, input.layeredTaste)
-      : input.designTokens;
+    layeredTaste && !input.tokensAlreadyLayered ? layeredTokens(baseTokens, layeredTaste) : baseTokens;
 
   const targets = effectiveTaste
-    ? tasteTargets(effectiveTaste, { layered: input.layeredTaste, fidelityMode }).targets
+    ? tasteTargets(effectiveTaste, { layered: layeredTaste, fidelityMode }).targets
     : fallbackTargetsFromTokens(resolvedTokens);
 
   const tasteSummary: AgentDesignBrief["tasteSummary"] = effectiveTaste
@@ -451,13 +502,17 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
         summary: effectiveTaste.summary,
         adjectives: effectiveTaste.adjectives,
         archetype: effectiveTaste.archetypeMatch || null,
-        colorMode: effectiveTaste.colorBehavior?.mode ?? null,
-        density: effectiveTaste.layoutBias?.density ?? null,
+        colorMode: knownColorMode(effectiveTaste),
+        density:
+          (effectiveTaste.origin === "repo-seed"
+            ? effectiveTaste.userOverrides?.density
+            : effectiveTaste.layoutBias?.density) ?? null,
       }
     : {
         hasTasteProfile: false,
-        summary:
-          "No taste profile extracted yet; follow the provided designTokens and a crisp, restrained hierarchy.",
+        summary: isDefaultDesignTokens(resolvedTokens)
+          ? `No taste profile yet. ${repo ? `${repoFoundText(repo.found)} ` : ""}The token values are neutral placeholders, so choose colors and type that fit the brief.`
+          : "No taste profile extracted yet; follow the provided designTokens and a crisp, restrained hierarchy.",
         adjectives: [],
         archetype: null,
         colorMode: null,
@@ -512,7 +567,9 @@ export function buildAgentDesignBrief(input: BuildAgentDesignBriefInput): AgentD
     sketchCount: sketches.length,
     pendingDirections,
     pendingDirectionCount: pendingDirections.length,
-    ...(repoContext ? { repoContext } : {}),
+    ...(repoContext
+      ? { repoContext: { ...repoContext, ...(repo ? { designNote: describeRepoDesign(repo, resolvedTokens) } : {}) } }
+      : {}),
     schemaGuide: {
       version: "ir-v7",
       rootRule:

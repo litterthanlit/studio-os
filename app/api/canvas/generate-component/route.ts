@@ -160,8 +160,8 @@ function buildTasteAwareVariantPrompt(args: {
       `palette type: ${tasteProfile.colorBehavior.palette}`,
       `mode: ${tasteProfile.colorBehavior.mode}`,
       `contrast: ${tasteProfile.typographyTraits.contrast}`,
-      `background: ${tasteProfile.colorBehavior.suggestedColors.background}`,
-      `accent: ${tasteProfile.colorBehavior.suggestedColors.accent}`,
+      `background: ${tasteProfile.colorBehavior.suggestedColors.background ?? "not known"}`,
+      `accent: ${tasteProfile.colorBehavior.suggestedColors.accent ?? "not known"}`,
     ]),
     formatTasteSection("Image treatment", [
       `style: ${tasteProfile.imageTreatment.style}`,

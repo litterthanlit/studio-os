@@ -1173,7 +1173,7 @@ export function registerStudioOsMcpTools(
       "get_design_brief",
       {
         description:
-          "Read the stored design brief without running analysis. Check referenceAnalysis for the taste source, freshness and active image coverage. Includes taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference, artboard, and sketch summaries, linked repo summary (repoContext), and the IR v7 DesignNode authoring guide.",
+          "Read the stored design brief without running analysis. Check referenceAnalysis for the taste source, freshness and active image coverage. Includes taste summary, HARD/SOFT/AVOID directives, measurable taste targets, design tokens, reference, artboard, and sketch summaries, linked repo summary (repoContext), and the IR v7 DesignNode authoring guide. For a linked repo, repoContext.designNote says which colors, fonts and corner radius were found in the repo and which token values are neutral placeholders you may replace.",
         inputSchema: {
           projectId: z.string().optional(),
           fidelityMode: z.enum(["close", "balanced", "push"]).optional(),

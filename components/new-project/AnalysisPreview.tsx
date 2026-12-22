@@ -1,6 +1,5 @@
 import type { RepoAnalysisResult, RepoFramework } from "@/lib/repo/repo-types";
-import { isSafeVariableColor } from "@/lib/canvas/design-variables";
-import { storeSwatches } from "@/lib/repo/setup-steps";
+import { foundSwatches } from "@/lib/repo/setup-steps";
 
 const KICKER = "text-[13px] font-medium text-shell-text";
 const CARD = "flex flex-col rounded-panel bg-shell-input p-3.5";
@@ -25,16 +24,9 @@ function SwatchRow({ label, colors }: { label: string; colors: string[] }) {
   );
 }
 
-/** What the analyzer found: stack chips, light and dark swatches from the variable store, fonts. */
+/** What the analyzer found: stack chips, light and dark swatches, fonts. */
 export function AnalysisPreview({ analysis }: { analysis: RepoAnalysisResult }) {
-  const swatches = storeSwatches(analysis.variableStore);
-  const { colors } = analysis.designTokens;
-  // Token fallback: often background and surface are the same color; keys must be unique.
-  const fallback = [colors.background, colors.surface, colors.text, colors.primary, colors.accent].filter(
-    (value, i, all): value is string =>
-      typeof value === "string" && isSafeVariableColor(value) && all.findIndex((v) => v?.toLowerCase() === value.toLowerCase()) === i,
-  );
-  const light = swatches.light.length > 0 ? swatches.light : fallback;
+  const swatches = foundSwatches(analysis);
   const chips = [
     FRAMEWORK_LABELS[analysis.framework] ?? "Web App",
     ...(analysis.tailwindVersion !== "none" ? [`Tailwind ${analysis.tailwindVersion}`] : []),
@@ -54,8 +46,9 @@ export function AnalysisPreview({ analysis }: { analysis: RepoAnalysisResult }) 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className={`${CARD} gap-2.5`}>
           <span className={KICKER}>{swatches.dark.length > 0 ? "Colors, light and dark" : "Colors"}</span>
-          <SwatchRow label="Light" colors={light} />
+          <SwatchRow label="Light" colors={swatches.light} />
           <SwatchRow label="Dark" colors={swatches.dark} />
+          {swatches.light.length + swatches.dark.length === 0 ? <span className="text-[14px]">No colors found in this repo.</span> : null}
         </div>
         <div className={`${CARD} gap-2`}>
           <span className={KICKER}>Typography</span>
@@ -69,7 +62,7 @@ export function AnalysisPreview({ analysis }: { analysis: RepoAnalysisResult }) 
               </span>
             ))
           ) : (
-            <span className="text-[14px]">{analysis.designTokens.typography.fontFamily}</span>
+            <span className="text-[14px]">No fonts found in this repo.</span>
           )}
         </div>
       </div>

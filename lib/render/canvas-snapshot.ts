@@ -6,6 +6,7 @@
 // overlays through Studio OS's existing hardened Chromium pipeline.
 
 import { isIgnoredOrMutedReference, type ReferenceWeight } from "@/lib/agent/agent-references";
+import { isDefaultDesignTokens } from "@/lib/agent/default-design-tokens";
 import type { EffectiveAgentDesignState } from "@/lib/agent/effective-design-state";
 import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { resolveTree } from "@/lib/canvas/component-resolver";
@@ -42,6 +43,7 @@ import {
   type SketchItem,
 } from "@/lib/canvas/unified-canvas-state";
 import { referenceSelectionRank } from "@/lib/canvas/reference-selection";
+import { knownColorMode } from "@/lib/repo/repo-found";
 import { compileLayeredDirectives } from "@/lib/taste/compile";
 import { tasteTargets } from "@/lib/taste-check/targets";
 import { BASE_FONT_FAMILY, DETERMINISM_CSS, renderCspMetaTag } from "./render";
@@ -1030,7 +1032,10 @@ function buildTasteSummary(
     ? tasteTargets(taste, { layered, fidelityMode: "balanced" }).targets
     : null;
 
-  const tokenPalette = [
+  const repoFound = taste?.origin === "repo-seed" ? taste.repoFound : undefined;
+  const tokenPalette = repoFound
+    ? Object.values(repoFound.colors).map(({ value }) => value.toLowerCase())
+    : isDefaultDesignTokens(tokens) ? [] : [
     tokens.colors?.background,
     tokens.colors?.surface,
     tokens.colors?.text,
@@ -1067,8 +1072,8 @@ function buildTasteSummary(
       heading: headingFont,
       body: bodyFont,
     },
-    density: taste?.userOverrides?.density ?? taste?.layoutBias?.density ?? null,
-    colorMode: taste?.colorBehavior?.mode ?? null,
+    density: taste?.userOverrides?.density ?? (repoFound ? null : taste?.layoutBias?.density) ?? null,
+    colorMode: taste ? knownColorMode(taste) : null,
     hardDirectives: compiled.hard.slice(0, MAX_HARD_DIRECTIVES).map((d) => ({
       dimension: d.dimension,
       rule: d.rule,

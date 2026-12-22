@@ -12,7 +12,7 @@ import {
   writeAuditLog,
 } from "./authHelpers";
 import { listTasteLayers, upsertTasteLayer, upsertTokenSet } from "./designMemory";
-import { isRepoSeedLayer } from "../lib/design-memory/types";
+import { isRepoSeedLayer, repoSeedLayer } from "../lib/design-memory/types";
 import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import {
@@ -551,8 +551,7 @@ export const saveProjectRepoBootstrap = mutation({
     if (!previous || isRepoSeedLayer(previous)) {
       await upsertTasteLayer(ctx, access, {
         kind: "derived",
-        data: { ...args.analysis.tasteProfile, origin: "repo-seed", referenceCount: 0 },
-        provenance: [{ source: "measured", confidence: 0.85 }],
+        ...repoSeedLayer(args.analysis.tasteProfile),
         updatedAt: time,
       });
     }

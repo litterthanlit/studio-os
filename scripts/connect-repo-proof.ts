@@ -342,6 +342,134 @@ async function main() {
     assert.equal(buttonComp.importPath, "@/components/ui/button");
   });
 
+  const analyzeCss = (css: string, extra: Array<{ path: string; content: string }> = []) =>
+    analyzeRepoFiles({
+      source: "folder-upload",
+      fullName: "acme/theme",
+      files: [
+        { path: "package.json", content: JSON.stringify({ name: "theme", dependencies: { react: "19.0.0" } }) },
+        { path: "src/index.css", content: css },
+        ...extra,
+      ],
+    });
+  const darkValue = (analysis: ReturnType<typeof analyzeRepoFiles>, id: string) =>
+    analysis.variableStore.variables.find((variable) => variable.id === id)?.values.dark;
+
+  await check("3b. The accent is the app's brand color in every common theme shape", () => {
+    const shadcnDefault = analyzeCss(`
+      @import "tailwindcss";
+      @custom-variant dark (&:is(.dark *));
+      @theme inline {
+        --color-background: var(--background);
+        --color-primary: var(--primary);
+        --color-accent: var(--accent);
+        --color-ring: var(--ring);
+        --radius-sm: calc(var(--radius) - 4px);
+        --radius-md: calc(var(--radius) - 2px);
+        --radius-lg: var(--radius);
+      }
+      :root {
+        --radius: 0.625rem;
+        --background: oklch(1 0 0);
+        --foreground: oklch(0.145 0 0);
+        --primary: oklch(0.205 0 0);
+        --accent: oklch(0.97 0 0);
+        --ring: oklch(0.708 0 0);
+      }
+      .dark {
+        --background: oklch(0.145 0 0);
+        --foreground: oklch(0.985 0 0);
+        --primary: oklch(0.922 0 0);
+        --accent: oklch(0.269 0 0);
+        --ring: oklch(0.556 0 0);
+      }
+    `);
+    assert.equal(shadcnDefault.designTokens.colors.primary, "#171717");
+    assert.equal(shadcnDefault.designTokens.colors.accent, "#171717", "shadcn's hover grey is not the brand");
+    assert.equal(darkValue(shadcnDefault, "color-accent"), "#E5E5E5", "nor is its dark hover grey");
+    assert.equal(shadcnDefault.designTokens.radii.md, "10px", "an unreadable calc() does not hide the readable --radius");
+
+    const shadcnColored = analyzeCss(`
+      :root { --background: 0 0% 100%; --primary: 221.2 83.2% 53.3%; --accent: 210 40% 96.1%; --ring: 215 20% 65%; }
+      .dark { --background: 222.2 84% 4.9%; --primary: 217.2 91.2% 59.8%; --accent: 217.2 32.6% 17.5%; }
+    `);
+    assert.equal(shadcnColored.designTokens.colors.accent, shadcnColored.designTokens.colors.primary);
+    assert.equal(shadcnColored.designTokens.colors.accent, "#2563EB");
+    assert.equal(darkValue(shadcnColored, "color-accent"), "#3B82F6");
+
+    const plainTheme = analyzeCss(`
+      @import "tailwindcss";
+      @theme { --color-background: #fdfcfb; --color-brand: #7c3aed; --color-ink: #1c1917; }
+    `);
+    assert.equal(plainTheme.designTokens.colors.accent, "#7C3AED");
+
+    const realAccent = analyzeCss(`
+      :root { --background: #ffffff; --primary: #111111; --accent: #e4572e; --ring: #2563eb; }
+    `);
+    assert.equal(realAccent.designTokens.colors.accent, "#E4572E", "a real accent beats a black primary and a blue ring");
+
+    const quietAccent = analyzeCss(":root { --background: #ffffff; --primary: #111111; --accent: #87a08b; }");
+    assert.equal(quietAccent.designTokens.colors.accent, "#87A08B", "a muted accent is still the repo's accent");
+  });
+
+  await check("3c. A value for print, contrast, motion or one width never replaces the normal one", () => {
+    const base = "--background: #ffffff; --primary: #2563eb; --radius: 8px;";
+    for (const condition of [
+      "print",
+      "(prefers-contrast: more)",
+      "(forced-colors: active)",
+      "(prefers-reduced-motion: reduce)",
+      "(min-width: 768px)",
+      "screen and (max-width: 40rem)",
+      "(prefers-color-scheme: dark) and (prefers-contrast: more)",
+    ]) {
+      const analysis = analyzeCss(`
+        :root { ${base} }
+        @media ${condition} { :root { --background: #000001; --primary: #000002; --radius: 0; --only-here: #000003; } }
+      `);
+      const { light, dark } = analysis.extractedCssVars;
+      assert.deepEqual([light["--background"], light["--primary"]], ["#ffffff", "#2563eb"], condition);
+      assert.equal(light["--only-here"], undefined, condition);
+      assert.deepEqual(dark, {}, condition);
+      assert.equal(analysis.designTokens.radii.md, "8px", condition);
+      assert.equal(analysis.stats.hasDarkMode, false, condition);
+    }
+    const container = analyzeCss(`:root { ${base} } @container (min-width: 40rem) { :root { --primary: #000002; } }`);
+    assert.equal(container.extractedCssVars.light["--primary"], "#2563eb");
+
+    for (const wrap of [
+      (css: string) => `@media screen { ${css} }`,
+      (css: string) => `@media not print { ${css} }`,
+      (css: string) => `@media print, screen { ${css} }`,
+      (css: string) => `@layer base { ${css} }`,
+      (css: string) => `@supports (color: oklch(0 0 0)) { ${css} }`,
+      (css: string) => `@layer theme { @supports (display: grid) { ${css} } }`,
+      (css: string) => css.replace(":root", "@theme").replace("--background", "--color-background"),
+    ]) {
+      const light = analyzeCss(wrap(":root { --background: #fefce8; }")).extractedCssVars.light;
+      assert.equal(light["--background"] ?? light["--color-background"], "#fefce8", wrap("…"));
+    }
+
+    for (const dark of [
+      "@media (prefers-color-scheme: dark) { :root { --background: #09090b; } }",
+      "@media screen and (prefers-color-scheme: dark) { :root { --background: #09090b; } }",
+      "@layer base { @media (prefers-color-scheme: dark) { :root { --background: #09090b; } } }",
+      ":root { @media (prefers-color-scheme: dark) { --background: #09090b; } }",
+      ".dark { --background: #09090b; }",
+      "[data-theme='dark'] { --background: #09090b; }",
+    ]) {
+      const analysis = analyzeCss(`:root { ${base} } ${dark}`);
+      assert.equal(analysis.extractedCssVars.light["--background"], "#ffffff", dark);
+      assert.equal(analysis.extractedCssVars.dark["--background"], "#09090b", dark);
+      assert.equal(analysis.stats.hasDarkMode, true, dark);
+    }
+    const lightLast = analyzeCss(`
+      :root { --background: #09090b; }
+      @media (prefers-color-scheme: light) { :root { --background: #ffffff; } }
+    `);
+    assert.equal(lightLast.extractedCssVars.light["--background"], "#ffffff");
+  });
+
   await check("4. analyzeRepoFiles on Tailwind v3 tailwind.config.ts + Vite React + src/pages/", () => {
     const analysis = analyzeRepoFiles({
       source: "folder-upload",

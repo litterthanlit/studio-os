@@ -13,6 +13,7 @@ import {
   type DesignVariable,
 } from "../canvas/design-variables";
 import type { DesignSystemTokens } from "../canvas/generate-system";
+import { chroma, deltaE, hexToRgb, rgbToOklab } from "../intent/measure/color";
 import type { LegacyTasteProfile } from "../design-memory/types";
 import type { TasteProfile } from "../../types/taste-profile";
 import {
@@ -801,6 +802,23 @@ function parseSingleCssVarDeclaration(statement: string): { name: string; value:
   return { name, value };
 }
 
+/**
+ * The color scheme a media rule styles on every screen. Null when it applies only sometimes
+ * (print, a width, a contrast setting): its values are not the app's normal look.
+ */
+function mediaColorScheme(header: string): "any" | "light" | "dark" | null {
+  for (const query of splitTopLevelCommas(header.slice("@media".length))) {
+    const features = query
+      .replace(/^(?:only\s+)?(?:all|screen)\b|^not\s+print\b/, "")
+      .replace(/^\s*and\b/, "")
+      .trim();
+    if (!features) return "any";
+    const scheme = features.match(/^\(\s*prefers-color-scheme\s*:\s*(light|dark)\s*\)$/);
+    if (scheme) return scheme[1] as "light" | "dark";
+  }
+  return null;
+}
+
 function parseCssVarBlocks(rawCss: string): {
   blocks: CssVarBlock[];
   hasTailwindV4Directive: boolean;
@@ -906,10 +924,11 @@ function parseCssVarBlocks(rawCss: string): {
         if (
           lowerHeader.startsWith("@media") ||
           lowerHeader.startsWith("@layer") ||
-          lowerHeader.startsWith("@supports") ||
-          lowerHeader.startsWith("@container")
+          lowerHeader.startsWith("@supports")
         ) {
-          const nextDark = inDarkMedia || /prefers-color-scheme\s*:\s*dark/i.test(lowerHeader);
+          const scheme = lowerHeader.startsWith("@media") ? mediaColorScheme(lowerHeader) : "any";
+          if (!scheme) continue;
+          const nextDark = inDarkMedia || scheme === "dark";
           const inheritedTarget = parentSelector
             ? classifySelector(parentSelector, nextDark)
             : parentTarget;
@@ -923,7 +942,7 @@ function parseCssVarBlocks(rawCss: string): {
         }
 
         if (lowerHeader.startsWith("@")) {
-          // Skip @keyframes, @font-face, @property, etc.
+          // Skip @keyframes, @font-face, @property, @container, etc.
           continue;
         }
 
@@ -1575,6 +1594,30 @@ function pickFirstColor(
   return fallback;
 }
 
+const ACCENT_VARS = ["--color-accent", "--accent", "--accent-text", "--color-brand", "--brand", "--color-primary", "--primary"];
+const HIGHLIGHT_VARS = ["--color-ring", "--ring", "--select", "--focus"];
+
+/**
+ * The app's own accent. shadcn's `--accent` is the grey behind a hovered row and its brand color is
+ * `--primary`, so a grey close to the background never counts, and a real hue beats a neutral.
+ * `layers` are searched in order.
+ */
+function pickAccent(layers: Array<Record<string, string>>, background: string): string {
+  const pick = (names: string[], accept: (hex: string) => boolean): string => {
+    for (const vars of layers) {
+      for (const name of names) {
+        const hex = pickFirstColor(vars, [name], "");
+        if (hex && accept(hex)) return hex;
+      }
+    }
+    return "";
+  };
+  const lab = (hex: string) => rgbToOklab(...hexToRgb(hex));
+  const hasHue = (hex: string) => chroma(lab(hex)) >= 0.05;
+  const standsOut = (hex: string) => deltaE(lab(hex), lab(background)) >= 20;
+  return pick(ACCENT_VARS, hasHue) || pick(ACCENT_VARS, standsOut) || pick(HIGHLIGHT_VARS, hasHue);
+}
+
 function parseRadiusToPxString(raw: string | undefined, fallback: string): string {
   if (!raw || hasSecretValue(raw)) return fallback;
   const match = raw.trim().match(/^(\d+(?:\.\d+)?)\s*(px|rem)?$/i);
@@ -2032,7 +2075,7 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
           addFont(fontMap, ff.family, "tailwind-config");
         }
         for (const [rk, rv] of Object.entries(tw.radii)) {
-          if (!(rk in targetRadii)) targetRadii[rk] = rv;
+          if (!(rk in targetRadii) && parseRadiusToPxString(rv, "")) targetRadii[rk] = rv;
         }
       }
     }
@@ -2076,9 +2119,8 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
           if (lowerVar.startsWith("--font-")) continue;
           if (lowerVar === "--radius" || lowerVar.startsWith("--radius-")) {
             const radKey = lowerVar === "--radius" ? "md" : lowerVar.slice("--radius-".length);
-            if (!hasSecretValue(decl.value) && isSafeVariableColor(decl.value)) {
-              targetRadii[radKey] = decl.value;
-            }
+            // `calc(var(--radius) - 2px)` cannot be read, so it must not replace a radius that can.
+            if (parseRadiusToPxString(decl.value, "")) targetRadii[radKey] = decl.value;
           }
 
           const normalizedVal = normalizeCssColorValue(decl.value);
@@ -2186,21 +2228,7 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     ["--color-secondary", "--secondary", "--color-muted", "--muted", "--surface-2", "--surface-3", "--well"],
     "#2A2A2A",
   );
-  const accent = pickLightColor(
-    [
-      "--color-accent",
-      "--accent",
-      "--accent-text",
-      "--color-brand",
-      "--color-ring",
-      "--ring",
-      "--select",
-      "--focus",
-      "--color-primary",
-      "--primary",
-    ],
-    "#4B57DB",
-  );
+  const accent = pickAccent([finalLocalLightVars, finalLightVars], background) || "#4B57DB";
   const border = pickLightColor(
     ["--color-border", "--border", "--line", "--line-strong", "--flat-line", "--color-input", "--input"],
     isDarkHex(background) ? "#2E2E38" : "#E5E5E0",
@@ -2355,11 +2383,12 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
 
   // Build Light + Dark DesignVariableStore
   const seededStore = createDefaultVariableStore(designTokens, tasteProfile);
+  const darkBackground = pickDarkColor(
+    ["--color-background", "--background", "--bg", "--color-bg", "--canvas", "--flat-canvas", "--well"],
+    "#111114",
+  );
   const darkOverrides: Record<string, string> = {
-    "color-background": pickDarkColor(
-      ["--color-background", "--background", "--bg", "--color-bg", "--canvas", "--flat-canvas", "--well"],
-      "#111114",
-    ),
+    "color-background": darkBackground,
     "color-surface": pickDarkColor(
       ["--color-surface", "--surface", "--surface-1", "--color-card", "--card", "--popover", "--color-muted"],
       "#1B1B20",
@@ -2372,10 +2401,7 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
       ["--color-muted-foreground", "--muted-foreground", "--fg-muted", "--color-text-muted", "--text-muted"],
       "#9A9AA6",
     ),
-    "color-accent": pickDarkColor(
-      ["--color-accent", "--accent", "--color-brand", "--color-ring", "--ring"],
-      accent,
-    ),
+    "color-accent": pickAccent([finalLocalDarkVars, finalDarkVars], darkBackground) || accent,
     "color-primary": pickDarkColor(
       ["--color-primary", "--primary", "--color-brand", "--brand"],
       "#FFFFFF",

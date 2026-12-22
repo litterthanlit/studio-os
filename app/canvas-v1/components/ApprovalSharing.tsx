@@ -13,24 +13,44 @@ type ApprovalIdentity = {
 };
 type Access = FunctionReturnType<typeof api.approvals.targetConnections>;
 
-export function ApprovalSharing({ projectId, approvalId, approvalHash, targetAvailable }: ApprovalIdentity & { targetAvailable: boolean }) {
-  // An approval may be superseded or removed in another tab while the dialog is open.
+const noQueries = {};
+
+/** Which connections may read the approved picture, and the owner's way to add one. */
+export function useTargetAccess({ projectId, approvalId, approvalHash }: ApprovalIdentity, skip = false) {
+  const shareTarget = useMutation(api.approvals.shareTarget);
+  // An approval may be superseded or removed in another tab while the window is open.
   const query = React.useMemo(() => ({
     access: { query: api.approvals.targetConnections, args: { projectId, approvalId } },
   }), [projectId, approvalId]);
-  const access: Access | Error | undefined = useQueries(query).access;
-  if (access === undefined) return <p role="status" className="text-xs">Checking image access…</p>;
-  if (access instanceof Error) return <p role="alert" className="text-xs text-error">Image access unavailable. Reopen the current approval.</p>;
+  const found: Access | Error | undefined = useQueries(skip ? noQueries : query).access;
+  const access = found instanceof Error ? undefined : found;
+  return {
+    access,
+    failed: found instanceof Error,
+    share: async (connectionId?: string) => {
+      await shareTarget({
+        projectId, approvalId, approvalHash, expectedConnectionId: access?.sharedWith,
+        ...(connectionId ? { connectionId } : {}),
+      });
+    },
+  };
+}
+
+export function ApprovalSharing({ targetAvailable, ...identity }: ApprovalIdentity & { targetAvailable: boolean }) {
+  const { access, failed, share } = useTargetAccess(identity);
+  if (failed) return <p role="alert" className="text-xs text-error">Image access unavailable. Reopen the current approval.</p>;
+  if (!access) return <p role="status" className="text-xs">Checking image access…</p>;
   return (
-    <SharingControls key={JSON.stringify([projectId, approvalId, approvalHash, access.sharedWith])}
-      identity={{ projectId, approvalId, approvalHash }} access={access} targetAvailable={targetAvailable} />
+    <SharingControls key={JSON.stringify([identity.projectId, identity.approvalId, identity.approvalHash, access.sharedWith])}
+      access={access} share={share} targetAvailable={targetAvailable} />
   );
 }
 
 const control = "min-h-8 cursor-pointer px-3 text-xs focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50";
 
-function SharingControls({ identity, access, targetAvailable }: { identity: ApprovalIdentity; access: Access; targetAvailable: boolean }) {
-  const shareTarget = useMutation(api.approvals.shareTarget);
+function SharingControls({ access, share, targetAvailable }: {
+  access: Access; share: (connectionId?: string) => Promise<void>; targetAvailable: boolean;
+}) {
   const [choice, setChoice] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
@@ -43,7 +63,7 @@ function SharingControls({ identity, access, targetAvailable }: { identity: Appr
     setSaving(true);
     setFailed(false);
     try {
-      await shareTarget({ ...identity, expectedConnectionId: sharedWith, ...(connectionId ? { connectionId } : {}) });
+      await share(connectionId);
       setChoice("");
     } catch {
       setFailed(true);

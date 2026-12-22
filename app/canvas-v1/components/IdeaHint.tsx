@@ -2,13 +2,17 @@
 
 import * as React from "react";
 import { X } from "lucide-react";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useConvexProjectId } from "@/lib/canvas/use-convex-project-id";
 import { useCanvasImageUploader } from "@/lib/canvas/use-canvas-asset-upload";
 import { formatAgentDirectionBrief, getRequestedVariation } from "@/lib/canvas/agent-direction";
 import { useCanvasStateGetter } from "@/lib/canvas/canvas-store";
 import { useFailedEmbedPick, useQueueEmbedOptionPick } from "@/lib/embed/embed-bridge-context";
 import type { AgentDirection, NoteItem } from "@/lib/canvas/unified-canvas-state";
+import { approvalStep, lastFix, type ApprovalStep } from "@/lib/verify/approval-step";
 import { cn } from "@/lib/utils";
+import { useApprovals } from "../hooks/use-approvals";
+import type { ApprovalView } from "./ApprovalPanel";
 
 const quietButton =
   "h-8 shrink-0 cursor-pointer rounded-[6px] px-2.5 text-[13px] font-medium text-[var(--ed-text-secondary)] transition-colors hover:bg-[var(--ed-group)] hover:text-[var(--ed-text)]";
@@ -89,17 +93,54 @@ export function IdeaArrivalHint({
   );
 }
 
+type Picked = { title: string; optionId: string; messageId: string };
+
+/** The picked idea's next step. The strong button shows only when Studio needs the owner. */
+const nextSteps: Record<ApprovalStep, { text: (title: string) => string; button: string; strong?: boolean }> = {
+  building: { text: (title) => `${title} is approved.`, button: "Continue", strong: true },
+  look: { text: (title) => `${title} is built. Does it look right?`, button: "Take a look", strong: true },
+  finishing: { text: (title) => `You said ${title} looks right.`, button: "Tell your agent", strong: true },
+  matches: { text: (title) => `${title} is done.`, button: "Open" },
+  accepted: { text: (title) => `${title} is done.`, button: "Open" },
+  replaced: { text: (title) => `${title} is picked.`, button: "Approve", strong: true },
+};
+
+function PickedNextStep({ projectId, direction, picked, onReview, onOpenThread }: {
+  projectId: Id<"projects">; direction: AgentDirection; picked: Picked;
+  onReview: (view: ApprovalView) => void; onOpenThread: () => void;
+}) {
+  const approvals = useApprovals(projectId);
+  if (!approvals) return null;
+  const approval = approvals !== "denied" && approvals.find((a) => a.current && a.directionId === direction.id &&
+    a.optionId === picked.optionId && a.pickedOptionMessageId === picked.messageId);
+  // A thread that moved on needs a new pick before it can be approved.
+  if (!approval && direction.status !== "picked") return null;
+  const step = nextSteps[approval ? approvalStep(approval, lastFix(approval.approvalId, direction)) : "replaced"];
+  const denied = approvals === "denied";
+  return (
+    <Hint raised={false}>
+      <span className="mr-2 min-w-0">{step.text(picked.title)}</span>
+      <button type="button" className={step.strong && !denied ? inkButton : quietButton}
+        onClick={() => denied ? onOpenThread() : onReview(approval ? approval.approvalId : "approve")}>
+        {denied ? "Details" : step.button}
+      </button>
+    </Hint>
+  );
+}
+
 /** What happens after asking for more, or after a pick. */
 export function IdeaNextStep({
   projectId,
   direction,
-  pickedTitle,
+  picked,
+  onReview,
   onOpenThread,
 }: {
   projectId: string;
   direction: AgentDirection;
   /** Set when the selected idea is the pick. */
-  pickedTitle: string | null;
+  picked: Picked | null;
+  onReview: (view: ApprovalView) => void;
   onOpenThread: () => void;
 }) {
   const signedIn = Boolean(useCanvasImageUploader()?.serverBacked);
@@ -139,13 +180,16 @@ export function IdeaNextStep({
     );
   }
 
-  if (!pickedTitle || pickFailed) return null;
+  if (!picked || pickFailed) return null;
+  if (signedIn && !embedded) {
+    return convexProjectId ? (
+      <PickedNextStep projectId={convexProjectId} direction={direction} picked={picked} onReview={onReview} onOpenThread={onOpenThread} />
+    ) : null;
+  }
   return (
     <Hint raised={false}>
-      <span className="mr-2 min-w-0">{pickedTitle} is picked.</span>
-      <button type="button" onClick={onOpenThread} className={signedIn && !embedded ? inkButton : quietButton}>
-        {signedIn && !embedded ? "Review and approve" : "Details"}
-      </button>
+      <span className="mr-2 min-w-0">{picked.title} is picked.</span>
+      <button type="button" onClick={onOpenThread} className={quietButton}>Details</button>
     </Hint>
   );
 }

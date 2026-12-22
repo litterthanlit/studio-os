@@ -87,6 +87,7 @@ import { resolveTree } from "@/lib/canvas/component-resolver";
 import { canvasItemToDesignNode, getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import { MasterEditOverlay } from "./MasterEditOverlay";
 import { AgentSelectionOverlay } from "./AgentSelectionOverlay";
+import { CanvasApproval, type ApprovalView } from "./ApprovalPanel";
 import { IdeaActions } from "./IdeaActions";
 import { IdeaArrivalHint, IdeaNextStep, type IdeaArrival } from "./IdeaHint";
 import { IdeaLinks } from "./IdeaLinks";
@@ -306,6 +307,7 @@ export function UnifiedCanvasView({
     return match ? { item, ...match } : null;
   }, [items, selectedItemIds, selectedNodeId, state.agentDirections]);
   const selectedIdeaId = selectedIdea?.item.id ?? null;
+  const [openApproval, setOpenApproval] = React.useState<{ directionId: string; view: ApprovalView } | null>(null);
 
   // Panel visibility & tab state
   // Studio opens on the screens. Layers stay closed, and the inspector shows up when there is
@@ -2840,10 +2842,19 @@ export function UnifiedCanvasView({
         <IdeaNextStep
           projectId={projectId}
           direction={selectedIdea.direction}
-          pickedTitle={selectedIdea.isPicked ? selectedIdea.option.title : null}
+          picked={selectedIdea.isPicked
+            ? { title: selectedIdea.option.title, optionId: selectedIdea.option.id, messageId: selectedIdea.messageId }
+            : null}
+          onReview={(view) => setOpenApproval({ directionId: selectedIdea.direction.id, view })}
           onOpenThread={() => openIdeaThread(selectedIdea.direction.id)}
         />
       ) : null}
+
+      <CanvasApproval
+        projectId={projectId}
+        open={openApproval}
+        onView={(view) => setOpenApproval((open) => (view && open ? { ...open, view } : null))}
+      />
 
       {/* Floating Sketch sub-bar above bottom dock */}
       {activeTool === "sketch" && !promptDrawerOpen && (

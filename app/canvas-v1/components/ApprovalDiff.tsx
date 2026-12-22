@@ -1,9 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { describeDifference, type Difference, type Pixels } from "@/lib/verify/picture-difference";
 
 type Pair = { target: ArrayBuffer; implementation: ArrayBuffer };
-type Pixels = Pick<ImageData, "width" | "height" | "data">;
 
 // Reuse the implementation's temporary canvas readback for the overlay.
 // Neither original PNG nor the target pixels are modified.
@@ -41,6 +41,26 @@ async function readPixels(png: ArrayBuffer, ctx: CanvasRenderingContext2D) {
   }
 }
 
+async function readPair({ target, implementation }: Pair): Promise<[ImageData, ImageData]> {
+  const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("Canvas unavailable");
+  return [await readPixels(target, ctx), await readPixels(implementation, ctx)];
+}
+
+/** Undefined while comparing. Null when this browser cannot compare the pictures. */
+export function useDifference(target?: ArrayBuffer | null, implementation?: ArrayBuffer | null): Difference | null | undefined {
+  const [found, setFound] = React.useState<Pair & { difference: Difference | null }>();
+  React.useEffect(() => {
+    if (!target || !implementation) return;
+    let cancelled = false;
+    void readPair({ target, implementation })
+      .then(([a, b]) => describeDifference(a, b), () => null)
+      .then((difference) => { if (!cancelled) setFound({ target, implementation, difference }); });
+    return () => { cancelled = true; };
+  }, [target, implementation]);
+  return found?.target === target && found?.implementation === implementation ? found?.difference : undefined;
+}
+
 function Overlay({ target, implementation }: Pair) {
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const [count, setCount] = React.useState<number | null>(null);
@@ -48,11 +68,7 @@ function Overlay({ target, implementation }: Pair) {
   React.useEffect(() => {
     let cancelled = false;
     async function compare() {
-      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-      if (!ctx) throw new Error("Canvas unavailable");
-      const a = await readPixels(target, ctx);
-      if (cancelled) return;
-      const b = await readPixels(implementation, ctx);
+      const [a, b] = await readPair({ target, implementation });
       if (cancelled || !canvas.current) return;
       const changes = highlightChanges(a, b);
       if (changes === null) {

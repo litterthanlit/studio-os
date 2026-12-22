@@ -1,5 +1,6 @@
-/** Regression checks for nested layer edits and drag-and-drop. */
+/** Regression checks for nested layer edits, drag-and-drop, and full or blocked browser storage. */
 import assert from "node:assert/strict";
+import { ConvexProvider, type ConvexReactClient } from "convex/react";
 import { getNodeTree } from "../lib/canvas/canvas-item-conversion";
 import { canvasReducer, createInitialReducerState } from "../lib/canvas/canvas-reducer";
 import { walkDesignTree, type DesignNode } from "../lib/canvas/design-node";
@@ -182,4 +183,135 @@ async function testKeyboardCutAndPaste() {
   }
 }
 
-testKeyboardCutAndPaste().then(() => console.log("Canvas edit safety proof passed"));
+// Storage that is full or blocked may cost a preference, never the open canvas or its stored copy.
+async function testUnavailableStorage() {
+  const { installHappyDom } = await import("./lib/happy-dom-globals");
+  const browser = installHappyDom("http://localhost:3000/canvas?project=storage");
+  const React = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { AppRouterContext } = await import("next/dist/shared/lib/app-router-context.shared-runtime");
+  const { CanvasProvider, useCanvas } = await import("../lib/canvas/canvas-context");
+  const { loadUnifiedCanvas, saveUnifiedCanvas } = await import("../lib/canvas/unified-canvas-state");
+  const { markFitOnOpen } = await import("../lib/canvas/fit-on-open");
+  const { UnifiedCanvasView } = await import("../app/canvas-v1/components/UnifiedCanvasView");
+  const { OnboardingHint } = await import("../app/canvas-v1/components/OnboardingHint");
+  const { ComposeDocumentView } = await import("../app/canvas-v1/components/ComposeDocumentView");
+  const { Preloader } = await import("../components/preloader");
+  const { defaultDesignTokens } = await import("../lib/agent/default-design-tokens");
+  type CanvasState = ReturnType<typeof useCanvas>;
+
+  // Its canceled animations reject a promise nobody reads.
+  Reflect.deleteProperty(browser.Element.prototype, "animate");
+
+  const { localStorage } = browser;
+  const { setItem } = localStorage;
+  /** Refuses writes to matching keys, as a full browser does. The value already stored stays. */
+  const fill = (matches: (key: string) => boolean = () => true) =>
+    Object.defineProperty(localStorage, "setItem", {
+      configurable: true,
+      value(key: string, value: string) {
+        if (matches(key)) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        setItem.call(localStorage, key, value);
+      },
+    });
+  const free = () => Object.defineProperty(localStorage, "setItem", { configurable: true, value: setItem });
+  /** Refuses even the `window.localStorage` read, as a browser with site data turned off does. */
+  const block = () => {
+    const get = () => { throw new DOMException("Access is denied.", "SecurityError"); };
+    Object.defineProperty(browser, "localStorage", { configurable: true, get });
+    Object.defineProperty(browser, "sessionStorage", { configurable: true, get });
+  };
+
+  // The one-time layout migration.
+  const done = "studio-os:migration-v2-hug";
+  const legacyRoot = { ...root, style: { width: "auto" } } as unknown as DesignNode;
+  const stored: [string, object][] = [
+    ["studio-os:canvas-v3:storage", { ...createEmptyCanvas(), items: [{ ...desktop, pageTree: legacyRoot }] }],
+    ["studio-os:compose-workspace:legacy", { artboards: [{ pageTree: legacyRoot }] }],
+    ["studio-os:component-library", [{ id: "saved", node: legacyRoot }]],
+  ];
+  for (const [failing] of [...stored, [""]] as [string][]) {
+    localStorage.clear();
+    for (const [key, value] of stored) localStorage.setItem(key, JSON.stringify(value));
+    fill((key) => key.startsWith(failing));
+    assert.deepEqual(ids(loadUnifiedCanvas("storage").items[0]), ids(desktop), "the saved canvas opens");
+    assert.equal(localStorage.getItem(done), null, `a failed write to ${failing || "any key"} leaves the migration to run again`);
+    const original = stored.find(([key]) => key === failing);
+    if (original) assert.equal(localStorage.getItem(failing), JSON.stringify(original[1]), "and the stored copy as it was");
+    free();
+    loadUnifiedCanvas("storage");
+    for (const [key] of stored) assert.match(localStorage.getItem(key)!, /"width":"hug"/, `${key} migrates once there is room`);
+    assert.ok(localStorage.getItem(done));
+  }
+
+  // The mounted editor.
+  let crash: unknown = null;
+  let canvas!: CanvasState;
+  class Boundary extends React.Component<{ children?: React.ReactNode }> {
+    state = { crashed: false };
+    static getDerivedStateFromError() { return { crashed: true }; }
+    componentDidCatch(error: unknown) { crash = error; }
+    render() { return this.state.crashed ? null : this.props.children; }
+  }
+  const Probe = () => { canvas = useCanvas(); return null; };
+  const client = {
+    watchQuery: () => ({ onUpdate: () => () => {}, localQueryResult: () => null, localQueryLogs: () => undefined }),
+    mutation: async () => null,
+  } as unknown as ConvexReactClient;
+  const router = { push() {}, replace() {}, prefetch() {}, refresh() {}, back() {}, forward() {} } as unknown as
+    React.ContextType<typeof AppRouterContext>;
+  const mount = async (...children: React.ReactNode[]) => {
+    crash = null;
+    const mounted = createRoot(browser.document.createElement("div") as unknown as HTMLElement);
+    await React.act(async () => mounted.render(
+      React.createElement(AppRouterContext.Provider, { value: router }, React.createElement(ConvexProvider, { client },
+        React.createElement(Boundary, null, React.createElement(CanvasProvider, { projectId: "storage" } as never,
+          React.createElement(Probe), ...children))))));
+    return { act: (run: () => void) => React.act(async () => run()), close: () => React.act(async () => mounted.unmount()) };
+  };
+  const view = () => React.createElement(UnifiedCanvasView, { projectId: "storage" });
+  const saved = { ...createEmptyCanvas(), items: [desktop], viewport: { pan: { x: 0, y: 0 }, zoom: 1 } };
+  const { error } = console;
+  console.error = () => {};
+  try {
+    localStorage.clear();
+    localStorage.setItem("studio-os:onboarding-complete", "true");
+    saveUnifiedCanvas("storage", saved);
+    fill();
+    let editor = await mount(view());
+    await editor.act(() => canvas.dispatch({ type: "ADD_ITEM", item: { ...frame, id: "unsaved" } }));
+    await editor.act(() => canvas.dispatch({ type: "SET_VIEWPORT", pan: { x: 0, y: 0 }, zoom: 0.7 }));
+    assert.equal(crash, null, "zooming a canvas with unsaved edits keeps it open when storage is full");
+    assert.equal(canvas.state.viewport.zoom, 0.48, "and still settles on the comfortable zoom");
+    assert.ok(canvas.state.items.some((item) => item.id === "unsaved"));
+    await editor.close();
+
+    free();
+    markFitOnOpen("storage");
+    fill();
+    editor = await mount(view());
+    assert.equal(crash, null, "a canvas that fits itself on open opens when storage is full");
+    await editor.close();
+    free();
+
+    block();
+    editor = await mount(
+      React.createElement(Preloader, null, "page"),
+      React.createElement(OnboardingHint, { hintKey: "proof", text: "Hint" }),
+      React.createElement(ComposeDocumentView, {
+        pageTree: { ...root, type: "page", children: [{ ...title, type: "heading" }] }, tokens: defaultDesignTokens(),
+        breakpoint: "desktop", selectedNodeId: title.id, onSelectNode() {}, interactive: true,
+      }),
+    );
+    assert.equal(crash, null, "blocked storage does not close the canvas over a hint or the opening animation");
+    assert.deepEqual(loadUnifiedCanvas("storage").items, [], "or stop a project from opening without its browser copy");
+    await editor.close();
+  } finally {
+    console.error = error;
+    await browser.happyDOM.close();
+  }
+}
+
+testKeyboardCutAndPaste()
+  .then(testUnavailableStorage)
+  .then(() => console.log("Canvas edit safety proof passed"));

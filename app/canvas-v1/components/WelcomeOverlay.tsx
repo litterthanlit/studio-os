@@ -8,6 +8,8 @@
 
 import * as React from "react";
 import { persistStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
+import { LOCAL_PROJECT_SAVE_ERROR } from "@/lib/project-store";
+import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -28,23 +30,18 @@ export function useWelcomeOverlay() {
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    const seen = window.localStorage.getItem(ONBOARDING_KEY);
-    if (!seen) {
+    if (!readCanvasPreference(ONBOARDING_KEY, "true")) {
       setVisible(true);
     }
   }, []);
 
   const dismiss = React.useCallback(() => {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(ONBOARDING_KEY, "true");
-    }
     setVisible(false);
+    writeCanvasPreference(ONBOARDING_KEY, "true");
   }, []);
 
   const show = React.useCallback(() => {
-    if (typeof window !== "undefined") {
-      window.localStorage.removeItem(ONBOARDING_KEY);
-    }
+    writeCanvasPreference(ONBOARDING_KEY, null);
     setVisible(true);
   }, []);
 
@@ -61,6 +58,7 @@ type WelcomeOverlayProps = {
 
 export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlayProps) {
   const isStarter = projectId === STARTER_CANVAS_PROJECT_ID;
+  const [saveFailed, setSaveFailed] = React.useState(false);
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   const primaryRef = React.useRef<HTMLButtonElement>(null);
 
@@ -86,6 +84,10 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
       return;
     }
     const starterId = persistStarterCanvas();
+    if (!starterId) {
+      setSaveFailed(true);
+      return;
+    }
     onDismiss();
     // Navigate to the starter canvas
     window.location.href = `/canvas?project=${encodeURIComponent(starterId)}`;
@@ -146,6 +148,12 @@ export function WelcomeOverlay({ visible, onDismiss, projectId }: WelcomeOverlay
             ))}
           </ol>
         </div>
+
+        {saveFailed ? (
+          <p role="alert" className="px-7 text-[13px] leading-[1.45] text-[var(--text-primary)]">
+            {LOCAL_PROJECT_SAVE_ERROR}
+          </p>
+        ) : null}
 
         {/* CTAs */}
         <div className="flex shrink-0 gap-2.5 px-4 py-4 sm:px-7">

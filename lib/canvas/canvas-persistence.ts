@@ -22,6 +22,8 @@ export type CanvasSyncMetadata = {
   source: "local" | "remote";
   /** Persist hash of the canvas body stored in localStorage alongside this metadata. */
   contentHash?: string;
+  /** Convex project that `revision` belongs to. A slug can be reused by another project. */
+  cloudId?: string;
 };
 
 export type SaveCanvasSyncMetadataOptions = {
@@ -43,6 +45,7 @@ function normalizeSyncMetadata(meta: CanvasSyncMetadata): CanvasSyncMetadata {
   if (typeof meta.contentHash === "string" && meta.contentHash.length > 0) {
     normalized.contentHash = meta.contentHash;
   }
+  if (meta.cloudId) normalized.cloudId = meta.cloudId;
   return normalized;
 }
 
@@ -82,6 +85,8 @@ function parseCanvasSyncMetadata(raw: string | null): CanvasSyncMetadata | null 
     if (rawHash.length > 0) {
       meta.contentHash = rawHash;
     }
+    const rawCloudId = parsed.cloudId ?? parsed.c;
+    if (typeof rawCloudId === "string" && rawCloudId) meta.cloudId = rawCloudId;
     return meta;
   } catch {
     return null;
@@ -94,6 +99,7 @@ function serializeUltraCompactSyncMetadata(meta: CanvasSyncMetadata): string {
     t: meta.savedAt,
     s: meta.source === "local" ? "l" : "r",
     ...(meta.contentHash ? { h: meta.contentHash } : {}),
+    ...(meta.cloudId ? { c: meta.cloudId } : {}),
   });
 }
 
@@ -278,15 +284,25 @@ export function clearCanvasSyncMetadata(projectId: string): void {
   clearSessionSyncMetadata(projectId);
 }
 
-export function touchLocalCanvasSyncMetadata(projectId: string, contentHash?: string): void {
+/** The cloud save a local draft was made from. */
+export type CanvasDraftBase = Pick<CanvasSyncMetadata, "revision" | "cloudId">;
+
+export function touchLocalCanvasSyncMetadata(
+  projectId: string,
+  contentHash?: string,
+  base?: CanvasDraftBase,
+): void {
   const existing = loadCanvasSyncMetadata(projectId);
+  const { revision, cloudId } = base ?? existing ?? { revision: 0 };
   saveCanvasSyncMetadata(
     projectId,
     {
-      revision: existing?.revision ?? 0,
-      savedAt: Math.max(Date.now(), existing?.savedAt ?? 0),
+      revision,
+      // Later than the last cloud save even when this device's clock is behind the server's.
+      savedAt: Math.max(Date.now(), (existing?.savedAt ?? 0) + 1),
       source: "local",
       ...(contentHash ? { contentHash } : {}),
+      ...(cloudId ? { cloudId } : {}),
     },
     { allowSessionFallback: true },
   );

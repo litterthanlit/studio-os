@@ -4,7 +4,7 @@
 // localStorage project state stays the cache; when signed in, Convex
 // `projectDesignState` is the copy agents read (`convex/designState.ts`).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { isDefaultDesignTokens } from "@/lib/agent/default-design-tokens";
@@ -81,10 +81,35 @@ type RemoteDesignState = {
   designTokens: DesignSystemTokens | null;
 } | null;
 
-export function useProjectDesignState(
-  projectId: string | null | undefined,
-  options: { onRemoteTaste?: (taste: TasteProfile) => void } = {},
-) {
+type HeldDesignState = {
+  projectId: string | null;
+  tasteProfile: TasteProfile | null;
+  designTokens: DesignSystemTokens | null;
+};
+
+const NOTHING_HELD: HeldDesignState = { projectId: null, tasteProfile: null, designTokens: null };
+
+/**
+ * Saves on their way to the server, per Convex project and shared by every panel in this tab.
+ * Until they land, the server's copy is older than the one on screen. Convex delivers a save's
+ * own result before it settles the save.
+ */
+const savesInFlight = new Map<string, number>();
+const saveListeners = new Set<() => void>();
+
+function countSave(convexProjectId: string, change: 1 | -1) {
+  savesInFlight.set(convexProjectId, (savesInFlight.get(convexProjectId) ?? 0) + change);
+  for (const notify of saveListeners) notify();
+}
+
+function subscribeToSaves(notify: () => void) {
+  saveListeners.add(notify);
+  return () => {
+    saveListeners.delete(notify);
+  };
+}
+
+export function useProjectDesignState(projectId: string | null | undefined) {
   const configured = isConvexCanvasSyncConfigured();
   const currentUser = useQuery(api.users.current, configured ? {} : "skip");
   const signedIn = configured && Boolean(currentUser);
@@ -107,84 +132,81 @@ export function useProjectDesignState(
     signedIn && convexProjectId ? { projectId: convexProjectId } : "skip",
   ) as RemoteDesignState | undefined;
   const saveDesignState = useMutation(api.designState.save);
-
-  const [tasteProfile, setTasteProfile] = useState<TasteProfile | null>(() =>
-    projectId ? ((getProjectState(projectId).canvas?.tasteProfile as TasteProfile | null) ?? null) : null,
+  const saving = useSyncExternalStore(
+    subscribeToSaves,
+    () => Boolean(convexProjectId && savesInFlight.get(convexProjectId)),
+    () => false,
   );
-  const [designTokens, setDesignTokens] = useState<DesignSystemTokens | null>(() =>
-    projectId
-      ? ((getProjectState(projectId).canvas?.designTokens as DesignSystemTokens | null) ?? null)
-      : null,
+
+  // Nothing until mounted, so the first render matches the server.
+  const [held, setHeld] = useState(NOTHING_HELD);
+  const { tasteProfile, designTokens } = held.projectId === projectId ? held : NOTHING_HELD;
+  const hold = useCallback(
+    (patch: DesignStatePatch) =>
+      setHeld((current) => (current.projectId === projectId ? { ...current, ...patch } : current)),
+    [projectId],
   );
 
   // Stay reactive to local taste extraction / token updates on this device.
   useEffect(() => {
-    if (!projectId) {
-      setTasteProfile(null);
-      setDesignTokens(null);
-      return;
-    }
-    let lastTasteJson: string | null = null;
-    let lastTokensJson: string | null = null;
+    if (!projectId) return;
+    setHeld({ ...NOTHING_HELD, projectId });
+    let lastTasteJson = "null";
+    let lastTokensJson = "null";
     const syncLocal = () => {
       const local = getProjectState(projectId).canvas;
       const nextTaste = (local?.tasteProfile as TasteProfile | null) ?? null;
       const nextTokens = (local?.designTokens as DesignSystemTokens | null) ?? null;
       const tasteJson = JSON.stringify(nextTaste);
       const tokensJson = JSON.stringify(nextTokens);
-      if (tasteJson !== lastTasteJson) {
-        lastTasteJson = tasteJson;
-        setTasteProfile(nextTaste);
-      }
-      if (tokensJson !== lastTokensJson) {
-        lastTokensJson = tokensJson;
-        setDesignTokens(nextTokens);
-      }
+      // A full browser drops the cached copy. Only the server clears a value, below.
+      if (nextTaste && tasteJson !== lastTasteJson) hold({ tasteProfile: nextTaste });
+      if (nextTokens && tokensJson !== lastTokensJson) hold({ designTokens: nextTokens });
+      lastTasteJson = tasteJson;
+      lastTokensJson = tokensJson;
     };
     syncLocal();
     window.addEventListener(PROJECT_STATE_UPDATED_EVENT, syncLocal);
     return () => window.removeEventListener(PROJECT_STATE_UPDATED_EVENT, syncLocal);
-  }, [projectId]);
+  }, [hold, projectId]);
 
   const pushRemote = useCallback(
     (patch: DesignStatePatch) => {
       if (!serverBacked || !convexProjectId) return;
-      void saveDesignState({ projectId: convexProjectId, ...sanitizeDesignStatePatch(patch) }).catch((error: unknown) => {
-        console.warn("[design-state] Server write failed; kept local cache:", error);
-      });
+      countSave(convexProjectId, 1);
+      void saveDesignState({ projectId: convexProjectId, ...sanitizeDesignStatePatch(patch) })
+        .catch((error: unknown) => {
+          console.warn("[design-state] Server write failed; kept local cache:", error);
+        })
+        .finally(() => countSave(convexProjectId, -1));
     },
     [convexProjectId, saveDesignState, serverBacked],
   );
 
-  /**
-   * Cache locally, then write through to Convex when signed in. `localOnly`
-   * caches what the server already stored (e.g. taste an engine run derived,
-   * which keeps its brief cache key server-side).
-   */
+  /** Cache locally, then write through to Convex when signed in. */
   const persistDesignState = useCallback(
-    (patch: DesignStatePatch, options: { localOnly?: boolean } = {}) => {
+    (patch: DesignStatePatch) => {
       if (!projectId) return;
-      const canvas: Record<string, unknown> = {};
+      const canvas: DesignStatePatch = {};
       if (patch.tasteProfile !== undefined) canvas.tasteProfile = patch.tasteProfile;
       if (patch.designTokens !== undefined) canvas.designTokens = patch.designTokens;
       upsertProjectState(projectId, { canvas });
-      if (!options.localOnly) pushRemote(patch);
+      hold(canvas); // The cache write above can fail when browser storage is full or blocked.
+      pushRemote(patch);
     },
-    [projectId, pushRemote],
+    [hold, projectId, pushRemote],
   );
 
   // Seed the server once per project when remote has nothing, and continuously
   // mirror newer remote taste/tokens into local state across devices & agent runs.
-  const seededProjectRef = useRef<string | null>(null);
-  const lastRemoteTasteRef = useRef<string | null>(null);
-  const onRemoteTaste = options.onRemoteTaste;
+  const lastRemoteRef = useRef<{ projectId: string; state: RemoteDesignState } | null>(null);
   useEffect(() => {
-    if (!projectId || !serverBacked || remote === undefined) return;
+    if (!projectId || !serverBacked || remote === undefined || saving) return;
     const local = getProjectState(projectId).canvas;
+    const previous = lastRemoteRef.current?.projectId === projectId ? lastRemoteRef.current : null;
+    lastRemoteRef.current = { projectId, state: remote };
 
-    if (seededProjectRef.current !== projectId) {
-      seededProjectRef.current = projectId;
-      lastRemoteTasteRef.current = null;
+    if (!previous) {
       const seed: DesignStatePatch = {};
       if (local?.tasteProfile && !remote?.tasteProfile) {
         seed.tasteProfile = local.tasteProfile as TasteProfile;
@@ -199,31 +221,23 @@ export function useProjectDesignState(
       if (Object.keys(seed).length > 0) pushRemote(seed);
     }
 
+    // A reconnect sends the same copy again, and this tab can have moved on since.
+    const isNew = (key: keyof DesignStatePatch) =>
+      JSON.stringify(remote?.[key]) !== JSON.stringify(previous?.state?.[key]);
+    const newest: DesignStatePatch = {};
+    if (remote?.tasteProfile && isNew("tasteProfile")) newest.tasteProfile = remote.tasteProfile;
+    else if (!remote?.tasteProfile && previous?.state?.tasteProfile) newest.tasteProfile = null; // Cleared elsewhere.
+    if (remote?.designTokens && isNew("designTokens")) newest.designTokens = remote.designTokens;
+    hold(newest);
+
     const hydrate: Record<string, unknown> = {};
-    if (remote?.tasteProfile) {
-      const remoteTasteJson = JSON.stringify(remote.tasteProfile);
-      const localTasteJson = JSON.stringify(local?.tasteProfile ?? null);
-      if (remoteTasteJson !== localTasteJson) {
-        hydrate.tasteProfile = remote.tasteProfile;
-      }
-      if (remoteTasteJson !== lastRemoteTasteRef.current) {
-        lastRemoteTasteRef.current = remoteTasteJson;
-        if (remoteTasteJson !== localTasteJson) {
-          onRemoteTaste?.(remote.tasteProfile);
-        }
-      }
-    }
-    if (remote?.designTokens) {
-      const remoteTokensJson = JSON.stringify(remote.designTokens);
-      const localTokensJson = JSON.stringify(local?.designTokens ?? null);
-      if (remoteTokensJson !== localTokensJson) {
-        hydrate.designTokens = remote.designTokens;
-      }
+    for (const key of Object.keys(newest) as (keyof DesignStatePatch)[]) {
+      if (JSON.stringify(newest[key]) !== JSON.stringify(local?.[key] ?? null)) hydrate[key] = newest[key];
     }
     if (Object.keys(hydrate).length > 0) {
       upsertProjectState(projectId, { canvas: hydrate });
     }
-  }, [onRemoteTaste, projectId, pushRemote, remote, serverBacked]);
+  }, [hold, projectId, pushRemote, remote, saving, serverBacked]);
 
   return {
     tasteProfile,

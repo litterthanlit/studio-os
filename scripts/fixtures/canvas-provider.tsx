@@ -1,5 +1,7 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { useWelcomeOverlay, WelcomeOverlay } from "../../app/canvas-v1/components/WelcomeOverlay";
+import { useReferenceExtractor } from "../../app/canvas-v1/hooks/useReferenceExtractor";
 import { CanvasProvider, useCanvas } from "../../lib/canvas/canvas-context";
 import { hashCanvasPersistState } from "../../lib/canvas/canvas-content-hash";
 import type { RemoteCanvasDocument } from "../../lib/canvas/canvas-convex-sync";
@@ -7,9 +9,9 @@ import { loadCanvasSyncMetadata, saveCanvasSyncMetadata } from "../../lib/canvas
 import type { CanvasAction } from "../../lib/canvas/canvas-reducer";
 import { CONVEX_SAVE_DEBOUNCE_MS as debounce } from "../../lib/canvas/canvas-save-policy";
 import {
-  createCodeItem, createEmptyCanvas, loadUnifiedCanvas, saveUnifiedCanvas,
+  createCodeItem, createEmptyCanvas, loadUnifiedCanvas, clearLocalCanvasCache, saveUnifiedCanvas, type ReferenceItem,
 } from "../../lib/canvas/unified-canvas-state";
-import { server } from "./canvas-provider-convex";
+import { server, session } from "./canvas-provider-convex";
 
 // This script runs once in a disposable browser page. React.act drains effects
 // and promises after each event before the next timer is allowed to fire.
@@ -137,7 +139,168 @@ function otherTabSaves(revision: number) {
   server.doc = remote(80, revision);
 }
 
+/** False when the page asks before closing. */
+async function closeTab() {
+  let allowed = true;
+  await act(async () => { allowed = window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
+  return allowed;
+}
+
+/** Move the item in a synced canvas that opened without reaching the cloud, then leave. */
+async function editWithoutCloud({ signedIn = true, contentHash = hashCanvasPersistState(loadUnifiedCanvas(slug)) } = {}) {
+  saveCanvasSyncMetadata(slug, { revision: 2, source: "remote", savedAt: 100, contentHash, cloudId: "project" });
+  server.signedIn = signedIn;
+  await publish(undefined);
+  await move(12);
+  await advance(debounce);
+  await act(async () => root.render(null));
+  equal(loadUnifiedCanvas(slug).items[0].x, 12, "Edit stored in the browser");
+  server.signedIn = true;
+}
+
+type TagCall = { image: string; signal: AbortSignal; respond: (tag: string, ok?: boolean) => void };
+const tagCalls: TagCall[] = [];
+const shotUrl = (name: string) => `https://example.invalid/${name}.png`;
+
+/** The canvas's screens with image analysis on, as UnifiedCanvasView mounts it. */
+function Analysis() {
+  const { state, dispatch } = useCanvas();
+  const { isAnalyzing } = useReferenceExtractor(state.items, dispatch);
+  return state.items.map((item) => item.kind === "reference" && isAnalyzing(item) && <i key={item.id} data-busy={item.id} />);
+}
+
+async function openScreen(projectId: string, name: string) {
+  const state = createEmptyCanvas();
+  state.items = [{
+    kind: "reference", id: "screen", referenceKind: "current-screen", imageUrl: shotUrl(name),
+    x: 0, y: 0, width: 720, height: 420, locked: false, zIndex: 1,
+  }];
+  saveUnifiedCanvas(projectId, state, { touchSyncMeta: false });
+  server.doc = server.published = { ...remote(), state };
+  await act(async () => root.render(<CanvasProvider projectId={projectId}><Probe /><Analysis /></CanvasProvider>));
+}
+
+/** Open a screen named "old" with a tagger that answers only when told to. */
+async function withTagger(test: () => Promise<void>) {
+  const fetch = window.fetch;
+  tagCalls.length = 0;
+  window.fetch = (url, init) => new Promise((resolve) => {
+    equal(url, "/api/ai/tag", "Only the tagger is called");
+    tagCalls.push({
+      image: JSON.parse(init!.body as string).imageUrl,
+      signal: init!.signal!,
+      respond: (tag, ok = true) => resolve({ ok, json: async () => ({ tags: [tag] }) } as Response),
+    });
+  });
+  try {
+    await openScreen(slug, "old");
+    analysis({ calls: ["old"], tags: undefined, busy: true });
+    await test();
+  } finally {
+    window.fetch = fetch;
+  }
+}
+
+function analysis(expected: { calls: string[]; tags: string[] | undefined; busy: boolean }) {
+  const screen = current.state.items.find((item): item is ReferenceItem => item.id === "screen");
+  equal(screen?.extracted?.tags, expected.tags, "Tags on the screen");
+  equal(tagCalls.map((call) => call.image), expected.calls.map(shotUrl), "Images sent for analysis");
+  equal(!!document.querySelector("[data-busy=screen]"), expected.busy, "Analyzing indicator");
+}
+
+function respond(call: number, tag: string, ok?: boolean) {
+  return act(async () => tagCalls[call].respond(tag, ok));
+}
+
+function resync(name: string): CanvasAction[] {
+  return [
+    { type: "PUSH_HISTORY", description: "Re-sync from repo" },
+    { type: "UPDATE_ITEM", itemId: "screen", changes: { imageUrl: shotUrl(name), extracted: undefined } },
+  ];
+}
+
 const cases: Record<string, () => Promise<void>> = {
+  "image analysis restarts when a re-sync swaps the image": () => withTagger(async () => {
+    await dispatch(...resync("new"));
+    await respond(0, "old");
+    analysis({ calls: ["old", "new"], tags: undefined, busy: true });
+    equal(tagCalls[0].signal.aborted, true, "Old image's request cancelled");
+    await respond(1, "new");
+    analysis({ calls: ["old", "new"], tags: ["new"], busy: false });
+    // Same URL, new bytes.
+    await dispatch({ type: "UPDATE_ITEM", itemId: "screen", changes: { contentHash: "v2", extracted: undefined } });
+    analysis({ calls: ["old", "new", "new"], tags: undefined, busy: true });
+  }),
+  "an image swapped in the same update as an answer stays untagged": () => withTagger(async () => {
+    await act(async () => {
+      resync("new").forEach(current.dispatch);
+      tagCalls[0].respond("old");
+    });
+    analysis({ calls: ["old", "new"], tags: undefined, busy: true });
+  }),
+  "moving, resizing or annotating a screen keeps its analysis running": () => withTagger(async () => {
+    await dispatch({ type: "MOVE_ITEM", itemId: "screen", x: 10, y: 15 });
+    await dispatch({ type: "UPDATE_ITEM", itemId: "screen", changes: { width: 360, height: 210 } });
+    await dispatch({ type: "UPDATE_ITEM", itemId: "screen", changes: { annotation: "Keep" } });
+    equal(tagCalls[0].signal.aborted, false, "Request still running");
+    analysis({ calls: ["old"], tags: undefined, busy: true });
+    await respond(0, "old");
+    analysis({ calls: ["old"], tags: ["old"], busy: false });
+  }),
+  "a failed analysis stops the indicator and is not retried by edits": () => withTagger(async () => {
+    await respond(0, "error", false);
+    analysis({ calls: ["old"], tags: undefined, busy: false });
+    await dispatch({ type: "MOVE_ITEM", itemId: "screen", x: 10, y: 15 });
+    analysis({ calls: ["old"], tags: undefined, busy: false });
+  }),
+  "deleting a screen cancels its analysis and undo starts it again": () => withTagger(async () => {
+    await dispatch({ type: "PUSH_HISTORY", description: "Delete" }, { type: "REMOVE_ITEM", itemId: "screen" });
+    equal(tagCalls[0].signal.aborted, true, "Deleted screen's request cancelled");
+    await respond(0, "old");
+    equal(current.state.items, [], "Deleted screen stays gone");
+    await dispatch({ type: "UNDO" });
+    analysis({ calls: ["old", "old"], tags: undefined, busy: true });
+    await respond(1, "again");
+    analysis({ calls: ["old", "old"], tags: ["again"], busy: false });
+  }),
+  "undo past an answer restores the tags without paying for them again": () => withTagger(async () => {
+    await dispatch({ type: "PUSH_HISTORY", description: "Move" }, { type: "MOVE_ITEM", itemId: "screen", x: 10, y: 15 });
+    await respond(0, "old");
+    await dispatch({ type: "UNDO" });
+    equal(current.state.items[0].x, 0, "Move undone");
+    analysis({ calls: ["old"], tags: ["old"], busy: false });
+    await dispatch(...resync("new"));
+    await respond(1, "new");
+    await dispatch({ type: "UNDO" });
+    analysis({ calls: ["old", "new"], tags: ["old"], busy: false });
+    await dispatch({ type: "REDO" });
+    analysis({ calls: ["old", "new"], tags: ["new"], busy: false });
+  }),
+  "an answer does not replace tags the screen already has": () => withTagger(async () => {
+    await dispatch({ type: "UPDATE_ITEM", itemId: "screen", changes: { extracted: { colors: [], fonts: [], tags: ["mine"] } } });
+    await respond(0, "old");
+    analysis({ calls: ["old"], tags: ["mine"], busy: false });
+  }),
+  "switching project mid-analysis leaves the other project's screen alone": () => withTagger(async () => {
+    await openScreen("other-project", "other");
+    await respond(0, "old");
+    analysis({ calls: ["old", "other"], tags: undefined, busy: true });
+    equal(tagCalls[0].signal.aborted, true, "Previous project's request cancelled");
+    await respond(1, "other");
+    analysis({ calls: ["old", "other"], tags: ["other"], busy: false });
+  }),
+  "a new sign-in token restarts running and failed analyses": () => withTagger(async () => {
+    session.token = "second";
+    await openScreen(slug, "old");
+    equal(tagCalls[0].signal.aborted, true, "Previous session's request cancelled");
+    await respond(0, "stale");
+    analysis({ calls: ["old", "old"], tags: undefined, busy: true });
+    await respond(1, "error", false);
+    session.token = "third";
+    await openScreen(slug, "old");
+    await respond(2, "old");
+    analysis({ calls: ["old", "old", "old"], tags: ["old"], busy: false });
+  }),
   async "local edits coalesce, remote updates do not echo"() {
     await publish(remote());
     await move(1);
@@ -182,6 +345,91 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     saved(7);
     equal(server.writes[0].expectedRevision, 2, "Draft revision");
+  },
+  async "an edit made while signed out uploads after signing in"() {
+    await editWithoutCloud({ signedIn: false });
+    await publish(remote());
+    await advance(debounce);
+    saved(12);
+    equal(server.writes[0].expectedRevision, 2, "Draft revision");
+  },
+  async "an edit made before the cloud answers uploads on the next visit"() {
+    await editWithoutCloud();
+    await publish(remote());
+    await advance(debounce);
+    saved(12);
+  },
+  async "a slow device clock does not discard an edit made without the cloud"() {
+    await editWithoutCloud();
+    const ahead = now + 60_000;
+    await publish({ ...remote(), lastSavedAt: ahead, updatedAt: ahead });
+    await advance(debounce);
+    saved(12);
+  },
+  async "an edit on a cache the cloud never confirmed does not replace the cloud copy"() {
+    await editWithoutCloud({ contentHash: "another-canvas" });
+    await publish(remote(60));
+    await advance(debounce);
+    equal(current.state.items[0].x, 60, "Cloud copy kept");
+    saved();
+  },
+  async "an offline draft never replaces another project with the same name"() {
+    await editWithoutCloud();
+    server.projectId = "recreated";
+    await publish(remote(60));
+    await advance(debounce);
+    equal(current.state.items[0].x, 60, "The other project's canvas");
+    saved();
+  },
+  async "closing the tab straight after an offline edit marks it for upload"() {
+    saveCanvasSyncMetadata(slug, {
+      revision: 2, source: "remote", savedAt: 100, contentHash: hashCanvasPersistState(loadUnifiedCanvas(slug)), cloudId: "project",
+    });
+    await publish(undefined);
+    await move(12);
+    await act(async () => { window.dispatchEvent(new Event("pagehide")); });
+    equal(loadCanvasSyncMetadata(slug)?.source, "local", "Marked on pagehide");
+  },
+  async "an early edit does not stop the cache following a recreated cloud canvas"() {
+    saveCanvasSyncMetadata(slug, {
+      revision: 5, source: "remote", savedAt: 100, contentHash: hashCanvasPersistState(loadUnifiedCanvas(slug)), cloudId: "project",
+    });
+    await publish(undefined);
+    await move(12);
+    await advance(550);
+    await publish(remote(0, 1));
+    await advance(debounce);
+    saved(12);
+  },
+  async "a draft survives another tab clearing the cache"() {
+    await publish(remote());
+    clearLocalCanvasCache(slug);
+    server.failure = "offline";
+    await move(12);
+    await advance(550);
+    equal(loadCanvasSyncMetadata(slug)?.revision, 2, "Draft keeps the revision it started from");
+    await act(async () => root.render(null));
+    server.failure = "";
+    server.writes = [];
+    await publish(remote());
+    await advance(debounce);
+    saved(12);
+  },
+  async "an undone edit leaves the cache ready for the next offline visit"() {
+    await publish(remote());
+    await move(10);
+    await advance(550);
+    await dispatch({ type: "UNDO" });
+    await advance(debounce);
+    equal(server.writes.length, 0, "Nothing to send");
+    await act(async () => root.render(null));
+    await publish(undefined);
+    await move(12);
+    await advance(debounce);
+    await act(async () => root.render(null));
+    await publish(remote());
+    await advance(debounce);
+    saved(12);
   },
   async "delete the last item"() {
     await publish(remote());
@@ -321,6 +569,92 @@ const cases: Record<string, () => Promise<void>> = {
     await advance(debounce);
     saved(10);
   },
+  async "a browser-only edit that cannot be stored warns, asks before leaving and can be retried"() {
+    server.signedIn = false;
+    await publish(undefined);
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === `studio-os:canvas-v3:${slug}`) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+    try {
+      await advance(debounce);
+      equal(!!findButton("Retry"), false, "Opening a canvas does not warn");
+      equal(await closeTab(), true, "Nothing to lose yet");
+      await move(12);
+      equal(await closeTab(), false, "Asks before the first failed edit is lost");
+      equal(!!findButton("Retry"), true, "Failed edit offers Retry");
+      equal(loadUnifiedCanvas(slug).items[0].x, 0, "The last saved canvas survives");
+      await click("Dismiss");
+      await dispatch({ type: "SET_VIEWPORT", pan: { x: 50, y: 0 }, zoom: 1 });
+      await advance(debounce);
+      equal(!!findButton("Retry"), false, "Panning does not reopen a dismissed warning");
+      await move(22);
+      await advance(debounce);
+      equal(!!findButton("Retry"), true, "A new edit warns again");
+      await act(async () => equal(current.flushLocalDraft?.(), false, "In-app navigation can tell the edit is unsaved"));
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
+    await click("Retry");
+    equal(!!findButton("Retry"), false, "Saving clears the warning");
+    equal(loadUnifiedCanvas(slug).items[0].x, 22, "Latest edit stored");
+    equal(await closeTab(), true, "Free to leave once stored");
+    equal(server.writes.length, 0, "Nothing sent to the cloud");
+  },
+  async "work already in the cloud can be left after the session ends"() {
+    await publish(remote());
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === `studio-os:canvas-v3:${slug}`) throw new DOMException("Full", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+    try {
+      await move(12);
+      await advance(debounce);
+      equal(server.doc?.revision, 3, "Saved to the cloud");
+      server.signedIn = false;
+      await publish(server.doc);
+      equal(await closeTab(), true, "Nothing to lose");
+      await advance(debounce);
+      equal(!!findButton("Retry"), false, "No false warning");
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
+  },
+  async "the welcome dialog reports a full browser and still closes"() {
+    function Welcome() {
+      const { visible, dismiss } = useWelcomeOverlay();
+      return <WelcomeOverlay visible={visible} onDismiss={dismiss} projectId={slug} />;
+    }
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+    try {
+      await act(async () => root.render(<Welcome />));
+      await click("Open starter canvas");
+      equal(!!document.querySelector("[role=alert]"), true, "Says the starter canvas was not saved");
+      await click("Start from scratch");
+      equal(!!document.querySelector("dialog"), false, "Dialog closes");
+    } finally {
+      Storage.prototype.setItem = setItem;
+    }
+  },
+  async "the welcome dialog stays out of the way when storage is blocked"() {
+    function Welcome() {
+      const { visible, show } = useWelcomeOverlay();
+      return <button onClick={show}>{visible ? "Shown" : "Hidden"}</button>;
+    }
+    const { getItem, removeItem } = Storage.prototype;
+    const blocked = () => { throw new DOMException("Blocked", "SecurityError"); };
+    Object.assign(Storage.prototype, { getItem: blocked, removeItem: blocked });
+    try {
+      await act(async () => root.render(<Welcome />));
+      await click("Hidden");
+      equal(!!findButton("Shown"), true, "It can still be opened by hand");
+    } finally {
+      Object.assign(Storage.prototype, { getItem, removeItem });
+    }
+  },
   async "failed cache writes never mark stale content as synced"() {
     await publish(remote());
     const setItem = Storage.prototype.setItem;
@@ -445,6 +779,8 @@ export async function run() {
     timers.clear();
     server.writes = [];
     server.failure = "";
+    server.signedIn = true;
+    server.projectId = "project";
     server.hold = null;
     saveUnifiedCanvas(slug, canvas(), { touchSyncMeta: false });
     const host = document.body.appendChild(document.createElement("div"));

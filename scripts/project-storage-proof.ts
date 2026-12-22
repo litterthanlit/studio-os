@@ -1,11 +1,12 @@
 /** Regression checks for project-local canvas migrations and deletion. */
 import assert from "node:assert/strict";
+import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import { getNodeTree } from "../lib/canvas/canvas-item-conversion";
 import { loadCanvasSyncMetadata, saveCanvasSyncMetadata } from "../lib/canvas/canvas-persistence";
 import { buildProjectPreviewSummary, sanitizePreviewImageUrl, sanitizePreviewPalette } from "../lib/canvas/canvas-preview-summary";
 import { encodeStoredCanvasState } from "../lib/canvas/canvas-state-codec";
 import { migrateToSingleArtboard } from "../lib/canvas/migrate-responsive";
-import { hydrateStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "../lib/canvas/starter-canvas";
+import { hydrateStarterCanvas, persistStarterCanvas, STARTER_CANVAS_PROJECT_ID } from "../lib/canvas/starter-canvas";
 import { hydrateSampleProjectCanvas, SAMPLE_PROJECT_ID } from "../lib/canvas/sample-project";
 import {
   createEmptyCanvas,
@@ -14,7 +15,7 @@ import {
   saveUnifiedCanvas,
   type ArtboardItem,
 } from "../lib/canvas/unified-canvas-state";
-import { deleteProject, getProjectById, saveProject, uniqueProjectSlug, upsertProjectState } from "../lib/project-store";
+import { clearCachedCopies, deleteProject, getProjectById, saveProject, setProjectReferences, uniqueProjectSlug, upsertProjectState } from "../lib/project-store";
 import { mergeStudioProjects } from "../lib/studio-projects";
 import { createProjectFromAnalysis } from "../lib/repo/create-project-from-analysis";
 
@@ -202,6 +203,108 @@ function checkDemoIsolation() {
   assert.ok(hydrateSampleProjectCanvas(SAMPLE_PROJECT_ID, loadUnifiedCanvas(SAMPLE_PROJECT_ID)).items.length > 0);
 }
 
+/** Save a canvas and mark it as confirmed in the cloud, as the editor does after a sync. */
+function saveCloudCopy(id: string) {
+  const canvas = createEmptyCanvas();
+  canvas.items = [board(id, "desktop")];
+  saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
+  const contentHash = hashStoredCanvasState(storage.getItem(`studio-os:canvas-v3:${id}`));
+  saveCanvasSyncMetadata(id, { source: "remote", revision: 1, savedAt: 1, contentHash });
+  return canvas;
+}
+
+function checkOnlyCopiesAreRemoved() {
+  const tokens = { colors: { primary: "#111111" } } as never;
+  const seed = () => {
+    values.clear();
+    session.clear();
+    const project = (id: string, convexProjectId?: string) =>
+      saveProject({ id, name: id, brief: "", color: "#4B57DB", createdAt: "2026-01-01", convexProjectId });
+    project("cloud", "projects:cloud");
+    project("edited", "projects:edited");
+    project("unlinked");
+    project("local");
+
+    // Copies: two confirmed canvases (one opened from another device, so never listed)...
+    saveCloudCopy("cloud");
+    saveCloudCopy("other-device");
+    // ...mirrors of the project state, and inputs that a saved canvas has replaced.
+    const local = createEmptyCanvas();
+    local.items = [board("local", "desktop")];
+    saveUnifiedCanvas("local", local, { touchSyncMeta: false });
+    upsertProjectState("local", { coverImage: "cover.png", canvas: { designTokens: tokens } });
+    storage.setItem("studio-os:compose-workspace:local", "{}");
+    setProjectReferences("local", []);
+    const copies = [
+      "canvas-v3:cloud", "canvas-v3-sync:cloud", "canvas-v3:other-device", "canvas-v3-sync:other-device",
+      "cover:local", "canvas-system:local", "compose-workspace:local", "references:local",
+    ].map((key) => `studio-os:${key}`);
+
+    // Only copies. Editing while signed out changes the canvas but not its cloud metadata.
+    const edited = saveCloudCopy("edited");
+    edited.prompt.value = "Edited while signed out";
+    saveUnifiedCanvas("edited", edited, { touchSyncMeta: false });
+    saveCloudCopy("unlinked");
+    saveUnifiedCanvas("unlisted-draft", local, { touchSyncMeta: false });
+    upsertProjectState("cloud", { notes: "note", canvas: { fidelityMode: "push" } });
+    for (const key of [
+      "project-state:unlisted-draft", "references:unlisted", "canvas-session:never-migrated",
+      "compose-workspace:never-migrated", "cover:never-migrated", "canvas-system:never-migrated",
+      "canvas-before-responsive:cloud", "canvas-conflict-backup:cloud", "profile",
+    ]) storage.setItem(`studio-os:${key}`, '"only copy"');
+    storage.setItem("studio-os-tasks", "[]");
+    storage.setItem("another-app", "unrelated");
+
+    const kept = new Map(values);
+    for (const key of copies) assert.ok(kept.delete(key), `precondition: ${key}`);
+    return kept;
+  };
+
+  let kept = seed();
+  assert.equal(clearCachedCopies(), 6);
+  assert.deepEqual([...values.keys()].sort(), [...kept.keys()].sort(), "Settings removes copies only");
+  assert.deepEqual(values, kept, "Settings changes nothing it keeps");
+  assert.equal(clearCachedCopies(), 0);
+
+  // A write that can never fit drives quota recovery through everything it may remove.
+  kept = seed();
+  maxBytes = totalBytes();
+  assert.equal(upsertProjectState("new", { notes: "x".repeat(maxBytes) }), false);
+  maxBytes = null;
+  assert.deepEqual([...values.keys()].sort(), [...kept.keys()].sort(), "quota recovery removes copies only");
+  assert.deepEqual(values, kept, "quota recovery changes nothing it keeps");
+
+  // Creating a project replaces the canvas under its slug, so an edited one must not be reused.
+  assert.equal(uniqueProjectSlug("Edited"), "edited-2");
+  deleteProject("edited");
+  const orphan = saveCloudCopy("edited");
+  assert.equal(uniqueProjectSlug("Edited"), "edited", "a confirmed cloud copy can be replaced");
+  orphan.prompt.value = "Edited while signed out";
+  saveUnifiedCanvas("edited", orphan, { touchSyncMeta: false });
+  assert.equal(uniqueProjectSlug("Edited"), "edited-2", "an unlisted edited canvas keeps its slug");
+  for (const key of ["canvas-session", "compose-workspace", "references", "project-state"]) {
+    storage.setItem(`studio-os:${key}:old-${key}`, "{}");
+    assert.equal(uniqueProjectSlug(`Old ${key}`), `old-${key}-2`, `an unlisted draft held only in ${key} keeps its slug`);
+  }
+}
+
+function checkFailedStateWriteKeepsDesignSettings() {
+  values.clear();
+  session.clear();
+  upsertProjectState("app", {
+    canvas: { tasteProfile: { summary: "x".repeat(1000) } as never, fidelityMode: "push" },
+  });
+  const before = storage.getItem("studio-os:project-state:app");
+  maxBytes = totalBytes() + 80;
+  // Larger than the free space, smaller than the settings: dropping them would make it fit.
+  const routes = Array.from({ length: 20 }, (_, i) => ({ path: `/page-${i}` }));
+  const saved = upsertProjectState("app", { repoIndex: { routes, components: [] } as never });
+  maxBytes = null;
+  assert.equal(storage.getItem("studio-os:project-state:app"), before, "a write that does not fit leaves the saved settings alone");
+  assert.equal(saved, false);
+  assert.equal(upsertProjectState("app", { repoIndex: { routes, components: [] } as never }), true);
+}
+
 function checkQuotaEvictionAndCloudFallback() {
   values.clear();
   session.clear();
@@ -225,8 +328,7 @@ function checkQuotaEvictionAndCloudFallback() {
   // Seed caches: legacy mirror + orphan + clean synced cloud canvas + unsynced local draft + guest-only canvas
   storage.setItem("studio-os:canvas-system:synced-old", "x".repeat(400));
   storage.setItem("studio-os:canvas-v3:deleted-orphan", "o".repeat(500));
-  storage.setItem("studio-os:canvas-v3:synced-old", "r".repeat(900));
-  saveCanvasSyncMetadata("synced-old", { revision: 3, savedAt: 1000, source: "remote" });
+  saveCloudCopy("synced-old");
   storage.setItem("studio-os:canvas-v3:dirty-draft", "d".repeat(900));
   saveCanvasSyncMetadata("dirty-draft", { revision: 2, savedAt: 2000, source: "local" });
   storage.setItem("studio-os:canvas-v3:guest-only", "g".repeat(900));
@@ -248,9 +350,9 @@ function checkQuotaEvictionAndCloudFallback() {
     palette: ["#000000", "#FFFFFF"],
     canvas: { designTokens: { colors: { primary: "#000", secondary: "#111", accent: "#4B57DB", background: "#fff", surface: "#f5f5f5", text: "#000", muted: "#666" } } as never },
   });
-  if (storage.getItem("studio-os:canvas-v3:synced-old") === null) {
-    assert.equal(loadCanvasSyncMetadata("synced-old"), null, "evicted remote canvas clears sync metadata");
-  }
+  assert.equal(storage.getItem("studio-os:canvas-v3:synced-old"), null);
+  assert.equal(loadCanvasSyncMetadata("synced-old"), null, "evicted remote canvas clears sync metadata");
+  assert.equal(storage.getItem("studio-os:canvas-v3:deleted-orphan"), "o".repeat(500), "unlisted canvas preserved");
   assert.equal(storage.getItem("studio-os:canvas-v3:dirty-draft"), "d".repeat(900));
   assert.equal(storage.getItem("studio-os:canvas-v3:guest-only"), "g".repeat(900));
 
@@ -506,6 +608,35 @@ async function checkPr183ReviewRegressions() {
     tasteProfile: {},
     stats: { scannedFileCount: 1, cssVarCount: 0, routeCount: 0, componentCount: 0, hasDarkMode: false },
   });
+
+  // Without cloud storage, any rejected write fails the import and leaves nothing behind that
+  // would make the next attempt look like a duplicate.
+  values.clear();
+  session.clear();
+  full = true;
+  assert.equal(persistStarterCanvas(), null);
+  full = false;
+  const setItem = storage.setItem;
+  for (const blocked of ["projects", "project-state:local-test", "canvas-v3:local-test"]) {
+    storage.setItem = (key, value) => {
+      if (key === `studio-os:${blocked}`) throw new DOMException("Full", "QuotaExceededError");
+      setItem(key, value);
+    };
+    try {
+      await assert.rejects(
+        () => createProjectFromAnalysis(makeAnalysis("Local test", "acme/local") as never, { convex: null }),
+        /free up browser storage/,
+        `import succeeded without ${blocked}`,
+      );
+    } finally {
+      storage.setItem = setItem;
+    }
+    assert.equal(getProjectById("local-test"), null);
+    assert.deepEqual([...values.keys()].filter((key) => key.endsWith(":local-test")), []);
+  }
+  const retried = await createProjectFromAnalysis(makeAnalysis("Local test", "acme/local") as never, { convex: null });
+  assert.equal(retried.projectId, "local-test");
+  assert.ok(loadSavedUnifiedCanvas("local-test"));
 
   const makeSixScreens = () =>
     Array.from({ length: 6 }, (_, i) => ({
@@ -767,6 +898,8 @@ Object.defineProperties(globalThis, {
 checkScreenSets();
 checkLegacyPairAndDeletion();
 checkDemoIsolation();
+checkOnlyCopiesAreRemoved();
+checkFailedStateWriteKeepsDesignSettings();
 checkQuotaEvictionAndCloudFallback();
 checkProjectPreviewSummaryAndMerge();
 void checkNonAbortGhostCleanup()

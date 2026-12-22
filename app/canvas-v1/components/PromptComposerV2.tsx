@@ -621,19 +621,31 @@ export function PromptComposerV2({
     () => (projectId ? getProjectState(projectId).canvas?.designTokens ?? null : null),
     [projectId]
   );
-  // Taste profile: seed from project state, then update in-memory when extraction runs
-  const [tasteProfile, setTasteProfile] = React.useState<TasteProfile | null>(
-    () => (projectId ? getProjectState(projectId).canvas?.tasteProfile ?? null : null)
-  );
   // Taste + tokens: localStorage cache, written through to Convex when signed in (agents read it).
   // `cloudSyncStatus` ("cloud" | "local" | "pending") tracks the exact same Convex-sync
   // predicate as `CanvasProvider` without collapsing pending lookups into local-only.
   const {
+    tasteProfile: savedTaste,
     persistDesignState,
     serverBacked: designServerBacked,
     cloudSyncStatus,
     convexProjectId,
-  } = useProjectDesignState(projectId, { onRemoteTaste: setTasteProfile });
+  } = useProjectDesignState(projectId);
+  // Slider moves not saved yet. They sit on top of the saved taste, so a newer copy can arrive underneath.
+  const [pendingSliders, setPendingSliders] = React.useState<ReadonlyMap<IntentSliderId, number>>(() => new Map());
+  const tasteProfile = React.useMemo(
+    () =>
+      savedTaste &&
+      Array.from(pendingSliders).reduce(
+        (tasteProfile, [id, value]) => applySliderValue(tasteProfile, id, value),
+        savedTaste,
+      ),
+    [savedTaste, pendingSliders],
+  );
+  const latestTasteRef = React.useRef(tasteProfile);
+  React.useEffect(() => {
+    latestTasteRef.current = tasteProfile;
+  }, [tasteProfile]);
   const latestCloudSyncStatusRef = React.useRef<CanvasCloudSyncStatus>(cloudSyncStatus);
   const cloudSyncWaitersRef = React.useRef<Set<(status: "cloud" | "local" | "aborted") => void>>(
     new Set(),
@@ -765,14 +777,11 @@ export function PromptComposerV2({
   );
   const convex = useConvex();
 
-  // Fidelity mode: persisted in project state, same pattern as tasteProfile
-  const [fidelityMode, setFidelityMode] = React.useState<FidelityMode>(
-    () => {
-      if (!projectId) return "balanced";
-      const ps = getProjectState(projectId);
-      return ps.canvas?.fidelityMode ?? "balanced";
-    }
-  );
+  // Fidelity mode: persisted in project state, read after mount so the first render matches the server
+  const [fidelityMode, setFidelityMode] = React.useState<FidelityMode>("balanced");
+  React.useEffect(() => {
+    setFidelityMode((projectId && getProjectState(projectId).canvas?.fidelityMode) || "balanced");
+  }, [projectId]);
 
   // Detect if the selected node is a root-level section (direct child of page root)
   const selectedSection = React.useMemo(() => {
@@ -840,15 +849,11 @@ export function PromptComposerV2({
         }
       }
 
-      const updatedProfile = { ...tasteProfile, userOverrides: overrides };
-      setTasteProfile(updatedProfile);
-      if (projectId) {
-        persistDesignState({ tasteProfile: updatedProfile });
-      }
+      persistDesignState({ tasteProfile: { ...tasteProfile, userOverrides: overrides } });
 
       dispatch({ type: "SET_PENDING_TASTE_EDITS", edits: [] });
     },
-    [tasteProfile, projectId, dispatch, persistDesignState, items]
+    [tasteProfile, dispatch, persistDesignState, items]
   );
 
   const [isRefreshingTaste, setIsRefreshingTaste] = React.useState(false);
@@ -878,10 +883,8 @@ export function PromptComposerV2({
       if (!res.ok) throw new Error("Taste extraction failed");
       const data = await res.json();
       if (data && typeof data === "object" && data.summary) {
-        // Refresh re-extracts taste but keeps the designer's corrections.
-        const profile = mergeRefreshedTasteProfile(tasteProfile, data as TasteProfile);
-        setTasteProfile(profile);
-        persistDesignState({ tasteProfile: profile });
+        // Refresh re-extracts taste but keeps the designer's corrections, including any made since it began.
+        persistDesignState({ tasteProfile: mergeRefreshedTasteProfile(latestTasteRef.current, data as TasteProfile) });
       }
     } catch (err) {
       console.error("[TasteCard] Refresh failed:", err);
@@ -890,7 +893,7 @@ export function PromptComposerV2({
     } finally {
       setIsRefreshingTaste(false);
     }
-  }, [isRefreshingTaste, usableRefCount, referenceItems, projectId, prompt.value, tasteProfile, persistDesignState]);
+  }, [isRefreshingTaste, usableRefCount, referenceItems, projectId, prompt.value, persistDesignState]);
 
   const hasArtboards = items.some((i) => i.kind === "artboard");
 
@@ -1155,10 +1158,10 @@ export function PromptComposerV2({
         }
       }
       if (payload.brief) setLastBrief(payload.brief);
-      if (payload.sources.tasteProfile === "extracted" && payload.tasteProfile) {
-        setTasteProfile(payload.tasteProfile);
-        // A server-backed run already saved it as the derived layer (with its brief cache key).
-        persistDesignState({ tasteProfile: payload.tasteProfile }, { localOnly: started.serverBacked });
+      // A server-backed run saves its own taste, and useProjectDesignState brings in the saved copy.
+      const savedByRun = started.serverBacked && !payload.degraded?.includes("taste-not-saved");
+      if (!savedByRun && payload.sources.tasteProfile === "extracted" && payload.tasteProfile) {
+        persistDesignState({ tasteProfile: mergeRefreshedTasteProfile(latestTasteRef.current, payload.tasteProfile) });
       }
       if (payload.sources.designTokens === "derived") {
         persistDesignState({ designTokens: payload.designTokens });
@@ -1408,22 +1411,22 @@ export function PromptComposerV2({
   // ── Intent sliders (1.7) ───────────────────────────────────────────
   // Slider values are explicit taste (userOverrides.knobs): applied at once,
   // written through to design memory once the designer stops dragging.
-  const sliderSaveTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  React.useEffect(() => () => {
-    if (sliderSaveTimer.current) clearTimeout(sliderSaveTimer.current);
+  const savePendingSliders = React.useCallback(() => {
+    if (pendingSliders.size === 0) return;
+    if (tasteProfile) persistDesignState({ tasteProfile });
+    setPendingSliders(new Map());
+  }, [pendingSliders, tasteProfile, persistDesignState]);
+  const savePendingSlidersRef = React.useRef(savePendingSliders);
+  React.useEffect(() => {
+    savePendingSlidersRef.current = savePendingSliders;
+    const timer = setTimeout(savePendingSliders, 400);
+    return () => clearTimeout(timer);
+  }, [savePendingSliders]);
+  // Leaving the project saves a slider that is still waiting.
+  React.useEffect(() => () => savePendingSlidersRef.current(), [projectId]);
+  const handleSliderChange = React.useCallback((id: IntentSliderId, value: number) => {
+    setPendingSliders((current) => new Map(current).set(id, value));
   }, []);
-  const handleSliderChange = React.useCallback(
-    (id: IntentSliderId, value: number) => {
-      if (!tasteProfile) return;
-      const updated = applySliderValue(tasteProfile, id, value);
-      setTasteProfile(updated);
-      if (sliderSaveTimer.current) clearTimeout(sliderSaveTimer.current);
-      sliderSaveTimer.current = setTimeout(() => {
-        if (projectId) persistDesignState({ tasteProfile: updated });
-      }, 400);
-    },
-    [tasteProfile, projectId, persistDesignState],
-  );
 
   // Restyle (B-18): regenerate with a dedicated restyle instruction derived from
   // the slider delta and last run — NEVER reading, mutating, or appending onto
@@ -1440,15 +1443,11 @@ export function PromptComposerV2({
           ? `${basePrompt} — restyle: ${delta}`
           : `Restyle the current design: ${delta}`;
       // Write the slider values now so the run reads them from design memory.
-      if (sliderSaveTimer.current) {
-        clearTimeout(sliderSaveTimer.current);
-        sliderSaveTimer.current = null;
-        if (projectId && tasteProfile) persistDesignState({ tasteProfile });
-      }
+      savePendingSliders();
       skipTasteCheckRef.current = true;
       void handleGenerate(restylePrompt);
     },
-    [prompt.history, selectedSection, projectId, tasteProfile, persistDesignState, handleGenerate],
+    [prompt.history, selectedSection, savePendingSliders, handleGenerate],
   );
   const pendingAnswerRef = React.useRef(false);
   const handleBriefAnswer = React.useCallback((questionId: string, option: string) => {

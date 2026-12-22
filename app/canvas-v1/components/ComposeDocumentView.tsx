@@ -19,6 +19,7 @@ import {
 import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import { useCanvasDispatch, useCanvasSelector, useCanvasStateGetter } from "@/lib/canvas/canvas-store";
 // NodeFormatToolbar removed — text formatting now handled entirely by inspector panel
+import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 import { SectionActionRail } from "./SectionActionRail";
 import { responsiveSyncArtboardIds } from "@/lib/canvas/canvas-reducer";
 import { ContextMenu } from "./ContextMenu";
@@ -546,15 +547,16 @@ function Selectable({
   React.useEffect(() => {
     setTooltipPhase("hidden");
     if (!selected || editing || !isTextNodeValue) return;
-    if (typeof window !== "undefined" && localStorage.getItem("studio-os:edit-hint-seen") === "true") return;
+    if (typeof window !== "undefined" && readCanvasPreference("studio-os:edit-hint-seen", "true") === "true") return;
 
     const showTimer = setTimeout(() => {
-      const count = parseInt(localStorage.getItem("studio-os:edit-hint-count") || "0", 10);
+      const count = parseInt(readCanvasPreference("studio-os:edit-hint-count") || "0", 10);
       if (count >= 3) {
-        localStorage.setItem("studio-os:edit-hint-seen", "true");
+        writeCanvasPreference("studio-os:edit-hint-seen", "true");
         return;
       }
-      localStorage.setItem("studio-os:edit-hint-count", String(count + 1));
+      // Without a stored count the hint would show on every selection.
+      if (!writeCanvasPreference("studio-os:edit-hint-count", String(count + 1))) return;
       setTooltipPhase("visible");
     }, 600);
 

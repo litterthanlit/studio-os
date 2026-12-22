@@ -13,6 +13,7 @@ import {
   type EditorThemePreference,
 } from "@/lib/editor-theme-preference";
 import { useUserDisplayProfile, writeStoredProfile } from "@/lib/profile-store";
+import { clearCachedCopies } from "@/lib/project-store";
 import { AgentConnectionsSection } from "./AgentConnectionsSection";
 import { GitHubConnectionSection } from "./GitHubConnectionSection";
 import { SettingsAccountAuth } from "./SettingsAccountAuth";
@@ -200,6 +201,7 @@ function SettingsContent() {
   const [name, setName] = React.useState("");
   const [nameDirty, setNameDirty] = React.useState(false);
   const [clearConfirm, setClearConfirm] = React.useState(false);
+  const [clearNotice, setClearNotice] = React.useState("");
   const [editorChromeTheme, setEditorChromeTheme] = React.useState<EditorThemePreference>("system");
   const [hasStoredEditorTheme, setHasStoredEditorTheme] = React.useState(false);
   const [showEditorChrome, setShowEditorChrome] = React.useState(false);
@@ -312,12 +314,12 @@ function SettingsContent() {
   }
 
   function handleClearCache() {
-    const keysToRemove = Object.keys(localStorage).filter((k) =>
-      k.startsWith("studio-os")
+    setClearNotice(
+      clearCachedCopies() > 0
+        ? "Cached copies cleared."
+        : "Nothing to clear. To free up space, delete projects you no longer need.",
     );
-    keysToRemove.forEach((k) => localStorage.removeItem(k));
     setClearConfirm(false);
-    window.location.reload();
   }
 
   const themeOptions = ["light", "dark", "system"] as const;
@@ -532,9 +534,10 @@ function SettingsContent() {
                       Clear local cache
                     </div>
                     <p className="mt-0.5 text-[11.5px] text-text-muted">
-                      Clears local browser drafts and preferences. Cloud-synced projects stay safe
-                      in your account.
+                      Removes old copies and canvases already saved to your account. Local projects,
+                      unsynced edits and preferences stay in this browser.
                     </p>
+                    <p role="status" className="mt-1 text-[12px] text-text-secondary">{clearNotice}</p>
                   </div>
                   {clearConfirm ? (
                     <div className="flex shrink-0 items-center gap-2">
@@ -556,7 +559,10 @@ function SettingsContent() {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setClearConfirm(true)}
+                      onClick={() => {
+                        setClearNotice("");
+                        setClearConfirm(true);
+                      }}
                       className="shrink-0 rounded-[4px] border border-border px-3 py-1.5 text-[12px] text-red-500 transition-colors duration-150 hover:border-red-500/40 hover:bg-red-500/5 hover:text-red-600"
                     >
                       Clear cache

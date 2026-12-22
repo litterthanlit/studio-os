@@ -66,7 +66,9 @@ export const compileTaste: EngineStep<"compileTaste"> = {
         tasteCacheKey: brief?.cacheKey,
       }).catch(() => null);
       if (extracted?.ok && !extracted.fallback) {
-        if (brief) await deps.saveDerivedTaste?.(extracted.profile, brief.cacheKey).catch(() => undefined);
+        if (brief) {
+          await deps.saveDerivedTaste?.(extracted.profile, brief.cacheKey).catch(() => degraded.push("taste-not-saved"));
+        }
         tasteProfile =
           !extracted.profile.userOverrides && explicitOverrides
             ? { ...extracted.profile, userOverrides: explicitOverrides }

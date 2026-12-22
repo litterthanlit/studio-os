@@ -97,6 +97,7 @@ import { AltSpacingOverlay } from "./AltSpacingOverlay";
 import { CanvasAssetUploadContext, useCanvasAssetUpload } from "@/lib/canvas/use-canvas-asset-upload";
 import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 import { takeFitOnOpen } from "@/lib/canvas/fit-on-open";
+import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 import { useDataUrlAssetMigration, withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 import type { HandlePosition } from "../hooks/useResize";
 import { postToEmbedHost, type CanvasEmbedConfig } from "@/lib/embed/embed-bridge";
@@ -236,7 +237,7 @@ export function UnifiedCanvasView({
   initialOpenClaude,
   embedConfig,
 }: UnifiedCanvasViewProps) {
-  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick } = useCanvas();
+  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick, flushLocalDraft } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
@@ -1266,7 +1267,7 @@ export function UnifiedCanvasView({
     if (typeof window === "undefined") return;
 
     const storageKey = `studio-os:comfort-zoom-v2:${projectId}`;
-    if (window.localStorage.getItem(storageKey) === "done") {
+    if (readCanvasPreference(storageKey, "done") === "done") {
       comfortZoomCheckedProjectRef.current = projectId;
       return;
     }
@@ -1279,7 +1280,7 @@ export function UnifiedCanvasView({
     const zoomRatio = targetZoom / current.zoom;
 
     comfortZoomCheckedProjectRef.current = projectId;
-    window.localStorage.setItem(storageKey, "done");
+    writeCanvasPreference(storageKey, "done");
     triggerDiscreteZoom();
     commitViewport({
       pan: {
@@ -1492,7 +1493,7 @@ export function UnifiedCanvasView({
   // captured references are framed rather than under the Layers panel. Marks comfort zoom done.
   React.useEffect(() => {
     if (items.length === 0 || !containerRef.current || !takeFitOnOpen(projectId)) return;
-    window.localStorage.setItem(`studio-os:comfort-zoom-v2:${projectId}`, "done");
+    writeCanvasPreference(`studio-os:comfort-zoom-v2:${projectId}`, "done");
     fitScreens();
   }, [items, projectId, containerRef, fitScreens]);
 
@@ -1508,7 +1509,7 @@ export function UnifiedCanvasView({
     if (!source || hasBegun || isTypingInEditableElement() || itemsRef.current.length === 0) return;
     const { pan, zoom } = viewportRef.current;
     if (pan.x !== 0 || pan.y !== 0 || zoom !== 1) return;
-    window.localStorage.setItem(`studio-os:comfort-zoom-v2:${projectId}`, "done");
+    writeCanvasPreference(`studio-os:comfort-zoom-v2:${projectId}`, "done");
     fitScreens();
   }, [fitScreens, hasBegun, initialReconcileDone, isFullEditor, isHydrated, projectId]);
 
@@ -2355,7 +2356,7 @@ export function UnifiedCanvasView({
                   item={item}
                   isDragging={draggingId === item.id}
                   isResizing={resizingId === item.id}
-                  isAnalyzing={isAnalyzing(item.id)}
+                  isAnalyzing={isAnalyzing(item)}
                   xray={xray}
                   onPointerDown={handleItemPointerDown}
                   onResizeHandlePointerDown={handleResizePointerDown}
@@ -2733,6 +2734,7 @@ export function UnifiedCanvasView({
         onCycleEditorTheme={forcedEmbedTheme ? undefined : cyclePreference}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         hideHomeLink={embedConfig?.hideHomeLink}
+        flushLocalDraft={flushLocalDraft}
         hideAgentConnect={embedConfig?.hideAgentConnect}
       />
 

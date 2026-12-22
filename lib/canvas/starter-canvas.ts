@@ -3,7 +3,7 @@ import type { ImageAnalysis } from "@/lib/canvas/analyze-images";
 import type { TasteProfile } from "@/types/taste-profile";
 import {
   getProjectById,
-  saveProject,
+  trySaveLocalProject,
   upsertProjectState,
   type StoredProject,
 } from "@/lib/project-store";
@@ -1358,18 +1358,17 @@ export function createStarterCanvasProject(): {
   return { project, canvasState };
 }
 
-export function persistStarterCanvas(): string {
+/** Null when this browser could not store the starter canvas. */
+export function persistStarterCanvas(): string | null {
   const existing = getProjectById(STARTER_CANVAS_PROJECT_ID);
   const saved = loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID);
   if (existing && saved) return STARTER_CANVAS_PROJECT_ID;
 
   const { project, canvasState } = createStarterCanvasProject();
-  if (!saved) {
-    saveUnifiedCanvas(project.id, canvasState, { touchSyncMeta: false });
-  }
+  if (!saved && !saveUnifiedCanvas(project.id, canvasState, { touchSyncMeta: false })) return null;
 
   if (!existing) {
-    saveProject(project);
+    if (!trySaveLocalProject(project)) return null;
     upsertProjectState(project.id, {
       canvas: {
         tasteProfile: starterTasteProfile,

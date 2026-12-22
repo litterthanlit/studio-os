@@ -27,7 +27,7 @@ import { RepoSetupProgress } from "@/components/new-project/RepoSetupProgress";
 import { useDialogFocus } from "@/components/new-project/useDialogFocus";
 import { CAPTURE_WAIT_MS, useRepoSetup } from "@/components/new-project/useRepoSetup";
 import { BlankProjectFields } from "@/components/new-project/BlankProjectFields";
-import { getProjects, saveProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
+import { getProjects, LOCAL_PROJECT_SAVE_ERROR, saveProject, trySaveLocalProject, uniqueProjectSlug, type StoredProject } from "@/lib/project-store";
 import { normalizeRepoKey, normalizeRootPath } from "@/lib/repo/repo-types";
 import { REPO_MAX_FILES, REPO_MAX_FILE_BYTES } from "@/lib/repo/repo-file-filter";
 import { readFolderSelection } from "@/lib/repo/read-folder-selection";
@@ -326,11 +326,12 @@ function NewProjectModalInner({
     const createdAt = new Date().toISOString();
 
     if (!convexReady) {
-      let id = baseSlug;
-      for (let suffix = 2; takenSlugs.has(id) && suffix <= 50; suffix += 1) id = `${baseSlug}-${suffix}`;
+      const id = uniqueProjectSlug(name, takenSlugs);
       const project: StoredProject = { id, name: trimmedName, brief: trimmedBrief, color, createdAt };
-      saveProject(project);
-      window.dispatchEvent(new Event("projects-updated"));
+      if (!trySaveLocalProject(project)) {
+        setFormError(LOCAL_PROJECT_SAVE_ERROR);
+        return;
+      }
       onSyncError("Saved locally — cloud sync isn’t configured for this deployment.");
       onClose();
       router.push(`/canvas?project=${encodeURIComponent(id)}`);

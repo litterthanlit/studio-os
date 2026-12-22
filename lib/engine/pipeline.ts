@@ -195,6 +195,7 @@ export function buildRunResult(input: EngineInput, checkpoints: EngineCheckpoint
         : taste.tasteProfile,
       designTokens: taste.designTokens,
       sources: taste.sources,
+      ...(taste.degraded ? { degraded: taste.degraded } : {}),
       analyses: (checkpoints.analyzeReferences?.analyses ?? []).flatMap((entry) =>
         entry.analysis ? [{ referenceId: entry.referenceId, analysis: entry.analysis }] : [],
       ),

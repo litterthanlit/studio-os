@@ -17,7 +17,7 @@ import {
   type ReferenceItem,
   type UnifiedCanvasState,
 } from "@/lib/canvas/unified-canvas-state";
-import { getProjectById, saveProject, upsertProjectState } from "@/lib/project-store";
+import { getProjectById, trySaveLocalProject, upsertProjectState } from "@/lib/project-store";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { captureBasePath, splitCaptureCandidates } from "@/lib/repo/capture-paths";
 import { saveRepoBootstrap } from "@/lib/repo/create-project-from-analysis";
@@ -689,9 +689,14 @@ async function runResync(project: ResyncProjectRef, opts: ResyncOptions): Promis
       });
     }
     if (!project.convexProjectId) {
-      upsertProjectState(project.id, { repoIndex: { components: analysis.components, routes: analysis.routes } });
+      const repoIndex = { components: analysis.components, routes: analysis.routes };
+      if (!upsertProjectState(project.id, { repoIndex })) {
+        throw new Error("The canvas updated, but Pages and Components didn’t save. Free up browser storage, then re-sync.");
+      }
     }
-    recordSync(project.id, repo, analysis, target);
+    if (!recordSync(project.id, repo, analysis, target) && !project.convexProjectId) {
+      throw new Error("The canvas updated, but the repo link didn’t save. Free up browser storage, then re-sync.");
+    }
     return "applied";
   } catch (error) {
     if (signal.aborted) return "aborted";
@@ -709,13 +714,13 @@ function saveLocalCanvas(projectId: string, merge: (canvas: UnifiedCanvasState) 
   return merged;
 }
 
-/** The link records the new ref and when it synced. */
+/** The link records the new ref and when it synced. False when this browser could not store it. */
 function recordSync(
   projectId: string,
   repo: LinkedRepoInfo,
   analysis: RepoAnalysisResult,
   target: AnalyzeTarget,
-): void {
+): boolean {
   const linkedRepo: LinkedRepoInfo = { ...repo, ...analysis.linkedRepo, lastAnalyzedAt: Date.now() };
   if (target.kind === "public") {
     delete linkedRepo.installationId;
@@ -723,6 +728,7 @@ function recordSync(
     linkedRepo.installationId = target.repo.installationId;
   }
   const local = getProjectById(projectId);
-  if (local) saveProject({ ...local, linkedRepo, linkedRepoKey: linkedRepo.repoKey ?? local.linkedRepoKey });
+  const saved = !local || trySaveLocalProject({ ...local, linkedRepo, linkedRepoKey: linkedRepo.repoKey ?? local.linkedRepoKey });
   window.dispatchEvent(new Event("projects-updated"));
+  return saved;
 }

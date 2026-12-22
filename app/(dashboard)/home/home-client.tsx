@@ -25,6 +25,7 @@ import {
   getProjectById,
   getProjectState,
   listProjectReferences,
+  LOCAL_PROJECT_SAVE_ERROR,
 } from "@/lib/project-store";
 import {
   STARTER_CANVAS_PROJECT_ID,
@@ -371,7 +372,7 @@ function buildCanvasPreviewRects(items: CanvasItem[]): PreviewCanvasRect[] {
 
 export function HomeClient() {
   const router = useRouter();
-  const { openModal } = useNewProjectModal();
+  const { openModal, setSyncError } = useNewProjectModal();
   const { projects, signedIn, loading } = useStudioProjects();
   const convexReady = isConvexConfigured();
   const deleteProjectMutation = useMutation(api.projects.deleteProject);
@@ -515,7 +516,10 @@ export function HomeClient() {
   }, [filteredProjects, metaTick]);
 
   function openStarterCanvas() {
-    persistStarterCanvas();
+    if (!persistStarterCanvas()) {
+      setSyncError(LOCAL_PROJECT_SAVE_ERROR);
+      return;
+    }
     router.push(`/canvas?project=${STARTER_CANVAS_PROJECT_ID}`);
   }
 

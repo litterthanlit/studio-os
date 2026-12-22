@@ -3,7 +3,9 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
   deleteProject as deleteLocalProject,
+  LOCAL_PROJECT_SAVE_ERROR,
   saveProject,
+  trySaveLocalProject,
   uniqueProjectSlug,
   upsertProjectState,
   type StoredProject,
@@ -261,13 +263,14 @@ export async function createProjectFromAnalysis(
       localProjectSaved = saveProject({ ...project, convexProjectId });
     } else {
       await throwIfAborted();
-      localProjectSaved = saveProject(project);
+      localProjectSaved = trySaveLocalProject(project);
+      if (!localProjectSaved) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
     }
 
     await throwIfAborted();
 
     const { colors } = analysis.designTokens;
-    upsertProjectState(id, {
+    const savedState = upsertProjectState(id, {
       repoIndex: convexProjectId ? undefined : { components: analysis.components, routes: analysis.routes },
       palette: Array.from(
         new Set([colors.accent, colors.primary, colors.background, colors.surface].filter(Boolean)),
@@ -277,6 +280,7 @@ export async function createProjectFromAnalysis(
         tasteProfile: analysis.tasteProfile as unknown as TasteProfile,
       },
     });
+    if (!convexProjectId && !savedState) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
 
     // Always upload captures and initialize the new project's canvas: never let a stale
     // orphan browser cache under a reused slug skip screenshot uploads or cloud persistence.
@@ -314,7 +318,9 @@ export async function createProjectFromAnalysis(
         saveUnifiedCanvas(id, canvas, { touchSyncMeta: false });
       }
     }
-    let fit = kept.length > 0 && loadSavedUnifiedCanvas(id) !== null;
+    const savedCanvas = loadSavedUnifiedCanvas(id) !== null;
+    if (!convexProjectId && !savedCanvas) throw new Error(LOCAL_PROJECT_SAVE_ERROR);
+    let fit = kept.length > 0 && savedCanvas;
     if (convex && convexProjectId) {
       await throwIfAborted();
       // Signed in, the Convex document is the source of truth: propagate any cloud save failure

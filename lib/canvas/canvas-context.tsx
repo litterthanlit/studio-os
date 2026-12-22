@@ -2039,7 +2039,7 @@ export function CanvasProvider({
         />
         <ExternalCanvasUpdateToast
           visible={localOnly && localSaveFailure?.dismissed === false && !toastVisible && failedPicks.length === 0}
-          message="Your latest changes aren’t saved. Allow site data or free up browser storage, then retry."
+          message="Your latest changes aren’t saved. Allow site data or free up storage, then retry."
           actionLabel="Retry"
           onReload={() => flushLocalDraft()}
           onDismiss={() => setLocalSaveFailure((prev) => prev && { ...prev, dismissed: true })}

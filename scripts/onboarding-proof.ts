@@ -2054,6 +2054,25 @@ async function proveResyncProject(fx: ReturnType<typeof resyncFixture>) {
     } });
     assert.equal(applied, 1, "the editor applies the merge once");
 
+    // Local only: when the page index or the repo link is rejected, say so and keep the last good one.
+    const setItem = localStorage.setItem;
+    for (const [key, message] of [
+      [`studio-os:project-state:${projectId}`, /Pages and Components didn’t save/],
+      ["studio-os:projects", /repo link didn’t save/],
+    ] as const) {
+      const before = localStorage.getItem(key);
+      localStorage.setItem = (k, value) => {
+        if (k === key) throw new DOMException("Full", "QuotaExceededError");
+        setItem(k, value);
+      };
+      try {
+        await assert.rejects(resyncProject(project, { convex: null }), message);
+      } finally {
+        localStorage.setItem = setItem;
+      }
+      assert.equal(localStorage.getItem(key), before);
+    }
+
     // Errors use onboarding's copy.
     globalThis.fetch = (async () => new Response(JSON.stringify({ error: "nope" }), { status: 401 })) as typeof fetch;
     await assert.rejects(resyncProject(project, { convex: null }), (err: Error) => err.message === analyzeRepoError(401, { publicRepo: false, githubConnected: true, githubConfigured: true })!.message);

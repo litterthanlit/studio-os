@@ -2,7 +2,7 @@
 
 Start here when developing Studio OS. This file owns current product direction, priorities and verification. Update it in place when a decision changes. Keep history in Git.
 
-**Build software visually — with the coding agent you already love.** Start with builders improving existing web apps in Claude Code, Codex or Cursor. Read the [founder audit](docs/product/builder-canvas-audit.md) for the reasoning.
+**Build software visually — with the coding agent you already love.** Start with designers who build. They judge by eye, ship existing web apps with Claude Code, Codex or Cursor, and need the result to match what they meant. Read the [founder audit](docs/product/builder-canvas-audit.md) for the reasoning.
 
 ## Current focus
 

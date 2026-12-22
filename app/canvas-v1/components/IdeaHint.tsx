@@ -9,7 +9,7 @@ import { formatAgentDirectionBrief, getRequestedVariation } from "@/lib/canvas/a
 import { useCanvasStateGetter } from "@/lib/canvas/canvas-store";
 import { useFailedEmbedPick, useQueueEmbedOptionPick } from "@/lib/embed/embed-bridge-context";
 import type { AgentDirection, NoteItem } from "@/lib/canvas/unified-canvas-state";
-import { approvalStep, lastFix, type ApprovalStep } from "@/lib/verify/approval-step";
+import { approvalStep, type ApprovalStep } from "@/lib/verify/approval-step";
 import { cn } from "@/lib/utils";
 import { useApprovals } from "../hooks/use-approvals";
 import type { ApprovalView } from "./ApprovalPanel";
@@ -115,7 +115,7 @@ function ApprovalNextStep({ projectId, direction, idea, onReview, onOpenThread }
     a.optionId === idea.optionId && a.pickedOptionMessageId === idea.messageId);
   // An approved idea keeps its next step after the thread moves on. Any other needs a pick first.
   if (!approval && !(idea.isPicked && direction.status === "picked")) return null;
-  const step = nextSteps[approval ? approvalStep(approval, lastFix(approval.approvalId, direction)) : "replaced"];
+  const step = nextSteps[approval ? approvalStep(approval, direction.messages) : "replaced"];
   const denied = approvals === "denied";
   return (
     <Hint raised={false}>

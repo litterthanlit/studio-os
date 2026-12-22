@@ -2,11 +2,10 @@
 import assert from "node:assert/strict";
 import { sanitizeDirectionMessage } from "../lib/canvas/agent-direction";
 import type { AgentDirection } from "../lib/canvas/unified-canvas-state";
-import { agentMessage, approvalStep, fixMessage, lastFix, reopenedFix, rightMessage } from "../lib/verify/approval-step";
+import { agentMessage, approvalStep, fixMessage, openFix, withOpenFixes } from "../lib/verify/approval-step";
 import { describeDifference, type Pixels } from "../lib/verify/picture-difference";
 
 const approved = { approvalId: "a1", current: true };
-const thread = (...messages: NonNullable<AgentDirection["messages"]>) => ({ id: "d", messages }) as unknown as AgentDirection;
 const answer = { acceptedAt: 1 };
 
 assert.equal(approvalStep(approved), "building");
@@ -20,36 +19,39 @@ assert.equal(approvalStep({ ...approved, implementationCaptureId: "c1", latestRe
 assert.equal(approvalStep({ ...approved, current: false, implementationCaptureId: "c1" }), "replaced");
 
 const linked = { ...approved, implementationCaptureId: "c1", latestReview: {} };
-const fix = fixMessage({ approvalId: "a1", linkedCaptureId: "c1", name: "B · Table", request: " Darker button " });
-assert.equal(approvalStep(linked, fix), "building", "a request to fix answers the question");
-assert.equal(approvalStep({ ...linked, implementationCaptureId: "c2" }, fix), "look", "a newer result is a new question");
-assert.equal(approvalStep({ ...linked, approvalId: "a2" }, fix), "look", "a request belongs to one approval");
-assert.equal(approvalStep({ ...linked, pendingImplementationCaptureId: "c3" }, fix), "look");
-const unlinked = [1, 2].map(() => fixMessage({ approvalId: "a1", name: "B", request: "" }));
+const fix = fixMessage({ approval: linked, name: "B · Table", request: " Darker button " });
+assert.equal(approvalStep(linked, [fix]), "building", "a request to fix answers the question");
+assert.equal(approvalStep({ ...linked, implementationCaptureId: "c2" }, [fix]), "look", "a newer result is a new question");
+assert.equal(approvalStep({ ...linked, approvalId: "a2" }, [fix]), "look", "a request belongs to one approval");
+assert.equal(approvalStep({ ...linked, pendingImplementationCaptureId: "c3" }, [fix]), "look");
+const unlinked = [1, 2].map(() => fixMessage({ approval: approved, name: "B", request: "" }));
 assert.notEqual(unlinked[0]!.id, unlinked[1]!.id, "two requests are two messages");
-assert.equal(approvalStep(linked, unlinked[0]), "look", "a request made before this result was linked does not answer for it");
-const again = fixMessage({ approvalId: "a1", linkedCaptureId: "c1", name: "B", request: "And smaller" });
-assert.notEqual(again.id, fix.id, "a second request about the same result is a second message");
-assert.equal(approvalStep(linked, again), "building");
-for (const done of [{ latestReview: { acceptance: answer } }, { uncheckedAcceptance: answer }, { verifiedAt: 1 }]) {
-  assert.equal(approvalStep({ ...linked, ...done }, fix), "building", "a request to fix a newer picture reopens a finished result");
+assert.equal(openFix(approved, unlinked), unlinked[1], "the latest request counts");
+assert.equal(approvalStep(linked, unlinked), "look", "a request made before this result was linked does not answer for it");
+assert.equal(openFix(linked), undefined);
+
+// Only what the server knows settles a request, so a lost reply, a second tab or an expired answer cannot leave it wrong.
+const answers = [{ latestReview: { acceptance: answer } }, { uncheckedAcceptance: answer }, { verifiedAt: 1 }];
+for (const done of answers) {
+  assert.notEqual(approvalStep({ ...linked, ...done }, [fix]), "building", "an answer about the same result settles the request");
+  const reopened = fixMessage({ approval: { ...linked, ...done }, name: "B", request: "Softer" });
+  assert.equal(approvalStep({ ...linked, ...done }, [fix, reopened]), "building", "a request to fix a newer picture reopens a finished result");
 }
-const right = rightMessage("a1", "p1", "B");
-assert.equal(lastFix("a1", thread(fix, right)), undefined, "the owner's latest word wins");
-assert.equal(lastFix("a1", thread(right, fix)), fix);
-const reopened = reopenedFix("a1", "p1", thread(fix, right))!;
-assert.equal(reopened.text, fix.text, "Undo asks for the same fix again");
-assert.notEqual(reopened.id, fix.id);
-assert.equal(approvalStep(linked, reopened), "building");
-assert.equal(reopenedFix("a1", "p2", thread(fix, right)), undefined, "Undo of another picture leaves the settled fix alone");
-assert.equal(reopenedFix("a1", "p1", thread(right)), undefined);
-assert.equal(reopenedFix("a1", "p1", thread(fix)), undefined);
-assert.equal(lastFix("a1", thread(fix, rightMessage("a2", "p2", "C"))), fix, "an answer belongs to one approval");
-assert.equal(lastFix("a1", thread(fix, unlinked[0]!))?.id, unlinked[0]!.id);
+const checked = { ...linked, ...answers[1] };
+assert.equal(approvalStep({ ...linked, latestReview: { acceptance: answer } }, [fixMessage({ approval: checked, name: "B", request: "" })]), "building",
+  "the check copies the owner's answer and settles nothing");
+const answered = { ...linked, pendingImplementationCaptureId: "c2", uncheckedAcceptance: answer };
+assert.equal(approvalStep(answered, [fix]), "finishing");
+assert.equal(approvalStep(linked, [fix]), "building", "Undo or an expired picture brings the request back");
+
+const threads = [{ id: "d", messages: [fix] }] as unknown as AgentDirection[];
+const listed = [{ ...linked, directionId: "d" }, { ...answered, directionId: "d" }, { ...linked, directionId: "gone" }];
+assert.deepEqual(withOpenFixes(listed, threads)!.map((a) => a.openFix), [fix.text, undefined, undefined], "agents read the same answer as the owner");
+assert.equal(withOpenFixes(null, threads), null);
 assert.match(unlinked[0]!.text, /Match my pick/);
 assert.match(fix.text, /B · Table[\s\S]*Darker button/);
-const ids = { approvalId: "k".repeat(32), linkedCaptureId: "j".repeat(32) };
-const long = fixMessage({ ...ids, name: "n".repeat(130), request: "r".repeat(2000) });
+const approval = { approvalId: "k".repeat(32), implementationCaptureId: "j".repeat(32), current: true, uncheckedAcceptance: { acceptedAt: Date.now() } };
+const long = fixMessage({ approval, name: "n".repeat(130), request: "r".repeat(2000) });
 assert.deepEqual(sanitizeDirectionMessage(long), long, "saving keeps the request and the ID it is found by");
 
 for (const kind of ["build", "fix", "link", "check"] as const) {

@@ -5,7 +5,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { AgentDirection } from "@/lib/canvas/unified-canvas-state";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { useConvexProjectId } from "@/lib/canvas/use-convex-project-id";
-import { approvalStep, lastFix, type ApprovalStep } from "@/lib/verify/approval-step";
+import { approvalStep, type ApprovalStep } from "@/lib/verify/approval-step";
 import { useApprovals, type Approval } from "../hooks/use-approvals";
 import { ApprovalWindow, ApproveView, Question, ResultView, type Selection } from "./ApprovalWindow";
 import { RunningScreenProvider } from "./RunningScreenImport";
@@ -121,7 +121,7 @@ export function ApprovalPanel({ projectId, direction, selection }: {
       <section aria-label="Approvals" className="editor-group space-y-1 p-2 text-[13px] text-[var(--ed-text-secondary)]">
         {visible.map((a) => (
           <div key={a.approvalId} className="flex items-center justify-between gap-2">
-            <span role="status" className="min-w-0 truncate">{nameOf(a, directionOf(a))} · {status[approvalStep(a, lastFix(a.approvalId, directionOf(a)))]}</span>
+            <span role="status" className="min-w-0 truncate">{nameOf(a, directionOf(a))} · {status[approvalStep(a, directionOf(a)?.messages)]}</span>
             <button type="button" onClick={() => setView(a.approvalId)}
               className="h-7 shrink-0 cursor-pointer rounded-[6px] px-2.5 font-medium text-[var(--ed-text)] transition-colors hover:bg-[var(--ed-field)] focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]">
               Open

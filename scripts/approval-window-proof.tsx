@@ -86,9 +86,14 @@ async function main() {
   }) as unknown as typeof fetch;
 
   const sent: Args[] = [];
+  const dispatch = (action: Args) => {
+    sent.push(action);
+    state = { ...state, agentDirections: state.agentDirections!.map((d) =>
+      d.id === action.directionId ? { ...d, messages: [...d.messages ?? [], action.message as never] } : d) };
+  };
   const render = (node: React.ReactNode) => act(async () => root.render(
     <ConvexProvider client={client}>
-      <CanvasContext.Provider value={{ state, dispatch: (action: Args) => sent.push(action) } as unknown as React.ContextType<typeof CanvasContext>}>
+      <CanvasContext.Provider value={{ state, dispatch } as unknown as React.ContextType<typeof CanvasContext>}>
         {node}
       </CanvasContext.Provider>
     </ConvexProvider>,
@@ -178,6 +183,9 @@ async function main() {
       assert.match(text(), /Choose one PNG .* and its matching JSON file together/);
       assert.ok(!button("Approve").disabled, `a wrong file under "${label}" keeps the drawn picture`);
     }
+
+    await choose("Before (optional)", built!, { scrollY: 40 });
+    assert.match(text(), /needs a picture of this one at the same position/, "a scrolled page needs its own picture, and Studio says how");
 
     await render(null);
     await panel();
@@ -297,6 +305,7 @@ async function main() {
       }
       await press("Fix it");
       await press("Send");
+      await panel();
       const [{ message, directionId }] = sent.splice(0) as unknown as [{ message: { id: string }; directionId: string }];
       assert.equal(directionId, "thread");
       assert.ok(message.id.startsWith(`fix-approval-${linked}-`));
@@ -305,14 +314,33 @@ async function main() {
     }
     assert.equal(calls.length, 0, "a rejected picture is never uploaded");
 
-    // Changing your mind about the last result accepts it and settles the request in the thread.
+    // Words typed about one picture stay with it.
+    await press("Show the result");
+    await choose("Built result", built!);
+    await press("Fix it");
+    await type("input[data-question]", "Header is too dark");
+    await press("Cancel");
+    await press("Choose another picture");
+    await choose("Built result", rebuilt!);
+    await press("Fix it");
+    assert.equal((mount.querySelector("input[data-question]") as HTMLInputElement).value, "");
+    await press("Cancel");
+    await press("Choose another picture");
+    await press("Cancel");
+
+    // Changing your mind about the last result accepts it. The server's answer settles the request.
+    replies.set("approvals:acceptDifferences", async () => {
+      approvals = [approval({ acknowledgedAt: 1, implementationCaptureId: "first", uncheckedAcceptance: { acceptedAt: 1 } })];
+      throw new Error("Connection lost");
+    });
     await press("Look at the last result again");
     await loadImages("[data-picture]");
     await press("Looks right");
     assert.deepEqual(take("approvals:acceptDifferences").map((args) => args.implementationCaptureId), ["first"]);
-    const [{ message: settled }] = sent.splice(0) as unknown as [{ message: { id: string; text: string } }];
-    assert.match(settled.id, /^right-approval-/);
-    assert.match(settled.text, /looks right now/);
+    replies.delete("approvals:acceptDifferences");
+    await notify();
+    assert.match(text(), /You said it looks right/);
+    assert.equal(sent.length, 0, "an answer adds no message to the thread");
 
     // Rejecting a newer picture after "Done" says so, instead of still saying "Done".
     await reopen({ acknowledgedAt: 1, implementationCaptureId: "first", latestReview: { verdict: "fail", acceptance: { acceptedAt: 1 } } });
@@ -321,11 +349,9 @@ async function main() {
     await choose("Built result", rebuilt!);
     await press("Fix it");
     await press("Send");
+    await panel();
     assert.match(text(), /You asked for a fix/);
-    await press("Look at the last result again");
-    await loadImages("[data-picture]");
-    await press("Looks right");
-    assert.equal(take("approvals:acceptDifferences").length, 0, "an accepted result needs no second answer");
+    assert.ok(!has("Look at the last result again"), "an accepted result needs no second answer");
     sent.length = 0;
 
     // A pick that changes elsewhere never swaps the design in the open window.

@@ -12,7 +12,7 @@ import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import type { AgentDirection, BrainstormOption, DirectionMessage } from "@/lib/canvas/unified-canvas-state";
 import { cn } from "@/lib/utils";
 import { readCaptureFiles, sameCaptureState, sha256Hex, validViewport, type CaptureMetadata } from "@/lib/verify/approval";
-import { agentMessage, approvalStep, fixMessage, lastFix, reopenedFix, rightMessage } from "@/lib/verify/approval-step";
+import { agentMessage, approvalStep, fixMessage, openFix } from "@/lib/verify/approval-step";
 import type { Approval } from "../hooks/use-approvals";
 import { ApprovalDiff, useDifference } from "./ApprovalDiff";
 import { ComparePicture, OnePicture, PictureArea, PngImage, stageStyle, type Stage } from "./ApprovalPicture";
@@ -57,11 +57,11 @@ const fileProblem = (error: unknown) => error instanceof Error ? error.message :
 /** Typed words survive closing the window, until they are sent. */
 const drafts = new Map<string, string>();
 function useDraft(key: string, initial: () => string) {
-  const [text, setText] = React.useState(() => drafts.get(key) ?? initial());
+  const [draft, setDraft] = React.useState(() => ({ key, text: drafts.get(key) ?? initial() }));
   return {
-    text,
-    write: (next: string) => { drafts.set(key, next); setText(next); },
-    clear: () => { drafts.delete(key); setText(""); },
+    text: draft.key === key ? draft.text : drafts.get(key) ?? initial(),
+    write: (text: string) => { drafts.set(key, text); setDraft({ key, text }); },
+    clear: () => { drafts.delete(key); setDraft({ key, text: "" }); },
   };
 }
 
@@ -397,9 +397,9 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
             if (!files.length) return;
             void run(async () => {
               const capture = await readCaptureFiles(files);
-              const { width, height } = capture.metadata;
+              const { width, height, scrollX, scrollY } = capture.metadata;
               setBefore(capture);
-              if (width === size.width && height === size.height) return;
+              if (width === size.width && height === size.height && !scrollX && !scrollY) return;
               setSize({ width, height });
               setTarget((shown) => shown?.fromFile ? shown : undefined);
             }, fileProblem);
@@ -527,7 +527,6 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
   const [mode, setMode] = React.useState<"question" | "fixing" | "adding">("question");
   const [again, setAgain] = React.useState(false);
   const [shareLater, setShareLater] = React.useState(false);
-  const request = useDraft(`fix:${approvalId}`, () => "");
   // What the owner says about one result never carries over to the next.
   const [remark, setRemark] = React.useState({ about: "", reason: "", separate: false });
   const [sentFix, setSentFix] = React.useState<DirectionMessage>();
@@ -541,42 +540,34 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
   const difference = useDifference(target, built);
 
   // A thread can be gone while its approval stays. The request then lives in the message to copy.
-  const fix = lastFix(approvalId, direction) ?? sentFix;
-  const saved = approvalStep(approval, fix);
-  const settled = ["matches", "accepted", "finishing"].includes(approvalStep(approval));
-  const step = approval.current && (picked || (saved === "building" && again && resultId)) ? "look" : saved;
+  const messages = direction ? direction.messages : sentFix && [sentFix];
+  const fix = openFix(approval, messages);
+  const saved = approvalStep(approval, messages);
+  // Without the request, the last result may still be waiting for an answer.
+  const unanswered = approvalStep(approval) === "look";
+  const step = approval.current && (picked || (saved === "building" && again && unanswered)) ? "look" : saved;
   const showsResult = step !== "building" && Boolean(picked ?? resultId);
   const stage: Stage = { width: metadata.width, height: metadata.height, actualSize };
   const mismatch = Boolean(picked && !sameCaptureState(metadata, picked.metadata));
   const sameFile = Boolean(picked && picked.metadata.sha256 === metadata.sha256);
   const bothSeen = Boolean(target && built && seen?.[0] === target && seen[1] === built);
   const about = picked?.metadata.sha256 ?? resultId ?? "";
+  const request = useDraft(`fix:${approvalId}:${about}`, () => "");
   const question = `${step} ${mode}`;
   const { reason, separate } = remark.about === about ? remark : { reason: "", separate: false };
 
-  function tell(message: DirectionMessage) {
-    if (!direction) return;
-    dispatch({
-      type: "APPEND_DIRECTION_MESSAGE", directionId: direction.id, message,
-      ...(direction.status === "done" ? { status: "picked" } : {}),
-    });
-  }
-
   const looksRight = () => run(async () => {
     const text = reason.trim() || undefined;
-    let captureId = resultId!;
     if (picked) {
-      captureId = await save({
+      const captureId = await save({
         projectId, approvalId, role: "implementation", handoffHash: approvalHash,
         expectedImplementationId: implementationCaptureId, png: picked.png, metadata: picked.metadata, answer: { reason: text },
       });
       setSent({ id: captureId, png: picked.png });
       setLocal(undefined);
-    } else if (!settled) {
-      await accept({ projectId, approvalId, approvalHash, implementationCaptureId: captureId, reason: text });
+    } else {
+      await accept({ projectId, approvalId, approvalHash, implementationCaptureId: resultId!, reason: text });
     }
-    if (fix) tell(rightMessage(approvalId, captureId, name));
-    setSentFix(undefined);
   }, "Could not save your answer. Check your connection and try again.", question);
 
   // The uploaded picture goes. The question comes back about the copy on this device.
@@ -587,16 +578,17 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
       setRemark({ about: sha256, reason: approval.uncheckedAcceptance?.reason ?? "", separate: false });
     }
     await discard({ projectId, captureId: pendingId! });
-    const reopened = reopenedFix(approvalId, pendingId!, direction);
-    if (reopened) tell(reopened);
   }, "Could not undo this. Check your connection and try again.", question);
 
   const sendFix = () => run(async () => {
     if (pendingId) await discard({ projectId, captureId: pendingId });
-    const message = fixMessage({
-      approvalId, name, request: request.text, difference, linkedCaptureId: implementationCaptureId,
-    });
-    tell(message);
+    const message = fixMessage({ approval, name, request: request.text, difference });
+    if (direction) {
+      dispatch({
+        type: "APPEND_DIRECTION_MESSAGE", directionId: direction.id, message,
+        ...(direction.status === "done" ? { status: "picked" } : {}),
+      });
+    }
     setSentFix(message);
     setAgain(false);
     request.clear();
@@ -698,7 +690,7 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
           </p>
         </div>
       )}
-      {step === "building" && fix && implementationCaptureId && mode === "question" && (
+      {step === "building" && fix && unanswered && mode === "question" && (
         <button type="button" className={`${small} mt-3`} onClick={() => setAgain(true)}>Look at the last result again</button>
       )}
       <Details>

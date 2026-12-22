@@ -4,70 +4,58 @@ import type { Difference } from "./picture-difference";
 /** Where an approved design is for its owner. Only "look" asks them something. */
 export type ApprovalStep = "building" | "look" | "finishing" | "matches" | "accepted" | "replaced";
 
+type Answer = { acceptedAt: number };
 type ApprovalState = {
   approvalId: string;
   current: boolean;
   pendingImplementationCaptureId?: string;
   implementationCaptureId?: string;
-  uncheckedAcceptance?: unknown;
-  latestReview?: { acceptance?: unknown };
+  uncheckedAcceptance?: Answer;
+  latestReview?: { acceptance?: Answer };
   verifiedAt?: number;
 };
 
-/** Names the result that was linked when the owner asked, so that result is not a question again. */
-const fixPrefix = (approvalId: string, linkedCaptureId = "") => `fix-${approvalId}-${linkedCaptureId}`;
-const rightPrefix = (approvalId: string, captureId = "") => `right-${approvalId}-${captureId}`;
+/** Names the result and the answer it had when the owner asked. A new result or answer settles the request. */
+const fixPrefix = (a: ApprovalState) =>
+  `fix-${a.approvalId}-${a.implementationCaptureId ?? ""}-${(a.latestReview?.acceptance ?? a.uncheckedAcceptance)?.acceptedAt ?? a.verifiedAt ?? ""}-`;
 
-/** What the owner said in the thread about results of this approval, oldest first. */
-const answers = (approvalId: string, direction?: AgentDirection | null): DirectionMessage[] =>
-  direction?.messages?.filter(({ id }) => id.startsWith(fixPrefix(approvalId)) || id.startsWith(rightPrefix(approvalId))) ?? [];
-
-/** The owner's request to fix a result of this approval, unless they said it looks right since. */
-export function lastFix(approvalId: string, direction?: AgentDirection | null): DirectionMessage | undefined {
-  const last = answers(approvalId, direction).at(-1);
-  return last?.id.startsWith(rightPrefix(approvalId)) ? undefined : last;
+/** The owner's latest request to fix the built result, while it still stands. */
+export function openFix(approval: ApprovalState, messages: DirectionMessage[] = []): DirectionMessage | undefined {
+  if (!approval.current || approval.pendingImplementationCaptureId) return undefined;
+  const last = messages.findLast(({ id }) => id.startsWith(`fix-${approval.approvalId}-`));
+  return last?.id.startsWith(fixPrefix(approval)) ? last : undefined;
 }
 
-/** Asks again for the fix that "Looks right" had settled for this picture. */
-export function reopenedFix(approvalId: string, captureId: string, direction?: AgentDirection | null): DirectionMessage | undefined {
-  const [fix, right] = answers(approvalId, direction).slice(-2);
-  if (!right?.id.startsWith(rightPrefix(approvalId, captureId)) || !fix!.id.startsWith(fixPrefix(approvalId))) return undefined;
-  const id = crypto.randomUUID();
-  return { ...fix!, id: fix!.id.slice(0, -id.length) + id, createdAt: new Date().toISOString() };
+/** Gives agents the same answer the owner sees, so they need not work it out from the thread. */
+export function withOpenFixes<T extends ApprovalState & { directionId: string }>(
+  approvals: T[] | null, directions: AgentDirection[] = [],
+): Array<T & { openFix?: string }> | null {
+  return approvals && approvals.map((approval) => {
+    const fix = openFix(approval, directions.find(({ id }) => id === approval.directionId)?.messages);
+    return fix ? { ...approval, openFix: fix.text } : approval;
+  });
 }
 
-export function approvalStep(approval: ApprovalState, fix?: DirectionMessage): ApprovalStep {
-  const { approvalId, pendingImplementationCaptureId: pending, implementationCaptureId: linked } = approval;
+export function approvalStep(approval: ApprovalState, messages?: DirectionMessage[]): ApprovalStep {
   if (!approval.current) return "replaced";
-  if (!pending && linked && fix?.id.startsWith(fixPrefix(approvalId, linked))) return "building";
+  if (openFix(approval, messages)) return "building";
   if (approval.verifiedAt != null) return "matches";
   if (approval.latestReview?.acceptance) return "accepted";
   if (approval.uncheckedAcceptance) return "finishing";
-  return pending || linked ? "look" : "building";
-}
-
-/** Tells the agent that an earlier request to fix the result is settled. */
-export function rightMessage(approvalId: string, captureId: string, name: string): DirectionMessage {
-  return {
-    id: `${rightPrefix(approvalId, captureId)}-${crypto.randomUUID()}`,
-    role: "user",
-    createdAt: new Date().toISOString(),
-    text: `The built result of ${name} looks right now. Nothing left to fix.`,
-  };
+  return approval.pendingImplementationCaptureId || approval.implementationCaptureId ? "look" : "building";
 }
 
 /** What the owner sends back through the thread. */
 export function fixMessage(args: {
-  approvalId: string;
-  linkedCaptureId?: string;
+  approval: ApprovalState;
   name: string;
   request: string;
   difference?: Difference | null;
 }): DirectionMessage {
-  const { approvalId, linkedCaptureId, name, request, difference } = args;
+  const { approval, name, request, difference } = args;
   const areas = difference?.areas.map(({ x, y, width, height }) => `x ${x}, y ${y}, ${width} × ${height} px`) ?? [];
   return {
-    id: `${fixPrefix(approvalId, linkedCaptureId)}-${crypto.randomUUID()}`,
+    id: fixPrefix(approval) + crypto.randomUUID(),
     role: "user",
     createdAt: new Date().toISOString(),
     text: [

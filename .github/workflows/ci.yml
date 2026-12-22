@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Both parents of GitHub's PR merge commit, including the exact base.
+          # The PR merge commit and both its parents. The first parent is the base it was merged into.
           fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
@@ -30,12 +30,11 @@ jobs:
           cache: npm
       - name: Select checks
         id: scope
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            git diff --no-renames --name-only -z "$BASE_SHA" HEAD -- | node scripts/ci-scope.mjs | tee -a "$GITHUB_OUTPUT"
+            # Not the event's base SHA, which is stale and unfetched once the base branch has moved.
+            git diff --no-renames --name-only -z HEAD^1 HEAD -- | node scripts/ci-scope.mjs | tee -a "$GITHUB_OUTPUT"
           else
             node scripts/ci-scope.mjs </dev/null | tee -a "$GITHUB_OUTPUT"
           fi

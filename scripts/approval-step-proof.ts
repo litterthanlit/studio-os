@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { sanitizeDirectionMessage } from "../lib/canvas/agent-direction";
 import type { AgentDirection } from "../lib/canvas/unified-canvas-state";
-import { agentMessage, approvalStep, fixMessage, lastFix, rightMessage } from "../lib/verify/approval-step";
+import { agentMessage, approvalStep, fixMessage, lastFix, reopenedFix, rightMessage } from "../lib/verify/approval-step";
 import { describeDifference, type Pixels } from "../lib/verify/picture-difference";
 
 const approved = { approvalId: "a1", current: true };
@@ -34,10 +34,17 @@ assert.equal(approvalStep(linked, again), "building");
 for (const done of [{ latestReview: { acceptance: answer } }, { uncheckedAcceptance: answer }, { verifiedAt: 1 }]) {
   assert.equal(approvalStep({ ...linked, ...done }, fix), "building", "a request to fix a newer picture reopens a finished result");
 }
-const right = rightMessage("a1", "B");
+const right = rightMessage("a1", "p1", "B");
 assert.equal(lastFix("a1", thread(fix, right)), undefined, "the owner's latest word wins");
 assert.equal(lastFix("a1", thread(right, fix)), fix);
-assert.equal(lastFix("a1", thread(fix, rightMessage("a2", "C"))), fix, "an answer belongs to one approval");
+const reopened = reopenedFix("a1", "p1", thread(fix, right))!;
+assert.equal(reopened.text, fix.text, "Undo asks for the same fix again");
+assert.notEqual(reopened.id, fix.id);
+assert.equal(approvalStep(linked, reopened), "building");
+assert.equal(reopenedFix("a1", "p2", thread(fix, right)), undefined, "Undo of another picture leaves the settled fix alone");
+assert.equal(reopenedFix("a1", "p1", thread(right)), undefined);
+assert.equal(reopenedFix("a1", "p1", thread(fix)), undefined);
+assert.equal(lastFix("a1", thread(fix, rightMessage("a2", "p2", "C"))), fix, "an answer belongs to one approval");
 assert.equal(lastFix("a1", thread(fix, unlinked[0]!))?.id, unlinked[0]!.id);
 assert.match(unlinked[0]!.text, /Match my pick/);
 assert.match(fix.text, /B · Table[\s\S]*Darker button/);

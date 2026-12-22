@@ -12,7 +12,7 @@ import { getNodeTree } from "@/lib/canvas/canvas-item-conversion";
 import type { AgentDirection, BrainstormOption, DirectionMessage } from "@/lib/canvas/unified-canvas-state";
 import { cn } from "@/lib/utils";
 import { readCaptureFiles, sameCaptureState, sha256Hex, validViewport, type CaptureMetadata } from "@/lib/verify/approval";
-import { agentMessage, approvalStep, fixMessage, lastFix, rightMessage } from "@/lib/verify/approval-step";
+import { agentMessage, approvalStep, fixMessage, lastFix, reopenedFix, rightMessage } from "@/lib/verify/approval-step";
 import type { Approval } from "../hooks/use-approvals";
 import { ApprovalDiff, useDifference } from "./ApprovalDiff";
 import { ComparePicture, OnePicture, PictureArea, PngImage, stageStyle, type Stage } from "./ApprovalPicture";
@@ -84,16 +84,22 @@ export function ApprovalWindow({ title, onClose, children }: {
   // Closing before the dialog leaves the page returns focus to the button that opened it.
   React.useLayoutEffect(() => {
     const dialog = ref.current!;
+    const focusQuestion = () => dialog.querySelector<HTMLElement>("[data-question]")?.focus();
     dialog.showModal();
-    dialog.querySelector<HTMLElement>("[data-question]")?.focus();
-    return () => dialog.close();
+    focusQuestion();
+    // The focused button often disappears with its question. The next question takes the focus.
+    const observer = new MutationObserver((changes) => {
+      if (document.activeElement === document.body && changes.some(({ removedNodes }) =>
+        [...removedNodes].some((node) => node instanceof Element))) focusQuestion();
+    });
+    observer.observe(dialog, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      dialog.close();
+    };
   }, []);
   return (
     <dialog ref={ref} role="dialog" aria-modal="true" aria-label={title}
-      // A pressed button can disappear with its question. The next question takes its focus.
-      onClick={() => requestAnimationFrame(() => {
-        if (document.activeElement === document.body) ref.current?.querySelector<HTMLElement>("[data-question]")?.focus();
-      })}
       // Closing a file picker without choosing also sends "cancel", from the file input.
       onCancel={(e) => { if (e.target === e.currentTarget) onClose(); }} onKeyDown={(e) => e.stopPropagation()}
       className="editor-dialog mx-auto mb-auto mt-[4dvh] max-h-[92dvh] w-[min(96vw,1120px)] max-w-none overflow-y-auto p-4 text-[13px] leading-[1.45] backdrop:bg-black/40 max-sm:p-3">
@@ -127,15 +133,10 @@ function Placeholder({ stage, children }: { stage: Stage; children: React.ReactN
 export function Question({ title, done, children, actions }: {
   title: string; done?: boolean; children: React.ReactNode; actions?: React.ReactNode;
 }) {
-  const heading = React.useRef<HTMLHeadingElement>(null);
-  // The button that was pressed is gone after an answer, so the new question takes focus.
-  React.useEffect(() => {
-    if (document.activeElement === document.body) heading.current?.focus();
-  }, [title]);
   return (
     <div className="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
       <div role="status" className="min-w-0 flex-[1_1_280px]">
-        <h3 ref={heading} tabIndex={-1} data-question className="flex items-center gap-1.5 text-[15px] font-medium leading-[1.4] outline-none!">
+        <h3 tabIndex={-1} data-question className="flex items-center gap-1.5 text-[15px] font-medium leading-[1.4] outline-none!">
           {done && <Check size={17} strokeWidth={2} aria-hidden="true" className="shrink-0 text-success" />}
           {title}
         </h3>
@@ -429,14 +430,15 @@ function useSavedPicture(projectId: Project, captureId?: Id<"captures">, known?:
 }
 
 /** Studio can't reach the agent, so the owner shares the picture once and pastes a message. */
-function SendToAgent({ projectId, approval, fix, pictureLoaded, onResult }: {
-  projectId: Project; approval: Approval; fix?: DirectionMessage; pictureLoaded: boolean; onResult: () => void;
+function SendToAgent({ projectId, approval, fix, pictureLoaded, later, onLater, onResult }: {
+  projectId: Project; approval: Approval; fix?: DirectionMessage; pictureLoaded: boolean;
+  /** The owner said "Not now" to sharing. */
+  later: boolean; onLater: () => void; onResult: () => void;
 }) {
   const { approvalId, approvalHash } = approval;
   const { access, failed, share } = useTargetAccess({ projectId, approvalId, approvalHash });
   const { busy, run, problem } = useOperation();
   const [shareWith, setShareWith] = React.useState("");
-  const [later, setLater] = React.useState(false);
   const waiting = !fix && approval.acknowledgedAt != null;
   const connections = access?.connections ?? [];
   const connection = connections.length === 1 ? connections[0] : connections.find((c) => c.id === shareWith);
@@ -448,7 +450,7 @@ function SendToAgent({ projectId, approval, fix, pictureLoaded, onResult }: {
       <>
         <Question title={title} done={!fix} actions={
           <>
-            <button type="button" className={secondary} onClick={() => setLater(true)}>Not now</button>
+            <button type="button" className={secondary} onClick={onLater}>Not now</button>
             <button type="button" className={primary} disabled={busy || !connection || !pictureLoaded} onClick={() => void run(
               () => share(connection!.id), "Could not share the picture. Check your connection and try again.",
             )}>{busy ? "Sharing…" : "Share picture"}</button>
@@ -524,6 +526,7 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
   const [sent, setSent] = React.useState<{ id: string; png: ArrayBuffer }>();
   const [mode, setMode] = React.useState<"question" | "fixing" | "adding">("question");
   const [again, setAgain] = React.useState(false);
+  const [shareLater, setShareLater] = React.useState(false);
   const request = useDraft(`fix:${approvalId}`, () => "");
   // What the owner says about one result never carries over to the next.
   const [remark, setRemark] = React.useState({ about: "", reason: "", separate: false });
@@ -561,17 +564,18 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
 
   const looksRight = () => run(async () => {
     const text = reason.trim() || undefined;
+    let captureId = resultId!;
     if (picked) {
-      const captureId = await save({
+      captureId = await save({
         projectId, approvalId, role: "implementation", handoffHash: approvalHash,
         expectedImplementationId: implementationCaptureId, png: picked.png, metadata: picked.metadata, answer: { reason: text },
       });
       setSent({ id: captureId, png: picked.png });
       setLocal(undefined);
     } else if (!settled) {
-      await accept({ projectId, approvalId, approvalHash, implementationCaptureId: resultId!, reason: text });
+      await accept({ projectId, approvalId, approvalHash, implementationCaptureId: captureId, reason: text });
     }
-    if (fix) tell(rightMessage(approvalId, name));
+    if (fix) tell(rightMessage(approvalId, captureId, name));
     setSentFix(undefined);
   }, "Could not save your answer. Check your connection and try again.", question);
 
@@ -583,6 +587,8 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
       setRemark({ about: sha256, reason: approval.uncheckedAcceptance?.reason ?? "", separate: false });
     }
     await discard({ projectId, captureId: pendingId! });
+    const reopened = reopenedFix(approvalId, pendingId!, direction);
+    if (reopened) tell(reopened);
   }, "Could not undo this. Check your connection and try again.", question);
 
   const sendFix = () => run(async () => {
@@ -659,7 +665,8 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
     );
   } else {
     asked = (
-      <SendToAgent projectId={projectId} approval={approval} fix={fix} pictureLoaded={Boolean(target)} onResult={() => setMode("adding")} />
+      <SendToAgent projectId={projectId} approval={approval} fix={fix} pictureLoaded={Boolean(target)}
+        later={shareLater} onLater={() => setShareLater(true)} onResult={() => setMode("adding")} />
     );
   }
 

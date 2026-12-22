@@ -12,7 +12,7 @@ import type { AgentDirection } from "../lib/canvas/unified-canvas-state";
 async function main() {
   const window = new Window();
   Object.assign(globalThis, {
-    window, document: window.document, requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    MutationObserver: window.MutationObserver, Element: window.Element, window, document: window.document, requestAnimationFrame: window.requestAnimationFrame.bind(window),
   });
   const { createRoot } = await import("react-dom/client");
   const { flushSync } = await import("react-dom");

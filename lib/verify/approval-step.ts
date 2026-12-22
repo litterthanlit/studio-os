@@ -16,13 +16,24 @@ type ApprovalState = {
 
 /** Names the result that was linked when the owner asked, so that result is not a question again. */
 const fixPrefix = (approvalId: string, linkedCaptureId = "") => `fix-${approvalId}-${linkedCaptureId}`;
-const rightPrefix = (approvalId: string) => `right-${approvalId}-`;
+const rightPrefix = (approvalId: string, captureId = "") => `right-${approvalId}-${captureId}`;
+
+/** What the owner said in the thread about results of this approval, oldest first. */
+const answers = (approvalId: string, direction?: AgentDirection | null): DirectionMessage[] =>
+  direction?.messages?.filter(({ id }) => id.startsWith(fixPrefix(approvalId)) || id.startsWith(rightPrefix(approvalId))) ?? [];
 
 /** The owner's request to fix a result of this approval, unless they said it looks right since. */
 export function lastFix(approvalId: string, direction?: AgentDirection | null): DirectionMessage | undefined {
-  const last = direction?.messages?.findLast(({ id }) =>
-    id.startsWith(fixPrefix(approvalId)) || id.startsWith(rightPrefix(approvalId)));
+  const last = answers(approvalId, direction).at(-1);
   return last?.id.startsWith(rightPrefix(approvalId)) ? undefined : last;
+}
+
+/** Asks again for the fix that "Looks right" had settled for this picture. */
+export function reopenedFix(approvalId: string, captureId: string, direction?: AgentDirection | null): DirectionMessage | undefined {
+  const [fix, right] = answers(approvalId, direction).slice(-2);
+  if (!right?.id.startsWith(rightPrefix(approvalId, captureId)) || !fix!.id.startsWith(fixPrefix(approvalId))) return undefined;
+  const id = crypto.randomUUID();
+  return { ...fix!, id: fix!.id.slice(0, -id.length) + id, createdAt: new Date().toISOString() };
 }
 
 export function approvalStep(approval: ApprovalState, fix?: DirectionMessage): ApprovalStep {
@@ -36,9 +47,9 @@ export function approvalStep(approval: ApprovalState, fix?: DirectionMessage): A
 }
 
 /** Tells the agent that an earlier request to fix the result is settled. */
-export function rightMessage(approvalId: string, name: string): DirectionMessage {
+export function rightMessage(approvalId: string, captureId: string, name: string): DirectionMessage {
   return {
-    id: rightPrefix(approvalId) + crypto.randomUUID(),
+    id: `${rightPrefix(approvalId, captureId)}-${crypto.randomUUID()}`,
     role: "user",
     createdAt: new Date().toISOString(),
     text: `The built result of ${name} looks right now. Nothing left to fix.`,

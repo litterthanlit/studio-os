@@ -21,7 +21,7 @@ const picture = async (background: string) => {
 async function main() {
   const window = new Window({ url: "http://localhost/canvas" });
   Object.assign(globalThis, {
-    window, document: window.document, requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    MutationObserver: window.MutationObserver, Element: window.Element, window, document: window.document, requestAnimationFrame: window.requestAnimationFrame.bind(window),
     createImageBitmap: async () => ({ close() {} }), IS_REACT_ACT_ENVIRONMENT: true,
   });
   const { createRoot } = await import("react-dom/client");
@@ -222,6 +222,13 @@ async function main() {
     await reopen();
     assert.match(text(), /Every tool using that connection can read it/);
     assert.ok(button("Share picture").disabled, "nobody is chosen for the owner");
+    await press("Not now");
+    button("Show the result").focus();
+    await press("Show the result");
+    await settle();
+    assert.equal(document.activeElement?.tagName, "H3", "the next question takes the focus of a button that is gone");
+    await press("Cancel");
+    assert.doesNotMatch(text(), /Share it with/, "sharing is asked once");
     assert.equal(take("approvals:shareTarget").length, 0);
 
     sharedWith = "one";

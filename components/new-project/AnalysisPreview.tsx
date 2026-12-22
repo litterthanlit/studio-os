@@ -48,7 +48,7 @@ export function AnalysisPreview({ analysis }: { analysis: RepoAnalysisResult }) 
           <span className={KICKER}>{swatches.dark.length > 0 ? "Colors, light and dark" : "Colors"}</span>
           <SwatchRow label="Light" colors={swatches.light} />
           <SwatchRow label="Dark" colors={swatches.dark} />
-          {swatches.light.length + swatches.dark.length === 0 ? <span className="text-[14px]">No colors found in this repo.</span> : null}
+          {swatches.light.length + swatches.dark.length === 0 ? <span className="text-[14px]">No color variables found.</span> : null}
         </div>
         <div className={`${CARD} gap-2`}>
           <span className={KICKER}>Typography</span>
@@ -62,7 +62,7 @@ export function AnalysisPreview({ analysis }: { analysis: RepoAnalysisResult }) 
               </span>
             ))
           ) : (
-            <span className="text-[14px]">No fonts found in this repo.</span>
+            <span className="text-[14px]">No fonts found.</span>
           )}
         </div>
       </div>

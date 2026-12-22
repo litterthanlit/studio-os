@@ -16,7 +16,12 @@ export type RepoFound = {
   fonts: string[];
   /** Null when the repo sets none. Absent when the sync did not record it. */
   radius?: RepoFoundValue | null;
+  /** Colors whose names do not say what they are for. Listed when the roles above are not all known. */
+  named?: Array<RepoFoundValue & { name: string }>;
 };
+
+/** The working step of a color scale, such as `primary: { 500: … }` in a Tailwind config. */
+const BRAND_SCALE = ["primary", "brand", "accent"].flatMap((name) => [`--color-${name}-500`, `--color-${name}-600`, `--${name}-500`, `--${name}-600`]);
 
 /** Variables that can fill each role, best first. The accent is picked by color as well as by name. */
 export const COLOR_ROLE_VARS: Record<RepoColorRole, string[]> = {
@@ -44,8 +49,8 @@ export const COLOR_ROLE_VARS: Record<RepoColorRole, string[]> = {
     "--color-text-muted",
     "--text-muted",
   ],
-  accent: ["--color-accent", "--accent", "--accent-text", "--color-brand", "--brand", "--color-primary", "--primary"],
-  primary: ["--color-primary", "--primary", "--color-brand", "--brand", "--fg", "--flat-fg"],
+  accent: ["--color-accent", "--accent", "--accent-text", "--color-brand", "--brand", "--color-primary", "--primary", ...BRAND_SCALE],
+  primary: ["--color-primary", "--primary", "--color-brand", "--brand", ...BRAND_SCALE, "--fg", "--flat-fg"],
   secondary: ["--color-secondary", "--secondary", "--color-muted", "--muted", "--surface-2", "--surface-3", "--well"],
   border: ["--color-border", "--border", "--line", "--line-strong", "--flat-line", "--color-input", "--input"],
 };
@@ -57,8 +62,31 @@ export const COLOR_ROLES = Object.keys(COLOR_ROLE_VARS) as RepoColorRole[];
 const roleLabel = (role: RepoColorRole) => (role === "textMuted" ? "muted text" : role);
 
 export function isNothingFound(found: RepoFound): boolean {
-  return Object.keys(found.colors).length === 0 && found.fonts.length === 0 && !found.radius;
+  return Object.keys(found.colors).length === 0 && !found.named?.length && found.fonts.length === 0 && !found.radius;
 }
+
+const MAX_NAMED = 8;
+
+/** The repo's colors that fill no role, as they look over `background`. */
+export function namedColors(
+  vars: Record<string, string>,
+  colors: RepoFound["colors"],
+  background: string,
+  sources: Record<string, string> = {},
+): NonNullable<RepoFound["named"]> {
+  const seen = new Set(Object.values(colors).map(({ value }) => value));
+  const named: NonNullable<RepoFound["named"]> = [];
+  for (const [name, raw] of Object.entries(vars)) {
+    const value = opaqueHex(raw, background);
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    named.push({ name, value, ...(sources[name] ? { from: sources[name] } : {}) });
+    if (named.length === MAX_NAMED) break;
+  }
+  return named;
+}
+
+const namedList = (named: NonNullable<RepoFound["named"]>) => named.map(({ name, value }) => `${name} ${value}`).join(", ");
 
 /** Enough colors to design with, so the rest need not be chosen. */
 export function hasWholePalette({ colors }: RepoFound): boolean {
@@ -73,16 +101,19 @@ export function knownColorMode(taste: Pick<TasteProfile, "origin" | "repoFound" 
 }
 
 /** What to do about colors when the repo sets only some of them. */
-export function repoPaletteText({ colors, radius }: RepoFound): string {
+export function repoPaletteText({ colors, radius, named = [] }: RepoFound): string {
   const isKnown = (role: RepoColorRole) => Boolean(colors[role]);
   if (!COLOR_ROLES.some(isKnown)) {
-    return "No colors found in this repo. Choose a palette that fits. The color token values are placeholders.";
+    return named.length > 0
+      ? `Build the palette from the colors this repo names: ${namedList(named)}. Studio could not tell what each is for. The color token values are placeholders.`
+      : "No color variables found in the files Studio read. Match the colors in the app's own styles if you can see them, or choose a palette that fits. The color token values are placeholders.";
   }
   const kept = COLOR_ROLES.filter(isKnown).map((role) => `${roleLabel(role)} ${colors[role]!.value}`).join(", ");
   // An older sync cannot say which other colors the repo sets.
   if (radius === undefined) return `Keep the colors found in this repo: ${kept}. Choose the other colors to fit.`;
   const missing = COLOR_ROLES.filter((role) => !isKnown(role)).map(roleLabel).join(", ");
-  return `Keep the colors found in this repo: ${kept}. Not found: ${missing}. Choose those to fit. Their token values are placeholders.`;
+  const choose = named.length > 0 ? `Choose those from the other colors it names where they fit: ${namedList(named)}` : "Choose those to fit";
+  return `Keep the colors found in this repo: ${kept}. Not found: ${missing}. ${choose}. Their token values are placeholders.`;
 }
 
 /** What the repo sets, as one sentence each. */
@@ -92,11 +123,14 @@ export function repoFoundText(found: RepoFound): string {
     const color = found.colors[role];
     return color ? [`${roleLabel(role)} ${color.value}${source(color)}`] : [];
   });
+  const named = (found.named ?? []).map((color) => (color.from ? `${color.value} (${color.from})` : `${color.name} ${color.value}`));
   return [
-    colors.length > 0 ? `Colors found in this repo: ${colors.join(", ")}.` : "No colors found in this repo.",
+    ...(colors.length > 0 ? [`Colors found in this repo: ${colors.join(", ")}.`] : []),
+    ...(named.length > 0 ? [`${colors.length > 0 ? "Other colors" : "Colors"} it names without saying what they are for: ${named.join(", ")}.`] : []),
+    ...(colors.length + named.length === 0 ? ["No color variables found in the files Studio read."] : []),
     found.fonts.length > 0 ? `Fonts found: ${found.fonts.slice(0, 4).join(", ")}.` : "No fonts found.",
     ...(found.radius ? [`Corner radius found: ${found.radius.value}${source(found.radius)}.`] : []),
-    ...(found.radius === null ? ["No corner radius found."] : []),
+    ...(found.radius === null ? ["No corner radius variable found."] : []),
   ].join(" ");
 }
 
@@ -107,14 +141,15 @@ export function opaqueHex(value: string | null | undefined, background: string):
   return toHex(composite(color, parseColor(background)!)).toUpperCase();
 }
 
-/** For a person: what the repo does not set, or null when nothing is missing or it is not known. */
-export function missingFromRepo({ colors, fonts, radius }: RepoFound): string | null {
+/** For a person: what Studio looked for and did not find, or null when nothing is missing or it is not known. */
+export function missingFromRepo({ colors, fonts, radius, named }: RepoFound): string | null {
+  // An older sync did not record what it found.
+  if (radius === undefined) return null;
   const missing = [
-    ...(Object.keys(colors).length === 0 ? ["colors"] : []),
+    ...(Object.keys(colors).length === 0 && !named?.length ? ["color variables"] : []),
     ...(fonts.length === 0 ? ["fonts"] : []),
-    ...(radius === null ? ["corner radius"] : []),
   ];
-  return missing.length > 0 ? `No ${missing.join(", ").replace(/, ([^,]*)$/, " or $1")} found in this repo.` : null;
+  return missing.length > 0 ? `No ${missing.join(" or ")} found in the files Studio read.` : null;
 }
 
 type SnapshotFindings = {
@@ -143,7 +178,9 @@ export function repoFoundFromSnapshot(
     const name = names.find((candidate) => opaqueHex(light[candidate], over) === tokens.colors[role].toUpperCase()) ?? names[0];
     if (name) colors[role] = { value: opaqueHex(light[name], over), from: name };
   }
-  return { found: { colors, fonts: (snapshot.fonts ?? []).map(({ family }) => family) }, recorded: false };
+  const found: RepoFound = { colors, fonts: (snapshot.fonts ?? []).map(({ family }) => family) };
+  if (!hasWholePalette(found)) found.named = namedColors(light, colors, over);
+  return { found, recorded: false };
 }
 
 type SeedProfile = Pick<TasteProfile, "colorBehavior" | "typographyTraits" | "adjectives" | "archetypeMatch" | "archetypeConfidence" | "repoFound">;

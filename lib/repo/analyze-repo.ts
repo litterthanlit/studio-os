@@ -27,8 +27,10 @@ import {
 } from "./repo-file-filter";
 import {
   COLOR_ROLE_VARS,
+  hasWholePalette,
   HIGHLIGHT_VARS,
   isNothingFound,
+  namedColors,
   opaqueHex,
   textFonts,
   withRepoFound,
@@ -1242,6 +1244,12 @@ function extractFontsFromText(
       const weights = wt ? wt[1]!.trim().split(/\s+/) : [];
       addFont(fontMap, fam[1]!, "font-face", weights);
     }
+
+    // 5. The font set on the page itself
+    const pageFontRegex = /(?:^|[\s,{}])(?:html|body|:root)(?:\s*,[^{}]*)?\s*\{[^{}]*?[\s;{]font-family\s*:\s*([^;}]+)/gi;
+    for (const [, value] of stripCssComments(content).matchAll(pageFontRegex)) {
+      extractFontsFromCssFontVar(value!, fontMap);
+    }
   }
 }
 
@@ -1596,14 +1604,18 @@ function findColor(
 
 /**
  * The app's own accent. shadcn's `--accent` is the grey behind a hovered row and its brand color is
- * `--primary`, so a grey close to the background never counts, and a real hue beats a neutral.
+ * `--primary`, so a grey close to the background never counts. A clear hue beats a pale one, and
+ * a pale one, such as sand, beats a neutral.
  */
 function findAccent(layers: Array<Record<string, string>>, background: string): ColorMatch | null {
   const lab = (hex: string) => rgbToOklab(...hexToRgb(hex));
-  const hasHue = (hex: string) => chroma(lab(hex)) >= 0.05;
   const standsOut = (hex: string) => deltaE(lab(hex), lab(background)) >= 20;
+  // A light yellow is a color. A light wash of the brand color is more likely a hovered row.
+  const hasHue = (hex: string) => chroma(lab(hex)) >= (standsOut(hex) ? 0.05 : 0.09);
+  const hasTint = (hex: string) => chroma(lab(hex)) >= 0.02;
   return (
     findColor(layers, COLOR_ROLE_VARS.accent, background, hasHue) ??
+    findColor(layers, COLOR_ROLE_VARS.accent, background, hasTint) ??
     findColor(layers, COLOR_ROLE_VARS.accent, background, standsOut) ??
     findColor(layers, HIGHLIGHT_VARS, background, hasHue)
   );
@@ -2200,6 +2212,12 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     colors[role] = hex;
     found.colors[role] = { value: hex, from: lightVarSource[name] };
   }
+  if (!hasWholePalette(found)) {
+    // An app can write its light colors by hand and name only the dark ones.
+    const vars = Object.keys(finalLightVars).length > 0 ? finalLightVars : finalDarkVars;
+    const named = namedColors(vars, found.colors, lightMatches.background?.hex ?? "#FFFFFF", vars === finalLightVars ? lightVarSource : {});
+    if (named.length > 0) found.named = named;
+  }
 
   const fill = defaultDesignTokens();
   const readingFonts = textFonts(found.fonts);
@@ -2209,10 +2227,10 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     found.radius = { value: parseRadiusToPxString(extractedRadii[foundRadius], ""), from: radiusSource[foundRadius] };
   }
   const baseRadiusMd = parseRadiusToPxString(extractedRadii.md, "6px");
-  const baseMdNum = parseInt(baseRadiusMd, 10) || 6;
+  const baseMdNum = parseInt(baseRadiusMd, 10);
   const radii = foundRadius
     ? {
-        sm: parseRadiusToPxString(extractedRadii.sm, `${Math.max(2, Math.round(baseMdNum * 0.65))}px`),
+        sm: parseRadiusToPxString(extractedRadii.sm, `${Math.min(baseMdNum, Math.max(2, Math.round(baseMdNum * 0.65)))}px`),
         md: baseRadiusMd,
         lg: parseRadiusToPxString(extractedRadii.lg, `${Math.min(24, Math.round(baseMdNum * 1.5))}px`),
         xl: parseRadiusToPxString(extractedRadii.xl, `${Math.min(32, Math.round(baseMdNum * 2))}px`),

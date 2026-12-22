@@ -27,7 +27,7 @@ import {
   layeredTokens,
   type LayeredTaste,
 } from "@/lib/taste/compile";
-import { knownColorMode, repoFoundFromSnapshot, repoFoundText, withRepoFound, type RepoColorRole } from "@/lib/repo/repo-found";
+import { hasWholePalette, knownColorMode, repoFoundFromSnapshot, repoFoundText, withRepoFound, type RepoColorRole } from "@/lib/repo/repo-found";
 import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 import { tasteTargets } from "@/lib/taste-check/targets";
 import type { TasteTargets } from "@/lib/taste-check/types";
@@ -259,12 +259,12 @@ function repoFindings(raw: AgentRepoSnapshotInput | null | undefined, tokens: De
 
 type RepoFindings = NonNullable<ReturnType<typeof repoFindings>>;
 
-/** An older sync stored Studio's own colors for the roles it did not find. Draw those in neutrals. */
+/** An older sync stored Studio's own color for a role it could not fill. Use the repo's, or a neutral. */
 function withoutStudioColors(tokens: DesignSystemTokens, { found, recorded }: RepoFindings): DesignSystemTokens {
   if (recorded) return tokens;
   const colors = { ...tokens.colors };
   for (const [role, filler] of Object.entries(STUDIO_DEFAULT_COLORS) as Array<[RepoColorRole, string]>) {
-    if (!found.colors[role] && colors[role].toUpperCase() === filler) colors[role] = defaultDesignTokens().colors[role];
+    if (colors[role].toUpperCase() === filler) colors[role] = found.colors[role]?.value ?? defaultDesignTokens().colors[role];
   }
   return { ...tokens, colors };
 }
@@ -276,9 +276,11 @@ function describeRepoDesign({ found, recorded }: RepoFindings, tokens: DesignSys
     ...(found.fonts.length === 0 && tokens.typography.fontFamily === fill.typography.fontFamily ? ["fontFamily"] : []),
     ...(found.radius === null && tokens.radii.md === fill.radii.md ? ["radii"] : []),
   ];
+  // With a whole palette the brief allows those colors only, so the rest must come from them.
+  const choose = hasWholePalette(found) ? "build what you need from the values found above" : "choose your own";
   return [
     repoFoundText(found),
-    ...(placeholders.length > 0 ? [`These token values are neutral placeholders, so choose your own: ${placeholders.join(", ")}.`] : []),
+    ...(placeholders.length > 0 ? [`These token values are neutral placeholders, so ${choose}: ${placeholders.join(", ")}.`] : []),
     "Studio did not read type scale, spacing, shadows or motion from the repo, so those token values are not the repo's.",
     ...(recorded ? [] : ["This sync is from before Studio recorded where each value came from. Re-sync the project to be sure."]),
   ].join(" ");

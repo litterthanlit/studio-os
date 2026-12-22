@@ -89,6 +89,7 @@ import {
   filterAllowlistedPaths,
   isBlockedSecretPath,
   sanitizeRelativeRepoPath,
+  isAllowlistedRepoPath,
 } from "../lib/repo/repo-file-filter";
 import {
   hasRootWebAppMarker,
@@ -632,8 +633,8 @@ async function main() {
     assert.ok(isDefaultDesignTokens(analysis.designTokens), "values to draw with are the neutral defaults");
     assert.doesNotMatch(JSON.stringify(analysis), STUDIO_COLORS);
     const markup = renderToStaticMarkup(createElement(AnalysisPreview, { analysis }));
-    assert.match(markup, /No colors found in this repo\./);
-    assert.match(markup, /No fonts found in this repo\./);
+    assert.match(markup, /No color variables found\./);
+    assert.match(markup, /No fonts found\./);
     assert.doesNotMatch(markup, /background-color/);
     assert.equal(applyAnalysis(initialSetupState(), analysis).steps.tokens.count, "None found");
 
@@ -646,9 +647,9 @@ async function main() {
     const brief = await project.brief();
     assert.equal(
       brief.tasteSummary.summary,
-      "No taste profile yet. No colors found in this repo. No fonts found. No corner radius found. The token values are neutral placeholders, so choose colors and type that fit the brief.",
+      "No taste profile yet. No color variables found in the files Studio read. No fonts found. No corner radius variable found. The token values are neutral placeholders, so choose colors and type that fit the brief.",
     );
-    assert.match(brief.repoContext!.designNote!, /^No colors found in this repo\. No fonts found\. No corner radius found\. These token values are neutral placeholders, so choose your own: /);
+    assert.match(brief.repoContext!.designNote!, /^No color variables found in the files Studio read\. No fonts found\. No corner radius variable found\. These token values are neutral placeholders, so choose your own: /);
     assert.deepEqual([...brief.directives.hard, ...brief.directives.soft], [], "nothing tells the agent what to follow");
     assert.deepEqual([brief.targets.palette, brief.targets.headingFont, brief.targets.bodyFont], [[], null, null]);
     assert.doesNotMatch(JSON.stringify(brief), STUDIO_COLORS);
@@ -668,7 +669,7 @@ async function main() {
       tasteProfile: await project.taste(), fidelityMode: "balanced", onFidelityChange() {}, onRefresh() {},
       isRefreshing: false, refreshError: false, hasReferences: false,
     }));
-    assert.match(card, /No colors, fonts or corner radius found in this repo\./);
+    assert.match(card, /No color variables or fonts found in the files Studio read\./);
     assert.doesNotMatch(card, /85%|Design-Engineered|Density|Hero:|CTA/);
 
     await project.sync(analyzeCss(":root { --background: #101010; --primary: #ff5500; }"));
@@ -734,7 +735,7 @@ async function main() {
       await empty.setLayer({ data: { ...oldEmpty.tasteProfile, origin }, provenance });
       const brief = await empty.brief();
       assert.doesNotMatch(JSON.stringify(brief), STUDIO_COLORS);
-      assert.match(brief.tasteSummary.summary, /No colors found in this repo\./);
+      assert.match(brief.tasteSummary.summary, /No color variables found in the files Studio read\./);
       assert.match(brief.repoContext!.designNote!, /Re-sync the project to be sure\./);
     }
     // An open tab from before the update still sends the old shape.
@@ -765,6 +766,75 @@ async function main() {
     const corrected = await empty.brief();
     assert.deepEqual(corrected.targets.palette, ["#4b57db", "#ffffff"]);
     assert.doesNotMatch(JSON.stringify(corrected.directives), /Choose a palette/, "the designer already chose one");
+  });
+
+  await check("3h. Colors under the repo's own names are kept and passed on, never called missing", async () => {
+    const TRAIL = ":root { --color-page: #f4f1ea; --color-ink: #22301f; --color-moss: #4f6f3a; }";
+    const trail = analyzeCss(TRAIL);
+    assert.deepEqual(trail.found.colors, {}, "no name says what its color is for");
+    assert.deepEqual(trail.found.named, [
+      { name: "--color-page", value: "#F4F1EA", from: "--color-page in src/index.css" },
+      { name: "--color-ink", value: "#22301F", from: "--color-ink in src/index.css" },
+      { name: "--color-moss", value: "#4F6F3A", from: "--color-moss in src/index.css" },
+    ]);
+    const project = await repoProject("trail");
+    await project.sync(trail);
+    const brief = await project.brief();
+    assert.match(brief.repoContext!.designNote!, /^Colors it names without saying what they are for: #F4F1EA \(--color-page in src\/index\.css\), /);
+    assert.deepEqual(brief.directives.hard, []);
+    assert.match(brief.directives.soft[0]!.rule, /^Build the palette from the colors this repo names: --color-page #F4F1EA, --color-ink #22301F, --color-moss #4F6F3A\./);
+    assert.doesNotMatch(JSON.stringify(brief), /No color/);
+    const card = renderToStaticMarkup(createElement(TasteCard, {
+      tasteProfile: await project.taste(), fidelityMode: "balanced", onFidelityChange() {}, onRefresh() {},
+      isRefreshing: false, refreshError: false, hasReferences: false,
+    }));
+    assert.match(card, /title="#4F6F3A"/, "the card shows them");
+    assert.match(card, /No fonts found in the files Studio read\./);
+
+    const some = analyzeCss(":root { --brand: #e11d48; --cream: #fbf7f0; --cream-2: #fbf7f0; }").found;
+    assert.deepEqual(some.named!.map(({ name }) => name), ["--cream"], "each color once, and none that fills a role");
+    const darkOnly = analyzeCss(".dark { --background: #09090b; --primary: #f97316; }").found;
+    assert.deepEqual(darkOnly.named!.map(({ value }) => value), ["#09090B", "#F97316"], "an app that names only its dark colors");
+    assert.equal(analyzeCss(SHADCN_CSS).found.named, undefined, "a whole palette needs no list");
+
+    const old = await repoProject("old-trail");
+    await old.sync(asSavedBefore(trail));
+    assert.match((await old.brief()).repoContext!.designNote!, /--color-moss #4F6F3A/, "also from a sync before this was recorded");
+    const oldBrand = await repoProject("old-brand");
+    const savedBrand = asSavedBefore(analyzeCss(":root { --brand: #b4532a; }"));
+    savedBrand.designTokens.colors.accent = STUDIO_FILLERS.accent;
+    await oldBrand.sync(savedBrand);
+    assert.equal((await oldBrand.brief()).tokens.colors.accent, "#B4532A", "the token agrees with the note");
+  });
+
+  await check("3i. Pale accents, color scales, square corners, page fonts and shared themes are read", async () => {
+    const accent = (css: string) => analyzeCss(`:root { --background: #fff; ${css} }`).found.colors.accent?.value;
+    assert.equal(accent("--primary: #2b2b2b; --accent: #e8dcc4; --ring: #2563eb;"), "#E8DCC4", "sand is the accent of a grey app");
+    assert.equal(accent("--accent: #e8dcc4; --ring: #2563eb;"), "#E8DCC4", "a focus ring does not replace it");
+    assert.equal(accent("--primary: #1d9bf0; --accent: #e3ecf6;"), "#1D9BF0", "a wash behind a hovered row is not the accent");
+    assert.equal(accent("--primary: #4f46e5; --accent: #fde68a;"), "#FDE68A", "a light yellow is");
+    assert.equal(accent("--primary: #171717; --accent: #f1f5f9;"), "#171717");
+
+    const scale = analyzeCss("body { margin: 0; }", [{
+      path: "tailwind.config.js",
+      content: 'module.exports = { theme: { extend: { colors: { primary: { 50: "#eef2ff", 500: "#6366f1", 600: "#4f46e5" } } } } }',
+    }]);
+    assert.equal(scale.found.colors.primary!.value, "#6366F1");
+
+    const { radii } = analyzeCss(":root { --radius: 0; }").designTokens;
+    assert.deepEqual([radii.sm, radii.md, radii.lg, radii.xl], ["0px", "0px", "0px", "0px"]);
+    assert.deepEqual(analyzeCss('/* body { font-family: Comic; } */ html, body { margin: 0; font-family: "Lora", serif; }').found.fonts, ["Lora"]);
+    assert.deepEqual(analyzeCss("body { font-family: system-ui, sans-serif; } .tbody { font-family: Nope; }").found.fonts, []);
+
+    assert.ok(isAllowlistedRepoPath("packages/ui/src/styles/globals.css", "apps/web"));
+    assert.ok(!isAllowlistedRepoPath("apps/docs/src/globals.css", "apps/web"), "another app's styles are not this app's");
+
+    const flat = await repoProject("flat");
+    await flat.sync(analyzeCss(":root { --background: #fff; --card: #f8f8f8; --foreground: #111; --brand: #b4532a; }"));
+    const { directives, repoContext } = await flat.brief();
+    assert.match(directives.hard[0]!.rule, /MUST use only/);
+    assert.match(repoContext!.designNote!, /build what you need from the values found above: /);
+    assert.doesNotMatch(repoContext!.designNote!, /choose your own/, "the note does not contradict the rule");
   });
 
   await check("4. analyzeRepoFiles on Tailwind v3 tailwind.config.ts + Vite React + src/pages/", () => {

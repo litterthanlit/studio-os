@@ -79,6 +79,7 @@ export function TasteCard({
     if (sc.accent) colors.push(sc.accent);
     if (sc.secondary) colors.push(sc.secondary);
   }
+  if (isRepoSeed) colors.push(...(repoFound?.named ?? []).map(({ value }) => value));
 
   // Avoid list: show max 3, "+N more" tooltip for rest
   const visibleAvoids = avoid.slice(0, 3);

@@ -140,17 +140,16 @@ jobs:
             echo "PUPPETEER_EXECUTABLE_PATH is not executable: ${PUPPETEER_EXECUTABLE_PATH:-<empty>}" >&2
             exit 1
           fi
-          # Longest first. --strict fails the job when a check skips its browser part.
+          # --strict fails the job when a check skips its browser part.
           npm run proof:all -- --strict \
-            proof:html-import \
+            proof:canvas-provider \
+            proof:cloud-gallery \
             proof:render-lockdown \
             proof:render-parity \
             proof:onboarding \
             proof:taste-check \
             proof:flex-grow \
             proof:responsive-export \
-            proof:canvas-provider \
-            proof:cloud-gallery \
             proof:editor-input \
             proof:render-fonts \
             proof:verify-checks \
@@ -160,3 +159,6 @@ jobs:
             proof:mcp-surgical-connect \
             proof:approval \
             proof:visual-loop-mcp
+          # This one holds real imports to the product's 15-second page-load limit, so nothing else
+          # may compete for the machine while it runs.
+          npm run proof:all -- --strict proof:html-import

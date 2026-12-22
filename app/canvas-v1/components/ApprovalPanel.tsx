@@ -7,22 +7,29 @@ import { useCanvas } from "@/lib/canvas/canvas-context";
 import { useConvexProjectId } from "@/lib/canvas/use-convex-project-id";
 import { approvalStep, type ApprovalStep } from "@/lib/verify/approval-step";
 import { useApprovals, type Approval } from "../hooks/use-approvals";
-import { ApprovalWindow, ApproveView, Question, ResultView, type Selection } from "./ApprovalWindow";
+import { ApprovalWindow, ApproveView, CopyText, Question, ResultView, type Selection } from "./ApprovalWindow";
 import { RunningScreenProvider } from "./RunningScreenImport";
 import { resolvePickedBrainstormOption } from "@/lib/canvas/agent-direction";
+import { choicesAsText, savedChoice } from "@/lib/verify/choice";
 
 /** What the window is showing. The first approval has no ID yet. */
 export type ApprovalView = "approve" | Id<"approvals">;
+
+const quiet = "h-7 shrink-0 cursor-pointer rounded-[6px] px-2.5 font-medium text-[var(--ed-text)] transition-colors hover:bg-[var(--ed-field)] focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]";
 
 const status: Record<ApprovalStep, string> = {
   building: "Approved", look: "Does it look right?", finishing: "Looks right", matches: "Done", accepted: "Done", replaced: "Older version",
 };
 
 function nameOf(approval: Approval, direction?: AgentDirection | null): string {
-  const option = direction?.messages
-    ?.find((message) => message.id === approval.pickedOptionMessageId)
-    ?.options?.find((candidate) => candidate.id === approval.optionId);
-  return option ? `${option.label} · ${option.title}` : approval.optionId;
+  const picked = savedChoice(approval, direction ? [direction] : [])?.picked;
+  return picked ? `${picked.label} · ${picked.title}` : approval.optionId;
+}
+
+/** Outside its thread, "Option B" says nothing. The idea's name and the screen do. */
+function pastNameOf(approval: Approval, direction?: AgentDirection | null): string {
+  const choice = savedChoice(approval, direction ? [direction] : []);
+  return choice ? [choice.picked.title, choice.screen].filter(Boolean).join(" · ") : approval.optionId;
 }
 
 /** Keeps to the idea it opened for. A pick that changes elsewhere never swaps the design under the owner. */
@@ -118,12 +125,21 @@ export function ApprovalPanel({ projectId, direction, selection }: {
 
   return (
     <RunningScreenProvider projectId={projectId}>
-      <section aria-label="Approvals" className="editor-group space-y-1 p-2 text-[13px] text-[var(--ed-text-secondary)]">
+      <section aria-label={direction ? "Approvals" : "Past choices"} className="editor-group space-y-1 p-2 text-[13px] text-[var(--ed-text-secondary)]">
+        {!direction && (
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-medium text-[var(--ed-text)]">Past choices</h3>
+            <CopyText label="Copy for your repo" className={quiet} text={choicesAsText(visible.filter((a) => a.current), state.agentDirections)} />
+          </div>
+        )}
         {visible.map((a) => (
           <div key={a.approvalId} className="flex items-center justify-between gap-2">
-            <span role="status" className="min-w-0 truncate">{nameOf(a, directionOf(a))} · {status[approvalStep(a, directionOf(a)?.messages)]}</span>
+            <div className="min-w-0">
+              <p role="status" className="truncate">{(direction ? nameOf : pastNameOf)(a, directionOf(a))} · {status[approvalStep(a, directionOf(a)?.messages)]}</p>
+              {a.reason && <p className="line-clamp-2 text-xs text-[var(--ed-text-muted)]">{a.reason}</p>}
+            </div>
             <button type="button" onClick={() => setView(a.approvalId)}
-              className="h-7 shrink-0 cursor-pointer rounded-[6px] px-2.5 font-medium text-[var(--ed-text)] transition-colors hover:bg-[var(--ed-field)] focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]">
+              className={quiet}>
               Open
             </button>
           </div>

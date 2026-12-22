@@ -27,13 +27,13 @@ export function openFix(approval: ApprovalState, messages: DirectionMessage[] = 
   return last?.id.startsWith(fixPrefix(approval)) ? last : undefined;
 }
 
-/** Gives agents the same answer the owner sees. What was chosen, and over what, is in the brief. */
+/** Gives agents the same answer the owner sees. What was chosen, and over what, is in their brief. */
 export function withOpenFixes<T extends ApprovalState & { directionId: string; choice?: Choice }>(
   approvals: T[] | null, directions: AgentDirection[] = [],
-): Array<Omit<T, "choice"> & { openFix?: string }> | null {
-  return approvals && approvals.map(({ choice: _choice, ...approval }) => {
+): Array<T & { openFix?: string }> | null {
+  return approvals && approvals.map((approval) => {
     const fix = openFix(approval, directions.find(({ id }) => id === approval.directionId)?.messages);
-    return fix ? { ...approval, openFix: fix.text } : approval;
+    return { ...approval, choice: undefined, ...(fix ? { openFix: fix.text } : {}) };
   });
 }
 

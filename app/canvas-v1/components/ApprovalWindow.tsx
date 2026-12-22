@@ -210,7 +210,7 @@ function Details({ children }: { children: React.ReactNode }) {
   );
 }
 
-function CopyText({ text, label = "Copy message", className = primary, onCopied }: {
+export function CopyText({ text, label = "Copy message", className = primary, onCopied }: {
   text: string; label?: string; className?: string; onCopied?: () => void;
 }) {
   const [copied, setCopied] = React.useState<string>();
@@ -260,7 +260,10 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
       i.kind === "note" && !i.resolved && (direction.commentIds?.includes(i.id) || (item && i.targetItemId === item.id))
         ? [i.text] : []).join("\n"));
   const annotations = notes.text;
-  const [reason, setReason] = React.useState("");
+  // Notes from comments or an earlier approval go to the agent, so they are never out of sight.
+  const [notesInView] = React.useState(Boolean(annotations));
+  const why = useDraft(JSON.stringify(["why", projectId, direction.id, selection.messageId, selection.option.id]), () =>
+    again ? previous.reason ?? "" : "");
   const { busy, run, problem } = useOperation();
   const revision = doc?.revision;
   const saved = React.useMemo(
@@ -333,7 +336,7 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
       approvalId = await approve({
         projectId, expectedRevision: target.revision, directionId: direction.id,
         pickedOptionMessageId: selection.messageId, optionId: selection.option.id, itemId: item!.id,
-        targetCaptureId, beforeCaptureId, annotations, reason: reason.trim() || undefined,
+        targetCaptureId, beforeCaptureId, annotations, reason: why.text.trim() || undefined,
         previousApprovalId: previous?.approvalId,
       });
     } catch (err) {
@@ -341,6 +344,7 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
       throw err;
     }
     notes.clear();
+    why.clear();
     onApproved(approvalId);
   }
 
@@ -368,6 +372,15 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
     <OpenYourApp projectId={projectId} metadata={before?.metadata ?? size} label="Picture to approve" idea={canDraw ? undefined : item}
       taking={busy === "taking"} onTake={() => void takeTarget()} onRead={readTarget} />
   );
+  const words = (label: string, draft: typeof notes, maxLength: number) => (
+    <label className="block min-w-0 flex-[1_1_280px]">
+      <span className="mb-1 block text-[var(--ed-text-secondary)]">{label} (optional)</span>
+      <textarea className={cn(field, "max-h-28 supports-[field-sizing:content]:resize-none supports-[field-sizing:content]:[field-sizing:content]")}
+        rows={Math.min(4, draft.text.split("\n").length)} value={draft.text} maxLength={maxLength}
+        onChange={(e) => draft.write(e.target.value)} />
+    </label>
+  );
+  const notesField = words("Notes for your agent", notes, 16000);
   const sizeField = (name: "width" | "height", label: string, min: number, max: number) => (
     <label className="w-24">{label}
       <input type="number" className={field} min={min} max={max} disabled={Boolean(before)}
@@ -399,17 +412,20 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
           </Placeholder>
         )}
       </PictureArea>
-      <Question title={previous ? "Approve this one instead?" : "Ready to build this?"} actions={
+      <Question title={previous ? "Approve this one instead?" : "Ready to build this?"}>
+        {target && !saved ? "Saving your latest changes…"
+          : target?.fromFile ? "Is this the idea you picked? Your agent will build exactly this."
+          : previous ? "It replaces the version you approved before." : "Your agent will match this exact picture."}
+      </Question>
+      {notesInView && <div className="mt-3">{notesField}</div>}
+      <div className="mt-3 flex flex-wrap items-end gap-x-1.5 gap-y-3">
+        {words("Why this one?", why, 2000)}
         <button type="button" className={primary}
           disabled={!target || seen !== target.png || stale || changed || mismatch || !saved || annotations.length > 16000}
           onClick={() => void run(submit, "Approval failed. Check your connection and try again.")}>
           {busy === "saving" ? "Saving…" : "Approve"}
         </button>
-      }>
-        {target && !saved ? "Saving your latest changes…"
-          : target?.fromFile ? "Is this the idea you picked? Your agent will build exactly this."
-          : previous ? "It replaces the version you approved before." : "Your agent will match this exact picture."}
-      </Question>
+      </div>
       {changed ? (
         <p role="alert" className="mt-3">
           This design just changed. <button type="button" className={small} onClick={() => setTarget(latest!.target)}>Show the latest</button>
@@ -419,13 +435,8 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
           : stale && target?.fromFile ? "The canvas changed. Choose the picture again."
           : mismatch ? "Both pictures need the same screen state, size and scroll position." : problem()}</Problem>
       )}
-      <label className="mt-3 block">
-        <span className="sr-only">Notes for your agent</span>
-        <textarea className={field} rows={Math.min(4, annotations.split("\n").length)} value={annotations} maxLength={16000}
-          onChange={(e) => notes.write(e.target.value)} placeholder="Notes for your agent (optional)" />
-      </label>
       <p className="mt-2 text-xs text-[var(--ed-text-muted)]">
-        Saves this picture privately to <strong className="font-medium">{destination}</strong>. Your agent can read the notes.{" "}
+        Saves this picture privately to <strong className="font-medium">{destination}</strong>. Your agents can read what you write, now and in later work.{" "}
         {target?.fromFile && (
           <>Check it for private data first. <button type="button" className={small} onClick={clearChosen}>Choose another picture</button></>
         )}
@@ -437,9 +448,7 @@ export function ApproveView({ projectId, direction, selection, previous, actualS
             {sizeField("height", "Height", 240, 2000)}
           </div>
         )}
-        <label className="block">Why this one? (optional)
-          <textarea className={field} rows={2} value={reason} maxLength={2000} onChange={(e) => setReason(e.target.value)} />
-        </label>
+        {!notesInView && notesField}
         <div className="grid gap-3 sm:grid-cols-2">
           <RunningScreenImport label="Before (optional)" onRead={(files) => {
             setBefore(undefined);
@@ -777,7 +786,8 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
           <p>Round <code>{approval.pickedOptionMessageId}</code> · Approval <code>{approvalId}</code> · Hash <code className="break-all">{approvalHash}</code></p>
           {approval.acknowledgedAt != null && <p>Agent acknowledged this version on {new Date(approval.acknowledgedAt).toLocaleString()}</p>}
           {approval.annotations && <p className="whitespace-pre-wrap">Notes · {approval.annotations}</p>}
-          {approval.reason && <p>Reason · {approval.reason}</p>}
+          {approval.reason && <p className="whitespace-pre-wrap">Why · {approval.reason}</p>}
+          {!!approval.choice?.over.length && <p>Chosen over · {approval.choice.over.map(({ title }) => title).join(", ")}</p>}
           {approval.codeRevision && <p>{pendingId ? "Previous code revision" : "Code revision"} · <code>{approval.codeRevision}</code></p>}
           {latestReview && <p>Check · {latestReview.verdict} · {latestReview.reason}</p>}
           {latestReview?.acceptance && <Accepted acceptance={latestReview.acceptance} />}
@@ -809,7 +819,7 @@ export function ResultView({ projectId, approval, direction, name, actualSize, o
             }, "Could not discard the picture.", question)}>Discard this result</button>
           )}
           <button type="button" className={cn(small, "text-error")} onClick={() => {
-            if (window.confirm("Delete this approval and its private pictures? This cannot be undone.")) {
+            if (window.confirm("Delete this approval, your reason and the private pictures? Your agents won’t be told about this choice again. This cannot be undone.")) {
               void run(async () => {
                 await remove({ projectId, approvalId });
                 onRemoved();

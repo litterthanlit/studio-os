@@ -12,6 +12,7 @@ import type { DesignSystemTokens } from "@/lib/canvas/generate-system";
 import {
   buildRepoUnindexedWarning,
   classifyRepoComponentGroup,
+  describeComponentSources,
   summarizeComponentGroups,
 } from "@/lib/agent/agent-repo-context";
 import { listIconNames } from "@/lib/canvas/icon-registry";
@@ -20,6 +21,7 @@ import {
   layeredTokens,
   type LayeredTaste,
 } from "@/lib/taste/compile";
+import type { RepoComponentSummary } from "@/lib/repo/repo-types";
 import { tasteTargets } from "@/lib/taste-check/targets";
 import type { TasteTargets } from "@/lib/taste-check/types";
 import type { TasteProfile } from "@/types/taste-profile";
@@ -111,6 +113,7 @@ export type AgentRepoSnapshotInput = {
       importPath: string;
       filePath?: string;
       props?: string[];
+      source?: RepoComponentSummary["source"];
     }> | null;
     summary?: Record<string, unknown> | null;
   } | null;
@@ -124,6 +127,7 @@ export type AgentRepoSnapshotInput = {
     importPath: string;
     filePath?: string;
     props?: string[];
+    source?: RepoComponentSummary["source"];
   }> | null;
   summary?: Record<string, unknown> | null;
 };
@@ -139,6 +143,7 @@ export type AgentDesignBriefRepoContext = {
   componentCount: number;
   groups?: Array<{ group: string; world?: string; count: number }>;
   warning?: string;
+  componentNote?: string;
   fonts: Array<{ family: string; source?: string; weights?: string[] }>;
   routes: Array<{ path: string; filePath?: string; kind?: string }>;
   components: Array<{
@@ -148,6 +153,7 @@ export type AgentDesignBriefRepoContext = {
     group?: string;
     world?: string;
     props?: string[];
+    source?: RepoComponentSummary["source"];
   }>;
 };
 
@@ -354,7 +360,7 @@ function buildCompactRepoContext(
   const allComponents = snap && Array.isArray(snap.components)
     ? snap.components
         .filter(
-          (c): c is { name: string; importPath: string; filePath?: string; props?: string[] } =>
+          (c): c is NonNullable<typeof snap.components>[number] =>
             Boolean(
               c &&
                 typeof c.name === "string" &&
@@ -375,6 +381,7 @@ function buildCompactRepoContext(
             ...(Array.isArray(c.props) && c.props.length > 0
               ? { props: c.props.filter((p): p is string => typeof p === "string").slice(0, 8) }
               : {}),
+            ...(c.source ? { source: c.source } : {}),
           };
         })
     : [];
@@ -389,6 +396,8 @@ function buildCompactRepoContext(
     allRoutes.length,
     allComponents.length,
   );
+
+  const componentNote = describeComponentSources(allComponents, summaryObj);
 
   if (
     !fullName &&
@@ -412,6 +421,7 @@ function buildCompactRepoContext(
     componentCount: allComponents.length,
     ...(groups.length > 0 ? { groups } : {}),
     ...(warning ? { warning } : {}),
+    ...(componentNote ? { componentNote } : {}),
     fonts,
     routes,
     components,

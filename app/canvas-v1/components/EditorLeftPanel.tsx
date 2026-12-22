@@ -368,7 +368,7 @@ export function EditorLeftPanel({
             )}
           </div>
         )}
-        {activeTab === "sources" && showComponents && <RepoComponents components={components} />}
+        {activeTab === "sources" && showComponents && <RepoComponents components={components} summary={snapshot?.summary} />}
         {activeTab === "sources" && !showComponents && (
           <SourcesTab
             onAddClick={triggerUpload}

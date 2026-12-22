@@ -11,7 +11,7 @@ function localSnapshot(projectId: string) {
   const project = getProjectById(projectId);
   if (!project?.linkedRepo || project.convexProjectId) return null;
   const index = getProjectState(projectId).repoIndex;
-  return index ? { ...index, projectId, fullName: project.linkedRepo.fullName, extractedCssVars: null } : null;
+  return index ? { ...index, projectId, fullName: project.linkedRepo.fullName, extractedCssVars: null, summary: null } : null;
 }
 
 export function useRepoSnapshot(projectId: string) {

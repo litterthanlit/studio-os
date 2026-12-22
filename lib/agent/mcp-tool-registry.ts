@@ -1194,7 +1194,7 @@ export function registerStudioOsMcpTools(
     "get_repo_index",
     {
       description:
-        "List the project's linked GitHub repository component catalog (with inferred group/world tags), routes, fonts, extracted CSS token variables, and linkedRepo metadata (rootPath, lastSyncedRef). Supports filtering by query and group/world, and optional includeTree: true to search non-secret file paths directly at the synced commit on GitHub. Surfaces a clear warning if the linked repo has 0 indexed routes and 0 indexed components.",
+        "List the project's linked GitHub repository component catalog (with inferred group/world tags), routes, fonts, extracted CSS token variables, and linkedRepo metadata (rootPath, lastSyncedRef). Supports filtering by query and group/world, and optional includeTree: true to search non-secret file paths directly at the synced commit on GitHub. Surfaces a clear warning if the linked repo has 0 indexed routes and 0 indexed components. Each component has source \"read\" (name taken from its source) or \"inferred\" (a guess from the file name); componentNote says how many of each and how many files were read.",
       inputSchema: {
         projectId: z.string().optional(),
         query: z.string().optional(),

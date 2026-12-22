@@ -12,7 +12,13 @@ import {
   type StoredGithubInstallation,
 } from "@/lib/repo/github-app";
 import { INSTALLATION_BLOCK_MESSAGE, installationBlock } from "@/lib/repo/installation-access";
-import { normalizeRootPath, type LinkedRepoInfo } from "@/lib/repo/repo-types";
+import {
+  countComponentSources,
+  filesReadText,
+  normalizeRootPath,
+  type LinkedRepoInfo,
+  type RepoComponentSummary,
+} from "@/lib/repo/repo-types";
 
 export type IndexedComponentWithGroup = {
   name: string;
@@ -21,6 +27,7 @@ export type IndexedComponentWithGroup = {
   group: string;
   world?: string;
   props?: string[];
+  source?: RepoComponentSummary["source"];
 };
 
 export type RepoGroupSummary = {
@@ -76,6 +83,25 @@ export function buildRepoUnindexedWarning(
   return `Linked repository ${linkedRepo.fullName} currently has 0 routes and 0 components indexed${rootHint}. Re-sync the project in Studio OS so components, routes, and design tokens are indexed; do not assume the repository is empty.`;
 }
 
+/** What an agent may rely on in the component list, in one line. */
+export function describeComponentSources(
+  components: ReadonlyArray<Pick<RepoComponentSummary, "source">>,
+  summary: unknown,
+): string | null {
+  if (components.length === 0) return null;
+  const { read, inferred, unknown } = countComponentSources(components);
+  const files = filesReadText(summary);
+  return [
+    ...(files ? [`${files}.`] : []),
+    ...(unknown > 0
+      ? ["This sync did not record which files were read, so any component name may be a guess from a file name. Re-sync the project to see which."]
+      : [`Component names read from source: ${read}.`]),
+    ...(inferred > 0
+      ? [`Guessed from file names: ${inferred} (source: "inferred"). Open the file with get_repo_file before using a guessed name.`]
+      : []),
+  ].join(" ");
+}
+
 export function summarizeComponentGroups(
   components: IndexedComponentWithGroup[],
 ): RepoGroupSummary[] {
@@ -115,7 +141,7 @@ export function buildAgentRepoIndexPayload(input: {
   const rawComponents = Array.isArray(input.snapshot?.components) ? input.snapshot.components : [];
   const allComponents: IndexedComponentWithGroup[] = rawComponents
     .filter(
-      (c): c is { name: string; importPath: string; filePath: string; props?: string[] } =>
+      (c): c is RepoComponentSummary =>
         Boolean(c && typeof c.name === "string" && typeof c.filePath === "string"),
     )
     .map((c) => {
@@ -127,6 +153,7 @@ export function buildAgentRepoIndexPayload(input: {
         group: classified.group,
         ...(classified.world ? { world: classified.world } : {}),
         ...(Array.isArray(c.props) && c.props.length > 0 ? { props: c.props } : {}),
+        ...(c.source ? { source: c.source } : {}),
       };
     });
 
@@ -166,6 +193,7 @@ export function buildAgentRepoIndexPayload(input: {
   const darkVarKeys = extractedVarsObj?.dark ? Object.keys(extractedVarsObj.dark) : [];
 
   const warning = buildRepoUnindexedWarning(linkedRepo, rawRoutes.length, allComponents.length);
+  const componentNote = describeComponentSources(allComponents, input.snapshot?.summary);
 
   let treeMatches: string[] | undefined;
   if (Array.isArray(input.treePaths)) {
@@ -194,6 +222,7 @@ export function buildAgentRepoIndexPayload(input: {
     framework: input.snapshot?.framework ?? null,
     tailwindVersion: input.snapshot?.tailwindVersion ?? null,
     ...(warning ? { warning } : {}),
+    ...(componentNote ? { componentNote } : {}),
     counts: {
       components: allComponents.length,
       routes: rawRoutes.length,

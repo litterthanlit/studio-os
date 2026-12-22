@@ -185,6 +185,7 @@ export default defineSchema({
         importPath: v.string(),
         filePath: v.string(),
         props: v.optional(v.array(v.string())),
+        source: v.optional(v.union(v.literal("read"), v.literal("inferred"))),
       }),
     ),
     extractedCssVars: v.any(),

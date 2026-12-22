@@ -31,6 +31,9 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import { NextRequest } from "next/server";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RepoComponents } from "../app/canvas-v1/components/RepoComponents";
 import { POST as agentDesignBriefPOST } from "../app/api/agent/design-brief/route";
 import { POST as agentRepoFilePOST } from "../app/api/agent/repo-file/route";
 import { POST as agentRepoIndexPOST } from "../app/api/agent/repo-index/route";
@@ -86,7 +89,7 @@ import {
   SIGN_IN_MESSAGE,
 } from "../lib/repo/repo-picker";
 import { analyzeTarget, setupErrorFrom } from "../lib/repo/setup-requests";
-import { applyWarnings, initialSetupState } from "../lib/repo/setup-steps";
+import { applyAnalysis, applyWarnings, initialSetupState } from "../lib/repo/setup-steps";
 import { normalizeRepoKey, normalizeRootPath } from "../lib/repo/repo-types";
 import {
   normalizeGitRepoKey,
@@ -468,6 +471,57 @@ async function main() {
       @media (prefers-color-scheme: light) { :root { --background: #ffffff; } }
     `);
     assert.equal(lightLast.extractedCssVars.light["--background"], "#ffffff");
+  });
+
+  await check("3d. A component name guessed from a file name is called a guess everywhere", () => {
+    const readme = Array.from({ length: 5 }, (_, i) => `docs/page-${i}.md`);
+    const analysis = analyzeRepoFiles({
+      source: "github",
+      fullName: "acme/library",
+      ref: "abc1234",
+      files: [
+        { path: "package.json", content: JSON.stringify({ name: "library", dependencies: { react: "19.0.0" } }) },
+        { path: "src/components/card.tsx", content: "export function PricingCard() { return <div />; }" },
+      ],
+      allPaths: ["package.json", "src/components/card.tsx", "src/components/data-grid.tsx", "src/components/nav.tsx", ...readme],
+    });
+    assert.deepEqual(
+      analysis.components.map(({ name, source }) => [name, source]),
+      [["PricingCard", "read"], ["DataGrid", "inferred"], ["Nav", "inferred"]],
+    );
+
+    const steps = applyAnalysis(initialSetupState(), analysis).steps;
+    assert.equal(steps.read.count, "2 of 9 files");
+    assert.equal(steps.components.count, "1 read, 2 guessed");
+
+    const summary = { stats: analysis.stats };
+    const markup = renderToStaticMarkup(createElement(RepoComponents, { components: analysis.components, summary }));
+    const text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.match(text, /1 read from source, 2 guessed from file names/);
+    assert.match(text, /2 of 9 files read/);
+    assert.equal(text.match(/· guessed/g)?.length, 2);
+    assert.doesNotMatch(text, /PricingCard · guessed/);
+
+    const snapshot = { ref: "abc1234", linkedRepo: analysis.linkedRepo, components: analysis.components, routes: [], fonts: [], summary };
+    const index = buildAgentRepoIndexPayload({ projectId: "p", snapshot });
+    const brief = buildAgentDesignBrief({ designTokens: analysis.designTokens, repoSnapshot: snapshot }).repoContext!;
+    for (const payload of [index, brief]) {
+      assert.deepEqual(payload.components.map(({ source }) => source), ["read", "inferred", "inferred"]);
+      assert.equal(
+        payload.componentNote,
+        '2 of 9 files read. Component names read from source: 1. Guessed from file names: 2 (source: "inferred"). Open the file with get_repo_file before using a guessed name.',
+      );
+    }
+
+    // Rows stored before the marks existed: neither read nor guessed is claimed.
+    const oldComponents = analysis.components.map(({ name, importPath, filePath }) => ({ name, importPath, filePath }));
+    const oldSummary = { stats: { ...analysis.stats, repoFileCount: undefined } };
+    const oldText = renderToStaticMarkup(createElement(RepoComponents, { components: oldComponents, summary: oldSummary }));
+    assert.match(oldText, /3 found\. Re-sync to see which were read from source\./);
+    assert.doesNotMatch(oldText, /guessed|files read/);
+    const oldIndex = buildAgentRepoIndexPayload({ projectId: "p", snapshot: { ...snapshot, components: oldComponents, summary: oldSummary } });
+    assert.match(oldIndex.componentNote!, /^This sync did not record which files were read/);
+    assert.ok(oldIndex.components.every((component) => !("source" in component)));
   });
 
   await check("4. analyzeRepoFiles on Tailwind v3 tailwind.config.ts + Vite React + src/pages/", () => {

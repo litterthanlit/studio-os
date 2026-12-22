@@ -53,7 +53,25 @@ export type RepoComponentSummary = {
   importPath: string;
   filePath: string;
   props?: string[];
+  /** "inferred": the name is a guess from the file name, because the file was not read. Absent on older syncs. */
+  source?: "read" | "inferred";
 };
+
+export function countComponentSources(components: ReadonlyArray<Pick<RepoComponentSummary, "source">>) {
+  const read = components.filter(({ source }) => source === "read").length;
+  const inferred = components.filter(({ source }) => source === "inferred").length;
+  return { read, inferred, unknown: components.length - read - inferred };
+}
+
+/** "40 of 266 files read", or null for a sync that did not count the repo's files. */
+export function filesReadText(summary: unknown): string | null {
+  const { stats, treeTruncated } = (summary ?? {}) as {
+    stats?: Partial<RepoAnalysisResult["stats"]>;
+    treeTruncated?: boolean;
+  };
+  if (!stats?.repoFileCount || stats.scannedFileCount === undefined) return null;
+  return `${stats.scannedFileCount} of ${stats.repoFileCount}${treeTruncated ? "+" : ""} files read`;
+}
 
 export type RepoAnalysisResult = {
   analyzerVersion: string;
@@ -76,6 +94,8 @@ export type RepoAnalysisResult = {
   tasteProfile: LegacyTasteProfile & Record<string, unknown>;
   stats: {
     scannedFileCount: number;
+    /** Files in the repo, read or not. Absent on older syncs. */
+    repoFileCount?: number;
     cssVarCount: number;
     routeCount: number;
     componentCount: number;

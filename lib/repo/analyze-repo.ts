@@ -1545,6 +1545,7 @@ function extractComponentsFromFiles(
         importPath,
         filePath: file.cleanPath,
         ...(props.length > 0 ? { props } : {}),
+        source: "read",
       });
       if (results.length >= MAX_INDEXED_COMPONENTS) return results;
     }
@@ -1572,6 +1573,7 @@ function extractComponentsFromFiles(
       name,
       importPath,
       filePath: clean,
+      source: "inferred",
     });
   }
 
@@ -2540,6 +2542,7 @@ export function analyzeRepoFiles(input: AnalyzeRepoInput): RepoAnalysisResult {
     tasteProfile: tasteProfile as LegacyTasteProfile & Record<string, unknown>,
     stats: {
       scannedFileCount: safeFiles.length,
+      repoFileCount: Math.max(sanitizedAllPaths.length, safeFiles.length),
       cssVarCount,
       routeCount: routes.length,
       componentCount: components.length,

@@ -15,7 +15,7 @@ import {
 import { CAPTURE_REFERENCE_ID_PREFIX } from "@/lib/canvas/reference-selection";
 import type { CapturedPage } from "@/lib/repo/capture-pages";
 import { capturePageUrl, prioritizeCapturablePaths } from "@/lib/repo/capture-paths";
-import type { RepoAnalysisResult } from "@/lib/repo/repo-types";
+import { countComponentSources, type RepoAnalysisResult } from "@/lib/repo/repo-types";
 
 export type SetupStepId = "read" | "tokens" | "pages" | "components" | "capture" | "taste";
 export type SetupStepStatus = "todo" | "active" | "done" | "skipped";
@@ -92,15 +92,25 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 /** The analysis answers the first four steps at once; capture starts with the pages it can reach. */
 export function applyAnalysis(state: SetupState, analysis: RepoAnalysisResult): SetupState {
+  const { scannedFileCount, repoFileCount = scannedFileCount } = analysis.stats;
+  const { read, inferred } = countComponentSources(analysis.components);
   return {
     ...state,
     appRoots: null,
     steps: {
       ...state.steps,
-      read: { status: "done", count: plural(analysis.stats.scannedFileCount, "file", "files") },
+      read: {
+        status: "done",
+        count: repoFileCount > scannedFileCount
+          ? `${scannedFileCount} of ${repoFileCount} files`
+          : plural(scannedFileCount, "file", "files"),
+      },
       tokens: { status: "done", count: plural(analysis.variableStore.variables.length, "token", "tokens") },
       pages: { status: "done", count: plural(analysis.routes.length, "page", "pages") },
-      components: { status: "done", count: String(analysis.components.length) },
+      components: {
+        status: "done",
+        count: inferred > 0 ? `${read} read, ${inferred} guessed` : String(analysis.components.length),
+      },
       capture: { status: "active" },
     },
     pages: prioritizeCapturablePaths(analysis.routes).map((path) => ({ path, status: "pending" })),

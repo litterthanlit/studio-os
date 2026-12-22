@@ -24,6 +24,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { useAuthToken } from "@convex-dev/auth/react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
@@ -81,7 +82,7 @@ import {
   decideConvexSaveAfterStateChange,
   hashCanvasPersistState,
 } from "./canvas-save-policy";
-import { useConvexProjectId } from "./use-convex-project-id";
+import { useConvexProjectIdStatus } from "./use-convex-project-id";
 import { CanvasStoreProvider } from "./canvas-store";
 import { ExternalCanvasUpdateToast } from "@/app/canvas-v1/components/ExternalCanvasUpdateToast";
 import { AgentCanvasPresence } from "@/app/canvas-v1/components/AgentCanvasPresence";
@@ -138,6 +139,8 @@ type CanvasContextValue = {
   agentPresence: AgentPresenceSelection | null;
   isHydrated?: boolean;
   initialReconcileDone?: boolean;
+  /** The saved canvas is on screen, so an empty one really is empty. */
+  savedCanvasLoaded?: boolean;
 };
 
 export const CanvasContext = createContext<CanvasContextValue | null>(null);
@@ -609,9 +612,11 @@ export function CanvasProvider({
     if (!isUnmountedRef.current && !convexPermanentErrorRef.current) setSaveFailure(null);
   }, [clearConvexRetryTimer]);
 
+  const authToken = useAuthToken();
   const currentUser = useQuery(api.users.current, isConvexCanvasSyncConfigured() ? {} : "skip");
   const convexSyncEnabled = isConvexCanvasSyncConfigured() && Boolean(currentUser);
-  const convexProjectId = useConvexProjectId(projectId, convexSyncEnabled);
+  const { projectId: convexProjectId, isResolved: projectLookedUp } =
+    useConvexProjectIdStatus(projectId, convexSyncEnabled);
   const localOnly = !convexSyncEnabled || !convexProjectId;
   const storedRemoteDoc = useQuery(
     api.projects.loadCanvas,
@@ -2048,6 +2053,12 @@ export function CanvasProvider({
   const canvasState = useMemo(() => extractCanvasState(reducerState), [reducerState]);
 
   const initialReconcileDone = initialReconciledProjectId === projectId;
+  // Without sync, without an account or without a cloud copy, this browser's copy is the saved one.
+  // The server also knows nobody while an expired sign-in refreshes, but the token is still here then.
+  const signedOut = currentUser === null && !authToken;
+  const noCloudCopy =
+    !isConvexCanvasSyncConfigured() || signedOut || (projectLookedUp && !convexProjectId);
+  const savedCanvasLoaded = isHydrated && (initialReconcileDone || noCloudCopy);
 
   const contextValue: CanvasContextValue = useMemo(
     () => ({
@@ -2060,8 +2071,9 @@ export function CanvasProvider({
       agentPresence,
       isHydrated,
       initialReconcileDone,
+      savedCanvasLoaded,
     }),
-    [agentPresence, canvasState, dispatchGuarded, flushLocalDraft, initialReconcileDone, isHydrated, queueEmbedPick, reducerState],
+    [agentPresence, canvasState, dispatchGuarded, flushLocalDraft, initialReconcileDone, isHydrated, queueEmbedPick, reducerState, savedCanvasLoaded],
   );
 
   return (

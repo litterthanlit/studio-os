@@ -1396,7 +1396,7 @@ async function main() {
     saveUnifiedCanvas(STARTER_CANVAS_PROJECT_ID, movedCover);
     assert.equal(hydrateStarterCanvas(STARTER_CANVAS_PROJECT_ID, movedCover), movedCover, "an older saved starter keeps its edits");
     persistStarterCanvas();
-    assert.equal(loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID)?.items.find((i) => i.id === heroFrame.id)?.x, heroFrame.x + 400, "reopening from Home or Welcome leaves the user's layout intact");
+    assert.equal(loadSavedUnifiedCanvas(STARTER_CANVAS_PROJECT_ID)?.items.find((i) => i.id === heroFrame.id)?.x, heroFrame.x + 400, "reopening from Home leaves the user's layout intact");
     assert.equal(getProjectById(STARTER_CANVAS_PROJECT_ID)?.name, "My starter");
     const emptyStarter = { ...canvasState, items: [] };
     saveUnifiedCanvas(STARTER_CANVAS_PROJECT_ID, emptyStarter);

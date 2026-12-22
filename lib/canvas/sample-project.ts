@@ -1,6 +1,5 @@
 // lib/canvas/sample-project.ts
 // Assembles a complete sample project from existing DesignNode templates.
-// Used by the welcome overlay to give first-time users something real to explore.
 
 import { createTemplateById } from "./design-component-library";
 import { BREAKPOINT_WIDTHS } from "./compose";

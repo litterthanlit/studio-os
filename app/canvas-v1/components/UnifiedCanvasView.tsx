@@ -76,7 +76,6 @@ import {
   CANVAS_SEL_PRIMARY,
 } from "@/app/canvas-v1/canvas-selection-tokens";
 import { MiniRail } from "./MiniRail";
-import { WelcomeOverlay, useWelcomeOverlay } from "./WelcomeOverlay";
 import {
   parseDesignNodesFromClipboard,
   cloneNodesForPaste,
@@ -90,7 +89,7 @@ import { MasterEditOverlay } from "./MasterEditOverlay";
 import { AgentSelectionOverlay } from "./AgentSelectionOverlay";
 import { CanvasApproval, type ApprovalView } from "./ApprovalPanel";
 import { IdeaActions } from "./IdeaActions";
-import { IdeaArrivalHint, IdeaNextStep, type IdeaArrival } from "./IdeaHint";
+import { IdeaArrivalHint, IdeaNextStep, StarterHint, type IdeaArrival } from "./IdeaHint";
 import { IdeaLinks } from "./IdeaLinks";
 import { getItemWorldRect, getVisibleCanvasRect } from "../canvas-rects";
 import { measureNextRowY } from "@/lib/canvas/idea-tree";
@@ -99,6 +98,7 @@ import { AltSpacingOverlay } from "./AltSpacingOverlay";
 import { CanvasAssetUploadContext, useCanvasAssetUpload } from "@/lib/canvas/use-canvas-asset-upload";
 import { isCapturedPageReference } from "@/lib/canvas/reference-selection";
 import { takeFitOnOpen } from "@/lib/canvas/fit-on-open";
+import { STARTER_CANVAS_PROJECT_ID } from "@/lib/canvas/starter-canvas";
 import { readCanvasPreference, writeCanvasPreference } from "../lib/optional-storage";
 import { useDataUrlAssetMigration, withAssetIdentity } from "@/lib/canvas/use-data-url-asset-migration";
 import type { HandlePosition } from "../hooks/useResize";
@@ -239,7 +239,7 @@ export function UnifiedCanvasView({
   initialOpenClaude,
   embedConfig,
 }: UnifiedCanvasViewProps) {
-  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, queueEmbedPick, flushLocalDraft } = useCanvas();
+  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, savedCanvasLoaded, queueEmbedPick, flushLocalDraft } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
@@ -283,9 +283,6 @@ export function UnifiedCanvasView({
   const moodboardBounds = React.useMemo(() => getMoodboardBounds(items), [items]);
   // Reference X-ray (1.8): X toggles, 1–7 assign roles, Esc exits.
   const [xray] = useReferenceXray();
-
-  // Welcome overlay for first-time users
-  const { visible: welcomeVisible, dismiss: dismissWelcome } = useWelcomeOverlay();
 
   const { effectiveTheme: editorEffectiveTheme, preference, cyclePreference } = useEditorTheme();
   const forcedEmbedTheme =
@@ -337,6 +334,7 @@ export function UnifiedCanvasView({
   const showLayers = layersUserChoice ?? layersAutoOpen;
   const toggleLayers = () => setLayersUserChoice(!showLayers);
   const [showAllTools, setShowAllTools] = useRememberedChoice(isFullEditor ? "studio-os:show-all-tools" : null);
+  const [showStarterHint, setShowStarterHint] = useRememberedChoice("studio-os:show-starter-hint");
   const [leftPanelTab, setLeftPanelTab] = React.useState<EditorLeftTabId>("layers");
   const [promptDrawerOpen, setPromptDrawerOpen] = React.useState(false);
   const [drawerView, setDrawerView] = React.useState<"direction" | "brainstorm">("direction");
@@ -2265,7 +2263,9 @@ export function UnifiedCanvasView({
         data-canvas-surface="true"
       >
       {/* Quiet empty canvas onboarding cue */}
-      {items.length === 0 &&
+      {savedCanvasLoaded &&
+        items.length === 0 &&
+        pendingDirectionCount === 0 &&
         activeTool !== "frame" &&
         activeTool !== "text" &&
         activeTool !== "sketch" &&
@@ -2829,7 +2829,7 @@ export function UnifiedCanvasView({
 
       <ReferenceAnalysisNotice message={analysisFailure} onRetry={retryAnalysis} />
 
-      {/* What to do next: choose an idea, tell the agent, or approve */}
+      {/* What to do next: choose an idea, tell the agent, approve, or look around the starter canvas */}
       {promptDrawerOpen ? null : ideaArrival ? (
         <IdeaArrivalHint
           arrival={ideaArrival}
@@ -2852,6 +2852,8 @@ export function UnifiedCanvasView({
           onReview={(view) => setOpenApproval({ directionId: selectedIdea.direction.id, view })}
           onOpenThread={() => openIdeaThread(selectedIdea.direction.id)}
         />
+      ) : projectId === STARTER_CANVAS_PROJECT_ID && items.length > 0 && showStarterHint !== false ? (
+        <StarterHint raised={activeTool === "sketch"} onDismiss={() => setShowStarterHint(false)} />
       ) : null}
 
       <CanvasApproval
@@ -2909,9 +2911,6 @@ export function UnifiedCanvasView({
           selectedNodeId={state.selection.selectedNodeId}
         />
       )}
-
-      {/* Welcome overlay for first-time users */}
-      <WelcomeOverlay visible={welcomeVisible} onDismiss={dismissWelcome} projectId={projectId} />
 
     </div>
     </CanvasAssetUploadContext.Provider>

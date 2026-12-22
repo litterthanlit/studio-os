@@ -62,7 +62,7 @@ export async function readCaptureFiles(files: File[]) {
   const png = await image.arrayBuffer();
   let metadata: CaptureMetadata;
   try { metadata = JSON.parse(await manifest.text()); }
-  catch { throw new Error("This JSON file did not come with a capture. Choose the one saved next to the PNG."); }
+  catch { throw new SyntaxError("This JSON file did not come with a capture. Choose the one saved next to the PNG."); }
   await validateCapture(png, metadata);
   try { (await createImageBitmap(new Blob([png], { type: "image/png" }))).close(); }
   catch { throw new Error("This PNG could not be opened. Capture the screen again."); }

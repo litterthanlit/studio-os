@@ -22,9 +22,6 @@ async function main() {
   Object.defineProperty(window.location, "replace", { configurable: true, value: (url: string) => opened.push(url) });
   let now = 0;
   Object.defineProperty(globalThis.performance, "now", { configurable: true, value: () => now });
-  const timers: Array<{ run: () => void; ms: number }> = [];
-  window.setTimeout = ((run: () => void, ms: number) => timers.push({ run, ms })) as unknown as typeof window.setTimeout;
-  window.clearTimeout = () => {};
 
   let redirectUri = CURSOR;
   const client = {
@@ -47,7 +44,6 @@ async function main() {
     root = createRoot(mount);
     redirectUri = uri;
     opened.length = 0;
-    timers.length = 0;
     const params = new URLSearchParams({
       client_id: "soc_proof",
       redirect_uri: uri,
@@ -72,7 +68,6 @@ async function main() {
     now += 1000;
     await act(async () => button.click());
   };
-  const link = () => mount.querySelector("a");
 
   await open(CURSOR);
   assert.match(text(), /Returns to the Cursor app on this computer/);
@@ -84,19 +79,14 @@ async function main() {
   assert.equal(mount.querySelector("h1")!.textContent, "Go back to Cursor");
   assert.equal(document.activeElement, mount.querySelector("h1"), "focus moves to the message");
   assert.ok(mount.querySelector('[role="status"]')!.contains(mount.querySelector("h1")));
-  assert.equal(link()!.getAttribute("href"), opened[0], "the link opens the same address");
+  assert.match(text(), /If Cursor did not connect, start again from there/);
   assert.doesNotMatch(text(), /You're connected/);
-  const expiry = timers.find((timer) => timer.ms === 60_000);
-  assert.ok(expiry, "the link lasts as long as the code");
-  await act(async () => expiry.run());
-  assert.equal(link(), null, "no link to an expired code");
-  assert.match(text(), /expired/);
+  assert.ok(!mount.innerHTML.includes("sos_oac_proof"), "a second use of the code would end the connection, so the page does not offer one");
 
   await open(CURSOR);
   await press("Deny");
   assert.match(opened[0]!, /^cursor:.*error=access_denied/);
   assert.match(text(), /Nothing was connected/);
-  assert.equal(link(), null);
 
   await open(CURSOR, { response_type: "token" });
   assert.match(opened[0]!, /^cursor:.*error=unsupported_response_type/);

@@ -22,13 +22,11 @@ export function ConsentMessage({
   title,
   body,
   announce,
-  children,
 }: {
   title: string;
   body: string;
   /** For a message that replaces what the person was using: takes focus and is read out. */
   announce?: boolean;
-  children?: React.ReactNode;
 }) {
   const heading = React.useRef<HTMLHeadingElement>(null);
   React.useEffect(() => {
@@ -44,38 +42,7 @@ export function ConsentMessage({
         </h1>
         <p className="mt-2 break-words text-[13px] leading-relaxed text-text-secondary">{body}</p>
       </div>
-      {children}
     </ConsentShell>
-  );
-}
-
-/** Shown once the code has gone to an app. Whether the app took it is not known here. */
-export function ConsentSentToApp({ clientName, url, expiresInMs }: { clientName: string; url: string; expiresInMs: number }) {
-  const [expired, setExpired] = React.useState(false);
-  React.useEffect(() => {
-    const timer = window.setTimeout(() => setExpired(true), expiresInMs);
-    return () => window.clearTimeout(timer);
-  }, [expiresInMs]);
-
-  return (
-    <ConsentMessage
-      announce
-      title={`Go back to ${clientName}`}
-      body={
-        expired
-          ? `This sign-in link has expired. If ${clientName} did not connect, start again from there.`
-          : `You allowed access. Finish in ${clientName}, then close this tab.`
-      }
-    >
-      {!expired && (
-        <a
-          href={url}
-          className="mt-5 flex min-h-11 items-center justify-center break-words rounded-[4px] border border-border bg-card-bg px-3 py-2 text-center text-[13px] font-medium text-text-primary transition-colors hover:border-border-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4B57DB]"
-        >
-          Nothing happened? Open {clientName} again
-        </a>
-      )}
-    </ConsentMessage>
   );
 }
 

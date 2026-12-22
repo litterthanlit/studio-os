@@ -342,10 +342,6 @@ function normalizeCssColorValue(raw: string): string | null {
   return null;
 }
 
-/**
- * Ensures a color is a `#rrggbb` hex string (converting `rgba()`/`rgb()` when possible)
- * so `DesignSystemTokens.colors` stays compatible with luminance helpers.
- */
 function isLikelyHexColor(val: string | undefined): boolean {
   return typeof val === "string" && /^#[0-9a-f]{6}$/i.test(val.trim());
 }

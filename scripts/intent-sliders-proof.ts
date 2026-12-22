@@ -111,15 +111,17 @@ async function checkMountedComposer() {
   const newer: TasteProfile = { ...old, summary: "Saved elsewhere", userOverrides: { headingFont: "Zodiak" } };
   const heading = (profile: TasteProfile) => profile.userOverrides?.headingFont;
 
+  let clients = 0;
   /** A Convex client whose saved taste the test controls. */
   function fakeClient({ signedIn = true } = {}) {
     const listeners = new Set<() => void>();
     const answers: Record<string, unknown> = {
       "users:current": signedIn ? { _id: "user" } : null,
-      "projects:getBySlug": { _id: "project" },
+      "projects:getBySlug": { _id: `project-${(clients += 1)}` },
       "designState:get": undefined,
     };
     const saves: TasteProfile[] = [];
+    const landing: (() => void)[] = [];
     const publish = async (query: string, answer: unknown) => {
       answers[query] = answer;
       await act(async () => { for (const notify of [...listeners]) notify(); });
@@ -127,6 +129,11 @@ async function checkMountedComposer() {
     return {
       saves,
       publish,
+      /** Deliver a save's own result, then settle it. Convex uses the same order. */
+      async land(index: number) {
+        await this.publishTaste(structuredClone(saves[index]));
+        await act(async () => landing[index]());
+      },
       publishTaste: (tasteProfile: TasteProfile | null) =>
         publish("designState:get", tasteProfile && { tasteProfile, designTokens: null }),
       watchQuery: (query: any) => ({
@@ -135,7 +142,10 @@ async function checkMountedComposer() {
         localQueryLogs: () => undefined,
       }),
       async mutation(mutation: any, args: any) {
-        if (getFunctionName(mutation) === "designState:save") saves.push(args.tasteProfile);
+        if (getFunctionName(mutation) === "designState:save") {
+          saves.push(args.tasteProfile);
+          await new Promise<void>((resolve) => landing.push(resolve));
+        }
         return getFunctionName(mutation) === "projects:saveCanvas" ? { id: "doc", revision: 1, unchanged: false } : null;
       },
     };
@@ -254,10 +264,11 @@ async function checkMountedComposer() {
       await view.close();
     }],
 
-    // The run already saved its own taste, so the copy in its result is older than anything since.
-    ["a newer copy while a signed-in run finishes", async () => {
+    // Normally the run has saved its own taste, so the copy in its result is older than anything since.
+    ...[true, false].map((stored): [string, () => Promise<void>] => [`a newer copy while a signed-in run finishes, its taste ${stored ? "stored" : "not stored"}`, async () => {
+      const id = `run-${stored}`;
       const client = fakeClient();
-      const view = await open("run", client);
+      const view = await open(id, client);
       const run = { _id: "run", status: "running", updatedAt: 1, progress: [], outputs: [], result: null as unknown };
       await client.publish("generationRuns:get", run);
       globalThis.fetch = async () => Response.json({ runId: "run", serverBacked: true });
@@ -268,6 +279,7 @@ async function checkMountedComposer() {
         kind: "variants", siteName: "Proof", breakpoint: "desktop", briefId: null, warnings: [], analyses: [],
         tasteProfile: { ...old, summary: "From the run" }, designTokens: {},
         sources: { tasteProfile: "extracted", designTokens: "default" },
+        ...(stored ? {} : { degraded: ["taste-not-saved"] }),
         intent: { outputType: "marketing-site", businessGoal: "", confidence: 1, alternatives: [] },
         variants: [{ name: "A", pageTree: { id: "root", type: "frame", name: "A", style: { width: 1440 }, children: [] } }],
       };
@@ -275,7 +287,78 @@ async function checkMountedComposer() {
       await wait(20);
       await view.move("Density", 90);
       await wait(450);
-      assert.equal(heading(client.saves.at(-1)!), "Zodiak", "a finished run does not bring back older taste");
+      const saved = client.saves.at(-1)!;
+      assert.equal(heading(saved), "Zodiak", "a finished run does not bring back older taste");
+      assert.equal(saved.summary, stored ? newer.summary : "From the run", "its own taste survives a failed server write");
+      await view.close();
+    }]),
+
+    ["the old server copy arrives again before a save lands", async () => {
+      const client = fakeClient();
+      const view = await open("reconnect", client);
+      await client.publishTaste(old);
+      await view.move("Density", 90);
+      await wait(450);
+      await client.publishTaste(structuredClone(old));
+      assert.equal(view.position("Density"), 90, "a reconnect does not undo the slider");
+      await view.move("Asymmetry", 10);
+      await wait(450);
+      const saved = client.saves.at(-1)!;
+      assert.deepEqual([sliderValues(saved).density, sliderValues(saved).asymmetry], [90, 10]);
+      await view.close();
+    }],
+
+    ["a panel opened before a save lands", async () => {
+      let show!: (open: boolean) => void;
+      const Late = () => {
+        const [open, setOpen] = React.useState(false);
+        show = setOpen;
+        return open ? inspector("late-panel") : null;
+      };
+      const client = fakeClient();
+      const view = await open("late-panel", client, React.createElement(Late));
+      await client.publishTaste(old);
+      await view.move("Density", 90);
+      await wait(450);
+      await act(async () => show(true));
+      assert.equal(view.position("Density"), 90, "the panel does not bring back the old copy");
+      await client.land(0);
+      await client.publishTaste(newer);
+      await view.move("Asymmetry", 10);
+      await wait(450);
+      assert.equal(heading(client.saves.at(-1)!), "Zodiak", "newer taste is adopted once the save has landed");
+      await view.close();
+    }],
+
+    ["an earlier save lands after a later one was sent", async () => {
+      const client = fakeClient();
+      const view = await open("two-saves", client);
+      await client.publishTaste(old);
+      await view.move("Density", 90);
+      await wait(450);
+      await view.move("Asymmetry", 10);
+      await wait(450);
+      await client.land(0);
+      assert.equal(view.position("Asymmetry"), 10, "the first save's result does not undo the second");
+      await view.move("Chrome", 100);
+      await wait(450);
+      const saved = client.saves.at(-1)!;
+      assert.deepEqual([sliderValues(saved).density, sliderValues(saved).asymmetry], [90, 10]);
+      await view.close();
+    }],
+
+    ["a slider moved between signing out and back in", async () => {
+      const client = fakeClient();
+      const view = await open("session", client);
+      await client.publishTaste(old);
+      await client.publish("users:current", null);
+      await view.move("Density", 90);
+      await wait(450);
+      await client.publish("users:current", { _id: "user" });
+      assert.equal(view.position("Density"), 90, "signing back in keeps the slider");
+      await view.move("Asymmetry", 10);
+      await wait(450);
+      assert.equal(sliderValues(client.saves.at(-1)!).density, 90, "and the next save sends it");
       await view.close();
     }],
 

@@ -107,6 +107,26 @@ async function main() {
   assert.equal(res3.sources.tasteProfile, "extracted", "real extraction sets source to extracted");
   assert.equal(res3.degraded?.includes("taste-extraction-unavailable") ?? false, false, "real extraction is not degraded");
   assert.equal(savedRealCalls, 1, "real extracted taste is saved once");
+  assert.equal(res3.degraded?.includes("taste-not-saved") ?? false, false, "stored taste is not reported as unsaved");
+
+  // 3b. The browser keeps the run's taste when the server could not store it, so the run must say so.
+  const unsaved = await compileTaste.run({
+    input: { projectId: "p1", mode: "screen", target: "editor", prompt: "bakery landing page", references: [] },
+    checkpoints: {
+      resolveAssets: { assets: [asset] },
+      buildBrief: { brief: { references: [] }, cacheKey: "brief-key-3", directives: [] },
+    },
+    deps: {
+      loadProjectState: async () => null,
+      analyzeImages: async () => ({ ok: true, analysis: fallbackAnalysis([]) }),
+      extractTaste: async () => ({ ok: true, profile: minimalProfile, cached: false }),
+      saveDerivedTaste: async () => { throw new Error("offline"); },
+    },
+    progress: async () => {},
+    deadlineAtMs: Date.now() + 60_000,
+  } as unknown as Parameters<typeof compileTaste.run>[0]);
+  assert.equal(unsaved.sources.tasteProfile, "extracted", "the run still uses the taste");
+  assert.ok(unsaved.degraded?.includes("taste-not-saved"), "a failed taste save is reported");
 
   // 4. A failed vision call (composition: null, palette present) is not cached
   let saveCalls4 = 0;

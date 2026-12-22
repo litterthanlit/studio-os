@@ -35,6 +35,7 @@ export type EngineEditorPayload = {
   tasteProfile: TasteProfile | null;
   designTokens: DesignSystemTokens;
   sources: { tasteProfile: string; designTokens: string };
+  degraded?: string[];
   analyses: Array<{ referenceId: string; analysis: CompositionAnalysis }>;
   /** X-ray facts per reference (1.8). */
   perceptions?: Array<{ referenceId: string; summary: PerceptionSummary }>;

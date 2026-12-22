@@ -4,7 +4,7 @@
 // localStorage project state stays the cache; when signed in, Convex
 // `projectDesignState` is the copy agents read (`convex/designState.ts`).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { isDefaultDesignTokens } from "@/lib/agent/default-design-tokens";
@@ -89,6 +89,26 @@ type HeldDesignState = {
 
 const NOTHING_HELD: HeldDesignState = { projectId: null, tasteProfile: null, designTokens: null };
 
+/**
+ * Saves on their way to the server, per Convex project and shared by every panel in this tab.
+ * Until they land, the server's copy is older than the one on screen. Convex delivers a save's
+ * own result before it settles the save.
+ */
+const savesInFlight = new Map<string, number>();
+const saveListeners = new Set<() => void>();
+
+function countSave(convexProjectId: string, change: 1 | -1) {
+  savesInFlight.set(convexProjectId, (savesInFlight.get(convexProjectId) ?? 0) + change);
+  for (const notify of saveListeners) notify();
+}
+
+function subscribeToSaves(notify: () => void) {
+  saveListeners.add(notify);
+  return () => {
+    saveListeners.delete(notify);
+  };
+}
+
 export function useProjectDesignState(projectId: string | null | undefined) {
   const configured = isConvexCanvasSyncConfigured();
   const currentUser = useQuery(api.users.current, configured ? {} : "skip");
@@ -112,6 +132,11 @@ export function useProjectDesignState(projectId: string | null | undefined) {
     signedIn && convexProjectId ? { projectId: convexProjectId } : "skip",
   ) as RemoteDesignState | undefined;
   const saveDesignState = useMutation(api.designState.save);
+  const saving = useSyncExternalStore(
+    subscribeToSaves,
+    () => Boolean(convexProjectId && savesInFlight.get(convexProjectId)),
+    () => false,
+  );
 
   // Nothing until mounted, so the first render matches the server.
   const [held, setHeld] = useState(NOTHING_HELD);
@@ -148,9 +173,12 @@ export function useProjectDesignState(projectId: string | null | undefined) {
   const pushRemote = useCallback(
     (patch: DesignStatePatch) => {
       if (!serverBacked || !convexProjectId) return;
-      void saveDesignState({ projectId: convexProjectId, ...sanitizeDesignStatePatch(patch) }).catch((error: unknown) => {
-        console.warn("[design-state] Server write failed; kept local cache:", error);
-      });
+      countSave(convexProjectId, 1);
+      void saveDesignState({ projectId: convexProjectId, ...sanitizeDesignStatePatch(patch) })
+        .catch((error: unknown) => {
+          console.warn("[design-state] Server write failed; kept local cache:", error);
+        })
+        .finally(() => countSave(convexProjectId, -1));
     },
     [convexProjectId, saveDesignState, serverBacked],
   );
@@ -173,7 +201,7 @@ export function useProjectDesignState(projectId: string | null | undefined) {
   // mirror newer remote taste/tokens into local state across devices & agent runs.
   const lastRemoteRef = useRef<{ projectId: string; state: RemoteDesignState } | null>(null);
   useEffect(() => {
-    if (!projectId || !serverBacked || remote === undefined) return;
+    if (!projectId || !serverBacked || remote === undefined || saving) return;
     const local = getProjectState(projectId).canvas;
     const previous = lastRemoteRef.current?.projectId === projectId ? lastRemoteRef.current : null;
     lastRemoteRef.current = { projectId, state: remote };
@@ -193,10 +221,13 @@ export function useProjectDesignState(projectId: string | null | undefined) {
       if (Object.keys(seed).length > 0) pushRemote(seed);
     }
 
+    // A reconnect sends the same copy again, and this tab can have moved on since.
+    const isNew = (key: keyof DesignStatePatch) =>
+      JSON.stringify(remote?.[key]) !== JSON.stringify(previous?.state?.[key]);
     const newest: DesignStatePatch = {};
-    if (remote?.tasteProfile) newest.tasteProfile = remote.tasteProfile;
-    else if (previous?.state?.tasteProfile) newest.tasteProfile = null; // Cleared elsewhere.
-    if (remote?.designTokens) newest.designTokens = remote.designTokens;
+    if (remote?.tasteProfile && isNew("tasteProfile")) newest.tasteProfile = remote.tasteProfile;
+    else if (!remote?.tasteProfile && previous?.state?.tasteProfile) newest.tasteProfile = null; // Cleared elsewhere.
+    if (remote?.designTokens && isNew("designTokens")) newest.designTokens = remote.designTokens;
     hold(newest);
 
     const hydrate: Record<string, unknown> = {};
@@ -206,7 +237,7 @@ export function useProjectDesignState(projectId: string | null | undefined) {
     if (Object.keys(hydrate).length > 0) {
       upsertProjectState(projectId, { canvas: hydrate });
     }
-  }, [hold, projectId, pushRemote, remote, serverBacked]);
+  }, [hold, projectId, pushRemote, remote, saving, serverBacked]);
 
   return {
     tasteProfile,

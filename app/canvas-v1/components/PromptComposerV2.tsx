@@ -1158,9 +1158,10 @@ export function PromptComposerV2({
         }
       }
       if (payload.brief) setLastBrief(payload.brief);
-      // A server-backed run already saved its taste, and useProjectDesignState brings in the saved copy.
-      if (!started.serverBacked && payload.sources.tasteProfile === "extracted" && payload.tasteProfile) {
-        persistDesignState({ tasteProfile: payload.tasteProfile });
+      // A server-backed run saves its own taste, and useProjectDesignState brings in the saved copy.
+      const savedByRun = started.serverBacked && !payload.degraded?.includes("taste-not-saved");
+      if (!savedByRun && payload.sources.tasteProfile === "extracted" && payload.tasteProfile) {
+        persistDesignState({ tasteProfile: mergeRefreshedTasteProfile(latestTasteRef.current, payload.tasteProfile) });
       }
       if (payload.sources.designTokens === "derived") {
         persistDesignState({ designTokens: payload.designTokens });

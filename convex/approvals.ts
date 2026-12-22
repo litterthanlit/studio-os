@@ -395,7 +395,7 @@ export const reviewEvidence = action({
   },
 });
 
-type Review = Omit<Doc<"approvalReviews">, "_id" | "_creationTime" | "reviewedAt">;
+type Review = Omit<Doc<"approvalReviews">, "_id" | "_creationTime" | "reviewedAt" | "acceptance">;
 
 // Recheck approval and implementation in the same transaction as the verdict.
 async function appendReview(ctx: MutationCtx, args: Review) {
@@ -432,6 +432,32 @@ export const commitReview = mutation({
   handler: async (ctx, args) => {
     await authorizeService(ctx, args);
     return appendReview(ctx, args);
+  },
+});
+
+// Only the signed-in owner can accept differences. Agents write verdicts with the service secret,
+// which has no route here. verifiedAt stays unset because it means an exact match.
+export const acceptDifferences = mutation({
+  args: { ...reviewIdentity, reason: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const acceptedBy = await builder(ctx, args.projectId);
+    const approval = await currentApproval(ctx, args);
+    if (approval.pendingImplementationCaptureId || approval.implementationCaptureId !== args.implementationCaptureId) {
+      fail("STALE_IMPLEMENTATION");
+    }
+    const { latestReview } = approval;
+    if (!latestReview || latestReview.verdict === "pass") fail("NOTHING_TO_ACCEPT");
+    if (latestReview.acceptance) fail("ALREADY_ACCEPTED");
+    const reason = args.reason?.trim();
+    if (reason && reason.length > 2_000) fail("REVIEW_TOO_LARGE");
+    const review = await ctx.db.query("approvalReviews")
+      .withIndex("by_approval", (q) => q.eq("approvalId", approval._id)).order("desc").first();
+    if (!review) fail("NOTHING_TO_ACCEPT");
+    const acceptance = { acceptedBy, acceptedAt: now(), ...(reason ? { reason } : {}) };
+    await ctx.db.patch(review._id, { acceptance });
+    await ctx.db.patch(approval._id, { latestReview: { ...latestReview, acceptance } });
+    return null;
   },
 });
 

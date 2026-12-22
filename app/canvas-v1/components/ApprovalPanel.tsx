@@ -234,9 +234,56 @@ function useSavedPicture(projectId: Project, captureId?: Id<"captures">) {
   return png;
 }
 
-function SavedPicture({ png, label }: { png: ArrayBuffer | null | undefined; label: string }) {
+function SavedPicture({ png, label, onReady }: {
+  png: ArrayBuffer | null | undefined; label: string; onReady?: () => void;
+}) {
   if (!png) return <p role="status">{label} {png === null ? "unavailable" : "loading…"}</p>;
-  return <Picture png={png} label={label} />;
+  return <Picture png={png} label={label} onReady={onReady} />;
+}
+
+type Review = NonNullable<Approval["latestReview"]>;
+
+function Accepted({ acceptance }: { acceptance: NonNullable<Review["acceptance"]> }) {
+  return <p className="whitespace-pre-wrap">You accepted the differences on {new Date(acceptance.acceptedAt).toLocaleString()}{acceptance.reason && ` · ${acceptance.reason}`}</p>;
+}
+
+function DifferenceDecision({ projectId, approval, implementationCaptureId, acceptance, shown }: {
+  projectId: Project; approval: Approval; implementationCaptureId: Id<"captures">;
+  acceptance: Review["acceptance"]; shown: boolean;
+}) {
+  const accept = useMutation(api.approvals.acceptDifferences);
+  const [reason, setReason] = React.useState("");
+  const { busy, run, error } = useOperation();
+  const hint = React.useId();
+  // The form is replaced by the saved answer, so keep focus on the heading they share.
+  const heading = React.useRef<HTMLHeadingElement>(null);
+  return (
+    <fieldset disabled={busy} className="editor-group min-w-0 space-y-2 break-words p-3">
+      <h4 ref={heading} tabIndex={-1} className="font-medium">
+        {acceptance ? "Accepted with differences" : "Is this close enough?"}
+      </h4>
+      {acceptance ? <Accepted acceptance={acceptance} /> : (
+        <>
+          <p id={hint}>{shown
+            ? "The running result is not an exact match. Accept the differences if they look right to you, or ask your agent for a fix and upload a new result."
+            : "Both images must load before you can accept the differences."}</p>
+          <label className="block">Reason (optional)<textarea className={field} value={reason} maxLength={2000}
+            onChange={(e) => setReason(e.target.value)} placeholder="Why is this fine?" /></label>
+          <button type="button" className={primary} disabled={!shown} aria-describedby={hint}
+            onClick={() => void run(async () => {
+              await accept({
+                projectId, approvalId: approval.approvalId, approvalHash: approval.approvalHash,
+                implementationCaptureId, reason: reason.trim() || undefined,
+              });
+              heading.current?.focus();
+            }, "Could not save your decision. Check your connection and reopen this approval.")}>
+            {busy ? "Saving…" : "Accept the differences"}
+          </button>
+        </>
+      )}
+      {error && <p role="alert" className="text-error">{error}</p>}
+    </fieldset>
+  );
 }
 
 function SavedApproval({ projectId, approval }: { projectId: Project; approval: Approval }) {
@@ -252,6 +299,9 @@ function SavedApproval({ projectId, approval }: { projectId: Project; approval: 
   const before = useSavedPicture(projectId, beforeCaptureId);
   const target = useSavedPicture(projectId, targetCaptureId);
   const running = useSavedPicture(projectId, uploaded ?? implementationCaptureId);
+  const [targetShown, setTargetShown] = React.useState(false);
+  const [runningShown, setRunningShown] = React.useState(false);
+  const { latestReview } = approval;
   const [confirmed, setConfirmed] = React.useState(false);
   const needsConfirmation = result?.metadata.sha256 === metadata.sha256;
   const { busy, run, error } = useOperation();
@@ -260,11 +310,15 @@ function SavedApproval({ projectId, approval }: { projectId: Project; approval: 
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       <div className="grid gap-2 sm:grid-flow-col sm:auto-cols-fr">
         {beforeCaptureId && <SavedPicture png={before} label="Before" />}
-        <SavedPicture png={target} label="Approved target" />
+        <SavedPicture png={target} label="Approved target" onReady={() => setTargetShown(true)} />
         {result ? <Picture png={result.png} label="Running result" onReady={() => setSeen(result)} />
-          : (uploaded || implementationCaptureId) && <SavedPicture png={running} label={uploaded ? "Awaiting agent" : "Implementation"} />}
+          : (uploaded || implementationCaptureId) && <SavedPicture png={running} label={uploaded ? "Awaiting agent" : "Implementation"} onReady={() => setRunningShown(true)} />}
       </div>
       {target && running && !result && <ApprovalDiff target={target} implementation={running} />}
+      {!result && implementationCaptureId && latestReview && latestReview.verdict !== "pass" && (approval.current || latestReview.acceptance) && (
+        <DifferenceDecision projectId={projectId} approval={approval} implementationCaptureId={implementationCaptureId}
+          acceptance={latestReview.acceptance} shown={targetShown && runningShown} />
+      )}
       <div className="space-y-1 break-words text-xs text-text-secondary">
         <p>Project <strong>{destination}</strong> · Revision {approval.expectedRevision} · {new Date(approval.approvedAt).toLocaleString()} · {result ? "Preview · awaiting upload" : progress(approval)}</p>
         <p>Round <code>{approval.pickedOptionMessageId}</code> · Approval <code>{approvalId}</code> · Hash <code className="break-all">{approval.approvalHash}</code></p>
@@ -272,7 +326,7 @@ function SavedApproval({ projectId, approval }: { projectId: Project; approval: 
         {approval.annotations && <p className="whitespace-pre-wrap">Annotations · {approval.annotations}</p>}
         {approval.reason && <p>Reason · {approval.reason}</p>}
         {approval.codeRevision && <p>{uploaded || result ? "Previous code revision" : "Code revision"} · <code>{approval.codeRevision}</code></p>}
-        {approval.latestReview && <p>{uploaded || result ? "Previous review" : "Visual review"} · {approval.latestReview.verdict} · {approval.latestReview.reason}</p>}
+        {latestReview && <p>{uploaded || result ? "Previous review" : "Visual review"} · {latestReview.verdict} · {latestReview.reason}</p>}
       </div>
       {!!reviews?.length && (
         <details className="text-xs">
@@ -282,6 +336,7 @@ function SavedApproval({ projectId, approval }: { projectId: Project; approval: 
               <li key={review._id}>
                 <code>{review.codeRevision}</code> · {new Date(review.reviewedAt).toLocaleString()}
                 <p>{review.verdict} · {review.reason}</p>
+                {review.acceptance && <Accepted acceptance={review.acceptance} />}
               </li>
             ))}
           </ol>
@@ -349,6 +404,7 @@ function progress(a: Approval) {
   if (!a.current) return "Superseded";
   if (a.pendingImplementationCaptureId) return "Running result awaiting agent";
   if (a.verifiedAt != null) return "Visually verified";
+  if (a.latestReview?.acceptance) return "Accepted with differences";
   if (a.latestReview) return a.latestReview.verdict === "fail" ? "Visual differences found" : "Inconclusive";
   if (a.implementationCaptureId) return "Implemented · awaiting verification";
   if (a.acknowledgedAt != null) return "Agent acknowledged";

@@ -139,7 +139,7 @@ export async function compareCapturedScreens(args: {
     if (!diffShare) return { verdict: "pass", reason: "The captured viewport pixels match.", diffShare };
     return {
       verdict: diffShare > MAX_DRIFT_SHARE ? "fail" : "inconclusive",
-      reason: "The viewport differs from the approved capture. Inspect the changes before accepting.",
+      reason: "The viewport differs from the approved capture. The project owner can inspect and accept the differences in Studio.",
       diffShare,
     };
   } catch {

@@ -283,6 +283,8 @@ async function main() {
   };
   assert.match(await db.fails(approvals.recordReview, { ...review, codeRevision: "changed" }), /STALE_IMPLEMENTATION/);
   assert.equal(db.rows("approvalReviews").length, 0);
+  const accept = { ...version, implementationCaptureId, reason: "  The new shadow is fine  " };
+  assert.match(await db.as(userId).fails(approvals.acceptDifferences, accept), /NOTHING_TO_ACCEPT/, "the check comes first");
   const evidence = { ...agent, ...version, implementationCaptureId, side: "target" };
   const commit = { ...agent, ...review };
   db.as(userId);
@@ -334,6 +336,7 @@ async function main() {
   assert.equal(preserved.implementationCaptureId, implementationCaptureId);
   assert.equal(preserved.codeRevision, implementation.codeRevision);
   assert.ok(preserved.verifiedAt && preserved.latestReview.verdict === "pass");
+  assert.match(await db.as(userId).fails(approvals.acceptDifferences, accept), /NOTHING_TO_ACCEPT/, "an exact match needs no acceptance");
   const staged = await db.as(userId).run(captures.save, handoff);
   const [builderView] = await db.run(approvals.history, { projectId });
   const [agentView] = await db.as(null).run(approvals.list, agent);
@@ -361,8 +364,45 @@ async function main() {
     assert.equal(result.latestReview.verdict, verdict);
     assert.ok(!result.verifiedAt);
     assert.equal(result.approvalHash, approved.approvalHash);
+    assert.equal(result.latestReview.acceptance, undefined, "a new implementation needs its own acceptance");
+
+    const answer = { ...accept, implementationCaptureId: capture };
+    // The agent credentials that may write a verdict cannot answer it, with or without the service secret.
+    assert.match(await db.fails(approvals.acceptDifferences, { ...agent, ...answer }), /UNAUTHENTICATED/);
+    assert.match(await db.as(userId, "embedded").fails(approvals.acceptDifferences, answer), /FORBIDDEN/);
+    assert.match(await db.as(other.userId).fails(approvals.acceptDifferences, answer), /PROJECT_FORBIDDEN/);
+    db.as(userId);
+    assert.match(await db.fails(approvals.acceptDifferences, { ...answer, approvalHash: "stale" }), /STALE_APPROVAL/);
+    assert.match(await db.fails(approvals.acceptDifferences, accept), /STALE_IMPLEMENTATION/, "the owner looked at an older result");
+    assert.match(await db.fails(approvals.acceptDifferences, { ...answer, reason: "x".repeat(2001) }), /REVIEW_TOO_LARGE/);
+    const replacementUpload = await db.run(captures.save, { ...handoff, expectedImplementationId: capture });
+    assert.match(await db.fails(approvals.acceptDifferences, answer), /STALE_IMPLEMENTATION/, "a newer result is waiting");
+    await db.run(captures.remove, { projectId, captureId: replacementUpload });
+    assert.equal(db.rows("approvalReviews").at(-1)!.acceptance, undefined, "a refused acceptance leaves no trace");
+
+    await db.run(approvals.acceptDifferences, answer);
+    const [accepted] = await db.as(null).run(approvals.list, agent);
+    assert.equal(accepted.latestReview.verdict, verdict, "acceptance never rewrites the check");
+    assert.equal(accepted.verifiedAt, undefined, "acceptance is not an exact match");
+    const { acceptance } = accepted.latestReview;
+    assert.deepEqual(acceptance, { acceptedBy: userId, acceptedAt: acceptance.acceptedAt, reason: "The new shadow is fine" });
+    assert.equal(typeof acceptance.acceptedAt, "number");
+    assert.match(await db.fails(approvals.commitReview, {
+      ...commit, implementationCaptureId: capture,
+    }), /ALREADY_REVIEWED/, "an agent cannot replace an accepted result");
+    assert.match(await db.as(userId).fails(approvals.acceptDifferences, answer), /ALREADY_ACCEPTED/);
+    const later = await db.run(captures.save, { ...handoff, expectedImplementationId: capture });
+    assert.equal((await db.run(approvals.history, { projectId }))[0].latestReview, undefined, "a newer result suspends the acceptance");
+    await db.run(captures.remove, { projectId, captureId: later });
+    assert.deepEqual((await db.run(approvals.history, { projectId }))[0], accepted, "discarding it restores the acceptance");
+    const recorded = (await db.run(approvals.reviewHistory, scope))
+      .find((row: { implementationCaptureId: string }) => row.implementationCaptureId === capture);
+    assert.equal(recorded.verdict, verdict);
+    assert.deepEqual(recorded.acceptance, acceptance);
   }
-  assert.deepEqual(db.rows("approvalReviews").map(row => row.verdict), ["pass", "fail", "inconclusive"]);
+  assert.deepEqual(db.rows("approvalReviews").map(row => [row.verdict, Boolean(row.acceptance)]),
+    [["pass", false], ["fail", true], ["inconclusive", true]], "earlier acceptances stay in the history");
+  console.log("  ✓ Only the owner accepts differences. The check, its history and exact verification stay unchanged");
   db.as(userId);
   const changedPng = Uint8Array.from(await sharp(png).negate().png().toBuffer()).buffer;
   const changedMetadata = { ...metadata, sha256: createHash("sha256").update(new Uint8Array(changedPng)).digest("hex") };

@@ -1032,3 +1032,235 @@ export function resolveRepoMatchedProjectId(
   return { matchedProjectId: scored[0]!.id, matchedRepoKey };
 }
 
+export async function agentOpenOrResumeComponentDecision(
+  auth: AgentConvexAuth,
+  input: {
+    projectId: Id<"projects">;
+    decisionId?: Id<"componentDecisions">;
+    componentId?: string;
+    exampleId?: string;
+    repoKey?: string;
+    baseSha?: string;
+    packageRoot?: string;
+    modulePath?: string;
+    exportName?: string;
+    stack?: "react-storybook" | "react-vite" | "react-next" | "react-generic" | "unsupported";
+    adapterStatus?: "indexed" | "live_preview" | "needs_setup" | "source_confirmed" | "unsupported";
+    inventoryHash?: string;
+    inventory?: unknown;
+    intent?: string;
+    suggested?: unknown;
+    host?: string;
+  },
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  try {
+    const authPayload = usesOwnerScopedAgentAuth(auth)
+      ? { actingUserId: auth.actingUserId as Id<"users">, serviceSecret: auth.serviceSecret! }
+      : auth.serviceSecret
+        ? { serviceSecret: auth.serviceSecret }
+        : {};
+    return await client.mutation(api.componentDecisions.openOrResumeDecision, {
+      ...input,
+      ...authPayload,
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentGetComponentDecision(
+  auth: AgentConvexAuth,
+  input: {
+    projectId: Id<"projects">;
+    decisionId: Id<"componentDecisions">;
+  },
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  try {
+    const authPayload = usesOwnerScopedAgentAuth(auth)
+      ? { actingUserId: auth.actingUserId as Id<"users">, serviceSecret: auth.serviceSecret! }
+      : auth.serviceSecret
+        ? { serviceSecret: auth.serviceSecret }
+        : {};
+    return await client.query(api.componentDecisions.getDecision, {
+      ...input,
+      ...authPayload,
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentSaveComponentExperiment(
+  auth: AgentConvexAuth,
+  input: {
+    projectId: Id<"projects">;
+    decisionId: Id<"componentDecisions">;
+    expectedRevision: number;
+    inventoryHash: string;
+    values: Record<string, number | string | boolean>;
+    scope: "this-use" | "this-context" | "shared-token" | "all-uses";
+    alternativeId?: string;
+    alternativeLabel?: string;
+    annotation?: { text: string; state?: string };
+    requestId?: string;
+    host?: string;
+  },
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  try {
+    const authPayload = usesOwnerScopedAgentAuth(auth)
+      ? { actingUserId: auth.actingUserId as Id<"users">, serviceSecret: auth.serviceSecret! }
+      : auth.serviceSecret
+        ? { serviceSecret: auth.serviceSecret }
+        : {};
+    return await client.mutation(api.componentDecisions.saveExperiment, {
+      ...input,
+      ...authPayload,
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentRecordPreparedApproval(
+  auth: AgentConvexAuth,
+  input: {
+    projectId: Id<"projects">;
+    decisionId: Id<"componentDecisions">;
+    expectedRevision: number;
+    inventoryHash: string;
+    alternativeId?: string;
+    scope: "this-use" | "this-context" | "shared-token" | "all-uses";
+    callSiteMatcher?: string;
+    targetFiles: string[];
+    status: "ready" | "blocked";
+    blockers?: Array<{ code: string; message: string }>;
+    descriptor?: unknown;
+  },
+): Promise<{
+  preparationId: Id<"componentApprovalPreparations">;
+  status: "ready" | "blocked";
+  descriptorDigest: string | null;
+  blockers: Array<{ code: string; message: string }>;
+}> {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  const serviceSecret = auth.serviceSecret || process.env.CONVEX_INTERNAL_API_SECRET?.trim();
+  if (!serviceSecret) {
+    throw new Error("Server-side approval preparation requires CONVEX_INTERNAL_API_SECRET.");
+  }
+  try {
+    return await client.mutation(api.componentDecisions.recordPreparedApproval, {
+      ...input,
+      serviceSecret,
+      ...(auth.actingUserId ? { actingUserId: auth.actingUserId as Id<"users"> } : {}),
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentGetWorkspacePreparation(
+  auth: AgentConvexAuth,
+  input: {
+    projectId: Id<"projects">;
+    repoKey?: string;
+    baseSha?: string;
+    packageRoot?: string;
+  },
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  try {
+    const authPayload = usesOwnerScopedAgentAuth(auth)
+      ? { actingUserId: auth.actingUserId as Id<"users">, serviceSecret: auth.serviceSecret! }
+      : auth.serviceSecret
+        ? { serviceSecret: auth.serviceSecret }
+        : {};
+    return await client.query(api.componentDecisions.getWorkspacePreparation, {
+      ...input,
+      ...authPayload,
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentUpsertWorkspacePreparation(
+  auth: AgentConvexAuth,
+  input: {
+    projectId: Id<"projects">;
+    repoKey: string;
+    baseSha: string;
+    packageRoot: string;
+    forceRetry?: boolean;
+  },
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  try {
+    const authPayload = usesOwnerScopedAgentAuth(auth)
+      ? { actingUserId: auth.actingUserId as Id<"users">, serviceSecret: auth.serviceSecret! }
+      : auth.serviceSecret
+        ? { serviceSecret: auth.serviceSecret }
+        : {};
+    return await client.mutation(api.componentDecisions.upsertWorkspacePreparation, {
+      ...input,
+      ...authPayload,
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+export async function agentUpdateWorkspacePreparationProgress(
+  auth: AgentConvexAuth,
+  input: {
+    projectId: Id<"projects">;
+    preparationId: Id<"repoWorkspacePreparations">;
+    state: "queued" | "fetching_source" | "installing_dependencies" | "discovering_components" | "ready" | "failed";
+    progressPct: number;
+    stepMessage: string;
+    steps: Array<{
+      id: string;
+      label: string;
+      status: "pending" | "running" | "done" | "failed";
+      detail?: string;
+      startedAt?: number;
+      completedAt?: number;
+    }>;
+    depsFingerprint?: string;
+    stack?: string;
+    componentCount?: number;
+    stylePaths?: string[];
+    discoveredProviders?: string[];
+    lastErrorCode?: string;
+    lastErrorMessage?: string;
+    retryable?: boolean;
+  },
+) {
+  const client = createAgentConvexClient(auth);
+  if (!client) throw new Error("Convex is not configured");
+  const serviceSecret = auth.serviceSecret || process.env.CONVEX_INTERNAL_API_SECRET?.trim();
+  if (!serviceSecret) {
+    throw new Error("Server-side workspace preparation requires CONVEX_INTERNAL_API_SECRET.");
+  }
+  try {
+    return await client.mutation(api.componentDecisions.updateWorkspacePreparationProgress, {
+      ...input,
+      serviceSecret,
+      ...(auth.actingUserId ? { actingUserId: auth.actingUserId as Id<"users"> } : {}),
+    });
+  } finally {
+    client.clearAuth();
+  }
+}
+
+
+
+

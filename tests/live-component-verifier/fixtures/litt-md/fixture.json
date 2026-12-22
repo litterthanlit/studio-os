@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "live-component-fixture/v1",
+  "fixtureId": "litt-md-matte-press-v1",
+  "repository": "litterthanlit/litt.md",
+  "description": "Isolated Vite/Tailwind build mounting real litt.md Matte Button (Save, Cancel, Disabled, Loading), Matte Segmented control, and Device Button.",
+  "build": {
+    "workingDir": "gallery",
+    "buildCommand": "node scripts/sync-tokens.mjs && ./node_modules/.bin/vite build --config vite.verifier.config.mjs",
+    "distDir": "dist-verifier",
+    "entryFile": "verifier.html",
+    "forbiddenPreviewFiles": [
+      "gallery/src/studio-preview-overrides.css",
+      "gallery/public/studio-preview-overrides.js"
+    ],
+    "stripEnvVars": [
+      "STUDIO_PREVIEW_OVERRIDES",
+      "VITE_STUDIO_PREVIEW_OVERRIDES",
+      "NEXT_PUBLIC_STUDIO_PREVIEW_OVERRIDES",
+      "STUDIO_LIVE_PATCH"
+    ],
+    "buildEnv": {
+      "NODE_ENV": "production"
+    }
+  },
+  "readySelector": "[data-testid='litt-md-verifier-stage']",
+  "previewOverrideGlobal": "__STUDIO_PREVIEW_OVERRIDES__",
+  "controls": {
+    "save": {
+      "id": "save",
+      "label": "Save button (Matte primary)",
+      "selector": "[data-testid='matte-save']",
+      "activationCounterSelector": "[data-testid='matte-save-count']"
+    },
+    "cancel": {
+      "id": "cancel",
+      "label": "Cancel button (Matte secondary)",
+      "selector": "[data-testid='matte-cancel']",
+      "activationCounterSelector": "[data-testid='matte-cancel-count']"
+    },
+    "segmented": {
+      "id": "segmented",
+      "label": "Segmented option (Matte)",
+      "selector": "[data-testid='matte-segmented'] label:nth-of-type(2)",
+      "activationCounterSelector": "[data-testid='matte-segmented-count']"
+    },
+    "device": {
+      "id": "device",
+      "label": "Device button (Device world)",
+      "selector": "[data-testid='device-action']",
+      "activationCounterSelector": "[data-testid='device-action-count']"
+    },
+    "disabled": {
+      "id": "disabled",
+      "label": "Disabled Matte button",
+      "selector": "[data-testid='matte-disabled']",
+      "activationCounterSelector": "[data-testid='matte-disabled-count']"
+    },
+    "loading": {
+      "id": "loading",
+      "label": "Loading Matte button",
+      "selector": "[data-testid='matte-loading']",
+      "activationCounterSelector": "[data-testid='matte-loading-count']"
+    }
+  }
+}

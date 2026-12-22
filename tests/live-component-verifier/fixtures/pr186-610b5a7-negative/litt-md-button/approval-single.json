@@ -1,0 +1,93 @@
+{
+  "decisionId": "componentDecisions:3",
+  "approvalId": "comp-appr-1-1797558843340",
+  "approvalHash": "9a775b3815ddab71f8e9d0905d4f14253036112784896b3848c5d2c69e12d2c9",
+  "verificationContractDigest": "01d37a5163ed7d651c51f2864537b1071e9fa2437d11b77fd1ce27596c6eec59",
+  "manifest": {
+    "version": 1,
+    "decisionId": "componentDecisions:3",
+    "projectId": "projects:2",
+    "componentId": "litterthanlit/litt.md:gallery:gallery/src/components/button.tsx#Button",
+    "exampleId": "gallery:gallery/src/canvas/registry.tsx#Button",
+    "baseSha": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b",
+    "inventoryHash": "b2dc7dbc35c59299",
+    "revision": 1,
+    "alternativeId": "B-single",
+    "scope": "this-use",
+    "context": {
+      "theme": "dark",
+      "accent": "blue",
+      "material": "matte"
+    },
+    "callSiteMatcher": "<Button variant=\"primary\">Save</Button>",
+    "values": {
+      "css:--press-scale": 0.94
+    },
+    "targetFiles": [
+      "gallery/src/canvas/registry.tsx"
+    ],
+    "verificationContractDigest": "01d37a5163ed7d651c51f2864537b1071e9fa2437d11b77fd1ce27596c6eec59",
+    "verificationContract": {
+      "version": 1,
+      "repoKey": "litterthanlit/litt.md",
+      "baseSha": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b",
+      "packageRoot": "gallery",
+      "modulePath": "gallery/src/components/button.tsx",
+      "exportName": "Button",
+      "componentId": "litterthanlit/litt.md:gallery:gallery/src/components/button.tsx#Button",
+      "exampleId": "gallery:gallery/src/canvas/registry.tsx#Button",
+      "context": {
+        "theme": "dark",
+        "accent": "blue",
+        "material": "matte"
+      },
+      "scope": "this-use",
+      "callSiteMatcher": "<Button variant=\"primary\">Save</Button>",
+      "fixtureIdentity": {
+        "trackedFiles": [
+          "gallery/src/canvas/registry.tsx"
+        ],
+        "inventoryHash": "b2dc7dbc35c59299",
+        "revision": 1
+      },
+      "harnessIdentity": {
+        "stack": "react-vite",
+        "mountTarget": "gallery/src/components/button.tsx#Button"
+      },
+      "intendedChanges": {
+        "css:--press-scale": 0.94
+      },
+      "expectedBehavior": [
+        {
+          "bindingId": "css:--press-scale",
+          "label": "Press Scale",
+          "beforeValue": 0.97,
+          "afterValue": 0.94,
+          "cssVar": "--press-scale",
+          "unit": "%"
+        }
+      ],
+      "expectedAppearance": [
+        "Press Scale: 0.97 -> 0.94 (%)"
+      ],
+      "affectedConsumers": [
+        {
+          "component": "Button (selected instance)",
+          "filePath": "gallery/src/canvas/registry.tsx",
+          "role": "target"
+        }
+      ],
+      "protectedConsumers": [],
+      "requiredChecks": {
+        "gitApplyClean": true,
+        "patchDigestExactSha256": true,
+        "targetFilesWithinApproval": true,
+        "reducedMotionIntact": true,
+        "disabledAndLoadingIntact": true
+      },
+      "rationale": "Apply this-use update to Button (Press Scale: 0.97 -> 0.94 (%))."
+    },
+    "approvedBy": "users:1",
+    "approvedAt": 1797558843340
+  }
+}

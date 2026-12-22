@@ -1,0 +1,15 @@
+{
+  "workerId": "worker-litt-single",
+  "pid": 2482,
+  "startedAt": 1797585967758,
+  "finishedAt": 1797585968113,
+  "ok": true,
+  "state": "candidate_ready",
+  "observedSha": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b",
+  "driftDetected": false,
+  "patchDiff": "diff --git a/gallery/src/canvas/registry.tsx b/gallery/src/canvas/registry.tsx\nindex 135fc27..a75e99f 100644\n--- a/gallery/src/canvas/registry.tsx\n+++ b/gallery/src/canvas/registry.tsx\n@@ -142,7 +142,7 @@ function SettingsToday() {\n       <Slider label=\"Animation speed\" min={0.5} max={2} step={0.1} defaultValue={1} formatValue={speed} minLabel=\"Slower\" maxLabel=\"Faster\" />\n       <div className=\"flex justify-end gap-3\">\n         <Button variant=\"ghost\">Cancel</Button>\n-        <Button variant=\"primary\">Save</Button>\n+        <Button variant=\"primary\" className=\"motion-safe:enabled:not-data-loading:active:scale-[0.94]\">Save</Button>\n       </div>\n     </Panel>\n   );\n",
+  "patchDigest": "586e1c2c3ee12c5427c0c2e4ec03aa9287b46c10485f00738e94203d990fbe5a",
+  "targetFiles": [
+    "gallery/src/canvas/registry.tsx"
+  ]
+}

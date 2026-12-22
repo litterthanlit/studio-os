@@ -1,0 +1,85 @@
+{
+  "decisionId": "componentDecisions:3",
+  "approvalId": "comp-appr-1-1797558858742",
+  "approvalHash": "5c671c179e23b68d5b0f783d94ef3a118833972dc0b41c6f8dd2771706b1963e",
+  "verificationContractDigest": "2c620c569759f608ef386c7aa2b264e353f7ca17043d00b8cd648693785d55cf",
+  "manifest": {
+    "version": 1,
+    "decisionId": "componentDecisions:3",
+    "projectId": "projects:2",
+    "componentId": "shadcn-ui/ui:apps/v4:apps/v4/registry/new-york-v4/ui/badge.tsx#Badge",
+    "exampleId": "gallery:apps/v4/registry/new-york-v4/examples/badge-demo.tsx#Badge",
+    "baseSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+    "inventoryHash": "492bd04dfc9d307e",
+    "revision": 1,
+    "alternativeId": "B",
+    "scope": "this-use",
+    "context": {},
+    "callSiteMatcher": "<Badge variant=\"outline\">",
+    "values": {
+      "prop:variant": "destructive"
+    },
+    "targetFiles": [
+      "apps/v4/registry/new-york-v4/examples/badge-demo.tsx"
+    ],
+    "verificationContractDigest": "2c620c569759f608ef386c7aa2b264e353f7ca17043d00b8cd648693785d55cf",
+    "verificationContract": {
+      "version": 1,
+      "repoKey": "shadcn-ui/ui",
+      "baseSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+      "packageRoot": "apps/v4",
+      "modulePath": "apps/v4/registry/new-york-v4/ui/badge.tsx",
+      "exportName": "Badge",
+      "componentId": "shadcn-ui/ui:apps/v4:apps/v4/registry/new-york-v4/ui/badge.tsx#Badge",
+      "exampleId": "gallery:apps/v4/registry/new-york-v4/examples/badge-demo.tsx#Badge",
+      "context": {},
+      "scope": "this-use",
+      "callSiteMatcher": "<Badge variant=\"outline\">",
+      "fixtureIdentity": {
+        "trackedFiles": [
+          "apps/v4/registry/new-york-v4/examples/badge-demo.tsx"
+        ],
+        "inventoryHash": "492bd04dfc9d307e",
+        "revision": 1
+      },
+      "harnessIdentity": {
+        "stack": "react-next",
+        "mountTarget": "apps/v4/registry/new-york-v4/ui/badge.tsx#Badge"
+      },
+      "intendedChanges": {
+        "prop:variant": "destructive"
+      },
+      "expectedBehavior": [
+        {
+          "bindingId": "prop:variant",
+          "label": "Variant",
+          "beforeValue": "",
+          "afterValue": "destructive",
+          "propName": "variant",
+          "unit": "string"
+        }
+      ],
+      "expectedAppearance": [
+        "Variant:  -> destructive (string)"
+      ],
+      "affectedConsumers": [
+        {
+          "component": "Badge",
+          "filePath": "apps/v4/registry/new-york-v4/examples/badge-demo.tsx",
+          "role": "target"
+        }
+      ],
+      "protectedConsumers": [],
+      "requiredChecks": {
+        "gitApplyClean": true,
+        "patchDigestExactSha256": true,
+        "targetFilesWithinApproval": true,
+        "reducedMotionIntact": false,
+        "disabledAndLoadingIntact": false
+      },
+      "rationale": "Apply this-use update to Badge (Variant:  -> destructive (string))."
+    },
+    "approvedBy": "users:1",
+    "approvedAt": 1797558858742
+  }
+}

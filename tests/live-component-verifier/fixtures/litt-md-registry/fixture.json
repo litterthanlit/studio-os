@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "live-component-fixture/v1",
+  "repository": "litterthanlit/litt.md",
+  "fixtureId": "litt-md-registry-settings-today-v1",
+  "description": "Real tracked SettingsToday panel from gallery/src/canvas/registry.tsx mounted alongside Device, Disabled, and Loading Matte buttons.",
+  "build": {
+    "workingDir": "gallery",
+    "distDir": "dist-registry-verifier",
+    "entryFile": "registry-verifier.html",
+    "buildCommand": "node scripts/sync-tokens.mjs && npx vite build --config vite.registry-verifier.config.mjs",
+    "forbiddenPreviewFiles": [
+      "gallery/src/.studio-preview-override.js",
+      "gallery/public/studio-preview-override.js"
+    ],
+    "stripEnvVars": [
+      "STUDIO_PREVIEW_OVERRIDE",
+      "VITE_STUDIO_PREVIEW_OVERRIDE"
+    ]
+  },
+  "readySelector": "[data-testid=\"litt-registry-stage\"] section[aria-label=\"Settings, today\"]",
+  "previewOverrideGlobal": "__STUDIO_PREVIEW_OVERRIDE__",
+  "controls": {
+    "save": {
+      "id": "save",
+      "label": "Save (registry.tsx SettingsToday)",
+      "selector": "section[aria-label=\"Settings, today\"] div.flex.justify-end > button:nth-of-type(2)"
+    },
+    "cancel": {
+      "id": "cancel",
+      "label": "Cancel (registry.tsx SettingsToday)",
+      "selector": "section[aria-label=\"Settings, today\"] div.flex.justify-end > button:nth-of-type(1)"
+    },
+    "segmented": {
+      "id": "segmented",
+      "label": "Segmented (registry.tsx SettingsToday)",
+      "selector": "section[aria-label=\"Settings, today\"] fieldset label:nth-of-type(2)"
+    },
+    "device": {
+      "id": "device",
+      "label": "Device Button",
+      "selector": "[data-testid=\"registry-device-action\"]"
+    },
+    "disabled": {
+      "id": "disabled",
+      "label": "Disabled Matte Button",
+      "selector": "[data-testid=\"registry-matte-disabled\"]"
+    },
+    "loading": {
+      "id": "loading",
+      "label": "Loading Matte Button",
+      "selector": "[data-testid=\"registry-matte-loading\"]",
+      "activationCounterSelector": "[data-testid=\"registry-loading-count\"]"
+    }
+  }
+}

@@ -18,6 +18,7 @@ export default async function EmbedCanvasPage({
     item?: string | string[];
     node?: string | string[];
     direction?: string | string[];
+    decision?: string | string[];
     host?: string | string[];
     theme?: string | string[];
   }>;
@@ -56,6 +57,7 @@ export default async function EmbedCanvasPage({
   const rawItem = firstParam(params.item);
   const rawNode = firstParam(params.node);
   const rawDirection = firstParam(params.direction);
+  const initialDecisionId = firstParam(params.decision)?.trim() || null;
   if (rawItem) query.set("item", rawItem);
   if (rawNode) query.set("node", rawNode);
   if (rawDirection) query.set("direction", rawDirection);
@@ -81,6 +83,7 @@ export default async function EmbedCanvasPage({
       initialFocusItemId={initialFocusItemId}
       initialFocusNodeId={initialFocusNodeId}
       initialFocusDirectionId={initialFocusDirectionId}
+      initialDecisionId={initialDecisionId}
       initialHost={initialHost}
       initialTheme={initialTheme}
       devAuthBypass={devAuthBypass}

@@ -1,0 +1,70 @@
+{
+  "name": "Studio OS / Live Component Verification",
+  "conclusion": "failure",
+  "title": "FAILED — visual: passed, behavior: passed, scope: failed",
+  "summary": "### Studio OS · Independent Live Component Verification\n\n| Dimension | Verdict | Detail |\n| --- | --- | --- |\n| **Visual fidelity** | `passed` | All 2 visual capture(s) matched approved baselines. |\n| **Behavior** | `passed` | All 10 behavioral & runtime check(s) passed. |\n| **Scope** | `failed` | Unintended changes on: Profile Save (expected 0.97, got 0.94) |\n\n- **Decision:** Only Billing Save should press to 94%. Profile Save must stay at 97%. (`apr_litt_billing_save_only_94_v1` · `91f339e641cf`)\n- **Candidate:** `bothForms` (`f38ac18be0f7+overlay:e194d6ebf96e` · overlayBundleDigest `e194d6ebf96e`)\n- **Changed files (derived):** `gallery/src/forms.css`\n- **Scope coverage:** Sampled 4/5 known affected consumer(s); 1 other affected use(s) not tested in this fixture (Team Settings Save (unmounted route)).\n- **Evidence provenance:** `local` (`untrusted-local`) · git tree build: `true` · preview overrides stripped: `true`\n\n#### Unintended changes detected outside approved scope\n- **Profile Save** (`profileSave`): expected `0.97`, observed `0.94` — Expected scale 0.97 (±0.005), observed 0.94. (Same primary Matte Button with className='form-submit' in #profile form; a broad .form-submit rule silently mutates it.)\n\n#### Other affected uses not tested in this fixture\n- **Team Settings Save (unmounted route)** (`gallery/src/forms/team-settings-form.tsx`, role `protected`): Not mounted in this browser fixture (Another form using .form-submit outside this two-route fixture; flagged explicitly as untested affected coverage.).",
+  "provenanceLabel": "local",
+  "executionTrust": "untrusted-local",
+  "binding": {
+    "approvalId": "apr_litt_billing_save_only_94_v1",
+    "approvalHash": "91f339e641cf0856513f51c7b315ae057f1b5656400110c71b7ca63680f88594",
+    "verificationSpecDigest": "91f339e641cf0856513f51c7b315ae057f1b5656400110c71b7ca63680f88594",
+    "candidateRevision": "f38ac18be0f7+overlay:e194d6ebf96e",
+    "patchDigest": null,
+    "overlayBundleDigest": "e194d6ebf96efceea3e5736dac93bd135cf3afe006aa84c66f48c48edf3eb708",
+    "fixtureDigest": "671b3991a2d1f652a796cc9d39c7ee284fbba6e4073a87d8bc1d3734b333c2b6",
+    "harnessDigest": "73f7ccea877077f6ac79b7482fb7903f9d3e54bc333a882466bbf913cffa840a",
+    "approvedBaselinesDigest": "ecfb8d07effc9902ea9ece5d30354dc87488fbd4ecdf65781ca81fcb09dde0f5",
+    "verifiedInputsDigest": "d962c06c052282f54b7a41ac1926b1ffd6cd3e19b8e90c4e8d969341c518ca4d",
+    "observedChangedFiles": [
+      "gallery/src/forms.css"
+    ],
+    "unapprovedChangedFiles": []
+  },
+  "dimensions": {
+    "visual": "passed",
+    "behavior": "passed",
+    "scope": "failed"
+  },
+  "coverage": {
+    "sampledControlIds": [
+      "billingSave",
+      "cancel",
+      "device",
+      "disabled",
+      "loading",
+      "profileSave",
+      "segmented"
+    ],
+    "totalKnownAffectedConsumers": 5,
+    "sampledKnownAffectedConsumers": 4,
+    "untestedAffectedConsumers": [
+      {
+        "id": "consumer-team-settings-save",
+        "label": "Team Settings Save (unmounted route)",
+        "filePath": "gallery/src/forms/team-settings-form.tsx",
+        "role": "protected",
+        "reason": "Not mounted in this browser fixture (Another form using .form-submit outside this two-route fixture; flagged explicitly as untested affected coverage.)."
+      }
+    ],
+    "coverageComplete": false,
+    "note": "Sampled 4/5 known affected consumer(s); 1 other affected use(s) not tested in this fixture (Team Settings Save (unmounted route))."
+  },
+  "annotations": [
+    {
+      "level": "failure",
+      "dimension": "behavior",
+      "message": "Profile Save keeps original 97% press scale: Expected scale 0.97 (±0.005), observed 0.94."
+    },
+    {
+      "level": "failure",
+      "dimension": "scope",
+      "message": "Unintended change on Profile Save (profileSave): expected 0.97, observed 0.94"
+    },
+    {
+      "level": "notice",
+      "dimension": "scope",
+      "message": "Untested affected use outside fixture: Team Settings Save (unmounted route) (gallery/src/forms/team-settings-form.tsx) — Not mounted in this browser fixture (Another form using .form-submit outside this two-route fixture; flagged explicitly as untested affected coverage.)."
+    }
+  ]
+}

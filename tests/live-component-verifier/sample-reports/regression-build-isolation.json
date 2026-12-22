@@ -1,0 +1,56 @@
+{
+  "clean": {
+    "rendered": "Patched Committed Sample-A",
+    "candidateRevision": "0d2e2e0100e4+patch:8769595dbd5e",
+    "patchDigest": "8769595dbd5e54b2bd6f7037f8c26ec4ca42891b274bc46d04874f22c65ad0cf",
+    "overlayBundleDigest": null,
+    "harnessDigest": "52aecba3698dd297cb7e5d6860a32b614e795f7b89727b388d3e647aa56d573a",
+    "bundleDigest": "d31a3e14ecc1e4ecc8f9054de68c21f0012e35e9e5dc52db659d776e8cbe72b4",
+    "builtFromGitTree": true,
+    "observedChangedFiles": [
+      "title"
+    ],
+    "unapprovedChangedFiles": []
+  },
+  "dirty": {
+    "rendered": "Patched Committed Sample-A",
+    "candidateRevision": "0d2e2e0100e4+patch:8769595dbd5e",
+    "patchDigest": "8769595dbd5e54b2bd6f7037f8c26ec4ca42891b274bc46d04874f22c65ad0cf",
+    "overlayBundleDigest": null,
+    "harnessDigest": "52aecba3698dd297cb7e5d6860a32b614e795f7b89727b388d3e647aa56d573a",
+    "bundleDigest": "d31a3e14ecc1e4ecc8f9054de68c21f0012e35e9e5dc52db659d776e8cbe72b4",
+    "builtFromGitTree": true,
+    "observedChangedFiles": [
+      "title"
+    ],
+    "unapprovedChangedFiles": []
+  },
+  "changedHarness": {
+    "rendered": "Patched Committed Sample-B",
+    "candidateRevision": "0d2e2e0100e4+patch:8769595dbd5e",
+    "patchDigest": "8769595dbd5e54b2bd6f7037f8c26ec4ca42891b274bc46d04874f22c65ad0cf",
+    "overlayBundleDigest": null,
+    "harnessDigest": "92b4e5b718ce92391e5a1f085c9ef6ea9b08500c334cb1b1884b4e1349a1f1eb",
+    "bundleDigest": "c86e0db665a236f878c1f4e222ab8d38ae3f77347e4171f7c143740b3bb56925",
+    "builtFromGitTree": true,
+    "observedChangedFiles": [
+      "title"
+    ],
+    "unapprovedChangedFiles": []
+  },
+  "unapprovedFileRun": {
+    "rendered": "Patched Committed Sample-A",
+    "candidateRevision": "0d2e2e0100e4+patch:8769595dbd5e",
+    "patchDigest": "8769595dbd5e54b2bd6f7037f8c26ec4ca42891b274bc46d04874f22c65ad0cf",
+    "overlayBundleDigest": null,
+    "harnessDigest": "52aecba3698dd297cb7e5d6860a32b614e795f7b89727b388d3e647aa56d573a",
+    "bundleDigest": "d31a3e14ecc1e4ecc8f9054de68c21f0012e35e9e5dc52db659d776e8cbe72b4",
+    "builtFromGitTree": true,
+    "observedChangedFiles": [
+      "title"
+    ],
+    "unapprovedChangedFiles": [
+      "title"
+    ]
+  }
+}

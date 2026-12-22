@@ -1,0 +1,13 @@
+diff --git a/gallery/src/canvas/registry.tsx b/gallery/src/canvas/registry.tsx
+index 135fc27..a75e99f 100644
+--- a/gallery/src/canvas/registry.tsx
++++ b/gallery/src/canvas/registry.tsx
+@@ -142,7 +142,7 @@ function SettingsToday() {
+       <Slider label="Animation speed" min={0.5} max={2} step={0.1} defaultValue={1} formatValue={speed} minLabel="Slower" maxLabel="Faster" />
+       <div className="flex justify-end gap-3">
+         <Button variant="ghost">Cancel</Button>
+-        <Button variant="primary">Save</Button>
++        <Button variant="primary" className="motion-safe:enabled:not-data-loading:active:scale-[0.94]">Save</Button>
+       </div>
+     </Panel>
+   );

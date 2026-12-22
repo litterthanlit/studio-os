@@ -773,6 +773,7 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
         itemId: z.string().optional(),
         nodeId: z.string().optional(),
         directionId: z.string().optional(),
+        decisionId: z.string().optional(),
       },
       _meta: {
         "openai/widgetAccessible": true,
@@ -790,6 +791,7 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
           expiresAt: number | null;
           embedUrl: string;
           projectSlug?: string;
+          decisionId?: string;
           devBypass?: boolean;
         }>(context, "/api/embed/session", {
           projectId,
@@ -797,6 +799,7 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
           ...(args.itemId ? { itemId: args.itemId } : {}),
           ...(args.nodeId ? { nodeId: args.nodeId } : {}),
           ...(args.directionId ? { directionId: args.directionId } : {}),
+          ...(args.decisionId ? { decisionId: args.decisionId } : {}),
         });
         let embedUrl = session.embedUrl;
         if (session.projectSlug && embedUrl) {
@@ -815,6 +818,9 @@ export function registerStudioOsMcpAppTools<TContext extends { apiBase: string }
           expiresAt: session.expiresAt,
           embedUrl,
           ...(session.projectSlug ? { projectSlug: session.projectSlug } : {}),
+          ...(session.decisionId ?? args.decisionId
+            ? { decisionId: session.decisionId ?? args.decisionId }
+            : {}),
           ...(session.devBypass ? { devBypass: true } : {}),
         };
       }),

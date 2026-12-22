@@ -1,0 +1,239 @@
+{
+  "schemaVersion": "live-component-decision/v1",
+  "approval": {
+    "approvalId": "apr_litt_save_instance_94_v1",
+    "projectId": "proj_litt_md_demo",
+    "directionId": "dir_matte_save_press_94",
+    "approvedBy": "user_owner_nick",
+    "approvedAt": "2026-12-17T23:00:00.000Z"
+  },
+  "repository": {
+    "name": "litterthanlit/litt.md",
+    "url": "https://github.com/litterthanlit/litt.md",
+    "baseRevision": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b"
+  },
+  "sourceIdentity": {
+    "componentName": "Button",
+    "filePath": "gallery/src/worlds/matte/button.tsx",
+    "exportName": "ButtonMatteBody",
+    "instanceId": "matte-save"
+  },
+  "exampleState": {
+    "fixtureId": "litt-md-matte-press-v1",
+    "route": "/verifier.html",
+    "stateDescription": "Light Matte settings fixture showing Save, Cancel, Disabled, Loading, Matte Segmented control, and Device Button.",
+    "viewport": {
+      "width": 1160,
+      "height": 425,
+      "dpr": 1
+    },
+    "pauseUnrelatedAnimations": ["spin"]
+  },
+  "scope": {
+    "kind": "instance",
+    "summary": "Only this Save button should press to 94%.",
+    "targetControlId": "save",
+    "inScopeControlIds": ["save"],
+    "protectedControlIds": ["cancel", "segmented", "device", "disabled", "loading"]
+  },
+  "rationale": "The primary Save CTA needs a slightly firmer press depth (0.94) to stand out, while sibling Matte controls, the shared Matte token, Device buttons, and accessibility invariants remain untouched.",
+  "visualExpectations": [
+    {
+      "id": "idle-stage",
+      "label": "Resting fixture viewport matches approved idle frame",
+      "mode": "idle"
+    },
+    {
+      "id": "held-save",
+      "label": "Save button held for 275ms matches approved held frame",
+      "mode": "held-control",
+      "controlId": "save",
+      "holdMs": 275
+    }
+  ],
+  "behaviorAssertions": [
+    {
+      "id": "save-press-scale-94",
+      "label": "Save button presses to 94% scale",
+      "category": "target-effect",
+      "controlId": "save",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 0.94, "tolerance": 0.005 }
+    },
+    {
+      "id": "save-release-restores",
+      "label": "Save button returns to resting scale after release",
+      "category": "release",
+      "controlId": "save",
+      "trigger": "pointer-press-release",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "save-pointer-activates",
+      "label": "Save button activates on pointer click",
+      "category": "activation",
+      "controlId": "save",
+      "trigger": "pointer-click",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "save-keyboard-focusable",
+      "label": "Save button receives keyboard focus",
+      "category": "keyboard",
+      "controlId": "save",
+      "trigger": "idle",
+      "measurement": { "kind": "focusable", "expected": true }
+    },
+    {
+      "id": "save-keyboard-enter",
+      "label": "Save button activates on Enter key",
+      "category": "keyboard",
+      "controlId": "save",
+      "trigger": "keyboard-enter",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "save-keyboard-space",
+      "label": "Save button activates on Space key",
+      "category": "keyboard",
+      "controlId": "save",
+      "trigger": "keyboard-space",
+      "measurement": { "kind": "activation-count-delta", "expected": 1 }
+    },
+    {
+      "id": "save-reduced-motion",
+      "label": "Save button respects prefers-reduced-motion (stays at scale 1)",
+      "category": "reduced-motion",
+      "controlId": "save",
+      "trigger": "reduced-motion-pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 1, "tolerance": 0.005 }
+    },
+    {
+      "id": "cancel-stays-97",
+      "label": "Sibling Cancel Matte button keeps original 97% press scale",
+      "category": "protected-invariant",
+      "controlId": "cancel",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 0.97, "tolerance": 0.005 }
+    },
+    {
+      "id": "segmented-stays-97",
+      "label": "Matte Segmented control keeps original 97% press scale",
+      "category": "protected-invariant",
+      "controlId": "segmented",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": 0.97, "tolerance": 0.005 }
+    },
+    {
+      "id": "device-no-scale",
+      "label": "Device world button stays unaffected (no scale transform)",
+      "category": "protected-invariant",
+      "controlId": "device",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "disabled-no-scale",
+      "label": "Disabled Matte button does not scale on pointer press",
+      "category": "disabled",
+      "controlId": "disabled",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "disabled-not-focusable",
+      "label": "Disabled Matte button does not take keyboard focus",
+      "category": "disabled",
+      "controlId": "disabled",
+      "trigger": "idle",
+      "measurement": { "kind": "focusable", "expected": false }
+    },
+    {
+      "id": "disabled-no-activation",
+      "label": "Disabled Matte button ignores clicks",
+      "category": "disabled",
+      "controlId": "disabled",
+      "trigger": "pointer-click",
+      "measurement": { "kind": "activation-count-delta", "expected": 0 }
+    },
+    {
+      "id": "loading-no-scale",
+      "label": "Loading Matte button does not scale while busy",
+      "category": "loading",
+      "controlId": "loading",
+      "trigger": "pointer-hold",
+      "holdMs": 275,
+      "measurement": { "kind": "css-scale", "expected": "none" }
+    },
+    {
+      "id": "loading-stays-focusable",
+      "label": "Loading Matte button remains focusable with aria-busy",
+      "category": "loading",
+      "controlId": "loading",
+      "trigger": "idle",
+      "measurement": { "kind": "attribute", "name": "aria-busy", "expected": "true" }
+    },
+    {
+      "id": "loading-no-click-activation",
+      "label": "Loading Matte button ignores pointer clicks",
+      "category": "loading",
+      "controlId": "loading",
+      "trigger": "pointer-click",
+      "measurement": { "kind": "activation-count-delta", "expected": 0 }
+    },
+    {
+      "id": "loading-no-keyboard-activation",
+      "label": "Loading Matte button ignores keyboard Enter",
+      "category": "loading",
+      "controlId": "loading",
+      "trigger": "keyboard-enter",
+      "measurement": { "kind": "activation-count-delta", "expected": 0 }
+    },
+    {
+      "id": "no-runtime-errors",
+      "label": "No unexpected console errors, page errors, or failed requests",
+      "category": "runtime",
+      "trigger": "idle",
+      "measurement": { "kind": "no-runtime-errors" }
+    }
+  ],
+  "protectedConsumers": [
+    {
+      "controlId": "cancel",
+      "label": "Cancel button (Matte secondary)",
+      "reason": "Sibling Matte Button instance outside instance-scoped approval.",
+      "expectedSummary": "Retains original 0.97 press scale"
+    },
+    {
+      "controlId": "segmented",
+      "label": "Segmented control (Matte)",
+      "reason": "Shares --press-scale token in Matte world; must not drift for an instance edit.",
+      "expectedSummary": "Retains original 0.97 press scale"
+    },
+    {
+      "controlId": "device",
+      "label": "Device button (Device world)",
+      "reason": "Separate world; uses vertical key press rather than CSS scale.",
+      "expectedSummary": "No CSS scale transform (none)"
+    },
+    {
+      "controlId": "disabled",
+      "label": "Disabled Matte button",
+      "reason": "Disabled controls must never scale, focus, or activate.",
+      "expectedSummary": "Scale none, non-focusable, 0 activations"
+    },
+    {
+      "controlId": "loading",
+      "label": "Loading Matte button",
+      "reason": "Busy controls keep focus and aria-busy, never scale or activate.",
+      "expectedSummary": "Scale none, aria-busy=true, 0 activations"
+    }
+  ]
+}

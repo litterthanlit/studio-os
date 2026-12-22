@@ -1,0 +1,40 @@
+{
+  "decisionId": "componentDecisions:3",
+  "approvalId": "comp-appr-1-1797555222210",
+  "approvalHash": "8f97d3367501046c19d7b7b1f0f9e6ac5a98fb52d36c9ff2844b42b941e929b4",
+  "manifest": {
+    "version": 1,
+    "decisionId": "componentDecisions:3",
+    "projectId": "projects:2",
+    "componentId": "shadcn-ui/ui:apps/v4:apps/v4/registry/new-york-v4/ui/badge.tsx#Badge",
+    "exampleId": "preview:apps/v4/registry/new-york-v4/examples/badge-demo.tsx#BadgeDemo",
+    "baseSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+    "inventoryHash": "8f0a05f4c06c7328",
+    "revision": 1,
+    "alternativeId": "B",
+    "scope": "this-use",
+    "context": {},
+    "callSiteMatcher": "<Badge variant=\"outline\">",
+    "values": {
+      "prop:className": "",
+      "prop:variant": "destructive",
+      "prop:asChild": "",
+      "prop:variants": "",
+      "prop:default": "",
+      "prop:secondary": "",
+      "prop:destructive": "",
+      "prop:outline": "",
+      "prop:ghost": "",
+      "prop:link": "",
+      "prop:defaultVariants": "",
+      "breakpoint:viewport": "1440",
+      "state:interaction": "default",
+      "behavior:reduced-motion": false
+    },
+    "targetFiles": [
+      "apps/v4/registry/new-york-v4/examples/badge-demo.tsx"
+    ],
+    "approvedBy": "users:1",
+    "approvedAt": 1797555222210
+  }
+}

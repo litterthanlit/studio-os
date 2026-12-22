@@ -1,0 +1,87 @@
+{
+  "note": "Negative control using verbatim PR #186 approval.json, failed worker-result.json, and separate diagnostic control.diff (never substituted as worker evidence).",
+  "gitApplyCheck": "skipped (SHADCN_UI_FIXTURE_DIR not mounted)",
+  "workerResult": {
+    "ok": false,
+    "state": "needs_attention",
+    "observedSha": "b19754fa65a9b47d361d1c4c3d4167505fdaf41c",
+    "driftDetected": false,
+    "error": "Scoped patch generation failed: Binding \"prop:className\" has status \"requires-code\" and requires a source patch."
+  },
+  "ingestionResult": {
+    "ok": false,
+    "mode": "worker",
+    "eligibleForTrustedSuccess": false,
+    "preservedApprovalId": "comp-appr-1-1797555222210",
+    "preservedApprovalHash": "8f97d3367501046c19d7b7b1f0f9e6ac5a98fb52d36c9ff2844b42b941e929b4",
+    "ownerHashVerified": true,
+    "contractDigestVerified": null,
+    "computedPatchDigest": "bede59318e01f5b2f7aa3020aaa045f3c38c0351d79eb080184c44c66c3a5f34",
+    "observedChangedFiles": [
+      "apps/v4/registry/new-york-v4/examples/badge-demo.tsx"
+    ],
+    "incompatibleContractPaths": [],
+    "issues": [
+      {
+        "code": "WORKER_EXECUTION_FAILED",
+        "field": "workerResult",
+        "message": "Worker did not produce a valid candidate (state=\"needs_attention\"): Scoped patch generation failed: Binding \"prop:className\" has status \"requires-code\" and requires a source patch."
+      },
+      {
+        "code": "WORKER_NOT_READY",
+        "field": "workerResult.state",
+        "message": "Worker state must be \"candidate_ready\", got \"needs_attention\"."
+      },
+      {
+        "code": "WORKER_PATCH_BYTES_MISMATCH",
+        "field": "workerResult.patchDiff",
+        "message": "Worker patchDiff bytes are missing or do not match the exact UTF-8 rawUnifiedDiff bytes received."
+      },
+      {
+        "code": "WORKER_PATCH_DIGEST_MISMATCH",
+        "field": "workerResult.patchDigest",
+        "message": "Worker patchDigest (absent) does not match exact UTF-8 SHA-256 of the verified patch (bede59318e01f5b2f7aa3020aaa045f3c38c0351d79eb080184c44c66c3a5f34)."
+      },
+      {
+        "code": "WORKER_TARGET_FILES_MISMATCH",
+        "field": "workerResult.targetFiles",
+        "message": "Worker result omitted targetFiles."
+      },
+      {
+        "code": "MISSING_VERIFICATION_CONTRACT",
+        "field": "manifest.verificationContract",
+        "message": "PR #186 ComponentApprovalManifest does not include a versioned verificationContract inside the owner-hashed manifest. Refusing to fabricate verification criteria after approval."
+      },
+      {
+        "code": "MISSING_REPOSITORY_IDENTITY",
+        "field": "manifest.verificationContract.repositoryName",
+        "message": "Repository identifier (repositoryName) is absent from ComponentApprovalManifest."
+      },
+      {
+        "code": "MISSING_EXAMPLE_STATE",
+        "field": "manifest.verificationContract.exampleState",
+        "message": "Manifest lacks fixtureId, pinned fixtureDigest, harnessDigest, route, viewport, DPR, and pauseUnrelatedAnimations."
+      },
+      {
+        "code": "MISSING_VISUAL_EXPECTATIONS",
+        "field": "manifest.verificationContract.visualExpectations",
+        "message": "Manifest carries no frozen visual expectations or approved baseline digests/PNG references."
+      },
+      {
+        "code": "MISSING_BEHAVIOR_ASSERTIONS",
+        "field": "manifest.verificationContract.behaviorAssertions",
+        "message": "Manifest carries no edit-specific measurable behaviorAssertions."
+      },
+      {
+        "code": "MISSING_STRUCTURED_SCOPE",
+        "field": "manifest.verificationContract.scopeSpec",
+        "message": "Manifest lacks targetControlId, inScopeControlIds, protectedControlIds, and knownAffectedConsumers."
+      },
+      {
+        "code": "MISSING_RATIONALE",
+        "field": "manifest.verificationContract.rationale",
+        "message": "Manifest does not carry owner rationale."
+      }
+    ]
+  }
+}

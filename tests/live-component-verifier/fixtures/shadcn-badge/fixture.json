@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "live-component-fixture/v1",
+  "repository": "shadcn-ui/ui",
+  "fixtureId": "shadcn-badge-demo-v1",
+  "description": "Real shadcn-ui/ui BadgeDemo first-row four-badge fixture (fourth Outline badge -> destructive; three first-row siblings protected).",
+  "build": {
+    "workingDir": "apps/v4",
+    "distDir": "dist",
+    "entryFile": "badge-demo.html",
+    "buildCommand": "node badge-check.cjs"
+  },
+  "readySelector": "[data-slot=\"badge\"]",
+  "controls": {
+    "defaultBadge": {
+      "id": "defaultBadge",
+      "label": "First Badge (default)",
+      "selector": "#root > div > div:first-child > [data-slot=\"badge\"]:nth-child(1)"
+    },
+    "secondaryBadge": {
+      "id": "secondaryBadge",
+      "label": "Second Badge (secondary)",
+      "selector": "#root > div > div:first-child > [data-slot=\"badge\"]:nth-child(2)"
+    },
+    "existingDestructiveBadge": {
+      "id": "existingDestructiveBadge",
+      "label": "Third Badge (destructive)",
+      "selector": "#root > div > div:first-child > [data-slot=\"badge\"]:nth-child(3)"
+    },
+    "targetBadge": {
+      "id": "targetBadge",
+      "label": "Fourth Badge (Outline -> destructive)",
+      "selector": "#root > div > div:first-child > [data-slot=\"badge\"]:nth-child(4)"
+    }
+  }
+}

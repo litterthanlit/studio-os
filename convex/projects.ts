@@ -131,6 +131,11 @@ const PROJECT_CHILD_TABLES = [
   { table: "canvasPresence", index: "by_project", heavy: false, maxBatch: 60 },
   { table: "assets", index: "by_project", heavy: false, maxBatch: 60 },
   { table: "repoSnapshots", index: "by_project", heavy: false, maxBatch: 16 },
+  { table: "componentDecisions", index: "by_project", heavy: true, maxBatch: 8 },
+  { table: "componentJobs", index: "by_project", heavy: false, maxBatch: 30 },
+  { table: "componentJobVerifications", index: "by_project", heavy: false, maxBatch: 30 },
+  { table: "componentApprovalPreparations", index: "by_project", heavy: false, maxBatch: 30 },
+  { table: "repoWorkspacePreparations", index: "by_project", heavy: false, maxBatch: 30 },
 ] as const;
 
 async function purgeProjectChildrenBatch(

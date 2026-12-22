@@ -20,6 +20,7 @@ type EmbedCanvasShellProps = {
   initialFocusItemId?: string | null;
   initialFocusNodeId?: string | null;
   initialFocusDirectionId?: string | null;
+  initialDecisionId?: string | null;
   initialHost?: EmbedHostKind | string;
   initialTheme?: EmbedThemeMode | null;
   devAuthBypass?: boolean;
@@ -70,6 +71,7 @@ function EmbedCanvasShellInner({
   initialFocusItemId = null,
   initialFocusNodeId = null,
   initialFocusDirectionId = null,
+  initialDecisionId = null,
   initialHost = "vscode",
   initialTheme = null,
   devAuthBypass = false,
@@ -287,6 +289,7 @@ function EmbedCanvasShellInner({
         initialFocusItemId={focusItemId}
         initialFocusNodeId={focusNodeId}
         initialFocusDirectionId={focusDirectionId}
+        initialDecisionId={initialDecisionId}
         embedConfig={embedConfig}
       />
     );

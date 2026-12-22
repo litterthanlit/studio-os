@@ -1,0 +1,11 @@
+{
+  "jobId": "componentJobs:4",
+  "leaseGeneration": 1,
+  "workerId": "worker-litt-single",
+  "repoKey": "litterthanlit/litt.md",
+  "baseSha": "f38ac18be0f7d7d67cce10e22e9951c7c2022c8b",
+  "observedFiles": [
+    "gallery/src/canvas/registry.tsx"
+  ],
+  "patchDigest": "586e1c2c3ee12c5427c0c2e4ec03aa9287b46c10485f00738e94203d990fbe5a"
+}

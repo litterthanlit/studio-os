@@ -14,6 +14,7 @@ import {
   treeUsesUnicodeSymbols,
 } from "@/lib/canvas/font-links";
 import { launchRenderBrowser, lockDownPage, type RenderNetworkPolicy } from "./browser";
+import type { PublicTransport } from "./public-fetch";
 import { measureRenderedNodes } from "./measure";
 import type { FontCheck, RenderResult, RenderViewport, RenderedNode } from "./types";
 
@@ -207,6 +208,8 @@ export async function renderDocument(args: {
   viewport?: Partial<RenderViewport>;
   clipSelector?: string;
   network?: RenderNetworkPolicy;
+  /** How the page's fonts and images are loaded. Proofs pass a stub. */
+  transport?: PublicTransport;
 }): Promise<DocumentRender> {
   const vp: RenderViewport = { ...DEFAULT_VIEWPORT, ...args.viewport };
   const started = Date.now();
@@ -214,7 +217,7 @@ export async function renderDocument(args: {
   const captureOnFreshPage = async () => {
     const page = await browser.newPage();
     try {
-      await lockDownPage(page, args.network ?? "design");
+      await lockDownPage(page, args.network ?? "design", { transport: args.transport });
       await page.emulateTimezone("UTC");
       await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
       await page.setExtraHTTPHeaders({ "Accept-Language": "en-US" });
@@ -309,7 +312,7 @@ const MEASURE_IN_PAGE = `(() => {
 export async function renderDesignTree(
   tree: DesignNode,
   viewport: Partial<RenderViewport> = {},
-  options?: RenderDesignTreeOptions,
+  options?: RenderDesignTreeOptions & { transport?: PublicTransport },
 ): Promise<RenderResult> {
   const vp: RenderViewport = { ...DEFAULT_VIEWPORT, ...viewport };
   const cleanVariables = normalizeVariableStore(options?.variableStore);
@@ -328,6 +331,7 @@ export async function renderDesignTree(
     html: buildRenderDocument(tree, cleanVariables ? { variableStore: cleanVariables } : undefined),
     fontFamilies,
     viewport: vp,
+    transport: options?.transport,
   });
   return remember({ ...rendered, cacheKey, treeHash });
 }

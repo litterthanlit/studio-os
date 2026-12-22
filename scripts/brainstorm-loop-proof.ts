@@ -30,6 +30,7 @@ import {
   findBrainstormOptionForItem,
   formatAgentDirectionBrief,
   getRequestedVariation,
+  takeNewestIdeaArrival,
   isOpenAgentDirection,
   MAX_AGENT_DIRECTIONS,
   MAX_BRAINSTORM_OPTIONS,
@@ -1242,7 +1243,20 @@ function testMoreLikeThis() {
   const pickedInstead = canvasReducer(asked, {
     type: "PICK_BRAINSTORM_OPTION", directionId: thread.id, optionId: "opt-List", optionMessageId: round,
   });
-  assert.equal(getRequestedVariation(pickedInstead.agentDirections![0]!), null, "a pick replaces the request");
+  const pickedDirection = pickedInstead.agentDirections![0]!;
+  for (const status of ["picked", "pending", "in_progress"] as const) {
+    assert.equal(getRequestedVariation({ ...pickedDirection, status }), null, `a pick replaces the request while ${status}`);
+  }
+  const askedAgain = canvasReducer(pickedInstead, {
+    type: "REQUEST_MORE_LIKE_OPTION", directionId: thread.id, optionId: "opt-List", optionMessageId: round,
+  }).agentDirections![0]!;
+  assert.equal(askedAgain.pickedOptionId, null, "asking for more reopens the choice");
+  assert.equal(getRequestedVariation(askedAgain)?.option.title, "List");
+
+  // Only a round the builder has not seen is news. A pick that reopens is not.
+  const seen = new Set<string>();
+  assert.equal(takeNewestIdeaArrival([pickedDirection], seen), null);
+  assert.equal(takeNewestIdeaArrival([askedAgain], seen), null);
 
   // The agent's answer attaches itself and lands under its parent.
   const doc = { ...first.state, agentDirections: [askedDirection] };
@@ -1251,6 +1265,8 @@ function testMoreLikeThis() {
   const answered = second.state.agentDirections![0]!;
   assert.deepEqual(answered.messages!.at(-1)!.basedOn, { optionMessageId: round, optionId: "opt-Cards" });
   assert.equal(getRequestedVariation(answered), null);
+  assert.equal(takeNewestIdeaArrival([answered], seen), answered);
+  assert.equal(takeNewestIdeaArrival([answered], seen), null);
   const calmer = itemFor(second.state, "Calmer");
   assert.equal(calmer.y, 5000, "a long page drawn past its stored height keeps its space");
   assert.equal(calmer.x, cards.x + 500 - (1000 * 2 + 72) / 2);
@@ -1277,6 +1293,8 @@ function testMoreLikeThis() {
   assert.equal(findBrainstormOptionForItem(second.state.agentDirections, "today"), null);
   const withoutCards = { ...second.state, items: second.state.items.filter((item) => item.id !== cards.id) };
   assert.deepEqual(linkNames(withoutCards), ["today > Option A · List", "today > Option C · Number"]);
+  const beside = { ...first.state, items: first.state.items.map((item) => item.id === cards.id ? { ...item, x: 3000, y: 0 } : item) };
+  assert.deepEqual(linkNames(beside), ["today > Option A · List", "today > Option C · Number"], "no line to an idea beside its screen");
 
   // The builder asks while the agent replies. Both survive the merge.
   const base = first.state.agentDirections!;
@@ -1288,11 +1306,19 @@ function testMoreLikeThis() {
   assert.ok(merged.messages!.some((message) => message.id === "note"));
 
   // A round sent before the agent saw the request does not answer it.
-  const crossed = mergeAgentDirections({
-    base, local: asked.agentDirections, remote: present(first.state, ["Unrelated"]).state.agentDirections,
+  for (const status of ["options_ready", "pending"] as const) {
+    const before = [{ ...base[0]!, status }];
+    const crossed = mergeAgentDirections({
+      base: before, local: asked.agentDirections,
+      remote: present({ ...first.state, agentDirections: before }, ["Unrelated"]).state.agentDirections,
+    }).directions![0]!;
+    assert.equal(crossed.messages!.at(-1)!.options?.[0]?.title, "Unrelated");
+    assert.equal(getRequestedVariation(crossed)?.option.title, "Cards", `a thread that was ${status} keeps the request`);
+  }
+  const pickCrossed = mergeAgentDirections({
+    base, local: [pickedDirection], remote: present(first.state, ["Unrelated"]).state.agentDirections,
   }).directions![0]!;
-  assert.equal(crossed.messages!.at(-1)!.options?.[0]?.title, "Unrelated");
-  assert.equal(getRequestedVariation(crossed)?.option.title, "Cards");
+  assert.deepEqual([pickCrossed.status, pickCrossed.pickedOptionId ?? null], ["options_ready", null], "never picked without a pick");
 
   console.log("  ✓ more like this (request, agent brief, placement, lines, earlier ideas, merge)");
 }

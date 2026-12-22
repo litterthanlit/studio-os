@@ -456,9 +456,9 @@ export function resolveBrainstormOptionRef(
   });
 }
 
-/** The idea the builder asked for more of, while the agent has not answered. */
+/** The idea the builder asked for more of, while the agent has not answered. A pick replaces the request. */
 export function getRequestedVariation(direction: AgentDirection): ResolvedBrainstormOption | null {
-  if (direction.status !== "pending" && direction.status !== "in_progress") return null;
+  if (direction.pickedOptionId || (direction.status !== "pending" && direction.status !== "in_progress")) return null;
   const messages = direction.messages ?? [];
   const asked = messages.findLastIndex((message) => message.basedOn && !message.options);
   const basedOn = messages[asked]?.basedOn;
@@ -468,6 +468,26 @@ export function getRequestedVariation(direction: AgentDirection): ResolvedBrains
       options && answers?.optionMessageId === basedOn?.optionMessageId && answers?.optionId === basedOn?.optionId,
   );
   return basedOn && !answered ? resolveBrainstormOptionRef(direction, basedOn) : null;
+}
+
+/**
+ * The newest direction whose latest round is not in `seen` and still waits for a choice.
+ * Adds every round to `seen`, picked ones included, so reopening a choice is not news.
+ */
+export function takeNewestIdeaArrival(
+  directions: readonly AgentDirection[] | undefined,
+  seen: Set<string>,
+): AgentDirection | null {
+  let newest: AgentDirection | null = null;
+  for (const direction of directions ?? []) {
+    const round = getLatestBrainstormRound(direction);
+    const key = `${direction.id}:${round?.messageId}`;
+    if (!round || seen.has(key)) continue;
+    seen.add(key);
+    if (!isOpenAgentDirection(direction) || direction.status === "picked") continue;
+    if (!newest || direction.updatedAt > newest.updatedAt) newest = direction;
+  }
+  return newest;
 }
 
 /** Set or clear both identifiers together. A round-only patch can silently retarget a pick. */

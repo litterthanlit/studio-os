@@ -54,7 +54,9 @@ import { PromptComposerV2 } from "./PromptComposerV2";
 import {
   findBrainstormOptionForItem,
   getLatestBrainstormOptions,
+  getLatestBrainstormRound,
   isOpenAgentDirection,
+  takeNewestIdeaArrival,
 } from "@/lib/canvas/agent-direction";
 import { useEditorTheme } from "../hooks/useEditorTheme";
 import { useRememberedChoice } from "../hooks/useRememberedChoice";
@@ -183,16 +185,6 @@ function fitBoxInVisibleRect(
 function getVisibleCanvasCenter(container: HTMLElement): { x: number; y: number } {
   const view = getVisibleCanvasRect(container);
   return { x: view.x + view.width / 2, y: view.y + view.height / 2 };
-}
-
-function getLatestOptionsMessageId(direction: AgentDirection): string | null {
-  const messages = direction.messages;
-  if (!messages || messages.length === 0) return null;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const msg = messages[i];
-    if (msg?.options && msg.options.length > 0) return msg.id;
-  }
-  return null;
 }
 
 function getDirectionFocusItemIds(
@@ -1747,14 +1739,6 @@ export function UnifiedCanvasView({
     [dispatch, focusCanvasItems],
   );
 
-  // Three designs fitted on a phone are thumbnails. Choosing one brings it closer.
-  React.useEffect(() => {
-    if (!selectedIdeaId) return;
-    setIdeaArrival(null);
-    const item = itemsRef.current.find((candidate) => candidate.id === selectedIdeaId);
-    if (item && item.width * viewportRef.current.zoom < MIN_IDEA_SCREEN_WIDTH) focusCanvasItems([selectedIdeaId]);
-  }, [focusCanvasItems, selectedIdeaId]);
-
   const userBusyRef = React.useRef(false);
   React.useEffect(() => {
     userBusyRef.current =
@@ -1767,8 +1751,20 @@ export function UnifiedCanvasView({
       activeTool === "text";
   }, [activeTool, dragSelection, draggingId, resizingId]);
 
-  const seenOptionRoundsRef = React.useRef<Set<string> | null>(null);
-  const absorbedReconcileRef = React.useRef(false);
+  // Three designs fitted on a phone are thumbnails. Choosing one brings it closer.
+  React.useEffect(() => {
+    if (!selectedIdeaId) return;
+    setIdeaArrival(null);
+    const item = itemsRef.current.find((candidate) => candidate.id === selectedIdeaId);
+    const container = containerRef.current;
+    if (!item || !container || userBusyRef.current) return;
+    const { zoom } = viewportRef.current;
+    const isThumbnail = item.width * zoom < MIN_IDEA_SCREEN_WIDTH && item.height * zoom < container.clientHeight / 2;
+    if (isThumbnail) focusCanvasItems([selectedIdeaId]);
+  }, [focusCanvasItems, selectedIdeaId]);
+
+  const seenOptionRoundsRef = React.useRef(new Set<string>());
+  const absorbedRoundsFromRef = React.useRef<"cache" | "server" | null>(null);
   const appliedInitialDirectionRef = React.useRef(false);
   const prevEmbedDirectionRef = React.useRef<{
     directionId?: string | null;
@@ -1802,7 +1798,7 @@ export function UnifiedCanvasView({
     );
     if (!direction) return;
 
-    const latestMsgId = getLatestOptionsMessageId(direction);
+    const latestMsgId = getLatestBrainstormRound(direction)?.messageId;
     const focusIds = getDirectionFocusItemIds(direction, items);
     let cancelled = false;
     let rafId: number | null = null;
@@ -1814,7 +1810,7 @@ export function UnifiedCanvasView({
         return false;
       }
       appliedInitialDirectionRef.current = true;
-      if (latestMsgId && seenOptionRoundsRef.current) {
+      if (latestMsgId) {
         seenOptionRoundsRef.current.add(`${direction.id}:${latestMsgId}`);
       }
       if (direction.status === "options_ready" && focusIds.length > 0) {
@@ -1834,7 +1830,7 @@ export function UnifiedCanvasView({
           rafId = window.requestAnimationFrame(retry);
         } else {
           appliedInitialDirectionRef.current = true;
-          if (latestMsgId && seenOptionRoundsRef.current) {
+          if (latestMsgId) {
             seenOptionRoundsRef.current.add(`${direction.id}:${latestMsgId}`);
           }
           openIdeaThread(direction.id);
@@ -1856,50 +1852,13 @@ export function UnifiedCanvasView({
   // when idle or surface a crisp non-blocking banner when the user is mid-gesture / typing.
   React.useEffect(() => {
     if (isHydrated === false) return;
-    const directions = state.agentDirections ?? [];
-    const currentReadyRounds: Array<{
-      key: string;
-      direction: AgentDirection;
-      updatedAtMs: number;
-    }> = [];
-
-    for (const dir of directions) {
-      if (!isOpenAgentDirection(dir) || dir.status === "picked") continue;
-      const latestMsgId = getLatestOptionsMessageId(dir);
-      if (!latestMsgId) continue;
-      currentReadyRounds.push({
-        key: `${dir.id}:${latestMsgId}`,
-        direction: dir,
-        updatedAtMs: Number.isFinite(Date.parse(dir.updatedAt))
-          ? Date.parse(dir.updatedAt)
-          : 0,
-      });
-    }
-
-    if (seenOptionRoundsRef.current === null) {
-      seenOptionRoundsRef.current = new Set(currentReadyRounds.map((r) => r.key));
-      absorbedReconcileRef.current = Boolean(initialReconcileDone);
+    const newest = takeNewestIdeaArrival(state.agentDirections, seenOptionRoundsRef.current);
+    const source = initialReconcileDone ? "server" : "cache";
+    if (absorbedRoundsFromRef.current !== source) {
+      absorbedRoundsFromRef.current = source;
       return;
     }
-
-    if (initialReconcileDone && !absorbedReconcileRef.current) {
-      for (const r of currentReadyRounds) {
-        seenOptionRoundsRef.current.add(r.key);
-      }
-      absorbedReconcileRef.current = true;
-      return;
-    }
-
-    const newlyArrived = currentReadyRounds.filter(
-      (r) => !seenOptionRoundsRef.current!.has(r.key),
-    );
-    if (newlyArrived.length === 0) return;
-
-    for (const r of newlyArrived) {
-      seenOptionRoundsRef.current.add(r.key);
-    }
-    newlyArrived.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-    const newest = newlyArrived[0]!.direction;
+    if (!newest) return;
     const arrival = {
       directionId: newest.id,
       optionCount: getLatestBrainstormOptions(newest).length,

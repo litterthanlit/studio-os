@@ -4847,6 +4847,8 @@ function canvasReducerInner(
               ? {
                   ...entry,
                   status: "pending" as const,
+                  pickedOptionId: null,
+                  pickedOptionMessageId: null,
                   nextRowY: action.nextRowY,
                   messages: trimDirectionMessages([...(entry.messages ?? []), message], idea.messageId),
                   updatedAt: timestamp,

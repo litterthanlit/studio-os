@@ -63,7 +63,10 @@ export function measureNextRowY(items: readonly CanvasItem[], parentItemId: stri
 
 export type IdeaLink = { from: CanvasItem; to: CanvasItem };
 
-/** Which design each idea grew from: the idea it varies, or the screen the thread started on. */
+/**
+ * Which design each idea grew from: the idea it varies, or the screen the thread started on.
+ * Lines run downwards, so an idea that sits beside or above its parent has none.
+ */
 export function getIdeaLinks(
   directions: readonly AgentDirection[] | undefined,
   items: readonly CanvasItem[],
@@ -81,7 +84,7 @@ export function getIdeaLinks(
       if (!from) continue;
       for (const option of message.options) {
         const to = option.artifactItemId ? byId.get(option.artifactItemId) : undefined;
-        if (to && to.id !== from.id) links.push({ from, to });
+        if (to && to.id !== from.id && to.y >= from.y + from.height) links.push({ from, to });
       }
     }
   }

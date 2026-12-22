@@ -92,7 +92,9 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
   const isActiveArtboard = useCanvasSelector((s) => s.selection.activeItemId === item.id);
   const brainstormMatch = useBrainstormOptionForItem(item.id);
   // An idea is chosen as a whole first. Its layers become clickable once it is selected.
-  const isRestingIdea = Boolean(brainstormMatch) && activeTool === "select" && !isSelected && !isActiveArtboard;
+  // A drag selects the idea, and live layers would take the pointer from it halfway.
+  const isRestingIdea =
+    Boolean(brainstormMatch) && activeTool === "select" && (isDragging || (!isSelected && !isActiveArtboard));
   const pressedRestingIdeaRef = React.useRef(false);
   const contentRef = React.useRef<HTMLDivElement>(null);
 
@@ -487,6 +489,7 @@ export const CanvasArtboard = React.memo(function CanvasArtboard({
     if (!pressedRestingIdeaRef.current) return;
     e.preventDefault();
     e.stopPropagation();
+    if (e.shiftKey && !isSelected) dispatch({ type: "SELECT_ITEM", itemId: item.id, addToSelection: true });
   };
 
   const handleBodyClick = React.useCallback(

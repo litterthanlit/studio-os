@@ -1724,6 +1724,7 @@ async function main() {
     const savedMulti = await db.run(projects.saveCanvas, {
       projectId: alice.projectId,
       ...wireCanvas(multiSectionCanvas),
+      expectedRevision: db.rows("canvasDocuments").find((doc) => doc.projectId === alice.projectId)!.revision,
     });
 
     // 8a. Batch & shallow get_node reads multiple nodes in 1 canvas load and prunes subtrees

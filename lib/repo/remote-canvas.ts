@@ -15,9 +15,9 @@ export const CANVAS_CHANGED_MESSAGE = "The canvas changed while re-syncing. Try 
 
 /**
  * Loads the canvas document, applies `merge` and saves with `expectedRevision` set to the revision
- * it read; on a conflict it reads and merges once more. With no document yet, saves without a
- * revision (Convex inserts revision 1) on top of an empty canvas. `snapshot` first makes sure the
- * revision being replaced is in the snapshot history, so the change can be rolled back.
+ * it read; on a conflict it reads and merges once more. With no document yet, it expects revision 0
+ * and saves on top of an empty canvas. `snapshot` first makes sure the revision being replaced is in
+ * the snapshot history, so the change can be rolled back.
  * Returns the state it saved.
  */
 export async function mergeIntoRemoteCanvas(
@@ -42,7 +42,7 @@ export async function mergeIntoRemoteCanvas(
       await convex.mutation(api.projects.saveCanvas, {
         projectId,
         state: encodeStoredCanvasState(payload.state),
-        ...(doc ? { expectedRevision: doc.revision } : {}),
+        expectedRevision: doc?.revision ?? 0,
         schemaVersion: payload.schemaVersion,
       });
       return merged;

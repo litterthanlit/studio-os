@@ -42,8 +42,9 @@ export const FUSES = {
   [FuseV1Options.EnableNodeCliInspectArguments]: false,
   [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
   [FuseV1Options.OnlyLoadAppFromAsar]: true,
-  // The last three are as Electron ships them.
+  // Every page comes from the network or from the app's own scheme.
+  [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
+  // The last two are as Electron ships them.
   [FuseV1Options.LoadBrowserProcessSpecificV8Snapshot]: false,
-  [FuseV1Options.GrantFileProtocolExtraPrivileges]: true,
   [FuseV1Options.WasmTrapHandlers]: true,
 };

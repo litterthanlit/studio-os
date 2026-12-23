@@ -36,6 +36,28 @@ async function tryIdeas(size: { width: number; height: number }, phone: boolean)
     const { left, right, y } = (await me.find(role, label))!;
     return { x: Math.round(left), y: Math.round(y - height / 2), width: Math.round(right - left), height };
   };
+  /** On a phone the cards don’t all fit. This swipes them so that part of every idea stays in reach: A first, B in the middle, C last. */
+  const swipeTo = async (id: (typeof IDS)[number]) => {
+    if (!phone) return;
+    const { left, right, y } = (await me.find("radio", new RegExp(ideas[id].title)))!;
+    await page.mouse.move(size.width / 2, y);
+    await page.mouse.wheel({ a: left - 24, b: (left + right - size.width) / 2, c: size.width }[id], 0);
+    await page.waitForTimeout(400);
+  };
+  /** Where the three cards are, without the parts that are swiped away. */
+  const cards = async (): Promise<Record<string, Box>> => {
+    const at: Record<string, Box> = {};
+    for (const id of IDS) at[id] = await button("radio", new RegExp(ideas[id].title), phone ? 90 : 112);
+    if (!phone) return at;
+    const [from, to] = [20, size.width - 20];
+    for (const box of Object.values(at)) {
+      const end = Math.min(box.x + box.width, to);
+      box.x = Math.max(box.x, from);
+      box.width = end - box.x;
+      if (box.width < 48) throw new Error("A card is out of reach on a phone. Change how far the strip is swiped.");
+    }
+    return at;
+  };
   try {
     await agent(1);
     const card = (await page.locator(".tide").boundingBox())!;
@@ -59,8 +81,8 @@ async function tryIdeas(size: { width: number; height: number }, phone: boolean)
     for (const id of IDS) await me.find("radio", new RegExp(ideas[id].title));
 
     const spots: Record<string, Record<string, Box>> = {};
-    // On a phone the other two cards wait outside the strip, so only the first idea is shown there.
-    for (const id of phone ? (["a"] as const) : (["c", "b", "a"] as const)) {
+    for (const id of ["c", "b", "a"] as const) {
+      await swipeTo(id);
       await me.click("radio", new RegExp(ideas[id].title));
       await page.waitForTimeout(1300);
       if (id === "a") {
@@ -73,13 +95,13 @@ async function tryIdeas(size: { width: number; height: number }, phone: boolean)
         await page.mouse.up();
         await page.waitForTimeout(300);
       }
+      await swipeTo(id);
       await page.mouse.move(5, 5);
       const shown = await settled();
       await save(shown, name(`idea-${id}`));
       const place = (await page.locator(".tide").boundingBox())!;
       if (!phone) await save(shown, `card-${id}`, { x: Math.round(place.x), y: Math.round(place.y), width: Math.round(place.width) - 1, height: Math.round(place.height) });
-      const at: Record<string, Box> = { keep: await button("button", /^Keep [ABC]$/, 36) };
-      if (!phone) for (const other of IDS) at[other] = await button("radio", new RegExp(ideas[other].title), 112);
+      const at: Record<string, Box> = { keep: await button("button", /^Keep [ABC]$/, 36), ...(await cards()) };
       await me.click("button", /^Keep [ABC]$/);
       await me.hears(/^Kept /);
       await page.mouse.move(5, 5);

@@ -88,6 +88,7 @@
     "qa:launch-benchmark:strict": "npx tsx scripts/launch-benchmark-preflight.ts --strict",
     "qa:preview": "npx tsx scripts/qa/preview.ts",
     "proof:all": "npx tsx scripts/run-all-proofs.ts",
+    "proof:landing": "npx tsx scripts/landing-proof.ts",
     "landing:pictures": "npx tsx scripts/landing-pictures.ts",
     "smoke:app": "npx tsx scripts/app-smoke.ts",
     "proof:brief-tone": "npx tsx scripts/brief-tone-proof.ts",

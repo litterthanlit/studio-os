@@ -189,7 +189,7 @@ export async function stage() {
     return {
       ui,
       /** The person's app, once it shows. */
-      theirs: () => view("http://localhost:"),
+      theirs: () => view("http://localhost:").catch(async (error: Error) => { throw new Error(`${error.message} Studio says: ${(await ui.locator("body").innerText()).replace(/\s+/g, " ")}`); }),
       see: async (what: RegExp | string) => { await ui.getByText(what).first().waitFor({ timeout: 20_000 }); },
       shot: async (name: string) => {
         if (!shots) return;

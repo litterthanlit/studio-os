@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { use, useEffect, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from "react";
 import type { AppStep, Asks, Recent } from "../shared";
-import { Activity, Button, Framed, IconButton, Path, Run, Scripts } from "./bits";
+import { Activity, Button, Framed, IconButton, Path, remembers, Run, Scripts } from "./bits";
 import { installs, lastLine, runs } from "./words";
 
 type Of<S extends AppStep["step"]> = Extract<AppStep, { step: S }>;
@@ -49,7 +49,7 @@ function Ask({ app, ask }: { app: Of<"ask">; ask: Asks }) {
           <Scripts scripts={app.scripts} className="mt-2.5 max-h-28 border-t border-line pt-2" />
         )}
       </div>
-      <p className="mt-3 mb-0 text-[13px] text-pretty text-second">Studio remembers this, and asks again if it changes.</p>
+      <p className="mt-3 mb-0 text-[13px] text-pretty text-second">{remembers(app.unsure)}</p>
       <Actions>
         <Run name={app.name} command={app.command} onClick={() => ask.run()} />
         <Button onClick={() => ask.chooseFolder()}>Choose another folder</Button>

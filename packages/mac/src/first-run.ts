@@ -75,8 +75,8 @@ export class FirstRun {
 
   shown(): Setup | null {
     const { step } = this;
-    const scripts = this.seen?.run?.scripts;
-    if (step === "app") return { step, apps: this.apps, looking: this.looking, chosen: this.chosen, ...(scripts?.length && { scripts }), ...(this.wrong && { wrong: this.wrong }) };
+    const { scripts, plan } = this.seen?.run ?? {};
+    if (step === "app") return { step, apps: this.apps, looking: this.looking, chosen: this.chosen, ...(scripts?.length && { scripts }), ...(plan?.unsure && { unsure: true }), ...(this.wrong && { wrong: this.wrong }) };
     if (step === "agent") {
       const found = this.house.agents();
       return { step, found: found ?? [], looking: !found };

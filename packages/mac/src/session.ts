@@ -258,8 +258,8 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
     const { store } = this.ports;
     const { plan } = folder.run!;
     const kept = store.kept.trusted[folder.path];
-    if (!(agreed && covers(agreed, plan)) && !(kept && covers({ run: kept }, plan))) return false;
-    if (kept !== plan.run) store.change({ trusted: { ...store.kept.trusted, [folder.path]: plan.run } });
+    if (!(agreed && covers(agreed, plan)) && !(kept && !plan.unsure && covers({ run: kept }, plan))) return false;
+    if (kept !== plan.run && !plan.unsure) store.change({ trusted: { ...store.kept.trusted, [folder.path]: plan.run } });
     return true;
   }
 
@@ -276,7 +276,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
       if (this.first.active) return this.first.changed();
       const { command, scripts, plan } = folder.run;
       const kept = opened.agreed?.run ?? this.ports.store.kept.trusted[folder.path];
-      return this.step({ step: "ask", ...this.names(folder), command, scripts, ...(kept && kept !== plan.run && { changed: true }) });
+      return this.step({ step: "ask", ...this.names(folder), command, scripts, ...(kept && kept !== plan.run && { changed: true }), ...(plan.unsure && { unsure: true }) });
     }
     const attempt = ++opened.attempt;
     const { command, shell } = folder.run;

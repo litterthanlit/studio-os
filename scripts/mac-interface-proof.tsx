@@ -101,7 +101,7 @@ async function main() {
 
     // Every state renders.
     const says: Record<Exclude<Name, "setup-done">, string | RegExp> = {
-      "none": "Open your app", "none-first-time": "Open your app", "ask": "Run shop?", "ask-changed": /has changed since you last said yes/, "ask-install": "Install & run shop?", "starting": "Starting shop",
+      "none": "Open your app", "none-first-time": "Open your app", "ask": "Run shop?", "ask-unsure": /another package that Studio can’t find, so Studio asks every time/, "ask-changed": /has changed since you last said yes/, "ask-install": "Install & run shop?", "starting": "Starting shop",
       "address": "Where does shop run?", "address-wrong": /Nothing answers there/,
       "address-nothing": /found nothing to start here/, "installing": "Installing what shop needs", "choose-one": "Who makes your ideas?", "problem": "shop stopped before it was ready",
       "open": "localhost:3000", "choose": "Who makes your ideas?", "choose-looking": "Looking for your agents…",

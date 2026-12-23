@@ -47,6 +47,11 @@ export function Activity() {
   );
 }
 
+/** What a yes to running a folder is good for. */
+export const remembers = (unsure?: boolean) => (unsure
+  ? "It starts another package that Studio can’t find, so Studio asks every time."
+  : "Studio remembers this, and asks again if it changes.");
+
 /** What stands behind a command, by the names in package.json. */
 export const Scripts = ({ scripts, className }: { scripts: Array<[string, string]>; className: string }) => (
   <dl tabIndex={0} aria-label="Scripts it runs" className={`mb-0 overflow-auto font-mono text-xs leading-5 text-second select-text ${className}`}>

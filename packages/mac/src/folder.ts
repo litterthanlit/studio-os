@@ -1,17 +1,20 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { gitIn } from "../../connect/src/idea-files";
 import { Problem } from "../../connect/src/problem";
 
-/** What opening a folder runs, to know it again. `install` is there only when packages are missing. */
-export type Plan = { run: string; install?: string };
+/**
+ * What opening a folder runs, to know it again. `install` is there only when packages are missing. `unsure` is for a script
+ * that starts another package of the repo when Studio can't find which one, so no earlier yes can hold for it.
+ */
+export type Plan = { run: string; install?: string; unsure?: true };
 /** `scripts` is what stands behind the command in package.json, by name. */
 export type Run = { command: string; shell: string[]; scripts: Array<[string, string]>; plan: Plan };
 export type Folder = { path: string; name: string; root: string | null; project: string; run: Run | null };
 
-type Manifest = { scripts?: unknown; packageManager?: unknown; dependencies?: unknown; devDependencies?: unknown; workspaces?: unknown };
+type Manifest = { name?: unknown; scripts?: unknown; packageManager?: unknown; dependencies?: unknown; devDependencies?: unknown; workspaces?: unknown };
 
 const BROKEN = "Studio can’t read package.json in this folder. Fix it, then try again.";
 export const LARGEST = 2 * 1024 * 1024;
@@ -101,19 +104,77 @@ export function howToRun(folder: string, root: string | null): Found | null {
 /** What package managers run around an install. */
 const INSTALLING = ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"];
 
+type Package = { at: string; name: unknown };
+
+/** Every folder with a package.json, or null when there are too many to look through. */
+function packagesIn(within: string): Package[] | null {
+  const found: Package[] = [];
+  const left = [within];
+  for (let looked = 0; left.length; looked++) {
+    if (looked > 5000) return null;
+    const at = left.pop()!;
+    try {
+      const inside = readdirSync(at, { withFileTypes: true });
+      if (inside.some(({ name }) => name === "package.json")) found.push({ at, name: manifest(at)?.name });
+      left.push(...inside.filter((each) => each.isDirectory() && each.name !== "node_modules" && !each.name.startsWith(".")).map(({ name }) => path.join(at, name)));
+    } catch { /* Out of reach or broken. A script that needs it doesn't find it. */ }
+  }
+  return found;
+}
+
+const WORDS = /[\s"'`;&|()=,]+/;
+/** How each is told to run something in one other package, and in all of them. */
+const TOLD: Record<string, { one: RegExp; every: RegExp }> = {
+  npm: { one: /^(-w|--workspace|npm_config_w(orkspace)?)$/i, every: /^(-ws|--ws|--workspaces|npm_config_(ws|workspaces))$/i },
+  pnpm: { one: /^(-F|--filter|--filter-prod)$/, every: /^(-r|--recursive|recursive|multi|m)$/ },
+  yarn: { one: /^workspace$/, every: /^workspaces$/ },
+  bun: { one: /^(-F|--filter)$/, every: /^--workspaces$/ },
+};
+
+/**
+ * Which packages of the repo each command in a script is for, as npm, pnpm, yarn and bun are told: `npm run dev -w web`,
+ * `pnpm --filter ./apps/web dev`, `yarn workspace web dev`. By name, by folder, or by a folder further up. `null` is for
+ * one that can't be found.
+ */
+function elsewhere(at: string, within: string, text: string, all: () => Package[] | null): Array<{ words: string[]; packages: Package[] | null }> {
+  const plain = text.replace(/(["'])([^\s"']*)\1/g, "$2");
+  return plain.split(/["'`;&|()\n]+/).flatMap((command) => {
+    // What comes after -- is for the script.
+    const words = command.split(/\s--\s/)[0]!.split(WORDS).filter(Boolean);
+    const told = TOLD[words.find((word) => Object.hasOwn(TOLD, word)) ?? ""];
+    if (!told) return [];
+    const targets = words.flatMap((word, index) => (told.one.test(word) ? [words[index + 1] ?? ""] : []));
+    const every = words.some((word) => told.every.test(word));
+    if (!targets.length && !every) return [];
+    const known = all();
+    // A pattern such as @shop/* or web... can mean any of them.
+    if (!known || every || targets.some((each) => /[*{}[\]!^]|\.\.\./.test(each))) return [{ words, packages: known }];
+    return targets.map((target) => {
+      const folders = [at, within].map((from) => path.resolve(from, target));
+      const packages = known.filter((each) => each.name === target || folders.some((folder) => each.at === folder || each.at.startsWith(folder + path.sep)));
+      return { words, packages: target && packages.length ? packages : null };
+    });
+  });
+}
+
 /**
  * The scripts that `names` run in this folder's package.json, by name. A word in a script that names another script, or a
  * folder with a package.json of its own, leads on to it, which covers `npm run x`, `run-p dev:*` and `cd web && npm run x`.
- * It may take in one that never runs. It can't see what a tool such as Turborepo picks by itself.
+ * So does a package that a command names. It may take in one that never runs. It can't see what a tool such as Turborepo
+ * picks by itself.
  */
-function scriptsOf(folder: string, names: string[], within: string): Array<[string, string]> {
+function scriptsOf(folder: string, names: string[], within: string): { scripts: Array<[string, string]>; unsure: boolean } {
   const found = new Map<string, string>();
-  const follow = (at: string, wanted: string[]) => {
+  let unsure = false;
+  let known: Package[] | null | undefined;
+  const all = () => (known === undefined ? (known = packagesIn(within)) : known);
+  /** Whether any of them is there. */
+  const follow = (at: string, wanted: string[]): boolean => {
     let scripts: Record<string, unknown>;
     try {
       scripts = (manifest(at)?.scripts ?? {}) as Record<string, unknown>;
     } catch {
-      return;
+      return false;
     }
     const called = Object.keys(scripts).filter((name) => wanted.some((word) => (word.includes("*") ? name.startsWith(word.split("*")[0]!) : name === word)));
     for (const name of called.flatMap((each) => [`pre${each}`, each, `post${each}`])) {
@@ -121,16 +182,21 @@ function scriptsOf(folder: string, names: string[], within: string): Array<[stri
       const key = path.join(path.relative(folder, at), name);
       if (typeof text !== "string" || found.has(key)) continue;
       found.set(key, text);
-      const words = text.split(/[\s"'`;&|()=,]+/).map((word) => word.replace(/^(npm|pnpm|yarn|bun):/, "")).filter(Boolean);
+      const words = text.split(WORDS).map((word) => word.replace(/^(npm|pnpm|yarn|bun):/, "")).filter(Boolean);
       follow(at, words);
       for (const word of words) {
         const inside = path.resolve(at, word);
         if (inside !== at && inside.startsWith(within + path.sep)) follow(inside, words);
       }
+      for (const { words: asked, packages } of elsewhere(at, within, text, all)) {
+        const there = packages?.map((each) => follow(each.at, asked)).some(Boolean);
+        if (!there && !asked.some((word) => /^(exec|dlx|x|install|add|ci)$/.test(word))) unsure = true;
+      }
     }
+    return called.length > 0;
   };
   follow(folder, names);
-  return [...found];
+  return { scripts: [...found], unsure };
 }
 
 const fingerprint = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -139,11 +205,11 @@ function planned(folder: string, root: string | null): Run | null {
   const found = howToRun(folder, root);
   if (!found) return null;
   const { command, shell, manager, script, installs, top } = found;
-  const runs = scriptsOf(folder, [script], root ?? folder);
-  const hooks = installs ? [...new Set([top, folder])].flatMap((at) => scriptsOf(at, INSTALLING, at)) : [];
+  const { scripts: runs, unsure } = scriptsOf(folder, [script], root ?? folder);
+  const hooks = installs ? [...new Set([top, folder])].flatMap((at) => scriptsOf(at, INSTALLING, at).scripts) : [];
   return {
     command, shell, scripts: [...hooks, ...runs],
-    plan: { run: fingerprint(manager, script, runs), ...(installs && { install: fingerprint(manager, hooks) }) },
+    plan: { run: fingerprint(manager, script, runs), ...(installs && { install: fingerprint(manager, hooks) }), ...(unsure && { unsure }) },
   };
 }
 

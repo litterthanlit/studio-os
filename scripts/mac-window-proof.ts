@@ -1050,7 +1050,57 @@ async function consentChecks() {
     await asksOnce("a folder it goes into");
     write({ dev: "vite", predev: "node seed.mjs" }, {}, path.join(shop, "web"));
     assert.deepEqual((await asksOnce("a script in that folder")).scripts, [["dev", "cd web && npm run dev"], ["web/predev", "node seed.mjs"], ["web/dev", "vite"]]);
+
+    // Another package of the repo, by its name. Its folder can have any other.
+    rmSync(path.join(shop, "web"), { recursive: true });
+    mkdirSync(path.join(shop, "node_modules"));
+    const repo = { workspaces: ["packages/*"] };
+    const [web, api] = [path.join(shop, "packages", "site"), path.join(shop, "packages", "api")];
+    write({ dev: "vite", predev: "node seed.mjs", start: "node start.mjs", lint: "eslint" }, { name: "web" }, web);
+    write({ dev: "node api.mjs" }, { name: "@shop/api" }, api);
+    const [ofWeb, ofApi] = [[["packages/site/predev", "node seed.mjs"], ["packages/site/dev", "vite"]], [["packages/api/dev", "node api.mjs"]]];
+    // What npm, pnpm, yarn and bun each run for these.
+    for (const [dev, ...behind] of [
+      ["npm run dev --workspace web", ...ofWeb], ["npm run dev --workspace=web", ...ofWeb], ["npm -w 'web' run dev", ...ofWeb], ["npm run dev -w packages/site", ...ofWeb], ["PORT=1 npm run dev -w @shop/api -- --host", ...ofApi],
+      ["pnpm --filter web dev", ...ofWeb], ["yarn workspace @shop/api dev", ...ofApi], ["bun run --filter web dev", ...ofWeb],
+      ["concurrently 'npm run dev -w web' \"npm run dev -w @shop/api\"", ...ofWeb, ...ofApi], ["npm start -w web", ["packages/site/start", "node start.mjs"]],
+    ] as Array<[string, ...Array<[string, string]>]>) {
+      write({ dev }, repo);
+      const { scripts, plan } = readFolder(shop).run!;
+      assert.deepEqual([scripts, plan.unsure], [[["dev", dev], ...behind], undefined], dev);
+    }
+    for (const dev of ["npm run dev --workspaces", "npm run dev -w packages", "pnpm -r dev", "pnpm --filter '@shop/*' dev", "pnpm --filter web... dev", "yarn workspaces run dev"]) {
+      write({ dev }, repo);
+      const { scripts, plan } = readFolder(shop).run!;
+      assert.deepEqual([scripts.slice(1).sort(), plan.unsure], [[...ofWeb, ...ofApi].sort(), undefined], dev);
+    }
+    // These only look like it.
+    for (const dev of ["yarn build -w", "npm run build -- -w", "tsc -w web", "node -r web server.mjs", "npm exec -w web vite"]) {
+      write({ dev }, repo);
+      const { scripts, plan } = readFolder(shop).run!;
+      assert.deepEqual([scripts, plan.unsure], [[["dev", dev]], undefined], dev);
+    }
+    write({ dev: "npm run dev --workspace web" }, repo);
+    await asksOnce("another package");
+    write({ dev: "vite --open", predev: "node seed.mjs" }, { name: "web" }, web);
+    await asksOnce("a script in another package");
+    write({ dev: "vite --open", predev: "node other.mjs" }, { name: "web" }, web);
+    await asksOnce("a script before it in another package");
+    // One that can't be found could be anything the next day.
+    for (const dev of ["npm run dev --workspace shop-web", "npm run dev -w $APP", "npm run dev -w", "npm run other -w web"]) {
+      write({ dev }, repo);
+      for (const day of [1, 2]) {
+        assert.equal((await open("no"))?.unsure, true, `${dev}: asks on day ${day}`);
+        assert.deepEqual(ran, []);
+        assert.ok(await open(), dev);
+        assert.deepEqual(ran, ["npm run dev"], "A yes still starts it.");
+      }
+    }
+    for (const each of ["packages", "node_modules"]) rmSync(path.join(shop, each), { recursive: true });
+    passed("consent: a yes covers the package a script names, and one that can’t be found is asked about every time");
+
     write(plain);
+    await asksOnce("and back to one package");
     writeFileSync(path.join(shop, "pnpm-lock.yaml"), "");
     assert.equal((await asksOnce("another package manager")).command, "pnpm run dev");
     rmSync(path.join(shop, "pnpm-lock.yaml"));

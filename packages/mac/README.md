@@ -2,7 +2,7 @@
 
 Open your app, point at part of it, and see three ideas in place. Shape one by hand and keep it. Your own coding agent makes the ideas.
 
-It needs macOS 13 or newer. You also need Claude Code, Codex or Cursor’s `cursor-agent`, installed and signed in by you.
+It needs macOS 13 or newer. You also need Claude Code, Codex or Cursor’s `cursor-agent`, installed and signed in by you. Your app’s folder has to use Git, so nothing of yours can get lost.
 
 ## Make the app on your Mac
 
@@ -32,7 +32,7 @@ When you close your app, your files go back first. Then Studio ends everything i
 
 ## Your agent
 
-Studio starts the agent you have installed, in a terminal inside the window, with one opening message. It asks the agent to make your ideas with Studio’s command. The terminal stays closed until the agent needs you. You sign in to your agent yourself. Studio never reads that sign-in, and never types an answer for you.
+Studio starts the agent you have installed, in a terminal inside the window, with one opening message. It asks the agent to make your ideas with Studio’s command. The terminal stays closed until the agent needs you. Press Command J to open or close it yourself. You sign in to your agent yourself. Studio never reads that sign-in, and never types an answer for you.
 
 - **Claude Code** may run Studio’s ideas command and edit files in `.studio-os/ideas/` without asking. For anything else it follows your own settings.
 - **Codex** and **Cursor** get no extra permission from Studio. They ask you as they normally would.

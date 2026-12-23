@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { BrowserContext, CDPSession, Page, Request } from "playwright-core";
+import type { CDPSession } from "playwright-core";
 import { clearFolder, Edited, openFolder, readIdea, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
 import { answerFacts, codeFinder, type Alike, type PageFacts, type Place } from "./page-facts";
 import { pageLayer, type Card, type Layer, type Told, type View } from "./page-layer";
@@ -18,6 +18,48 @@ const line = (text: string, limit = 80) => text.replace(/[\s\p{Cc}]+/gu, " ").tr
 /** Text of the page, which can't end its own quotes. */
 const quoted = (text: string, limit?: number) => `“${line(text.replace(/[\p{Cf}"“”]+/gu, " "), limit)}”`;
 const name = (text: string | undefined) => (text && /^[\w$.]{1,60}$/.test(text) ? text : undefined);
+
+/** What trying ideas needs from a window. Playwright's browser context has all of it. */
+export type AppWindow<P extends AppPage = AppPage> = {
+  pages(): P[];
+  on(event: "page", listener: (page: P) => void): unknown;
+  on(event: "close", listener: () => void): unknown;
+  newCDPSession(page: P): Promise<AppSession>;
+  close(): Promise<void>;
+};
+
+/** One page of that window. */
+export type AppPage = {
+  url(): string;
+  bringToFront(): Promise<void>;
+  reload(): Promise<unknown>;
+  /** Runs in the page's own world. */
+  evaluate<R>(work: () => R): Promise<R>;
+  /** Reads a file from the app's server. */
+  request: {
+    get(url: string, options: { ignoreHTTPSErrors: true; timeout: number; maxRedirects: 0 }): Promise<{ ok(): boolean; text(): Promise<string> }>;
+  };
+  on(event: "close", listener: () => void): AppPage;
+  on(event: "request", listener: (request: AppRequest) => void): AppPage;
+  on(event: "requestfinished", listener: (request: AppRequest) => void): AppPage;
+  on(event: "requestfailed", listener: (request: AppRequest) => void): AppPage;
+  on(event: "pageerror", listener: (error: Error) => void): AppPage;
+  off(event: "request", listener: (request: AppRequest) => void): AppPage;
+  off(event: "requestfinished", listener: (request: AppRequest) => void): AppPage;
+  off(event: "requestfailed", listener: (request: AppRequest) => void): AppPage;
+  off(event: "pageerror", listener: (error: Error) => void): AppPage;
+};
+
+/** `resourceType` is in Playwright's words, such as `document` or `fetch`. */
+export type AppRequest = { resourceType(): string };
+
+/** A DevTools session on one page. */
+export type AppSession = {
+  send: CDPSession["send"];
+  on(event: "Runtime.bindingCalled", listener: (called: { name: string; payload: string; executionContextId: number }) => void): unknown;
+};
+
+export const onThisComputer = (hostname: string) => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname) || hostname.endsWith(".localhost");
 
 /** What the person pointed at, as far as Studio can tell. */
 type Thing = {
@@ -60,10 +102,10 @@ type Round = {
 /** One browser tab. Studio's part runs in a world of its own, so the page's scripts can neither see it nor speak for the person. */
 class Tab {
   private world?: number;
-  constructor(readonly page: Page, private readonly cdp: CDPSession) {}
+  constructor(readonly page: AppPage, private readonly cdp: AppSession) {}
 
-  static async open(page: Page, heard: (tab: Tab, told: Told) => void) {
-    const cdp = await page.context().newCDPSession(page);
+  static async open<P extends AppPage>(window: AppWindow<P>, page: P, heard: (tab: Tab, told: Told) => void) {
+    const cdp = await window.newCDPSession(page);
     const tab = new Tab(page, cdp);
     cdp.on("Runtime.bindingCalled", ({ name: from, payload, executionContextId }) => {
       if (from !== "__studioTell") return;
@@ -114,19 +156,19 @@ class Tab {
 
 /** Studio's part of every tab. It gets there before the page's own scripts, and shows nothing until somebody asks for ideas. */
 export class Tabs {
-  readonly all = new Map<Page, Tab>();
+  readonly all = new Map<AppPage, Tab>();
   hear: (tab: Tab, told: Told) => Promise<unknown> | undefined = () => undefined;
   left: (tab: Tab) => void = () => undefined;
 
-  static async open(context: BrowserContext) {
+  static async open<P extends AppPage>(window: AppWindow<P>) {
     const tabs = new Tabs();
-    const add = async (page: Page) => {
-      const tab = await Tab.open(page, (from, told) => void tabs.hear(from, told)?.catch(() => undefined));
+    const add = async (page: P) => {
+      const tab = await Tab.open(window, page, (from, told) => void tabs.hear(from, told)?.catch(() => undefined));
       tabs.all.set(page, tab);
       page.on("close", () => { tabs.all.delete(page); tabs.left(tab); });
     };
-    context.on("page", (page) => void add(page).catch(() => undefined));
-    await Promise.all(context.pages().map(add));
+    window.on("page", (page) => void add(page).catch(() => undefined));
+    await Promise.all(window.pages().map(add));
     return tabs;
   }
 }
@@ -147,6 +189,8 @@ export class Ideas {
   private listening = 0;
   /** When the agent last heard about work that is still open. */
   private told = 0;
+  /** The same, but not for news alone, which asks nothing of it. */
+  private heard = 0;
   private asked = 0;
   private things = 0;
   private closed = false;
@@ -309,7 +353,7 @@ export class Ideas {
     }
     this.round = round;
     this.asked = Date.now();
-    this.told = 0;
+    this.told = this.heard = 0;
     await this.inTurn(async () => {
       await this.tab!.ask("hide", { x: 0, y: 0, width: 1e5, height: 1e5 });
       const page = await this.tab!.shoot().catch(() => null);
@@ -403,10 +447,10 @@ export class Ideas {
     // The tab may have closed since this was planned. Nothing may go into the app after everything was put back.
     if (!this.round) return null;
     const page = this.tab!.page;
-    const loading = new Set<Request>();
+    const loading = new Set<AppRequest>();
     let [sign, thrown] = [0, ""];
-    const start = (request: Request) => { if (["document", "script", "stylesheet", "fetch"].includes(request.resourceType())) { loading.add(request); sign = Date.now(); } };
-    const end = (request: Request) => { if (loading.delete(request)) sign = Date.now(); };
+    const start = (request: AppRequest) => { if (["document", "script", "stylesheet", "fetch"].includes(request.resourceType())) { loading.add(request); sign = Date.now(); } };
+    const end = (request: AppRequest) => { if (loading.delete(request)) sign = Date.now(); };
     const failed = (error: Error) => { thrown ||= line(error.message, 300); };
     page.on("request", start).on("requestfinished", end).on("requestfailed", end).on("pageerror", failed);
     const began = Date.now();
@@ -576,7 +620,7 @@ export class Ideas {
       problem = error.message;
     }
     if (round !== this.round) return;
-    this.told = Date.now();
+    this.told = this.heard = Date.now();
     await this.place(round, round.showing);
     if (problem && round === this.round) round.wrong.set(id, problem);
   }
@@ -598,6 +642,20 @@ export class Ideas {
     if (behind.length) {
       throw new Problem(`The builder saved work in ${behind.join(", ")} after they asked, and this idea may not have it. Copy the app’s file again, or the one under .studio-os/ideas/original/ if there is one, and make the change in that.`);
     }
+  }
+
+  /** Whether an agent is waiting on the command right now. */
+  get waitedOn() { return this.listening > 0; }
+
+  /** Whether the person waits for the agent, and whether it knows. */
+  owed(): "nothing" | "asked" | "working" {
+    const { round } = this;
+    if (!round) return "nothing";
+    const missing = LETTERS.some((id) => !round.cards.get(id)!.seen);
+    if (!missing && !round.wish && !round.wrong.size) return "nothing";
+    if (!round.pictured) return "asked";
+    // As in agent(), one that has the first request is not heard from again until its ideas are done.
+    return this.listening || this.heard > this.asked || (this.heard && missing) ? "working" : "asked";
   }
 
   /** What the agent has to do now. Asking again gives the same answer until it is done, so nothing gets lost. */
@@ -678,8 +736,9 @@ export class Ideas {
     this.listening++;
     try {
       while (!gone()) {
+        const news = this.notices.length > 0;
         const work = this.work();
-        if (work) { this.told = Date.now(); return work; }
+        if (work) { this.told = Date.now(); if (!news) this.heard = this.told; return work; }
         if (this.closed || Date.now() >= until) return null;
         await sleep(150);
       }

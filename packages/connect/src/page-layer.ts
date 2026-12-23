@@ -56,7 +56,8 @@ export type Layer = {
  * Everything it does to the page can be undone by leaving. This function is sent as text, so it uses nothing from outside itself.
  */
 export function pageLayer() {
-  if (window !== window.top || "studio" in window) return;
+  // Asked this way, the types stay right where Window has a `studio` of its own, as in the Mac app.
+  if (window !== window.top || Reflect.has(window, "studio")) return;
   const first = !document.documentElement?.childNodes.length;
   /** Studio is handing on something the person did. If the page takes Studio's listeners away, no words get through. */
   let passing = false;

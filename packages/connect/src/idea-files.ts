@@ -54,6 +54,23 @@ function placeOf(root: string, file: string): string {
   return at;
 }
 
+const STYLES = /^[ \t]*import\s+(?:[\w$*\s{},]+?\sfrom\s+)?["'](\.{1,2}\/[^"'\n]+\.(?:css|scss|sass|less))["']/gm;
+
+/** The stylesheets that these files of the repo import by a relative path, and that an idea could change. Three at most. */
+export function stylesOf(root: string, files: string[]): string[] {
+  const usable = (file: string) => {
+    try {
+      const found = statSync(placeOf(root, file));
+      return found.isFile() && found.size <= MAX_FILE;
+    } catch {
+      return false;
+    }
+  };
+  const named = files.filter(usable).flatMap((file) => [...readFileSync(path.join(root, file), "utf8").matchAll(STYLES)]
+    .map(([, to]) => path.posix.join(path.posix.dirname(file), to!)));
+  return [...new Set(named)].filter(usable).slice(0, 3);
+}
+
 const read = (at: string): Buffer | null => (existsSync(at) ? readFileSync(at) : null);
 
 /** Where a file of Studio's own is. A repo can bring links under these names, and through one of those Studio would change files anywhere. */

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { CDPSession } from "playwright-core";
-import { clearFolder, Edited, openFolder, readIdea, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
+import { clearFolder, Edited, openFolder, readIdea, same, settle, stylesOf, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
 import { answerFacts, codeFinder, type Alike, type PageFacts, type Place } from "./page-facts";
 import { pageLayer, type Card, type Layer, type Told, type View } from "./page-layer";
 import { Problem } from "./problem";
@@ -84,6 +84,8 @@ type IdeaCard = Card & {
 
 type Round = {
   id: string; folder: string; thing: Thing; words: string; all: boolean; began: number;
+  /** The files each idea got a copy of. */
+  starts: string[];
   /** Files the builder saved after they asked and before an idea first went in. */
   saved: Map<string, boolean>;
   cards: Map<string, IdeaCard>;
@@ -353,14 +355,14 @@ export class Ideas {
     const id = began.toString(36).slice(-5);
     this.lookAgain();
     const round: Round = {
-      id, folder: path.join(this.folder, id), thing, words: line(words, 600), all, began, saved: new Map(), showing: "now", placed: "now", wishes: 0, pictured: false, arrived: new Set(), wrong: new Map(),
+      id, folder: path.join(this.folder, id), thing, words: line(words, 600), all, began, starts: startsFrom(this.root, thing), saved: new Map(), showing: "now", placed: "now", wishes: 0, pictured: false, arrived: new Set(), wrong: new Map(),
       cards: new Map(["now", ...LETTERS].map((letter) => [letter, emptyCard(letter)])),
     };
     openFolder(this.root, this.project);
     // The agent starts from copies made now. The app's own files may hold another idea by the time it reads them.
     for (const [letter, { from }] of round.cards) {
       mkdirSync(path.join(round.folder, letter), { recursive: true });
-      for (const file of startsFrom(thing)) {
+      for (const file of round.starts) {
         from.set(file, readFileSync(path.join(this.root, file)));
         mkdirSync(path.dirname(path.join(round.folder, letter, file)), { recursive: true });
         writeFileSync(path.join(round.folder, letter, file), from.get(file)!);
@@ -707,11 +709,10 @@ export class Ideas {
   }
 
   private brief(round: Round, folder: string, missing: string[]): string {
-    const { thing, words, all } = round;
+    const { thing, words, all, starts } = round;
     const { component, written, drawn, facts, count } = thing;
     const many = count > 1 ? ` It shows ${count} times on this page.` : "";
     const at = ({ file, line: number }: Place) => `${file}${number ? `:${number}` : ""}`;
-    const starts = startsFrom(thing);
     const where = component
       ? `It is ${component.name}, in ${component.file}.${many} ${all ? `Change every ${component.name}.` : "Change only this one, and leave the others as they are."}`
       : written ? `It is a <${facts.tag}> in ${thing.inside ?? "the page"}.${many}` : `It is a <${facts.tag}>${facts.classes ? ` with the classes ${quoted(facts.classes, 200)}` : ""}. Studio couldn’t tell which file it comes from, so find it first.${many}`;
@@ -725,7 +726,7 @@ export class Ideas {
       `Look at it first: ${folder}/now.png up close, and ${folder}/page.png for the whole page.`,
       "",
       missing.length < LETTERS.length ? `Still to make: ${missing.join(", ")}.` : "Make three ideas that take different approaches. Three amounts of the same idea are one idea. The builder sees each one as soon as it is ready, so finish one before you start the next.",
-      `- Each has its own folder: ${missing.map((id) => `${folder}/${id}/`).join(", ")}.${starts.length ? ` ${starts.join(" and ")} ${starts.length > 1 ? "are" : "is"} already copied there.` : ""} Add a full copy of any other file it changes, at the same path as in the repo.`,
+      `- Each has its own folder: ${missing.map((id) => `${folder}/${id}/`).join(", ")}.${starts.length ? ` ${listed(starts)} ${starts.length > 1 ? "are" : "is"} already copied there.` : ""} Add a full copy of any other file it changes, at the same path as in the repo.`,
       "- Edit only those copies. Studio puts them in the app and takes them out again while the builder looks. Leave the app’s own files alone, even when Git shows them as changed. If a file is under .studio-os/ideas/original/, copy that one. Add no packages.",
       `- Save idea.json in the folder last. It tells Studio the idea is ready: {"title": "Softer corners", "summary": "One plain sentence on what is different.", "controls": []}`,
       `- title has up to 24 characters. Add "state": "pressed" or "state": "hover" when that is where the difference shows. Studio takes its picture like that.`,
@@ -916,8 +917,13 @@ export function putBack(root: string): string {
   ].join("\n");
 }
 
-/** The files an idea most likely changes. */
-const startsFrom = ({ component, written, drawn }: Thing) => [component?.file ?? written?.file, drawn?.file].flatMap((file) => file ?? []);
+/** The files an idea most likely changes: the code, and the stylesheets it imports. */
+function startsFrom(root: string, { component, written, drawn }: Thing) {
+  const code = [component?.file ?? written?.file, drawn?.file].flatMap((file) => file ?? []);
+  return [...new Set([...code, ...stylesOf(root, code)])];
+}
+
+const listed = (all: string[]) => (all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all.join());
 
 const breaks = (id: string, why: string) => `Idea ${id} breaks the app. It says ${quoted(why, 400)}`;
 

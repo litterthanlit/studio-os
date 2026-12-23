@@ -9,7 +9,7 @@ import path from "node:path";
 import { buildSync } from "esbuild";
 import { chromium, type BrowserContext, type Locator, type Page } from "playwright";
 import { parseArgs } from "../packages/connect/src/args";
-import { clearFolder, Edited, openFolder, readIdea, settle, tidy, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
+import { clearFolder, Edited, openFolder, readIdea, settle, stylesOf, tidy, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
 import { putBack } from "../packages/connect/src/ideas";
 import { ideas, serve } from "../packages/connect/src/look";
 import { helperPort } from "../packages/connect/src/protocol";
@@ -201,6 +201,40 @@ function reading() {
   }
 }
 
+/** The stylesheets an agent gets a copy of along with a component. */
+function styled() {
+  const app = repo({
+    "src/card/Card.tsx": `import "./Card.css";
+import styles from "../look.module.scss";
+// import "./off.css";
+import { tone } from "./tone.less?inline";
+import theme from "theme/all.css";
+import * as sizes from './sizes.sass';
+import "./more.css";
+`,
+    "src/card/Card.css": "", "src/look.module.scss": "", "src/card/off.css": "", "src/card/tone.less": "", "src/card/sizes.sass": "", "src/card/more.css": "",
+    "src/Odd.tsx": `import "./missing.css";
+import "./linked.css";
+import "./huge.css";
+import "./folder.css";
+import "../../outside.css";
+import "../node_modules/x/x.css";
+import {
+  a,
+  b,
+} from "./fine.css";
+`,
+    "src/huge.css": "a".repeat(1024 * 1024 + 1), "src/folder.css/x": "", "src/fine.css": "", "node_modules/x/x.css": "",
+  });
+  try {
+    symlinkSync(path.join(app.at, "src/fine.css"), path.join(app.at, "src/linked.css"));
+    assert.deepEqual(stylesOf(app.at, ["src/card/Card.tsx"]), ["src/card/Card.css", "src/look.module.scss", "src/card/sizes.sass"], "side effects and names, three at most");
+    assert.deepEqual(stylesOf(app.at, ["src/Odd.tsx", "src/Gone.tsx"]), ["src/fine.css"], "only what a copy can be made of");
+  } finally {
+    app.remove();
+  }
+}
+
 function commands() {
   const typed = (text: string) => parseArgs(text.split(" ")).ideas;
   assert.deepEqual(typed("ideas localhost:3000 --project p1"), { url: "http://localhost:3000/", project: "p1", studio: "https://studio-os.io", wait: 100 });
@@ -240,7 +274,7 @@ async function devServer(app: ReturnType<typeof repo>) {
       return buildSync({
         stdin: { contents: `import "./src/app.jsx";\n${client}`, resolveDir: app.at }, nodePaths: [path.join(root, "node_modules")], bundle: true, write: false,
         jsx: "automatic", jsxDev: true, sourcemap: "inline", outfile: path.join(app.at, "dist/bundle.js"), logLevel: "silent", define: { "process.env.NODE_ENV": '"development"' },
-      }).outputFiles[0]!.text;
+      }).outputFiles.find((file) => file.path.endsWith(".js"))!.text;
     } catch (error) {
       return `const shown = document.body.appendChild(document.createElement("vite-error-overlay")).attachShadow({ mode: "open" }).appendChild(document.createElement("p"));
         shown.className = "message"; shown.textContent = ${JSON.stringify(String(error).split("\n")[1] ?? "broken")}; ${client}`;
@@ -723,6 +757,8 @@ async function inAnAppAgainstIt() {
 /** Its own styles answer to hover and press, so a part that stays held would show. */
 const HELD: Record<string, string> = {
   ...APP,
+  "src/button.jsx": `import "./button.css";\n${APP["src/button.jsx"]}`,
+  "src/button.css": ".button { cursor: pointer }\n",
   "src/app.css": `${APP["src/app.css"]}.button:hover { opacity: 0.5 }\n.button:active { translate: 0 1px }\n`,
 };
 
@@ -749,7 +785,9 @@ async function lettingGo() {
       await page.keyboard.press("Enter");
       let brief = await agent();
       if (/kept none/.test(brief)) brief = await agent();
+      assert.match(brief, / src\/button\.jsx and src\/button\.css are already copied there\./);
       const folder = /Look at it first: (\S+)\/now\.png/.exec(brief)![1]!;
+      assert.equal(app.read(`${folder}/a/src/button.css`), HELD["src/button.css"], "the agent starts from the stylesheet too");
       for (const [id, state, rule] of [["a", "pressed", ".button:active { translate: 0 6px }"], ["b", "hover", ".button:hover { translate: 0 -5px }"]] as const) {
         app.write(`${folder}/${id}/src/app.css`, `${HELD["src/app.css"]}${rule}\n`);
         app.write(`${folder}/${id}/idea.json`, JSON.stringify({ title: `Idea ${id}`, state }));
@@ -807,6 +845,7 @@ async function main() {
   files();
   trapped();
   reading();
+  styled();
   commands();
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
     console.log("Ideas keep the builder’s files safe. Skipping the running app (screenshots are off).");

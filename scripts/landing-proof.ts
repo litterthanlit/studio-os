@@ -1,4 +1,4 @@
-/** The landing page: its sample shows the idea someone picked at every width. */
+/** The landing page: its sample shows the idea someone picked at every width, and its words promise only what Studio does. */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -11,9 +11,31 @@ import postcss from "postcss";
 import sharp from "sharp";
 
 const root = process.cwd();
+const read = (file: string) => readFileSync(path.join(root, file), "utf8");
 const NAMES = { A: "Water line", B: "The day as a curve", C: "Next tide first" } as const;
 type Letter = keyof typeof NAMES;
 const LETTERS = Object.keys(NAMES) as Letter[];
+
+/** What tests of the running app, the canvas or GitHub access did not support. */
+const TOO_MUCH = [
+  /never (be )?(overwrit|los|chang|touch)/i,
+  /(sends?|goes|leaves) nothing|nothing (goes|is sent|leaves)/i,
+  /any part of/i,
+  /makes three ideas/i,
+  /exact file/i,
+  /many can be shaped/i,
+  /whole choice/i,
+  /works with (claude|codex|cursor|any|every)/i,
+];
+
+function overclaims() {
+  for (const file of ["components/marketing-cursor/cursor-site.tsx", "app/layout.tsx", "app/page.tsx", "app/manifest.ts", "AGENTS.md"]) {
+    const promises = file === "AGENTS.md" ? [/never overwrit/i] : TOO_MUCH;
+    const text = file === "AGENTS.md" ? read(file).split("\n").filter((line) => line.startsWith("| Ideas in the running app")).join() : read(file);
+    assert.ok(text, `${file} has nothing to check`);
+    for (const claim of promises) assert.doesNotMatch(text, claim, file);
+  }
+}
 
 /** The real page and its real styles, without a Next server or a Convex deployment. */
 async function site() {
@@ -111,6 +133,9 @@ async function walk(browser: Browser, url: string) {
   await shows(desk.page, "C", false);
   await desk.page.setViewportSize(wide);
   await shows(desk.page, "C", false);
+  const words = await desk.page.locator("body").innerText();
+  for (const claim of TOO_MUCH) assert.doesNotMatch(words, claim);
+  for (const needed of [/local Git folder/, /files Studio can change/, /reloads by itself/, /agent runs Studio’s helper/, /canvas is a separate place/, /Try a sample/]) assert.match(words, needed);
   await desk.done();
 
   // A first visit on a phone reaches all three.
@@ -180,6 +205,7 @@ async function walk(browser: Browser, url: string) {
 }
 
 async function main() {
+  overclaims();
   const executablePath = [process.env.PUPPETEER_EXECUTABLE_PATH, "/usr/bin/chromium", "/usr/bin/google-chrome", chromium.executablePath()].find((file) => file && existsSync(file));
   if (!executablePath) return console.log("SKIP the landing page in a browser (install Chromium or set PUPPETEER_EXECUTABLE_PATH)");
   const { url, close } = await site();

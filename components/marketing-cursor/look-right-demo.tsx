@@ -47,7 +47,7 @@ export function LookRightDemo() {
   const hint = " Hold the picture to see what you approved.";
 
   return (
-    <div className="overflow-hidden rounded-sheet bg-shell-surface shadow-shell-panel">
+    <div role="group" aria-label="Try a sample: compare a result with what you approved" className="overflow-hidden rounded-sheet bg-shell-surface shadow-shell-panel">
       <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 p-5 sm:px-6">
         <p role="status" className="min-h-[3em] flex-[1_1_300px] content-center text-[15px] leading-normal text-shell-text sm:min-h-0">
           {answer === "fix" ? (

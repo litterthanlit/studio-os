@@ -10,7 +10,7 @@ import { StudioConvexProvider } from "./convex-provider";
 
 const title = "Studio OS · Build software, visually";
 const description =
-  "Point at any part of your running app and say what you’d like to see. The coding agent you already love makes three ideas in place, and you keep the one that looks right.";
+  "Point at a part of the web app running on your computer and ask your coding agent for three ideas. Try them in place and keep the one that looks right.";
 
 export const metadata: Metadata = {
   title: {

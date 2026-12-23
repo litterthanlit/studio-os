@@ -14,19 +14,19 @@ const STEPS = [
   {
     picture: "ask",
     title: "Point at it",
-    body: "Click any part of your running app and say what you’d like to see, in your own words.",
+    body: "Click a part of your running app and say what you’d like to see, in your own words.",
     alt: "A table of tide times is outlined in a running app. A small box beside it reads: I want to feel how high the sea is, not read a table.",
   },
   {
     picture: "shape",
     title: "Shape it",
-    body: "Your agent makes three ideas. Try each one in place. Many can be shaped by hand, so drag until it’s right.",
+    body: "Try each idea your agent makes, in place. If it added something to adjust, drag until it’s right.",
     alt: "The table is now a card filled with water. A label beside the pointer reads Water 61%.",
   },
   {
     picture: "keep",
     title: "Keep it",
-    body: "The idea you keep is in your code, with your numbers written in. Work you saved meanwhile is never overwritten.",
+    body: "The idea you keep is in your code, with your numbers written in. If you edit a file while an idea is in it, Studio leaves your edit, saves a copy of the original and names the file.",
     alt: "A bar under the card reads: Kept A, Water line. It’s in app.css and tide-card.jsx. An Undo button sits beside it.",
   },
 ] as const;
@@ -39,12 +39,12 @@ const RECORD = [
 ] as const;
 
 const FACTS = [
-  ["Your agent", "Works with Claude Code, Codex, Cursor and other agents that connect over MCP."],
-  ["Your app", "Best with React apps such as Next.js and Vite, where Studio finds the exact file and line. In other apps, your agent finds the place."],
-  ["Your GitHub", "Studio can read a repository you connect and never writes to it. Company repositories aren’t supported yet."],
-  ["Your computer", "Ideas in the running app need Node 20 or later and Chrome or Edge. So far we’ve tested them in Chrome on Linux."],
+  ["Your agent", "For ideas in the running app, use an agent that can run commands and edit files on your computer, such as Claude Code, Codex or Cursor. The canvas connects to agents over MCP."],
+  ["Your app", "Studio can often find the source file in React development builds, such as Next.js and Vite, and sometimes the exact line. In other apps, your agent looks for the place."],
+  ["Your GitHub", "A repository you connect is read-only for Studio. Ideas in the running app change the files on your computer instead. Company repositories aren’t supported yet."],
+  ["Your computer", "Ideas in the running app need Git, Node 20 or later, and Chrome or Edge. So far we’ve tested them in Chrome on Linux."],
   ["Your choices", "Designs you approve on the canvas are saved in Studio. Ideas you keep in the running app go into your code, but Studio doesn’t save those choices yet."],
-  ["Your privacy", "Trying ideas sends nothing to Studio. Your agent may send pictures of your app to the company that runs its model."],
+  ["Your privacy", "Trying an idea doesn’t upload your app’s files or pictures to Studio. Your coding agent may send them to the company that runs its model."],
 ] as const;
 
 function Wordmark() {
@@ -74,7 +74,7 @@ export function CursorSite() {
               <h1 className="text-[44px] font-medium leading-[1.04] tracking-[-0.045em] text-balance xl:text-[54px]">Build software, visually.</h1>
               <p className="text-[19px] font-medium text-shell-text leading-[1.3] tracking-[-0.015em] text-balance xl:text-[22px]">With the coding agent you already love.</p>
               <p className="mt-1 max-w-[30em] text-[16px] leading-normal text-shell-secondary text-pretty xl:text-[17px]">
-                Point at any part of your running app and say what you’d like to see. Your agent makes three ideas in place. You keep the one that looks right.
+                Point at a part of your running app and ask your coding agent for three ideas. Try them in place and keep the one that looks right.
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-x-[18px] gap-y-3">
                 <JoinWaitlistButton />
@@ -88,6 +88,9 @@ export function CursorSite() {
               <h2 id="how-title" className={`${heading} max-w-[14em]`}>
                 Change your app by pointing at it.
               </h2>
+              <p className={`${lead} mt-4`}>
+                Open a web app from a local Git folder, with files Studio can change and a dev server that reloads by itself. Your coding agent runs Studio’s helper and writes the ideas.
+              </p>
               <ol className="mt-10 grid gap-12 md:mt-16 md:grid-cols-3 md:gap-6">
                 {STEPS.map(({ picture, title, body, alt }) => (
                   <li key={picture}>
@@ -107,9 +110,10 @@ export function CursorSite() {
                 Does this look right?
               </h2>
               <p className={`${lead} mb-10 mt-4 md:mb-14`}>
-                Approve a design and your agent builds it. Studio puts your running app beside what you approved, marks where they differ, and asks you.
+                Approve a design on the canvas and ask your agent to build it. Then show Studio the result. It compares a picture of that screen with the one you approved, marks where they differ, and asks you.
               </p>
               <LookRightDemo />
+              <p className="mt-4 text-[13px] text-shell-secondary">Try a sample. It uses the same app as above.</p>
             </div>
           </section>
 
@@ -120,7 +124,7 @@ export function CursorSite() {
                   It remembers what you chose, and why.
                 </h2>
                 <p className={`${lead} mt-4`}>
-                  On the canvas, you compare ideas side by side and ask for more like the one you like. When you approve one, Studio keeps the whole choice. Your agent can read it before the next change.
+                  The canvas is a separate place, on Studio’s website, to compare ideas side by side. When you approve one, Studio saves a short record of it, with your reason if you give one. Your agent can read your latest choices before the next change.
                 </p>
               </div>
               <figure>
@@ -172,7 +176,7 @@ export function CursorSite() {
               <h2 id="join-title" className="text-[40px] font-medium leading-[1.04] tracking-[-0.045em] text-balance md:text-[54px]">
                 For designers who build.
               </h2>
-              <p className={`${lead} mb-3`}>Bring the app you have and the agent you already use.</p>
+              <p className={`${lead} mb-3`}>Bring a web app that runs on your computer, and your coding agent.</p>
               <JoinWaitlistButton />
             </div>
           </section>

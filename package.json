@@ -125,6 +125,7 @@
     "proof:mac-window": "npx tsx scripts/mac-window-proof.ts",
     "proof:mac-app": "npx tsx scripts/mac-app-proof.ts",
     "proof:mac-first-run": "npx tsx scripts/mac-first-run-proof.ts",
+    "proof:mac-journey": "npx tsx scripts/mac-journey-proof.ts",
     "proof:running-screen": "npx tsx scripts/running-screen-proof.ts && npx tsx scripts/running-screen-import-proof.ts && npx tsx scripts/approval-diff-proof.ts",
     "proof:canvas-interaction-fixes": "npx tsx scripts/canvas-interaction-fixes-proof.ts",
     "proof:canvas-gestures-lifecycle": "npx tsx scripts/canvas-gestures-lifecycle-proof.ts",

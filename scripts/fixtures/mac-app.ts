@@ -38,7 +38,7 @@ const server = createServer((req, res) => {
 `,
 };
 
-/** Plays the person's agent. It asks one question first, as a real one does in a new folder, then does what Studio's command prints. */
+/** Plays the person's agent. It asks one question first, as a real one does in a new folder, then does what Studio's command prints. With a file named `shapes` in the home folder, its ideas can be shaped by hand. */
 const AGENT = `#!/usr/bin/env node
 const { execFileSync } = require("node:child_process");
 const { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
@@ -53,6 +53,7 @@ process.stdout.on("resize", ask);
 process.stdin.setRawMode(true);
 process.stdin.once("data", (key) => { note({ answered: String(key) }); process.stdout.write("\\r\\n"); process.stdout.off("resize", ask); process.stdin.pause(); work(); });
 let rounds = -1;
+const shapes = existsSync(process.env.HOME + "/shapes");
 function work() {
   for (;;) {
     process.stdout.write("Listening\\r\\n");
@@ -62,10 +63,11 @@ function work() {
     if (folder) rounds++;
     if (folder) for (const [at, id] of ["a", "b", "c"].entries()) {
       mkdirSync(path.join(folder, id), { recursive: true });
-      writeFileSync(path.join(folder, id, "app.css"), readFileSync("app.css", "utf8").replace(/border-radius: \\d+px/, "border-radius: " + ((at + 1) * 7 + rounds) + "px"));
-      writeFileSync(path.join(folder, id, "idea.json"), JSON.stringify({ title: "Round " + (at + 1), summary: "Rounder by " + (at + 1) + ".", controls: [] }));
+      writeFileSync(path.join(folder, id, "app.css"), readFileSync("app.css", "utf8").replace(/border-radius: \\d+px/, "border-radius: " + (shapes ? "var(--tune-corner, " + ((at + 1) * 7 + rounds) + "px)" : ((at + 1) * 7 + rounds) + "px")));
+      writeFileSync(path.join(folder, id, "idea.json"), JSON.stringify({ title: "Round " + (at + 1), summary: "Rounder by " + (at + 1) + ".",
+        controls: shapes ? [{ id: "corner", name: "Corners", unit: "px", min: 0, max: 60, step: 1, start: (at + 1) * 7 + rounds, more: "rounder", less: "sharper" }] : [] }));
     }
-    if (/window is closed/.test(said)) return;
+    if (/window is closed\\. Stop/.test(said)) return;
   }
 }
 `;

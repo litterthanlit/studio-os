@@ -120,17 +120,17 @@ function Back({ ask }: { ask: Asks }) {
 function WhatRuns({ app, scripts = [] }: { app: Found; scripts?: Array<[string, string]> }) {
   return (
     <>
-    <p className="mt-5 mb-0 px-3 text-[13px] leading-5 text-pretty text-second">
-      {app.command === null ? "Studio found nothing to start here. You can start it yourself and paste its address next." : (
-        <>Runs <code className="font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-ink select-text">{app.command}</code> in this folder. Studio remembers this, and asks again if it changes. Only run folders you trust.</>
+      <p className="mt-5 mb-0 px-3 text-[13px] leading-5 text-pretty text-second">
+        {app.command === null ? "Studio found nothing to start here. You can start it yourself and paste its address next." : (
+          <>Runs <code className="font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-ink select-text">{app.command}</code> in this folder. Studio remembers this, and asks again if it changes. Only run folders you trust.</>
+        )}
+      </p>
+      {scripts.length > 0 && (
+        <details key={app.folder} className="mt-1 px-3 text-[13px] text-second">
+          <summary className="w-fit cursor-pointer rounded-small py-1 hover:text-ink">What that does</summary>
+          <Scripts scripts={scripts} className="mt-1 max-h-24" />
+        </details>
       )}
-    </p>
-    {scripts.length > 0 && (
-      <details key={app.folder} className="mt-1 px-3 text-[13px] text-second">
-        <summary className="w-fit cursor-pointer rounded-small py-1 hover:text-ink">What that does</summary>
-        <Scripts scripts={scripts} className="mt-1 max-h-24" />
-      </details>
-    )}
     </>
   );
 }

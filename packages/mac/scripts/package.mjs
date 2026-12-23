@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { flipFuses, FuseVersion } from "@electron/fuses";
 import { packager } from "@electron/packager";
 import { ARCHS, BUNDLE_ID, CATEGORY, ELECTRON, FUSES, MAC, NAME, TRANSPORT, USAGE, VERSION } from "./app.mjs";
-import { machOFiles } from "./macho.mjs";
+import { machOFiles, walk } from "./macho.mjs";
 
 const require = createRequire(import.meta.url);
 const DIST = path.join(MAC, "dist");
@@ -90,6 +90,11 @@ async function assemble(arch) {
   // Their licences travel with the app.
   for (const licence of ["LICENSE", "LICENSES.chromium.html"]) {
     copyFileSync(path.join(folder, licence), path.join(APP, "Contents", "Resources", licence === "LICENSE" ? "LICENSE.electron" : licence));
+  }
+  // Whoever builds it may keep new files to themselves. The app has to open for every account on a Mac.
+  chmodSync(APP, 0o755);
+  for (const { at, entry } of walk(APP)) {
+    if (!entry.isSymbolicLink()) chmodSync(at, entry.isDirectory() || statSync(at).mode & 0o100 ? 0o755 : 0o644);
   }
   rmSync(WORK, { recursive: true, force: true });
   rmSync(STAGING, { recursive: true, force: true });

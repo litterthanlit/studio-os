@@ -91,6 +91,15 @@ await check("programs and architecture", (fail) => {
   }
 });
 
+await check("every account on a Mac can open it", (fail) => {
+  for (const { at, entry } of [{ at: app, entry: lstatSync(app) }, ...walk(app)]) {
+    if (entry.isSymbolicLink()) continue;
+    const { mode } = lstatSync(at);
+    const needed = entry.isDirectory() || mode & 0o100 ? 0o555 : 0o444;
+    if ((mode & needed) !== needed) fail(`${path.relative(path.dirname(app), at)} is ${(mode & 0o777).toString(8)}`);
+  }
+});
+
 /** A bundle's folder of content, its Info.plist and its main program. */
 function bundle(folder) {
   const framework = folder.endsWith(".framework");

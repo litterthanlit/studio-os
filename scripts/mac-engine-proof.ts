@@ -283,8 +283,11 @@ async function inElectron({ app: electron, BaseWindow, WebContentsView, appWindo
     console.log("  asked, working, nothing, with a broken idea on the way");
 
     // Words to a waiting agent.
+    const sinks = () => me.page<string>(`getComputedStyle(document.querySelector("button")).translate`);
     await me.click("radio", /^A · Sinks in$/);
     await within(() => app.read("src/app.css") === sunk, "the idea is in the app");
+    await within(async () => await sinks() === "0px 2px", "it presses the button once by itself");
+    await within(async () => await sinks() === "none", "and lets go of it");
     const waiting = agent();
     await within(() => helper.listening(), "an agent is waiting");
     assert.equal(helper.agent(), "nothing");

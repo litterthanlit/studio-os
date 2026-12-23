@@ -122,11 +122,15 @@ async function provesAlive() {
 
 type Node = { ignored?: boolean; role?: { value: string }; name?: { value: string }; backendDOMNodeId?: number };
 
-/** Studio's part of the page is out of reach of its scripts, so this finds it by role and name, as a screen reader does. */
-export async function inPage(page: Page) {
+/** Studio's part of the page is out of reach of its scripts, so this finds it by role and name, as a screen reader does. `framed` is for a page in the only frame of another. */
+export async function inPage(page: Page, framed = false) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("DOM.enable");
-  const all = async () => ((await cdp.send("Accessibility.getFullAXTree")).nodes as Node[]).filter(({ ignored }) => !ignored);
+  const frame = async () => {
+    const { frameTree } = await cdp.send("Page.getFrameTree");
+    return (framed ? frameTree.childFrames![0]! : frameTree).frame.id;
+  };
+  const all = async () => ((await cdp.send("Accessibility.getFullAXTree", { frameId: await frame() })).nodes as Node[]).filter(({ ignored }) => !ignored);
   const find = (role: string, name: RegExp) => within(async () => {
     const node = (await all()).find((each) => each.role?.value === role && name.test(String(each.name?.value ?? "")));
     if (!node?.backendDOMNodeId) return null;

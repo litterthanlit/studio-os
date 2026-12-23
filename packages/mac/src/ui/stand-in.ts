@@ -158,6 +158,11 @@ export function standIn(start: Shown = START, { walks = false } = {}) {
       else if (now.setup?.step === "ready") show({ setup: { step: "agent", found: ["claude", "codex", "cursor"], looking: false }, agent: START.agent });
     },
   };
+  /** The first run's own start: what is found arrives a moment later. */
+  const look = () => {
+    show({ setup: { step: "app", apps: [], looking: true, chosen: null } });
+    later(700, () => { if (now.setup?.step === "app" && now.setup.looking) show({ setup: apps }); });
+  };
   const note = <K extends keyof Asks>(name: K) => (...given: Parameters<Asks[K]>) => {
     asked.push([name, ...given]);
     if (walks) (walk[name] as ((...given: Parameters<Asks[K]>) => void) | undefined)?.(...given);
@@ -195,5 +200,5 @@ export function standIn(start: Shown = START, { walks = false } = {}) {
     reading[tab].forEach((listener) => listener(text));
   };
   const focus = (where: Focus) => focusing.forEach((listener) => listener(where));
-  return { bridge, asked, show, write, focus, launch };
+  return { bridge, asked, show, write, focus, launch, look };
 }

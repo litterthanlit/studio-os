@@ -81,7 +81,10 @@ These are Apple’s own steps: [Open a Mac app from an unknown developer](https:
 | `npm --prefix packages/mac run typecheck` | Checks the types. |
 | `npm --prefix packages/mac run app` | Builds, packages, signs and zips. |
 | `npm --prefix packages/mac run check` | Proves the finished app. |
+| `npm --prefix packages/mac run tryout` | Writes the try-out page to `packages/mac/tryout/dist/tryout.html`. |
 | `npm run proof:all -- proof:mac` | Runs the Mac proofs. |
+
+**The try-out page** is one file that works offline. It has the real interface and the real page layer. The shop, the agent and saving are simulated, and the page says so. Building it needs `npm ci` in both places, as above, and Playwright’s Chromium, which takes the pictures for the cards. Change the files in `tryout/` and build it again. Don’t edit the finished page.
 
 **Packaging** (`scripts/package.mjs`) takes `dist/` and `node-pty` for one architecture, and nothing else. Add `-- --arch x64` or `-- --arch arm64` to choose. The default is your Mac’s own, or `arm64` on other systems. The app and zips land in `release/`.
 

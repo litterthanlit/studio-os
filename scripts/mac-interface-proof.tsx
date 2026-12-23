@@ -12,6 +12,7 @@ import path from "node:path";
 import type { Page } from "playwright";
 import type { Shown } from "../packages/mac/src/shared";
 import type { standIn, STATES } from "../packages/mac/src/ui/stand-in";
+import { tryoutChecks } from "./mac-tryout";
 
 type StandIn = ReturnType<typeof standIn>;
 type Name = keyof typeof STATES;
@@ -530,6 +531,7 @@ async function main() {
     console.log("[proof] hostile names and output stay text");
 
     await apart;
+    await tryoutChecks(browser, SHOTS);
 
     assert.deepEqual(complaints, [], "no console errors or content security complaints");
 

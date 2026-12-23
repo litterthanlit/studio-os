@@ -189,6 +189,12 @@ async function inTheEditor() {
     assert.deepEqual(seen.analyzed, []);
     console.log("[ai-failure] unreadable ok");
 
+    for (const answered of [false, true]) {
+      const requests = await page.evaluate((url, answered) => aiProof.answersCloseTogether(url, answered), PNG, answered);
+      assert.deepEqual(requests, ["a", "b"], `An image that just ${answered ? "succeeded" : "failed"} is not sent again at once`);
+    }
+    console.log("[ai-failure] answers close together ok");
+
     await visit({ status: 429 }, eight);
     seen = await settle();
     [second, third] = await waits();

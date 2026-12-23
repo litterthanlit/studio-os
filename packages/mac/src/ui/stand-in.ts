@@ -59,7 +59,7 @@ export const STATES = {
   "canvas": { place: "canvas", app: open },
   "setup-hello": { setup: { step: "hello" } },
   "setup-app": appStep(),
-  "setup-app-address": appStep({ chosen: APPS[2]!.folder }),
+  "setup-app-nothing-to-start": appStep({ chosen: APPS[2]!.folder }),
   "setup-app-many": appStep({ apps: [...APPS, ...MORE] }),
   "setup-app-looking": appStep({ apps: [], looking: true, chosen: null }),
   "setup-app-none": appStep({ apps: [], chosen: null }),

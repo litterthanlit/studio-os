@@ -105,7 +105,7 @@ async function main() {
       "needs-you": "Answer below.", "stopped": "Claude Code stopped.", "stopped-done": "Codex stopped.",
       "app-output": "Starting shop", "notice": /needs to run from a folder with Git/, "canvas": "localhost:3000",
       "setup-hello": "Let’s get you working.", "setup-app": "Which app are you working on?",
-      "setup-app-address": /found nothing to start here\. You can start it yourself and paste its address next\./,
+      "setup-app-nothing-to-start": /found nothing to start here\. You can start it yourself and paste its address next\./,
       "setup-app-many": "booking", "setup-app-looking": "Looking for your apps…", "setup-app-none": "Studio starts it for you, right here.",
       "setup-app-wrong": /has no app Studio can open/, "setup-agent": /You can watch everything it does\./, "setup-agent-one": "Claude Code",
       "setup-agent-looking": "Looking for your agents…", "setup-agent-none": /Install one, then look again/,
@@ -664,10 +664,10 @@ async function firstRun({ open, scene, asked, forget, does, button, colors }: To
   console.log("[proof] first run: every control asks for the right thing, once, with no bar around it");
 
   // The command is there, whole and as chosen, whenever Continue can run it.
-  for (const name of ["setup-app", "setup-app-many", "setup-app-wrong", "setup-app-address"] as const) {
+  for (const name of ["setup-app", "setup-app-many", "setup-app-wrong", "setup-app-nothing-to-start"] as const) {
     await step(page, name);
     const said = await live(page).locator("form").innerText();
-    if (name === "setup-app-address") assert.equal(await live(page).locator("code").count(), 0);
+    if (name === "setup-app-nothing-to-start") assert.equal(await live(page).locator("code").count(), 0);
     else assert.match(said, /Continue runs npm run dev in this folder\. Only open folders you trust\./);
     assert.ok(await button(page, "Continue").isVisible());
   }
@@ -835,7 +835,7 @@ async function firstRun({ open, scene, asked, forget, does, button, colors }: To
   const longOnes: [Name, Partial<Shown>?][] = [
     ["setup-hello"],
     ["setup-app", { setup: { step: "app", looking: false, chosen: deep, apps: [{ folder: deep, name: long, command }], wrong: long.repeat(3) } }],
-    ["setup-app-many"], ["setup-app-address"], ["setup-app-none"], ["setup-agent"], ["setup-agent-none"],
+    ["setup-app-many"], ["setup-app-nothing-to-start"], ["setup-app-none"], ["setup-agent"], ["setup-agent-none"],
     ["setup-ready-installing", { app: { step: "starting", ...app, command, installing: true } }],
     ["setup-ready-waiting", { app: { step: "open", ...app, url: "http://localhost:3000/" } }],
     ["setup-ready-needs-you"],

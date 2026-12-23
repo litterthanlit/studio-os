@@ -62,15 +62,15 @@
   .scene-top { flex: 0 1 max(8px, calc((100cqh - 360px) * 0.44)); }
   /* The parts of a form come in one by one like everything else, so the form itself stays still. */
   .scene-enters > .column > :not(form), .scene-enters > .column > form > * { animation: scene-in 340ms cubic-bezier(.2, .8, .2, 1) backwards; }
-  .scene-enters > .column > :nth-child(1) { animation-delay: 60ms; }
-  .scene-enters > .column > :nth-child(2) { animation-delay: 90ms; }
-  .scene-enters > .column > :nth-child(3) { animation-delay: 125ms; }
-  .scene-enters > .column > :nth-child(4) { animation-delay: 160ms; }
-  .scene-enters > .column > :nth-child(n + 5) { animation-delay: 195ms; }
-  .scene-enters > .column > form > :nth-child(1) { animation-delay: 125ms; }
-  .scene-enters > .column > form > :nth-child(2) { animation-delay: 160ms; }
-  .scene-enters > .column > form > :nth-child(n + 3) { animation-delay: 195ms; }
-  .scene-leaves { animation: scene-out 160ms ease-in forwards; pointer-events: none; }
+  .scene-enters > .column > :nth-child(1) { animation-delay: 100ms; }
+  .scene-enters > .column > :nth-child(2) { animation-delay: 125ms; }
+  .scene-enters > .column > :nth-child(3) { animation-delay: 155ms; }
+  .scene-enters > .column > :nth-child(4) { animation-delay: 185ms; }
+  .scene-enters > .column > :nth-child(n + 5) { animation-delay: 215ms; }
+  .scene-enters > .column > form > :nth-child(1) { animation-delay: 155ms; }
+  .scene-enters > .column > form > :nth-child(2) { animation-delay: 185ms; }
+  .scene-enters > .column > form > :nth-child(n + 3) { animation-delay: 215ms; }
+  .scene-leaves { animation: scene-out 160ms ease-out forwards; pointer-events: none; }
   .scene-greets > .column > :nth-child(1) { animation: hello 900ms cubic-bezier(.2, .7, .2, 1) backwards; }
   .scene-greets > .column > :nth-child(2) { animation: scene-in 500ms cubic-bezier(.2, .8, .2, 1) 550ms backwards; }
   .scene-greets > .column > :nth-child(3) { animation: scene-in 500ms cubic-bezier(.2, .8, .2, 1) 700ms backwards; }

@@ -28,6 +28,8 @@ You can also drag `Studio OS.app` from `packages/mac/release` to Applications. A
 
 Read [how ideas work](../connect/README.md#try-ideas-in-the-running-app) for what happens to your code.
 
+When you close your app, your files go back first. Then Studio ends everything it started, except a program that your script moved into the background on purpose, such as a database. If Studio is ever killed, your files go back the next time you open the folder.
+
 ## Your agent
 
 Studio starts the agent you have installed, in a terminal inside the window, with one opening message. It asks the agent to make your ideas with Studio’s command. The terminal stays closed until the agent needs you. You sign in to your agent yourself. Studio never reads that sign-in, and never types an answer for you.

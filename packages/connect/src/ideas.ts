@@ -88,9 +88,23 @@ class Tab {
     return answer?.result.value as Awaited<ReturnType<Layer[K]>> | undefined;
   }
 
+  /** The node that is held down now. */
+  private held?: number;
+  private holding: Promise<void> = Promise.resolve();
+
   /** Holds the thing down without clicking it, so nothing in the app runs. */
-  async hold(state: "pressed" | "hover" | null) {
-    if (!this.world) return;
+  hold(state: "pressed" | "hover" | null) {
+    // One after another, so a release never overtakes the press before it.
+    return (this.holding = this.holding.then(() => this.force(state)));
+  }
+
+  private async force(state: "pressed" | "hover" | null) {
+    if (this.held) {
+      // Let go of by the same number. Asking for the document again gives every node a new one.
+      await this.cdp.send("CSS.forcePseudoState", { nodeId: this.held, forcedPseudoClasses: [] }).catch(() => undefined);
+      this.held = undefined;
+    }
+    if (!state || !this.world) return;
     try {
       await this.cdp.send("DOM.enable");
       await this.cdp.send("CSS.enable");
@@ -98,7 +112,8 @@ class Tab {
       const { result } = await this.cdp.send("Runtime.evaluate", { expression: "studio.element()", contextId: this.world });
       if (!result.objectId) return;
       const { nodeId } = await this.cdp.send("DOM.requestNode", { objectId: result.objectId });
-      await this.cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: state === "pressed" ? ["hover", "active"] : state ? ["hover"] : [] });
+      await this.cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: state === "pressed" ? ["hover", "active"] : ["hover"] });
+      this.held = nodeId;
     } catch { /* The page moved on. */ }
   }
 

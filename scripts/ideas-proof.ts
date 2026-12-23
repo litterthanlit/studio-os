@@ -748,6 +748,89 @@ async function inAnAppAgainstIt() {
   }
 }
 
+/** Its own styles answer to hover and press, so a part that stays held would show. */
+const HELD: Record<string, string> = {
+  ...APP,
+  "src/app.css": `${APP["src/app.css"]}.button:hover { opacity: 0.5 }\n.button:active { translate: 0 1px }\n`,
+};
+
+/** Studio holds the part down to show an idea. Every time, it has to let go again. */
+async function lettingGo() {
+  const { app, server, page, agent, middle, me, close } = await openApp(HELD, `held${process.pid}`);
+  try {
+    const thrown: string[] = [];
+    page.on("pageerror", (error) => thrown.push(error.message));
+    await agent(1);
+    const styles = () => page.evaluate(() => [...document.querySelectorAll("main > .button")].map((each) => `${getComputedStyle(each).translate} ${getComputedStyle(each).opacity}`).join());
+    const before = "none 1,none 1";
+    assert.equal(await styles(), before);
+    const atRest = (what: string) => within(async () => await styles() === before, `${what}: the part is let go. It is ${before} without Studio`);
+    const holds = (style: string, what: string) => within(async () => (await styles()).includes(style), `${what}: the part is held`);
+
+    /** Points at a button and gets a pressed idea and a hover idea for it. */
+    const ask = async (label: string) => {
+      await me.click("button", /^Change something$/);
+      await me.hears(/Click anything/);
+      await page.mouse.click(...await middle(page.getByRole("button", { name: label })));
+      await me.find("dialog", /^Change Button$/);
+      await page.keyboard.type("Make it move");
+      await page.keyboard.press("Enter");
+      let brief = await agent();
+      if (/kept none/.test(brief)) brief = await agent();
+      const folder = /Look at it first: (\S+)\/now\.png/.exec(brief)![1]!;
+      for (const [id, state, rule] of [["a", "pressed", ".button:active { translate: 0 6px }"], ["b", "hover", ".button:hover { translate: 0 -5px }"]] as const) {
+        app.write(`${folder}/${id}/src/app.css`, `${HELD["src/app.css"]}${rule}\n`);
+        app.write(`${folder}/${id}/idea.json`, JSON.stringify({ title: `Idea ${id}`, state }));
+      }
+      await me.find("radio", /^B · Idea b$/);
+      await within(async () => existsSync(path.join(app.at, folder, "b.png")) && app.git("status", "--short") === "", "both ideas were tried");
+      await page.mouse.move(5, 5);
+      await atRest("after the pictures");
+    };
+    const pick = async (name: RegExp) => {
+      await me.click("radio", name);
+      await page.mouse.move(5, 5);
+    };
+    const shows = async (name: RegExp, style: string, what: string) => {
+      await pick(name);
+      await holds(style, what);
+      await atRest(what);
+    };
+
+    await ask("Order now");
+    await shows(/^A · Idea a$/, "0px 6px", "a pressed idea");
+    await shows(/^B · Idea b$/, "0px -5px", "a hover idea after it");
+    await pick(/^Now$/);
+    await atRest("back to Now");
+    await pick(/^A · Idea a$/);
+    await holds("0px 6px", "pressed again");
+    await shows(/^B · Idea b$/, "0px -5px", "picked while the other was still held");
+
+    await page.reload();
+    await holds("0px -5px", "after a reload");
+    await atRest("after a reload");
+
+    // The page goes elsewhere while the part is held.
+    await pick(/^A · Idea a$/);
+    await holds("0px 6px", "held before leaving");
+    await page.goto("about:blank");
+    await page.waitForTimeout(700);
+    await page.goto(server.url);
+    await holds("0px 6px", "back on the app");
+    await atRest("back on the app");
+
+    // Something else.
+    await me.click("button", /^Put everything back$/);
+    await me.hears(/^Everything is back as it was/);
+    await atRest("put back");
+    await ask("Save it");
+    await shows(/^A · Idea a$/, "0px 6px", "another part");
+    assert.deepEqual(thrown, []);
+  } finally {
+    await close();
+  }
+}
+
 async function main() {
   files();
   trapped();
@@ -759,6 +842,7 @@ async function main() {
     return;
   }
   await Promise.all([inTheApp(), inAnAppAgainstIt()]);
+  await lettingGo();
   console.log("Ideas proof passed. Pointed at, tried, shaped and kept in a running app, and nothing of the builder’s was lost.");
 }
 

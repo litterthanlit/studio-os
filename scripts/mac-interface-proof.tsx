@@ -16,7 +16,7 @@ import type { standIn, STATES } from "../packages/mac/src/ui/stand-in";
 type StandIn = ReturnType<typeof standIn>;
 type Name = keyof typeof STATES;
 declare global {
-  interface Window { standIn: StandIn; scene: (name: string, more?: Partial<Shown>) => void }
+  interface Window { standIn: StandIn; walks?: boolean; scene: (name: string, more?: Partial<Shown>) => void }
 }
 
 const root = path.resolve(__dirname, "..");
@@ -47,7 +47,7 @@ async function main() {
   const { outputFiles } = await build({
     stdin: {
       contents: `import { standIn, START, STATES } from "./stand-in";
-        const stand = standIn();
+        const stand = standIn(START, { walks: Boolean(window.walks) });
         window.studio = stand.bridge;
         window.standIn = stand;
         window.scene = (name, more) => stand.show({ ...START, ...STATES[name], ...more });`,
@@ -58,13 +58,13 @@ async function main() {
 
   const browser = await chromium.launch(existsSync("/opt/pw-browsers/chromium") ? { executablePath: "/opt/pw-browsers/chromium" } : {});
   const complaints: string[] = [];
-  const open = async (width = 1200, height = 800, colorScheme: "light" | "dark" = "light") => {
+  const open = async (width = 1200, height = 800, colorScheme: "light" | "dark" = "light", walks = false) => {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme, deviceScaleFactor: 1 });
     const page = await context.newPage();
     page.on("console", (message) => { if (["error", "warning"].includes(message.type())) complaints.push(message.text()); });
     page.on("pageerror", (error) => complaints.push(error.message));
     // tsx names every function, including the ones sent into the page.
-    await page.addInitScript("globalThis.__name = (value) => value;");
+    await page.addInitScript(`globalThis.__name = (value) => value; window.walks = ${walks};`);
     await page.addInitScript(outputFiles[0].text);
     await page.route(`${ORIGIN}**`, async (route) => {
       const file = new URL(route.request().url()).pathname.slice(1);
@@ -96,7 +96,7 @@ async function main() {
     const page = await open();
 
     // Every state renders.
-    const says: Record<Name, string | RegExp> = {
+    const says: Record<Exclude<Name, "setup-done">, string | RegExp> = {
       "none": "Open your app", "none-first-time": "Open your app", "ask": "Run shop?", "starting": "Starting shop",
       "address": "Where does shop run?", "address-wrong": /Nothing answers there/,
       "address-nothing": /found nothing to start here/, "installing": "Installing what shop needs", "choose-one": "Who makes your ideas?", "problem": "shop stopped before it was ready",
@@ -104,6 +104,15 @@ async function main() {
       "choose-none": /Install one, then look again/, "ready": "Claude Code", "working": "Working",
       "needs-you": "Answer below.", "stopped": "Claude Code stopped.", "stopped-done": "Codex stopped.",
       "app-output": "Starting shop", "notice": /needs to run from a folder with Git/, "canvas": "localhost:3000",
+      "setup-hello": "Let’s get you working.", "setup-app": "Which app are you working on?",
+      "setup-app-nothing-to-start": /found nothing to start here\. You can start it yourself and paste its address next\./,
+      "setup-app-many": "booking", "setup-app-looking": "Looking for your apps…", "setup-app-none": "Studio starts it for you, right here.",
+      "setup-app-wrong": /has no app Studio can open/, "setup-agent": /You can watch everything it does\./, "setup-agent-one": "Claude Code",
+      "setup-agent-looking": "Looking for your agents…", "setup-agent-none": /Install one, then look again/,
+      "setup-ready": "Getting shop ready", "setup-ready-installing": "Installing what it needs. This can take a few minutes.",
+      "setup-ready-waiting": "Open shop", "setup-ready-no-agent": "Getting shop ready", "setup-ready-needs-you": "Needs your answer below",
+      "setup-ready-needs-you-closed": "Needs your answer below", "setup-ready-stopped": "Start again",
+      "setup-ready-address": "Where does shop run?", "setup-ready-problem": "shop stopped before it was ready",
     };
     for (const [name, text] of Object.entries(says)) {
       await scene(page, name as Name);
@@ -249,7 +258,11 @@ async function main() {
     console.log("[proof] terminals type, size, keep and clear");
 
     // The terminal shortcut, as the main process passes it on.
-    const shortcut = (where: "drawer" | "toggle") => page.evaluate((where) => window.standIn.focus(where), where);
+    // What it asks is drawn a moment later, and what that draws may ask again.
+    const shortcut = (where: "drawer" | "toggle") => page.evaluate((where) => {
+      window.standIn.focus(where);
+      return new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    }, where);
     const typing = () => page.evaluate(() => document.activeElement?.closest("#view-agent") !== null && document.activeElement?.tagName === "TEXTAREA");
     await button(page, "Canvas").focus();
     await does(page, () => shortcut("toggle"), []);
@@ -510,6 +523,8 @@ async function main() {
     assert.equal(said.url(), `${ORIGIN}index.html`);
     console.log("[proof] hostile names and output stay text");
 
+    await firstRun({ open, scene, asked, forget, does, button, colors });
+
     assert.deepEqual(complaints, [], "no console errors or content security complaints");
 
     if (SHOTS) {
@@ -539,6 +554,397 @@ async function main() {
     await browser.close();
     await rm(out, { recursive: true, force: true });
   }
+}
+
+type Theme = "light" | "dark";
+type Tools = {
+  open: (width?: number, height?: number, colorScheme?: Theme, walks?: boolean) => Promise<Page>;
+  scene: (page: Page, name: Name, more?: Partial<Shown>) => Promise<void>;
+  asked: (page: Page) => Promise<unknown[][]>;
+  forget: (page: Page) => Promise<void>;
+  does: (page: Page, act: () => Promise<unknown>, expected: unknown[][]) => Promise<void>;
+  button: (page: Page, name: string | RegExp) => ReturnType<Page["getByRole"]>;
+  colors: (theme: Theme) => Record<string, string>;
+};
+
+const SHOP = "/Users/sam/Projects/shop";
+const DASHBOARD = "/Users/sam/Work/clients/acme/apps/dashboard";
+
+/** The first time: from the greeting to the person's own window. */
+async function firstRun({ open, scene, asked, forget, does, button, colors }: Tools) {
+  const page = await open();
+  const live = (on: Page) => on.locator("[data-scene]:not([inert])");
+  /** Until everything has arrived. The light and the dots never stop. */
+  const arrived = (on: Page) => on.evaluate(async () => {
+    await Promise.all(document.getAnimations().filter((each) => each.effect!.getTiming().iterations !== Infinity).map((each) => each.finished.catch(() => {})));
+  });
+  /** Shows a step, and waits for the one before it to have left and this one to have arrived. */
+  const step = async (on: Page, name: Name, more?: Partial<Shown>) => {
+    await scene(on, name, more);
+    await on.locator("[data-scene][inert]").waitFor({ state: "detached" });
+    await arrived(on);
+  };
+  const focused = (on: Page) => on.evaluate(() => {
+    const element = document.activeElement as HTMLInputElement;
+    return element.type === "radio" ? element.value : element.getAttribute("aria-label") || element.innerText;
+  });
+  const bars = (on: Page) => on.locator("header").count();
+  const row = (on: Page, name: string) => live(on).locator("label", { hasText: name });
+
+  // Nothing of the window is there during the setup, and what is there is where the Mac's window can be dragged.
+  for (const name of ["setup-hello", "setup-app", "setup-agent", "setup-ready"] as const) {
+    await step(page, name, { notice: "Something to say." });
+    assert.equal(await bars(page), 0, `${name}: there is no bar`);
+    assert.equal(await page.getByRole("group", { name: "View" }).count(), 0);
+    assert.equal(await page.getByText("Something to say.").count(), 0, `${name}: there is no notice`);
+    assert.equal(await page.locator(".drag").evaluate((element) => element.getBoundingClientRect().height), 40);
+    assert.equal(await live(page).getByRole("button", { name: "Back" }).count(), name === "setup-hello" ? 0 : 1);
+  }
+
+  // Each control asks for the right thing, once.
+  await step(page, "setup-hello");
+  await does(page, () => button(page, "Continue").click(), [["begin"]]);
+  await step(page, "setup-app");
+  await does(page, () => row(page, "dashboard").click(), [["chooseApp", DASHBOARD]]);
+  await does(page, () => button(page, "Continue").click(), [["startApp"]]);
+  await does(page, () => button(page, "Choose another folder").click(), [["chooseFolder"]]);
+  await does(page, () => button(page, "Back").click(), [["back"]]);
+  await step(page, "setup-app-looking");
+  assert.equal(await button(page, "Continue").count(), 0, "nothing to continue with yet");
+  await does(page, () => button(page, "Choose a folder").click(), [["chooseFolder"]]);
+  await step(page, "setup-app-none");
+  assert.equal(await live(page).getByRole("radio").count(), 0);
+  assert.equal(await live(page).locator("h1").innerText(), "Choose your app’s folder");
+  await does(page, () => button(page, "Choose folder").click(), [["chooseFolder"]]);
+  await step(page, "setup-app-wrong");
+  assert.match(await live(page).getByRole("alert").innerText(), /has no app/);
+  await step(page, "setup-agent");
+  assert.deepEqual(await live(page).getByRole("radio").evaluateAll((each) => (each as HTMLInputElement[]).map((one) => [one.value, one.checked])), [["claude", true], ["codex", false], ["cursor", false]]);
+  await does(page, () => row(page, "Cursor").click(), []);
+  await does(page, () => button(page, "Continue").click(), [["useAgent", "cursor"]]);
+  await does(page, () => button(page, "Set up later").click(), [["skipAgent"]]);
+  // The pick outlives a look at the step after it.
+  await step(page, "setup-ready");
+  await step(page, "setup-agent");
+  assert.ok(await live(page).getByRole("radio", { name: "Cursor" }).isChecked());
+  await step(page, "setup-agent-looking");
+  await does(page, () => button(page, "Set up later").click(), [["skipAgent"]]);
+  await step(page, "setup-agent-none");
+  for (const [name, agent] of [["Get Claude Code", "claude"], ["Get Codex", "codex"], ["Get Cursor", "cursor"]]) {
+    await does(page, () => button(page, name!).click(), [["getAgent", agent]]);
+  }
+  await does(page, () => button(page, "Look again").click(), [["lookForAgents"]]);
+  await does(page, () => button(page, "Set up later").click(), [["skipAgent"]]);
+  await step(page, "setup-ready");
+  assert.equal(await button(page, "Open shop").count(), 0, "the app isn't there yet");
+  assert.equal(await live(page).locator("li").count(), 2);
+  const title = await live(page).locator("h1").boundingBox();
+  const rows = await live(page).locator("ul").boundingBox();
+  await step(page, "setup-ready-waiting");
+  assert.deepEqual([await live(page).locator("h1").boundingBox(), await live(page).locator("ul").boundingBox()], [title, rows], "nothing moves when the button comes");
+  await does(page, () => button(page, "Open shop").click(), [["enter"]]);
+  await step(page, "setup-ready-no-agent");
+  assert.equal(await live(page).locator("li").count(), 1, "no agent was chosen");
+  await step(page, "setup-ready-needs-you-closed");
+  await does(page, () => button(page, "Show").click(), [["panel", { open: true, tab: "agent" }]]);
+  await page.locator("#view-agent .xterm").waitFor();
+  assert.equal(await button(page, "Show").count(), 0, "the drawer is open now");
+  await step(page, "setup-ready-stopped");
+  await does(page, () => button(page, "Start again").click(), [["startAgent"]]);
+  await step(page, "setup-ready-problem");
+  await does(page, () => button(page, "Try again").click(), [["tryAgain"]]);
+  await does(page, () => button(page, "Choose another folder").click(), [["chooseFolder"]]);
+  await does(page, () => button(page, "See what it printed").click(), [["panel", { open: true, tab: "app" }]]);
+  await step(page, "setup-ready-address");
+  await live(page).getByLabel("Address in your browser").fill("localhost:5173");
+  await does(page, () => page.keyboard.press("Enter"), [["useAddress", "localhost:5173"]]);
+  // With the drawer closed, an agent that asks still shows next to the app's own question.
+  await step(page, "setup-ready-address", { agent: { step: "needs-you", agent: "claude" } });
+  await shownIn(page, "Needs your answer below");
+  console.log("[proof] first run: every control asks for the right thing, once, with no bar around it");
+
+  // The command is there, whole and as chosen, whenever Continue can run it.
+  for (const name of ["setup-app", "setup-app-many", "setup-app-wrong", "setup-app-nothing-to-start"] as const) {
+    await step(page, name);
+    const said = await live(page).locator("form").innerText();
+    if (name === "setup-app-nothing-to-start") assert.equal(await live(page).locator("code").count(), 0);
+    else assert.match(said, /Continue runs npm run dev in this folder\. Only open folders you trust\./);
+    assert.ok(await button(page, "Continue").isVisible());
+  }
+
+  // The keyboard alone, from the greeting to the person's window.
+  const keys = await open(1200, 800, "light", true);
+  await step(keys, "setup-hello");
+  assert.equal(await focused(keys), "Continue");
+  const described = await button(keys, "Continue").evaluate((element) => element.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent).join(" "));
+  assert.equal(described, "Hello. Let’s get you working.");
+  const ringed = () => keys.evaluate(() => (document.activeElement as HTMLElement).matches(":focus-visible"));
+  assert.equal(await ringed(), false, "the greeting is calm");
+  await forget(keys);
+  await keys.keyboard.press("Enter");
+  await keys.locator("[data-scene=hello]").waitFor({ state: "detached" });
+  assert.equal(await focused(keys), SHOP);
+  assert.equal(await ringed(), true, "someone using keys sees where they are");
+  await keys.keyboard.press("ArrowDown");
+  assert.equal(await focused(keys), DASHBOARD);
+  assert.ok(await live(keys).getByRole("radio", { name: /dashboard/ }).isChecked());
+  assert.equal(await live(keys).locator("code").innerText(), "pnpm run dev");
+  await keys.keyboard.press("Enter");
+  await keys.locator("[data-scene=app]").waitFor({ state: "detached" });
+  assert.equal(await focused(keys), "claude");
+  await keys.keyboard.press("ArrowDown");
+  assert.equal(await focused(keys), "codex");
+  // Back is above the list and the list is one stop, so Tab follows the eye.
+  await keys.keyboard.press("Shift+Tab");
+  assert.equal(await focused(keys), "Back");
+  await keys.keyboard.press("Enter");
+  await keys.locator("[data-scene=agent]").waitFor({ state: "detached" });
+  assert.equal(await focused(keys), DASHBOARD, "back on the chosen app");
+  const order: string[] = [];
+  for (let index = 0; index < 2; index++) {
+    await keys.keyboard.press("Tab");
+    order.push(await focused(keys));
+  }
+  assert.deepEqual(order, ["Continue", "Choose another folder"]);
+  await keys.keyboard.press("Shift+Tab");
+  await keys.keyboard.press("Enter");
+  await keys.locator("[data-scene=app]").waitFor({ state: "detached" });
+  await keys.keyboard.press("Enter");
+  await keys.locator("[data-scene=agent]").waitFor({ state: "detached" });
+  assert.equal(await focused(keys), "Getting dashboard ready", "no button to press by accident");
+  await keys.locator("header").waitFor({ timeout: 10_000 });
+  assert.deepEqual((await asked(keys)).filter(([name]) => name !== "toPage"), [
+    ["begin"], ["chooseApp", DASHBOARD], ["startApp"], ["back"], ["startApp"], ["useAgent", "codex"],
+  ]);
+  assert.equal(await keys.locator("header").evaluate((element) => getComputedStyle(element.parentElement!).animationName), "fade", "the window arrives softly");
+  assert.ok((await asked(keys)).some(([name]) => name === "toPage"), "the keyboard goes to the app");
+  const ordinary = await open();
+  assert.equal(await ordinary.locator("header").evaluate((element) => getComputedStyle(element.parentElement!).animationName), "none", "an ordinary start doesn't fade");
+  await ordinary.context().close();
+
+  // A held key answers one step, never the next, which would run a command nobody has read.
+  await step(keys, "setup-hello");
+  await forget(keys);
+  await keys.keyboard.down("Enter");
+  await keys.locator("[data-scene=hello]").waitFor({ state: "detached" });
+  await keys.keyboard.down("Enter");
+  await keys.keyboard.down("Enter");
+  await keys.keyboard.up("Enter");
+  assert.deepEqual(await asked(keys), [["begin"]]);
+  await keys.context().close();
+
+  // A click through shows no rings that nobody asked for.
+  const mouse = await open(1200, 800, "light", true);
+  await step(mouse, "setup-hello");
+  await button(mouse, "Continue").click();
+  await mouse.locator("[data-scene=hello]").waitFor({ state: "detached" });
+  assert.equal(await focused(mouse), SHOP);
+  assert.equal(await mouse.evaluate(() => document.activeElement!.matches(":focus-visible")), false);
+  await mouse.context().close();
+  console.log("[proof] first run: Enter and the arrows walk it, a held key stops at one step, and focus lands on the likely answer");
+
+  // Rows that arrive late move nothing above them and take no choice away.
+  await step(page, "setup-hello");
+  await step(page, "setup-app-looking");
+  assert.equal(await focused(page), "Choose a folder");
+  const apps: Extract<Shown["setup"], { step: "app" }> = {
+    step: "app", looking: true, chosen: SHOP, apps: [{ folder: SHOP, name: "shop", command: "npm run dev" }],
+  };
+  await step(page, "setup-app-looking", { setup: apps });
+  assert.equal(await focused(page), SHOP, "the likely answer, once there is one");
+  const before = [await live(page).locator("h1").boundingBox(), await row(page, "shop").boundingBox()];
+  const more = { ...apps, looking: false, apps: [...apps.apps, { folder: DASHBOARD, name: "dashboard", command: "pnpm run dev" }] };
+  await step(page, "setup-app", { setup: more });
+  assert.deepEqual([await live(page).locator("h1").boundingBox(), await row(page, "shop").boundingBox()], before);
+  assert.equal(await focused(page), SHOP);
+  assert.ok(await live(page).getByRole("radio", { name: /shop/ }).isChecked());
+  assert.equal(await row(page, "dashboard").evaluate((element) => getComputedStyle(element).animationName), "fade");
+  await step(page, "setup-app-looking");
+  await button(page, "Back").focus();
+  await step(page, "setup-app", { setup: more });
+  assert.equal(await focused(page), "Back", "rows don't pull the keyboard from where the person put it");
+
+  // The one who is typing to the agent keeps the keyboard when the button comes.
+  await step(page, "setup-ready-needs-you", { app: { step: "starting", name: "shop", folder: SHOP, command: "npm run dev" } });
+  await page.locator("#view-agent textarea").focus();
+  await step(page, "setup-ready-needs-you");
+  assert.match(await focused(page), /terminal/);
+  await does(page, () => button(page, "Close panel").click(), [["panel", { open: false }]]);
+  assert.equal(await page.evaluate(() => document.activeElement?.closest("[data-scene]") !== null), true, "closing the drawer leaves the keyboard in the setup");
+
+  // More than five apps scroll in the list, which fades only where there is more.
+  await step(page, "setup-app-many");
+  const list = live(page).locator("fieldset > div");
+  const edges = () => list.evaluate((element) => [element.style.getPropertyValue("--above"), element.style.getPropertyValue("--below")]);
+  assert.deepEqual(await edges(), ["0px", "28px"]);
+  assert.ok(await list.evaluate((element) => element.scrollHeight > element.clientHeight));
+  await list.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await page.waitForTimeout(50);
+  assert.deepEqual(await edges(), ["28px", "0px"]);
+
+  // The step that is leaving is out of reach at once, and the new one is live.
+  await step(page, "setup-app");
+  const leaving = await page.evaluate(async () => {
+    window.scene("setup-agent");
+    await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    const old = document.querySelector<HTMLElement>("[data-scene=app]")!;
+    const fresh = document.activeElement;
+    old.querySelector<HTMLElement>("button")!.focus();
+    return { inert: old.inert, hidden: old.getAttribute("aria-hidden"), tookFocus: document.activeElement !== fresh, now: fresh?.closest("[data-scene]")?.getAttribute("data-scene") };
+  });
+  assert.deepEqual(leaving, { inert: true, hidden: "true", tookFocus: false, now: "agent" });
+
+  // Done: it all leaves, then the window is there.
+  await step(page, "setup-ready-waiting");
+  await scene(page, "setup-done");
+  assert.equal(await page.locator("main").evaluate((element) => [element.inert, getComputedStyle(element).animationName, getComputedStyle(element).animationDuration].join()), "true,fade-out,0.4s");
+  assert.equal(await page.locator(".glow").evaluate((element) => (element as HTMLElement).style.opacity), "0");
+  assert.equal(await bars(page), 0);
+  await scene(page, "open");
+  assert.equal(await bars(page), 1);
+  assert.equal(await page.locator("[data-scene]").count(), 0);
+
+  // What is said aloud: each title once, and what stops the wait at the end.
+  const said = await open();
+  await scene(said, "setup-hello");
+  await said.evaluate(() => {
+    const region = document.querySelector("[aria-live=polite]")!;
+    const heard: string[] = [];
+    Object.assign(window, { heard });
+    new MutationObserver(() => heard.push(region.textContent!)).observe(region, { childList: true, characterData: true, subtree: true });
+  });
+  for (const name of ["setup-app", "setup-app-many", "setup-agent", "setup-ready", "setup-ready", "setup-ready-installing", "setup-ready-needs-you", "setup-ready-address"] as const) await scene(said, name);
+  assert.deepEqual(await said.evaluate(() => (window as unknown as { heard: string[] }).heard.filter(Boolean)), [
+    "Which app are you working on?", "Who makes your ideas?", "Getting shop ready",
+    "Installing what it needs. This can take a few minutes.", "Claude Code needs you.", "Where does shop run?",
+  ]);
+  await said.context().close();
+  console.log("[proof] first run: late rows, the leaving step, the end and what is said aloud");
+
+  // Hostile names stay text, and long ones are never cut where they are agreed to.
+  const long = "an-extraordinarily-long-application-name-that-nobody-should-ever-pick-for-their-project";
+  const deep = `/Users/sam/${"a-very-long-folder-name/".repeat(8)}${long}`;
+  const command = `pnpm --filter ${long} run dev -- --hostname 127.0.0.1 ${"--flag=value ".repeat(20)}`.trim();
+  const hostile = `<img src=x onerror="window.broken=1">`;
+  await step(page, "setup-app", { setup: { step: "app", looking: false, chosen: deep, apps: [{ folder: deep, name: hostile, command: hostile }], wrong: hostile } });
+  assert.equal(await live(page).locator("code").innerText(), hostile);
+  assert.equal(await page.locator("img").count(), 0);
+  assert.equal(await page.evaluate(() => "broken" in window), false);
+
+  const app = { name: long, folder: deep };
+  const longOnes: [Name, Partial<Shown>?][] = [
+    ["setup-hello"],
+    ["setup-app", { setup: { step: "app", looking: false, chosen: deep, apps: [{ folder: deep, name: long, command }], wrong: long.repeat(3) } }],
+    ["setup-app-many"], ["setup-app-nothing-to-start"], ["setup-app-none"], ["setup-agent"], ["setup-agent-none"],
+    ["setup-ready-installing", { app: { step: "starting", ...app, command, installing: true } }],
+    ["setup-ready-waiting", { app: { step: "open", ...app, url: "http://localhost:3000/" } }],
+    ["setup-ready-needs-you"],
+    ["setup-ready-needs-you-closed", { app: { step: "open", ...app, url: "http://localhost:3000/" } }],
+    ["setup-ready-address", { app: { step: "address", ...app, ran: command, wrong: long.repeat(3) } }],
+    ["setup-ready-problem", { app: { step: "problem", ...app, ran: command, title: `${long} stopped`, detail: long.repeat(20) } }],
+  ];
+  const small = await open();
+  // The smallest window, and the same one at 200%, with the drawer open where the agent asks.
+  for (const [width, height] of [[800, 520], [400, 260]] as const) for (const [name, more] of longOnes) {
+    await small.setViewportSize({ width, height });
+    await step(small, name, { panel: { open: name === "setup-ready-needs-you", tab: "agent", height: 160 }, ...more });
+    const wrong = await small.evaluate(async () => {
+      const found: string[] = [];
+      const scene = document.querySelector<HTMLElement>("[data-scene]")!;
+      if (document.documentElement.scrollWidth > innerWidth || scene.scrollWidth > scene.clientWidth) found.push("wider than the window");
+      const panel = document.querySelector<HTMLElement>("#panel")!;
+      const main = document.querySelector("main")!.getBoundingClientRect();
+      if (!panel.hidden && main.bottom > panel.getBoundingClientRect().top + 0.5) found.push("the drawer lies over the setup");
+      for (const element of scene.querySelectorAll<HTMLElement>("h1, p, code, button, label, li, input:not([type=radio])")) {
+        element.scrollIntoView({ block: "center" });
+        const box = element.getBoundingClientRect();
+        const name = `${element.tagName} ${element.innerText.slice(0, 30)}`;
+        if (box.left < -0.5 || box.right > innerWidth + 0.5) found.push(`${name} sticks out`);
+        const at = document.elementFromPoint(box.left + box.width / 2, Math.min(box.bottom, main.bottom) - Math.min(box.height, main.height) / 2);
+        if (element.matches("button, label, input") && !element.contains(at)) found.push(`${name} can't be reached`);
+        if (element.tagName === "CODE" && getComputedStyle(element).textOverflow === "ellipsis") found.push("the command is cut");
+      }
+      return found;
+    });
+    assert.deepEqual(wrong, [], `${name} at ${width}×${height}`);
+    if (name === "setup-app" && more) assert.equal(await live(small).locator("code").innerText(), command);
+  }
+  await small.context().close();
+  console.log("[proof] first run: everything fits and can be reached at 800×520 and at 200%, and hostile names stay text");
+
+  // The light at its strongest, where its two centres meet, under the faintest text.
+  const luminance = (rgb: number[]) => {
+    const [r, g, b] = rgb.map((value) => value / 255).map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const ratio = (a: number[], b: number[]) => {
+    const [bright, dim] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (bright! + 0.05) / (dim! + 0.05);
+  };
+  const rgba = (color: string) => (color.startsWith("#")
+    ? [...[1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)), 1]
+    : [...color.match(/[\d.]+/g)!.map(Number), 1].slice(0, 4));
+  for (const theme of ["light", "dark"] as const) {
+    const lit = await open(1200, 800, theme);
+    await step(lit, "setup-hello");
+    const { near, far, opacity } = await lit.locator(".glow").evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { near: parseFloat(style.getPropertyValue("--near")) / 100, far: parseFloat(style.getPropertyValue("--far")) / 100, opacity: (element as HTMLElement).style.opacity };
+    });
+    assert.equal(opacity, "1", "it is strongest at hello");
+    const palette = colors(theme);
+    const [r, g, b, a] = rgba(palette.accent!);
+    let under = rgba(palette.page!).slice(0, 3);
+    for (const peak of [near, far]) under = under.map((value, index) => value * (1 - a! * peak) + [r!, g!, b!][index]! * a! * peak);
+    for (const name of ["second", "ink", "warning", "error"]) {
+      const value = ratio(rgba(palette[name]!).slice(0, 3), under);
+      assert.ok(value >= 4.5, `${theme}: ${name} on the light is ${value.toFixed(2)}:1`);
+    }
+    // It is drawn at all, and what is drawn is no stronger than that.
+    await lit.evaluate(() => { document.querySelector("main")!.style.visibility = "hidden"; });
+    const shot = (await lit.screenshot()).toString("base64");
+    const reader = await lit.context().newPage();
+    const drawn = await reader.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const pixels = context.getImageData(0, 0, image.width, image.height).data;
+      const seen = new Map<string, number[]>();
+      for (let at = 0; at < pixels.length; at += 4) seen.set(`${pixels[at]},${pixels[at + 1]},${pixels[at + 2]}`, [pixels[at]!, pixels[at + 1]!, pixels[at + 2]!]);
+      return [...seen.values()];
+    }, shot);
+    const lowest = Math.min(...drawn.map((pixel) => ratio(rgba(palette.second!).slice(0, 3), pixel)));
+    assert.ok(drawn.length > 3, `${theme}: there is a light`);
+    assert.ok(lowest >= 4.5, `${theme}: supporting text on the drawn light is ${lowest.toFixed(2)}:1`);
+    console.log(`[proof] first run, ${theme}: supporting text keeps ${lowest.toFixed(2)}:1 on the light as drawn, and ${ratio(rgba(palette.second!).slice(0, 3), under).toFixed(2)}:1 where its centres would meet`);
+    await lit.context().close();
+  }
+
+  // Reduced motion: everything is simply there, and the old step simply gone.
+  const still = await open();
+  await still.emulateMedia({ reducedMotion: "reduce" });
+  for (const name of ["setup-hello", "setup-app", "setup-agent-looking", "setup-ready"] as const) {
+    await scene(still, name);
+    assert.deepEqual(await still.evaluate(() => [
+      ...Array.from(document.querySelectorAll<HTMLElement>("[data-scene][inert]")).filter((element) => element.checkVisibility()).map(() => "the old step still shows"),
+      ...Array.from(document.querySelectorAll("*")).flatMap((element) => ["", "::before", "::after"].map((part) => getComputedStyle(element, part || null))
+        .filter((style) => style.animationName !== "none" || parseFloat(style.transitionDuration) > 0).map(() => element.outerHTML.slice(0, 80))),
+    ]), [], name);
+  }
+  await still.emulateMedia({ forcedColors: "active" });
+  await step(still, "setup-app");
+  const outlines = await live(still).locator("label").evaluateAll((each) => each.map((one) => getComputedStyle(one).outlineStyle));
+  assert.deepEqual(outlines, ["solid", "none", "none"], "the chosen row shows in forced colors");
+  await still.context().close();
+  console.log("[proof] first run: reduced motion and forced colors");
+  await page.context().close();
+}
+
+async function shownIn(page: Page, text: string) {
+  await page.getByText(text).first().waitFor({ state: "visible", timeout: 3000 });
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

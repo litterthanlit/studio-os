@@ -20,6 +20,7 @@
   --color-raised: var(--raised);
   --color-accent: var(--accent);
   --color-tint: var(--tint);
+  --color-success: var(--success);
   --color-warning: var(--warning);
   --color-error: var(--error);
   --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
@@ -46,14 +47,65 @@
 @utility pulse { animation: pulse 1.2s ease-in-out infinite alternate; }
 @utility travel { animation: travel 1.6s ease-in-out infinite; }
 
+/* The first run. */
+@keyframes scene-in { from { opacity: 0; transform: translateY(var(--rise)); } }
+@keyframes scene-out { to { opacity: 0; transform: translateY(calc(var(--rise) * -1)); } }
+@keyframes hello { from { opacity: 0; filter: blur(8px); transform: translateY(4px); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes drift { to { transform: translate3d(9%, 6%, 0) scale(1.08); } }
+
+@layer components {
+  .scene { container-type: size; --rise: 8px; }
+  .scene-back { --rise: -8px; }
+  /* Where titles sit. It doesn't depend on what is under them, so they stay put from step to step. */
+  .scene-top { flex: 0 1 max(8px, calc((100cqh - 360px) * 0.44)); }
+  /* The parts of a form come in one by one like everything else, so the form itself stays still. */
+  .scene-enters > .column > :not(form), .scene-enters > .column > form > * { animation: scene-in 340ms cubic-bezier(.2, .8, .2, 1) backwards; }
+  .scene-enters > .column > :nth-child(1) { animation-delay: 100ms; }
+  .scene-enters > .column > :nth-child(2) { animation-delay: 125ms; }
+  .scene-enters > .column > :nth-child(3) { animation-delay: 155ms; }
+  .scene-enters > .column > :nth-child(4) { animation-delay: 185ms; }
+  .scene-enters > .column > :nth-child(n + 5) { animation-delay: 215ms; }
+  .scene-enters > .column > form > :nth-child(1) { animation-delay: 155ms; }
+  .scene-enters > .column > form > :nth-child(2) { animation-delay: 185ms; }
+  .scene-enters > .column > form > :nth-child(n + 3) { animation-delay: 215ms; }
+  .scene-leaves { animation: scene-out 160ms ease-out forwards; pointer-events: none; }
+  .scene-greets > .column > :nth-child(1) { animation: hello 900ms cubic-bezier(.2, .7, .2, 1) backwards; }
+  .scene-greets > .column > :nth-child(2) { animation: scene-in 500ms cubic-bezier(.2, .8, .2, 1) 550ms backwards; }
+  .scene-greets > .column > :nth-child(3) { animation: scene-in 500ms cubic-bezier(.2, .8, .2, 1) 700ms backwards; }
+  .fades-in { animation: fade 260ms ease-out backwards; }
+  .came { animation: fade 280ms ease-out; }
+  .leaves-for-good { animation: fade-out 400ms ease-in-out forwards; }
+  .soft-edges { mask-image: linear-gradient(transparent, #000 var(--above), #000 calc(100% - var(--below)), transparent); }
+
+  /* One soft light behind the setup. Its two strongest points together stay faint enough for any text to lie over them. */
+  .glow { position: absolute; inset: 0; overflow: hidden; pointer-events: none; transition: opacity 900ms ease; --near: 2.8%; --far: 1.8%; }
+  .glow::before, .glow::after { content: ""; position: absolute; width: 96vmax; height: 96vmax; animation: drift 24s ease-in-out infinite alternate; will-change: transform; }
+  .glow::before { left: calc(50% - 64vmax); top: calc(34% - 48vmax); --peak: var(--near); }
+  .glow::after { left: calc(50% - 30vmax); top: calc(46% - 48vmax); --peak: var(--far); animation-duration: 31s; animation-direction: alternate-reverse; }
+  .glow::before, .glow::after {
+    background: radial-gradient(closest-side,
+      color-mix(in srgb, var(--accent) var(--peak), transparent),
+      color-mix(in srgb, var(--accent) calc(var(--peak) * 0.72), transparent) 30%,
+      color-mix(in srgb, var(--accent) calc(var(--peak) * 0.3), transparent) 62%,
+      transparent);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .glow { --near: 17%; --far: 10%; }
+}
+
 .term-view .xterm { height: 100%; }
 /* xterm paints its own scrollbar and viewport from the theme, except the viewport's default black. */
 .term-view .xterm .xterm-viewport { background: transparent; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .scene-leaves { display: none !important; }
 }
 @media (forced-colors: active) {
   button, input, pre { border: 1px solid; }
-  [aria-pressed="true"], [aria-selected="true"] { outline: 2px solid Highlight; }
+  [aria-pressed="true"], [aria-selected="true"], [data-chosen="true"] { outline: 2px solid Highlight; }
+  .glow { display: none; }
 }

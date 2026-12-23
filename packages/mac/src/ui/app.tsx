@@ -4,6 +4,7 @@ import { NOTICE, type AgentStep, type AppStep, type Asks, type Bridge, type Focu
 import { Bar } from "./bar";
 import { IconButton } from "./bits";
 import { Panel } from "./panel";
+import { FirstRun, setupSays } from "./setup";
 import { Step } from "./steps";
 import { AGENT_NAMES } from "./words";
 
@@ -29,21 +30,22 @@ const agentSays = (agent: AgentStep) => {
 };
 
 /** What to say aloud: only what has changed since, so nothing on the first render. */
-function useSaid({ app, agent }: Shown) {
-  const now = [appSays(app), agentSays(agent)];
-  const [appNow, agentNow] = now;
-  const before = useRef(now);
+function useSaid({ setup, app, agent }: Shown) {
+  const now = setup ? setupSays(setup, app, agentSays(agent)) : [appSays(app), agentSays(agent)];
+  const [first = "", second = "", third = ""] = now;
+  const before = useRef([first, second, third]);
   const [said, setSaid] = useState("");
   useEffect(() => {
-    const changed = [appNow, agentNow].filter((each, index) => each !== before.current[index]);
+    const changed = [first, second, third].filter((each, index) => each !== before.current[index]);
     if (!changed.length) return;
-    before.current = [appNow, agentNow];
+    before.current = [first, second, third];
     setSaid(changed.filter(Boolean).join(" "));
-  }, [appNow, agentNow]);
+  }, [first, second, third]);
   return said;
 }
 
-const firstControl = () => (document.querySelector<HTMLElement>("main input, main button") ?? document.querySelector<HTMLElement>("header button"))?.focus();
+const reachable = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector)).find((each) => !each.closest("[inert]"));
+const firstControl = () => (reachable("main [data-first]") ?? reachable("main input, main button") ?? reachable("header button"))?.focus();
 
 /** When what had the keyboard goes away, it goes to the page, or to the first control when there is no page. */
 function useKeptFocus(page: boolean, ask: Asks) {
@@ -64,27 +66,34 @@ function useKeptFocus(page: boolean, ask: Asks) {
 
 function Window({ studio, shown, wanted }: { studio: Bridge; shown: Shown; wanted: { focus: Focus } | null }) {
   const { ask } = studio;
-  const { app, place, notice } = shown;
+  const { setup, app, place, notice } = shown;
   const agentButton = useRef<HTMLButtonElement>(null);
   const output = useAppOutput(studio);
   const said = useSaid(shown);
-  useKeptFocus(place === "canvas" || app.step === "open", ask);
+  useKeptFocus(!setup && (place === "canvas" || app.step === "open"), ask);
+  // The window fades in only after a first run, never on an ordinary start.
+  const [met, setMet] = useState(false);
+  if (setup && !met) setMet(true);
   useEffect(() => { if (wanted?.focus === "middle") firstControl(); }, [wanted]);
   return (
     <div className="flex h-full flex-col">
       <p aria-live="polite" className="sr-only">{said}</p>
-      <Bar shown={shown} ask={ask} agentButton={agentButton} />
-      <div role="status" className="flex-none">
-        {notice && (
-          <div className="arrive flex items-center gap-3 border-b border-line bg-field pr-2 pl-3 text-[13px]" style={{ height: NOTICE }}>
-            <p className="m-0 line-clamp-2 min-w-0 flex-1 leading-[18px]" title={notice}>{notice}</p>
-            <IconButton label="Close notice" onClick={() => ask.closeNotice()}><X size={14} aria-hidden="true" /></IconButton>
+      {setup ? <FirstRun setup={setup} app={app} agent={shown.agent} panel={shown.panel} ask={ask} /> : (
+        <div className={`flex min-h-0 flex-1 flex-col ${met ? "came" : ""}`}>
+          <Bar shown={shown} ask={ask} agentButton={agentButton} />
+          <div role="status" className="flex-none">
+            {notice && (
+              <div className="arrive flex items-center gap-3 border-b border-line bg-field pr-2 pl-3 text-[13px]" style={{ height: NOTICE }}>
+                <p className="m-0 line-clamp-2 min-w-0 flex-1 leading-[18px]" title={notice}>{notice}</p>
+                <IconButton label="Close notice" onClick={() => ask.closeNotice()}><X size={14} aria-hidden="true" /></IconButton>
+              </div>
+            )}
           </div>
-        )}
-      </div>
-      <main className="flex min-h-0 flex-1 flex-col overflow-auto px-6">
-        {place === "app" && app.step !== "open" && <Step app={app} ask={ask} output={output} />}
-      </main>
+          <main className="flex min-h-0 flex-1 flex-col overflow-auto px-6">
+            {place === "app" && app.step !== "open" && <Step app={app} ask={ask} output={output} />}
+          </main>
+        </div>
+      )}
       <Panel shown={shown} studio={studio} wanted={wanted} agentButton={() => agentButton.current} />
     </div>
   );

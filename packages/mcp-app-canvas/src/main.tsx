@@ -13,6 +13,7 @@ import {
 } from "./CanvasStage";
 import type { CommentCommitInput, SketchCommitInput } from "./RedlineOverlay";
 import { OptionPicker, type SavedOptionPick } from "./option-picks";
+import { CloudSessionCard, readCloudSnapshot } from "./CloudSessionCard";
 import { ProjectGallery, type ProjectAction } from "./ProjectGallery";
 import { Toolbar } from "./Toolbar";
 import {
@@ -163,6 +164,7 @@ function StudioCanvasApp() {
   const liveProjectIdRef = useRef<string | null>(null);
   const liveRequestSeqRef = useRef(0);
 
+  const [cloud, setCloud] = useState<ReturnType<typeof readCloudSnapshot> | "hidden">(null);
   const [payload, setPayload] = useState<NormalizedCanvasPayload>(EMPTY_PAYLOAD);
   const [selection, setSelection] = useState<SelectionState>({ itemId: null, nodeId: null });
   const [localComments, setLocalComments] = useState<CanvasCommentPin[]>([]);
@@ -176,7 +178,8 @@ function StudioCanvasApp() {
   const [projectError, setProjectError] = useState<string | null>(null);
   const projectRequest = useRef(0);
   const pendingCreate = useRef<{ name: string; requestId: string } | null>(null);
-  const [hostConnected, setHostConnected] = useState<boolean>(false);
+  const [connectedApp, setConnectedApp] = useState<App | null>(null);
+  const hostConnected = connectedApp !== null;
   const [hostTheme, setHostTheme] = useState<"light" | "dark">(() =>
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
@@ -255,6 +258,15 @@ function StudioCanvasApp() {
 
     app.ontoolresult = (result) => {
       resetProjectRequest();
+      const content = result.structuredContent;
+      if (content && typeof content === "object" && "cloudSession" in content) {
+        const session = content.cloudSession;
+        setPayload(EMPTY_PAYLOAD);
+        setLiveFrameState(null);
+        setCloud(readCloudSnapshot(session) ?? "hidden");
+        return;
+      }
+      setCloud(null);
       if (result.isError) {
         setStatus({ text: "Could not load the project. Ask your agent to try again.", tone: "error" });
         return;
@@ -319,7 +331,7 @@ function StudioCanvasApp() {
         applyHostCtx(app.getHostContext());
         setHostTools(app.getHostCapabilities()?.serverTools !== undefined);
         setHostLinks(app.getHostCapabilities()?.openLinks !== undefined);
-        setHostConnected(true);
+        setConnectedApp(app);
       })
       .catch(() => {
         // Standalone browser preview or non-MCP parent: keep responsive with system theme
@@ -751,6 +763,12 @@ function StudioCanvasApp() {
       if (seq === projectRequest.current) setIsSwitchingProject(false);
     }
   };
+
+  if (cloud === "hidden") return null;
+  if (cloud) {
+    return <CloudSessionCard key={cloud.sessionUrl + ":" + cloud.revision}
+      initial={cloud} app={connectedApp} />;
+  }
 
   return (
     <div

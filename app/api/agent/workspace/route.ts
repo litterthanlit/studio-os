@@ -22,6 +22,7 @@ import {
   extractEffectiveReferenceHints,
   loadEffectiveAgentDesignState,
 } from "@/lib/agent/effective-design-state";
+import { cloudMatches } from "@/lib/agent/mcp-cloud-tools";
 import { originFromRequest } from "@/lib/agent/mcp-tool-registry";
 import { isValidAgentDirectionStatus } from "@/lib/canvas/agent-direction";
 import { normalizeRemoteCanvasState } from "@/lib/canvas/canvas-convex-sync";
@@ -58,6 +59,7 @@ export async function POST(req: NextRequest) {
     fidelityMode?: unknown;
     appScreen?: unknown;
     directionStatus?: unknown;
+    local?: unknown;
   }>(req, {
     requireAuth: false,
     maxBytes: API_LIMITS.aiRequestBytes,
@@ -72,6 +74,7 @@ export async function POST(req: NextRequest) {
 
   const { projectId, repo, rootPath, fidelityMode, appScreen, directionStatus } = guarded.body ?? {};
 
+  const hosted = process.env.STUDIO_CLOUD_ENABLED === "1" && guarded.body?.local !== true;
   let resolvedFidelityMode: FidelityMode = "balanced";
   if (fidelityMode !== undefined) {
     if (fidelityMode !== "close" && fidelityMode !== "balanced" && fidelityMode !== "push") {
@@ -146,11 +149,10 @@ export async function POST(req: NextRequest) {
         linkedRepo: project.linkedRepo ?? null,
         linkedRepoKey: project.linkedRepoKey ?? null,
       }));
-      const { matchedProjectId, matchedRepoKey } = resolveRepoMatchedProjectId(
-        mapped,
-        repoInput,
-        rootPathInput,
-      );
+      const matches = hosted ? cloudMatches(mapped, repoInput, rootPathInput) : [];
+      const { matchedProjectId, matchedRepoKey } = hosted
+        ? { matchedProjectId: matches.length === 1 ? matches[0]!.id : null, matchedRepoKey: requestedRepoKey }
+        : resolveRepoMatchedProjectId(mapped, repoInput, rootPathInput);
       if (!matchedProjectId) {
         return NextResponse.json({
           matched: false,
@@ -249,8 +251,12 @@ export async function POST(req: NextRequest) {
       summary,
       ...directionsResult,
       approvals: withOpenFixes(approvals, canvasState.agentDirections),
-      ...(approvals?.some(({ current }) => current) ? { openAppCommand: openAppCommand(origin, resolvedProjectId) } : {}),
-      tryIdeasCommand: tryIdeasCommand(origin, resolvedProjectId),
+      ...(hosted
+        ? { cloud: { inspect: "inspect_cloud_session", open: "open_cloud_session", projectId: resolvedProjectId } }
+        : {
+          ...(approvals?.some(({ current }) => current) ? { openAppCommand: openAppCommand(origin, resolvedProjectId) } : {}),
+          tryIdeasCommand: tryIdeasCommand(origin, resolvedProjectId),
+        }),
       ...(approvals === null
         ? { approvalWarning: "Approval metadata unavailable. Stop before implementing a picked option." }
         : {}),

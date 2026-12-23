@@ -38,7 +38,7 @@ async function tryIdeas(size: { width: number; height: number }, phone: boolean)
   };
   /** On a phone the cards don’t all fit. This swipes them so that part of every idea stays in reach: A first, B in the middle, C last. */
   const swipeTo = async (id: (typeof IDS)[number]) => {
-    if (!phone) return;
+    if (!phone || await me.has("button", /^Show the pictures$/)) return;
     const { left, right, y } = (await me.find("radio", new RegExp(ideas[id].title)))!;
     await page.mouse.move(size.width / 2, y);
     await page.mouse.wheel({ a: left - 24, b: (left + right - size.width) / 2, c: size.width }[id], 0);
@@ -47,8 +47,10 @@ async function tryIdeas(size: { width: number; height: number }, phone: boolean)
   /** Where the three cards are, without the parts that are swiped away. */
   const cards = async (): Promise<Record<string, Box>> => {
     const at: Record<string, Box> = {};
-    for (const id of IDS) at[id] = await button("radio", new RegExp(ideas[id].title), phone ? 90 : 112);
-    if (!phone) return at;
+    // Studio folds the pictures away when they would cover the idea.
+    const folded = await me.has("button", /^Show the pictures$/);
+    for (const id of IDS) at[id] = await button("radio", new RegExp(ideas[id].title), folded ? (phone ? 44 : 36) : phone ? 90 : 112);
+    if (!phone || folded) return at;
     const [from, to] = [20, size.width - 20];
     for (const box of Object.values(at)) {
       const end = Math.min(box.x + box.width, to);

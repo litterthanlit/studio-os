@@ -759,7 +759,7 @@ const HELD: Record<string, string> = {
   ...APP,
   "src/button.jsx": `import "./button.css";\n${APP["src/button.jsx"]}`,
   "src/button.css": ".button { cursor: pointer }\n",
-  "src/app.css": `${APP["src/app.css"]}.button:hover { opacity: 0.5 }\n.button:active { translate: 0 1px }\n`,
+  "src/app.css": `${APP["src/app.css"]}.button:hover { opacity: 0.5 }\n.button:active { translate: 0 1px }\n:root { color-scheme: light dark }\n.night { background: #111 }\n`,
 };
 
 /** Studio holds the part down to show an idea. Every time, it has to let go again. */
@@ -769,6 +769,30 @@ async function lettingGo() {
     const thrown: string[] = [];
     page.on("pageerror", (error) => thrown.push(error.message));
     await agent(1);
+
+    // Studio's own colors follow the person's computer and the app, while the page stays open.
+    const panel = async () => {
+      const { left, y } = await me.find("button", /^Change something$/);
+      const png = (await page.screenshot()).toString("base64");
+      // The bar's own color, just outside its button.
+      return page.evaluate(async ([data, x, at]) => {
+        const picture = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], { type: "image/png" }));
+        const context = new OffscreenCanvas(picture.width, picture.height).getContext("2d")!;
+        context.drawImage(picture, 0, 0);
+        return context.getImageData(x * devicePixelRatio, at * devicePixelRatio, 1, 1).data[0]! > 128 ? "light" : "dark";
+      }, [png, left - 3, y] as const);
+    };
+    const turns = (to: string, what: string) => within(async () => await panel() === to, `${what}: Studio turns ${to}`);
+    await turns("light", "at first");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await turns("dark", "the computer changes");
+    await page.emulateMedia({ colorScheme: "light" });
+    await turns("light", "and back");
+    await page.evaluate(() => document.body.classList.add("night"));
+    await turns("dark", "the app changes");
+    await page.evaluate(() => document.body.classList.remove("night"));
+    await turns("light", "and back");
+
     const styles = () => page.evaluate(() => [...document.querySelectorAll("main > .button")].map((each) => `${getComputedStyle(each).translate} ${getComputedStyle(each).opacity}`).join());
     const before = "none 1,none 1";
     assert.equal(await styles(), before);

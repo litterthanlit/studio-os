@@ -634,6 +634,8 @@ export function pageLayer() {
     return matchMedia("(prefers-color-scheme: dark)").matches && getComputedStyle(document.documentElement).colorScheme.includes("dark");
   };
 
+  const shade = () => all.classList.toggle("dark", dark());
+
   const render = (next: View) => {
     const before = view;
     view = next;
@@ -647,7 +649,7 @@ export function pageLayer() {
         shaped = true;
       }
     }
-    all.classList.toggle("dark", dark());
+    shade();
     attach();
     let moved = false;
     if (panel?.key !== keyOf(next)) {
@@ -676,7 +678,8 @@ export function pageLayer() {
 
   // Counted from when the page opened. An endless wait would not survive the way to the helper.
   let [touched, changed] = [0, performance.now()];
-  setInterval(dodge, 1000);
+  // Looked at again, because the computer or the app can change theme while the page stays open.
+  setInterval(() => { dodge(); if (panel) shade(); }, 1000);
   let skipClick = -Infinity;
   const inPanel = (event: Event) => event.composedPath().includes(host);
   // The page can still draw over Studio. A click on something the person can't see is not theirs.

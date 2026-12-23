@@ -159,7 +159,7 @@ export class Ideas {
     const found = putBack(root);
     if (found) this.notices.push(found);
     this.folder = openFolder(root, project);
-    this.copy = new WorkingCopy(root, this.folder);
+    this.copy = new WorkingCopy(root);
     this.timer = setInterval(() => this.look(), 200);
   }
 
@@ -246,7 +246,7 @@ export class Ideas {
     const address = tab.page.url();
     const files = (() => {
       let known: string[] | undefined;
-      return () => (known ??= execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: this.root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n"));
+      return () => (known ??= execFileSync("git", ["-c", "core.fsmonitor=false", "ls-files", "-co", "--exclude-standard"], { cwd: this.root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n"));
     })();
     const find = codeFinder({
       root: this.root, page: address, files,
@@ -809,7 +809,8 @@ export class Ideas {
     this.closed = true;
     clearInterval(this.timer);
     this.lookAgain();
-    clearFolder(this.root, true);
+    // The builder's files are back by now. What is left here is only Studio's own.
+    try { clearFolder(this.root, true); } catch { /* It isn't Studio's to clear anymore. */ }
     return this.notices.splice(0).join("\n\n");
   }
 
@@ -831,7 +832,7 @@ function leftAlone(left: Left[]) {
 
 /** Puts back what a window that was killed left in the repo. Says so for the agent, or nothing if there was nothing. */
 export function putBack(root: string): string {
-  const found = new WorkingCopy(root, path.join(root, ".studio-os", "ideas")).recover();
+  const found = new WorkingCopy(root).recover();
   clearFolder(root);
   if (!found) return "";
   return [

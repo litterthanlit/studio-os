@@ -1,0 +1,237 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Sandbox, Session } from "@vercel/sandbox";
+import { z } from "zod";
+import { CloudError, editable } from "../edits";
+import type { CloudFrame, RenderInput } from "../types";
+import { installArgs, port, prepare, validPath } from "./plan";
+
+const home = "/vercel/sandbox";
+const app = home + "/project";
+const tools = home + "/studio";
+const incoming = home + "/incoming";
+const registry = "registry.npmjs.org";
+const maxFrame = 3_900_000;
+const wallTime = 180_000;
+const vmOptions = (signal: AbortSignal) => ({
+  image: "vercel/sandbox/node:24" as const,
+  persistent: false,
+  resources: { vcpus: 2 },
+  ports: [],
+  timeout: wallTime,
+  signal,
+  networkPolicy: { allow: [registry] },
+});
+type Create = (
+  options: ReturnType<typeof vmOptions>,
+) => Promise<Pick<Sandbox, "persistent" | "currentSession" | "stop">>;
+
+// The browser and the page are both untrusted. Never return arbitrary script, paths or HTML.
+const png = z
+  .string()
+  .max(maxFrame)
+  .regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/);
+const frameSchema = z.object({
+  width: z.literal(1280),
+  height: z.literal(800),
+  image: png,
+  pressImage: png.optional(),
+  pressedScale: z.number().min(0).max(10).optional(),
+  targets: z
+    .array(
+      z.object({
+        selector: z.string().min(1).max(400),
+        label: z.string().max(90),
+        x: z.number().min(0).max(1280),
+        y: z.number().min(0).max(800),
+        width: z.number().min(1).max(1280),
+        height: z.number().min(1).max(800),
+        path: z.string().max(320).optional(),
+      }),
+    )
+    .max(160),
+});
+
+export function sanitizeFrame(data: unknown, input: RenderInput): CloudFrame {
+  const frame = frameSchema.parse(data);
+  const prefix = input.rootPath ? input.rootPath + "/" : "";
+  for (const target of frame.targets) {
+    const path = prefix + target.path;
+    if (target.path && editable(path, input.rootPath) && Object.hasOwn(input.files, path)) target.path = path;
+    else delete target.path;
+    if (target.x + target.width > frame.width || target.y + target.height > frame.height) {
+      throw new Error("Invalid geometry");
+    }
+  }
+  return frame;
+}
+
+async function readFrame(session: Session, input: RenderInput, signal: AbortSignal) {
+  const file = await session.readFile({ path: tools + "/frame.json" }, { signal });
+  if (!file) throw new Error("Frame missing");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of file) {
+    size += chunk.length;
+    if (!Buffer.isBuffer(chunk) || size > maxFrame) throw new Error("Frame too large");
+    chunks.push(chunk);
+  }
+  return sanitizeFrame(JSON.parse(Buffer.concat(chunks).toString("utf8")), input);
+}
+
+async function toolchain() {
+  const base = join(process.cwd(), "lib/cloud/runner");
+  return [
+    { path: tools + "/package.json", content: await readFile(join(base, "tools/package.json")) },
+    { path: tools + "/package-lock.json", content: await readFile(join(base, "tools/package-lock.json")) },
+    { path: tools + "/capture.mjs", content: await readFile(join(base, "capture.mjs")) },
+    { path: tools + "/launch.mjs", content: await readFile(join(base, "tools/launch.mjs")) },
+  ];
+}
+
+function sourceFiles(input: RenderInput, prefix: string) {
+  const items = [];
+  let size = 0;
+  for (const [path, content] of Object.entries(input.files)) {
+    if (!path.startsWith(prefix)) continue;
+    const name = path.slice(prefix.length);
+    if (!validPath(name)) throw new CloudError("Invalid source path.");
+    if (
+      name
+        .split("/")
+        .some((part) =>
+          /^(?:node_modules|\.git|\.next|\.env.*|\.npmrc|\.netrc|\.ssh|\.vercel|.*\.(?:pem|key|p12))$/i.test(
+            part,
+          ),
+        )
+    )
+      continue;
+    size += content.byteLength;
+    if (items.length >= 5000 || size > 32_000_000 || content.byteLength > 4_000_000) {
+      throw new CloudError("Choose a smaller app root for this preview.");
+    }
+    items.push({ path: incoming + "/" + name, content: Buffer.from(content), mode: 0o644 });
+  }
+  return items;
+}
+
+/**
+ * The one-session pin and confirmed deny-all transition follow PR #187's sandbox
+ * transport. A candidate gets no public port, previous filesystem or credentials.
+ * Only dependency metadata goes to npm. The app code runs as a separate user.
+ */
+export async function runIsolated(input: RenderInput, create: Create): Promise<CloudFrame> {
+  const { args, prefix, pkg, lock } = prepare(input.files, input.rootPath);
+  const files = sourceFiles(input, prefix);
+  if (!/^\/(?!\/)[\w/.-]{0,255}$/.test(input.route)) throw new CloudError("Choose a local app route.");
+  const timeout = AbortSignal.timeout(wallTime);
+  const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
+  let vm: Awaited<ReturnType<Create>> | undefined;
+  let reason = "Private preview is unavailable.";
+  try {
+    signal.throwIfAborted();
+    const trusted = await toolchain();
+    vm = await create(vmOptions(signal));
+    const session = vm.currentSession();
+    const policy = session.networkPolicy;
+    reason = "Could not confirm private sandbox isolation.";
+    if (
+      vm.persistent !== false ||
+      session.routes.length ||
+      !policy ||
+      typeof policy === "string" ||
+      policy.subnets?.allow?.length ||
+      !Array.isArray(policy.allow) ||
+      policy.allow.length !== 1 ||
+      policy.allow[0] !== registry
+    )
+      throw new Error();
+
+    // Detached commands do not buffer untrusted logs in a serverless function.
+    async function run(cmd: string, args: string[], cwd = home, sudo = false, detach = false) {
+      const job = await session.runCommand({
+        cmd,
+        args,
+        cwd,
+        sudo,
+        detached: true,
+        signal,
+        timeoutMs: 65_000,
+        env: { NEXT_TELEMETRY_DISABLED: "1", ...(cwd === tools ? { TMPDIR: tools } : {}) },
+      });
+      if (!detach && (await job.wait({ signal })).exitCode !== 0) throw new Error();
+    }
+    const asApp = (command: string[], launch = false) =>
+      run(
+        "runuser",
+        [
+          "-u",
+          "studioapp",
+          "--",
+          "env",
+          "-i",
+          "HOME=/home/studioapp",
+          "PATH=/usr/local/bin:/usr/bin:/bin",
+          "NEXT_TELEMETRY_DISABLED=1",
+          "CI=1",
+          ...command,
+        ],
+        app,
+        true,
+        launch,
+      );
+
+    reason = "Unable to install the isolated browser.";
+    await session.writeFiles(trusted, { signal });
+    await run("chmod", ["700", tools]);
+    // The app account needs traversal on the VM workspace, never on the browser profile.
+    await run("chmod", ["a+x", home], home, true);
+    await run("npm", installArgs, tools);
+    await run("useradd", ["--create-home", "studioapp"], home, true);
+    reason = "Install failed. Check the app’s npm lockfile and target platform.";
+    await session.writeFiles(
+      [
+        { path: app + "/package.json", content: Buffer.from(JSON.stringify(pkg)) },
+        { path: app + "/package-lock.json", content: Buffer.from(JSON.stringify(lock)) },
+      ],
+      { signal },
+    );
+    await run("chown", ["-R", "studioapp", app], home, true);
+    await asApp(["npm", ...installArgs]);
+    reason = "Could not confirm private sandbox isolation.";
+    await session.update({ networkPolicy: "deny-all" }, { signal });
+    if (session.networkPolicy !== "deny-all" || session.routes.length) throw new Error();
+    reason = "Could not transfer the pinned app.";
+    for (let i = 0; i < files.length; i += 100) {
+      await session.writeFiles(files.slice(i, i + 100), { signal });
+    }
+    await run("chmod", ["-R", "a+rX", incoming]);
+    await asApp(["cp", "-R", incoming + "/.", "."]);
+    const { theme, route, reducedMotion, pressSelector } = input;
+    await session.writeFiles(
+      [
+        {
+          path: tools + "/request.json",
+          content: Buffer.from(JSON.stringify({ port, theme, route, reducedMotion, pressSelector })),
+        },
+      ],
+      { signal },
+    );
+    reason =
+      "The app did not render. Check the route and whether it requires login, environment variables or external services.";
+    await asApp(["node", ...args], true);
+    await run("node", ["launch.mjs"], tools);
+    return await readFrame(session, input, signal);
+  } catch {
+    // Provider errors can contain commands, source text or confidential metadata.
+    throw new CloudError(signal.aborted ? "Private preview expired or was cancelled." : reason, 503);
+  } finally {
+    if (vm) {
+      try {
+        await vm.stop({ signal: AbortSignal.timeout(10_000) });
+      } catch {
+        throw new CloudError("Sandbox shutdown unconfirmed. Wait for automatic expiry before retrying.", 503);
+      }
+    }
+  }
+}

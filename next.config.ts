@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
   // @react-pdf/renderer requires transpilation in Next.js App Router
   transpilePackages: ["@react-pdf/renderer"],
   // Vercel runs glibc Linux; sharp's musl (Alpine) binaries are dead weight in every function using sharp.
+  outputFileTracingIncludes: {
+    "/api/cloud": ["./lib/cloud/runner/capture.mjs", "./lib/cloud/runner/tools/*"],
+  },
   outputFileTracingExcludes: {
     "*": ["node_modules/@img/sharp-libvips-linuxmusl-*/**", "node_modules/@img/sharp-linuxmusl-*/**"],
   },

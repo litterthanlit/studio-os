@@ -18,6 +18,7 @@ import {
 import { parseAgentProjectInput } from "../lib/agent/project-create";
 import { hashStoredCanvasState } from "../lib/canvas/canvas-content-hash";
 import { buildProjectPreviewSummary } from "../lib/canvas/canvas-preview-summary";
+import { installationBlock } from "../lib/repo/installation-access";
 import { normalizeRepoKey } from "../lib/repo/repo-types";
 import {
   CANVAS_SNAPSHOT_KEEP_PER_DOCUMENT,
@@ -69,7 +70,22 @@ export const listMine = query({
       .withIndex("by_owner", (q) => q.eq("ownerId", user._id))
       .filter((q) => q.neq(q.field("status"), "deleted"))
       .collect();
-    return projects.map(projectWithoutCreationId);
+    // A card hint only. The session endpoint rechecks access on every action.
+    // Keep this on the existing list subscription to avoid a fetch per project.
+    if (!projects.some(p => p.status === "active" && p.linkedRepo?.source === "github")) {
+      return projects.map(projectWithoutCreationId);
+    }
+    const installations = await ctx.db.query("githubInstallations")
+      .withIndex("by_user", q => q.eq("userId", user._id)).take(100);
+    const personal = new Map(installations.filter(row => !installationBlock(row))
+      .map(row => [row.installationId, row.accountLogin.toLowerCase()]));
+    return projects.map(project => {
+      const repo = project.linkedRepo;
+      const eligible = project.status === "active" && repo?.source === "github" &&
+        repo.installationId && repo.githubRepoId && repo.defaultBranch && /^[0-9a-f]{40}$/.test(repo.lastSyncedRef ?? "") &&
+        personal.get(repo.installationId) === repo.fullName.split("/")[0].toLowerCase();
+      return { ...projectWithoutCreationId(project), ...(eligible ? { cloudEligible: true } : {}) };
+    });
   },
 });
 
@@ -112,6 +128,9 @@ const OAUTH_SPENT_TOKEN_DELETE_BUDGET = 200;
 
 const PROJECT_CHILD_TABLES = [
   // Heavy tables first (up to ~512 KiB – 1 MiB JSON/state per row)
+  { table: "cloudSessions", index: "by_project_and_task", heavy: true, maxBatch: 3 },
+  { table: "cloudFrames", index: "by_project_and_session", heavy: true, maxBatch: 2 },
+  { table: "cloudPreferences", index: "by_project", heavy: false, maxBatch: 1 },
   { table: "canvasDocuments", index: "by_project", heavy: true, maxBatch: 1 },
   { table: "canvasSnapshots", index: "by_project", heavy: true, maxBatch: 4 },
   { table: "generationRuns", index: "by_project", heavy: true, maxBatch: 4 },

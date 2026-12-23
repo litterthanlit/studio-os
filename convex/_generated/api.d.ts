@@ -18,6 +18,7 @@ import type * as authorization from "../authorization.js";
 import type * as canvasPresence from "../canvasPresence.js";
 import type * as captureSchema from "../captureSchema.js";
 import type * as captures from "../captures.js";
+import type * as cloudSessions from "../cloudSessions.js";
 import type * as crons from "../crons.js";
 import type * as designMemory from "../designMemory.js";
 import type * as designState from "../designState.js";
@@ -57,6 +58,7 @@ declare const fullApi: ApiFromModules<{
   canvasPresence: typeof canvasPresence;
   captureSchema: typeof captureSchema;
   captures: typeof captures;
+  cloudSessions: typeof cloudSessions;
   crons: typeof crons;
   designMemory: typeof designMemory;
   designState: typeof designState;

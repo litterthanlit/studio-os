@@ -148,6 +148,23 @@ export default defineSchema({
     .index("by_slug", ["slug"])
     .index("by_status", ["status"]),
 
+  cloudSessions: defineTable({
+    projectId: v.id("projects"), ownerId: v.id("users"), taskId: v.string(),
+    sessionId: v.string(), revision: v.number(), state: v.string(), updatedAt: v.number(),
+  }).index("by_project_and_updated", ["projectId","updatedAt"])
+    .index("by_project_and_task", ["projectId","taskId"])
+    .index("by_project_and_session", ["projectId","sessionId"]),
+  cloudFrames: defineTable({
+    projectId: v.id("projects"), sessionId: v.string(), frame: v.string(),
+  }).index("by_project_and_session", ["projectId","sessionId"]),
+  cloudPreferences: defineTable({
+    projectId: v.id("projects"), ownerId: v.id("users"),
+    preference: v.union(v.literal("visual"),v.literal("always"),v.literal("manual")),
+  }).index("by_project", ["projectId"]),
+  cloudUsage: defineTable({
+    ownerId: v.id("users"), hour: v.number(), starts: v.number(),
+  }).index("by_owner", ["ownerId"]),
+
   githubInstallations: defineTable({
     userId: v.id("users"),
     installationId: v.number(),

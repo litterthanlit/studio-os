@@ -13,7 +13,7 @@ const shots = process.env.STUDIO_OS_MAC_SHOTS;
 const SHOP = {
   "package.json": JSON.stringify({ name: "shop", scripts: { dev: "node server.mjs" } }),
   "package-lock.json": "{}",
-  "index.html": '<!doctype html><title>Shop</title><link rel="stylesheet" href="/app.css"><h1>Coffee</h1><button class="order">Order now</button><p><a href="https://example.com/">Elsewhere</a></p><script src="/app.js"></script>',
+  "index.html": '<!doctype html><title>Shop</title><link rel="stylesheet" href="/app.css"><h1>Coffee</h1><button class="order">Order now</button><p><a href="/" target="_blank">Second window</a></p><script src="/app.js"></script>',
   "app.css": "body { margin: 0; padding: 60px; font: 16px system-ui }\n.order { height: 44px; padding: 0 20px; border: 0; border-radius: 4px; background: #222; color: #fff }\n",
   "app.js": 'new EventSource("/changes").onmessage = () => location.reload();\n',
   // Prints its address the way Vite does, with the port in bold.
@@ -176,6 +176,11 @@ async function main() {
     assert.deepEqual(notes(), [], "No agent starts before there is something to do.");
     await first.shot("app");
     console.log("  a folder becomes a running app, with nothing to set up");
+
+    await page.getByRole("link", { name: "Second window" }).click();
+    const popup = await within(() => app!.context().pages().find((each) => each !== page && each.url() === page.url()), "The app's own second window never opened.");
+    await (await inPage(popup)).find("button", /^Change something$/);
+    await popup.close();
 
     await askFor(page, "Make it rounder");
     await first.see("Who makes your ideas?");

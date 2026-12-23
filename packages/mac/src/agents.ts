@@ -54,8 +54,10 @@ export function agentCommand(agent: AgentId, { command, project }: { command: st
   if (agent !== "claude") return [AGENTS[agent].program, message];
   // The message comes first, because the list of allowed tools takes every word after it.
   return [AGENTS.claude.program, message, "--allowedTools",
+    // Each is one exact command. A * would let through an address for it to open, too.
     `Bash(${ideas})`,
-    `Bash(${ideas} --wait *)`,
+    `Bash(${ideas} --wait 600)`,
+    `Bash(${ideas} --wait 3600)`,
     "Edit(/.studio-os/ideas/**)",
   ];
 }

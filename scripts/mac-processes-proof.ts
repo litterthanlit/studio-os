@@ -156,7 +156,7 @@ function commands() {
   const ideas = `${command} ideas --project mac0123456789ab`;
   const claude = agentCommand("claude", { command, project: "mac0123456789ab" });
   const message = `I want to try ideas in my running app. It is already open in Studio. Run \`${ideas}\` in this folder and do what it prints. Run it again after each step, until I say I’m done.`;
-  assert.deepEqual(claude, ["claude", message, "--allowedTools", `Bash(${ideas})`, `Bash(${ideas} --wait *)`, "Edit(/.studio-os/ideas/**)"]);
+  assert.deepEqual(claude, ["claude", message, "--allowedTools", `Bash(${ideas})`, `Bash(${ideas} --wait 600)`, `Bash(${ideas} --wait 3600)`, "Edit(/.studio-os/ideas/**)"]);
   assert.deepEqual(agentCommand("codex", { command, project: "mac0123456789ab" }), ["codex", message]);
   assert.deepEqual(agentCommand("cursor", { command, project: "mac0123456789ab" }), ["cursor-agent", message]);
   assert.ok(agentCommand("claude", { command: "/Users/Sam Li/x", project: "p" })[3] === "Bash('/Users/Sam Li/x' ideas --project p)");

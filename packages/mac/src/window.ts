@@ -2,22 +2,61 @@
 import { readdirSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { app, BaseWindow, dialog, nativeTheme, protocol, screen, session, shell, WebContentsView, type BrowserWindow, type Session, type WebContents, type WebPreferences } from "electron";
+import { app, BaseWindow, BrowserWindow, dialog, nativeTheme, protocol, screen, session, shell, WebContentsView, type BrowserWindowConstructorOptions, type Session, type WebContents, type WebPreferences, type WindowOpenHandlerResponse } from "electron";
 import {
-  appMayVisit, appOpens, appPermission, canvasMayVisit, canvasOpens, canvasPopupMayVisit, INTERFACE,
+  appMayVisit, appOpens, appPermission, canvasMayVisit, canvasOpens, canvasPopupMayVisit, hostOf, INTERFACE,
   onThisComputer, opensOutside, question, sameOrigin, type Need,
 } from "./guard";
 import { onScreen, SMALLEST, type Box } from "./layout";
 import { BAR } from "./shared";
 
-const SAFE: WebPreferences = { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false };
+const SAFE: WebPreferences = { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, safeDialogs: true };
 /** A page that is still loading after this long is shown as it is. */
 const SHOWN_AFTER = 30_000;
 const BUTTONS = { x: 14, y: (BAR - 14) / 2 };
 
-const openOutside = (address: string) => {
-  if (opensOutside(address)) void shell.openExternal(address);
+/** What a click or a key press may still cause after this long. Browsers wait about as long. */
+const DOING = 5000;
+
+/** As in a browser, a page gets one window or one outside address for each thing the person really does in it. */
+function oncePerClick(page: WebContents) {
+  let last = -DOING;
+  page.on("input-event", (_event, { type }) => {
+    if (type === "mouseDown" || type === "rawKeyDown" || type === "touchStart") last = performance.now();
+  });
+  return () => {
+    const allowed = performance.now() - last < DOING;
+    last = -DOING;
+    return allowed;
+  };
+}
+
+/** Opens addresses in the person's browser or mail. */
+const outsideFor = (mayOpen: () => boolean) => (address: string) => {
+  if (opensOutside(address) && mayOpen()) void shell.openExternal(address);
 };
+
+const between = (least: number, value: number | undefined, most: number) => Math.min(most, Math.max(least, value ?? most));
+
+/** A page asked for this window. It decides nothing about it but its size, and the title says whose page it is. */
+function popupFor(window: BaseWindow, partition: string, url: string, made: (popup: BrowserWindow) => void): WindowOpenHandlerResponse {
+  const webPreferences = { ...SAFE, partition };
+  return {
+    action: "allow",
+    overrideBrowserWindowOptions: { webPreferences },
+    createWindow(asked: BrowserWindowConstructorOptions & { webContents?: WebContents }) {
+      const popup = new BrowserWindow({
+        ...(asked.webContents ? { webContents: asked.webContents } : { webPreferences }),
+        width: between(360, asked.width, 520), height: between(180, asked.height, 680), parent: window, title: hostOf(url),
+      });
+      popup.on("page-title-updated", (event) => event.preventDefault());
+      popup.webContents.on("did-navigate", (_event, address) => popup.setTitle(hostOf(address)));
+      made(popup);
+      if (!asked.webContents) void popup.loadURL(url).catch(() => undefined);
+      return popup.webContents;
+    },
+  };
+}
 
 export function createWindow(kept: Box | undefined): BaseWindow {
   return new BaseWindow({
@@ -151,6 +190,8 @@ export function appView(window: BaseWindow, project: string, added: (contents: W
   const contents = view.webContents;
 
   const guard = (page: WebContents) => {
+    const mayOpen = oncePerClick(page);
+    const openOutside = outsideFor(mayOpen);
     page.on("will-navigate", (event) => {
       if (appMayVisit(event.url)) return;
       event.preventDefault();
@@ -160,14 +201,13 @@ export function appView(window: BaseWindow, project: string, added: (contents: W
     page.setWindowOpenHandler((details) => {
       const opens = appOpens(details, own);
       if (opens === "outside") openOutside(details.url);
-      if (opens !== "window") return { action: "deny" };
-      return { action: "allow", overrideBrowserWindowOptions: { width: 520, height: 680, parent: window, webPreferences: { ...SAFE } } };
-    });
-    page.on("did-create-window", (popup) => {
-      popups.add(popup);
-      popup.on("closed", () => popups.delete(popup));
-      guard(popup.webContents);
-      added(popup.webContents);
+      if (opens !== "window" || !mayOpen()) return { action: "deny" };
+      return popupFor(window, partition, details.url, (popup) => {
+        popups.add(popup);
+        popup.on("closed", () => popups.delete(popup));
+        guard(popup.webContents);
+        added(popup.webContents);
+      });
     });
     // Electron keeps the page without a word unless someone asks.
     page.on("will-prevent-unload", (event) => {
@@ -226,6 +266,8 @@ export function canvasView(window: BaseWindow, studio: string[]): WebContentsVie
   ses.setPermissionCheckHandler((_contents, permission, requestingOrigin) => copies(permission, requestingOrigin));
 
   const guard = (page: WebContents, mayVisit: (address: string, studio: string[]) => boolean) => {
+    const mayOpen = oncePerClick(page);
+    const openOutside = outsideFor(mayOpen);
     page.on("will-navigate", (event) => {
       if (mayVisit(event.url, studio)) return;
       event.preventDefault();
@@ -237,9 +279,8 @@ export function canvasView(window: BaseWindow, studio: string[]): WebContentsVie
         openOutside(url);
         return { action: "deny" };
       }
-      return { action: "allow", overrideBrowserWindowOptions: { parent: window, webPreferences: { ...SAFE } } };
+      return mayOpen() ? popupFor(window, partition, url, (popup) => guard(popup.webContents, canvasPopupMayVisit)) : { action: "deny" };
     });
-    page.on("did-create-window", (popup) => guard(popup.webContents, canvasPopupMayVisit));
   };
   const view = new WebContentsView({ webPreferences: { ...SAFE, partition } });
   guard(view.webContents, canvasMayVisit);

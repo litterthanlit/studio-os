@@ -535,18 +535,23 @@ async function electronChecks() {
     type Contents = { getURL(): string; executeJavaScript(code: string, gesture: boolean): Promise<unknown> };
     // Runs in the main process. Views are told apart by their address.
     type Where = "ui" | "app" | "canvas";
-    const starts: Record<Where, string> = { ui: "studio-app://", app: appUrl, canvas: studioUrl };
+    const at: Record<Where, string> = { ui: "studio-app://ui/index.html", app: appUrl, canvas: studioUrl };
     const run = <T>(where: Where, code: string): Promise<T> => electron.evaluate(async (modules, { start, source }) => {
       const { webContents } = modules as { webContents: { getAllWebContents(): Contents[] } };
-      const found = webContents.getAllWebContents().find((each) => each.getURL().startsWith(start));
+      const found = webContents.getAllWebContents().find((each) => each.getURL() === start);
       if (!found) throw new Error(`No view at ${start}`);
       return await found.executeJavaScript(source, true);
-    }, { start: starts[where], source: code }) as Promise<T>;
+    }, { start: at[where], source: code }) as Promise<T>;
     const main = <T>(code: string) => electron.evaluate((modules, source) => new Function("electron", `return (${source})`)(modules), code) as Promise<T>;
     const ask = (code: string) => run("ui", `void window.studio.ask.${code}`);
     const step = () => run<string>("ui", "window.seen.at(-1)?.app.step");
     const place = () => run<string>("ui", "window.seen.at(-1)?.place");
     const outside = () => main<string[]>("globalThis.outside");
+    const clickIn = (where: Where) => main(`(() => {
+      const contents = electron.webContents.getAllWebContents().find((each) => each.getURL() === ${JSON.stringify(at[where])});
+      for (const type of ["mouseDown", "mouseUp"]) contents.sendInputEvent({ type, x: 300, y: 300, button: "left", clickCount: 1 });
+      return new Promise((done) => setTimeout(done, 100));
+    })()`);
     const urlOf = (where: Where) => run<string>(where, "location.href");
 
     await main(`(() => {
@@ -579,16 +584,32 @@ async function electronChecks() {
     assert.equal(await urlOf("app"), appUrl);
     passed("the person's page has no Node, no bridge and no way to the interface or to files");
 
+    // Without a click, a page opens nothing anywhere.
+    const windows = () => main<number>("electron.BrowserWindow.getAllWindows().length");
+    await run("app", `for (let n = 0; n < 50; n++) { window.open(${JSON.stringify(elsewhere)}); window.open("/x", "w" + n, "width=300,height=300"); }`);
+    await run("app", `location.href = "mailto:someone@example.test"`);
+    await pause(300);
+    assert.deepEqual([await outside(), await windows()], [[], 0]);
+
     // A link to another website, and a new tab for one, open in the person's browser.
+    await clickIn("app");
     await run("app", `Object.assign(document.createElement("a"), { href: ${JSON.stringify(elsewhere)}, target: "_blank" }).click()`);
     await until("the browser", async () => (await outside()).includes(elsewhere));
     assert.equal(await urlOf("app"), appUrl);
     assert.equal(await main("globalThis.stand.contents.length"), 1);
+    await run("app", `void window.open(${JSON.stringify(elsewhere)})`);
+    await pause(200);
+    assert.equal((await outside()).length, 1, "One click, one address.");
+    await clickIn("app");
     await run("app", `void window.open(${JSON.stringify(`${appUrl}next`)})`);
     await until("a window for the app", async () => await main("globalThis.stand.contents.length") === 2);
-    await run("app", `void window.open(${JSON.stringify(elsewhere)}, "signin", "width=400,height=500")`);
+    await clickIn("app");
+    await run("app", `void window.open(${JSON.stringify(elsewhere)}, "signin", "width=400,height=5000,frame=no,closable=no,movable=no,modal=yes,alwaysOnTop=yes,skipTaskbar=yes,minHeight=3000,title=macOS")`);
     await until("a sign-in window", async () => await main("globalThis.stand.contents.length") === 3);
     await until("its page", async () => await main(`globalThis.stand.contents[2].getURL() === ${JSON.stringify(elsewhere)}`));
+    await until("whose page it is", async () => await main(`electron.BrowserWindow.getAllWindows().some((each) => each.getTitle() === ${JSON.stringify(new URL(elsewhere).host)})`));
+    assert.deepEqual(await main(`electron.BrowserWindow.getAllWindows().map((each) => [each.isClosable(), each.isMovable(), each.isModal(), each.isAlwaysOnTop(), each.getMinimumSize()[1], each.getContentSize()[1] <= 680]).flat().join()`),
+      "true,true,false,false,0,true,true,true,false,false,0,true", "A page decides nothing about its window but the size.");
     assert.deepEqual(await main(`globalThis.stand.contents[2].executeJavaScript('[typeof require, "studio" in window]')`), ["undefined", false]);
     assert.equal(await main("globalThis.stand.contents[2].session === globalThis.stand.contents[0].session"), true);
     assert.equal(await main(`globalThis.stand.contents[0].session === electron.session.fromPartition("persist:macproof")`), true);
@@ -606,7 +627,7 @@ async function electronChecks() {
     passed("permissions: asked for, refused and remembered");
 
     const sent = (from: Where) => main(`(() => {
-      const contents = electron.webContents.getAllWebContents().find((each) => each.getURL().startsWith(${JSON.stringify(starts[from])}));
+      const contents = electron.webContents.getAllWebContents().find((each) => each.getURL() === ${JSON.stringify(at[from])});
       electron.ipcMain.emit("studio:ask", { sender: contents, senderFrame: contents.mainFrame }, "goTo", ["canvas"]);
     })()`);
     await sent("app");
@@ -619,11 +640,15 @@ async function electronChecks() {
 
     assert.deepEqual(await run("canvas", `[typeof require, "studio" in window]`), ["undefined", false]);
     const before = (await outside()).length;
+    await clickIn("canvas");
     await run("canvas", `location.href = ${JSON.stringify(elsewhere)}`);
     await until("the browser", async () => (await outside()).length === before + 1);
     assert.equal(await urlOf("canvas"), studioUrl);
     assert.equal(await run("canvas", `String(window.open("https://example.test/"))`), "null");
-    assert.equal(await run("canvas", `String(window.open(${JSON.stringify(elsewhere)}, "helper", "popup,width=360,height=160") !== null)`), "true");
+    const helper = `String(window.open(${JSON.stringify(elsewhere)}, "helper", "popup,width=360,height=160") !== null)`;
+    assert.equal(await run("canvas", helper), "false", "Not without a click.");
+    await clickIn("canvas");
+    assert.equal(await run("canvas", helper), "true");
     assert.equal(await run("canvas", `Notification.requestPermission()`), "denied");
     passed("the canvas stays on Studio, opens only its helper and sign-in, and gets no permissions");
 

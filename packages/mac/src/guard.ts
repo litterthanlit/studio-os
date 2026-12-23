@@ -10,6 +10,9 @@ export const fromInterface = (address: string) => {
   return url?.protocol === `${INTERFACE.scheme}:` && url.host === "ui";
 };
 
+/** What a browser's address bar would show. */
+export const hostOf = (address: string) => parse(address)?.host || "Studio OS";
+
 const isWeb = (url: URL) => url.protocol === "http:" || url.protocol === "https:";
 
 /** The only addresses handed to the person's browser or mail. */

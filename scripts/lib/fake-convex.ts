@@ -136,6 +136,7 @@ export type QueryLogEntry = {
   direction: "asc" | "desc";
   op: "collect" | "take" | "first" | "unique";
   limit?: number;
+  returnedCount: number;
 };
 
 export class FakeConvex {
@@ -322,6 +323,7 @@ export class FakeConvex {
         return builder;
       },
       collect: async () => {
+        const docs = run();
         this.queryLog.push({
           table,
           index: indexName,
@@ -329,10 +331,12 @@ export class FakeConvex {
           filterCount: predicates.length,
           direction,
           op: "collect",
+          returnedCount: docs.length,
         });
-        return run();
+        return docs;
       },
       take: async (n: number) => {
+        const docs = run().slice(0, n);
         this.queryLog.push({
           table,
           index: indexName,
@@ -341,10 +345,12 @@ export class FakeConvex {
           direction,
           op: "take",
           limit: n,
+          returnedCount: docs.length,
         });
-        return run().slice(0, n);
+        return docs;
       },
       first: async () => {
+        const doc = run()[0] ?? null;
         this.queryLog.push({
           table,
           index: indexName,
@@ -352,10 +358,12 @@ export class FakeConvex {
           filterCount: predicates.length,
           direction,
           op: "first",
+          returnedCount: doc ? 1 : 0,
         });
-        return run()[0] ?? null;
+        return doc;
       },
       unique: async () => {
+        const docs = run();
         this.queryLog.push({
           table,
           index: indexName,
@@ -363,8 +371,8 @@ export class FakeConvex {
           filterCount: predicates.length,
           direction,
           op: "unique",
+          returnedCount: docs.length,
         });
-        const docs = run();
         if (docs.length > 1) throw new Error(`unique: ${docs.length} rows in ${table}`);
         return docs[0] ?? null;
       },

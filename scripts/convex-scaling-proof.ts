@@ -391,6 +391,19 @@ async function proof3BoundedQueriesAndNoNPlusOne() {
   );
 
   // 3b. evals.ts agreementData eliminates 1,001-query N+1 fan-out
+  const MAX_AGREEMENT_LABEL_BUDGET = 25_000;
+  const totalEvalLabelRowsReturned = (targetDb: FakeConvex) =>
+    targetDb.queryLog
+      .filter((q) => q.table === "evalLabels")
+      .reduce((sum, q) => sum + q.returnedCount, 0);
+  const assertWithinLabelBudget = (targetDb: FakeConvex, label: string) => {
+    const read = totalEvalLabelRowsReturned(targetDb);
+    assert.ok(
+      read <= MAX_AGREEMENT_LABEL_BUDGET,
+      `${label}: cumulative evalLabels rows returned (${read}) must stay <= ${MAX_AGREEMENT_LABEL_BUDGET}`,
+    );
+  };
+
   const pairCount = 120;
   for (let i = 0; i < pairCount; i += 1) {
     const id = `set1:case-${String(i).padStart(4, "0")}`;
@@ -461,6 +474,7 @@ async function proof3BoundedQueriesAndNoNPlusOne() {
     0,
     "agreementData executes 0 unbounded .collect() queries",
   );
+  assertWithinLabelBudget(db, "set1");
 
   // Interleaved overflow edge case: 2 target pairs separated by 5,005 unrelated labels
   db.insertRaw("evalPairs", {
@@ -517,6 +531,7 @@ async function proof3BoundedQueriesAndNoNPlusOne() {
     "overflow fallback recovers target pair labels beyond 5,000 interleaved rows",
   );
   assert.ok(db.queryLog.length <= 4, `overflow fallback stays tightly bounded (got ${db.queryLog.length} queries)`);
+  assertWithinLabelBudget(db, "edge-set");
 
   // F1 regression: 1 pair before 5,000 interleaved unrelated labels + 51 labeled pairs after them
   db.insertRaw("evalPairs", {
@@ -580,6 +595,7 @@ async function proof3BoundedQueriesAndNoNPlusOne() {
     );
   }
   assert.equal(db.queryLog.length, 3, `F1: range-jumping recovers all 51 pairs in 3 queries (got ${db.queryLog.length})`);
+  assertWithinLabelBudget(db, "f1-set");
 
   // F1b + F2 regression: multiple disjoint 5,000-row noise walls forcing per-pair fallback
   // with >50 remaining pairs AND >50 labels on one recovered pair
@@ -635,8 +651,10 @@ async function proof3BoundedQueriesAndNoNPlusOne() {
       });
     }
   }
+  multiWallDb.resetTelemetry();
   const multiWallAgreement = await multiWallDb.run(evals.agreementData, { serviceSecret: SECRET, set: "multi-wall" });
   assert.equal(multiWallAgreement.length, 55, "multi-wall: all 55 pairs returned");
+  assertWithinLabelBudget(multiWallDb, "multi-wall");
   assert.equal(
     multiWallAgreement.find((e: any) => e.pairId === "w9-after-000")?.labels.length,
     65,
@@ -680,6 +698,7 @@ async function proof3BoundedQueriesAndNoNPlusOne() {
     `F2: single pair with exactly 5,000 labels must return all 5,000 (got ${f2Agreement[0].labels.length})`,
   );
   assert.equal(f2Db.queryLog.length, 2, "F2: exact 5,000-label single pair finishes in 2 queries without clobbering");
+  assertWithinLabelBudget(f2Db, "f2-exact-5000");
 
   // F2b regression: single pair with 5,001 labels must fail loudly instead of silently truncating
   f2Db.insertRaw("evalLabels", {
@@ -689,6 +708,7 @@ async function proof3BoundedQueriesAndNoNPlusOne() {
     reason: "Human 5000 overflow",
     createdAt: f2Db.now(),
   });
+  f2Db.resetTelemetry();
   let f2OverflowErr: unknown;
   try {
     await f2Db.run(evals.agreementData, { serviceSecret: SECRET, set: "f2-set" });
@@ -701,6 +721,7 @@ async function proof3BoundedQueriesAndNoNPlusOne() {
     true,
     `F2b: expected EVAL_LABELS_LIMIT_EXCEEDED ConvexError, got ${String(f2OverflowErr)}`,
   );
+  assertWithinLabelBudget(f2Db, "f2-5001-error");
 
   // F2c regression: pair straddling the 5,000-row cutoff with 80 labels (>50) must return all 80 with no duplicates
   const straddleDb = new FakeConvex();
@@ -756,6 +777,76 @@ async function proof3BoundedQueriesAndNoNPlusOne() {
     "F2c: pair straddling the 5,000-row cutoff must return all 80 labels without truncation or duplication",
   );
   assert.equal(straddleDb.queryLog.length, 3, "F2c: straddle recovery completes in 3 queries");
+  assertWithinLabelBudget(straddleDb, "straddle-set");
+
+  // Phase 2 cumulative budget regression: multi-wall fixture where each tail pair has 1,000 labels.
+  // Three range scans read 15,003 rows; recovery must NEVER exceed the 25,000-row cumulative budget
+  // (counting every returned row including detection rows and queries completed before throwing).
+  const budgetOverflowDb = new FakeConvex();
+  const budgetAlice = seedOwner(budgetOverflowDb, "budget-alice");
+  for (let wall = 0; wall < 4; wall += 1) {
+    const pid = `bw${wall}-pair`;
+    budgetOverflowDb.insertRaw("evalPairs", {
+      pairId: pid,
+      set: "budget-overflow",
+      category: "editorial",
+      prompt: `Budget Wall ${wall}`,
+      aSource: "a",
+      bSource: "b",
+      createdAt: budgetOverflowDb.now(),
+    });
+    budgetOverflowDb.insertRaw("evalLabels", {
+      pairId: pid,
+      labelerId: budgetAlice.userId,
+      choice: "a",
+      reason: `Budget Wall ${wall}`,
+      createdAt: budgetOverflowDb.now(),
+    });
+    for (let j = 0; j < 5000; j += 1) {
+      budgetOverflowDb.insertRaw("evalLabels", {
+        pairId: `bw${wall}-znoise-${String(j).padStart(5, "0")}`,
+        labelerId: budgetAlice.userId,
+        choice: "b",
+        reason: "Noise",
+        createdAt: budgetOverflowDb.now(),
+      });
+    }
+  }
+  for (let i = 0; i < 20; i += 1) {
+    const pid = `bw9-tail-${String(i).padStart(3, "0")}`;
+    budgetOverflowDb.insertRaw("evalPairs", {
+      pairId: pid,
+      set: "budget-overflow",
+      category: "saas",
+      prompt: `Budget Tail ${i}`,
+      aSource: "a",
+      bSource: "b",
+      createdAt: budgetOverflowDb.now(),
+    });
+    for (let k = 0; k < 1000; k += 1) {
+      budgetOverflowDb.insertRaw("evalLabels", {
+        pairId: pid,
+        labelerId: `users:tail-${k}`,
+        choice: "tie",
+        reason: `Tail ${i} label ${k}`,
+        createdAt: budgetOverflowDb.now(),
+      });
+    }
+  }
+  budgetOverflowDb.resetTelemetry();
+  let budgetOverflowErr: unknown;
+  try {
+    await budgetOverflowDb.run(evals.agreementData, { serviceSecret: SECRET, set: "budget-overflow" });
+  } catch (err) {
+    budgetOverflowErr = err;
+  }
+  assert.ok(budgetOverflowErr, "budget-overflow: must throw when recovery exceeds 25,000 cumulative label reads");
+  assert.equal(
+    isConvexErrorCode(budgetOverflowErr, "EVAL_LABELS_LIMIT_EXCEEDED"),
+    true,
+    `budget-overflow: expected EVAL_LABELS_LIMIT_EXCEEDED, got ${String(budgetOverflowErr)}`,
+  );
+  assertWithinLabelBudget(budgetOverflowDb, "budget-overflow-error");
 
   // 3c. inspiration.ts listLikes is bounded (default 200, max 500, zero .collect())
   for (let i = 0; i < 240; i += 1) {

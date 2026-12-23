@@ -2,6 +2,18 @@
 
 This branch is for isolated testing. Hosted editing is off by default. People can enter from a supported personal GitHub project on Home or use the agent’s session link. The web app needs an authenticated Studio owner. A session URL locates work and grants no permissions.
 
+## Redesign a screen
+
+On an enabled deployment, open a synced personal GitHub project. Select a current screen on the canvas and choose **Redesign screen**, or use **Live** to open a route or resume a design. The agent can also open a session and return an owner-only link. In a connected chat, try asking “Redesign /showcase. Give me three ways to lay out the header, navigation and gallery. Let me combine them and adjust the spacing.”
+
+1. Inspect the startup plan and approve it. Choose the entire screen, check the suggested files and describe what to change. The connected agent can request the saved viewport image and the exact source for the files you confirm. Each read is pinned to the current session revision. The source is always the synced baseline. Existing changes are available separately from the selected options.
+2. Keep the connected chat active. If it is idle, ask it to resume this session and submit three directions. The server cannot wake a closed chat. A chat connection needs the remote MCP tools, with project access granted to that host.
+3. Choose **Compare** and build previews. Each preview runs the application again, including when you switch ideas, finish adjusting a control or page through the screen. The owner can build up to three missing previews in sequence. The server limits an owner to 20 starts per hour.
+4. Choose one direction. Use **Take a section** to bring over a named section from a second direction. Studio keeps the originals and renders the combination as a new option. Agent edits need matching section labels and independently applicable changes. The server rejects overlapping or ambiguous replacements. Point at an area to ask for a refinement, or adjust the supplied controls yourself.
+5. Choose **Keep** to freeze a draft. Review the actual edits and visible capture, then verify. On a dry run, the repository stays unchanged. Use the back arrow to return to the canvas. The latest rendered directions appear together below the designs. Images come from the owner’s session and stay out of the shared canvas document. Reopening the session starts no build.
+
+A screen can span several visible areas. Paging requests a new 1280 × 800 render, up to 40,000 pixels down. Comparison previews are bound to the current route, position, theme and motion setting. Up to six thumbnails fit in a session, subject to its byte budget. Approval checks the active viewport. It cannot certify unvisited areas, every responsive size or application behavior. The owner can confirm up to eight files. Each option supports up to eight exact replacements and eight numeric controls. A section is a named group of source changes supplied by an agent. Arbitrary visual layers are not inferred from a screenshot.
+
 ## Try it offline
 
 Use Node 22.12 or newer, npm and Chromium. Run `npm ci` and `npm run test:cloud`. Set `CHROMIUM_PATH` to a system Chromium path when needed. For screenshots, set `STUDIO_CLOUD_EVIDENCE` and `STUDIO_VIEWER_OUT` to new local directories. The scripts use known fixtures, temporary folders and loopback traffic. Never point a local fixture runner at imported code.
@@ -11,6 +23,12 @@ Use Node 22.12 or newer, npm and Chromium. Run `npm ci` and `npm run test:cloud`
 - A separate proof uses MCP, a real HTTP handler and a simulated host and authentication boundary. See [client test matrix](cloud-hosts.md). A tool call in a test cannot demonstrate spontaneous discovery in a real conversation.
 - The worker interface accepts a previously authorized provider, a job ID and an expected revision. There is no default provider or paid subscription. The worker test simulates disconnect, retry and cancellation. The publisher test replaces GitHub with an in-memory service.
 
+### Reproduce the full gallery journey
+
+Run `STUDIO_LITT_CHECKOUT=/path/to/litt.md STUDIO_CLOUD_EVIDENCE=/tmp/studio-showcase npm run test:cloud:screen` with a clean copy of `litterthanlit/litt.md` at `4fdbcc358943a4b003deba6c25d24be96e7483a1`. The optional evidence directory receives private screenshots. The fixture checks the source digest before working in a temporary directory, installs public dependencies with scripts disabled, runs the known asset generators and permits only the prescribed inline style edits. This is a developer acceptance test. People using hosted Studio need no checkout.
+
+The test uses the real gallery, Chromium, MCP SDK, Studio sessions and Convex handlers. It uses a test database, simulated identities, a scripted coding agent and a local test runner. It checks the suggested file, sections below the fold, three rendered directions, a mixed layout, hand adjustment, reopening from another browser and MCP client, and a fresh verification render. It never writes to the source repository.
+
 ## Delivery boundaries
 
 1. A visual request can trigger discovery. Discovery never starts a sandbox. The agent reuses a task ID for retries and supplies a new ID for a different task. Explicit resume can offer the four most recently updated authorized sessions for a project. No guessing between matches.
@@ -19,7 +37,7 @@ Use Node 22.12 or newer, npm and Chromium. Run `npm ci` and `npm run test:cloud`
 4. Saved revisions, edits, notes and the latest frame survive runner expiry in Convex. A lease expires after four minutes if a request dies. The owner can retry. A status read is passive. Only a confirmed owner choice produces a decision. A missing reason stays absent. The broader canvas history remains separate. Purging the project removes sessions, frames and preferences.
 5. The owner reviews the exact replacements and capture. A fresh render must match, including the measured press when supplied. For instance edits, Studio compares visible non-overlapping sibling targets with the original frame. When testing a different theme, view Original there before approving. Automated verification cannot cover other pages, hidden siblings, arbitrary business behavior or all CSS states. A dry run performs no git writes. Publication requires an additional operator gate and explicit owner approval.
 
-This first version uses a fixed viewport, explicit path changes and a fresh browser on each render. It does not stream arbitrary app input, preserve sign-in or scroll, or execute JavaScript press handlers. The owner chooses files when the source match is uncertain. Dynamic pages may fail exact verification. A stored frame including metadata is limited to 940 KB. Edits to a kept draft require Undo. Cloud and local modes have separate storage.
+The renderer uses a fixed viewport, explicit path and vertical position, and a fresh browser on each render. It does not stream arbitrary app input, preserve sign-in or execute JavaScript press handlers. The owner chooses files when the source match is uncertain. Dynamic pages may fail exact verification. A stored frame including metadata is limited to 940 KB. Edits to a kept draft require Undo. Cloud and local modes have separate storage.
 
 ## Staging checklist
 

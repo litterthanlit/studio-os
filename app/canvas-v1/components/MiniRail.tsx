@@ -1,5 +1,6 @@
 "use client";
 
+import { ScreenMenu } from "./LiveScreens";
 import * as React from "react";
 import Link from "next/link";
 import { useQuery } from "convex/react";
@@ -506,6 +507,7 @@ export function MiniRail({
             {projectName}
           </span>
 
+          <ScreenMenu />
           {linkedProject ? <RepoSyncChip project={linkedProject} /> : null}
 
           <div className="editor-chip flex h-8 flex-row items-center gap-0.5 p-[2px]">

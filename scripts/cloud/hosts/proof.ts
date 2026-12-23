@@ -11,6 +11,7 @@ import { CloudError } from "../../../lib/cloud/edits";
 import type { CloudOption, CloudPreference, CloudFrame } from "../../../lib/cloud/types";
 import type { CloudLink, CloudRecord } from "../../../lib/cloud/store";
 import { STUDIO_CANVAS_APP_HTML, STUDIO_CANVAS_APP_URI } from "../../../lib/mcp-apps/studio-canvas-app-html";
+import { verifyScreen } from "./screen-proof";
 
 const origin = "https://studio.invalid";
 const link: CloudLink = {
@@ -175,7 +176,8 @@ async function appProof(host: Awaited<ReturnType<typeof startHost>>, initial: ob
 async function main() {
   process.env.STUDIO_CLOUD_ENABLED = "1";
   const { verifyHttp } = await import("./http");
-  await verifyHttp(link);
+  const confirmed = await verifyScreen(link);
+  await verifyHttp(link, confirmed);
   const first = await startHost("ChatGPT", false);
   const second = await startHost("Claude");
   const third = await startHost("Antigravity");

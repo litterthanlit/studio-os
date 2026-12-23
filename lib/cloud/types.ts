@@ -2,6 +2,7 @@ export type RenderInput = {
   files: Record<string, Uint8Array>;
   rootPath: string;
   route: string;
+  scrollY?: number;
   theme: "light" | "dark";
   reducedMotion: boolean;
   pressSelector?: string;
@@ -17,6 +18,8 @@ export type CloudTarget = {
   path?: string;
 };
 export type CloudFrame = {
+  scrollY?: number;
+  scrollHeight?: number;
   image: string;
   pressImage?: string;
   width: number;
@@ -34,7 +37,7 @@ export type CloudControl = {
   value: number;
   unit: "scale" | "px" | "ms" | "%" | "deg" | "number";
 };
-export type CloudEdit = { path: string; find: string; replace: string };
+export type CloudEdit = { section?: string; path: string; find: string; replace: string };
 /** Unique immutable option id. In replace, {{controlId}} binds a numeric value. */
 export type CloudOption = {
   id: string;
@@ -57,10 +60,11 @@ export type CloudSession = {
   preference: CloudPreference;
   dismissed: boolean;
   route: string;
+  scrollY?: number;
   theme: "light" | "dark";
   reducedMotion: boolean;
   selection?: CloudTarget;
-  scope: "instance" | "component";
+  scope: "instance" | "component" | "screen";
   paths: string[];
   options: CloudOption[];
   activeId: string | null;
@@ -86,21 +90,31 @@ export type CloudSession = {
   error?: string;
 };
 export type CloudResponse = {
+  previews?: { optionId: string | null; image: string }[];
   pastChoices?: import("../verify/choice").PastChoices;
   session: CloudSession;
   frame?: CloudFrame;
   sessionUrl: string;
 };
 export type CloudAction =
-  | { action: "open"; taskId: string; intent: string; visual?: boolean; explicit?: boolean }
+  | { action: "open"; taskId: string; intent: string; route?: string; visual?: boolean; explicit?: boolean }
   | { action: "discover"; taskId: string; resume?: boolean }
   | { action: "note"; text: string }
   | { action: "status" | "resume" | "plan" | "render" | "cancel" | "keep" | "undo" | "redo" | "dismiss" }
   | { action: "consent"; digest: string }
-  | { action: "select"; selector: string; paths: string[]; scope: "instance" | "component" }
+  | {
+      action: "select";
+      intent?: string;
+      selector: string;
+      paths: string[];
+      scope: "instance" | "component" | "screen";
+    }
   | { action: "preference"; preference: CloudPreference }
-  | { action: "view"; route?: string; theme?: "light" | "dark"; reducedMotion?: boolean }
+  | { action: "view"; route?: string; scrollY?: number; theme?: "light" | "dark"; reducedMotion?: boolean }
   | { action: "submit"; options: CloudOption[] }
+  | { action: "mix"; optionId: string; section: string }
+  | { action: "screen" }
+  | { action: "source"; path: string; offset?: number }
   | { action: "switch"; optionId: string | null }
   | { action: "tune"; controlId: string; value: number }
   | { action: "approve"; digest: string; reason?: string };

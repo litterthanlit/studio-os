@@ -56,12 +56,12 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
       async recent() {
         return db.query(api.cloudSessions.recent, creds);
       },
-      async read(key, byTask = false) {
+      async read(key, byTask = false, includeFrame = false) {
         const { state, frame, ...rest } = await db.query(api.cloudSessions.read, {
           ...creds,
           key,
           byTask,
-          includeFrame: role === "owner",
+          includeFrame: role === "owner" || includeFrame,
         });
         return {
           ...rest,

@@ -1,9 +1,31 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronDown, Cloud, Component, GitPullRequestDraft, Plus, Sparkles, X } from "lucide-react";
-import type { CloudPreference, CloudResponse, CloudSession, CloudTarget } from "@/lib/cloud/types";
+import { ArrowDown, ArrowUp, Check, ChevronDown, Cloud, Component, Copy, GitPullRequestDraft, PanelsTopLeft, Plus, Search, Sparkles, X } from "lucide-react";
+import type { CloudFrame, CloudPreference, CloudResponse, CloudSession, CloudTarget } from "@/lib/cloud/types";
 import type { Send } from "./useCloudSession";
 
 type PanelProps = { session: CloudSession; send: Send; busy: boolean };
+
+function visibleRange(frame: CloudFrame) {
+  const start = frame.scrollY ?? 0;
+  return (start + 1) + "–" + (start + frame.height) + " of " + (frame.scrollHeight ?? frame.height) + " px";
+}
+
+export function ScreenPager({ frame, disabled, send }: { frame: CloudFrame; disabled: boolean; send: Send }) {
+  const current = frame.scrollY ?? 0;
+  const last = Math.min(40_000, (frame.scrollHeight ?? frame.height) - frame.height);
+  if (last <= 0) return null;
+  return <div className="ce-row ce-pager" role="group" aria-label="Preview another part of the screen">
+    <button disabled={disabled || current <= 0} title="Render the previous area" aria-label="Previous screen area"
+      data-testid="cloud-page-up" onClick={() => send({ action: "view", scrollY: Math.max(0, Math.floor((current - 1) / frame.height) * frame.height) })}>
+      <ArrowUp size={14} />
+    </button>
+    <span role="status" data-testid="cloud-visible-range">{visibleRange(frame)}</span>
+    <button disabled={disabled || current >= last} title="Render the next area" aria-label="Next screen area"
+      data-testid="cloud-page-down" onClick={() => send({ action: "view", scrollY: Math.min(last, current + frame.height) })}>
+      <ArrowDown size={14} />
+    </button>
+  </div>;
+}
 
 export function Launch({ session, send, busy }: PanelProps) {
   const { plan, consented } = session;
@@ -12,8 +34,9 @@ export function Launch({ session, send, busy }: PanelProps) {
     <Cloud size={24} />
     <h1>{busy ? "Preparing your app…" : launch ? "Run this app in Studio?" : "Open your preview"}</h1>
     <p>{session.repoKey} · {session.baseSha.slice(0, 8)}{session.rootPath && " · " + session.rootPath}</p>
+    {session.route !== "/" && <p>Opening {session.route}</p>}
     {launch && <>
-      <pre>{[plan.install, plan.command].filter(Boolean).join("\n")}</pre>
+      <pre aria-label="Startup commands">{[plan.install, plan.command].filter(Boolean).join("\n")}</pre>
       <p>These commands run repository code in an isolated cloud workspace. Your GitHub files stay untouched.</p>
     </>}
     {launch
@@ -58,11 +81,46 @@ export function Preferences({ session, send, busy }: PanelProps) {
   </details>;
 }
 
-export function Confirm({ session, send, busy, target, close }: PanelProps & { target: CloudTarget; close: () => void }) {
+// Filename matching is a convenience, never evidence of ownership. Show the
+// complete path and require confirmation even when there's a single candidate.
+function suggestPage(route: string, choices: string[]) {
+  const part = route.toLowerCase().split("/").filter(Boolean).at(-1);
+  const routes: string[] = [];
+  const others: string[] = [];
+  for (const path of choices) {
+    const pieces = path.toLowerCase().split("/");
+    const file = pieces.pop()!;
+    if (!/\.[jt]sx?$/.test(file)) continue;
+    const name = file.replace(/\.[jt]sx?$/, "").replace(/^\d+[-_]/, "");
+    const index = ["index", "page"].includes(name) &&
+      (part ? pieces.at(-1) === part : ["app", "pages", "src"].includes(pieces.at(-1) ?? ""));
+    if (!index && name !== part) continue;
+    if (pieces.some(folder => ["pages", "routes", "app"].includes(folder))) routes.push(path);
+    else others.push(path);
+  }
+  const matches = routes.length ? routes : others;
+  return matches.length === 1 ? matches[0] : "";
+}
+
+export function Confirm({ session, send, busy, target, screen, close }: PanelProps & {
+  target: CloudTarget;
+  screen: boolean;
+  close: () => void;
+}) {
   const choices = session.availablePaths;
   const known = target.path && choices.includes(target.path) ? target.path : "";
-  const [paths, setPaths] = useState([known || (choices.length === 1 ? choices[0] : "")]);
-  const [scope, setScope] = useState<CloudSession["scope"]>("instance");
+  const [paths, setPaths] = useState(() => {
+    if (screen && session.scope === "screen" && session.paths.length) return session.paths;
+    const page = screen && suggestPage(session.route, choices);
+    return [known || page || (choices.length === 1 ? choices[0] : "")];
+  });
+  const [scope, setScope] = useState<CloudSession["scope"]>(screen ? "screen" : "instance");
+  const [brief, setBrief] = useState(() => session.intent === "Explore this app" ? "" : session.intent);
+  const [filter, setFilter] = useState("");
+  const files = filter.trim() && paths.includes("")
+    ? choices.filter(file => file.toLowerCase().includes(filter.trim().toLowerCase()))
+    : choices;
+  const limit = screen ? 8 : 4;
   if (session.options.length) {
     return <div className="ce-stack">
       <strong>{target.label}</strong>
@@ -73,37 +131,99 @@ export function Confirm({ session, send, busy, target, close }: PanelProps & { t
   }
   return <div className="ce-stack">
     <div className="ce-row">
-      <Component size={16} /><strong className="ce-cut">{target.label}</strong>
-      <button aria-label="Cancel selection" onClick={close}><X size={16} /></button>
+      {screen ? <PanelsTopLeft size={17} /> : <Component size={16} />}
+      <strong className="ce-cut">{screen ? "Redesign this screen" : target.label}</strong>
+      <button disabled={busy} aria-label="Cancel selection" onClick={close}><X size={16} /></button>
     </div>
-    <label>Apply to
-      <select value={scope} data-testid="cloud-scope" onChange={(e) => setScope(e.target.value as CloudSession["scope"])}>
+    {screen ? <label>What should change?
+      <textarea data-testid="cloud-brief" rows={4} maxLength={2048} value={brief} disabled={busy}
+        placeholder="Try three layouts with a calmer header and more space for the gallery."
+        onChange={(e) => setBrief(e.target.value)} />
+    </label> : <label>Apply to
+      <select value={scope} disabled={busy} data-testid="cloud-scope" onChange={(e) => setScope(e.target.value as CloudSession["scope"])}>
         <option value="instance">Just this instance</option><option value="component">Shared component</option>
       </select>
-    </label>
-    <p>{known ? "Check the source before sharing this selection with your agent." : "Check where this lives. Studio couldn’t confirm a source match."}</p>
-    {paths.map((path, i) => <div className="ce-row" key={i}>
-      <select aria-label={"Source file " + (i + 1)} data-testid={i ? undefined : "cloud-path"} value={path}
-        onChange={(e) => setPaths(paths.map((item, index) => i === index ? e.target.value : item))}>
-        <option value="">Choose a source file</option>
-        {choices.map((file) => <option key={file} disabled={path !== file && paths.includes(file)}>{file}</option>)}
-      </select>
-      {i > 0 && <button aria-label="Remove file" onClick={() => setPaths(paths.filter((_, n) => n !== i))}><X size={14} /></button>}
-    </div>)}
-    {paths.length < Math.min(4, choices.length) && <button disabled={paths.includes("")} onClick={() => setPaths([...paths, ""])}>
-      <Plus size={14} /> Add file
-    </button>}
-    {!choices.length && <p>No editable source files were found for this app.</p>}
-    <button className="ce-primary" data-testid="cloud-confirm" disabled={busy || paths.includes("")}
+    </label>}
+    {screen ? <div>
+        <h2>Files to share</h2>
+        <p>Check the page file and add its layout or styles. Suggestions use file names.</p>
+    </div> : <p>{known ? "Check the source before sharing this selection with your agent." : "Check where this lives. Studio couldn’t confirm a source match."}</p>}
+    <div className="ce-files">
+      {choices.length > 20 && paths.includes("") && <label className="ce-row ce-filter">
+        <Search size={14} />
+        <input type="search" aria-label="Filter available files" placeholder="Find a source file…" value={filter}
+          disabled={busy} onChange={(e) => setFilter(e.target.value)} />
+      </label>}
+      {paths.map((path, i) => <div key={i}>
+        <div className="ce-row">
+          <select aria-label={"Source file " + (i + 1)} data-testid={i ? undefined : "cloud-path"} value={path}
+            disabled={busy} title={path} onChange={(e) => setPaths(paths.map((item, index) => i === index ? e.target.value : item))}>
+            <option value="">{path || files.length ? "Choose a source file" : "No matching files"}</option>
+            {(path ? choices : files).map((file) => <option key={file} value={file} disabled={path !== file && paths.includes(file)}>
+              {file === path && file.length > 24 ? file.split("/").at(-1) : file}
+            </option>)}
+          </select>
+          {i > 0 && <button aria-label={"Remove file " + (i + 1)} disabled={busy} onClick={() => setPaths(paths.filter((_, n) => n !== i))}><X size={14} /></button>}
+        </div>
+        {path.length > 24 && <p>{path}</p>}
+      </div>)}
+      {paths.length < Math.min(limit, choices.length) && <button className="ce-text-button" data-testid="cloud-add-path" disabled={busy || paths.includes("")} onClick={() => { setFilter(""); setPaths([...paths, ""]); }}>
+        <Plus size={14} /> Add file
+      </button>}
+      {!choices.length && <p>No editable source files were found for this app.</p>}
+    </div>
+    {screen && <p>Your connected agent can read this screen and the files you select. Changes to shared files may affect other screens.</p>}
+    <button className="ce-primary" data-testid="cloud-confirm" disabled={busy || paths.includes("") || (screen && !brief.trim())}
       onClick={async () => {
-        if (await send({ action: "select", selector: target.selector, paths, scope })) close();
-      }}>Confirm selection</button>
+        if (await send({ action: "select", selector: target.selector, paths, scope, ...(screen && { intent: brief.trim() }) })) close();
+      }}>{screen ? "Confirm & request 3 ideas" : "Confirm selection"}</button>
   </div>;
 }
 
-export function Note({ send, busy, session }: PanelProps) {
+export function WaitingForAgent({ session }: { session: CloudSession }) {
+  const prompt = "Continue the screen redesign I just started in Studio. Show me three directions that I can mix and adjust.";
+  const [state, setState] = useState<"ready" | "copied" | "manual">("ready");
+  return <div className="ce-stack">
+    <p>{session.intent}</p>
+    <div className="ce-waiting">
+      <h2>Waiting for your agent</h2>
+      <p>Ideas appear here as your agent sends them. If it’s idle, send this in your connected chat.</p>
+      {state === "manual" && <textarea aria-label="Prompt for your agent" readOnly value={prompt} onFocus={(e) => e.target.select()} />}
+      <button className="ce-text-button" onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(prompt);
+          setState("copied");
+        } catch { setState("manual"); }
+      }}>{state === "copied" ? <Check size={14} /> : <Copy size={14} />}{state === "copied" ? "Prompt copied" : "Copy prompt"}</button>
+    </div>
+  </div>;
+}
+
+export function DetailNote({ session, target, scrollY, send, close, busy }: PanelProps & { target: CloudTarget; scrollY?: number; close: () => void }) {
   const [text, setText] = useState("");
-  return <div className="ce-compose">
+  // Use measured coordinates, never untrusted page text as an instruction.
+  const box = [target.x, target.y, target.width, target.height].map(Math.round).join(", ");
+  const prefix = "On " + session.route + " (" + (session.activeId ?? "original") + ") at scroll " + (scrollY ?? 0) + "px, visible x, y, width, height [" + box + "] — ";
+  return <div className="ce-stack">
+    <div className="ce-row">
+      <Component size={16} /><strong className="ce-cut">{target.label}</strong>
+      <button aria-label="Cancel feedback" disabled={busy} onClick={close}><X size={16} /></button>
+    </div>
+    <label>What should your agent refine?
+      <textarea data-testid="cloud-detail" value={text} readOnly={busy}
+        onChange={e => setText(e.target.value)} rows={4} maxLength={2048 - prefix.length} />
+    </label>
+    <p>Your agent will see this area in the context of the whole screen.</p>
+    <button className="ce-primary" disabled={busy || !text.trim()} data-testid="cloud-detail-save"
+      onClick={async () => {
+        if (await send({ action: "note", text: prefix + text.trim() })) close();
+      }}>Save note for your agent</button>
+  </div>;
+}
+
+export function Note({ send, busy, session, hidden }: PanelProps & { hidden?: boolean }) {
+  const [text, setText] = useState("");
+  return <div className="ce-compose" hidden={hidden}>
     {session.notes.length > 0 && <details>
       <summary className="ce-cut">Saved for your agent · {session.notes.length}</summary>
       {session.notes.map((note, i) => <p key={i}>{note}</p>)}
@@ -139,7 +259,9 @@ export function Review({ snapshot, current, close, send, busy, error }: {
         <GitPullRequestDraft size={18} /><h2 id="cloud-review-title">Review your draft</h2>
         <button aria-label="Close review" onClick={close}><X size={16} /></button>
       </div>
-      <p>{repoKey} · {baseSha.slice(0, 8)} · {snapshot.session.scope === "component" ? "Shared component" : "One instance"}</p>
+      <p>{repoKey} · {baseSha.slice(0, 8)} · {snapshot.session.scope === "screen" ? "Whole screen · " + snapshot.session.route : snapshot.session.scope === "component" ? "Shared component" : "One instance"}</p>
+      {snapshot.frame && snapshot.session.scope === "screen" &&
+        <p>Visual checks cover this viewport only ({visibleRange(snapshot.frame)}).</p>}
       {snapshot.frame?.image.startsWith("data:image/png;base64,") &&
         // eslint-disable-next-line @next/next/no-img-element -- Frozen PNG, never a public URL.
         <img alt="Draft preview" src={snapshot.frame.image} />}

@@ -7,7 +7,7 @@ import type { CloudFrame, RenderInput } from "../types";
 import { installArgs, port, prepare, validPath } from "./plan";
 
 const home = "/vercel/sandbox";
-const app = home + "/project";
+const project = home + "/project";
 const tools = home + "/studio";
 const incoming = home + "/incoming";
 const registry = "registry.npmjs.org";
@@ -34,6 +34,8 @@ const png = z
 const frameSchema = z.object({
   width: z.literal(1280),
   height: z.literal(800),
+  scrollY: z.number().int().min(0).max(40_000).optional(),
+  scrollHeight: z.number().int().min(800).max(2_147_483_647).optional(),
   image: png,
   pressImage: png.optional(),
   pressedScale: z.number().min(0).max(10).optional(),
@@ -54,6 +56,12 @@ const frameSchema = z.object({
 
 export function sanitizeFrame(data: unknown, input: RenderInput): CloudFrame {
   const frame = frameSchema.parse(data);
+  if (
+    (frame.scrollY === undefined) !== (frame.scrollHeight === undefined) ||
+    (frame.scrollY ?? 0) > (frame.scrollHeight ?? frame.height) - frame.height ||
+    (input.scrollY && frame.scrollY === undefined)
+  )
+    throw new Error("Invalid captured viewport");
   const prefix = input.rootPath ? input.rootPath + "/" : "";
   for (const target of frame.targets) {
     const path = prefix + target.path;
@@ -89,12 +97,12 @@ async function toolchain() {
   ];
 }
 
-function sourceFiles(input: RenderInput, prefix: string) {
+function sourceFiles(input: RenderInput, prefix: string, styles: string[]) {
   const items = [];
   let size = 0;
   for (const [path, content] of Object.entries(input.files)) {
-    if (!path.startsWith(prefix)) continue;
-    const name = path.slice(prefix.length);
+    if (!path.startsWith(prefix) && !styles.includes(path)) continue;
+    const name = path;
     if (!validPath(name)) throw new CloudError("Invalid source path.");
     if (
       name
@@ -121,9 +129,13 @@ function sourceFiles(input: RenderInput, prefix: string) {
  * Only dependency metadata goes to npm. The app code runs as a separate user.
  */
 export async function runIsolated(input: RenderInput, create: Create): Promise<CloudFrame> {
-  const { args, prefix, pkg, lock } = prepare(input.files, input.rootPath);
-  const files = sourceFiles(input, prefix);
+  const { args, prefix, pkg, lock, styles, generators } = prepare(input.files, input.rootPath);
+  const files = sourceFiles(input, prefix, styles);
+  const app = input.rootPath ? project + "/" + input.rootPath : project;
   if (!/^\/(?!\/)[\w/.-]{0,255}$/.test(input.route)) throw new CloudError("Choose a local app route.");
+  const scrollY = input.scrollY ?? 0;
+  if (!Number.isInteger(scrollY) || scrollY < 0 || scrollY > 40_000)
+    throw new CloudError("Invalid scroll position.");
   const timeout = AbortSignal.timeout(wallTime);
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   let vm: Awaited<ReturnType<Create>> | undefined;
@@ -161,7 +173,7 @@ export async function runIsolated(input: RenderInput, create: Create): Promise<C
       });
       if (!detach && (await job.wait({ signal })).exitCode !== 0) throw new Error();
     }
-    const asApp = (command: string[], launch = false) =>
+    const asApp = (command: string[], launch = false, cwd = app) =>
       run(
         "runuser",
         [
@@ -176,7 +188,7 @@ export async function runIsolated(input: RenderInput, create: Create): Promise<C
           "CI=1",
           ...command,
         ],
-        app,
+        cwd,
         true,
         launch,
       );
@@ -196,7 +208,7 @@ export async function runIsolated(input: RenderInput, create: Create): Promise<C
       ],
       { signal },
     );
-    await run("chown", ["-R", "studioapp", app], home, true);
+    await run("chown", ["-R", "studioapp", project], home, true);
     await asApp(["npm", ...installArgs]);
     reason = "Could not confirm private sandbox isolation.";
     await session.update({ networkPolicy: "deny-all" }, { signal });
@@ -206,13 +218,15 @@ export async function runIsolated(input: RenderInput, create: Create): Promise<C
       await session.writeFiles(files.slice(i, i + 100), { signal });
     }
     await run("chmod", ["-R", "a+rX", incoming]);
-    await asApp(["cp", "-R", incoming + "/.", "."]);
+    await asApp(["cp", "-R", incoming + "/.", "."], false, project);
+    reason = "The app's asset preparation failed. Check the reviewed Node scripts.";
+    for (const script of generators) await asApp(["node", script]);
     const { theme, route, reducedMotion, pressSelector } = input;
     await session.writeFiles(
       [
         {
           path: tools + "/request.json",
-          content: Buffer.from(JSON.stringify({ port, theme, route, reducedMotion, pressSelector })),
+          content: Buffer.from(JSON.stringify({ port, theme, route, reducedMotion, pressSelector, scrollY })),
         },
       ],
       { signal },

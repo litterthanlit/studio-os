@@ -9,6 +9,7 @@
  */
 
 import { useReferenceXray } from "../hooks/useReferenceXray";
+import { LiveScreenRow } from "./LiveScreens";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
@@ -2344,6 +2345,7 @@ export function UnifiedCanvasView({
             </div>
           </div>
         )}
+          <LiveScreenRow />
         <IdeaLinks
           directions={state.agentDirections}
           items={items}

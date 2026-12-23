@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CloudAction, CloudRequest, CloudResponse } from "@/lib/cloud/types";
 
-export type EditorProps = { projectId: string; sessionId?: string; token?: string };
+export type EditorProps = {
+  projectId: string;
+  sessionId?: string;
+  token?: string;
+  initialRoute?: string;
+  initialCompare?: boolean;
+  initialIntent?: string;
+  onExit?: () => void;
+  onSession?: (data: CloudResponse) => void;
+};
 export type Send = (action: CloudAction, revision?: number) => Promise<boolean>;
 
 class RequestError extends Error {
@@ -27,7 +36,13 @@ async function request(body: CloudRequest, token: string | undefined, signal: Ab
 
 // Never replay a mutation on top of a newly read revision. A late poll can't
 // replace a response from an edit, even if the request completes out of order.
-export function useCloudSession({ projectId, sessionId, token }: EditorProps) {
+export function useCloudSession({ projectId, sessionId, token, initialRoute, initialIntent, onExit, onSession }: EditorProps) {
+  // Pin opening context for this mount. Canvas updates must never start new work.
+  const [opening] = useState(() => ({
+    route: initialRoute,
+    intent: initialIntent?.trim() || "Explore this app",
+    embedded: Boolean(onExit),
+  }));
   const [data, setData] = useState<CloudResponse>();
   const [pending, setPending] = useState<CloudAction["action"] | undefined>("open");
   const [error, setError] = useState("");
@@ -57,7 +72,7 @@ export function useCloudSession({ projectId, sessionId, token }: EditorProps) {
     try {
       if (!id) task.current ||= crypto.randomUUID();
       const firstAction = action ?? (id ? { action: "resume" } : {
-        action: "open", taskId: task.current, explicit: true, intent: "Explore this app",
+        action: "open", taskId: task.current, explicit: true, intent: opening.intent, route: opening.route,
       });
       const read = (command: CloudAction, key?: string, version?: number) =>
         request({ ...command, sessionId: key, projectId, revision: version }, token, controller.signal, poll ? cached : undefined);
@@ -86,10 +101,10 @@ export function useCloudSession({ projectId, sessionId, token }: EditorProps) {
         result = await read({ action: "plan" }, result.session.sessionId, result.session.revision);
       }
       if (!current() || (before && result.session.revision < before.revision)) return false;
-      if (!id) {
+      if (!id && !opening.embedded) {
         const url = new URL(location.href);
         url.searchParams.set("sessionId", result.session.sessionId);
-        history.replaceState(null, "", url);
+        history.replaceState(history.state, "", url);
       }
       latest.current = result;
       setData(result);
@@ -109,7 +124,28 @@ export function useCloudSession({ projectId, sessionId, token }: EditorProps) {
         setPending(undefined);
       }
     }
-  }, [projectId, sessionId, token]);
+  }, [projectId, sessionId, token, opening]);
+
+  // A single, explicit build request can render up to three missing previews.
+  // Stop on any conflict, failed render, cancellation, or unmount. Polling never
+  // launches a render. Each request uses its predecessor's committed revision.
+  async function buildPreviews(ids: (string | null)[]) {
+    let revision = data?.session.revision;
+    for (const optionId of ids.slice(0, 3)) {
+      if (revision === undefined || !await update({ action: "switch", optionId }, revision)) return;
+      const session = latest.current?.session;
+      if (!session || session.error || session.activeId !== optionId || session.status !== "ready") return;
+      revision = session.revision;
+    }
+  }
+
+  const notified = useRef<CloudResponse | undefined>(undefined);
+  useEffect(() => {
+    if (data && notified.current !== data) {
+      notified.current = data;
+      onSession?.(data);
+    }
+  }, [data, onSession]);
 
   const invalidate = useCallback(() => {
     generation.current++;
@@ -134,5 +170,5 @@ export function useCloudSession({ projectId, sessionId, token }: EditorProps) {
     };
   }, [update, invalidate]);
 
-  return { data, pending, busy: !!pending, error, send: update, refresh: () => update(data ? { action: "status" } : undefined) };
+  return { data, pending, busy: !!pending, error, buildPreviews, send: update, refresh: () => update(data ? { action: "status" } : undefined) };
 }

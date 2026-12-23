@@ -17,12 +17,25 @@ const control = z.strictObject({
   value: z.number(),
   unit: z.enum(["scale", "px", "ms", "%", "deg", "number"]),
 });
+const route = z
+  .string()
+  .max(256)
+  .regex(/^\/(?!\/)(?:[\w/.-])*$/)
+  .optional();
+const section = z.string().trim().min(1).max(60);
 const option = z.strictObject({
   id,
   title: z.string().trim().min(1).max(100),
   summary: text,
   edits: z
-    .array(z.strictObject({ path, find: z.string().min(1).max(12_000), replace: z.string().max(12_000) }))
+    .array(
+      z.strictObject({
+        section: section.optional(),
+        path,
+        find: z.string().min(1).max(12_000),
+        replace: z.string().max(12_000),
+      }),
+    )
     .min(1)
     .max(8),
   controls: z.array(control).max(8),
@@ -33,6 +46,7 @@ const schema = z.discriminatedUnion("action", [
     action: z.literal("open"),
     taskId: id,
     intent: text,
+    route,
     explicit: z.boolean().optional(),
     visual: z.boolean().optional(),
   }),
@@ -47,8 +61,9 @@ const schema = z.discriminatedUnion("action", [
     ...base,
     action: z.literal("select"),
     selector: z.string().min(1).max(1024),
-    paths: z.array(path).min(1).max(4),
-    scope: z.enum(["component", "instance"]),
+    intent: text.optional(),
+    paths: z.array(path).min(1).max(8),
+    scope: z.enum(["component", "instance", "screen"]),
   }),
   z.strictObject({
     ...base,
@@ -58,15 +73,15 @@ const schema = z.discriminatedUnion("action", [
   z.strictObject({
     ...base,
     action: z.literal("view"),
-    route: z
-      .string()
-      .max(256)
-      .regex(/^\/(?!\/)(?:[\w/.-])*$/)
-      .optional(),
+    scrollY: z.number().int().min(0).max(40000).optional(),
+    route,
     theme: z.enum(["light", "dark"]).optional(),
     reducedMotion: z.boolean().optional(),
   }),
   z.strictObject({ ...base, action: z.literal("submit"), options: z.array(option).min(1).max(3) }),
+  z.strictObject({ ...base, action: z.literal("source"), path, offset: z.number().int().min(0).optional() }),
+  z.strictObject({ ...base, action: z.literal("screen") }),
+  z.strictObject({ ...base, action: z.literal("mix"), optionId: id, section }),
   z.strictObject({ ...base, action: z.literal("switch"), optionId: id.nullable() }),
   z.strictObject({ ...base, action: z.literal("tune"), controlId: id, value: z.number() }),
   z.strictObject({
@@ -77,4 +92,4 @@ const schema = z.discriminatedUnion("action", [
   }),
 ]);
 
-export { option as cloudOptionSchema, schema };
+export { option as cloudOptionSchema, route as cloudRouteSchema, schema };

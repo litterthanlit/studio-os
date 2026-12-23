@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { z } from "zod";
 import { CloudError, digest } from "../edits";
 import type { RenderInput } from "../types";
@@ -13,7 +14,7 @@ export const installArgs = [
 ];
 
 const manifest = z.object({
-  scripts: z.object({ dev: z.string() }),
+  scripts: z.object({ dev: z.string(), predev: z.string().optional() }).catchall(z.string()),
   dependencies: z.record(z.string(), z.string()).optional(),
   devDependencies: z.record(z.string(), z.string()).optional(),
   optionalDependencies: z.record(z.string(), z.string()).optional(),
@@ -33,6 +34,8 @@ const entry = manifest.omit({ scripts: true }).extend({
   optional: z.boolean().optional(),
   devOptional: z.boolean().optional(),
   peer: z.boolean().optional(),
+  inBundle: z.boolean().optional(),
+  bundleDependencies: z.array(z.string()).optional(),
   link: z.literal(false).optional(),
 });
 const lockSchema = z.object({ lockfileVersion: z.literal(3), packages: z.record(z.string(), entry) });
@@ -61,7 +64,56 @@ export function validPath(path: string) {
   );
 }
 
-/** Only an app with its own complete public npm lock is eligible. No shell, predev or postdev. */
+const configName = /^(?:next|vite)\.config\.[cm]?[jt]s$/;
+
+/** Some nested apps derive styles from a sibling token directory. Only take flat CSS
+ * next to a literal relative style reference in the app config. Never import code,
+ * follow links, read the host filesystem or expose these files for editing. */
+export function sharedStyles(files: RenderInput["files"], root: string) {
+  if (!root || !validPath(root)) return [];
+  const prefix = root + "/";
+  const dirs = new Set<string>();
+  for (const [path, content] of Object.entries(files)) {
+    if (!path.startsWith(prefix) || !configName.test(path.slice(prefix.length))) continue;
+    const source = Buffer.from(content).toString("utf8");
+    for (const m of source.matchAll(/["'`]((?:\.\.\/)+[\w/-]+\.css)["'`]/g)) {
+      const file = posix.join(root, m[1]);
+      if (validPath(file) && !file.startsWith(prefix) && Object.hasOwn(files, file))
+        dirs.add(posix.dirname(file));
+    }
+  }
+  return Object.keys(files)
+    .filter((p) => dirs.has(posix.dirname(p)) && /^[\w/-]+\.css$/.test(p))
+    .sort();
+}
+
+// Translate a small declarative subset of predev to explicit Node argv. Never invoke
+// npm run, a lifecycle hook, the shell, or an executable chosen by the repository.
+function preparation(
+  scripts: z.infer<typeof manifest>["scripts"],
+  files: RenderInput["files"],
+  prefix: string,
+) {
+  if (!scripts.predev) return [];
+  const steps = scripts.predev.trim().split(/\s*&&\s*/);
+  if (steps.length > 6) throw new CloudError("Too many app preparation steps.");
+  return steps.map((step) => {
+    const alias = /^npm run (?:-s )?([\w:-]+)$/.exec(step);
+    const command = alias ? scripts[alias[1]] : step;
+    const script = /^node (?:\.\/)?([\w-]+(?:\/[\w.-]+)*\.[cm]?js)$/.exec(command ?? "")?.[1];
+    if (
+      !script ||
+      script.startsWith("-") ||
+      !validPath(script) ||
+      script.split("/").some((part) => part.startsWith(".") || part === "node_modules") ||
+      !Object.hasOwn(files, prefix + script)
+    )
+      throw new CloudError("App preparation requires direct Node scripts with no arguments.");
+    return script;
+  });
+}
+
+/** Only an app with its own complete public npm lock is eligible. No shell or install hooks. */
 export function prepare(files: RenderInput["files"], rootPath: string) {
   if (rootPath && !validPath(rootPath)) throw new CloudError("Choose a valid app root.");
   const prefix = rootPath ? rootPath + "/" : "";
@@ -90,9 +142,22 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   }
   for (const [path, dep] of Object.entries(lock.data.packages)) {
     if (!supported(dep)) throw new CloudError("Only public npm dependencies are supported.");
-    if (!path) continue;
+    if (!path) {
+      if (dep.inBundle) throw new CloudError("Invalid bundled root.");
+      continue;
+    }
     const ids = path.replace(/^node_modules\//, "").split("/node_modules/");
     const name = ids.at(-1)!;
+    // Bundled children have no separate download. The enclosing tarball must be
+    // integrity-checked and must explicitly declare this dependency by name.
+    const parent = lock.data.packages[path.slice(0, path.lastIndexOf("/node_modules/"))];
+    const bundled =
+      dep.inBundle === true &&
+      ids.length > 1 &&
+      !parent?.inBundle &&
+      parent?.bundleDependencies?.includes(name) &&
+      dep.resolved === undefined &&
+      dep.integrity === undefined;
     const url =
       "https://registry.npmjs.org/" + name + "/-/" + name.split("/").at(-1) + "-" + dep.version + ".tgz";
     if (
@@ -100,8 +165,10 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
       !ids.every((id) => packageName.test(id)) ||
       !dep.version ||
       !/^[\w.+-]+$/.test(dep.version) ||
-      dep.resolved !== url ||
-      !/^sha512-[A-Za-z0-9+/]{86}==$/.test(dep.integrity ?? "") ||
+      (dep.bundleDependencies ?? []).some((id) => !packageName.test(id)) ||
+      (dep.inBundle
+        ? !bundled
+        : dep.resolved !== url || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(dep.integrity ?? "")) ||
       Object.entries(dep.bin ?? {}).some(
         ([bin, file]) => !/^[a-zA-Z0-9_-][\w.-]*$/.test(bin) || !validPath(file.replace(/^\.\//, "")),
       )
@@ -113,12 +180,24 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
     ? ["node_modules/next/dist/bin/next", ...dev.split(" ").slice(1), "--hostname", "127.0.0.1"]
     : ["node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--strictPort"];
   args.push("--port", String(port));
-  const command = "node " + args.join(" ");
+  const generators = preparation(pkg.data.scripts, files, prefix);
+  const styles = sharedStyles(files, rootPath);
+  if (styles.length > 48 || styles.reduce((sum, p) => sum + p.length, 0) > 1600)
+    throw new CloudError("Too many shared styles for this preview.");
+  const command = [
+    ...(styles.length ? ["Shared styles from repository: " + styles.join(", ")] : []),
+    ...generators.map((script) => "node " + script),
+    "node " + args.join(" "),
+  ].join("\n");
   const install = "npm " + installArgs.join(" ");
   const configs = Object.keys(files)
     .filter(
       (path) =>
-        path.startsWith(prefix) && /^(?:next|vite)\.config\.[cm]?[jt]s$/.test(path.slice(prefix.length)),
+        styles.includes(path) ||
+        (path.startsWith(prefix) &&
+          (configName.test(path.slice(prefix.length)) ||
+            generators.includes(path.slice(prefix.length)) ||
+            (generators.length > 0 && /(?:\.[cm]js|(?:^|\/)scripts\/.*\.[jt]s)$/.test(path)))),
     )
     .sort()
     .map((path) => [path, digest(Buffer.from(files[path]).toString("base64"))]);
@@ -139,6 +218,8 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   const { dependencies, devDependencies, optionalDependencies } = pkg.data;
   return {
     plan,
+    generators,
+    styles,
     args,
     prefix,
     lock: lock.data,

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isBlockedSecretPath } from "../repo/repo-file-filter";
 import { schema } from "./schema";
 import type { CloudEdit, CloudOption, CloudRequest, CloudSession, RenderInput } from "./types";
 
@@ -21,6 +22,7 @@ export function parseCloudRequest(body: unknown): CloudRequest {
 
 export function editable(path: string, root: string) {
   return (
+    !isBlockedSecretPath(path) &&
     (!root || path.startsWith(root + "/")) &&
     /\.(?:[jt]sx?|css|scss|less)$/i.test(path) &&
     !/\.config\.[^.]+$/i.test(path) &&

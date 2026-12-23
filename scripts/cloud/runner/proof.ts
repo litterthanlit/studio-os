@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
+import { createServer } from "node:http";
+import { createGzip } from "node:zlib";
+import { pack } from "tar-stream";
+import { unpack } from "../../../lib/cloud/github";
 import type { Sandbox } from "@vercel/sandbox";
 import { applyEdits, exactEdits } from "../../../lib/cloud/edits";
 import { preparePlan } from "../../../lib/cloud/runner";
-import { runIsolated } from "../../../lib/cloud/runner/sandbox";
+import { runIsolated, sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
+import { capture } from "../../../lib/cloud/runner/capture.mjs";
+import { launchBrowser } from "./browser";
 import type { CloudFrame, RenderInput } from "../../../lib/cloud/types";
 import { fixtureRunner, loadFixture, sampleOptions, sampleRefinement } from "./index";
 
@@ -14,6 +20,8 @@ async function transport(input: RenderInput, fixture: CloudFrame) {
       installs = 0,
       launches = 0;
     let privateCode = false;
+    const commands: string[][] = [];
+    const uploaded = new Set<string>();
     const controller = new AbortController();
     const vm = {
       persistent: false,
@@ -26,15 +34,18 @@ async function transport(input: RenderInput, fixture: CloudFrame) {
               assert(!file.path.endsWith(".env"));
               if (file.path.includes("/incoming/")) {
                 privateCode = true;
+                uploaded.add(file.path.split("/incoming/")[1]);
                 assert.equal(this.networkPolicy, "deny-all");
               }
             }
           },
-          async runCommand(job: { cmd: string; args: string[]; detached: boolean }) {
+          async runCommand(job: { cmd: string; args: string[]; detached: boolean; cwd: string }) {
             if (job.args.includes("ci")) installs++;
             if (job.args.includes("studioapp") && job.args.includes("node")) {
               assert(privateCode);
               assert.equal(this.networkPolicy, "deny-all");
+              assert(job.cwd.endsWith(input.rootPath ? "/project/" + input.rootPath : "/project"));
+              commands.push(job.args.slice(job.args.indexOf("node") + 1));
               launches++;
             }
             assert(job.detached);
@@ -71,7 +82,14 @@ async function transport(input: RenderInput, fixture: CloudFrame) {
       assert.equal(result.pressedScale, fixture.pressedScale);
       assert.equal(result.pressImage, fixture.pressImage);
       assert.equal(installs, 2);
-      assert.equal(launches, 1);
+      if (input.rootPath) {
+        assert.equal(launches, 3);
+        assert.deepEqual(commands.slice(0, 2), [["scripts/theme.mjs"], ["scripts/docs.cjs"]]);
+        assert(commands[2][0].endsWith("vite.js"));
+        assert(uploaded.has("ui/src/Checkout.jsx"));
+        assert(uploaded.has("tokens/theme.css") && uploaded.has("tokens/brand.css"));
+        assert(!uploaded.has("tokens/tools.js") && !uploaded.has("unrelated/data.css"));
+      } else assert.equal(launches, 1);
     } else {
       await assert.rejects(run, (error: Error) => !error.message.includes("DO_NOT_RETURN"));
       if (test !== "invalid frame") assert.equal(privateCode, false);
@@ -83,8 +101,115 @@ async function transport(input: RenderInput, fixture: CloudFrame) {
   );
 }
 
+async function nestedApp(input: RenderInput, fixture: CloudFrame) {
+  const pkg = JSON.parse(Buffer.from(input.files["package.json"]).toString());
+  const lock = JSON.parse(Buffer.from(input.files["package-lock.json"]).toString());
+  pkg.scripts.predev = "npm run -s tokens && node scripts/docs.cjs";
+  pkg.scripts.tokens = "node scripts/theme.mjs";
+  lock.packages["node_modules/vite"].bundleDependencies = ["parser"];
+  const child = "node_modules/vite/node_modules/parser";
+  lock.packages[child] = { inBundle: true, version: "1.0.0" };
+  const root = "ui";
+  const packed = pack();
+  const stream = packed.pipe(createGzip());
+  const contents = {
+    "tokens/theme.css": ":root{}",
+    "tokens/brand.css": "body{}",
+    "tokens/tools.js": "ignored",
+    "unrelated/data.css": "ignored",
+    "ui/package.json": JSON.stringify(pkg),
+    "ui/package-lock.json": JSON.stringify(lock),
+    "ui/scripts/theme.mjs": "// Generator",
+    "ui/scripts/docs.cjs": "// Generator",
+    "ui/vite.config.ts": 'const css = "../tokens/theme.css";',
+    "ui/src/Checkout.jsx": "export default 0",
+  };
+  for (const [path, data] of Object.entries(contents)) packed.entry({ name: "source/" + path }, data);
+  packed.finalize();
+  const files = await unpack(stream, root);
+  assert(!files["tokens/tools.js"] && !files["unrelated/data.css"]);
+  const plan = preparePlan(files, root);
+  assert.match(plan.command, /tokens\/brand.css, tokens\/theme.css/);
+  assert.match(plan.command, /node scripts\/theme.mjs\nnode scripts\/docs.cjs/);
+  const changed = (path: string, value: string) =>
+    preparePlan({ ...files, [path]: Buffer.from(value) }, root);
+  assert.notEqual(changed("ui/scripts/theme.mjs", "// change").digest, plan.digest);
+  assert.notEqual(changed("tokens/brand.css", "a{}").digest, plan.digest);
+  assert.equal(changed("ui/src/Checkout.jsx", "export default 1").digest, plan.digest);
+  for (const unsafe of [
+    "node ../other.js",
+    "sh script.sh",
+    "node script.js; echo bad",
+    "node --eval.js",
+    "node missing.mjs",
+    "npm run -s missing",
+  ]) {
+    pkg.scripts.predev = unsafe;
+    assert.throws(() => changed("ui/package.json", JSON.stringify(pkg)), /preparation/);
+  }
+  lock.packages[child].resolved = "https://example.invalid/";
+  assert.throws(() => changed("ui/package-lock.json", JSON.stringify(lock)), /tarballs/);
+  delete lock.packages[child].resolved;
+  delete lock.packages["node_modules/vite"].bundleDependencies;
+  assert.throws(() => changed("ui/package-lock.json", JSON.stringify(lock)), /tarballs/);
+  await transport({ ...input, files, rootPath: root }, fixture);
+}
+
+async function longPage(input: RenderInput) {
+  // The navigation paints immediately. The route and its first tile arrive separately.
+  const server = createServer((request, response) => {
+    if (request.url === "/tile.js") {
+      response.setHeader("Content-Type", "text/javascript");
+      setTimeout(
+        () =>
+          response.end(
+            `document.querySelector("main").innerHTML='<h1 id="top">Collection</h1><h2 id="bottom" style="position:absolute;top:1250px">More studies</h2>';`,
+          ),
+        1200,
+      );
+    } else {
+      response.setHeader("Content-Type", "text/html");
+      response.end(`<!doctype html><body style="height:1800px;margin:0"><nav>Shop</nav>
+        <main style="min-height:100vh"></main><script>setTimeout(() => {
+        document.querySelector("main").textContent="Loading";
+        document.head.appendChild(Object.assign(document.createElement("script"),{src:"/tile.js"}));
+      },400)</script></body>`);
+    }
+  });
+  const browser = await launchBrowser();
+  try {
+    await new Promise<void>((ready, reject) => server.on("error", reject).listen(0, "127.0.0.1", ready));
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const render = async (scrollY: number) => {
+      const current = { ...input, scrollY, pressSelector: undefined };
+      const raw = await capture(browser, "http://127.0.0.1:" + address.port, current);
+      return sanitizeFrame(raw, current);
+    };
+    const top = await render(0);
+    const bottom = await render(40_000);
+    assert.equal(top.scrollY, 0);
+    assert(top.targets.some((t) => t.selector === "#top"));
+    assert.equal(bottom.scrollHeight, 1800);
+    assert.equal(bottom.scrollY, 1000);
+    assert(bottom.targets.some((t) => t.selector === "#bottom"));
+    assert(!bottom.targets.some((t) => t.selector === "#top"));
+    assert.notEqual(bottom.image, top.image);
+    for (const scrollY of [-1, 0.5, 40_001]) await assert.rejects(render(scrollY), /scroll/);
+    assert.throws(() => sanitizeFrame({ ...bottom, scrollHeight: 900 }, input), /viewport/);
+    assert.throws(() => sanitizeFrame({ ...bottom, scrollY: undefined }, input), /viewport/);
+    console.log(
+      "Chromium loaded a delayed screen and its nested tile. Scroll, bounds and visible targets passed.",
+    );
+  } finally {
+    server.close();
+    await browser.close();
+  }
+}
+
 async function main() {
   const original = await loadFixture("vite");
+  await longPage(original);
   const bytes = original.files["package.json"];
   const plan = preparePlan(original.files, "");
   const files = { ...original.files, "package.json": Buffer.from(Buffer.from(bytes).toString() + "\n") };
@@ -134,6 +259,7 @@ async function main() {
     }
     if (name === "vite" && last) {
       await transport({ ...original, files: { ...original.files, ".env": Buffer.from("fake") } }, last);
+      await nestedApp(original, last);
       const refined = sampleRefinement(option, sampleOptions(name)[2]);
       assert.equal(option.edits[0].replace.includes("letter-spacing"), false);
       const files = applyEdits(

@@ -7,7 +7,7 @@ import { CloudError } from "./edits";
 import type { CloudLink } from "./store";
 import type { CloudServices } from "./session";
 import type { RenderInput } from "./types";
-import { validPath } from "./runner/plan";
+import { sharedStyles, validPath } from "./runner/plan";
 
 function limit(max: number) {
   let bytes = 0;
@@ -42,7 +42,7 @@ export async function unpack(body: Readable, root: string) {
     }
     const include =
       header.type === "file" &&
-      (!root || path.startsWith(root + "/")) &&
+      (!root || path.startsWith(root + "/") || /^[\w/-]+\.css$/.test(path)) &&
       !/(^|\/)(?:\.env[^/]*|\.git(?:hub)?|\.npmrc|\.netrc|\.ssh|\.next|node_modules|\.vercel|[^/]*\.(?:pem|key|p12))(?:\/|$)/i.test(
         path,
       );
@@ -61,6 +61,14 @@ export async function unpack(body: Readable, root: string) {
     stream.resume();
   });
   await pipeline(body, limit(40_000_000), createGunzip(), limit(96_000_000), archive);
+  if (root) {
+    // Config may occur later in the archive. Discard out-of-root CSS unless its
+    // directory was explicitly referenced by this app's build configuration.
+    const shared = new Set(sharedStyles(files, root));
+    for (const path of Object.keys(files)) {
+      if (!path.startsWith(root + "/") && !shared.has(path)) delete files[path];
+    }
+  }
   return files;
 }
 

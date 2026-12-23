@@ -1,3 +1,4 @@
+import { combineSections, rememberFrame } from "./screen";
 import { visibleSiblings } from "./scope";
 import { randomUUID } from "node:crypto";
 import { CloudError, applyEdits, digest, editable, exactEdits, parseCloudRequest } from "./edits";
@@ -42,20 +43,29 @@ function captureDigest(frame: CloudFrame) {
     frame.width,
     frame.height,
     frame.pressedScale ?? null,
+    ...(frame.scrollY ? [frame.scrollY] : []),
   ]);
 }
 
 function validateOptions(session: CloudSession, options: CloudOption[], files: Files) {
   const ids = new Set(session.options.map((o) => o.id));
-  const content = new Set(session.options.map((o) => digest(exactEdits(o))));
+  const fingerprint = (edits: ReturnType<typeof exactEdits>) =>
+    digest(
+      edits
+        .map(({ path, find, replace }) => [path, find, replace])
+        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    );
+  const content = new Set(session.options.map((o) => fingerprint(exactEdits(o))));
   if (options.length + ids.size > 24) throw new CloudError("Start a new direction for more alternatives.");
   for (const option of options) {
+    if (session.scope === "screen" && option.controls.some((c) => c.unit === "scale"))
+      throw new CloudError("Press controls require a selected element.");
     const edits = exactEdits(option);
-    if (ids.has(option.id) || content.has(digest(edits)))
+    if (ids.has(option.id) || content.has(fingerprint(edits)))
       stale("Each idea needs a new ID and a distinct edit.");
     applyEdits(files, session, edits);
     ids.add(option.id);
-    content.add(digest(edits));
+    content.add(fingerprint(edits));
   }
 }
 
@@ -77,7 +87,16 @@ function choice(s: CloudSession, picked: CloudOption, reason?: string): Approved
   };
 }
 
-const agentAllowed = new Set(["open", "discover", "status", "resume", "submit", "cancel"]);
+const agentAllowed = new Set([
+  "open",
+  "discover",
+  "status",
+  "resume",
+  "submit",
+  "cancel",
+  "screen",
+  "source",
+]);
 const readOnly = new Set(["status", "resume"]);
 export async function cloudSession(services: CloudServices, body: unknown) {
   const req = parseCloudRequest(body);
@@ -88,7 +107,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   const byTask = req.action === "open" || req.action === "discover";
   const key = byTask ? req.taskId : req.sessionId;
   if (!key) throw new CloudError("Session ID required.");
-  const snapshot = await store.read(key, byTask);
+  const snapshot = await store.read(key, byTask, req.action === "screen");
   const { link, preference } = snapshot;
   const saved = snapshot.record;
   if (saved && (!sameLink(saved.link, link) || saved.session.projectId !== req.projectId))
@@ -134,7 +153,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
           intent: req.action === "open" ? req.intent : "",
           preference,
           dismissed: false,
-          route: "/",
+          route: req.action === "open" ? (req.route ?? "/") : "/",
           theme: "light",
           reducedMotion: false,
           scope: "instance",
@@ -159,6 +178,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     session: s,
     sessionUrl: sessionUrl.href,
     ...(record.memory ? { pastChoices: pastChoices([record.memory]) } : {}),
+    ...(!agent && record.previews ? { previews: record.previews } : {}),
     ...(!agent && frame ? { frame } : {}),
   });
   async function save(extra: Omit<Write, "expected" | "record"> = {}) {
@@ -166,6 +186,9 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     s.revision++;
     s.canUndo = record.undo.length > 0;
     s.canRedo = record.redo.length > 0;
+    while (record.previews?.length && Buffer.byteLength(JSON.stringify(record)) > 720000) {
+      record.previews.shift();
+    }
     if (Buffer.byteLength(JSON.stringify(record)) > 730000)
       throw new CloudError("Session full. Start another direction.", 413);
     await store.write({ expected, record, ...extra });
@@ -209,6 +232,54 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   }
   if (req.action === "approve" && s.approval?.digest === req.digest && s.approval.verified) return result();
   if (req.revision !== s.revision) stale();
+  if (req.action === "source" || req.action === "screen") {
+    if (
+      !agent ||
+      !s.consented ||
+      !s.selection ||
+      !s.paths.length ||
+      s.status === "cancelled" ||
+      s.dismissed ||
+      record.job ||
+      s.approval
+    )
+      throw new CloudError("A confirmed active selection is required.", 403);
+    const pin = { revision: s.revision, baseSha: s.baseSha };
+    if (req.action === "screen") {
+      const frame = snapshot.frame;
+      if (s.scope !== "screen" || !frame || captureDigest(frame) !== record.frameDigest)
+        throw new CloudError("Confirm the entire screen before sharing its preview.", 403);
+      return {
+        ...pin,
+        image: frame.image,
+        width: frame.width,
+        height: frame.height,
+        scrollY: frame.scrollY,
+        scrollHeight: frame.scrollHeight,
+        route: s.route,
+      };
+    }
+    if (!s.paths.includes(req.path) || !editable(req.path, s.rootPath))
+      throw new CloudError("Only confirmed files are available.", 403);
+    const files = await services.source(link);
+    const latest = await store.read(s.sessionId);
+    if (!sameLink(link, latest.link) || latest.record?.session.revision !== s.revision) stale();
+    if (!Object.hasOwn(files, req.path)) stale("Missing confirmed file.");
+    const bytes = files[req.path];
+    const source = Buffer.from(bytes).toString("utf8");
+    if (source.includes("\0") || !Buffer.from(source).equals(bytes))
+      throw new CloudError("Expected UTF-8 source.");
+    const offset = req.offset ?? 0;
+    if (offset > source.length) throw new CloudError("Invalid source offset.");
+    let end = offset + 12000;
+    if (end < source.length && /[\uD800-\uDBFF]/.test(source[end - 1])) end--;
+    return {
+      ...pin,
+      path: req.path,
+      content: source.slice(offset, end),
+      ...(end < source.length ? { nextOffset: end } : {}),
+    };
+  }
   if (req.action === "cancel") {
     delete record.worker;
     if (s.approval) stale("This decision is frozen.");
@@ -257,7 +328,19 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   }
   if (!s.consented) throw new CloudError("Approve the launch plan first.", 403);
   if (req.action === "select") {
-    const target = snapshot.frame?.targets.find((t) => t.selector === req.selector);
+    const target =
+      req.scope === "screen"
+        ? req.selector === ":screen" && snapshot.frame && captureDigest(snapshot.frame) === record.frameDigest
+          ? {
+              selector: ":screen",
+              label: "Screen " + s.route,
+              x: 0,
+              y: 0,
+              width: snapshot.frame.width,
+              height: snapshot.frame.height,
+            }
+          : undefined
+        : snapshot.frame?.targets.find((t) => t.selector === req.selector);
     if (!target || !req.paths.every((p) => s.availablePaths.includes(p)))
       stale("Confirm an element and its source files.");
     if (
@@ -277,6 +360,11 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     s.selection = target;
     s.paths = req.paths;
     s.scope = req.scope;
+    if (req.intent && !s.options.length) s.intent = req.intent;
+    if (!s.options.length && snapshot.frame) {
+      delete record.previews;
+      await rememberFrame(record, snapshot.frame);
+    }
     s.status = "waiting_for_agent";
     return save();
   }
@@ -337,12 +425,20 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     (!s.draft || req.digest !== s.draft.digest || s.publicationEnabled !== !!services.publish)
   )
     stale("Review the current draft and publishing mode.");
-  if (req.action === "switch" || req.action === "tune") {
+  if (req.action === "switch" || req.action === "tune" || req.action === "mix") {
     if (s.draft) stale("Undo Keep before continuing to edit.");
     next.undo.push(checkpoint(s));
     next.undo = next.undo.slice(-20);
     next.redo = [];
-    if (req.action === "switch") {
+    if (req.action === "mix") {
+      const base = active(s);
+      const donor = s.options.find((o) => o.id === req.optionId);
+      if (s.scope !== "screen" || !base || !donor) stale("Choose two screen ideas to combine.");
+      const mixed = combineSections(base, donor, req.section);
+      validateOptions(s, [mixed], await services.source(link));
+      candidate.options.push(mixed);
+      candidate.activeId = mixed.id;
+    } else if (req.action === "switch") {
       candidate.activeId = req.optionId;
       if (req.optionId !== null && !active(candidate)) stale("Unknown option.");
     } else {
@@ -365,14 +461,27 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     if (req.route !== undefined && req.route !== candidate.route) {
       if (candidate.options.length) stale("Start a new direction to switch routes.");
       candidate.route = req.route;
+      delete candidate.scrollY;
       delete candidate.selection;
       candidate.paths = [];
     }
+    if (req.scrollY !== undefined) {
+      if (candidate.selection && candidate.scope !== "screen")
+        stale("Return to the screen before moving the viewport.");
+      candidate.scrollY = req.scrollY;
+    }
+    delete next.previews;
     candidate.reducedMotion = req.reducedMotion ?? s.reducedMotion;
     candidate.theme = req.theme ?? s.theme;
     delete candidate.draft;
-    next.undo = [];
-    next.redo = [];
+    if (
+      candidate.route !== s.route ||
+      candidate.theme !== s.theme ||
+      candidate.reducedMotion !== s.reducedMotion
+    ) {
+      next.undo = [];
+      next.redo = [];
+    }
   }
   const picked = active(candidate);
   const edits = picked ? exactEdits(picked) : [];
@@ -403,6 +512,8 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     const fresh = services.plan(original, s.rootPath);
     if (fresh.digest !== s.plan.digest) stale("Startup plan changed. Review it again.");
     const files = applyEdits(original, candidate, edits);
+    if (services.plan(files, s.rootPath).digest !== s.plan.digest)
+      stale("The edit changes the startup plan. Choose another change.");
     if (
       isApproval &&
       (digest(edits) !== digest(s.draft!.edits) || (await services.head(link)) !== link.baseSha)
@@ -412,16 +523,21 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     const frame = await services.runner.render({
       files,
       route: candidate.route,
+      scrollY: candidate.scrollY,
       rootPath: s.rootPath,
       theme: candidate.theme,
       reducedMotion: candidate.reducedMotion,
-      pressSelector: candidate.selection?.selector,
+      pressSelector: candidate.scope === "screen" ? undefined : candidate.selection?.selector,
       signal: services.signal,
     });
     await checkLease();
     if (Buffer.byteLength(JSON.stringify(frame)) > 940000)
       throw new CloudError("Preview is too large for this session.", 413);
-    if (candidate.selection && !frame.targets.some((t) => t.selector === candidate.selection!.selector))
+    if (
+      candidate.scope !== "screen" &&
+      candidate.selection &&
+      !frame.targets.some((t) => t.selector === candidate.selection!.selector)
+    )
       stale("The selected instance changed.");
     const scale = picked?.controls.find((c) => c.unit === "scale");
     if (scale && (frame.pressedScale === undefined || Math.abs(frame.pressedScale - scale.value) > 0.003))
@@ -442,6 +558,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       }
     }
     next.frameDigest = captureDigest(frame);
+    await rememberFrame(next, frame);
     candidate.status = candidate.draft ? "kept" : "ready";
     delete candidate.error;
     if (candidate.draft) {
@@ -463,6 +580,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       candidate.status = prUrl ? "published" : "verified";
       next.memory = choice(candidate, picked!, reason);
     }
+    delete record.previews;
     Object.assign(record, next);
     delete record.job;
     Object.assign(s, candidate, { revision: s.revision });

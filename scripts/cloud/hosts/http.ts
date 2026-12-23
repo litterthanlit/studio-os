@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { AGENT_OAUTH_ACCESS_PREFIX, hashAgentAccessToken } from "../../../lib/agent/agent-token";
-import type { CloudLink } from "../../../lib/cloud/store";
+import type { CloudLink, CloudRecord } from "../../../lib/cloud/store";
+import type { CloudFrame } from "../../../lib/cloud/types";
 
-export async function verifyHttp(link: CloudLink) {
+export async function verifyHttp(link: CloudLink, confirmed: { record: CloudRecord; frame: CloudFrame }) {
   const credential = AGENT_OAUTH_ACCESS_PREFIX + crypto.randomUUID();
   const tokenHash = await hashAgentAccessToken(credential);
   const signingSecret = crypto.randomUUID();
@@ -17,6 +18,7 @@ export async function verifyHttp(link: CloudLink) {
   const { POST } = await import("../../../app/api/mcp/route");
   const { query, mutation } = ConvexHttpClient.prototype;
   const calls: string[] = [];
+  const { sessionId, revision } = confirmed.record.session;
   let expired = false;
   const dispatch = async (ref: FunctionReference<"query" | "mutation">, args: Record<string, unknown>) => {
     const name = getFunctionName(ref);
@@ -33,6 +35,13 @@ export async function verifyHttp(link: CloudLink) {
     assert.equal(args.projectId, "shop");
     if (name === "projects:assertProjectAccessForUserAgent") return { slug: "example" };
     if (name === "cloudSessions:read") {
+      if (args.key === sessionId) {
+        assert.equal(args.byTask, false);
+        return {
+          link, preference: "visual", state: JSON.stringify(confirmed.record),
+          ...(args.includeFrame ? { frame: JSON.stringify(confirmed.frame) } : {}),
+        };
+      }
       assert.equal(args.includeFrame, false);
       assert.equal(args.byTask, true);
       return { link, preference: "visual" };
@@ -66,6 +75,21 @@ export async function verifyHttp(link: CloudLink) {
     expired = true;
     assert.equal((await inspect({})).status, 401);
     assert.equal(calls.filter(n => n === "cloudSessions:read").length, 1);
+    expired = false;
+    const current = (await (await inspect({ sessionId })).json()).result;
+    assert.equal(JSON.parse(current.content[0].text).scope, "screen");
+    assert.equal(current.content.length, 1);
+    assert.doesNotMatch(JSON.stringify(current), /base64|installationId/);
+    const screenRead = { sessionId, revision, includeScreen: true };
+    const screenshot = (await (await inspect(screenRead)).json()).result;
+    assert.deepEqual(screenshot.content[1], {
+      type: "image", mimeType: "image/png", data: confirmed.frame.image.split(",")[1],
+    });
+    const stale = (await (await inspect({ ...screenRead, revision: revision - 1 })).json()).result;
+    assert.equal(stale.isError, true);
+    assert.doesNotMatch(JSON.stringify(stale), /base64/);
+    expired = true;
+    assert.equal((await inspect(screenRead)).status, 401);
     assert.ok(!calls.includes("cloudSessions:commit"));
   } finally {
     Object.assign(ConvexHttpClient.prototype, { query, mutation });

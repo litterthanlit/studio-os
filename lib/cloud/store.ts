@@ -11,6 +11,7 @@ export type CloudRecord = {
   link: CloudLink;
   undo: Checkpoint[];
   redo: Checkpoint[];
+  previews?: { optionId: string | null; image: string }[];
   frameDigest?: string;
   siblings?: { theme: string; reducedMotion: boolean; digest: string };
   worker?: { id: string; token: string; expiresAt: number; baseRevision: number; claimRevision: number };
@@ -33,7 +34,7 @@ export type Write = {
 // A store is scoped to one authenticated principal and project. Check the link
 // and expected revision inside the transaction, including completion writes.
 export interface CloudStore {
-  read(key: string, byTask?: boolean): Promise<Snapshot>;
+  read(key: string, byTask?: boolean, includeFrame?: boolean): Promise<Snapshot>;
   recent?(): Promise<Array<Pick<CloudSession, "sessionId" | "revision" | "intent">>>;
   write(write: Write): Promise<void>;
 }

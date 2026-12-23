@@ -1,39 +1,60 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import { ArrowRight, Check, Component, Focus, Frame, LoaderCircle, Moon, MousePointer2, Redo2, RefreshCw, Sun, Undo2, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, Check, Columns2, Component, Focus, Frame, LoaderCircle, Moon, MousePointer2, PanelsTopLeft, Redo2, RefreshCw, Sun, Undo2, X } from "lucide-react";
 import type { CloudResponse, CloudTarget } from "@/lib/cloud/types";
-import { Confirm, Launch, Note, Outcome, Preferences, Review } from "./Panels";
+import { Compare, ideaLetter, MixSections } from "./Directions";
+import { Confirm, DetailNote, Launch, Note, Outcome, Preferences, Review, ScreenPager, WaitingForAgent } from "./Panels";
 import { Preview, Slider, displayValue, type Change } from "./Preview";
 import { useCloudSession, type EditorProps } from "./useCloudSession";
 import "./editor.css";
 
-export function Notice({ children }: { children: ReactNode }) {
-  return <main className="ce-root ce-center"><section className="ce-panel ce-notice" role="status">{children}</section></main>;
+function Back({ onExit }: Pick<EditorProps, "onExit">) {
+  return onExit && <button className="ce-back" data-testid="cloud-exit" onClick={onExit}
+    aria-label="Back to canvas" title="Back to canvas"><ArrowLeft size={17} /></button>;
+}
+
+export function Notice({ children, onExit }: { children: ReactNode; onExit?: () => void }) {
+  return <main className="ce-root ce-center"><section className="ce-panel ce-notice" role="status">
+    <Back onExit={onExit} />{children}
+  </section></main>;
 }
 
 export function CloudEditor(props: EditorProps) {
-  const { data, pending, busy, error, send, refresh } = useCloudSession(props);
-  const [picked, setPicked] = useState<CloudTarget>();
+  const { data, pending, busy, error, send, refresh, buildPreviews } = useCloudSession(props);
+  const [picked, setPicked] = useState<{ target: CloudTarget; screen: boolean; revision: number }>();
   const [change, setChange] = useState<Change>();
   const [review, setReview] = useState<CloudResponse>();
   const [zoom, setZoom] = useState(false);
+  const [comparing, setComparing] = useState(props.initialCompare);
   const [route, setRoute] = useState<string>();
 
-  if (!data) return <Notice>{error || "Opening your project…"}
+  const tabs = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // When a mix is appended beyond a phone's visible strip, keep its letter visible.
+    const nav = tabs.current;
+    const active = nav?.querySelector("button[aria-pressed=true]");
+    if (nav && active && nav.scrollWidth > nav.clientWidth)
+      active.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [data?.session.activeId, data?.session.options.length, comparing]);
+
+  if (!data) return <Notice onExit={props.onExit}>{error || "Opening your project…"}
     {error && <button className="ce-primary" disabled={busy} onClick={refresh}>Try again</button>}</Notice>;
   const { session, frame } = data;
-  if (session.dismissed) return <Notice>Studio is paused for this task.
+  if (session.dismissed) return <Notice onExit={props.onExit}>Studio is paused for this task.
     <button className="ce-primary" disabled={busy} onClick={() => send({ action: "resume" })}>Reopen</button>{error}</Notice>;
 
-  const selected = frame?.targets.find(t => t.selector === (picked ?? session.selection)?.selector);
+  const screen = session.scope === "screen" && !!session.selection;
+  const selected = screen && !picked ? session.selection : frame?.targets.find(t => t.selector === (picked?.target ?? session.selection)?.selector);
   const active = session.options.find(o => o.id === session.activeId);
-  const depth = active?.controls.find(c => c.unit === "scale");
+  const depth = !screen ? active?.controls.find(c => c.unit === "scale") : undefined;
   const mismatch = depth && frame?.pressedScale !== undefined && Math.abs(frame.pressedScale - depth.value) > 0.003;
   const waiting = session.status === "rendering";
-  const canCancel = pending ? ["consent", "render", "switch", "tune", "view", "undo", "redo"].includes(pending) : waiting;
+  const canCancel = pending ? ["consent", "render", "switch", "tune", "mix", "view", "undo", "redo"].includes(pending) : waiting;
   const locked = busy || waiting;
   const blocked = locked || !!session.draft || !!session.approval || !!picked;
+  const hasOptions = session.options.length > 0;
+  const compare = (comparing ?? !active) && screen && hasOptions && !session.draft && !picked;
   const panel = { session, send, busy: locked };
   const shaping = {
     revision: session.revision, change, disabled: blocked, preview: setChange,
@@ -44,25 +65,39 @@ export function CloudEditor(props: EditorProps) {
     },
   };
   const showFrame = frame && session.consented && session.status !== "cancelled";
-  const hasPanel = showFrame && (picked || session.selection);
+  const hasPanel = showFrame && !compare && (picked || session.selection);
   const failure = error || session.error;
+
+  async function focus(optionId: string | null) {
+    if (session.activeId === optionId || await send({ action: "switch", optionId })) {
+      setComparing(false);
+      setZoom(false);
+    }
+  }
 
   return <main className="ce-root editor-shell" data-editor-theme={session.theme} data-busy={locked}
     data-testid="cloud-editor" data-revision={session.revision} aria-busy={locked}>
     <header className="ce-header">
-      <Preferences {...panel} />
-      {showFrame && session.options.length > 0 && <nav className="ce-options ce-panel" aria-label="Compare ideas">
-        <button data-testid="cloud-original" aria-pressed={!active} disabled={blocked}
-          onClick={() => send({ action: "switch", optionId: null })}>Original</button>
-        {session.options.map((o, index) => <button key={o.id} aria-pressed={o.id === session.activeId} title={o.title}
+      <div className="ce-row ce-identity ce-panel">
+        <Back onExit={props.onExit} />
+        <Preferences {...panel} />
+      </div>
+      {showFrame && hasOptions && <nav ref={tabs} className="ce-options ce-panel" aria-label="Compare ideas">
+        {screen && !session.draft && <button className="ce-text-button" data-testid="cloud-compare" aria-pressed={!!compare}
+          disabled={blocked} onClick={() => setComparing(!compare)}>
+          <Columns2 size={15} />Compare
+        </button>}
+        <button data-testid="cloud-original" aria-pressed={!active && !compare} disabled={blocked}
+          onClick={() => focus(null)}>Original</button>
+        {session.options.map((o, index) => <button key={o.id} aria-pressed={o.id === session.activeId && !compare} title={o.title}
           data-testid={"cloud-option-" + o.id} disabled={blocked}
-          onClick={() => send({ action: "switch", optionId: o.id })}>
-          <span>{String.fromCharCode(65 + index)}</span><span className="ce-cut ce-option-title">{o.title}</span>
+          onClick={() => focus(o.id)}>
+          <span>{ideaLetter(index)}</span><span className="ce-cut ce-option-title">{o.title}</span>
         </button>)}
       </nav>}
       {canCancel ? <div className="ce-actions ce-panel" role="status">
-        <button onClick={() => send({ action: "cancel" })}><X size={14} />Cancel preview</button>
-      </div> : showFrame && <div className="ce-actions ce-panel">
+        <button className="ce-text-button" onClick={() => send({ action: "cancel" })}><X size={14} />Cancel preview</button>
+      </div> : showFrame && hasOptions && <div className="ce-actions ce-panel">
         <button title="Undo" aria-label="Undo" data-testid="cloud-undo" disabled={locked || !!picked || !session.canUndo || !!session.approval}
           onClick={() => send({ action: "undo" })}><Undo2 /></button>
         <button title="Redo" aria-label="Redo" data-testid="cloud-redo" disabled={locked || !!picked || !session.canRedo || !!session.approval}
@@ -70,7 +105,7 @@ export function CloudEditor(props: EditorProps) {
         {session.approval ? <Outcome session={session} /> : session.draft ?
           <button className="ce-primary" data-testid="cloud-review" disabled={locked || !!mismatch || !selected}
             onClick={() => setReview(data)}>Review draft</button> :
-          <button className="ce-primary" data-testid="cloud-keep" disabled={blocked || !active || !!mismatch || !selected}
+          !compare && <button className="ce-primary" data-testid="cloud-keep" disabled={blocked || !active || !!mismatch || !selected}
             onClick={() => send({ action: "keep" })}>Keep</button>}
       </div>}
     </header>
@@ -80,7 +115,7 @@ export function CloudEditor(props: EditorProps) {
     <div className="ce-body">
       {showFrame ? <section className="ce-workspace" aria-label="Working preview">
         <div className="ce-caption ce-row">
-          {route === undefined ? <button title="Go to a route" aria-label="Go to a route" disabled={blocked || session.options.length > 0}
+          {route === undefined ? <button title="Go to a route" aria-label="Go to a route" disabled={blocked || hasOptions}
             onClick={() => setRoute(session.route)}><Frame size={14} /><span className="ce-cut">{session.route}</span></button> :
             <form className="ce-row" onSubmit={async (e) => {
               e.preventDefault();
@@ -91,9 +126,12 @@ export function CloudEditor(props: EditorProps) {
               <button disabled={blocked} aria-label="Go"><ArrowRight size={15} /></button>
               <button type="button" aria-label="Cancel" onClick={() => setRoute(undefined)}><X size={15} /></button>
             </form>}
+          {!compare && (!session.selection || screen) && !session.draft && route === undefined &&
+            <ScreenPager frame={frame} disabled={blocked} send={send} />}
           <div className="ce-row ce-view">
             <span className="ce-update" role="status">{locked && <><LoaderCircle size={14} />Updating…</>}</span>
-            {selected && <button aria-pressed={zoom} title="Focus selection" aria-label="Focus selection"
+            {selected && !compare && <button aria-pressed={zoom} title={screen ? "Actual size" : "Focus selection"}
+              aria-label={screen ? "Actual size" : "Focus selection"}
               onClick={() => setZoom(!zoom)}><Focus size={16} /></button>}
             <button title="Rebuild preview" aria-label="Rebuild preview" disabled={blocked}
               onClick={() => send({ action: "render" })}><RefreshCw size={14} /></button>
@@ -102,35 +140,59 @@ export function CloudEditor(props: EditorProps) {
               {session.theme === "light" ? <Moon size={16} /> : <Sun size={16} />}</button>
           </div>
         </div>
-        <div className="ce-viewport">
-          <Preview {...shaping} frame={frame} selection={selected} depth={picked ? undefined : depth} zoom={zoom}
-            onPoint={(target) => { setPicked(target); setZoom(false); }} />
-        </div>
-        <div className="ce-hint ce-row" role="status">
-          {picked ? "Check the selection before asking for ideas." : session.draft ?
-            session.approval ? "Approved version" : "Choose Undo to keep editing this draft." : session.selection && !selected ?
-            "This target moved. Select it again." : depth ?
-            <>Hold to try the press. Drag sideways to adjust.</> :
-            frame.targets.length ? <><MousePointer2 size={14} />Point at something to change it.</> : "No selectable elements on this screen."}
-        </div>
-        {session.selection && !picked && !session.draft && <Note {...panel} />}
+        {compare ? <Compare data={data} busy={locked} focus={focus} buildPreviews={(ids) => { setComparing(true); void buildPreviews(ids); }} /> : <>
+          <div className="ce-viewport" data-actual={!!screen && zoom}>
+            <Preview {...shaping} frame={frame} selection={screen && !picked ? undefined : selected}
+              depth={picked ? undefined : depth} zoom={!screen && zoom} actualSize={!!screen && zoom}
+              onPoint={(target) => { setPicked({ target, screen: false, revision: session.revision }); setZoom(false); }} />
+          </div>
+          {!hasOptions && !picked && route === undefined ?
+            <div className="ce-launch-screen ce-panel ce-row">
+              <button className="ce-primary" data-testid="cloud-screen" disabled={blocked}
+                onClick={() => {
+                  setZoom(false);
+                  setPicked({ screen: true, revision: session.revision,
+                    target: { selector: ":screen", label: "Whole screen", x: 0, y: 0, width: frame.width, height: frame.height } });
+                }}>
+                <PanelsTopLeft size={15} />{screen ? "Edit brief" : "Redesign screen"}
+              </button>
+              <span className="ce-row"><MousePointer2 size={14} />Or point at a detail</span>
+            </div> :
+            <div className="ce-hint ce-row" role="status">
+              {picked ? "Check the selection before asking for ideas." : session.draft ?
+                session.approval ? "Approved version" : "Choose Undo to keep editing this draft." : session.selection && !selected ?
+                "This target moved. Select it again." : depth ?
+                <>Hold to try the press. Drag sideways to adjust.</> : screen ?
+                "Point at a detail to leave feedback for your agent." :
+                frame.targets.length ? <><MousePointer2 size={14} />Point at something to change it.</> : "No selectable elements on this screen."}
+            </div>}
+        </>}
+        {session.selection && <Note {...panel} hidden={!!picked || !!session.draft || compare} />}
       </section> : <Launch {...panel} />}
       {hasPanel && <aside className="ce-panel ce-inspector" aria-label="Selection">
-        {picked ? <Confirm {...panel} target={picked} close={() => setPicked(undefined)} /> :
+        {picked && picked.revision !== session.revision ? <div className="ce-stack">
+          <p role="status">This screen changed. Check the latest version before continuing.</p>
+          <button onClick={() => setPicked(undefined)}>Show latest version</button>
+        </div> : picked ? (screen && hasOptions
+          ? <DetailNote {...panel} target={picked.target} scrollY={frame.scrollY} close={() => setPicked(undefined)} />
+          : <Confirm {...panel} target={picked.target} screen={picked.screen} close={() => setPicked(undefined)} />) :
           <div className="ce-stack">
             <div className="ce-row ce-heading">
-              <Component size={18} /><h1 className="ce-cut">{session.selection?.label}</h1>
-              <span>{session.scope === "component" ? "Shared" : "Instance"}</span>
+              {screen ? <PanelsTopLeft size={18} /> : <Component size={18} />}
+              <h1 className="ce-cut">{screen ? "Whole screen" : session.selection?.label}</h1>
+              {!screen && <span>{session.scope === "component" ? "Shared" : "Instance"}</span>}
             </div>
             {active ? <>
               <div><h2>{active.title}</h2><p>{active.summary}</p></div>
               {active.controls.map((control) => <Slider key={control.id} control={control} {...shaping} />)}
+              {screen && !session.draft && <MixSections active={active} options={session.options} disabled={locked} send={send} />}
               {depth && (mismatch ? <p role="alert">The app rendered a different press depth. Ask your agent to check it before keeping.</p> :
                 <div className="ce-row ce-measure" role="status">{frame.pressedScale === undefined ?
                   "Press depth hasn’t been measured" :
                   <><Check size={14} /> Measured press {displayValue(depth, frame.pressedScale)}</>}</div>)}
-            </> : <p>{session.options.length ? "This is the original. Choose an idea to try it here." :
-              "Your selection is saved. Continue in your agent’s chat to see ideas here."}</p>}
+            </> : screen && !hasOptions ? <WaitingForAgent session={session} /> :
+              <p>{hasOptions ? "This is the original. Choose an idea to try it here." :
+                "Your selection is saved. Continue in your agent’s chat to see ideas here."}</p>}
             {session.paths.length > 0 && <details>
               <summary>Source files</summary>
               {session.paths.map((path) => <p key={path}>{path}</p>)}

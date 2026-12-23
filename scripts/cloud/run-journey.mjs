@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 const outfile = ".cloud-journey-" + process.pid + ".mjs";
 try {
   await build({
-    entryPoints: ["scripts/cloud/session-proof.ts"],
+    entryPoints: [process.argv[2] === "--screen" ? "scripts/cloud/screen-journey.ts" : "scripts/cloud/session-proof.ts"],
     outfile,
     platform: "node",
     format: "esm",

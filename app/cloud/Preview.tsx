@@ -91,10 +91,11 @@ type PreviewProps = Shaping & {
   selection?: CloudTarget;
   depth?: CloudControl;
   zoom: boolean;
+  actualSize?: boolean;
   onPoint: (target: CloudTarget) => void;
 };
 
-export function Preview({ frame, selection, depth, zoom, onPoint, revision, disabled, change, preview, commit }: PreviewProps) {
+export function Preview({ frame, selection, depth, zoom, actualSize, onPoint, revision, disabled, change, preview, commit }: PreviewProps) {
   const [pressed, setPressed] = useState(false);
   const drag = useRef<{ x: number; revision: number; value: number } | null>(null);
   const editing = change && depth && change.id === depth.id;
@@ -113,7 +114,7 @@ export function Preview({ frame, selection, depth, zoom, onPoint, revision, disa
   // or event handlers from the app enter Studio's DOM.
   if (!frame.image.startsWith("data:image/png;base64,")) return <p role="alert">This preview couldn’t be displayed.</p>;
   const ratio = view.width / view.height;
-  return <div className="ce-artboard" data-testid="cloud-frame" style={{ aspectRatio: String(ratio), width: `min(100%, ${100 * ratio}cqh)` }}>
+  return <div className="ce-artboard" data-testid="cloud-frame" style={{ aspectRatio: String(ratio), width: actualSize ? frame.width : `min(100%, ${100 * ratio}cqh)` }}>
     {/* eslint-disable-next-line @next/next/no-img-element -- Private in-memory runner capture. */}
     <img alt="App preview" draggable={false} src={frame.image} style={rect({ ...frame, x: 0, y: 0 }, view)} />
     {[...frame.targets].sort((a, b) => b.width * b.height - a.width * a.height).map((target) => {
@@ -123,7 +124,7 @@ export function Preview({ frame, selection, depth, zoom, onPoint, revision, disa
       return <button key={target.selector} type="button" className="ce-point"
         data-testid={selected ? "cloud-target" : undefined}
         disabled={disabled} aria-pressed={selected} aria-label={(shape ? "Try " : "Select ") + target.label}
-        style={rect(target, view)}
+        style={{ ...rect(target, view), touchAction: shape ? "none" : "auto" }}
         onClick={() => { if (!selected) onPoint(target); }}
         onPointerDown={(event) => {
           if (!shape || !event.isPrimary || event.button !== 0) return;

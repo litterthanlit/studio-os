@@ -89,6 +89,8 @@ function layoutChecks() {
 
 function ruleChecks() {
   const studio = studioOrigins(undefined, true);
+  assert.deepEqual(studio, ["https://studio-os.io", "https://www.studio-os.io"]);
+  assert.deepEqual(studioOrigins(undefined, false), studio);
   assert.deepEqual(studioOrigins("http://localhost:4000", true), studio);
   assert.deepEqual(studioOrigins("http://localhost:4000/x", false), ["http://localhost:4000"]);
   assert.deepEqual(studioOrigins("file:///x", false), studio);

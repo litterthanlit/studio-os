@@ -6,7 +6,7 @@ import { alive, inPage, ready, SHOP, sleep, stage, within } from "./fixtures/mac
 
 async function main() {
   if (!await ready("Mac first run proof")) return;
-  const { home, write, git, css, notes, serverPid, running, now, launch, askFor, clear } = stage();
+  const { home, write, git, css, notes, serverPid, running, now, launch, askFor, clear } = await stage();
   // Installed already, and one Studio can tell is a web app.
   write("code/shop/package.json", JSON.stringify({ ...JSON.parse(SHOP["package.json"]), devDependencies: { vite: "*" } }));
   write("code/shop/node_modules/.keep", "");

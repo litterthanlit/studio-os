@@ -7,7 +7,7 @@ import { alive, inPage, press, ready, SHOP, sleep, stage, within } from "./fixtu
 
 async function main() {
   if (!await ready("Mac app proof")) return;
-  const { home, shop, write, git, css, notes, serverPid, running, now, launch, askFor, clear } = stage();
+  const { home, shop, studio, write, git, css, notes, serverPid, running, now, launch, askFor, clear } = await stage();
   write("studio/studio-os.json", JSON.stringify({ welcomed: true }));
   try {
     const first = await launch();
@@ -106,7 +106,7 @@ async function main() {
 
       // Switching places takes the keyboard along, both ways.
       await press("Control_L+2");
-      await within(async () => (await keysGoTo()).startsWith("https://studio-os.io"), "The keyboard did not go to the canvas.");
+      await within(async () => (await keysGoTo()).startsWith(`${studio}/`), "The keyboard did not go to the canvas.");
       await press("Control_L+1");
       await within(async () => (await keysGoTo()) === page.url(), "The keyboard did not come back from the canvas.");
       await press("r");

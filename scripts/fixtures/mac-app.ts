@@ -1,7 +1,9 @@
 /** Studio's Mac app as a person has it: their own home folder, repo, shell files and agent, and the real window. */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron, type ElectronApplication, type Page } from "playwright";
@@ -95,7 +97,28 @@ export async function within<T>(look: () => Promise<T | false | undefined | null
   }
   return assert.fail(what);
 }
-export const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** Still running. One that has ended keeps its number until its parent asks about it, and in a container that can be never. */
+export const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return !/^Z/.test(execFileSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim());
+  } catch { return false; }
+};
+
+/** Shows that `alive` still catches a program that was left running. */
+async function provesAlive() {
+  // The shell becomes the second program, which never asks about the first.
+  const parent = spawn("/bin/sh", ["-c", "sleep 0.1 & echo $!; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    const ended = Number(await new Promise((resolve) => parent.stdout.once("data", resolve)));
+    assert.ok(alive(parent.pid!), "A program that runs counts as running.");
+    await within(() => !alive(ended), "One that has ended does not.");
+    process.kill(ended, 0);
+    assert.ok(alive(parent.pid!));
+  } finally {
+    parent.kill("SIGKILL");
+  }
+}
 
 type Node = { ignored?: boolean; role?: { value: string }; name?: { value: string }; backendDOMNodeId?: number };
 
@@ -115,13 +138,18 @@ export async function inPage(page: Page) {
 
 /** Says why the real window can't be tried here, or builds it. */
 export async function ready(proof: string): Promise<boolean> {
+  await provesAlive();
   const why = !existsSync(path.join(mac, "node_modules", "electron", "dist")) ? "Electron isn’t installed in packages/mac" : await ownScreen();
   if (why) console.log(`${proof} skipped (${why}).`);
   else execFileSync(process.execPath, [path.join(mac, "build.mjs")], { stdio: "inherit" });
   return !why;
 }
 
-export function stage() {
+export async function stage() {
+  // Stands in for Studio's website, so no proof depends on the real one or reaches it.
+  const site = createServer((_request, response) => { response.setHeader("content-type", "text/html").end("<!doctype html><title>Canvas</title><h1>Canvas</h1>"); });
+  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const studio = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "studio-mac-app-")));
   const shop = path.join(home, "code", "shop");
   const write = (file: string, text: string, mode?: number) => {
@@ -146,7 +174,7 @@ export function stage() {
     now.app = await _electron.launch({
       executablePath: path.join(mac, "node_modules", "electron", "dist", process.platform === "darwin" ? "Electron.app/Contents/MacOS/Electron" : "electron"),
       args: [path.join(mac, "dist"), "--no-sandbox", `--user-data-dir=${path.join(home, "studio")}`],
-      env: { ...process.env, HOME: home, SHELL: "/bin/bash", PATH: "/usr/bin:/bin" } as Record<string, string>,
+      env: { ...process.env, HOME: home, SHELL: "/bin/bash", PATH: "/usr/bin:/bin", STUDIO_OS_ORIGIN: studio } as Record<string, string>,
     });
     await now.app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, shop);
     const view = (start: string) => within(() => now.app!.context().pages().find((page) => page.url().startsWith(start)), `No view for ${start}.`, 20_000);
@@ -187,8 +215,10 @@ export function stage() {
   /** Whatever happened, nothing of it stays. */
   const clear = async () => {
     await now.app?.close().catch(() => undefined);
+    site.closeAllConnections();
+    site.close();
     for (const pid of running) if (alive(pid)) process.kill(pid, "SIGKILL");
     rmSync(home, { recursive: true, force: true });
   };
-  return { home, shop, write, git, css, notes, serverPid, running, now, launch, askFor, clear };
+  return { home, shop, studio, write, git, css, notes, serverPid, running, now, launch, askFor, clear };
 }

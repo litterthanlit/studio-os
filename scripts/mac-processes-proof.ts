@@ -497,17 +497,19 @@ async function agents(base: string, home: string) {
   const bin = await files(path.join(base, "agent bin"), { claude: "#!/bin/sh\nprintf '%s' \"$1\" > \"$HOME/said\"\n", "cursor-agent": "#!/bin/sh\n" });
   for (const name of ["claude", "cursor-agent"]) await chmod(path.join(bin, name), 0o755);
   // The stand-ins are only on the PATH that the person's own shell file sets.
-  const rc = `echo noise; printf 'no newline'\nexport PATH="${bin}:$PATH"\nalias codex=true\n`;
+  const shellFiles = (rest: string) => {
+    const rc = `echo noise; printf 'no newline'\nexport PATH="${[bin, rest].filter(Boolean).join(":")}"\nalias codex=true\n`;
+    return files(home, { ".zshrc": rc, ".bash_profile": rc, ".profile": rc, ".config/fish/config.fish": `echo noise\nset -x PATH "${bin}" ${rest}\nalias codex true\n` });
+  };
   const usual = process.env.PATH;
-  // Whatever agents this computer really has stay out of it.
   process.env.PATH = "/usr/bin:/bin";
-  await files(home, { ".zshrc": rc, ".bash_profile": rc, ".profile": rc, ".config/fish/config.fish": `echo noise\nset -x PATH "${bin}" $PATH\nalias codex true\n` });
+  // Whatever agents this computer really has stay out of it. Its own shell files run first and can add them, so nothing of that PATH is kept.
+  await shellFiles("");
   for (const shell of shellsHere.filter((each) => !each.endsWith("/sh"))) {
     process.env.SHELL = shell;
-    const found = await findAgents();
-    assert.deepEqual(found.filter((id) => id !== "codex"), ["claude", "cursor"], shell);
-    assert.ok(!found.includes("codex") || execFileSync("/bin/sh", ["-c", "ls /usr/bin/codex /bin/codex 2>/dev/null || true"], { encoding: "utf8" }), shell);
+    assert.deepEqual(await findAgents(), ["claude", "cursor"], shell);
   }
+  await shellFiles("$PATH");
   return { bin, restore: () => { process.env.PATH = usual; } };
 }
 

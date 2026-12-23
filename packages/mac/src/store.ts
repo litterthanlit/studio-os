@@ -1,0 +1,70 @@
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { PANEL, type AgentId, type Recent } from "./shared";
+
+export type Rectangle = { x: number; y: number; width: number; height: number };
+export type Kept = { recent: Recent[]; agent: AgentId | null; trusted: string[]; panel: number; bounds?: Rectangle; addresses: Record<string, string> };
+
+const RECENT = 8;
+
+const object = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const number = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+function recents(value: unknown): Recent[] {
+  const found = new Map<string, Recent>();
+  for (const entry of list(value)) {
+    const { folder, name } = object(entry);
+    if (typeof folder === "string" && typeof name === "string" && !found.has(folder)) found.set(folder, { folder, name });
+  }
+  return [...found.values()].slice(0, RECENT);
+}
+
+function rectangle(value: unknown): Rectangle | undefined {
+  const { x, y, width, height } = object(value);
+  return number(x) && number(y) && number(width) && number(height) && width > 0 && height > 0 ? { x, y, width, height } : undefined;
+}
+
+function checked(value: unknown): Kept {
+  const { recent, agent, trusted, panel, bounds, addresses } = object(value);
+  const window = rectangle(bounds);
+  return {
+    recent: recents(recent),
+    agent: agent === "claude" || agent === "codex" || agent === "cursor" ? agent : null,
+    trusted: [...new Set(list(trusted).filter((folder) => typeof folder === "string"))],
+    panel: number(panel) && panel >= PANEL.min ? panel : PANEL.start,
+    ...(window && { bounds: window }),
+    addresses: Object.fromEntries(Object.entries(object(addresses)).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
+  };
+}
+
+function read(file: string): Kept {
+  try {
+    return checked(JSON.parse(readFileSync(file, "utf8")));
+  } catch {
+    return checked(null);
+  }
+}
+
+export class Store {
+  private current: Kept;
+
+  constructor(private readonly file: string) {
+    this.current = read(file);
+  }
+
+  get kept(): Kept { return this.current; }
+
+  change(part: Partial<Kept>): void {
+    this.current = checked({ ...this.current, ...part });
+    const beside = `${this.file}.${process.pid}`;
+    try {
+      mkdirSync(path.dirname(this.file), { recursive: true });
+      rmSync(beside, { force: true });
+      writeFileSync(beside, JSON.stringify(this.current), { mode: 0o600 });
+      renameSync(beside, this.file);
+    } catch {
+      // A full or locked disk loses what was remembered, which is no reason to end the app.
+    }
+  }
+}

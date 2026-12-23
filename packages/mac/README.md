@@ -30,7 +30,7 @@ Your app starts while you answer, and fills the window as soon as it is ready. Y
 
 Choose **Change something**, point at a part of it and say what you would like to see. The next time you open Studio, your app is already there.
 
-Studio always shows the command before it runs a folder for the first time, because running a folder runs its code. It uses your `dev` or `start` script, and installs packages first if they are missing. It remembers your yes for exactly that: the package manager, the text of the script, and the scripts that run with it. If one of them changes, or packages have to be installed again, Studio asks again. It compares the scripts in `package.json`. It doesn’t look for changes in the code they run, or in what a tool such as Turborepo starts from them. If it can’t tell where your app is running, it asks for the address.
+Studio always shows the command before it runs a folder for the first time, because running a folder runs its code. It uses your `dev` or `start` script, and installs packages first if they are missing. It remembers your yes for exactly that: the package manager, the text of the script, and the scripts that run with it. If one of them changes, or packages have to be installed again, Studio asks again. That includes the scripts of another package that yours starts by name, such as `npm run dev --workspace web`. If Studio can’t find that package, it asks every time. It compares the scripts in `package.json`. It doesn’t look for changes in the code they run, or in what a tool such as Turborepo starts from them. If it can’t tell where your app is running, it asks for the address.
 
 To open another app, choose **File** > **Open App**.
 

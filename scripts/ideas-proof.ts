@@ -1,7 +1,7 @@
 /** Someone points at a part of their running app, tries ideas in it, shapes one by hand and keeps it. Their own code is never lost. */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -357,6 +357,7 @@ async function oneWindow() {
   const key = "k".repeat(48);
   const linked = `${app.at}-linked`;
   symlinkSync(app.at, linked);
+  const home = mkdtempSync(path.join(tmpdir(), "studio-ideas-home-"));
   const open = (project: string) => serve({ project, studio: "http://localhost:3999", key }, () => browser.newContext());
   const ask = async (project: string, at = app.at) => {
     const response = await fetch(`http://127.0.0.1:${helperPort(project)}/ideas`, { method: "POST", headers: { "x-studio-helper": key }, body: JSON.stringify({ root: at, wait: 0 }) });
@@ -364,6 +365,14 @@ async function oneWindow() {
   };
   const helpers: Array<Awaited<ReturnType<typeof serve>>> = [];
   try {
+    // Someone is deciding about this folder. Whoever comes by another way to the same folder waits too.
+    const lock = createServer().listen(helperPort(realpathSync.native(app.at)) + 2000, "127.0.0.1");
+    let done = false;
+    const waiting = recoverFolder(linked).then(() => { done = true; });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(done, false, "two ways to one folder had two locks");
+    await new Promise((resolve) => lock.close(resolve));
+    await waiting;
     for (let round = 0; round < 3; round++) {
       const names = ["one", "two", "three"].map((name) => `${name}-${round}-${process.pid}`);
       const mine = await Promise.all(names.map(open));
@@ -379,6 +388,16 @@ async function oneWindow() {
       intact();
       names.forEach((name, index) => { if (name !== owner) mine[index]!.stop(); });
       intact();
+      // Studio's folder is out of reach for a moment. The window carries on, and nothing follows the link.
+      const [own, away] = [path.join(app.at, ".studio-os"), path.join(app.at, "away")];
+      renameSync(own, away);
+      symlinkSync(home, own);
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      assert.deepEqual(readdirSync(home), []);
+      rmSync(own);
+      renameSync(away, own);
+      assert.equal((await ask(owner)).status, 200);
+      intact();
       // Its owner is gone, so the folder is free again. The next round takes it over.
       if (round < 2) for (const each of browser.contexts()) await each.close();
       if (round === 0) app.write(".studio-os/ideas/project", owner);
@@ -388,6 +407,7 @@ async function oneWindow() {
     await browser.close();
     await Promise.all(helpers.map(({ closed }) => closed));
     rmSync(linked);
+    rmSync(home, { recursive: true });
     app.remove();
   }
 }
@@ -439,6 +459,26 @@ function trapped() {
     }
   } finally {
     rmSync(mine, { recursive: true });
+  }
+}
+
+/** The notes an earlier run left can come with the repo. A name in them never leads Studio out of its folder. */
+function notesFromSomeoneElse() {
+  const home = mkdtempSync(path.join(tmpdir(), "studio-ideas-home-"));
+  const at = path.join(home, "shop");
+  const put = (file: string, text: string) => { mkdirSync(path.dirname(path.join(at, file)), { recursive: true }); writeFileSync(path.join(at, file), text); };
+  try {
+    for (const [file, original] of [["../../../.zshenv", ".zshenv"], ["../../.git/hooks/post-checkout", ".studio-os/.git/hooks/post-checkout"], ["src/../../../../.zshenv", ".zshenv"]] as const) {
+      mkdirSync(path.join(at, ".git/hooks"), { recursive: true });
+      put(original, "touch ran");
+      put(".studio-os/ideas/original/src/a.css", "a");
+      put(".studio-os/ideas/open.json", JSON.stringify({ files: [{ file, existed: true, held: true }], written: [] }));
+      assert.throws(() => putBack(at), /couldn’t read what to put back/, file);
+      assert.deepEqual([readdirSync(home), readdirSync(path.join(at, ".git/hooks"))], [["shop"], []], `${file} led Studio out of its folder`);
+      rmSync(at, { recursive: true });
+    }
+  } finally {
+    rmSync(home, { recursive: true });
   }
 }
 
@@ -1337,6 +1377,14 @@ async function claiming() {
     await second.page.mouse.up();
     await within(async () => !(await pressed()), "and is let go");
     assert.equal(await open(), was, "and the app heard nothing");
+    // Let go of outside the window, where the page can't see it.
+    const mouse = await second.page.context().newCDPSession(second.page);
+    await second.page.mouse.down();
+    await within(pressed, "it looks pressed again");
+    await mouse.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5, buttons: 0 });
+    await within(async () => !(await pressed()), "it doesn’t stay down");
+    await second.page.mouse.up();
+    await second.page.mouse.move(safe.x, safe.y);
     await second.page.keyboard.press("Enter");
     await within(pressed, "the keyboard can press it too");
     assert.equal(await open(), was);
@@ -1422,6 +1470,7 @@ async function main() {
   interrupted();
   deciding();
   trapped();
+  notesFromSomeoneElse();
   settingsThatRunThings();
   reading();
   commands();

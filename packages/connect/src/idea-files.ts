@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { Problem } from "./problem";
+import { sameCode } from "./same-code";
 
 /** A number in an idea that the builder can change by hand. The code reads it as `var(--tune-<id>, <start><unit>)`. */
 export type Control = {
@@ -28,6 +29,8 @@ export type Idea = {
 const BEFORE = "before";
 const ORIGINAL = "ideas/original";
 const JOURNAL = "ideas/open.json";
+// Outside the folder that gets cleared, because the builder may answer another day.
+const REVIEW = "review.json";
 const MAX_FILES = 40;
 const MAX_FILE = 1024 * 1024;
 // The number that was there is always written out, so nothing has to be guessed when it goes back into the code.
@@ -36,9 +39,6 @@ const TUNED = /var\([\s_]*--tune-([a-z0-9-]+)[\s_]*,[\s_]*([^(),]*?)[\s_]*\)/g;
 const COPIED = "If it came with a file copied from the app, another idea was in the app. Start from the copy under .studio-os/ideas/original/ then.";
 
 const hash = (content: Buffer) => createHash("sha256").update(content).digest("hex");
-/** What stays the same when a formatter goes over a file. */
-const loosely = (content: Buffer) => hash(Buffer.from(content.toString("latin1").toLowerCase().replace(/[\s'"`;,()]/g, ""), "latin1"));
-
 /** Where a file of the repo is. Each file has one name here, so a link or a path that leaves the repo is refused, and so are Git's own files. */
 function placeOf(root: string, file: string): string {
   const parts = file.split("/");
@@ -77,6 +77,9 @@ export class Edited extends Problem {
   constructor(readonly files: string[]) { super(`${files.join(", ")} changed while an idea was showing.`); }
 }
 
+/** What a journal holds about one file: its bytes as they were, and the ones Studio wrote last. While a write is on its way, also the next ones. */
+type Noted = { file: string; existed: boolean; held: boolean; last?: string; next?: string };
+
 /** A file that did not go back, and where its own content is now. That is empty if there was no such file before. */
 export type Left = { file: string; saved?: string };
 
@@ -86,7 +89,9 @@ export type Left = { file: string; saved?: string };
  */
 export class WorkingCopy {
   private before = new Map<string, Buffer | null>();
-  /** Everything Studio ever wrote here. Content that is neither this nor the original belongs to someone else. */
+  /** What Studio wrote last in each file. Only these bytes, in this file, are Studio's to replace. */
+  private last = new Map<string, Buffer | null>();
+  /** Everything Studio ever wrote here, only to tell whether a commit caught some of it. */
   private written = new Set<string>();
   /** The files that may hold an idea now. */
   private held = new Set<string>();
@@ -106,14 +111,18 @@ export class WorkingCopy {
     const edited = this.edited();
     if (edited.length) throw new Edited(edited);
     const changes = [...this.before].map(([file, was]) => ({ file, at: placeOf(this.root, file), next: files.get(file) ?? was }))
-      .filter(({ at, next }) => !same(read(at), next));
+      .map((change) => ({ ...change, seen: read(change.at) })).filter(({ seen, next }) => !same(seen, next));
     if (!changes.length) return false;
-    changes.forEach(({ next }) => { if (next) this.written.add(hash(next)).add(loosely(next)); });
+    changes.forEach(({ next }) => { if (next) this.written.add(hash(next)); });
     // Until all of them are written, any of these can hold the last idea or the next one.
     this.held = new Set([...this.held, ...files.keys()]);
-    this.note();
-    changes.forEach(({ at, next }) => this.write(at, next));
+    this.note(new Map(changes.map(({ file, next }) => [file, next])));
+    for (const { file, at, seen, next } of changes) {
+      if (!this.write(at, next, seen)) throw new Edited([file]);
+      this.last.set(file, next);
+    }
     this.held = new Set(files.keys());
+    this.note();
     return true;
   }
 
@@ -127,9 +136,10 @@ export class WorkingCopy {
     return [...this.before].flatMap(([file, was]) => {
       try {
         const at = placeOf(this.root, file);
-        if (same(read(at), was)) return [];
-        if (!edited.has(file) && !(stays && this.held.has(file))) {
-          this.write(at, was);
+        const seen = read(at);
+        if (same(seen, was)) return [];
+        if (!edited.has(file) && !(stays && this.held.has(file)) && this.write(at, was, seen)) {
+          this.last.set(file, was);
           return [];
         }
       } catch { /* It can't be read or written. The others still go back. */ }
@@ -141,6 +151,7 @@ export class WorkingCopy {
   forget(): Map<string, Buffer | null> {
     const { before } = this;
     this.before = new Map();
+    this.last.clear();
     this.written.clear();
     this.held.clear();
     rmSync(this.journal, { force: true });
@@ -150,8 +161,9 @@ export class WorkingCopy {
   /** Takes a kept idea back up, as if it had not been kept. */
   reopen(before: Map<string, Buffer | null>, kept: Files) {
     this.before = before;
+    this.last = new Map(kept);
     this.held = new Set(kept.keys());
-    kept.forEach((content) => this.written.add(hash(content)).add(loosely(content)));
+    kept.forEach((content) => this.written.add(hash(content)));
     this.note();
   }
 
@@ -180,33 +192,77 @@ export class WorkingCopy {
     try { return read(placeOf(this.root, file)); } catch { return undefined; }
   }
 
+  /** The files that hold neither what the builder had nor what Studio wrote there last. */
   private edited(): string[] {
     return [...this.before].filter(([file, was]) => {
       const now = this.now(file);
       if (now === undefined) return true;
-      if (same(now, was) || !now) return !same(now, was);
-      return !this.written.has(hash(now)) && !this.reformatted(file, now, was);
+      const ours = [was, ...(this.last.has(file) ? [this.last.get(file)!] : [])];
+      return !ours.some((each) => same(now, each)) && !(now && ours.some((each) => each && this.reformatted(file, now, each)));
     }).map(([file]) => file);
   }
 
-  /** A formatter that goes over every change is not a person. It is quick, and changes nothing that matters. */
-  private reformatted(file: string, now: Buffer, was: Buffer | null): boolean {
-    const [changed, wrote] = [path.join(this.root, file), this.journal].map((at) => statSync(at, { throwIfNoEntry: false })?.mtimeMs ?? 0);
-    const text = loosely(now);
-    return changed! - wrote! < 3000 && (this.written.has(text) || Boolean(was && loosely(was) === text));
+  /** A formatter that goes over every change is not a person. It is quick, and what the file says stays exactly the same. */
+  private reformatted(file: string, now: Buffer, wrote: Buffer): boolean {
+    const [changed, noted] = [path.join(this.root, file), this.journal].map((at) => statSync(at, { throwIfNoEntry: false })?.mtimeMs ?? 0);
+    return changed! - noted! < 3000 && sameCode(file, now, wrote);
   }
 
-  /** Writes in place, as editors do. Some dev servers do not notice a file that was swapped for another. */
-  private write(at: string, content: Buffer | null) {
-    if (content) {
+  /**
+   * Writes in place, as editors do. Some dev servers do not notice a file that was swapped for another.
+   * Does nothing when the file no longer holds what was just seen in it, because then somebody saved it in between.
+   */
+  private write(at: string, content: Buffer | null, seen: Buffer | null): boolean {
+    if (!content) {
+      if (!same(read(at), seen)) return false;
+      rmSync(at, { force: true });
+      for (let folder = path.dirname(at); this.made.some((made) => `${folder}${path.sep}`.startsWith(`${made}${path.sep}`)); folder = path.dirname(folder)) {
+        try { rmdirSync(folder); } catch { break; }
+      }
+      return true;
+    }
+    if (!seen) {
       const made = mkdirSync(path.dirname(at), { recursive: true });
       if (made) this.made.push(made);
-      return writeFileSync(at, content);
+      return this.create(at, content);
     }
-    rmSync(at, { force: true });
-    for (let folder = path.dirname(at); this.made.some((made) => `${folder}${path.sep}`.startsWith(`${made}${path.sep}`)); folder = path.dirname(folder)) {
-      try { rmdirSync(folder); } catch { return; }
+    let open: number;
+    try {
+      open = openSync(at, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
     }
+    try {
+      const there = Buffer.alloc(fstatSync(open).size);
+      if (readSync(open, there, 0, there.length, 0) !== there.length || !there.equals(seen)) return false;
+      // Never emptied first, so an empty file always means that somebody emptied it.
+      for (let done = 0; done < content.length;) done += writeSync(open, content, done, content.length - done, done);
+      ftruncateSync(open, content.length);
+      return true;
+    } finally {
+      closeSync(open);
+    }
+  }
+
+  /** A new file is there all at once, and never in place of one that somebody made meanwhile. */
+  private create(at: string, content: Buffer): boolean {
+    const ready = ownPlace(this.root, "ideas/new");
+    try {
+      rmSync(ready, { force: true });
+      writeFileSync(ready, content);
+      linkSync(ready, at);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      // Not every disk has links between files.
+      try { writeFileSync(at, content, { flag: "wx" }); } catch (again) {
+        if ((again as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw again;
+      }
+    } finally {
+      rmSync(ready, { force: true });
+    }
+    return true;
   }
 
   /** Studio's own files change in one step, so a crash never leaves half of one. */
@@ -218,34 +274,79 @@ export class WorkingCopy {
   }
 
   /** Never over something kept there earlier. */
+  private copyAside(file: string, content: Buffer): string {
+    for (let n = 1; ; n++) {
+      const saved = `${BEFORE}/${file}${n > 1 ? `.${n}` : ""}`;
+      const there = read(ownPlace(this.root, saved));
+      if (there && !same(there, content)) continue;
+      if (!there) this.save(saved, content);
+      return `.studio-os/${saved}`;
+    }
+  }
+
   private keepAside(file: string, was: Buffer): string {
-    const originals = path.join(this.root, ".studio-os", ORIGINAL);
     try {
-      for (let n = 1; ; n++) {
-        const saved = `${BEFORE}/${file}${n > 1 ? `.${n}` : ""}`;
-        const there = read(ownPlace(this.root, saved));
-        if (!same(there, was)) {
-          if (there) continue;
-          this.save(saved, was);
-        }
-        return `.studio-os/${saved}`;
-      }
+      return this.copyAside(file, was);
     } catch {
       // The disk is full. One rename needs no room, and takes all of them out of the folder that gets cleared.
+      const originals = path.join(this.root, ".studio-os", ORIGINAL);
       this.rescued ??= `${BEFORE}-${Date.now().toString(36)}`;
       if (existsSync(originals)) renameSync(originals, path.join(this.root, ".studio-os", this.rescued));
       return `.studio-os/${this.rescued}/${file}`;
     }
   }
 
+  /** The files that did not go back and that the builder has not decided about yet. */
+  undecided(): Left[] {
+    try {
+      const all = JSON.parse(read(ownPlace(this.root, REVIEW))?.toString() ?? "[]") as Left[];
+      return all.filter(({ file, saved }) => {
+        const was = saved ? this.aside(saved) : null;
+        const now = this.now(file);
+        return now !== undefined && (!saved || was) && !same(now, was);
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  /** The builder decides about these, today or another day. */
+  askAbout(left: Left[]): Left[] {
+    const all = [...this.undecided().filter(({ file }) => !left.some((each) => each.file === file)), ...left];
+    hide(this.root);
+    this.save(REVIEW, Buffer.from(JSON.stringify(all)));
+    return all;
+  }
+
+  /** Leaves these files as they are, or puts back what they held before the ideas. Then it returns where the builder's version of each is. */
+  decide(back: boolean): string[] {
+    const kept = !back ? [] : this.undecided().flatMap(({ file, saved }) => {
+      const at = placeOf(this.root, file);
+      const seen = read(at);
+      const aside = seen ? [this.copyAside(file, seen)] : [];
+      if (!this.write(at, saved ? this.aside(saved) : null, seen)) throw new Edited([file]);
+      return aside;
+    });
+    rmSync(ownPlace(this.root, REVIEW), { force: true });
+    return kept;
+  }
+
+  private aside(saved: string): Buffer | null {
+    const inside = path.posix.relative(".studio-os", saved);
+    return /^before(-\w+)?\//.test(inside) ? read(ownPlace(this.root, inside)) : null;
+  }
+
   private get journal() { return path.join(this.root, ".studio-os", JOURNAL); }
 
-  private note() {
+  private note(next = new Map<string, Buffer | null>()) {
     hide(this.root);
-    const files = [...this.before].map(([file, was]) => {
+    const files = [...this.before].map(([file, was]): Noted => {
       const saved = `${ORIGINAL}/${file}`;
       if (was && !same(read(ownPlace(this.root, saved)), was)) this.save(saved, was);
-      return { file, existed: Boolean(was), held: this.held.has(file) };
+      return {
+        file, existed: Boolean(was), held: this.held.has(file),
+        ...(this.last.has(file) ? { last: sign(this.last.get(file)!) } : {}), ...(next.has(file) ? { next: sign(next.get(file)!) } : {}),
+      };
     });
     this.save(JOURNAL, Buffer.from(JSON.stringify({ files, written: [...this.written] })));
   }
@@ -254,11 +355,15 @@ export class WorkingCopy {
   recover(): { back: string[]; left: Left[] } | null {
     if (!existsSync(ownPlace(this.root, JOURNAL))) return null;
     try {
-      const { files, written } = JSON.parse(readFileSync(this.journal, "utf8")) as { files: Array<{ file: string; existed: boolean; held: boolean }>; written: string[] };
+      const { files, written } = JSON.parse(readFileSync(this.journal, "utf8")) as { files: Noted[]; written: string[] };
       this.before = new Map(files.map(({ file, existed }) => [file, existed ? readFileSync(ownPlace(this.root, `${ORIGINAL}/${file}`)) : null]));
       this.held = new Set(files.filter(({ held }) => held).map(({ file }) => file));
-      // Killed between emptying a file and filling it.
-      this.written = new Set([...written, hash(Buffer.alloc(0))]);
+      this.written = new Set(written);
+      // Its bytes are not kept, so what is there now stands in for them when it is exactly that.
+      for (const { file, last, next } of files) {
+        const now = this.now(file);
+        if (now !== undefined && [last, next].includes(sign(now))) this.last.set(file, now);
+      }
     } catch {
       throw new Problem("Studio stopped while an idea was in the app, and couldn’t read what to put back. The builder’s files as they were are in .studio-os/ideas/original. Compare them with the app’s files, put back what is missing, then delete .studio-os/ideas and run this again.");
     }
@@ -269,6 +374,8 @@ export class WorkingCopy {
     return holding.length ? { back: holding.filter((file) => !left.some((each) => each.file === file)), left } : null;
   }
 }
+
+const sign = (content: Buffer | null) => (content ? hash(content) : "none");
 
 export const same = (a: Buffer | null, b: Buffer | null) => (a && b ? a.equals(b) : a === b);
 

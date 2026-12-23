@@ -19,7 +19,9 @@ export type View =
     placed?: string;
     agent: "here" | "away"; asked?: string; said?: string;
   }
-  | { step: "kept"; title: string; files: string[]; choices: string[] };
+  | { step: "kept"; title: string; files: string[]; choices: string[] }
+  /** The builder changed these files while an idea was in them. */
+  | { step: "changed"; files: string[]; note?: string };
 
 export type Told =
   | { type: "ready" }
@@ -30,6 +32,7 @@ export type Told =
   | { type: "shape"; id: string; values: Values }
   | { type: "say"; words: string }
   | { type: "done"; why: string }
+  | { type: "decide"; back: boolean }
   | { type: "hold"; state: "pressed" | "hover" | null };
 
 /** What the helper can call. */
@@ -571,6 +574,16 @@ export function pageLayer() {
     };
   };
 
+  const changedPanel = ({ files, note }: Extract<View, { step: "changed" }>): Panel => {
+    const names = files.map((file) => file.split("/").at(-1)!);
+    const mine = h("button", { class: "ink", onclick: () => tell({ type: "decide", back: false }) }, "Keep my version");
+    const node = h("div", { class: "panel dock bar row kept", role: "region", "aria-label": "Files that changed" },
+      h("div", { class: "told", role: "status", title: files.join("\n") }, h("span", { class: "title" }, note ?? `${names.length > 2 ? `${names.length} files` : names.join(" and ")} changed while an idea was showing. Studio left it alone.`),
+        h("span", { class: "muted" }, " Either way, Studio keeps a copy of the other version.")),
+      h("button", { title: "What was there before the ideas", onclick: () => tell({ type: "decide", back: true }) }, "Go back to before"), mine);
+    return { key: keyOf(view), node, focus: () => mine.focus({ preventScroll: true }) };
+  };
+
   const make = (next: View): Panel => {
     switch (next.step) {
       case "rest": return restPanel(next);
@@ -578,9 +591,10 @@ export function pageLayer() {
       case "ask": return askPanel(next);
       case "ideas": return ideasPanel(next);
       case "kept": return keptPanel(next);
+      case "changed": return changedPanel(next);
     }
   };
-  const keyOf = (next: View) => (next.step === "rest" ? `rest ${next.note} ${next.undo}` : next.step === "ask" || next.step === "ideas" ? `${next.step} ${next.id}` : next.step);
+  const keyOf = (next: View) => (next.step === "rest" ? `rest ${next.note} ${next.undo}` : next.step === "changed" ? `changed ${next.note} ${next.files}` : next.step === "ask" || next.step === "ideas" ? `${next.step} ${next.id}` : next.step);
 
   /** Follows the page as it scrolls and moves. Runs only while something is marked. */
   const follow = () => {
@@ -636,7 +650,7 @@ export function pageLayer() {
   const render = (next: View) => {
     const before = view;
     view = next;
-    if (next.step === "rest" || next.step === "point") { chosen = null; thing = null; others = []; }
+    if (next.step === "rest" || next.step === "point" || next.step === "changed") { chosen = null; thing = null; others = []; }
     if (next.step === "ideas" && before.step === "ideas" && next.said && next.said !== before.said) {
       // Words can move the same numbers a hand can, and be undone the same way.
       for (const { id, values: given } of next.cards) {

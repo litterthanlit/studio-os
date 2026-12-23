@@ -44,7 +44,7 @@ class ViewPage extends EventEmitter implements AppPage {
   private broken = "";
   private dropped = false;
 
-  constructor(private readonly contents: WebContents) {
+  constructor(private readonly contents: WebContents, private readonly opened: boolean) {
     super();
     const inspector = contents.debugger;
     if (!inspector.isAttached()) inspector.attach("1.3");
@@ -71,8 +71,8 @@ class ViewPage extends EventEmitter implements AppPage {
   }
 
   async session(): Promise<AppSession> {
-    // Until it has loaded something there is nothing to answer.
-    if (!this.contents.getURL() && !this.contents.isLoading()) await this.contents.loadURL("about:blank");
+    // Until it has loaded something there is nothing to answer. A window the app opened answers at once, and is about to load its own page.
+    if (!this.opened && !this.contents.getURL() && !this.contents.isLoading()) await this.contents.loadURL("about:blank");
     await Promise.all([this.command("Network.enable"), this.command("Runtime.enable")]);
     return {
       send: (method, params) => this.command(method, params),
@@ -190,9 +190,9 @@ export function appWindow({ first }: { first: WebContents }): AppWindow & {
   const events = new EventEmitter();
   const pages = new Map<WebContents, ViewPage>();
   let ended = false;
-  const add = (contents: WebContents) => {
+  const show = (contents: WebContents, opened: boolean) => {
     if (ended || contents.isDestroyed() || pages.has(contents)) return;
-    const page = new ViewPage(contents);
+    const page = new ViewPage(contents, opened);
     pages.set(contents, page);
     page.on("close", () => pages.delete(contents));
     events.emit("page", page);
@@ -204,9 +204,9 @@ export function appWindow({ first }: { first: WebContents }): AppWindow & {
     events.emit("close");
     events.removeAllListeners();
   };
-  add(first);
+  show(first, false);
   return {
-    add,
+    add: (contents) => show(contents, true),
     end,
     pages: () => [...pages.values()],
     on: (event: "page" | "close", listener: (page: AppPage) => void) => events.on(event, listener),

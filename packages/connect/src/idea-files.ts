@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { Problem } from "./problem";
 import { sameCode } from "./same-code";
@@ -84,6 +85,82 @@ const read = (at: string): Buffer | null => {
     throw error;
   }
 };
+
+/**
+ * What every file of the repo holds right now, to compare with later. Nothing for a file that isn't there, or that Git
+ * ignores. Only files that differ from Git's own copy are read, and none of the repo's filters run.
+ */
+export function rememberFiles(root: string): (file: string) => Buffer | null {
+  const list = (...args: string[]) => {
+    try { return gitIn(root, ...args).toString().split("\0").filter(Boolean); } catch { return []; }
+  };
+  const blobs = new Map(list("ls-files", "-s", "-z").map((each) => { const [about, file] = each.split("\t"); return [file!, about!.split(" ")[1]!]; }));
+  const held = new Map<string, Buffer | null>();
+  for (const file of [...list("diff-files", "--name-only", "--relative", "-z"), ...list("ls-files", "-o", "--exclude-standard", "-z")]) {
+    try {
+      const at = placeOf(root, file);
+      if ((statSync(at, { throwIfNoEntry: false })?.size ?? 0) <= MAX_FILE) held.set(file, read(at));
+    } catch { /* Not a file an idea can change. */ }
+  }
+  return (file) => {
+    if (held.has(file)) return held.get(file)!;
+    try { return blobs.has(file) ? gitIn(root, "cat-file", "blob", blobs.get(file)!) : null; } catch { return null; }
+  };
+}
+
+/**
+ * Whether `idea` holds what the builder changed between `start` and `now`. An idea may also change lines beside theirs,
+ * or a few lines of a longer part they wrote.
+ */
+export function holdsWork(start: Buffer | null, now: Buffer | null, idea: Buffer): boolean {
+  if (!now) return !start;
+  const lines = (content: Buffer | null) => Buffer.from((content ?? "").toString("latin1").replace(/\r\n/g, "\n"), "latin1");
+  const [from, theirs, ours] = [start, now, idea].map(lines) as [Buffer, Buffer, Buffer];
+  if (from.equals(theirs) || ours.equals(theirs)) return true;
+  const folder = mkdtempSync(path.join(tmpdir(), "studio-os-"));
+  try {
+    const files = [["idea", ours], ["start", from], ["now", theirs]].map(([name, content]) => {
+      const at = path.join(folder, name as string);
+      writeFileSync(at, content!);
+      return at;
+    });
+    const mark = 60;
+    let merged: string;
+    try {
+      merged = gitIn(folder, "merge-file", "-p", "--diff3", `--marker-size=${mark}`, ...files).toString("latin1");
+    } catch (error) {
+      // It ends with the number of places where both changed the same lines, and with 255 when it can't compare them.
+      const { status, stdout } = error as { status?: number; stdout?: Buffer };
+      if (!status || status > 127 || !stdout) return false;
+      merged = stdout.toString("latin1");
+    }
+    let whole = true;
+    const [open, was, middle, close] = ["<", "\\|", "=", ">"].map((each) => `${each}{${mark}}[^\\n]*\\n`);
+    const place = new RegExp(`^${open}([^]*?)^${was}([^]*?)^${middle}([^]*?)^${close!.replace(/\\n$/, "\\n?")}`, "gm");
+    const kept = merged.replace(place, (_, mine: string, before: string, their: string) => {
+      const count = (text: string) => {
+        const all = new Map<string, number>();
+        for (const each of text.split("\n").map((one) => one.trim()).filter((one) => /\w/.test(one))) all.set(each, (all.get(each) ?? 0) + 1);
+        return all;
+      };
+      const [here, old, next] = [mine, before, their].map(count) as [Map<string, number>, Map<string, number>, Map<string, number>];
+      let [added, found] = [0, 0];
+      for (const [each, n] of next) {
+        const more = n - (old.get(each) ?? 0);
+        if (more <= 0) continue;
+        added += more;
+        found += Math.max(0, Math.min(more, (here.get(each) ?? 0) - (old.get(each) ?? 0)));
+      }
+      const stillThere = [...old].some(([each, n]) => n > (next.get(each) ?? 0) && (here.get(each) ?? 0) > (next.get(each) ?? 0));
+      if (stillThere || added - found > Math.floor(added / 4)) whole = false;
+      return mine;
+    });
+    // Where only the builder changed something, the merge has their version.
+    return whole && kept.replace(/\n$/, "") === ours.toString("latin1").replace(/\n$/, "");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
 
 /** Where a file of Studio's own is. A repo can bring links under these names, or notes that name a place outside. Through either, Studio would change files anywhere. */
 function ownPlace(root: string, inside: string): string {

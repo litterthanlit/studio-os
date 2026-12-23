@@ -56,7 +56,8 @@ function placeOf(root: string, file: string): string {
 
 /** Asks Git without running what a repo's own settings name. A folder can be opened before the builder said that its code may run. */
 export const gitIn = (root: string, ...args: string[]): Buffer =>
-  execFileSync("git", ["-c", "core.fsmonitor=false", ...args], { cwd: root, env: { ...process.env, GIT_NO_LAZY_FETCH: "1" }, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+  // Set by whatever started Studio, these would name another repo.
+  execFileSync("git", ["-c", "core.fsmonitor=false", ...args], { cwd: root, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined, GIT_NO_LAZY_FETCH: "1" }, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
 
 const read = (at: string): Buffer | null => {
   try {

@@ -3068,7 +3068,8 @@ function proveConnectInstructions() {
 
   const claudeCode = connectInstructions("claude-code", mcpUrl);
   assert.ok(claudeCode.snippet.startsWith("claude mcp add"), "claude-code starts with claude mcp add");
-  assert.match(claudeCode.authAction, /\/mcp.*Authenticate/i, "claude-code step 2 shows /mcp -> Authenticate");
+  assert.ok(claudeCode.snippet.endsWith("; claude mcp login studio-os"), "one paste also signs in, even when studio-os was added before");
+  assert.match(claudeCode.note ?? "", /\/mcp.*Authenticate/i, "claude-code still shows /mcp -> Authenticate");
 
   const claudeApp = connectInstructions("claude-app", mcpUrl);
   assert.equal(claudeApp.step1, "Settings › Connectors › Add custom connector, paste");
@@ -3100,6 +3101,11 @@ function proveConnectInstructions() {
   });
   assert.equal(allGrantsSummary?.count, 1, "includeProjectScoped includes project-scoped grants");
   assert.deepEqual(allGrantsSummary?.names, ["Claude Code"]);
+  assert.deepEqual(
+    summarizeAgentConnections({ grants: [{ clientName: "Claude Code (studio-os)" }, { clientName: "Claude Code" }] })?.names,
+    ["Claude Code"],
+    "the server name Claude Code adds to its own is not shown",
+  );
 
   // Task 12: official SVG marks under public/agents/ and token-free AgentConnectPanel
   const logosSrc = readFileSync(path.join(ROOT, "app/canvas-v1/components/AgentClientLogos.tsx"), "utf8");
@@ -3132,7 +3138,8 @@ function proveConnectInstructions() {
   ]) {
     assert.ok(!panelSrc.includes(forbidden), `AgentConnectPanel must not reference ${forbidden}`);
   }
-  assert.ok(panelSrc.includes("One link for every agent."), "heading matches mockup");
+  assert.ok(panelSrc.includes("Connect your agent"), "the panel says what it is for");
+  assert.ok(panelSrc.includes("instruction.note"), "the panel shows the way out when the browser does not open");
   assert.ok(panelSrc.includes("instruction.authAction"), "step 2 renders the client-specific OAuth start action");
   assert.ok(
     panelSrc.includes("Press Allow when Studio OS opens. No token to paste."),

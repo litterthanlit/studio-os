@@ -73,7 +73,7 @@ function LogoMark({ size = 16 }: { size?: number }) {
  * screens so the dialog stays inside the viewport.
  */
 const RAIL_POPOVER_CLASS =
-  "absolute right-0 top-full z-50 mt-[10px] max-h-[calc(100dvh-74px)] w-[268px] max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain editor-dialog text-[13px] max-[374px]:max-h-[calc(100dvh-120px)] sm:mt-4";
+  "absolute right-0 top-full z-50 mt-[10px] max-sm:fixed max-sm:right-2 max-sm:top-14 max-sm:mt-0 max-[374px]:top-[104px] max-h-[calc(100dvh-74px)] w-[268px] max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain editor-dialog text-[13px] max-[374px]:max-h-[calc(100dvh-120px)] sm:mt-4";
 /**
  * The dialog itself takes focus on open (so Escape and Tab start inside it). That focus is
  * programmatic, so the container draws no ring; the controls inside keep theirs. Inline because

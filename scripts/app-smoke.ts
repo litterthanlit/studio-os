@@ -11,7 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -112,6 +112,26 @@ async function walkThrough(page: Page, base: string, convexUrl: string): Promise
     await page.waitForURL(/\/canvas\?project=/);
   });
 
+  await step("let an agent in without signing in again", async () => {
+    const redirect_uri = "http://localhost:9/callback";
+    const { client_id } = await (await fetch(`${base}/api/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "Claude Code", redirect_uris: [redirect_uri], token_endpoint_auth_method: "none" }),
+    })).json() as { client_id: string };
+    const query = new URLSearchParams({
+      client_id, redirect_uri, response_type: "code", state: "smoke", scope: "studio-os", resource: `${base}/api/mcp`,
+      code_challenge: createHash("sha256").update("smoke").digest("base64url"), code_challenge_method: "S256",
+    });
+    // The page once decided before the saved sign-in had loaded, about one time in eight.
+    for (let visit = 0; visit < 8; visit++) {
+      const consent = await page.context().newPage();
+      await consent.goto(`${base}/oauth/authorize?${query}`);
+      await consent.getByRole("button", { name: "Allow" }).waitFor();
+      await consent.close();
+    }
+  });
+
   const editor = page.locator(".editor-shell");
   const slug = new URL(page.url()).searchParams.get("project")!;
   await step("write a note and save it", async () => {
@@ -170,7 +190,7 @@ async function main() {
   const browser = await chromium.launch({ executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined });
   try {
     await until("An answer from the app", 30, async () => (await fetch(base)).ok);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
     page.setDefaultTimeout(20_000);
     await walkThrough(page, base, convexUrl);
     console.log("app smoke passed");

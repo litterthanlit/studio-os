@@ -163,3 +163,39 @@ jobs:
           # This one holds real imports to the product's 15-second page-load limit, so nothing else
           # may compete for the machine while it runs.
           npm run proof:all -- --strict proof:html-import
+
+  mac:
+    needs: verify
+    if: needs.verify.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/mac/package-lock.json
+      - run: npm ci
+      - run: npm --prefix packages/mac ci
+      - run: npm --prefix packages/mac run typecheck
+      - run: npm --prefix packages/mac run build
+      - name: Get Electron and Chromium for the proofs
+        run: |
+          node packages/mac/node_modules/electron/install.js
+          npx playwright install --with-deps chromium
+          echo "PUPPETEER_EXECUTABLE_PATH=$(node -e 'console.log(require("playwright").chromium.executablePath())')" >> "$GITHUB_ENV"
+      # Ubuntu's AppArmor stops programs from making the user namespaces Electron's sandbox is built on.
+      # This lifts that on the throwaway runner, so the app keeps its sandbox as it does on a Mac.
+      - name: Let Electron's sandbox start
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Mac proofs
+        # --strict fails the job when a proof skips part of itself.
+        run: xvfb-run -a npm run proof:all -- --strict proof:mac-engine proof:mac-processes proof:mac-interface proof:mac-window proof:mac-app
+      # Signing and its checks need rcodesign or a Mac, and neither is here.
+      - name: Package the Apple silicon app
+        run: node packages/mac/scripts/package.mjs --arch arm64 --no-sign
+      - name: Check the packaged app
+        run: npm --prefix packages/mac run check -- --unsigned

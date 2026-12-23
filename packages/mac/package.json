@@ -8,7 +8,9 @@
   "scripts": {
     "build": "node build.mjs",
     "start": "npm run build && electron dist",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "app": "npm run build && node scripts/package.mjs",
+    "check": "node scripts/check.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

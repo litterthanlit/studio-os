@@ -8,14 +8,16 @@ export const SMALLEST = { width: 800, height: 520 };
 const under = (notice: string | null) => BAR + (notice ? NOTICE : 0);
 
 /** The height the panel gets, which can be less than the person asked for. */
-export function panelHeight(windowHeight: number, notice: string | null, wanted: number): number {
-  return Math.round(Math.max(PANEL.min, Math.min(wanted, windowHeight - under(notice) - PANEL.rest)));
+export function panelHeight(windowHeight: number, notice: string | null, wanted: number, zoom = 1): number {
+  // The interface's own pixels grow with its zoom. What the app keeps is measured in the window's.
+  return Math.round(Math.max(PANEL.min, Math.min(wanted, (windowHeight - PANEL.rest) / zoom - under(notice))));
 }
 
 /** The interface fills the window. The person's app or the canvas lies over the middle of it. */
-export function layout(size: { width: number; height: number }, shown: Pick<Shown, "place" | "notice" | "panel"> & { app: { step: Shown["app"]["step"] } }) {
-  const top = under(shown.notice);
-  const bottom = shown.panel.open ? panelHeight(size.height, shown.notice, shown.panel.height) : 0;
+export function layout(size: { width: number; height: number }, shown: Pick<Shown, "place" | "notice" | "panel"> & { zoom?: number; app: { step: Shown["app"]["step"] } }) {
+  const zoom = shown.zoom ?? 1;
+  const top = Math.round(under(shown.notice) * zoom);
+  const bottom = shown.panel.open ? Math.round(panelHeight(size.height, shown.notice, shown.panel.height, zoom) * zoom) : 0;
   const middle: Box = { x: 0, y: top, width: size.width, height: Math.max(0, size.height - top - bottom) };
   return {
     ui: { x: 0, y: 0, width: size.width, height: size.height } satisfies Box,

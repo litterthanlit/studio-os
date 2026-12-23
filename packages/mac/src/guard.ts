@@ -144,6 +144,7 @@ const READ: Record<keyof Asks, (args: unknown[]) => Call | null> = {
   closeNotice: () => (asks) => asks.closeNotice(),
   type: ([tab, text]) => (isTab(tab) && isText(text, 1_000_000) ? (asks) => asks.type(tab, text) : null),
   size: ([tab, columns, rows]) => (isTab(tab) && isCount(columns, 2, 1000) && isCount(rows, 1, 500) ? (asks) => asks.size(tab, columns, rows) : null),
+  toPage: () => (asks) => asks.toPage(),
 };
 
 const isAsk = (name: unknown): name is keyof Asks => typeof name === "string" && Object.hasOwn(READ, name);

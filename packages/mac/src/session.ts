@@ -52,7 +52,9 @@ export type Ports = {
 /** How long each part of ending may take. A terminal ends by force after a second, which has to fit here. */
 export const ENDING = { starting: 1500, files: 2000, terminals: 2000 };
 const LOOK_EVERY = 500;
-const NEEDS_GIT = "Ideas need this folder to be a Git repo, so nothing of yours can get lost.";
+const NEEDS_GIT = "Ideas need Git, so nothing of yours can get lost. Run git init in this folder, then open it again.";
+/** Printed between installing and starting, which is the only sign that works for every package manager. */
+const INSTALLED = "Installed. Starting your app.";
 const NOT_LOADED = "Check that your app is running, then try again.";
 
 async function within<T>(ms: number, work: Promise<T> | undefined): Promise<T | undefined> {
@@ -62,7 +64,8 @@ async function within<T>(ms: number, work: Promise<T> | undefined): Promise<T | 
 }
 
 const lastLines = (output: string) =>
-  stripVTControlCharacters(output).split(/[\r\n]+/).map((line) => line.trimEnd()).filter(Boolean).slice(-8).join("\n").slice(-1000);
+  // Stack frames would push the error itself out of the last lines.
+  stripVTControlCharacters(output).split(/[\r\n]+/).map((line) => line.trimEnd()).filter((line) => line && !/^\s+at /.test(line)).slice(-8).join("\n").slice(-1000);
 
 /** Nothing goes on until the person does something in the panel. */
 const waits = (agent: AgentStep) => agent.step === "needs-you" || agent.step === "choose" || (agent.step === "stopped" && agent.unfinished);
@@ -106,7 +109,7 @@ class Opened {
   }
 }
 
-export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
+export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage"> {
   private place: Shown["place"] = "app";
   private app: AppStep | { step: "none" } = { step: "none" };
   private agent: AgentStep = { step: "none" };
@@ -124,7 +127,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
 
   constructor(private readonly ports: Ports) {}
 
-  shown(): Omit<Shown, "inset"> {
+  shown(): Omit<Shown, "inset" | "zoom"> {
     const app: AppStep = this.app.step === "none" ? { step: "none", recent: this.ports.store.kept.recent } : this.app;
     const panel = { open: this.open, tab: this.tab, height: this.ports.store.kept.panel };
     return { place: this.place, app, agent: this.agent, panel, notice: this.notice };
@@ -154,7 +157,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
   }
 
   private problem(named: { name: string; folder: string }, title: string, detail: string) {
-    this.step({ step: "problem", ...named, title, detail });
+    this.step({ step: "problem", ...named, ran: this.current?.folder.run?.command ?? null, title, detail });
   }
 
   // ---- The folder -----------------------------------------------------------------------------------------------------------
@@ -193,16 +196,23 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
     const { folder } = opened;
     if (!folder.run) return this.findAddress(opened);
     const attempt = ++opened.attempt;
-    this.step({ step: "starting", ...this.names(folder), command: folder.run.command });
+    const { command, shell } = folder.run;
+    const installs = command.includes(" install, then ");
+    const starting = { step: "starting" as const, ...this.names(folder), command };
+    this.step({ ...starting, ...(installs && { installing: true }) });
     const latest = () => this.live(opened) && opened.attempt === attempt;
     let started: ReturnType<Ports["startApp"]>;
     try {
-      started = this.ports.startApp(folder);
+      const marked = installs ? { ...folder, run: { command, shell: shell.map((part) => part.replace(" && ", ` && echo '${INSTALLED}' && `)) } } : folder;
+      started = this.ports.startApp(marked);
     } catch (error) {
       return this.problem(this.names(folder), "Your app didn’t start", error instanceof Problem ? error.message : "Try again.");
     }
     const { terminal, address } = started;
     this.attach(opened, "app", terminal);
+    if (installs) terminal.onText(() => {
+      if (latest() && this.app.step === "starting" && this.app.installing && terminal.text.includes(INSTALLED)) this.step(starting);
+    });
     let looking = true;
     terminal.onEnd(() => { if (!looking && this.live(opened) && opened.terminals.app === terminal) this.died(opened); });
     // One that ends right away can still have named the app: some refuse to run twice and say where the first one is.
@@ -225,14 +235,14 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
     const answered = kept ? await this.ports.answers(kept) : false;
     if (!this.live(opened) || opened.attempt !== attempt) return;
     if (kept && answered) return this.show(opened, kept);
-    this.step({ step: "address", ...this.names(opened.folder) });
+    this.step({ step: "address", ...this.names(opened.folder), ran: opened.folder.run?.command ?? null });
   }
 
   async useAddress(typed: string) {
     const opened = this.current;
     if (!opened || this.app.step !== "address") return;
     const attempt = ++opened.attempt;
-    const wrong = (why: string) => this.step({ step: "address", ...this.names(opened.folder), wrong: why });
+    const wrong = (why: string) => this.step({ step: "address", ...this.names(opened.folder), ran: opened.folder.run?.command ?? null, wrong: why });
     let url: string;
     try {
       url = appAddress(typed.trim());

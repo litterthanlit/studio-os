@@ -1,6 +1,6 @@
 /** The interface's only way to the rest of the app: exactly `Bridge`, and nothing of Electron. */
 import { contextBridge, ipcRenderer } from "electron";
-import type { Asks, Bridge, PanelTab, Shown } from "./shared";
+import type { Asks, Bridge, Focus, PanelTab, Shown } from "./shared";
 
 const send = (name: keyof Asks, ...args: unknown[]) => ipcRenderer.send("studio:ask", name, args);
 
@@ -22,6 +22,7 @@ const ask: Asks = {
   closeNotice: () => send("closeNotice"),
   type: (tab, text) => send("type", tab, text),
   size: (tab, columns, rows) => send("size", tab, columns, rows),
+  toPage: () => send("toPage"),
 };
 
 let showing: Shown | undefined;
@@ -38,6 +39,9 @@ ipcRenderer.on("studio:output", (_event, tab: PanelTab, text: string | null) => 
   readers[tab].forEach((reader) => reader(text));
 });
 
+const focusing = new Set<(focus: Focus) => void>();
+ipcRenderer.on("studio:focus", (_event, focus: Focus) => focusing.forEach((listener) => listener(focus)));
+
 const bridge: Bridge = {
   ask,
   shown(listener) {
@@ -49,6 +53,10 @@ const bridge: Bridge = {
     readers[tab].add(listener);
     if (held[tab]) listener(held[tab]);
     return () => { readers[tab].delete(listener); };
+  },
+  focus(listener) {
+    focusing.add(listener);
+    return () => { focusing.delete(listener); };
   },
 };
 

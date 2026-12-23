@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { BrowserContext, CDPSession, Page, Request } from "playwright-core";
-import { clearFolder, Edited, gitIn, openFolder, projectIn, readIdea, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
+import { clearFolder, Edited, gitIn, holdsWork, openFolder, projectIn, readIdea, rememberFiles, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
 import { answerFacts, codeFinder, type Alike, type PageFacts, type Place } from "./page-facts";
 import { pageLayer, type Card, type Layer, type Told, type View } from "./page-layer";
 import { Problem } from "./problem";
@@ -35,14 +35,12 @@ type IdeaCard = Card & {
   answers?: string;
   /** What the app's files held when this idea started from them. */
   from: Map<string, Buffer | null>;
-  /** Copies that miss work the builder saved later. */
-  behind: Map<string, Buffer>;
 };
 
 type Round = {
-  id: string; folder: string; thing: Thing; words: string; all: boolean; began: number;
-  /** Files the builder saved after they asked and before an idea first went in. */
-  saved: Map<string, boolean>;
+  id: string; folder: string; thing: Thing; words: string; all: boolean;
+  /** What each file held when the builder asked. */
+  start: (file: string) => Buffer | null;
   cards: Map<string, IdeaCard>;
   showing: string; placed: string;
   /** The idea to keep, from the moment the person said so. */
@@ -317,11 +315,10 @@ export class Ideas {
 
   private async start(words: string, all: boolean) {
     const thing = this.thing!;
-    const began = Date.now();
-    const id = began.toString(36).slice(-5);
+    const id = Date.now().toString(36).slice(-5);
     this.lookAgain();
     const round: Round = {
-      id, folder: path.join(this.folder, id), thing, words: line(words, 600), all, began, saved: new Map(), showing: "now", placed: "now", wishes: 0, pictured: false, arrived: new Set(), wrong: new Map(),
+      id, folder: path.join(this.folder, id), thing, words: line(words, 600), all, start: rememberFiles(this.root), showing: "now", placed: "now", wishes: 0, pictured: false, arrived: new Set(), wrong: new Map(),
       cards: new Map(["now", ...LETTERS].map((letter) => [letter, emptyCard(letter)])),
     };
     openFolder(this.root, this.project);
@@ -644,18 +641,11 @@ export class Ideas {
   private checkStart(round: Round, card: IdeaCard, files: Files) {
     const behind = [...files].filter(([file, content]) => {
       const now = this.copy.original(file);
-      if (!round.saved.has(file)) {
-        const at = statSync(path.join(this.root, file), { throwIfNoEntry: false });
-        round.saved.set(file, Boolean(at) && Math.max(at!.mtimeMs, at!.ctimeMs) > round.began);
-      }
-      const known = card.from.has(file);
-      const missing = known ? !same(card.from.get(file)!, now) || same(card.behind.get(file) ?? null, content) : round.saved.get(file)!;
       card.from.set(file, now);
-      if (missing && known) card.behind.set(file, content);
-      return missing;
+      return !holdsWork(round.start(file), now, content);
     }).map(([file]) => file);
     if (behind.length) {
-      throw new Problem(`The builder saved work in ${behind.join(", ")} after they asked, and this idea may not have it. Copy the app’s file again, or the one under .studio-os/ideas/original/ if there is one, and make the change in that.`);
+      throw new Problem(`The builder saved work in ${behind.join(", ")} after they asked, and this idea would take it out. Copy the app’s file again, or the one under .studio-os/ideas/original/ if there is one, and make the change in that. Leave the lines they just changed as they are.`);
     }
   }
 
@@ -879,7 +869,7 @@ export class Ideas {
   }
 }
 
-const emptyCard = (id: string): IdeaCard => ({ id, title: "", summary: "", controls: [], values: {}, from: new Map(), behind: new Map() });
+const emptyCard = (id: string): IdeaCard => ({ id, title: "", summary: "", controls: [], values: {}, from: new Map() });
 
 function leftAlone(left: Left[]) {
   const saved = left.flatMap((each) => each.saved ?? []);

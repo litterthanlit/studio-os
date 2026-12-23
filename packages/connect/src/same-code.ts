@@ -5,6 +5,17 @@ const SCRIPTS = /\.([cm]?[jt]s|[jt]sx)$/i;
 
 /** Whether a colon stands before a value, as in color: red. Before a block it can be part of a selector, as in a:hover. */
 function isValue(told: string[], index: number): boolean {
+  let first = index;
+  for (let depth = 0; first > 0; first--) {
+    const each = told[first - 1]!;
+    if (each === ")") depth++;
+    // :is(.a :hover) holds a selector, and (width: 1px) doesn't.
+    else if (each === "(" && --depth < 0) return told[first - 3] !== ":";
+    else if (!depth && /^[{};]$/.test(each)) break;
+  }
+  const start = told.slice(first, index).filter((each) => each !== " " && !each.startsWith("/*"));
+  // Such as @apply hover:flex. In Less, @name: red is a value.
+  if (start[0]?.startsWith("@") && start.length > 2) return false;
   for (let at = index, depth = 0; at < told.length; at++) {
     const each = told[at]!;
     if (each === "(") depth++;
@@ -21,19 +32,20 @@ function styles(text: string, lineComments: boolean): string | null {
   // Where a name is put together from parts, a space can split it in two.
   if (/[#@]\{/.test(text)) return null;
   const told: string[] = [];
-  const token = /\/\*[^]*?\*\/|(\/\/[^\n]*)|("(?:\\[^]|[^"\\\n])*"|'(?:\\[^]|[^'\\\n])*')|url\(\s*[^"'\s)][^)]*\)|([ \t\r\n\f]+)|[{}()[\];:,>!]|[^ \t\r\n\f"'{}()[\];:,>!/]+|[^]/giy;
+  const token = /\/\*[^]*?\*\/|(\/\/[^\n]*)|("(?:\\[^]|[^"\\\n])*"|'(?:\\[^]|[^'\\\n])*')|url\(\s*[^"'\s)](?:\\[^]|[^)\\])*\)|([ \t\r\n\f]+)|[{}()[\];:,>!]|(?:\\[0-9a-f]{1,6}[ \t\r\n\f]?|\\[^]|[^ \t\r\n\f"'{}()[\];:,>!/\\])+|[^]/giy;
   for (let found = token.exec(text); found; found = token.exec(text)) {
     const [whole, line, quoted, space] = found;
     let each = whole;
     if (line && !lineComments) { each = "/"; token.lastIndex = found.index + 1; }
     if (each === '"' || each === "'") return null;
-    if (quoted && !/["'\\]/.test(quoted.slice(1, -1))) each = `"${quoted.slice(1, -1)}"`;
+    // Only @charset cares which quotes it has.
+    if (quoted && !/["'\\]/.test(quoted.slice(1, -1)) && !/^@charset$/i.test(told.at(-2) ?? "")) each = `"${quoted.slice(1, -1)}"`;
     told.push(space ? " " : each);
   }
   const words = told.filter((each, index) => {
     if (each !== " ") return true;
     const [before, after] = [told[index - 1] ?? "", told[index + 1] ?? ""];
-    if (before === ">" && after.startsWith("=")) return true;
+    if (/^[>!]$/.test(before) && /^[>=]/.test(after)) return true;
     if (before === ":" && !isValue(told, index)) return true;
     return !(/^([{}(;:,>!]|)$/.test(before) || /^([{});,>!]|)$/.test(after));
   });

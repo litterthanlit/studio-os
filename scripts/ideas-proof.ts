@@ -9,7 +9,7 @@ import path from "node:path";
 import { buildSync } from "esbuild";
 import { chromium, type BrowserContext, type Locator, type Page } from "playwright";
 import { parseArgs } from "../packages/connect/src/args";
-import { clearFolder, Edited, gitIn, openFolder, readIdea, settle, tidy, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
+import { clearFolder, Edited, gitIn, holdsWork, openFolder, readIdea, rememberFiles, settle, tidy, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
 import { putBack } from "../packages/connect/src/ideas";
 import { ideas, recoverFolder, serve } from "../packages/connect/src/look";
 import { helperPort } from "../packages/connect/src/protocol";
@@ -215,6 +215,9 @@ function layout() {
     [".a>.b,.c{margin:0 1px;color:red!important}", ".a > .b,\n.c {\n  margin: 0 1px;\n  color: red !important;\n}\n", true], [".a .b{}", ".a.b{}", false], ["a :hover{}", "a:hover{}", false],
     ["a{b:calc(1px + 2px)}", "a{b:calc(1px +2px)}", false], ["a{b:url(http://x/A  b)}", "a{b:url(http://x/A b)}", false], ["/* it’s 'x */a{}", "/* it’s 'X */a{}", false], ["a{b:'it\\'s'}", "a{b:\"it's\"}", false], ["a{b:'x}", "a{ b:'x}", false],
     ["a{b:hover{c:d}}", "a{b: hover{c:d}}", false], ["@media (width:1px){}", "@media (width: 1px) {\n}", true], ["@media (width>=1px){}", "@media (width> =1px){}", false], ["a{b:c\u00a0d}", "a{b:c d}", false], [".#{$x} .b{}", ".#{$x}.b{}", false],
+    // Checked against what Chromium makes of them.
+    [".flex\\! .b{}", ".flex\\!.b{}", false], [".flex\\! .b{}", ".flex\\! .b {\n}\n", true], [".a\\> .b{}", ".a\\>.b{}", false], [".a\\, .b{}", ".a\\,.b{}", false], [".a\\{ .b{}", ".a\\{.b{}", false], [".\\31 0{}", ".\\31  0{}", false], [".a\\!{}", ".a\\ !{}", false],
+    [".a:is(.b :focus){}", ".a:is(.b : focus){}", false], [".a:is( .b,.c ){}", ".a:is(.b, .c) {\n}", true], ["a{@apply hover:flex}", "a{@apply hover: flex}", false], ["@charset 'utf-8';", '@charset "utf-8";', false], ["a>>>b{}", "a> > >b{}", false],
   ];
   const tsx: Array<[string, string, boolean]> = [
     ["const a = 'S ave', b = (1 + 2) * 3", 'const a = "S ave",\n  b = (1 + 2) * 3;\n', true], ["const a = 'S ave'", 'const a = "Save"', false], ["a = `x  y`", "a = `x y`", false], ["a = /x y/", "a = /x  y/", false], ["(a + b) * c", "a + b * c", false],
@@ -222,6 +225,7 @@ function layout() {
     ["// @ts-expect-error\na();\nb();", "a();\n// @ts-expect-error\nb();", false], ["// one\na()\nb()", "// one\na();\n\nb();\n", true], ["<p>a&#10;b</p>", "<p>a b</p>", false], ["f = () => {}", "(f) = () => {}", false],
   ];
   for (const [file, all] of [["a.css", css], ["a.tsx", tsx]] as const) for (const [one, other, same] of all) assert.equal(sameCode(file, Buffer.from(one), Buffer.from(other)), same, `${one} and ${other}`);
+  assert.equal(sameCode("a.less", Buffer.from("@ink:red;"), Buffer.from("@ink: red;")), true);
   assert.equal(sameCode("a.scss", Buffer.from("// don't\na{b:c}"), Buffer.from("// don't\na {\n  b: c;\n}\n")), true);
   assert.equal(sameCode("a.css", Buffer.from([255]), Buffer.from([254])), false, "text that isn’t UTF-8");
 }
@@ -412,6 +416,55 @@ async function oneWindow() {
   }
 }
 
+/** An idea goes in only when it holds what the builder saved after they asked. */
+function newerWork() {
+  const css = Array.from({ length: 12 }, (_, n) => `.r${n} {\n  color: c${n};\n}\n`);
+  const start = css.join("");
+  const swap = (text: string, from: string, to: string) => { assert.ok(text.includes(from), from); return text.replace(from, to); };
+  const mine = swap(start, "color: c3;", "color: mine;");
+  const idea = (text: string) => swap(text, "color: c8;", "color: idea;");
+  const note = ".note {\n  color: red;\n}\n";
+  const button = ".button {\n  color: red;\n}\n";
+  const long = Array.from({ length: 9 }, (_, n) => `  --n${n}: ${n};\n`).join("");
+  const cases: Array<[string, string | null, string | null, string, boolean]> = [
+    ["nobody changed it", start, start, idea(start), true],
+    ["made from the old file", start, mine, idea(start), false],
+    ["made again from theirs", start, mine, idea(mine), true],
+    ["the old one with a comment", start, mine, `${idea(start)}/* again */\n`, false],
+    ["the old one, right beside their change", start, mine, swap(start, ".r3 {\n", ".r3 {\n  top: 0;\n"), false],
+    ["theirs, right beside their change", start, mine, swap(mine, ".r3 {\n", ".r3 {\n  top: 0;\n"), true],
+    ["the old one, at the same line", start, mine, swap(start, "color: c3;", "color: idea;"), false],
+    ["the old one, where both added at the end", start, start + note, start + button, false],
+    ["theirs, where both added at the end", start, start + note, start + note + button, true],
+    ["one of two changes", start, idea(mine), swap(idea(start), ".r0 {", ".r0, .x {"), false],
+    ["a line of a long part they wrote", start, `${start}.n {\n${long}}\n`, `${start}.n {\n${long.replace("--n4: 4", "--n4: 40")}}\n`, true],
+    ["what they took out", start, swap(start, css[5]!, ""), idea(start), false],
+    ["other line endings", start, start.replace(/\n/g, "\r\n"), idea(start).replace(/\n/g, "\r\n"), true],
+    ["a file they made", null, note, button, false],
+    ["a file they made, taken further", null, note, note + button, true],
+    ["a file nobody had", null, null, button, true],
+    ["a file they deleted", start, null, idea(start), false],
+    ["no line break at the end", "a {}", "a {}\nb {}", "a {}\nb {}\nc {}", true],
+  ];
+  const bytes = (text: string | null) => (text === null ? null : Buffer.from(text));
+  for (const [what, from, now, made, fits] of cases) assert.equal(holdsWork(bytes(from), bytes(now), Buffer.from(made)), fits, what);
+
+  // What was there when they asked, for files as Git has them, changed, staged, new and gone.
+  const app = repo({ "same.css": "same", "changed.css": "old", "staged.css": "old", "gone.css": "old", "sub/é b.css": "old" });
+  try {
+    for (const file of ["changed.css", "staged.css", "new.css", "sub/é b.css"]) app.write(file, "asked");
+    app.git("add", "staged.css");
+    rmSync(path.join(app.at, "gone.css"));
+    const start = rememberFiles(app.at);
+    for (const file of ["same.css", "changed.css", "staged.css", "new.css", "sub/é b.css", "gone.css", "later.css"]) app.write(file, "later");
+    app.git("add", "-A");
+    app.git("commit", "-qm", "later");
+    assert.deepEqual(["same.css", "changed.css", "staged.css", "new.css", "sub/é b.css", "gone.css", "later.css"].map((file) => start(file)?.toString()), ["same", "asked", "asked", "asked", "asked", undefined, undefined]);
+  } finally {
+    app.remove();
+  }
+}
+
 /** A folder's own Git settings can name programs. Looking for files and putting them back runs none of them. */
 function settingsThatRunThings() {
   const app = repo({ "a.css": "a" });
@@ -423,6 +476,9 @@ function settingsThatRunThings() {
     app.write(".studio-os/ideas/open.json", JSON.stringify({ files: [{ file: "a.css", existed: true, held: true }], written: [] }));
     putBack(app.at);
     openFolder(app.at, "p1");
+    app.write("a.css", "changed");
+    assert.equal(rememberFiles(app.at)("a.css")?.toString(), "changed");
+    app.write("a.css", "b");
     assert.deepEqual(gitIn(app.at, "ls-files", "-co", "--exclude-standard").toString().trim().split("\n"), [".gitattributes", "a.css"]);
     assert.ok(!existsSync(ran), "the folder’s own settings ran a program");
   } finally {
@@ -835,6 +891,14 @@ async function inTheApp() {
     Object.entries(mineNow).forEach(([file, text]) => app.write(file, text));
     idea(round, "a", { "src/app.css": `${APP["src/app.css"]}.button { border-radius: 99px }\n` });
     await told(/The builder saved work in src\/app\.css after they asked/);
+    // Neither saving it again nor a small change to the old copy makes it hold their work.
+    for (const more of ["", "/* again */\n"]) {
+      if (more) idea(round, "a", { "src/app.css": `${APP["src/app.css"]}.button { border-radius: 99px }\n${more}` });
+      else idea(round, "a", {});
+      await page.waitForTimeout(1500);
+      await told(/The builder saved work in src\/app\.css after they asked/);
+      assert.equal(app.read("src/app.css"), mineNow["src/app.css"], "what they saved is still there");
+    }
     idea(round, "a", { "src/app.css": `${mineNow["src/app.css"]}.button { border-radius: 99px }\n` });
     idea(round, "b", { "src/button.jsx": APP["src/button.jsx"].replace("className", "data-b className") });
     await told(/The builder saved work in src\/button\.jsx after they asked/);
@@ -1471,6 +1535,7 @@ async function main() {
   deciding();
   trapped();
   notesFromSomeoneElse();
+  newerWork();
   settingsThatRunThings();
   reading();
   commands();

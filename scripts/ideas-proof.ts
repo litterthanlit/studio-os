@@ -1126,11 +1126,19 @@ async function lettingGo() {
     const thrown: string[] = [];
     page.on("pageerror", (error) => thrown.push(error.message));
     await agent(1);
-    const styles = () => page.evaluate(() => [...document.querySelectorAll("main > .button")].map((each) => `${getComputedStyle(each).translate} ${getComputedStyle(each).opacity}`).join());
+    // The part is held for a moment, which a busy computer can take to answer one question. So the page notes every frame it draws.
+    const watch = `
+      window.looks = () => [...document.querySelectorAll("main > .button")].map((each) => getComputedStyle(each).translate + " " + getComputedStyle(each).opacity).join();
+      window.drawn = new Set();
+      requestAnimationFrame(function frame() { drawn.add(looks()); requestAnimationFrame(frame); });`;
+    await page.addInitScript(watch);
+    await page.evaluate(watch);
+    type Watched = Window & { looks: () => string; drawn: Set<string> };
+    const styles = () => page.evaluate(() => (window as unknown as Watched).looks());
     const before = "none 1,none 1";
     assert.equal(await styles(), before);
     const atRest = (what: string) => within(async () => await styles() === before, `${what}: the part is let go. It is ${before} without Studio`);
-    const holds = (style: string, what: string) => within(async () => (await styles()).includes(style), `${what}: the part is held`);
+    const holds = (style: string, what: string) => within(() => page.evaluate((wanted) => [...(window as unknown as Watched).drawn].some((each) => each.includes(wanted)), style), `${what}: the part is held`);
 
     /** Points at a button and gets a pressed idea and a hover idea for it. */
     const ask = async (label: string) => {
@@ -1153,6 +1161,7 @@ async function lettingGo() {
       await atRest("after the pictures");
     };
     const pick = async (name: RegExp) => {
+      await page.evaluate(() => (window as unknown as Watched).drawn.clear());
       await me.click("radio", name);
       await page.mouse.move(5, 5);
     };

@@ -4,7 +4,7 @@
  * The other parts of the app are stand-ins here, so this checks only the window's own code. The last part runs the
  * real main.ts in Electron and is skipped when Electron isn't installed.
  *
- * Run: xvfb-run -a npx tsx scripts/mac-window-proof.ts
+ * Run: npx tsx scripts/mac-window-proof.ts
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -24,6 +24,7 @@ import { layout, onScreen, panelHeight } from "../packages/mac/src/layout";
 import { localAddresses } from "../packages/mac/src/dev-server";
 import { ENDING, Session, type Ports, type Running, type Screen } from "../packages/mac/src/session";
 import { BAR, NOTICE, PANEL, type AgentId, type AgentStep, type Asks, type Found } from "../packages/mac/src/shared";
+import { ownScreen } from "./fixtures/screen";
 
 const root = path.join(__dirname, "..");
 const mac = path.join(root, "packages", "mac");
@@ -1026,7 +1027,8 @@ async function electronChecks() {
   const pathFile = path.join(mac, "node_modules", "electron", "path.txt");
   const binary = existsSync(pathFile) ? path.join(mac, "node_modules", "electron", "dist", readFileSync(pathFile, "utf8").trim()) : "";
   if (!binary || !existsSync(binary)) return console.log("  --  the real window: skipped (Electron isn't installed)");
-  if (process.platform === "linux" && !process.env.DISPLAY) return console.log("  --  the real window: skipped (no display, run under xvfb-run)");
+  const why = await ownScreen();
+  if (why) return console.log(`  --  the real window: skipped (${why})`);
 
   const folder = mkdtempSync(path.join(tmpdir(), "mac-window-proof-"));
   const out = path.join(folder, "dist");

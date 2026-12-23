@@ -90,7 +90,7 @@ Run `npm run proof:ideas` with screenshots enabled for changes here, and try it 
 - The builder’s app gets no Node, no bridge and no way to the interface. Never open a debugging port. Any program on the computer could use it.
 - Only the interface’s own page may ask the app for anything, and only what [`readAsk`](packages/mac/src/guard.ts) lets through.
 
-Install its packages with `npm --prefix packages/mac ci`, then run `npm run proof:all -- proof:mac`. On Linux put `xvfb-run -a` in front. `proof:mac-first-run` walks the first run, and `proof:mac-app` walks it from a folder to a kept idea. Changes to the [engine](packages/connect/src/look.ts) need `proof:mac-engine` and `proof:ideas`.
+Install its packages with `npm --prefix packages/mac ci`, then run `npm run proof:all -- proof:mac`. Linux also needs `xvfb`. A proof that opens a window gets [its own screen](scripts/fixtures/screen.ts), because two on one screen take the keyboard from each other. `proof:mac-first-run` walks the first run, and `proof:mac-app` walks it from a folder to a kept idea. Changes to the [engine](packages/connect/src/look.ts) need `proof:mac-engine` and `proof:ideas`.
 
 ### Reference and taste checks
 

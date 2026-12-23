@@ -6,7 +6,7 @@ import path from "node:path";
 import { alive, inPage, press, ready, SHOP, sleep, stage, within } from "./fixtures/mac-app";
 
 async function main() {
-  if (!ready("Mac app proof")) return;
+  if (!await ready("Mac app proof")) return;
   const { home, shop, write, git, css, notes, serverPid, running, now, launch, askFor, clear } = stage();
   write("studio/studio-os.json", JSON.stringify({ welcomed: true }));
   try {

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron, type ElectronApplication, type Page } from "playwright";
+import { ownScreen } from "./screen";
 
 const mac = path.join(__dirname, "..", "..", "packages", "mac");
 /** Pictures of each step, for looking at. */
@@ -111,9 +112,8 @@ export async function inPage(page: Page) {
 }
 
 /** Says why the real window can't be tried here, or builds it. */
-export function ready(proof: string): boolean {
-  const why = !existsSync(path.join(mac, "node_modules", "electron", "dist")) ? "Electron isn’t installed in packages/mac"
-    : process.platform === "linux" && !process.env.DISPLAY ? "no display, run under xvfb-run" : "";
+export async function ready(proof: string): Promise<boolean> {
+  const why = !existsSync(path.join(mac, "node_modules", "electron", "dist")) ? "Electron isn’t installed in packages/mac" : await ownScreen();
   if (why) console.log(`${proof} skipped (${why}).`);
   else execFileSync(process.execPath, [path.join(mac, "build.mjs")], { stdio: "inherit" });
   return !why;

@@ -6,6 +6,21 @@ export type PanelTab = "agent" | "app";
 export type Recent = { folder: string; name: string };
 
 /** The person's own app, from choosing a folder to seeing it. */
+/** An app on this computer, and what opening it runs. */
+export type Found = Recent & { command: string | null };
+
+/** The first time only. It ends with the person's app in the window, and from then on Studio opens straight to it. */
+export type Setup =
+  | { step: "hello" }
+  /** `chosen` is one of the `apps`, and only empty when there are none. */
+  | { step: "app"; apps: Found[]; looking: boolean; chosen: string | null; wrong?: string }
+  /** The app is already starting behind this one. */
+  | { step: "agent"; found: AgentId[]; looking: boolean }
+  /** Waits for the app and the agent. What each is doing is in `Shown.app` and `Shown.agent`. */
+  | { step: "ready" }
+  /** The last moment, in which the setup leaves and the window becomes theirs. */
+  | { step: "done" };
+
 export type AppStep =
   | { step: "none"; recent: Recent[] }
   /** Running a folder runs its code, so the first time the person says so. */
@@ -29,6 +44,8 @@ export type AgentStep =
 
 /** Everything the interface shows. The main process owns it and sends the whole of it after each change. */
 export type Shown = {
+  /** While this is here it has the whole window. There is no bar, and neither page shows. */
+  setup: Setup | null;
   place: "app" | "canvas";
   app: AppStep;
   agent: AgentStep;
@@ -67,6 +84,16 @@ export type Asks = {
   closeNotice(): void;
   type(tab: PanelTab, text: string): void;
   size(tab: PanelTab, columns: number, rows: number): void;
+  /** Leaves the greeting. */
+  begin(): void;
+  chooseApp(folder: string): void;
+  /** Runs the chosen app, which is the person saying so. */
+  startApp(): void;
+  /** Goes on without an agent. Studio asks again at the first idea. */
+  skipAgent(): void;
+  back(): void;
+  /** Goes to the app without waiting for the agent any longer. */
+  enter(): void;
   /** Gives the keyboard to the app or the canvas, when what had it in the interface is gone. */
   toPage(): void;
 };

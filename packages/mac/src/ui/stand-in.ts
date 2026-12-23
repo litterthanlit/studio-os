@@ -4,6 +4,7 @@ const folder = "/Users/sam/Projects/shop";
 const app = { name: "shop", folder };
 
 export const START: Shown = {
+  setup: null,
   place: "app",
   app: { step: "none", recent: [{ folder, name: "shop" }, { folder: "/Users/sam/Work/clients/acme/apps/dashboard", name: "dashboard" }] },
   agent: { step: "none" },
@@ -61,6 +62,7 @@ export function standIn(start: Shown = START) {
     useAddress: note("useAddress"), tryAgain: note("tryAgain"), closeApp: note("closeApp"), reload: note("reload"),
     useAgent: note("useAgent"), lookForAgents: note("lookForAgents"), startAgent: note("startAgent"), getAgent: note("getAgent"),
     type: note("type"), size: note("size"), toPage: note("toPage"),
+    begin: note("begin"), chooseApp: note("chooseApp"), startApp: note("startApp"), skipAgent: note("skipAgent"), back: note("back"), enter: note("enter"),
     goTo: (place) => { note("goTo")(place); show({ place }); },
     panel: (change) => { note("panel")(change); show({ panel: { ...now.panel, ...change } }); },
     closeNotice: () => { note("closeNotice")(); show({ notice: null }); },

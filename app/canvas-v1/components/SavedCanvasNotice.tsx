@@ -35,26 +35,31 @@ function Message({ failed, retry }: SavedCanvasWait) {
 
   if (!failed && stage === "quiet") return null;
   const offersRetry = failed || stage === "slow";
+  // It stays while asking, so someone on the keyboard keeps their place.
+  const showsRetry = offersRetry || attempt > 0;
 
   return (
     <div
       className={`pointer-events-auto flex min-h-10 items-center gap-1 editor-menu py-1 pl-3.5 text-[13px] leading-[1.4] ${
-        offersRetry ? "pr-1.5 text-[var(--ed-text)]" : "pr-3.5 text-[var(--ed-text-secondary)]"
+        showsRetry ? "pr-1.5" : "pr-3.5"
+      } ${offersRetry ? "text-[var(--ed-text)]" : "text-[var(--ed-text-secondary)]"
       }`}
       onPointerDown={(e) => e.stopPropagation()}
     >
       <span className="min-w-0">
         {failed ? "Your canvas didn’t open." : stage === "slow" ? "Your canvas is taking a while to open." : "Opening your canvas…"}
       </span>
-      {offersRetry && (
+      {showsRetry && (
         <button
           type="button"
+          aria-disabled={!offersRetry}
           onClick={() => {
+            if (!offersRetry) return;
             setStage("opening");
             setAttempt((n) => n + 1);
             retry();
           }}
-          className="ml-1 h-8 shrink-0 cursor-pointer rounded-[6px] px-2 font-medium text-[var(--ed-text)] outline-none transition-colors hover:bg-[var(--ed-group)] focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)]"
+          className="ml-1 h-8 shrink-0 cursor-pointer rounded-[6px] px-2 font-medium text-[var(--ed-text)] outline-none transition-colors hover:bg-[var(--ed-group)] focus-visible:ring-2 focus-visible:ring-[var(--ed-focus-ring)] aria-disabled:cursor-default aria-disabled:text-[var(--ed-text-secondary)] aria-disabled:hover:bg-transparent"
         >
           Try again
         </button>

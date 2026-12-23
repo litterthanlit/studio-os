@@ -843,6 +843,14 @@ const cases: Record<string, () => Promise<void>> = {
       equal(server.writes.length, 0, "A failed read never counts as no stored canvas");
       await click("Try again");
       equal([opening(), !!findButton("Try again")], [["didn’t open"], true], "It failed again");
+      // Asked again, and this time nothing comes back for a while.
+      server.readProblem = "no answer";
+      findButton("Try again")!.focus();
+      await click("Try again");
+      equal(opening(), ["Opening your canvas…"], "Says that it is asking");
+      equal(document.activeElement?.textContent, "Try again", "The keyboard keeps its place");
+      await advance(10_000);
+      equal(opening(), ["taking a while"], "And offers another try");
       server.readProblem = "";
       await click("Try again");
       equal([opening(), covers(), ideasShown()], [[], [], 3], "Opened");

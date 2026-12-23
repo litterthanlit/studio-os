@@ -503,12 +503,14 @@ export function MiniRail({
             </Link>
           )}
 
-          <span
-            className="hidden max-w-[200px] truncate px-1 text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)] sm:inline"
-            title={projectName}
-          >
-            {projectName}
-          </span>
+          {projectName ? (
+            <span
+              className="hidden max-w-[200px] truncate px-1 text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)] sm:inline"
+              title={projectName}
+            >
+              {projectName}
+            </span>
+          ) : null}
 
           {linkedProject ? <RepoSyncChip project={linkedProject} /> : null}
 

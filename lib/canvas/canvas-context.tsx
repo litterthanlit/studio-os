@@ -627,6 +627,7 @@ export function CanvasProvider({
     useConvexProjectIdStatus(projectId, convexSyncEnabled);
   const localOnly = !convexSyncEnabled || !convexProjectId;
   const [askingAgain, setAskingAgain] = useState(false);
+  const [askedAgainFor, setAskedAgainFor] = useState<string | null>(null);
   const readsRemote = convexSyncEnabled && Boolean(convexProjectId) && !askingAgain;
   const remoteRead = useMemo(
     () => readsRemote
@@ -646,9 +647,10 @@ export function CanvasProvider({
   }, [askingAgain]);
   const readRemoteAgain = useCallback(() => {
     setAskingAgain(true);
+    setAskedAgainFor(projectId);
     // Convex waits up to 16 seconds between attempts to connect. This event makes it try now.
     window.dispatchEvent(new Event("online"));
-  }, []);
+  }, [projectId]);
   const remoteDoc = useMemo(() => withDecodedCanvasState(storedRemoteDoc), [storedRemoteDoc]);
   const saveCanvasMutation = useMutation(api.projects.saveCanvas);
   const canvasPresence = useQuery(
@@ -2090,7 +2092,9 @@ export function CanvasProvider({
   // Losing access to a canvas that is already open belongs to the page's error screen.
   if (remoteError && initialReconcileDone) throw remoteError;
   const savedCanvasFailed = remoteError !== null;
-  const waitsForSavedCanvas = isHydrated && !savedCanvasLoaded && (openedEmpty || savedCanvasFailed);
+  // Someone who asked again hears how it goes, even with this browser's copy on the canvas.
+  const waitsForSavedCanvas =
+    isHydrated && !savedCanvasLoaded && (openedEmpty || savedCanvasFailed || askedAgainFor === projectId);
   const savedCanvasWait = useMemo<SavedCanvasWait | null>(
     () => (waitsForSavedCanvas ? { failed: savedCanvasFailed, retry: readRemoteAgain } : null),
     [readRemoteAgain, savedCanvasFailed, waitsForSavedCanvas],

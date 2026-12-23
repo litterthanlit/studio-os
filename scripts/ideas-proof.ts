@@ -499,7 +499,9 @@ async function inTheApp() {
     await page.keyboard.type("and make it wider");
     const wider = agent();
     await page.keyboard.press("Enter");
-    assert.match(await wider, /said:\n {2}and make it wider[\s\S]*new idea in \S+\/d\/[\s\S]*sees it as D\./);
+    const newer = await wider;
+    assert.match(newer, /said:\n {2}and make it wider[\s\S]*new idea in \S+\/d\/[\s\S]*sees it as D\./);
+    assert.match(newer, /keep the builder’s numbers as the new start, except where their words ask to change one, and save/);
     make("d", { "src/app.css": `${presses}.button { padding: 0 40px }\n` }, { title: "Wider", state: "pressed", controls: [depth] });
     app.write(`${folder}/answer.json`, JSON.stringify({ to: 2, say: "D is wider." }));
     await me.find("button", /^Keep D$/);

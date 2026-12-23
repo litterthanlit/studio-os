@@ -701,7 +701,7 @@ export class Ideas {
       const from = on === "now" ? "the app as it is today" : `idea ${on} “${card.title}”`;
       return `The builder is trying ${from} and said:\n  ${words}\n\n` +
         (amounts.length ? `Its controls: ${amounts.join("; ")}.\nIf new numbers for these do what the builder said, or part of it, answer with the numbers and change no code.\n` : "") +
-        `If it needs other code, make it a new idea in ${folder}/${next}/, starting from ${on === "now" ? "the app’s own files" : `the files in ${folder}/${on}/`}, ${amounts.length ? "keep the builder’s numbers as the new start, " : ""}and save its idea.json last. The builder sees it as ${next.toUpperCase()}. The earlier ideas stay as they are.\n` +
+        `If it needs other code, make it a new idea in ${folder}/${next}/, starting from ${on === "now" ? "the app’s own files" : `the files in ${folder}/${on}/`}, ${amounts.length ? "keep the builder’s numbers as the new start, except where their words ask to change one, " : ""}and save its idea.json last. The builder sees it as ${next.toUpperCase()}. The earlier ideas stay as they are.\n` +
         `When that is done, write ${folder}/answer.json: {"to": ${n}, "say": "What you did, and what you left out, in up to 10 plain words for the builder"${card.controls[0] ? `, "values": {"${card.controls[0].id}": ${card.values[card.controls[0].id] ?? card.controls[0].start}}` : ""}}\n` +
         `Keep "to" as it is.${card.controls[0] ? " Put only the numbers you change in values, and leave it out for a new idea." : ""}\nThen run this again without the address.`;
     }

@@ -185,6 +185,35 @@ function covers() {
   ].filter(Boolean);
 }
 
+/** What the editor says about a canvas it does not have yet. */
+function opening() {
+  return [...document.querySelectorAll("[role=status]")]
+    .map((region) => region.textContent?.match(/Opening your canvas…|taking a while|didn’t open/)?.[0])
+    .filter(Boolean);
+}
+
+/** Words that make a project look new or empty, in the panels as well. */
+function claims() {
+  return document.body.textContent?.match(/Untitled|No refs yet|No references yet|0 screens|Drop references or connect/g) ?? [];
+}
+
+function withIdeas(count: number) {
+  const state = canvas();
+  state.items = Array.from({ length: count }, (_, i) => createCodeItem({ id: `idea-${i}`, x: i * 400, y: 0 }));
+  state.agentDirections = [{
+    id: "dir-1", prompt: "Three takes", status: "options_ready", createdAt: state.updatedAt, updatedAt: state.updatedAt,
+    messages: [{
+      id: "msg-1", role: "agent", text: "Three ideas", createdAt: state.updatedAt,
+      options: ["A", "B", "C"].map((label, i) => ({
+        id: `opt-${label}`, label, title: `Idea ${label}`, summary: "One take", artifactItemId: count ? `idea-${i}` : null,
+      })),
+    }],
+  }];
+  return { ...remote(), state };
+}
+
+const ideasShown = () => document.querySelectorAll("[data-canvas-item-id]").length;
+
 type TagCall = { image: string; signal: AbortSignal; respond: (tag: string, ok?: boolean) => void };
 const tagCalls: TagCall[] = [];
 const shotUrl = (name: string) => `https://example.invalid/${name}.png`;
@@ -661,23 +690,12 @@ const cases: Record<string, () => Promise<void>> = {
   },
   async "a first visit shows the saved ideas with nothing on top"() {
     for (const [ideas, link] of [[3, "dir-1"], [3, null], [0, "dir-1"]] as const) {
-      const state = canvas();
-      state.items = Array.from({ length: ideas }, (_, i) => createCodeItem({ id: `idea-${i}`, x: i * 400, y: 0 }));
-      state.agentDirections = [{
-        id: "dir-1", prompt: "Three takes", status: "options_ready", createdAt: state.updatedAt, updatedAt: state.updatedAt,
-        messages: [{
-          id: "msg-1", role: "agent", text: "Three ideas", createdAt: state.updatedAt,
-          options: ["A", "B", "C"].map((label, i) => ({
-            id: `opt-${label}`, label, title: `Idea ${label}`, summary: "One take", artifactItemId: ideas ? `idea-${i}` : null,
-          })),
-        }],
-      }];
       localStorage.clear();
       await openEditor(slug, undefined, link);
       equal(covers(), [], "Nothing while the saved canvas loads");
-      await openEditor(slug, { ...remote(), state }, link);
+      await openEditor(slug, withIdeas(ideas), link);
       equal(covers(), [], `Nothing over ${ideas} ideas opened with ${link ?? "no link"}`);
-      equal(document.querySelectorAll("[data-canvas-item-id]").length, ideas, "Ideas on the canvas");
+      equal(ideasShown(), ideas, "Ideas on the canvas");
       await act(async () => root.render(null));
     }
   },
@@ -698,6 +716,140 @@ const cases: Record<string, () => Promise<void>> = {
     session.token = null;
     await openEditor(slug, undefined);
     equal(covers(), ["empty"], "Signed out");
+  },
+  async "a slow saved canvas says it is opening and never looks empty"() {
+    for (const link of ["dir-1", null]) {
+      localStorage.clear();
+      await openEditor(slug, undefined, link);
+      equal(!!document.querySelector("[role=status][class*=top-]"), true, "The live region is there before it speaks");
+      await advance(900);
+      equal(opening(), [], "A short wait says nothing");
+      equal(claims(), [], "Nor that the project is empty");
+      await advance(100);
+      equal(opening(), ["Opening your canvas…"], "Then one line");
+      await click("Toggle Inspector (I)");
+      await click("Toggle Layers (L)");
+      await click("Sources");
+      equal(!!findButton("Add images"), true, "The references panel is open");
+      equal(claims(), [], "The panels do not call it empty");
+      equal(!!findButton("Try again"), false, "Nothing to press yet");
+      await advance(14_000);
+      equal(opening(), ["taking a while"], "15 seconds in");
+      equal([claims(), covers()], [[], []], "Still not empty, and nothing over the canvas");
+      equal(!!findButton("Try again"), true, "A way to ask again");
+      await openEditor(slug, withIdeas(3), link);
+      equal([opening(), covers(), ideasShown()], [[], [], 3], `The ideas, opened with ${link ?? "no link"}`);
+      await advance(20_000);
+      equal(opening(), [], "And the line stays away");
+      equal(server.writes.length, 0, "Opening saves nothing");
+      await act(async () => root.render(null));
+    }
+  },
+  async "a canvas that opens quickly never shows that it is opening"() {
+    for (const [doc, cover] of [[withIdeas(3), []], [null, ["empty"]]] as const) {
+      localStorage.clear();
+      await openEditor(slug, undefined);
+      await advance(600);
+      equal(opening(), [], "While it opens");
+      await openEditor(slug, doc);
+      equal([opening(), covers()], [[], cover], "Opened");
+      await advance(20_000);
+      equal(opening(), [], "Later");
+      await act(async () => root.render(null));
+      server.writes = [];
+    }
+  },
+  async "a slow new project becomes an empty canvas saved at revision 0"() {
+    localStorage.clear();
+    await openEditor(slug, undefined);
+    await advance(15_000);
+    equal([claims(), server.writes.length], [[], 0], "Not called empty, and nothing saved over what may be there");
+    await openEditor(slug, null);
+    equal([opening(), covers()], [[], ["empty"]], "Confirmed empty");
+    equal(server.writes.map((save) => save.expectedRevision), [0], "Only a canvas that does not exist can be created");
+  },
+  async "a slow sign-in says the canvas is opening until the answer is known"() {
+    localStorage.clear();
+    server.signedIn = false; // The sign-in is still here while the server knows nobody.
+    await openEditor(slug, undefined);
+    await advance(5_000);
+    equal([opening(), claims()], [["Opening your canvas…"], []], "While the sign-in refreshes");
+    server.signedIn = true;
+    await openEditor(slug, undefined);
+    equal([opening(), claims()], [["Opening your canvas…"], []], "Signed in, the canvas is still on its way");
+    await openEditor(slug, withIdeas(3));
+    equal([opening(), ideasShown(), server.writes.length], [[], 3, 0], "The ideas");
+    await act(async () => root.render(null));
+    localStorage.clear();
+    server.signedIn = false;
+    await openEditor(slug, undefined);
+    await advance(5_000);
+    session.token = null;
+    await openEditor(slug, undefined);
+    equal([opening(), covers()], [[], ["empty"]], "Signed out after all");
+  },
+  async "work already in this browser shows at once, without the line"() {
+    await openEditor(slug, undefined);
+    await advance(15_000);
+    equal([opening(), covers(), ideasShown()], [[], [], 1], "The draft while the cloud is slow");
+    await openEditor(slug, withIdeas(3));
+    equal([opening(), ideasShown()], [[], 3], "The saved canvas");
+  },
+  async "asking again after a long wait opens the canvas and keeps what was added meanwhile"() {
+    localStorage.clear();
+    let nudges = 0;
+    const nudge = () => { nudges += 1; };
+    window.addEventListener("online", nudge);
+    server.readProblem = "no answer";
+    const mount = () => act(async () => root.render(
+      <AppRouterContext value={{} as AppRouterInstance}>
+        <CanvasProvider projectId={slug}><Probe /><UnifiedCanvasView projectId={slug} /></CanvasProvider>
+      </AppRouterContext>,
+    ));
+    server.doc = server.published = withIdeas(3);
+    await mount();
+    await dispatch({ type: "ADD_ITEM", item: createCodeItem({ id: "mine", x: 0, y: 900 }) });
+    await advance(1_000);
+    equal(opening(), ["Opening your canvas…"], "Adding something does not mean the saved canvas is here");
+    await advance(14_000);
+    equal(server.writes.length, 0, "Nothing is sent before the saved canvas has been read");
+    await click("Try again");
+    equal(opening(), ["Opening your canvas…"], "Asking");
+    equal(nudges, 1, "A dropped connection tries now");
+    await advance(9_000);
+    equal(opening(), ["Opening your canvas…"], "The wait starts over");
+    await advance(1_000);
+    equal(opening(), ["taking a while"], "Still nothing");
+    server.readProblem = "";
+    await click("Try again");
+    window.removeEventListener("online", nudge);
+    equal([opening(), covers()], [[], []], "Opened");
+    equal(current.state.items.map(({ id }) => id).sort(), ["idea-0", "idea-1", "idea-2", "mine"], "Both survive");
+    await advance(debounce);
+    equal(server.writes.map((save) => save.expectedRevision), [2], "Saved on top of the revision that was read");
+  },
+  async "a canvas that fails to open can be asked for again and is never replaced"() {
+    for (const inBrowser of [false, true]) {
+      localStorage.clear();
+      if (inBrowser) saveUnifiedCanvas(slug, canvas(), { touchSyncMeta: false });
+      server.writes = [];
+      server.readProblem = "error";
+      await openEditor(slug, withIdeas(3));
+      equal(opening(), ["didn’t open"], "Says so at once");
+      equal(covers(), [], "Without covering the canvas or calling it empty");
+      if (!inBrowser) equal(claims(), [], "Nothing says it is empty");
+      await advance(60_000);
+      window.dispatchEvent(new Event("pagehide"));
+      equal(server.writes.length, 0, "A failed read never counts as no stored canvas");
+      await click("Try again");
+      equal([opening(), !!findButton("Try again")], [["didn’t open"], true], "It failed again");
+      server.readProblem = "";
+      await click("Try again");
+      equal([opening(), covers(), ideasShown()], [[], [], 3], "Opened");
+      await advance(debounce);
+      equal([server.writes.length, server.doc?.revision], [0, 2], "The stored canvas is untouched");
+      await act(async () => root.render(null));
+    }
   },
   async "the starter canvas explains itself until dismissed, even in a full or blocked browser"() {
     server.signedIn = false;
@@ -881,6 +1033,7 @@ export async function run() {
     timers.clear();
     server.writes = [];
     server.failure = "";
+    server.readProblem = "";
     server.signedIn = true;
     session.token = "first";
     server.projectId = "project";

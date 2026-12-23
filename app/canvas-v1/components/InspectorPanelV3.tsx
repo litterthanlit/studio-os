@@ -333,8 +333,8 @@ function EmptySelection({
   tasteProfile?: TasteProfile | null;
   documentColors: string[];
 }) {
-  const { state, dispatch } = useCanvas();
-  const { projects } = useStudioProjects();
+  const { state, dispatch, savedCanvasLoaded = true } = useCanvas();
+  const { projects, loading: projectsLoading } = useStudioProjects();
   const [localProjectName, setLocalProjectName] = React.useState<string | null>(null);
   const refCount = state.items.filter((i) => i.kind === "reference").length;
   const artboardCount = state.items.filter((i) => i.kind === "artboard").length;
@@ -359,8 +359,8 @@ function EmptySelection({
     const remoteMatch = projects.find(
       (p) => p.id === projectId || p.convexProjectId === projectId,
     );
-    return remoteMatch?.name?.trim() || "Untitled";
-  }, [localProjectName, projectId, projects]);
+    return remoteMatch?.name?.trim() || (projectsLoading || !savedCanvasLoaded ? "Not open yet" : "Untitled");
+  }, [localProjectName, projectId, projects, projectsLoading, savedCanvasLoaded]);
 
   const paletteSwatches = React.useMemo(
     () => deriveOverviewSwatches(tasteProfile, documentColors),
@@ -378,10 +378,12 @@ function EmptySelection({
             <span className="truncate font-medium text-[var(--text-primary)]">
               {projectName}
             </span>
-            <span className="shrink-0 font-mono tabular-nums text-[10.5px] text-[var(--text-muted)]">
-              {artboardCount} {artboardCount === 1 ? "screen" : "screens"} · {refCount}{" "}
-              {refCount === 1 ? "ref" : "refs"}
-            </span>
+            {(savedCanvasLoaded || state.items.length > 0) && (
+              <span className="shrink-0 font-mono tabular-nums text-[10.5px] text-[var(--text-muted)]">
+                {artboardCount} {artboardCount === 1 ? "screen" : "screens"} · {refCount}{" "}
+                {refCount === 1 ? "ref" : "refs"}
+              </span>
+            )}
           </div>
           {paletteSwatches.length > 0 && (
             <div className="flex items-center gap-1 pt-1">

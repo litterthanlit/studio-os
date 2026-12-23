@@ -66,6 +66,7 @@ import { BREAKPOINT_WIDTHS, findNodeById, isDesignNodeTree, type Breakpoint, typ
 import { exitAnyActiveTextEditing } from "./ComposeDocumentView";
 import { useReferenceExtractor } from "../hooks/useReferenceExtractor";
 import { ReferenceAnalysisNotice } from "./ReferenceAnalysisNotice";
+import { SavedCanvasNotice } from "./SavedCanvasNotice";
 import { isModalDialogOpen, useCanvasKeyboard, type ClipboardEntry } from "../hooks/useCanvasKeyboard";
 import { AnimatePresence } from "framer-motion";
 import { Plug, X } from "lucide-react";
@@ -239,7 +240,7 @@ export function UnifiedCanvasView({
   initialOpenClaude,
   embedConfig,
 }: UnifiedCanvasViewProps) {
-  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, savedCanvasLoaded, queueEmbedPick, flushLocalDraft } = useCanvas();
+  const { state, dispatch, agentPresence, isHydrated, initialReconcileDone, savedCanvasLoaded, savedCanvasWait, queueEmbedPick, flushLocalDraft } = useCanvas();
   const imageUploader = useCanvasAssetUpload(projectId);
   // Existing data-URL images move to file storage in the background once signed in.
   useDataUrlAssetMigration({ items: state.items, uploader: imageUploader, dispatch });
@@ -2704,6 +2705,7 @@ export function UnifiedCanvasView({
       {/* Floating project controls and canvas actions */}
       <MiniRail
         projectId={projectId}
+        savedCanvasLoaded={savedCanvasLoaded}
         layersVisible={showLayers}
         onToggleLayers={toggleLayers}
         inspectorVisible={showInspector && !claudeOpen}
@@ -2827,7 +2829,8 @@ export function UnifiedCanvasView({
         </div>
       </div>
 
-      <ReferenceAnalysisNotice message={analysisFailure} onRetry={retryAnalysis} />
+      <SavedCanvasNotice wait={savedCanvasWait ?? null} />
+      <ReferenceAnalysisNotice message={savedCanvasWait ? null : analysisFailure} onRetry={retryAnalysis} />
 
       {/* What to do next: choose an idea, tell the agent, approve, or look around the starter canvas */}
       {promptDrawerOpen ? null : ideaArrival ? (

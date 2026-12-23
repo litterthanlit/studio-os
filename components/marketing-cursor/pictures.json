@@ -30,7 +30,7 @@
             "height": 112
           },
           "undo": {
-            "x": 748,
+            "x": 727,
             "y": 739,
             "width": 56,
             "height": 36
@@ -62,7 +62,7 @@
             "height": 112
           },
           "undo": {
-            "x": 762,
+            "x": 740,
             "y": 739,
             "width": 56,
             "height": 36
@@ -94,7 +94,7 @@
             "height": 112
           },
           "undo": {
-            "x": 770,
+            "x": 764,
             "y": 739,
             "width": 56,
             "height": 36
@@ -131,14 +131,14 @@
       "areas": [
         {
           "x": 64,
-          "y": 368,
-          "width": 224,
-          "height": 128
+          "y": 176,
+          "width": 96,
+          "height": 64
         },
         {
           "x": 752,
           "y": 432,
-          "width": 368,
+          "width": 384,
           "height": 48
         }
       ]
@@ -146,13 +146,13 @@
     "phone": {
       "width": 390,
       "height": 660,
-      "sentence": "One area looks different, in the middle.",
+      "sentence": "One area looks different, in the top left.",
       "areas": [
         {
           "x": 32,
-          "y": 288,
-          "width": 224,
-          "height": 128
+          "y": 160,
+          "width": 96,
+          "height": 48
         }
       ]
     }

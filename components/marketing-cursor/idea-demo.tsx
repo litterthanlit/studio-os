@@ -5,9 +5,9 @@ import { cn } from "@/lib/utils";
 import pictures from "./pictures.json";
 
 const IDEAS = {
-  a: { name: "Water line", kept: "A · Water line, with Water 61%." },
-  b: { name: "The day as a curve", kept: "B · The day as a curve." },
-  c: { name: "Next tide first", kept: "C · Next tide first." },
+  a: { name: "Pads", kept: "A · Pads, with Corners 14px." },
+  b: { name: "One wheel", kept: "B · One wheel." },
+  c: { name: "A rack", kept: "C · A rack." },
 } as const;
 type IdeaId = keyof typeof IDEAS;
 const IDS = Object.keys(IDEAS) as IdeaId[];
@@ -48,7 +48,7 @@ export function IdeaDemo({ children }: { children: ReactNode }) {
     <div className="grid lg:min-h-[min(100svh,980px)] lg:grid-cols-[minmax(400px,35%)_minmax(0,1fr)] lg:grid-rows-[1fr_auto]">
       <div className="min-w-0 bg-shell-surface">{children}</div>
 
-      <div className="flex items-center bg-[#F3F4F1] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:px-5">
+      <div className="flex items-center bg-[#f1f1f2] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:px-5">
         <div
           role="group"
           aria-label="Try it: three ideas in a running app"
@@ -69,7 +69,7 @@ export function IdeaDemo({ children }: { children: ReactNode }) {
                   fetchPriority={first ? "high" : "auto"}
                   alt={
                     picture === shown
-                      ? `A tide times app called Low Water, showing the idea “${IDEAS[idea].name}”. ${kept ? "Studio says it is kept." : "Studio’s panel below offers three ideas."}`
+                      ? `A beat maker called Half Time, showing the idea “${IDEAS[idea].name}”. ${kept ? "Studio says it is kept." : "Studio’s panel below offers three ideas."}`
                       : ""
                   }
                   // The first picture stays underneath, so nothing flashes while another one loads.
@@ -109,19 +109,19 @@ export function IdeaDemo({ children }: { children: ReactNode }) {
             {kept ? (
               <>
                 <p>
-                  <span className="text-[#ACB5FF]">The builder kept {IDEAS[idea].kept}</span> It is in the app now: src/app.css, src/tide-card.jsx.
+                  <span className="text-[#ACB5FF]">The builder kept {IDEAS[idea].kept}</span> It is in the app now: src/app.css, src/beat-card.jsx.
                 </p>
                 <p>Not chosen: {lost.join(", ")}.</p>
               </>
             ) : (
               <>
                 <p>
-                  The builder pointed at “Tides today” and asked:
+                  The builder pointed at “Beat settings” and asked:
                   <br />
-                  <span className="text-[#ACB5FF]">I want to feel how high the sea is, not read a table</span>
+                  <span className="text-[#ACB5FF]">I want to play it, not fill in a form</span>
                 </p>
                 <p>
-                  It is TideCard, in src/tide-card.jsx.
+                  It is BeatCard, in src/beat-card.jsx.
                   <br />
                   Make three ideas that take different approaches.
                 </p>

@@ -47,6 +47,12 @@ export function findAddress(output: string): string | null {
   return find(output)?.address ?? null;
 }
 
+/** Every address that the output calls Local, in order. */
+export function localAddresses(output: string): string[] {
+  return plain(output).split(/[\r\n]+/).flatMap((line) => [...line.matchAll(ADDRESS)]
+    .filter((match) => /\blocal\b[\s:]*$/i.test(line.slice(0, match.index))).flatMap((match) => usable(match[0]) ?? []));
+}
+
 /** What a certificate this computer made for itself fails with. Something did answer. */
 const OWN_CERTIFICATE = /^(DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|CERT_HAS_EXPIRED|ERR_TLS_CERT_ALTNAME_INVALID)$/;
 
@@ -98,8 +104,11 @@ async function watch(terminal: Terminal, patience: number): Promise<string | nul
     if (written !== seen) {
       seen = written;
       const next: Found | null = find(written);
-      if (next?.address !== found?.address) since = performance.now();
-      found = next;
+      // Many lines of logs can push the address out of what the terminal holds, and name others.
+      if (next && (next.local || next.already || !found?.local)) {
+        if (next.address !== found?.address) since = performance.now();
+        found = next;
+      }
     }
     // Once the program has ended, only one that was there before it can still be the app.
     if (!running) return found?.already && await answers(found.address, 10_000) ? found.address : null;

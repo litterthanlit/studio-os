@@ -3,11 +3,11 @@ import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { appAddress } from "../../connect/src/args";
 import type { AppWindow } from "../../connect/src/ideas";
-import type { agentFiles, Helper, serveWindow } from "../../connect/src/look";
+import type { agentFiles, Helper, recoverFolder, serveWindow } from "../../connect/src/look";
 import { Problem } from "../../connect/src/problem";
 import type { agentCommand, AGENTS, agentStep, findAgents } from "./agents";
 import type { installCommand } from "./command";
-import type { answers, startApp } from "./dev-server";
+import type { answers, localAddresses, startApp } from "./dev-server";
 import type { Folder, readFolder } from "./folder";
 import type { AgentId, AgentStep, AppStep, Asks, PanelTab, Shown } from "./shared";
 import type { Store } from "./store";
@@ -44,6 +44,8 @@ export type Ports = {
   installCommand: typeof installCommand;
   agentFiles: typeof agentFiles;
   serveWindow: typeof serveWindow;
+  recoverFolder: typeof recoverFolder;
+  localAddresses: typeof localAddresses;
   openScreen(project: string): Screen;
   output(tab: PanelTab, text: string | null): void;
   changed(): void;
@@ -70,6 +72,8 @@ const waits = (agent: AgentStep) => agent.step === "needs-you" || agent.step ===
 class Opened {
   closed = false;
   url?: string;
+  /** What its output called Local when it was to show. A new one since means that the app has moved. */
+  known: string[] = [];
   /** Counts attempts to show the app, so a late one can't undo what happened since. */
   attempt = 0;
   screen?: Screen;
@@ -90,13 +94,11 @@ class Opened {
   async close() {
     this.closed = true;
     clearInterval(this.timer);
-    const release = (helper: Helper) => {
-      helper.stop();
-      this.screen?.engine.end();
-    };
     let { helper } = this;
-    if (helper) release(helper);
-    else {
+    if (helper) {
+      try { helper.stop(); } catch { /* What didn't go back does when the folder opens again. What Studio started still has to end. */ }
+      this.screen?.engine.end();
+    } else {
       helper = await within(ENDING.starting, this.serving);
       // One that starts late releases itself.
     }
@@ -174,11 +176,26 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
     const { store } = this.ports;
     const others = store.kept.recent.filter((each) => each.folder !== folder.path);
     store.change({ recent: [{ folder: folder.path, name: folder.name }, ...others].slice(0, 10) });
+    const back = await this.recover(folder);
+    if (turn !== this.turn) return;
+    if (back) this.say(back);
     const opened = this.current = new Opened(folder);
     if (folder.run && !store.kept.trusted.includes(folder.path)) {
       return this.step({ step: "ask", ...this.names(folder), command: folder.run.command });
     }
     await this.start(opened);
+  }
+
+  /** The app may not even start with half an idea in it, so this comes before anything else. Returns what to tell the person. */
+  private async recover({ root, project }: Folder): Promise<string> {
+    try {
+      const back = root && await this.ports.recoverFolder(root);
+      if (!back) return "";
+      this.ports.agentFiles(this.ports.home, project).farewell(back.agent);
+      return back.builder;
+    } catch (error) {
+      return error instanceof Problem ? error.message : "";
+    }
   }
 
   run() {
@@ -287,6 +304,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
     const latest = () => this.live(opened) && opened.attempt === attempt;
     const { folder } = opened;
     opened.url = url;
+    opened.known = this.addresses(opened);
     if (this.app.step !== "starting") this.step({ step: "starting", ...this.names(folder), command: folder.run?.command ?? "" });
     let helper: Helper;
     try {
@@ -308,6 +326,10 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
     if (latest()) this.step({ step: "open", ...this.names(folder), url });
   }
 
+  private addresses({ terminals: { app } }: Opened) {
+    return app?.running ? this.ports.localAddresses(app.text) : [];
+  }
+
   private unloaded(opened: Opened) {
     if (this.live(opened) && this.app.step === "open") this.problem(this.names(opened.folder), "That page didn’t load", NOT_LOADED);
   }
@@ -325,6 +347,8 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
     if (!opened) return void this.openFolder(this.app.folder);
     const { terminals, url, screen, helper, folder } = opened;
     if (folder.run && !terminals.app?.running) return void this.start(opened);
+    const moved = this.addresses(opened).filter((address) => !opened.known.includes(address)).at(-1);
+    if (moved) return void this.show(opened, moved);
     // A page that failed after it was open is still the page to load.
     if (helper && screen && url && this.app.title === "That page didn’t load") {
       this.step({ step: "open", ...this.names(folder), url });
@@ -372,7 +396,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
     this.ports.output("agent", null);
     this.ports.output("app", null);
     this.ports.changed();
-    this.ending = Promise.all([this.ending, opened.close()]);
+    this.ending = Promise.all([this.ending, opened.close().catch(() => undefined)]);
     return this.ending;
   }
 

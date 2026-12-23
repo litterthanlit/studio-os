@@ -379,9 +379,15 @@ export function openFolder(root: string, project: string): string {
 /** The project whose window tries ideas in this repo, or did when it was killed. */
 export const projectIn = (root: string) => read(ownPlace(root, "ideas/project"))?.toString();
 
-/** The folder itself stays, with the file that hides it from Git, because an agent may still be writing in it. */
+/**
+ * The folder itself stays, with the file that hides it from Git, because an agent may still be writing in it.
+ * Then some of it can't go yet. That never stops the builder's own files from going back, and it goes the next time.
+ */
 export function clearFolder(root: string, all = false) {
-  const ideas = ownPlace(root, "ideas");
-  for (const entry of existsSync(ideas) ? readdirSync(ideas) : []) if (all || entry !== "project") rmSync(path.join(ideas, entry), { recursive: true, force: true });
-  if (all) rmSync(ideas, { recursive: true, force: true });
+  const quietly = (work: () => void) => { try { work(); } catch { /* See above. */ } };
+  quietly(() => {
+    const ideas = ownPlace(root, "ideas");
+    for (const entry of readdirSync(ideas)) if (all || entry !== "project") quietly(() => rmSync(path.join(ideas, entry), { recursive: true, force: true }));
+    if (all) rmdirSync(ideas);
+  });
 }

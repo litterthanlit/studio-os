@@ -290,7 +290,11 @@ async function listen<P extends AppPage, W extends AppWindow<P>>(options: ServeO
   };
 
   const openIdeas = (root: string) => {
-    ideas ??= ready.then(() => Ideas.open(tabs!, { root, project, allowed: isApp, stuck: options.stuck }));
+    ideas ??= ready.then(async () => {
+      const other = await triedBy(root, fetch);
+      if (other && other !== project) throw new Problem("Another Studio window is trying ideas in this folder. Close that window, then open your app here again.");
+      return Ideas.open(tabs!, { root, project, allowed: isApp, stuck: options.stuck });
+    });
     return ideas.then((open) => (session = open), (error) => { ideas = undefined; throw error; });
   };
 
@@ -446,6 +450,20 @@ export async function look(env: Pick<ConnectEnv, "home" | "log" | "fetch" | "get
   }
 }
 
+/** The project whose window is trying ideas in this repo right now. */
+async function triedBy(root: string, fetcher: typeof fetch): Promise<string | null> {
+  const project = projectIn(root);
+  return project && await isRunning(project, fetcher).catch(() => false) ? project : null;
+}
+
+/**
+ * For a window that opens a folder before the app in it runs, since the app may not even start with half an idea in it.
+ * Leaves the folder alone while another window is trying ideas there.
+ */
+export async function recoverFolder(root: string): Promise<ReturnType<typeof putBack>> {
+  return await triedBy(root, fetch) ? null : putBack(root);
+}
+
 const browserFolder = (home: string) => path.join(home, ".studio-os", "browser");
 const keyFile = (home: string, project: string) => path.join(browserFolder(home), `${project}.key`);
 const lastFile = (home: string, project: string) => path.join(browserFolder(home), `${project}.last`);
@@ -486,14 +504,14 @@ export async function ideas(env: Pick<ConnectEnv, "home" | "cwd" | "log" | "fetc
   const { project } = options;
   try {
     const root = repoAt(env);
-    const other = projectIn(root);
-    if (other && other !== project && await isRunning(other, env.fetch).catch(() => false)) {
+    const other = await triedBy(root, env.fetch);
+    if (other && other !== project) {
       throw new Problem("Another Studio project is trying ideas in this folder. Close its window, then run this again.");
     }
     // Nobody may have been waiting when the window closed. If it was killed, an idea can still be in the app.
     const owed = async (running: boolean) => {
       const last = await readFile(lastFile(env.home, project), "utf8").catch(() => "");
-      const back = running ? "" : putBack(root);
+      const back = running ? "" : putBack(root)?.agent;
       await rm(lastFile(env.home, project), { force: true });
       return [last, back].filter(Boolean).join("\n\n");
     };

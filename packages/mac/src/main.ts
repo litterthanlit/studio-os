@@ -1,10 +1,10 @@
 /** The Mac app: one window, the person's app in it, and the wiring between the parts. */
 import path from "node:path";
 import { app, dialog, ipcMain, powerMonitor, shell, type BaseWindow, type IpcMainEvent, type WebContentsView } from "electron";
-import { agentFiles, serveWindow } from "../../connect/src/look";
+import { agentFiles, recoverFolder, serveWindow } from "../../connect/src/look";
 import { agentCommand, AGENTS, agentStep, findAgents } from "./agents";
 import { installCommand } from "./command";
-import { answers, startApp } from "./dev-server";
+import { answers, localAddresses, startApp } from "./dev-server";
 import { readFolder } from "./folder";
 import { fromInterface, readAsk, studioOrigins } from "./guard";
 import { layout, panelHeight } from "./layout";
@@ -116,6 +116,8 @@ function start() {
     installCommand,
     agentFiles,
     serveWindow,
+    recoverFolder,
+    localAddresses,
     openScreen,
     output: (tab: PanelTab, text: string | null) => tell("studio:output", tab, text),
     changed,
@@ -196,7 +198,7 @@ function start() {
   function quit() {
     ending ??= (async () => {
       let timer: NodeJS.Timeout | undefined;
-      await Promise.race([session.end(), new Promise((resolve) => { timer = setTimeout(resolve, QUIT_WITHIN); })]).catch(() => undefined);
+      await Promise.race([session.closeApp(), new Promise((resolve) => { timer = setTimeout(resolve, QUIT_WITHIN); })]).catch(() => undefined);
       clearTimeout(timer);
       ended = true;
       app.quit();

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { AGENTS, agentCommand, agentStep, findAgents } from "../packages/mac/src/agents";
 import { installCommand } from "../packages/mac/src/command";
-import { answers, findAddress, startApp } from "../packages/mac/src/dev-server";
+import { answers, findAddress, localAddresses, startApp } from "../packages/mac/src/dev-server";
 import { readFolder } from "../packages/mac/src/folder";
 import { Store } from "../packages/mac/src/store";
 import { Terminal } from "../packages/mac/src/terminal";
@@ -392,6 +392,14 @@ async function started(base: string, home: string) {
   assert.equal(await running.address, `http://localhost:${port}/`, running.terminal.text);
   await running.terminal.stop();
   assert.ok(await free(port));
+
+  // Its address can be long gone from what the terminal holds before it has been the one for long enough.
+  const chatty = await freePort();
+  const logs = startApp(await app("chatty", `${serve(chatty)}\nsetTimeout(() => { for (let n = 0; n < 9000; n++) console.log("GET http://localhost:1/ " + "x".repeat(60)); }, 300);`));
+  assert.equal(await logs.address, `http://localhost:${chatty}/`);
+  assert.ok(!logs.terminal.text.includes("Local:"));
+  await logs.terminal.stop();
+  assert.deepEqual(localAddresses("  \x1b[32mLocal\x1b[39m:   http://localhost:3000/\r\n  Network: http://10.0.0.2:3000/\r\nAPI http://localhost:4000\r\n- Local: http://localhost:3001"), ["http://localhost:3000/", "http://localhost:3001/"]);
 
   const none = startApp(await app("crashes", `console.log("Local: http://localhost:${await freePort()}/"); process.exit(1)`));
   assert.equal(await none.address, null);

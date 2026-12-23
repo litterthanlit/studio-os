@@ -200,7 +200,7 @@ export class Ideas {
 
   private constructor(private readonly tabs: Tabs, readonly root: string, private readonly project: string, private readonly allowed: (address: string) => boolean, private readonly stuck: (() => string | null) | undefined) {
     const found = putBack(root);
-    if (found) this.notices.push(found);
+    if (found) this.notices.push(found.agent);
     this.folder = openFolder(root, project);
     this.copy = new WorkingCopy(root);
     this.timer = setInterval(() => this.look(), 200);
@@ -868,8 +868,7 @@ export class Ideas {
     this.closed = true;
     clearInterval(this.timer);
     this.lookAgain();
-    // The builder's files are back by now. What is left here is only Studio's own.
-    try { clearFolder(this.root, true); } catch { /* It isn't Studio's to clear anymore. */ }
+    clearFolder(this.root, true);
     return this.notices.splice(0).join("\n\n");
   }
 
@@ -889,15 +888,21 @@ function leftAlone(left: Left[]) {
     (saved.length ? `What was there before is in ${saved.join(", ")}. ` : "") + (added.length ? `${added.join(", ")} was not there before. ` : "") + "Show the builder the difference and ask which to keep.";
 }
 
-/** Puts back what a window that was killed left in the repo. Says so for the agent, or nothing if there was nothing. */
-export function putBack(root: string): string {
+/** Puts back what a window that was killed left in the repo. Says so for the agent and for the builder, or nothing if there was nothing. */
+export function putBack(root: string): { agent: string; builder: string } | null {
   const found = new WorkingCopy(root).recover();
   clearFolder(root);
-  if (!found) return "";
-  return [
-    ...(found.back.length ? [`The app’s window stopped while an idea was in the app. Studio put ${found.back.join(", ")} back as it was.`] : []),
-    ...(found.left.length ? [`The app’s window stopped while an idea was in the app. ${leftAlone(found.left)}`] : []),
-  ].join("\n");
+  if (!found) return null;
+  const { back, left } = found;
+  return {
+    agent: [
+      ...(back.length ? [`The app’s window stopped while an idea was in the app. Studio put ${back.join(", ")} back as it was.`] : []),
+      ...(left.length ? [`The app’s window stopped while an idea was in the app. ${leftAlone(left)}`] : []),
+    ].join("\n"),
+    builder: left.length
+      ? `Studio stopped while an idea was in your app. ${left.map(({ file }) => file).join(", ")} may still hold it, because someone changed it since. Ask your agent to show you.`
+      : "Studio stopped while an idea was in your app. Your files are back as they were.",
+  };
 }
 
 /** The files an idea most likely changes. */

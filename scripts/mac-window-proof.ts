@@ -19,6 +19,7 @@ import {
   onThisComputer, opensOutside, question, readAsk, studioOrigins,
 } from "../packages/mac/src/guard";
 import { layout, onScreen, panelHeight } from "../packages/mac/src/layout";
+import { localAddresses } from "../packages/mac/src/dev-server";
 import { ENDING, Session, type Ports, type Running, type Screen } from "../packages/mac/src/session";
 import { BAR, NOTICE, PANEL, type AgentId, type AgentStep, type Asks } from "../packages/mac/src/shared";
 
@@ -119,7 +120,7 @@ type FakeTerminal = Running & { running: boolean; quietFor: number; text: string
 function fakes() {
   const log: string[] = [];
   const output: Array<[string, string | null]> = [];
-  const facts = { owed: "nothing" as "nothing" | "asked" | "working", listening: false, found: ["claude"] as AgentId[], answers: true, ideas: null as string | null, loadFails: false };
+  const facts = { owed: "nothing" as "nothing" | "asked" | "working", listening: false, found: ["claude"] as AgentId[], answers: true, ideas: null as string | null, loadFails: false, left: null as { agent: string; builder: string } | null, stopFails: false };
   const terminals: Array<FakeTerminal & { command: string[]; cwd: string }> = [];
   const screens: Array<Screen & { crash(): void; fail(): void }> = [];
   let address: Promise<string | null> = Promise.resolve("http://localhost:3000/");
@@ -170,7 +171,9 @@ function fakes() {
       return quietFor > 1000 ? { step: "needs-you", agent } : { step: "working", agent };
     },
     installCommand: (home) => `${home}/.studio-os/bin/studio-os`,
-    agentFiles: (_home, project) => ({ key: "key", save: () => { log.push(`key ${project}`); }, farewell: () => {} }),
+    agentFiles: (_home, project) => ({ key: "key", save: () => { log.push(`key ${project}`); }, farewell: (text) => { log.push(`for the agent: ${text}`); } }),
+    recoverFolder: async (root) => { log.push(`look in ${root}`); return facts.left; },
+    localAddresses,
     serveWindow: async ({ project, root: repo }) => {
       await gate;
       log.push(`served ${project} ${repo}`);
@@ -180,7 +183,7 @@ function fakes() {
         open: async () => { throw new Error("The Mac app loads its own page."); },
         appAt: (url) => { log.push(`own ${url}`); },
         closed: done.then(async () => { await pause(20); log.push(`files back ${project}`); }),
-        stop: () => { log.push(`stop ${project}`); closed(); },
+        stop: () => { if (facts.stopFails) throw new Error("ENOTEMPTY"); log.push(`stop ${project}`); closed(); },
         ideas: Promise.resolve(facts.ideas),
         agent: () => facts.owed,
         listening: () => facts.listening,
@@ -233,7 +236,7 @@ async function sessionChecks() {
     assert.equal(fake.terminals.length, 0, "Nothing runs before the person says so.");
     fake.session.run();
     await until("the app", () => fake.app().step === "open");
-    assert.deepEqual(fake.log, ["served macshop /code", "key macshop", "own http://localhost:3000/", "open http://localhost:3000/"]);
+    assert.deepEqual(fake.log, ["look in /code", "served macshop /code", "key macshop", "own http://localhost:3000/", "open http://localhost:3000/"]);
     assert.deepEqual(fake.kept.trusted, ["/code/shop"]);
     assert.equal(fake.kept.recent[0]?.folder, "/code/shop");
     fake.of("app")[0]!.say("ready");
@@ -427,6 +430,47 @@ async function sessionChecks() {
   }
 
   {
+    const fake = fakes();
+    fake.facts.left = { agent: "Studio put a.css back.", builder: "Your files are back." };
+    await fake.session.openFolder("/code/shop");
+    assert.deepEqual([fake.app().step, fake.session.shown().notice, fake.log], ["ask", "Your files are back.", ["look in /code", "for the agent: Studio put a.css back."]],
+      "An idea left by a crash goes back before the app has to start.");
+    passed("what a crash left goes back first");
+  }
+
+  {
+    const fake = fakes();
+    let found!: (address: string) => void;
+    fake.address = new Promise((resolve) => { found = resolve; });
+    await fake.session.openFolder("/code/shop");
+    fake.session.run();
+    fake.of("app")[0]!.say("Local: http://localhost:3000/\n");
+    found("http://localhost:3000/");
+    await until("the app", () => fake.app().step === "open");
+    fake.screens[0]!.fail();
+    fake.session.tryAgain();
+    assert.equal(fake.log.at(-1), "reload");
+    fake.screens[0]!.fail();
+    fake.of("app")[0]!.say("Restarting\nLocal: http://localhost:3001/\n");
+    fake.session.tryAgain();
+    await until("the new address", () => fake.log.at(-1) === "open http://localhost:3001/" && fake.app().step === "open");
+    await fake.session.end();
+    passed("an app that moves to another port");
+  }
+
+  {
+    const fake = await openOne();
+    fake.facts.stopFails = true;
+    await fake.session.closeApp();
+    assert.ok(!fake.of("app")[0]!.running, "Whatever goes wrong with the files, nothing keeps running.");
+    fake.facts.stopFails = false;
+    fake.session.openRecent("/code/shop");
+    await until("the app again", () => fake.app().step === "open");
+    await fake.session.end();
+    passed("an ending that fails doesn't jam the next opening");
+  }
+
+  {
     const fake = await openOne();
     Object.assign(ENDING, { starting: 100, files: 100, terminals: 100 });
     fake.of("app")[0]!.stop = () => new Promise<void>(() => {});
@@ -458,7 +502,8 @@ const STAND_INS: Record<string, string> = {
   }`,
   "./dev-server": `import { Terminal } from "./terminal";
     export const startApp = () => ({ terminal: new Terminal(), address: Promise.resolve(process.env.PROOF_APP) });
-    export const answers = async () => true;`,
+    export const answers = async () => true;
+    export const localAddresses = () => [];`,
   "./agents": `export const AGENTS = { claude: { name: "Claude Code", program: "claude", get: "https://claude.test/install" } };
     export const findAgents = async () => ["claude"]; export const agentCommand = () => ["claude"]; export const agentStep = () => ({ step: "none" });`,
   "./command": `export const installCommand = () => "studio-os";`,
@@ -467,7 +512,8 @@ const STAND_INS: Record<string, string> = {
     globalThis.stand.contents = contents;
     return { first, pages: () => contents, on: () => {}, close: async () => {}, add: (more) => contents.push(more), end: () => globalThis.stand.log.push("end") };
   };`,
-  "../../connect/src/look": `export const agentFiles = () => ({ key: "k", save: () => {}, farewell: () => {} });
+  "../../connect/src/look": `export const recoverFolder = async () => null;
+    export const agentFiles = () => ({ key: "k", save: () => {}, farewell: () => {} });
     export const serveWindow = async (options, window) => {
       globalThis.stand.options = options;
       let closed; const done = new Promise((resolve) => { closed = resolve; });

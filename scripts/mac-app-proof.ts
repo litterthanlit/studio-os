@@ -235,10 +235,33 @@ async function main() {
     await second.ui.getByRole("button", { name: /shop/ }).first().click();
     await (await inPage(await second.theirs())).find("button", /^Change something$/);
     running.add(serverPid());
-    await second.quit();
-    await within(() => [...running].every((each) => !alive(each)), "The second time left something running.", 3000);
-    assert.equal(git("status", "--short").trim(), "M app.css");
     console.log("  the next time is one click");
+
+    const again = await askFor(await second.theirs(), "Rounder again");
+    const { pid: next } = await within(() => notes().filter(({ started: each }) => each)[1], "Their agent never started again.", 30_000);
+    running.add(Number(next));
+    await second.see(/needs you/i);
+    await second.ui.locator("#view-agent .xterm-helper-textarea").focus();
+    await second.ui.keyboard.press("y");
+    await again.click("radio", /Round 1/);
+    await within(() => css() !== kept, "The idea never showed.");
+    const gone = app!.waitForEvent("close");
+    app!.process().kill("SIGKILL");
+    await gone;
+    app = undefined;
+    assert.notEqual(css(), kept);
+    write("code/shop/server.mjs", "throw new Error('No database.');\n");
+    const third = await launch();
+    await third.ui.getByRole("button", { name: /shop/ }).first().click();
+    await third.see("Your app stopped");
+    await third.see(/Your files are back as they were/);
+    await third.shot("after a crash");
+    assert.equal(css(), kept, "Their code comes back after a crash, even when their app doesn’t start.");
+    await third.quit();
+    write("code/shop/server.mjs", SHOP["server.mjs"]);
+    await within(() => [...running].every((each) => !alive(each)), "The crash left something running.", 3000);
+    assert.equal(git("status", "--short").trim(), "M app.css");
+    console.log("  after a crash their code is back before their app has to start");
     console.log("Mac app proof passed.");
   } catch (error) {
     console.error("The agent’s side:", notes());

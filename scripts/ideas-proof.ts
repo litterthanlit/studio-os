@@ -11,10 +11,11 @@ import { chromium, type BrowserContext, type Locator, type Page } from "playwrig
 import { parseArgs } from "../packages/connect/src/args";
 import { clearFolder, Edited, gitIn, openFolder, readIdea, settle, tidy, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
 import { putBack } from "../packages/connect/src/ideas";
-import { ideas, serve } from "../packages/connect/src/look";
+import { ideas, recoverFolder, serve } from "../packages/connect/src/look";
 import { helperPort } from "../packages/connect/src/protocol";
 
 const root = process.cwd();
+const executablePath = [process.env.PUPPETEER_EXECUTABLE_PATH, "/usr/bin/chromium", "/usr/bin/google-chrome"].find((file) => file && existsSync(file));
 const depth: Control = { id: "depth", name: "Depth", unit: "px", min: 1, max: 11, step: 0.5, start: 2, more: "deeper", less: "shallower" };
 
 function repo(files: Record<string, string>) {
@@ -332,7 +333,6 @@ const within = async (look: () => Promise<unknown> | unknown, what: string) => {
 
 /** The app in its window, with Studio beside it. */
 async function openApp(files: Record<string, string>, project: string) {
-  const executablePath = [process.env.PUPPETEER_EXECUTABLE_PATH, "/usr/bin/chromium", "/usr/bin/google-chrome"].find((file) => file && existsSync(file));
   const app = repo(files);
   const server = await devServer(app);
   const home = mkdtempSync(path.join(tmpdir(), "studio-ideas-home-"));
@@ -559,6 +559,16 @@ async function inTheApp() {
     await told(/The builder saved work in src\/button\.jsx after they asked/);
     await me.click("radio", /^A · Idea a$/);
     await until(() => app.read("src/app.css")!.includes("99px"), "the idea is in the app");
+
+    // Another window on the same folder leaves the idea alone.
+    assert.equal(await recoverFolder(app.at), null);
+    const intruder = await chromium.launch({ executablePath });
+    const other = await serve({ project: "a-second-window", studio: "http://localhost:3999", root: app.at }, () => intruder.newContext());
+    assert.match(await other.ideas ?? "", /Another Studio window is trying ideas in this folder/);
+    other.stop();
+    await intruder.close();
+    await other.closed;
+    assert.match(app.read("src/app.css")!, /99px/);
 
     // Put back by mistake, and taken back.
     await me.click("button", /^Put everything back$/);

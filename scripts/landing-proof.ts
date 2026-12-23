@@ -9,10 +9,11 @@ import { build } from "esbuild";
 import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright";
 import postcss from "postcss";
 import sharp from "sharp";
+import { ideas } from "./fixtures/landing-app";
 
 const root = process.cwd();
 const read = (file: string) => readFileSync(path.join(root, file), "utf8");
-const NAMES = { A: "Water line", B: "The day as a curve", C: "Next tide first" } as const;
+const NAMES = { A: ideas.a.title, B: ideas.b.title, C: ideas.c.title };
 type Letter = keyof typeof NAMES;
 const LETTERS = Object.keys(NAMES) as Letter[];
 

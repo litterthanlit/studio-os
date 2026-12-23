@@ -20,7 +20,7 @@ const STEPS = [
   {
     picture: "shape",
     title: "Shape it",
-    body: "Your agent makes three ideas. Try each one in place. If it added something to adjust, drag until it’s right.",
+    body: "Try each idea your agent makes, in place. If it added something to adjust, drag until it’s right.",
     alt: "The form is now a grid of lit pads. A label beside the pointer reads Corners 14px.",
   },
   {

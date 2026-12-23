@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
+import { realpathSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -254,6 +254,15 @@ export async function serve(options: ServeOptions, launch: () => Promise<Browser
     return next;
   };
 
+  const openIdeas = (root: string) => {
+    ideas ??= ready.then(() => alone(root, async () => {
+      const other = await triedBy(root, fetch);
+      if (other && other !== project) throw new Problem("Another Studio window is trying ideas in this folder. Close that window, then open your app here again.");
+      return Ideas.open(tabs!, { root, project, allowed: isApp });
+    }));
+    return ideas.then((open) => (session = open), (error) => { ideas = undefined; throw error; });
+  };
+
   async function answer(req: IncomingMessage, res: ServerResponse) {
     // Another site can point its own name at this computer. Its requests carry that name.
     if (req.headers.host !== `127.0.0.1:${port}`) return res.writeHead(403).end();
@@ -276,9 +285,10 @@ export async function serve(options: ServeOptions, launch: () => Promise<Browser
     }
     // Ideas change files, so this takes more than running on the same computer.
     if (req.method === "POST" && req.url === "/ideas" && !req.headers.origin && options.key && isKey(req.headers[FROM_CLI], options.key)) {
-      const { root, wait } = await body(req) as { root: string; wait: number };
-      ideas ??= ready.then(() => Ideas.open(tabs!, { root, project, allowed: isApp }));
-      session = await ideas.catch((error) => { ideas = undefined; throw error; });
+      const { root: given, wait } = await body(req) as { root: string; wait: number };
+      // One folder has one name here, whatever way led to it.
+      const root = realpathSync.native(given);
+      const session = await openIdeas(root);
       if (session.root !== root) throw new Problem("Your app is open for another folder. Run this in the folder it was opened from, or close its window first.");
       const work = await session.next(Math.min(240, wait) * 1000, () => res.destroyed);
       return res.end(JSON.stringify({ work, waiting: session.waiting() }));
@@ -313,7 +323,8 @@ export async function serve(options: ServeOptions, launch: () => Promise<Browser
   try {
     const context = await launch();
     const closed = new Promise<void>((resolve) => context.on("close", () => void (async () => {
-      const last = await session?.close();
+      // It may still be opening.
+      const last = await (session ?? await ideas?.catch(() => undefined))?.close();
       try { if (last) options.farewell?.(last); } catch { /* Nowhere to keep it. The window still closes. */ }
       server.close(() => resolve());
       server.closeAllConnections();
@@ -391,6 +402,49 @@ export async function look(env: Pick<ConnectEnv, "home" | "log" | "fetch" | "get
   }
 }
 
+/** The project whose window is trying ideas in this repo right now. One that is too busy to answer still counts. */
+async function triedBy(root: string, fetcher: typeof fetch): Promise<string | null> {
+  const project = projectIn(root);
+  if (!project) return null;
+  try {
+    const status = await fetcher(`${addressOf(project)}/status`, { headers: { [FROM_CLI]: "1" }, signal: AbortSignal.timeout(3000) });
+    const running = await status.json().catch(() => null) as { project?: string } | null;
+    return running?.project === project ? project : null;
+  } catch (error) {
+    return (error as { cause?: { code?: string } }).cause?.code === "ECONNREFUSED" ? null : project;
+  }
+}
+
+/**
+ * Decides who tries ideas in a folder one window at a time, so two that open at the same moment never both find it free.
+ * The port is the lock, as for a project. The system lets go of it whatever happens to this program.
+ */
+async function alone<T>(root: string, work: () => Promise<T>): Promise<T> {
+  const lock = createServer((_, res) => res.end());
+  for (const until = Date.now() + 10_000; ;) {
+    const taken = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
+      lock.once("error", resolve);
+      lock.listen(helperPort(root) + 2000, "127.0.0.1", () => { lock.off("error", resolve); resolve(null); });
+    });
+    if (!taken) break;
+    if (taken.code !== "EADDRINUSE") throw taken;
+    if (Date.now() > until) throw new Problem("Another program is using the connection Studio needs. Close it, then run this again.");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+  try {
+    return await work();
+  } finally {
+    lock.close();
+  }
+}
+
+/**
+ * For a window that opens a folder before the app in it runs, since the app may not even start with half an idea in it.
+ * Leaves the folder alone while another window is trying ideas there.
+ */
+export const recoverFolder = (root: string): Promise<ReturnType<typeof putBack>> =>
+  alone(root, async () => (await triedBy(root, fetch) ? null : putBack(root)));
+
 const browserFolder = (home: string) => path.join(home, ".studio-os", "browser");
 const keyFile = (home: string, project: string) => path.join(browserFolder(home), `${project}.key`);
 const lastFile = (home: string, project: string) => path.join(browserFolder(home), `${project}.last`);
@@ -415,14 +469,14 @@ export async function ideas(env: Pick<ConnectEnv, "home" | "cwd" | "log" | "fetc
   const { project } = options;
   try {
     const root = repoAt(env);
-    const other = projectIn(root);
-    if (other && other !== project && await isRunning(other, env.fetch).catch(() => false)) {
+    const other = await triedBy(root, env.fetch);
+    if (other && other !== project) {
       throw new Problem("Another Studio project is trying ideas in this folder. Close its window, then run this again.");
     }
     // Nobody may have been waiting when the window closed. If it was killed, an idea can still be in the app.
     const owed = async (running: boolean) => {
       const last = await readFile(lastFile(env.home, project), "utf8").catch(() => "");
-      const back = running ? "" : putBack(root);
+      const back = running ? "" : (await recoverFolder(root))?.agent;
       await rm(lastFile(env.home, project), { force: true });
       return [last, back].filter(Boolean).join("\n\n");
     };

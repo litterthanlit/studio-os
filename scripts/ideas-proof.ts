@@ -1071,7 +1071,10 @@ async function savedMeanwhile() {
         assert.deepEqual(both(), theirs);
         assert.match(await agent(1), /The builder keeps src\/app\.css, src\/button\.jsx as it is now/);
       } else {
+        // Code that went back loads the app again, and a click in that moment reaches nobody.
+        const loaded = page.waitForEvent("load");
         await me.click("button", /^Go back to before$/);
+        await loaded;
         await me.hears(/^Back to before the ideas\. Your version is in \.studio-os\/before\/src\/app\.css/);
         assert.deepEqual(both(), [APP["src/app.css"], APP["src/button.jsx"]]);
         const saved = /What they had changed is in (\S+), /.exec(await agent(1))![1]!;
@@ -1080,6 +1083,237 @@ async function savedMeanwhile() {
     }
   } finally {
     await close();
+  }
+}
+
+/** Things that answer in their own way: when clicked, as soon as they are pressed, and by being dragged. */
+const PRESSED = {
+  ...APP,
+  "src/app.jsx": `import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Card } from "./card";
+function App() {
+  const [orders, order] = useState(0);
+  const [open, toggle] = useState(false);
+  const [log, add] = useState("");
+  return <main><Card>
+    <button className="button" onClick={() => order(orders + 1)}>Order now</button>
+    <button className="button" aria-expanded={open} onPointerDown={() => toggle(!open)}>Menu</button>
+    <input type="range" aria-label="Cups" defaultValue="0" /> <input aria-label="Your name" onClick={() => add(log + "name ")} />
+    <span onPointerUp={() => add(log + "up ")} onMouseUp={() => add(log + "mouseup ")} onPointerCancel={() => add(log + "cancel ")}>Watch</span>
+  </Card><p id="count">{orders} ordered</p><p id="log">{log}</p><button className="outside" onClick={() => order(orders + 10)}>Order ten</button></main>;
+}
+createRoot(document.querySelector("#root")).render(<App />);
+`,
+  "src/card.jsx": `export function Card({ children }) {
+  return <section className="card">{children}</section>;
+}
+`,
+  "src/app.css": `${APP["src/app.css"]}.card { padding: 30px; background: #eee }
+`,
+};
+
+/** Asks for an idea of the thing at a place and shows it. */
+async function showIdea({ app, page, agent, me }: Awaited<ReturnType<typeof openApp>>, at: readonly [number, number], css: string, json: object = {}) {
+  await agent(1);
+  await me.click("button", /^Change something$/);
+  await me.hears(/Click anything/);
+  await page.mouse.click(...at);
+  await me.find("dialog", /^Change /);
+  await page.keyboard.type("Make it move");
+  await page.keyboard.press("Enter");
+  const folder = /Look at it first: (\S+)\/now\.png/.exec(await agent())![1]!;
+  const before = app.read("src/app.css");
+  for (const id of ["a", "b", "c"]) {
+    app.write(`${folder}/${id}/src/app.css`, `${before}${css}`);
+    app.write(`${folder}/${id}/idea.json`, JSON.stringify({ title: `Idea ${id}`, summary: "How it feels.", state: "pressed", controls: [depth], ...json }));
+  }
+  await me.find("radio", /^C · Idea c$/);
+  await within(() => existsSync(path.join(app.at, folder, "c.png")) && app.git("status", "--short") === "", "all three were tried");
+  await me.click("radio", /^B · Idea b$/);
+  await within(() => app.read("src/app.css") === before + css, "the idea is in the app");
+}
+
+/** Holding something to shape it is not using the app. A click still is. */
+async function claiming() {
+  const opened = await openApp(PRESSED, `claims${process.pid}`);
+  const { page, me, middle, close } = opened;
+  try {
+    const order = page.getByRole("button", { name: "Order now" });
+    const corner = async () => { const box = (await page.locator(".card").boundingBox())!; return [box.x + 8, box.y + 8] as const; };
+    await showIdea(opened, await corner(), ".card:active { translate: 0 var(--tune-depth, 2px) }\n");
+    await page.mouse.move(5, 5);
+    await within(async () => await page.locator(".card").evaluate((each) => getComputedStyle(each).translate) === "none", "its own press is over");
+    const orders = async () => { await page.waitForTimeout(220); return Number.parseInt(await page.locator("#count").innerText(), 10); };
+    const at = await middle(order);
+    const hold = async (moves: Array<readonly [number, number]>, wait = 600) => {
+      await page.mouse.move(...at);
+      await page.mouse.down();
+      await page.waitForTimeout(wait);
+      for (const [x, y] of moves) await page.mouse.move(x, y, { steps: 4 });
+      await page.mouse.up();
+    };
+    const depthNow = async () => (await me.find("slider", /^Depth$/)).value;
+
+    await hold([]);
+    assert.equal(await orders(), 0, "held without moving");
+    await hold([[at[0] + 6, at[1]]]);
+    assert.equal(await orders(), 0, "a hand that trembles");
+    assert.equal(await depthNow(), 2);
+    await page.mouse.click(...at);
+    assert.equal(await orders(), 1, "the next click is the app’s");
+    await hold([[at[0], at[1] + 60]], 0);
+    assert.equal(await orders(), 1, "a quick drag");
+    assert.notEqual(await depthNow(), 2);
+    await hold([[at[0], at[1] + 30], at]);
+    assert.equal(await orders(), 1, "dragged there and back");
+    await hold([await middle(page.getByRole("button", { name: "Order ten" }))]);
+    assert.equal(await orders(), 1, "let go over something else");
+    await hold([[-40, -40]]);
+    assert.equal(await orders(), 1, "let go outside the window");
+    await page.mouse.click(...at);
+    assert.equal(await orders(), 2, "and a click right after that");
+    await hold([]);
+    await order.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await orders(), 3, "a key right after holding it");
+    await page.keyboard.press("Space");
+    assert.equal(await orders(), 4);
+
+    // A finger, held still, and one that the system takes away.
+    const touch = await page.context().newCDPSession(page);
+    const finger = (type: "touchStart" | "touchEnd" | "touchCancel") => touch.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchStart" ? [{ x: at[0], y: at[1] }] : [] });
+    for (const end of ["touchEnd", "touchCancel"] as const) {
+      await finger("touchStart");
+      await page.waitForTimeout(600);
+      await finger(end);
+      assert.equal(await orders(), 4, end);
+    }
+    await page.mouse.click(...at);
+    assert.equal(await orders(), 5, "a click after a cancelled touch");
+
+    // The app hears that the press ended, and not that it was let go of there.
+    const watched = await middle(page.getByText("Watch"));
+    await page.mouse.move(...watched);
+    await page.mouse.down();
+    await page.waitForTimeout(400);
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator("#log").innerText(), "cancel");
+
+    // What has a drag of its own keeps it.
+    const cups = (await page.getByLabel("Cups").boundingBox())!;
+    const shaped = await depthNow();
+    await page.mouse.move(cups.x + 8, cups.y + cups.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(300);
+    await page.mouse.move(cups.x + cups.width - 8, cups.y + cups.height / 2, { steps: 5 });
+    await page.mouse.up();
+    assert.ok(Number(await page.getByLabel("Cups").inputValue()) > 80);
+    const name = await middle(page.getByLabel("Your name"));
+    await page.mouse.move(...name);
+    await page.mouse.down();
+    await page.waitForTimeout(400);
+    await page.mouse.up();
+    await page.keyboard.type("Ada");
+    assert.equal(await page.getByLabel("Your name").inputValue(), "Ada");
+    await within(async () => /name/.test(await page.locator("#log").innerText()), "a field hears its click");
+    assert.equal(await depthNow(), shaped);
+
+    // Nobody can take back what the app did when it was pressed. Studio says so, and has a way to try it that does nothing.
+    const menu = page.getByRole("button", { name: "Menu" });
+    await me.has("button", /^Press it$/).then((has) => assert.ok(has));
+    assert.equal(await menu.getAttribute("aria-expanded"), "false");
+    await close();
+  } catch (error) {
+    await close();
+    throw error;
+  }
+
+  const second = await openApp(PRESSED, `quick${process.pid}`);
+  try {
+    const menu = second.page.getByRole("button", { name: "Menu" });
+    await showIdea(second, await second.middle(menu), ".button:active { translate: 0 var(--tune-depth, 2px) }\n");
+    const open = () => menu.getAttribute("aria-expanded");
+    const pressed = async () => await menu.evaluate((each) => getComputedStyle(each).translate) === "0px 2px";
+    await second.page.mouse.move(5, 5);
+    await within(async () => !(await pressed()), "its own press is over");
+    const was = await open();
+    const safe = await second.me.find("button", /^Press it$/);
+    await second.page.mouse.move(safe.x, safe.y);
+    await second.page.mouse.down();
+    await within(pressed, "it looks pressed");
+    await second.page.waitForTimeout(900);
+    assert.ok(await pressed(), "for as long as it is held");
+    await second.page.mouse.up();
+    await within(async () => !(await pressed()), "and is let go");
+    assert.equal(await open(), was, "and the app heard nothing");
+    await second.page.keyboard.press("Enter");
+    await within(pressed, "the keyboard can press it too");
+    assert.equal(await open(), was);
+    await second.page.mouse.move(...await second.middle(menu));
+    await second.page.mouse.down();
+    await second.page.waitForTimeout(600);
+    await second.page.mouse.up();
+    await second.me.hears(/^Your app answers as soon as you press this\. Use the sliders and Press it to try it safely\.$/);
+    assert.notEqual(await open(), was);
+  } finally {
+    await second.close();
+  }
+}
+
+/** Studio's strip never lies over the thing it is about, or over what is said above it, in windows of ordinary sizes. */
+async function inView() {
+  for (const [scheme, background] of [["light", "#fff"], ["dark", "#111"]] as const) for (const [width, height, size] of [[1366, 880, 620], [1280, 800, 560]] as const) {
+    const opened = await openApp({
+      ...APP,
+      "src/app.jsx": `import { createRoot } from "react-dom/client";
+createRoot(document.querySelector("#root")).render(<main><h1>Sunrise</h1><div className="bag">Bag</div><button className="button">Order now</button></main>);
+`,
+      "src/app.css": `body { margin: 40px; font: 16px sans-serif; background: ${background}; color: gray } h1 { margin: 0 0 20px } .bag { height: ${size}px; background: tan }
+.button { margin-top: 12px; height: 40px }
+`,
+    }, `view${process.pid}${width}${scheme}`);
+    const { page, me, close } = opened;
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      const bag = (await page.locator(".bag").boundingBox())!;
+      await showIdea(opened, [bag.x + 100, bag.y + 100], ".bag { box-shadow: 0 var(--tune-depth, 2px) 0 brown }\n", { state: undefined });
+      const strip = async () => {
+        const [first, last] = [await me.find("radio", /^Now$/), await me.find("button", /^Put everything back$/)];
+        return { top: Math.min(first.y, last.y) - 24, bottom: Math.max(first.y, last.y) + 24 };
+      };
+      const clear = async (what: string) => {
+        await page.waitForTimeout(300);
+        const { top, bottom } = await strip();
+        for (const each of ["h1", ".bag", ".button"]) {
+          const box = (await page.locator(each).boundingBox())!;
+          assert.ok(box.y >= bottom || box.y + box.height <= top, `${what}, ${width}×${height}, ${scheme}: ${each} is at ${box.y} to ${box.y + box.height}, the strip at ${top} to ${bottom}`);
+        }
+      };
+      await clear("B");
+      if (process.env.IDEAS_PICTURES) await page.screenshot({ path: path.join(process.env.IDEAS_PICTURES, `in-view-${width}-${scheme}.png`) });
+      for (const [role, name] of [["slider", /^Depth$/], ["button", /^Keep B$/], ["radio", /^Now$/], ["radio", /^A/], ["button", /^Put everything back$/], ["textbox", /Say what/]] as const) {
+        if (role !== "textbox") await me.find(role, name);
+      }
+      await me.click("radio", /^C/);
+      await me.find("button", /^Keep C$/);
+      await clear("C");
+      // The pictures are one click away, and stay for as long as somebody wants them.
+      await me.click("button", /^Show the pictures$/);
+      await me.find("button", /^Show less$/);
+      await me.click("radio", /^A · Idea a$/);
+      await me.find("button", /^Keep A$/);
+      await me.click("button", /^Show less$/);
+      await clear("A");
+      await me.click("button", /^Keep A$/);
+      await me.hears(/^Kept A · Idea a/);
+      await me.click("button", /^Undo$/);
+      await me.find("button", /^Keep A$/);
+    } finally {
+      await close();
+    }
   }
 }
 
@@ -1101,6 +1335,8 @@ async function main() {
   await lettingGo();
   await oneWindow();
   await savedMeanwhile();
+  await claiming();
+  await inView();
   console.log("Ideas proof passed. Pointed at, tried, shaped and kept in a running app, and nothing of the builder’s was lost.");
 }
 

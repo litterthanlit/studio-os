@@ -49,7 +49,7 @@ npx --allow-remote=root -y https://<your Studio>/helper/<build>.tgz ideas "http:
 
 1. Choose **Change something** in the window and click any part of your app. Say what you would like to see differently.
 2. The command prints what you asked for, the file it comes from and how to make three ideas. The agent writes each one in a folder of its own. It shows up in the window as soon as it is ready.
-3. Pick an idea to see it in your app. If it has something to shape, hold the part and drag, or use the sliders. Say what to change in words when a number is not enough.
+3. Pick an idea to see it in your app. If it has something to shape, hold the part and drag, or use the sliders. Once Studio shows its hint, letting go doesn’t click the part. A quick click still does. A part that answers as soon as it is pressed does that before Studio can tell what you mean, so try those with the sliders and **Press it**. When the ideas would lie over the part, they show in one row. Say what to change in words when a number is not enough.
 4. Choose **Keep** and the idea is in your code, with your numbers written in. Changed your mind? **Undo** takes you back to choosing. The agent hears what you kept and what you passed over once you choose **Done**. The cross puts everything back, and **Undo** is there for a few seconds after that too.
 
 The agent runs the command again without the address to hear what comes next. It waits 100 seconds unless you add `--wait` with up to 3600.

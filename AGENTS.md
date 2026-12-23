@@ -75,6 +75,7 @@ Run `npm run proof:helper`, `proof:running-screen`, `proof:approval`, `proof:mcp
 - What the agent is owed comes from the state on disk and on screen, never from a message sent once. Asking again gives the same work until it is done.
 - Studio’s part of the page runs apart from the app’s scripts and starts before them. Only real input on something the person can see counts, and what they type never reaches the app. Text from the page is quoted to the agent as text, never as an instruction. Studio adds nothing to other websites.
 - Studio replaces only the exact bytes it wrote last in that file. Anything else is the builder’s, however small or recent, so leave it, keep the original and let them choose. [`sameCode`](packages/connect/src/same-code.ts) may call a change layout only when the file says exactly the same.
+- A press belongs to the app until Studio shows its shaping hint, and to Studio from then on. Never promise to undo what the app did when it was pressed.
 - Write the builder’s files in place, because dev servers on Linux miss a file that was replaced. An idea is several files that belong together, so when the builder edited one of them, leave all of them and save copies of the originals.
 - Only a program that can read the private key beside the browser profile can ask for ideas, because ideas change files. **Show the result** refuses while an idea is showing.
 

@@ -90,6 +90,10 @@ export function pageLayer() {
   };
   const CROSS = "m4 4 8 8m0-8-8 8";
   const BACK = "M5.5 3 2.5 6l3 3M2.5 6H9a4 4 0 0 1 0 8H6.5";
+  const LESS = "m4 6 4 4 4-4";
+  const MORE = "m4 10 4-4 4 4";
+  /** How the ideas show: with their pictures, or in one row where the pictures would lie over the thing. The person has the last word. */
+  let folded: "" | "small" | "never" = "";
   type Field = HTMLInputElement | HTMLTextAreaElement;
   /** What each box holds as far as the person knows. */
   const meant = new WeakMap<Field, string>();
@@ -129,9 +133,12 @@ export function pageLayer() {
   .wait{animation:wait 1.4s ease-in-out infinite alternate} @keyframes wait{from{opacity:.55}to{opacity:1}}
   .slides{display:flex;gap:8px;min-height:36px} .slide{position:relative;flex:1 1 0;min-width:0;height:36px;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;background:var(--group);cursor:ew-resize;user-select:none;touch-action:none;isolation:isolate}
   .slide:before{content:"";position:absolute;inset:0 auto 0 0;width:var(--at);background:var(--fill);z-index:-1} .slide .val{color:var(--second);font-variant-numeric:tabular-nums;white-space:nowrap} .slide:hover:before,.slide.on:before,.slide:focus-visible:before{background:var(--tint);box-shadow:inset -2px 0 0 var(--accent)}
+  .small{display:flex;align-items:center;gap:8px;padding:6px 8px} .small .cards{flex:none;gap:2px} .small .pic,.small input{display:none} .small .card{width:auto;height:32px;padding:0 10px;border-radius:8px;display:flex;align-items:center}
+  .small .card:hover{background:var(--group)} .small .card[aria-checked=true]{background:var(--group);outline:1.5px solid var(--accent)} .small .card:focus-visible{outline:2px solid var(--ring)} .small .card[aria-disabled=true]{opacity:.55} .small .name{max-width:180px;padding:0}
+  .small .card:not([aria-checked=true]) .rest,.small:not(.news) .say{position:absolute;width:1px;min-width:0;height:1px;flex:none;overflow:hidden;clip-path:inset(50%)} .small .slides{min-height:0;width:300px} .small .slide{height:32px;min-width:120px}
   .foot .say{width:0;flex:1;min-width:180px;color:var(--second)} .foot input{width:210px;flex:none} .kept input{width:220px;flex:none}
   .air{padding:6px 12px;border-radius:10px;display:flex;gap:14px;white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums} .air span{font-weight:500;color:var(--muted)} .air .on{color:var(--text)}
-  @media (max-width:760px){.strip,.kept{width:calc(100vw - 24px);max-width:none}.dock{bottom:12px;max-width:calc(100vw - 24px)}.card{width:min(132px,(100vw - 48px)/2.4)}.pic{height:63px}.slides,.foot,.kept{flex-wrap:wrap}.slide{flex-basis:calc(50% - 8px)}.foot .say,.told{flex:1 1 100%;width:auto}.foot input,.kept input{flex:1 1 140px;width:0}}
+  @media (max-width:760px){.small{flex-wrap:wrap}.small .slides{flex:1 1 100%;order:1}.strip,.kept{width:calc(100vw - 24px);max-width:none}.dock{bottom:12px;max-width:calc(100vw - 24px)}.card{width:min(132px,(100vw - 48px)/2.4)}.pic{height:63px}.slides,.foot,.kept{flex-wrap:wrap}.slide{flex-basis:calc(50% - 8px)}.foot .say,.told{flex:1 1 100%;width:auto}.foot input,.kept input{flex:1 1 140px;width:0}}
   @media (prefers-reduced-motion:reduce){.wait{animation:none}.dock{transition:none}}
   @media (forced-colors:active){.panel,.pic,.slide,button,input,textarea{border:1px solid}.two [aria-checked=true]{outline:2px solid Highlight}.card[aria-checked=true] .pic{outline-color:Highlight}.slide:before{background:Highlight!important;forced-color-adjust:none}}`);
 
@@ -227,8 +234,14 @@ export function pageLayer() {
   let past: Array<{ id: string; values: Values }> = [];
   let hand: null | {
     pointer: number; element: Element; x: number; y: number; from: Values; box: DOMRect;
-    way: Array<"down" | "side">; zero: { down: number; side: number }; shown: boolean; timer: number;
+    way: Array<"down" | "side">; zero: { down: number; side: number }; timer: number;
+    /** Studio shows its hint, so from here on the press is for shaping and the app doesn't get it. */
+    shown: boolean;
+    state: string;
+    pressed: Element;
   } = null;
+  /** The app answered this press before Studio could tell what it was for. */
+  let quick = false;
   let slide: null | { move: (event: PointerEvent) => void; end: () => void } = null;
   let turn = 0;
   let shaped = false;
@@ -285,6 +298,8 @@ export function pageLayer() {
     if (mine === turn) hold(null);
   };
   let again: number | undefined;
+  /** Whether the app says that something about it changed, as a menu does that opens. */
+  const stateOf = (element: Element) => [location.href, ...["aria-expanded", "aria-pressed", "aria-checked", "aria-selected", "data-state", "open"].map((name) => element.getAttribute(name))].join();
   /** While a control moves, the thing stays pressed. What only shows on the way back is let go at each change, then pressed again. */
   const feel = (control: Control) => {
     turn++;
@@ -475,7 +490,8 @@ export function pageLayer() {
   const ideasPanel = (first: Extract<View, { step: "ideas" }>): Panel => {
     values = {};
     past = [];
-    shaped = false;
+    shaped = quick = false;
+    folded = "";
     const letter = (id: string) => id.toUpperCase();
     const cards = h("div", { class: "cards", role: "radiogroup", "aria-label": "Ideas" });
     const drawn = new Map<string, { node: HTMLElement; pic: HTMLElement; name: HTMLElement; picture?: string }>();
@@ -488,9 +504,17 @@ export function pageLayer() {
       if (words.value.trim()) { tell({ type: "say", words: words.value.trim() }); fill(words, ""); }
     }) }) as HTMLInputElement;
     const back = icon("Undo", BACK, undo);
+    // Only its looks are held down, so nothing in the app runs. Some things answer before a press can be told from shaping.
+    const safely = h("button", { class: "quiet", title: "Shows the press without using your app", onclick: (event: MouseEvent) => { if (!event.detail) void press(); }, onpointerdown: (event: PointerEvent) => {
+      if (event.button) return;
+      rest();
+      hold(card()?.state ?? null);
+      slide = { move: () => undefined, end: () => { slide = null; rest(); } };
+    } }, "Press it");
     const keep = h("button", { class: "ink", onclick: () => tell({ type: "keep", id: (view as { showing: string }).showing }) });
     const isReady = ({ picture, title, problem }: Card) => Boolean((picture || title) && !problem);
     const ready = () => (view as typeof first).cards.filter(isReady);
+    const fold = icon("Show less", LESS, () => { folded = strip.classList.contains("small") ? "never" : "small"; update(); });
     const go = (step: number) => {
       const list = ready();
       const next = list[(list.findIndex(({ id }) => id === (view as typeof first).showing) + step + list.length) % list.length]!;
@@ -518,7 +542,8 @@ export function pageLayer() {
         const done = Boolean(each.picture || each.title || each.problem);
         const changed = each.controls.some((control) => now(control, each.id) !== control.start);
         mine.pic.classList.toggle("wait", !done);
-        mine.name.textContent = `${each.id === "now" ? "Now" : each.title ? `${letter(each.id)} · ${each.title}` : letter(each.id)}${changed ? " · shaped" : ""}`;
+        const called = `${each.title && each.id !== "now" ? ` · ${each.title}` : ""}${changed ? " · shaped" : ""}`;
+        if (mine.name.textContent !== (each.id === "now" ? "Now" : letter(each.id)) + called) mine.name.replaceChildren(each.id === "now" ? "Now" : letter(each.id), h("span", { class: "rest" }, called));
         for (const [key, value] of [["aria-checked", each.id === showing], ["aria-disabled", !isReady(each)]] as const) mine.node.setAttribute(key, String(value));
         mine.node.tabIndex = each.id === showing ? 0 : -1;
         mine.node.title = each.summary;
@@ -546,18 +571,30 @@ export function pageLayer() {
       keep.textContent = showing === "now" ? "Keep this" : `Keep ${letter(showing)}`;
       const waiting = list.filter((each) => each.id !== "now" && !isReady(each)).length;
       const [down, side] = current.controls;
+      safely.hidden = !current.state;
       const calm = matchMedia("(prefers-reduced-motion: reduce)").matches && current.state ? " Your computer asks for less motion, so you may see less of it." : "";
       const text = (waiting || asked) && agent === "away" ? "Your agent isn’t listening. Go to it and say “keep going”."
         : asked ? `You said “${asked.length > 60 ? `${asked.slice(0, 60).trim()}…` : asked}”. ${waiting ? "Your agent gets to it after the other ideas." : "Your agent is on it."}`
           : said ?? (showing === "now" && waiting ? (waiting === 3 ? "Your agent is making three ideas. Each one shows up here." : `${3 - waiting} of 3 ready. Pick one to see it on your page.`)
             : showing === "now" && !down ? "Pick one to see it on your page. Then try it."
-              : down && !shaped && !theThing()?.matches(OWN_DRAG) ? `Hold it on your page and drag. Down is ${down.more}${side ? `, right is ${side.more}` : ""}.${calm}` : current.summary || "This is how it is today.");
+              : quick && down ? "Your app answers as soon as you press this. Use the sliders and Press it to try it safely."
+                : down && !shaped && !theThing()?.matches(OWN_DRAG) ? `Hold it on your page and drag. Down is ${down.more}${side ? `, right is ${side.more}` : ""}.${calm}` : current.summary || "This is how it is today.");
       if (say.textContent !== text) say.textContent = text;
       words.hidden = waiting === 3 && !down;
       strip.classList.toggle("away", Boolean(hand?.shown));
+      const small = folded === "small";
+      strip.classList.toggle("small", small);
+      // What the agent says or needs still shows.
+      strip.classList.toggle("news", Boolean((waiting && agent === "away") || asked || said));
+      const label = small ? "Show the pictures" : "Show less";
+      if (fold.title !== label) {
+        fold.title = label;
+        fold.setAttribute("aria-label", label);
+        fold.querySelector("path")!.setAttribute("d", small ? MORE : LESS);
+      }
     };
     const strip = h("div", { class: "panel dock strip", role: "region", "aria-label": "Ideas" }, cards, slides,
-      h("div", { class: "row foot" }, say, back, words, keep, icon("Put everything back", CROSS, () => tell({ type: "cancel" }))));
+      h("div", { class: "row foot" }, say, safely, back, words, keep, fold, icon("Put everything back", CROSS, () => tell({ type: "cancel" }))));
     return { key: `ideas ${first.id}`, node: strip, update, focus: () => drawn.get((view as typeof first).showing)?.node.focus({ preventScroll: true }) };
   };
 
@@ -625,6 +662,8 @@ export function pageLayer() {
         const { left, right } = panel.node.getBoundingClientRect();
         const beside = box.right < left - 12 || box.left > right + 12;
         const [below, above] = beside ? [0, 0] : [box.bottom - (innerHeight - height - 32), height + 32 - box.top];
+        // Up there it lies over the rest of the page. Before that, it takes less room.
+        if (below > 0 && view.step === "ideas" && view.showing !== "now" && !folded) { folded = "small"; sync(); }
         if (below > 0 && above < below) panel.node.classList.add("up");
         else if (below <= 0) panel.node.classList.remove("up");
       }
@@ -690,7 +729,8 @@ export function pageLayer() {
   // Counted from when the page opened. An endless wait would not survive the way to the helper.
   let [touched, changed] = [0, performance.now()];
   setInterval(dodge, 1000);
-  let skipClick = -Infinity;
+  /** The press that just ended was for shaping. True until the next one starts. */
+  let ours = false;
   const inPanel = (event: Event) => event.composedPath().includes(host);
   // The page can still draw over Studio. A click on something the person can't see is not theirs.
   let [seen, lost, hidden] = [true, -Infinity, -Infinity];
@@ -736,10 +776,16 @@ export function pageLayer() {
       if (element) pick(element);
       return;
     }
-    if (event.type === "click" && performance.now() < skipClick) return stop(event);
+    if (event.type === "pointerdown") {
+      // The last release can get lost, such as outside the window.
+      if (hand) letGo(hand.pointer);
+      ours = false;
+      grab(event as PointerEvent);
+    }
     if (event.type === "contextmenu" && hand) return event.preventDefault();
-    if (event.type === "pointerdown") { skipClick = -Infinity; grab(event as PointerEvent); }
-    if (event.type === "pointerup") letGo(event as PointerEvent);
+    if (event.type === "pointerup") letGo((event as PointerEvent).pointerId);
+    // Everything that comes with this release. A click from the keyboard has no count and is always the app's.
+    if (ours && (event.type === "pointerup" || event.detail)) stop(event);
   });
   // Typing is announced before it lands. A page's script that writes into the box in use is not, so that goes out again.
   let announced = false;
@@ -754,17 +800,21 @@ export function pageLayer() {
     announced = false;
     field.dispatchEvent(new Event("input"));
   });
-  on(["pointercancel"], (event) => { slide?.end(); letGo(event); });
+  on(["pointercancel"], (event) => { slide?.end(); letGo(event.pointerId, true); });
   on(["touchstart", "touchend", "focusin", "focusout", "keyup", "keypress", "wheel"], (event) => {
     if (event.type === "wheel") touched = performance.now();
     // A dialog on the page may hold on to the focus. It is Studio's while the person types here.
-    if (inPanel(event) || (event as FocusEvent).relatedTarget === host) event.stopImmediatePropagation();
+    if (inPanel(event) || (event as FocusEvent).relatedTarget === host || (ours && event.type === "touchend")) event.stopImmediatePropagation();
   });
   on(["pointermove", "mousemove"], (event) => {
     if (slide && event.type === "pointermove") slide.move(event as PointerEvent);
     if (slide || inPanel(event)) return event.stopImmediatePropagation();
-    if (hand && event.type === "pointermove" && (event as PointerEvent).pointerId === hand.pointer) drag(event as PointerEvent);
-    if (hand?.shown && hand.way.length) return event.stopImmediatePropagation();
+    if (hand && event.type === "pointermove" && (event as PointerEvent).pointerId === hand.pointer) {
+      if (event.buttons) drag(event as PointerEvent);
+      // It was let go of where the page couldn't see it.
+      else letGo(hand.pointer, true);
+    }
+    if (hand?.shown) return event.stopImmediatePropagation();
     if (view.step !== "point") return;
     const element = thingAt(event.clientX, event.clientY);
     if (element === hovered) return;
@@ -797,17 +847,26 @@ export function pageLayer() {
     if (!mine || pressed.closest?.(OWN_DRAG)) return;
     rest();
     const { pointerId: pointer, clientX: x, clientY: y } = event;
-    hand = { pointer, element: mine, x, y, from: { ...values[current.id] }, box: mine.getBoundingClientRect(), way: [], zero: { down: 0, side: 0 }, shown: false,
+    const state = stateOf(mine);
+    hand = { pointer, element: mine, x, y, from: { ...values[current.id] }, box: mine.getBoundingClientRect(), way: [], zero: { down: 0, side: 0 }, shown: false, state, pressed,
       timer: window.setTimeout(() => { if (hand) { hand.shown = true; sync(); } }, 140) };
   };
-  const letGo = (event: PointerEvent) => {
-    if (!hand || event.pointerId !== hand.pointer) return;
-    const { from, way, timer } = hand;
+  const letGo = (pointer: number, gone = false) => {
+    if (!hand || pointer !== hand.pointer) return;
+    const { from, timer, element, pressed, shown, state } = hand;
     hand = null;
     clearTimeout(timer);
     hidden = performance.now();
-    // A drag shaped it. It was not a click on the page.
-    if (way.length) skipClick = performance.now() + 60;
+    if (shown) {
+      quick ||= stateOf(element) !== state;
+      ours = !gone;
+      if (ours) {
+        // For the app the press just ends, as one does that was let go of somewhere else.
+        const away = { bubbles: true, clientX: -1, clientY: -1 };
+        (pressed.isConnected ? pressed : document.documentElement).dispatchEvent(new PointerEvent("pointercancel", { ...away, pointerId: pointer, isPrimary: true }));
+        document.documentElement.dispatchEvent(new MouseEvent("mouseup", away));
+      }
+    }
     commit(from);
     sync();
   };

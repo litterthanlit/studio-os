@@ -72,7 +72,3 @@ export type Bridge = {
   /** Starts with what the terminal already holds. `null` clears it. Returns how to stop. */
   output(tab: PanelTab, listener: (text: string | null) => void): () => void;
 };
-
-declare global {
-  interface Window { studio: Bridge }
-}

@@ -370,7 +370,7 @@ function buildCanvasPreviewRects(items: CanvasItem[]): PreviewCanvasRect[] {
   });
 }
 
-export function HomeClient() {
+export function HomeClient({ cloudEnabled = false }: { cloudEnabled?: boolean }) {
   const router = useRouter();
   const { openModal, setSyncError } = useNewProjectModal();
   const { projects, signedIn, loading } = useStudioProjects();
@@ -896,17 +896,29 @@ export function HomeClient() {
                     </button>
                   </div>
 
-                  <Link
-                    href={targetHref}
-                    className="mt-1 block min-w-0 rounded-panel px-2 pb-2 pt-3 focus-visible:outline-none"
-                  >
-                    <div className="truncate text-[14px] font-medium leading-tight text-shell-text">
-                      {project.name}
-                    </div>
-                    <div className="mt-1 truncate text-[13px] leading-tight text-shell-secondary">
-                      {metaParts.join(" · ")}
-                    </div>
-                  </Link>
+                  <div className="mt-1 flex items-center gap-1">
+                    <Link
+                      href={targetHref}
+                      className="block min-w-0 flex-1 rounded-panel px-2 pb-2 pt-3 focus-visible:outline-none"
+                    >
+                      <div className="truncate text-[14px] font-medium leading-tight text-shell-text">
+                        {project.name}
+                      </div>
+                      <div className="mt-1 truncate text-[13px] leading-tight text-shell-secondary">
+                        {metaParts.join(" · ")}
+                      </div>
+                    </Link>
+                    {cloudEnabled && signedIn && project.source === "convex" && project.cloudEligible && project.convexProjectId && (
+                      <Link
+                        href={`/cloud?projectId=${encodeURIComponent(project.convexProjectId)}`}
+                        prefetch={false}
+                        aria-label={`Open ${project.name} in the live editor`}
+                        className="shell-focus inline-flex h-11 shrink-0 items-center gap-1 rounded-panel bg-shell-input px-3 text-[13px] font-medium text-shell-text sm:h-8"
+                      >
+                        Live editor <ChevronRight size={14} />
+                      </Link>
+                    )}
+                  </div>
                 </li>
               );
             })}

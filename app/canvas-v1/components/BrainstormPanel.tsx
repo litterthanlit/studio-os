@@ -37,7 +37,9 @@ import {
 } from "@/lib/canvas/unified-canvas-state";
 import { useProjectDesignState } from "@/lib/canvas/use-project-design-state";
 import { measureNextRowY } from "@/lib/canvas/idea-tree";
+import { tryIdeasCommand, tryIdeasMessage } from "@/lib/verify/helper";
 import { ApprovalPanel } from "./ApprovalPanel";
+import { CopyText } from "./ApprovalWindow";
 import { IconSketchBrush } from "./EditorIcons";
 
 function uid(prefix: string): string {
@@ -688,6 +690,18 @@ export function BrainstormPanel({
                 Say it in your own words, or attach a sketch. Your agent puts two to
                 four designs side by side on the canvas.
               </p>
+              {convexProjectId && (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                  <p className="min-w-0 flex-1 basis-[200px] text-[12px] leading-relaxed text-[var(--text-secondary)]">
+                    Or try ideas in your running app.
+                  </p>
+                  <CopyText
+                    text={tryIdeasMessage(tryIdeasCommand(window.location.origin, convexProjectId))}
+                    label="Copy message for your agent"
+                    className="h-7 shrink-0 cursor-pointer rounded-[6px] px-2 text-[12px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--surface-hover)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                  />
+                </div>
+              )}
             </div>
           ) : (
             <>

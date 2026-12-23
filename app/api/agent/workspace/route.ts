@@ -33,7 +33,7 @@ import { normalizeRepoKey } from "@/lib/repo/repo-types";
 import { API_LIMITS, readGuardedJson } from "@/lib/security/api-guard";
 import { withOpenFixes } from "@/lib/verify/approval-step";
 import { pastChoices } from "@/lib/verify/choice";
-import { openAppCommand } from "@/lib/verify/helper";
+import { openAppCommand, tryIdeasCommand } from "@/lib/verify/helper";
 
 type AgentProject = Awaited<ReturnType<typeof agentListProjects>>[number];
 
@@ -250,6 +250,7 @@ export async function POST(req: NextRequest) {
       ...directionsResult,
       approvals: withOpenFixes(approvals, canvasState.agentDirections),
       ...(approvals?.some(({ current }) => current) ? { openAppCommand: openAppCommand(origin, resolvedProjectId) } : {}),
+      tryIdeasCommand: tryIdeasCommand(origin, resolvedProjectId),
       ...(approvals === null
         ? { approvalWarning: "Approval metadata unavailable. Stop before implementing a picked option." }
         : {}),

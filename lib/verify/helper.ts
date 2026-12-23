@@ -11,9 +11,18 @@ function command(origin: string, args: string) {
 // An agent can choose an idea's address. Only characters that a shell leaves alone inside double quotes may reach the command.
 export const safeAddress = (address = "") => /^https?:[\w\-.~:/?#[\]@&=+,;]+$/.test(address) ? address : undefined;
 
+const inTheApp = (what: "look" | "ideas") => (origin: string, projectId: string, address?: string) =>
+  command(origin, `${what} "${safeAddress(address) ?? "http://localhost:3000"}" --project ${projectId}${origin === DEFAULT_ORIGIN ? "" : ` --url ${origin}`}`);
+
 /** Opens the running app in a window that Studio can take pictures of. */
-export const openAppCommand = (origin: string, projectId: string, address?: string) =>
-  command(origin, `look "${safeAddress(address) ?? "http://localhost:3000"}" --project ${projectId}${origin === DEFAULT_ORIGIN ? "" : ` --url ${origin}`}`);
+export const openAppCommand = inTheApp("look");
+
+/** Opens the running app so the builder can point at a part of it and try ideas there. */
+export const tryIdeasCommand = inTheApp("ideas");
+
+export const tryIdeasMessage = (command: string) =>
+  "I want to try ideas in my running app. Start the app if it isn’t running. Then run this from the app’s repo on my computer, with the app’s address in place of http://localhost:3000. " +
+  `Do what it prints. Run it again without the address after each step, until I say I’m done.\n${command}`;
 
 /** Saves a picture as files, for a computer or browser where the window does not work. */
 export const saveFilesCommand = (origin: string, { width, height, stateKey }: Pick<CaptureMetadata, "width" | "height"> & { stateKey?: string }) =>

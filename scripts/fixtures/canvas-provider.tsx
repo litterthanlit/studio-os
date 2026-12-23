@@ -1,6 +1,9 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { useWelcomeOverlay, WelcomeOverlay } from "../../app/canvas-v1/components/WelcomeOverlay";
+import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { HomeClient } from "../../app/(dashboard)/home/home-client";
+import { UnifiedCanvasView } from "../../app/canvas-v1/components/UnifiedCanvasView";
+import { NewProjectModalProvider } from "../../components/new-project-modal";
 import { useReferenceExtractor } from "../../app/canvas-v1/hooks/useReferenceExtractor";
 import { CanvasProvider, useCanvas } from "../../lib/canvas/canvas-context";
 import { hashCanvasPersistState } from "../../lib/canvas/canvas-content-hash";
@@ -8,9 +11,11 @@ import type { RemoteCanvasDocument } from "../../lib/canvas/canvas-convex-sync";
 import { loadCanvasSyncMetadata, saveCanvasSyncMetadata } from "../../lib/canvas/canvas-persistence";
 import type { CanvasAction } from "../../lib/canvas/canvas-reducer";
 import { CONVEX_SAVE_DEBOUNCE_MS as debounce } from "../../lib/canvas/canvas-save-policy";
+import { STARTER_CANVAS_PROJECT_ID } from "../../lib/canvas/starter-canvas";
 import {
   createCodeItem, createEmptyCanvas, loadUnifiedCanvas, clearLocalCanvasCache, saveUnifiedCanvas, type ReferenceItem,
 } from "../../lib/canvas/unified-canvas-state";
+import { LOCAL_PROJECT_SAVE_ERROR } from "../../lib/project-store";
 import { server, session } from "./canvas-provider-convex";
 
 // This script runs once in a disposable browser page. React.act drains effects
@@ -156,6 +161,28 @@ async function editWithoutCloud({ signedIn = true, contentHash = hashCanvasPersi
   await act(async () => root.render(null));
   equal(loadUnifiedCanvas(slug).items[0].x, 12, "Edit stored in the browser");
   server.signedIn = true;
+}
+
+/** The whole editor, as a visit to /canvas mounts it. */
+async function openEditor(projectId: string, doc: RemoteCanvasDocument | null | undefined, direction: string | null = null) {
+  server.doc = server.published = doc;
+  await act(async () => root.render(
+    <AppRouterContext value={{} as AppRouterInstance}>
+      <CanvasProvider projectId={projectId}>
+        <UnifiedCanvasView projectId={projectId} initialFocusDirectionId={direction} />
+      </CanvasProvider>
+    </AppRouterContext>,
+  ));
+}
+
+/** What the editor says to a newcomer, or puts in the way of the canvas. */
+function covers() {
+  const text = document.body.innerText;
+  return [
+    document.querySelector("dialog, [aria-modal=true]") && "dialog",
+    /Drop references or connect a coding agent/.test(text) && "empty",
+    /shaped this example site/.test(text) && "starter",
+  ].filter(Boolean);
 }
 
 type TagCall = { image: string; signal: AbortSignal; respond: (tag: string, ok?: boolean) => void };
@@ -632,38 +659,103 @@ const cases: Record<string, () => Promise<void>> = {
       Storage.prototype.setItem = setItem;
     }
   },
-  async "the welcome dialog reports a full browser and still closes"() {
-    function Welcome() {
-      const { visible, dismiss } = useWelcomeOverlay();
-      return <WelcomeOverlay visible={visible} onDismiss={dismiss} projectId={slug} />;
+  async "a first visit shows the saved ideas with nothing on top"() {
+    for (const [ideas, link] of [[3, "dir-1"], [3, null], [0, "dir-1"]] as const) {
+      const state = canvas();
+      state.items = Array.from({ length: ideas }, (_, i) => createCodeItem({ id: `idea-${i}`, x: i * 400, y: 0 }));
+      state.agentDirections = [{
+        id: "dir-1", prompt: "Three takes", status: "options_ready", createdAt: state.updatedAt, updatedAt: state.updatedAt,
+        messages: [{
+          id: "msg-1", role: "agent", text: "Three ideas", createdAt: state.updatedAt,
+          options: ["A", "B", "C"].map((label, i) => ({
+            id: `opt-${label}`, label, title: `Idea ${label}`, summary: "One take", artifactItemId: ideas ? `idea-${i}` : null,
+          })),
+        }],
+      }];
+      localStorage.clear();
+      await openEditor(slug, undefined, link);
+      equal(covers(), [], "Nothing while the saved canvas loads");
+      await openEditor(slug, { ...remote(), state }, link);
+      equal(covers(), [], `Nothing over ${ideas} ideas opened with ${link ?? "no link"}`);
+      equal(document.querySelectorAll("[data-canvas-item-id]").length, ideas, "Ideas on the canvas");
+      await act(async () => root.render(null));
     }
-    const setItem = Storage.prototype.setItem;
+  },
+  async "an empty canvas says so once the saved one has loaded"() {
+    localStorage.clear();
+    await openEditor(slug, undefined);
+    equal(covers(), [], "Not while it could still have screens");
+    await openEditor(slug, null);
+    equal(covers(), ["empty"], "Nothing was ever saved to the cloud");
+    await act(async () => root.render(null));
+    server.projectId = "";
+    await openEditor(slug, undefined);
+    equal(covers(), ["empty"], "A project that is only in this browser");
+    await act(async () => root.render(null));
+    server.signedIn = false;
+    await openEditor(slug, undefined);
+    equal(covers(), [], "Not while an expired sign-in refreshes and the server knows nobody");
+    session.token = null;
+    await openEditor(slug, undefined);
+    equal(covers(), ["empty"], "Signed out");
+  },
+  async "the starter canvas explains itself until dismissed, even in a full or blocked browser"() {
+    server.signedIn = false;
+    const { setItem } = Storage.prototype;
+    const storage = Object.getOwnPropertyDescriptor(window, "localStorage")!;
+    const breakages = {
+      none() {},
+      full() { Storage.prototype.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); }; },
+      // With site data turned off, even reading `window.localStorage` throws.
+      blocked() {
+        Object.defineProperty(window, "localStorage", {
+          configurable: true, get() { throw new DOMException("Blocked", "SecurityError"); },
+        });
+      },
+    };
+    for (const [name, breakStorage] of Object.entries(breakages)) {
+      localStorage.clear();
+      breakStorage();
+      try {
+        await openEditor(STARTER_CANVAS_PROJECT_ID, undefined);
+        equal(covers(), ["starter"], `One line and no dialog, storage problem: ${name}`);
+        equal(!!document.querySelector("[data-canvas-item-id=starter-desktop-proof]"), true, "The example is there");
+        await click("Dismiss");
+        equal(covers(), [], `Dismissed, storage problem: ${name}`);
+        await act(async () => root.render(null));
+        if (name !== "none") continue;
+        await openEditor(STARTER_CANVAS_PROJECT_ID, undefined);
+        equal(covers(), [], "The next visit remembers");
+        await act(async () => root.render(null));
+      } finally {
+        Storage.prototype.setItem = setItem;
+        Object.defineProperty(window, "localStorage", storage);
+      }
+    }
+    localStorage.clear();
+    saveUnifiedCanvas(slug, canvas(), { touchSyncMeta: false });
+    await openEditor(slug, undefined);
+    equal(covers(), [], "Another canvas with something on it does not show the line");
+  },
+  async "Home says when a full browser could not save the starter canvas"() {
+    server.signedIn = false;
+    localStorage.clear();
+    const { setItem } = Storage.prototype;
     Storage.prototype.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+    const visited: string[] = [];
+    const router = { push: (url: string) => { visited.push(url); } } as AppRouterInstance;
     try {
-      await act(async () => root.render(<Welcome />));
+      await act(async () => root.render(
+        <AppRouterContext value={router}><NewProjectModalProvider><HomeClient /></NewProjectModalProvider></AppRouterContext>,
+      ));
       await click("Open starter canvas");
-      equal(!!document.querySelector("[role=alert]"), true, "Says the starter canvas was not saved");
-      await click("Start from scratch");
-      equal(!!document.querySelector("dialog"), false, "Dialog closes");
+      equal(document.body.innerText.includes(LOCAL_PROJECT_SAVE_ERROR), true, "Says it was not saved");
+      equal(visited, [], "Stays on Home");
     } finally {
       Storage.prototype.setItem = setItem;
     }
-  },
-  async "the welcome dialog stays out of the way when storage is blocked"() {
-    function Welcome() {
-      const { visible, show } = useWelcomeOverlay();
-      return <button onClick={show}>{visible ? "Shown" : "Hidden"}</button>;
-    }
-    const { getItem, removeItem } = Storage.prototype;
-    const blocked = () => { throw new DOMException("Blocked", "SecurityError"); };
-    Object.assign(Storage.prototype, { getItem: blocked, removeItem: blocked });
-    try {
-      await act(async () => root.render(<Welcome />));
-      await click("Hidden");
-      equal(!!findButton("Shown"), true, "It can still be opened by hand");
-    } finally {
-      Object.assign(Storage.prototype, { getItem, removeItem });
-    }
+    await click("Open starter canvas");
+    equal(visited, [`/canvas?project=${STARTER_CANVAS_PROJECT_ID}`], "Opens once there is room");
   },
   async "failed cache writes never mark stale content as synced"() {
     await publish(remote());
@@ -790,6 +882,7 @@ export async function run() {
     server.writes = [];
     server.failure = "";
     server.signedIn = true;
+    session.token = "first";
     server.projectId = "project";
     server.hold = null;
     saveUnifiedCanvas(slug, canvas(), { touchSyncMeta: false });

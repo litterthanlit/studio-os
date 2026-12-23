@@ -50,6 +50,17 @@ function Hint({
   );
 }
 
+/** Says what the starter canvas is. */
+export function StarterHint({ raised, onDismiss }: { raised: boolean; onDismiss: () => void }) {
+  return (
+    <Hint raised={raised} onDismiss={onDismiss}>
+      <span className="min-w-0">
+        The references on the left shaped this example site. Click anything to change it.
+      </span>
+    </Hint>
+  );
+}
+
 export type IdeaArrival = {
   directionId: string;
   optionCount: number;

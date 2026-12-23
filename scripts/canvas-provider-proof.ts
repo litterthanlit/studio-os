@@ -20,7 +20,16 @@ async function main() {
     define: {
       "process.env.NODE_ENV": '"development"', // React.act
       "process.env.NEXT_PUBLIC_CONVEX_URL": '"https://convex.invalid"',
+      "process.env": "{}",
     },
+    // The editor imports a module that also holds server code. Nothing here runs that part.
+    plugins: [{
+      name: "no-node-modules",
+      setup({ onResolve, onLoad }) {
+        onResolve({ filter: /^node:/ }, ({ path }) => ({ path, namespace: "node" }));
+        onLoad({ filter: /.*/, namespace: "node" }, () => ({ contents: "module.exports = {}" }));
+      },
+    }],
     bundle: true,
     write: false,
     globalName: "canvasProof",

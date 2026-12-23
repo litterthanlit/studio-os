@@ -115,8 +115,7 @@ async function walkThrough(page: Page, base: string, convexUrl: string): Promise
   const editor = page.locator(".editor-shell");
   const slug = new URL(page.url()).searchParams.get("project")!;
   await step("write a note and save it", async () => {
-    await editor.waitFor();
-    await page.keyboard.press("Escape");
+    await editor.getByText("Drop references or connect a coding agent").waitFor();
     await page.keyboard.press("t");
     await page.mouse.click(700, 420);
     await editor.locator("[contenteditable]:focus").waitFor();
@@ -146,7 +145,8 @@ async function walkThrough(page: Page, base: string, convexUrl: string): Promise
     const second = await page.context().browser()!.newContext({ storageState: { cookies, origins: signInOnly } });
     const secondPage = await second.newPage();
     await secondPage.goto(page.url());
-    await secondPage.locator(".editor-shell").getByText(NOTE).first().waitFor({ timeout: 20_000 });
+    // A trial click fails while anything, such as a dialog, covers the note.
+    await secondPage.locator(".editor-shell").getByText(NOTE).last().click({ trial: true });
     await second.close();
   });
 

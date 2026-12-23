@@ -1,7 +1,8 @@
 /** The Mac app's processes: real folders, real shells and real programs, in a home made for the test. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { createServer as createHttp } from "node:http";
 import { createServer as createHttps } from "node:https";
 import { createRequire } from "node:module";
@@ -9,6 +10,7 @@ import { createServer, type AddressInfo, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { AGENTS, agentCommand, agentStep, findAgents } from "../packages/mac/src/agents";
+import { findApps } from "../packages/mac/src/apps";
 import { installCommand } from "../packages/mac/src/command";
 import { answers, findAddress, localAddresses, startApp } from "../packages/mac/src/dev-server";
 import { readFolder } from "../packages/mac/src/folder";
@@ -155,6 +157,133 @@ async function folders(base: string, home: string) {
   ] as const) assert.throws(() => readFolder(folder), { message }, folder);
 }
 
+const manifest = (more: object = {}, uses = "vite") => JSON.stringify({ scripts: { dev: "x" }, dependencies: { [uses]: "1" }, ...more });
+
+/** Records every path that is read while `work` runs, and can stand in the way of some of them. */
+async function watching<T>(work: () => Promise<T>, instead: (file: string) => Promise<never> | undefined = () => undefined) {
+  const promises = createRequire(__filename)("node:fs/promises") as Record<string, (file: string, ...rest: unknown[]) => Promise<unknown>>;
+  const usual = ["readdir", "lstat", "stat", "readFile"].map((name) => [name, promises[name]!] as const);
+  const read: Array<[string, string]> = [];
+  for (const [name, real] of usual) promises[name] = (file, ...rest) => { read.push([name, file]); return instead(file) ?? real(file, ...rest); };
+  try {
+    return { result: await work(), read };
+  } finally {
+    for (const [name, real] of usual) promises[name] = real;
+  }
+}
+
+async function finding(base: string) {
+  const home = path.join(base, "finder");
+  const outside = await files(path.join(base, "not-home"), { "linked/package.json": manifest(), "package.json": manifest() });
+  const apps: Record<string, string> = {
+    "code/shop": manifest(), "code/next": manifest({}, "next"), "a/b/c": manifest(), "kit": manifest({ scripts: { start: "x" }, devDependencies: { "@sveltejs/kit": "1" }, dependencies: {} }),
+    "remix": manifest({}, "@remix-run/react"), "site": manifest({ dependencies: { react: "1", "react-scripts": "1" } }),
+    "mono": manifest({ workspaces: ["apps/*"], packageManager: "yarn@4.0.0" }), "mono/apps/web": manifest(), "mono/packages/ui": manifest(),
+    "deep/er/space/apps/web": manifest(), "deep/er/space/packages/docs": manifest(),
+    "work/public": manifest(),
+  };
+  const others: Record<string, string> = {
+    "a/b/d/e": manifest(), "code/shop/one": manifest(), "code/node_modules/dep": manifest(), ".hidden/app": manifest(), "code/.cache": manifest(),
+    "phone": manifest({ dependencies: { expo: "1", react: "1", "react-native": "1" } }), "native": manifest({ dependencies: { react: "1", "react-native": "1" } }),
+    "idle": manifest({ scripts: { build: "x" } }), "server": manifest({}, "express"), "broken": "{ nope", "list": "[]",
+    "deep/er/space": JSON.stringify({ private: true }),
+    // Not a workspace, so what is this deep stays unseen.
+    "plain/er/still": "{}", "plain/er/still/apps/web": manifest(),
+  };
+  const protectedOnes = ["Desktop", "documents", "DOWNLOADS", "Library", "Pictures", "Movies", "Music", "Public", "Applications"];
+  for (const name of protectedOnes) others[`${name}/app`] = manifest();
+  await files(home, Object.fromEntries(Object.entries({ ...apps, ...others }).map(([folder, text]) => [`${folder}/package.json`, text])));
+  await files(home, { "deep/er/space/pnpm-workspace.yaml": "", "deep/er/space/pnpm-lock.yaml": "", "huge/package.json": manifest(), "code/next/yarn.lock": "", "code/next/node_modules/.keep": "" });
+  await truncate(path.join(home, "huge", "package.json"), 3 * 1024 * 1024);
+  await symlink(path.join(outside, "linked"), path.join(home, "shortcut"));
+  await mkdir(path.join(home, "borrowed"));
+  await symlink(path.join(outside, "package.json"), path.join(home, "borrowed", "package.json"));
+  for (const repo of ["code/shop", "mono", "deep/er/space"]) git(path.join(home, repo));
+  // An empty .git folder is not a repo.
+  await mkdir(path.join(home, "kit", ".git"));
+  await files(home, { "remix/.git": "gitdir: ../code/shop/.git\n" });
+
+  const before = { HOME: process.env.HOME, PATH: process.env.PATH };
+  const bin = await files(path.join(base, "spy"), { git: `#!/bin/sh\necho ran >> "${base}/git-ran"\nexit 1\n` });
+  await chmod(path.join(bin, "git"), 0o755);
+  try {
+    Object.assign(process.env, { HOME: home, PATH: `${bin}:${before.PATH}` });
+    const unbounded = { folders: 4000, ms: 20_000 };
+    // Only eight are returned, so the fixtures are looked at in two halves to see each of them.
+    const names = Object.keys(apps);
+    const seen = new Map<string, string | null>();
+    let clock = Date.now() / 1000;
+    const touch = async (folder: string) => {
+      clock += 10;
+      await utimes(path.join(home, folder, "package.json"), clock, clock);
+    };
+    let read: Array<[string, string]> = [];
+    for (const half of [names.slice(0, 7), names.slice(7)]) {
+      for (const folder of half) await touch(folder);
+      const looked = await watching(() => findApps(home, unbounded));
+      read = looked.read;
+      assert.equal(looked.result.length, 8, "No more than eight.");
+      const newest = looked.result.slice(0, half.length).map((each) => path.relative(home, each.folder));
+      assert.deepEqual(newest, [...half].reverse(), "The most recently worked on comes first.");
+      for (const each of looked.result) seen.set(path.relative(home, each.folder), each.command);
+    }
+    assert.deepEqual([...seen.keys()].sort(), [...names].sort(), "These are the apps, and nothing else is.");
+    assert.ok(!existsSync(path.join(base, "git-ran")), "Git is not run while looking.");
+    // Made the newest of all, so any that counted would be among the eight.
+    for (const folder of Object.keys(others)) await touch(folder);
+    for (const each of await findApps(home, unbounded)) assert.ok(names.includes(path.relative(home, each.folder)), `${each.folder} is not to be offered`);
+
+    assert.ok(read.some(([name, file]) => name === "readdir" && file === path.join(home, "code")), "What is read is being watched.");
+    for (const name of [...protectedOnes, "shortcut", ".hidden", "code/node_modules", "a/b/d/e", "plain/er/still/apps"]) {
+      const at = path.join(home, name);
+      assert.deepEqual(read.filter(([, file]) => file === at || file.startsWith(at + path.sep)), [], `${name} is never opened`);
+    }
+    assert.deepEqual(read.filter(([name, file]) => name === "readFile" && file.includes("borrowed")), [], "No link is followed.");
+
+    // From here Git is the real one, which readFolder asks.
+    process.env.PATH = before.PATH;
+    for (const [folder, command] of seen) assert.equal(command, readFolder(path.join(home, folder)).run?.command, `${folder}: what is shown is what runs`);
+    assert.equal(seen.get("mono/apps/web"), "yarn install, then yarn run dev");
+    assert.equal(seen.get("deep/er/space/apps/web"), "pnpm install, then pnpm run dev");
+    assert.equal(seen.get("code/next"), "yarn run dev");
+
+    // What Git writes in the repo counts as work on the app.
+    for (const [file, app] of [[".git/index", "code/shop"], [".git/logs/HEAD", "deep/er/space/apps/web"]] as const) {
+      const repo = app === "code/shop" ? app : "deep/er/space";
+      await files(path.join(home, repo), { [file]: "" });
+      clock += 10;
+      await utimes(path.join(home, repo, file), clock, clock);
+      const [first] = await findApps(home, unbounded);
+      assert.ok(first!.folder.startsWith(path.join(home, repo)), file);
+    }
+
+    const counted = await watching(() => findApps(home, { folders: 5, ms: 20_000 }));
+    assert.equal(counted.read.filter(([name]) => name === "readdir").length, 5);
+    assert.deepEqual((await findApps(home, { folders: 0, ms: 20_000 })), []);
+
+    // A disk that stops answering: what was found by then is what there is.
+    const stuck = path.join(home, "work");
+    const at = Date.now();
+    let patience: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<never>((_, reject) => { patience = setTimeout(() => reject(new Error("The looking never ended.")), 5000); });
+    const partial = await watching(() => Promise.race([findApps(home, { folders: 4000, ms: 300 }), gaveUp]), (file) => (file === stuck ? new Promise<never>(() => {}) : undefined));
+    clearTimeout(patience);
+    assert.ok(Date.now() - at < 3000);
+    assert.ok(partial.result.length > 0 && partial.result.every((each) => !each.folder.startsWith(stuck)));
+    const refused = await watching(() => findApps(home, unbounded), (file) => (file === path.join(home, "code") ? Promise.reject(Object.assign(new Error("no"), { code: "EACCES" })) : undefined));
+    assert.ok(refused.result.length > 0 && refused.result.every((each) => !each.folder.includes(`${path.sep}code${path.sep}`)));
+    assert.deepEqual(await findApps(path.join(base, "no such home")), []);
+
+    // With no limits given, the usual ones still find what is near.
+    assert.equal((await findApps(home)).length, 8);
+    git(home);
+    await files(home, { "yarn.lock": "" });
+    for (const { folder, command } of await findApps(home, unbounded)) assert.equal(command, readFolder(folder).run?.command, "the home folder is never the repo");
+  } finally {
+    Object.assign(process.env, before);
+  }
+}
+
 function commands() {
   const command = "/Users/sam/.studio-os/bin/studio-os";
   const ideas = `${command} ideas --project mac0123456789ab`;
@@ -195,6 +324,14 @@ async function stores(base: string) {
     await writeFile(file, text);
     assert.deepEqual(new Store(file).kept, empty, text);
   }
+  await rm(file);
+  const lid = new Store(file);
+  lid.change({ welcomed: true, last: "/a" });
+  assert.deepEqual(new Store(file).kept, { ...empty, welcomed: true, last: "/a" });
+  lid.change({ last: undefined });
+  assert.deepEqual(new Store(file).kept, { ...empty, welcomed: true });
+  await writeFile(file, '{"welcomed":"yes","last":7}');
+  assert.deepEqual(new Store(file).kept, empty);
   await rm(file);
   await mkdir(file);
   const blocked = new Store(file);
@@ -453,6 +590,7 @@ async function main() {
     addresses();
     commands();
     await folders(base, home);
+    await finding(base);
     await stores(base);
     await install(base);
     await secure(base);

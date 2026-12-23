@@ -3,7 +3,19 @@ import path from "node:path";
 import { PANEL, ZOOMS, type AgentId, type Recent } from "./shared";
 
 export type Rectangle = { x: number; y: number; width: number; height: number };
-export type Kept = { recent: Recent[]; agent: AgentId | null; trusted: string[]; panel: number; zoom?: number; bounds?: Rectangle; addresses: Record<string, string> };
+export type Kept = {
+  recent: Recent[];
+  agent: AgentId | null;
+  trusted: string[];
+  panel: number;
+  zoom?: number;
+  bounds?: Rectangle;
+  addresses: Record<string, string>;
+  /** The first run has been seen through. */
+  welcomed?: true;
+  /** The app that was open, which opens again when Studio starts. */
+  last?: string;
+};
 
 const RECENT = 8;
 
@@ -26,7 +38,7 @@ function rectangle(value: unknown): Rectangle | undefined {
 }
 
 function checked(value: unknown): Kept {
-  const { recent, agent, trusted, panel, zoom, bounds, addresses } = object(value);
+  const { recent, agent, trusted, panel, zoom, bounds, addresses, welcomed, last } = object(value);
   const window = rectangle(bounds);
   return {
     recent: recents(recent),
@@ -36,6 +48,8 @@ function checked(value: unknown): Kept {
     // Left out at 100%.
     ...(number(zoom) && zoom > 1 && ZOOMS.includes(zoom) && { zoom }),
     ...(window && { bounds: window }),
+    ...(welcomed === true && { welcomed }),
+    ...(typeof last === "string" && last && { last }),
     addresses: Object.fromEntries(Object.entries(object(addresses)).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
   };
 }

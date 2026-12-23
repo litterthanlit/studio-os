@@ -10,7 +10,7 @@ export type Folder = { path: string; name: string; root: string | null; project:
 type Manifest = { scripts?: unknown; packageManager?: unknown; dependencies?: unknown; devDependencies?: unknown; workspaces?: unknown };
 
 const BROKEN = "Studio can’t read package.json in this folder. Fix it, then try again.";
-const LARGEST = 2 * 1024 * 1024;
+export const LARGEST = 2 * 1024 * 1024;
 const LOCKS = [
   ["pnpm-lock.yaml", "pnpm"], ["bun.lock", "bun"], ["bun.lockb", "bun"], ["yarn.lock", "yarn"],
   ["package-lock.json", "npm"], ["npm-shrinkwrap.json", "npm"],
@@ -29,6 +29,9 @@ const realFolder = (chosen: string): string => {
       : "That folder isn’t there anymore.");
   }
 };
+
+/** What to tell the person about a folder that can't be used. */
+export const whyNot = (error: unknown) => (error instanceof Problem ? error.message : "Check that the folder is still there, then try again.");
 
 /** The home folder never counts, the same as for the command the agent runs. */
 function repoRoot(folder: string): string | null {
@@ -68,7 +71,7 @@ const managerNamed = (folder: string): string | undefined => {
   }
 };
 
-function howToRun(folder: string, root: string | null): Folder["run"] {
+export function howToRun(folder: string, root: string | null): Folder["run"] {
   const app = manifest(folder);
   if (!app) return null;
   const scripts = (app.scripts ?? {}) as Record<string, unknown>;

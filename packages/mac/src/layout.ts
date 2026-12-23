@@ -13,8 +13,8 @@ export function panelHeight(windowHeight: number, notice: string | null, wanted:
   return Math.round(Math.max(PANEL.min, Math.min(wanted, (windowHeight - PANEL.rest) / zoom - under(notice))));
 }
 
-/** The interface fills the window. The person's app or the canvas lies over the middle of it. */
-export function layout(size: { width: number; height: number }, shown: Pick<Shown, "place" | "notice" | "panel"> & { zoom?: number; app: { step: Shown["app"]["step"] } }) {
+/** The interface fills the window. The person's app or the canvas lies over the middle of it, except during setup. */
+export function layout(size: { width: number; height: number }, shown: Pick<Shown, "place" | "notice" | "panel"> & { setup?: Shown["setup"]; zoom?: number; app: { step: Shown["app"]["step"] } }) {
   const zoom = shown.zoom ?? 1;
   const top = Math.round(under(shown.notice) * zoom);
   const bottom = shown.panel.open ? Math.round(panelHeight(size.height, shown.notice, shown.panel.height, zoom) * zoom) : 0;
@@ -22,8 +22,8 @@ export function layout(size: { width: number; height: number }, shown: Pick<Show
   return {
     ui: { x: 0, y: 0, width: size.width, height: size.height } satisfies Box,
     middle,
-    app: shown.place === "app" && shown.app.step === "open",
-    canvas: shown.place === "canvas",
+    app: !shown.setup && shown.place === "app" && shown.app.step === "open",
+    canvas: !shown.setup && shown.place === "canvas",
   };
 }
 

@@ -1,8 +1,10 @@
 /** The Mac app: one window, the person's app in it, and the wiring between the parts. */
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { app, dialog, ipcMain, powerMonitor, shell, type BaseWindow, type IpcMainEvent, type WebContentsView } from "electron";
 import { agentFiles, recoverFolder, serveWindow } from "../../connect/src/look";
 import { agentCommand, AGENTS, agentStep, findAgents } from "./agents";
+import { findApps } from "./apps";
 import { installCommand } from "./command";
 import { answers, localAddresses, startApp } from "./dev-server";
 import { readFolder } from "./folder";
@@ -125,6 +127,8 @@ function start() {
     store,
     agents: AGENTS,
     readFolder,
+    findApps,
+    exists: existsSync,
     startApp,
     answers,
     createTerminal: (options) => new Terminal(options),
@@ -143,7 +147,7 @@ function start() {
 
   async function chooseFolder() {
     const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: "Open your app", buttonLabel: "Open", properties: ["openDirectory"] });
-    if (!canceled && filePaths[0]) await session.openFolder(filePaths[0]);
+    if (!canceled && filePaths[0]) session.choose(filePaths[0]);
   }
 
   const asks: Asks = {
@@ -164,11 +168,18 @@ function start() {
     closeNotice: () => session.closeNotice(),
     type: (tab, text) => session.type(tab, text),
     size: (tab, columns, rows) => session.size(tab, columns, rows),
+    begin: () => session.begin(),
+    chooseApp: (folder) => session.chooseApp(folder),
+    startApp: () => session.startApp(),
+    skipAgent: () => session.skipAgent(),
+    back: () => session.back(),
+    enter: () => session.enter(),
     toPage: () => { if (ui.webContents.isFocused()) visible()?.focus(); },
   };
 
   const visible = () => {
     const now = session.shown();
+    if (now.setup) return undefined;
     if (now.place === "canvas") return canvas?.webContents;
     return now.app.step === "open" ? person?.contents : undefined;
   };
@@ -229,7 +240,7 @@ function start() {
   function quit() {
     ending ??= (async () => {
       let timer: NodeJS.Timeout | undefined;
-      await Promise.race([session.closeApp(), new Promise((resolve) => { timer = setTimeout(resolve, QUIT_WITHIN); })]).catch(() => undefined);
+      await Promise.race([session.quit(), new Promise((resolve) => { timer = setTimeout(resolve, QUIT_WITHIN); })]).catch(() => undefined);
       clearTimeout(timer);
       ended = true;
       app.quit();
@@ -260,5 +271,6 @@ function start() {
   });
   app.on("window-all-closed", () => app.quit());
 
+  session.wake();
   update();
 }

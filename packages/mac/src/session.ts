@@ -1,4 +1,4 @@
-/** One open folder: starts the app, serves the engine, starts the agent, and ends all three. */
+/** One open folder: starts the app, serves the engine, starts the agent, and ends all three. Also opens the lid. */
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { appAddress } from "../../connect/src/args";
@@ -8,7 +8,9 @@ import { Problem } from "../../connect/src/problem";
 import type { agentCommand, AGENTS, agentStep, findAgents } from "./agents";
 import type { installCommand } from "./command";
 import type { answers, localAddresses, startApp } from "./dev-server";
-import type { Folder, readFolder } from "./folder";
+import type { findApps } from "./apps";
+import { FirstRun } from "./first-run";
+import { whyNot, type Folder, type readFolder } from "./folder";
 import type { AgentId, AgentStep, AppStep, Asks, PanelTab, Shown } from "./shared";
 import type { Store } from "./store";
 import type { Terminal } from "./terminal";
@@ -35,6 +37,8 @@ export type Ports = {
   store: Pick<Store, "kept" | "change">;
   agents: typeof AGENTS;
   readFolder: typeof readFolder;
+  findApps: typeof findApps;
+  exists(folder: string): boolean;
   startApp(folder: Folder): { terminal: Running; address: ReturnType<typeof startApp>["address"] };
   answers: typeof answers;
   createTerminal(options: ConstructorParameters<typeof Terminal>[0]): Running;
@@ -126,13 +130,36 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
   private found?: AgentId[];
   private finding?: Promise<AgentId[]>;
   private sizes: Partial<Record<PanelTab, [number, number]>> = {};
+  private readonly first: FirstRun;
 
-  constructor(private readonly ports: Ports) {}
+  constructor(private readonly ports: Ports) {
+    this.first = new FirstRun(ports, {
+      agents: () => this.found,
+      findAgents: () => this.find(),
+      open: (folder) => void this.openFolder(folder.path, folder),
+      close: () => this.drop(),
+      meet: (agent) => this.meet(agent),
+      goWithout: () => this.goWithout(),
+      appOpen: () => this.app.step === "open",
+      // Without Git there are no ideas, so no agent to wait for.
+      arrived: () => this.app.step === "open" && (!this.first.meeting || !this.current?.folder.root),
+    });
+  }
+
+  /** What Studio does when it starts: the first run, or back to where the person was. */
+  wake() {
+    const { store } = this.ports;
+    const { welcomed, last, trusted } = store.kept;
+    if (!welcomed) return this.first.show();
+    if (!last) return;
+    if (!this.ports.exists(last)) return store.change({ last: undefined });
+    if (trusted.includes(last)) void this.openFolder(last);
+  }
 
   shown(): Omit<Shown, "inset" | "zoom"> {
     const app: AppStep = this.app.step === "none" ? { step: "none", recent: this.ports.store.kept.recent } : this.app;
     const panel = { open: this.open, tab: this.tab, height: this.ports.store.kept.panel };
-    return { place: this.place, app, agent: this.agent, panel, notice: this.notice };
+    return { setup: this.first.shown(), place: this.place, app, agent: this.agent, panel, notice: this.notice };
   }
 
   /** What the terminals hold, for an interface that has just loaded. */
@@ -146,7 +173,10 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
 
   private step(app: Session["app"]) {
     this.app = app;
+    const { store } = this.ports;
+    if (app.step === "open" && store.kept.last !== app.folder) store.change({ last: app.folder });
     this.ports.changed();
+    this.first.advance();
   }
 
   private say(notice: string) {
@@ -164,19 +194,28 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
 
   // ---- The folder -----------------------------------------------------------------------------------------------------------
 
-  async openFolder(folderPath: string) {
+  /** A folder from the dialog or the menu. */
+  choose(folderPath: string) {
+    if (this.first.active) return this.first.choose(folderPath);
+    this.first.meeting = false;
+    void this.openFolder(folderPath);
+  }
+
+  async openFolder(folderPath: string, read?: Folder) {
     const turn = ++this.turn;
     this.place = "app";
     await this.end();
     if (turn !== this.turn) return;
     let folder: Folder;
     try {
-      folder = this.ports.readFolder(folderPath);
+      folder = read ?? this.ports.readFolder(folderPath);
     } catch (error) {
-      const detail = error instanceof Problem ? error.message : "Check that the folder is still there, then try again.";
-      return this.problem({ name: path.basename(folderPath), folder: folderPath }, "Studio couldn’t open this folder", detail);
+      if (!this.ports.exists(folderPath) && this.ports.store.kept.last === folderPath) this.ports.store.change({ last: undefined });
+      return this.problem({ name: path.basename(folderPath), folder: folderPath }, "Studio couldn’t open this folder", whyNot(error));
     }
     const { store } = this.ports;
+    // Opening another app closes the one that was open.
+    if (store.kept.last !== folder.path) store.change({ last: undefined });
     const others = store.kept.recent.filter((each) => each.folder !== folder.path);
     store.change({ recent: [{ folder: folder.path, name: folder.name }, ...others].slice(0, 10) });
     const back = await this.recover(folder);
@@ -293,6 +332,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
       }
       files.save();
       opened.helper = helper;
+      if (this.first.meeting && folder.root) void this.engage(opened);
       // Without a repo there is nothing to try ideas in safely.
       void helper.ideas.then((why) => {
         const said = folder.root ? why : NEEDS_GIT;
@@ -371,16 +411,30 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
     if (this.app.step === "open") this.current?.screen?.reload();
   }
 
-  async closeApp() {
+  /** Ends what is open, and whatever is still on its way to opening. */
+  private drop(): Promise<unknown> {
     this.turn++;
     this.place = "app";
     this.app = { step: "none" };
-    await this.end();
+    return this.end();
+  }
+
+  async closeApp() {
+    if (this.first.active) return this.first.close();
+    this.first.meeting = false;
+    this.ports.store.change({ last: undefined });
+    await this.drop();
     this.ports.changed();
   }
 
+  /** For quitting. Unlike closing, the app opens again next time. */
+  async quit() {
+    this.first.stop();
+    await this.drop();
+  }
+
   openRecent(folder: string) {
-    if (this.ports.store.kept.recent.some((each) => each.folder === folder)) void this.openFolder(folder);
+    if (this.ports.store.kept.recent.some((each) => each.folder === folder)) this.choose(folder);
   }
 
   forgetRecent(folder: string) {
@@ -413,11 +467,14 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
   // ---- The window -----------------------------------------------------------------------------------------------------------
 
   goTo(place: Shown["place"]) {
+    if (this.first.active) return;
     this.place = place;
     this.ports.changed();
   }
 
   panel(change: Partial<Shown["panel"]>) {
+    // Of the setup, only its last step has the drawer.
+    if (this.first.active && this.first.at !== "ready") return;
     if (change.height !== undefined) this.ports.store.change({ panel: change.height });
     this.open = change.open ?? this.open;
     this.tab = change.tab ?? this.tab;
@@ -468,7 +525,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
     const before = opened.owed;
     opened.owed = owed;
     if (owed === "nothing" && before !== "nothing") opened.choosing = false;
-    if (owed === "asked" && before !== "asked" && !opened.terminals.agent?.running) void this.begin(opened);
+    if (owed === "asked" && before !== "asked" && !opened.terminals.agent?.running) void this.engage(opened);
     this.tell(opened);
   }
 
@@ -476,18 +533,24 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
     if (!this.live(opened)) return;
     const terminal = opened.terminals.agent;
     const listening = opened.helper?.listening() ?? false;
+    if (this.first.meeting && listening && terminal?.running && opened.agent === this.ports.store.kept.agent) {
+      this.first.meeting = false;
+      this.first.advance();
+    }
+    // Until it has reached Studio, an agent from the setup may be asking its first questions.
+    const owed = this.first.meeting && opened.owed === "nothing" ? "asked" : opened.owed;
     const next: AgentStep = opened.choosing
       ? { step: "choose", found: this.found ?? [], looking: !this.found }
       : this.ports.agentStep({
         agent: opened.agent ?? this.ports.store.kept.agent,
         running: terminal?.running ?? false,
         started: Boolean(terminal),
-        owed: opened.owed,
+        owed,
         listening,
         quietFor: terminal?.quietFor ?? 0,
       });
     // An agent that hasn't reached Studio yet may still have something to ask.
-    if (this.opened && !waits(next) && (listening || opened.owed !== "asked")) {
+    if (this.opened && !waits(next) && (listening || owed !== "asked")) {
       this.open = this.opened = false;
       this.ports.changed();
     }
@@ -507,13 +570,16 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
   }
 
   /** Starts the chosen agent, or asks who it is to be. */
-  private async begin(opened: Opened) {
+  private async engage(opened: Opened) {
     if (!this.ports.store.kept.agent) opened.choosing = true;
     this.tell(opened);
     const found = await this.find();
     if (!this.live(opened) || opened.terminals.agent?.running) return;
+    // Someone who went back in the setup hasn't said yet who it is to be.
+    if (this.first.active && this.first.at !== "ready") return;
     const chosen = this.ports.store.kept.agent;
     if (chosen && found.includes(chosen)) this.launch(opened, chosen);
+    else if (this.first.active) this.first.missing();
     else opened.choosing = true;
     this.tell(opened);
   }
@@ -534,31 +600,88 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
   }
 
   useAgent(agent: AgentId) {
+    if (this.first.active) return this.first.useAgent(agent);
+    this.take(agent);
+  }
+
+  private take(agent: AgentId) {
     this.ports.store.change({ agent });
     const opened = this.current;
     if (!opened?.helper) return this.ports.changed();
-    const running = opened.terminals.agent?.running;
-    if (running && opened.agent === agent) return this.tell(opened);
+    if (opened.terminals.agent?.running && opened.agent === agent) return this.tell(opened);
+    const gone = this.dismiss(opened);
     opened.agent = agent;
     opened.choosing = false;
-    void Promise.resolve(running ? opened.terminals.agent?.stop() : undefined).then(async () => {
-      await this.find();
-      if (!this.live(opened) || opened.terminals.agent?.running || this.ports.store.kept.agent !== agent) return;
-      if (this.found?.includes(agent)) this.launch(opened, agent);
-      else opened.choosing = true;
-      this.tell(opened);
-    });
+    this.tell(opened);
+    void gone.then(() => this.engage(opened));
+  }
+
+  /** Takes the agent's terminal away, and ends what ran in it. */
+  private dismiss(opened: Opened): Promise<unknown> {
+    const terminal = opened.terminals.agent;
+    if (!terminal) return Promise.resolve();
+    delete opened.terminals.agent;
+    this.ports.output("agent", null);
+    return terminal.stop();
+  }
+
+  private meet(agent: AgentId) {
+    // Without Git there are no ideas, so it is only remembered.
+    if (this.current && !this.current.folder.root) return this.ports.store.change({ agent });
+    this.take(agent);
+  }
+
+  private goWithout() {
+    this.ports.store.change({ agent: null });
+    const opened = this.current;
+    if (!opened) return;
+    opened.agent = null;
+    opened.choosing = false;
+    void this.dismiss(opened);
+    this.tell(opened);
   }
 
   lookForAgents() {
     this.found = this.finding = undefined;
     const opened = this.current;
     if (opened) this.tell(opened);
-    void this.find().then(() => { if (opened) this.tell(opened); });
+    this.ports.changed();
+    void this.find().then(() => {
+      if (opened) this.tell(opened);
+      this.ports.changed();
+    });
   }
 
   startAgent() {
+    // In the setup there is only the agent the person chose there to start again.
+    if (this.first.active && (this.first.at !== "ready" || !this.ports.store.kept.agent)) return;
     const opened = this.current;
-    if (opened?.helper && !opened.terminals.agent?.running) void this.begin(opened);
+    if (opened?.helper && !opened.terminals.agent?.running) void this.engage(opened);
+  }
+
+  // ---- The first run --------------------------------------------------------------------------------------------------------
+
+  begin() {
+    this.first.begin();
+  }
+
+  chooseApp(folder: string) {
+    this.first.chooseApp(folder);
+  }
+
+  startApp() {
+    this.first.startApp();
+  }
+
+  skipAgent() {
+    this.first.skipAgent();
+  }
+
+  back() {
+    this.first.back();
+  }
+
+  enter() {
+    this.first.enter();
   }
 }

@@ -1,0 +1,466 @@
+/** The Mac app's processes: real folders, real shells and real programs, in a home made for the test. */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import { createServer as createHttp } from "node:http";
+import { createServer as createHttps } from "node:https";
+import { createRequire } from "node:module";
+import { createServer, type AddressInfo, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { AGENTS, agentCommand, agentStep, findAgents } from "../packages/mac/src/agents";
+import { installCommand } from "../packages/mac/src/command";
+import { answers, findAddress, startApp } from "../packages/mac/src/dev-server";
+import { readFolder } from "../packages/mac/src/folder";
+import { Store } from "../packages/mac/src/store";
+import { Terminal } from "../packages/mac/src/terminal";
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const git = (cwd: string) => execFileSync("git", ["init", "-q"], { cwd });
+const shellsHere = ["zsh", "bash", "fish", "sh"].flatMap((name) => {
+  try { return [execFileSync("/bin/sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).trim()]; } catch { return []; }
+});
+
+async function files(root: string, list: Record<string, string>) {
+  for (const [name, text] of Object.entries(list)) {
+    await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+    await writeFile(path.join(root, name), text);
+  }
+  return root;
+}
+
+async function until(what: () => boolean | Promise<boolean>, ms = 8000) {
+  for (const end = Date.now() + ms; !await what();) {
+    assert.ok(Date.now() < end, `waited too long for ${what}`);
+    await sleep(50);
+  }
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return !/^Z/.test(execFileSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim());
+  } catch { return false; }
+};
+
+const free = (port: number) => new Promise<boolean>((resolve) => {
+  const server = createServer().once("error", () => resolve(false));
+  server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
+});
+
+async function listening(server: Server) {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return (server.address() as AddressInfo).port;
+}
+
+async function freePort() {
+  const server = createServer();
+  const port = await listening(server);
+  server.close();
+  return port;
+}
+
+const ran = (terminal: Terminal) => new Promise<number>((resolve) => { terminal.onEnd(resolve); });
+
+function addresses() {
+  // Recorded from the tools themselves in a terminal.
+  const vite = "\r\n  \u001b[32m\u001b[1mVITE\u001b[22m v8.4.5\u001b[39m  \u001b[2mready in \u001b[0m\u001b[1m205\u001b[22m\u001b[2m\u001b[0m ms\u001b[22m\r\n\r\n  \u001b[32m➜\u001b[39m  \u001b[1mLocal\u001b[22m:   \u001b[36mhttp://localhost:\u001b[1m5391\u001b[22m/\u001b[39m\r\n  \u001b[32m➜\u001b[39m  \u001b[1mNetwork\u001b[22m: \u001b[36mhttp://192.0.2.2:\u001b[1m5391\u001b[22m/\u001b[39m  \u001b[2meth0\u001b[22m\r\n";
+  const next = "\u001b[1m\u001b[38;2;173;127;168m▲ Next.js 16.4.6\u001b[39m\u001b[22m (webpack)\r\n- Local:         http://localhost:3391\r\n- Network:       http://192.0.2.2:3391\r\n\u001b[32m\u001b[1m✓\u001b[22m\u001b[39m Ready in 546ms\r\n";
+  const nextTwice = "- Local:         http://localhost:3000\r\n- Network:       http://192.0.2.2:3000\r\n\u001b[32m\u001b[1m✓\u001b[22m\u001b[39m Ready in 351ms\r\n\u001b[31m\u001b[1m⨯\u001b[22m\u001b[39m Another \u001b[36mnext dev\u001b[39m server is already running.\r\n\r\n- Local:        \u001b[36mhttp://localhost:3391\u001b[39m\r\n- PID:          3348\r\n- Dir:          /tmp/nextapp\r\n\r\nYou can access the existing server at \u001b[36mhttp://localhost:3391\u001b[39m,\r\nor run \u001b[36mkill 3348\u001b[39m to stop it and start a new one.\r\n";
+  const astro = "\u001b[42m\u001b[1m astro \u001b[22m\u001b[49m \u001b[32mv7.5.3\u001b[39m \u001b[2mready in\u001b[22m 96 \u001b[2mms\u001b[22m\r\n\u001b[2m┃\u001b[22m Local    \u001b[36mhttp://localhost:4393/\u001b[39m\r\n\u001b[2m┃\u001b[22m Network  \u001b[36mhttp://192.0.2.2:4393/\u001b[39m\r\n";
+  const astroTwice = "Another astro dev server is already running.\r\n\r\n  URL:  http://localhost:4391\r\n  PID:  3285\r\n\r\nRun `astro dev stop` to stop it, or use `astro dev --force` to replace it.\r\n";
+  // Written as their sources print them: listhen (Nuxt), react-dev-utils (Create React App), Parcel, React Router and Nuxt.
+  const nuxt = "\n  \u001b[32m➜ Local:    \u001b[39m http://localhost:\u001b[1m3000\u001b[22m/ [copied to clipboard]\n  ➜ Network:  use --host to expose\n";
+  const cra = "Compiled successfully!\n\nYou can now view shop in the browser.\n\n  \u001b[1mLocal:\u001b[22m            http://localhost:\u001b[1m3000\u001b[22m\n  \u001b[1mOn Your Network:\u001b[22m  http://192.168.1.4:\u001b[1m3000\u001b[22m\n";
+  const parcel = "\u001b[34m\u001b[1mServer running at http://localhost:1234\u001b[22m\u001b[39m\n";
+  const router = "[react-router-serve] http://localhost:3000 (http://192.168.1.4:3000)\n";
+  const nuxtTwice = "\nAnother Nuxt dev server is already running:\n\n  URL:     http://localhost:3007/\n  PID:     12\n";
+
+  for (const [output, address] of [
+    [vite, "http://localhost:5391/"], [next, "http://localhost:3391/"], [nextTwice, "http://localhost:3391/"],
+    [astro, "http://localhost:4393/"], [astroTwice, "http://localhost:4391/"], [nuxt, "http://localhost:3000/"],
+    [cra, "http://localhost:3000/"], [parcel, "http://localhost:1234/"], [router, "http://localhost:3000/"], [nuxtTwice, "http://localhost:3007/"],
+    ["Listening on http://0.0.0.0:3000\n", "http://localhost:3000/"],
+    ["Listening on http://[::]:3000\n", "http://localhost:3000/"],
+    ["Serving HTTP on http://*:3000.\n", "http://localhost:3000/"],
+    ["ready at https://127.0.0.1:8443/app/\n", "https://127.0.0.1:8443/app/"],
+    ["open http://[::1]:5173/\n", "http://[::1]:5173/"],
+    ["http://shop.localhost:1355\n", "http://shop.localhost:1355/"],
+    ["API listening on http://localhost:4000\n  ➜  Local:   http://localhost:5173/\n", "http://localhost:5173/"],
+    ["[HPM] Proxy created: /api  -> http://localhost:8000\nServer started on http://localhost:3000.\n", "http://localhost:3000/"],
+  ] as const) assert.equal(findAddress(output), address, JSON.stringify(output));
+
+  for (const output of [
+    "Docs: https://nextjs.org/docs/messages\n",
+    "  ➜  Network: http://192.168.1.4:5173/\n",
+    "see http://localhost.example.com:3000 and http://localhost:80@example.com\n",
+    "https://example.com/open?url=http://localhost:3000\n",
+    "[vite] http proxy error: http://localhost:8000\n",
+    "  /api → http://localhost:8000\n",
+    "Debugger listening on ws://127.0.0.1:9229/abc\n",
+    "Something is already running on port 3000.\n",
+    "",
+  ]) assert.equal(findAddress(output), null, JSON.stringify(output));
+}
+
+async function folders(base: string, home: string) {
+  const shop = await files(path.join(base, "shop"), { "package.json": JSON.stringify({ scripts: { dev: "vite", start: "x" }, dependencies: { a: "1" } }) });
+  git(shop);
+  const first = readFolder(shop);
+  assert.deepEqual([first.name, first.root, first.path], ["shop", shop, shop]);
+  assert.match(first.project, /^mac[0-9a-f]{12}$/);
+  assert.deepEqual(first.run, { command: "npm install, then npm run dev", shell: ["/bin/sh", "-c", "npm install && npm run dev"] });
+  await mkdir(path.join(shop, "node_modules"));
+  assert.deepEqual(readFolder(shop).run, { command: "npm run dev", shell: ["npm", "run", "dev"] });
+  await symlink(shop, path.join(base, "link"));
+  assert.equal(readFolder(path.join(base, "link")).project, first.project, "one repo is one project, however it is reached");
+
+  const mono = await files(path.join(base, "mono"), {
+    "package.json": JSON.stringify({ workspaces: ["apps/*"] }), "pnpm-lock.yaml": "", "node_modules/.keep": "",
+    "apps/web/package.json": JSON.stringify({ scripts: { start: "node ." } }),
+  });
+  git(mono);
+  const web = readFolder(path.join(mono, "apps", "web"));
+  assert.deepEqual([web.name, web.root, web.run?.command], ["web", mono, "pnpm run start"]);
+  assert.equal(web.project, readFolder(mono).project);
+
+  for (const [lock, manager] of [["yarn.lock", "yarn"], ["bun.lock", "bun"], ["bun.lockb", "bun"], ["package-lock.json", "npm"]]) {
+    const app = await files(path.join(base, `with-${lock}`), { "package.json": JSON.stringify({ scripts: { dev: "x" } }), [lock!]: "" });
+    assert.equal(readFolder(app).run?.command, `${manager} run dev`, lock);
+    assert.equal(readFolder(app).root, null);
+  }
+  const named = await files(path.join(base, "named"), { "package.json": JSON.stringify({ packageManager: "yarn@4.1.0", scripts: { dev: "x" } }), "package-lock.json": "" });
+  assert.equal(readFolder(named).run?.command, "yarn run dev");
+  const odd = await files(path.join(base, "odd"), { "package.json": JSON.stringify({ packageManager: "rm -rf /", scripts: { "dev; id": "x", build: "x" } }) });
+  assert.equal(readFolder(odd).run, null);
+  assert.equal(readFolder(await files(path.join(base, "plain"), { "index.html": "" })).run, null);
+
+  git(home);
+  const inHome = await files(path.join(home, "site"), { "index.html": "" });
+  assert.equal(readFolder(inHome).root, null, "the home folder is never the repo");
+  await rm(path.join(home, ".git"), { recursive: true });
+
+  const huge = await files(path.join(base, "huge"), { "package.json": "{}" });
+  await truncate(path.join(huge, "package.json"), 3 * 1024 * 1024);
+  for (const [folder, message] of [
+    [await files(path.join(base, "broken"), { "package.json": "{ nope" }), /can’t read package\.json/],
+    [await files(path.join(base, "list"), { "package.json": "[]" }), /can’t read package\.json/],
+    [huge, /can’t read package\.json/],
+    [path.join(shop, "package.json"), /That is a file/],
+    [path.join(base, "gone"), /isn’t there anymore/],
+  ] as const) assert.throws(() => readFolder(folder), { message }, folder);
+}
+
+function commands() {
+  const command = "/Users/sam/.studio-os/bin/studio-os";
+  const ideas = `${command} ideas --project mac0123456789ab`;
+  const claude = agentCommand("claude", { command, project: "mac0123456789ab" });
+  const message = `I want to try ideas in my running app. It is already open in Studio. Run \`${ideas}\` in this folder and do what it prints. Run it again after each step, until I say I’m done.`;
+  assert.deepEqual(claude, ["claude", message, "--allowedTools", `Bash(${ideas})`, `Bash(${ideas} --wait *)`, "Edit(/.studio-os/ideas/**)"]);
+  assert.deepEqual(agentCommand("codex", { command, project: "mac0123456789ab" }), ["codex", message]);
+  assert.deepEqual(agentCommand("cursor", { command, project: "mac0123456789ab" }), ["cursor-agent", message]);
+  assert.ok(agentCommand("claude", { command: "/Users/Sam Li/x", project: "p" })[3] === "Bash('/Users/Sam Li/x' ideas --project p)");
+  assert.doesNotMatch(claude.join(" "), /dangerously|skip-permissions|permission-mode/);
+  for (const { get } of Object.values(AGENTS)) assert.match(get, /^https:\/\//);
+
+  const facts = { agent: "claude", running: true, started: true, owed: "asked", listening: false, quietFor: 0 } as const;
+  assert.deepEqual(agentStep({ ...facts, agent: null }), { step: "none" });
+  assert.deepEqual(agentStep({ ...facts, started: false }), { step: "none" });
+  assert.deepEqual(agentStep({ ...facts, running: false }), { step: "stopped", agent: "claude", unfinished: true });
+  assert.deepEqual(agentStep({ ...facts, running: false, owed: "nothing" }), { step: "stopped", agent: "claude", unfinished: false });
+  assert.equal(agentStep({ ...facts, owed: "nothing", quietFor: 60_000 }).step, "ready");
+  assert.equal(agentStep({ ...facts, listening: true, quietFor: 60_000 }).step, "ready");
+  assert.equal(agentStep({ ...facts, quietFor: 7999 }).step, "working");
+  assert.equal(agentStep({ ...facts, quietFor: 8000 }).step, "needs-you");
+  assert.equal(agentStep({ ...facts, owed: "working", quietFor: 9000 }).step, "needs-you");
+}
+
+async function stores(base: string) {
+  const file = path.join(base, "kept", "studio.json");
+  const empty = { recent: [], agent: null, trusted: [], panel: 300, addresses: {} };
+  assert.deepEqual(new Store(file).kept, empty);
+  const store = new Store(file);
+  const recent = Array.from({ length: 10 }, (_, n) => ({ folder: `/a/${n % 9}`, name: `${n}` }));
+  store.change({ recent, agent: "codex", trusted: ["/a", "/a"], panel: 420, bounds: { x: 1, y: 2, width: 800, height: 600 }, addresses: { "/a": "http://localhost:1/" } });
+  const again = new Store(file).kept;
+  assert.deepEqual(again, store.kept);
+  assert.equal(again.recent.length, 8);
+  assert.deepEqual([again.recent[0]!.folder, again.trusted, again.bounds?.width], ["/a/0", ["/a"], 800]);
+  assert.deepEqual(await readdir(path.dirname(file)), ["studio.json"], "nothing is left beside it");
+  for (const text of ["", "{", "null", "[1]", "7", '{"recent":"x","agent":"vim","trusted":{},"panel":"big","bounds":{"x":1},"addresses":[1]}', '{"panel":-4,"recent":[null,1,{"folder":1}]}']) {
+    await writeFile(file, text);
+    assert.deepEqual(new Store(file).kept, empty, text);
+  }
+  await rm(file);
+  await mkdir(file);
+  const blocked = new Store(file);
+  blocked.change({ agent: "claude" });
+  assert.equal(blocked.kept.agent, "claude", "a disk that refuses is not the end");
+}
+
+async function install(base: string) {
+  const home = path.join(base, "install-home");
+  const source = await files(base, { "built.cjs": "#!/usr/bin/env node\nconsole.log('one');\n" }).then(() => path.join(base, "built.cjs"));
+  await mkdir(home);
+  const target = installCommand(home, source);
+  assert.equal(target, path.join(home, ".studio-os", "bin", "studio-os"));
+  assert.equal(execFileSync(target, { encoding: "utf8" }), "one\n");
+  assert.equal((await readFile(target, "utf8")).match(/^#!/gm)?.length, 1);
+  for (const at of [path.dirname(target), path.dirname(path.dirname(target)), target]) assert.equal((await stat(at)).mode & 0o777, 0o700, at);
+  const before = (await stat(target)).ino;
+  installCommand(home, source);
+  assert.equal((await stat(target)).ino, before, "the same code is not written again");
+  await chmod(target, 0o600);
+  await writeFile(source, "console.log('two');\n");
+  assert.equal(execFileSync(installCommand(home, source), { encoding: "utf8" }), "two\n");
+
+  const outside = await files(path.join(base, "outside"), { "mine": "keep" });
+  for (const link of [target, path.dirname(target)]) {
+    await rm(link, { recursive: true, force: true });
+    await symlink(link === target ? path.join(outside, "mine") : outside, link);
+    assert.throws(() => installCommand(home, source), /couldn’t add its command/);
+    assert.deepEqual([await readdir(outside), await readFile(path.join(outside, "mine"), "utf8")], [["mine"], "keep"]);
+    await rm(link);
+    installCommand(home, source);
+  }
+}
+
+/** Writes what it was given to a file, so no terminal gets a say in how it reads. */
+const TELL = "require('fs').writeFileSync(process.argv[1], JSON.stringify({ args: process.argv.slice(2), env: process.env, cwd: process.cwd() }))";
+
+async function shells(base: string, home: string) {
+  const awkward = ["two words", "it’s \"quoted\" and 'quoted'", "$HOME `id` $(id) !! \\n", "line one\nline two", "", "*", "~", "=ls", "-c", "--help", ";&|<>", "é 👍"];
+  const folder = await files(path.join(base, "where it runs"), { ".keep": "" });
+  const elsewhere = await files(path.join(base, "elsewhere"), { ".keep": "" });
+  const rc = `echo "welcome, this is noise"\ncd "${elsewhere}"\n`;
+  await files(home, {
+    ".zshrc": rc, ".bash_profile": rc, ".profile": rc, ".config/fish/config.fish": rc,
+  });
+  Object.assign(process.env, { ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--no-warnings", NODE_ENV: "production", npm_config_prefix: "/x", CLAUDECODE: "1", NPM_TOKEN_OF_THEIRS: "1" });
+  delete process.env.LANG;
+  const usual = process.env.SHELL;
+
+  for (const shell of shellsHere) {
+    process.env.SHELL = shell;
+    const out = path.join(base, `told-${path.basename(shell)}.json`);
+    const terminal = new Terminal({ command: [process.execPath, "-e", TELL, out, ...awkward], cwd: folder, env: { BROWSER: "none" } });
+    assert.equal(await ran(terminal), 0, `${shell}: ${terminal.text}`);
+    const told = JSON.parse(await readFile(out, "utf8")) as { args: string[]; env: Record<string, string>; cwd: string };
+    assert.deepEqual(told.args, awkward, shell);
+    assert.equal(told.cwd, folder, `${shell} runs in the folder, whatever the shell files do`);
+    for (const name of ["ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "NODE_ENV", "npm_config_prefix", "CLAUDECODE"]) assert.equal(told.env[name], undefined, `${shell} ${name}`);
+    assert.deepEqual([told.env.TERM, told.env.BROWSER, told.env.SHELL, told.env.NPM_TOKEN_OF_THEIRS], ["xterm-256color", "none", shell, "1"]);
+    assert.ok(told.env.LANG || told.env.LC_ALL || told.env.LC_CTYPE);
+  }
+  for (const name of ["ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "NODE_ENV", "npm_config_prefix", "CLAUDECODE", "NPM_TOKEN_OF_THEIRS"]) delete process.env[name];
+  process.env.SHELL = usual;
+  for (const name of [".zshrc", ".bash_profile", ".profile", ".config"]) await rm(path.join(home, name), { recursive: true });
+}
+
+async function talking(base: string) {
+  const echo = "process.stdout.write('ready\\n'); process.stdin.setEncoding('utf8').on('data', (t) => { process.stdout.write(`got ${t.trim()} ${process.stdout.columns}x${process.stdout.rows}\\n`); if (t.includes('bye')) process.exit(3); })";
+  const terminal = new Terminal({ command: [process.execPath, "-e", echo], cwd: base });
+  let heard = "";
+  const stop = terminal.onText((text) => { heard += text; });
+  await until(() => terminal.text.includes("ready"));
+  await sleep(300);
+  assert.ok(terminal.running && terminal.quietFor >= 250);
+  terminal.resize(101, 33);
+  terminal.resize(0, Number.NaN);
+  // The program hears of its new size a moment later.
+  await sleep(200);
+  terminal.write("hello\r");
+  await until(() => terminal.text.includes("got hello 101x33"));
+  assert.ok(terminal.quietFor < 250 && heard.includes("got hello"));
+  stop();
+  const ended = ran(terminal);
+  terminal.write("bye\r");
+  assert.equal(await ended, 3);
+  assert.equal(terminal.running, false);
+  assert.ok(!heard.includes("got bye"));
+  terminal.write("late");
+  terminal.resize(80, 24);
+  assert.equal(await ran(terminal), 3, "asking late still answers");
+  await terminal.stop();
+  await terminal.stop();
+
+  const silent = new Terminal({ command: ["sleep", "30"], cwd: base });
+  await sleep(500);
+  assert.equal(silent.quietFor, 0, "a program that has said nothing yet is not quiet yet");
+  const code = ran(silent);
+  await silent.stop();
+  assert.ok(await code > 128);
+  const missing = new Terminal({ command: ["no-such-program-here"], cwd: base });
+  assert.notEqual(await ran(missing), 0);
+
+  const loud = "for (let i = 0; i < 30000; i++) process.stdout.write('\\x1b[38;2;10;20;30m👍👍👍\\x1b[0m' + (i % 997 ? '' : 'x')); process.stdout.write('the end')";
+  const long = new Terminal({ command: [process.execPath, "-e", loud], cwd: base });
+  await ran(long);
+  assert.ok(long.text.length <= 400_000 && long.text.length > 300_000 && long.text.endsWith("the end"), String(long.text.length));
+  assert.match(long.text, /^(\x1b|👍|x)/u, "it starts neither inside a character nor inside a sequence");
+}
+
+/** A program that won't leave when asked, holds a port, and says who it is. */
+const STUBBORN = `
+  const { spawn } = require("child_process");
+  const [role, out, port] = process.argv.slice(2);
+  require("fs").appendFileSync(out, role + " " + process.pid + "\\n");
+  if (role !== "polite") for (const name of ["SIGTERM", "SIGHUP", "SIGINT"]) process.on(name, () => {});
+  if (role === "server") {
+    require("http").createServer((q, s) => s.end("ok")).listen(Number(port), "127.0.0.1");
+    spawn(process.execPath, [__filename, "worker", out], { stdio: "inherit" });
+    spawn(process.execPath, [__filename, "apart", out], { stdio: "ignore", detached: true }).unref();
+  }
+  setInterval(() => {}, 1000);
+`;
+
+async function trees(base: string) {
+  const app = await files(path.join(base, "tree"), { "stubborn.js": STUBBORN });
+  const started = async (out: string, count: number) => {
+    const read = async () => (await readFile(out, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
+    await until(async () => (await read()).length >= count);
+    return (await read()).map((line) => Number(line.split(" ")[1]));
+  };
+
+  const port = await freePort();
+  const out = path.join(app, "pids");
+  const terminal = new Terminal({ command: ["/bin/sh", "-c", `"${process.execPath}" stubborn.js server pids ${port}; true`], cwd: app });
+  const pids = await started(out, 3);
+  await until(() => answers(`http://localhost:${port}`));
+  const before = Date.now();
+  await terminal.stop();
+  assert.ok(Date.now() - before >= 2900, "they were asked politely first");
+  assert.deepEqual(pids.filter(alive), []);
+  assert.ok(await free(port));
+  assert.equal(terminal.running, false);
+
+  const quick = new Terminal({ command: [process.execPath, "stubborn.js", "polite", "one"], cwd: app });
+  await started(path.join(app, "one"), 1);
+  const at = Date.now();
+  await quick.stop();
+  assert.ok(Date.now() - at < 1500, "one that leaves when asked isn't waited for");
+
+  // The program ends by itself and leaves something behind.
+  const orphan = new Terminal({ command: ["/bin/sh", "-c", `"${process.execPath}" stubborn.js orphan left & sleep 1`], cwd: app });
+  const [left] = await started(path.join(app, "left"), 1);
+  await ran(orphan);
+  await until(() => !alive(left!));
+}
+
+async function agents(base: string, home: string) {
+  const bin = await files(path.join(base, "agent bin"), { claude: "#!/bin/sh\nprintf '%s' \"$1\" > \"$HOME/said\"\n", "cursor-agent": "#!/bin/sh\n" });
+  for (const name of ["claude", "cursor-agent"]) await chmod(path.join(bin, name), 0o755);
+  // The stand-ins are only on the PATH that the person's own shell file sets.
+  const rc = `echo noise; printf 'no newline'\nexport PATH="${bin}:$PATH"\nalias codex=true\n`;
+  const usual = process.env.PATH;
+  // Whatever agents this computer really has stay out of it.
+  process.env.PATH = "/usr/bin:/bin";
+  await files(home, { ".zshrc": rc, ".bash_profile": rc, ".profile": rc, ".config/fish/config.fish": `echo noise\nset -x PATH "${bin}" $PATH\nalias codex true\n` });
+  for (const shell of shellsHere.filter((each) => !each.endsWith("/sh"))) {
+    process.env.SHELL = shell;
+    const found = await findAgents();
+    assert.deepEqual(found.filter((id) => id !== "codex"), ["claude", "cursor"], shell);
+    assert.ok(!found.includes("codex") || execFileSync("/bin/sh", ["-c", "ls /usr/bin/codex /bin/codex 2>/dev/null || true"], { encoding: "utf8" }), shell);
+  }
+  return { bin, restore: () => { process.env.PATH = usual; } };
+}
+
+async function started(base: string, home: string) {
+  const session = await agents(base, home);
+  process.env.SHELL = shellsHere.find((each) => each.endsWith("/bash"))!;
+  const command = agentCommand("claude", { command: "/x/studio-os", project: "mac1" });
+  const claude = new Terminal({ command, cwd: base });
+  assert.equal(await ran(claude), 0, claude.text);
+  assert.equal(await readFile(path.join(home, "said"), "utf8"), command[1], "the message arrives whole");
+
+  await files(session.bin, { slow: "#!/bin/sh\n" });
+  await files(home, { ".bash_profile": "sleep 30\n" });
+  const at = Date.now();
+  assert.deepEqual(await findAgents(), []);
+  assert.ok(Date.now() - at < 9500, "a shell that hangs is given up on");
+  await rm(path.join(home, ".bash_profile"));
+  session.restore();
+
+  const app = async (name: string, program: string) => {
+    const folder = await files(path.join(base, name), { "package.json": JSON.stringify({ scripts: { dev: `"${process.execPath}" app.js` } }), "app.js": program });
+    return readFolder(folder);
+  };
+  const serve = (port: number) => `require("http").createServer((q, s) => { s.statusCode = 500; s.end(); }).listen(${port}, () => console.log("  Local:   http://localhost:\\x1b[1m${port}\\x1b[22m/"));`;
+
+  const port = await freePort();
+  const running = startApp(await app("served", serve(port)));
+  assert.equal(await running.address, `http://localhost:${port}/`, running.terminal.text);
+  await running.terminal.stop();
+  assert.ok(await free(port));
+
+  const none = startApp(await app("crashes", `console.log("Local: http://localhost:${await freePort()}/"); process.exit(1)`));
+  assert.equal(await none.address, null);
+  const silent = startApp(await app("silent", "console.log('built')"));
+  assert.equal(await silent.address, null);
+
+  // Another one already serves the folder: this one says where and leaves.
+  const other = createHttp((_, response) => response.end("here"));
+  const there = await listening(other);
+  const second = startApp(await app("second", `console.log("- Local: http://localhost:1\\nAnother next dev server is already running.\\n\\n- Local: http://localhost:${there}"); process.exit(1)`));
+  assert.equal(await second.address, `http://localhost:${there}/`, second.terminal.text);
+  assert.ok(await answers(`http://shop.localhost:${there}`));
+  other.close();
+  other.closeAllConnections();
+  assert.equal(await answers(`http://localhost:${there}`), false);
+}
+
+async function secure(base: string) {
+  const key = path.join(base, "key.pem");
+  const cert = path.join(base, "cert.pem");
+  try {
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost"], { stdio: "ignore" });
+  } catch {
+    console.log("skipped (no openssl): a certificate this computer made");
+    return;
+  }
+  const server = createHttps({ key: await readFile(key), cert: await readFile(cert) }, (_, response) => response.end());
+  const port = await listening(server);
+  assert.ok(await answers(`https://localhost:${port}`));
+  assert.ok(await answers(`https://127.0.0.1:${port}`));
+  server.close();
+  assert.equal(await answers("not an address"), false);
+}
+
+async function main() {
+  const base = await realpath(await mkdtemp(path.join(tmpdir(), "mac-processes-")));
+  const home = path.join(base, "home");
+  await mkdir(home);
+  const before = { ...process.env };
+  process.env.SHELL = shellsHere.find((each) => each.endsWith("/bash"));
+  process.env.HOME = home;
+  delete process.env.ZDOTDIR;
+  delete process.env.XDG_CONFIG_HOME;
+  try {
+    addresses();
+    commands();
+    await folders(base, home);
+    await stores(base);
+    await install(base);
+    await secure(base);
+    let terminals = true;
+    try { createRequire(path.resolve("packages/mac/package.json")).resolve("node-pty"); } catch { terminals = false; }
+    if (terminals) {
+      await shells(base, home);
+      await talking(base);
+      await trees(base);
+      await started(base, home);
+      console.log(`Terminals proved with ${shellsHere.join(", ")}.`);
+    } else {
+      console.log("skipped (node-pty is not installed in packages/mac): terminals, shells and starting programs");
+    }
+    console.log("Mac processes proof passed.");
+  } finally {
+    process.env = before;
+    await rm(base, { recursive: true, force: true });
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

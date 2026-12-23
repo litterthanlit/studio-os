@@ -666,7 +666,9 @@ export function pageLayer() {
     // Its cards are there only now.
     if (moved) panel!.focus?.();
     if (next.step === "ideas" && next.placed === next.showing && next.placed !== "now" && (before.step !== "ideas" || before.placed !== next.placed) && !hand && !slide) void press();
-    if (!following) follow();
+    // In its place before anyone can see it or click on it.
+    cancelAnimationFrame(following);
+    follow();
   };
 
   // ---- The person ----------------------------------------------------------------------------------------------------------------

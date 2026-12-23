@@ -78,6 +78,9 @@ class Tab {
     return tab;
   }
 
+  /** Changes each time the page loads. */
+  get document() { return this.world; }
+
   /** Asks Studio's part of the page. Returns nothing while the page is loading. */
   async ask<K extends keyof Layer>(what: K, ...args: Parameters<Layer[K]>): Promise<Awaited<ReturnType<Layer[K]>> | undefined> {
     if (!this.world) return undefined;
@@ -442,8 +445,25 @@ export class Ideas {
     await this.refresh();
   }
 
-  /** The thing as it looks now, with a little room around it. */
+  /** The thing as it looks now, with a little room around it. A slow dev server can load the page right then, so it looks again. */
   private async picture(state?: "pressed" | "hover"): Promise<Buffer | null> {
+    for (let tries = 1; ; tries++) {
+      const before = this.tab!.document;
+      const picture = await this.snap(state);
+      if (tries === 3 || !await this.loadedAfter(before)) return picture;
+    }
+  }
+
+  private async loadedAfter(document: Tab["document"]) {
+    const tab = this.tab!;
+    const until = Date.now() + 3000;
+    while (!await tab.ask("still") && Date.now() < until) await sleep(40);
+    if (tab.document === document) return false;
+    while (!(await tab.ask("box") && ((await tab.ask("still"))?.page ?? 0) > 160) && Date.now() < until) await sleep(40);
+    return true;
+  }
+
+  private async snap(state?: "pressed" | "hover"): Promise<Buffer | null> {
     const tab = this.tab!;
     const box = await tab.ask("box");
     const size = await tab.page.evaluate(() => ({ width: innerWidth, height: innerHeight })).catch(() => null);
@@ -537,6 +557,8 @@ export class Ideas {
       const wrong = await this.write(idea.files);
       if (wrong) throw new Problem(breaks(id, wrong));
       const picture = await this.picture(idea.state);
+      const late = (await this.tab!.ask("still"))?.problem;
+      if (late) throw new Problem(breaks(id, line(late, 400)));
       // A page that moves by itself never looks the same twice.
       const looksOther = today && picture && !picture.equals(today) && await this.write(new Map()) === null && (await this.picture(idea.state))?.equals(today);
       if (looksOther) throw new Problem("It doesn’t look the same as the app does today. Change nothing but how the numbers are written, or delete its idea.json.");

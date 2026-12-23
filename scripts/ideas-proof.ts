@@ -354,7 +354,16 @@ async function inTheApp() {
     make("a", { "src/app.css": presses }, { title: "Sinks in", state: "pressed", controls: [depth] });
     await me.hears(/1 of 3 ready/);
     assert.equal(app.git("status", "--short"), "", "the app is the builder’s own again as soon as the idea was tried");
-    make("b", { "src/button.jsx": APP["src/button.jsx"].replace("className", "data-b className") }, {});
+    // The page loads again while Studio takes the picture, as a slow dev server can make it do.
+    const loadsAgain = `if (!sessionStorage.again) requestAnimationFrame(function look() {
+      if (![...document.querySelectorAll("button")].some((each) => getComputedStyle(each).translate !== "none")) return requestAnimationFrame(look);
+      sessionStorage.again = "1";
+      location.reload();
+    });\n`;
+    make("b", {
+      "src/app.css": `${APP["src/app.css"]}.button:active { translate: 0 3px }\n`,
+      "src/button.jsx": loadsAgain + APP["src/button.jsx"].replace("className", "data-b className"),
+    }, { state: "pressed" });
     make("c", { "src/button.jsx": "export const Button = <" }, {});
     const wrong = await agent();
     assert.match(wrong, /\/c: Idea c breaks the app/);
@@ -365,6 +374,8 @@ async function inTheApp() {
     assert.doesNotMatch(await agent(1), /breaks the app/, "a new version is not told off for the old one");
     await me.find("radio", /^C · Idea c$/);
     await me.find("radio", /^B · Idea b$/);
+    assert.equal(await page.evaluate(() => sessionStorage.again), "1");
+    assert.ok(!readFileSync(path.join(app.at, folder, "b.png")).equals(readFileSync(path.join(app.at, folder, "now.png"))), "and its picture still shows it pressed");
 
     // An idea can break after it was tried. It is the agent’s again until it works.
     rmSync(path.join(app.at, "src/extra.js"));

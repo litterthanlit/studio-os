@@ -1396,6 +1396,15 @@ createRoot(document.querySelector("#root")).render(<main><h1>Sunrise</h1><div cl
       await me.find("button", /^Keep A$/);
       await me.click("button", /^Show less$/);
       await clear("A");
+      // On a phone's width, a thumb can hit each of them.
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height, deviceScaleFactor: 1, mobile: false });
+      await page.waitForTimeout(300);
+      for (const name of [/^Now$/, /^A/, /^B/, /^C/]) {
+        const { left, right } = await me.find("radio", name);
+        assert.ok(right - left >= 44 && left >= 0 && right <= 390, `${name} is ${right - left} wide at ${left} on a phone`);
+      }
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await page.waitForTimeout(300);
       await me.click("button", /^Keep A$/);
       await me.hears(/^Kept A · Idea a/);
       await me.click("button", /^Undo$/);

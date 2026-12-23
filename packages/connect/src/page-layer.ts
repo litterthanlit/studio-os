@@ -729,8 +729,9 @@ export function pageLayer() {
   // Counted from when the page opened. An endless wait would not survive the way to the helper.
   let [touched, changed] = [0, performance.now()];
   setInterval(dodge, 1000);
-  /** The press that just ended was for shaping. True until the next one starts. */
-  let ours = false;
+  /** What was held in the press that just ended, if that was for shaping. Until the next press starts. */
+  let ours: Element | null = null;
+  let claimed = -1;
   const inPanel = (event: Event) => event.composedPath().includes(host);
   // The page can still draw over Studio. A click on something the person can't see is not theirs.
   let [seen, lost, hidden] = [true, -Infinity, -Infinity];
@@ -778,14 +779,18 @@ export function pageLayer() {
     }
     if (event.type === "pointerdown") {
       // The last release can get lost, such as outside the window.
-      if (hand) letGo(hand.pointer);
-      ours = false;
+      if ((event as PointerEvent).isPrimary) {
+        if (hand) letGo(hand.pointer);
+        ours = null;
+      }
       grab(event as PointerEvent);
     }
     if (event.type === "contextmenu" && hand) return event.preventDefault();
     if (event.type === "pointerup") letGo((event as PointerEvent).pointerId);
+    // With a second mouse button down there is no pointerup yet, and the click would come before it.
+    if (event.type === "mouseup" && !event.button && hand) letGo(hand.pointer);
     // Everything that comes with this release. A click from the keyboard has no count and is always the app's.
-    if (ours && (event.type === "pointerup" || event.detail)) stop(event);
+    if (ours && (event.type === "mouseup" || event.detail || (event.type === "pointerup" && (event as PointerEvent).pointerId === claimed))) stop(event);
   });
   // Typing is announced before it lands. A page's script that writes into the box in use is not, so that goes out again.
   let announced = false;
@@ -804,7 +809,7 @@ export function pageLayer() {
   on(["touchstart", "touchend", "focusin", "focusout", "keyup", "keypress", "wheel"], (event) => {
     if (event.type === "wheel") touched = performance.now();
     // A dialog on the page may hold on to the focus. It is Studio's while the person types here.
-    if (inPanel(event) || (event as FocusEvent).relatedTarget === host || (ours && event.type === "touchend")) event.stopImmediatePropagation();
+    if (inPanel(event) || (event as FocusEvent).relatedTarget === host || (ours && event.type === "touchend" && event.target === ours)) event.stopImmediatePropagation();
   });
   on(["pointermove", "mousemove"], (event) => {
     if (slide && event.type === "pointermove") slide.move(event as PointerEvent);
@@ -859,7 +864,8 @@ export function pageLayer() {
     hidden = performance.now();
     if (shown) {
       quick ||= stateOf(element) !== state;
-      ours = !gone;
+      ours = gone ? null : pressed;
+      claimed = pointer;
       if (ours) {
         // For the app the press just ends, as one does that was let go of somewhere else.
         const away = { bubbles: true, clientX: -1, clientY: -1 };

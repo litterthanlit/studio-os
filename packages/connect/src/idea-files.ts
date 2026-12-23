@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { Problem } from "./problem";
 import { sameCode } from "./same-code";
@@ -108,16 +108,17 @@ export class WorkingCopy {
   /** Puts these files in place, and every other file back to what it was. Returns whether that changed anything. */
   put(files: Files): boolean {
     for (const file of files.keys()) this.before.set(file, this.original(file));
-    const edited = this.edited();
+    const found = this.look();
+    const edited = found.filter(({ whose }) => whose === "theirs").map(({ file }) => file);
     if (edited.length) throw new Edited(edited);
-    const changes = [...this.before].map(([file, was]) => ({ file, at: placeOf(this.root, file), next: files.get(file) ?? was }))
-      .map((change) => ({ ...change, seen: read(change.at) })).filter(({ seen, next }) => !same(seen, next));
+    const changes = found.map((each) => ({ ...each, at: placeOf(this.root, each.file), next: files.get(each.file) ?? each.was })).filter(({ seen, next }) => !same(seen, next));
     if (!changes.length) return false;
     changes.forEach(({ next }) => { if (next) this.written.add(hash(next)); });
     // Until all of them are written, any of these can hold the last idea or the next one.
     this.held = new Set([...this.held, ...files.keys()]);
     this.note(new Map(changes.map(({ file, next }) => [file, next])));
-    for (const { file, at, seen, next } of changes) {
+    for (const { file, at, seen, next, whose } of changes) {
+      if (whose === "formatted") this.copyAside(`replaced/${file}`, seen!);
       if (!this.write(at, next, seen)) throw new Edited([file]);
       this.last.set(file, next);
     }
@@ -131,14 +132,14 @@ export class WorkingCopy {
    * If that file held an idea, all of the idea stays, because half of one can break the app.
    */
   restore(theirs: string[] = []): Left[] {
-    const edited = new Set([...this.edited(), ...theirs]);
-    const stays = [...edited].some((file) => this.held.has(file));
-    return [...this.before].flatMap(([file, was]) => {
+    const found = this.look().map((each) => (theirs.includes(each.file) ? { ...each, whose: "theirs" as const } : each));
+    const stays = found.some(({ file, whose }) => whose === "theirs" && this.held.has(file));
+    return found.flatMap(({ file, was, seen, whose }) => {
       try {
         const at = placeOf(this.root, file);
-        const seen = read(at);
-        if (same(seen, was)) return [];
-        if (!edited.has(file) && !(stays && this.held.has(file)) && this.write(at, was, seen)) {
+        if (whose !== "theirs" && same(seen, was)) return [];
+        if (whose === "formatted") this.copyAside(`replaced/${file}`, seen!);
+        if (whose !== "theirs" && !(stays && this.held.has(file)) && this.write(at, was, seen)) {
           this.last.set(file, was);
           return [];
         }
@@ -165,6 +166,13 @@ export class WorkingCopy {
     this.held = new Set(kept.keys());
     kept.forEach((content) => this.written.add(hash(content)));
     this.note();
+    // It was written a while ago, so no formatter is still busy with it.
+    utimesSync(this.journal, 0, 0);
+  }
+
+  /** Someone emptied Studio's folder while an idea is in the app. What it needs to put things back is written there again. */
+  noteAgain() {
+    if (this.before.size && !existsSync(this.journal)) this.note();
   }
 
   /** Files whose last commit holds an idea that was only being tried. */
@@ -192,14 +200,18 @@ export class WorkingCopy {
     try { return read(placeOf(this.root, file)); } catch { return undefined; }
   }
 
-  /** The files that hold neither what the builder had nor what Studio wrote there last. */
-  private edited(): string[] {
-    return [...this.before].filter(([file, was]) => {
-      const now = this.now(file);
-      if (now === undefined) return true;
+  /**
+   * Reads each file once and says whose it is. What gets replaced later has to be exactly the bytes that were judged here,
+   * so a save that lands in between is never taken for Studio's own.
+   */
+  private look(): Array<{ file: string; was: Buffer | null; seen: Buffer | null; whose: "ours" | "formatted" | "theirs" }> {
+    return [...this.before].map(([file, was]) => {
+      const seen = this.now(file);
+      if (seen === undefined) return { file, was, seen: null, whose: "theirs" };
       const ours = [was, ...(this.last.has(file) ? [this.last.get(file)!] : [])];
-      return !ours.some((each) => same(now, each)) && !(now && ours.some((each) => each && this.reformatted(file, now, each)));
-    }).map(([file]) => file);
+      if (ours.some((each) => same(seen, each))) return { file, was, seen, whose: "ours" };
+      return { file, was, seen, whose: seen && ours.some((each) => each && this.reformatted(file, seen, each)) ? "formatted" : "theirs" };
+    });
   }
 
   /** A formatter that goes over every change is not a person. It is quick, and what the file says stays exactly the same. */
@@ -237,9 +249,19 @@ export class WorkingCopy {
       const there = Buffer.alloc(fstatSync(open).size);
       if (readSync(open, there, 0, there.length, 0) !== there.length || !there.equals(seen)) return false;
       // Never emptied first, so an empty file always means that somebody emptied it.
-      for (let done = 0; done < content.length;) done += writeSync(open, content, done, content.length - done, done);
-      ftruncateSync(open, content.length);
-      return true;
+      const fill = (bytes: Buffer) => {
+        for (let done = 0; done < bytes.length;) done += writeSync(open, bytes, done, bytes.length - done, done);
+        ftruncateSync(open, bytes.length);
+      };
+      try {
+        fill(content);
+      } catch (error) {
+        // The disk is full. What was there still fits.
+        fill(seen);
+        throw error;
+      }
+      // Many editors save by putting a new file in this one's place. If that happened just now, theirs is there and this one is gone.
+      return statSync(at, { throwIfNoEntry: false })?.ino === fstatSync(open).ino;
     } finally {
       closeSync(open);
     }
@@ -312,23 +334,30 @@ export class WorkingCopy {
 
   /** The builder decides about these, today or another day. */
   askAbout(left: Left[]): Left[] {
-    const all = [...this.undecided().filter(({ file }) => !left.some((each) => each.file === file)), ...left];
+    // The oldest version is the one from before all ideas.
+    const before = this.undecided();
+    const all = [...before, ...left.filter(({ file }) => !before.some((each) => each.file === file))];
     hide(this.root);
     this.save(REVIEW, Buffer.from(JSON.stringify(all)));
     return all;
   }
 
-  /** Leaves these files as they are, or puts back what they held before the ideas. Then it returns where the builder's version of each is. */
-  decide(back: boolean): string[] {
-    const kept = !back ? [] : this.undecided().flatMap(({ file, saved }) => {
-      const at = placeOf(this.root, file);
-      const seen = read(at);
-      const aside = seen ? [this.copyAside(file, seen)] : [];
-      if (!this.write(at, saved ? this.aside(saved) : null, seen)) throw new Edited([file]);
-      return aside;
-    });
+  /**
+   * Leaves these files as they are, or puts back what they held before the ideas. Then it returns where the builder's version of
+   * each is, and the files whose earlier version is no longer there.
+   */
+  decide(back: boolean, asked: Left[]): { saved: string[]; gone: string[] } {
+    const [saved, gone]: [string[], string[]] = [[], []];
+    for (const { file, saved: earlier } of back ? asked : []) {
+      const was = earlier ? this.aside(earlier) : null;
+      const seen = this.now(file);
+      if ((earlier && !was) || seen === undefined) { gone.push(file); continue; }
+      if (same(seen, was)) continue;
+      if (seen) saved.push(this.copyAside(file, seen));
+      if (!this.write(placeOf(this.root, file), was, seen)) throw new Edited([file]);
+    }
     rmSync(ownPlace(this.root, REVIEW), { force: true });
-    return kept;
+    return { saved, gone };
   }
 
   private aside(saved: string): Buffer | null {
@@ -370,6 +399,8 @@ export class WorkingCopy {
     const holding = [...this.before].filter(([file, was]) => !same(this.now(file) ?? null, was)).map(([file]) => file);
     // Someone found the idea in their code since, and committed it. It is theirs now.
     const left = this.restore(holding.filter((file) => { const now = this.now(file); return now && same(now, this.lastCommit(file)); }));
+    // The question comes first, so it is still asked if Studio stops right here.
+    if (left.length) this.askAbout(left);
     this.forget();
     return holding.length ? { back: holding.filter((file) => !left.some((each) => each.file === file)), left } : null;
   }

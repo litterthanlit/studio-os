@@ -182,6 +182,22 @@ function saves() {
     assert.equal(tried(save, { late: true }), save, `saved later: ${JSON.stringify(save)}`);
   }
   assert.equal(tried(idea, { shown: [idea, "the next idea"] }), idea, "an idea that was there before is not Studio’s anymore");
+  // After Keep and Undo, an edit made in between is never a formatter's.
+  {
+    const app = repo({ "src/b.css": original });
+    try {
+      const copy = new WorkingCopy(app.at);
+      const files = new Map([["src/b.css", Buffer.from(idea)]]);
+      copy.put(files);
+      const before = copy.forget();
+      app.write("src/b.css", idea.replace(" {", "  {"));
+      copy.reopen(before, files);
+      assert.equal(copy.restore().length, 1);
+      assert.equal(app.read("src/b.css"), idea.replace(" {", "  {"));
+    } finally {
+      app.remove();
+    }
+  }
   // A formatter is quick and says the same. The same change later is somebody’s own.
   const formatted = ".b {\n  content: 'Save';\n}\n";
   assert.equal(tried(formatted), original);
@@ -198,10 +214,12 @@ function layout() {
   const css: Array<[string, string, boolean]> = [
     [".a>.b,.c{margin:0 1px;color:red!important}", ".a > .b,\n.c {\n  margin: 0 1px;\n  color: red !important;\n}\n", true], [".a .b{}", ".a.b{}", false], ["a :hover{}", "a:hover{}", false],
     ["a{b:calc(1px + 2px)}", "a{b:calc(1px +2px)}", false], ["a{b:url(http://x/A  b)}", "a{b:url(http://x/A b)}", false], ["/* it’s 'x */a{}", "/* it’s 'X */a{}", false], ["a{b:'it\\'s'}", "a{b:\"it's\"}", false], ["a{b:'x}", "a{ b:'x}", false],
+    ["a{b:hover{c:d}}", "a{b: hover{c:d}}", false], ["@media (width:1px){}", "@media (width: 1px) {\n}", true], ["@media (width>=1px){}", "@media (width> =1px){}", false], ["a{b:c\u00a0d}", "a{b:c d}", false], [".#{$x} .b{}", ".#{$x}.b{}", false],
   ];
   const tsx: Array<[string, string, boolean]> = [
     ["const a = 'S ave', b = (1 + 2) * 3", 'const a = "S ave",\n  b = (1 + 2) * 3;\n', true], ["const a = 'S ave'", 'const a = "Save"', false], ["a = `x  y`", "a = `x y`", false], ["a = /x y/", "a = /x  y/", false], ["(a + b) * c", "a + b * c", false],
     ["f(() => { return a })", "f(() => { return\n a })", false], ["a() // one", "a(); // two", false], ["a = 0x10", "a = 16", false], ["<p>Pay now <b>x</b></p>", "<p>\n  Pay now <b>x</b>\n</p>", true], ["<p>Pay now <b>x</b></p>", "<p>Pay now\n<b>x</b></p>", false], ["a ? b : c {", "a  ? b : c {", false],
+    ["// @ts-expect-error\na();\nb();", "a();\n// @ts-expect-error\nb();", false], ["// one\na()\nb()", "// one\na();\n\nb();\n", true], ["<p>a&#10;b</p>", "<p>a b</p>", false], ["f = () => {}", "(f) = () => {}", false],
   ];
   for (const [file, all] of [["a.css", css], ["a.tsx", tsx]] as const) for (const [one, other, same] of all) assert.equal(sameCode(file, Buffer.from(one), Buffer.from(other)), same, `${one} and ${other}`);
   assert.equal(sameCode("a.scss", Buffer.from("// don't\na{b:c}"), Buffer.from("// don't\na {\n  b: c;\n}\n")), true);
@@ -243,6 +261,40 @@ function interrupted() {
       app.remove();
     }
   }
+  // It lands in another file while Studio writes the first one, going in and coming back, in place or as a new file put there.
+  for (const back of [false, true]) for (const save of ["fs.writeFileSync(b, 'my save')", "fs.writeFileSync(b + '~', 'my save'), fs.renameSync(b + '~', b)"]) {
+    const app = repo({ "a.css": "first", "b.css": "second" });
+    try {
+      const trap = `const b = path.join(${JSON.stringify(app.at)}, "b.css"); let n = 0; ${once("ftruncateSync", `if (++n === ${back ? 3 : 1}) { ${save}; }`)}
+        ${back ? `const put = copy.put.bind(copy); copy.put = (files) => { put(files); console.log("left", JSON.stringify(copy.restore())); };` : ""}`;
+      const { stdout } = run(app.at, trap, { "a.css": "an idea", "b.css": "an idea too" });
+      assert.match(stdout, back ? /left \[\{"file":"b\.css","saved":"\.studio-os\/before\/b\.css"\}\]/ : /Edited b\.css/);
+      assert.equal(app.read("b.css"), "my save", `${save} while Studio ${back ? "puts things back" : "puts an idea in"}`);
+    } finally {
+      app.remove();
+    }
+  }
+  // The disk is full halfway through, so what was there goes back.
+  {
+    const app = repo({ "a.css": "first" });
+    try {
+      assert.match(run(app.at, `const real = fs.writeSync; let n = 0; fs.writeSync = (at, bytes, from, size, to) => { if (n++ === 1) throw new Error("ENOSPC"); return real(at, bytes, from, n === 1 ? 3 : size, to); };`, { "a.css": "a longer idea" }).stdout, /Error/);
+      assert.equal(app.read("a.css"), "first");
+    } finally {
+      app.remove();
+    }
+  }
+  // The question is there before what Studio needs to ask it is gone.
+  for (const step of ["const at = String(args[0]); if (at.endsWith('open.json')) die();"]) {
+    const app = repo({ "a.css": "first" });
+    try {
+      const trap = `const put = copy.put.bind(copy); copy.put = (files) => { put(files); fs.writeFileSync(path.join(${JSON.stringify(app.at)}, "a.css"), "my save"); ${once("rmSync", step)} require("node:module").syncBuiltinESMExports(); new WorkingCopy(${JSON.stringify(app.at)}).recover(); };`;
+      assert.equal(run(app.at, trap, { "a.css": "idea" }).signal, "SIGKILL");
+      assert.deepEqual([app.read("a.css"), new WorkingCopy(app.at).undecided()], ["my save", [{ file: "a.css", saved: ".studio-os/before/a.css" }]]);
+    } finally {
+      app.remove();
+    }
+  }
   // The save lands after Studio looked at the file and before it writes there.
   for (const [file, ideas] of [["a.css", { "a.css": "idea" }], ["new.css", { "new.css": "idea" }]] as Array<[string, Record<string, string>]>) {
     const app = repo({ "a.css": "first" });
@@ -269,15 +321,24 @@ function deciding() {
   try {
     const first = start();
     assert.deepEqual(first.undecided().map(({ file }) => file), ["src/a.css", "src/new.css"], "it is still a question after the program stopped");
-    assert.deepEqual(first.decide(false), []);
+    assert.deepEqual(first.decide(false, first.undecided()), { saved: [], gone: [] });
     assert.deepEqual([app.read("src/a.css"), first.undecided()], ["idea and my edit", []]);
     app.write("src/a.css", "a");
     rmSync(path.join(app.at, "src/new.css"));
     const second = start();
     app.write("src/a.css", "idea and my newer edit");
-    const saved = second.decide(true);
+    // Another round ends the same way before they answered. What counts is what was there before all of it.
+    const asked = second.undecided();
+    second.put(new Map([["src/a.css", Buffer.from("later idea")]]));
+    app.write("src/a.css", "idea and my newer edit");
+    assert.deepEqual(second.askAbout(second.restore()), asked);
+    const { saved, gone } = second.decide(true, asked);
+    assert.deepEqual(gone, []);
     assert.deepEqual([app.read("src/a.css"), app.read("src/new.css"), saved.map(app.read)], ["a", null, ["idea and my newer edit", "idea"]]);
     assert.deepEqual(second.undecided(), []);
+    // With the earlier version gone there is nothing to go back to, and nobody says that it worked.
+    app.write("src/a.css", "mine");
+    assert.deepEqual([second.decide(true, [{ file: "src/a.css", saved: ".studio-os/before/src/gone.css" }]), app.read("src/a.css")], [{ saved: [], gone: ["src/a.css"] }, "mine"]);
     // A repo can bring this file too. It names nothing outside Studio's own copies.
     app.write(".env", "secret");
     for (const odd of ["{", '"x"', JSON.stringify([{ file: "src/a.css", saved: ".env" }]), JSON.stringify([{ file: "src/a.css", saved: ".studio-os/before/../../.env" }]), JSON.stringify([{ file: "../x", saved: ".studio-os/before/src/a.css" }])]) {
@@ -1060,6 +1121,9 @@ async function savedMeanwhile() {
       assert.equal(await me.has("button", /^Change something$/), false, "one question at a time");
       await page.waitForTimeout(1400);
       assert.deepEqual(both(), theirs, `${button} left the save alone, also a second later`);
+      // Emptying Studio's folder in the meantime doesn't free the app for another window.
+      rmSync(path.join(app.at, ".studio-os/ideas"), { recursive: true });
+      await within(() => app.read(".studio-os/ideas/project"), "the folder is still this window's");
       assert.match(await agent(1), /src\/app\.css, src\/button\.jsx did not go back[\s\S]*Studio asks the builder/);
       // The question is still there after the page loaded again.
       await page.reload();
@@ -1191,6 +1255,31 @@ async function claiming() {
     }
     await page.mouse.click(...at);
     assert.equal(await orders(), 5, "a click after a cancelled touch");
+
+    // A second mouse button, and a second finger.
+    for (const button of ["right", "middle"] as const) {
+      const now = await orders();
+      await page.mouse.move(...at);
+      await page.mouse.down();
+      await page.waitForTimeout(400);
+      await page.mouse.down({ button });
+      await page.mouse.up();
+      await page.mouse.up({ button });
+      assert.equal(await orders(), now, `held with the ${button} button`);
+    }
+    const heard = await order.evaluateHandle((element) => {
+      const all: string[] = [];
+      for (const type of ["pointerup", "touchend", "click"]) element.addEventListener(type, () => all.push(type));
+      return all;
+    });
+    const two = [{ x: at[0], y: at[1], id: 1 }, { x: 300, y: 500, id: 2 }];
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: two.slice(0, 1) });
+    await page.waitForTimeout(400);
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: two });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: two.slice(1) });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(200);
+    assert.deepEqual(await heard.jsonValue(), [], "a second finger");
 
     // The app hears that the press ended, and not that it was let go of there.
     const watched = await middle(page.getByText("Watch"));

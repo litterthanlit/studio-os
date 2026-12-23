@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { BrowserContext, CDPSession, Page, Request } from "playwright-core";
-import { clearFolder, Edited, gitIn, openFolder, readIdea, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
+import { clearFolder, Edited, gitIn, openFolder, projectIn, readIdea, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
 import { answerFacts, codeFinder, type Alike, type PageFacts, type Place } from "./page-facts";
 import { pageLayer, type Card, type Layer, type Told, type View } from "./page-layer";
 import { Problem } from "./problem";
@@ -218,9 +218,9 @@ export class Ideas {
       case "point":
         // Ideas are open in another tab. That is where they can be seen.
         if (round) return this.tab?.page.bringToFront();
-        if (this.undecided.length) return this.show(this.resting());
         this.finish();
         this.drop();
+        if (this.undecided.length) return this.show(this.resting());
         this.tab = tab;
         if (await tab.ask("first")) return this.show({ step: "point" });
         // This tab was open before Studio got there, so its scripts would hear the person first. It starts over.
@@ -399,8 +399,12 @@ export class Ideas {
     const names = this.undecided.map(({ file }) => file).join(", ");
     if (!names) return this.show(this.resting());
     try {
-      const saved = this.copy.decide(back);
+      const { saved, gone } = this.copy.decide(back, this.undecided);
       this.undecided = [];
+      if (gone.length) {
+        this.notices.push(`The builder wanted ${gone.join(", ")} as it was before the ideas, but Studio’s copy of that is gone or the file can’t be written. It is as it was. Help them put it back.`);
+        return this.show({ step: "rest", note: `Studio couldn’t put ${gone.map((file) => path.basename(file)).join(", ")} back, because it no longer has the earlier version. Your version is still there.` });
+      }
       const where = saved.length ? ` What they had changed is in ${saved.join(", ")}.` : "";
       this.notices.push(back ? `The builder went back to ${names} as it was before the ideas.${where}` : `The builder keeps ${names} as it is now. It may still hold part of an idea. Leave it unless they ask.`);
       return this.show({ step: "rest", note: back ? `Back to before the ideas.${saved.length ? ` Your version is in ${saved[0]}${saved.length > 1 ? ` and ${saved.length - 1} more` : ""}.` : ""}` : "Kept as it is." });
@@ -420,17 +424,20 @@ export class Ideas {
     this.secondLook = undefined;
     const left = this.copy.restore();
     const committed = this.copy.committed();
-    this.copy.forget();
+    // The question comes first, so it is still asked if Studio stops right here.
     if (left.length) {
       this.notices.push(leftAlone(left));
-      this.undecided = this.copy.askAbout(left);
+      this.copy.askAbout(left);
     }
+    this.undecided = this.copy.undecided();
+    this.copy.forget();
     this.warnOf(committed);
     return left;
   }
 
   private goBack() {
-    this.copy.restore();
+    const left = this.copy.restore();
+    if (left.length) this.copy.askAbout(left);
     this.secondLook = setTimeout(() => {
       const names = this.lookAgain().map(({ file }) => path.basename(file)).join(", ");
       if (names && this.view.step === "rest") void this.show(this.resting(`${names} changed right after Studio put it back. Studio left it alone.`));
@@ -537,7 +544,13 @@ export class Ideas {
   /** Notices what the agent has written since the last look. An idea is ready once its idea.json is there, and stays as it is once picked. */
   private look() {
     const { round } = this;
-    if (!round?.pictured || this.closed) return;
+    if (this.closed) return;
+    // Something like git clean can empty Studio's folder. Another window would then find this repo free.
+    if (!projectIn(this.root)) {
+      openFolder(this.root, this.project);
+      this.copy.noteAgain();
+    }
+    if (!round?.pictured) return;
     for (const id of [...round.cards.keys(), this.nextLetter(round)]) {
       const card = round.cards.get(id);
       const at = statSync(path.join(round.folder, id, "idea.json"), { throwIfNoEntry: false })?.mtimeMs;
@@ -874,9 +887,7 @@ function leftAlone(left: Left[]) {
 
 /** Puts back what a window that was killed left in the repo. Says so for the agent and for the builder, or nothing if there was nothing. */
 export function putBack(root: string): { agent: string; builder: string } | null {
-  const copy = new WorkingCopy(root);
-  const found = copy.recover();
-  if (found?.left.length) copy.askAbout(found.left);
+  const found = new WorkingCopy(root).recover();
   clearFolder(root);
   if (!found) return null;
   const { back, left } = found;

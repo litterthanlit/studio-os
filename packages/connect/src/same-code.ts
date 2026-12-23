@@ -3,10 +3,25 @@ import { parse, type ParserPlugin } from "@babel/parser";
 const STYLES = /\.(css|scss|less|pcss|postcss)$/i;
 const SCRIPTS = /\.([cm]?[jt]s|[jt]sx)$/i;
 
+/** Whether a colon stands before a value, as in color: red. Before a block it can be part of a selector, as in a:hover. */
+function isValue(told: string[], index: number): boolean {
+  for (let at = index, depth = 0; at < told.length; at++) {
+    const each = told[at]!;
+    if (each === "(") depth++;
+    // Inside brackets that started earlier, as in @media (width: 1px).
+    if (each === ")" && --depth < 0) return true;
+    if (!depth && each === "{") return false;
+    if (!depth && (each === ";" || each === "}")) return true;
+  }
+  return true;
+}
+
 /** One stylesheet as a list of what it says, or nothing if it can't be read for certain. */
 function styles(text: string, lineComments: boolean): string | null {
+  // Where a name is put together from parts, a space can split it in two.
+  if (/[#@]\{/.test(text)) return null;
   const told: string[] = [];
-  const token = /\/\*[^]*?\*\/|(\/\/[^\n]*)|("(?:\\[^]|[^"\\\n])*"|'(?:\\[^]|[^'\\\n])*')|url\(\s*[^"'\s)][^)]*\)|(\s+)|[{}()[\];:,>!]|[^\s"'{}()[\];:,>!/]+|[^]/giy;
+  const token = /\/\*[^]*?\*\/|(\/\/[^\n]*)|("(?:\\[^]|[^"\\\n])*"|'(?:\\[^]|[^'\\\n])*')|url\(\s*[^"'\s)][^)]*\)|([ \t\r\n\f]+)|[{}()[\];:,>!]|[^ \t\r\n\f"'{}()[\];:,>!/]+|[^]/giy;
   for (let found = token.exec(text); found; found = token.exec(text)) {
     const [whole, line, quoted, space] = found;
     let each = whole;
@@ -15,8 +30,13 @@ function styles(text: string, lineComments: boolean): string | null {
     if (quoted && !/["'\\]/.test(quoted.slice(1, -1))) each = `"${quoted.slice(1, -1)}"`;
     told.push(space ? " " : each);
   }
-  const words = told.filter((each, index) => each !== " " || !(
-    /^([{}(;:,>!]|)$/.test(told[index - 1] ?? "") || /^([{});,>!]|)$/.test(told[index + 1] ?? "")));
+  const words = told.filter((each, index) => {
+    if (each !== " ") return true;
+    const [before, after] = [told[index - 1] ?? "", told[index + 1] ?? ""];
+    if (before === ">" && after.startsWith("=")) return true;
+    if (before === ":" && !isValue(told, index)) return true;
+    return !(/^([{}(;:,>!]|)$/.test(before) || /^([{});,>!]|)$/.test(after));
+  });
   // The last semicolon in a block says nothing.
   return JSON.stringify(words.filter((each, index) => each !== ";" || (words[index + 1] ?? "}") !== "}"));
 }
@@ -25,13 +45,23 @@ function styles(text: string, lineComments: boolean): string | null {
 function script(text: string, file: string): string | null {
   const plugins: ParserPlugin[] = ["typescript", "decorators", ...(/\.[cm]?ts$/i.test(file) ? [] : ["jsx" as const])];
   try {
-    const { program, comments } = parse(text, { sourceType: "unambiguous", plugins, attachComment: false, allowReturnOutsideFunction: true });
-    return JSON.stringify([program, comments?.map(({ type, value }) => [type, value.trimEnd()])], function (key, value) {
+    const { program, tokens } = parse(text, { sourceType: "unambiguous", plugins, attachComment: false, allowReturnOutsideFunction: true, tokens: true });
+    // Some comments are about the code right after them. The marks a formatter adds or drops don't count.
+    let place = 0;
+    const comments = (tokens as Array<{ type: string | { label: string }; value: string }>).flatMap(({ type, value }) => {
+      if (typeof type === "string") return [[type, value.trimEnd(), place]];
+      if (!/^([,;()]|jsxText)$/.test(type.label)) place++;
+      return [];
+    });
+    return JSON.stringify([program, comments], function (key, value) {
       if (/^(start|end|loc|range)$/.test(key)) return undefined;
       // How a number or a pattern is written stays. Quotes, brackets and trailing commas don't count.
       if (key === "extra") return /Numeric|BigInt|Decimal/.test(this.type) ? value.raw : undefined;
-      if (this.type === "JSXText" && key === "value") return jsxText(value);
-      if (key === "children" && Array.isArray(value)) return value.filter((child) => child.type !== "JSXText" || jsxText(child.value));
+      // As it is written, because &#32; is a space that stays.
+      if (this.type === "JSXText" && key === "value") return jsxText(this.extra.raw);
+      if (key === "children" && Array.isArray(value)) return value.filter((child) => child.type !== "JSXText" || jsxText(child.extra.raw));
+      // (f) = () => {} leaves the function without a name.
+      if (this.type === "AssignmentExpression" && key === "left" && value.extra?.parenthesized) return [value];
       return value;
     });
   } catch {

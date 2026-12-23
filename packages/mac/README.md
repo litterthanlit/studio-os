@@ -1,0 +1,86 @@
+# Studio OS for Mac
+
+Open your app, point at part of it, and see three ideas in place. Shape one by hand and keep it. Your own coding agent makes the ideas.
+
+It needs macOS 13 or newer. You also need Claude Code, Codex or Cursor’s `cursor-agent`, installed and signed in by you.
+
+## Make the app on your Mac
+
+You need [Node](https://nodejs.org) 22.12 or newer. In Terminal:
+
+```bash
+git clone https://github.com/litterthanlit/studio-os.git
+cd studio-os
+npm ci
+npm --prefix packages/mac ci
+npm --prefix packages/mac run app
+open "packages/mac/release/Studio OS.app"
+```
+
+You can also drag `Studio OS.app` from `packages/mac/release` to Applications. An app you build yourself opens without a warning. To update, pull the latest code, run the last three commands again, and replace the copy in Applications.
+
+## Open your app
+
+1. Choose the folder of your app.
+2. The first time, Studio asks before it runs anything, because running a folder runs its code. It uses your `dev` or `start` script, and installs packages first if they are missing.
+3. Your app fills the window. If Studio can’t tell where it is running, type its address.
+4. Choose **Change something**, point at a part of your app and say what you would like to see.
+
+Read [how ideas work](../connect/README.md#try-ideas-in-the-running-app) for what happens to your code.
+
+## Your agent
+
+Studio starts the agent you have installed, in a terminal inside the window, with one opening message. It asks the agent to make your ideas with Studio’s command. The terminal stays closed until the agent needs you. You sign in to your agent yourself. Studio never reads that sign-in, and never types an answer for you.
+
+- **Claude Code** may run Studio’s ideas command and edit files in `.studio-os/ideas/` without asking. For anything else it follows your own settings.
+- **Codex** and **Cursor** get no extra permission from Studio. They ask you as they normally would.
+
+Studio never tells an agent to skip its permission questions. It writes its command to `~/.studio-os/bin/studio-os`. That command uses the Node on your computer.
+
+Your app’s sign-in is saved in Studio’s own folder in `~/Library/Application Support`, apart from your browser. It isn’t encrypted, so don’t use this app on an account you share.
+
+## Open a zip that someone else built
+
+Take the `arm64` zip for a Mac with Apple silicon, or the `x64` zip for an Intel Mac. Only open it if you trust the person who sent it.
+
+macOS warns you, because Apple hasn’t checked this app.
+
+1. Unzip it and drag `Studio OS.app` to Applications.
+2. Open it once, then close the warning.
+3. Choose Apple menu > **System Settings** > **Privacy & Security**.
+4. Go to **Security**, then click **Open**.
+5. Click **Open Anyway**. The button is there for about an hour after you tried to open the app.
+6. Enter your login password, then click **OK**.
+
+These are Apple’s own steps: [Open a Mac app from an unknown developer](https://support.apple.com/en-us/guide/mac-help/mh40616/mac). Apple also explains [how to open apps safely](https://support.apple.com/en-us/102445). If your Mac says something else, follow Apple’s page, or build the app yourself.
+
+## Not in this version
+
+- Taking the picture for **Show the result**. Studio’s website still does that with its [browser helper](../connect/README.md#show-your-running-app-to-studio).
+- Saving the choices you make in your app to Studio.
+- Cloud agents.
+- More than one app at a time.
+- Automatic updates.
+- Apple signing and notarisation.
+
+## For developers
+
+| Command, from the repo root | What it does |
+| --- | --- |
+| `npm --prefix packages/mac start` | Builds and runs the app without packaging it. |
+| `npm --prefix packages/mac run typecheck` | Checks the types. |
+| `npm --prefix packages/mac run app` | Builds, packages, signs and zips. |
+| `npm --prefix packages/mac run check` | Proves the finished app. |
+| `npm run proof:all -- proof:mac` | Runs the Mac proofs. |
+
+**Packaging** (`scripts/package.mjs`) takes `dist/` and `node-pty` for one architecture, and nothing else. Add `-- --arch x64` or `-- --arch arm64` to choose. The default is your Mac’s own, or `arm64` on other systems. The app and zips land in `release/`.
+
+**Signing** is ad-hoc, because there is no Apple Developer account. A Mac uses its own `codesign`. Linux needs `rcodesign` 0.29.0 or newer from [apple-platform-rs](https://github.com/indygreg/apple-platform-rs/releases). Check the download against its `.sha256` file, then put it on your `PATH` or set `RCODESIGN` to it. `--no-sign` skips signing, for an app you only want to check.
+
+**The check** (`scripts/check.mjs`) reads the app without a Mac: signatures, architecture, links, the archive, fuses, `Info.plist`, the icon, size, and anything of the build computer left inside. Give it a path to check another copy, and `--unsigned` for an unsigned one.
+
+**Fuses** are in `scripts/app.mjs`. The app can’t be run as plain Node, takes no Node options or debugger arguments, and loads only its own checked archive. Cookie encryption is off. It keeps a key in the Keychain, and an ad-hoc signature changes with each build, so you could be asked for your password after every one.
+
+**The icon** is committed. Change it with `node packages/mac/scripts/icon.mjs`, which needs Playwright’s Chromium.
+
+**CI** builds and checks an unsigned `arm64` app on Linux, and runs the Mac proofs there. No job runs on macOS.

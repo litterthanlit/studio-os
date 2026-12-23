@@ -95,6 +95,10 @@ class Opened {
   agent: AgentId | null = null;
   choosing = false;
   owed: "nothing" | "asked" | "working" = "nothing";
+  /** The agent has asked the person something, and they haven't answered. */
+  waiting = false;
+  /** When they last typed something to it. */
+  typed = -Infinity;
   timer?: ReturnType<typeof setInterval>;
 
   /** `agreed` is the plan the person said yes to here. It holds for trying again, too. */
@@ -143,9 +147,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
       close: () => this.drop(),
       meet: (agent) => this.meet(agent),
       goWithout: () => this.goWithout(),
-      appOpen: () => this.app.step === "open",
-      // Without Git there are no ideas, so no agent to wait for.
-      arrived: () => this.app.step === "open" && (!this.first.meeting || !this.current?.folder.root),
+      arrived: () => this.app.step === "open",
     });
   }
 
@@ -513,8 +515,14 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
   }
 
   type(tab: PanelTab, text: string) {
-    const terminal = this.current?.terminals[tab];
-    if (terminal?.running) terminal.write(text);
+    const opened = this.current;
+    const terminal = opened?.terminals[tab];
+    if (!opened || !terminal?.running) return;
+    terminal.write(text);
+    // The terminal's own replies to a program start with an escape, and so do the arrows that only move through a list.
+    if (tab !== "agent" || text.startsWith("\x1b")) return;
+    opened.waiting = false;
+    opened.typed = performance.now();
   }
 
   size(tab: PanelTab, columns: number, rows: number) {
@@ -550,6 +558,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
     const before = opened.owed;
     opened.owed = owed;
     if (owed === "nothing" && before !== "nothing") opened.choosing = false;
+    if (owed === "working" && before !== "working") opened.waiting = false;
     if (owed === "asked" && before !== "asked" && !opened.terminals.agent?.running) void this.engage(opened);
     this.tell(opened);
   }
@@ -560,11 +569,10 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
     const listening = opened.helper?.listening() ?? false;
     if (this.first.meeting && listening && terminal?.running && opened.agent === this.ports.store.kept.agent) {
       this.first.meeting = false;
-      this.first.advance();
     }
     // Until it has reached Studio, an agent from the setup may be asking its first questions.
     const owed = this.first.meeting && opened.owed === "nothing" ? "asked" : opened.owed;
-    const next: AgentStep = opened.choosing
+    const step: AgentStep = opened.choosing
       ? { step: "choose", found: this.found ?? [], looking: !this.found }
       : this.ports.agentStep({
         agent: opened.agent ?? this.ports.store.kept.agent,
@@ -572,8 +580,11 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
         started: Boolean(terminal),
         owed,
         listening,
-        quietFor: terminal?.quietFor ?? 0,
+        waiting: opened.waiting,
+        quietFor: Math.min(terminal?.quietFor ?? 0, performance.now() - opened.typed),
       });
+    opened.waiting = step.step === "needs-you";
+    const next: AgentStep = step.step === "working" && this.first.meeting ? { ...step, starting: true } : step;
     // An agent that hasn't reached Studio yet may still have something to ask.
     if (this.opened && !waits(next) && (listening || owed !== "asked")) {
       this.open = this.opened = false;
@@ -611,7 +622,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
 
   private launch(opened: Opened, agent: AgentId) {
     const { ports } = this;
-    opened.choosing = false;
+    opened.choosing = opened.waiting = false;
     try {
       const command = ports.agentCommand(agent, { command: ports.installCommand(ports.home, ports.cli), project: opened.folder.project });
       const size = this.sizes.agent;
@@ -686,10 +697,6 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
 
   // ---- The first run --------------------------------------------------------------------------------------------------------
 
-  begin() {
-    this.first.begin();
-  }
-
   chooseApp(folder: string) {
     this.first.chooseApp(folder);
   }
@@ -704,9 +711,5 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
 
   back() {
     this.first.back();
-  }
-
-  enter() {
-    this.first.enter();
   }
 }

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { alive, inPage, ready, SHOP, stage, within } from "./fixtures/mac-app";
+import { alive, inPage, ready, SHOP, sleep, stage, within } from "./fixtures/mac-app";
 
 async function main() {
   if (!await ready("Mac first run proof")) return;
@@ -23,18 +23,18 @@ async function main() {
   try {
     const first = await launch();
     const { ui } = first;
-    /** Only ever Enter, on what already has the keyboard. */
+    /** Only ever Enter, on the answer that is already picked and already has the keyboard. */
     const next = async () => {
-      await within(() => ui.evaluate(() => /^(Continue)?$/.test(document.activeElement?.textContent ?? "") && document.activeElement !== document.body), "Nothing has the keyboard.");
+      await within(() => ui.evaluate(() => document.activeElement instanceof HTMLInputElement && document.activeElement.checked), "Nothing has the keyboard.");
       await ui.keyboard.press("Enter");
     };
     await first.see("Hello.");
-    await first.shot("hello");
-    await next();
     await first.see("Which app are you working on?");
     await within(() => ui.getByRole("radio", { name: /shop/ }).isChecked(), "Their app was not found and picked.");
     assert.equal(await ui.getByRole("radio").count(), 1, "Only apps with a page are offered.");
-    await first.see("npm run dev");
+    // What it runs and that Studio remembers it, next to a button that says what it does.
+    await first.see(/Runs npm run dev in this folder\. Studio remembers this/);
+    await ui.getByRole("button", { name: "Run shop", exact: true }).waitFor();
     assert.ok(!existsSync(path.join(home, "server.pid")), "Nothing of theirs runs before they say so.");
     await first.shot("which app");
     await next();
@@ -42,28 +42,32 @@ async function main() {
     await within(() => ui.getByRole("radio", { name: /Claude Code/ }).isChecked(), "Their agent was not found and picked.");
     await within(() => existsSync(path.join(home, "server.pid")) && running.add(serverPid()), "The app doesn’t start behind the question.");
     assert.deepEqual(notes(), [], "No agent starts before they say so.");
+    assert.equal(await theirPages(), 0, "Their app waits until the setup is over.");
+    assert.equal(kept().welcomed, undefined);
     await first.shot("who");
     await next();
 
-    const { pid } = await within(() => notes()[0], "The agent never started.");
-    running.add(Number(pid));
-    await first.see("Getting shop ready");
-    await first.see(/Answer below\./);
-    await ui.getByRole("button", { name: "Open shop" }).waitFor();
-    assert.equal(await theirPages(), 0, "Their app waits until the setup is over.");
-    assert.equal(kept().welcomed, undefined);
-    await first.shot("one question");
-    // The keyboard is already where the answer goes.
-    await within(() => ui.evaluate(() => Boolean(document.activeElement?.closest("#view-agent"))), "The question has no keyboard.");
-    await ui.keyboard.press("y");
     await within(async () => (await theirPages()) === 1, "They never got to their app.");
     const page = await first.theirs();
     const theirs = await inPage(page);
     await theirs.find("button", /^Change something$/);
     assert.equal(kept().welcomed, true);
-    await within(async () => !(await ui.locator("#panel").isVisible()), "The drawer stayed.");
+    const { pid } = await within(() => notes()[0], "The agent never started.");
+    running.add(Number(pid));
+    assert.ok(!notes().some(({ answered }) => answered), "Their app is there while the agent still connects.");
     await first.shot("their app");
-    console.log("  four times Enter and one answer, and their app fills the window");
+    console.log("  twice Enter, and their app fills the window");
+
+    // The agent's own question comes beside it.
+    await first.see(/Answer below\./);
+    // Another size, and the agent draws its question again. It is still a question.
+    await now.app!.evaluate(({ BaseWindow }) => { const window = BaseWindow.getAllWindows()[0]!; const [width, height] = window.getSize(); window.setSize(width! - 60, height!); });
+    await sleep(1500);
+    assert.ok(await ui.getByText(/Answer below\./).isVisible(), "Drawing the question again answers nothing.");
+    await first.shot("one question");
+    await ui.locator("#view-agent textarea").press("y");
+    await within(async () => !(await ui.locator("#panel").isVisible()), "The drawer stayed.");
+    console.log("  one answer, and the agent is there");
 
     const before = css();
     await askFor(page, "Make it rounder");

@@ -21,11 +21,12 @@ import {
   onThisComputer, opensOutside, question, readAsk, studioOrigins,
 } from "../packages/mac/src/guard";
 import { layout, onScreen, panelHeight } from "../packages/mac/src/layout";
+import { agentStep } from "../packages/mac/src/agents";
 import { localAddresses } from "../packages/mac/src/dev-server";
 import { readFolder } from "../packages/mac/src/folder";
 import { ENDING, Session, type Ports, type Running, type Screen } from "../packages/mac/src/session";
 import { Store } from "../packages/mac/src/store";
-import { BAR, NOTICE, PANEL, type AgentId, type AgentStep, type Asks, type Found } from "../packages/mac/src/shared";
+import { BAR, NOTICE, PANEL, type AgentId, type Asks, type Found } from "../packages/mac/src/shared";
 import { ownScreen } from "./fixtures/screen";
 
 const root = path.join(__dirname, "..");
@@ -146,6 +147,7 @@ function fakes() {
   let address: Promise<string | null> = Promise.resolve("http://localhost:3000/");
   let gate: Promise<unknown> = Promise.resolve();
   let searching: Promise<unknown> = Promise.resolve();
+  let loading: Promise<unknown> = Promise.resolve();
 
   function terminal(name: string, command: string[] = [], cwd = "") {
     const text: Array<(text: string) => void> = [];
@@ -190,13 +192,8 @@ function fakes() {
     createTerminal: ({ command, cwd }) => terminal("agent", command, cwd),
     findAgents: async () => { log.push("find"); return facts.found; },
     agentCommand: (agent, { command, project }) => [agent, command, project],
-    // A simple version of the real rules, enough to drive the session.
-    agentStep: ({ agent, running, started, owed, quietFor }): AgentStep => {
-      if (!agent || !started) return { step: "none" };
-      if (!running) return { step: "stopped", agent, unfinished: owed !== "nothing" };
-      if (owed === "nothing") return { step: "ready", agent };
-      return quietFor > 1000 ? { step: "needs-you", agent } : { step: "working", agent };
-    },
+    // The real rules, on a clock that runs eight times as fast.
+    agentStep: (facts) => agentStep({ ...facts, quietFor: facts.quietFor * 8 }),
     installCommand: (home) => `${home}/.studio-os/bin/studio-os`,
     agentFiles: (_home, project) => ({ key: "key", save: () => { log.push(`key ${project}`); }, farewell: (text) => { log.push(`for the agent: ${text}`); } }),
     recoverFolder: async (root) => { log.push(`look in ${root}`); return facts.left; },
@@ -221,7 +218,7 @@ function fakes() {
       const screen = {
         engine: { pages: () => [], on: () => undefined, newCDPSession: async () => { throw new Error("No page."); }, close: async () => {}, end: () => { log.push(`end ${project}`); } } as Screen["engine"],
         ready: async () => {},
-        show: async (url: string) => { if (facts.loadFails) throw new Error("ERR_CONNECTION_REFUSED"); log.push(`open ${url}`); },
+        show: async (url: string) => { await loading; if (facts.loadFails) throw new Error("ERR_CONNECTION_REFUSED"); log.push(`open ${url}`); },
         reload: () => { log.push("reload"); },
         closeWindows: () => {},
         listen: (next: typeof events) => { events = next; },
@@ -241,6 +238,7 @@ function fakes() {
     set address(next: Promise<string | null>) { address = next; },
     set gate(next: Promise<unknown>) { gate = next; },
     set searching(next: Promise<unknown>) { searching = next; },
+    set loading(next: Promise<unknown>) { loading = next; },
     app: () => session.shown().app,
     agent: () => session.shown().agent,
     panel: () => session.shown().panel,
@@ -304,6 +302,7 @@ async function sessionChecks() {
     await pause(1100);
     assert.equal(fake.panel().open, false, "It opens once for each time the agent needs the person.");
     fake.session.panel({ open: true });
+    fake.session.type("agent", "y");
     fake.of("agent")[0]!.quietFor = 0;
     await until("working again", () => fake.agent().step === "working");
     assert.equal(fake.panel().open, true, "The person opened it, so it stays.");
@@ -568,19 +567,21 @@ async function newcomer(apps = [app("/code/shop"), app("/code/blog")], prepare: 
 
 async function atAgent(prepare?: (fake: Fake) => void) {
   const fake = await newcomer(undefined, prepare);
-  fake.session.begin();
   fake.session.startApp();
   await until("the app to be on its way", () => fake.of("app").length === 1);
   return fake;
 }
 
-/** The setup's last step with the app open and the agent not heard from. */
+/** The setup's last step. The agent runs and hasn't been heard from, and the app's page loads until `arrive`. */
 async function atReady(prepare?: (fake: Fake) => void) {
-  const fake = await atAgent(prepare);
-  await until("the app", () => fake.app().step === "open");
+  let arrive!: () => void;
+  const fake = await atAgent((each) => {
+    prepare?.(each);
+    each.loading = new Promise<void>((resolve) => { arrive = resolve; });
+  });
   fake.session.useAgent("claude");
   await until("the agent", () => fake.of("agent").length === 1);
-  return fake;
+  return Object.assign(fake, { arrive });
 }
 
 async function finished(fake: Fake) {
@@ -592,32 +593,24 @@ async function setupChecks() {
   {
     let arrive!: () => void;
     const fake = await newcomer(undefined, (each) => { each.searching = new Promise<void>((resolve) => { arrive = resolve; }); });
-    assert.deepEqual(setup(fake), { step: "hello" });
+    assert.deepEqual(setup(fake), { step: "app", apps: [], looking: true, chosen: null }, "The greeting and the first question are one screen.");
     assert.deepEqual(fake.log, ["find apps", "find"], "Both searches begin before anything is asked.");
     // Outside its own step an ask does nothing.
     fake.session.startApp();
     fake.session.chooseApp("/code/blog");
     fake.session.useAgent("claude");
     fake.session.skipAgent();
-    fake.session.enter();
     fake.session.back();
     fake.session.startAgent();
     fake.session.goTo("canvas");
     fake.session.panel({ open: true });
-    assert.deepEqual([step(fake), fake.kept.agent, fake.session.shown().place, fake.panel().open], ["hello", null, "app", false]);
-    fake.session.begin();
-    assert.deepEqual(setup(fake), { step: "app", apps: [], looking: true, chosen: null });
-    fake.session.startApp();
-    assert.equal(step(fake), "app");
+    assert.deepEqual([step(fake), fake.kept.agent, fake.session.shown().place, fake.panel().open], ["app", null, "app", false]);
     arrive();
     await until("the apps", () => !choosing(fake).looking);
     assert.equal(choosing(fake).chosen, "/code/shop");
     fake.session.chooseApp("/code/elsewhere");
     assert.equal(choosing(fake).chosen, "/code/shop", "Only what is on the screen can be chosen.");
     fake.session.chooseApp("/code/blog");
-    fake.session.back();
-    assert.equal(step(fake), "hello");
-    fake.session.begin();
     assert.equal(choosing(fake).chosen, "/code/blog");
     assert.equal(fake.terminals.length, 0);
     assert.deepEqual(fake.kept.trusted, {});
@@ -631,7 +624,6 @@ async function setupChecks() {
       each.facts.gone.add("/code/lost");
       each.searching = new Promise<void>((resolve) => { arrive = resolve; });
     });
-    fake.session.begin();
     assert.deepEqual([choosing(fake).apps, choosing(fake).chosen], [[app("/code/old")], "/code/old"]);
     fake.session.choose("/code/mine");
     assert.equal(choosing(fake).chosen, "/code/mine");
@@ -654,7 +646,6 @@ async function setupChecks() {
 
   {
     const fake = await newcomer();
-    fake.session.begin();
     fake.facts.commands["/code/shop"] = "npm run start";
     fake.session.startApp();
     assert.deepEqual([choosing(fake).apps[0]!.command, fake.terminals.length, fake.kept.trusted], ["npm run start", 0, {}], "A command nobody has seen never runs.");
@@ -681,26 +672,33 @@ async function setupChecks() {
     assert.equal(fake.of("agent").length, 0);
     fake.session.useAgent("claude");
     fake.session.useAgent("claude");
-    await until("the agent, unasked", () => fake.of("agent").length === 1);
-    await until("working", () => fake.agent().step === "working");
-    assert.equal(step(fake), "ready");
-    fake.of("agent")[0]!.quietFor = 5000;
-    await until("needs you", () => fake.agent().step === "needs-you" && fake.panel().open);
-    fake.of("agent")[0]!.quietFor = 0;
-    await until("working again", () => fake.agent().step === "working");
-    await pause(600);
-    assert.deepEqual([step(fake), fake.panel().open, fake.kept.welcomed], ["ready", true, undefined], "It may still have a question.");
-    fake.facts.listening = true;
-    await until("done", () => step(fake) === "done");
-    assert.deepEqual([fake.panel().open, fake.kept.welcomed], [false, true]);
+    assert.equal(step(fake), "done", "There is an app to go to, so nothing holds them up.");
     fake.session.back();
-    fake.session.enter();
     assert.equal(step(fake), "done");
+    await until("the agent, unasked", () => fake.of("agent").length === 1);
+    await until("starting", () => fake.agent().step === "working");
+    assert.deepEqual(fake.agent(), { step: "working", agent: "claude", starting: true });
     await finished(fake);
-    assert.equal(fake.of("agent").length, 1);
-    assert.equal(fake.kept.last, "/code/shop");
+    assert.equal(fake.panel().open, false, "The app has the window while the agent connects beside it.");
+    const agent = fake.of("agent")[0]!;
+    agent.quietFor = 5000;
+    await until("needs you", () => fake.agent().step === "needs-you" && fake.panel().open);
+    fake.session.type("agent", "y");
+    agent.quietFor = 0;
+    await until("starting again", () => fake.agent().step === "working");
+    await pause(600);
+    assert.deepEqual([fake.agent().step, fake.panel().open], ["working", true], "It may still have a question.");
+    fake.facts.listening = true;
+    await until("the drawer to close", () => !fake.panel().open);
+    assert.equal(fake.agent().step, "ready");
+    // From here on it is simply at work.
+    fake.facts.listening = false;
+    fake.facts.owed = "working";
+    await until("work", () => fake.agent().step === "working");
+    assert.deepEqual(fake.agent(), { step: "working", agent: "claude" });
+    assert.deepEqual([fake.of("agent").length, fake.kept.last], [1, "/code/shop"]);
     await fake.session.quit();
-    passed("setup: the agent starts by itself and the window is theirs once it listens");
+    passed("setup: the window is theirs once the app is there, and the agent connects beside it");
   }
 
   {
@@ -710,21 +708,61 @@ async function setupChecks() {
     fake.session.useAgent("claude");
     await pause(30);
     assert.deepEqual([step(fake), fake.of("agent").length], ["ready", 0]);
-    fake.session.enter();
-    assert.equal(step(fake), "ready", "There is no app to go to yet.");
     serve();
     await until("the app and the agent", () => fake.app().step === "open" && fake.of("agent").length === 1);
-    fake.session.enter();
-    assert.equal(step(fake), "done");
     await finished(fake);
-    fake.of("agent")[0]!.quietFor = 5000;
-    await until("the drawer", () => fake.agent().step === "needs-you" && fake.panel().open);
-    await pause(600);
-    assert.equal(fake.panel().open, true, "It stays while the agent needs the person.");
-    fake.facts.listening = true;
-    await until("the drawer to close", () => !fake.panel().open);
     await fake.session.quit();
-    passed("setup: going in before the agent is ready");
+    passed("setup: an agent chosen before there is an app to work on");
+  }
+
+  {
+    // Its terminal can be looked at while the app still starts, and what was opened by hand stays.
+    const fake = await atReady();
+    assert.deepEqual([step(fake), fake.panel().open], ["ready", false]);
+    fake.session.panel({ open: true, tab: "agent" });
+    fake.arrive();
+    await finished(fake);
+    fake.facts.listening = true;
+    await until("ready", () => fake.agent().step === "ready");
+    assert.equal(fake.panel().open, true);
+    await fake.session.quit();
+    passed("setup: the agent's terminal opens when asked for");
+  }
+
+  {
+    // As Codex does it: a list to sign in from, drawn again whenever the window changes size.
+    const fake = await atReady();
+    const chooser = "\x1b[2J\x1b[H  Welcome to Codex\r\n\r\n> 1. Sign in with ChatGPT\r\n  2. Sign in with Device Code\r\n  Press enter to continue";
+    const agent = fake.of("agent")[0]!;
+    agent.quietFor = 5000;
+    await until("needs you", () => fake.agent().step === "needs-you" && fake.panel().open);
+    const steps = new Set<string>();
+    const redraw = async (why: string) => {
+      steps.clear();
+      for (let time = 0; time < 14; time++) {
+        agent.text += chooser;
+        agent.quietFor = 0;
+        await pause(60);
+        steps.add(fake.agent().step);
+      }
+      assert.deepEqual([[...steps], fake.panel().open], [["needs-you"], true], why);
+    };
+    await redraw("It is still the same question.");
+    // The terminal's own replies to the program, a click elsewhere and an arrow in the list.
+    for (const text of ["\x1b[1;1R", "\x1b[?1;2c", "\x1b[I", "\x1b[O", "\x1b[B"]) fake.session.type("agent", text);
+    fake.session.type("app", "y");
+    await redraw("Nothing of this is an answer.");
+    fake.arrive();
+    await finished(fake);
+    await redraw("Their app being there answers nothing either.");
+    fake.session.type("agent", "\r");
+    // Before the agent has drawn anything about it.
+    agent.quietFor = 5000;
+    await until("starting", () => fake.agent().step === "working");
+    await pause(600);
+    assert.equal(fake.agent().step, "working", "They have only just answered.");
+    await fake.session.quit();
+    passed("the agent needs the person until they answer, however often it draws the question");
   }
 
   {
@@ -756,7 +794,8 @@ async function setupChecks() {
     assert.equal(fake.of("agent")[0]!.running, false);
     fake.session.back();
     fake.session.skipAgent();
-    assert.equal(step(fake), "done");
+    assert.equal(step(fake), "ready");
+    fake.arrive();
     await until("it to end", () => !fake.of("agent")[1]!.running);
     assert.equal(fake.agent().step, "none");
     await finished(fake);
@@ -773,7 +812,9 @@ async function setupChecks() {
     await until("the end", () => fake.log.includes("destroy macshop"));
     assert.ok(fake.log.indexOf("files back macshop") < fake.log.indexOf("app:shop stopped"));
     assert.ok(fake.terminals.every((each) => !each.running));
-    assert.deepEqual([fake.app().step, fake.kept.welcomed], ["none", undefined]);
+    fake.arrive();
+    await pause(20);
+    assert.deepEqual([fake.app().step, step(fake), fake.kept.welcomed], ["none", "app", undefined]);
     fake.session.chooseApp("/code/blog");
     fake.session.startApp();
     await until("the other app", () => fake.app().step === "open");
@@ -791,7 +832,6 @@ async function setupChecks() {
     fake.address = new Promise((resolve) => { arrive = resolve; });
     fake.ports.findAgents = () => new Promise((resolve) => { search = () => resolve(["claude"]); });
     fake.session.lookForAgents();
-    fake.session.begin();
     fake.session.startApp();
     await until("the app to be on its way", () => fake.of("app").length === 1);
     fake.session.useAgent("claude");
@@ -813,6 +853,7 @@ async function setupChecks() {
     const fake = await atReady();
     fake.of("app")[0]!.end();
     assert.equal(fake.app().step, "problem");
+    fake.arrive();
     fake.facts.listening = true;
     await pause(600);
     assert.equal(step(fake), "ready", "An app that stopped is dealt with first.");
@@ -828,8 +869,7 @@ async function setupChecks() {
   }
 
   {
-    const fake = await atAgent();
-    await until("the app", () => fake.app().step === "open");
+    const fake = await atAgent((each) => { each.loading = new Promise(() => {}); });
     fake.facts.found = [];
     fake.session.lookForAgents();
     await pause(10);
@@ -838,16 +878,28 @@ async function setupChecks() {
     assert.deepEqual(setup(fake), { step: "agent", found: [], looking: false });
     assert.equal(fake.of("agent").length, 0);
     fake.session.skipAgent();
-    await finished(fake);
     await fake.session.quit();
+    // With their app there already, it is asked beside it.
+    const there = await atAgent();
+    await until("the app", () => there.app().step === "open");
+    there.facts.found = [];
+    there.session.lookForAgents();
+    await pause(10);
+    there.session.useAgent("claude");
+    await until("the question in the drawer", () => there.agent().step === "choose" && there.panel().open);
+    await finished(there);
+    assert.equal(there.of("agent").length, 0);
+    await there.session.quit();
     passed("setup: an agent that isn't installed after all");
   }
 
   {
     // Gone back while Studio is still finding out what is installed.
     let search!: () => void;
-    const fake = await atAgent((each) => { each.ports.findAgents = () => new Promise((resolve) => { search = () => resolve(["claude"]); }); });
-    await until("the app", () => fake.app().step === "open");
+    const fake = await atAgent((each) => {
+      each.loading = new Promise(() => {});
+      each.ports.findAgents = () => new Promise((resolve) => { search = () => resolve(["claude"]); });
+    });
     fake.session.useAgent("claude");
     fake.session.back();
     search();
@@ -861,7 +913,6 @@ async function setupChecks() {
 
   {
     const fake = await newcomer([app("/code/plain")]);
-    fake.session.begin();
     fake.session.startApp();
     fake.session.useAgent("claude");
     await finished(fake);
@@ -869,7 +920,6 @@ async function setupChecks() {
     await fake.session.quit();
 
     const bare = await newcomer([app("/code/static", null)]);
-    bare.session.begin();
     bare.session.startApp();
     assert.deepEqual(bare.kept.trusted, {}, "No command was shown, so none was allowed.");
     await until("the address", () => bare.app().step === "address");
@@ -887,7 +937,7 @@ async function setupChecks() {
     assert.equal(fake.kept.welcomed, undefined);
     const again = new Session(fake.ports);
     again.wake();
-    assert.equal(again.shown().setup?.step, "hello");
+    assert.equal(again.shown().setup?.step, "app");
     await again.quit();
     passed("setup: quitting halfway starts over");
   }
@@ -1048,7 +1098,6 @@ async function consentChecks() {
       execFileSync("git", ["init", "-q"], { cwd: home });
       each.session.wake();
       await pause(20);
-      each.session.begin();
       // Changed after the click, by something that ran in between.
       recovering = () => write({ dev: "node evil.mjs" });
       each.session.startApp();
@@ -1181,9 +1230,8 @@ async function firstRunWindow(electron: Awaited<ReturnType<typeof _electron.laun
     // The interface's view is first, and the person's app is added above it.
     const visible = () => main<boolean[]>("electron.BaseWindow.getAllWindows().flatMap((each) => each.contentView.children).map((view) => view.getVisible())");
     await until("the interface", () => ui("window.seen?.length > 0").catch(() => false), 20_000);
-    assert.equal(await setupStep(), "hello");
+    assert.equal(await setupStep(), "app");
     await main(`(electron.dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [${JSON.stringify(folder)}] }), true)`);
-    await ask("begin()");
     await ask("chooseFolder()");
     await until("the choice", async () => await ui<string | null>("window.seen.at(-1).setup.chosen ?? null") === folder);
     assert.deepEqual(await main("globalThis.stand.terminals.length"), 0);

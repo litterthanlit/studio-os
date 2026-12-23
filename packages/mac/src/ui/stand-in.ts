@@ -1,7 +1,8 @@
-import { PANEL, type AgentId, type AgentStep, type AppStep, type Asks, type Bridge, type Focus, type Found, type PanelTab, type Setup, type Shown } from "../shared";
+import { PANEL, type AgentId, type AgentStep, type AppStep, type Asks, type Bridge, type Focus, type Found, type PanelTab, type Recent, type Setup, type Shown } from "../shared";
 
 const folder = "/Users/sam/Projects/shop";
 const app = { name: "shop", folder };
+const ADDRESS = "http://localhost:3000/";
 
 export const START: Shown = {
   setup: null,
@@ -14,7 +15,7 @@ export const START: Shown = {
   zoom: 1,
 };
 
-const open: Shown["app"] = { step: "open", ...app, url: "http://localhost:3000/" };
+const open: Shown["app"] = { step: "open", ...app, url: ADDRESS };
 const panel = (tab: PanelTab = "agent") => ({ open: true, tab, height: PANEL.start });
 const choose = (found: AgentId[], looking = false): Partial<Shown> =>
   ({ app: open, agent: { step: "choose", found, looking }, panel: panel() });
@@ -30,7 +31,7 @@ const starting: AppStep = { step: "starting", ...app, command: "npm run dev" };
 const appStep = (more: Partial<Extract<Setup, { step: "app" }>> = {}): Partial<Shown> =>
   ({ setup: { step: "app", apps: APPS, looking: false, chosen: folder, ...more } });
 const agentStep = (found: AgentId[], looking = false): Partial<Shown> => ({ setup: { step: "agent", found, looking }, app: starting });
-const readyStep = (app: AppStep, agent: AgentStep = { step: "working", agent: "claude" }, more: Partial<Shown> = {}): Partial<Shown> =>
+const readyStep = (app: AppStep, agent: AgentStep = { step: "working", agent: "claude", starting: true }, more: Partial<Shown> = {}): Partial<Shown> =>
   ({ setup: { step: "ready" }, app, agent, ...more });
 
 /** Every state the interface has, by name. */
@@ -52,6 +53,7 @@ export const STATES = {
   "choose-one": choose(["claude"]),
   "choose-none": choose([]),
   "ready": { app: open, agent: { step: "ready", agent: "claude" }, panel: panel() },
+  "starting-agent": { app: open, agent: { step: "working", agent: "claude", starting: true } },
   "working": { app: open, agent: { step: "working", agent: "claude" } },
   "needs-you": { app: open, agent: { step: "needs-you", agent: "claude" }, panel: panel() },
   "stopped": { app: open, agent: { step: "stopped", agent: "claude", unfinished: true }, panel: panel() },
@@ -59,7 +61,6 @@ export const STATES = {
   "app-output": { app: { step: "starting", ...app, command: "npm run dev" }, panel: panel("app") },
   "notice": { app: open, agent: { step: "ready", agent: "claude" }, notice: "Studio can’t try ideas in this app. It needs to run from a folder with Git." },
   "canvas": { place: "canvas", app: open },
-  "setup-hello": { setup: { step: "hello" } },
   "setup-app": appStep(),
   "setup-app-nothing-to-start": appStep({ chosen: APPS[2]!.folder }),
   "setup-app-many": appStep({ apps: [...APPS, ...MORE] }),
@@ -70,13 +71,12 @@ export const STATES = {
   "setup-agent-one": agentStep(["claude"]),
   "setup-agent-looking": agentStep([], true),
   "setup-agent-none": agentStep([]),
-  "setup-ready": readyStep(starting),
-  "setup-ready-installing": readyStep({ ...starting, installing: true }),
-  "setup-ready-waiting": readyStep(open),
-  "setup-ready-no-agent": readyStep(starting, { step: "none" }),
-  "setup-ready-needs-you": readyStep(open, { step: "needs-you", agent: "claude" }, { panel: panel() }),
-  "setup-ready-needs-you-closed": readyStep(open, { step: "needs-you", agent: "claude" }),
-  "setup-ready-stopped": readyStep(open, { step: "stopped", agent: "claude", unfinished: false }),
+  "setup-ready": readyStep(starting, { step: "none" }),
+  "setup-ready-installing": readyStep({ ...starting, installing: true }, { step: "none" }),
+  "setup-ready-loading": readyStep(starting),
+  "setup-ready-needs-you": readyStep(starting, { step: "needs-you", agent: "claude" }, { panel: panel() }),
+  "setup-ready-needs-you-closed": readyStep(starting, { step: "needs-you", agent: "claude" }),
+  "setup-ready-stopped": readyStep(starting, { step: "stopped", agent: "claude", unfinished: false }),
   "setup-ready-address": readyStep({ step: "address", ...app, ran: "npm run dev" }),
   "setup-ready-problem": readyStep({ step: "problem", ...app, ran: "npm run dev", title: "shop stopped before it was ready", detail: "> next dev\n\nError: Cannot find module 'next'" }),
   "setup-done": { setup: { step: "done" }, app: open },
@@ -84,7 +84,7 @@ export const STATES = {
 
 /**
  * A bridge with no main process behind it. It keeps what was asked and changes what is shown the way main would.
- * With `walks`, the first run's asks take it from step to step too, at about the pace of a real computer.
+ * With `walks`, the asks take it from step to step too, at about the pace of a real computer.
  */
 export function standIn(start: Shown = START, { walks = false } = {}) {
   let now = start;
@@ -99,47 +99,63 @@ export function standIn(start: Shown = START, { walks = false } = {}) {
   let timers: ReturnType<typeof setTimeout>[] = [];
   const later = (after: number, act: () => void) => { timers.push(setTimeout(act, after)); };
   const stop = () => { timers.forEach(clearTimeout); timers = []; };
-  const to = (name: keyof typeof STATES, more: Partial<Shown> = {}) => show({ ...STATES[name], ...more });
   const finish = () => {
-    stop();
     show({ setup: { step: "done" } });
     later(450, () => show({ setup: null }));
   };
-  /** As in the app, it moves on by itself once both are ready. */
-  const settle = () => {
-    if (now.setup?.step === "ready" && now.app.step === "open" && (now.agent.step === "ready" || now.agent.step === "none")) later(900, finish);
+  /** The setup ends as soon as there is an app to go to. */
+  const arrive = () => { if (now.setup?.step === "ready" && now.app.step === "open") finish(); };
+  /** As main does it: the app that was chosen is the one that starts and the one that opens. */
+  const launch = ({ folder, name, command = "npm run dev" }: Recent & { command?: string | null }) => {
+    stop();
+    const app = { name, folder };
+    const others = START.app.step === "none" ? START.app.recent.filter((each) => each.folder !== folder) : [];
+    recent = [app, ...others];
+    if (command === null) return show({ app: { step: "address", ...app, ran: null } });
+    show({ app: { step: "starting", ...app, command } });
+    later(1800, () => { show({ app: { step: "open", ...app, url: ADDRESS } }); arrive(); });
   };
-  const getReady = (agent: AgentStep) => {
-    show({ setup: { step: "ready" }, agent });
-    later(1800, () => { show({ app: open }); settle(); });
-    if (agent.step !== "none" && "agent" in agent) later(3200, () => { show({ agent: { step: "ready", agent: agent.agent } }); settle(); });
-  };
+  let recent: Recent[] = START.app.step === "none" ? START.app.recent : [];
   /** The list and the choice, kept for coming back to them. */
   let apps: Extract<Setup, { step: "app" }> = { step: "app", apps: APPS, looking: false, chosen: folder };
+  const meet = (agent: AgentId) => {
+    show({ agent: { step: "working", agent, starting: true } });
+    later(3200, () => { if (now.agent.step === "working" && now.agent.agent === agent) show({ agent: { step: "ready", agent } }); });
+  };
   const walk: Partial<Asks> = {
-    begin: () => show({ setup: apps }),
     chooseApp: (folder) => { if (now.setup?.step === "app") show({ setup: { ...now.setup, chosen: folder, wrong: undefined } }); },
     chooseFolder: () => {
-      if (now.setup?.step !== "app") return;
       const picked = { folder: "/Users/sam/Projects/journal", name: "journal", command: "npm run dev" };
-      show({ setup: { step: "app", apps: [...now.setup.apps.filter((each) => each.folder !== picked.folder), picked], looking: false, chosen: picked.folder } });
+      if (!now.setup) return launch(picked);
+      const { apps: before } = now.setup.step === "app" ? now.setup : apps;
+      stop();
+      show({ setup: { step: "app", apps: [...before.filter((each) => each.folder !== picked.folder), picked], looking: false, chosen: picked.folder }, app: START.app, agent: START.agent });
     },
     startApp: () => {
       if (now.setup?.step !== "app") return;
       apps = now.setup;
       const chosen = apps.apps.find((each) => each.folder === apps.chosen);
-      if (chosen) to("setup-agent", { app: { step: "starting", name: chosen.name, folder: chosen.folder, command: chosen.command ?? "" } });
+      if (!chosen) return;
+      show({ setup: { step: "agent", found: ["claude", "codex", "cursor"], looking: false } });
+      launch(chosen);
     },
-    useAgent: (agent) => getReady({ step: "working", agent }),
-    skipAgent: () => getReady({ step: "none" }),
-    startAgent: () => { if ("agent" in now.agent) getReady({ step: "working", agent: now.agent.agent }); },
-    lookForAgents: () => to("setup-agent"),
-    enter: finish,
+    useAgent: (agent) => {
+      if (now.setup) show({ setup: { step: "ready" } });
+      meet(agent);
+      arrive();
+    },
+    skipAgent: () => { show({ setup: { step: "ready" }, agent: START.agent }); arrive(); },
+    startAgent: () => { if ("agent" in now.agent) meet(now.agent.agent); },
+    useAddress: (url) => {
+      if (now.app.step !== "address") return;
+      show({ app: { step: "open", name: now.app.name, folder: now.app.folder, url: /^https?:/.test(url) ? url : `http://${url}` } });
+      arrive();
+    },
+    openRecent: (folder) => { const found = recent.find((each) => each.folder === folder); if (found) launch(found); },
+    closeApp: () => { stop(); show({ app: { step: "none", recent }, agent: START.agent, panel: { ...now.panel, open: false } }); },
     back: () => {
-      stop();
-      if (now.setup?.step === "app") to("setup-hello");
-      else if (now.setup?.step === "agent") show({ setup: apps, app: START.app, agent: START.agent });
-      else if (now.setup?.step === "ready") to("setup-agent", { agent: START.agent });
+      if (now.setup?.step === "agent") { stop(); show({ setup: apps, app: START.app, agent: START.agent }); }
+      else if (now.setup?.step === "ready") show({ setup: { step: "agent", found: ["claude", "codex", "cursor"], looking: false }, agent: START.agent });
     },
   };
   const note = <K extends keyof Asks>(name: K) => (...given: Parameters<Asks[K]>) => {
@@ -151,7 +167,7 @@ export function standIn(start: Shown = START, { walks = false } = {}) {
     useAddress: note("useAddress"), tryAgain: note("tryAgain"), closeApp: note("closeApp"), reload: note("reload"),
     useAgent: note("useAgent"), lookForAgents: note("lookForAgents"), startAgent: note("startAgent"), getAgent: note("getAgent"),
     type: note("type"), size: note("size"), toPage: note("toPage"),
-    begin: note("begin"), chooseApp: note("chooseApp"), startApp: note("startApp"), skipAgent: note("skipAgent"), back: note("back"), enter: note("enter"),
+    chooseApp: note("chooseApp"), startApp: note("startApp"), skipAgent: note("skipAgent"), back: note("back"),
     goTo: (place) => { note("goTo")(place); show({ place }); },
     panel: (change) => { note("panel")(change); show({ panel: { ...now.panel, ...change } }); },
     closeNotice: () => { note("closeNotice")(); show({ notice: null }); },
@@ -179,5 +195,5 @@ export function standIn(start: Shown = START, { walks = false } = {}) {
     reading[tab].forEach((listener) => listener(text));
   };
   const focus = (where: Focus) => focusing.forEach((listener) => listener(where));
-  return { bridge, asked, show, write, focus };
+  return { bridge, asked, show, write, focus, launch };
 }

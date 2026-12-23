@@ -45,9 +45,11 @@ const note = (line) => appendFileSync(process.env.HOME + "/agent.log", JSON.stri
 note({ started: process.argv.slice(2), cwd: process.cwd(), pid: process.pid, electron: Object.keys(process.env).filter((name) => /^ELECTRON|^NODE_OPTIONS/.test(name)) });
 const message = process.argv.slice(2).find((arg) => arg.includes(" ideas --project "));
 const [, command] = /\`([^\`]+)\`/.exec(message);
-process.stdout.write("\\u001b[1mStand-in agent\\u001b[0m\\r\\nDo you trust this folder? (y) ");
+const ask = () => process.stdout.write("\\u001b[2J\\u001b[H\\u001b[1mStand-in agent\\u001b[0m\\r\\nDo you trust this folder? (y) ");
+ask();
+process.stdout.on("resize", ask);
 process.stdin.setRawMode(true);
-process.stdin.once("data", (key) => { note({ answered: String(key) }); process.stdout.write("\\r\\n"); process.stdin.pause(); work(); });
+process.stdin.once("data", (key) => { note({ answered: String(key) }); process.stdout.write("\\r\\n"); process.stdout.off("resize", ask); process.stdin.pause(); work(); });
 let rounds = -1;
 function work() {
   for (;;) {

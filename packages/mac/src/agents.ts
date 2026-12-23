@@ -61,14 +61,17 @@ export function agentCommand(agent: AgentId, { command, project }: { command: st
   ];
 }
 
-/** Agents draw something all the time while they work, so this much silence means they wait for the person. */
+/**
+ * Agents draw something all the time while they work, so this much silence means they wait for the person.
+ * After that only an answer counts. A question that is drawn again, as when its window changes size, is still a question.
+ */
 const QUIET = 8000;
 
-export function agentStep({ agent, running, started, owed, listening, quietFor }: {
-  agent: AgentId | null; running: boolean; started: boolean; owed: "nothing" | "asked" | "working"; listening: boolean; quietFor: number;
+export function agentStep({ agent, running, started, owed, listening, waiting, quietFor }: {
+  agent: AgentId | null; running: boolean; started: boolean; owed: "nothing" | "asked" | "working"; listening: boolean; waiting: boolean; quietFor: number;
 }): AgentStep {
   if (!agent || !started) return { step: "none" };
   if (!running) return { step: "stopped", agent, unfinished: owed !== "nothing" };
   if (owed === "nothing" || listening) return { step: "ready", agent };
-  return { step: quietFor >= QUIET ? "needs-you" : "working", agent };
+  return { step: waiting || quietFor >= QUIET ? "needs-you" : "working", agent };
 }

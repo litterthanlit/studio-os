@@ -22,12 +22,10 @@ const ask: Asks = {
   closeNotice: () => send("closeNotice"),
   type: (tab, text) => send("type", tab, text),
   size: (tab, columns, rows) => send("size", tab, columns, rows),
-  begin: () => send("begin"),
   chooseApp: (folder) => send("chooseApp", folder),
   startApp: () => send("startApp"),
   skipAgent: () => send("skipAgent"),
   back: () => send("back"),
-  enter: () => send("enter"),
   toPage: () => send("toPage"),
 };
 

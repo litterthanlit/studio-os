@@ -15,8 +15,7 @@ export type House = {
   /** Starts the agent as soon as the app can be served. */
   meet(agent: AgentId): void;
   goWithout(): void;
-  appOpen(): boolean;
-  /** The app is in the window and nothing is still waited for. */
+  /** The app runs and its page has loaded. */
   arrived(): boolean;
 };
 
@@ -62,7 +61,7 @@ export class FirstRun {
   }
 
   show() {
-    this.step = "hello";
+    this.step = "app";
     this.looking = true;
     this.apps = this.ports.store.kept.recent.flatMap(({ folder }) => {
       try {
@@ -95,10 +94,6 @@ export class FirstRun {
   private leaveApp() {
     this.meeting = false;
     this.house.close();
-  }
-
-  begin() {
-    if (this.step === "hello") this.go("app");
   }
 
   chooseApp(folder: string) {
@@ -169,8 +164,7 @@ export class FirstRun {
   }
 
   back() {
-    if (this.step === "app") this.go("hello");
-    else if (this.step === "agent") this.close();
+    if (this.step === "agent") this.close();
     else if (this.step === "ready") {
       this.meeting = false;
       this.go("agent");
@@ -180,14 +174,10 @@ export class FirstRun {
   /** Closing the app during setup goes back to choosing one. */
   close() {
     this.leaveApp();
-    this.go(this.step === "hello" ? "hello" : "app");
+    this.go("app");
   }
 
-  enter() {
-    if (this.step === "ready" && this.house.appOpen()) this.finish();
-  }
-
-  /** Moves on by itself once there is nothing left to wait for. */
+  /** Moves on by itself as soon as there is an app to go to. An agent that isn't ready yet goes on beside it. */
   advance() {
     if (this.step === "ready" && this.house.arrived()) this.finish();
   }

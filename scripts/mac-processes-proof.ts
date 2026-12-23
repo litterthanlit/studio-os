@@ -299,7 +299,7 @@ function commands() {
   assert.doesNotMatch(claude.join(" "), /dangerously|skip-permissions|permission-mode/);
   for (const { get } of Object.values(AGENTS)) assert.match(get, /^https:\/\//);
 
-  const facts = { agent: "claude", running: true, started: true, owed: "asked", listening: false, quietFor: 0 } as const;
+  const facts = { agent: "claude", running: true, started: true, owed: "asked", listening: false, waiting: false, quietFor: 0 } as const;
   assert.deepEqual(agentStep({ ...facts, agent: null }), { step: "none" });
   assert.deepEqual(agentStep({ ...facts, started: false }), { step: "none" });
   assert.deepEqual(agentStep({ ...facts, running: false }), { step: "stopped", agent: "claude", unfinished: true });
@@ -309,6 +309,8 @@ function commands() {
   assert.equal(agentStep({ ...facts, quietFor: 7999 }).step, "working");
   assert.equal(agentStep({ ...facts, quietFor: 8000 }).step, "needs-you");
   assert.equal(agentStep({ ...facts, owed: "working", quietFor: 9000 }).step, "needs-you");
+  assert.equal(agentStep({ ...facts, waiting: true }).step, "needs-you", "drawing is no answer");
+  assert.equal(agentStep({ ...facts, waiting: true, listening: true }).step, "ready");
 }
 
 async function stores(base: string) {

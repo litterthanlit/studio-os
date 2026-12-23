@@ -28,6 +28,7 @@ const DOTS = {
 const agentWord = (agent: Exclude<AgentStep, { step: "none" }>) => {
   if (agent.step === "choose") return "Choose agent";
   if (agent.step === "ready") return AGENT_NAMES[agent.agent];
+  if (agent.step === "working" && agent.starting) return `Starting ${AGENT_NAMES[agent.agent]}`;
   return { working: "Working", "needs-you": "Needs you", stopped: "Stopped" }[agent.step];
 };
 
@@ -55,7 +56,7 @@ export function Bar({ shown, ask, agentButton }: { shown: Shown; ask: Asks; agen
             onClick={() => ask.panel(showingAgent ? { open: false } : { open: true, tab: "agent" })}
             className={`no-drag flex h-7 items-center gap-2 rounded-small px-2.5 font-medium hover:bg-hover ${showingAgent ? "bg-hover" : ""} ${agent.step === "needs-you" ? "text-warning" : "text-ink"}`}>
             <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${DOTS[agent.step]}`} />
-            {(agent.step === "working" || agent.step === "needs-you" || agent.step === "stopped") && <span className="sr-only">{AGENT_NAMES[agent.agent]}: </span>}
+            {((agent.step === "working" && !agent.starting) || agent.step === "needs-you" || agent.step === "stopped") && <span className="sr-only">{AGENT_NAMES[agent.agent]}: </span>}
             {agent.step === "choose" && showingAgent ? "Agent" : agentWord(agent)}
           </button>
         )}

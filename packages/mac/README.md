@@ -23,12 +23,14 @@ You can also drag `Studio OS.app` from `packages/mac/release` to Applications. A
 
 The first time, Studio says hello and asks two things.
 
-1. **Which app are you working on?** Studio finds the web apps in your home folder and picks the one you worked on last. It doesn’t look in Desktop, Documents or Downloads, because macOS would stop you with a question. Choose the folder yourself if your app is there.
-2. **Who makes your ideas?** Studio finds the coding agents you have installed. If yours has a question of its own, such as whether you trust the folder, it asks now and not while you work.
+1. **Which app are you working on?** Studio finds the web apps in your home folder and picks the one you worked on last. Next to it is the command it runs, and nothing runs until you click **Run**. It doesn’t look in Desktop, Documents or Downloads, because macOS would stop you with a question. Choose the folder yourself if your app is there.
+2. **Who makes your ideas?** Studio finds the coding agents you have installed. You can also set one up later.
 
-Then your app fills the window. Choose **Change something**, point at a part of it and say what you would like to see. The next time you open Studio, your app is already there.
+Your app starts while you answer, and fills the window as soon as it is ready. Your agent connects beside it. If it has a question of its own, such as whether you trust the folder or how to sign in, its terminal opens under your app and stays marked **Needs you** until you answer.
 
-Studio always shows the command before it runs a folder for the first time, because running a folder runs its code. It uses your `dev` or `start` script, and installs packages first if they are missing. If it can’t tell where your app is running, it asks for the address.
+Choose **Change something**, point at a part of it and say what you would like to see. The next time you open Studio, your app is already there.
+
+Studio always shows the command before it runs a folder for the first time, because running a folder runs its code. It uses your `dev` or `start` script, and installs packages first if they are missing. It remembers your yes for exactly that: the package manager, the text of the script, and the scripts that run with it. If one of them changes, or packages have to be installed again, Studio asks again. It compares the scripts in `package.json`. It doesn’t look for changes in the code they run, or in what a tool such as Turborepo starts from them. If it can’t tell where your app is running, it asks for the address.
 
 To open another app, choose **File** > **Open App**.
 
@@ -38,7 +40,7 @@ When you close your app, your files go back first. Then Studio ends everything i
 
 ## Your agent
 
-Studio starts the agent you have installed, in a terminal inside the window, with one opening message. It asks the agent to make your ideas with Studio’s command. The terminal stays closed until the agent needs you. Press Command J to open or close it yourself. You sign in to your agent yourself. Studio never reads that sign-in, and never types an answer for you.
+Studio starts the agent you have installed, in a terminal inside the window, with one opening message. It asks the agent to make your ideas with Studio’s command. The terminal stays closed until the agent needs you. Click your agent’s name in the bar or press Command J to open or close it yourself. You sign in to your agent yourself. Studio never reads that sign-in, and never types an answer for you.
 
 - **Claude Code** may run Studio’s ideas command and edit files in `.studio-os/ideas/` without asking. For anything else it follows your own settings.
 - **Codex** and **Cursor** get no extra permission from Studio. They ask you as they normally would.

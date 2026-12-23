@@ -72,9 +72,12 @@
   .scene-enters > .column > form > :nth-child(2) { animation-delay: 185ms; }
   .scene-enters > .column > form > :nth-child(n + 3) { animation-delay: 215ms; }
   .scene-leaves { animation: scene-out 160ms ease-out forwards; pointer-events: none; }
-  .scene-greets > .column > :nth-child(1) { animation: hello 900ms cubic-bezier(.2, .7, .2, 1) backwards; }
-  .scene-greets > .column > :nth-child(2) { animation: scene-in 500ms cubic-bezier(.2, .8, .2, 1) 550ms backwards; }
-  .scene-greets > .column > :nth-child(3) { animation: scene-in 500ms cubic-bezier(.2, .8, .2, 1) 700ms backwards; }
+  .greeting { margin-bottom: 10px; font-size: 64px; line-height: 68px; letter-spacing: -0.045em; }
+  /* The greeting comes first and the question right behind it. Enter works all along. */
+  .scene-greets > .column > h1 { animation: none; }
+  .scene-greets .greeting { animation: hello 800ms cubic-bezier(.2, .7, .2, 1) backwards; }
+  .scene-greets .greeting + span { animation: scene-in 420ms cubic-bezier(.2, .8, .2, 1) 240ms backwards; }
+  .scene-greets > .column > :not(h1, form), .scene-greets > .column > form > * { animation-duration: 420ms; animation-delay: 320ms; }
   .fades-in { animation: fade 260ms ease-out backwards; }
   .came { animation: fade 280ms ease-out; }
   .leaves-for-good { animation: fade-out 400ms ease-in-out forwards; }
@@ -94,6 +97,9 @@
       color-mix(in srgb, var(--accent) calc(var(--strong) * 0.015), transparent) 91%,
       transparent);
   }
+  /* The button under a long list is in sight in the smallest window, and above the light in a tall one. */
+  .list { max-height: 214px; }
+  @container (max-height: 560px) { .greeting { margin-bottom: 4px; font-size: 40px; line-height: 44px; } }
   /* With less room, the words come down to where it is. */
   @container (max-height: 640px) { .glow::before, .glow::after { opacity: 0.3; } }
 }

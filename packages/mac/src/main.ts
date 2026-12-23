@@ -168,12 +168,10 @@ function start() {
     closeNotice: () => session.closeNotice(),
     type: (tab, text) => session.type(tab, text),
     size: (tab, columns, rows) => session.size(tab, columns, rows),
-    begin: () => session.begin(),
     chooseApp: (folder) => session.chooseApp(folder),
     startApp: () => session.startApp(),
     skipAgent: () => session.skipAgent(),
     back: () => session.back(),
-    enter: () => session.enter(),
     toPage: () => { if (ui.webContents.isFocused()) visible()?.focus(); },
   };
 

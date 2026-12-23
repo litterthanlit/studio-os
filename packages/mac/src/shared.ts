@@ -11,12 +11,11 @@ export type Found = Recent & { command: string | null };
 
 /** The first time only. It ends with the person's app in the window, and from then on Studio opens straight to it. */
 export type Setup =
-  | { step: "hello" }
   /** `chosen` is one of the `apps`, and only empty when there are none. */
   | { step: "app"; apps: Found[]; looking: boolean; chosen: string | null; wrong?: string }
   /** The app is already starting behind this one. */
   | { step: "agent"; found: AgentId[]; looking: boolean }
-  /** Waits for the app and the agent. What each is doing is in `Shown.app` and `Shown.agent`. */
+  /** Waits for the app. The agent connects meanwhile, and goes on with it in their window. */
   | { step: "ready" }
   /** The last moment, in which the setup leaves and the window becomes theirs. */
   | { step: "done" };
@@ -40,8 +39,9 @@ export type AgentStep =
   | { step: "choose"; found: AgentId[]; looking: boolean }
   /** Started, with nothing to do yet. */
   | { step: "ready"; agent: AgentId }
-  | { step: "working"; agent: AgentId }
-  /** Quiet while there is work. It waits for an answer, a sign-in or a word. */
+  /** `starting` until an agent chosen in the setup has first reached Studio. */
+  | { step: "working"; agent: AgentId; starting?: boolean }
+  /** It waits for an answer, a sign-in or a word, until the person types one or the agent reaches Studio. */
   | { step: "needs-you"; agent: AgentId }
   | { step: "stopped"; agent: AgentId; unfinished: boolean };
 
@@ -87,16 +87,12 @@ export type Asks = {
   closeNotice(): void;
   type(tab: PanelTab, text: string): void;
   size(tab: PanelTab, columns: number, rows: number): void;
-  /** Leaves the greeting. */
-  begin(): void;
   chooseApp(folder: string): void;
   /** Runs the chosen app, which is the person saying so. */
   startApp(): void;
   /** Goes on without an agent. Studio asks again at the first idea. */
   skipAgent(): void;
   back(): void;
-  /** Goes to the app without waiting for the agent any longer. */
-  enter(): void;
   /** Gives the keyboard to the app or the canvas, when what had it in the interface is gone. */
   toPage(): void;
 };

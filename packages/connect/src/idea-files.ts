@@ -381,6 +381,12 @@ export class WorkingCopy {
     renameSync(`${at}.next`, at);
   }
 
+  /** A copy of what the builder has in `file`, for when an idea with other words there is kept. */
+  copyOriginal(file: string): void {
+    const was = this.original(file);
+    if (was) this.copyAside(`replaced/${file}`, was);
+  }
+
   /** Never over something kept there earlier. */
   private copyAside(file: string, content: Buffer): string {
     for (let n = 1; ; n++) {

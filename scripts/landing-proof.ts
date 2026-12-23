@@ -26,11 +26,12 @@ const TOO_MUCH = [
   /exact file/i,
   /many can be shaped/i,
   /whole choice/i,
+  /creative studios|spot is ready/i,
   /works with (claude|codex|cursor|any|every)/i,
 ];
 
 function overclaims() {
-  for (const file of ["components/marketing-cursor/cursor-site.tsx", "app/layout.tsx", "app/page.tsx", "app/manifest.ts", "AGENTS.md"]) {
+  for (const file of ["components/marketing-cursor/cursor-site.tsx", "components/marketing-cursor/waitlist-dialog.tsx", "app/api/waitlist/notifications.ts", "app/layout.tsx", "app/page.tsx", "app/manifest.ts", "AGENTS.md"]) {
     const promises = file === "AGENTS.md" ? [/never overwrit/i] : TOO_MUCH;
     const text = file === "AGENTS.md" ? read(file).split("\n").filter((line) => line.startsWith("| Ideas in the running app")).join() : read(file);
     assert.ok(text, `${file} has nothing to check`);
@@ -139,6 +140,31 @@ async function walk(browser: Browser, url: string) {
   for (const needed of [/local Git folder/, /files Studio can change/, /reloads by itself/, /agent runs Studio’s helper/, /canvas is a separate place/, /Try a sample/]) assert.match(words, needed);
   await desk.done();
 
+  // The answer is about what was built, so that is what shows with it, also for someone who switched the picture by key.
+  const asked = await open({ viewport: wide, reducedMotion: "reduce" });
+  await asked.page.getByRole("banner").getByRole("link", { name: "Sign in" }).waitFor();
+  const compare = asked.page.getByRole("button", { name: /^Show what you approved/ });
+  for (const answer of ["Fix it", "Looks right"]) {
+    await compare.press("Enter");
+    assert.equal(await compare.getAttribute("aria-pressed"), "true");
+    await asked.page.getByRole("button", { name: answer }).click();
+    assert.equal(await compare.getAttribute("aria-pressed"), "false", answer);
+    await asked.page.getByRole("button", { name: "Ask me again" }).click();
+  }
+  // The dialog only fades when motion is turned down.
+  await asked.page.getByRole("button", { name: "Join waitlist" }).first().click();
+  const dialog = asked.page.getByRole("dialog");
+  const moved = await dialog.evaluate(async (each) => {
+    const seen = new Set<string>();
+    for (let frame = 0; frame < 20; frame++) {
+      seen.add(getComputedStyle(each).transform);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return [...seen];
+  });
+  assert.ok(moved.every((each) => each === "none" || each === "matrix(1, 0, 0, 1, 0, 0)"), moved.join());
+  await asked.done();
+
   // A first visit on a phone reaches all three.
   const phone = await open({ viewport: narrow, hasTouch: true, isMobile: true });
   const size = await sample(phone.page).boundingBox();
@@ -207,6 +233,7 @@ async function walk(browser: Browser, url: string) {
 
 async function main() {
   overclaims();
+  if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") return console.log("SKIP the landing page in a browser (screenshots are off)");
   const executablePath = [process.env.PUPPETEER_EXECUTABLE_PATH, "/usr/bin/chromium", "/usr/bin/google-chrome", chromium.executablePath()].find((file) => file && existsSync(file));
   if (!executablePath) return console.log("SKIP the landing page in a browser (install Chromium or set PUPPETEER_EXECUTABLE_PATH)");
   const { url, close } = await site();

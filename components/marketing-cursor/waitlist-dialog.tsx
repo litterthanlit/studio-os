@@ -3,7 +3,7 @@
 import type { FormEvent, ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, MotionConfig } from "framer-motion";
 import { Check, X } from "lucide-react";
 
 const WaitlistContext = createContext<(() => void) | null>(null);
@@ -152,6 +152,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
   }
 
   return createPortal(
+    <MotionConfig reducedMotion="user">
     <AnimatePresence>
       {open && (
         <motion.div
@@ -188,7 +189,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
 
             {state.status === "success" ? (
               <div className="flex flex-col items-start" aria-live="polite">
-                <span className="mb-5 inline-flex h-9 w-9 items-center justify-center rounded-panel bg-shell-input text-accent">
+                <span className="mb-5 inline-flex h-9 w-9 items-center justify-center rounded-panel bg-shell-input text-accent-text">
                   <Check size={16} strokeWidth={1.5} />
                 </span>
                 <h2 id={titleId} className="mb-2 pr-8 text-[20px] font-medium tracking-[-0.015em]">
@@ -196,8 +197,8 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
                 </h2>
                 <p id={descId} className="mb-6 text-[14px] leading-relaxed text-shell-secondary">
                   {state.alreadyRegistered
-                    ? "We already have your email — we’ll reach out when your spot is ready."
-                    : "Check your inbox for a confirmation. We’ll reach out personally when your spot is ready."}
+                    ? "We already have your email. We’ll write when you can try it."
+                    : "Check your inbox for a confirmation. We’ll write when you can try it."}
                 </p>
                 <button
                   ref={doneRef}
@@ -254,7 +255,8 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>,
+    </AnimatePresence>
+    </MotionConfig>,
     document.body
   );
 }

@@ -60,17 +60,18 @@ export function CursorSite() {
   return (
     <WaitlistProvider>
       <div data-surface="shell" className="relative z-1 min-h-screen bg-shell-page text-shell-text antialiased">
+        {/* Outside main so it counts as the page's banner. It lies over the first column of the sample. */}
+        <header className="absolute inset-x-0 top-0 z-3 flex h-16 items-center justify-between px-5 md:px-10 lg:right-auto lg:h-[76px] lg:w-[max(400px,35%)] lg:px-12">
+          <Link href="/" aria-label="Studio OS home" className={textLink}>
+            <Wordmark />
+          </Link>
+          <Link href="/auth/login" className={`${textLink} text-[14px] font-medium`}>
+            Sign in
+          </Link>
+        </header>
         <main>
           <IdeaDemo>
-            <header className="flex h-16 items-center justify-between px-5 md:px-10 lg:h-[76px] lg:px-12">
-              <Link href="/" aria-label="Studio OS home" className={textLink}>
-                <Wordmark />
-              </Link>
-              <Link href="/auth/login" className={`${textLink} text-[14px] font-medium`}>
-                Sign in
-              </Link>
-            </header>
-            <div className="grid justify-items-start gap-4 px-5 pb-8 pt-6 md:px-10 md:pb-12 lg:px-12 lg:pt-11">
+            <div className="grid justify-items-start gap-4 px-5 pb-8 pt-22 md:px-10 md:pb-12 lg:px-12 lg:pt-30">
               <h1 className="text-[44px] font-medium leading-[1.04] tracking-[-0.045em] text-balance xl:text-[54px]">Build software, visually.</h1>
               <p className="text-[19px] font-medium text-shell-text leading-[1.3] tracking-[-0.015em] text-balance xl:text-[22px]">With the coding agent you already love.</p>
               <p className="mt-1 max-w-[30em] text-[16px] leading-normal text-shell-secondary text-pretty xl:text-[17px]">

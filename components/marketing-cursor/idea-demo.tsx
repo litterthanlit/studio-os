@@ -81,7 +81,7 @@ export function IdeaDemo({ children }: { children: ReactNode }) {
             if (!first && !near && picture !== shown && picture !== before) return null;
             return (
               <picture key={picture}>
-                <source media="(max-width: 639px)" srcSet={`/landing/phone-${picture}.webp`} />
+                <source media="(width < 40rem)" srcSet={`/landing/phone-${picture}.webp`} />
                 <img
                   src={`/landing/${picture}.webp`}
                   width={wide.width}

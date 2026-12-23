@@ -156,6 +156,7 @@ jobs:
             proof:impl-review \
             proof:helper \
             proof:ideas \
+            proof:landing \
             proof:inspector-taste \
             proof:mcp-surgical-connect \
             proof:approval \

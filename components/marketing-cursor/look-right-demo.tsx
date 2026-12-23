@@ -29,7 +29,7 @@ function Marks({ of, className }: { of: Size; className: string }) {
 function Shot({ name, className }: { name: "approved" | "built"; className?: string }) {
   return (
     <picture>
-      <source media="(max-width: 639px)" srcSet={`/landing/phone-${name}.webp`} />
+      <source media="(width < 40rem)" srcSet={`/landing/phone-${name}.webp`} />
       <img src={`/landing/${name}.webp`} alt="" width={1160} height={620} loading="lazy" draggable={false} className={cn("absolute inset-0 h-full w-full", className)} />
     </picture>
   );
@@ -44,6 +44,8 @@ export function LookRightDemo() {
   const [answer, setAnswer] = useState<"fix" | "right" | null>(null);
   const { wide, phone } = pictures.difference;
   const release = () => setHolding(false);
+  // The picture goes back to what was built, which is what the answer is about.
+  const say = (next: typeof answer) => { release(); setAnswer(next); };
   const hint = " Hold the picture to see what you approved.";
 
   return (
@@ -66,15 +68,15 @@ export function LookRightDemo() {
         </p>
         <div className="flex w-full gap-2 sm:w-auto">
           {answer ? (
-            <button type="button" onClick={() => setAnswer(null)} className={cn(quiet, choice)}>
+            <button type="button" onClick={() => say(null)} className={cn(quiet, choice)}>
               Ask me again
             </button>
           ) : (
             <>
-              <button type="button" onClick={() => setAnswer("fix")} className={cn(quiet, choice)}>
+              <button type="button" onClick={() => say("fix")} className={cn(quiet, choice)}>
                 Fix it
               </button>
-              <button type="button" onClick={() => setAnswer("right")} className={cn("shell-button-primary shell-focus", choice)}>
+              <button type="button" onClick={() => say("right")} className={cn("shell-button-primary shell-focus", choice)}>
                 Looks right
               </button>
             </>

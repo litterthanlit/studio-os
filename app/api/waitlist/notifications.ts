@@ -64,13 +64,13 @@ const confirmationHtml = `<!DOCTYPE html>
                 You&rsquo;re on the list.
               </p>
               <p style="margin:0 0 24px;font-size:15px;color:#666666;line-height:1.6;font-weight:300;">
-                Thanks for signing up for early access to Studio OS &mdash; the operating system built for creative studios.
+                Thanks for joining the Studio OS waitlist. Build software, visually, with the coding agent you already love.
               </p>
               <p style="margin:0 0 24px;font-size:15px;color:#666666;line-height:1.6;font-weight:300;">
-                We&rsquo;re building something we wish existed ourselves: one place for references, design tokens, briefs, and projects &mdash; scored, organised, and AI-ready.
+                Point at a part of your running app and ask your coding agent for three ideas. Try them in place and keep the one that looks right.
               </p>
               <p style="margin:0 0 32px;font-size:15px;color:#666666;line-height:1.6;font-weight:300;">
-                We&rsquo;ll reach out personally when your spot is ready.
+                We&rsquo;ll write when you can try it.
               </p>
 
               <!-- CTA button -->

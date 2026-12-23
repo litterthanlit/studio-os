@@ -321,7 +321,7 @@ async function person(context: BrowserContext, page: Page) {
     const node = (await all()).find((each) => each.role === role && name.test(each.name));
     if (!node?.id) return undefined;
     const [left, top, right, , , bottom] = (await cdp.send("DOM.getContentQuads", { backendNodeId: node.id })).quads[0]!;
-    return { ...node, left: left!, right: right!, x: (left! + right!) / 2, y: (top! + bottom!) / 2 };
+    return { ...node, left: left!, right: right!, x: (left! + right!) / 2, y: (top! + bottom!) / 2, height: bottom! - top! };
   }, `${role} ${name}`);
   return {
     find,
@@ -759,7 +759,8 @@ const HELD: Record<string, string> = {
   ...APP,
   "src/button.jsx": `import "./button.css";\n${APP["src/button.jsx"]}`,
   "src/button.css": ".button { cursor: pointer }\n",
-  "src/app.css": `${APP["src/app.css"]}.button:hover { opacity: 0.5 }\n.button:active { translate: 0 1px }\n:root { color-scheme: light dark }\n.night { background: #111 }\n`,
+  "src/app.css": `${APP["src/app.css"]}.button:hover { opacity: 0.5 }\n.button:active { translate: 0 1px }\n:root { color-scheme: light dark }\n.night { background: #111 }\n.tall { float: right; width: 220px; height: 420px; margin: 0; background: repeating-linear-gradient(#4b57db 0 2px, #fff 2px 16px) }\n`,
+  "src/app.jsx": APP["src/app.jsx"].replace("<h1>", `<aside className="tall">Menu</aside><h1>`),
 };
 
 /** Studio holds the part down to show an idea. Every time, it has to let go again. */
@@ -859,6 +860,30 @@ async function lettingGo() {
     await atRest("put back");
     await ask("Save it");
     await shows(/^A · Idea a$/, "0px 6px", "another part");
+
+    // A tall part gets a taller picture, so that there is something to see. A button's stays small.
+    const cards = async () => Promise.all([/^Now$/, /^A · /, /^B · /].map(async (name) => Math.round((await me.find("radio", name)).height)));
+    const small = await cards();
+    await me.click("button", /^Put everything back$/);
+    await me.hears(/^Everything is back as it was/);
+    await me.click("button", /^Change something$/);
+    await me.hears(/Click anything/);
+    await page.mouse.click(...await middle(page.locator("aside")));
+    await me.find("dialog", /^Change “Menu”$/);
+    await page.keyboard.type("Make it calmer");
+    await page.keyboard.press("Enter");
+    let brief = await agent();
+    if (/kept none/.test(brief)) brief = await agent();
+    const folder = /Look at it first: (\S+)\/now\.png/.exec(brief)![1]!;
+    for (const id of ["a", "b"]) {
+      app.write(`${folder}/${id}/src/app.css`, `${HELD["src/app.css"]}.tall { border-radius: ${id === "a" ? 24 : 48}px }\n`);
+      app.write(`${folder}/${id}/idea.json`, JSON.stringify({ title: `Idea ${id}` }));
+    }
+    await me.find("radio", /^B · Idea b$/);
+    const most = Math.min(150, Math.round(await page.evaluate(() => innerHeight) * 0.22));
+    assert.ok(most > 84, "the window has room for a taller picture");
+    assert.deepEqual(await cards(), small.map((height) => height + most - 84), "every card in the row is taller by the same");
+    if (process.env.IDEAS_PICTURE) await page.screenshot({ path: process.env.IDEAS_PICTURE });
     assert.deepEqual(thrown, []);
   } finally {
     await close();

@@ -46,7 +46,7 @@ const confirmationHtml = `<!DOCTYPE html>
             <td style="padding:36px 40px 28px;border-bottom:1px solid #F0F0F0;">
               <table cellpadding="0" cellspacing="0">
                 <tr>
-                  <td style="width:32px;height:32px;background:#2430AD;border-radius:7px;text-align:center;vertical-align:middle;">
+                  <td style="width:32px;height:32px;background:#4B57DB;border-radius:7px;text-align:center;vertical-align:middle;">
                     <span style="color:#fff;font-size:14px;font-weight:700;line-height:32px;">S</span>
                   </td>
                   <td style="padding-left:10px;">
@@ -64,13 +64,13 @@ const confirmationHtml = `<!DOCTYPE html>
                 You&rsquo;re on the list.
               </p>
               <p style="margin:0 0 24px;font-size:15px;color:#666666;line-height:1.6;font-weight:300;">
-                Thanks for signing up for early access to Studio OS &mdash; the operating system built for creative studios.
+                Thanks for joining. Studio OS lets you build software visually, with the coding agent you already love.
               </p>
               <p style="margin:0 0 24px;font-size:15px;color:#666666;line-height:1.6;font-weight:300;">
-                We&rsquo;re building something we wish existed ourselves: one place for references, design tokens, briefs, and projects &mdash; scored, organised, and AI-ready.
+                Point at a part of your running app and ask for three ideas. Shape one in place, keep it, and it&rsquo;s in your code.
               </p>
               <p style="margin:0 0 32px;font-size:15px;color:#666666;line-height:1.6;font-weight:300;">
-                We&rsquo;ll reach out personally when your spot is ready.
+                We&rsquo;ll write when there&rsquo;s news.
               </p>
 
               <!-- CTA button -->
@@ -78,7 +78,7 @@ const confirmationHtml = `<!DOCTYPE html>
                 <tr>
                   <td style="background:#111111;border-radius:999px;padding:12px 28px;">
                     <a href="https://studio-os.io" style="color:#ffffff;font-size:14px;font-weight:500;text-decoration:none;letter-spacing:-0.01em;">
-                      See what we&rsquo;re building &rarr;
+                      Try the sample &rarr;
                     </a>
                   </td>
                 </tr>
@@ -89,9 +89,9 @@ const confirmationHtml = `<!DOCTYPE html>
           <!-- Footer -->
           <tr>
             <td style="padding:20px 40px;border-top:1px solid #F0F0F0;background:#FAFAFA;">
-              <p style="margin:0;font-size:12px;color:#999999;line-height:1.5;">
+              <p style="margin:0;font-size:12px;color:#6B6B6B;line-height:1.5;">
                 You&rsquo;re receiving this because you signed up at
-                <a href="https://studio-os.io" style="color:#2430AD;text-decoration:none;">studio-os.io</a>.
+                <a href="https://studio-os.io" style="color:#4B57DB;text-decoration:none;">studio-os.io</a>.
                 <br />If this was a mistake, you can safely ignore this email.
               </p>
             </td>

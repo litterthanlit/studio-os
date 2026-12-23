@@ -159,6 +159,7 @@ jobs:
             proof:inspector-taste \
             proof:mcp-surgical-connect \
             proof:approval \
+            proof:landing \
             proof:visual-loop-mcp
           # This one holds real imports to the product's 15-second page-load limit, so nothing else
           # may compete for the machine while it runs.

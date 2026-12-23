@@ -19,7 +19,8 @@ async function main() {
   write("code/shop/app.js", `${SHOP["app.js"]}document.querySelector(".order").addEventListener("click", () => { localStorage.orders = Number(localStorage.orders ?? 0) + 1; });\n`);
   git("add", "-A");
   git("commit", "-qm", "vite");
-  const orders = (page: Page) => page.evaluate(() => Number(localStorage.orders ?? 0));
+  // The dev server may load the page again at any moment. The count outlives that.
+  const orders = async (page: Page) => Number(await within(() => page.evaluate(() => String(localStorage.orders ?? 0)), "Their page never came back."));
   const corner = (page: Page) => page.getByRole("button", { name: "Order now" }).evaluate((button) => getComputedStyle(button).borderRadius);
   const wears = (page: Page, radius: string, what: string) => within(async () => await corner(page) === radius, `${what}: the button never had ${radius}.`);
   const shows = async (page: Page, name: RegExp, radius: string) => {

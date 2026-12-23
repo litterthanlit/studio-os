@@ -21,7 +21,7 @@ export function findAgents(): Promise<AgentId[]> {
   return new Promise((resolve) => {
     let out = "";
     // Its own session, so a shell file that asks something can't reach the terminal Studio was started from.
-    const shell = spawn(file, args, { env, detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    const shell = spawn(file, args, { env: env as NodeJS.ProcessEnv, detached: true, stdio: ["ignore", "pipe", "ignore"] });
     const finish = () => {
       clearTimeout(timer);
       shell.stdout.destroy();

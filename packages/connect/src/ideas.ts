@@ -199,7 +199,7 @@ export class Ideas {
   private readonly folder: string;
   private readonly timer: NodeJS.Timeout;
 
-  private constructor(private readonly tabs: Tabs, readonly root: string, private readonly project: string, private readonly allowed: (address: string) => boolean) {
+  private constructor(private readonly tabs: Tabs, readonly root: string, private readonly project: string, private readonly allowed: (address: string) => boolean, private readonly stuck: (() => string | null) | undefined) {
     const found = putBack(root);
     if (found) this.notices.push(found);
     this.folder = openFolder(root, project);
@@ -207,8 +207,8 @@ export class Ideas {
     this.timer = setInterval(() => this.look(), 200);
   }
 
-  static async open(tabs: Tabs, { root, project, allowed }: { root: string; project: string; allowed: (address: string) => boolean }) {
-    const ideas = new Ideas(tabs, root, project, allowed);
+  static async open(tabs: Tabs, { root, project, allowed, stuck }: { root: string; project: string; allowed: (address: string) => boolean; stuck?: () => string | null }) {
+    const ideas = new Ideas(tabs, root, project, allowed, stuck);
     tabs.hear = (tab, told) => ideas.hear(tab, told);
     tabs.left = (tab) => { if (ideas.tab === tab) void ideas.left(); };
     await ideas.show({ step: "rest" });
@@ -373,18 +373,20 @@ export class Ideas {
   private refresh() {
     const { round } = this;
     if (!round) return this.show(this.view);
-    const agent = this.agent();
+    const stuck = this.whyStuck();
     return this.show({
-      step: "ideas", id: round.id, showing: round.showing, placed: round.placed, agent, asked: round.wish?.words, said: round.said,
+      step: "ideas", id: round.id, showing: round.showing, placed: round.placed, stuck, asked: round.wish?.words, said: round.said,
       cards: [...round.cards.values()].map(({ id, title, summary, controls, values, state, picture, problem }) => ({ id, title, summary, controls, values, state, picture, problem })),
     });
   }
 
-  private agent(): "here" | "away" {
-    if (this.listening) return "here";
+  private whyStuck(): string | undefined {
+    if (this.listening) return undefined;
+    if (this.stuck) return this.stuck() ?? undefined;
     // An agent that has the first request only comes back once its three ideas are done.
     const working = this.told > this.asked || (this.told && LETTERS.some((id) => !this.round?.cards.get(id)?.seen));
-    return (working ? Date.now() - this.told > QUIET.working : Date.now() - this.asked > QUIET.asked) ? "away" : "here";
+    const away = working ? Date.now() - this.told > QUIET.working : Date.now() - this.asked > QUIET.asked;
+    return away ? "Your agent isn’t listening. Go to it and say “keep going”." : undefined;
   }
 
   // ---- The app ---------------------------------------------------------------------------------------------------------------------
@@ -552,8 +554,7 @@ export class Ideas {
     }
     void this.tryNext(round);
     this.hearAnswer(round);
-    const agent = this.agent();
-    if (this.view.step === "ideas" && this.view.agent !== agent) void this.refresh();
+    if (this.view.step === "ideas" && this.view.stuck !== this.whyStuck()) void this.refresh();
   }
 
   private nextLetter(round: Round) { return String.fromCharCode(96 + round.cards.size); }
@@ -654,7 +655,7 @@ export class Ideas {
     const missing = LETTERS.some((id) => !round.cards.get(id)!.seen);
     if (!missing && !round.wish && !round.wrong.size) return "nothing";
     if (!round.pictured) return "asked";
-    // As in agent(), one that has the first request is not heard from again until its ideas are done.
+    // As in whyStuck(), one that has the first request is not heard from again until its ideas are done.
     return this.listening || this.heard > this.asked || (this.heard && missing) ? "working" : "asked";
   }
 

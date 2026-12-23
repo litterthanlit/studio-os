@@ -233,6 +233,8 @@ type ServeOptions = Omit<LookOptions, "url"> & {
   farewell?: (text: string) => void;
   /** The app's repo. With it, Studio's button is on the page before any agent runs. */
   root?: string;
+  /** Why nothing is coming, from a window that can see the agent itself. */
+  stuck?: () => string | null;
 };
 
 /** What only a browser can do for Studio. */
@@ -288,7 +290,7 @@ async function listen<P extends AppPage, W extends AppWindow<P>>(options: ServeO
   };
 
   const openIdeas = (root: string) => {
-    ideas ??= ready.then(() => Ideas.open(tabs!, { root, project, allowed: isApp }));
+    ideas ??= ready.then(() => Ideas.open(tabs!, { root, project, allowed: isApp, stuck: options.stuck }));
     return ideas.then((open) => (session = open), (error) => { ideas = undefined; throw error; });
   };
 

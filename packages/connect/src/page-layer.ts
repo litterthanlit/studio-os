@@ -17,7 +17,8 @@ export type View =
     step: "ideas"; id: string; cards: Card[]; showing: string;
     /** The idea whose code is in the page now. */
     placed?: string;
-    agent: "here" | "away"; asked?: string; said?: string;
+    /** Why nothing is coming, when the agent isn’t at work. */
+    stuck?: string; asked?: string; said?: string;
   }
   | { step: "kept"; title: string; files: string[]; choices: string[] };
 
@@ -499,7 +500,7 @@ export function pageLayer() {
       if (step) { event.preventDefault(); go(step); }
     });
     const update = () => {
-      const { showing, agent, asked, said, cards: list } = view as typeof first;
+      const { showing, stuck, asked, said, cards: list } = view as typeof first;
       const current = card()!;
       for (const each of list) {
         let mine = drawn.get(each.id);
@@ -544,7 +545,7 @@ export function pageLayer() {
       const waiting = list.filter((each) => each.id !== "now" && !isReady(each)).length;
       const [down, side] = current.controls;
       const calm = matchMedia("(prefers-reduced-motion: reduce)").matches && current.state ? " Your computer asks for less motion, so you may see less of it." : "";
-      const text = (waiting || asked) && agent === "away" ? "Your agent isn’t listening. Go to it and say “keep going”."
+      const text = (waiting || asked) && stuck ? stuck
         : asked ? `You said “${asked.length > 60 ? `${asked.slice(0, 60).trim()}…` : asked}”. ${waiting ? "Your agent gets to it after the other ideas." : "Your agent is on it."}`
           : said ?? (showing === "now" && waiting ? (waiting === 3 ? "Your agent is making three ideas. Each one shows up here." : `${3 - waiting} of 3 ready. Pick one to see it on your page.`)
             : showing === "now" && !down ? "Pick one to see it on your page. Then try it."

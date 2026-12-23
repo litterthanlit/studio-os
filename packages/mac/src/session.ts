@@ -64,6 +64,9 @@ async function within<T>(ms: number, work: Promise<T> | undefined): Promise<T | 
 const lastLines = (output: string) =>
   stripVTControlCharacters(output).split(/[\r\n]+/).map((line) => line.trimEnd()).filter(Boolean).slice(-8).join("\n").slice(-1000);
 
+/** Nothing goes on until the person does something in the panel. */
+const waits = (agent: AgentStep) => agent.step === "needs-you" || agent.step === "choose" || (agent.step === "stopped" && agent.unfinished);
+
 class Opened {
   closed = false;
   url?: string;
@@ -253,7 +256,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
       await screen.ready();
       const files = this.ports.agentFiles(this.ports.home, folder.project);
       const helper = await this.ports.serveWindow(
-        { project: folder.project, studio: this.ports.studio, key: files.key, farewell: files.farewell, ...(folder.root && { root: folder.root }) },
+        { project: folder.project, studio: this.ports.studio, key: files.key, farewell: files.farewell, stuck: () => this.stuck(), ...(folder.root && { root: folder.root }) },
         screen.engine,
       );
       if (opened.closed) {
@@ -416,6 +419,14 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
 
   // ---- The agent ------------------------------------------------------------------------------------------------------------
 
+  /** What the page says instead of promising ideas that aren't coming. */
+  private stuck(): string | null {
+    if (this.agent.step === "choose") return "Choose who makes your ideas first.";
+    if (this.agent.step === "needs-you") return `${this.ports.agents[this.agent.agent].name} is waiting for you.`;
+    if (this.agent.step === "stopped" && this.agent.unfinished) return `${this.ports.agents[this.agent.agent].name} stopped. Start it again to get your ideas.`;
+    return null;
+  }
+
   private look(opened: Opened) {
     const { helper } = opened;
     if (!helper || !this.live(opened)) return;
@@ -430,6 +441,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
   private tell(opened: Opened) {
     if (!this.live(opened)) return;
     const terminal = opened.terminals.agent;
+    const listening = opened.helper?.listening() ?? false;
     const next: AgentStep = opened.choosing
       ? { step: "choose", found: this.found ?? [], looking: !this.found }
       : this.ports.agentStep({
@@ -437,17 +449,20 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
         running: terminal?.running ?? false,
         started: Boolean(terminal),
         owed: opened.owed,
-        listening: opened.helper?.listening() ?? false,
+        listening,
         quietFor: terminal?.quietFor ?? 0,
       });
+    // An agent that hasn't reached Studio yet may still have something to ask.
+    if (this.opened && !waits(next) && (listening || opened.owed !== "asked")) {
+      this.open = this.opened = false;
+      this.ports.changed();
+    }
     if (JSON.stringify(next) === JSON.stringify(this.agent)) return;
     const became = next.step !== this.agent.step;
     this.agent = next;
-    if (became && (next.step === "needs-you" || next.step === "choose")) {
+    if (became && waits(next)) {
       if (!this.open) this.open = this.opened = true;
       this.tab = "agent";
-    } else if (became && next.step === "working" && this.opened) {
-      this.open = this.opened = false;
     }
     this.ports.changed();
   }

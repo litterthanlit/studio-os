@@ -136,7 +136,7 @@ export function Panel({ shown, studio, agentButton }: { shown: Shown; studio: Br
           {tab === "agent" && <Above agent={agent} ask={ask} />}
           {tab === "agent" && agent.step === "choose" && <div className="flex min-h-0 flex-1 flex-col overflow-auto px-6"><Choose found={agent.found} looking={agent.looking} ask={ask} /></div>}
           {tab === "agent" && agent.step === "none" && <p className="m-auto px-6 text-[13px] text-second">Your agent starts when you ask for ideas.</p>}
-          <div className={`term-view min-h-0 flex-1 pt-1 pb-2 pl-3 focus-within:outline-1 focus-within:-outline-offset-1 focus-within:outline-accent ${tab === "agent" && (agent.step === "none" || agent.step === "choose") ? "hidden" : ""}`}>
+          <div className={`term-view min-h-0 flex-1 pt-1 pb-2 pl-3 focus-within:shadow-[inset_0_1px_0_var(--accent)] ${tab === "agent" && (agent.step === "none" || agent.step === "choose") ? "hidden" : ""}`}>
             <div ref={terminals[tab]} className="h-full" />
           </div>
         </div>

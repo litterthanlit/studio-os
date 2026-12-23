@@ -261,9 +261,11 @@ async function sessionChecks() {
     assert.deepEqual(fake.of("agent")[0]!.command, ["claude", "/home/someone/.studio-os/bin/studio-os", "macshop"]);
     assert.equal(fake.of("agent")[0]!.cwd, "/code", "The agent starts at the repo's root.");
     assert.ok(!fake.log.some((line) => line.startsWith("agent typed")), "Studio never types into the agent.");
-    fake.facts.owed = "working";
     await until("working", () => fake.agent().step === "working");
-    assert.equal(fake.panel().open, false, "Studio opened the panel, so it closes it again.");
+    await pause(1100);
+    assert.equal(fake.panel().open, true, "The agent hasn't reached Studio yet, and may have a question first.");
+    fake.facts.owed = "working";
+    await until("the panel to close", () => !fake.panel().open);
     fake.of("agent")[0]!.quietFor = 5000;
     await until("needs you", () => fake.agent().step === "needs-you");
     assert.equal(fake.panel().open, true);
@@ -274,8 +276,10 @@ async function sessionChecks() {
     fake.of("agent")[0]!.quietFor = 0;
     await until("working again", () => fake.agent().step === "working");
     assert.equal(fake.panel().open, true, "The person opened it, so it stays.");
+    fake.session.panel({ open: false });
     fake.of("agent")[0]!.end();
     await until("stopped", () => fake.agent().step === "stopped");
+    assert.equal(fake.panel().open, true, "What it said last is what the person needs to see.");
     await pause(1100);
     assert.equal(fake.of("agent").length, 1, "A stopped agent is not started again by itself.");
     fake.session.startAgent();

@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { BrowserContext, CDPSession, Page, Request } from "playwright-core";
-import { clearFolder, Edited, openFolder, readIdea, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
+import { clearFolder, Edited, gitIn, holdsWork, openFolder, projectIn, readIdea, rememberFiles, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
 import { answerFacts, codeFinder, type Alike, type PageFacts, type Place } from "./page-facts";
 import { pageLayer, type Card, type Layer, type Told, type View } from "./page-layer";
 import { Problem } from "./problem";
@@ -36,14 +35,12 @@ type IdeaCard = Card & {
   answers?: string;
   /** What the app's files held when this idea started from them. */
   from: Map<string, Buffer | null>;
-  /** Copies that miss work the builder saved later. */
-  behind: Map<string, Buffer>;
 };
 
 type Round = {
-  id: string; folder: string; thing: Thing; words: string; all: boolean; began: number;
-  /** Files the builder saved after they asked and before an idea first went in. */
-  saved: Map<string, boolean>;
+  id: string; folder: string; thing: Thing; words: string; all: boolean;
+  /** What each file held when the builder asked. */
+  start: (file: string) => Buffer | null;
   cards: Map<string, IdeaCard>;
   showing: string; placed: string;
   /** The idea to keep, from the moment the person said so. */
@@ -89,9 +86,23 @@ class Tab {
     return answer?.result.value as Awaited<ReturnType<Layer[K]>> | undefined;
   }
 
+  /** The node that is held down now. */
+  private held?: number;
+  private holding: Promise<void> = Promise.resolve();
+
   /** Holds the thing down without clicking it, so nothing in the app runs. */
-  async hold(state: "pressed" | "hover" | null) {
-    if (!this.world) return;
+  hold(state: "pressed" | "hover" | null) {
+    // One after another, so a release never overtakes the press before it.
+    return (this.holding = this.holding.then(() => this.force(state)));
+  }
+
+  private async force(state: "pressed" | "hover" | null) {
+    if (this.held) {
+      // Let go of by the same number. Asking for the document again gives every node a new one.
+      await this.cdp.send("CSS.forcePseudoState", { nodeId: this.held, forcedPseudoClasses: [] }).catch(() => undefined);
+      this.held = undefined;
+    }
+    if (!state || !this.world) return;
     try {
       await this.cdp.send("DOM.enable");
       await this.cdp.send("CSS.enable");
@@ -99,7 +110,8 @@ class Tab {
       const { result } = await this.cdp.send("Runtime.evaluate", { expression: "studio.element()", contextId: this.world });
       if (!result.objectId) return;
       const { nodeId } = await this.cdp.send("DOM.requestNode", { objectId: result.objectId });
-      await this.cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: state === "pressed" ? ["hover", "active"] : state ? ["hover"] : [] });
+      await this.cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: state === "pressed" ? ["hover", "active"] : ["hover"] });
+      this.held = nodeId;
     } catch { /* The page moved on. */ }
   }
 
@@ -142,6 +154,8 @@ export class Ideas {
   private kept?: { round: Round; card: IdeaCard; before: Map<string, Buffer | null>; files: Files };
   /** Set while the app's files just went back. */
   private secondLook?: NodeJS.Timeout;
+  /** Files the builder changed while an idea was showing. They say what happens to them before anything else. */
+  private undecided: Left[];
   /** Things the agent still has to hear. */
   private notices: string[] = [];
   private listening = 0;
@@ -157,17 +171,21 @@ export class Ideas {
 
   private constructor(private readonly tabs: Tabs, readonly root: string, private readonly project: string, private readonly allowed: (address: string) => boolean) {
     const found = putBack(root);
-    if (found) this.notices.push(found);
+    if (found) this.notices.push(found.agent);
     this.folder = openFolder(root, project);
-    this.copy = new WorkingCopy(root, this.folder);
-    this.timer = setInterval(() => this.look(), 200);
+    this.copy = new WorkingCopy(root);
+    this.undecided = this.copy.undecided();
+    this.timer = setInterval(() => {
+      // Files come and go while the agent and the builder work. The next look is moments away, and stopping here would leave an idea in the app.
+      try { this.look(); } catch { /* Not readable right now. */ }
+    }, 200);
   }
 
   static async open(tabs: Tabs, { root, project, allowed }: { root: string; project: string; allowed: (address: string) => boolean }) {
     const ideas = new Ideas(tabs, root, project, allowed);
     tabs.hear = (tab, told) => ideas.hear(tab, told);
     tabs.left = (tab) => { if (ideas.tab === tab) void ideas.left(); };
-    await ideas.show({ step: "rest" });
+    await ideas.show(ideas.resting());
     return ideas;
   }
 
@@ -176,11 +194,16 @@ export class Ideas {
 
   // ---- The person ----------------------------------------------------------------------------------------------------------------
 
+  /** Nothing is going on, or only the question about files that the builder changed. */
+  private resting(note?: string): View {
+    return this.undecided.length ? { step: "changed", files: this.undecided.map(({ file }) => file), note } : { step: "rest", note };
+  }
+
   private async show(view: View) {
     this.view = view;
     // One tab at a time has something open. The others wait.
     await Promise.all([...this.tabs.all.values()].map((tab) => (this.allowed(tab.page.url())
-      ? tab.ask("render", tab === this.tab || view.step === "rest" ? view : { step: "rest" }) : undefined)));
+      ? tab.ask("render", tab === this.tab || view.step === "rest" || view.step === "changed" ? view : { step: "rest" }) : undefined)));
   }
 
   private async hear(tab: Tab, told: Told) {
@@ -188,7 +211,7 @@ export class Ideas {
     const { round } = this;
     switch (told.type) {
       case "ready": {
-        if (tab !== this.tab) return void await tab.ask("render", { step: "rest" });
+        if (tab !== this.tab) return void await tab.ask("render", this.view.step === "changed" ? this.view : { step: "rest" });
         if (this.thing) await tab.ask("locate", this.placeOnPage(this.thing));
         // The page loaded again. What was open on it goes on from where it was.
         return round ? this.refresh() : void await tab.ask("render", this.view);
@@ -198,6 +221,7 @@ export class Ideas {
         if (round) return this.tab?.page.bringToFront();
         this.finish();
         this.drop();
+        if (this.undecided.length) return this.show(this.resting());
         this.tab = tab;
         if (await tab.ask("first")) return this.show({ step: "point" });
         // This tab was open before Studio got there, so its scripts would hear the person first. It starts over.
@@ -235,7 +259,8 @@ export class Ideas {
       case "undo": return this.inTurn(() => this.undo());
       case "done":
         this.finish(told.why);
-        return this.show({ step: "rest" });
+        return this.show(this.resting());
+      case "decide": return this.inTurn(() => this.decide(told.back));
     }
   }
 
@@ -246,7 +271,7 @@ export class Ideas {
     const address = tab.page.url();
     const files = (() => {
       let known: string[] | undefined;
-      return () => (known ??= execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: this.root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n"));
+      return () => (known ??= gitIn(this.root, "ls-files", "-co", "--exclude-standard").toString().split("\n"));
     })();
     const find = codeFinder({
       root: this.root, page: address, files,
@@ -290,11 +315,10 @@ export class Ideas {
 
   private async start(words: string, all: boolean) {
     const thing = this.thing!;
-    const began = Date.now();
-    const id = began.toString(36).slice(-5);
+    const id = Date.now().toString(36).slice(-5);
     this.lookAgain();
     const round: Round = {
-      id, folder: path.join(this.folder, id), thing, words: line(words, 600), all, began, saved: new Map(), showing: "now", placed: "now", wishes: 0, pictured: false, arrived: new Set(), wrong: new Map(),
+      id, folder: path.join(this.folder, id), thing, words: line(words, 600), all, start: rememberFiles(this.root), showing: "now", placed: "now", wishes: 0, pictured: false, arrived: new Set(), wrong: new Map(),
       cards: new Map(["now", ...LETTERS].map((letter) => [letter, emptyCard(letter)])),
     };
     openFolder(this.root, this.project);
@@ -364,10 +388,30 @@ export class Ideas {
     this.end();
     const names = left.map(({ file }) => path.basename(file)).join(", ");
     const note = !left.length ? "Studio couldn’t change your app’s files. Everything is back as it was."
-      : `${error instanceof Edited ? `${error.files.map((file) => path.basename(file)).join(", ")} changed while you were trying ideas. Studio stopped` : `Studio couldn’t put ${names} back`}${holds ? `, so ${this.titleOf(placed)} is still in your code` : ""}. Your agent can sort it out.`;
+      : `${error instanceof Edited ? `${error.files.map((file) => path.basename(file)).join(", ")} changed while you were trying ideas. Studio left it alone` : `Studio couldn’t put ${names} back`}${holds ? `, so ${this.titleOf(placed)} is still in your code` : ""}.`;
     if (!left.length) this.notices.push(`Studio couldn’t change the app’s files, so it put everything back. ${error instanceof Error ? line(error.message, 200) : ""} Tell the builder.`);
-    await this.show({ step: "rest", note });
+    await this.show(this.resting(note));
     return undefined;
+  }
+
+  /** Whichever they choose, both versions are still there afterwards. */
+  private async decide(back: boolean) {
+    const names = this.undecided.map(({ file }) => file).join(", ");
+    if (!names) return this.show(this.resting());
+    try {
+      const { saved, gone } = this.copy.decide(back, this.undecided);
+      this.undecided = [];
+      if (gone.length) {
+        this.notices.push(`The builder wanted ${gone.join(", ")} as it was before the ideas, but Studio’s copy of that is gone or the file can’t be written. It is as it was. Help them put it back.`);
+        return this.show({ step: "rest", note: `Studio couldn’t put ${gone.map((file) => path.basename(file)).join(", ")} back, because it no longer has the earlier version. Your version is still there.` });
+      }
+      const where = saved.length ? ` What they had changed is in ${saved.join(", ")}.` : "";
+      this.notices.push(back ? `The builder went back to ${names} as it was before the ideas.${where}` : `The builder keeps ${names} as it is now. It may still hold part of an idea. Leave it unless they ask.`);
+      return this.show({ step: "rest", note: back ? `Back to before the ideas.${saved.length ? ` Your version is in ${saved[0]}${saved.length > 1 ? ` and ${saved.length - 1} more` : ""}.` : ""}` : "Kept as it is." });
+    } catch {
+      this.undecided = this.copy.undecided();
+      return this.show(this.resting("Studio couldn’t change these files. Nothing is lost. Try again, or keep them as they are."));
+    }
   }
 
   /**
@@ -380,17 +424,23 @@ export class Ideas {
     this.secondLook = undefined;
     const left = this.copy.restore();
     const committed = this.copy.committed();
+    // The question comes first, so it is still asked if Studio stops right here.
+    if (left.length) {
+      this.notices.push(leftAlone(left));
+      this.copy.askAbout(left);
+    }
+    this.undecided = this.copy.undecided();
     this.copy.forget();
-    if (left.length) this.notices.push(leftAlone(left));
     this.warnOf(committed);
     return left;
   }
 
   private goBack() {
-    this.copy.restore();
+    const left = this.copy.restore();
+    if (left.length) this.copy.askAbout(left);
     this.secondLook = setTimeout(() => {
       const names = this.lookAgain().map(({ file }) => path.basename(file)).join(", ");
-      if (names && this.view.step === "rest") void this.show({ step: "rest", note: `${names} changed again right after Studio put it back. Your agent can sort it out.` });
+      if (names && this.view.step === "rest") void this.show(this.resting(`${names} changed right after Studio put it back. Studio left it alone.`));
     }, 1000);
   }
 
@@ -494,7 +544,13 @@ export class Ideas {
   /** Notices what the agent has written since the last look. An idea is ready once its idea.json is there, and stays as it is once picked. */
   private look() {
     const { round } = this;
-    if (!round?.pictured || this.closed) return;
+    if (this.closed) return;
+    // Something like git clean can empty Studio's folder. Another window would then find this repo free.
+    if (!projectIn(this.root)) {
+      openFolder(this.root, this.project);
+      this.copy.noteAgain();
+    }
+    if (!round?.pictured) return;
     for (const id of [...round.cards.keys(), this.nextLetter(round)]) {
       const card = round.cards.get(id);
       const at = statSync(path.join(round.folder, id, "idea.json"), { throwIfNoEntry: false })?.mtimeMs;
@@ -585,18 +641,11 @@ export class Ideas {
   private checkStart(round: Round, card: IdeaCard, files: Files) {
     const behind = [...files].filter(([file, content]) => {
       const now = this.copy.original(file);
-      if (!round.saved.has(file)) {
-        const at = statSync(path.join(this.root, file), { throwIfNoEntry: false });
-        round.saved.set(file, Boolean(at) && Math.max(at!.mtimeMs, at!.ctimeMs) > round.began);
-      }
-      const known = card.from.has(file);
-      const missing = known ? !same(card.from.get(file)!, now) || same(card.behind.get(file) ?? null, content) : round.saved.get(file)!;
       card.from.set(file, now);
-      if (missing && known) card.behind.set(file, content);
-      return missing;
+      return !holdsWork(round.start(file), now, content);
     }).map(([file]) => file);
     if (behind.length) {
-      throw new Problem(`The builder saved work in ${behind.join(", ")} after they asked, and this idea may not have it. Copy the app’s file again, or the one under .studio-os/ideas/original/ if there is one, and make the change in that.`);
+      throw new Problem(`The builder saved work in ${behind.join(", ")} after they asked, and this idea would take it out. Copy the app’s file again, or the one under .studio-os/ideas/original/ if there is one, and make the change in that. Leave the lines they just changed as they are.`);
     }
   }
 
@@ -698,7 +747,7 @@ export class Ideas {
     this.copy.put(new Map());
     this.goBack();
     this.round = undefined;
-    this.dropped = { round, timer: setTimeout(() => { this.drop(); if (this.view.step === "rest") void this.show({ step: "rest" }); }, UNDO) };
+    this.dropped = { round, timer: setTimeout(() => { this.drop(); if (this.view.step === "rest") void this.show(this.resting()); }, UNDO) };
     await this.show({ step: "rest", note: "Everything is back as it was.", undo: true });
   }
 
@@ -727,6 +776,8 @@ export class Ideas {
   private settleOn(round: Round): IdeaCard {
     const card = round.cards.get(round.keeping!)!;
     const files = settle(card.idea!, card.values);
+    // Git may not have what they saved after they asked, and an idea may have reworked a line of it.
+    for (const file of files.keys()) if (!same(round.start(file), this.copy.original(file))) this.copy.copyOriginal(file);
     this.copy.put(files);
     this.warnOf(this.copy.committed());
     this.kept = { round, card, files, before: this.copy.forget() };
@@ -748,7 +799,7 @@ export class Ideas {
       const changed = this.changedSince(dropped.round);
       if (changed.length) {
         this.drop();
-        return this.show({ step: "rest", note: `${changed.map((file) => path.basename(file)).join(", ")} changed since, so the ideas can’t come back.` });
+        return this.show(this.undecided.length ? this.resting() : { step: "rest", note: `${changed.map((file) => path.basename(file)).join(", ")} changed since, so the ideas can’t come back.` });
       }
       clearTimeout(dropped.timer);
       this.dropped = undefined;
@@ -799,7 +850,7 @@ export class Ideas {
       this.end();
       this.notices.push("The builder closed the window and kept none of the ideas. Stop working on them.");
     }
-    return this.show({ step: "rest" });
+    return this.show(this.resting());
   }
 
   /** Puts everything back at once, and returns what the agent still has to hear. */
@@ -820,24 +871,30 @@ export class Ideas {
   }
 }
 
-const emptyCard = (id: string): IdeaCard => ({ id, title: "", summary: "", controls: [], values: {}, from: new Map(), behind: new Map() });
+const emptyCard = (id: string): IdeaCard => ({ id, title: "", summary: "", controls: [], values: {}, from: new Map() });
 
 function leftAlone(left: Left[]) {
   const saved = left.flatMap((each) => each.saved ?? []);
   const added = left.filter((each) => !each.saved).map(({ file }) => file);
   return `${left.map(({ file }) => file).join(", ")} did not go back as it was, because someone changed it or Studio couldn’t write it. It may still hold an idea. ` +
-    (saved.length ? `What was there before is in ${saved.join(", ")}. ` : "") + (added.length ? `${added.join(", ")} was not there before. ` : "") + "Show the builder the difference and ask which to keep.";
+    (saved.length ? `What was there before is in ${saved.join(", ")}. ` : "") + (added.length ? `${added.join(", ")} was not there before. ` : "") + "Studio asks the builder about it in the app’s window. If that window is closed, show them the difference and ask which to keep.";
 }
 
-/** Puts back what a window that was killed left in the repo. Says so for the agent, or nothing if there was nothing. */
-export function putBack(root: string): string {
-  const found = new WorkingCopy(root, path.join(root, ".studio-os", "ideas")).recover();
+/** Puts back what a window that was killed left in the repo. Says so for the agent and for the builder, or nothing if there was nothing. */
+export function putBack(root: string): { agent: string; builder: string } | null {
+  const found = new WorkingCopy(root).recover();
   clearFolder(root);
-  if (!found) return "";
-  return [
-    ...(found.back.length ? [`The app’s window stopped while an idea was in the app. Studio put ${found.back.join(", ")} back as it was.`] : []),
-    ...(found.left.length ? [`The app’s window stopped while an idea was in the app. ${leftAlone(found.left)}`] : []),
-  ].join("\n");
+  if (!found) return null;
+  const { back, left } = found;
+  return {
+    agent: [
+      ...(back.length ? [`The app’s window stopped while an idea was in the app. Studio put ${back.join(", ")} back as it was.`] : []),
+      ...(left.length ? [`The app’s window stopped while an idea was in the app. ${leftAlone(left)}`] : []),
+    ].join("\n"),
+    builder: left.length
+      ? `Studio stopped while an idea was in your app. ${left.map(({ file }) => file).join(", ")} may still hold it, because someone changed it since. Nothing of yours was replaced. Studio asks you which version to keep once your app is open.`
+      : "Studio stopped while an idea was in your app. Your files are back as they were.",
+  };
 }
 
 /** The files an idea most likely changes. */

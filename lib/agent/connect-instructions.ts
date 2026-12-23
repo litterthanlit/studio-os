@@ -23,6 +23,7 @@ export type AgentConnectInstruction = {
   authAction: string;
   snippet: string;
   deepLink?: string;
+  note?: string;
 };
 
 export const AGENT_CLIENT_TABS: ReadonlyArray<{
@@ -57,8 +58,10 @@ export function connectInstructions(
         label: "Claude Code",
         sub: "terminal",
         step1: "Run this in your terminal",
-        authAction: "Run /mcp in Claude Code and choose Authenticate.",
-        snippet: buildClaudeCodeOAuthAddCommand(mcpUrl),
+        authAction: "Your browser opens by itself.",
+        // A semicolon, so signing in still runs when studio-os was added before.
+        snippet: `${buildClaudeCodeOAuthAddCommand(mcpUrl)}; claude mcp login studio-os`,
+        note: "Browser didn’t open? Run /mcp in Claude Code and choose Authenticate.",
       };
 
     case "claude-app":
@@ -68,6 +71,7 @@ export function connectInstructions(
         step1: "Settings › Connectors › Add custom connector, paste",
         authAction: "Click Connect next to studio-os.",
         snippet: mcpUrl,
+        note: "Claude Code gets it too when you sign in there with the same Claude account.",
       };
 
     case "cursor":

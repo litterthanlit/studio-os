@@ -573,7 +573,7 @@ export function PromptComposerV2({
   onFocusItems,
   onSketchOver,
 }: PromptComposerV2Props) {
-  const { state, dispatch, agentPresence } = useCanvas();
+  const { state, dispatch, agentPresence, savedCanvasLoaded = true } = useCanvas();
   const { prompt, items, selection } = state;
   const latestStateRef = React.useRef(state);
   React.useEffect(() => {
@@ -898,9 +898,7 @@ export function PromptComposerV2({
 
   const contextStatus = referenceItems.length > 0
     ? `${referenceItems.length} ref${referenceItems.length !== 1 ? "s" : ""}${tasteProfile ? " · Taste active" : ""}`
-    : tasteProfile
-      ? "No refs yet · Taste active"
-      : "No refs yet";
+    : [savedCanvasLoaded && "No refs yet", tasteProfile && "Taste active"].filter(Boolean).join(" · ");
 
   // Scroll history to bottom on new entry
   React.useEffect(() => {

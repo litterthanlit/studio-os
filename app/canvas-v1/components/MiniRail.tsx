@@ -74,7 +74,7 @@ function LogoMark({ size = 16 }: { size?: number }) {
  * screens so the dialog stays inside the viewport.
  */
 const RAIL_POPOVER_CLASS =
-  "absolute right-0 top-full z-50 mt-[10px] max-h-[calc(100dvh-74px)] w-[268px] max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain editor-dialog text-[13px] max-[374px]:max-h-[calc(100dvh-120px)] sm:mt-4";
+  "absolute right-0 top-full z-50 mt-[10px] max-sm:fixed max-sm:right-2 max-sm:top-14 max-sm:mt-0 max-[374px]:top-[104px] max-h-[calc(100dvh-74px)] w-[268px] max-w-[calc(100dvw-1rem)] overflow-y-auto overscroll-contain editor-dialog text-[13px] max-[374px]:max-h-[calc(100dvh-120px)] sm:mt-4";
 /**
  * The dialog itself takes focus on open (so Escape and Tab start inside it). That focus is
  * programmatic, so the container draws no ring; the controls inside keep theirs. Inline because
@@ -85,6 +85,8 @@ const RAIL_POPOVER_STYLE: React.CSSProperties = {
 };
 
 type MiniRailProps = {
+  /** False while the saved canvas is still opening. */
+  savedCanvasLoaded?: boolean;
   projectId?: string;
   layersVisible: boolean;
   onToggleLayers: () => void;
@@ -224,6 +226,7 @@ export function MiniRail({
   claudeVisible = false,
   onToggleClaude,
   hideClaude = false,
+  savedCanvasLoaded = true,
 }: MiniRailProps) {
   const ThemeIcon =
     editorThemePreference === "light"
@@ -232,7 +235,7 @@ export function MiniRail({
         ? IconMoonMinimal
         : IconSystemTheme;
 
-  const { projects } = useStudioProjects();
+  const { projects, loading: projectsLoading } = useStudioProjects();
   const convexReady = isConvexCanvasSyncConfigured();
   const currentUser = useQuery(
     api.users.current,
@@ -352,8 +355,9 @@ export function MiniRail({
     const remoteMatch = projects.find(
       (p) => p.id === projectId || p.convexProjectId === projectId,
     );
-    return remoteMatch?.name?.trim() || "Untitled";
-  }, [localProjectName, projectId, projects]);
+    // Calling a project untitled before its name has arrived makes it look new.
+    return remoteMatch?.name?.trim() || (projectsLoading || !savedCanvasLoaded ? "" : "Untitled");
+  }, [localProjectName, projectId, projects, projectsLoading, savedCanvasLoaded]);
 
   // A project linked to a GitHub repo shows its chip; the embed (no agent connect) does not.
   const linkedProject = React.useMemo(() => {
@@ -500,12 +504,14 @@ export function MiniRail({
             </Link>
           )}
 
-          <span
-            className="hidden max-w-[200px] truncate px-1 text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)] sm:inline"
-            title={projectName}
-          >
-            {projectName}
-          </span>
+          {projectName ? (
+            <span
+              className="hidden max-w-[200px] truncate px-1 text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)] sm:inline"
+              title={projectName}
+            >
+              {projectName}
+            </span>
+          ) : null}
 
           <ScreenMenu />
           {linkedProject ? <RepoSyncChip project={linkedProject} /> : null}

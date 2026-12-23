@@ -10,7 +10,6 @@ import { openWindow } from "./browser";
 import { validSize } from "./capture";
 import { gitIn, projectIn } from "./idea-files";
 import { Ideas, onThisComputer, putBack, Tabs, type AppPage, type AppWindow } from "./ideas";
-import { Ideas, putBack, Tabs } from "./ideas";
 import { Problem } from "./problem";
 import { helperPort, type PictureRequest } from "./protocol";
 import type { CaptureManifest, ConnectEnv, IdeasOptions, LookOptions } from "./types";

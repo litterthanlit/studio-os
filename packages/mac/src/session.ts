@@ -609,8 +609,14 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
   private async engage(opened: Opened) {
     if (!this.ports.store.kept.agent) opened.choosing = true;
     this.tell(opened);
-    const found = await this.find();
+    // It may change files in Studio's folder without asking, so that folder has to be Studio's own first.
+    const [found, why] = await Promise.all([this.find(), opened.helper?.ideas]);
     if (!this.live(opened) || opened.terminals.agent?.running) return;
+    if (why) {
+      this.first.meeting = opened.choosing = false;
+      this.say(why);
+      return this.tell(opened);
+    }
     // Someone who went back in the setup hasn't said yet who it is to be.
     if (this.first.active && this.first.at !== "ready") return;
     const chosen = this.ports.store.kept.agent;

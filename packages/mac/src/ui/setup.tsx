@@ -1,7 +1,7 @@
 import { ArrowUpRight, Check, ChevronLeft } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { BAR, type AgentId, type AgentStep, type AppStep, type Asks, type Found, type Setup, type Shown } from "../shared";
-import { Button, Framed, IconButton, Path, Run } from "./bits";
+import { Button, Framed, IconButton, Path, Run, Scripts } from "./bits";
 import { Actions, Address, Failed, Text, Title } from "./steps";
 import { AGENT_NAMES } from "./words";
 
@@ -117,13 +117,21 @@ function Back({ ask }: { ask: Asks }) {
   return <div className="mb-3 -ml-1.5 flex h-7"><IconButton label="Back" onClick={() => ask.back()}><ChevronLeft size={18} aria-hidden="true" /></IconButton></div>;
 }
 
-function WhatRuns({ app }: { app: Found }) {
+function WhatRuns({ app, scripts = [] }: { app: Found; scripts?: Array<[string, string]> }) {
   return (
+    <>
     <p className="mt-5 mb-0 px-3 text-[13px] leading-5 text-pretty text-second">
       {app.command === null ? "Studio found nothing to start here. You can start it yourself and paste its address next." : (
         <>Runs <code className="font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-ink select-text">{app.command}</code> in this folder. Studio remembers this, and asks again if it changes. Only run folders you trust.</>
       )}
     </p>
+    {scripts.length > 0 && (
+      <details key={app.folder} className="mt-1 px-3 text-[13px] text-second">
+        <summary className="w-fit cursor-pointer rounded-small py-1 hover:text-ink">What that does</summary>
+        <Scripts scripts={scripts} className="mt-1 max-h-24" />
+      </details>
+    )}
+    </>
   );
 }
 
@@ -166,7 +174,7 @@ function Apps({ setup, ask }: { setup: Of<"app">; ask: Asks }) {
           <Choices labelledBy={title} chosen={setup.chosen} onChoose={(folder) => ask.chooseApp(folder)}
             choices={setup.apps.map(({ folder, name }) => ({ value: folder, name, detail: <Path path={folder} /> }))} />
           {wrong}
-          {chosen && <WhatRuns app={chosen} />}
+          {chosen && <WhatRuns app={chosen} scripts={setup.scripts} />}
           <Actions>
             {chosen && (chosen.command === null
               ? <Button look="primary" type="submit" title={`Open ${chosen.name}`} className="max-w-full min-w-0 truncate">Open {chosen.name}</Button>

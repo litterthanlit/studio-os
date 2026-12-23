@@ -11,8 +11,8 @@ export type Found = Recent & { command: string | null };
 
 /** The first time only. It ends with the person's app in the window, and from then on Studio opens straight to it. */
 export type Setup =
-  /** `chosen` is one of the `apps`, and only empty when there are none. */
-  | { step: "app"; apps: Found[]; looking: boolean; chosen: string | null; wrong?: string }
+  /** `chosen` is one of the `apps`, and only empty when there are none. `scripts` is what stands behind its command. */
+  | { step: "app"; apps: Found[]; looking: boolean; chosen: string | null; scripts?: Array<[string, string]>; wrong?: string }
   /** The app is already starting behind this one. */
   | { step: "agent"; found: AgentId[]; looking: boolean }
   /** Waits for the app. The agent connects meanwhile, and goes on with it in their window. */

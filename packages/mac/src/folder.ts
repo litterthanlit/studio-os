@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { gitIn } from "../../connect/src/idea-files";
 import { Problem } from "../../connect/src/problem";
 
 /** What opening a folder runs, to know it again. `install` is there only when packages are missing. */
@@ -39,11 +39,8 @@ export const whyNot = (error: unknown) => (error instanceof Problem ? error.mess
 
 /** The home folder never counts, the same as for the command the agent runs. */
 function repoRoot(folder: string): string | null {
-  const env = { ...process.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
   try {
-    const found = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: folder, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }).replace(/\r?\n$/, "");
+    const found = gitIn(folder, "rev-parse", "--show-toplevel").toString().replace(/\r?\n$/, "");
     const root = realpathSync.native(found);
     return root === realpathSync.native(homedir()) ? null : root;
   } catch {

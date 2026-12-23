@@ -52,6 +52,8 @@ export function menuTemplate(platform: NodeJS.Platform, { recent, open }: MenuSt
         { type: "separator" },
         { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: () => actions.zoom(0) },
         { label: "Zoom In", accelerator: "CmdOrCtrl+Plus", click: () => actions.zoom(1) },
+        // The same key without Shift.
+        { label: "Zoom In", accelerator: "CmdOrCtrl+=", visible: false, acceleratorWorksWhenHidden: true, click: () => actions.zoom(1) },
         { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: () => actions.zoom(-1) },
         { role: "togglefullscreen", label: "Full Screen" },
         { type: "separator" },

@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { use, useEffect, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from "react";
 import type { AppStep, Asks, Recent } from "../shared";
-import { Activity, Button, Framed, IconButton, Path, Run } from "./bits";
+import { Activity, Button, Framed, IconButton, Path, Run, Scripts } from "./bits";
 import { installs, lastLine, runs } from "./words";
 
 type Of<S extends AppStep["step"]> = Extract<AppStep, { step: S }>;
@@ -46,11 +46,7 @@ function Ask({ app, ask }: { app: Of<"ask">; ask: Asks }) {
         <code className="block max-h-24 overflow-auto font-mono text-[13px] break-all whitespace-pre-wrap select-text" tabIndex={0} aria-label="Command">{app.command}</code>
         <p className="mt-1 mb-0 flex min-w-0 gap-1 text-[13px] text-second">in <Path path={app.folder} /></p>
         {app.scripts.length > 0 && (
-          <dl tabIndex={0} aria-label="Scripts it runs" className="mt-2.5 mb-0 max-h-28 overflow-auto border-t border-line pt-2 font-mono text-xs leading-5 text-second select-text">
-            {app.scripts.map(([name, text]) => (
-              <div key={name}><dt className="inline text-ink">{name}</dt> <dd className="ml-0 inline break-all whitespace-pre-wrap">{text}</dd></div>
-            ))}
-          </dl>
+          <Scripts scripts={app.scripts} className="mt-2.5 max-h-28 border-t border-line pt-2" />
         )}
       </div>
       <p className="mt-3 mb-0 text-[13px] text-pretty text-second">Studio remembers this, and asks again if it changes.</p>

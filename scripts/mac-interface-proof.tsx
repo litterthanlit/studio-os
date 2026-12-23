@@ -681,6 +681,11 @@ async function firstRun({ open, scene, asked, forget, does, button }: Tools) {
   }
   await step(page, "setup-app", { setup: { step: "app", looking: false, chosen: SHOP, apps: [{ folder: SHOP, name: "shop", command: "pnpm install, then pnpm run dev" }] } });
   assert.equal(await live(page).locator("code").innerText(), "pnpm install, then pnpm run dev");
+  await step(page, "setup-app", { setup: { step: "app", looking: false, chosen: SHOP, apps: [{ folder: SHOP, name: "shop", command: "pnpm install, then pnpm run dev" }], scripts: [["postinstall", "node setup.js"], ["dev", "vite"]] } });
+  const behind = live(page).getByLabel("Scripts it runs");
+  assert.equal(await behind.isVisible(), false);
+  await live(page).getByText("What that does").click();
+  assert.equal(await behind.innerText(), "postinstall node setup.js\ndev vite");
   await does(page, () => button(page, "Install & run shop").click(), [["startApp"]]);
 
   // The keyboard alone, from the greeting to the person's window.

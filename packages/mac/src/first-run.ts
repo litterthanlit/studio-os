@@ -1,5 +1,5 @@
 /** The first time Studio runs: which step shows, and what the person has chosen on the way. */
-import { whyNot, type Folder } from "./folder";
+import { whyNot, type Folder, type Run } from "./folder";
 import type { Ports } from "./session";
 import type { AgentId, Found, Setup } from "./shared";
 
@@ -22,6 +22,9 @@ export type House = {
 const DONE_FOR = 500;
 const CHANGED = "What this folder runs has changed. Check it, then run it again.";
 
+/** The same command can run something else. */
+const same = (a: Run | null | undefined, b: Run | null) => a !== undefined && JSON.stringify(a?.plan) === JSON.stringify(b?.plan);
+
 const offered = ({ path: folder, name, run }: Folder): Found => ({ folder, name, command: run?.command ?? null });
 
 export class FirstRun {
@@ -29,6 +32,8 @@ export class FirstRun {
   private apps: Found[] = [];
   private looking = false;
   private picked: string | null = null;
+  /** What the chosen app runs, as it is on the screen. */
+  private seen?: { folder: string; run?: Run | null };
   private wrong?: string;
   private timer?: ReturnType<typeof setTimeout>;
   /** The person chose an agent here and it hasn't reached Studio yet, so it may still have something to ask. */
@@ -50,9 +55,28 @@ export class FirstRun {
     return this.picked ?? this.apps[0]?.folder ?? null;
   }
 
+  /** An app is read when it is chosen, so what the person says yes to is what they could see. */
+  private tell() {
+    const { chosen } = this;
+    if (this.step === "app" && chosen && this.seen?.folder !== chosen) {
+      try {
+        this.see(chosen, this.ports.readFolder(chosen));
+      } catch {
+        this.seen = { folder: chosen };
+      }
+    }
+    this.ports.changed();
+  }
+
+  private see(shown: string, folder: Folder) {
+    this.seen = { folder: shown, run: folder.run };
+    this.apps = this.apps.map((app) => (app.folder === shown ? { ...app, command: folder.run?.command ?? null } : app));
+  }
+
   shown(): Setup | null {
     const { step } = this;
-    if (step === "app") return { step, apps: this.apps, looking: this.looking, chosen: this.chosen, ...(this.wrong && { wrong: this.wrong }) };
+    const scripts = this.seen?.run?.scripts;
+    if (step === "app") return { step, apps: this.apps, looking: this.looking, chosen: this.chosen, ...(scripts?.length && { scripts }), ...(this.wrong && { wrong: this.wrong }) };
     if (step === "agent") {
       const found = this.house.agents();
       return { step, found: found ?? [], looking: !found };
@@ -74,21 +98,21 @@ export class FirstRun {
       this.looking = false;
       // Only ever added at the end, so nothing the person is looking at moves.
       this.apps = [...this.apps, ...found.filter((app) => !this.apps.some((each) => each.folder === app.folder))];
-      this.ports.changed();
+      this.tell();
     });
-    void this.house.findAgents().then(() => this.ports.changed());
-    this.ports.changed();
+    void this.house.findAgents().then(() => this.tell());
+    this.tell();
   }
 
   private go(step: Setup["step"] | null) {
     this.step = step;
     this.wrong = undefined;
-    this.ports.changed();
+    this.tell();
   }
 
   private stay(wrong: string) {
     this.wrong = wrong;
-    this.ports.changed();
+    this.tell();
   }
 
   private leaveApp() {
@@ -105,12 +129,13 @@ export class FirstRun {
   /** A folder from the dialog or the menu. It is chosen, not opened. */
   choose(folder: string) {
     this.leaveApp();
+    this.seen = undefined;
     this.go("app");
     try {
       const app = offered(this.ports.readFolder(folder));
       this.apps = [app, ...this.apps.filter((each) => each.folder !== app.folder)];
       this.picked = app.folder;
-      this.ports.changed();
+      this.tell();
     } catch (error) {
       this.stay(whyNot(error));
     }
@@ -125,9 +150,8 @@ export class FirstRun {
     } catch (error) {
       return this.stay(whyNot(error));
     }
-    this.picked = folder.path;
-    if ((folder.run?.command ?? null) !== shown.command) {
-      this.apps = this.apps.map((app) => (app === shown ? offered(folder) : app));
+    if (!same(this.seen?.run, folder.run)) {
+      this.see(shown.folder, folder);
       return this.stay(CHANGED);
     }
     this.go("agent");

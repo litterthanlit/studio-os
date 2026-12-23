@@ -263,10 +263,14 @@ function start() {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => app.quit());
   process.on("exit", () => session.stopNow());
   ui.webContents.on("render-process-gone", () => app.quit());
-  app.on("second-instance", () => {
+  const comeBack = () => {
+    if (window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
     window.focus();
-  });
+  };
+  app.on("second-instance", comeBack);
+  // A click on the Dock icon.
+  app.on("activate", comeBack);
   app.on("window-all-closed", () => app.quit());
 
   session.wake();

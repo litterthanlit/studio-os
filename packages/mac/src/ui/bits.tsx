@@ -46,3 +46,12 @@ export function Activity() {
     </div>
   );
 }
+
+/** What stands behind a command, by the names in package.json. */
+export const Scripts = ({ scripts, className }: { scripts: Array<[string, string]>; className: string }) => (
+  <dl tabIndex={0} aria-label="Scripts it runs" className={`mb-0 overflow-auto font-mono text-xs leading-5 text-second select-text ${className}`}>
+    {scripts.map(([name, text]) => (
+      <div key={name}><dt className="inline text-ink">{name}</dt> <dd className="ml-0 inline break-all whitespace-pre-wrap">{text}</dd></div>
+    ))}
+  </dl>
+);

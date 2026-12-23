@@ -32,7 +32,11 @@ export function WaitlistProvider({ children }: { children: ReactNode }) {
   return (
     <WaitlistContext.Provider value={openWaitlist}>
       {children}
-      {dialog !== "unmounted" && <WaitlistDialog open={dialog === "open"} onClose={closeWaitlist} />}
+      {dialog !== "unmounted" && (
+        <MotionConfig reducedMotion="user">
+          <WaitlistDialog open={dialog === "open"} onClose={closeWaitlist} />
+        </MotionConfig>
+      )}
     </WaitlistContext.Provider>
   );
 }
@@ -152,7 +156,6 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
   }
 
   return createPortal(
-    <MotionConfig reducedMotion="user">
     <AnimatePresence>
       {open && (
         <motion.div
@@ -255,8 +258,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
-    </MotionConfig>,
+    </AnimatePresence>,
     document.body
   );
 }

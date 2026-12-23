@@ -329,7 +329,7 @@ async function trees(base: string) {
   await until(() => answers(`http://localhost:${port}`));
   const before = Date.now();
   await terminal.stop();
-  assert.ok(Date.now() - before >= 2900, "they were asked politely first");
+  assert.ok(Date.now() - before >= 900, "they were asked politely first");
   assert.deepEqual(pids.filter(alive), []);
   assert.ok(await free(port));
   assert.equal(terminal.running, false);

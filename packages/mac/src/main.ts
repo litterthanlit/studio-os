@@ -17,7 +17,7 @@ import { Terminal } from "./terminal";
 import { acceptOwnCertificates, appView, canvasView, createWindow, interfaceView, registerInterfaceScheme, type AppView } from "./window";
 
 /** Quitting waits for the files to go back, but never longer than this. */
-const QUIT_WITHIN = 5000;
+const QUIT_WITHIN = 6000;
 
 // Any program on the computer could use a debugging port to drive the app.
 if (app.isPackaged && ["remote-debugging-port", "remote-debugging-pipe"].some((name) => app.commandLine.hasSwitch(name))) app.exit(1);

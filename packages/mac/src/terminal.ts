@@ -18,7 +18,8 @@ const KEPT = 400_000;
 const CUT_TO = 360_000;
 /** A shell and the program after it can take a while to say anything. That is not yet quiet. */
 const START = 20_000;
-const POLITE = 3000;
+/** Short enough that quitting Studio can wait for it. */
+const POLITE = 1000;
 
 /** What belongs to Studio itself, or to whatever started it, and would change how the person's programs behave. */
 const OWN = /^(ELECTRON_|npm_|STUDIO_OS_|TERM_PROGRAM|(NODE_OPTIONS|NODE_ENV|NODE_PATH|NODE_CHANNEL_FD|NODE_CHANNEL_SERIALIZATION_MODE|INIT_CWD|TERM_SESSION_ID|CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_CHILD_SESSION|AI_AGENT)$)/;

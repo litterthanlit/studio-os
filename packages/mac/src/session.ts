@@ -49,8 +49,8 @@ export type Ports = {
   changed(): void;
 };
 
-/** How long each part of ending may take, together less than five seconds. */
-export const ENDING = { starting: 1500, files: 2000, terminals: 1400 };
+/** How long each part of ending may take. A terminal ends by force after a second, which has to fit here. */
+export const ENDING = { starting: 1500, files: 2000, terminals: 2000 };
 const LOOK_EVERY = 500;
 const NEEDS_GIT = "Ideas need this folder to be a Git repo, so nothing of yours can get lost.";
 const NOT_LOADED = "Check that your app is running, then try again.";
@@ -200,8 +200,11 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
     }
     const { terminal, address } = started;
     this.attach(opened, "app", terminal);
-    terminal.onEnd(() => { if (this.live(opened) && opened.terminals.app === terminal) this.died(opened); });
+    let looking = true;
+    terminal.onEnd(() => { if (!looking && this.live(opened) && opened.terminals.app === terminal) this.died(opened); });
+    // One that ends right away can still have named the app: some refuse to run twice and say where the first one is.
     const url = await address.catch(() => null);
+    looking = false;
     if (!latest()) return;
     if (url) return this.show(opened, url);
     if (!terminal.running) return this.died(opened);

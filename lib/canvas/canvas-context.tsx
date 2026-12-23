@@ -25,7 +25,8 @@ import React, {
   useState,
 } from "react";
 import { useAuthToken } from "@convex-dev/auth/react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation, useQueries, useQuery } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { encodeStoredCanvasState, withDecodedCanvasState } from "@/lib/canvas/canvas-state-codec";
 import {
@@ -141,7 +142,13 @@ type CanvasContextValue = {
   initialReconcileDone?: boolean;
   /** The saved canvas is on screen, so an empty one really is empty. */
   savedCanvasLoaded?: boolean;
+  /** Set while the builder waits for a saved canvas they cannot see yet, or when reading it failed. */
+  savedCanvasWait?: SavedCanvasWait | null;
 };
+
+export type SavedCanvasWait = { failed: boolean; retry: () => void };
+
+const NO_QUERIES = {};
 
 export const CanvasContext = createContext<CanvasContextValue | null>(null);
 
@@ -562,6 +569,7 @@ export function CanvasProvider({
   const hydratedProjectRef = useRef<string | null>(null);
   const [hydratedProjectId, setHydratedProjectId] = useState<string | null>(null);
   const [initialReconciledProjectId, setInitialReconciledProjectId] = useState<string | null>(null);
+  const [openedEmpty, setOpenedEmpty] = useState(false);
   const [remoteApplySeq, setRemoteApplySeq] = useState(0);
   const hasInitialReconciledRef = useRef(false);
   const hasPreReconcileUserEditRef = useRef(false);
@@ -618,10 +626,31 @@ export function CanvasProvider({
   const { projectId: convexProjectId, isResolved: projectLookedUp } =
     useConvexProjectIdStatus(projectId, convexSyncEnabled);
   const localOnly = !convexSyncEnabled || !convexProjectId;
-  const storedRemoteDoc = useQuery(
-    api.projects.loadCanvas,
-    convexSyncEnabled && convexProjectId ? { projectId: convexProjectId } : "skip"
+  const [askingAgain, setAskingAgain] = useState(false);
+  const [askedAgainFor, setAskedAgainFor] = useState<string | null>(null);
+  const readsRemote = convexSyncEnabled && Boolean(convexProjectId) && !askingAgain;
+  const remoteRead = useMemo(
+    () => readsRemote
+      ? { canvas: { query: api.projects.loadCanvas, args: { projectId: convexProjectId! } } }
+      : NO_QUERIES,
+    [convexProjectId, readsRemote],
   );
+  // useQueries returns an error as a value, so a failed read leaves the editor open.
+  const remoteResult: FunctionReturnType<typeof api.projects.loadCanvas> | Error | undefined =
+    useQueries(remoteRead).canvas;
+  const remoteError = remoteResult instanceof Error ? remoteResult : null;
+  // A failed read stays undefined. Null would mean there is no stored canvas, and one would be created.
+  const storedRemoteDoc = remoteResult instanceof Error ? undefined : remoteResult;
+  // Convex asks the server again only after the last subscription to a query has ended.
+  useEffect(() => {
+    if (askingAgain) setAskingAgain(false);
+  }, [askingAgain]);
+  const readRemoteAgain = useCallback(() => {
+    setAskingAgain(true);
+    setAskedAgainFor(projectId);
+    // Convex waits up to 16 seconds between attempts to connect. This event makes it try now.
+    window.dispatchEvent(new Event("online"));
+  }, [projectId]);
   const remoteDoc = useMemo(() => withDecodedCanvasState(storedRemoteDoc), [storedRemoteDoc]);
   const saveCanvasMutation = useMutation(api.projects.saveCanvas);
   const canvasPresence = useQuery(
@@ -716,6 +745,7 @@ export function CanvasProvider({
     initialLocalStateRef.current = loadedLocal;
     initialLocalHashRef.current = null;
     applyLoadedState(loadedLocal);
+    setOpenedEmpty(loadedLocal.items.length === 0);
     setHydratedProjectId(projectId);
   }, [applyLoadedState, loadLocalCanvasState, projectId, resetConvexRetryState]);
 
@@ -2059,6 +2089,16 @@ export function CanvasProvider({
   const noCloudCopy =
     !isConvexCanvasSyncConfigured() || signedOut || (projectLookedUp && !convexProjectId);
   const savedCanvasLoaded = isHydrated && (initialReconcileDone || noCloudCopy);
+  // Losing access to a canvas that is already open belongs to the page's error screen.
+  if (remoteError && initialReconcileDone) throw remoteError;
+  const savedCanvasFailed = remoteError !== null;
+  // Someone who asked again hears how it goes, even with this browser's copy on the canvas.
+  const waitsForSavedCanvas =
+    isHydrated && !savedCanvasLoaded && (openedEmpty || savedCanvasFailed || askedAgainFor === projectId);
+  const savedCanvasWait = useMemo<SavedCanvasWait | null>(
+    () => (waitsForSavedCanvas ? { failed: savedCanvasFailed, retry: readRemoteAgain } : null),
+    [readRemoteAgain, savedCanvasFailed, waitsForSavedCanvas],
+  );
 
   const contextValue: CanvasContextValue = useMemo(
     () => ({
@@ -2072,8 +2112,9 @@ export function CanvasProvider({
       isHydrated,
       initialReconcileDone,
       savedCanvasLoaded,
+      savedCanvasWait,
     }),
-    [agentPresence, canvasState, dispatchGuarded, flushLocalDraft, initialReconcileDone, isHydrated, queueEmbedPick, reducerState, savedCanvasLoaded],
+    [agentPresence, canvasState, dispatchGuarded, flushLocalDraft, initialReconcileDone, isHydrated, queueEmbedPick, reducerState, savedCanvasLoaded, savedCanvasWait],
   );
 
   return (

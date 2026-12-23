@@ -51,7 +51,7 @@ function SourcesTab({
   isUploading: boolean;
   canUpload: boolean;
 }) {
-  const { state, dispatch } = useCanvas();
+  const { state, dispatch, savedCanvasLoaded = true } = useCanvas();
 
   const refs = React.useMemo(
     () => state.items.filter((i): i is ReferenceItem => i.kind === "reference"),
@@ -82,9 +82,11 @@ function SourcesTab({
         {refs.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-[4px] border border-dashed border-[var(--border-subtle)] px-3 py-6 text-center">
             <Upload size={15} strokeWidth={1.5} className="mb-2 text-[var(--text-muted)]" />
-            <p className="text-[12px] font-medium text-[var(--text-secondary)]">
-              No references yet
-            </p>
+            {savedCanvasLoaded && (
+              <p className="text-[12px] font-medium text-[var(--text-secondary)]">
+                No references yet
+              </p>
+            )}
             <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-muted)]">
               Drop or paste images on the canvas to anchor taste.
             </p>

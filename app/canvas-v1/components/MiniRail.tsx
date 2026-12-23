@@ -84,6 +84,8 @@ const RAIL_POPOVER_STYLE: React.CSSProperties = {
 };
 
 type MiniRailProps = {
+  /** False while the saved canvas is still opening. */
+  savedCanvasLoaded?: boolean;
   projectId?: string;
   layersVisible: boolean;
   onToggleLayers: () => void;
@@ -223,6 +225,7 @@ export function MiniRail({
   claudeVisible = false,
   onToggleClaude,
   hideClaude = false,
+  savedCanvasLoaded = true,
 }: MiniRailProps) {
   const ThemeIcon =
     editorThemePreference === "light"
@@ -231,7 +234,7 @@ export function MiniRail({
         ? IconMoonMinimal
         : IconSystemTheme;
 
-  const { projects } = useStudioProjects();
+  const { projects, loading: projectsLoading } = useStudioProjects();
   const convexReady = isConvexCanvasSyncConfigured();
   const currentUser = useQuery(
     api.users.current,
@@ -351,8 +354,9 @@ export function MiniRail({
     const remoteMatch = projects.find(
       (p) => p.id === projectId || p.convexProjectId === projectId,
     );
-    return remoteMatch?.name?.trim() || "Untitled";
-  }, [localProjectName, projectId, projects]);
+    // Calling a project untitled before its name has arrived makes it look new.
+    return remoteMatch?.name?.trim() || (projectsLoading || !savedCanvasLoaded ? "" : "Untitled");
+  }, [localProjectName, projectId, projects, projectsLoading, savedCanvasLoaded]);
 
   // A project linked to a GitHub repo shows its chip; the embed (no agent connect) does not.
   const linkedProject = React.useMemo(() => {
@@ -499,12 +503,14 @@ export function MiniRail({
             </Link>
           )}
 
-          <span
-            className="hidden max-w-[200px] truncate px-1 text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)] sm:inline"
-            title={projectName}
-          >
-            {projectName}
-          </span>
+          {projectName ? (
+            <span
+              className="hidden max-w-[200px] truncate px-1 text-[14px] font-medium tracking-[-0.01em] text-[var(--text-primary)] sm:inline"
+              title={projectName}
+            >
+              {projectName}
+            </span>
+          ) : null}
 
           {linkedProject ? <RepoSyncChip project={linkedProject} /> : null}
 

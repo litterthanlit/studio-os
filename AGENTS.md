@@ -10,7 +10,7 @@ Start here when developing Studio OS. This file owns current product direction, 
 
 Keep three inputs distinct. The current screen shows what exists, repo constraints say what to preserve, and inspiration says what to change.
 
-**Exploring comes first, and the interface stays out of the way.** Studio opens on the person's screens with its panels closed. There is no welcome dialog. An empty canvas says what to do once the saved one has loaded, and the starter canvas explains itself in one line. Ideas appear on the canvas under the design they grew from, and choosing or varying one happens on the design itself. Keep one next step visible, and put anything else behind a control that already exists. Defer more drawing tools, inspector controls and agent surfaces unless a specific task calls for them.
+**Exploring comes first, and the interface stays out of the way.** Studio opens on the person's screens with its panels closed. There is no welcome dialog. An empty canvas says what to do once the saved one has loaded. Until then one line says it is opening, and offers to try again if that is slow or fails. Never call a project empty before the answer is known. The starter canvas explains itself in one line. Ideas appear on the canvas under the design they grew from, and choosing or varying one happens on the design itself. Keep one next step visible, and put anything else behind a control that already exists. Defer more drawing tools, inspector controls and agent surfaces unless a specific task calls for them.
 
 ## What works today
 

@@ -3,6 +3,7 @@
  * and localStorage. Only the Convex hooks and time are simulated.
  * Run: npm run proof:canvas-provider
  */
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { launchProofBrowser } from "./fixtures/browser-proof";
@@ -28,6 +29,10 @@ async function main() {
       setup({ onResolve, onLoad }) {
         onResolve({ filter: /^node:/ }, ({ path }) => ({ path, namespace: "node" }));
         onLoad({ filter: /.*/, namespace: "node" }, () => ({ contents: "module.exports = {}" }));
+        // Next compiles this attribute away. Without that step React warns about it.
+        onLoad({ filter: /LayersPanelV3\.tsx$/ }, async ({ path }) => ({
+          contents: (await readFile(path, "utf8")).replace("<style jsx>", "<style>"), loader: "tsx",
+        }));
       },
     }],
     bundle: true,

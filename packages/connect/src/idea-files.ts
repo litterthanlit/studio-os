@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { Problem } from "./problem";
+import { sameCode } from "./same-code";
 
 /** A number in an idea that the builder can change by hand. The code reads it as `var(--tune-<id>, <start><unit>)`. */
 export type Control = {
@@ -24,7 +26,12 @@ export type Idea = {
   files: Files;
 };
 
-const BEFORE = ".studio-os/before";
+// In Studio’s own folder.
+const BEFORE = "before";
+const ORIGINAL = "ideas/original";
+const JOURNAL = "ideas/open.json";
+// Outside the folder that gets cleared, because the builder may answer another day.
+const REVIEW = "review.json";
 const MAX_FILES = 40;
 const MAX_FILE = 1024 * 1024;
 // The number that was there is always written out, so nothing has to be guessed when it goes back into the code.
@@ -33,9 +40,6 @@ const TUNED = /var\([\s_]*--tune-([a-z0-9-]+)[\s_]*,[\s_]*([^(),]*?)[\s_]*\)/g;
 const COPIED = "If it came with a file copied from the app, another idea was in the app. Start from the copy under .studio-os/ideas/original/ then.";
 
 const hash = (content: Buffer) => createHash("sha256").update(content).digest("hex");
-/** What stays the same when a formatter goes over a file. */
-const loosely = (content: Buffer) => hash(Buffer.from(content.toString("latin1").toLowerCase().replace(/[\s'"`;,()]/g, ""), "latin1"));
-
 /** Where a file of the repo is. Each file has one name here, so a link or a path that leaves the repo is refused, and so are Git's own files. */
 function placeOf(root: string, file: string): string {
   const parts = file.split("/");
@@ -51,12 +55,116 @@ function placeOf(root: string, file: string): string {
   return at;
 }
 
-const read = (at: string): Buffer | null => (existsSync(at) ? readFileSync(at) : null);
+/** Asks Git without running what a repo's own settings name. A folder can be opened before the builder said that its code may run. */
+export const gitIn = (root: string, ...args: string[]): Buffer =>
+  // Set by whatever started Studio, these would name another repo.
+  execFileSync("git", ["-c", "core.fsmonitor=false", ...args], { cwd: root, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined, GIT_NO_LAZY_FETCH: "1" }, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+
+const read = (at: string): Buffer | null => {
+  try {
+    return readFileSync(at);
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code!)) return null;
+    throw error;
+  }
+};
+
+/**
+ * What every file of the repo holds right now, to compare with later. Nothing for a file that isn't there, or that Git
+ * ignores. Only files that differ from Git's own copy are read, and none of the repo's filters run.
+ */
+export function rememberFiles(root: string): (file: string) => Buffer | null {
+  const list = (...args: string[]) => {
+    try { return gitIn(root, ...args).toString().split("\0").filter(Boolean); } catch { return []; }
+  };
+  const blobs = new Map(list("ls-files", "-s", "-z").map((each) => { const [about, file] = each.split("\t"); return [file!, about!.split(" ")[1]!]; }));
+  const held = new Map<string, Buffer | null>();
+  for (const file of [...list("diff-files", "--name-only", "--relative", "-z"), ...list("ls-files", "-o", "--exclude-standard", "-z")]) {
+    try {
+      const at = placeOf(root, file);
+      if ((statSync(at, { throwIfNoEntry: false })?.size ?? 0) <= MAX_FILE) held.set(file, read(at));
+    } catch { /* Not a file an idea can change. */ }
+  }
+  return (file) => {
+    if (held.has(file)) return held.get(file)!;
+    try { return blobs.has(file) ? gitIn(root, "cat-file", "blob", blobs.get(file)!) : null; } catch { return null; }
+  };
+}
+
+/**
+ * Whether `idea` holds what the builder changed between `start` and `now`. An idea may also change lines beside theirs,
+ * or a few lines of a longer part they wrote.
+ */
+export function holdsWork(start: Buffer | null, now: Buffer | null, idea: Buffer): boolean {
+  if (!now) return !start;
+  const lines = (content: Buffer | null) => Buffer.from((content ?? "").toString("latin1").replace(/\r\n/g, "\n"), "latin1");
+  const [from, theirs, ours] = [start, now, idea].map(lines) as [Buffer, Buffer, Buffer];
+  if (from.equals(theirs) || ours.equals(theirs)) return true;
+  const folder = mkdtempSync(path.join(tmpdir(), "studio-os-"));
+  try {
+    const files = [["idea", ours], ["start", from], ["now", theirs]].map(([name, content]) => {
+      const at = path.join(folder, name as string);
+      writeFileSync(at, content!);
+      return at;
+    });
+    const mark = 60;
+    let merged: string;
+    try {
+      merged = gitIn(folder, "merge-file", "-p", "--diff3", `--marker-size=${mark}`, ...files).toString("latin1");
+    } catch (error) {
+      // It ends with the number of places where both changed the same lines, and with 255 when it can't compare them.
+      const { status, stdout } = error as { status?: number; stdout?: Buffer };
+      if (!status || status > 127 || !stdout) return false;
+      merged = stdout.toString("latin1");
+    }
+    let whole = true;
+    const [open, was, middle, close] = ["<", "\\|", "=", ">"].map((each) => `${each}{${mark}}[^\\n]*\\n`);
+    const place = new RegExp(`^${open}([^]*?)^${was}([^]*?)^${middle}([^]*?)^${close!.replace(/\\n$/, "\\n?")}`, "gm");
+    const kept = merged.replace(place, (_, mine: string, before: string, their: string) => {
+      const count = (text: string) => {
+        const all = new Map<string, number>();
+        for (const each of text.split("\n").map((one) => one.trim()).filter((one) => /\w/.test(one))) all.set(each, (all.get(each) ?? 0) + 1);
+        return all;
+      };
+      const [here, old, next] = [mine, before, their].map(count) as [Map<string, number>, Map<string, number>, Map<string, number>];
+      let [added, found] = [0, 0];
+      for (const [each, n] of next) {
+        const more = n - (old.get(each) ?? 0);
+        if (more <= 0) continue;
+        added += more;
+        found += Math.max(0, Math.min(more, (here.get(each) ?? 0) - (old.get(each) ?? 0)));
+      }
+      const stillThere = [...old].some(([each, n]) => n > (next.get(each) ?? 0) && (here.get(each) ?? 0) > (next.get(each) ?? 0));
+      if (stillThere || added - found > Math.floor(added / 4)) whole = false;
+      return mine;
+    });
+    // Where only the builder changed something, the merge has their version.
+    return whole && kept.replace(/\n$/, "") === ours.toString("latin1").replace(/\n$/, "");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/** Where a file of Studio's own is. A repo can bring links under these names, or notes that name a place outside. Through either, Studio would change files anywhere. */
+function ownPlace(root: string, inside: string): string {
+  let at = path.join(root, ".studio-os");
+  for (const part of ["", ...inside.split(/[\\/]/)]) {
+    if (part === "..") throw new Problem("The .studio-os folder in this repo names a file outside it, so Studio won’t use it. Delete that folder, then try again.");
+    at = path.join(at, part);
+    if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Problem("The .studio-os folder in this repo holds a link to another place, so Studio won’t use it. Delete that folder, then try again.");
+    }
+  }
+  return at;
+}
 
 /** Somebody else edited these files while an idea was in the app. */
 export class Edited extends Problem {
   constructor(readonly files: string[]) { super(`${files.join(", ")} changed while an idea was showing.`); }
 }
+
+/** What a journal holds about one file: its bytes as they were, and the ones Studio wrote last. While a write is on its way, also the next ones. */
+type Noted = { file: string; existed: boolean; held: boolean; last?: string; next?: string };
 
 /** A file that did not go back, and where its own content is now. That is empty if there was no such file before. */
 export type Left = { file: string; saved?: string };
@@ -67,14 +175,16 @@ export type Left = { file: string; saved?: string };
  */
 export class WorkingCopy {
   private before = new Map<string, Buffer | null>();
-  /** Everything Studio ever wrote here. Content that is neither this nor the original belongs to someone else. */
+  /** What Studio wrote last in each file. Only these bytes, in this file, are Studio's to replace. */
+  private last = new Map<string, Buffer | null>();
+  /** Everything Studio ever wrote here, only to tell whether a commit caught some of it. */
   private written = new Set<string>();
   /** The files that may hold an idea now. */
   private held = new Set<string>();
   private made: string[] = [];
   private rescued?: string;
 
-  constructor(readonly root: string, private readonly folder: string) {}
+  constructor(readonly root: string) {}
 
   /** The builder's own version of a file, whatever is in the repo now. */
   original(file: string): Buffer | null {
@@ -84,17 +194,22 @@ export class WorkingCopy {
   /** Puts these files in place, and every other file back to what it was. Returns whether that changed anything. */
   put(files: Files): boolean {
     for (const file of files.keys()) this.before.set(file, this.original(file));
-    const edited = this.edited();
+    const found = this.look();
+    const edited = found.filter(({ whose }) => whose === "theirs").map(({ file }) => file);
     if (edited.length) throw new Edited(edited);
-    const changes = [...this.before].map(([file, was]) => ({ file, at: placeOf(this.root, file), next: files.get(file) ?? was }))
-      .filter(({ at, next }) => !same(read(at), next));
+    const changes = found.map((each) => ({ ...each, at: placeOf(this.root, each.file), next: files.get(each.file) ?? each.was })).filter(({ seen, next }) => !same(seen, next));
     if (!changes.length) return false;
-    changes.forEach(({ next }) => { if (next) this.written.add(hash(next)).add(loosely(next)); });
+    changes.forEach(({ next }) => { if (next) this.written.add(hash(next)); });
     // Until all of them are written, any of these can hold the last idea or the next one.
     this.held = new Set([...this.held, ...files.keys()]);
-    this.note();
-    changes.forEach(({ at, next }) => this.write(at, next));
+    this.note(new Map(changes.map(({ file, next }) => [file, next])));
+    for (const { file, at, seen, next, whose } of changes) {
+      if (whose === "formatted") this.copyAside(`replaced/${file}`, seen!);
+      if (!this.write(at, next, seen)) throw new Edited([file]);
+      this.last.set(file, next);
+    }
     this.held = new Set(files.keys());
+    this.note();
     return true;
   }
 
@@ -103,14 +218,15 @@ export class WorkingCopy {
    * If that file held an idea, all of the idea stays, because half of one can break the app.
    */
   restore(theirs: string[] = []): Left[] {
-    const edited = new Set([...this.edited(), ...theirs]);
-    const stays = [...edited].some((file) => this.held.has(file));
-    return [...this.before].flatMap(([file, was]) => {
+    const found = this.look().map((each) => (theirs.includes(each.file) ? { ...each, whose: "theirs" as const } : each));
+    const stays = found.some(({ file, whose }) => whose === "theirs" && this.held.has(file));
+    return found.flatMap(({ file, was, seen, whose }) => {
       try {
         const at = placeOf(this.root, file);
-        if (same(read(at), was)) return [];
-        if (!edited.has(file) && !(stays && this.held.has(file))) {
-          this.write(at, was);
+        if (whose !== "theirs" && same(seen, was)) return [];
+        if (whose === "formatted") this.copyAside(`replaced/${file}`, seen!);
+        if (whose !== "theirs" && !(stays && this.held.has(file)) && this.write(at, was, seen)) {
+          this.last.set(file, was);
           return [];
         }
       } catch { /* It can't be read or written. The others still go back. */ }
@@ -122,6 +238,7 @@ export class WorkingCopy {
   forget(): Map<string, Buffer | null> {
     const { before } = this;
     this.before = new Map();
+    this.last.clear();
     this.written.clear();
     this.held.clear();
     rmSync(this.journal, { force: true });
@@ -131,9 +248,17 @@ export class WorkingCopy {
   /** Takes a kept idea back up, as if it had not been kept. */
   reopen(before: Map<string, Buffer | null>, kept: Files) {
     this.before = before;
+    this.last = new Map(kept);
     this.held = new Set(kept.keys());
-    kept.forEach((content) => this.written.add(hash(content)).add(loosely(content)));
+    kept.forEach((content) => this.written.add(hash(content)));
     this.note();
+    // It was written a while ago, so no formatter is still busy with it.
+    utimesSync(this.journal, 0, 0);
+  }
+
+  /** Someone emptied Studio's folder while an idea is in the app. What it needs to put things back is written there again. */
+  noteAgain() {
+    if (this.before.size && !existsSync(this.journal)) this.note();
   }
 
   /** Files whose last commit holds an idea that was only being tried. */
@@ -144,9 +269,13 @@ export class WorkingCopy {
     }).map(([file]) => file);
   }
 
+  /** Read without Git's filters, because the repo's own settings choose which programs those run. */
   private lastCommit(file: string): Buffer | null {
     try {
-      return execFileSync("git", ["cat-file", "--filters", `HEAD:./${file}`], { cwd: this.root, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 2 * MAX_FILE });
+      const last = gitIn(this.root, "cat-file", "blob", `HEAD:./${file}`);
+      const here = this.now(file) ?? this.before.get(file);
+      // Git can store other line endings than the file has.
+      return here?.includes("\r\n") && !last.includes("\r\n") ? Buffer.from(last.toString("latin1").replace(/\n/g, "\r\n"), "latin1") : last;
     } catch {
       return null;
     }
@@ -157,94 +286,219 @@ export class WorkingCopy {
     try { return read(placeOf(this.root, file)); } catch { return undefined; }
   }
 
-  private edited(): string[] {
-    return [...this.before].filter(([file, was]) => {
-      const now = this.now(file);
-      if (now === undefined) return true;
-      if (same(now, was) || !now) return !same(now, was);
-      return !this.written.has(hash(now)) && !this.reformatted(file, now, was);
-    }).map(([file]) => file);
+  /**
+   * Reads each file once and says whose it is. What gets replaced later has to be exactly the bytes that were judged here,
+   * so a save that lands in between is never taken for Studio's own.
+   */
+  private look(): Array<{ file: string; was: Buffer | null; seen: Buffer | null; whose: "ours" | "formatted" | "theirs" }> {
+    return [...this.before].map(([file, was]) => {
+      const seen = this.now(file);
+      if (seen === undefined) return { file, was, seen: null, whose: "theirs" };
+      const ours = [was, ...(this.last.has(file) ? [this.last.get(file)!] : [])];
+      if (ours.some((each) => same(seen, each))) return { file, was, seen, whose: "ours" };
+      return { file, was, seen, whose: seen && ours.some((each) => each && this.reformatted(file, seen, each)) ? "formatted" : "theirs" };
+    });
   }
 
-  /** A formatter that goes over every change is not a person. It is quick, and changes nothing that matters. */
-  private reformatted(file: string, now: Buffer, was: Buffer | null): boolean {
-    const [changed, wrote] = [path.join(this.root, file), this.journal].map((at) => statSync(at, { throwIfNoEntry: false })?.mtimeMs ?? 0);
-    const text = loosely(now);
-    return changed! - wrote! < 3000 && (this.written.has(text) || Boolean(was && loosely(was) === text));
+  /** A formatter that goes over every change is not a person. It is quick, and what the file says stays exactly the same. */
+  private reformatted(file: string, now: Buffer, wrote: Buffer): boolean {
+    const [changed, noted] = [path.join(this.root, file), this.journal].map((at) => statSync(at, { throwIfNoEntry: false })?.mtimeMs ?? 0);
+    return changed! - noted! < 3000 && sameCode(file, now, wrote);
   }
 
-  /** Writes in place, as editors do. Some dev servers do not notice a file that was swapped for another. */
-  private write(at: string, content: Buffer | null) {
-    if (content) {
+  /**
+   * Writes in place, as editors do. Some dev servers do not notice a file that was swapped for another.
+   * Does nothing when the file no longer holds what was just seen in it, because then somebody saved it in between.
+   */
+  private write(at: string, content: Buffer | null, seen: Buffer | null): boolean {
+    if (!content) {
+      if (!same(read(at), seen)) return false;
+      rmSync(at, { force: true });
+      for (let folder = path.dirname(at); this.made.some((made) => `${folder}${path.sep}`.startsWith(`${made}${path.sep}`)); folder = path.dirname(folder)) {
+        try { rmdirSync(folder); } catch { break; }
+      }
+      return true;
+    }
+    if (!seen) {
       const made = mkdirSync(path.dirname(at), { recursive: true });
       if (made) this.made.push(made);
-      return writeFileSync(at, content);
+      return this.create(at, content);
     }
-    rmSync(at, { force: true });
-    for (let folder = path.dirname(at); this.made.some((made) => `${folder}${path.sep}`.startsWith(`${made}${path.sep}`)); folder = path.dirname(folder)) {
-      try { rmdirSync(folder); } catch { return; }
+    let open: number;
+    try {
+      open = openSync(at, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
     }
+    try {
+      const there = Buffer.alloc(fstatSync(open).size);
+      if (readSync(open, there, 0, there.length, 0) !== there.length || !there.equals(seen)) return false;
+      // Never emptied first, so an empty file always means that somebody emptied it.
+      const fill = (bytes: Buffer) => {
+        for (let done = 0; done < bytes.length;) done += writeSync(open, bytes, done, bytes.length - done, done);
+        ftruncateSync(open, bytes.length);
+      };
+      try {
+        fill(content);
+      } catch (error) {
+        // The disk is full. What was there still fits.
+        fill(seen);
+        throw error;
+      }
+      // Many editors save by putting a new file in this one's place. If that happened just now, theirs is there and this one is gone.
+      return statSync(at, { throwIfNoEntry: false })?.ino === fstatSync(open).ino;
+    } finally {
+      closeSync(open);
+    }
+  }
+
+  /** A new file is there all at once, and never in place of one that somebody made meanwhile. */
+  private create(at: string, content: Buffer): boolean {
+    const ready = ownPlace(this.root, "ideas/new");
+    try {
+      rmSync(ready, { force: true });
+      writeFileSync(ready, content);
+      linkSync(ready, at);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      // Not every disk has links between files.
+      try { writeFileSync(at, content, { flag: "wx" }); } catch (again) {
+        if ((again as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw again;
+      }
+    } finally {
+      rmSync(ready, { force: true });
+    }
+    return true;
   }
 
   /** Studio's own files change in one step, so a crash never leaves half of one. */
-  private save(at: string, content: Buffer) {
+  private save(file: string, content: Buffer) {
+    const at = ownPlace(this.root, file);
     mkdirSync(path.dirname(at), { recursive: true });
-    writeFileSync(`${at}.next`, content);
+    writeFileSync(ownPlace(this.root, `${file}.next`), content);
     renameSync(`${at}.next`, at);
   }
 
+  /** A copy of what the builder has in `file`, for when an idea with other words there is kept. */
+  copyOriginal(file: string): void {
+    const was = this.original(file);
+    if (was) this.copyAside(`replaced/${file}`, was);
+  }
+
   /** Never over something kept there earlier. */
-  private keepAside(file: string, was: Buffer): string {
-    const originals = path.join(this.folder, "original");
-    try {
-      for (let n = 1; ; n++) {
-        const saved = `${BEFORE}/${file}${n > 1 ? `.${n}` : ""}`;
-        const at = path.join(this.root, saved);
-        const there = read(at);
-        if (same(there, was)) return saved;
-        if (there) continue;
-        this.save(at, was);
-        return saved;
-      }
-    } catch {
-      // The disk is full. One rename needs no room, and takes all of them out of the folder that gets cleared.
-      this.rescued ??= `${BEFORE}-${Date.now().toString(36)}`;
-      if (existsSync(originals)) renameSync(originals, path.join(this.root, this.rescued));
-      return `${this.rescued}/${file}`;
+  private copyAside(file: string, content: Buffer): string {
+    for (let n = 1; ; n++) {
+      const saved = `${BEFORE}/${file}${n > 1 ? `.${n}` : ""}`;
+      const there = read(ownPlace(this.root, saved));
+      if (there && !same(there, content)) continue;
+      if (!there) this.save(saved, content);
+      return `.studio-os/${saved}`;
     }
   }
 
-  private get journal() { return path.join(this.folder, "open.json"); }
+  private keepAside(file: string, was: Buffer): string {
+    try {
+      return this.copyAside(file, was);
+    } catch {
+      // The disk is full. One rename needs no room, and takes all of them out of the folder that gets cleared.
+      const originals = path.join(this.root, ".studio-os", ORIGINAL);
+      this.rescued ??= `${BEFORE}-${Date.now().toString(36)}`;
+      if (existsSync(originals)) renameSync(originals, path.join(this.root, ".studio-os", this.rescued));
+      return `.studio-os/${this.rescued}/${file}`;
+    }
+  }
 
-  private note() {
+  /** The files that did not go back and that the builder has not decided about yet. */
+  undecided(): Left[] {
+    try {
+      const all = JSON.parse(read(ownPlace(this.root, REVIEW))?.toString() ?? "[]") as Left[];
+      return all.filter(({ file, saved }) => {
+        const was = saved ? this.aside(saved) : null;
+        const now = this.now(file);
+        return now !== undefined && (!saved || was) && !same(now, was);
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  /** The builder decides about these, today or another day. */
+  askAbout(left: Left[]): Left[] {
+    // The oldest version is the one from before all ideas.
+    const before = this.undecided();
+    const all = [...before, ...left.filter(({ file }) => !before.some((each) => each.file === file))];
     hide(this.root);
-    const files = [...this.before].map(([file, was]) => {
-      const saved = path.join(this.folder, "original", file);
-      if (was && !same(read(saved), was)) this.save(saved, was);
-      return { file, existed: Boolean(was), held: this.held.has(file) };
+    this.save(REVIEW, Buffer.from(JSON.stringify(all)));
+    return all;
+  }
+
+  /**
+   * Leaves these files as they are, or puts back what they held before the ideas. Then it returns where the builder's version of
+   * each is, and the files whose earlier version is no longer there.
+   */
+  decide(back: boolean, asked: Left[]): { saved: string[]; gone: string[] } {
+    const [saved, gone]: [string[], string[]] = [[], []];
+    for (const { file, saved: earlier } of back ? asked : []) {
+      const was = earlier ? this.aside(earlier) : null;
+      const seen = this.now(file);
+      if ((earlier && !was) || seen === undefined) { gone.push(file); continue; }
+      if (same(seen, was)) continue;
+      if (seen) saved.push(this.copyAside(file, seen));
+      if (!this.write(placeOf(this.root, file), was, seen)) throw new Edited([file]);
+    }
+    rmSync(ownPlace(this.root, REVIEW), { force: true });
+    return { saved, gone };
+  }
+
+  private aside(saved: string): Buffer | null {
+    const inside = path.posix.relative(".studio-os", saved);
+    return /^before(-\w+)?\//.test(inside) ? read(ownPlace(this.root, inside)) : null;
+  }
+
+  private get journal() { return path.join(this.root, ".studio-os", JOURNAL); }
+
+  private note(next = new Map<string, Buffer | null>()) {
+    hide(this.root);
+    const files = [...this.before].map(([file, was]): Noted => {
+      const saved = `${ORIGINAL}/${file}`;
+      if (was && !same(read(ownPlace(this.root, saved)), was)) this.save(saved, was);
+      return {
+        file, existed: Boolean(was), held: this.held.has(file),
+        ...(this.last.has(file) ? { last: sign(this.last.get(file)!) } : {}), ...(next.has(file) ? { next: sign(next.get(file)!) } : {}),
+      };
     });
-    this.save(this.journal, Buffer.from(JSON.stringify({ files, written: [...this.written] })));
+    this.save(JOURNAL, Buffer.from(JSON.stringify({ files, written: [...this.written] })));
   }
 
   /** An earlier run may have been killed while an idea was in the repo. Returns nothing if there is nothing to put back. */
   recover(): { back: string[]; left: Left[] } | null {
-    if (!existsSync(this.journal)) return null;
+    if (!existsSync(ownPlace(this.root, JOURNAL))) return null;
     try {
-      const { files, written } = JSON.parse(readFileSync(this.journal, "utf8")) as { files: Array<{ file: string; existed: boolean; held: boolean }>; written: string[] };
-      this.before = new Map(files.map(({ file, existed }) => [file, existed ? readFileSync(path.join(this.folder, "original", file)) : null]));
+      const { files, written } = JSON.parse(readFileSync(this.journal, "utf8")) as { files: Noted[]; written: string[] };
+      this.before = new Map(files.map(({ file, existed }) => [file, existed ? readFileSync(ownPlace(this.root, `${ORIGINAL}/${file}`)) : null]));
       this.held = new Set(files.filter(({ held }) => held).map(({ file }) => file));
-      // Killed between emptying a file and filling it.
-      this.written = new Set([...written, hash(Buffer.alloc(0))]);
+      this.written = new Set(written);
+      // Its bytes are not kept, so what is there now stands in for them when it is exactly that.
+      for (const { file, last, next } of files) {
+        const now = this.now(file);
+        if (now !== undefined && [last, next].includes(sign(now))) this.last.set(file, now);
+      }
     } catch {
       throw new Problem("Studio stopped while an idea was in the app, and couldn’t read what to put back. The builder’s files as they were are in .studio-os/ideas/original. Compare them with the app’s files, put back what is missing, then delete .studio-os/ideas and run this again.");
     }
-    const holding = [...this.before].filter(([file, was]) => !same(this.now(file) ?? null, was)).map(([file]) => file);
+    const holding = [...this.before].filter(([file, was]) => { const now = this.now(file); return now === undefined || !same(now, was); }).map(([file]) => file);
     // Someone found the idea in their code since, and committed it. It is theirs now.
     const left = this.restore(holding.filter((file) => { const now = this.now(file); return now && same(now, this.lastCommit(file)); }));
+    // The question comes first, so it is still asked if Studio stops right here.
+    if (left.length) this.askAbout(left);
     this.forget();
     return holding.length ? { back: holding.filter((file) => !left.some((each) => each.file === file)), left } : null;
   }
 }
+
+const sign = (content: Buffer | null) => (content ? hash(content) : "none");
 
 export const same = (a: Buffer | null, b: Buffer | null) => (a && b ? a.equals(b) : a === b);
 
@@ -340,25 +594,30 @@ export function settle({ files, controls }: Idea, values: Values): Files {
 }
 
 /** Studio's own folder in the repo ignores itself, so Git never lists it. */
-function hide(root: string): string {
-  const own = path.join(root, ".studio-os");
-  mkdirSync(path.join(own, "ideas"), { recursive: true });
-  if (!existsSync(path.join(own, ".gitignore"))) writeFileSync(path.join(own, ".gitignore"), "*\n");
-  return own;
+function hide(root: string) {
+  mkdirSync(ownPlace(root, "ideas"), { recursive: true });
+  const ignore = ownPlace(root, ".gitignore");
+  if (!existsSync(ignore)) writeFileSync(ignore, "*\n");
 }
 
 export function openFolder(root: string, project: string): string {
-  const own = hide(root);
-  writeFileSync(path.join(own, "ideas", "project"), project);
-  return path.join(own, "ideas");
+  hide(root);
+  writeFileSync(ownPlace(root, "ideas/project"), project);
+  return path.join(root, ".studio-os", "ideas");
 }
 
 /** The project whose window tries ideas in this repo, or did when it was killed. */
-export const projectIn = (root: string) => read(path.join(root, ".studio-os", "ideas", "project"))?.toString();
+export const projectIn = (root: string) => read(ownPlace(root, "ideas/project"))?.toString();
 
-/** The folder itself stays, with the file that hides it from Git, because an agent may still be writing in it. */
+/**
+ * The folder itself stays, with the file that hides it from Git, because an agent may still be writing in it.
+ * Then some of it can't go yet. That never stops the builder's own files from going back, and it goes the next time.
+ */
 export function clearFolder(root: string, all = false) {
-  const ideas = path.join(root, ".studio-os", "ideas");
-  for (const entry of existsSync(ideas) ? readdirSync(ideas) : []) if (all || entry !== "project") rmSync(path.join(ideas, entry), { recursive: true, force: true });
-  if (all) rmSync(ideas, { recursive: true, force: true });
+  const quietly = (work: () => void) => { try { work(); } catch { /* See above. */ } };
+  quietly(() => {
+    const ideas = ownPlace(root, "ideas");
+    for (const entry of readdirSync(ideas)) if (all || entry !== "project") quietly(() => rmSync(path.join(ideas, entry), { recursive: true, force: true }));
+    if (all) rmdirSync(ideas);
+  });
 }

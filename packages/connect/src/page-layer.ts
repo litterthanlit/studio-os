@@ -664,7 +664,7 @@ export function pageLayer() {
         const [below, above] = beside ? [0, 0] : [box.bottom - (innerHeight - height - 32), height + 32 - box.top];
         // Up there it lies over the rest of the page. Before that, it takes less room.
         if (below > 0 && view.step === "ideas" && view.showing !== "now" && !folded) { folded = "small"; sync(); }
-        if (below > 0 && above < below) panel.node.classList.add("up");
+        else if (below > 0 && above < below) panel.node.classList.add("up");
         else if (below <= 0) panel.node.classList.remove("up");
       }
     }
@@ -809,10 +809,14 @@ export function pageLayer() {
   on(["touchstart", "touchend", "focusin", "focusout", "keyup", "keypress", "wheel"], (event) => {
     if (event.type === "wheel") touched = performance.now();
     // A dialog on the page may hold on to the focus. It is Studio's while the person types here.
-    if (inPanel(event) || (event as FocusEvent).relatedTarget === host || (ours && event.type === "touchend" && event.target === ours)) event.stopImmediatePropagation();
+    if (inPanel(event) || (event as FocusEvent).relatedTarget === host || (ours && event.type === "touchend" && event.composedPath()[0] === ours)) event.stopImmediatePropagation();
   });
   on(["pointermove", "mousemove"], (event) => {
-    if (slide && event.type === "pointermove") slide.move(event as PointerEvent);
+    if (slide && event.type === "pointermove") {
+      if (event.buttons) slide.move(event as PointerEvent);
+      // It was let go of where the page couldn't see it.
+      else slide.end();
+    }
     if (slide || inPanel(event)) return event.stopImmediatePropagation();
     if (hand && event.type === "pointermove" && (event as PointerEvent).pointerId === hand.pointer) {
       if (event.buttons) drag(event as PointerEvent);

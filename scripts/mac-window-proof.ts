@@ -7,6 +7,7 @@
  * Run: xvfb-run -a npx tsx scripts/mac-window-proof.ts
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -55,6 +56,16 @@ function layoutChecks() {
   assert.equal(panelHeight(800, null, 5000), 800 - BAR - PANEL.rest);
   assert.equal(panelHeight(800, null, 10), PANEL.min);
   assert.equal(panelHeight(300, null, 300), PANEL.min);
+
+  // The app keeps most of even the smallest window.
+  const small = { width: 800, height: 520 };
+  assert.ok(layout(small, { place: "app", notice: null, panel: { ...panel, open: true, height: PANEL.start }, app: { step: "open" } }).middle.height >= 320);
+  // At 200% everything the interface draws is twice as tall, and what the app keeps is not.
+  const large = layout(size, { place: "app", notice: "Something.", panel: { ...panel, open: true, height: 5000 }, app: { step: "open" }, zoom: 2 });
+  assert.equal(large.middle.y, 2 * (BAR + NOTICE));
+  assert.equal(large.middle.height, PANEL.rest);
+  const tight = layout(small, { place: "app", notice: null, panel: { ...panel, open: true }, app: { step: "open" }, zoom: 2 });
+  assert.equal(small.height - tight.middle.y - tight.middle.height, 2 * PANEL.min);
 
   const screens = [{ x: 0, y: 0, width: 1440, height: 900 }];
   assert.deepEqual(onScreen({ x: 100, y: 50, width: 1000, height: 700 }, screens), { x: 100, y: 50, width: 1000, height: 700 });
@@ -365,7 +376,7 @@ async function sessionChecks() {
   {
     const fake = await openOne();
     const app = fake.of("app")[0]!;
-    app.say("\u001b[31mError: nothing to serve\u001b[0m\n\n");
+    app.say(`\u001b[31mError: nothing to serve\u001b[0m\n${"    at load (node:internal/modules:1:1)\n".repeat(12)}\n`);
     app.end();
     const problem = fake.app();
     assert.ok(problem.step === "problem" && problem.title === "Your app stopped" && problem.detail === "Error: nothing to serve");
@@ -393,6 +404,7 @@ async function sessionChecks() {
     fake.facts.answers = false;
     await fake.session.openFolder("/code/static");
     assert.equal(fake.app().step, "address");
+    assert.equal((fake.app() as { ran: string | null }).ran, null, "Nothing ran here.");
     await fake.session.useAddress("nope://x");
     assert.ok((fake.app() as { wrong?: string }).wrong?.includes("doesn’t look like"));
     await fake.session.useAddress("localhost:8080");
@@ -420,10 +432,37 @@ async function sessionChecks() {
     fake.facts.loadFails = false;
     fake.session.tryAgain();
     await until("the app", () => fake.app().step === "open");
-    await until("the notice", () => fake.session.shown().notice?.includes("Git repo"));
+    await until("the notice", () => fake.session.shown().notice?.includes("Run git init in this folder, then open it again."));
     assert.ok(fake.log.includes("served macplain undefined"), "No ideas without a repo.");
     await fake.session.end();
     passed("a page that fails the first time, and a folder without Git");
+  }
+
+  {
+    const fake = fakes();
+    let arrive!: (address: string) => void;
+    fake.address = new Promise((resolve) => { arrive = resolve; });
+    const read = fake.ports.readFolder;
+    fake.ports.readFolder = (folder) => ({ ...read(folder), run: { command: "npm install, then npm run dev", shell: ["/bin/sh", "-c", "npm install && npm run dev"] } });
+    let ran: string[] = [];
+    const start = fake.ports.startApp;
+    fake.ports.startApp = (folder) => { ran = folder.run!.shell; return start(folder); };
+    await fake.session.openFolder("/code/shop");
+    fake.session.run();
+    const installing = () => (fake.app() as { installing?: boolean }).installing;
+    assert.equal(installing(), true);
+    // What runs says when installing is over, between the two.
+    const said = execFileSync("/bin/sh", ["-c", ran[2]!.replace("npm install", "true").replace("npm run dev", "echo started")], { encoding: "utf8" }).split("\n");
+    assert.deepEqual([said.length, said[1]], [3, "started"]);
+    fake.of("app")[0]!.say("added 12 packages\r\n");
+    assert.equal(installing(), true);
+    fake.of("app")[0]!.say(`${said[0]}\r\n`);
+    assert.equal(fake.app().step, "starting");
+    assert.equal(installing(), undefined);
+    arrive("http://localhost:3000/");
+    await until("the app", () => fake.app().step === "open");
+    await fake.session.end();
+    passed("installing first, and then starting");
   }
 
   {
@@ -446,7 +485,7 @@ async function sessionChecks() {
 const STAND_INS: Record<string, string> = {
   "./store": `globalThis.stand = { log: [], terminals: [] };
     export class Store {
-    kept = { recent: [], agent: null, trusted: [], panel: 300, addresses: {} };
+    kept = { recent: [], agent: null, trusted: [], panel: 240, zoom: 1.5, addresses: {} };
     change(part) { Object.assign(this.kept, part); }
   }`,
   "./folder": `export const readFolder = (path) => ({ path, name: "shop", root: path, project: "macproof", run: { command: "npm run dev", shell: [] } });`,
@@ -478,7 +517,8 @@ const STAND_INS: Record<string, string> = {
 
 const INTERFACE_PAGE = {
   "index.html": `<!doctype html><meta charset="utf-8"><title>Interface</title><script src="ui.js"></script>`,
-  "ui.js": `window.seen = []; window.studio.shown((shown) => window.seen.push(shown));`,
+  "ui.js": `window.seen = []; window.studio.shown((shown) => window.seen.push(shown));
+    window.focused = []; window.studio.focus((where) => window.focused.push(where));`,
 };
 
 async function listen(body: (port: number) => string): Promise<[Server, number]> {
@@ -562,7 +602,8 @@ async function electronChecks() {
     })()`);
     await until("the interface", () => run("ui", "window.seen?.length > 0").catch(() => false), 20_000);
     assert.equal(await step(), "none");
-    assert.deepEqual(await run("ui", "Object.keys(window.studio).sort()"), ["ask", "output", "shown"]);
+    await until("the kept size", async () => await main(`electron.webContents.getAllWebContents().find((each) => each.getURL() === ${JSON.stringify(at.ui)}).getZoomFactor()`) === 1.5);
+    assert.deepEqual(await run("ui", "Object.keys(window.studio).sort()"), ["ask", "focus", "output", "shown"]);
     assert.deepEqual(await run("ui", "[typeof require, typeof process, typeof module, typeof window.ipcRenderer]"), Array(4).fill("undefined"));
     assert.equal(await run("ui", `String(window.open(${JSON.stringify(elsewhere)}))`), "null");
     await run("ui", `location.href = ${JSON.stringify(elsewhere)}`);
@@ -651,6 +692,59 @@ async function electronChecks() {
     assert.equal(await run("canvas", helper), "true");
     assert.equal(await run("canvas", `Notification.requestPermission()`), "denied");
     passed("the canvas stays on Studio, opens only its helper and sign-in, and gets no permissions");
+
+    // Where the keyboard is, as the app knows it. The views' own documents each believe they have it.
+    const keyboard = () => main<string>("electron.webContents.getFocusedWebContents()?.getURL() ?? ''");
+    const takes = (where: Where) => main(`electron.webContents.getAllWebContents().find((each) => each.getURL() === ${JSON.stringify(at[where])}).focus()`);
+    const choose = (label: string) => main(`electron.Menu.getApplicationMenu().items.flatMap((menu) => menu.submenu.items).find((item) => item.label === ${JSON.stringify(label)}).click()`);
+    const focused = () => run<string[]>("ui", "window.focused.splice(0)");
+
+    // Only the interface can hand the keyboard on, and only while it has it.
+    await takes("canvas");
+    await ask("toPage()");
+    await choose("App");
+    await until("the app's page", async () => await keyboard() === appUrl);
+    await ask("toPage()");
+    await pause(100);
+    assert.equal(await keyboard(), appUrl);
+    await choose("Canvas");
+    await until("the keyboard on the canvas", async () => await keyboard() === studioUrl);
+    await takes("ui");
+    await ask("toPage()");
+    await until("the keyboard handed to the canvas", async () => await keyboard() === studioUrl);
+    passed("the keyboard follows the page that shows, and is never taken from it");
+
+    await focused();
+    await choose("App");
+    await until("the app's page", async () => await keyboard() === appUrl);
+    await choose("Show or Hide Terminal");
+    await until("the drawer", async () => await keyboard() === at.ui && (await focused()).includes("drawer"));
+    await choose("Show or Hide Terminal");
+    await until("out again", async () => (await focused()).includes("toggle"));
+    await takes("app");
+    await choose("Show or Hide Terminal");
+    await until("back into the drawer", async () => await keyboard() === at.ui && (await focused()).includes("drawer"));
+    passed("the terminal shortcut tells the interface where the keyboard was");
+
+    const zooms = () => main<number[]>(`[${JSON.stringify(at.ui)}, ${JSON.stringify(at.app)}].map((url) => {
+      const contents = electron.webContents.getAllWebContents().find((each) => each.getURL() === url);
+      return Math.round(contents.getZoomFactor() * 100);
+    })`);
+    const zoomed = () => run<number>("ui", "window.seen.at(-1).zoom");
+    await takes("ui");
+    for (let step = 0; step < 6; step++) await choose("Zoom In");
+    await until("200%", async () => await zoomed() === 2);
+    assert.deepEqual(await zooms(), [200, 100]);
+    await takes("app");
+    await choose("Zoom In");
+    await until("their page", async () => (await zooms())[1]! > 100);
+    assert.equal((await zooms())[0], 200);
+    await choose("Actual Size");
+    await takes("ui");
+    await choose("Actual Size");
+    await until("100%", async () => await zoomed() === 1);
+    assert.deepEqual(await zooms(), [100, 100]);
+    passed("zoom goes where the keyboard is");
 
     const items = await main<Array<{ label: string; key: string | null; on: boolean }>>(`electron.Menu.getApplicationMenu().items.flatMap((menu) =>
       menu.submenu.items.map((item) => ({ label: item.label, key: item.accelerator ?? null, on: item.enabled })))`);

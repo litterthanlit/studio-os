@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMutation, useQuery } from "convex/react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
@@ -39,6 +39,7 @@ function AuthorizeContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const clientId = searchParams.get("client_id") ?? "";
+  const { isLoading: signInLoading, isAuthenticated } = useConvexAuth();
   const currentUser = useQuery(api.users.current, {});
   const client = useQuery(api.oauth.getClient, clientId ? { clientId } : "skip");
   const projects = useQuery(api.projects.listMine, currentUser ? {} : "skip");
@@ -79,10 +80,11 @@ function AuthorizeContent() {
   }, [check, origin]);
 
   React.useEffect(() => {
-    if (check?.kind === "ok" && currentUser === null) {
+    // Until the saved sign-in has loaded, currentUser is null for someone who is signed in too.
+    if (check?.kind === "ok" && !signInLoading && !isAuthenticated) {
       router.replace(`/auth/login?next=${encodeURIComponent(authorizePathForSignIn(searchParams))}`);
     }
-  }, [check, currentUser, router, searchParams]);
+  }, [check, signInLoading, isAuthenticated, router, searchParams]);
 
   const request = check?.kind === "ok" ? check.request : null;
 

@@ -37,6 +37,10 @@ const frameSchema = z.object({
   scrollY: z.number().int().min(0).max(40_000).optional(),
   scrollHeight: z.number().int().min(800).max(2_147_483_647).optional(),
   image: png,
+  motion: z.array(z.object({
+    ms: z.number().int().min(0).max(8000),
+    image: z.string().max(96100).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/),
+  })).min(3).max(12).optional(),
   pressImage: png.optional(),
   pressedScale: z.number().min(0).max(10).optional(),
   targets: z
@@ -62,6 +66,11 @@ export function sanitizeFrame(data: unknown, input: RenderInput): CloudFrame {
     (input.scrollY && frame.scrollY === undefined)
   )
     throw new Error("Invalid captured viewport");
+  if (frame.motion && (
+    input.reducedMotion || input.pressSelector ||
+    frame.motion.some((sample, i, all) => i > 0 && sample.ms <= all[i - 1].ms) ||
+    Buffer.byteLength(JSON.stringify(frame.motion)) > 300000
+  )) throw new Error("Invalid motion sample");
   const prefix = input.rootPath ? input.rootPath + "/" : "";
   for (const target of frame.targets) {
     const path = prefix + target.path;

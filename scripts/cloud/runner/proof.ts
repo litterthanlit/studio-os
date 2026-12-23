@@ -5,7 +5,7 @@ import { createGzip } from "node:zlib";
 import { pack } from "tar-stream";
 import { unpack } from "../../../lib/cloud/github";
 import type { Sandbox } from "@vercel/sandbox";
-import { applyEdits, exactEdits } from "../../../lib/cloud/edits";
+import { applyEdits, editable, exactEdits } from "../../../lib/cloud/edits";
 import { preparePlan } from "../../../lib/cloud/runner";
 import { runIsolated, sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
@@ -133,6 +133,17 @@ async function nestedApp(input: RenderInput, fixture: CloudFrame) {
   assert.match(plan.command, /node scripts\/theme.mjs\nnode scripts\/docs.cjs/);
   const changed = (path: string, value: string) =>
     preparePlan({ ...files, [path]: Buffer.from(value) }, root);
+  const withDev = (dev: string) => changed("ui/package.json", JSON.stringify({
+    ...pkg, scripts: { ...pkg.scripts, dev },
+  }));
+  assert.equal(withDev("vite --host 127.0.0.1").command, plan.command);
+  assert.throws(() => withDev("vite --host 0.0.0.0"));
+  assert.throws(() => withDev("vite --host localhost && other"));
+  for (const ext of ["glsl", "vert", "frag", "wgsl", "html"]) {
+    assert(editable("ui/src/scene." + ext, root));
+    assert(!editable("another/src/scene." + ext, root));
+    assert(!editable("ui/../scene." + ext, root));
+  }
   assert.notEqual(changed("ui/scripts/theme.mjs", "// change").digest, plan.digest);
   assert.notEqual(changed("tokens/brand.css", "a{}").digest, plan.digest);
   assert.equal(changed("ui/src/Checkout.jsx", "export default 1").digest, plan.digest);
@@ -158,7 +169,14 @@ async function nestedApp(input: RenderInput, fixture: CloudFrame) {
 async function longPage(input: RenderInput) {
   // The navigation paints immediately. The route and its first tile arrive separately.
   const server = createServer((request, response) => {
-    if (request.url === "/tile.js") {
+    if (request.url === "/motion") {
+      response.setHeader("Content-Type", "text/html");
+      response.end(`<!doctype html><canvas width="360" height="180"></canvas><script>
+        const ctx=document.querySelector('canvas').getContext('2d');
+        function tick(time){ctx.fillStyle='hsl('+time/10+' 80% 50%)';ctx.fillRect(0,0,360,180);requestAnimationFrame(tick)}
+        requestAnimationFrame(tick)
+      </script>`);
+    } else if (request.url === "/tile.js") {
       response.setHeader("Content-Type", "text/javascript");
       setTimeout(
         () =>
@@ -186,8 +204,20 @@ async function longPage(input: RenderInput) {
       const raw = await capture(browser, "http://127.0.0.1:" + address.port, current);
       return sanitizeFrame(raw, current);
     };
+    const moving = { ...input, route: "/motion", pressSelector: undefined, reducedMotion: false };
+    const origin = "http://127.0.0.1:" + address.port;
+    const raw = await capture(browser, origin, moving);
+    const samples = sanitizeFrame(raw, moving).motion;
+    assert(samples && samples.length >= 3);
+    assert(new Set(samples.map(s => s.image)).size > 1);
+    assert.throws(() => sanitizeFrame({ ...raw, motion: [...samples].reverse() }, moving));
+    assert.throws(() => sanitizeFrame({ ...raw, motion: samples.map(s => ({ ...s, image: "https://example.com" })) }, moving));
+    const still = { ...moving, reducedMotion: true };
+    assert.throws(() => sanitizeFrame(raw, still));
+    assert.equal(sanitizeFrame(await capture(browser, origin, still), still).motion, undefined);
     const top = await render(0);
     const bottom = await render(40_000);
+    assert.equal(top.motion, undefined);
     assert.equal(top.scrollY, 0);
     assert(top.targets.some((t) => t.selector === "#top"));
     assert.equal(bottom.scrollHeight, 1800);

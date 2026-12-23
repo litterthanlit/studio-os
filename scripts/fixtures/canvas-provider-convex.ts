@@ -78,3 +78,7 @@ export const session = { token: "first" as string | null };
 export function useAuthToken() {
   return session.token;
 }
+
+export function useConvexAuth() {
+  return { isLoading: false, isAuthenticated: server.signedIn };
+}

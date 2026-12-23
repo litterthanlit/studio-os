@@ -18,6 +18,7 @@ export type CloudTarget = {
   path?: string;
 };
 export type CloudFrame = {
+  motion?: { ms: number; image: string }[];
   scrollY?: number;
   scrollHeight?: number;
   image: string;

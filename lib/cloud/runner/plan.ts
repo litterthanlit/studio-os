@@ -126,7 +126,7 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   const next = /^next dev( --(turbo|turbopack|webpack))?$/.test(dev);
   const dependency = next ? "next" : "vite";
   if (
-    (!next && dev !== "vite") ||
+    (!next && !/^vite(?: --host (?:127\.0\.0\.1|localhost))?$/.test(dev)) ||
     !(pkg.data.dependencies?.[dependency] || pkg.data.devDependencies?.[dependency])
   ) {
     throw new CloudError("Choose a Vite or Next.js app with a standard dev script.");

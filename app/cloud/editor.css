@@ -262,3 +262,10 @@
   .ce-root :where(*) { transition: none; animation: none; }
   .ce-update svg { animation: none; }
 }
+
+.ce-root dialog.ce-motion { margin: auto; width: min(94vw, 820px); padding: 10px 14px; color: var(--ed-text); }
+.ce-root dialog.ce-motion:not([open]) { display: none; }
+.ce-motion::backdrop { background: rgb(0 0 0 / 48%); }
+.ce-motion .ce-row { justify-content: space-between; font-variant-numeric: tabular-nums; gap: 12px; }
+.ce-motion img { display: block; width: 100%; max-height: 65dvh; object-fit: contain; margin: 8px 0; }
+.ce-motion input { flex: 1; min-width: 0; accent-color: var(--ed-ink); }

@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, Check, Columns2, Component, Focus, Frame, Loader
 import type { CloudResponse, CloudTarget } from "@/lib/cloud/types";
 import { Compare, ideaLetter, MixSections } from "./Directions";
 import { Confirm, DetailNote, Launch, Note, Outcome, Preferences, Review, ScreenPager, WaitingForAgent } from "./Panels";
+import { MotionPreview } from "./MotionPreview";
 import { Preview, Slider, displayValue, type Change } from "./Preview";
 import { useCloudSession, type EditorProps } from "./useCloudSession";
 import "./editor.css";
@@ -133,6 +134,7 @@ export function CloudEditor(props: EditorProps) {
             {selected && !compare && <button aria-pressed={zoom} title={screen ? "Actual size" : "Focus selection"}
               aria-label={screen ? "Actual size" : "Focus selection"}
               onClick={() => setZoom(!zoom)}><Focus size={16} /></button>}
+            {!compare && !picked && !locked && !session.draft && frame.motion?.length && <MotionPreview key={session.revision} samples={frame.motion} />}
             <button title="Rebuild preview" aria-label="Rebuild preview" disabled={blocked}
               onClick={() => send({ action: "render" })}><RefreshCw size={14} /></button>
             <button title="Toggle theme" aria-label="Toggle theme" disabled={blocked}

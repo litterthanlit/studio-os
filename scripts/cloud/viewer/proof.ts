@@ -50,6 +50,9 @@ async function proof() {
   await projectCards();
   const html = await viewerHtml("tea", "checkout");
   const frame = await fixtureRunner.render({ ...await loadFixture("vite"), pressSelector: "#place-order" });
+  const sample = await (await import("sharp")).default(Buffer.from(frame.image.split(",")[1], "base64"))
+    .resize(320).jpeg().toBuffer();
+  frame.motion = [0, 125, 250].map(ms => ({ ms, image: "data:image/jpeg;base64," + sample.toString("base64") }));
   const button = frame.targets.find(t => t.selector === "#place-order")!;
   assert.ok(button && button.path);
   const session: CloudSession = {
@@ -111,6 +114,14 @@ async function proof() {
     const latest = (revision: number) => page.locator(`[data-revision="${revision}"][aria-busy=false]`).waitFor();
     await page.goto("http://localhost/cloud");
     await latest(1);
+    await page.getByRole("button", { name: "Preview motion" }).click();
+    await page.getByRole("button", { name: "Pause sample" }).click();
+    const scrub = page.getByRole("slider", { name: "Sample frame" });
+    await scrub.press("End");
+    assert.equal(await scrub.inputValue(), "2");
+    await page.keyboard.press("Escape");
+    assert.equal(writes.length, 0);
+    assert.equal(await page.getByRole("dialog", { name: "Motion preview" }).count(), 0);
     const box = (await target.boundingBox())!;
     assert.ok(box);
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

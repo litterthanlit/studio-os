@@ -24,7 +24,7 @@ export function editable(path: string, root: string) {
   return (
     !isBlockedSecretPath(path) &&
     (!root || path.startsWith(root + "/")) &&
-    /\.(?:[jt]sx?|css|scss|less)$/i.test(path) &&
+    /\.(?:[jt]sx?|css|scss|less|glsl|frag|vert|wgsl|html)$/i.test(path) &&
     !/\.config\.[^.]+$/i.test(path) &&
     path
       .split("/")

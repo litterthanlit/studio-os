@@ -41,7 +41,7 @@ type Contents = {
 type View = { webContents: Contents; setBounds(bounds: object): void; setVisible(visible: boolean): void };
 type BaseWindowLike = { contentView: { addChildView(view: View): void; removeChildView(view: View): void }; destroy(): void; minimize(): void; restore(): void };
 type Electron = {
-  app: { whenReady(): Promise<void>; exit(code: number): void; on(event: "window-all-closed", listener: () => void): void };
+  app: { whenReady(): Promise<void>; exit(code: number): void; on(event: "window-all-closed", listener: () => void): void; commandLine: { appendSwitch(name: string, value?: string): void } };
   BaseWindow: new (options: object) => BaseWindowLike;
   WebContentsView: new (options: object) => View;
   appWindow: (options: { first: Contents }) => AppWindow & { add(contents: Contents): void; end(): void };
@@ -174,6 +174,9 @@ function person(contents: Contents) {
 
 async function inElectron({ app: electron, BaseWindow, WebContentsView, appWindow }: Electron) {
   electron.on("window-all-closed", () => undefined);
+  // A name that leads here but is not one of this computer's own, on any system.
+  electron.commandLine.appendSwitch("host-resolver-rules", "MAP other.test 127.0.0.1");
+  electron.commandLine.appendSwitch("no-proxy-server");
   await electron.whenReady();
   const app = repo();
   const server = await devServer(app);
@@ -380,8 +383,8 @@ async function inElectron({ app: electron, BaseWindow, WebContentsView, appWindo
     console.log("  out of sight");
 
     // Somewhere else is not the app. Back again, Studio is there.
-    const elsewhere = await listen(createServer((_, res) => res.setHeader("Content-Type", "text/html").end("<!doctype html><button>Sign in</button>")), "127.0.0.2");
-    await contents.loadURL(`http://127.0.0.2:${address(elsewhere)}/`);
+    const elsewhere = await listen(createServer((_, res) => res.setHeader("Content-Type", "text/html").end("<!doctype html><button>Sign in</button>")));
+    await contents.loadURL(`http://other.test:${address(elsewhere)}/`);
     await sleep(500);
     assert.equal(await me.page(`document.querySelectorAll("[data-studio-os]").length`), 0, "Studio adds nothing to other websites");
     await contents.loadURL(server.url);
@@ -451,7 +454,7 @@ async function inElectron({ app: electron, BaseWindow, WebContentsView, appWindo
     const tls = { key: readFileSync(`${keys}/key.pem`), cert: readFileSync(`${keys}/cert.pem`) };
     const plain = await listen(createServer(files));
     const own = await listen(createTlsServer(tls, files));
-    const other = await listen(createTlsServer(tls, files), "127.0.0.2");
+    const other = await listen(createTlsServer(tls, files));
     const get = (url: string) => page.request.get(url, { ignoreHTTPSErrors: true, timeout: 5000, maxRedirects: 0 });
     for (const base of [`http://localhost:${address(plain)}`, `https://localhost:${address(own)}`]) {
       await contents.session.cookies.set({ url: base, name: "auth", value: "yes", httpOnly: true, sameSite: "strict", secure: base.startsWith("https") });
@@ -460,7 +463,8 @@ async function inElectron({ app: electron, BaseWindow, WebContentsView, appWindo
       assert.equal((await get(`${base}/missing`)).ok(), false);
       assert.equal(await get(`${base}/moved`).then((moved) => moved.ok(), () => false), false, "no redirect is followed");
     }
-    await assert.rejects(get(`https://127.0.0.2:${address(other)}/file`), "a bad certificate is only taken from this computer’s own addresses");
+    assert.equal((await get(`http://other.test:${address(plain)}/file`)).ok(), true, "the other name leads here");
+    await assert.rejects(get(`https://other.test:${address(other)}/file`), /CERT/, "a bad certificate is only taken from this computer’s own addresses");
     for (const each of [plain, own, other]) { each.close(); each.closeAllConnections(); }
     console.log("  its own window, errors, requests and files");
 

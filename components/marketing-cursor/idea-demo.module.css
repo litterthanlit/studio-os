@@ -4,14 +4,16 @@
  */
 .stage { display: grid; overflow: hidden; border-radius: 20px; background: var(--shell-surface); box-shadow: var(--shell-shadow-panel); }
 .inset { min-width: 0; padding: 12px 0 0 12px; background: color-mix(in srgb, var(--shell-text) 6%, var(--shell-surface)); }
-.window { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; border-top-left-radius: 12px; background: #fbfbfa; box-shadow: 0 0 0 1px #0d10140d, 0 8px 30px #0d10140d; }
-.bar { position: relative; display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; border-bottom: 1px solid #0d10140f; }
-.bar i { width: 10px; height: 10px; border-radius: 50%; background: #d6d6d9; }
-.bar span { position: absolute; inset: 0; display: grid; place-items: center; color: #62626b; font-size: 12px; }
+.window { --covered: 184px; position: relative; display: flex; flex-direction: column; height: 100%; min-height: 660px; overflow: hidden; border-top-left-radius: 12px; background: #0b0b10; box-shadow: 0 0 0 1px #0d10140d, 0 8px 30px #0d10140d; }
+.bar { position: relative; background: #17171c; display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; }
+.bar i { width: 10px; height: 10px; border-radius: 50%; background: #3f3f46; }
+.bar span { position: absolute; inset: 0; display: grid; place-items: center; color: #a9a9b4; font-size: 12px; }
 
-.dock { display: grid; align-items: end; justify-items: center; height: 200px; padding: 0 16px 16px; color: #18181b; font-size: 13px; line-height: 1.45; }
+/* The app runs on under the panel, as it does in a real window. */
+.screen { flex: 1; min-height: 0; }
+.dock { position: absolute; inset: auto 0 0; pointer-events: none; display: grid; align-items: end; justify-items: center; height: 200px; padding: 0 16px 16px; color: #18181b; font-size: 13px; line-height: 1.45; }
 .dock p { color: inherit; line-height: inherit; }
-.panel { border-radius: 16px; background: #fff; box-shadow: 0 1px 2px #0000000f, 0 12px 40px #00000024; animation: open 200ms ease-out; }
+.panel { pointer-events: auto; border-radius: 16px; background: #fff; box-shadow: 0 1px 2px #0000000f, 0 12px 40px #00000024; animation: open 200ms ease-out; }
 @keyframes open { from { opacity: 0; translate: 0 6px; } }
 .panel button { height: 32px; flex: none; padding: 0 12px; border-radius: 8px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .panel button:hover { background: #f5f5f4; }
@@ -25,7 +27,7 @@
 .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .card { position: relative; display: grid; gap: 5px; cursor: pointer; }
 .card input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.card img { width: 100%; height: 72px; border-radius: 10px; background: #f5f5f4; object-fit: contain; padding: 6px; outline: 1px solid #ececea; outline-offset: -1px; }
+.card img { width: 100%; height: 72px; border-radius: 10px; background: #050509; object-fit: contain; padding: 4px 0; outline: 0 solid transparent; }
 .card:hover img { outline-color: #a1a1aa; }
 .card:has(:checked) img { outline: 2px solid #4b57db; outline-offset: 0; }
 .card:has(:focus-visible) img { outline: 2px solid #4b57db; outline-offset: 2px; }
@@ -92,10 +94,11 @@
   .agent { padding: 44px 40px 32px; }
 }
 @media (max-width: 639px) {
+  .window { --covered: 206px; min-height: 580px; }
   .dock { height: 214px; padding: 0 8px 8px; }
   .strip { padding: 10px; }
   .cards { gap: 6px; }
-  .card img { height: 52px; padding: 4px; border-radius: 8px; }
+  .card img { height: 52px; padding: 2px 0; border-radius: 8px; }
   .card span { padding: 0; font-size: 11.5px; letter-spacing: -0.01em; }
   .slide { height: 44px; padding: 0 10px; }
   .panel button,

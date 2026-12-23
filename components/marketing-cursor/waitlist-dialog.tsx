@@ -3,7 +3,7 @@
 import type { FormEvent, ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, MotionConfig, motion } from "framer-motion";
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "framer-motion";
 import { Check, X } from "lucide-react";
 
 const WaitlistContext = createContext<(() => void) | null>(null);
@@ -62,6 +62,8 @@ async function joinWaitlist(email: string, signal: AbortSignal) {
 }
 
 function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // Without this, one frame still shows the window out of place when motion is turned down.
+  const still = useReducedMotion();
   const [email, setEmail] = useState("");
   const [state, setState] = useState<SubmitState>({ status: "idle" });
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -171,7 +173,7 @@ function WaitlistDialog({ open, onClose }: { open: boolean; onClose: () => void 
               aria-modal="true"
               aria-labelledby={titleId}
               aria-describedby={descId}
-              initial={{ opacity: 0, y: 10, scale: 0.98 }}
+              initial={still ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 6, scale: 0.98 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}

@@ -30,8 +30,8 @@ export async function landingSite() {
   const server = createServer((req, res) => {
     const known = files[req.url!];
     if (known) return res.setHeader("Content-Type", known[0]).end(known[1]);
-    const picture = /^\/(landing\/[\w-]+\.webp|studio-os-mark\.svg)$/.test(req.url!) && path.join(root, "public", req.url!);
-    if (picture && existsSync(picture)) return res.setHeader("Content-Type", picture.endsWith("svg") ? "image/svg+xml" : "image/webp").end(readFileSync(picture));
+    const picture = /^\/(landing\/[\w-]+\.(?:webp|bin)|studio-os-mark\.svg)$/.test(req.url!) && path.join(root, "public", req.url!);
+    if (picture && existsSync(picture)) return res.setHeader("Content-Type", picture.endsWith("svg") ? "image/svg+xml" : picture.endsWith("bin") ? "application/octet-stream" : "image/webp").end(readFileSync(picture));
     res.writeHead(404).end();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

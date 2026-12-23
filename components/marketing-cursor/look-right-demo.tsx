@@ -49,9 +49,9 @@ export function LookRightDemo({ children }: { children: ReactNode }) {
         </div>
       </div>
       <div className="bg-[color-mix(in_srgb,var(--shell-text)_6%,var(--shell-surface))] pr-3 pt-3 lg:pr-6 lg:pt-6">
-        <div className="relative h-full overflow-hidden rounded-tr-dialog bg-[#fbfbfa] pb-6 shadow-[0_0_0_1px_#0d10140d,0_8px_30px_#0d10140d] sm:pb-8">
-          <div inert>
-            <SampleApp look="a" corners={14} mistakes={!holding} marked={!holding && answer !== "right"} />
+        <div className="relative h-full overflow-hidden rounded-tr-dialog bg-[#050509] shadow-[0_0_0_1px_#0d10140d,0_8px_30px_#0d10140d]">
+          <div inert className="h-[340px] sm:h-[440px]">
+            <SampleApp look="a" still mistakes={!holding} marked={!holding && answer !== "right"} />
           </div>
           <button
             type="button"

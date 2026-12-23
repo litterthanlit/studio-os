@@ -8,31 +8,31 @@ import css from "./idea-demo.module.css";
 
 const LOOKS = {
   now: { name: "Now", title: "", summary: "This is how it is today." },
-  a: { name: "A · Pads", title: "Pads", summary: null },
-  b: { name: "B · One wheel", title: "One wheel", summary: "Turn for tempo, press for play." },
-  c: { name: "C · A rack", title: "A rack", summary: "Every sound gets its own knob." },
+  a: { name: "A · Galaxy", title: "Galaxy", summary: null },
+  b: { name: "B · Climb", title: "Climb", summary: "The years stack up, and warmth pushes them out." },
+  c: { name: "C · Calendar", title: "Calendar", summary: "A row for each year, a column for each day." },
 } as const satisfies Record<Look, { name: string; title: string; summary: string | null }>;
 type Idea = Exclude<Look, "now">;
 const IDS = Object.keys(LOOKS) as Look[];
 const IDEAS = IDS.filter((id): id is Idea => id !== "now");
 
 const SLIDES = [
-  { id: "corners", name: "Corners", min: 2, max: 24, start: 9 },
-  { id: "gap", name: "Gap", min: 3, max: 12, start: 7 },
+  { id: "coil", name: "Coil", unit: "%", min: 0, max: 40, start: 17 },
+  { id: "grain", name: "Grain", unit: "px", min: 1, max: 5, start: 2 },
 ] as const;
 type Shape = Record<(typeof SLIDES)[number]["id"], number>;
-const START: Shape = { corners: 9, gap: 7 };
+const START: Shape = { coil: 17, grain: 2 };
 
 /** Trying ideas, then one is kept and can still be undone, then the agent has been told. */
 type Step = { at: "trying" } | { at: "kept"; idea: Idea } | { at: "told"; idea: Idea; why: string };
 
 function Slide({ slide, value, onChange }: { slide: (typeof SLIDES)[number]; value: number; onChange: (value: number) => void }) {
-  const { name, min, max } = slide;
+  const { name, unit, min, max } = slide;
   return (
     <label className={css.slide} style={{ "--at": `${((value - min) / (max - min)) * 100}%` } as CSSProperties}>
       <span>{name}</span>
-      <span>{value} px</span>
-      <input type="range" aria-label={name} aria-valuetext={`${value} px`} min={min} max={max} value={value} onChange={(event) => onChange(event.target.valueAsNumber)} />
+      <span>{value} {unit}</span>
+      <input type="range" aria-label={name} aria-valuetext={`${value} ${unit}`} min={min} max={max} value={value} onChange={(event) => onChange(event.target.valueAsNumber)} />
     </label>
   );
 }
@@ -74,7 +74,7 @@ export function IdeaDemo() {
     moved.current = true;
     setStep(to);
   };
-  const changed = SLIDES.filter(({ id }) => shape[id] !== START[id]).map(({ id, name }) => `${name} ${shape[id]}px`);
+  const changed = SLIDES.filter(({ id }) => shape[id] !== START[id]).map(({ id, name, unit }) => `${name} ${shape[id]}${unit}`);
   const choices = look === "a" ? changed : [];
   const again = () => {
     setLook("a");
@@ -102,9 +102,9 @@ export function IdeaDemo() {
               <i />
               <span>localhost:5173</span>
             </div>
-            <SampleApp look={look} corners={shape.corners} gap={shape.gap} />
+            <div className={css.screen}><SampleApp look={look} coil={shape.coil} grain={shape.grain} /></div>
 
-            <div className={css.dock}>
+            <div data-dock="" className={css.dock}>
               {step.at === "trying" && (
                 <div className={cn(css.panel, css.strip)}>
                   <div role="radiogroup" aria-label="Ideas" className={css.cards}>
@@ -118,7 +118,7 @@ export function IdeaDemo() {
                           onChange={() => setLook(id)}
                         />
                         {/* eslint-disable-next-line @next/next/no-img-element -- already sized and compressed */}
-                        <img src={`/landing/card-${id}.webp`} alt="" width={640} height={392} />
+                        <img src={`/landing/card-${id}.webp`} alt="" width={640} height={360} />
                         <span>
                           {LOOKS[id].name}
                           {id === "a" && changed.length > 0 && " · shaped"}
@@ -146,7 +146,7 @@ export function IdeaDemo() {
                   }}
                 >
                   <p>
-                    <strong>Kept {LOOKS[step.idea].name}.</strong> {choices.length > 0 && `${choices.join(", ")}. `}It’s in app.css and beat-card.jsx.
+                    <strong>Kept {LOOKS[step.idea].name}.</strong> {choices.length > 0 && `${choices.join(", ")}. `}It’s in app.css and weather-field.jsx.
                   </p>
                   <input
                     ref={(node) => { next.current = node; }}
@@ -177,13 +177,13 @@ export function IdeaDemo() {
           <h2 id="agent-hears">What your agent hears</h2>
           <p className={css.sub}>It builds the ideas. You decide.</p>
           <p className={css.label}>You asked</p>
-          <p className={css.field}>I want to play it, not fill in a form</p>
+          <p className={css.field}>I want to feel the years turn, not read a chart</p>
           <dl>
-            <Fact icon={Component} name="Part">BeatCard</Fact>
-            <Fact icon={FileCode2} name="File">src/beat-card.jsx</Fact>
+            <Fact icon={Component} name="Part">WeatherField</Fact>
+            <Fact icon={FileCode2} name="File">src/weather-field.jsx</Fact>
             <Fact icon={Layers2} name="Ideas">Three, each different</Fact>
             <Fact icon={Check} name="Kept">{told && [LOOKS[told.idea].name, ...choices].join(", ")}</Fact>
-            <Fact icon={FilePen} name="In the app">{told && "app.css, beat-card.jsx"}</Fact>
+            <Fact icon={FilePen} name="In the app">{told && "app.css, weather-field.jsx"}</Fact>
             <Fact icon={CircleMinus} name="Not chosen">{told && IDEAS.filter((id) => id !== told.idea).map((id) => LOOKS[id].title).join(", ")}</Fact>
             <Fact icon={MessageCircle} name="Why">{told && (told.why || "You didn’t say")}</Fact>
           </dl>

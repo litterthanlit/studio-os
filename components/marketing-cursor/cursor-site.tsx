@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { LogoMark } from "@/components/marketing-v2/logo-mark";
-import { ChoiceArt } from "@/components/marketing-cursor/choice-art";
+import { Choices } from "@/components/marketing-cursor/choices";
 import { IdeaDemo } from "@/components/marketing-cursor/idea-demo";
 import { LookRightDemo } from "@/components/marketing-cursor/look-right-demo";
 import { JoinWaitlistButton, WaitlistProvider } from "@/components/marketing-cursor/waitlist-dialog";
@@ -11,6 +11,12 @@ const section = "pt-24 md:pt-36";
 const heading = "text-[28px] font-medium leading-[1.15] tracking-[-0.03em] text-balance md:text-[36px]";
 const lead = "max-w-[34em] text-[16px] leading-[1.55] text-shell-secondary text-pretty";
 const textLink = "shell-focus inline-flex min-h-11 items-center rounded-md underline-offset-4 hover:underline";
+
+const ART = [
+  ["fault", "Fault Memory", "42,000 earthquakes, hung at the depth they happened"],
+  ["latent", "Latent Archive", "20,000 museum artworks as points of their own color"],
+  ["resonant", "Resonant Archive", "7,500 scores, from chant to ragtime, drawn by their harmony"],
+] as const;
 
 const NEEDS = [
   ["Your agent", "Claude Code, Codex, Cursor or another agent that can run commands and edit files on your computer."],
@@ -68,14 +74,14 @@ export function CursorSite() {
           </section>
 
           <section aria-labelledby="why-title" id="choices" className={card}>
-            <ChoiceArt>
+            <Choices>
               <div className="max-w-[560px]">
                 <h2 id="why-title" className="text-[24px] font-medium leading-[1.2] tracking-[-0.03em]">It remembers what you chose, and why.</h2>
                 <p className="mt-3 text-[15px] leading-[1.6] text-shell-secondary text-pretty">
                   When you approve a design, Studio saves what you asked for, what you passed over and your reason, if you give one. Your agent can read it before the next change.
                 </p>
               </div>
-            </ChoiceArt>
+            </Choices>
           </section>
 
           <section aria-labelledby="needs-title" id="what-you-need" className={`${wrap} ${section} grid gap-8 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:gap-16`}>
@@ -90,11 +96,28 @@ export function CursorSite() {
             </dl>
           </section>
 
-          <section aria-labelledby="join-title" className={`${wrap} ${section} grid justify-items-start gap-6 pb-24 md:pb-36`}>
-            <h2 id="join-title" className="text-[34px] font-medium leading-[1.12] tracking-[-0.04em] md:text-[44px]">
-              For designers who build.
-            </h2>
-            <JoinWaitlistButton />
+          <section aria-labelledby="join-title" className={`${card} pb-24 md:pb-36`}>
+            <div className="flex flex-wrap items-end justify-between gap-6 px-2 md:px-0">
+              <div>
+                <h2 id="join-title" className="text-[34px] font-medium leading-[1.12] tracking-[-0.04em] md:text-[44px]">
+                  For work you judge by eye.
+                </h2>
+                <p className={`${lead} mt-3`}>The sample on this page is from Data Art, a series by the maker of Studio OS. These are three more.</p>
+              </div>
+              <JoinWaitlistButton />
+            </div>
+            <ul className="mt-10 grid gap-3 md:grid-cols-3 md:gap-5">
+              {ART.map(([id, name, about]) => (
+                <li key={id}>
+                  {/* eslint-disable-next-line @next/next/no-img-element -- already sized and compressed */}
+                  <img src={`/landing/art-${id}.webp`} alt="" width={630} height={630} loading="lazy" className="aspect-[3/2] w-full rounded-sheet object-cover md:aspect-square" />
+                  <p className="mb-4 mt-3 px-1 text-[14px] leading-5 md:mb-0">
+                    <span className="block font-medium text-shell-text">{name}</span>
+                    <span className="text-shell-secondary">{about}</span>
+                  </p>
+                </li>
+              ))}
+            </ul>
           </section>
         </main>
 

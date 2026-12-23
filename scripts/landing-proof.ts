@@ -40,16 +40,17 @@ const wide = { width: 1440, height: 900 };
 const narrow = { width: 390, height: 844 };
 
 async function walk(browser: Browser, url: string) {
-  const open = async (options: BrowserContextOptions, theme = "light") => {
+  const open = async (options: BrowserContextOptions, theme = "light", noRecord = false) => {
     const context = await browser.newContext({ reducedMotion: "reduce", ...options });
     // Nobody joins the real waitlist from here, and nothing waits for another site.
     await context.route(/.*/, (route) => (route.request().url().startsWith(url) && route.request().method() === "GET" ? route.continue() : route.abort()));
+    if (noRecord) await context.route("**/*.bin", (route) => route.abort());
     const page = await context.newPage();
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(url);
     await page.evaluate((name) => document.documentElement.setAttribute("data-theme", name), theme);
-    await page.getByRole("radio", { name: "A · Pads" }).waitFor();
+    await page.getByRole("radio", { name: "A · Galaxy" }).waitFor();
     return { page, done: async () => { assert.deepEqual(errors, []); await context.close(); } };
   };
   const sample = (page: Page) => page.getByRole("group", { name: /three ideas in a running app/ });
@@ -64,46 +65,53 @@ async function walk(browser: Browser, url: string) {
     const at = `at ${options.viewport!.width}`;
     const tall = await height(page);
 
-    await page.getByRole("slider", { name: "Corners" }).fill("18");
-    const kick = sample(page).getByRole("button", { name: "Kick 2" });
-    assert.equal(await kick.evaluate((pad) => getComputedStyle(pad).borderRadius), "18px", `the pads follow the slider ${at}`);
-    await page.getByRole("radio", { name: "A · Pads · shaped" }).waitFor();
-    await kick.click();
-    assert.equal(await kick.getAttribute("aria-pressed"), "true");
-    await sample(page).getByRole("button", { name: "Faster" }).click();
+    const canvas = sample(page).locator("canvas[data-drawn]");
+    await canvas.waitFor();
+    /** The drawing itself, once it has settled. */
+    const drawing = async () => {
+      let [before, now] = ["", (await canvas.screenshot()).toString("base64")];
+      while (before !== now) [before, now] = [now, (await canvas.screenshot()).toString("base64")];
+      return now;
+    };
+    const first = await drawing();
+    await page.getByRole("slider", { name: "Coil" }).fill("30");
+    await page.getByRole("radio", { name: "A · Galaxy · shaped" }).waitFor();
+    const coiled = await drawing();
+    assert.notEqual(coiled, first, `the galaxy follows the slider ${at}`);
+    await sample(page).getByRole("slider", { name: "Year" }).fill("3");
+    assert.notEqual(await drawing(), coiled, `one year lights up ${at}`);
 
-    await look(page, "B · One wheel").click();
-    assert.equal(await sample(page).getByRole("slider", { name: "Tempo" }).inputValue(), "94", "the app keeps its own state between ideas");
-    assert.equal(await page.getByRole("slider", { name: "Corners" }).count(), 0);
+    await look(page, "B · Climb").click();
+    assert.equal(await sample(page).getByRole("slider", { name: "Year" }).inputValue(), "3", "the app keeps its own state between ideas");
+    assert.equal(await page.getByRole("slider", { name: "Coil" }).count(), 0);
     assert.equal(await height(page), tall, `nothing moves for B ${at}`);
     await look(page, "Now").click();
     assert.ok(await page.getByRole("button", { name: "Pick an idea" }).isDisabled(), "there is nothing to keep in what is there today");
-    await look(page, "C · A rack").click();
-    const cut = await sample(page).locator("[data-sample-card]").evaluate((card) => [...card.querySelectorAll("button, input, b, span")].filter((each) => each.getBoundingClientRect().right > card.getBoundingClientRect().right).length);
-    assert.equal(cut, 0, `the whole rack fits in its card ${at}`);
+    await look(page, "C · Calendar").click();
+    assert.ok(await sample(page).getByRole("button", { name: "Turn" }).isDisabled(), "a calendar has nothing to turn");
     assert.equal(await height(page), tall, `nothing moves for C ${at}`);
 
-    await look(page, "A · Pads").click();
+    await look(page, "A · Galaxy").click();
     await page.getByRole("button", { name: "Keep A" }).click();
-    assert.match(await sample(page).innerText(), /Kept A · Pads\. Corners 18px\. It’s in app\.css and beat-card\.jsx\./);
+    assert.match(await sample(page).innerText(), /Kept A · Galaxy\. Coil 30%\. It’s in app\.css and weather-field\.jsx\./);
     for (const name of ["Kept", "In the app", "Not chosen", "Why"]) assert.equal(await fact(page, name), "Not yet", "the agent hears nothing while it can still be undone");
     await page.getByRole("status").filter({ hasText: "You can still undo it." }).waitFor();
     assert.equal(await height(page), tall, `nothing moves once it is kept ${at}`);
     await page.getByRole("button", { name: "Undo" }).click();
-    assert.ok(await page.getByRole("radio", { name: "A · Pads · shaped" }).evaluate((radio) => radio === document.activeElement), "focus follows the undo");
+    assert.ok(await page.getByRole("radio", { name: "A · Galaxy · shaped" }).evaluate((radio) => radio === document.activeElement), "focus follows the undo");
 
     await page.getByRole("button", { name: "Keep A" }).click();
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Why this one? (optional)");
-    await page.keyboard.type("I can play it without reading");
+    await page.keyboard.type("I can see the years turn");
     await page.keyboard.press("Enter");
     await page.getByRole("status").filter({ hasText: "Passed to your agent" }).waitFor();
-    assert.equal(await fact(page, "Kept"), "A · Pads, Corners 18px");
-    assert.equal(await fact(page, "In the app"), "app.css, beat-card.jsx");
-    assert.equal(await fact(page, "Not chosen"), "One wheel, A rack");
-    assert.equal(await fact(page, "Why"), "I can play it without reading");
+    assert.equal(await fact(page, "Kept"), "A · Galaxy, Coil 30%");
+    assert.equal(await fact(page, "In the app"), "app.css, weather-field.jsx");
+    assert.equal(await fact(page, "Not chosen"), "Climb, Calendar");
+    assert.equal(await fact(page, "Why"), "I can see the years turn");
     assert.equal(await height(page), tall, `nothing moves once the agent knows ${at}`);
     await page.getByRole("button", { name: "Try the sample again" }).click();
-    assert.equal(await page.getByRole("slider", { name: "Corners" }).inputValue(), "9");
+    assert.equal(await page.getByRole("slider", { name: "Coil" }).inputValue(), "17");
 
     const text = await page.locator("body").innerText();
     for (const claim of TOO_MUCH) assert.doesNotMatch(text, claim);
@@ -113,16 +121,17 @@ async function walk(browser: Browser, url: string) {
 
   const keyboard = async () => {
     const { page, done } = await open({ viewport: wide });
-    const pad = (name: string) => sample(page).getByRole("button", { name, exact: true });
-    await pad("Play").focus();
-    await page.keyboard.press("Tab");
-    assert.ok(await pad("Kick 1").evaluate((each) => each === document.activeElement));
+    await sample(page).locator("canvas[data-drawn]").waitFor();
+    await sample(page).getByRole("slider", { name: "Year" }).focus();
     await page.keyboard.press("ArrowRight");
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("Space");
-    assert.equal(await pad("Snare 2").getAttribute("aria-pressed"), "true");
+    await sample(page).getByText("2015", { exact: true }).waitFor();
     await page.keyboard.press("Tab");
-    assert.ok(await page.getByRole("radio", { name: "A · Pads" }).evaluate((radio) => radio === document.activeElement), "32 pads take one Tab");
+    await page.keyboard.press("Space");
+    await sample(page).getByRole("button", { name: "Stop turning" }).waitFor();
+    await page.keyboard.press("Space");
+    await sample(page).getByRole("button", { name: "Turn", exact: true }).waitFor();
+    await page.keyboard.press("Tab");
+    assert.ok(await page.getByRole("radio", { name: "A · Galaxy" }).evaluate((radio) => radio === document.activeElement), "the ideas come next");
     await page.keyboard.press("ArrowRight");
     await page.getByRole("button", { name: "Keep B" }).waitFor();
     await done();
@@ -132,8 +141,8 @@ async function walk(browser: Browser, url: string) {
     const { page, done } = await open({ viewport: wide });
     const demo = page.getByRole("group", { name: /compare a result/ });
     const picture = demo.getByRole("button", { name: /^Show what you approved/ });
-    const size = () => demo.locator("[data-sample-card] strong").evaluate((tempo) => getComputedStyle(tempo).fontSize);
-    const [built, approved] = ["30px", "42px"];
+    const size = () => demo.locator("[data-ui] strong").evaluate((tempo) => getComputedStyle(tempo).fontSize);
+    const [built, approved] = ["15px", "20px"];
     assert.equal(await size(), built);
     await picture.hover();
     await page.mouse.down();
@@ -149,31 +158,33 @@ async function walk(browser: Browser, url: string) {
     await done();
   };
 
-  /** Each choice opens three versions that share one state, and the lines add up to what the words say. */
+  /** Each choice opens three versions that share one state, on the real record. */
   const choices = async () => {
     const { page, done } = await open({ viewport: wide });
-    const art = page.getByRole("figure", { name: "An example project’s choices" });
-    const drawing = art.locator("svg:visible").first();
-    const passed = (await art.getByText(/^\d+ passed over$/).innerText()).split(" ")[0];
-    assert.equal(await drawing.locator("g g path").count(), Number(passed), "one gray line for every idea passed over");
-    assert.match(await art.innerText(), /A made-up example\./);
-
-    const version = (name: string) => art.getByRole("group", { name: new RegExp(`^${name}, `) });
-    await version("Faders").getByRole("slider", { name: "Voice" }).fill("90");
-    assert.equal(await version("Bars").getByRole("slider", { name: "Voice" }).inputValue(), "90", "the versions show the same levels");
-    await art.getByRole("radio", { name: "Levels" }).focus();
+    const card = page.getByRole("figure", { name: "Four choices from an example project" });
+    assert.match(await card.innerText(), /The choices are made up\. The weather is real/);
+    const version = (name: string) => card.getByRole("group", { name: new RegExp(`^${name}, `) });
+    await version("Rings").getByRole("slider", { name: "Year" }).fill("2");
+    assert.equal(await version("Grid").getByRole("button", { name: "2017" }).getAttribute("aria-pressed"), "true", "the versions show the same year");
+    await card.getByRole("radio", { name: "The years" }).focus();
     await page.keyboard.press("ArrowRight");
-    await version("One octave").getByRole("button", { name: "D♯" }).click();
-    assert.equal(await version("A circle").getByRole("button", { name: "D♯" }).getAttribute("aria-pressed"), "true", "the versions show the same key");
-    await page.keyboard.press("Tab");
-    await art.getByRole("radio", { name: "Export" }).check({ force: true });
-    await version("A list").getByRole("button", { name: /^Stems/ }).click();
-    assert.match(await version("A record").innerText(), /16 MB/, "the versions show the same format");
-    for (const name of ["Tempo", "Levels", "Key", "Export"]) {
-      await art.getByRole("radio", { name, exact: true }).check({ force: true });
-      const [open, words] = [await drawing.locator("g[class*=open] path").count(), await art.locator("dl").innerText()];
-      assert.match(words, new RegExp(`\\b${open - 2} ideas from earlier rounds`), `${name} has a line for each idea it names`);
-    }
+    const date = await version("Clock").locator("div > span").last().innerText();
+    await version("Table").getByRole("button", { name: "The day after" }).click();
+    assert.notEqual(await version("Clock").locator("div > span").last().innerText(), date, "the versions show the same day");
+    await card.getByRole("radio", { name: "The colors" }).check({ force: true });
+    await version("Swatches").getByRole("button", { name: "Hot" }).click();
+    assert.match(await version("Hours").innerText(), /32°/, "the versions show the same temperature");
+    await card.getByRole("radio", { name: "The shape" }).check({ force: true });
+    assert.equal(await version("Galaxy").locator("img").count(), 1);
+    await done();
+  };
+
+  /** Without WebGL or the record, a picture of each idea stands in and choosing still works. */
+  const withoutDrawing = async () => {
+    const { page, done } = await open({ viewport: wide }, "light", true);
+    await look(page, "B · Climb").click();
+    await sample(page).locator('[data-sample-card] img[src$="card-b.webp"]').waitFor();
+    await page.getByRole("button", { name: "Keep B" }).click();
     await done();
   };
 
@@ -204,6 +215,7 @@ async function walk(browser: Browser, url: string) {
     keyboard(),
     lookRight(),
     choices(),
+    withoutDrawing(),
     ...[320, 390, 768, 1024, 1440, 1920].map((width) => fits(width, "light")),
     fits(1440, "dark"),
   ]);

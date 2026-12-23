@@ -15,17 +15,25 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
     await page.goto(url);
     await page.evaluate(() => document.fonts.ready);
+    await page.locator("canvas[data-drawn]").waitFor();
+    // Only the drawing, filling its window.
+    const bare = await page.addStyleTag({ content: "[data-dock], [data-ui] { opacity: 0 !important } [data-sample-card] { --covered: 0px !important; --header: 0px !important }" });
     for (const id of ["now", "a", "b", "c"]) {
-      await page.locator(`label:has(img[src$="card-${id}.webp"])`).click();
-      await sharp(await page.locator("[data-sample-card]").first().screenshot()).resize(640).webp({ quality: 86 }).toFile(`public/landing/card-${id}.webp`);
+      await page.locator(`label:has(img[src$="card-${id}.webp"]) input`).first().check({ force: true });
+      await page.waitForTimeout(500);
+      const picture = await page.locator("[data-sample-card]").first().screenshot();
+      await sharp(picture).resize(640, 464, { fit: "cover" }).webp({ quality: 74 }).toFile(`public/landing/card-${id}.webp`);
+      if (id === "a") await sharp(picture).resize(1300).webp({ quality: 62 }).toFile("public/landing/weather.webp");
     }
+    await bare.evaluate((style) => (style as Element).remove());
 
     // The link preview is the headline over the sample. Other sites show it small, so everything in it is bigger, and it has nothing to press.
     await page.setViewportSize({ width: 960, height: 504 });
     await page.reload();
-    await page.addStyleTag({ content: "header a + a, h1 + div { display: none !important }" });
+    await page.addStyleTag({ content: "header a + a, h1 + div { display: none !important } [data-sample-card] { --covered: 250px !important; --header: 80px !important }" });
     await page.evaluate(() => document.fonts.ready);
-    await page.waitForLoadState("networkidle");
+    await page.locator("canvas[data-drawn]").waitFor();
+    await page.waitForTimeout(500);
     await sharp(await page.screenshot()).resize(1200, 630).png({ palette: true, quality: 92 }).toFile("public/og-image.png");
   } finally {
     await browser.close();

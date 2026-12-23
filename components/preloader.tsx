@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 
 const SESSION_KEY = "studio-os:preloader-shown";
@@ -50,7 +51,9 @@ function LogoStackAnimation() {
 }
 
 export function Preloader({ children }: { children: React.ReactNode }) {
-  const [skip, setSkip] = React.useState(false);
+  // Someone who opens the website first should see it straight away.
+  const pathname = usePathname();
+  const [skip, setSkip] = React.useState(pathname === "/");
   const [overlay, setOverlay] = React.useState(true);
 
   React.useEffect(() => {

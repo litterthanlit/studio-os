@@ -1,0 +1,160 @@
+{
+  "ideas": {
+    "wide": {
+      "width": 1040,
+      "height": 800,
+      "spots": {
+        "c": {
+          "keep": {
+            "x": 829,
+            "y": 733,
+            "width": 67,
+            "height": 36
+          },
+          "a": {
+            "x": 316,
+            "y": 613,
+            "width": 200,
+            "height": 112
+          },
+          "b": {
+            "x": 524,
+            "y": 613,
+            "width": 200,
+            "height": 112
+          },
+          "c": {
+            "x": 732,
+            "y": 613,
+            "width": 200,
+            "height": 112
+          },
+          "undo": {
+            "x": 748,
+            "y": 739,
+            "width": 56,
+            "height": 36
+          }
+        },
+        "b": {
+          "keep": {
+            "x": 829,
+            "y": 733,
+            "width": 67,
+            "height": 36
+          },
+          "a": {
+            "x": 316,
+            "y": 613,
+            "width": 200,
+            "height": 112
+          },
+          "b": {
+            "x": 524,
+            "y": 613,
+            "width": 200,
+            "height": 112
+          },
+          "c": {
+            "x": 732,
+            "y": 613,
+            "width": 200,
+            "height": 112
+          },
+          "undo": {
+            "x": 762,
+            "y": 739,
+            "width": 56,
+            "height": 36
+          }
+        },
+        "a": {
+          "keep": {
+            "x": 829,
+            "y": 733,
+            "width": 67,
+            "height": 36
+          },
+          "a": {
+            "x": 316,
+            "y": 567,
+            "width": 200,
+            "height": 112
+          },
+          "b": {
+            "x": 524,
+            "y": 567,
+            "width": 200,
+            "height": 112
+          },
+          "c": {
+            "x": 732,
+            "y": 567,
+            "width": 200,
+            "height": 112
+          },
+          "undo": {
+            "x": 770,
+            "y": 739,
+            "width": 56,
+            "height": 36
+          }
+        }
+      }
+    },
+    "phone": {
+      "width": 390,
+      "height": 700,
+      "spots": {
+        "a": {
+          "keep": {
+            "x": 263,
+            "y": 641,
+            "width": 67,
+            "height": 36
+          },
+          "undo": {
+            "x": 256,
+            "y": 647,
+            "width": 56,
+            "height": 36
+          }
+        }
+      }
+    }
+  },
+  "difference": {
+    "wide": {
+      "width": 1160,
+      "height": 620,
+      "sentence": "Two areas look different.",
+      "areas": [
+        {
+          "x": 64,
+          "y": 368,
+          "width": 224,
+          "height": 128
+        },
+        {
+          "x": 752,
+          "y": 432,
+          "width": 368,
+          "height": 48
+        }
+      ]
+    },
+    "phone": {
+      "width": 390,
+      "height": 660,
+      "sentence": "One area looks different, in the middle.",
+      "areas": [
+        {
+          "x": 32,
+          "y": 288,
+          "width": 224,
+          "height": 128
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,82 @@
+/* Parts of Half Time, the sample app. Like the app itself, they keep their own light look in both themes. */
+.ui { display: grid; place-items: center; width: 100%; height: 100%; padding: 20px; color: #18181b; font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.ui p,
+.ui span,
+.ui strong,
+.ui small { color: inherit; }
+.ui button { cursor: pointer; touch-action: manipulation; }
+.ui button:focus-visible { outline: 2px solid #4b57db; outline-offset: 2px; }
+.picture { width: calc(100% - 32px); height: auto; border-radius: 12px; }
+
+.control { position: relative; display: block; }
+.control input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
+.control:has(:focus-visible) { outline: 2px solid #4b57db; outline-offset: 3px; }
+
+.faders { display: flex; justify-content: center; gap: clamp(10px, 8%, 26px); width: 100%; }
+.faders label { display: grid; justify-items: center; gap: 12px; }
+.faders .control { width: 44px; height: 176px; border-radius: 12px; background: linear-gradient(#e2e2e6, #ececef); box-shadow: inset 0 1px 3px #0d10141f; }
+.faders .control::before { content: ""; position: absolute; inset: auto 0 0; height: calc(var(--at) * (100% - 28px) + 14px); border-radius: 0 0 12px 12px; background: linear-gradient(#6f9df5, #1a56dc); }
+.faders i { position: absolute; left: -4px; right: -4px; bottom: calc(var(--at) * (100% - 28px)); height: 28px; border-radius: 8px; background: linear-gradient(#fff, #ececf1); box-shadow: 0 0 0 1px #0d101414, 0 4px 10px -2px #0d101440, inset 0 1px 0 #fff; }
+.faders i::after { content: ""; position: absolute; inset: 13px 12px auto; height: 2px; border-radius: 2px; background: #1a56dc; }
+.faders input { writing-mode: vertical-lr; direction: rtl; cursor: ns-resize; touch-action: none; }
+
+.bubbles { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 18px; }
+.bubbles label { display: grid; justify-items: center; gap: 2px; }
+.bubbles .control { display: grid; place-items: center; width: 88px; height: 88px; border-radius: 50%; }
+.bubbles i { width: calc(22px + var(--at) * 66px); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle at 35% 25%, #ffb48a, #ff6a1f 65%); box-shadow: 0 6px 14px -4px #ff6a1f80; }
+
+.bars { display: grid; gap: 8px; width: min(100%, 270px); }
+.bars label { position: relative; }
+.bars .control { height: 44px; overflow: hidden; border-radius: 10px; background: #fff; box-shadow: 0 0 0 1px #0d10140f; }
+.bars i { position: absolute; inset: 0 auto 0 0; width: calc(var(--at) * 100%); background: #a9ecdc; }
+.bars label > span:last-child { position: absolute; left: 14px; top: 13px; pointer-events: none; font-weight: 500; }
+
+.piano { position: relative; display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; width: min(100%, 300px); height: 190px; }
+.white,
+.black { display: flex; align-items: flex-end; justify-content: center; padding-bottom: 12px; font-weight: 500; }
+.white { border-radius: 4px 4px 10px 10px; background: linear-gradient(#f4f4f6, #fff 30%); box-shadow: 0 0 0 1px #0d10141a, 0 5px 8px -3px #0d101433; }
+.black { position: absolute; top: 0; width: 11%; height: 112px; translate: -50% 0; border-radius: 3px 3px 7px 7px; background: linear-gradient(90deg, #18181b, #45454c 50%, #18181b); box-shadow: 0 5px 8px -2px #0d101480; color: transparent; }
+.white[aria-pressed="true"] { background: linear-gradient(#5b8df0, #1a56dc); box-shadow: 0 0 0 1px #1148c4, inset 0 3px 6px #0d101440; color: #fff; }
+.black[aria-pressed="true"] { background: linear-gradient(#5b8df0, #1a56dc); }
+
+.circle { position: relative; width: 220px; height: 220px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px #0d10140f, 0 10px 24px -10px #0d101433; }
+.circle > strong { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; font-size: 38px; font-weight: 500; letter-spacing: -0.04em; line-height: 1; }
+.ui .circle small { margin-top: 4px; color: #62626b; font-size: 13px; font-weight: 400; letter-spacing: 0; }
+.circle button { position: absolute; width: 34px; height: 34px; translate: -50% -50%; border-radius: 50%; }
+.circle button:hover,
+.list button:hover { background: #f1f1f2; }
+.circle button[aria-pressed="true"] { background: #7a4bd0; color: #fff; }
+
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; width: min(100%, 260px); }
+.grid button { height: 52px; border: 1px solid #d9d9dd; border-radius: 6px; background: #fff; }
+.grid button[aria-pressed="true"] { border-color: #18181b; background: #18181b; color: #fff; }
+
+.record { width: min(100%, 280px); padding: 14px; border-radius: 16px; background: #fff; box-shadow: 0 0 0 1px #0d10140a, 0 14px 30px -14px #0d101440; }
+.wave { display: flex; align-items: center; gap: 2px; height: 92px; padding: 0 12px; border-radius: 10px; background: linear-gradient(135deg, #1a56dc, #7a4bd0); }
+.wave i { flex: 1; border-radius: 2px; background: #ffffffd9; }
+.record p { display: flex; justify-content: space-between; margin: 12px 2px; font-size: 14px; }
+.record p strong { font-weight: 500; }
+.ui .record p span,
+.ui .list span { color: #62626b; }
+.segments { display: grid; grid-template-columns: repeat(3, 1fr); padding: 3px; border-radius: 10px; background: #f1f1f2; }
+.segments button { height: 38px; border-radius: 8px; }
+.segments button[aria-pressed="true"] { background: #fff; box-shadow: 0 1px 3px #0d101426; font-weight: 500; }
+
+.list { width: min(100%, 280px); overflow: hidden; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px #0d10140f; }
+.list button { display: grid; grid-template-columns: 26px 60px 1fr; align-items: center; width: 100%; height: 60px; padding: 0 16px; text-align: left; }
+.list button::before { content: ""; width: 14px; height: 14px; border: 1.5px solid #8d8d91; border-radius: 50%; }
+.list button[aria-pressed="true"]::before { border: 5px solid #18181b; }
+.list strong,
+.tiles strong { font-weight: 500; }
+.list button + button { border-top: 1px solid #ececee; }
+
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: min(100%, 290px); }
+.tiles button { display: grid; align-content: space-between; height: 128px; padding: 12px; border-radius: 12px; background: #dcdce1; text-align: left; }
+.tiles strong { font-size: 16px; letter-spacing: -0.02em; }
+.tiles button[aria-pressed="true"] { background: #ffd0b0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .faders i,
+  .bubbles i { transition: scale 150ms ease-out; }
+  .faders .control:active i { scale: 1.04; }
+}

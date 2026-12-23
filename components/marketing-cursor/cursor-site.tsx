@@ -1,25 +1,16 @@
 import Link from "next/link";
 import { LogoMark } from "@/components/marketing-v2/logo-mark";
+import { ChoiceArt } from "@/components/marketing-cursor/choice-art";
 import { IdeaDemo } from "@/components/marketing-cursor/idea-demo";
 import { LookRightDemo } from "@/components/marketing-cursor/look-right-demo";
 import { JoinWaitlistButton, WaitlistProvider } from "@/components/marketing-cursor/waitlist-dialog";
 
 const wrap = "mx-auto w-full max-w-[1200px] px-5 md:px-10 xl:px-0";
+const card = "mx-auto w-full max-w-[1200px] px-3 pt-24 md:px-10 md:pt-36 xl:px-0";
 const section = "pt-24 md:pt-36";
 const heading = "text-[28px] font-medium leading-[1.15] tracking-[-0.03em] text-balance md:text-[36px]";
 const lead = "max-w-[34em] text-[16px] leading-[1.55] text-shell-secondary text-pretty";
 const textLink = "shell-focus inline-flex min-h-11 items-center rounded-md underline-offset-4 hover:underline";
-
-const PICKED = [
-  ["a", "Pads", "Approved"],
-  ["b", "One wheel", "Passed over"],
-  ["c", "A rack", "Passed over"],
-] as const;
-
-const RECORD = [
-  ["You asked", "I want to play it, not fill in a form"],
-  ["Why", "You can play it without reading it"],
-] as const;
 
 const NEEDS = [
   ["Your agent", "Claude Code, Codex, Cursor or another agent that can run commands and edit files on your computer."],
@@ -67,7 +58,7 @@ export function CursorSite() {
             <IdeaDemo />
           </div>
 
-          <section aria-labelledby="right-title" id="does-this-look-right" className="mx-auto w-full max-w-[1200px] px-3 pt-24 md:px-10 md:pt-36 xl:px-0">
+          <section aria-labelledby="right-title" id="does-this-look-right" className={card}>
             <LookRightDemo>
               <h2 id="right-title" className="text-[24px] font-medium leading-[1.2] tracking-[-0.03em]">Does this look right?</h2>
               <p className="mt-3 text-[15px] leading-[1.6] text-shell-secondary text-pretty">
@@ -76,41 +67,15 @@ export function CursorSite() {
             </LookRightDemo>
           </section>
 
-          <section aria-labelledby="why-title" id="choices" className={`${wrap} ${section} grid gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:gap-16`}>
-            <div>
-              <h2 id="why-title" className={heading}>It remembers what you chose, and why.</h2>
-              <p className={`${lead} mt-3`}>
-                When you approve a design, Studio saves what you asked for, what you passed over and your reason, if you give one. Your agent can read it before the next change.
-              </p>
-            </div>
-            <figure className="rounded-sheet bg-shell-surface p-4 shadow-shell-panel sm:p-6">
-              <ul className="grid grid-cols-3 gap-2 sm:gap-4">
-                {PICKED.map(([id, name, outcome]) => (
-                  <li key={id} className="min-w-0">
-                    {/* eslint-disable-next-line @next/next/no-img-element -- already sized and compressed */}
-                    <img
-                      src={`/landing/card-${id}.webp`}
-                      alt=""
-                      width={640}
-                      height={392}
-                      loading="lazy"
-                      className={id === "a" ? "h-auto w-full rounded-[6px] outline-2 outline-offset-3 outline-accent" : "h-auto w-full rounded-[6px]"}
-                    />
-                    <p className="mt-3 text-[14px] font-medium leading-snug text-shell-text">{name}</p>
-                    <p className="text-[13px] leading-snug text-shell-secondary">{outcome}</p>
-                  </li>
-                ))}
-              </ul>
-              <dl className="mt-6 divide-y divide-shell-hairline border-t border-shell-hairline">
-                {RECORD.map(([term, words]) => (
-                  <div key={term} className="grid gap-x-6 py-3 text-[15px] leading-normal sm:grid-cols-[8rem_1fr]">
-                    <dt className="text-shell-secondary">{term}</dt>
-                    <dd>{words}</dd>
-                  </div>
-                ))}
-              </dl>
-              <figcaption className="border-t border-shell-hairline pt-3 text-[13px] text-shell-secondary">An example, from the sample app on this page.</figcaption>
-            </figure>
+          <section aria-labelledby="why-title" id="choices" className={card}>
+            <ChoiceArt>
+              <div className="max-w-[560px]">
+                <h2 id="why-title" className="text-[24px] font-medium leading-[1.2] tracking-[-0.03em]">It remembers what you chose, and why.</h2>
+                <p className="mt-3 text-[15px] leading-[1.6] text-shell-secondary text-pretty">
+                  When you approve a design, Studio saves what you asked for, what you passed over and your reason, if you give one. Your agent can read it before the next change.
+                </p>
+              </div>
+            </ChoiceArt>
           </section>
 
           <section aria-labelledby="needs-title" id="what-you-need" className={`${wrap} ${section} grid gap-8 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:gap-16`}>

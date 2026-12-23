@@ -79,6 +79,8 @@ async function walk(browser: Browser, url: string) {
     await look(page, "Now").click();
     assert.ok(await page.getByRole("button", { name: "Pick an idea" }).isDisabled(), "there is nothing to keep in what is there today");
     await look(page, "C · A rack").click();
+    const cut = await sample(page).locator("[data-sample-card]").evaluate((card) => [...card.querySelectorAll("button, input, b, span")].filter((each) => each.getBoundingClientRect().right > card.getBoundingClientRect().right).length);
+    assert.equal(cut, 0, `the whole rack fits in its card ${at}`);
     assert.equal(await height(page), tall, `nothing moves for C ${at}`);
 
     await look(page, "A · Pads").click();
@@ -147,6 +149,34 @@ async function walk(browser: Browser, url: string) {
     await done();
   };
 
+  /** Each choice opens three versions that share one state, and the lines add up to what the words say. */
+  const choices = async () => {
+    const { page, done } = await open({ viewport: wide });
+    const art = page.getByRole("figure", { name: "An example project’s choices" });
+    const drawing = art.locator("svg:visible").first();
+    const passed = (await art.getByText(/^\d+ passed over$/).innerText()).split(" ")[0];
+    assert.equal(await drawing.locator("g g path").count(), Number(passed), "one gray line for every idea passed over");
+    assert.match(await art.innerText(), /A made-up example\./);
+
+    const version = (name: string) => art.getByRole("group", { name: new RegExp(`^${name}, `) });
+    await version("Faders").getByRole("slider", { name: "Voice" }).fill("90");
+    assert.equal(await version("Bars").getByRole("slider", { name: "Voice" }).inputValue(), "90", "the versions show the same levels");
+    await art.getByRole("radio", { name: "Levels" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await version("One octave").getByRole("button", { name: "D♯" }).click();
+    assert.equal(await version("A circle").getByRole("button", { name: "D♯" }).getAttribute("aria-pressed"), "true", "the versions show the same key");
+    await page.keyboard.press("Tab");
+    await art.getByRole("radio", { name: "Export" }).check({ force: true });
+    await version("A list").getByRole("button", { name: /^Stems/ }).click();
+    assert.match(await version("A record").innerText(), /16 MB/, "the versions show the same format");
+    for (const name of ["Tempo", "Levels", "Key", "Export"]) {
+      await art.getByRole("radio", { name, exact: true }).check({ force: true });
+      const [open, words] = [await drawing.locator("g[class*=open] path").count(), await art.locator("dl").innerText()];
+      assert.match(words, new RegExp(`\\b${open - 2} ideas from earlier rounds`), `${name} has a line for each idea it names`);
+    }
+    await done();
+  };
+
   /** Nothing hangs over the side, everything a thumb needs is big enough, and Studio's text can be read. */
   const fits = async (width: number, theme: string) => {
     const { page, done } = await open({ viewport: { width, height: 900 }, hasTouch: width < 640, isMobile: width < 640 }, theme);
@@ -173,6 +203,7 @@ async function walk(browser: Browser, url: string) {
     journey({ viewport: narrow, hasTouch: true, isMobile: true }),
     keyboard(),
     lookRight(),
+    choices(),
     ...[320, 390, 768, 1024, 1440, 1920].map((width) => fits(width, "light")),
     fits(1440, "dark"),
   ]);

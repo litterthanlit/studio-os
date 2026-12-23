@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from "react";
+import { createContext, use, type ButtonHTMLAttributes } from "react";
 import { shortPath } from "./words";
 
 const LOOKS = {
@@ -8,8 +8,14 @@ const LOOKS = {
   plain: "text-ink hover:bg-hover px-2",
 };
 
+/** True inside the first run, where titles and buttons are larger and only one button stands out. */
+export const Framed = createContext(false);
+
 export function Button({ look = "secondary", className = "", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { look?: keyof typeof LOOKS }) {
-  return <button type="button" className={`h-9 rounded-panel text-[13px] transition-opacity duration-100 ${LOOKS[look]} ${className}`} {...rest} />;
+  const framed = use(Framed);
+  const drawn = framed && look !== "primary" ? "quiet" : look;
+  const size = !framed ? "h-9" : drawn === "primary" ? "h-10 min-w-30" : "h-10";
+  return <button type="button" className={`${size} rounded-panel text-[13px] transition-opacity duration-100 ${LOOKS[drawn]} ${className}`} {...rest} />;
 }
 
 export function IconButton({ label, className = "", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {

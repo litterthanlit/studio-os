@@ -109,7 +109,8 @@ function Above({ agent, ask }: { agent: AgentStep; ask: Asks }) {
 
 export function Panel({ shown, studio, wanted, agentButton }: { shown: Shown; studio: Bridge; wanted: { focus: Focus } | null; agentButton: () => HTMLButtonElement | null }) {
   const { ask } = studio;
-  const { agent, panel, notice } = shown;
+  const { agent, panel, setup } = shown;
+  const notice = setup ? null : shown.notice;
   const tabs = useRef<Partial<Record<PanelTab, HTMLButtonElement | null>>>({});
   const names: Record<PanelTab, string> = { agent: "agent" in agent ? AGENT_NAMES[agent.agent] : "Agent", app: "App" };
   const leave = () => tabs.current[panel.tab]?.focus();

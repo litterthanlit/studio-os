@@ -24,7 +24,10 @@ export type Idea = {
   files: Files;
 };
 
-const BEFORE = ".studio-os/before";
+// In Studio’s own folder.
+const BEFORE = "before";
+const ORIGINAL = "ideas/original";
+const JOURNAL = "ideas/open.json";
 const MAX_FILES = 40;
 const MAX_FILE = 1024 * 1024;
 // The number that was there is always written out, so nothing has to be guessed when it goes back into the code.
@@ -53,6 +56,18 @@ function placeOf(root: string, file: string): string {
 
 const read = (at: string): Buffer | null => (existsSync(at) ? readFileSync(at) : null);
 
+/** Where a file of Studio's own is. A repo can bring links under these names, and through one of those Studio would change files anywhere. */
+function ownPlace(root: string, inside: string): string {
+  let at = path.join(root, ".studio-os");
+  for (const part of ["", ...inside.split(/[\\/]/)]) {
+    at = path.join(at, part);
+    if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Problem("The .studio-os folder in this repo holds a link to another place, so Studio won’t use it. Delete that folder, then try again.");
+    }
+  }
+  return at;
+}
+
 /** Somebody else edited these files while an idea was in the app. */
 export class Edited extends Problem {
   constructor(readonly files: string[]) { super(`${files.join(", ")} changed while an idea was showing.`); }
@@ -74,7 +89,7 @@ export class WorkingCopy {
   private made: string[] = [];
   private rescued?: string;
 
-  constructor(readonly root: string, private readonly folder: string) {}
+  constructor(readonly root: string) {}
 
   /** The builder's own version of a file, whatever is in the repo now. */
   original(file: string): Buffer | null {
@@ -187,51 +202,52 @@ export class WorkingCopy {
   }
 
   /** Studio's own files change in one step, so a crash never leaves half of one. */
-  private save(at: string, content: Buffer) {
+  private save(file: string, content: Buffer) {
+    const at = ownPlace(this.root, file);
     mkdirSync(path.dirname(at), { recursive: true });
-    writeFileSync(`${at}.next`, content);
+    writeFileSync(ownPlace(this.root, `${file}.next`), content);
     renameSync(`${at}.next`, at);
   }
 
   /** Never over something kept there earlier. */
   private keepAside(file: string, was: Buffer): string {
-    const originals = path.join(this.folder, "original");
+    const originals = path.join(this.root, ".studio-os", ORIGINAL);
     try {
       for (let n = 1; ; n++) {
         const saved = `${BEFORE}/${file}${n > 1 ? `.${n}` : ""}`;
-        const at = path.join(this.root, saved);
-        const there = read(at);
-        if (same(there, was)) return saved;
-        if (there) continue;
-        this.save(at, was);
-        return saved;
+        const there = read(ownPlace(this.root, saved));
+        if (!same(there, was)) {
+          if (there) continue;
+          this.save(saved, was);
+        }
+        return `.studio-os/${saved}`;
       }
     } catch {
       // The disk is full. One rename needs no room, and takes all of them out of the folder that gets cleared.
       this.rescued ??= `${BEFORE}-${Date.now().toString(36)}`;
-      if (existsSync(originals)) renameSync(originals, path.join(this.root, this.rescued));
-      return `${this.rescued}/${file}`;
+      if (existsSync(originals)) renameSync(originals, path.join(this.root, ".studio-os", this.rescued));
+      return `.studio-os/${this.rescued}/${file}`;
     }
   }
 
-  private get journal() { return path.join(this.folder, "open.json"); }
+  private get journal() { return path.join(this.root, ".studio-os", JOURNAL); }
 
   private note() {
     hide(this.root);
     const files = [...this.before].map(([file, was]) => {
-      const saved = path.join(this.folder, "original", file);
-      if (was && !same(read(saved), was)) this.save(saved, was);
+      const saved = `${ORIGINAL}/${file}`;
+      if (was && !same(read(ownPlace(this.root, saved)), was)) this.save(saved, was);
       return { file, existed: Boolean(was), held: this.held.has(file) };
     });
-    this.save(this.journal, Buffer.from(JSON.stringify({ files, written: [...this.written] })));
+    this.save(JOURNAL, Buffer.from(JSON.stringify({ files, written: [...this.written] })));
   }
 
   /** An earlier run may have been killed while an idea was in the repo. Returns nothing if there is nothing to put back. */
   recover(): { back: string[]; left: Left[] } | null {
-    if (!existsSync(this.journal)) return null;
+    if (!existsSync(ownPlace(this.root, JOURNAL))) return null;
     try {
       const { files, written } = JSON.parse(readFileSync(this.journal, "utf8")) as { files: Array<{ file: string; existed: boolean; held: boolean }>; written: string[] };
-      this.before = new Map(files.map(({ file, existed }) => [file, existed ? readFileSync(path.join(this.folder, "original", file)) : null]));
+      this.before = new Map(files.map(({ file, existed }) => [file, existed ? readFileSync(ownPlace(this.root, `${ORIGINAL}/${file}`)) : null]));
       this.held = new Set(files.filter(({ held }) => held).map(({ file }) => file));
       // Killed between emptying a file and filling it.
       this.written = new Set([...written, hash(Buffer.alloc(0))]);
@@ -340,25 +356,24 @@ export function settle({ files, controls }: Idea, values: Values): Files {
 }
 
 /** Studio's own folder in the repo ignores itself, so Git never lists it. */
-function hide(root: string): string {
-  const own = path.join(root, ".studio-os");
-  mkdirSync(path.join(own, "ideas"), { recursive: true });
-  if (!existsSync(path.join(own, ".gitignore"))) writeFileSync(path.join(own, ".gitignore"), "*\n");
-  return own;
+function hide(root: string) {
+  mkdirSync(ownPlace(root, "ideas"), { recursive: true });
+  const ignore = ownPlace(root, ".gitignore");
+  if (!existsSync(ignore)) writeFileSync(ignore, "*\n");
 }
 
 export function openFolder(root: string, project: string): string {
-  const own = hide(root);
-  writeFileSync(path.join(own, "ideas", "project"), project);
-  return path.join(own, "ideas");
+  hide(root);
+  writeFileSync(ownPlace(root, "ideas/project"), project);
+  return path.join(root, ".studio-os", "ideas");
 }
 
 /** The project whose window tries ideas in this repo, or did when it was killed. */
-export const projectIn = (root: string) => read(path.join(root, ".studio-os", "ideas", "project"))?.toString();
+export const projectIn = (root: string) => read(ownPlace(root, "ideas/project"))?.toString();
 
 /** The folder itself stays, with the file that hides it from Git, because an agent may still be writing in it. */
 export function clearFolder(root: string, all = false) {
-  const ideas = path.join(root, ".studio-os", "ideas");
+  const ideas = ownPlace(root, "ideas");
   for (const entry of existsSync(ideas) ? readdirSync(ideas) : []) if (all || entry !== "project") rmSync(path.join(ideas, entry), { recursive: true, force: true });
   if (all) rmSync(ideas, { recursive: true, force: true });
 }

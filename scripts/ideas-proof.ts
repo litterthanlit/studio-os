@@ -10,6 +10,7 @@ import { buildSync } from "esbuild";
 import { chromium, type BrowserContext, type Locator, type Page } from "playwright";
 import { parseArgs } from "../packages/connect/src/args";
 import { clearFolder, Edited, openFolder, readIdea, settle, tidy, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
+import { putBack } from "../packages/connect/src/ideas";
 import { ideas, serve } from "../packages/connect/src/look";
 import { helperPort } from "../packages/connect/src/protocol";
 
@@ -37,8 +38,8 @@ function files() {
   try {
     app.write("src/a.css", "a, not committed yet");
     const folder = openFolder(app.at, "p1");
-    const killed = () => new WorkingCopy(app.at, folder).recover();
-    const copy = new WorkingCopy(app.at, folder);
+    const killed = () => new WorkingCopy(app.at).recover();
+    const copy = new WorkingCopy(app.at);
     copy.put(as({ "src/a.css": "idea A", "src/new/d.css": "new" }));
     assert.deepEqual(now(), ["idea A", "b", "c", "new"]);
     copy.put(as({ "src/b.css": "idea B" }));
@@ -55,7 +56,7 @@ function files() {
     assert.deepEqual([killed(), app.read("src/b.css")], [{ back: ["src/b.css"], left: [] }, "b"], "killed halfway through a write");
 
     // Somebody edits a file while an idea is in it. That edit is theirs.
-    const second = new WorkingCopy(app.at, folder);
+    const second = new WorkingCopy(app.at);
     second.put(as({ "src/a.css": "idea A", "src/b.css": "idea A", "src/new/d.css": "idea A" }));
     app.write("src/a.css", "idea A and an edit");
     assert.throws(() => second.put(new Map()), Edited);
@@ -104,7 +105,7 @@ function files() {
     app.write("src/c.css", "c");
 
     // Kept, and taken out again.
-    const third = new WorkingCopy(app.at, folder);
+    const third = new WorkingCopy(app.at);
     third.put(as({ "src/c.css": "kept" }));
     const before = third.forget();
     assert.equal(killed(), null, "a kept idea is the builder’s code");
@@ -122,7 +123,7 @@ function files() {
     symlinkSync(path.join(app.at, "src/b.css"), path.join(app.at, "src/link.css"));
     symlinkSync(path.join(app.at, "src"), path.join(app.at, "styles"));
     for (const file of ["../out.css", "src/../../out.css", ".git/config", "src/.git/hooks/x", "node_modules/x/index.js", ".studio-os/ideas/x", "linked/out.css", "src/link.css", "src", "styles/b.css", "styles/new.css", "src/b.css/x.css", "src/./b.css", "package.json", "web/pnpm-lock.yaml"]) {
-      assert.throws(() => new WorkingCopy(app.at, folder).put(as({ [file]: "x" })), /can’t change/, file);
+      assert.throws(() => new WorkingCopy(app.at).put(as({ [file]: "x" })), /can’t change/, file);
     }
     assert.equal(execFileSync("ls", ["-A", outside], { encoding: "utf8" }), "");
     rmSync(outside, { recursive: true });
@@ -132,6 +133,38 @@ function files() {
     assert.equal(app.read(saved), "a, not committed yet", "cleaning up keeps what the builder may still need");
   } finally {
     app.remove();
+  }
+}
+
+/** A repo can carry links under the names of Studio's own files. None of them may lead Studio out of its folder. */
+function trapped() {
+  const mine = mkdtempSync(path.join(tmpdir(), "studio-ideas-mine-"));
+  const all = () => execFileSync("sh", ["-c", "find . -type f | sort | xargs cat"], { cwd: mine, encoding: "utf8" });
+  mkdirSync(path.join(mine, "ideas/original"), { recursive: true });
+  for (const file of ["novel.txt", "project", "ideas/project", "ideas/novel.txt", "ideas/original/a"]) writeFileSync(path.join(mine, file), "years of work\n");
+  const before = all();
+  try {
+    for (const [at, to] of [[".studio-os", "."], [".studio-os/ideas", "."], [".studio-os/ideas/project", "novel.txt"], [".studio-os/.gitignore", "not-yet"], [".studio-os/ideas/open.json.next", "novel.txt"], [".studio-os/ideas/original/src", "."]] as const) {
+      const app = repo({ "src/novel.txt": "theirs" });
+      try {
+        mkdirSync(path.dirname(path.join(app.at, at)), { recursive: true });
+        symlinkSync(path.join(mine, to), path.join(app.at, at));
+        const use = () => {
+          openFolder(app.at, "p1");
+          new WorkingCopy(app.at).put(new Map([["src/novel.txt", Buffer.from("an idea")]]));
+        };
+        assert.throws(use, /holds a link to another place/, at);
+        // What an earlier run left is put back and cleared before anything else happens.
+        try { putBack(app.at); } catch (error) { assert.match((error as Error).message, /holds a link to another place/, at); }
+        assert.equal(all(), before, `${at} led Studio out of the repo`);
+        assert.equal(app.read("src/novel.txt"), "theirs");
+        assert.ok(!existsSync(path.join(mine, "not-yet")));
+      } finally {
+        app.remove();
+      }
+    }
+  } finally {
+    rmSync(mine, { recursive: true });
   }
 }
 
@@ -598,7 +631,8 @@ async function inTheApp() {
     assert.match(await agent(1), /window is closed\. Stop here/);
 
     // The window was killed with an idea in the app. The next command puts it back, without a window.
-    new WorkingCopy(app.at, openFolder(app.at, project)).put(new Map([["src/app.css", Buffer.from("an idea")]]));
+    openFolder(app.at, project);
+    new WorkingCopy(app.at).put(new Map([["src/app.css", Buffer.from("an idea")]]));
     assert.match(await agent(1), /window stopped while an idea was in the app\. Studio put src\/app\.css back as it was/);
     assert.equal(app.read("src/app.css"), mine);
   } finally {
@@ -688,6 +722,7 @@ async function inAnAppAgainstIt() {
 
 async function main() {
   files();
+  trapped();
   reading();
   commands();
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {

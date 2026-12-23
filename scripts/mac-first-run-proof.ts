@@ -53,7 +53,8 @@ async function main() {
     assert.equal(await theirPages(), 0, "Their app waits until the setup is over.");
     assert.equal(kept().welcomed, undefined);
     await first.shot("one question");
-    await ui.locator("#view-agent .xterm-helper-textarea").focus();
+    // The keyboard is already where the answer goes.
+    await within(() => ui.evaluate(() => Boolean(document.activeElement?.closest("#view-agent"))), "The question has no keyboard.");
     await ui.keyboard.press("y");
     await within(async () => (await theirPages()) === 1, "They never got to their app.");
     const page = await first.theirs();

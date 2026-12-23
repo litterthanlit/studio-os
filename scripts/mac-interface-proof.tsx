@@ -93,6 +93,9 @@ async function main() {
   const shown = (page: Page, text: string | RegExp) => page.getByText(text).first().waitFor({ state: "visible", timeout: 3000 });
 
   try {
+    // The first run and its light have pages of their own, so they needn't wait for the rest.
+    const apart = Promise.all([firstRun({ open, scene, asked, forget, does, button, colors }), firstLight({ open, scene, asked, forget, does, button, colors })]);
+    apart.catch(() => undefined);
     const page = await open();
 
     // Every state renders.
@@ -523,7 +526,7 @@ async function main() {
     assert.equal(said.url(), `${ORIGIN}index.html`);
     console.log("[proof] hostile names and output stay text");
 
-    await firstRun({ open, scene, asked, forget, does, button, colors });
+    await apart;
 
     assert.deepEqual(complaints, [], "no console errors or content security complaints");
 
@@ -571,7 +574,7 @@ const SHOP = "/Users/sam/Projects/shop";
 const DASHBOARD = "/Users/sam/Work/clients/acme/apps/dashboard";
 
 /** The first time: from the greeting to the person's own window. */
-async function firstRun({ open, scene, asked, forget, does, button, colors }: Tools) {
+async function firstRun({ open, scene, asked, forget, does, button }: Tools) {
   const page = await open();
   const live = (on: Page) => on.locator("[data-scene]:not([inert])");
   /** Until everything has arrived. The light and the dots never stop. */
@@ -769,6 +772,16 @@ async function firstRun({ open, scene, asked, forget, does, button, colors }: To
   await page.locator("#view-agent textarea").focus();
   await step(page, "setup-ready-needs-you");
   assert.match(await focused(page), /terminal/);
+  // And the one who is waiting gets it with the question, so Enter answers and doesn't pass it by.
+  await step(page, "setup-ready-waiting");
+  await button(page, "Open shop").focus();
+  await step(page, "setup-ready-needs-you");
+  assert.match(await focused(page), /terminal/);
+  await step(page, "setup-ready-address");
+  await live(page).getByLabel("Address in your browser").fill("localhost:51");
+  await step(page, "setup-ready-address", { agent: { step: "needs-you", agent: "claude" }, panel: { open: true, tab: "agent", height: 240 } });
+  assert.equal(await page.evaluate(() => document.activeElement?.tagName), "INPUT", "typing an address goes on");
+  await step(page, "setup-ready-needs-you");
   await does(page, () => button(page, "Close panel").click(), [["panel", { open: false }]]);
   assert.equal(await page.evaluate(() => document.activeElement?.closest("[data-scene]") !== null), true, "closing the drawer leaves the keyboard in the setup");
 
@@ -797,7 +810,7 @@ async function firstRun({ open, scene, asked, forget, does, button, colors }: To
   // Done: it all leaves, then the window is there.
   await step(page, "setup-ready-waiting");
   await scene(page, "setup-done");
-  assert.equal(await page.locator("main").evaluate((element) => [element.inert, getComputedStyle(element).animationName, getComputedStyle(element).animationDuration].join()), "true,fade-out,0.4s");
+  assert.equal(await page.locator("main").evaluate((element) => [(element as HTMLElement).inert, getComputedStyle(element).animationName, getComputedStyle(element).animationDuration].join()), "true,fade-out,0.4s");
   assert.equal(await page.locator(".glow").evaluate((element) => (element as HTMLElement).style.opacity), "0");
   assert.equal(await bars(page), 0);
   await scene(page, "open");
@@ -872,57 +885,6 @@ async function firstRun({ open, scene, asked, forget, does, button, colors }: To
   await small.context().close();
   console.log("[proof] first run: everything fits and can be reached at 800×520 and at 200%, and hostile names stay text");
 
-  // The light at its strongest, where its two centres meet, under the faintest text.
-  const luminance = (rgb: number[]) => {
-    const [r, g, b] = rgb.map((value) => value / 255).map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
-    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-  };
-  const ratio = (a: number[], b: number[]) => {
-    const [bright, dim] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-    return (bright! + 0.05) / (dim! + 0.05);
-  };
-  const rgba = (color: string) => (color.startsWith("#")
-    ? [...[1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)), 1]
-    : [...color.match(/[\d.]+/g)!.map(Number), 1].slice(0, 4));
-  for (const theme of ["light", "dark"] as const) {
-    const lit = await open(1200, 800, theme);
-    await step(lit, "setup-hello");
-    const { near, far, opacity } = await lit.locator(".glow").evaluate((element) => {
-      const style = getComputedStyle(element);
-      return { near: parseFloat(style.getPropertyValue("--near")) / 100, far: parseFloat(style.getPropertyValue("--far")) / 100, opacity: (element as HTMLElement).style.opacity };
-    });
-    assert.equal(opacity, "1", "it is strongest at hello");
-    const palette = colors(theme);
-    const [r, g, b, a] = rgba(palette.accent!);
-    let under = rgba(palette.page!).slice(0, 3);
-    for (const peak of [near, far]) under = under.map((value, index) => value * (1 - a! * peak) + [r!, g!, b!][index]! * a! * peak);
-    for (const name of ["second", "ink", "warning", "error"]) {
-      const value = ratio(rgba(palette[name]!).slice(0, 3), under);
-      assert.ok(value >= 4.5, `${theme}: ${name} on the light is ${value.toFixed(2)}:1`);
-    }
-    // It is drawn at all, and what is drawn is no stronger than that.
-    await lit.evaluate(() => { document.querySelector("main")!.style.visibility = "hidden"; });
-    const shot = (await lit.screenshot()).toString("base64");
-    const reader = await lit.context().newPage();
-    const drawn = await reader.evaluate(async (data) => {
-      const image = new Image();
-      image.src = `data:image/png;base64,${data}`;
-      await image.decode();
-      const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
-      const context = canvas.getContext("2d")!;
-      context.drawImage(image, 0, 0);
-      const pixels = context.getImageData(0, 0, image.width, image.height).data;
-      const seen = new Map<string, number[]>();
-      for (let at = 0; at < pixels.length; at += 4) seen.set(`${pixels[at]},${pixels[at + 1]},${pixels[at + 2]}`, [pixels[at]!, pixels[at + 1]!, pixels[at + 2]!]);
-      return [...seen.values()];
-    }, shot);
-    const lowest = Math.min(...drawn.map((pixel) => ratio(rgba(palette.second!).slice(0, 3), pixel)));
-    assert.ok(drawn.length > 3, `${theme}: there is a light`);
-    assert.ok(lowest >= 4.5, `${theme}: supporting text on the drawn light is ${lowest.toFixed(2)}:1`);
-    console.log(`[proof] first run, ${theme}: supporting text keeps ${lowest.toFixed(2)}:1 on the light as drawn, and ${ratio(rgba(palette.second!).slice(0, 3), under).toFixed(2)}:1 where its centres would meet`);
-    await lit.context().close();
-  }
-
   // Reduced motion: everything is simply there, and the old step simply gone.
   const still = await open();
   await still.emulateMedia({ reducedMotion: "reduce" });
@@ -945,6 +907,76 @@ async function firstRun({ open, scene, asked, forget, does, button, colors }: To
 
 async function shownIn(page: Page, text: string) {
   await page.getByText(text).first().waitFor({ state: "visible", timeout: 3000 });
+}
+
+/** The light behind the setup as it is drawn, under everything that is written over it. */
+async function firstLight({ open, scene, colors }: Tools) {
+  const luminance = (rgb: number[]) => {
+    const [r, g, b] = rgb.map((value) => value / 255).map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const ratio = (a: number[], b: number[]) => {
+    const [bright, dim] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (bright! + 0.05) / (dim! + 0.05);
+  };
+  const hex = (color: string) => [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+  for (const theme of ["light", "dark"] as const) {
+    let lowest = Infinity;
+    for (const [width, height] of [[1280, 820], [800, 520]] as const) {
+      const lit = await open(width, height, theme);
+      const reader = await lit.context().newPage();
+      for (const state of ["setup-hello", "setup-app-many", "setup-agent-none", "setup-ready-problem", "setup-ready-stopped"] as const) {
+        await scene(lit, state);
+        // It comes up at hello, and takes this long to change after that.
+        await lit.waitForTimeout(state === "setup-hello" ? 2300 : 950);
+        const places = await lit.evaluate(() => {
+          const live = document.querySelector("[data-scene]:not([inert])")!;
+          const found = Array.from(live.querySelectorAll("h1, h2, p, li, button, label")).flatMap((element) => {
+            let { left, top, right, bottom } = element.getBoundingClientRect();
+            // As much of it as the lists it is in let show.
+            for (let around = element.parentElement; around && around !== live.parentElement; around = around.parentElement) {
+              if (getComputedStyle(around).overflowY === "visible") continue;
+              const edge = around.getBoundingClientRect();
+              [left, top, right, bottom] = [Math.max(left, edge.left), Math.max(top, edge.top), Math.min(right, edge.right), Math.min(bottom, edge.bottom)];
+            }
+            return right > left && bottom > top ? [[left, top, right - left, bottom - top]] : [];
+          });
+          document.querySelector("main")!.style.visibility = "hidden";
+          return found;
+        });
+        const shot = (await lit.screenshot()).toString("base64");
+        await lit.evaluate(() => { document.querySelector("main")!.style.visibility = ""; });
+        const drawn = await reader.evaluate(async ({ shot, places }) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${shot}`;
+          await image.decode();
+          const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+          const context = canvas.getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          const scale = image.width / innerWidth;
+          const seen = new Map<string, number[]>();
+          let behind: number[][] = [];
+          for (const place of [...places, null]) {
+            if (!place) behind = [...seen.values()];
+            const [x, y, width, height] = place ?? [0, 0, innerWidth, innerHeight];
+            const pixels = context.getImageData(x! * scale, y! * scale, Math.max(1, width! * scale), Math.max(1, height! * scale)).data;
+            for (let at = 0; at < pixels.length; at += 4) if (pixels[at + 3]) seen.set(`${pixels[at]},${pixels[at + 1]},${pixels[at + 2]}`, [pixels[at]!, pixels[at + 1]!, pixels[at + 2]!]);
+          }
+          return { behind, everywhere: seen.size };
+        }, { shot, places });
+        const palette = colors(theme);
+        for (const name of ["second", "ink", "warning", "error"] as const) {
+          const least = Math.min(...drawn.behind.map((pixel) => ratio(hex(palette[name]!), pixel)));
+          assert.ok(least >= 4.5, `${theme}, ${width}×${height}, ${state}: ${name} on the light is ${least.toFixed(2)}:1`);
+          lowest = Math.min(lowest, least);
+        }
+        // With fewer shades each one shows as a ring.
+        if (state === "setup-hello") assert.ok(drawn.everywhere >= 24, `${theme}: the light has ${drawn.everywhere} shades`);
+      }
+      await lit.context().close();
+    }
+    console.log(`[proof] first run, ${theme}: nothing written over the light is under ${lowest.toFixed(2)}:1`);
+  }
 }
 
 main().catch((error) => { console.error(error); process.exit(1); });

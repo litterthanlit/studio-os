@@ -12,7 +12,7 @@ type Scene = { setup: Live; app: AppStep; agent: AgentStep };
 
 const ORDER: Record<Live["step"], number> = { hello: 0, app: 1, agent: 2, ready: 3 };
 /** How strong the light behind each step is. */
-const LIGHT: Record<Setup["step"], number> = { hello: 1, app: 0.7, agent: 0.55, ready: 0.4, done: 0 };
+const LIGHT: Record<Setup["step"], number> = { hello: 1, app: 0.5, agent: 0.5, ready: 0.4, done: 0 };
 const EVERY_AGENT = Object.keys(AGENT_NAMES) as AgentId[];
 
 const appName = (app: AppStep) => (app.step === "none" ? "your app" : app.name);
@@ -243,14 +243,15 @@ function Row({ name, doing, says, children }: { name: string; doing: Doing; says
   );
 }
 
+const hidden = (drawer: Shown["panel"]) => !drawer.open || drawer.tab !== "agent";
+
 function AgentRow({ agent, drawer, ask }: { agent: AgentStep; drawer: Shown["panel"]; ask: Asks }) {
   if (agent.step === "none" || agent.step === "choose") return null;
   const name = AGENT_NAMES[agent.agent];
-  const hidden = !drawer.open || drawer.tab !== "agent";
   if (agent.step === "needs-you") {
     return (
       <Row name={name} doing="asks" says="Needs your answer below">
-        {hidden && <Button look="quiet" className="!h-7 flex-none !rounded-small" onClick={() => ask.panel({ open: true, tab: "agent" })}>Show</Button>}
+        {hidden(drawer) && <Button look="quiet" className="!h-7 flex-none !rounded-small" onClick={() => ask.panel({ open: true, tab: "agent" })}>Show</Button>}
       </Row>
     );
   }
@@ -281,18 +282,20 @@ function Ready({ app, agent, drawer, ask }: { app: AppStep; agent: AgentStep; dr
   const name = appName(app);
   const open = app.step === "open";
   const enter = open && agent.step !== "ready";
+  // The question is what to do next, and the drawer has the keyboard for it.
+  const asked = agent.step === "needs-you" && !hidden(drawer);
   const installing = app.step === "starting" && app.installing;
   return (
     <>
       <Back ask={ask} />
-      <Title tabIndex={-1} data-first={enter ? undefined : true}>Getting {name} ready</Title>
+      <Title tabIndex={-1} data-first={enter || asked ? undefined : true}>Getting {name} ready</Title>
       <ul className={`mt-7 ${ROWS}`}>
         <Row name={name} doing={open ? "ready" : "busy"} says={open ? "Ready" : installing ? "Installing what it needs. This can take a few minutes." : "Starting…"} />
         <AgentRow agent={agent} drawer={drawer} ask={ask} />
       </ul>
       {/* Its room is kept, so nothing moves when the button comes. */}
       <div className="mt-7 flex h-10">
-        {enter && <Button look="primary" data-first className="fades-in max-w-full truncate" onClick={() => ask.enter()}>Open {name}</Button>}
+        {enter && <Button look={asked ? "quiet" : "primary"} data-first={asked ? undefined : true} className={`fades-in max-w-full truncate ${asked ? "-ml-2" : ""}`} onClick={() => ask.enter()}>Open {name}</Button>}
       </div>
     </>
   );

@@ -53,7 +53,8 @@
 @keyframes hello { from { opacity: 0; filter: blur(8px); transform: translateY(4px); } }
 @keyframes fade { from { opacity: 0; } }
 @keyframes fade-out { to { opacity: 0; } }
-@keyframes drift { to { transform: translate3d(9%, 6%, 0) scale(1.08); } }
+@keyframes dawn { from { opacity: 0; transform: translateY(16%); } }
+@keyframes drift { to { transform: translateX(46%); } }
 
 @layer components {
   .scene { container-type: size; --rise: 8px; }
@@ -79,21 +80,25 @@
   .leaves-for-good { animation: fade-out 400ms ease-in-out forwards; }
   .soft-edges { mask-image: linear-gradient(transparent, #000 var(--above), #000 calc(100% - var(--below)), transparent); }
 
-  /* One soft light behind the setup. Its two strongest points together stay faint enough for any text to lie over them. */
-  .glow { position: absolute; inset: 0; overflow: hidden; pointer-events: none; transition: opacity 900ms ease; --near: 2.8%; --far: 1.8%; }
-  .glow::before, .glow::after { content: ""; position: absolute; width: 96vmax; height: 96vmax; animation: drift 24s ease-in-out infinite alternate; will-change: transform; }
-  .glow::before { left: calc(50% - 64vmax); top: calc(34% - 48vmax); --peak: var(--near); }
-  .glow::after { left: calc(50% - 30vmax); top: calc(46% - 48vmax); --peak: var(--far); animation-duration: 31s; animation-direction: alternate-reverse; }
+  /* First light, low in the window and away from the words. It fades step by step as the person gets closer to their app. */
+  .glow { position: absolute; inset: 0; overflow: hidden; container-type: size; pointer-events: none; transition: opacity 900ms ease; --peak: 21%; }
+  .glow::before, .glow::after { content: ""; position: absolute; will-change: transform; }
+  .glow::before { inset: 63% -30% -57%; animation: dawn 2200ms cubic-bezier(.2, .7, .2, 1) backwards; --strong: var(--peak); }
+  .glow::after { inset: 72% 34% -46% -26%; animation: drift 26s ease-in-out infinite alternate; --strong: calc(var(--peak) * 0.6); }
   .glow::before, .glow::after {
     background: radial-gradient(closest-side,
-      color-mix(in srgb, var(--accent) var(--peak), transparent),
-      color-mix(in srgb, var(--accent) calc(var(--peak) * 0.72), transparent) 30%,
-      color-mix(in srgb, var(--accent) calc(var(--peak) * 0.3), transparent) 62%,
+      color-mix(in srgb, var(--accent) var(--strong), transparent),
+      color-mix(in srgb, var(--accent) calc(var(--strong) * 0.62), transparent) 28%,
+      color-mix(in srgb, var(--accent) calc(var(--strong) * 0.28), transparent) 55%,
+      color-mix(in srgb, var(--accent) calc(var(--strong) * 0.08), transparent) 77%,
+      color-mix(in srgb, var(--accent) calc(var(--strong) * 0.015), transparent) 91%,
       transparent);
   }
+  /* With less room, the words come down to where it is. */
+  @container (max-height: 640px) { .glow::before, .glow::after { opacity: 0.3; } }
 }
 @media (prefers-color-scheme: dark) {
-  .glow { --near: 17%; --far: 10%; }
+  .glow { --peak: 44%; }
 }
 
 .term-view .xterm { height: 100%; }

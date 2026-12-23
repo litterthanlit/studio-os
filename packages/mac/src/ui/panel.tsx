@@ -109,7 +109,7 @@ function Above({ agent, ask }: { agent: AgentStep; ask: Asks }) {
 
 export function Panel({ shown, studio, wanted, agentButton }: { shown: Shown; studio: Bridge; wanted: { focus: Focus } | null; agentButton: () => HTMLButtonElement | null }) {
   const { ask } = studio;
-  const { agent, panel, setup } = shown;
+  const { agent, app, panel, setup } = shown;
   const notice = setup ? null : shown.notice;
   const tabs = useRef<Partial<Record<PanelTab, HTMLButtonElement | null>>>({});
   const names: Record<PanelTab, string> = { agent: "agent" in agent ? AGENT_NAMES[agent.agent] : "Agent", app: "App" };
@@ -130,6 +130,14 @@ export function Panel({ shown, studio, wanted, agentButton }: { shown: Shown; st
     // Once for each time it is asked, whatever else has changed since.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted]);
+
+  // In the first run there is nothing else to do than answer, unless Studio asks for the address at the same time.
+  const answering = setup?.step === "ready" && app.step !== "address" && agent.step === "needs-you" && panel.open && panel.tab === "agent";
+  useEffect(() => {
+    if (answering) terminals.agent.focus();
+    // Once, when it starts to ask.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answering]);
 
   const arrows = (event: KeyboardEvent) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;

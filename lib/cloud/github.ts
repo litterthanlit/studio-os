@@ -7,7 +7,9 @@ import { CloudError } from "./edits";
 import type { CloudLink } from "./store";
 import type { CloudServices } from "./session";
 import type { RenderInput } from "./types";
-import { sharedStyles, validPath } from "./runner/plan";
+import { sharedModules, sharedStyles, validPath } from "./runner/plan";
+import { staticEntry, staticSource } from "./runner/static";
+import { sharedCandidate } from "./runner/shared";
 
 function limit(max: number) {
   let bytes = 0;
@@ -42,7 +44,7 @@ export async function unpack(body: Readable, root: string) {
     }
     const include =
       header.type === "file" &&
-      (!root || path.startsWith(root + "/") || /^[\w/-]+\.css$/.test(path)) &&
+      (!root || path.startsWith(root + "/") || /^[\w/-]+\.css$/.test(path) || sharedCandidate(path)) &&
       !/(^|\/)(?:\.env[^/]*|\.git(?:hub)?|\.npmrc|\.netrc|\.ssh|\.next|node_modules|\.vercel|[^/]*\.(?:pem|key|p12))(?:\/|$)/i.test(
         path,
       );
@@ -62,9 +64,9 @@ export async function unpack(body: Readable, root: string) {
   });
   await pipeline(body, limit(40_000_000), createGunzip(), limit(96_000_000), archive);
   if (root) {
-    // Config may occur later in the archive. Discard out-of-root CSS unless its
-    // directory was explicitly referenced by this app's build configuration.
-    const shared = new Set(sharedStyles(files, root));
+    // References can appear later in the archive. Keep only the selected app,
+    // configured styles and reachable shared modules from this same commit.
+    const shared = new Set([...sharedStyles(files, root), ...sharedModules(files, root)]);
     for (const path of Object.keys(files)) {
       if (!path.startsWith(root + "/") && !shared.has(path)) delete files[path];
     }
@@ -100,7 +102,7 @@ async function branch(link: CloudLink, token: string) {
 export async function head(link: CloudLink) {
   return branch(link, (await mintReadOnlyInstallationToken(link.installationId)).token);
 }
-export async function source(link: CloudLink) {
+export async function source(link: CloudLink, route = "/") {
   const { token } = await mintReadOnlyInstallationToken(link.installationId);
   const info = await request(link, "", token);
   if (!info.ok) throw new CloudError("Reconnect this repository.", 403);
@@ -113,6 +115,8 @@ export async function source(link: CloudLink) {
   )
     throw new CloudError("Sync this repository before previewing it.", 409);
   // Same API-only credential boundary as the component builder in PR 187.
+  const entry = staticEntry(link.rootPath, route);
+  if (entry) return staticSource(entry, link.baseSha, path => request(link, path, token));
   const response = await request(link, "/tarball/" + link.baseSha, token);
   const location = response.headers.get("location");
   if (response.status !== 302 || !location) throw new CloudError("Pinned source is unavailable.", 409);

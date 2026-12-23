@@ -2,8 +2,11 @@ import { posix } from "node:path";
 import { z } from "zod";
 import { CloudError, digest } from "../edits";
 import type { RenderInput } from "../types";
+import { prepareScene } from "./scene";
+import { staticEntry, staticPreview } from "./static";
+import { sharedImports } from "./shared";
 
-export type LaunchPlan = { command: string; install: string; digest: string };
+export type LaunchPlan = { command: string; install: string; digest: string; editablePaths?: string[] };
 export const port = 4137;
 export const installArgs = [
   "ci",
@@ -65,6 +68,13 @@ export function validPath(path: string) {
 }
 
 const configName = /^(?:next|vite)\.config\.[cm]?[jt]s$/;
+const viteDev = /^vite(?: --host (?:127\.0\.0\.1|localhost))?$/;
+
+export function sharedModules(files: RenderInput["files"], root: string) {
+  if (!root || !validPath(root)) return [];
+  const dev = readJson(files[root + "/package.json"])?.scripts?.dev;
+  return typeof dev === "string" && viteDev.test(dev.trim()) ? sharedImports(files, root) : [];
+}
 
 /** Some nested apps derive styles from a sibling token directory. Only take flat CSS
  * next to a literal relative style reference in the app config. Never import code,
@@ -126,7 +136,7 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   const next = /^next dev( --(turbo|turbopack|webpack))?$/.test(dev);
   const dependency = next ? "next" : "vite";
   if (
-    (!next && !/^vite(?: --host (?:127\.0\.0\.1|localhost))?$/.test(dev)) ||
+    (!next && !viteDev.test(dev)) ||
     !(pkg.data.dependencies?.[dependency] || pkg.data.devDependencies?.[dependency])
   ) {
     throw new CloudError("Choose a Vite or Next.js app with a standard dev script.");
@@ -182,10 +192,13 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   args.push("--port", String(port));
   const generators = preparation(pkg.data.scripts, files, prefix);
   const styles = sharedStyles(files, rootPath);
-  if (styles.length > 48 || styles.reduce((sum, p) => sum + p.length, 0) > 1600)
-    throw new CloudError("Too many shared styles for this preview.");
+  const modules = next ? [] : sharedImports(files, rootPath).filter((path) => !styles.includes(path));
+  const shared = [...styles, ...modules];
+  if (shared.length > 48 || shared.reduce((sum, p) => sum + p.length, 0) > 1600)
+    throw new CloudError("Too many shared files for this preview.");
   const command = [
     ...(styles.length ? ["Shared styles from repository: " + styles.join(", ")] : []),
+    ...(modules.length ? ["Shared imports from repository: " + modules.join(", ")] : []),
     ...generators.map((script) => "node " + script),
     "node " + args.join(" "),
   ].join("\n");
@@ -193,7 +206,7 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   const configs = Object.keys(files)
     .filter(
       (path) =>
-        styles.includes(path) ||
+        shared.includes(path) ||
         (path.startsWith(prefix) &&
           (configName.test(path.slice(prefix.length)) ||
             generators.includes(path.slice(prefix.length)) ||
@@ -220,6 +233,7 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
     plan,
     generators,
     styles,
+    modules,
     args,
     prefix,
     lock: lock.data,
@@ -227,6 +241,25 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   };
 }
 
-export function preparePlan(files: RenderInput["files"], rootPath: string): LaunchPlan {
-  return prepare(files, rootPath).plan;
+// Special entries are opt-in. A file named index.html or a repository with
+// a shader engine must never change how a normal route starts.
+export function previewRuntime(files: RenderInput["files"], rootPath: string, route: string) {
+  if (rootPath && !validPath(rootPath)) throw new CloudError("Choose a valid app root.");
+  const path = staticEntry(rootPath, route);
+  if (path) return { kind: "static" as const, path, ...staticPreview(files, path), route: "/" };
+  if (route.startsWith("/_studio/scene/")) {
+    const name = route.slice("/_studio/scene/".length);
+    const prepared = prepareScene(files, rootPath);
+    if (!prepared || (name && !prepared.presets.includes(name)))
+      throw new CloudError("Choose a supported gradient preset from this workspace.");
+    return { kind: "scene" as const, ...prepared, route: "/" + name };
+  }
+  return { kind: "app" as const, ...prepare(files, rootPath), route };
+}
+
+export function preparePlan(files: RenderInput["files"], rootPath: string, route = "/"): LaunchPlan {
+  const runtime = previewRuntime(files, rootPath, route);
+  if (runtime.kind === "scene") return { ...runtime.plan, editablePaths: runtime.scene.paths };
+  if (runtime.kind === "static") return { ...runtime.plan, editablePaths: [runtime.path] };
+  return runtime.plan;
 }

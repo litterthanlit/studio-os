@@ -66,6 +66,9 @@ export function CloudEditor(props: EditorProps) {
     },
   };
   const showFrame = frame && session.consented && session.status !== "cancelled";
+  const scene = session.route.startsWith("/_studio/scene/");
+  const standalone = session.route.startsWith("/_studio/static/");
+  const title = scene || standalone ? session.route.split("/").at(-1) || "Gradient" : session.route;
   const hasPanel = showFrame && !compare && (picked || session.selection);
   const failure = error || session.error;
 
@@ -116,8 +119,8 @@ export function CloudEditor(props: EditorProps) {
     <div className="ce-body">
       {showFrame ? <section className="ce-workspace" aria-label="Working preview">
         <div className="ce-caption ce-row">
-          {route === undefined ? <button title="Go to a route" aria-label="Go to a route" disabled={blocked || hasOptions}
-            onClick={() => setRoute(session.route)}><Frame size={14} /><span className="ce-cut">{session.route}</span></button> :
+          {route === undefined ? <button title="Go to a route" aria-label="Go to a route" disabled={blocked || hasOptions || scene || standalone}
+            onClick={() => setRoute(session.route)}><Frame size={14} /><span className="ce-cut">{title}</span></button> :
             <form className="ce-row" onSubmit={async (e) => {
               e.preventDefault();
               if (await send({ action: "view", route })) setRoute(undefined);
@@ -154,9 +157,9 @@ export function CloudEditor(props: EditorProps) {
                 onClick={() => {
                   setZoom(false);
                   setPicked({ screen: true, revision: session.revision,
-                    target: { selector: ":screen", label: "Whole screen", x: 0, y: 0, width: frame.width, height: frame.height } });
+                    target: { selector: ":screen", label: "Whole screen", path: scene ? frame.targets.find(t => t.selector === "#studio-shader")?.path : undefined, x: 0, y: 0, width: frame.width, height: frame.height } });
                 }}>
-                <PanelsTopLeft size={15} />{screen ? "Edit brief" : "Redesign screen"}
+                <PanelsTopLeft size={15} />{screen ? "Edit brief" : scene ? "Tune scene" : standalone ? "Redesign poster" : "Redesign screen"}
               </button>
               <span className="ce-row"><MousePointer2 size={14} />Or point at a detail</span>
             </div> :

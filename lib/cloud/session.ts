@@ -19,8 +19,8 @@ export type CloudServices = {
   role: "owner" | "agent";
   origin: string;
   store: CloudStore;
-  source: (link: CloudLink) => Promise<Files>;
-  plan: (files: Files, rootPath: string) => NonNullable<CloudSession["plan"]>;
+  source: (link: CloudLink, route: string) => Promise<Files>;
+  plan: (files: Files, rootPath: string, route: string) => NonNullable<CloudSession["plan"]> & { editablePaths?: string[] };
   runner: CloudRunner;
   head: (link: CloudLink) => Promise<string>;
   publish?: (link: CloudLink, draft: NonNullable<CloudSession["draft"]>, files: Files) => Promise<string>;
@@ -261,7 +261,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     }
     if (!s.paths.includes(req.path) || !editable(req.path, s.rootPath))
       throw new CloudError("Only confirmed files are available.", 403);
-    const files = await services.source(link);
+    const files = await services.source(link, s.route);
     const latest = await store.read(s.sessionId);
     if (!sameLink(link, latest.link) || latest.record?.session.revision !== s.revision) stale();
     if (!Object.hasOwn(files, req.path)) stale("Missing confirmed file.");
@@ -310,12 +310,12 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     return save();
   }
   if (req.action === "plan") {
-    const files = await services.source(link);
-    const plan = services.plan(files, s.rootPath);
+    const files = await services.source(link, s.route);
+    const { editablePaths, ...plan } = services.plan(files, s.rootPath, s.route);
     if (s.plan?.digest !== plan.digest) s.consented = false;
     s.plan = plan;
-    s.availablePaths = Object.keys(files)
-      .filter((p) => editable(p, s.rootPath))
+    s.availablePaths = (editablePaths ?? Object.keys(files))
+      .filter((p) => Object.hasOwn(files, p) && editable(p, s.rootPath))
       .sort()
       .slice(0, 2000);
     if (!s.consented) s.status = "consent";
@@ -373,7 +373,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     if (s.draft) stale("The owner kept this direction.");
     if (!s.selection || !s.paths.length || s.status === "cancelled")
       stale("Wait for the owner to confirm the selection.");
-    const files = await services.source(link);
+    const files = await services.source(link, s.route);
     validateOptions(s, req.options, files);
     delete record.worker;
     s.options.push(...req.options);
@@ -435,7 +435,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       const donor = s.options.find((o) => o.id === req.optionId);
       if (s.scope !== "screen" || !base || !donor) stale("Choose two screen ideas to combine.");
       const mixed = combineSections(base, donor, req.section);
-      validateOptions(s, [mixed], await services.source(link));
+      validateOptions(s, [mixed], await services.source(link, s.route));
       candidate.options.push(mixed);
       candidate.activeId = mixed.id;
     } else if (req.action === "switch") {
@@ -459,7 +459,8 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   } else if (req.action === "view") {
     if (s.draft) stale("Undo Keep before changing the view.");
     if (req.route !== undefined && req.route !== candidate.route) {
-      if (candidate.options.length) stale("Start a new direction to switch routes.");
+      if (candidate.options.length || [req.route, candidate.route].some(r => r.startsWith("/_studio/")))
+        stale("Start a new direction to switch routes.");
       candidate.route = req.route;
       delete candidate.scrollY;
       delete candidate.selection;
@@ -508,11 +509,11 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     services.signal?.throwIfAborted();
   }
   try {
-    const original = await services.source(link);
-    const fresh = services.plan(original, s.rootPath);
+    const original = await services.source(link, s.route);
+    const fresh = services.plan(original, s.rootPath, s.route);
     if (fresh.digest !== s.plan.digest) stale("Startup plan changed. Review it again.");
     const files = applyEdits(original, candidate, edits);
-    if (services.plan(files, s.rootPath).digest !== s.plan.digest)
+    if (services.plan(files, s.rootPath, s.route).digest !== s.plan.digest)
       stale("The edit changes the startup plan. Choose another change.");
     if (
       isApproval &&

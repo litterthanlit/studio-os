@@ -4,7 +4,7 @@ import type { Sandbox, Session } from "@vercel/sandbox";
 import { z } from "zod";
 import { CloudError, editable } from "../edits";
 import type { CloudFrame, RenderInput } from "../types";
-import { installArgs, port, prepare, validPath } from "./plan";
+import { installArgs, port, previewRuntime, validPath } from "./plan";
 
 const home = "/vercel/sandbox";
 const project = home + "/project";
@@ -74,7 +74,8 @@ export function sanitizeFrame(data: unknown, input: RenderInput): CloudFrame {
   const prefix = input.rootPath ? input.rootPath + "/" : "";
   for (const target of frame.targets) {
     const path = prefix + target.path;
-    if (target.path && editable(path, input.rootPath) && Object.hasOwn(input.files, path)) target.path = path;
+    if (input.route.startsWith("/_studio/static/")) delete target.path;
+    else if (target.path && editable(path, input.rootPath) && Object.hasOwn(input.files, path)) target.path = path;
     else delete target.path;
     if (target.x + target.width > frame.width || target.y + target.height > frame.height) {
       throw new Error("Invalid geometry");
@@ -138,8 +139,19 @@ function sourceFiles(input: RenderInput, prefix: string, styles: string[]) {
  * Only dependency metadata goes to npm. The app code runs as a separate user.
  */
 export async function runIsolated(input: RenderInput, create: Create): Promise<CloudFrame> {
-  const { args, prefix, pkg, lock, styles, generators } = prepare(input.files, input.rootPath);
-  const files = sourceFiles(input, prefix, styles);
+  const runtime = previewRuntime(input.files, input.rootPath, input.route);
+  const { route } = runtime;
+  const prefix = input.rootPath ? input.rootPath + "/" : "";
+  const upload = (path: string, content: Buffer) => ({ path: incoming + "/" + path, content, mode: 0o644 });
+  const files = runtime.kind === "static" ? [
+    upload(prefix + "index.html", runtime.content),
+    upload(prefix + "static.mjs", await readFile(join(process.cwd(), "lib/cloud/runner/tools/static.mjs"))),
+  ] : runtime.kind === "scene" ? [
+    ...sourceFiles({ ...input, files: Object.fromEntries(runtime.scene.paths.map(p => [p, input.files[p]])) }, prefix, []),
+    upload(runtime.scene.entry.path, runtime.scene.entry.content),
+  ] : sourceFiles(input, prefix, [...runtime.styles, ...runtime.modules]);
+  const args = runtime.kind === "static" ? ["static.mjs"] : runtime.args;
+  const generators = runtime.kind === "app" ? runtime.generators : [];
   const app = input.rootPath ? project + "/" + input.rootPath : project;
   if (!/^\/(?!\/)[\w/.-]{0,255}$/.test(input.route)) throw new CloudError("Choose a local app route.");
   const scrollY = input.scrollY ?? 0;
@@ -210,15 +222,19 @@ export async function runIsolated(input: RenderInput, create: Create): Promise<C
     await run("npm", installArgs, tools);
     await run("useradd", ["--create-home", "studioapp"], home, true);
     reason = "Install failed. Check the app’s npm lockfile and target platform.";
-    await session.writeFiles(
-      [
-        { path: app + "/package.json", content: Buffer.from(JSON.stringify(pkg)) },
-        { path: app + "/package-lock.json", content: Buffer.from(JSON.stringify(lock)) },
-      ],
-      { signal },
-    );
+    if (runtime.kind === "static") {
+      await run("mkdir", ["-p", app]);
+    } else {
+      await session.writeFiles(
+        [
+          { path: app + "/package.json", content: Buffer.from(JSON.stringify(runtime.pkg)) },
+          { path: app + "/package-lock.json", content: Buffer.from(JSON.stringify(runtime.lock)) },
+        ],
+        { signal },
+      );
+    }
     await run("chown", ["-R", "studioapp", project], home, true);
-    await asApp(["npm", ...installArgs]);
+    if (runtime.kind !== "static") await asApp(["npm", ...installArgs]);
     reason = "Could not confirm private sandbox isolation.";
     await session.update({ networkPolicy: "deny-all" }, { signal });
     if (session.networkPolicy !== "deny-all" || session.routes.length) throw new Error();
@@ -230,12 +246,12 @@ export async function runIsolated(input: RenderInput, create: Create): Promise<C
     await asApp(["cp", "-R", incoming + "/.", "."], false, project);
     reason = "The app's asset preparation failed. Check the reviewed Node scripts.";
     for (const script of generators) await asApp(["node", script]);
-    const { theme, route, reducedMotion, pressSelector } = input;
+    const { theme, reducedMotion, pressSelector } = input;
     await session.writeFiles(
       [
         {
           path: tools + "/request.json",
-          content: Buffer.from(JSON.stringify({ port, theme, route, reducedMotion, pressSelector, scrollY })),
+          content: Buffer.from(JSON.stringify({ port, theme, route, reducedMotion, pressSelector, scrollY, scene: runtime.kind === "scene" })),
         },
       ],
       { signal },

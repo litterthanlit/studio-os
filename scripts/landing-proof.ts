@@ -30,9 +30,10 @@ function words() {
   for (const said of ["Why this one? (optional)", "This is how it is today.", " · shaped", "It’s in "]) {
     assert.ok(demo.includes(said) && panel.includes(said), `The panel and the sample both say “${said}”`);
   }
-  for (const said of ["The builder pointed at ", "The builder kept ", "It is in the app now: ", "Not chosen: ", "Why: ", "Make three ideas that take different approaches."]) {
-    assert.ok(demo.includes(said.trim()) && helper.includes(said), `The agent and the sample both hear “${said}”`);
-  }
+  // Each row stands for something the helper really tells the agent.
+  const facts = { Part: "It is ${component.name}", File: ", in ${component.file}", Ideas: "Make three ideas that take different approaches.", Kept: "The builder kept ", "In the app": "It is in the app now: ", "Not chosen": "Not chosen: ", Why: "Why: " };
+  assert.deepEqual([...demo.matchAll(/<Fact icon=\{\w+\} name="([^"]+)"/g)].map(([, name]) => name), Object.keys(facts));
+  for (const [name, said] of Object.entries(facts)) assert.ok(helper.includes(said), `The agent hears “${name}”`);
 }
 
 const wide = { width: 1440, height: 900 };
@@ -53,6 +54,8 @@ async function walk(browser: Browser, url: string) {
   };
   const sample = (page: Page) => page.getByRole("group", { name: /three ideas in a running app/ });
   const agent = (page: Page) => page.getByRole("region", { name: "What your agent hears" });
+  /** What a row of the agent's list says, or "Not yet". */
+  const fact = (page: Page, name: string) => agent(page).locator("dl > div", { has: page.locator("dt", { hasText: name }) }).locator("dd").innerText();
   const look = (page: Page, name: string) => page.locator("label", { hasText: name }).first();
   const height = async (page: Page) => (await sample(page).boundingBox())!.height;
 
@@ -81,7 +84,8 @@ async function walk(browser: Browser, url: string) {
     await look(page, "A · Pads").click();
     await page.getByRole("button", { name: "Keep A" }).click();
     assert.match(await sample(page).innerText(), /Kept A · Pads\. Corners 18px\. It’s in app\.css and beat-card\.jsx\./);
-    assert.doesNotMatch(await agent(page).innerText(), /The builder kept/, "the agent hears nothing while it can still be undone");
+    for (const name of ["Kept", "In the app", "Not chosen", "Why"]) assert.equal(await fact(page, name), "Not yet", "the agent hears nothing while it can still be undone");
+    await page.getByRole("status").filter({ hasText: "You can still undo it." }).waitFor();
     assert.equal(await height(page), tall, `nothing moves once it is kept ${at}`);
     await page.getByRole("button", { name: "Undo" }).click();
     assert.ok(await page.getByRole("radio", { name: "A · Pads · shaped" }).evaluate((radio) => radio === document.activeElement), "focus follows the undo");
@@ -90,10 +94,11 @@ async function walk(browser: Browser, url: string) {
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Why this one? (optional)");
     await page.keyboard.type("I can play it without reading");
     await page.keyboard.press("Enter");
-    const heard = await agent(page).innerText();
-    assert.match(heard, /The builder kept A · Pads, with Corners 18px\. It is in the app now/);
-    assert.match(heard, /Not chosen: One wheel, A rack\./);
-    assert.match(heard, /Why: I can play it without reading/);
+    await page.getByRole("status").filter({ hasText: "Passed to your agent" }).waitFor();
+    assert.equal(await fact(page, "Kept"), "A · Pads, Corners 18px");
+    assert.equal(await fact(page, "In the app"), "app.css, beat-card.jsx");
+    assert.equal(await fact(page, "Not chosen"), "One wheel, A rack");
+    assert.equal(await fact(page, "Why"), "I can play it without reading");
     assert.equal(await height(page), tall, `nothing moves once the agent knows ${at}`);
     await page.getByRole("button", { name: "Try the sample again" }).click();
     assert.equal(await page.getByRole("slider", { name: "Corners" }).inputValue(), "9");

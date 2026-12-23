@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Check, CircleMinus, Component, FileCode2, FilePen, Layers2, MessageCircle, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SampleApp, type Look } from "./sample-app";
 import css from "./idea-demo.module.css";
@@ -36,11 +37,21 @@ function Slide({ slide, value, onChange }: { slide: (typeof SLIDES)[number]; val
   );
 }
 
-function Heard({ label, children }: { label: string; children: ReactNode }) {
+const STEPS = [
+  ["Point", "Click a part of your running app and say what you want, in your own words."],
+  ["Shape", "Switch between ideas in place. Drag a value until it looks right."],
+  ["Keep", "The one you keep is in your code, with your numbers written in."],
+] as const;
+
+/** One thing the agent has been told, or will be. */
+function Fact({ icon: Icon, name, children }: { icon: LucideIcon; name: string; children?: string | false }) {
   return (
-    <div className={css.heard}>
-      <p className={css.label}>{label}</p>
-      {children}
+    <div className={cn(css.fact, !children && css.later)}>
+      <dt>
+        <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+        {name}
+      </dt>
+      <dd>{children || <span className="sr-only">Not yet</span>}</dd>
     </div>
   );
 }
@@ -72,110 +83,129 @@ export function IdeaDemo() {
     go({ at: "trying" });
   };
 
+  const told = step.at === "told" && step;
+  const [status, detail] = told
+    ? ["Passed to your agent", told.why ? "What you kept, passed over, and why." : "What you kept and passed over."]
+    : step.at === "kept"
+      ? ["Waiting until you’re done", "You can still undo it."]
+      : ["Waiting for you to choose", "Try the ideas in the app, then keep one."];
+  const reached = step.at === "trying" ? 1 : 2;
+
   return (
-    <div role="group" aria-label="Try a sample: three ideas in a running app" className={css.stage}>
-      <div className={css.window}>
-        <div className={css.bar} aria-hidden="true">
-          <i />
-          <i />
-          <i />
-          <span>localhost:5173</span>
-        </div>
-        <SampleApp look={look} corners={shape.corners} gap={shape.gap} />
-
-        <div className={css.dock}>
-          {step.at === "trying" && (
-            <div className={cn(css.panel, css.strip)}>
-              <div role="radiogroup" aria-label="Ideas" className={css.cards}>
-                {IDS.map((id) => (
-                  <label key={id} className={css.card}>
-                    <input
-                      ref={id === look ? (node) => { next.current = node; } : undefined}
-                      type="radio"
-                      name="idea"
-                      checked={look === id}
-                      onChange={() => setLook(id)}
-                    />
-                    {/* eslint-disable-next-line @next/next/no-img-element -- already sized and compressed */}
-                    <img src={`/landing/card-${id}.webp`} alt="" width={640} height={330} />
-                    <span>
-                      {LOOKS[id].name}
-                      {id === "a" && changed.length > 0 && " · shaped"}
-                    </span>
-                  </label>
-                ))}
-              </div>
-              <div className={css.foot}>
-                {look === "a"
-                  ? SLIDES.map((slide) => <Slide key={slide.id} slide={slide} value={shape[slide.id]} onChange={(value) => setShape({ ...shape, [slide.id]: value })} />)
-                  : <p>{LOOKS[look].summary}</p>}
-                <button type="button" className={css.ink} disabled={look === "now"} onClick={() => look !== "now" && go({ at: "kept", idea: look })}>
-                  {look === "now" ? "Pick an idea" : `Keep ${look.toUpperCase()}`}
-                </button>
-              </div>
+    <>
+      <div role="group" aria-label="Try a sample: three ideas in a running app" className={css.stage}>
+        <div className={css.inset}>
+          <div className={css.window}>
+            <div className={css.bar} aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <span>localhost:5173</span>
             </div>
-          )}
+            <SampleApp look={look} corners={shape.corners} gap={shape.gap} />
 
-          {step.at === "kept" && (
-            <form
-              className={cn(css.panel, css.kept)}
-              onSubmit={(event) => {
-                event.preventDefault();
-                go({ at: "told", idea: step.idea, why: why.trim() });
-              }}
-            >
-              <p>
-                <strong>Kept {LOOKS[step.idea].name}.</strong> {choices.length > 0 && `${choices.join(", ")}. `}It’s in app.css and beat-card.jsx.
-              </p>
-              <input
-                ref={(node) => { next.current = node; }}
-                value={why}
-                maxLength={120}
-                onChange={(event) => setWhy(event.target.value)}
-                placeholder="Why this one? (optional)"
-                aria-label="Why this one? (optional)"
-              />
-              <button type="button" onClick={() => go({ at: "trying" })}>Undo</button>
-              <button type="submit" className={css.ink}>Done</button>
-            </form>
-          )}
+            <div className={css.dock}>
+              {step.at === "trying" && (
+                <div className={cn(css.panel, css.strip)}>
+                  <div role="radiogroup" aria-label="Ideas" className={css.cards}>
+                    {IDS.map((id) => (
+                      <label key={id} className={css.card}>
+                        <input
+                          ref={id === look ? (node) => { next.current = node; } : undefined}
+                          type="radio"
+                          name="idea"
+                          checked={look === id}
+                          onChange={() => setLook(id)}
+                        />
+                        {/* eslint-disable-next-line @next/next/no-img-element -- already sized and compressed */}
+                        <img src={`/landing/card-${id}.webp`} alt="" width={640} height={392} />
+                        <span>
+                          {LOOKS[id].name}
+                          {id === "a" && changed.length > 0 && " · shaped"}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className={css.foot}>
+                    {look === "a"
+                      ? SLIDES.map((slide) => <Slide key={slide.id} slide={slide} value={shape[slide.id]} onChange={(value) => setShape({ ...shape, [slide.id]: value })} />)
+                      : <p>{LOOKS[look].summary}</p>}
+                    <button type="button" className={css.ink} disabled={look === "now"} onClick={() => look !== "now" && go({ at: "kept", idea: look })}>
+                      {look === "now" ? "Pick an idea" : `Keep ${look.toUpperCase()}`}
+                    </button>
+                  </div>
+                </div>
+              )}
 
-          {step.at === "told" && (
-            <div className={cn(css.panel, css.kept)}>
-              <p>
-                <strong>{LOOKS[step.idea].title} is in your code.</strong> Your agent knows.
-              </p>
-              <button ref={(node) => { next.current = node; }} type="button" onClick={again}>Try the sample again</button>
+              {step.at === "kept" && (
+                <form
+                  className={cn(css.panel, css.kept)}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    go({ at: "told", idea: step.idea, why: why.trim() });
+                  }}
+                >
+                  <p>
+                    <strong>Kept {LOOKS[step.idea].name}.</strong> {choices.length > 0 && `${choices.join(", ")}. `}It’s in app.css and beat-card.jsx.
+                  </p>
+                  <input
+                    ref={(node) => { next.current = node; }}
+                    value={why}
+                    maxLength={120}
+                    onChange={(event) => setWhy(event.target.value)}
+                    placeholder="Why this one? (optional)"
+                    aria-label="Why this one? (optional)"
+                  />
+                  <button type="button" onClick={() => go({ at: "trying" })}>Undo</button>
+                  <button type="submit" className={css.ink}>Done</button>
+                </form>
+              )}
+
+              {step.at === "told" && (
+                <div className={cn(css.panel, css.kept)}>
+                  <p>
+                    <strong>{LOOKS[step.idea].title} is in your code.</strong> Your agent knows.
+                  </p>
+                  <button ref={(node) => { next.current = node; }} type="button" onClick={again}>Try the sample again</button>
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
+
+        <section aria-labelledby="agent-hears" className={css.agent}>
+          <h2 id="agent-hears">What your agent hears</h2>
+          <p className={css.sub}>It builds the ideas. You decide.</p>
+          <p className={css.label}>You asked</p>
+          <p className={css.field}>I want to play it, not fill in a form</p>
+          <dl>
+            <Fact icon={Component} name="Part">BeatCard</Fact>
+            <Fact icon={FileCode2} name="File">src/beat-card.jsx</Fact>
+            <Fact icon={Layers2} name="Ideas">Three, each different</Fact>
+            <Fact icon={Check} name="Kept">{told && [LOOKS[told.idea].name, ...choices].join(", ")}</Fact>
+            <Fact icon={FilePen} name="In the app">{told && "app.css, beat-card.jsx"}</Fact>
+            <Fact icon={CircleMinus} name="Not chosen">{told && IDEAS.filter((id) => id !== told.idea).map((id) => LOOKS[id].title).join(", ")}</Fact>
+            <Fact icon={MessageCircle} name="Why">{told && (told.why || "You didn’t say")}</Fact>
+          </dl>
+        </section>
       </div>
 
-      <section aria-labelledby="agent-hears" className={css.agent}>
-        <h2 id="agent-hears">What your agent hears</h2>
-        <Heard label="You asked">
-          <p>
-            The builder pointed at “Beat settings” and asked:
-            <q>I want to play it, not fill in a form</q>
-          </p>
-          <p>It is BeatCard, in src/beat-card.jsx.</p>
-          <p>Make three ideas that take different approaches.</p>
-        </Heard>
-        <div aria-live="polite">
-          {step.at === "told" ? (
-            <Heard label="You kept one">
-              <p>
-                The builder kept <mark>{LOOKS[step.idea].name}</mark>
-                {choices.length > 0 && <>, with <mark>{choices.join(" and ")}</mark></>}. It is in the app now: src/app.css, src/beat-card.jsx.
-              </p>
-              <p>Not chosen: {IDEAS.filter((id) => id !== step.idea).map((id) => LOOKS[id].title).join(", ")}.</p>
-              {step.why && <p className={css.why}>Why: {step.why}</p>}
-            </Heard>
-          ) : (
-            <p className={css.waiting}>{step.at === "kept" ? "Waiting until you’re done." : "Waiting for you to choose."}</p>
-          )}
-        </div>
-      </section>
-    </div>
+      <div role="status" className={css.toast}>
+        {told ? <Check size={16} strokeWidth={2} aria-hidden="true" /> : <i aria-hidden="true" />}
+        <p>
+          <strong>{status}</strong>
+          <span>{detail}</span>
+        </p>
+      </div>
+
+      <ol className={css.steps}>
+        {STEPS.map(([title, body], at) => (
+          <li key={title} aria-current={at === reached ? "step" : undefined} data-reached={at <= reached}>
+            <h2>{title}</h2>
+            <p>{body}</p>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }

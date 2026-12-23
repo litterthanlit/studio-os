@@ -1,14 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { SampleApp } from "./sample-app";
 
-const choice = "h-11 flex-1 px-5 text-[15px] sm:flex-none";
+const choice = "h-11 flex-1 px-5 text-[15px]";
 const quiet = "shell-focus rounded-panel bg-shell-input font-medium text-shell-text transition-opacity hover:opacity-80";
 
 /** The question Studio asks once the agent has built an approved design. */
-export function LookRightDemo() {
+export function LookRightDemo({ children }: { children: ReactNode }) {
   const [holding, setHolding] = useState(false);
   const [answer, setAnswer] = useState<"fix" | "right" | null>(null);
   const release = () => setHolding(false);
@@ -19,9 +19,10 @@ export function LookRightDemo() {
   };
 
   return (
-    <div role="group" aria-label="Try a sample: compare a result with what you approved" className="overflow-hidden rounded-sheet bg-shell-surface shadow-shell-panel">
-      <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 p-4 sm:px-6">
-        <p role="status" className="flex-[1_1_300px] text-[15px] leading-normal text-shell-text">
+    <div role="group" aria-label="Try a sample: compare a result with what you approved" className="grid overflow-hidden rounded-sheet bg-shell-surface shadow-shell-panel lg:grid-cols-[minmax(0,1fr)_340px] min-[1200px]:grid-cols-[minmax(0,1fr)_384px]">
+      <div className="flex flex-col p-5 pt-7 lg:order-1 lg:p-8 lg:pt-10 min-[1200px]:p-10 min-[1200px]:pt-12">
+        {children}
+        <p role="status" className="mb-6 mt-7 min-h-[66px] rounded-panel bg-shell-input px-3 py-2.5 text-[14px] leading-[1.6] text-shell-text">
           {holding
             ? "This is what you approved."
             : answer === "fix"
@@ -30,7 +31,7 @@ export function LookRightDemo() {
                 ? "Studio saves the picture with your answer."
                 : "Two areas look different. Hold the picture to see what you approved."}
         </p>
-        <div className="flex w-full gap-2 sm:w-auto">
+        <div className="mt-auto flex gap-2">
           {answer ? (
             <button type="button" onClick={() => say(null)} className={cn(quiet, choice)}>
               Ask me again
@@ -47,24 +48,26 @@ export function LookRightDemo() {
           )}
         </div>
       </div>
-      <div className="relative bg-[#f1f1f2] pb-5 sm:pb-7">
-        <div inert>
-          <SampleApp look="a" corners={14} mistakes={!holding} marked={!holding && answer !== "right"} />
+      <div className="bg-[color-mix(in_srgb,var(--shell-text)_6%,var(--shell-surface))] pr-3 pt-3 lg:pr-6 lg:pt-6">
+        <div className="relative h-full overflow-hidden rounded-tr-dialog bg-[#fbfbfa] pb-6 shadow-[0_0_0_1px_#0d10140d,0_8px_30px_#0d10140d] sm:pb-8">
+          <div inert>
+            <SampleApp look="a" corners={14} mistakes={!holding} marked={!holding && answer !== "right"} />
+          </div>
+          <button
+            type="button"
+            aria-label="Show what you approved instead of what was built"
+            aria-pressed={holding}
+            onPointerDown={() => setHolding(true)}
+            onPointerUp={release}
+            onPointerLeave={release}
+            onPointerCancel={release}
+            onContextMenu={(event) => event.preventDefault()}
+            onClick={(event) => {
+              if (event.detail === 0) setHolding((now) => !now);
+            }}
+            className="absolute inset-0 cursor-pointer touch-manipulation select-none -outline-offset-4 [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-accent"
+          />
         </div>
-        <button
-          type="button"
-          aria-label="Show what you approved instead of what was built"
-          aria-pressed={holding}
-          onPointerDown={() => setHolding(true)}
-          onPointerUp={release}
-          onPointerLeave={release}
-          onPointerCancel={release}
-          onContextMenu={(event) => event.preventDefault()}
-          onClick={(event) => {
-            if (event.detail === 0) setHolding((now) => !now);
-          }}
-          className="absolute inset-0 cursor-pointer touch-manipulation select-none -outline-offset-4 [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-accent"
-        />
       </div>
     </div>
   );

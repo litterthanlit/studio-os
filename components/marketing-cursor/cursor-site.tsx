@@ -10,12 +10,6 @@ const heading = "text-[28px] font-medium leading-[1.15] tracking-[-0.03em] text-
 const lead = "max-w-[34em] text-[16px] leading-[1.55] text-shell-secondary text-pretty";
 const textLink = "shell-focus inline-flex min-h-11 items-center rounded-md underline-offset-4 hover:underline";
 
-const STEPS = [
-  ["Point", "Click a part of your running app and say what you want, in your own words."],
-  ["Shape", "Switch between ideas in place. Drag a value until it looks right."],
-  ["Keep", "The one you keep is in your code, with your numbers written in."],
-] as const;
-
 const PICKED = [
   ["a", "Pads", "Approved"],
   ["b", "One wheel", "Passed over"],
@@ -58,7 +52,7 @@ export function CursorSite() {
         </header>
 
         <main>
-          <div className={`${wrap} grid gap-6 pb-10 pt-8 md:pt-12 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-end lg:gap-10`}>
+          <div className={`${wrap} grid gap-6 pb-10 pt-8 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-end lg:gap-10`}>
             <h1 className="text-[34px] font-medium leading-[1.12] tracking-[-0.04em] md:text-[44px]">
               Build software, visually.
               <span className="block text-shell-secondary text-balance">With the coding agent you already love.</span>
@@ -73,21 +67,13 @@ export function CursorSite() {
             <IdeaDemo />
           </div>
 
-          <ol className={`${wrap} grid gap-6 pt-10 md:grid-cols-3 md:gap-10`}>
-            {STEPS.map(([title, body]) => (
-              <li key={title}>
-                <h2 className="text-[15px] font-medium">{title}</h2>
-                <p className="mt-1 max-w-[30em] text-[15px] leading-[1.55] text-shell-secondary text-pretty">{body}</p>
-              </li>
-            ))}
-          </ol>
-
-          <section aria-labelledby="right-title" id="does-this-look-right" className={`${wrap} ${section}`}>
-            <h2 id="right-title" className={heading}>Does this look right?</h2>
-            <p className={`${lead} mb-10 mt-3`}>
-              Approve a design on Studio’s canvas and your agent builds it. Studio compares a picture of the result with the one you approved, marks the differences and asks you.
-            </p>
-            <LookRightDemo />
+          <section aria-labelledby="right-title" id="does-this-look-right" className="mx-auto w-full max-w-[1200px] px-3 pt-24 md:px-10 md:pt-36 xl:px-0">
+            <LookRightDemo>
+              <h2 id="right-title" className="text-[24px] font-medium leading-[1.2] tracking-[-0.03em]">Does this look right?</h2>
+              <p className="mt-3 text-[15px] leading-[1.6] text-shell-secondary text-pretty">
+                Approve a design on Studio’s canvas and your agent builds it. Studio compares a picture of the result with the one you approved, marks the differences and asks you.
+              </p>
+            </LookRightDemo>
           </section>
 
           <section aria-labelledby="why-title" id="choices" className={`${wrap} ${section} grid gap-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:gap-16`}>
@@ -106,7 +92,7 @@ export function CursorSite() {
                       src={`/landing/card-${id}.webp`}
                       alt=""
                       width={640}
-                      height={330}
+                      height={392}
                       loading="lazy"
                       className={id === "a" ? "h-auto w-full rounded-[6px] outline-2 outline-offset-3 outline-accent" : "h-auto w-full rounded-[6px]"}
                     />

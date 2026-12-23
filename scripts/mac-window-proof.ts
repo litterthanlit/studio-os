@@ -345,6 +345,20 @@ async function sessionChecks() {
   }
 
   {
+    const fake = fakes();
+    let arrive!: (address: string) => void;
+    fake.address = new Promise((resolve) => { arrive = resolve; });
+    await fake.session.openFolder("/code/shop");
+    fake.session.run();
+    fake.of("app")[0]!.end();
+    assert.equal(fake.app().step, "starting", "It may still say where the app already runs.");
+    arrive("http://localhost:3000/");
+    await until("the app that was running", () => fake.app().step === "open");
+    await fake.session.end();
+    passed("an app that was already running");
+  }
+
+  {
     const fake = await openOne();
     const app = fake.of("app")[0]!;
     app.say("\u001b[31mError: nothing to serve\u001b[0m\n\n");

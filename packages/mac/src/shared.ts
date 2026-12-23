@@ -10,11 +10,11 @@ export type AppStep =
   | { step: "none"; recent: Recent[] }
   /** Running a folder runs its code, so the first time the person says so. */
   | { step: "ask"; name: string; folder: string; command: string }
-  | { step: "starting"; name: string; folder: string; command: string }
-  /** The app runs, or there is nothing to run, and Studio can't tell at which address. */
-  | { step: "address"; name: string; folder: string; wrong?: string }
+  | { step: "starting"; name: string; folder: string; command: string; installing?: boolean }
+  /** The app runs, or there is nothing to run, and Studio can't tell at which address. `ran` is the command, if there was one. */
+  | { step: "address"; name: string; folder: string; ran: string | null; wrong?: string }
   | { step: "open"; name: string; folder: string; url: string }
-  | { step: "problem"; name: string; folder: string; title: string; detail: string };
+  | { step: "problem"; name: string; folder: string; ran: string | null; title: string; detail: string };
 
 export type AgentStep =
   | { step: "none" }
@@ -37,12 +37,16 @@ export type Shown = {
   notice: string | null;
   /** Room for the Mac's window buttons, in pixels. */
   inset: number;
+  /** How much the interface is magnified. Its own pixels are this many of the window's. */
+  zoom: number;
 };
 
 /** The interface can't lay out the person's app, which is another view. Both sides use these heights. */
 export const BAR = 40;
 export const NOTICE = 40;
-export const PANEL = { min: 160, start: 300, /** The app keeps at least this much. */ rest: 200 };
+export const PANEL = { min: 160, start: 240, /** The app keeps at least this much. */ rest: 320 };
+/** The sizes the interface can be shown at. */
+export const ZOOMS = [1, 1.25, 1.5, 1.75, 2];
 
 /** What the interface can ask for. Each one is checked again in the main process. */
 export type Asks = {
@@ -63,7 +67,15 @@ export type Asks = {
   closeNotice(): void;
   type(tab: PanelTab, text: string): void;
   size(tab: PanelTab, columns: number, rows: number): void;
+  /** Gives the keyboard to the app or the canvas, when what had it in the interface is gone. */
+  toPage(): void;
 };
+
+/**
+ * Where the main process wants the keyboard. `drawer` and `toggle` come from the terminal shortcut, the second when the
+ * interface already had the keyboard. `middle` follows a page that went away.
+ */
+export type Focus = "drawer" | "toggle" | "middle";
 
 export type Bridge = {
   ask: Asks;
@@ -71,4 +83,6 @@ export type Bridge = {
   shown(listener: (shown: Shown) => void): () => void;
   /** Starts with what the terminal already holds. `null` clears it. Returns how to stop. */
   output(tab: PanelTab, listener: (text: string | null) => void): () => void;
+  /** Returns how to stop. */
+  focus(listener: (focus: Focus) => void): () => void;
 };

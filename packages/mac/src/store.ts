@@ -1,9 +1,9 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { PANEL, type AgentId, type Recent } from "./shared";
+import { PANEL, ZOOMS, type AgentId, type Recent } from "./shared";
 
 export type Rectangle = { x: number; y: number; width: number; height: number };
-export type Kept = { recent: Recent[]; agent: AgentId | null; trusted: string[]; panel: number; bounds?: Rectangle; addresses: Record<string, string> };
+export type Kept = { recent: Recent[]; agent: AgentId | null; trusted: string[]; panel: number; zoom?: number; bounds?: Rectangle; addresses: Record<string, string> };
 
 const RECENT = 8;
 
@@ -26,13 +26,15 @@ function rectangle(value: unknown): Rectangle | undefined {
 }
 
 function checked(value: unknown): Kept {
-  const { recent, agent, trusted, panel, bounds, addresses } = object(value);
+  const { recent, agent, trusted, panel, zoom, bounds, addresses } = object(value);
   const window = rectangle(bounds);
   return {
     recent: recents(recent),
     agent: agent === "claude" || agent === "codex" || agent === "cursor" ? agent : null,
     trusted: [...new Set(list(trusted).filter((folder) => typeof folder === "string"))],
     panel: number(panel) && panel >= PANEL.min ? panel : PANEL.start,
+    // Left out at 100%.
+    ...(number(zoom) && zoom > 1 && ZOOMS.includes(zoom) && { zoom }),
     ...(window && { bounds: window }),
     addresses: Object.fromEntries(Object.entries(object(addresses)).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
   };

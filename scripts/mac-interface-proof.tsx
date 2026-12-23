@@ -78,6 +78,8 @@ async function main() {
   };
   const scene = async (page: Page, name: Name, more?: Partial<Shown>) => {
     await page.evaluate(([name, more]) => window.scene(name, more), [name, more] as const);
+    // Drawn, and whatever that set off has happened.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
     await page.evaluate(() => document.fonts.ready);
   };
   const asked = (page: Page) => page.evaluate(() => window.standIn.asked.filter(([name]) => name !== "size"));
@@ -96,10 +98,11 @@ async function main() {
     // Every state renders.
     const says: Record<Name, string | RegExp> = {
       "none": "Open your app", "none-first-time": "Open your app", "ask": "Run shop?", "starting": "Starting shop",
-      "address": "Where does shop run?", "address-wrong": /Nothing answers there/, "problem": "shop stopped before it was ready",
+      "address": "Where does shop run?", "address-wrong": /Nothing answers there/,
+      "address-nothing": /found nothing to start here/, "installing": "Installing what shop needs", "choose-one": "Who makes your ideas?", "problem": "shop stopped before it was ready",
       "open": "localhost:3000", "choose": "Who makes your ideas?", "choose-looking": "Looking for your agents…",
       "choose-none": /Install one, then look again/, "ready": "Claude Code", "working": "Working",
-      "needs-you": "Claude Code is waiting for you.", "stopped": "Claude Code stopped.", "stopped-done": "Codex stopped.",
+      "needs-you": "Answer below.", "stopped": "Claude Code stopped.", "stopped-done": "Codex stopped.",
       "app-output": "Starting shop", "notice": /needs to run from a folder with Git/, "canvas": "localhost:3000",
     };
     for (const [name, text] of Object.entries(says)) {
@@ -127,7 +130,7 @@ async function main() {
     await scene(page, "starting");
     await page.evaluate((text) => window.standIn.write("app", text), APP_OUTPUT);
     await shown(page, "✓ Compiling /");
-    await does(page, () => button(page, "Show output").click(), [["panel", { open: true, tab: "app" }]]);
+    await does(page, () => button(page, "See what it printed").click(), [["panel", { open: true, tab: "app" }]]);
     await page.locator("#view-app .xterm").waitFor();
 
     await scene(page, "address-wrong");
@@ -142,24 +145,47 @@ async function main() {
     await scene(page, "problem");
     await does(page, () => button(page, "Try again").click(), [["tryAgain"]]);
     await does(page, () => button(page, "Choose another folder").click(), [["chooseFolder"]]);
-    await does(page, () => button(page, "Show output").click(), [["panel", { open: true, tab: "app" }]]);
+    await does(page, () => button(page, "See what it printed").click(), [["panel", { open: true, tab: "app" }]]);
 
     await scene(page, "choose");
     for (const [name, agent] of [["Claude Code", "claude"], ["Codex", "codex"], ["Cursor", "cursor"]]) {
       await does(page, () => page.locator("#panel li").getByRole("button", { name }).click(), [["useAgent", agent]]);
     }
     const agentControl = page.locator("header [aria-controls=panel]");
-    assert.equal(await agentControl.innerText(), "Choose agent");
+    assert.equal(await agentControl.innerText(), "Agent");
     assert.equal(await agentControl.getAttribute("aria-expanded"), "true");
     await does(page, () => agentControl.click(), [["panel", { open: false }]]);
     assert.equal(await agentControl.getAttribute("aria-expanded"), "false");
+    assert.equal(await agentControl.innerText(), "Choose agent");
     await does(page, () => agentControl.click(), [["panel", { open: true, tab: "agent" }]]);
     await does(page, () => button(page, "Close panel").click(), [["panel", { open: false }]]);
     assert.ok(await agentControl.evaluate((element) => element === document.activeElement), "closing returns focus to the agent");
     await does(page, () => button(page, "Reload").click(), [["reload"]]);
-    await scene(page, "needs-you", { panel: { open: true, tab: "app", height: 300 } });
+    await scene(page, "needs-you", { panel: { open: true, tab: "app", height: 240 } });
     assert.equal(await agentControl.getAttribute("aria-expanded"), "false");
     await does(page, () => agentControl.click(), [["panel", { open: true, tab: "agent" }]]);
+
+    await scene(page, "choose-one");
+    assert.equal(await page.locator("#panel li").count(), 0);
+    await does(page, () => button(page, "Use Claude Code").click(), [["useAgent", "claude"]]);
+
+    // Nothing ran, so there is nothing printed to see.
+    await scene(page, "address-nothing");
+    await shown(page, "Start it yourself, then paste its address.");
+    assert.equal(await button(page, "See what it printed").count(), 0);
+    await scene(page, "address");
+    assert.equal(await button(page, "See what it printed").count(), 1);
+    assert.equal(await page.getByText("found nothing to start").count(), 0);
+
+    await scene(page, "installing");
+    await shown(page, "This can take a few minutes.");
+    assert.equal(await page.getByRole("heading", { name: "Starting shop" }).count(), 0);
+    await scene(page, "starting");
+    await page.getByRole("heading", { name: "Starting shop" }).waitFor();
+
+    // The error is at the end of what an app printed, so that is where its box starts.
+    await scene(page, "problem", { app: { step: "problem", name: "shop", folder: "/x", ran: "npm run dev", title: "Your app stopped", detail: `${"line\n".repeat(30)}Error: the last word` } });
+    assert.ok(await page.getByLabel("What happened").evaluate((box) => box.scrollTop > 0 && box.scrollTop + box.clientHeight >= box.scrollHeight - 1));
 
     await scene(page, "choose-none");
     for (const [name, agent] of [["Get Claude Code", "claude"], ["Get Codex", "codex"], ["Get Cursor", "cursor"]]) {
@@ -170,10 +196,27 @@ async function main() {
     await scene(page, "stopped");
     await does(page, () => button(page, "Start again").click(), [["startAgent"]]);
     await scene(page, "notice");
-    await does(page, () => button(page, "Close notice").click(), [["closeNotice"]]);
+    // The button goes with the notice, so the keyboard goes back to the app.
+    await does(page, () => button(page, "Close notice").click(), [["closeNotice"], ["toPage"]]);
     console.log("[proof] every control asks for the right thing");
 
     // Terminals: keys go to type, size is told once, output survives hiding, null clears.
+    // The keyboard is never left on something that has gone.
+    const focused = () => page.evaluate(() => (document.activeElement as HTMLElement).getAttribute("aria-label") || (document.activeElement as HTMLElement).innerText);
+    await scene(page, "none");
+    await button(page, "Remove shop from recent apps").focus();
+    await scene(page, "none", { app: { step: "none", recent: [] } });
+    assert.equal(await focused(), "Choose folder");
+    await scene(page, "ask");
+    await button(page, "Run it").focus();
+    await forget(page);
+    await scene(page, "starting");
+    assert.equal(await focused(), "See what it printed");
+    assert.deepEqual(await asked(page), [], "there is no page to go to yet");
+    await scene(page, "open");
+    assert.deepEqual(await asked(page), [["toPage"]]);
+    console.log("[proof] focus moves on when what had it goes away");
+
     await scene(page, "ready");
     await page.evaluate((text) => window.standIn.write("agent", text), AGENT_OUTPUT);
     const agentView = page.locator("#view-agent");
@@ -205,25 +248,58 @@ async function main() {
     await page.waitForFunction(() => !document.querySelector("#view-agent")!.textContent!.includes("tell Claude"));
     console.log("[proof] terminals type, size, keep and clear");
 
+    // The terminal shortcut, as the main process passes it on.
+    const shortcut = (where: "drawer" | "toggle") => page.evaluate((where) => window.standIn.focus(where), where);
+    const typing = () => page.evaluate(() => document.activeElement?.closest("#view-agent") !== null && document.activeElement?.tagName === "TEXTAREA");
+    await button(page, "Canvas").focus();
+    await does(page, () => shortcut("toggle"), []);
+    assert.ok(await typing(), "from elsewhere in the interface it goes into the terminal");
+    await does(page, () => shortcut("toggle"), [["panel", { open: false }], ["toPage"]]);
+    await scene(page, "choose-one");
+    await does(page, () => shortcut("drawer"), []);
+    assert.equal(await focused(), "Use Claude Code");
+    // A terminal nothing has shown yet gets the keyboard once it is there.
+    const unseen = await open();
+    await scene(unseen, "app-output");
+    await unseen.evaluate(() => window.standIn.focus("drawer"));
+    await unseen.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA" && document.activeElement.closest("#view-app") !== null);
+    await unseen.context().close();
+    console.log("[proof] the terminal shortcut moves into the drawer and out again");
+
     // The handle, by keys and by pointer.
+    await scene(page, "ready");
     const handle = page.getByRole("separator", { name: "Panel height" });
     const height = () => page.locator("#panel").evaluate((element) => element.getBoundingClientRect().height);
-    assert.equal(await height(), 300);
+    assert.equal(await height(), 240);
     await handle.focus();
-    for (const [key, expected] of [["ArrowUp", 316], ["ArrowDown", 300], ["Home", 160], ["End", 800 - 40 - 200], ["ArrowUp", 560]] as const) {
+    for (const [key, expected] of [["ArrowUp", 256], ["ArrowDown", 240], ["Home", 160], ["End", 800 - 40 - 320], ["ArrowUp", 440]] as const) {
       await does(page, () => page.keyboard.press(key), [["panel", { height: expected }]]);
       assert.equal(await height(), expected);
       assert.equal(await handle.getAttribute("aria-valuenow"), String(expected));
     }
     assert.equal(await handle.getAttribute("aria-valuemin"), "160");
-    assert.equal(await handle.getAttribute("aria-valuemax"), "560");
+    assert.equal(await handle.getAttribute("aria-valuemax"), "440");
     const box = (await handle.boundingBox())!;
     await page.mouse.move(600, box.y + 4);
     await page.mouse.down();
-    await page.mouse.move(600, 500, { steps: 8 });
+    await page.mouse.move(600, box.y + 144, { steps: 8 });
     await page.waitForTimeout(80);
     await page.mouse.up();
     assert.equal(await height(), 300);
+    // Its lower half lies in the empty part of the row of tabs, and the buttons there still work.
+    const low = (await handle.boundingBox())!;
+    assert.ok(low.height >= 24, `the edge can be grabbed over ${low.height}px`);
+    await page.mouse.move(600, low.y + 21);
+    await page.mouse.down();
+    await page.mouse.move(600, low.y + 61, { steps: 4 });
+    await page.waitForTimeout(80);
+    await page.mouse.up();
+    assert.equal(await height(), 260);
+    await does(page, () => page.getByRole("tab", { name: "App" }).click(), [["panel", { tab: "app" }]]);
+    // At 200% the interface has half the pixels, and the app's share of the window does not double.
+    await scene(page, "ready", { zoom: 2 });
+    await handle.focus();
+    await does(page, () => page.keyboard.press("End"), [["panel", { height: 800 - 40 - 160 }]]);
     console.log("[proof] the handle resizes by keys and pointer");
 
     // Keyboard order, each stop with a visible ring.
@@ -237,7 +313,9 @@ async function main() {
           const element = document.activeElement as HTMLElement;
           const ringed = (each: Element) => getComputedStyle(each).outlineStyle !== "none" && parseFloat(getComputedStyle(each).outlineWidth) >= 1;
           const terminal = element.tagName === "TEXTAREA" ? element.closest(".term-view") : null;
-          return { name: element.getAttribute("aria-label") || element.innerText.trim().split("\n")[0] || element.tagName, ringed: ringed(terminal ?? element) };
+          // A terminal is marked with a line along its top, drawn as a shadow, so no box surrounds what it prints.
+          const marked = terminal ? getComputedStyle(terminal).boxShadow.includes("inset") : ringed(element);
+          return { name: element.getAttribute("aria-label") || element.innerText.trim().split("\n")[0] || element.tagName, ringed: marked };
         });
         assert.ok(stop.ringed, `${name}: ${stop.name} shows no focus ring`);
         stops.push(stop.name);
@@ -248,7 +326,7 @@ async function main() {
     assert.deepEqual(await walk("none", 7), [
       "App", "Canvas", "Choose folder", "shop", "Remove shop from recent apps", "dashboard", "Remove dashboard from recent apps",
     ]);
-    assert.deepEqual(await walk("problem", 6), ["App", "Canvas", "What happened", "Try again", "Choose another folder", "Show output"]);
+    assert.deepEqual(await walk("problem", 6), ["App", "Canvas", "What happened", "Try again", "Choose another folder", "See what it printed"]);
     assert.deepEqual(await walk("needs-you", 8), [
       "App", "Canvas", "Reload", "Claude Code:", "Panel height", "Claude Code", "Close panel",
       "Claude Code terminal. Press Control Shift Tab to leave it.",
@@ -309,6 +387,23 @@ async function main() {
         const ring = accent.startsWith("#") ? hex(accent) : accent.match(/[\d.]+/g)!.slice(0, 3).map(Number).map((value, index) => value * 0.65 + hex(under)[index] * 0.35);
         assert.ok(ratio(ring, hex(under)) >= 3, `${theme} focus ring is ${ratio(ring, hex(under)).toFixed(2)}:1`);
       }
+      const edge = async (name: Name, selector: string, property: "backgroundColor" | "borderTopColor", under: string) => {
+        await scene(themed, name);
+        await themed.waitForTimeout(220);
+        const [drawn, behind] = await themed.evaluate(([selector, property, under]) => [
+          getComputedStyle(document.querySelector(selector)!)[property as "backgroundColor"],
+          getComputedStyle(document.querySelector(under)!).backgroundColor,
+        ], [selector, property, under]);
+        const value = ratio(drawn!.match(/[\d.]+/g)!.slice(0, 3).map(Number), behind!.match(/[\d.]+/g)!.slice(0, 3).map(Number));
+        assert.ok(value >= 3, `${theme} ${selector} is ${value.toFixed(2)}:1`);
+      };
+      await edge("ready", "[role=separator] span", "backgroundColor", "#panel");
+      await edge("address", "#address", "borderTopColor", "body");
+      await edge("address", "#address", "borderTopColor", "#address");
+      await scene(themed, "address");
+      await themed.waitForTimeout(220);
+      assert.equal(await button(themed, "See what it printed").evaluate((element) => getComputedStyle(element).color),
+        await themed.locator("h1").evaluate((element) => getComputedStyle(element).color), "it reads like any other text");
       console.log(`[proof] ${theme}: lowest text contrast ${lowest.toFixed(2)}:1, terminal colors and focus ring pass`);
       await themed.context().close();
     }
@@ -323,13 +418,17 @@ async function main() {
       ["none", { app: { step: "none", recent: [{ folder: deep, name: long }] } }],
       ["ask", { app: { step: "ask", ...app, command } }],
       ["starting", { app: { step: "starting", ...app, command }, panel: { open: true, tab: "app", height: 160 } }],
-      ["address", { app: { step: "address", ...app, wrong: long.repeat(3) } }],
-      ["problem", { app: { step: "problem", ...app, title: `${long} stopped`, detail: long.repeat(20) } }],
+      ["address", { app: { step: "address", ...app, ran: command, wrong: long.repeat(3) } }],
+      ["problem", { app: { step: "problem", ...app, ran: command, title: `${long} stopped`, detail: long.repeat(20) } }],
       ["needs-you", { app: { step: "open", ...app, url: `http://localhost:3000/${long}` }, notice: long.repeat(3) }],
-      ["choose", undefined], ["choose-none", undefined],
+      ["choose", undefined], ["choose-one", undefined], ["choose-none", undefined], ["installing", undefined], ["address-nothing", undefined],
     ];
-    for (const [name, more] of longStates) {
+    // The smallest window, and the same one with the interface at 200%.
+    for (const [width, height] of [[720, 560], [400, 260]] as const) for (const [name, more] of longStates) {
+      await narrow.setViewportSize({ width, height });
       await scene(narrow, name, more);
+      // A terminal takes a moment to fit a new size.
+      await narrow.waitForTimeout(150);
       const wide = await narrow.evaluate(() => [
         ...(document.documentElement.scrollWidth > innerWidth ? ["document"] : []),
         ...Array.from(document.querySelectorAll<HTMLElement>("header, header button, main, main button, main input, #panel, #panel button, [role=status]"))
@@ -337,9 +436,37 @@ async function main() {
           .filter((element) => element.getBoundingClientRect().right > innerWidth + 0.5 || element.getBoundingClientRect().left < -0.5 || (element.tagName === "MAIN" && element.scrollWidth > element.clientWidth))
           .map((element) => `${element.tagName} ${element.innerText.slice(0, 40)}`),
       ]);
-      assert.deepEqual(wide, [], `${name} overflows at 720px`);
+      assert.deepEqual(wide, [], `${name} overflows at ${width}px`);
     }
-    console.log("[proof] nothing overflows at 720px with long names, paths and commands");
+    console.log("[proof] nothing overflows at 720px, or at 200%, with long names, paths and commands");
+
+    // Nothing in the bar lies over anything else, with the widest thing its right side can hold.
+    for (const [width, height] of [[800, 520], [400, 260]] as const) {
+      await narrow.setViewportSize({ width, height });
+      for (const agent of ["ready", "working", "needs-you"] as const) {
+        await scene(narrow, agent, { inset: width === 400 ? 39 : 78, panel: { open: false, tab: "agent", height: 160 } });
+        const gap = (await narrow.locator("header button[aria-label=Reload]").boundingBox())!.x - (await narrow.getByRole("group", { name: "View" }).boundingBox())!.width
+          - (await narrow.getByRole("group", { name: "View" }).boundingBox())!.x;
+        assert.ok(gap >= 0, `${agent} at ${width}px: the right of the bar covers the switch by ${-gap}px`);
+      }
+    }
+
+    // What tells things apart survives the cutting.
+    const whole = (locator: ReturnType<Page["getByText"]>) => locator.evaluate((element) => element.scrollWidth <= element.clientWidth && element.getBoundingClientRect().width > 0);
+    for (const [width, height] of [[720, 560], [400, 260]] as const) {
+      await narrow.setViewportSize({ width, height });
+      await scene(narrow, "open", { app: { step: "open", ...app, url: "http://localhost:38117/" } });
+      assert.ok(await whole(narrow.locator("header").getByText(":38117", { exact: true })), `the port is cut at ${width}px`);
+      assert.equal(await whole(narrow.locator("header").getByText(long, { exact: true })), false);
+      assert.equal(await narrow.locator("header").getByText(long, { exact: true }).getAttribute("title"), long);
+    }
+    await narrow.setViewportSize({ width: 720, height: 560 });
+    const far = `/Users/sam/${"a-very-long-folder-name/".repeat(8)}dashboard`;
+    await scene(narrow, "none", { app: { step: "none", recent: [{ folder: far, name: "dashboard" }] } });
+    assert.ok(await whole(narrow.getByText("/dashboard", { exact: false }).last()), "the folder's own name stays");
+    assert.equal(await narrow.locator(`[title="${far}"]`).count(), 1);
+    await scene(narrow, "notice");
+    assert.equal(await narrow.locator("[role=status] p").getAttribute("title"), "Studio can’t try ideas in this app. It needs to run from a folder with Git.");
 
     // Reduced motion.
     await narrow.emulateMedia({ reducedMotion: "reduce" });
@@ -359,8 +486,17 @@ async function main() {
     });
     await scene(said, "working");
     for (let index = 0; index < 3; index++) await scene(said, "needs-you", { notice: index ? `${index}` : null });
-    assert.deepEqual(await said.evaluate(() => (window as unknown as { heard: string[] }).heard), ["Claude Code needs you."]);
-    console.log("[proof] a live region says needs you once");
+    const heard = () => said.evaluate(() => (window as unknown as { heard: string[] }).heard.splice(0).filter(Boolean));
+    assert.deepEqual(await heard(), ["Claude Code needs you."]);
+    for (const name of ["starting", "starting", "installing", "address", "address-wrong", "problem", "choose", "choose", "stopped", "ready"] as const) await scene(said, name);
+    assert.deepEqual(await heard(), [
+      "Starting shop", "Installing what shop needs. This can take a few minutes.", "Where does shop run?", "shop stopped before it was ready",
+      "Who makes your ideas?", "Claude Code stopped.",
+    ]);
+    const fresh = await open();
+    assert.equal(await fresh.locator("[aria-live=polite]").first().textContent(), "", "nothing is said on the first render");
+    await fresh.context().close();
+    console.log("[proof] a live region says each step and agent state once");
 
     // Hostile names and output stay text.
     const hostile = `<img src=x onerror="window.broken=1">\x1b]0;title\x07\x1b[31m`;

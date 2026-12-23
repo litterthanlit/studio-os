@@ -11,10 +11,10 @@ import { layout, panelHeight } from "./layout";
 import { setMenu } from "./menu";
 import { appWindow } from "./page";
 import { Session, type Screen } from "./session";
-import type { Asks, PanelTab, Shown } from "./shared";
+import { ZOOMS, type Asks, type Focus, type PanelTab, type Shown } from "./shared";
 import { Store } from "./store";
 import { Terminal } from "./terminal";
-import { acceptOwnCertificates, appView, canvasView, createWindow, interfaceView, registerInterfaceScheme, type AppView } from "./window";
+import { acceptOwnCertificates, appView, buttonsAt, canvasView, createWindow, interfaceView, registerInterfaceScheme, type AppView } from "./window";
 
 /** Quitting waits for the files to go back, but never longer than this. */
 const QUIT_WITHIN = 6000;
@@ -47,12 +47,23 @@ function start() {
     if (!ui.webContents.isDestroyed()) ui.webContents.send(channel, ...args);
   };
 
-  const inset = () => (process.platform === "darwin" && !window.isFullScreen() ? 78 : 0);
+  const zoomed = () => store.kept.zoom ?? 1;
+  const inset = () => (process.platform === "darwin" && !window.isFullScreen() ? Math.round(78 / zoomed()) : 0);
+  const sizeInterface = () => {
+    ui.webContents.setZoomFactor(zoomed());
+    if (process.platform === "darwin") window.setWindowButtonPosition(buttonsAt(zoomed()));
+  };
+  ui.webContents.on("did-finish-load", sizeInterface);
+
+  const focus = (where: Focus) => {
+    ui.webContents.focus();
+    tell("studio:focus", where);
+  };
 
   function shown(): Shown {
     const now = session.shown();
-    const height = panelHeight(window.getContentBounds().height, now.notice, now.panel.height);
-    return { ...now, panel: { ...now.panel, height }, inset: inset() };
+    const height = panelHeight(window.getContentBounds().height, now.notice, now.panel.height, zoomed());
+    return { ...now, panel: { ...now.panel, height }, inset: inset(), zoom: zoomed() };
   }
 
   function arrange(now: Shown) {
@@ -70,8 +81,15 @@ function start() {
     queued = false;
     if (ended || window.isDestroyed()) return;
     const now = shown();
+    // Asked before the views move, because one that gets hidden may keep the keyboard.
+    const held = [person?.contents, canvas?.webContents].find((contents) => contents && !contents.isDestroyed() && contents.isFocused());
     arrange(now);
     tell("studio:shown", now);
+    if (held && held !== visible()) {
+      const page = visible();
+      if (page) page.focus();
+      else focus("middle");
+    }
     const menu = { recent: store.kept.recent, open: now.app.step !== "none" };
     const key = JSON.stringify(menu);
     if (key !== menuShows) {
@@ -146,6 +164,7 @@ function start() {
     closeNotice: () => session.closeNotice(),
     type: (tab, text) => session.type(tab, text),
     size: (tab, columns, rows) => session.size(tab, columns, rows),
+    toPage: () => { if (ui.webContents.isFocused()) visible()?.focus(); },
   };
 
   const visible = () => {
@@ -159,11 +178,23 @@ function start() {
     openRecent: asks.openRecent,
     closeApp: asks.closeApp,
     reload: asks.reload,
-    toggleTerminal: () => session.panel({ open: !session.shown().panel.open }),
+    toggleTerminal() {
+      if (!session.shown().panel.open) {
+        session.panel({ open: true });
+        // The interface has to show the drawer before it can put the keyboard there.
+        update();
+        focus("drawer");
+      } else focus(ui.webContents.isFocused() ? "toggle" : "drawer");
+    },
     goTo: asks.goTo,
     zoom(by: -1 | 0 | 1) {
-      const contents = visible();
-      contents?.setZoomLevel(by ? contents.getZoomLevel() + by * 0.5 : 0);
+      // It goes where the keyboard is, and to the interface when that is all there is.
+      const page = ui.webContents.isFocused() ? undefined : visible();
+      if (page) return page.setZoomLevel(by ? page.getZoomLevel() + by * 0.5 : 0);
+      const next = by ? ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoomed()) + by))]! : 1;
+      store.change({ zoom: next });
+      sizeInterface();
+      update();
     },
     inspect: () => person?.contents.openDevTools({ mode: "detach" }),
     guide: () => void shell.openExternal("https://studio-os.io"),

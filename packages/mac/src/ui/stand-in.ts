@@ -1,4 +1,4 @@
-import { PANEL, type AgentId, type Asks, type Bridge, type PanelTab, type Shown } from "../shared";
+import { PANEL, type AgentId, type Asks, type Bridge, type Focus, type PanelTab, type Shown } from "../shared";
 
 const folder = "/Users/sam/Projects/shop";
 const app = { name: "shop", folder };
@@ -10,6 +10,7 @@ export const START: Shown = {
   panel: { open: false, tab: "agent", height: PANEL.start },
   notice: null,
   inset: 80,
+  zoom: 1,
 };
 
 const open: Shown["app"] = { step: "open", ...app, url: "http://localhost:3000/" };
@@ -23,12 +24,15 @@ export const STATES = {
   "none-first-time": { app: { step: "none", recent: [] } },
   "ask": { app: { step: "ask", ...app, command: "npm run dev" } },
   "starting": { app: { step: "starting", ...app, command: "npm run dev" } },
-  "address": { app: { step: "address", ...app } },
-  "address-wrong": { app: { step: "address", ...app, wrong: "Nothing answers there. Check the address and try again." } },
-  "problem": { app: { step: "problem", ...app, title: "shop stopped before it was ready", detail: "> shop@0.1.0 dev\n> next dev\n\nError: Cannot find module 'next'\nRequire stack:\n- /Users/sam/Projects/shop/next.config.js" } },
+  "address": { app: { step: "address", ...app, ran: "npm run dev" } },
+  "address-nothing": { app: { step: "address", ...app, ran: null } },
+  "installing": { app: { step: "starting", ...app, command: "npm install, then npm run dev", installing: true } },
+  "address-wrong": { app: { step: "address", ...app, ran: "npm run dev", wrong: "Nothing answers there. Check the address and try again." } },
+  "problem": { app: { step: "problem", ...app, ran: "npm run dev", title: "shop stopped before it was ready", detail: "> shop@0.1.0 dev\n> next dev\n\nError: Cannot find module 'next'\nRequire stack:\n- /Users/sam/Projects/shop/next.config.js" } },
   "open": { app: open },
   "choose": choose(["claude", "codex", "cursor"]),
   "choose-looking": choose([], true),
+  "choose-one": choose(["claude"]),
   "choose-none": choose([]),
   "ready": { app: open, agent: { step: "ready", agent: "claude" }, panel: panel() },
   "working": { app: open, agent: { step: "working", agent: "claude" } },
@@ -56,11 +60,12 @@ export function standIn(start: Shown = START) {
     chooseFolder: note("chooseFolder"), openRecent: note("openRecent"), forgetRecent: note("forgetRecent"), run: note("run"),
     useAddress: note("useAddress"), tryAgain: note("tryAgain"), closeApp: note("closeApp"), reload: note("reload"),
     useAgent: note("useAgent"), lookForAgents: note("lookForAgents"), startAgent: note("startAgent"), getAgent: note("getAgent"),
-    type: note("type"), size: note("size"),
+    type: note("type"), size: note("size"), toPage: note("toPage"),
     goTo: (place) => { note("goTo")(place); show({ place }); },
     panel: (change) => { note("panel")(change); show({ panel: { ...now.panel, ...change } }); },
     closeNotice: () => { note("closeNotice")(); show({ notice: null }); },
   };
+  const focusing = new Set<(focus: Focus) => void>();
   const bridge: Bridge = {
     ask,
     shown(listener) {
@@ -73,10 +78,15 @@ export function standIn(start: Shown = START) {
       if (held[tab]) listener(held[tab]);
       return () => { reading[tab].delete(listener); };
     },
+    focus(listener) {
+      focusing.add(listener);
+      return () => { focusing.delete(listener); };
+    },
   };
   const write = (tab: PanelTab, text: string | null) => {
     held[tab] = text === null ? "" : held[tab] + text;
     reading[tab].forEach((listener) => listener(text));
   };
-  return { bridge, asked, show, write };
+  const focus = (where: Focus) => focusing.forEach((listener) => listener(where));
+  return { bridge, asked, show, write, focus };
 }

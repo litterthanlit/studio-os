@@ -182,10 +182,11 @@ jobs:
       - run: npm --prefix packages/mac ci
       - run: npm --prefix packages/mac run typecheck
       - run: npm --prefix packages/mac run build
-      - name: Get Electron and Chromium for the proofs
+      - name: Get Electron, Chromium and real key presses for the proofs
         run: |
           node packages/mac/node_modules/electron/install.js
           npx playwright install --with-deps chromium
+          sudo apt-get install -y libxtst6
           echo "PUPPETEER_EXECUTABLE_PATH=$(node -e 'console.log(require("playwright").chromium.executablePath())')" >> "$GITHUB_ENV"
       # Ubuntu's AppArmor stops programs from making the user namespaces Electron's sandbox is built on.
       # This lifts that on the throwaway runner, so the app keeps its sandbox as it does on a Mac.

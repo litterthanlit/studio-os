@@ -1,8 +1,8 @@
 import { X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { AppStep, Asks, Recent } from "../shared";
-import { Activity, Button, IconButton } from "./bits";
-import { lastLine, shortPath } from "./words";
+import { Activity, Button, IconButton, Path } from "./bits";
+import { lastLine } from "./words";
 
 type Of<S extends AppStep["step"]> = Extract<AppStep, { step: S }>;
 
@@ -12,7 +12,7 @@ function Title({ children }: { children: ReactNode }) {
 const Text = ({ children }: { children: ReactNode }) => <p className="mt-2 mb-0 text-pretty text-second">{children}</p>;
 const Actions = ({ children }: { children: ReactNode }) => <div className="mt-6 flex flex-wrap items-center gap-2">{children}</div>;
 
-const ShowOutput = ({ ask }: { ask: Asks }) => <Button look="quiet" onClick={() => ask.panel({ open: true, tab: "app" })}>Show output</Button>;
+const ShowOutput = ({ ask }: { ask: Asks }) => <Button look="plain" onClick={() => ask.panel({ open: true, tab: "app" })}>See what it printed</Button>;
 
 function RecentApps({ recent, ask }: { recent: Recent[]; ask: Asks }) {
   if (!recent.length) return null;
@@ -23,8 +23,8 @@ function RecentApps({ recent, ask }: { recent: Recent[]; ask: Asks }) {
         {recent.map(({ folder, name }) => (
           <li key={folder} className="flex items-center gap-1 border-b border-line py-1">
             <button type="button" onClick={() => ask.openRecent(folder)} className="flex h-9 min-w-0 flex-1 items-center justify-between gap-4 rounded-small px-2 text-left hover:bg-hover">
-              <span className="max-w-[60%] truncate font-medium">{name}</span>
-              <span className="min-w-0 truncate text-[13px] text-second">{shortPath(folder)}</span>
+              <span className="max-w-[60%] truncate font-medium" title={name}>{name}</span>
+              <Path path={folder} className="text-[13px] text-second" />
             </button>
             <IconButton label={`Remove ${name} from recent apps`} onClick={() => ask.forgetRecent(folder)}><X size={14} aria-hidden="true" /></IconButton>
           </li>
@@ -41,7 +41,7 @@ function Ask({ app, ask }: { app: Of<"ask">; ask: Asks }) {
       <Text>Studio runs this in your folder. Only run folders you trust.</Text>
       <div className="mt-5 rounded-panel border border-line bg-surface px-3 py-2.5">
         <code className="block max-h-24 overflow-auto font-mono text-[13px] break-all whitespace-pre-wrap select-text" tabIndex={0} aria-label="Command">{app.command}</code>
-        <p className="mt-1 mb-0 truncate text-[13px] text-second">in {shortPath(app.folder)}</p>
+        <p className="mt-1 mb-0 flex min-w-0 gap-1 text-[13px] text-second">in <Path path={app.folder} /></p>
       </div>
       <Actions>
         <Button look="primary" onClick={() => ask.run()}>Run it</Button>
@@ -54,10 +54,15 @@ function Ask({ app, ask }: { app: Of<"ask">; ask: Asks }) {
 function Starting({ app, ask, output }: { app: Of<"starting">; ask: Asks; output: string }) {
   return (
     <>
-      <Title>Starting {app.name}</Title>
+      {app.installing ? (
+        <>
+          <Title>Installing what {app.name} needs</Title>
+          <Text>This can take a few minutes.</Text>
+        </>
+      ) : <Title>Starting {app.name}</Title>}
       <div className="mt-4"><Activity /></div>
-      <p className="mt-4 mb-0 h-5 truncate font-mono text-xs leading-5 text-second">{lastLine(output)}</p>
-      <div className="mt-4 -ml-2"><ShowOutput ask={ask} /></div>
+      <p className="mt-4 mb-0 h-5 truncate font-mono text-xs leading-5 text-second" title={lastLine(output)}>{lastLine(output)}</p>
+      {app.command && <div className="mt-4 -ml-2"><ShowOutput ask={ask} /></div>}
     </>
   );
 }
@@ -71,28 +76,32 @@ function Address({ app, ask }: { app: Of<"address">; ask: Asks }) {
   return (
     <form onSubmit={submit}>
       <Title>Where does {app.name} run?</Title>
+      {!app.ran && <Text>Studio found nothing to start here. Start it yourself, then paste its address.</Text>}
       <label htmlFor="address" className="mt-5 mb-1.5 block text-[13px] text-second">Address in your browser</label>
       <input id="address" ref={field} value={address} onChange={(event) => setAddress(event.target.value)} placeholder="http://localhost:3000"
         spellCheck={false} autoComplete="off" aria-invalid={app.wrong ? true : undefined} aria-describedby={app.wrong ? "wrong" : undefined}
-        className={`h-10 w-full rounded-panel border bg-surface px-3 text-sm text-ink placeholder:text-second focus-visible:-outline-offset-1 ${app.wrong ? "border-error focus-visible:outline-error" : "border-edge"}`} />
+        className={`h-10 w-full rounded-panel border bg-surface px-3 text-sm text-ink placeholder:text-second focus-visible:-outline-offset-1 ${app.wrong ? "border-error focus-visible:outline-error" : "border-second"}`} />
       {app.wrong && <p id="wrong" role="alert" className="mt-2 mb-0 text-[13px] break-words text-error">{app.wrong}</p>}
       <Actions>
         <Button look="primary" type="submit">Open</Button>
-        <ShowOutput ask={ask} />
+        {app.ran && <ShowOutput ask={ask} />}
       </Actions>
     </form>
   );
 }
 
 function Failed({ app, ask }: { app: Of<"problem">; ask: Asks }) {
+  const what = useRef<HTMLPreElement>(null);
+  // The error is at the end of what was printed.
+  useEffect(() => { what.current!.scrollTop = what.current!.scrollHeight; }, [app.detail]);
   return (
     <>
       <Title>{app.title}</Title>
-      <pre tabIndex={0} aria-label="What happened" className="mt-4 mb-0 max-h-40 overflow-auto rounded-panel border border-line bg-surface p-3 font-mono text-xs leading-5 break-words whitespace-pre-wrap select-text">{app.detail}</pre>
+      <pre ref={what} tabIndex={0} aria-label="What happened" className="mt-4 mb-0 max-h-40 overflow-auto rounded-panel border border-line bg-surface p-3 font-mono text-xs leading-5 break-words whitespace-pre-wrap select-text">{app.detail}</pre>
       <Actions>
         <Button look="primary" onClick={() => ask.tryAgain()}>Try again</Button>
         <Button onClick={() => ask.chooseFolder()}>Choose another folder</Button>
-        <ShowOutput ask={ask} />
+        {app.ran && <ShowOutput ask={ask} />}
       </Actions>
     </>
   );

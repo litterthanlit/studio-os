@@ -13,7 +13,8 @@ import { BAR } from "./shared";
 const SAFE: WebPreferences = { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, safeDialogs: true };
 /** A page that is still loading after this long is shown as it is. */
 const SHOWN_AFTER = 30_000;
-const BUTTONS = { x: 14, y: (BAR - 14) / 2 };
+/** The Mac's window buttons sit in the middle of the bar, however tall zoom makes it. */
+export const buttonsAt = (zoom: number) => ({ x: 14, y: Math.round((BAR * zoom - 14) / 2) });
 
 /** What a click or a key press may still cause after this long. Browsers wait about as long. */
 const DOING = 5000;
@@ -65,7 +66,7 @@ export function createWindow(kept: Box | undefined): BaseWindow {
     minHeight: SMALLEST.height,
     title: "Studio OS",
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#111113" : "#FFFFFF",
-    ...(process.platform === "darwin" && { titleBarStyle: "hiddenInset", trafficLightPosition: BUTTONS }),
+    ...(process.platform === "darwin" && { titleBarStyle: "hiddenInset", trafficLightPosition: buttonsAt(1) }),
   });
 }
 

@@ -181,7 +181,7 @@ function commands() {
 
 async function stores(base: string) {
   const file = path.join(base, "kept", "studio.json");
-  const empty = { recent: [], agent: null, trusted: [], panel: 300, addresses: {} };
+  const empty = { recent: [], agent: null, trusted: [], panel: 240, addresses: {} };
   assert.deepEqual(new Store(file).kept, empty);
   const store = new Store(file);
   const recent = Array.from({ length: 10 }, (_, n) => ({ folder: `/a/${n % 9}`, name: `${n}` }));

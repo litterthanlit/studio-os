@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { CDPSession } from "playwright-core";
-import { clearFolder, Edited, openFolder, readIdea, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
+import { clearFolder, Edited, gitIn, openFolder, readIdea, same, settle, tidy, WorkingCopy, type Files, type Idea, type Left, type Values } from "./idea-files";
 import { answerFacts, codeFinder, type Alike, type PageFacts, type Place } from "./page-facts";
 import { pageLayer, type Card, type Layer, type Told, type View } from "./page-layer";
 import { Problem } from "./problem";
@@ -290,7 +289,7 @@ export class Ideas {
     const address = tab.page.url();
     const files = (() => {
       let known: string[] | undefined;
-      return () => (known ??= execFileSync("git", ["-c", "core.fsmonitor=false", "ls-files", "-co", "--exclude-standard"], { cwd: this.root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n"));
+      return () => (known ??= gitIn(this.root, "ls-files", "-co", "--exclude-standard").toString().split("\n"));
     })();
     const find = codeFinder({
       root: this.root, page: address, files,

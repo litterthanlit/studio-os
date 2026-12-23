@@ -149,11 +149,12 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
   /** What Studio does when it starts: the first run, or back to where the person was. */
   wake() {
     const { store } = this.ports;
-    const { welcomed, last, trusted } = store.kept;
+    const { welcomed, last } = store.kept;
     if (!welcomed) return this.first.show();
     if (!last) return;
     if (!this.ports.exists(last)) return store.change({ last: undefined });
-    if (trusted.includes(last)) void this.openFolder(last);
+    // One that would run something the person never agreed to asks first, as it always does.
+    void this.openFolder(last);
   }
 
   shown(): Omit<Shown, "inset" | "zoom"> {

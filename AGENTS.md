@@ -84,11 +84,13 @@ Run `npm run proof:ideas` with screenshots enabled for changes here, and try it 
 ### Mac app
 
 - The builder’s agent runs unmodified, with their own sign-in, where they can see it. Studio sends one opening message. It never types an answer, reads a sign-in or asks an agent to skip its permission questions. Claude Code gets leave for Studio’s own command and `.studio-os/ideas/`, and nothing wider.
-- Nothing in a folder runs before the builder says so. When it closes, the app’s files go back first and everything Studio started ends after that.
+- The first run should feel like setting up a new Mac. Ask one thing at a time with the likely answer already picked, do the work behind the questions, and end in the builder’s app. Whatever the agent has to ask the first time belongs there and never in the middle of an idea. After that, Studio opens to the app that was open.
+- [Looking for apps](packages/mac/src/apps.ts) reads names, dates and `package.json`, and nothing else. It never opens a folder that makes macOS ask the builder something.
+- Nothing in a folder runs before the builder says so, on a screen that shows the command. When it closes, the app’s files go back first and everything Studio started ends after that.
 - The builder’s app gets no Node, no bridge and no way to the interface. Never open a debugging port. Any program on the computer could use it.
 - Only the interface’s own page may ask the app for anything, and only what [`readAsk`](packages/mac/src/guard.ts) lets through.
 
-Install its packages with `npm --prefix packages/mac ci`, then run `npm run proof:all -- proof:mac`. On Linux put `xvfb-run -a` in front. `proof:mac-app` walks it from a folder to a kept idea. Changes to the [engine](packages/connect/src/look.ts) need `proof:mac-engine` and `proof:ideas`.
+Install its packages with `npm --prefix packages/mac ci`, then run `npm run proof:all -- proof:mac`. On Linux put `xvfb-run -a` in front. `proof:mac-first-run` walks the first run, and `proof:mac-app` walks it from a folder to a kept idea. Changes to the [engine](packages/connect/src/look.ts) need `proof:mac-engine` and `proof:ideas`.
 
 ### Reference and taste checks
 

@@ -924,7 +924,7 @@ async function wakeChecks() {
   fake.kept.trusted = [];
   const before = fake.terminals.length;
   session = await again(fake);
-  assert.deepEqual([session.shown().app.step, fake.terminals.length], ["none", before], "Nothing untrusted starts by itself.");
+  assert.deepEqual([session.shown().app.step, fake.terminals.length], ["ask", before], "Nothing untrusted starts by itself.");
 
   fake.kept.trusted = ["/code/shop"];
   fake.facts.gone.add("/code/shop");

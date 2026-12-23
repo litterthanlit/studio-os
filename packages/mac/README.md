@@ -21,10 +21,16 @@ You can also drag `Studio OS.app` from `packages/mac/release` to Applications. A
 
 ## Open your app
 
-1. Choose the folder of your app.
-2. The first time, Studio asks before it runs anything, because running a folder runs its code. It uses your `dev` or `start` script, and installs packages first if they are missing.
-3. Your app fills the window. If Studio can’t tell where it is running, type its address.
-4. Choose **Change something**, point at a part of your app and say what you would like to see.
+The first time, Studio says hello and asks two things.
+
+1. **Which app are you working on?** Studio finds the web apps in your home folder and picks the one you worked on last. It doesn’t look in Desktop, Documents or Downloads, because macOS would stop you with a question. Choose the folder yourself if your app is there.
+2. **Who makes your ideas?** Studio finds the coding agents you have installed. If yours has a question of its own, such as whether you trust the folder, it asks now and not while you work.
+
+Then your app fills the window. Choose **Change something**, point at a part of it and say what you would like to see. The next time you open Studio, your app is already there.
+
+Studio always shows the command before it runs a folder for the first time, because running a folder runs its code. It uses your `dev` or `start` script, and installs packages first if they are missing. If it can’t tell where your app is running, it asks for the address.
+
+To open another app, choose **File** > **Open**.
 
 Read [how ideas work](../connect/README.md#try-ideas-in-the-running-app) for what happens to your code.
 

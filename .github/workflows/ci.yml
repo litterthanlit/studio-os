@@ -194,7 +194,7 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Mac proofs
         # --strict fails the job when a proof skips part of itself.
-        run: xvfb-run -a npm run proof:all -- --strict proof:mac-engine proof:mac-processes proof:mac-interface proof:mac-window proof:mac-app
+        run: xvfb-run -a npm run proof:all -- --strict proof:mac-engine proof:mac-processes proof:mac-interface proof:mac-window proof:mac-app proof:mac-first-run
       # Signing and its checks need rcodesign or a Mac, and neither is here.
       - name: Package the Apple silicon app
         run: node packages/mac/scripts/package.mjs --arch arm64 --no-sign

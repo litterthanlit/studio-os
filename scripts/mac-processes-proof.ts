@@ -76,8 +76,10 @@ function addresses() {
   const router = "[react-router-serve] http://localhost:3000 (http://192.168.1.4:3000)\n";
   const nuxtTwice = "\nAnother Nuxt dev server is already running:\n\n  URL:     http://localhost:3007/\n  PID:     12\n";
 
+  const viteTwice = "\u001b[31merror when starting dev server:\r\n  Plugin: \u001b[35mvite:command-lock\u001b[31m\r\n  Error: Found another Vite dev process for this project at http://localhost:5821/ (PID 22538).\r\n  Pass --bypass-lock to bypass this check.\r\n      at scanCommandLocks (file:///tmp/shop/node_modules/vite/dist/node/cli.js:751:9)\u001b[39m\r\n";
+
   for (const [output, address] of [
-    [vite, "http://localhost:5391/"], [next, "http://localhost:3391/"], [nextTwice, "http://localhost:3391/"],
+    [viteTwice, "http://localhost:5821/"], [vite, "http://localhost:5391/"], [next, "http://localhost:3391/"], [nextTwice, "http://localhost:3391/"],
     [astro, "http://localhost:4393/"], [astroTwice, "http://localhost:4391/"], [nuxt, "http://localhost:3000/"],
     [cra, "http://localhost:3000/"], [parcel, "http://localhost:1234/"], [router, "http://localhost:3000/"], [nuxtTwice, "http://localhost:3007/"],
     ["Listening on http://0.0.0.0:3000\n", "http://localhost:3000/"],
@@ -96,6 +98,8 @@ function addresses() {
     "see http://localhost.example.com:3000 and http://localhost:80@example.com\n",
     "https://example.com/open?url=http://localhost:3000\n",
     "[vite] http proxy error: http://localhost:8000\n",
+    "Error: Found another Vite config at http://localhost:8000\n",
+    "Error: could not reach another service already at http://localhost:8000\n",
     "  /api → http://localhost:8000\n",
     "Debugger listening on ws://127.0.0.1:9229/abc\n",
     "Something is already running on port 3000.\n",
@@ -412,6 +416,8 @@ async function started(base: string, home: string) {
   const second = startApp(await app("second", `console.log("- Local: http://localhost:1\\nAnother next dev server is already running.\\n\\n- Local: http://localhost:${there}"); process.exit(1)`));
   assert.equal(await second.address, `http://localhost:${there}/`, second.terminal.text);
   assert.ok(await answers(`http://shop.localhost:${there}`));
+  const third = startApp(await app("third", `console.log("error when starting dev server:\\n  Error: Found another Vite dev process for this project at http://localhost:${there}/ (PID 1)."); process.exit(1)`));
+  assert.equal(await third.address, `http://localhost:${there}/`, third.terminal.text);
   other.close();
   other.closeAllConnections();
   assert.equal(await answers(`http://localhost:${there}`), false);

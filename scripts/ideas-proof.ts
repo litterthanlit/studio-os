@@ -9,7 +9,7 @@ import path from "node:path";
 import { buildSync } from "esbuild";
 import { chromium, type BrowserContext, type Locator, type Page } from "playwright";
 import { parseArgs } from "../packages/connect/src/args";
-import { clearFolder, Edited, gitIn, openFolder, readIdea, settle, tidy, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
+import { clearFolder, Edited, gitIn, openFolder, readIdea, settle, stylesOf, tidy, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
 import { putBack } from "../packages/connect/src/ideas";
 import { ideas, recoverFolder, serve } from "../packages/connect/src/look";
 import { helperPort } from "../packages/connect/src/protocol";
@@ -230,6 +230,40 @@ function reading() {
   }
 }
 
+/** The stylesheets an agent gets a copy of along with a component. */
+function styled() {
+  const app = repo({
+    "src/card/Card.tsx": `import "./Card.css";
+import styles from "../look.module.scss";
+// import "./off.css";
+import { tone } from "./tone.less?inline";
+import theme from "theme/all.css";
+import * as sizes from './sizes.sass';
+import "./more.css";
+`,
+    "src/card/Card.css": "", "src/look.module.scss": "", "src/card/off.css": "", "src/card/tone.less": "", "src/card/sizes.sass": "", "src/card/more.css": "",
+    "src/Odd.tsx": `import "./missing.css";
+import "./linked.css";
+import "./huge.css";
+import "./folder.css";
+import "../../outside.css";
+import "../node_modules/x/x.css";
+import {
+  a,
+  b,
+} from "./fine.css";
+`,
+    "src/huge.css": "a".repeat(1024 * 1024 + 1), "src/folder.css/x": "", "src/fine.css": "", "node_modules/x/x.css": "",
+  });
+  try {
+    symlinkSync(path.join(app.at, "src/fine.css"), path.join(app.at, "src/linked.css"));
+    assert.deepEqual(stylesOf(app.at, ["src/card/Card.tsx"]), ["src/card/Card.css", "src/look.module.scss", "src/card/sizes.sass"], "side effects and names, three at most");
+    assert.deepEqual(stylesOf(app.at, ["src/Odd.tsx", "src/Gone.tsx"]), ["src/fine.css"], "only what a copy can be made of");
+  } finally {
+    app.remove();
+  }
+}
+
 function commands() {
   const typed = (text: string) => parseArgs(text.split(" ")).ideas;
   assert.deepEqual(typed("ideas localhost:3000 --project p1"), { url: "http://localhost:3000/", project: "p1", studio: "https://studio-os.io", wait: 100 });
@@ -269,7 +303,7 @@ async function devServer(app: ReturnType<typeof repo>) {
       return buildSync({
         stdin: { contents: `import "./src/app.jsx";\n${client}`, resolveDir: app.at }, nodePaths: [path.join(root, "node_modules")], bundle: true, write: false,
         jsx: "automatic", jsxDev: true, sourcemap: "inline", outfile: path.join(app.at, "dist/bundle.js"), logLevel: "silent", define: { "process.env.NODE_ENV": '"development"' },
-      }).outputFiles[0]!.text;
+      }).outputFiles.find((file) => file.path.endsWith(".js"))!.text;
     } catch (error) {
       return `const shown = document.body.appendChild(document.createElement("vite-error-overlay")).attachShadow({ mode: "open" }).appendChild(document.createElement("p"));
         shown.className = "message"; shown.textContent = ${JSON.stringify(String(error).split("\n")[1] ?? "broken")}; ${client}`;
@@ -316,7 +350,7 @@ async function person(context: BrowserContext, page: Page) {
     const node = (await all()).find((each) => each.role === role && name.test(each.name));
     if (!node?.id) return undefined;
     const [left, top, right, , , bottom] = (await cdp.send("DOM.getContentQuads", { backendNodeId: node.id })).quads[0]!;
-    return { ...node, left: left!, right: right!, x: (left! + right!) / 2, y: (top! + bottom!) / 2 };
+    return { ...node, left: left!, right: right!, x: (left! + right!) / 2, y: (top! + bottom!) / 2, height: bottom! - top! };
   }, `${role} ${name}`);
   return {
     find,
@@ -493,7 +527,9 @@ async function inTheApp() {
     await page.keyboard.type("and make it wider");
     const wider = agent();
     await page.keyboard.press("Enter");
-    assert.match(await wider, /said:\n {2}and make it wider[\s\S]*new idea in \S+\/d\/[\s\S]*sees it as D\./);
+    const newer = await wider;
+    assert.match(newer, /said:\n {2}and make it wider[\s\S]*new idea in \S+\/d\/[\s\S]*sees it as D\./);
+    assert.match(newer, /keep the builder’s numbers as the new start, except where their words ask to change one, and save/);
     make("d", { "src/app.css": `${presses}.button { padding: 0 40px }\n` }, { title: "Wider", state: "pressed", controls: [depth] });
     app.write(`${folder}/answer.json`, JSON.stringify({ to: 2, say: "D is wider." }));
     await me.find("button", /^Keep D$/);
@@ -758,17 +794,155 @@ async function inAnAppAgainstIt() {
   }
 }
 
+/** Its own styles answer to hover and press, so a part that stays held would show. */
+const HELD: Record<string, string> = {
+  ...APP,
+  "src/button.jsx": `import "./button.css";\n${APP["src/button.jsx"]}`,
+  "src/button.css": ".button { cursor: pointer }\n",
+  "src/app.css": `${APP["src/app.css"]}.button:hover { opacity: 0.5 }\n.button:active { translate: 0 1px }\n:root { color-scheme: light dark }\n.night { background: #111 }\n.tall { float: right; width: 220px; height: 420px; margin: 0; background: repeating-linear-gradient(#4b57db 0 2px, #fff 2px 16px) }\n`,
+  "src/app.jsx": APP["src/app.jsx"].replace("<h1>", `<aside className="tall">Menu</aside><h1>`),
+};
+
+/** Studio holds the part down to show an idea. Every time, it has to let go again. */
+async function lettingGo() {
+  const { app, server, page, agent, middle, me, close } = await openApp(HELD, `held${process.pid}`);
+  try {
+    const thrown: string[] = [];
+    page.on("pageerror", (error) => thrown.push(error.message));
+    await agent(1);
+
+    // Studio's own colors follow the person's computer and the app, while the page stays open.
+    const panel = async () => {
+      const { left, y } = await me.find("button", /^Change something$/);
+      const png = (await page.screenshot()).toString("base64");
+      // The bar's own color, just outside its button.
+      return page.evaluate(async ([data, x, at]) => {
+        const picture = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], { type: "image/png" }));
+        const context = new OffscreenCanvas(picture.width, picture.height).getContext("2d")!;
+        context.drawImage(picture, 0, 0);
+        return context.getImageData(x * devicePixelRatio, at * devicePixelRatio, 1, 1).data[0]! > 128 ? "light" : "dark";
+      }, [png, left - 3, y] as const);
+    };
+    const turns = (to: string, what: string) => within(async () => await panel() === to, `${what}: Studio turns ${to}`);
+    await turns("light", "at first");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await turns("dark", "the computer changes");
+    await page.emulateMedia({ colorScheme: "light" });
+    await turns("light", "and back");
+    await page.evaluate(() => document.body.classList.add("night"));
+    await turns("dark", "the app changes");
+    await page.evaluate(() => document.body.classList.remove("night"));
+    await turns("light", "and back");
+
+    const styles = () => page.evaluate(() => [...document.querySelectorAll("main > .button")].map((each) => `${getComputedStyle(each).translate} ${getComputedStyle(each).opacity}`).join());
+    const before = "none 1,none 1";
+    assert.equal(await styles(), before);
+    const atRest = (what: string) => within(async () => await styles() === before, `${what}: the part is let go. It is ${before} without Studio`);
+    const holds = (style: string, what: string) => within(async () => (await styles()).includes(style), `${what}: the part is held`);
+
+    /** Points at a button and gets a pressed idea and a hover idea for it. */
+    const ask = async (label: string) => {
+      await me.click("button", /^Change something$/);
+      await me.hears(/Click anything/);
+      await page.mouse.click(...await middle(page.getByRole("button", { name: label })));
+      await me.find("dialog", /^Change Button$/);
+      await page.keyboard.type("Make it move");
+      await page.keyboard.press("Enter");
+      let brief = await agent();
+      if (/kept none/.test(brief)) brief = await agent();
+      assert.match(brief, / src\/button\.jsx and src\/button\.css are already copied there\./);
+      const folder = /Look at it first: (\S+)\/now\.png/.exec(brief)![1]!;
+      assert.equal(app.read(`${folder}/a/src/button.css`), HELD["src/button.css"], "the agent starts from the stylesheet too");
+      for (const [id, state, rule] of [["a", "pressed", ".button:active { translate: 0 6px }"], ["b", "hover", ".button:hover { translate: 0 -5px }"]] as const) {
+        app.write(`${folder}/${id}/src/app.css`, `${HELD["src/app.css"]}${rule}\n`);
+        app.write(`${folder}/${id}/idea.json`, JSON.stringify({ title: `Idea ${id}`, state }));
+      }
+      await me.find("radio", /^B · Idea b$/);
+      await within(async () => existsSync(path.join(app.at, folder, "b.png")) && app.git("status", "--short") === "", "both ideas were tried");
+      await page.mouse.move(5, 5);
+      await atRest("after the pictures");
+    };
+    const pick = async (name: RegExp) => {
+      await me.click("radio", name);
+      await page.mouse.move(5, 5);
+    };
+    const shows = async (name: RegExp, style: string, what: string) => {
+      await pick(name);
+      await holds(style, what);
+      await atRest(what);
+    };
+
+    await ask("Order now");
+    await shows(/^A · Idea a$/, "0px 6px", "a pressed idea");
+    await shows(/^B · Idea b$/, "0px -5px", "a hover idea after it");
+    await pick(/^Now$/);
+    await atRest("back to Now");
+    await pick(/^A · Idea a$/);
+    await holds("0px 6px", "pressed again");
+    await shows(/^B · Idea b$/, "0px -5px", "picked while the other was still held");
+
+    await page.reload();
+    await holds("0px -5px", "after a reload");
+    await atRest("after a reload");
+
+    // The page goes elsewhere while the part is held.
+    await pick(/^A · Idea a$/);
+    await holds("0px 6px", "held before leaving");
+    await page.goto("about:blank");
+    await page.waitForTimeout(700);
+    await page.goto(server.url);
+    await holds("0px 6px", "back on the app");
+    await atRest("back on the app");
+
+    // Something else.
+    await me.click("button", /^Put everything back$/);
+    await me.hears(/^Everything is back as it was/);
+    await atRest("put back");
+    await ask("Save it");
+    await shows(/^A · Idea a$/, "0px 6px", "another part");
+
+    // A tall part gets a taller picture, so that there is something to see. A button's stays small.
+    const cards = async () => Promise.all([/^Now$/, /^A · /, /^B · /].map(async (name) => Math.round((await me.find("radio", name)).height)));
+    const small = await cards();
+    await me.click("button", /^Put everything back$/);
+    await me.hears(/^Everything is back as it was/);
+    await me.click("button", /^Change something$/);
+    await me.hears(/Click anything/);
+    await page.mouse.click(...await middle(page.locator("aside")));
+    await me.find("dialog", /^Change “Menu”$/);
+    await page.keyboard.type("Make it calmer");
+    await page.keyboard.press("Enter");
+    let brief = await agent();
+    if (/kept none/.test(brief)) brief = await agent();
+    const folder = /Look at it first: (\S+)\/now\.png/.exec(brief)![1]!;
+    for (const id of ["a", "b"]) {
+      app.write(`${folder}/${id}/src/app.css`, `${HELD["src/app.css"]}.tall { border-radius: ${id === "a" ? 24 : 48}px }\n`);
+      app.write(`${folder}/${id}/idea.json`, JSON.stringify({ title: `Idea ${id}` }));
+    }
+    await me.find("radio", /^B · Idea b$/);
+    const most = Math.min(150, Math.round(await page.evaluate(() => innerHeight) * 0.22));
+    assert.ok(most > 84, "the window has room for a taller picture");
+    assert.deepEqual(await cards(), small.map((height) => height + most - 84), "every card in the row is taller by the same");
+    if (process.env.IDEAS_PICTURE) await page.screenshot({ path: process.env.IDEAS_PICTURE });
+    assert.deepEqual(thrown, []);
+  } finally {
+    await close();
+  }
+}
+
 async function main() {
   files();
   trapped();
   settingsThatRunThings();
   reading();
+  styled();
   commands();
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {
     console.log("Ideas keep the builder’s files safe. Skipping the running app (screenshots are off).");
     return;
   }
   await Promise.all([inTheApp(), inAnAppAgainstIt()]);
+  await lettingGo();
   console.log("Ideas proof passed. Pointed at, tried, shaped and kept in a running app, and nothing of the builder’s was lost.");
 }
 

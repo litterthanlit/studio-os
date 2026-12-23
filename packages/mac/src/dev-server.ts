@@ -8,8 +8,8 @@ import { Terminal } from "./terminal";
 const SEQUENCES = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[0-~])/g;
 /** This computer only. Network addresses, documentation and proxy targets elsewhere never match. */
 const ADDRESS = /(?<![\w=/&?])https?:\/\/(?:(?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|\*)(?::\d{1,5})?(?![\w@-]|\.\w|:\w)(?:\/[^\s"'`<>()[\]{},|]*)?/gi;
-/** Next.js, Astro and Nuxt each say so when one of them already serves this folder. */
-const ALREADY = /\b(?:another|a nuxt)\b[^\n]*already running/i;
+/** Next.js, Astro, Nuxt and Vite each say so when one of them already serves this folder. */
+const ALREADY = /\b(?:another|a nuxt)\b[^\n]*already running|\bfound another vite \w+ process for this project\b/i;
 const NOT_THE_APP = /proxy|proxied|\btarget\b|forward|debugger|inspector|ECONNREFUSED|\berror\b|(?:\/\S*|:\d+)\s*(?:->|=>|→)/i;
 
 type Found = { address: string; local: boolean; already: boolean };
@@ -37,7 +37,8 @@ function find(output: string): Found | null {
       const local = /\blocal\b[\s:]*$/i.test(line.slice(0, match.index));
       const found = { address, local, already: Boolean(refused) };
       if (local) return found;
-      if (!NOT_THE_APP.test(line)) other ??= found;
+      // Vite calls it an error.
+      if (ALREADY.test(line) || !NOT_THE_APP.test(line)) other ??= found;
     }
   }
   return other;

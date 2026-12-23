@@ -961,6 +961,11 @@ async function inTheApp() {
     assert.deepEqual(Object.keys(mineNow).map(app.read), Object.values(mineNow));
     await me.click("button", /^Undo$/);
     await until(() => app.read("src/app.css")!.includes("99px"), "the idea is back");
+    assert.equal(app.read(".studio-os/before/replaced/src/app.css"), null);
+    await me.click("button", /^Keep A$/);
+    await me.click("button", /^Undo$/);
+    assert.equal(app.read(".studio-os/before/replaced/src/app.css"), mineNow["src/app.css"], "what they saved after they asked is still there once an idea is kept");
+    await me.find("button", /^Keep A$/);
     await me.click("button", /^Put everything back$/);
     await me.hears(/^Everything is back as it was/);
     // Studio looks once more after a second, for a formatter that is slow.

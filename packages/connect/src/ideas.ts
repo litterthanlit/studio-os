@@ -837,6 +837,8 @@ export class Ideas {
   private settleOn(round: Round): IdeaCard {
     const card = round.cards.get(round.keeping!)!;
     const files = settle(card.idea!, card.values);
+    // Git may not have what they saved after they asked, and an idea may have reworked a line of it.
+    for (const file of files.keys()) if (!same(round.start(file), this.copy.original(file))) this.copy.copyOriginal(file);
     this.copy.put(files);
     this.warnOf(this.copy.committed());
     this.kept = { round, card, files, before: this.copy.forget() };

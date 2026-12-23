@@ -518,6 +518,245 @@ async function proof3BoundedQueriesAndNoNPlusOne() {
   );
   assert.ok(db.queryLog.length <= 4, `overflow fallback stays tightly bounded (got ${db.queryLog.length} queries)`);
 
+  // F1 regression: 1 pair before 5,000 interleaved unrelated labels + 51 labeled pairs after them
+  db.insertRaw("evalPairs", {
+    pairId: "f1-a-before",
+    set: "f1-set",
+    category: "editorial",
+    prompt: "Before noise",
+    aSource: "a",
+    bSource: "b",
+    createdAt: db.now(),
+  });
+  db.insertRaw("evalLabels", {
+    pairId: "f1-a-before",
+    labelerId: alice.userId,
+    choice: "a",
+    reason: "Before noise reason",
+    createdAt: db.now(),
+  });
+  for (let i = 0; i < 5000; i += 1) {
+    db.insertRaw("evalLabels", {
+      pairId: `f1-m-noise-${String(i).padStart(5, "0")}`,
+      labelerId: alice.userId,
+      choice: "b",
+      reason: "F1 noise",
+      createdAt: db.now(),
+    });
+  }
+  for (let i = 0; i < 51; i += 1) {
+    const id = `f1-z-after-${String(i).padStart(3, "0")}`;
+    db.insertRaw("evalPairs", {
+      pairId: id,
+      set: "f1-set",
+      category: "saas",
+      prompt: `After noise ${i}`,
+      aSource: "a",
+      bSource: "b",
+      createdAt: db.now(),
+    });
+    db.insertRaw("evalLabels", {
+      pairId: id,
+      labelerId: alice.userId,
+      choice: "b",
+      reason: `After reason ${i}`,
+      createdAt: db.now(),
+    });
+  }
+  db.resetTelemetry();
+  const f1Agreement = await db.run(evals.agreementData, { serviceSecret: SECRET, set: "f1-set" });
+  assert.equal(f1Agreement.length, 52, "F1: all 52 selected pairs must be returned");
+  assert.deepEqual(
+    f1Agreement.find((e: any) => e.pairId === "f1-a-before")?.labels,
+    [{ choice: "a", reason: "Before noise reason" }],
+    "F1: pair before interleaved noise keeps its label",
+  );
+  for (let i = 0; i < 51; i += 1) {
+    const id = `f1-z-after-${String(i).padStart(3, "0")}`;
+    assert.deepEqual(
+      f1Agreement.find((e: any) => e.pairId === id)?.labels,
+      [{ choice: "b", reason: `After reason ${i}` }],
+      `F1: pair ${id} after 5,000 interleaved noise labels must not return empty labels`,
+    );
+  }
+  assert.equal(db.queryLog.length, 3, `F1: range-jumping recovers all 51 pairs in 3 queries (got ${db.queryLog.length})`);
+
+  // F1b + F2 regression: multiple disjoint 5,000-row noise walls forcing per-pair fallback
+  // with >50 remaining pairs AND >50 labels on one recovered pair
+  const multiWallDb = new FakeConvex();
+  const wallAlice = seedOwner(multiWallDb, "wall-alice");
+  for (let wall = 0; wall < 4; wall += 1) {
+    const pid = `w${wall}-pair`;
+    multiWallDb.insertRaw("evalPairs", {
+      pairId: pid,
+      set: "multi-wall",
+      category: "editorial",
+      prompt: `Wall ${wall}`,
+      aSource: "a",
+      bSource: "b",
+      createdAt: multiWallDb.now(),
+    });
+    multiWallDb.insertRaw("evalLabels", {
+      pairId: pid,
+      labelerId: wallAlice.userId,
+      choice: "a",
+      reason: `Wall ${wall} reason`,
+      createdAt: multiWallDb.now(),
+    });
+    for (let j = 0; j < 5000; j += 1) {
+      multiWallDb.insertRaw("evalLabels", {
+        pairId: `w${wall}-znoise-${String(j).padStart(5, "0")}`,
+        labelerId: wallAlice.userId,
+        choice: "b",
+        reason: "Wall noise",
+        createdAt: multiWallDb.now(),
+      });
+    }
+  }
+  for (let i = 0; i < 51; i += 1) {
+    const pid = `w9-after-${String(i).padStart(3, "0")}`;
+    multiWallDb.insertRaw("evalPairs", {
+      pairId: pid,
+      set: "multi-wall",
+      category: "saas",
+      prompt: `Tail ${i}`,
+      aSource: "a",
+      bSource: "b",
+      createdAt: multiWallDb.now(),
+    });
+    const labelCount = i === 0 ? 65 : 1;
+    for (let k = 0; k < labelCount; k += 1) {
+      multiWallDb.insertRaw("evalLabels", {
+        pairId: pid,
+        labelerId: `users:labeler-${k}`,
+        choice: "tie",
+        reason: `Tail ${i} label ${k}`,
+        createdAt: multiWallDb.now(),
+      });
+    }
+  }
+  const multiWallAgreement = await multiWallDb.run(evals.agreementData, { serviceSecret: SECRET, set: "multi-wall" });
+  assert.equal(multiWallAgreement.length, 55, "multi-wall: all 55 pairs returned");
+  assert.equal(
+    multiWallAgreement.find((e: any) => e.pairId === "w9-after-000")?.labels.length,
+    65,
+    "multi-wall: per-pair overflow recovery must not truncate a 65-label pair to 50",
+  );
+  for (let i = 1; i < 51; i += 1) {
+    const pid = `w9-after-${String(i).padStart(3, "0")}`;
+    assert.equal(
+      multiWallAgreement.find((e: any) => e.pairId === pid)?.labels.length,
+      1,
+      `multi-wall: recovered pair ${pid} must retain its label`,
+    );
+  }
+
+  // F2 regression: single pair with exactly 5,000 human labels must return all 5,000 (not 50)
+  const f2Db = new FakeConvex();
+  f2Db.insertRaw("evalPairs", {
+    pairId: "f2-exact-5000",
+    set: "f2-set",
+    category: "editorial",
+    prompt: "Exact 5000 labels",
+    aSource: "a",
+    bSource: "b",
+    createdAt: f2Db.now(),
+  });
+  for (let i = 0; i < 5000; i += 1) {
+    f2Db.insertRaw("evalLabels", {
+      pairId: "f2-exact-5000",
+      labelerId: `users:human-${i}`,
+      choice: "a",
+      reason: `Human ${i}`,
+      createdAt: f2Db.now(),
+    });
+  }
+  f2Db.resetTelemetry();
+  const f2Agreement = await f2Db.run(evals.agreementData, { serviceSecret: SECRET, set: "f2-set" });
+  assert.equal(f2Agreement.length, 1);
+  assert.equal(
+    f2Agreement[0].labels.length,
+    5000,
+    `F2: single pair with exactly 5,000 labels must return all 5,000 (got ${f2Agreement[0].labels.length})`,
+  );
+  assert.equal(f2Db.queryLog.length, 2, "F2: exact 5,000-label single pair finishes in 2 queries without clobbering");
+
+  // F2b regression: single pair with 5,001 labels must fail loudly instead of silently truncating
+  f2Db.insertRaw("evalLabels", {
+    pairId: "f2-exact-5000",
+    labelerId: "users:human-5000",
+    choice: "b",
+    reason: "Human 5000 overflow",
+    createdAt: f2Db.now(),
+  });
+  let f2OverflowErr: unknown;
+  try {
+    await f2Db.run(evals.agreementData, { serviceSecret: SECRET, set: "f2-set" });
+  } catch (err) {
+    f2OverflowErr = err;
+  }
+  assert.ok(f2OverflowErr, "F2b: >5,000 labels on a single pair must throw instead of silently truncating");
+  assert.equal(
+    isConvexErrorCode(f2OverflowErr, "EVAL_LABELS_LIMIT_EXCEEDED"),
+    true,
+    `F2b: expected EVAL_LABELS_LIMIT_EXCEEDED ConvexError, got ${String(f2OverflowErr)}`,
+  );
+
+  // F2c regression: pair straddling the 5,000-row cutoff with 80 labels (>50) must return all 80 with no duplicates
+  const straddleDb = new FakeConvex();
+  straddleDb.insertRaw("evalPairs", {
+    pairId: "s-a-before",
+    set: "straddle-set",
+    category: "editorial",
+    prompt: "Before straddle",
+    aSource: "a",
+    bSource: "b",
+    createdAt: straddleDb.now(),
+  });
+  straddleDb.insertRaw("evalLabels", {
+    pairId: "s-a-before",
+    labelerId: "users:before",
+    choice: "a",
+    reason: "Before straddle",
+    createdAt: straddleDb.now(),
+  });
+  for (let i = 0; i < 4960; i += 1) {
+    straddleDb.insertRaw("evalLabels", {
+      pairId: `s-m-noise-${String(i).padStart(5, "0")}`,
+      labelerId: "users:noise",
+      choice: "b",
+      reason: "Noise",
+      createdAt: straddleDb.now(),
+    });
+  }
+  straddleDb.insertRaw("evalPairs", {
+    pairId: "s-z-straddle",
+    set: "straddle-set",
+    category: "saas",
+    prompt: "Straddle pair",
+    aSource: "a",
+    bSource: "b",
+    createdAt: straddleDb.now(),
+  });
+  for (let i = 0; i < 80; i += 1) {
+    straddleDb.insertRaw("evalLabels", {
+      pairId: "s-z-straddle",
+      labelerId: `users:straddle-${i}`,
+      choice: "tie",
+      reason: `Straddle ${i}`,
+      createdAt: straddleDb.now(),
+    });
+  }
+  straddleDb.resetTelemetry();
+  const straddleAgreement = await straddleDb.run(evals.agreementData, { serviceSecret: SECRET, set: "straddle-set" });
+  assert.equal(straddleAgreement.length, 2);
+  assert.equal(
+    straddleAgreement.find((e: any) => e.pairId === "s-z-straddle")?.labels.length,
+    80,
+    "F2c: pair straddling the 5,000-row cutoff must return all 80 labels without truncation or duplication",
+  );
+  assert.equal(straddleDb.queryLog.length, 3, "F2c: straddle recovery completes in 3 queries");
+
   // 3c. inspiration.ts listLikes is bounded (default 200, max 500, zero .collect())
   for (let i = 0; i < 240; i += 1) {
     db.insertRaw("inspirationLikes", {

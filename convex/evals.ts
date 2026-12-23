@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Judge calibration (master plan 2.4). Benchmarks import design pairs with the service
 // secret; admins label them A / B / tie with a reason; the agreement script reads both.
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { assertServiceSecret, requireAdmin } from "./authHelpers";
 
@@ -98,8 +98,9 @@ export const label = mutation({
 
 const MAX_AGREEMENT_PAIRS = 1000;
 const MAX_AGREEMENT_LABELS = 5000;
-const MAX_LABELS_PER_PAIR = 50;
-const MAX_OVERFLOW_PAIR_QUERIES = 50;
+const MAX_RANGE_SCAN_ROUNDS = 3;
+const PER_PAIR_RECOVERY_CONCURRENCY = 20;
+const MAX_TOTAL_LABEL_READS = 25_000;
 
 /** The agreement script: every pair with its judge verdict and human labels. */
 export const agreementData = query({
@@ -121,52 +122,128 @@ export const agreementData = query({
     if (pairs.length === 0) return [];
 
     const pairIdSet = new Set<string>();
-    let minPairId = pairs[0]!.pairId;
-    let maxPairId = pairs[0]!.pairId;
     for (const pair of pairs) {
       pairIdSet.add(pair.pairId);
-      if (pair.pairId < minPairId) minPairId = pair.pairId;
-      if (pair.pairId > maxPairId) maxPairId = pair.pairId;
     }
-
-    const rawLabels = await ctx.db
-      .query("evalLabels")
-      .withIndex("by_pair", (q) =>
-        minPairId === maxPairId
-          ? q.eq("pairId", minPairId)
-          : q.gte("pairId", minPairId).lte("pairId", maxPairId),
-      )
-      .take(MAX_AGREEMENT_LABELS);
+    const sortedPairIds = [...pairIdSet].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
     const labelsByPair = new Map<string, Array<{ choice: "a" | "b" | "tie"; reason: string }>>();
-    for (const label of rawLabels) {
-      if (!pairIdSet.has(label.pairId)) continue;
-      const bucket = labelsByPair.get(label.pairId);
-      const entry = { choice: label.choice, reason: label.reason };
-      if (bucket) bucket.push(entry);
-      else labelsByPair.set(label.pairId, [entry]);
+    let startIdx = 0;
+    let rangeRounds = 0;
+    let totalLabelRowsRead = 0;
+
+    // Phase 1: Batched range-jumping scans over [sortedPairIds[startIdx], maxPairId].
+    // Asking for batchLimit + 1 proves completeness without triggering overflow on exact
+    // boundary counts, and advances startIdx directly past interleaved unrelated noise.
+    while (startIdx < sortedPairIds.length && rangeRounds < MAX_RANGE_SCAN_ROUNDS) {
+      const remainingBudget = MAX_TOTAL_LABEL_READS - totalLabelRowsRead;
+      const batchLimit = Math.min(MAX_AGREEMENT_LABELS, remainingBudget);
+      if (batchLimit <= 0) break;
+
+      const rangeMin = sortedPairIds[startIdx]!;
+      const rangeMax = sortedPairIds[sortedPairIds.length - 1]!;
+      const batch = await ctx.db
+        .query("evalLabels")
+        .withIndex("by_pair", (q) =>
+          rangeMin === rangeMax
+            ? q.eq("pairId", rangeMin)
+            : q.gte("pairId", rangeMin).lte("pairId", rangeMax),
+        )
+        .take(batchLimit + 1);
+      rangeRounds += 1;
+      totalLabelRowsRead += batch.length;
+
+      if (batch.length <= batchLimit) {
+        for (const label of batch) {
+          if (!pairIdSet.has(label.pairId)) continue;
+          const bucket = labelsByPair.get(label.pairId);
+          const entry = { choice: label.choice, reason: label.reason };
+          if (bucket) bucket.push(entry);
+          else labelsByPair.set(label.pairId, [entry]);
+        }
+        startIdx = sortedPairIds.length;
+        break;
+      }
+
+      const cutoffPairId = batch[batch.length - 1]!.pairId;
+      if (cutoffPairId === rangeMin) {
+        throw new ConvexError({
+          code: "EVAL_LABELS_LIMIT_EXCEEDED",
+          message:
+            batchLimit < MAX_AGREEMENT_LABELS
+              ? `agreementData exceeded the ${MAX_TOTAL_LABEL_READS}-row label read limit while loading pair "${rangeMin}".`
+              : `Pair "${rangeMin}" exceeds the ${MAX_AGREEMENT_LABELS}-label per-pair read limit for agreementData.`,
+          pairId: rangeMin,
+          maxLabelsPerPair: MAX_AGREEMENT_LABELS,
+          maxTotalLabelsRead: MAX_TOTAL_LABEL_READS,
+        });
+      }
+
+      for (const label of batch) {
+        if (label.pairId >= cutoffPairId) break;
+        if (!pairIdSet.has(label.pairId)) continue;
+        const bucket = labelsByPair.get(label.pairId);
+        const entry = { choice: label.choice, reason: label.reason };
+        if (bucket) bucket.push(entry);
+        else labelsByPair.set(label.pairId, [entry]);
+      }
+
+      while (startIdx < sortedPairIds.length && sortedPairIds[startIdx]! < cutoffPairId) {
+        startIdx += 1;
+      }
     }
 
-    // If unrelated interleaved pairIds saturated the range cap, fetch remaining
-    // uncovered target pairIds directly (bounded) so labels past the cutoff are not dropped.
-    if (rawLabels.length === MAX_AGREEMENT_LABELS) {
-      const cutoffPairId = rawLabels[rawLabels.length - 1]!.pairId;
-      const uncoveredPairIds = [...pairIdSet].filter((id) => id >= cutoffPairId);
-      if (uncoveredPairIds.length > 0 && uncoveredPairIds.length <= MAX_OVERFLOW_PAIR_QUERIES) {
-        const fetched = await Promise.all(
-          uncoveredPairIds.map(async (pairId) => {
-            const rows = await ctx.db
-              .query("evalLabels")
-              .withIndex("by_pair", (q) => q.eq("pairId", pairId))
-              .take(MAX_LABELS_PER_PAIR);
-            return [
-              pairId,
-              rows.map((label) => ({ choice: label.choice, reason: label.reason })),
-            ] as const;
-          }),
-        );
-        for (const [pairId, entries] of fetched) {
-          labelsByPair.set(pairId, entries);
+    // Phase 2: If multiple disjoint unrelated noise blocks exhausted range rounds,
+    // fetch remaining uncovered pairs directly by exact pairId (never clobbering
+    // already-completed pairs and failing loudly if per-pair or total read limits are exceeded).
+    for (let offset = startIdx; offset < sortedPairIds.length; offset += PER_PAIR_RECOVERY_CONCURRENCY) {
+      const chunk = sortedPairIds.slice(offset, offset + PER_PAIR_RECOVERY_CONCURRENCY);
+      const remainingBudget = MAX_TOTAL_LABEL_READS - totalLabelRowsRead;
+      if (remainingBudget <= 0) {
+        throw new ConvexError({
+          code: "EVAL_LABELS_LIMIT_EXCEEDED",
+          message: `agreementData exceeded the ${MAX_TOTAL_LABEL_READS}-row label read limit with ${sortedPairIds.length - offset} pairs remaining.`,
+          remainingPairs: sortedPairIds.length - offset,
+          maxTotalLabelsRead: MAX_TOTAL_LABEL_READS,
+        });
+      }
+      const perPairCap = Math.min(MAX_AGREEMENT_LABELS, remainingBudget);
+      const fetched = await Promise.all(
+        chunk.map(async (pairId) => {
+          const rows = await ctx.db
+            .query("evalLabels")
+            .withIndex("by_pair", (q) => q.eq("pairId", pairId))
+            .take(perPairCap + 1);
+          return { pairId, rows };
+        }),
+      );
+      for (const { pairId, rows } of fetched) {
+        totalLabelRowsRead += rows.length;
+        if (rows.length > perPairCap) {
+          throw new ConvexError({
+            code: "EVAL_LABELS_LIMIT_EXCEEDED",
+            message:
+              perPairCap < MAX_AGREEMENT_LABELS
+                ? `agreementData exceeded the ${MAX_TOTAL_LABEL_READS}-row label read limit while loading pair "${pairId}".`
+                : `Pair "${pairId}" exceeds the ${MAX_AGREEMENT_LABELS}-label per-pair read limit for agreementData.`,
+            pairId,
+            maxLabelsPerPair: MAX_AGREEMENT_LABELS,
+            maxTotalLabelsRead: MAX_TOTAL_LABEL_READS,
+          });
+        }
+        if (totalLabelRowsRead > MAX_TOTAL_LABEL_READS) {
+          throw new ConvexError({
+            code: "EVAL_LABELS_LIMIT_EXCEEDED",
+            message: `agreementData exceeded the ${MAX_TOTAL_LABEL_READS}-row label read limit.`,
+            pairId,
+            maxTotalLabelsRead: MAX_TOTAL_LABEL_READS,
+          });
+        }
+        if (rows.length > 0) {
+          labelsByPair.set(
+            pairId,
+            rows.map((label) => ({ choice: label.choice, reason: label.reason })),
+          );
         }
       }
     }

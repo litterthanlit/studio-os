@@ -10,7 +10,7 @@ import type { installCommand } from "./command";
 import type { answers, localAddresses, startApp } from "./dev-server";
 import type { findApps } from "./apps";
 import { FirstRun } from "./first-run";
-import { whyNot, type Folder, type readFolder } from "./folder";
+import { whyNot, type Folder, type Plan, type readFolder } from "./folder";
 import type { AgentId, AgentStep, AppStep, Asks, PanelTab, Shown } from "./shared";
 import type { Store } from "./store";
 import type { Terminal } from "./terminal";
@@ -69,6 +69,8 @@ async function within<T>(ms: number, work: Promise<T> | undefined): Promise<T | 
   return Promise.race([work?.catch(() => undefined), late]).finally(() => clearTimeout(timer));
 }
 
+const covers = (agreed: Plan, plan: Plan) => agreed.run === plan.run && (!plan.install || agreed.install === plan.install);
+
 const lastLines = (output: string) =>
   // Stack frames would push the error itself out of the last lines.
   stripVTControlCharacters(output).split(/[\r\n]+/).map((line) => line.trimEnd()).filter((line) => line && !/^\s+at /.test(line)).slice(-8).join("\n").slice(-1000);
@@ -95,7 +97,8 @@ class Opened {
   owed: "nothing" | "asked" | "working" = "nothing";
   timer?: ReturnType<typeof setInterval>;
 
-  constructor(readonly folder: Folder) {}
+  /** `agreed` is the plan the person said yes to here. It holds for trying again, too. */
+  constructor(public folder: Folder, public agreed?: Plan) {}
 
   /** The app's files go back first. Only then does anything that could be writing them end. */
   async close() {
@@ -136,7 +139,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
     this.first = new FirstRun(ports, {
       agents: () => this.found,
       findAgents: () => this.find(),
-      open: (folder) => void this.openFolder(folder.path, folder),
+      open: (folder) => void this.openFolder(folder.path, folder.run?.plan),
       close: () => this.drop(),
       meet: (agent) => this.meet(agent),
       goWithout: () => this.goWithout(),
@@ -202,14 +205,15 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
     void this.openFolder(folderPath);
   }
 
-  async openFolder(folderPath: string, read?: Folder) {
+  /** `agreed` is what the person has just said yes to, if they were asked already. */
+  async openFolder(folderPath: string, agreed?: Plan) {
     const turn = ++this.turn;
     this.place = "app";
     await this.end();
     if (turn !== this.turn) return;
     let folder: Folder;
     try {
-      folder = read ?? this.ports.readFolder(folderPath);
+      folder = this.ports.readFolder(folderPath);
     } catch (error) {
       if (!this.ports.exists(folderPath) && this.ports.store.kept.last === folderPath) this.ports.store.change({ last: undefined });
       return this.problem({ name: path.basename(folderPath), folder: folderPath }, "Studio couldn’t open this folder", whyNot(error));
@@ -222,11 +226,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
     const back = await this.recover(folder);
     if (turn !== this.turn) return;
     if (back) this.say(back);
-    const opened = this.current = new Opened(folder);
-    if (folder.run && !store.kept.trusted.includes(folder.path)) {
-      return this.step({ step: "ask", ...this.names(folder), command: folder.run.command });
-    }
-    await this.start(opened);
+    await this.start(this.current = new Opened(folder, agreed));
   }
 
   /** The app may not even start with half an idea in it, so this comes before anything else. Returns what to tell the person. */
@@ -244,14 +244,38 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
   run() {
     const opened = this.current;
     if (!opened || this.app.step !== "ask") return;
-    const { store } = this.ports;
-    store.change({ trusted: [...store.kept.trusted, opened.folder.path] });
+    opened.agreed = opened.folder.run?.plan;
     void this.start(opened);
   }
 
+  /**
+   * Whether what the folder would run now is what the person agreed to. An install is agreed to each time, because it
+   * brings in code that wasn't there before.
+   */
+  private mayRun({ folder, agreed }: Opened): boolean {
+    const { store } = this.ports;
+    const { plan } = folder.run!;
+    const kept = store.kept.trusted[folder.path];
+    if (!(agreed && covers(agreed, plan)) && !(kept && covers({ run: kept }, plan))) return false;
+    if (kept !== plan.run) store.change({ trusted: { ...store.kept.trusted, [folder.path]: plan.run } });
+    return true;
+  }
+
+  /** The only way to a launch. It reads the folder again, whatever was on the screen a moment ago. */
   private async start(opened: Opened) {
+    try {
+      opened.folder = { ...opened.folder, run: this.ports.readFolder(opened.folder.path).run };
+    } catch (error) {
+      return this.problem(this.names(opened.folder), "Studio couldn’t open this folder", whyNot(error));
+    }
     const { folder } = opened;
     if (!folder.run) return this.findAddress(opened);
+    if (!this.mayRun(opened)) {
+      if (this.first.active) return this.first.changed();
+      const { command, scripts, plan } = folder.run;
+      const kept = opened.agreed?.run ?? this.ports.store.kept.trusted[folder.path];
+      return this.step({ step: "ask", ...this.names(folder), command, scripts, ...(kept && kept !== plan.run && { changed: true }) });
+    }
     const attempt = ++opened.attempt;
     const { command, shell } = folder.run;
     const installs = command.includes(" install, then ");
@@ -260,7 +284,7 @@ export class Session implements Omit<Asks, "chooseFolder" | "getAgent" | "toPage
     const latest = () => this.live(opened) && opened.attempt === attempt;
     let started: ReturnType<Ports["startApp"]>;
     try {
-      const marked = installs ? { ...folder, run: { command, shell: shell.map((part) => part.replace(" && ", ` && echo '${INSTALLED}' && `)) } } : folder;
+      const marked = installs ? { ...folder, run: { ...folder.run, shell: shell.map((part) => part.replace(" && ", ` && echo '${INSTALLED}' && `)) } } : folder;
       started = this.ports.startApp(marked);
     } catch (error) {
       return this.problem(this.names(folder), "Your app didn’t start", error instanceof Problem ? error.message : "Try again.");

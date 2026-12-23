@@ -8,6 +8,7 @@ export type House = {
   /** What is installed, once Studio knows. */
   agents(): AgentId[] | undefined;
   findAgents(): Promise<unknown>;
+  /** What `folder` runs is what the person has just agreed to. */
   open(folder: Folder): void;
   /** Ends whatever was started, the files first. */
   close(): void;
@@ -20,6 +21,7 @@ export type House = {
 };
 
 const DONE_FOR = 500;
+const CHANGED = "What this folder runs has changed. Check it, then run it again.";
 
 const offered = ({ path: folder, name, run }: Folder): Found => ({ folder, name, command: run?.command ?? null });
 
@@ -131,13 +133,16 @@ export class FirstRun {
     this.picked = folder.path;
     if ((folder.run?.command ?? null) !== shown.command) {
       this.apps = this.apps.map((app) => (app === shown ? offered(folder) : app));
-      return this.stay("What this folder runs has changed. Check it, then continue.");
+      return this.stay(CHANGED);
     }
-    const { store } = this.ports;
-    // With no command on the screen there was nothing to say yes to.
-    if (folder.run && !store.kept.trusted.includes(folder.path)) store.change({ trusted: [...store.kept.trusted, folder.path] });
     this.go("agent");
     this.house.open(folder);
+  }
+
+  /** The folder would run something else by the time it was to start. The apps say what, and ask again. */
+  changed() {
+    if (this.chosen) this.choose(this.chosen);
+    if (!this.wrong) this.stay(CHANGED);
   }
 
   useAgent(agent: AgentId) {

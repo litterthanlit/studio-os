@@ -37,7 +37,9 @@ const readyStep = (app: AppStep, agent: AgentStep = { step: "working", agent: "c
 export const STATES = {
   "none": {},
   "none-first-time": { app: { step: "none", recent: [] } },
-  "ask": { app: { step: "ask", ...app, command: "npm run dev" } },
+  "ask": { app: { step: "ask", ...app, command: "npm run dev", scripts: [["dev", "next dev"]] } },
+  "ask-changed": { app: { step: "ask", ...app, command: "npm run dev", scripts: [["predev", "node scripts/seed.mjs"], ["dev", "next dev"]], changed: true } },
+  "ask-install": { app: { step: "ask", ...app, command: "npm install, then npm run dev", scripts: [["postinstall", "prisma generate"], ["dev", "next dev"]] } },
   "starting": { app: { step: "starting", ...app, command: "npm run dev" } },
   "address": { app: { step: "address", ...app, ran: "npm run dev" } },
   "address-nothing": { app: { step: "address", ...app, ran: null } },

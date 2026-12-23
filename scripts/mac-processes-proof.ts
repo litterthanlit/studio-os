@@ -115,9 +115,12 @@ async function folders(base: string, home: string) {
   const first = readFolder(shop);
   assert.deepEqual([first.name, first.root, first.path], ["shop", shop, shop]);
   assert.match(first.project, /^mac[0-9a-f]{12}$/);
-  assert.deepEqual(first.run, { command: "npm install, then npm run dev", shell: ["/bin/sh", "-c", "npm install && npm run dev"] });
+  assert.deepEqual(first.run && [first.run.command, first.run.shell], ["npm install, then npm run dev", ["/bin/sh", "-c", "npm install && npm run dev"]]);
   await mkdir(path.join(shop, "node_modules"));
-  assert.deepEqual(readFolder(shop).run, { command: "npm run dev", shell: ["npm", "run", "dev"] });
+  const next = readFolder(shop).run!;
+  assert.deepEqual([next.command, next.shell, next.scripts], ["npm run dev", ["npm", "run", "dev"], [["dev", "vite"]]]);
+  assert.equal(next.plan.run, first.run!.plan.run, "installing changes nothing about what runs after it");
+  assert.ok(first.run!.plan.install && !next.plan.install);
   await symlink(shop, path.join(base, "link"));
   assert.equal(readFolder(path.join(base, "link")).project, first.project, "one repo is one project, however it is reached");
 
@@ -310,17 +313,17 @@ function commands() {
 
 async function stores(base: string) {
   const file = path.join(base, "kept", "studio.json");
-  const empty = { recent: [], agent: null, trusted: [], panel: 240, addresses: {} };
+  const empty = { recent: [], agent: null, trusted: {}, panel: 240, addresses: {} };
   assert.deepEqual(new Store(file).kept, empty);
   const store = new Store(file);
   const recent = Array.from({ length: 10 }, (_, n) => ({ folder: `/a/${n % 9}`, name: `${n}` }));
-  store.change({ recent, agent: "codex", trusted: ["/a", "/a"], panel: 420, bounds: { x: 1, y: 2, width: 800, height: 600 }, addresses: { "/a": "http://localhost:1/" } });
+  store.change({ recent, agent: "codex", trusted: { "/a": "plan" }, panel: 420, bounds: { x: 1, y: 2, width: 800, height: 600 }, addresses: { "/a": "http://localhost:1/" } });
   const again = new Store(file).kept;
   assert.deepEqual(again, store.kept);
   assert.equal(again.recent.length, 8);
-  assert.deepEqual([again.recent[0]!.folder, again.trusted, again.bounds?.width], ["/a/0", ["/a"], 800]);
+  assert.deepEqual([again.recent[0]!.folder, again.trusted, again.bounds?.width], ["/a/0", { "/a": "plan" }, 800]);
   assert.deepEqual(await readdir(path.dirname(file)), ["studio.json"], "nothing is left beside it");
-  for (const text of ["", "{", "null", "[1]", "7", '{"recent":"x","agent":"vim","trusted":{},"panel":"big","bounds":{"x":1},"addresses":[1]}', '{"panel":-4,"recent":[null,1,{"folder":1}]}']) {
+  for (const text of ["", "{", "null", "[1]", "7", '{"recent":"x","agent":"vim","trusted":["/a"],"panel":"big","bounds":{"x":1},"addresses":[1]}', '{"panel":-4,"recent":[null,1,{"folder":1}]}']) {
     await writeFile(file, text);
     assert.deepEqual(new Store(file).kept, empty, text);
   }

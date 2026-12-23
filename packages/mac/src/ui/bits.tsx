@@ -1,5 +1,5 @@
 import { createContext, use, type ButtonHTMLAttributes } from "react";
-import { shortPath } from "./words";
+import { runs, shortPath } from "./words";
 
 const LOOKS = {
   primary: "bg-ink text-page font-medium hover:opacity-85 px-4",
@@ -16,6 +16,12 @@ export function Button({ look = "secondary", className = "", ...rest }: ButtonHT
   const drawn = framed && look !== "primary" ? "quiet" : look;
   const size = !framed ? "h-9" : drawn === "primary" ? "h-10 min-w-30" : "h-10";
   return <button type="button" className={`${size} rounded-panel text-[13px] transition-opacity duration-100 ${LOOKS[drawn]} ${className}`} {...rest} />;
+}
+
+/** Says what it is about to run. A long name is cut to look at, and read out whole. */
+export function Run({ name, command, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { name: string; command: string }) {
+  const says = runs(name, command);
+  return <Button look="primary" title={says} className="max-w-full min-w-0 truncate" {...rest}>{says}</Button>;
 }
 
 export function IconButton({ label, className = "", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {

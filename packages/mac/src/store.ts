@@ -6,7 +6,8 @@ export type Rectangle = { x: number; y: number; width: number; height: number };
 export type Kept = {
   recent: Recent[];
   agent: AgentId | null;
-  trusted: string[];
+  /** The folders the person has let run, each with the plan they said yes to. */
+  trusted: Record<string, string>;
   panel: number;
   zoom?: number;
   bounds?: Rectangle;
@@ -37,20 +38,24 @@ function rectangle(value: unknown): Rectangle | undefined {
   return number(x) && number(y) && number(width) && number(height) && width > 0 && height > 0 ? { x, y, width, height } : undefined;
 }
 
+/** Older versions kept `trusted` as a list with no plan in it, which reads as nothing here, so those folders ask once more. */
+const texts = (value: unknown): Record<string, string> =>
+  Object.fromEntries(Object.entries(object(value)).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+
 function checked(value: unknown): Kept {
   const { recent, agent, trusted, panel, zoom, bounds, addresses, welcomed, last } = object(value);
   const window = rectangle(bounds);
   return {
     recent: recents(recent),
     agent: agent === "claude" || agent === "codex" || agent === "cursor" ? agent : null,
-    trusted: [...new Set(list(trusted).filter((folder) => typeof folder === "string"))],
+    trusted: texts(trusted),
     panel: number(panel) && panel >= PANEL.min ? panel : PANEL.start,
     // Left out at 100%.
     ...(number(zoom) && zoom > 1 && ZOOMS.includes(zoom) && { zoom }),
     ...(window && { bounds: window }),
     ...(welcomed === true && { welcomed }),
     ...(typeof last === "string" && last && { last }),
-    addresses: Object.fromEntries(Object.entries(object(addresses)).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
+    addresses: texts(addresses),
   };
 }
 

@@ -1,8 +1,8 @@
 import { X } from "lucide-react";
 import { use, useEffect, useRef, useState, type FormEvent, type HTMLAttributes, type ReactNode } from "react";
 import type { AppStep, Asks, Recent } from "../shared";
-import { Activity, Button, Framed, IconButton, Path } from "./bits";
-import { lastLine } from "./words";
+import { Activity, Button, Framed, IconButton, Path, Run } from "./bits";
+import { installs, lastLine, runs } from "./words";
 
 type Of<S extends AppStep["step"]> = Extract<AppStep, { step: S }>;
 
@@ -40,14 +40,22 @@ function RecentApps({ recent, ask }: { recent: Recent[]; ask: Asks }) {
 function Ask({ app, ask }: { app: Of<"ask">; ask: Asks }) {
   return (
     <>
-      <Title>Run {app.name}?</Title>
-      <Text>Studio runs this in your folder. Only run folders you trust.</Text>
+      <Title>{runs(app.name, app.command)}?</Title>
+      <Text>{app.changed ? "What it runs has changed since you last said yes." : installs(app.command) ? "Its packages are missing. Installing them also runs their own scripts." : "Studio runs this in your folder. Only run folders you trust."}</Text>
       <div className="mt-5 rounded-panel border border-line bg-surface px-3 py-2.5">
         <code className="block max-h-24 overflow-auto font-mono text-[13px] break-all whitespace-pre-wrap select-text" tabIndex={0} aria-label="Command">{app.command}</code>
         <p className="mt-1 mb-0 flex min-w-0 gap-1 text-[13px] text-second">in <Path path={app.folder} /></p>
+        {app.scripts.length > 0 && (
+          <dl tabIndex={0} aria-label="Scripts it runs" className="mt-2.5 mb-0 max-h-28 overflow-auto border-t border-line pt-2 font-mono text-xs leading-5 text-second select-text">
+            {app.scripts.map(([name, text]) => (
+              <div key={name}><dt className="inline text-ink">{name}</dt> <dd className="ml-0 inline break-all whitespace-pre-wrap">{text}</dd></div>
+            ))}
+          </dl>
+        )}
       </div>
+      <p className="mt-3 mb-0 text-[13px] text-pretty text-second">Studio remembers this, and asks again if it changes.</p>
       <Actions>
-        <Button look="primary" onClick={() => ask.run()}>Run it</Button>
+        <Run name={app.name} command={app.command} onClick={() => ask.run()} />
         <Button onClick={() => ask.chooseFolder()}>Choose another folder</Button>
       </Actions>
     </>

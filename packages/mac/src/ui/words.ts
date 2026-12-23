@@ -2,6 +2,10 @@ import type { AgentId } from "../shared";
 
 export const AGENT_NAMES: Record<AgentId, string> = { claude: "Claude Code", codex: "Codex", cursor: "Cursor" };
 
+/** Said the same way wherever Studio asks to run a folder. */
+export const runs = (name: string, command: string) => `${installs(command) ? "Install & run" : "Run"} ${name}`;
+export const installs = (command: string) => command.includes(" install, then ");
+
 /** The home folder as ~, and the middle of a deep path left out. */
 export function shortPath(path: string) {
   const parts = path.replace(/^\/(Users|home)\/[^/]+/, "~").split("/");

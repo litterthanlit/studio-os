@@ -100,7 +100,7 @@ async function main() {
 
     // Every state renders.
     const says: Record<Exclude<Name, "setup-done">, string | RegExp> = {
-      "none": "Open your app", "none-first-time": "Open your app", "ask": "Run shop?", "starting": "Starting shop",
+      "none": "Open your app", "none-first-time": "Open your app", "ask": "Run shop?", "ask-changed": /has changed since you last said yes/, "ask-install": "Install & run shop?", "starting": "Starting shop",
       "address": "Where does shop run?", "address-wrong": /Nothing answers there/,
       "address-nothing": /found nothing to start here/, "installing": "Installing what shop needs", "choose-one": "Who makes your ideas?", "problem": "shop stopped before it was ready",
       "open": "localhost:3000", "choose": "Who makes your ideas?", "choose-looking": "Looking for your agents…",
@@ -136,7 +136,10 @@ async function main() {
     await does(page, () => button(page, "App").click(), [["goTo", "app"]]);
 
     await scene(page, "ask");
-    await does(page, () => button(page, "Run it").click(), [["run"]]);
+    await does(page, () => button(page, "Run shop").click(), [["run"]]);
+    await shown(page, "Studio remembers this, and asks again if it changes.");
+    assert.equal(await page.getByLabel("Command").innerText(), "npm run dev");
+    assert.equal(await page.getByLabel("Scripts it runs").innerText(), "dev next dev");
     await does(page, () => button(page, "Choose another folder").click(), [["chooseFolder"]]);
 
     await scene(page, "starting");
@@ -220,7 +223,7 @@ async function main() {
     await scene(page, "none", { app: { step: "none", recent: [] } });
     assert.equal(await focused(), "Choose folder");
     await scene(page, "ask");
-    await button(page, "Run it").focus();
+    await button(page, "Run shop").focus();
     await forget(page);
     await scene(page, "starting");
     assert.equal(await focused(), "See what it printed");
@@ -432,7 +435,7 @@ async function main() {
     const app = { name: long, folder: deep };
     const longStates: [Name, Partial<Shown>?][] = [
       ["none", { app: { step: "none", recent: [{ folder: deep, name: long }] } }],
-      ["ask", { app: { step: "ask", ...app, command } }],
+      ["ask", { app: { step: "ask", ...app, command, scripts: [["dev", command], [long, long]] } }],
       ["starting", { app: { step: "starting", ...app, command }, panel: { open: true, tab: "app", height: 160 } }],
       ["address", { app: { step: "address", ...app, ran: command, wrong: long.repeat(3) } }],
       ["problem", { app: { step: "problem", ...app, ran: command, title: `${long} stopped`, detail: long.repeat(20) } }],

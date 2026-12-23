@@ -23,8 +23,11 @@ export type Setup =
 
 export type AppStep =
   | { step: "none"; recent: Recent[] }
-  /** Running a folder runs its code, so the first time the person says so. */
-  | { step: "ask"; name: string; folder: string; command: string }
+  /**
+   * Running a folder runs its code, so the person says so first, and again when what runs has `changed` or packages
+   * are missing. `scripts` is what stands behind the command.
+   */
+  | { step: "ask"; name: string; folder: string; command: string; scripts: Array<[string, string]>; changed?: boolean }
   | { step: "starting"; name: string; folder: string; command: string; installing?: boolean }
   /** The app runs, or there is nothing to run, and Studio can't tell at which address. `ran` is the command, if there was one. */
   | { step: "address"; name: string; folder: string; ran: string | null; wrong?: string }

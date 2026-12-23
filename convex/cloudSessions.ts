@@ -3,6 +3,11 @@ import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { assertServiceSecret, requireUnscopedUser } from "./authHelpers";
 import { installationBlock } from "../lib/repo/installation-access";
+import { recordApproval } from "./approvals";
+import { cloudTarget } from "../lib/cloud/approval-target";
+import { sha256Hex } from "../lib/verify/approval";
+import { pastChoices } from "../lib/verify/choice";
+import type { CloudFrame } from "../lib/cloud/types";
 import { sameLink, type CloudRecord } from "../lib/cloud/store";
 
 const access = {
@@ -73,9 +78,24 @@ async function authorize(
   return { ownerId, pinned };
 }
 
+// Do the same access and installation checks as a full read, even for an
+// unchanged revision. Sessions created before this index fall back to read.
+export const unchanged = query({
+  args: { ...access, sessionId: v.string(), revision: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const { ownerId, pinned } = await authorize(ctx, args);
+    const head = await ctx.db.query("cloudSessionHeads")
+      .withIndex("by_project_and_session", q => q.eq("projectId", args.projectId).eq("sessionId", args.sessionId))
+      .unique();
+    return !!head && ownerId === head.ownerId && sameLink(head, pinned)
+      && head.revision === args.revision && !head.failed && (!head.expiresAt || head.expiresAt > Date.now());
+  },
+});
+
 export const read = query({
-  args: { ...access, key: v.string(), byTask: v.boolean(), includeFrame: v.boolean() },
-  returns: v.object({ link, preference, state: v.optional(v.string()), frame: v.optional(v.string()) }),
+  args: { ...access, key: v.string(), byTask: v.boolean(), includeFrame: v.boolean(), includeChoices: v.optional(v.boolean()) },
+  returns: v.object({ link, preference, choices: v.optional(v.string()), state: v.optional(v.string()), frame: v.optional(v.string()) }),
   handler: async (ctx, args) => {
     const { ownerId, pinned } = await authorize(ctx, args);
     const { projectId, key } = args;
@@ -102,8 +122,12 @@ export const read = query({
             )
             .unique()
         : null;
+    const decisions = args.includeChoices ? await ctx.db.query("approvals")
+      .withIndex("by_project_current", q => q.eq("projectId", projectId).eq("current", true))
+      .order("desc").take(11) : undefined;
     return {
       link: pinned,
+      ...(decisions ? { choices: JSON.stringify(pastChoices(decisions) ?? null) } : {}),
       preference: prefs?.ownerId === ownerId ? prefs.preference : ("visual" as const),
       ...(row ? { state: row.state } : {}),
       ...(artifact ? { frame: artifact.frame } : {}),
@@ -119,11 +143,13 @@ export const commit = mutation({
     frame: v.optional(v.union(v.null(), v.string())),
     preference: v.optional(preference),
     start: v.optional(v.boolean()),
+    targetCaptureId: v.optional(v.id("captures")),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { ownerId, pinned } = await authorize(ctx, args);
-    const { projectId, expected, state } = args;
+    const { projectId, expected, targetCaptureId } = args;
+    let state = args.state;
     const record = JSON.parse(state) as CloudRecord;
     const { sessionId, taskId, revision } = record.session;
     if (record.session.projectId !== projectId || !sameLink(record.link, pinned)) fail("LINK_CHANGED");
@@ -156,6 +182,55 @@ export const commit = mutation({
       )
         fail("FORBIDDEN");
     }
+    const saved = prev ? JSON.parse(prev.state) as CloudRecord : undefined;
+    const decision = record.session.approval;
+    if (decision && !saved?.session.approval) {
+      // The submitted decision may supply a reason, never an invented pick.
+      // Resolve the option against the persisted, owner-kept revision.
+      const kept = saved?.session;
+      const draft = kept?.draft;
+      const option = kept?.options.find(o => o.id === kept.activeId);
+      if (args.actingUserId || !targetCaptureId || !args.frame || !kept || !draft || !option ||
+          saved?.job?.kind !== "approve" || saved.job.expiresAt <= Date.now() ||
+          !kept.consented || !decision.verified || decision.digest !== draft.digest ||
+          draft.capture !== saved.frameDigest || record.frameDigest !== saved.frameDigest ||
+          !draft.capture || draft.optionId !== option.id || record.session.activeId !== option.id ||
+          JSON.stringify(record.session.draft) !== JSON.stringify(draft))
+        fail("INVALID_SELECTION");
+      const frame = JSON.parse(args.frame) as CloudFrame;
+      const digest = await sha256Hex(JSON.stringify([frame.image, frame.pressImage ?? null,
+        frame.width, frame.height, frame.pressedScale ?? null, ...(frame.scrollY ? [frame.scrollY] : [])]));
+      const target = await ctx.db.get(targetCaptureId);
+      const { metadata } = await cloudTarget(sessionId, frame);
+      if (digest !== draft.capture || !target || target.role !== "target" || target.claimed || target.approvalId ||
+          target.projectId !== projectId || Object.entries(metadata).some(([k,v]) =>
+            target.metadata[k as keyof typeof metadata] !== v)) fail("CAPTURE_STATE_MISMATCH");
+      const directionId = "cloud:" + sessionId;
+      const duplicate = await ctx.db.query("approvals")
+        .withIndex("by_project_direction_current", q =>
+          q.eq("projectId", projectId).eq("directionId", directionId).eq("current", true)).first();
+      if (duplicate) fail("REVISION_CONFLICT");
+      const describe = ({title, summary}: typeof option) => ({title, summary});
+      const reason = decision.reason?.trim();
+      const annotations = record.memory?.annotations ?? "";
+      if ((reason?.length ?? 0) > 2000 || annotations.length > 16000) fail("SESSION_LIMIT");
+      await recordApproval(ctx, {
+        version: 1, projectId, directionId, pickedOptionMessageId: draft.digest,
+        optionId: option.id, itemId: directionId + ":" + option.id,
+        expectedRevision: kept.revision - 1, targetCaptureId, metadata, annotations,
+        approvedBy: ownerId, approvedAt: Date.now(), ...(reason ? {reason} : {}),
+        choice: {
+          asked: kept.intent, ...(kept.selection ? {screen: kept.selection.label} : {}),
+          picked: {label: option.id, ...describe(option)},
+          over: kept.options.filter(o => o.id !== option.id).map(describe),
+        },
+      });
+      // Only the canonical row supplies past choices. Forgetting it removes the
+      // choice from future briefs, even when the session is resumed.
+      delete record.memory;
+      state = JSON.stringify(record);
+    } else if (targetCaptureId || JSON.stringify(saved?.session.approval) !== JSON.stringify(decision) ||
+               JSON.stringify(saved?.memory) !== JSON.stringify(record.memory)) fail("FORBIDDEN");
     if (args.start) {
       const hour = Math.floor(Date.now() / 3600000);
       const usage = await ctx.db
@@ -184,6 +259,15 @@ export const commit = mutation({
       if (old) await ctx.db.delete(old._id);
       if (args.frame) await ctx.db.insert("cloudFrames", { projectId, sessionId, frame: args.frame });
     }
+    const head = await ctx.db.query("cloudSessionHeads")
+      .withIndex("by_project_and_session", q => q.eq("projectId", projectId).eq("sessionId", sessionId))
+      .unique();
+    const marker = {
+      projectId, ownerId, sessionId, revision, ...pinned, failed: !!record.session.error,
+      ...(record.job ? { expiresAt: record.job.expiresAt } : {}),
+    };
+    if (head) await ctx.db.replace(head._id, marker);
+    else await ctx.db.insert("cloudSessionHeads", marker);
     if (prev) await ctx.db.patch(prev._id, { revision, state, updatedAt: Date.now() });
     else
       await ctx.db.insert("cloudSessions", {

@@ -83,6 +83,9 @@ async function proof() {
   await assert.rejects(run(), /authorization/);
   assert.deepEqual(initial, saved);
   granted = true;
+  saved.session.dismissed = true;
+  await assert.rejects(run(), /authorization/);
+  saved.session.dismissed = false;
   const dead = {
     ...provider,
     generate: async () => {

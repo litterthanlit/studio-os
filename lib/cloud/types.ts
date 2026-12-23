@@ -28,7 +28,18 @@ export type CloudFrame = {
   targets: CloudTarget[];
   pressedScale?: number;
 };
-export type CloudRunner = { render(input: RenderInput): Promise<CloudFrame> };
+// Private server-side context. Never serialized as part of a CloudSession.
+export type EditRun = {
+  scope: string;
+  ticket?: string;
+  paths: string[];
+  retain(ticket: string): void;
+};
+export type CloudRunner = {
+  render(input: RenderInput, edit?: EditRun): Promise<CloudFrame>;
+  canReuse?(ticket: string, scope: string): boolean;
+  release?(ticket: string): Promise<void>;
+};
 export type CloudControl = {
   id: string;
   label: string;
@@ -47,7 +58,40 @@ export type CloudOption = {
   edits: CloudEdit[];
   controls: CloudControl[];
 };
+export type CloudComposition = Pick<CloudOption, "id" | "title" | "summary"> & {
+  baseId: string;
+  edits?: CloudEdit[];
+  controls?: CloudControl[];
+  take?: { optionId: string; section: string }[];
+};
+export type CloudCardPosition = { optionId: string | null; x: number; y: number };
+export type CloudLayout = { order?: string[]; positions?: CloudCardPosition[] };
+export type LayoutChange =
+  | { order: string[] }
+  | { position: CloudCardPosition }
+  | { reset: true };
 export type CloudPreference = "visual" | "always" | "manual";
+/** Coordinates are in the original PNG, with (0,0) at its top left. */
+export type MarkPoint = [number, number];
+export type CloudMark = { kind: "pin" | "box" | "lasso"; points: MarkPoint[] };
+export type CloudAnnotation = CloudMark & {
+  id: string;
+  number: number;
+  text: string;
+  section?: string;
+  target?: CloudTarget;
+  bounds: Pick<CloudTarget, "x" | "y" | "width" | "height">;
+  revision: number;
+  route: string;
+  theme: "light" | "dark";
+  reducedMotion: boolean;
+  optionId: string | null;
+  viewport: { width: number; height: number; scrollY: number };
+  capture: string;
+  context: string;
+  resolved?: { by: "owner" | "agent"; optionId: string | null };
+};
+export type ResolvePin = { id: string; optionId: string };
 export type CloudSession = {
   projectId: string;
   sessionId: string;
@@ -68,12 +112,14 @@ export type CloudSession = {
   scope: "instance" | "component" | "screen";
   paths: string[];
   options: CloudOption[];
+  layout?: CloudLayout;
   activeId: string | null;
-  plan?: { command: string; install: string; digest: string };
+  plan?: { command: string; install: string; digest: string; fixedFrame?: true };
   consented: boolean;
   canUndo: boolean;
   canRedo: boolean;
   notes: string[];
+  annotations?: CloudAnnotation[];
   availablePaths: string[];
   publicationEnabled: boolean;
   status:
@@ -91,6 +137,9 @@ export type CloudSession = {
   error?: string;
 };
 export type CloudResponse = {
+  layoutUndo?: boolean;
+  layoutRedo?: boolean;
+  capture?: string;
   previews?: { optionId: string | null; image: string }[];
   pastChoices?: import("../verify/choice").PastChoices;
   session: CloudSession;
@@ -101,10 +150,13 @@ export type CloudAction =
   | { action: "open"; taskId: string; intent: string; route?: string; visual?: boolean; explicit?: boolean }
   | { action: "discover"; taskId: string; resume?: boolean }
   | { action: "note"; text: string }
+  | { action: "annotate"; mark: CloudMark; text: string; section?: string }
+  | { action: "pin_status"; id: string; state: "open" | "resolved" | "remove" }
   | { action: "status" | "resume" | "plan" | "render" | "cancel" | "keep" | "undo" | "redo" | "dismiss" }
   | { action: "consent"; digest: string }
   | {
       action: "select";
+      mark?: CloudMark;
       intent?: string;
       selector: string;
       paths: string[];
@@ -112,9 +164,11 @@ export type CloudAction =
     }
   | { action: "preference"; preference: CloudPreference }
   | { action: "view"; route?: string; scrollY?: number; theme?: "light" | "dark"; reducedMotion?: boolean }
-  | { action: "submit"; options: CloudOption[] }
+  | { action: "submit"; options: CloudOption[]; resolvePins?: ResolvePin[] }
+  | { action: "compose"; composition: CloudComposition; resolvePins?: ResolvePin[] }
+  | { action: "arrange"; change: LayoutChange }
   | { action: "mix"; optionId: string; section: string }
-  | { action: "screen" }
+  | { action: "screen"; markup?: boolean }
   | { action: "source"; path: string; offset?: number }
   | { action: "switch"; optionId: string | null }
   | { action: "tune"; controlId: string; value: number }

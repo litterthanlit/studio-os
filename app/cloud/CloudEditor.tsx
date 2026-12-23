@@ -2,8 +2,12 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, Columns2, Component, Focus, Frame, LoaderCircle, Moon, MousePointer2, PanelsTopLeft, Redo2, RefreshCw, Sun, Undo2, X } from "lucide-react";
-import type { CloudResponse, CloudTarget } from "@/lib/cloud/types";
+import { MessageSquarePlus } from "lucide-react";
+import type { CloudMark, CloudResponse, CloudTarget } from "@/lib/cloud/types";
+import { markBounds, markTarget, visiblePin } from "@/lib/cloud/mark";
+import { MarkToolbar, PinList } from "./Marks";
 import { Compare, ideaLetter, MixSections } from "./Directions";
+import { orderedOptions } from "@/lib/cloud/layout";
 import { Confirm, DetailNote, Launch, Note, Outcome, Preferences, Review, ScreenPager, WaitingForAgent } from "./Panels";
 import { MotionPreview } from "./MotionPreview";
 import { Preview, Slider, displayValue, type Change } from "./Preview";
@@ -23,7 +27,9 @@ export function Notice({ children, onExit }: { children: ReactNode; onExit?: () 
 
 export function CloudEditor(props: EditorProps) {
   const { data, pending, busy, error, send, refresh, buildPreviews } = useCloudSession(props);
-  const [picked, setPicked] = useState<{ target: CloudTarget; screen: boolean; revision: number }>();
+  const [picked, setPicked] = useState<{ target: CloudTarget; screen: boolean; revision: number; mark?: CloudMark }>();
+  const [markMode, setMarkMode] = useState<CloudMark["kind"]>();
+  const [focusedPin, focusPin] = useState<{ id: string }>();
   const [change, setChange] = useState<Change>();
   const [review, setReview] = useState<CloudResponse>();
   const [zoom, setZoom] = useState(false);
@@ -46,7 +52,8 @@ export function CloudEditor(props: EditorProps) {
     <button className="ce-primary" disabled={busy} onClick={() => send({ action: "resume" })}>Reopen</button>{error}</Notice>;
 
   const screen = session.scope === "screen" && !!session.selection;
-  const selected = screen && !picked ? session.selection : frame?.targets.find(t => t.selector === (picked?.target ?? session.selection)?.selector);
+  const selected = screen && (!picked || picked.mark) ? session.selection :
+    frame?.targets.find(t => t.selector === (picked?.mark ? session.selection : picked?.target ?? session.selection)?.selector);
   const active = session.options.find(o => o.id === session.activeId);
   const depth = !screen ? active?.controls.find(c => c.unit === "scale") : undefined;
   const mismatch = depth && frame?.pressedScale !== undefined && Math.abs(frame.pressedScale - depth.value) > 0.003;
@@ -54,11 +61,14 @@ export function CloudEditor(props: EditorProps) {
   const canCancel = pending ? ["consent", "render", "switch", "tune", "mix", "view", "undo", "redo"].includes(pending) : waiting;
   const locked = busy || waiting;
   const blocked = locked || !!session.draft || !!session.approval || !!picked;
+  const adjusting = change?.revision === session.revision && (!locked || pending === "tune") ? change : undefined;
+  const marking = !blocked && !route && !adjusting && markMode;
   const hasOptions = session.options.length > 0;
   const compare = (comparing ?? !active) && screen && hasOptions && !session.draft && !picked;
   const panel = { session, send, busy: locked };
   const shaping = {
-    revision: session.revision, change, disabled: blocked, preview: setChange,
+    revision: session.revision, change: adjusting,
+    disabled: blocked, preview: setChange,
     commit: async (c: Change) => {
       const current = active?.controls.find(control => control.id === c.id);
       if (current && c.value !== current.value) await send({ action: "tune", controlId: c.id, value: c.value }, c.revision);
@@ -93,10 +103,10 @@ export function CloudEditor(props: EditorProps) {
         </button>}
         <button data-testid="cloud-original" aria-pressed={!active && !compare} disabled={blocked}
           onClick={() => focus(null)}>Original</button>
-        {session.options.map((o, index) => <button key={o.id} aria-pressed={o.id === session.activeId && !compare} title={o.title}
+        {orderedOptions(session).map(o => <button key={o.id} aria-pressed={o.id === session.activeId && !compare} title={o.title}
           data-testid={"cloud-option-" + o.id} disabled={blocked}
           onClick={() => focus(o.id)}>
-          <span>{ideaLetter(index)}</span><span className="ce-cut ce-option-title">{o.title}</span>
+          <span>{ideaLetter(session.options.indexOf(o))}</span><span className="ce-cut ce-option-title">{o.title}</span>
         </button>)}
       </nav>}
       {canCancel ? <div className="ce-actions ce-panel" role="status">
@@ -134,6 +144,10 @@ export function CloudEditor(props: EditorProps) {
             <ScreenPager frame={frame} disabled={blocked} send={send} />}
           <div className="ce-row ce-view">
             <span className="ce-update" role="status">{locked && <><LoaderCircle size={14} />Updating…</>}</span>
+            {!compare && !session.draft && <button aria-pressed={!!marking} title="Annotate" aria-label="Annotate"
+              data-testid="cloud-annotate" disabled={blocked || !!shaping.change || route !== undefined} onClick={() => setMarkMode(marking ? undefined : "pin")}>
+              <MessageSquarePlus size={16} /><span className="ce-mark-label">Annotate</span>
+            </button>}
             {selected && !compare && <button aria-pressed={zoom} title={screen ? "Actual size" : "Focus selection"}
               aria-label={screen ? "Actual size" : "Focus selection"}
               onClick={() => setZoom(!zoom)}><Focus size={16} /></button>}
@@ -145,13 +159,28 @@ export function CloudEditor(props: EditorProps) {
               {session.theme === "light" ? <Moon size={16} /> : <Sun size={16} />}</button>
           </div>
         </div>
-        {compare ? <Compare data={data} busy={locked} focus={focus} buildPreviews={(ids) => { setComparing(true); void buildPreviews(ids); }} /> : <>
+        {compare ? <Compare data={data} busy={locked} send={send} focus={focus} buildPreviews={(ids) => { setComparing(true); void buildPreviews(ids); }} /> : <>
           <div className="ce-viewport" data-actual={!!screen && zoom}>
-            <Preview {...shaping} frame={frame} selection={screen && !picked ? undefined : selected}
+            <Preview {...shaping} frame={frame} option={active} selection={screen && !picked ? undefined : selected}
               depth={picked ? undefined : depth} zoom={!screen && zoom} actualSize={!!screen && zoom}
+              marks={!session.draft ? {
+                mode: marking || undefined,
+                draft: picked?.revision === session.revision ? picked.mark : undefined,
+                pins: session.annotations?.filter(p => !p.resolved && visiblePin(p, session, data.capture)) ?? [],
+                cancel: () => setMarkMode(undefined),
+                inspect: id => focusPin({ id }),
+                finish: mark => {
+                  const target = markTarget(frame, mark);
+                  setMarkMode(undefined);
+                  setPicked({ revision: session.revision, screen: !session.selection, mark,
+                    target: session.selection ? target ?? { selector: ":screen", label: "Marked area", ...markBounds(mark) }
+                      : { selector: ":screen", label: "Whole screen", x: 0, y: 0, width: frame.width, height: frame.height,
+                        path: scene ? frame.targets.find(t => t.selector === "#studio-shader")?.path : undefined } });
+                },
+              } : undefined}
               onPoint={(target) => { setPicked({ target, screen: false, revision: session.revision }); setZoom(false); }} />
           </div>
-          {!hasOptions && !picked && route === undefined ?
+          {marking ? <MarkToolbar mode={marking} set={setMarkMode} /> : !hasOptions && !picked && route === undefined ?
             <div className="ce-launch-screen ce-panel ce-row">
               <button className="ce-primary" data-testid="cloud-screen" disabled={blocked}
                 onClick={() => {
@@ -164,12 +193,12 @@ export function CloudEditor(props: EditorProps) {
               <span className="ce-row"><MousePointer2 size={14} />Or point at a detail</span>
             </div> :
             <div className="ce-hint ce-row" role="status">
-              {picked ? "Check the selection before asking for ideas." : session.draft ?
+              {picked?.mark ? "Add a note to this area." : picked ? "Check the selection before asking for ideas." : session.draft ?
                 session.approval ? "Approved version" : "Choose Undo to keep editing this draft." : session.selection && !selected ?
                 "This target moved. Select it again." : depth ?
                 <>Hold to try the press. Drag sideways to adjust.</> : screen ?
                 "Point at a detail to leave feedback for your agent." :
-                frame.targets.length ? <><MousePointer2 size={14} />Point at something to change it.</> : "No selectable elements on this screen."}
+                frame.targets.length ? <><MousePointer2 size={14} />Point at something to change it.</> : "Use Annotate to point anywhere on this screen."}
             </div>}
         </>}
         {session.selection && <Note {...panel} hidden={!!picked || !!session.draft || compare} />}
@@ -178,9 +207,9 @@ export function CloudEditor(props: EditorProps) {
         {picked && picked.revision !== session.revision ? <div className="ce-stack">
           <p role="status">This screen changed. Check the latest version before continuing.</p>
           <button onClick={() => setPicked(undefined)}>Show latest version</button>
-        </div> : picked ? (screen && hasOptions
-          ? <DetailNote {...panel} target={picked.target} scrollY={frame.scrollY} close={() => setPicked(undefined)} />
-          : <Confirm {...panel} target={picked.target} screen={picked.screen} close={() => setPicked(undefined)} />) :
+        </div> : picked ? ((screen && hasOptions) || (picked.mark && session.selection)
+          ? <DetailNote {...panel} target={picked.target} mark={picked.mark} close={() => setPicked(undefined)} />
+          : <Confirm {...panel} target={picked.target} mark={picked.mark} screen={picked.screen} close={() => setPicked(undefined)} />) :
           <div className="ce-stack">
             <div className="ce-row ce-heading">
               {screen ? <PanelsTopLeft size={18} /> : <Component size={18} />}
@@ -198,6 +227,7 @@ export function CloudEditor(props: EditorProps) {
             </> : screen && !hasOptions ? <WaitingForAgent session={session} /> :
               <p>{hasOptions ? "This is the original. Choose an idea to try it here." :
                 "Your selection is saved. Continue in your agent’s chat to see ideas here."}</p>}
+            <PinList {...panel} focus={focusedPin} capture={data.capture} />
             {session.paths.length > 0 && <details>
               <summary>Source files</summary>
               {session.paths.map((path) => <p key={path}>{path}</p>)}

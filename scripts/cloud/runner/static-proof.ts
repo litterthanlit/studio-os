@@ -186,6 +186,8 @@ async function sessionProof(
   const path = option.edits[0].path;
   const route = prefix + path;
   const projectId = "poster";
+  let starts = 0, releases = 0, scope = "";
+  const modes: string[] = [];
   const snapshot: Snapshot = {
     link: {
       baseSha: commit,
@@ -205,8 +207,9 @@ async function sessionProof(
       async read() {
         return structuredClone(snapshot);
       },
-      async write({ expected, record, frame }) {
+      async write({ expected, record, frame, start }) {
         assert.equal(snapshot.record?.session.revision ?? 0, expected);
+        if (start) starts++;
         snapshot.record = structuredClone(record);
         if (frame !== undefined) snapshot.frame = frame ?? undefined;
       },
@@ -219,7 +222,19 @@ async function sessionProof(
       return { [path]: html };
     },
     runner: {
-      async render(input) {
+      canReuse(ticket, binding) {
+        return ticket === "server-only" && binding === scope;
+      },
+      async release(ticket) {
+        assert.equal(ticket, "server-only");
+        releases++;
+      },
+      async render(input, edit) {
+        modes.push(!edit ? "cold verification" : edit.ticket ? "warm" : "start");
+        if (edit) {
+          scope = edit.scope;
+          edit.retain("server-only");
+        }
         assert.equal(input.route, route);
         if (html.equals(input.files[path])) return before;
         assert(edited.equals(input.files[path]));
@@ -266,8 +281,16 @@ async function sessionProof(
   await send(agent, "submit", { options: [option] });
   const selected = await send(owner, "switch", { optionId: option.id });
   assert.deepEqual(selected.frame, after);
+  assert(!JSON.stringify(selected).includes("server-only"));
+  assert(!JSON.stringify(await send(agent, "status")).includes("server-only"));
   const kept = await send(owner, "keep");
   assert.deepEqual(kept.session.draft?.edits, exactEdits(option));
+  const verified = await send(owner, "approve", { digest: kept.session.draft!.digest });
+  assert(verified.session.approval?.dryRun && verified.session.approval.verified);
+  assert.deepEqual(modes, ["start", "warm", "cold verification"]);
+  assert.equal(starts, 2);
+  assert.equal(releases, 1);
+  assert.equal(snapshot.record?.previewTicket, undefined);
 }
 
 async function main() {

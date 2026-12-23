@@ -93,7 +93,8 @@ async function startHost(name: string, bound = true) {
   await client.connect(b);
   assert.match(client.getInstructions()!, /even without naming Studio/);
   const tools = (await client.listTools()).tools;
-  assert.equal(tools.length, 33);
+  assert.equal(tools.length, 34);
+  assert.equal(tools.find(t => t.name === "compose_cloud_option")?.annotations?.destructiveHint, false);
   assert.equal(tools.find(t => t.name === "open_cloud_session")?._meta?.["openai/outputTemplate"], STUDIO_CANVAS_APP_URI);
   assert.equal(tools.find(t => t.name === "inspect_cloud_session")?.annotations?.readOnlyHint, true);
   assert.equal(tools.some(t => /approve|publish/.test(t.name)), false);
@@ -159,6 +160,8 @@ async function appProof(host: Awaited<ReturnType<typeof startHost>>, initial: ob
     await card.getByRole("button", { name: "Refresh" }).click();
     await card.getByText("Press 0.94").waitFor();
     await page.waitForFunction(() => document.body.dataset.context?.includes("0.94"));
+    await card.getByText("1 open pin").waitFor();
+    assert.match(await page.evaluate(() => document.body.dataset.context!), /Lighten this edge/);
     assert.doesNotMatch(await page.evaluate(() => document.body.dataset.context!), /transform|cart.css/);
     if (process.env.STUDIO_HOST_EVIDENCE) {
       mkdirSync(process.env.STUDIO_HOST_EVIDENCE, { recursive: true });
@@ -227,6 +230,7 @@ async function main() {
     await second.call("submit_cloud_options", { ...submit, action: "approve" }, true);
     await second.call("submit_cloud_options", submit);
     await owner("switch", { optionId: "B" });
+    await owner("annotate", { mark: { kind: "pin", points: [[55, 27]] }, text: "Lighten this edge." });
     await appProof(second, opened.raw);
     await owner("note", { text: "Keep this press, but try the spacing from C." });
     await third.call(inspect, { trigger, resume: true }, true);
@@ -235,6 +239,8 @@ async function main() {
     const result = await third.call(open, { trigger: "explicit", sessionId: history.recent[0].sessionId });
     assert.equal(result.data.sessionId, sessionId);
     assert.equal(result.data.notes[0], "Keep this press, but try the spacing from C.");
+    assert.equal(result.data.annotations[0].text, "Lighten this edge.");
+    assert.equal(result.data.annotations[0].current, false);
     assert.equal(result.data.options[1].controls[0].value, 0.94);
     assert.equal(result.data.activeId, "B");
     assert.equal(result.data.sessionUrl, opened.data.sessionUrl);

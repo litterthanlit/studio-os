@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { CloudControl, CloudFrame, CloudTarget } from "@/lib/cloud/types";
+import type { CloudControl, CloudFrame, CloudOption, CloudTarget } from "@/lib/cloud/types";
+import { instantHint } from "./instant";
+import { Marks, type MarkLayer } from "./Marks";
 
 export function displayValue(control: CloudControl, value: number) {
   const scale = control.unit === "scale";
@@ -22,7 +24,7 @@ export function Slider({ control, revision, disabled, change, preview, commit }:
   const origin = useRef<number | null>(null);
   function finish() {
     origin.current = null;
-    if (editing) commit(change);
+    if (editing && !disabled) commit(change);
   }
   return <label className="ce-slider">
     <span className="ce-fill" style={{ width: `${100 * (value - control.min) / (control.max - control.min)}%` }} />
@@ -87,6 +89,8 @@ function Press({ frame, target, scale }: { frame: CloudFrame; target: CloudTarge
 }
 
 type PreviewProps = Shaping & {
+  marks?: MarkLayer;
+  option?: CloudOption;
   frame: CloudFrame;
   selection?: CloudTarget;
   depth?: CloudControl;
@@ -95,7 +99,7 @@ type PreviewProps = Shaping & {
   onPoint: (target: CloudTarget) => void;
 };
 
-export function Preview({ frame, selection, depth, zoom, actualSize, onPoint, revision, disabled, change, preview, commit }: PreviewProps) {
+export function Preview({ frame, selection, depth, zoom, actualSize, onPoint, marks, option, revision, disabled, change, preview, commit }: PreviewProps) {
   const [pressed, setPressed] = useState(false);
   const drag = useRef<{ x: number; revision: number; value: number } | null>(null);
   const editing = change && depth && change.id === depth.id;
@@ -114,16 +118,25 @@ export function Preview({ frame, selection, depth, zoom, actualSize, onPoint, re
   // or event handlers from the app enter Studio's DOM.
   if (!frame.image.startsWith("data:image/png;base64,")) return <p role="alert">This preview couldn’t be displayed.</p>;
   const ratio = view.width / view.height;
+  const control = change && option?.controls.find(c => c.id === change.id);
+  const hint = change && option && !editing ? instantHint(frame, option, change.id, change.value) : undefined;
+  const effect = hint && "filter" in hint ? hint : undefined;
+  const full = { ...frame, x: 0, y: 0 };
   return <div className="ce-artboard" data-testid="cloud-frame" style={{ aspectRatio: String(ratio), width: actualSize ? frame.width : `min(100%, ${100 * ratio}cqh)` }}>
     {/* eslint-disable-next-line @next/next/no-img-element -- Private in-memory runner capture. */}
-    <img alt="App preview" draggable={false} src={frame.image} style={rect({ ...frame, x: 0, y: 0 }, view)} />
+    <img alt="App preview" draggable={false} src={frame.image} style={{ ...rect(full, view), filter: effect?.box ? undefined : effect?.filter }} />
+    {effect?.box && <span className="ce-filter" style={rect(effect.box, view)} aria-hidden>
+      {/* eslint-disable-next-line @next/next/no-img-element -- A clipped copy of the same PNG. */}
+      <img alt="" src={frame.image} style={{ ...rect(full, effect.box), filter: effect.filter }} />
+    </span>}
+    {hint && "bounds" in hint && <span aria-hidden className="ce-bounds" style={rect(hint.bounds, view)} />}
     {[...frame.targets].sort((a, b) => b.width * b.height - a.width * a.height).map((target) => {
       const selected = target.selector === selection?.selector;
       const shape = selected && depth;
       if (zoom && !selected) return null;
       return <button key={target.selector} type="button" className="ce-point"
         data-testid={selected ? "cloud-target" : undefined}
-        disabled={disabled} aria-pressed={selected} aria-label={(shape ? "Try " : "Select ") + target.label}
+        disabled={disabled || !!marks?.mode} aria-pressed={selected} aria-label={(shape ? "Try " : "Select ") + target.label}
         style={{ ...rect(target, view), touchAction: shape ? "none" : "auto" }}
         onClick={() => { if (!selected) onPoint(target); }}
         onPointerDown={(event) => {
@@ -160,5 +173,9 @@ export function Preview({ frame, selection, depth, zoom, actualSize, onPoint, re
         {shape && scale !== undefined && (pressed || editing) && <Press frame={frame} target={target} scale={scale} />}
       </button>;
     })}
+    {change && control && <span className="ce-live-value" data-testid="cloud-instant">
+      {editing || hint ? "Preview" : disabled ? "Rendering" : "Adjusting"} · {control.label} {displayValue(control, change.value)}
+    </span>}
+    {!change && marks && <Marks key={revision + "-" + marks.mode} {...marks} view={view} />}
   </div>;
 }

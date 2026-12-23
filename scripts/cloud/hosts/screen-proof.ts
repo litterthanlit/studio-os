@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { cloudSession, type CloudServices } from "../../../lib/cloud/session";
+import { orderedOptions } from "../../../lib/cloud/layout";
 import type { CloudLink, CloudRecord } from "../../../lib/cloud/store";
 import type { CloudAction, CloudFrame, CloudOption } from "../../../lib/cloud/types";
 import { screenHost } from "./screen";
@@ -127,7 +128,61 @@ export async function verifyScreen(link: CloudLink) {
       assert.equal(current().activeId, data.activeId);
       assert.equal(current().options.length, 5);
       assert.equal(current().options[4].controls[0].value, 28);
+      const renderCount = renders;
+      const savedOptions = structuredClone(current().options);
+      const compose = "compose_cloud_option";
+      const instruction = {
+        baseId: "Journal", id: "Air", title: "Air", summary: "Journal with the tuned spacing",
+        take: [{ optionId: "Gallery", section: "Grid" }],
+      };
+      const old = pin();
+      const proposal = await nextHost.call(compose, { ...old, composition: instruction });
+      assert.equal(proposal.data.options[5].controls[0].value, 28);
+      assert.equal(proposal.data.activeId, data.activeId);
+      assert.doesNotMatch(JSON.stringify(proposal.raw), /base64|<h1>/);
+      assert.deepEqual(current().options.slice(0, 5), savedOptions);
+      const edit = {
+        baseId: "Gallery", id: "NewHero", title: "New hero", summary: "Rescale the title",
+        edits: [{ path: page, find: hero, replace: "<h1 style='font-size:{{size}}px'>Air</h1>" }],
+        controls: [
+          { ...options[0].controls[0], max: 60 },
+          { id: "size", label: "Title", min: 20, max: 60, step: 1, unit: "px", value: 35 },
+        ],
+      };
+      await nextHost.call(compose, { ...old, composition: edit }, true);
+      await nextHost.call(compose, { ...pin(), composition: { ...edit, edits: [{ ...edit.edits[0], path: other }] } }, true);
+      await nextHost.call(compose, { ...pin(), composition: { ...edit, controls: [{ ...edit.controls[0], max: 20 }, edit.controls[1]] } }, true);
+      await nextHost.call(compose, { ...pin(), composition: { ...instruction, id: "Bad", take: [{ optionId: "Gallery", section: "Missing" }] } }, true);
+      await nextHost.call(compose, { ...pin(), composition: edit });
+      const revised = current().options[6];
+      assert.deepEqual(revised.controls.map(c => c.value), [28, 35]);
+      assert.equal(revised.edits[0].section, "Hero");
+      assert.equal(current().options[0].controls[0].max, 40);
+      const order = current().options.map(o => o.id).reverse();
+      const arrange = { action: "arrange", change: { order } } as const;
+      await assert.rejects(cloudSession({ ...services, role: "agent" }, { ...arrange, projectId, ...pin() }), /Owner/);
+      await assert.rejects(owner({ action: "arrange", change: { order: ["Air", "Air"] } }), /latest/);
+      await owner(arrange);
+      const position = { optionId: "Gallery", x: 120, y: -56 };
+      await owner({ action: "arrange", change: { position } });
+      assert.deepEqual((await nextHost.call(inspect, { sessionId })).data.layout, { order, positions: [position] });
+      await owner({ action: "undo" });
+      assert.deepEqual(current().layout, { order });
+      // Another proposal must survive both undo and redo of a previous layout.
+      await nextHost.call(compose, { ...pin(), composition: {
+        ...instruction, id: "Fine", baseId: "Gallery", take: undefined,
+        controls: [{ ...options[0].controls[0], step: 0.5 }],
+      } });
+      await owner({ action: "undo" });
+      assert.equal(orderedOptions(current())[0].id, "Gallery");
+      await owner({ action: "redo" });
+      await owner({ action: "redo" });
+      assert.deepEqual(orderedOptions(current()).map(o => o.id), [...order, "Fine"]);
+      assert.deepEqual(current().layout?.positions, [position]);
+      assert.equal(current().activeId, data.activeId);
+      assert.equal(renders, renderCount, "agent proposals and layout-only history run no code");
       await owner({ action: "dismiss" });
+      await nextHost.call(compose, { ...pin(), composition: { ...edit, id: "AfterPause" } }, true);
       await nextHost.call(inspect, { ...pin(), sourcePath: style }, true);
       await nextHost.call(inspect, { ...pin(), includeScreen: true }, true);
     } finally { await nextHost.close(); }

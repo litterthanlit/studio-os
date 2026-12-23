@@ -3,6 +3,7 @@ import { cloudSession, type CloudServices } from "./session";
 import { sameLink } from "./store";
 import { CloudError } from "./edits";
 import { randomUUID } from "node:crypto";
+import { withSharedPins } from "./annotations";
 
 /** Only a separately authorized provider can invoke this server-side consumer.
  * There is intentionally no default paid provider or userless HTTP endpoint.
@@ -26,10 +27,11 @@ export async function runWorker(
     !sameLink(record.link, link) ||
     record.session.projectId !== services.projectId ||
     !record.session.selection ||
+    record.session.dismissed ||
     record.session.status !== "waiting_for_agent" ||
     record.session.approval ||
     !record.session.consented ||
-    !(await provider.authorized(request.jobId, record.session))
+    !(await provider.authorized(request.jobId, withSharedPins(record.session)))
   ) {
     throw new CloudError("A separate worker authorization is required.", 403);
   }
@@ -60,7 +62,7 @@ export async function runWorker(
   const stop = AbortSignal.any([signal, AbortSignal.timeout(115000)]);
   const options = await provider.generate({
     jobId: request.jobId,
-    session: structuredClone(record.session),
+    session: structuredClone(withSharedPins(record.session)),
     signal: stop,
   });
   const current = await store.read(request.sessionId);
@@ -69,7 +71,7 @@ export async function runWorker(
     current.record?.worker?.token !== token ||
     current.record.worker.expiresAt < Date.now() ||
     !sameLink(link, current.link) ||
-    !(await provider.authorized(request.jobId, current.record.session))
+    !(await provider.authorized(request.jobId, withSharedPins(current.record.session)))
   ) {
     throw new CloudError("Worker authorization changed.", 409);
   }

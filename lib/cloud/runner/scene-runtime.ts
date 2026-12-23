@@ -2,12 +2,15 @@
 // Request URLs select a map entry, never a filesystem path or a Node import.
 export const sceneServer = String.raw`
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import ts from "typescript";
 
 const modules = new Map();
+const previous = new Map();
+function refresh() {
 for (const path of paths) {
-  const text = await readFile(path, "utf8");
+  const text = readFileSync(path, "utf8");
+  if (previous.get(path) === text) continue;
   if (path.endsWith(".glsl")) {
     modules.set("/" + path, "export default " + JSON.stringify(text));
   } else {
@@ -19,6 +22,8 @@ for (const path of paths) {
     if (diagnostics.some(d => d.category === ts.DiagnosticCategory.Error)) throw Error("Invalid scene module");
     modules.set("/" + path.slice(0, -3), outputText);
   }
+  previous.set(path, text);
+}
 }
 modules.set("/studio-client.js", client);
 const pages = new Set(["/", ...presets.map(([name]) => "/" + name)]);
@@ -30,7 +35,9 @@ const html = '<!doctype html><meta charset="utf-8">' +
 const server = createServer((req, res) => {
   const page = pages.has(req.url);
   if (req.method !== "GET" || (!page && !modules.has(req.url))) return res.writeHead(404).end();
+  if (page) refresh();
   res.writeHead(200, {
+    "Cache-Control": "no-store",
     "Content-Type": (page ? "text/html" : "text/javascript") + "; charset=utf-8",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'",

@@ -5,8 +5,10 @@ export type CloudLink = Pick<CloudSession, "repoKey" | "installationId" | "rootP
   branch: string;
   repoId: number;
 };
-export type Checkpoint = Pick<CloudSession, "activeId" | "draft"> & { values?: number[] };
+export type Checkpoint = Pick<CloudSession, "activeId" | "draft" | "layout"> & { values?: number[] };
 export type CloudRecord = {
+  // Signed, short-lived locator. Only the server can reopen the sandbox.
+  previewTicket?: string;
   session: CloudSession;
   link: CloudLink;
   undo: Checkpoint[];
@@ -19,6 +21,7 @@ export type CloudRecord = {
   memory?: ApprovedChoice;
 };
 export type Snapshot = {
+  choices?: import("../verify/choice").PastChoices | null;
   link: CloudLink;
   preference: CloudPreference;
   record?: CloudRecord;
@@ -34,7 +37,7 @@ export type Write = {
 // A store is scoped to one authenticated principal and project. Check the link
 // and expected revision inside the transaction, including completion writes.
 export interface CloudStore {
-  read(key: string, byTask?: boolean, includeFrame?: boolean): Promise<Snapshot>;
+  read(key: string, byTask?: boolean, includeFrame?: boolean, includeChoices?: boolean): Promise<Snapshot>;
   recent?(): Promise<Array<Pick<CloudSession, "sessionId" | "revision" | "intent">>>;
   write(write: Write): Promise<void>;
 }

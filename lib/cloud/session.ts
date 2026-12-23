@@ -1,5 +1,8 @@
 import { combineSections, rememberFrame } from "./screen";
+import { composeOption } from "./composition";
+import { changeLayout } from "./layout";
 import { visibleSiblings } from "./scope";
+import { addPin, markedScreen, pinNotes, resolveSubmittedPins, withSharedPins } from "./annotations";
 import { randomUUID } from "node:crypto";
 import { CloudError, applyEdits, digest, editable, exactEdits, parseCloudRequest } from "./edits";
 import {
@@ -47,7 +50,7 @@ function captureDigest(frame: CloudFrame) {
   ]);
 }
 
-function validateOptions(session: CloudSession, options: CloudOption[], files: Files) {
+function validateOptions(session: CloudSession, options: CloudOption[], files: Files, refining = false) {
   const ids = new Set(session.options.map((o) => o.id));
   const fingerprint = (edits: ReturnType<typeof exactEdits>) =>
     digest(
@@ -55,17 +58,24 @@ function validateOptions(session: CloudSession, options: CloudOption[], files: F
         .map(({ path, find, replace }) => [path, find, replace])
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     );
-  const content = new Set(session.options.map((o) => fingerprint(exactEdits(o))));
+  // A refinement can add a slider or change its range without changing the
+  // current pixels. A renamed copy of the same controls still counts as a duplicate.
+  const identity = (option: CloudOption) => {
+    const source = fingerprint(exactEdits(option));
+    if (!refining) return source;
+    return digest([source, option.controls.map(c => [c.min, c.max, c.step, c.unit]).sort()]);
+  };
+  const content = new Set(session.options.map(identity));
   if (options.length + ids.size > 24) throw new CloudError("Start a new direction for more alternatives.");
   for (const option of options) {
     if (session.scope === "screen" && option.controls.some((c) => c.unit === "scale"))
       throw new CloudError("Press controls require a selected element.");
     const edits = exactEdits(option);
-    if (ids.has(option.id) || content.has(fingerprint(edits)))
+    if (ids.has(option.id) || content.has(identity(option)))
       stale("Each idea needs a new ID and a distinct edit.");
     applyEdits(files, session, edits);
     ids.add(option.id);
-    content.add(fingerprint(edits));
+    content.add(identity(option));
   }
 }
 
@@ -76,7 +86,7 @@ function choice(s: CloudSession, picked: CloudOption, reason?: string): Approved
     pickedOptionMessageId: s.draft!.digest,
     optionId: picked.id,
     approvedAt: Date.now(),
-    annotations: "",
+    annotations: pinNotes(s),
     ...(reason ? { reason } : {}),
     choice: {
       asked: s.intent,
@@ -93,6 +103,7 @@ const agentAllowed = new Set([
   "status",
   "resume",
   "submit",
+  "compose",
   "cancel",
   "screen",
   "source",
@@ -107,7 +118,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   const byTask = req.action === "open" || req.action === "discover";
   const key = byTask ? req.taskId : req.sessionId;
   if (!key) throw new CloudError("Session ID required.");
-  const snapshot = await store.read(key, byTask, req.action === "screen");
+  const snapshot = await store.read(key, byTask, !agent || req.action === "screen", ["open", "resume", "status"].includes(req.action));
   const { link, preference } = snapshot;
   const saved = snapshot.record;
   if (saved && (!sameLink(saved.link, link) || saved.session.projectId !== req.projectId))
@@ -175,10 +186,14 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   sessionUrl.searchParams.set("projectId", req.projectId);
   sessionUrl.searchParams.set("sessionId", s.sessionId);
   const result = (frame = snapshot.frame): CloudResponse => ({
-    session: s,
+    session: agent ? withSharedPins(s) : s,
+    capture: record.frameDigest,
     sessionUrl: sessionUrl.href,
-    ...(record.memory ? { pastChoices: pastChoices([record.memory]) } : {}),
+    ...(snapshot.choices !== undefined ? {pastChoices: snapshot.choices ?? undefined}
+      : record.memory ? { pastChoices: pastChoices([record.memory]) } : {}),
     ...(!agent && record.previews ? { previews: record.previews } : {}),
+    ...(!agent && record.undo.at(-1)?.layout ? { layoutUndo: true } : {}),
+    ...(!agent && record.redo.at(-1)?.layout ? { layoutRedo: true } : {}),
     ...(!agent && frame ? { frame } : {}),
   });
   async function save(extra: Omit<Write, "expected" | "record"> = {}) {
@@ -210,7 +225,8 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         checkRoute(winner.session.route);
         return {
           ...result(),
-          session: winner.session,
+          session: agent ? withSharedPins(winner.session) : winner.session,
+          capture: winner.frameDigest,
           sessionUrl: new URL(
             "/cloud?" +
               new URLSearchParams({ projectId: req.projectId, sessionId: winner.session.sessionId }),
@@ -258,7 +274,8 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         throw new CloudError("Confirm the entire screen before sharing its preview.", 403);
       return {
         ...pin,
-        image: frame.image,
+        image: req.markup ? await markedScreen(s, frame, record.frameDigest!) : frame.image,
+        markup: !!req.markup,
         width: frame.width,
         height: frame.height,
         scrollY: frame.scrollY,
@@ -287,6 +304,18 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       ...(end < source.length ? { nextOffset: end } : {}),
     };
   }
+  async function release(ticket?: string) {
+    // A provider outage cannot undo a saved dismissal. Every VM also has
+    // a non-renewable provider timeout and no public ingress or egress.
+    if (ticket) await services.runner.release?.(ticket).catch(() => undefined);
+  }
+  async function endPreview() {
+    const ticket = record.previewTicket;
+    delete record.previewTicket;
+    const response = await save();
+    await release(ticket);
+    return response;
+  }
   if (req.action === "cancel") {
     delete record.worker;
     if (s.approval) stale("This decision is frozen.");
@@ -295,7 +324,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     if (record.job?.kind === "approve") stale("Verification is in progress.");
     delete record.job;
     s.status = "cancelled";
-    return save();
+    return endPreview();
   }
   if (record.job && record.job.expiresAt > Date.now()) stale("A preview is already running.");
   if (record.job) {
@@ -304,7 +333,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   }
   if (req.action === "dismiss") {
     s.dismissed = true;
-    return save();
+    return endPreview();
   }
   if (req.action === "preference") {
     s.preference = req.preference;
@@ -319,13 +348,19 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   if (req.action === "plan") {
     const files = await services.source(link, s.route);
     const { editablePaths, ...plan } = services.plan(files, s.rootPath, s.route);
-    if (s.plan?.digest !== plan.digest) s.consented = false;
+    if (s.plan?.digest !== plan.digest) {
+      s.consented = false;
+      if (plan.fixedFrame) s.reducedMotion = true;
+    }
     s.plan = plan;
     s.availablePaths = (editablePaths ?? Object.keys(files))
       .filter((p) => Object.hasOwn(files, p) && editable(p, s.rootPath))
       .sort()
       .slice(0, 2000);
-    if (!s.consented) s.status = "consent";
+    if (!s.consented) {
+      s.status = "consent";
+      return endPreview();
+    }
     return save();
   }
   if (!s.plan) stale("Review the launch plan first.");
@@ -334,6 +369,32 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     s.consented = true;
   }
   if (!s.consented) throw new CloudError("Approve the launch plan first.", 403);
+  function annotate(mark: import("./types").CloudMark, text: string, section?: string) {
+    if (!snapshot.frame || !record.frameDigest || captureDigest(snapshot.frame) !== record.frameDigest)
+      stale("Refresh the screen before marking it.");
+    addPin(s, snapshot.frame, record.frameDigest, mark, text, section);
+    // A prior Keep checkpoint binds its exact pins. Never redo a stale draft
+    // after the owner edits a note or an agent links a new answer.
+    record.redo = record.redo.filter(item => !item.draft);
+    delete record.worker;
+  }
+  if (req.action === "annotate") {
+    annotate(req.mark, req.text, req.section);
+    return save();
+  }
+  if (req.action === "pin_status") {
+    const pin = s.annotations?.find(p => p.id === req.id);
+    if (!pin || s.draft || s.dismissed || s.status === "cancelled") stale("Refresh the pins on this screen.");
+    if (req.state === "remove") s.annotations = s.annotations!.filter(p => p.id !== req.id);
+    else if (req.state === "resolved") pin.resolved = { by: "owner", optionId: pin.optionId };
+    else {
+      delete pin.resolved;
+      s.status = "waiting_for_agent";
+    }
+    record.redo = record.redo.filter(item => !item.draft);
+    delete record.worker;
+    return save();
+  }
   if (req.action === "select") {
     const target =
       req.scope === "screen"
@@ -367,6 +428,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     s.selection = target;
     s.paths = req.paths;
     s.scope = req.scope;
+    if (req.mark) annotate(req.mark, req.intent ?? "");
     if (req.intent && !s.options.length) s.intent = req.intent;
     if (!s.options.length && snapshot.frame) {
       delete record.previews;
@@ -375,17 +437,43 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     s.status = "waiting_for_agent";
     return save();
   }
-  if (req.action === "submit") {
+  if (req.action === "submit" || req.action === "compose") {
     if (!agent) throw new CloudError("Use your connected coding agent to submit ideas.", 403);
     if (s.draft) stale("The owner kept this direction.");
-    if (!s.selection || !s.paths.length || s.status === "cancelled")
+    if (!s.selection || !s.paths.length || s.dismissed || s.status === "cancelled")
       stale("Wait for the owner to confirm the selection.");
+    const options = req.action === "compose" ? [composeOption(s, req.composition)] : req.options;
     const files = await services.source(link, s.route);
-    validateOptions(s, req.options, files);
+    validateOptions(s, options, files, req.action === "compose");
+    resolveSubmittedPins(s, req.resolvePins, options);
+    if (req.resolvePins?.length) record.redo = record.redo.filter(item => !item.draft);
     delete record.worker;
-    s.options.push(...req.options);
-    s.status = s.draft ? "kept" : "ready";
+    s.options.push(...options);
+    s.status = "ready";
     return save();
+  }
+  // A layout-only checkpoint never triggers execution, including on Undo.
+  if (req.action === "arrange") {
+    if (s.scope !== "screen" || !s.selection || s.draft || s.dismissed || s.status === "cancelled")
+      stale("Open an editable screen to arrange these ideas.");
+    const layout = changeLayout(s, req.change);
+    if (!layout) stale("Arrange the latest set of ideas.");
+    if (digest(layout) === digest(s.layout ?? {})) return result();
+    record.undo.push({ activeId: s.activeId, layout: s.layout ?? {} });
+    record.undo = record.undo.slice(-20);
+    record.redo = [];
+    s.layout = layout;
+    return save();
+  }
+  if (req.action === "undo" || req.action === "redo") {
+    const history = record[req.action];
+    const layout = history.at(-1)?.layout;
+    if (layout) {
+      history.pop();
+      record[req.action === "undo" ? "redo" : "undo"].push({ activeId: s.activeId, layout: s.layout ?? {} });
+      s.layout = layout;
+      return save();
+    }
   }
   if (req.action === "keep") {
     const option = active(s);
@@ -417,6 +505,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         option.id,
         edits,
         record.frameDigest,
+        ...(s.annotations?.length ? [s.annotations] : []),
         s.publicationEnabled,
       ]),
     };
@@ -499,11 +588,21 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     expiresAt: Date.now() + 240000,
     kind: isApproval ? ("approve" as const) : ("render" as const),
   };
+  // The ticket stays server-side, bound to this exact app and consent.
+  // Take it out of circulation before reattaching. Racing requests must win
+  // the revision CAS below before they may even contact the sandbox.
+  const warm = !isApproval && !candidate.draft && services.runner.canReuse;
+  const scope = digest([s.projectId, s.sessionId, link, s.plan.digest]);
+  const previous = record.previewTicket;
+  const ticket = previous && warm && warm(previous, scope) ? previous : undefined;
+  delete record.previewTicket;
+  delete next.previewTicket;
   const rollback = structuredClone(record);
   record.job = job;
   s.status = "rendering";
   delete s.error;
-  await save({ start: true });
+  await save({ start: !ticket });
+  if (!ticket) await release(previous);
   async function checkLease() {
     const latest = await store.read(s.sessionId);
     if (
@@ -537,7 +636,11 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       reducedMotion: candidate.reducedMotion,
       pressSelector: candidate.scope === "screen" ? undefined : candidate.selection?.selector,
       signal: services.signal,
-    });
+    }, warm ? {
+      scope, ticket,
+      paths: [...new Set(edits.map(e => e.path))],
+      retain: value => { next.previewTicket = value; },
+    } : undefined);
     await checkLease();
     if (Buffer.byteLength(JSON.stringify(frame)) > 940000)
       throw new CloudError("Preview is too large for this session.", 413);
@@ -595,6 +698,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     record.session = s;
     return await save({ frame });
   } catch (error) {
+    await release(next.previewTicket ?? ticket);
     const message =
       error instanceof CloudError
         ? error.message

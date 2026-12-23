@@ -3,7 +3,10 @@
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { launchBrowser } from "./runner/browser";
-import { screenRoute, screenStrip } from "../../lib/cloud/canvas";
+import { liveRoute, screenRoute, screenStrip } from "../../lib/cloud/canvas";
+import { cloudRouteSchema } from "../../lib/cloud/schema";
+import { cloudSession, type CloudServices } from "../../lib/cloud/session";
+import type { CloudRecord } from "../../lib/cloud/store";
 import type { ReferenceItem } from "../../lib/canvas/unified-canvas-state";
 import type { CloudResponse, CloudRequest } from "../../lib/cloud/types";
 
@@ -59,6 +62,29 @@ async function proof() {
   assert.equal(screenRoute(item), "/work/shop");
   assert.equal(screenRoute({ ...item, sourceUrl: "https://site.invalid//elsewhere" }), undefined);
   assert.equal(screenRoute({ ...item, referenceKind: "inspiration" }), undefined);
+  assert.equal(liveRoute("screen", "/"), "/");
+  assert.equal(liveRoute("screen", "/products/tea/"), "/products/tea/");
+  assert.equal(liveRoute("scene", "sage2"), "/_studio/scene/sage2");
+  assert.equal(liveRoute("scene", "sage/2"), undefined);
+  assert.equal(liveRoute("html", "my file (1).html"), "/_studio/static/my file (1).html");
+  for (const route of [
+    "https://out.invalid",
+    "//out.invalid",
+    "/x?token=1",
+    "/x#tag",
+    "/../x",
+    "/_studio/static/hidden.html",
+  ])
+    assert.equal(liveRoute("screen", route), undefined);
+  for (const file of [
+    "//out.invalid/foo.html",
+    "/a.html",
+    "../a.html",
+    "dir/.hidden.html",
+    "dir/node_modules/a.html",
+    "x.js",
+  ])
+    assert.equal(liveRoute("html", file), undefined);
   assert(screenStrip(saved, [item])!.y > item.y + item.height);
   const stubs: Record<string, string> = {
     "next/dynamic":
@@ -68,7 +94,7 @@ async function proof() {
     "@/hooks/use-studio-projects":
       'export const useStudioProjects=()=>({signedIn:true,projects:[{id:"brand",convexProjectId:"project",source:"convex",cloudEligible:!location.search.includes("disabled")}]});',
     "@/lib/canvas/canvas-context":
-      "export const useCanvas=()=>({savedCanvasLoaded:true,dispatch:event=>window.lastAction=event,state:{items:[" +
+      "export const useCanvas=()=>({savedCanvasLoaded:true,dispatch:event=>window.lastAction=event,state:{viewport:{zoom:0.5},items:[" +
       JSON.stringify(item) +
       '],selection:{activeItemId:"current"}}});',
   };
@@ -106,24 +132,68 @@ async function proof() {
   const js = b.outputFiles
     .find((file) => file.path.endsWith(".js"))!
     .text.replace(/<\/script/gi, "<\\/script");
+  const css = b.outputFiles.find((file) => file.path.endsWith(".css"))!.text;
   const browser = await launchBrowser();
   try {
     const page = await browser.newPage();
     const calls: CloudRequest[] = [];
     const errors: string[] = [];
+    let arranging = false;
+    const options = ["Blue", "Green", "Gold"].map((id) => ({
+      id,
+      title: id,
+      summary: id,
+      controls: [],
+      edits: [{ path: "page.tsx", find: "Red", replace: id }],
+    }));
+    let record: CloudRecord = {
+      session: {
+        ...saved.session,
+        options,
+        plan: { digest: "a".repeat(64), command: "stub", install: "stub" },
+      },
+      link: { ...saved.session, repoId: 7, branch: "main" },
+      previews: [...saved.previews!, ...options.map((o) => ({ optionId: o.id, image: original }))],
+      undo: [],
+      redo: [],
+    };
+    const unexpected = () => {
+      throw new Error("Layout unexpectedly requested a build.");
+    };
+    const owner: CloudServices = {
+      projectId: "project",
+      role: "owner",
+      origin: "https://studio.invalid",
+      plan: unexpected,
+      source: unexpected,
+      head: unexpected,
+      runner: { render: unexpected },
+      store: {
+        async read() {
+          return { record, link: record.link, frame: saved.frame, preference: "manual" };
+        },
+        async write(write) {
+          assert.equal(write.expected, record.session.revision);
+          assert(!write.start && !write.frame);
+          record = structuredClone(write.record);
+        },
+      },
+    };
     page.on("pageerror", (e) => errors.push(e.message));
     await page.route("**/*", async (r) => {
       const url = new URL(r.request().url());
       if (url.pathname === "/canvas")
         return r.fulfill({
           contentType: "text/html",
-          body: '<div id="root"></div><script>' + js + "</script>",
+          body: "<style>body{margin:0}" + css + '</style><div id="root"></div><script>' + js + "</script>",
         });
       if (url.pathname !== "/api/cloud") return r.abort();
       assert.equal(r.request().headers().authorization, "Bearer test-only");
       const body = r.request().postDataJSON() as CloudRequest;
       assert.equal(body.projectId, "project");
       calls.push(body);
+      if (arranging && body.action !== "discover")
+        return r.fulfill({ json: await cloudSession(owner, body) });
       return r.fulfill({
         json:
           body.action === "discover"
@@ -139,21 +209,86 @@ async function proof() {
     await page.goto(origin);
     await page.getByTestId("canvas-screen-row").waitFor();
     await page.getByTestId("redesign-selected-screen").click();
-    await page.getByTestId("cloud-exit").waitFor();
+    // The opening notice also offers Back. Wait for the session and URL
+    // before leaving or reloading, even on a slow client.
+    await page.getByTestId("cloud-editor").waitFor();
     const first = calls.find((b) => b.action === "open");
     assert.equal(first?.route, "/work/shop");
     await page.waitForURL(/live=session/);
     await page.reload();
+    await page.getByTestId("cloud-editor").waitFor();
     await page.getByTestId("cloud-exit").click();
     await page.getByTestId("canvas-screen-row").waitFor();
     await page.waitForURL(/screenSession=session/);
     await page.reload();
     await page.waitForFunction("window.lastAction?.type === 'SET_VIEWPORT'");
     await page.getByRole("button", { name: "Open live design · Original" }).click();
-    await page.getByTestId("cloud-exit").waitFor();
+    await page.getByTestId("cloud-editor").waitFor();
+    await page.waitForURL(/live=session/);
     assert.equal(calls.filter((b) => b.action === "open").length, 1);
     assert.equal(calls.filter((b) => b.action === "resume").length, 2);
     assert(!calls.some((b) => !["status", "open", "resume", "discover"].includes(b.action)));
+    assert.deepEqual(errors, []);
+    arranging = true;
+    await page.reload();
+    const titles = page.locator(".ce-card .ce-tile-heading strong");
+    const expectTitles = async (revision: number, labels: string[]) => {
+      await page
+        .locator('[data-testid="cloud-editor"][aria-busy="false"][data-revision="' + revision + '"]')
+        .waitFor();
+      assert.deepEqual(await titles.allTextContents(), ["Original", ...labels]);
+      assert.match(await page.getByTestId("cloud-option-Gold").innerText(), /^C/);
+    };
+    await expectTitles(10, ["Blue", "Green", "Gold"]);
+    await page.getByRole("button", { name: "Move Gold earlier" }).click();
+    await expectTitles(11, ["Blue", "Gold", "Green"]);
+    await page.getByTestId("cloud-preview-Gold").dragTo(page.getByTestId("cloud-preview-Blue"));
+    await expectTitles(12, ["Gold", "Blue", "Green"]);
+    await page.getByTestId("cloud-undo").click();
+    await expectTitles(13, ["Blue", "Gold", "Green"]);
+    await page.getByTestId("cloud-exit").click();
+    const handle = page.getByRole("button", { name: "Move Gold on canvas" });
+    await handle.waitFor();
+    const row = screenStrip({ ...saved, session: record.session, previews: record.previews }, [item])!;
+    const card = row.cards.find((c) => c.id === "Gold")!;
+    await handle.scrollIntoViewIfNeeded();
+    const bounds = await handle.boundingBox();
+    assert(bounds);
+    await page.mouse.move(bounds.x + 8, bounds.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + 58, bounds.y + 38, { steps: 4 });
+    await page.mouse.up();
+    const undo = page.getByRole("button", { name: "Undo live layout" });
+    await page.getByRole("button", { name: "Tidy up" }).waitFor();
+    assert.deepEqual(record.session.layout?.positions, [
+      { optionId: "Gold", x: card.x + 100, y: card.y + 60 },
+    ]);
+    await page.reload();
+    await undo.click();
+    await page.getByRole("button", { name: "Redo live layout" }).waitFor();
+    assert.equal(record.session.layout?.positions, undefined);
+    await handle.press("ArrowLeft");
+    await page.getByRole("button", { name: "Tidy up" }).waitFor();
+    assert.deepEqual(record.session.layout?.positions, [{ optionId: "Gold", x: card.x - 8, y: card.y }]);
+    await page.getByRole("button", { name: "Tidy up" }).click();
+    await page.getByRole("button", { name: "Tidy up" }).waitFor({ state: "hidden" });
+    assert.deepEqual(record.session.layout, { order: ["Blue", "Gold", "Green"] });
+    arranging = false;
+    await page.goto(origin);
+    await page.getByTestId("canvas-live").click();
+    await page.getByText("Open a screen or artwork").click();
+    const launch = page.getByRole("button", { name: "Review launch" });
+    await page.getByLabel("Path in this app").fill("//outside.invalid");
+    await launch.click();
+    await page.getByRole("alert").waitFor();
+    assert.equal(calls.filter((b) => b.action === "open").length, 1);
+    await page.getByLabel("Preview type").selectOption("html");
+    await page.getByLabel("File in the app folder").fill("art/Poster v2.html");
+    await launch.click();
+    await page.getByTestId("cloud-editor").waitFor();
+    const artwork = calls.filter((b) => b.action === "open").at(-1)?.route;
+    assert.equal(artwork, "/_studio/static/art/Poster v2.html");
+    assert.equal(cloudRouteSchema.safeParse(artwork).success, true);
     assert.deepEqual(errors, []);
     console.log(
       "PASS canvas capture route → live screen → refresh → canvas ideas → same session. No implicit renders.",

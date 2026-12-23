@@ -3,19 +3,23 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { useAuthToken } from "@convex-dev/auth/react";
-import { PanelsTopLeft } from "lucide-react";
+import { GripVertical, PanelsTopLeft, Redo2, Undo2 } from "lucide-react";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { useCanvas } from "@/lib/canvas/canvas-context";
-import { screenRoute, screenStrip } from "@/lib/cloud/canvas";
-import type { CloudResponse } from "@/lib/cloud/types";
+import { liveRoute, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
+import type { CloudResponse, LayoutChange } from "@/lib/cloud/types";
 
 const Editor = dynamic(() => import("@/app/cloud/Account").then((m) => m.Account));
 type Launch = { sessionId?: string; initialRoute?: string; initialIntent?: string; initialCompare?: boolean };
 type Recent = { sessionId: string; intent: string };
+type ArrangeAction = { action: "arrange"; change: LayoutChange } | { action: "undo" | "redo" };
 type Bridge = {
   route?: string;
   recent: Recent[];
   latest?: CloudResponse;
+  layoutBusy: boolean;
+  layoutError: string;
+  arrange: (action: ArrangeAction) => Promise<void>;
   start: (launch: Launch) => void;
   focus: () => void;
 };
@@ -48,6 +52,8 @@ function BridgeProvider({ id, token, children }: { id: string; token: string; ch
     if (sessionId && /^[a-zA-Z0-9_-]{1,96}$/.test(sessionId)) return { sessionId };
   });
   const [latest, setLatest] = useState<CloudResponse>();
+  const [layoutBusy, setLayoutBusy] = useState(false);
+  const [layoutError, setLayoutError] = useState("");
   const [recent, setRecent] = useState<Recent[]>([]);
 
   const [canvasKey, setCanvasKey] = useState(() =>
@@ -56,19 +62,24 @@ function BridgeProvider({ id, token, children }: { id: string; token: string; ch
   const initialFocus = useRef(Boolean(canvasKey));
   const selected = state.items.find((item) => item.id === state.selection.activeItemId);
   const route = screenRoute(selected);
-  useEffect(() => {
-    if (launch) return;
-    const abort = new AbortController();
-    async function read(body: object) {
-      const result = await fetch("/api/cloud", {
+  const request = useCallback(
+    async (body: object, signal?: AbortSignal) =>
+      fetch("/api/cloud", {
         method: "POST",
         cache: "no-store",
         credentials: "omit",
         redirect: "error",
-        signal: abort.signal,
+        signal,
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
         body: JSON.stringify({ projectId: id, ...body }),
-      });
+      }),
+    [id, token],
+  );
+  useEffect(() => {
+    if (launch) return;
+    const abort = new AbortController();
+    async function read(body: object) {
+      const result = await request(body, abort.signal);
       if (!result.ok) throw new Error("Session unavailable");
       return result.json();
     }
@@ -80,7 +91,11 @@ function BridgeProvider({ id, token, children }: { id: string; token: string; ch
       if (!key) return;
       const saved = await read({ action: "status", sessionId: key });
       if (!abort.signal.aborted && saved.session.projectId === id && saved.session.sessionId === key)
-        setLatest(saved);
+        setLatest((previous) =>
+          previous && previous.session.sessionId === key && previous.session.revision > saved.session.revision
+            ? previous
+            : saved,
+        );
     }
     void load().catch(() => {
       if (!abort.signal.aborted) {
@@ -89,7 +104,38 @@ function BridgeProvider({ id, token, children }: { id: string; token: string; ch
       }
     });
     return () => abort.abort();
-  }, [launch, id, token, canvasKey]);
+  }, [launch, id, request, canvasKey]);
+
+  async function arrange(action: ArrangeAction) {
+    if (!latest || layoutBusy) return;
+    const { sessionId, revision } = latest.session;
+    setLayoutBusy(true);
+    setLayoutError("");
+    try {
+      let result = await request({ ...action, sessionId, revision });
+      if (result.status === 409) {
+        setLayoutError("The design changed. Review it and move again.");
+        result = await request({ action: "status", sessionId });
+      }
+      if ([401, 403, 404].includes(result.status)) {
+        setLatest(undefined);
+        setRecent([]);
+        return;
+      }
+      if (!result.ok) throw new Error();
+      const saved: CloudResponse = await result.json();
+      if (saved.session.projectId !== id || saved.session.sessionId !== sessionId) throw new Error();
+      setLatest((previous) =>
+        previous?.session.sessionId === sessionId && previous.session.revision <= saved.session.revision
+          ? saved
+          : previous,
+      );
+    } catch {
+      setLayoutError("Couldn’t save the layout. Reopen this session to check it.");
+    } finally {
+      setLayoutBusy(false);
+    }
+  }
 
   const focus = useCallback(() => {
     const row = latest && screenStrip(latest, state.items);
@@ -149,11 +195,15 @@ function BridgeProvider({ id, token, children }: { id: string; token: string; ch
     <Context.Provider
       value={{
         latest,
+        arrange,
+        layoutBusy,
+        layoutError,
         route,
         recent,
         focus,
         start(request) {
           flushLocalDraft?.();
+          setLayoutError("");
           setLaunch(request);
         },
       }}
@@ -179,6 +229,73 @@ export function RedesignScreen({ route }: { route?: string }) {
       <PanelsTopLeft size={14} />
       Redesign screen
     </button>
+  );
+}
+
+const entries = {
+  screen: { name: "App screen", label: "Path in this app", sample: "/shop" },
+  html: { name: "Standalone HTML", label: "File in the app folder", sample: "art/Poster v2.html" },
+  scene: { name: "Shader preset", label: "GradientConfig export name", sample: "halo" },
+};
+
+function OpenPath({ start }: Pick<Bridge, "start">) {
+  const [kind, setKind] = useState<LiveEntry>("screen");
+  const [value, setValue] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const field = "w-full rounded-md bg-[var(--ed-group)] p-2 text-[13px]";
+  return (
+    <details className="p-2 text-[13px]">
+      <summary className="cursor-pointer">Open a screen or artwork</summary>
+      <form
+        className="grid gap-2 pt-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const route = liveRoute(kind, value);
+          if (!route) return setInvalid(true);
+          start({ initialRoute: route, initialIntent: "Explore " + value.trim() });
+        }}
+      >
+        <select
+          className={field}
+          aria-label="Preview type"
+          value={kind}
+          onChange={(event) => {
+            setKind(event.target.value as LiveEntry);
+            setValue("");
+            setInvalid(false);
+          }}
+        >
+          {Object.entries(entries).map(([id, entry]) => (
+            <option key={id} value={id}>
+              {entry.name}
+            </option>
+          ))}
+        </select>
+        <label>
+          {entries[kind].label}
+          <input
+            className={field}
+            value={value}
+            aria-invalid={invalid}
+            placeholder={entries[kind].sample}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => {
+              setValue(event.target.value);
+              setInvalid(false);
+            }}
+          />
+        </label>
+        {invalid && (
+          <span role="alert">
+            Use a project {kind === "scene" ? "preset name" : "path"} like {entries[kind].sample}.
+          </span>
+        )}
+        <button type="submit" className={field}>
+          Review launch
+        </button>
+      </form>
+    </details>
   );
 }
 
@@ -217,7 +334,7 @@ export function ScreenMenu() {
         <span className="hidden lg:inline">Live</span>
       </button>
       {open && (
-        <div className="editor-dialog fixed left-3 top-14 z-50 w-64 max-w-[calc(100vw-24px)] p-1.5 text-[var(--text-primary)]">
+        <div className="editor-dialog fixed left-3 top-14 z-50 w-64 max-w-[calc(100vw-24px)] max-h-[calc(100dvh-72px)] overflow-y-auto p-1.5 text-[var(--text-primary)]">
           <button
             className={button}
             data-testid="canvas-live-new"
@@ -230,6 +347,7 @@ export function ScreenMenu() {
           >
             Redesign {live.route || "a screen"}
           </button>
+          <OpenPath start={live.start} />
           {live.latest?.previews?.length ? (
             <button
               className={button}
@@ -262,54 +380,168 @@ export function ScreenMenu() {
 export function LiveScreenRow() {
   const live = useContext(Context);
   const { state } = useCanvas();
+  const [drag, setDrag] = useState<{
+    id: string | null;
+    pointer: number;
+    revision: number;
+    originX: number;
+    originY: number;
+    dx: number;
+    dy: number;
+    zoom: number;
+  }>();
   const data = live?.latest;
   const row = data && screenStrip(data, state.items);
   if (!data || !row || !live) return null;
+  const locked = live.layoutBusy || data.session.status === "rendering";
+  const editable = !data.session.draft && !data.session.approval;
+  const move = (optionId: string | null, x: number, y: number) =>
+    live.arrange({
+      action: "arrange",
+      change: { position: { optionId, x: Math.round(x), y: Math.round(y) } },
+    });
   return (
     <section
       aria-label="Live screen ideas"
       data-testid="canvas-screen-row"
-      className="absolute text-[var(--text-primary)]"
+      className="pointer-events-none absolute text-[var(--text-primary)]"
       style={{ left: row.x, top: row.y, width: row.width }}
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
-      <button
-        className="mb-4 block max-w-full truncate text-left text-[18px] font-medium"
-        onClick={() => live.start({ sessionId: data.session.sessionId })}
-      >
-        {data.session.route} · {data.session.intent} ↗
-      </button>
-      <div className="flex gap-6">
-        {row.cards.map((card) => (
+      <div className="pointer-events-auto flex w-fit max-w-full items-center gap-3">
+        <button
+          className="min-w-0 truncate text-left text-[18px] font-medium"
+          disabled={locked}
+          onClick={() => live.start({ sessionId: data.session.sessionId })}
+        >
+          {data.session.route} · {data.session.intent} ↗
+        </button>
+        {editable && data.layoutUndo && (
           <button
-            key={card.id ? "idea-" + card.id : "original"}
-            className="w-[480px] shrink-0 text-left"
-            aria-label={"Open live design · " + card.title}
-            onClick={() =>
-              live.start({
-                sessionId: data.session.sessionId,
-                initialCompare: card.id !== data.session.activeId,
-              })
-            }
+            type="button"
+            aria-label="Undo live layout"
+            disabled={locked}
+            onClick={() => live.arrange({ action: "undo" })}
           >
-            {/* eslint-disable-next-line @next/next/no-img-element -- Session thumbnails never leave the authenticated view. */}
-            <img
-              className="rounded-panel shadow-sm"
-              width={480}
-              height={300}
-              draggable={false}
-              src={card.image}
-              alt=""
-            />
-            <span className="mt-2 block truncate text-[15px]">
-              {card.title}
-              {card.id === data.session.activeId && (data.session.draft ? " · Kept" : " · Current")}
-            </span>
+            <Undo2 size={20} />
           </button>
-        ))}
+        )}
+        {editable && data.layoutRedo && (
+          <button
+            type="button"
+            aria-label="Redo live layout"
+            disabled={locked}
+            onClick={() => live.arrange({ action: "redo" })}
+          >
+            <Redo2 size={20} />
+          </button>
+        )}
+        {editable && !!data.session.layout?.positions?.length && (
+          <button
+            type="button"
+            className="shrink-0 text-[15px]"
+            disabled={locked}
+            onClick={() => live.arrange({ action: "arrange", change: { reset: true } })}
+          >
+            Tidy up
+          </button>
+        )}
+        {live.layoutError && <span role="alert">{live.layoutError}</span>}
       </div>
+      {row.cards.map((card) => {
+        const moving = drag?.id === card.id && drag.revision === data.session.revision ? drag : undefined;
+        return (
+          <div
+            key={card.id ? "idea-" + card.id : "original"}
+            className="pointer-events-auto absolute w-[480px]"
+            style={{
+              left: card.x - row.x + (moving?.dx ?? 0),
+              top: card.y - row.y + (moving?.dy ?? 0),
+              zIndex: moving ? 2 : undefined,
+            }}
+          >
+            <button
+              className="w-[480px] shrink-0 text-left"
+              aria-label={"Open live design · " + card.title}
+              disabled={locked}
+              onClick={() =>
+                live.start({
+                  sessionId: data.session.sessionId,
+                  initialCompare: card.id !== data.session.activeId,
+                })
+              }
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- Session thumbnails never leave the authenticated view. */}
+              <img
+                className="rounded-panel shadow-sm"
+                width={480}
+                height={300}
+                draggable={false}
+                src={card.image}
+                alt=""
+              />
+              <span className="mt-2 block truncate pl-9 text-[15px]">
+                {card.title}
+                {card.id === data.session.activeId && (data.session.draft ? " · Kept" : " · Current")}
+              </span>
+            </button>
+            {editable && (
+              <button
+                type="button"
+                aria-label={"Move " + card.title + " on canvas"}
+                title="Drag to move, or use the arrow keys"
+                disabled={locked}
+                className="absolute bottom-0 left-0 flex size-8 touch-none cursor-grab items-center justify-center active:cursor-grabbing"
+                onKeyDown={(event) => {
+                  const distance = event.shiftKey ? 64 : 8;
+                  const dx =
+                    event.key === "ArrowLeft" ? -distance : event.key === "ArrowRight" ? distance : 0;
+                  const dy = event.key === "ArrowUp" ? -distance : event.key === "ArrowDown" ? distance : 0;
+                  if (!dx && !dy) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void move(card.id, card.x + dx, card.y + dy);
+                }}
+                onPointerDown={(event) => {
+                  if (!event.isPrimary || event.button !== 0 || drag) return;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  setDrag({
+                    id: card.id,
+                    revision: data.session.revision,
+                    pointer: event.pointerId,
+                    originX: event.clientX,
+                    originY: event.clientY,
+                    dx: 0,
+                    dy: 0,
+                    zoom: state.viewport.zoom,
+                  });
+                }}
+                onPointerMove={(event) => {
+                  if (moving?.pointer !== event.pointerId) return;
+                  setDrag({
+                    ...moving,
+                    dx: (event.clientX - moving.originX) / moving.zoom,
+                    dy: (event.clientY - moving.originY) / moving.zoom,
+                  });
+                }}
+                onPointerCancel={() => setDrag(undefined)}
+                onPointerUp={(event) => {
+                  if (drag?.pointer !== event.pointerId) return;
+                  if (moving && (moving.dx || moving.dy)) {
+                    void move(card.id, card.x + moving.dx, card.y + moving.dy).finally(() =>
+                      setDrag(undefined),
+                    );
+                  } else setDrag(undefined);
+                }}
+              >
+                <GripVertical size={22} />
+              </button>
+            )}
+          </div>
+        );
+      })}
     </section>
   );
 }

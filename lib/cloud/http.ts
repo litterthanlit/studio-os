@@ -1,3 +1,4 @@
+import { cloudTarget } from "./approval-target";
 import { NextResponse, type NextRequest } from "next/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -52,25 +53,38 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
       serviceSecret,
       ...(role === "agent" ? { actingUserId: auth.userId as Id<"users"> } : {}),
     };
+    if (role === "owner" && input.action === "status" && input.sessionId && input.revision !== undefined
+        && await db.query(api.cloudSessions.unchanged, {
+          ...creds, sessionId: input.sessionId, revision: input.revision,
+        })) {
+      return new NextResponse(null, { status: 204, headers });
+    }
     const store: CloudStore = {
       async recent() {
         return db.query(api.cloudSessions.recent, creds);
       },
-      async read(key, byTask = false, includeFrame = false) {
-        const { state, frame, ...rest } = await db.query(api.cloudSessions.read, {
+      async read(key, byTask = false, includeFrame = false, includeChoices = false) {
+        const { state, frame, choices, ...rest } = await db.query(api.cloudSessions.read, {
           ...creds,
           key,
-          byTask,
-          includeFrame: role === "owner" || includeFrame,
+          byTask, includeChoices,
+          includeFrame,
         });
         return {
           ...rest,
+          ...(choices ? { choices: JSON.parse(choices) } : {}),
           ...(state ? { record: JSON.parse(state) } : {}),
           ...(frame ? { frame: JSON.parse(frame) } : {}),
         };
       },
       async write({ record, frame, ...args }) {
+        const targetCaptureId = record.session.approval && frame
+          ? await db.action(api.captures.save, {
+              projectId: creds.projectId, ...await cloudTarget(record.session.sessionId, frame),
+            })
+          : undefined;
         await db.mutation(api.cloudSessions.commit, {
+          ...(targetCaptureId ? {targetCaptureId} : {}),
           ...creds,
           ...args,
           state: JSON.stringify(record),
@@ -91,7 +105,7 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
         head,
         publish,
         origin: canonicalOriginFromRequest(req),
-        runner: sandboxRunner,
+        runner: sandboxRunner(auth.userId, serviceSecret),
         plan: preparePlan,
         signal: req.signal,
       },

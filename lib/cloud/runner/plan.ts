@@ -6,7 +6,7 @@ import { prepareScene } from "./scene";
 import { staticEntry, staticPreview } from "./static";
 import { sharedImports } from "./shared";
 
-export type LaunchPlan = { command: string; install: string; digest: string; editablePaths?: string[] };
+export type LaunchPlan = { command: string; install: string; digest: string; editablePaths?: string[]; fixedFrame?: true };
 export const port = 4137;
 export const installArgs = [
   "ci",
@@ -196,7 +196,14 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
   const shared = [...styles, ...modules];
   if (shared.length > 48 || shared.reduce((sum, p) => sum + p.length, 0) > 1600)
     throw new CloudError("Too many shared files for this preview.");
+  // Instanced 3D scenes can saturate software graphics before the screenshot.
+  // This is a startup choice, covered by the same consent as the dev command.
+  const stepped = Object.entries(files).some(([path, bytes]) =>
+    path.startsWith(prefix) && /\.[cm]?[jt]sx?$/.test(path) && bytes.length <= 1_000_000 &&
+    /\b(?:InstancedBufferGeometry|InstancedMesh|drawElementsInstanced|drawArraysInstanced)\b/.test(Buffer.from(bytes).toString()),
+  );
   const command = [
+    ...(stepped ? ["Start with reduced motion and a fixed animation frame for 3D."] : []),
     ...(styles.length ? ["Shared styles from repository: " + styles.join(", ")] : []),
     ...(modules.length ? ["Shared imports from repository: " + modules.join(", ")] : []),
     ...generators.map((script) => "node " + script),
@@ -215,6 +222,7 @@ export function prepare(files: RenderInput["files"], rootPath: string) {
     .sort()
     .map((path) => [path, digest(Buffer.from(files[path]).toString("base64"))]);
   const plan: LaunchPlan = {
+    ...(stepped ? { fixedFrame: true } : {}),
     command,
     install,
     digest: digest([

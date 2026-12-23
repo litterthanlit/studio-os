@@ -154,6 +154,13 @@ export default defineSchema({
   }).index("by_project_and_updated", ["projectId","updatedAt"])
     .index("by_project_and_task", ["projectId","taskId"])
     .index("by_project_and_session", ["projectId","sessionId"]),
+  // Polling hits only this small row. Session JSON and PNGs stay off the read path.
+  cloudSessionHeads: defineTable({
+    projectId: v.id("projects"), ownerId: v.id("users"), sessionId: v.string(),
+    revision: v.number(), repoKey: v.string(), baseSha: v.string(), rootPath: v.string(),
+    installationId: v.number(), repoId: v.number(), branch: v.string(),
+    expiresAt: v.optional(timestamp), failed: v.boolean(),
+  }).index("by_project_and_session", ["projectId","sessionId"]),
   cloudFrames: defineTable({
     projectId: v.id("projects"), sessionId: v.string(), frame: v.string(),
   }).index("by_project_and_session", ["projectId","sessionId"]),

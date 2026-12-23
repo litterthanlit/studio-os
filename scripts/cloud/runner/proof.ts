@@ -12,6 +12,7 @@ import { capture } from "../../../lib/cloud/runner/capture.mjs";
 import { launchBrowser } from "./browser";
 import type { CloudFrame, RenderInput } from "../../../lib/cloud/types";
 import { fixtureRunner, loadFixture, sampleOptions, sampleRefinement } from "./index";
+import { verifyWarmRunner } from "./warm";
 
 async function transport(input: RenderInput, fixture: CloudFrame) {
   // No SDK calls. Exercise the same upload/boot/read/stop code with recorded bytes.
@@ -239,6 +240,7 @@ async function longPage(input: RenderInput) {
 
 async function main() {
   const original = await loadFixture("vite");
+  await verifyWarmRunner();
   await longPage(original);
   const bytes = original.files["package.json"];
   const plan = preparePlan(original.files, "");

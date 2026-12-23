@@ -25,23 +25,31 @@ const route = z.union([
     .regex(/^\/_studio\/static\/[\w@()[\] .\/-]+\.html$/i),
 ]).optional();
 const section = z.string().trim().min(1).max(60);
+const markPixel = z.number().int().min(0).max(40_000);
+const mark = z.strictObject({
+  kind: z.enum(["pin", "box", "lasso"]),
+  points: z.array(z.tuple([markPixel, markPixel])).min(1).max(64),
+});
+export const resolvePinsSchema = z.array(z.strictObject({ id, optionId: id })).min(1).max(24).optional();
+const edit = z.strictObject({
+  section: section.optional(),
+  path,
+  find: z.string().min(1).max(12_000),
+  replace: z.string().max(12_000),
+});
 const option = z.strictObject({
   id,
   title: z.string().trim().min(1).max(100),
   summary: text,
-  edits: z
-    .array(
-      z.strictObject({
-        section: section.optional(),
-        path,
-        find: z.string().min(1).max(12_000),
-        replace: z.string().max(12_000),
-      }),
-    )
-    .min(1)
-    .max(8),
+  edits: z.array(edit).min(1).max(8),
   controls: z.array(control).max(8),
 });
+export const compositionSchema = option.partial({ edits: true, controls: true }).extend({
+  baseId: id,
+  take: z.array(z.strictObject({ optionId: id, section })).min(1).max(8).optional(),
+});
+const coordinate = z.number().int().min(-100_000).max(100_000);
+const position = z.strictObject({ optionId: id.nullable(), x: coordinate, y: coordinate });
 const schema = z.discriminatedUnion("action", [
   z.strictObject({
     ...base,
@@ -58,10 +66,13 @@ const schema = z.discriminatedUnion("action", [
     action: z.enum(["status", "resume", "plan", "render", "keep", "undo", "redo", "dismiss", "cancel"]),
   }),
   z.strictObject({ ...base, action: z.literal("note"), text }),
+  z.strictObject({ ...base, action: z.literal("annotate"), mark, text: text.max(500), section: section.optional() }),
+  z.strictObject({ ...base, action: z.literal("pin_status"), id, state: z.enum(["open", "resolved", "remove"]) }),
   z.strictObject({ ...base, action: z.literal("consent"), digest: hex }),
   z.strictObject({
     ...base,
     action: z.literal("select"),
+    mark: mark.optional(),
     selector: z.string().min(1).max(1024),
     intent: text.optional(),
     paths: z.array(path).min(1).max(8),
@@ -80,9 +91,18 @@ const schema = z.discriminatedUnion("action", [
     theme: z.enum(["light", "dark"]).optional(),
     reducedMotion: z.boolean().optional(),
   }),
-  z.strictObject({ ...base, action: z.literal("submit"), options: z.array(option).min(1).max(3) }),
+  z.strictObject({ ...base, action: z.literal("submit"), options: z.array(option).min(1).max(3), resolvePins: resolvePinsSchema }),
+  z.strictObject({ ...base, action: z.literal("compose"), composition: compositionSchema, resolvePins: resolvePinsSchema }),
+  z.strictObject({
+    ...base, action: z.literal("arrange"),
+    change: z.union([
+      z.strictObject({ order: z.array(id).min(1).max(24) }),
+      z.strictObject({ position }),
+      z.strictObject({ reset: z.literal(true) }),
+    ]),
+  }),
   z.strictObject({ ...base, action: z.literal("source"), path, offset: z.number().int().min(0).optional() }),
-  z.strictObject({ ...base, action: z.literal("screen") }),
+  z.strictObject({ ...base, action: z.literal("screen"), markup: z.boolean().optional() }),
   z.strictObject({ ...base, action: z.literal("mix"), optionId: id, section }),
   z.strictObject({ ...base, action: z.literal("switch"), optionId: id.nullable() }),
   z.strictObject({ ...base, action: z.literal("tune"), controlId: id, value: z.number() }),

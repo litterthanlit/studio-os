@@ -109,6 +109,14 @@
 }
 .ce-press { overflow: hidden; position: absolute; inset: 0; pointer-events: none; }
 .ce-press canvas { width: 100%; height: 100%; display: block; }
+.ce-filter, .ce-bounds, .ce-live-value { position: absolute; pointer-events: none; overflow: hidden; }
+.ce-bounds { border: 1.5px dashed var(--accent); background: var(--ed-accent-tint); }
+.ce-live-value {
+  bottom: 10px; left: 50%; transform: translateX(-50%); padding: 5px 12px;
+  font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
+  text-overflow: ellipsis; max-width: 92%; background: var(--ed-panel);
+  box-shadow: var(--ed-shadow-artboard); border-radius: var(--ed-radius-pill);
+}
 .ce-hint { justify-content: center; text-align: center; padding: 8px 0; }
 .ce-inspector { width: clamp(260px, 23vw, 316px); flex: none; align-self: flex-start; padding: 16px; max-height: 100%; overflow: auto; }
 .ce-stack { min-width: 0; }
@@ -171,6 +179,12 @@
   width: min(100%, max(620px, calc((100cqh - 152px) * 1.6))); overflow-y: auto; padding: 4px;
 }
 .ce-gallery[data-count="2"] { width: min(100%, calc((100cqh - 100px) * 3.2)); }
+.ce-card { min-width: 0; position: relative; }
+.ce-card .ce-tile { width: 100%; }
+.ce-card[data-movable="true"] .ce-tile-heading { padding-right: calc(2 * var(--ce-hit)); }
+.ce-card .ce-tile-heading { min-height: var(--ce-hit); }
+.ce-card[data-drop="true"] .ce-tile { outline: 2px dashed var(--ed-focus-ring); }
+.ce-card .ce-reorder { position: absolute; top: 0; right: 0; display: flex; }
 .ce-root button.ce-tile {
   display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
   min-width: 0; padding: 0; white-space: normal; gap: 6px; text-align: left;
@@ -269,3 +283,39 @@
 .ce-motion .ce-row { justify-content: space-between; font-variant-numeric: tabular-nums; gap: 12px; }
 .ce-motion img { display: block; width: 100%; max-height: 65dvh; object-fit: contain; margin: 8px 0; }
 .ce-motion input { flex: 1; min-width: 0; accent-color: var(--ed-ink); }
+
+/* Spatial notes live above the inert app image and never alter the source pixels. */
+.ce-mark-tools { align-self: center; padding: 4px; gap: 2px; }
+.ce-mark-tools button[aria-pressed=true] { color: var(--ed-text); background: var(--ed-accent-tint); }
+.ce-mark-lines, .ce-root .ce-mark-input {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0;
+  display: block; padding: 0; pointer-events: none; user-select: none;
+}
+.ce-mark-lines > * {
+  stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke;
+  fill: color-mix(in srgb, var(--accent) 15%, transparent); filter: drop-shadow(0 0 1px white);
+}
+.ce-root .ce-mark-input, .ce-root button.ce-mark-input:hover:not(:disabled) {
+  pointer-events: auto; touch-action: none; background: transparent; cursor: crosshair;
+}
+.ce-mark-dot, .ce-root button.ce-mark-badge {
+  position: absolute; transform: translate(-50%, -50%); background: var(--accent); color: white;
+  border-radius: 50%; border: 2px solid white; box-shadow: 0 1px 5px #0005;
+  height: 16px; width: 16px; pointer-events: none;
+}
+.ce-root button.ce-mark-badge {
+  padding: 0; font-size: 12px;
+  pointer-events: auto; width: 26px; min-height: 26px; font-weight: 650;
+}
+.ce-root button.ce-mark-badge:hover:not(:disabled) { background: var(--ed-ink); color: var(--ed-ink-text); }
+.ce-pin-item { padding: 10px 0; border-top: 1px solid var(--ed-group); overflow-wrap: anywhere; }
+.ce-pin-item:focus { background: var(--ed-accent-tint); border-radius: var(--ed-radius-button); }
+.ce-pin-item p { font-size: 12px; }
+.ce-pin-item > div:not(.ce-row) { margin: 4px 0; white-space: pre-wrap; }
+.ce-pin-item .ce-row { justify-content: space-between; }
+.ce-pin-item button { background: var(--ed-group); }
+@media (max-width: 980px) {
+  .ce-view .ce-mark-label { display: none; }
+  .ce-view button:has(.ce-mark-label) { padding-inline: 8px; }
+  .ce-caption { flex-wrap: wrap; }
+}

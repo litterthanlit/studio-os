@@ -1,6 +1,10 @@
 # Private app preview
 
-Studio starts a fresh, disposable environment for each committed preview and for the final rebuild. The browser sends the viewer a PNG, visible element bounds and source hints. Trying a selected press shows a second PNG cropped from Chromium with CSS `:active` forced on the element. The measured scale comes from its border in the browser’s layout engine. No pointer or click event is delivered to the app. A local drag can update the visible crop immediately while final values wait for a fresh render.
+During editing, Studio can reuse a disposable VM and its private dev server for up to 180 seconds from startup. Final approval always rebuilds in a new VM. The browser sends the viewer a PNG, visible element bounds and source hints. Trying a selected press shows a second PNG cropped from Chromium with CSS `:active` forced on the element. The measured scale comes from its border in the browser’s layout engine. No pointer or click event is delivered to the app.
+
+While dragging, the viewer can preview a press, draw a size guide for an identified element, or estimate an explicit CSS filter change on the original pixels. It only shows a value for other bindings, including arbitrary shader parameters. A release requests one real capture. Annotations always refer to the committed image. Cancelling, conflicting or failing clears the local preview. Rendering and retrieving the actual frame can still take seconds.
+
+The private session record carries a signed ticket bound to the owner, project, session, repository link, revision of the source and consented plan. Only one request can take it. The runner reconnects to the pinned sandbox session only if it is still running, private, ephemeral and closed to outbound traffic. It replaces the changed files and restores files from the previous direction using pinned bytes and an unprivileged process. Static and scene previews reread their inputs. Each capture has a fresh browser profile. A failed refresh drops the ticket. Retry starts clean. Cancellation, dismissal, invalidated consent and verification request shutdown. An independent provider timeout bounds orphaned sessions. Set `STUDIO_CLOUD_WARM=0` to always start fresh.
 
 This first transport supports explicit route changes and inspection of visible targets at 1280 × 800. Each render starts with a fresh browser profile. Pass a vertical scroll position from 0 to 40,000 CSS pixels to inspect a lower viewport. Each frame reports the actual offset and document height after lazy content loads. App logins, internal scroll panes and arbitrary interaction state are not preserved. JS-only press handlers cannot be measured this way. Confirm the selected source because React development stacks and app-provided hints can be inaccurate. A matching image and scale only verify the observed state. Dynamic pages may require another comparison.
 
@@ -14,6 +18,8 @@ Two routes opt in to narrower previews. Start a new session to change modes.
 - Use `/_studio/static/<path>.html` for one self-contained UTF-8 document up to 4 MB relative to the project root. Studio reads just that regular file from the pinned Git tree and serves it inside the sandbox. The page must include its assets inline. This mode installs no project dependencies.
 
 The owner can replay a short sequence of 3–12 JPEG frames when Chromium detects motion. Busy surfaces can return a still. Verification compares the full PNG at the selected viewport. It does not measure animation timing or verify every frame.
+
+When project code references instanced WebGL drawing, the startup plan discloses a reduced-motion default. With reduced motion on, Studio advances a paused animation clock to a fixed sample to keep software rendering bounded. A motion-enabled rebuild can still be slow.
 
 ## Offline proof
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, Cloud, Component, Copy, GitPullRequestDraft, PanelsTopLeft, Plus, Search, Sparkles, X } from "lucide-react";
-import type { CloudFrame, CloudPreference, CloudResponse, CloudSession, CloudTarget } from "@/lib/cloud/types";
+import type { CloudFrame, CloudMark, CloudPreference, CloudResponse, CloudSession, CloudTarget } from "@/lib/cloud/types";
 import type { Send } from "./useCloudSession";
 
 type PanelProps = { session: CloudSession; send: Send; busy: boolean };
@@ -104,8 +104,9 @@ function suggestPage(route: string, choices: string[]) {
   return matches.length === 1 ? matches[0] : "";
 }
 
-export function Confirm({ session, send, busy, target, screen, close }: PanelProps & {
+export function Confirm({ session, send, busy, target, screen, close, mark }: PanelProps & {
   target: CloudTarget;
+  mark?: CloudMark;
   screen: boolean;
   close: () => void;
 }) {
@@ -117,7 +118,7 @@ export function Confirm({ session, send, busy, target, screen, close }: PanelPro
     return [known || page || (choices.length === 1 ? choices[0] : "")];
   });
   const [scope, setScope] = useState<CloudSession["scope"]>(screen ? "screen" : "instance");
-  const [brief, setBrief] = useState(() => session.intent === "Explore this app" ? "" : session.intent);
+  const [brief, setBrief] = useState(() => mark || session.intent === "Explore this app" ? "" : session.intent);
   const [filter, setFilter] = useState("");
   const files = filter.trim() && paths.includes("")
     ? choices.filter(file => file.toLowerCase().includes(filter.trim().toLowerCase()))
@@ -134,12 +135,12 @@ export function Confirm({ session, send, busy, target, screen, close }: PanelPro
   return <div className="ce-stack">
     <div className="ce-row">
       {screen ? <PanelsTopLeft size={17} /> : <Component size={16} />}
-      <strong className="ce-cut">{screen ? "Redesign this screen" : target.label}</strong>
+      <strong className="ce-cut">{mark ? "Mark this area" : screen ? "Redesign this screen" : target.label}</strong>
       <button disabled={busy} aria-label="Cancel selection" onClick={close}><X size={16} /></button>
     </div>
     {screen ? <label>What should change?
-      <textarea data-testid="cloud-brief" rows={4} maxLength={2048} value={brief} disabled={busy}
-        placeholder="Try three layouts with a calmer header and more space for the gallery."
+      <textarea data-testid="cloud-brief" rows={4} maxLength={mark ? 500 : 2048} value={brief} disabled={busy}
+        placeholder={mark ? "What should your agent add or change here?" : "Try three layouts with a calmer header and more space for the gallery."}
         onChange={(e) => setBrief(e.target.value)} />
     </label> : <label>Apply to
       <select value={scope} disabled={busy} data-testid="cloud-scope" onChange={(e) => setScope(e.target.value as CloudSession["scope"])}>
@@ -177,7 +178,7 @@ export function Confirm({ session, send, busy, target, screen, close }: PanelPro
     {screen && <p>Your connected agent can read this screen and the files you select. Changes to shared files may affect other screens.</p>}
     <button className="ce-primary" data-testid="cloud-confirm" disabled={busy || paths.includes("") || (screen && !brief.trim())}
       onClick={async () => {
-        if (await send({ action: "select", selector: target.selector, paths, scope, ...(screen && { intent: brief.trim() }) })) close();
+        if (await send({ action: "select", selector: target.selector, paths, scope, mark, ...(screen && { intent: brief.trim() }) })) close();
       }}>{screen ? "Confirm & request 3 ideas" : "Confirm selection"}</button>
   </div>;
 }
@@ -201,11 +202,15 @@ export function WaitingForAgent({ session }: { session: CloudSession }) {
   </div>;
 }
 
-export function DetailNote({ session, target, scrollY, send, close, busy }: PanelProps & { target: CloudTarget; scrollY?: number; close: () => void }) {
+export function DetailNote({ session, target, mark, send, close, busy }: PanelProps & { target: CloudTarget; mark?: CloudMark; close: () => void }) {
   const [text, setText] = useState("");
-  // Use measured coordinates, never untrusted page text as an instruction.
-  const box = [target.x, target.y, target.width, target.height].map(Math.round).join(", ");
-  const prefix = "On " + session.route + " (" + (session.activeId ?? "original") + ") at scroll " + (scrollY ?? 0) + "px, visible x, y, width, height [" + box + "] — ";
+  const [section, setSection] = useState("");
+  const active = session.options.find(o => o.id === session.activeId);
+  const sections = [...new Set(active?.edits.flatMap(e => e.section ? [e.section] : []))];
+  const x = Math.ceil(target.x), y = Math.ceil(target.y);
+  const right = Math.floor(target.x + target.width - 1), bottom = Math.floor(target.y + target.height - 1);
+  const area: CloudMark = mark ?? (right > x && bottom > y
+    ? { kind: "box", points: [[x, y], [right, bottom]] } : { kind: "pin", points: [[x, y]] });
   return <div className="ce-stack">
     <div className="ce-row">
       <Component size={16} /><strong className="ce-cut">{target.label}</strong>
@@ -213,13 +218,19 @@ export function DetailNote({ session, target, scrollY, send, close, busy }: Pane
     </div>
     <label>What should your agent refine?
       <textarea data-testid="cloud-detail" value={text} readOnly={busy}
-        onChange={e => setText(e.target.value)} rows={4} maxLength={2048 - prefix.length} />
+        onChange={e => setText(e.target.value)} placeholder="Add, build or change something here…" rows={4} maxLength={500} />
     </label>
-    <p>Your agent will see this area in the context of the whole screen.</p>
+    {sections.length > 0 && <label>Section
+      <select aria-label="Section" value={section} disabled={busy} onChange={e => setSection(e.target.value)}>
+        <option value="">Just the marked area</option>
+        {sections.map(name => <option key={name}>{name}</option>)}
+      </select>
+    </label>}
+    <p>{session.scope === "screen" ? "Your agent can see this mark on the current screen." : "Your agent gets this note and its position. Only the confirmed files are shared."}</p>
     <button className="ce-primary" disabled={busy || !text.trim()} data-testid="cloud-detail-save"
       onClick={async () => {
-        if (await send({ action: "note", text: prefix + text.trim() })) close();
-      }}>Save note for your agent</button>
+        if (await send({ action: "annotate", mark: area, text, section: section || undefined })) close();
+      }}>Save pin for your agent</button>
   </div>;
 }
 

@@ -14,7 +14,7 @@ import { viewerHtml } from "./viewer/harness";
 
 async function proof() {
   const baseSha = "a".repeat(40);
-  const { db, projectId, project, otherId, installId, store } = await testStore(baseSha);
+  const { db, auth, projectId, project, otherId, installId, store } = await testStore(baseSha);
   const fixture = await loadFixture("vite");
   const timing: number[] = [];
   let head = baseSha;
@@ -198,7 +198,22 @@ async function proof() {
     await send(owner, { action: "approve", digest: draft.digest });
     assert.equal(timing.length, 9);
     await assert.rejects(send(owner, { action: "cancel" }), /frozen/);
+    const rows = await auth.query(api.approvals.list, { projectId });
+    assert.equal(rows.length, 1, "idempotent canonical approval");
+    assert.equal(rows[0].verifiedAt, undefined, "dry run cannot verify an implementation");
+    const captures = await db.run(ctx => ctx.db.query("captures").collect());
+    assert.equal(captures.filter(c => c.claimed && c.approvalId === rows[0].approvalId).length, 1);
+    const brief = () => cloudSession(agent, { ...open, taskId: "another-host" }) as Promise<CloudResponse>;
+    assert.equal((await brief()).pastChoices?.choices[0].chose.title, ideas[1].title);
+    const unchanged = (revision: number) => auth.query(api.cloudSessions.unchanged, { ...project, sessionId, revision });
+    assert.equal(await unchanged(done.session.revision), true);
+    assert.equal(await unchanged(old), false);
+    await auth.mutation(api.approvals.remove, { projectId, approvalId: rows[0].approvalId });
+    assert.equal((await brief()).pastChoices?.choices.length ?? 0, 0);
+    assert.equal((await read()).pastChoices?.choices.length ?? 0, 0);
+    await page.context().close();
     await db.run(async (ctx) => ctx.db.patch(installId, { suspendedAt: 1 }));
+    await assert.rejects(unchanged(done.session.revision), /RECONNECT_REQUIRED/);
     await assert.rejects(read(), /RECONNECT_REQUIRED/);
     if (folder) await writeFile(folder + "/timings.json", JSON.stringify(timing));
     console.log(

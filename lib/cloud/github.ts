@@ -102,6 +102,29 @@ async function branch(link: CloudLink, token: string) {
 export async function head(link: CloudLink) {
   return branch(link, (await mintReadOnlyInstallationToken(link.installationId)).token);
 }
+// This per-process cache never holds credentials. Recheck installation access
+// and repository identity on every hit. Files are immutable at the pinned SHA.
+type PinnedFiles = RenderInput["files"];
+const cache = new Map<string, { bytes: number; expires: number; files: PinnedFiles }>();
+const maxBytes = 40_000_000;
+async function cachedSource(key: string, fetchFiles: () => Promise<PinnedFiles>) {
+  const now = Date.now();
+  for (const [k, item] of cache) if (item.expires <= now) cache.delete(k);
+  const old = cache.get(key);
+  if (old) return structuredClone(old.files);
+  const files = await fetchFiles();
+  const bytes = Object.values(files).reduce((sum, content) => sum + content.byteLength, 0);
+  if (bytes <= maxBytes) {
+    let used = [...cache.values()].reduce((sum, item) => sum + item.bytes, bytes);
+    for (const [k, item] of cache) {
+      if (used <= maxBytes && cache.size < 8) break;
+      cache.delete(k);
+      used -= item.bytes;
+    }
+    cache.set(key, { bytes, expires: now + 180_000, files: structuredClone(files) });
+  }
+  return files;
+}
 export async function source(link: CloudLink, route = "/") {
   const { token } = await mintReadOnlyInstallationToken(link.installationId);
   const info = await request(link, "", token);
@@ -116,7 +139,13 @@ export async function source(link: CloudLink, route = "/") {
     throw new CloudError("Sync this repository before previewing it.", 409);
   // Same API-only credential boundary as the component builder in PR 187.
   const entry = staticEntry(link.rootPath, route);
-  if (entry) return staticSource(entry, link.baseSha, path => request(link, path, token));
+  const key = JSON.stringify([link.installationId, link.repoId, link.repoKey, link.baseSha, link.rootPath, entry]);
+  return cachedSource(key, () => entry
+    ? staticSource(entry, link.baseSha, path => request(link, path, token))
+    : archiveSource(link, token));
+}
+
+async function archiveSource(link: CloudLink, token: string) {
   const response = await request(link, "/tarball/" + link.baseSha, token);
   const location = response.headers.get("location");
   if (response.status !== 302 || !location) throw new CloudError("Pinned source is unavailable.", 409);

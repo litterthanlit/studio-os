@@ -75,6 +75,16 @@ async function proof() {
     page.on("pageerror", e => { console.error(e); errors.push(e.message); });
     const option = session.options[1];
     const control = option.controls[0];
+    option.controls.push(
+      { id: "tone", label: "Tone", min: 0, max: 360, value: 15, step: 5, unit: "deg" },
+      { id: "size", label: "Size", min: 10, max: 100, value: 40, step: 2, unit: "px" },
+      { id: "phase", label: "Hue", min: 0, max: 100, value: 50, step: 1, unit: "number" },
+    );
+    option.edits.push(
+      { path: "style.css", find: "body {}", replace: "body { filter: hue-rotate({{tone}}deg); }" },
+      { path: "style.css", find: "#place-order {}", replace: "#place-order { height: {{size}}px; }" },
+      { path: "shader.ts", find: "1", replace: "{{phase}}" },
+    );
     let stale = false, revoked = false, polls = 0;
     await page.route("**/*", async r => {
       const url = new URL(r.request().url());
@@ -114,6 +124,34 @@ async function proof() {
     const latest = (revision: number) => page.locator(`[data-revision="${revision}"][aria-busy=false]`).waitFor();
     await page.goto("http://localhost/cloud");
     await latest(1);
+    const instant = page.getByTestId("cloud-instant");
+    const adjust = async (id: string) => {
+      await page.getByTestId("cloud-control-" + id).focus();
+      await page.keyboard.down("ArrowRight");
+      await instant.waitFor();
+      assert.ok(await page.getByTestId("cloud-annotate").isDisabled());
+    };
+    const cancel = async () => {
+      await page.keyboard.press("Escape");
+      await page.keyboard.up("ArrowRight");
+      await instant.waitFor({ state: "hidden" });
+      assert.ok(await page.getByTestId("cloud-annotate").isEnabled());
+      assert.equal(writes.length, 0);
+    };
+    const filter = () => page.getByAltText("App preview").evaluate(el => getComputedStyle(el).filter);
+    await adjust("tone");
+    assert.equal(await filter(), "hue-rotate(5deg)");
+    assert.match(await instant.innerText(), /Preview/);
+    await cancel();
+    assert.equal(await filter(), "none");
+    await adjust("size");
+    const guide = await page.locator(".ce-bounds").boundingBox();
+    assert.ok(guide && Math.abs(guide.height - (await target.boundingBox())!.height * 1.05) < 1);
+    await cancel();
+    await adjust("phase");
+    assert.match(await instant.innerText(), /Adjusting/);
+    assert.equal(await filter(), "none", "an arbitrary shader control has no CSS mapping");
+    await cancel();
     await page.getByRole("button", { name: "Preview motion" }).click();
     await page.getByRole("button", { name: "Pause sample" }).click();
     const scrub = page.getByRole("slider", { name: "Sample frame" });
@@ -161,6 +199,7 @@ async function proof() {
     stale = true;
     await slider.press("ArrowLeft");
     await page.getByRole("alert").waitFor();
+    assert.equal(await instant.count(), 0, "discard optimistic feedback on conflict");
     assert.equal(await slider.inputValue(), "0.96", "preserve newer edit after conflict");
     assert.equal(writes.length, 3, "never retry stale writes");
     await page.getByRole("button", { name: "Toggle theme" }).click();

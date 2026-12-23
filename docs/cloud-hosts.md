@@ -2,7 +2,7 @@
 
 ## What the connector can do
 
-In a deployment with `STUDIO_CLOUD_ENABLED=1`, Studio exposes four additional MCP tools. The default profile grows from 29 to 33 tools and the full profile from 42 to 46. Turning the flag off removes them and keeps the existing helper available. The feature needs a separately configured Studio backend and runner.
+In a deployment with `STUDIO_CLOUD_ENABLED=1`, Studio exposes five additional MCP tools. The default profile grows from 29 to 34 tools and the full profile from 42 to 47. Turning the flag off removes them and keeps the existing helper available. The feature needs a separately configured Studio backend and runner.
 
 The host chooses when to call tools. Studio advertises visual tasks in its instructions, tool descriptions and shipped extension skills. A host may require connector selection, confirmation or a click. A remote MCP server cannot read an unrelated conversation, wake an idle agent or force a new window. Project activation requires a host that actually sends a signal. No local helper is needed on the hosted path.
 
@@ -33,6 +33,45 @@ Ask “Rework the whole catalog. I want a gallery, an editorial direction and a 
 4. Use `submit_cloud_options` with the current revision. Give all three alternatives matching case-sensitive `section` names on their edits, for example `Hero` and `Grid`. Each `find` matches a unique span of the original pinned source. Keep section spans disjoint so they can be exchanged independently. Bind each numeric control inside its section with a placeholder such as `{{gap}}` in `replace`. Use `px` for a gap and reserve `scale` for a measured press on a single element.
 5. The owner tries, tunes and mixes directions. For a refinement, inspect again with `optionIds` including the active ID to recover its exact edits and current control values. Add the refined idea under a new ID, still against the original source. Leave existing directions and the owner's active selection intact. When requested, `cancel_cloud_session` can cancel pending agent work. Only the owner can stop a running preview, keep or approve.
 
+## Point at a change
+
+Open the original or an idea on the canvas. Choose **Annotate**, then use **Pin**, **Box** or **Lasso** on the preview. Type a short note and optionally choose a named section. Before the first request, confirm which files the agent can read. A pin on a poster, shader or empty area works even when no element matches. For keyboard input, move with the arrows, hold Shift for single pixels, use Space to place corners and Enter to finish. Escape cancels the gesture.
+
+On the next turn, read `annotations` with `inspect_cloud_session`. Each note includes its option, route, viewport, render identity, points and bounds. A box has two opposite corners. A lasso closes its last point to its first. Coordinates are PNG pixels from the top left. Add `viewport.scrollY` to each y coordinate to locate the mark on a long page. A measured element and owner-selected section are optional. Use only `current: true` pins to locate pixels in the latest render. For a confirmed screen with open current pins, request `includeScreen: true` and `markup: true` at that same revision for a numbered overlay. Omit markup for a clean image.
+
+To address a pin, include `resolvePins: [{ id, optionId }]` in `submit_cloud_options` or `compose_cloud_option`. The ID must identify an open pin, and the option must be new in this submission. The owner can reopen the pin and still decides what to keep and approve. A refreshed inline card can relay summaries to a host that supports model context updates. A note alone cannot start an idle chat.
+
+## Build on an idea
+
+On the project canvas, use **Live → Open a screen or artwork** to start a new session. Enter a route such as `/shop`, a self-contained HTML file relative to the connected app root, or an exported preset in a compatible GradientEngine project. Review the launch plan in Studio. In Compare, drag a direction or use the arrow buttons to reorder it. Letters and IDs stay with the same design. Back on the canvas, drag the grip under a preview or focus it and use the arrow keys. Shift moves farther. Layout changes have undo and redo and cost no builds. Preview images and positions stay in the owner's session, separate from the shared design document.
+
+An agent can use `compose_cloud_option` to branch from an idea after the designer tunes it. Inspect the saved options first. For example, take the hero from one direction and retain the hand-tuned grid from another.
+
+```json
+{
+  "sessionId": "session_id",
+  "projectId": "project_id",
+  "revision": 18,
+  "composition": {
+    "baseId": "gallery",
+    "id": "gallery-editorial",
+    "title": "Editorial gallery",
+    "summary": "Use the editorial hero above the current gallery grid.",
+    "take": [{ "optionId": "editorial", "section": "Hero" }]
+  }
+}
+```
+
+Send only changed `edits` or `controls` in the composition. Existing control IDs preserve the latest hand-tuned value and unit. To change a unit, add a new control ID and bind it in the new edit. Each edit updates the matching `path` and `find` span or adds a disjoint span in the original pinned source. A borrowed section must exist in both ideas. The owner can still open the originals. The resulting proposal supports up to eight edits and eight controls, with at most 24 options per session. A proposal cannot create a file, expand file permissions, switch the active idea, run the app or approve work. For a different existing route, start a separate session. Use the existing canvas design tools for concept screens that have no source route yet.
+
+## Decisions and resume
+
+The owner can keep a draft without approving it. Approval starts a fresh build and checks the pinned branch, the candidate and the saved pixels. A mismatch stops the decision. A passing run records the selected idea and its target capture in the same project approval history as the main canvas. A dry run leaves implementation verification open. The new choice is available to other authorized sessions through `pastChoices`. Annotations are notes. Only a reason entered by the owner fills `why`.
+
+Agents may add new proposals and link them to open notes. They cannot grant launch consent, overwrite a kept choice or approve a direction. A chat sees new notes when it reads the session again. A note alone cannot start an idle agent. A new live route needs its own session. An agent can sketch a new screen using the normal canvas tools, while changes to live code stay within the files confirmed by the owner.
+
+Open tabs check a small, access-controlled revision record before fetching the screen again. Hidden tabs pause and check on return. A runner expires after three minutes. The session, hand edits and pins remain available after that runner stops.
+
 ## Reproduce locally
 
 After `npm ci`, use Node 24, Chromium and the following commands. Set `PUPPETEER_EXECUTABLE_PATH` when needed. Optionally set `STUDIO_HOST_EVIDENCE` to an output folder for a synthetic card screenshot.
@@ -40,6 +79,8 @@ After `npm ci`, use Node 24, Chromium and the following commands. Set `PUPPETEER
 ```sh
 npm run build:mcp-app
 npx tsx scripts/cloud/hosts/proof.ts
+npx tsx scripts/cloud/canvas-proof.ts
+npx tsx --conditions=import scripts/cloud/spatial-proof.ts
 npm run proof:mcp-apps-canvas
 npm run proof:cloud-gallery
 npm run proof:session-continuity

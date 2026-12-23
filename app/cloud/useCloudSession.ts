@@ -157,13 +157,32 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
     const start = setTimeout(() => void update(), 0);
     let closed = false;
     let timer: ReturnType<typeof setTimeout>;
+    let polling = false;
+    let delay = 1500;
     async function poll() {
-      if (!document.hidden && latest.current) await update({ action: "status" }, undefined, true);
-      if (!closed) timer = setTimeout(poll, 3500);
+      if (closed || document.hidden || polling) return;
+      clearTimeout(timer);
+      polling = true;
+      const before = latest.current;
+      if (before) await update({ action: "status" }, undefined, true);
+      polling = false;
+      const after = latest.current;
+      // Check promptly while waiting for the agent, back off on idle canvases.
+      delay = after !== before || after?.session.status === "rendering"
+        ? 1500 : Math.min(delay * 1.5, after?.session.options.length ? 12000 : 3500);
+      if (!closed && !document.hidden) timer = setTimeout(poll, delay);
     }
-    timer = setTimeout(poll, 3500);
+    function wake() {
+      clearTimeout(timer);
+      if (!document.hidden) void poll();
+    }
+    timer = setTimeout(poll, delay);
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus", wake);
     return () => {
       closed = true;
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("focus", wake);
       clearTimeout(timer);
       clearTimeout(start);
       invalidate();

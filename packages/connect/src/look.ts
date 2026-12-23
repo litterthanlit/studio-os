@@ -291,6 +291,8 @@ async function listen<P extends AppPage, W extends AppWindow<P>>(options: ServeO
 
   const openIdeas = (root: string) => {
     ideas ??= ready.then(() => alone(root, async () => {
+      // Nobody would be left to put the files back.
+      if (windowClosed) throw new Problem(CLOSED);
       const other = await triedBy(root, fetch);
       if (other && other !== project) throw new Problem("Another Studio window is trying ideas in this folder. Close that window, then open your app here again.");
       return Ideas.open(tabs!, { root, project, allowed: isApp, stuck: options.stuck });
@@ -359,6 +361,7 @@ async function listen<P extends AppPage, W extends AppWindow<P>>(options: ServeO
   try {
     const window = await launch();
     const closed = new Promise<void>((resolve) => window.on("close", () => void (async () => {
+      windowClosed = true;
       // It may still be opening.
       const last = await (session ?? await ideas?.catch(() => undefined))?.close();
       try { if (last) options.farewell?.(last); } catch { /* Nowhere to keep it. The window still closes. */ }
@@ -470,11 +473,13 @@ async function triedBy(root: string, fetcher: typeof fetch): Promise<string | nu
  * The port is the lock, as for a project. The system lets go of it whatever happens to this program.
  */
 async function alone<T>(root: string, work: () => Promise<T>): Promise<T> {
+  // One folder has one lock, whatever way led to it.
+  const port = helperPort(realpathSync.native(root)) + 2000;
   const lock = createServer((_, res) => res.end());
   for (const until = Date.now() + 10_000; ;) {
     const taken = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
       lock.once("error", resolve);
-      lock.listen(helperPort(root) + 2000, "127.0.0.1", () => { lock.off("error", resolve); resolve(null); });
+      lock.listen(port, "127.0.0.1", () => { lock.off("error", resolve); resolve(null); });
     });
     if (!taken) break;
     if (taken.code !== "EADDRINUSE") throw taken;

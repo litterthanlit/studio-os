@@ -223,7 +223,10 @@ export class Ideas {
     this.folder = openFolder(root, project);
     this.copy = new WorkingCopy(root);
     this.undecided = this.copy.undecided();
-    this.timer = setInterval(() => this.look(), 200);
+    this.timer = setInterval(() => {
+      // Files come and go while the agent and the builder work. The next look is moments away, and stopping here would leave an idea in the app.
+      try { this.look(); } catch { /* Not readable right now. */ }
+    }, 200);
   }
 
   static async open(tabs: Tabs, { root, project, allowed, stuck }: { root: string; project: string; allowed: (address: string) => boolean; stuck?: () => string | null }) {

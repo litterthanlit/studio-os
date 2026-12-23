@@ -75,12 +75,20 @@ export function stylesOf(root: string, files: string[]): string[] {
   return [...new Set(named)].filter(usable).slice(0, 3);
 }
 
-const read = (at: string): Buffer | null => (existsSync(at) ? readFileSync(at) : null);
+const read = (at: string): Buffer | null => {
+  try {
+    return readFileSync(at);
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code!)) return null;
+    throw error;
+  }
+};
 
-/** Where a file of Studio's own is. A repo can bring links under these names, and through one of those Studio would change files anywhere. */
+/** Where a file of Studio's own is. A repo can bring links under these names, or notes that name a place outside. Through either, Studio would change files anywhere. */
 function ownPlace(root: string, inside: string): string {
   let at = path.join(root, ".studio-os");
   for (const part of ["", ...inside.split(/[\\/]/)]) {
+    if (part === "..") throw new Problem("The .studio-os folder in this repo names a file outside it, so Studio won’t use it. Delete that folder, then try again.");
     at = path.join(at, part);
     if (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) {
       throw new Problem("The .studio-os folder in this repo holds a link to another place, so Studio won’t use it. Delete that folder, then try again.");
@@ -413,7 +421,7 @@ export class WorkingCopy {
     } catch {
       throw new Problem("Studio stopped while an idea was in the app, and couldn’t read what to put back. The builder’s files as they were are in .studio-os/ideas/original. Compare them with the app’s files, put back what is missing, then delete .studio-os/ideas and run this again.");
     }
-    const holding = [...this.before].filter(([file, was]) => !same(this.now(file) ?? null, was)).map(([file]) => file);
+    const holding = [...this.before].filter(([file, was]) => { const now = this.now(file); return now === undefined || !same(now, was); }).map(([file]) => file);
     // Someone found the idea in their code since, and committed it. It is theirs now.
     const left = this.restore(holding.filter((file) => { const now = this.now(file); return now && same(now, this.lastCommit(file)); }));
     // The question comes first, so it is still asked if Studio stops right here.

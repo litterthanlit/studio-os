@@ -92,7 +92,7 @@ export function LookRightDemo() {
         onContextMenu={(event) => event.preventDefault()}
         // A key has no hold, so it switches between the two.
         onClick={(event) => { if (event.detail === 0) setHolding((now) => !now); }}
-        className="relative block aspect-[390/660] w-full cursor-pointer touch-manipulation select-none bg-[#F3F4F1] -outline-offset-4 [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-accent sm:aspect-[1160/620]"
+        className="relative block aspect-[390/660] w-full cursor-pointer touch-manipulation select-none bg-[#f1f1f2] -outline-offset-4 [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-accent sm:aspect-[1160/620]"
       >
         <Shot name="built" />
         <Shot name="approved" className={cn("transition-opacity duration-(--duration-fast) ease-out", holding ? "opacity-100" : "opacity-0")} />

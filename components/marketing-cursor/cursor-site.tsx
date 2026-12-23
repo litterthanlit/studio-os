@@ -15,27 +15,27 @@ const STEPS = [
     picture: "ask",
     title: "Point at it",
     body: "Click a part of your running app and say what you’d like to see, in your own words.",
-    alt: "A table of tide times is outlined in a running app. A small box beside it reads: I want to feel how high the sea is, not read a table.",
+    alt: "A form of beat settings is outlined in a running app. A small box beside it reads: I want to play it, not fill in a form.",
   },
   {
     picture: "shape",
     title: "Shape it",
-    body: "Try each idea your agent makes, in place. If it added something to adjust, drag until it’s right.",
-    alt: "The table is now a card filled with water. A label beside the pointer reads Water 61%.",
+    body: "Your agent makes three ideas. Try each one in place. If it added something to adjust, drag until it’s right.",
+    alt: "The form is now a grid of lit pads. A label beside the pointer reads Corners 14px.",
   },
   {
     picture: "keep",
     title: "Keep it",
-    body: "The idea you keep is in your code, with your numbers written in. If you edit a file while an idea is in it, Studio leaves your edit, saves a copy of the original and names the file.",
-    alt: "A bar under the card reads: Kept A, Water line. It’s in app.css and tide-card.jsx. An Undo button sits beside it.",
+    body: "The idea you keep is in your code, with your numbers written in. If you edit a file while an idea is in it, Studio leaves your edit there and asks which version to keep.",
+    alt: "A bar under the card reads: Kept A, Pads. It’s in app.css and beat-card.jsx. An Undo button sits beside it.",
   },
 ] as const;
 
 const RECORD = [
-  ["You asked", "I want to feel how high the sea is, not read a table"],
-  ["You approved", "Water line"],
-  ["You passed over", "The day as a curve, Next tide first"],
-  ["Why", "You see it before you read it"],
+  ["You asked", "I want to play it, not fill in a form"],
+  ["You approved", "Pads"],
+  ["You passed over", "One wheel, A rack"],
+  ["Why", "You can play it without reading it"],
 ] as const;
 
 const FACTS = [
@@ -134,7 +134,7 @@ export function CursorSite() {
                     <img
                       key={id}
                       src={`/landing/card-${id}.webp`}
-                      alt={{ a: "Water line: a card filled with water up to the level of the sea.", b: "The day as a curve: one line for the day’s tides.", c: "Next tide first: the time of high water, very large." }[id]}
+                      alt={{ a: "Pads: four rows of eight pads, with the playing ones lit blue.", b: "One wheel: a black dial that sets the tempo.", c: "A rack: four knobs with colored rings." }[id]}
                       width={615}
                       height={360}
                       loading="lazy"

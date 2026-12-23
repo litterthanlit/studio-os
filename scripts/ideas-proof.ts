@@ -1,7 +1,7 @@
 /** Someone points at a part of their running app, tries ideas in it, shapes one by hand and keeps it. Their own code is never lost. */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,6 +13,7 @@ import { clearFolder, Edited, gitIn, openFolder, readIdea, settle, stylesOf, tid
 import { putBack } from "../packages/connect/src/ideas";
 import { ideas, recoverFolder, serve } from "../packages/connect/src/look";
 import { helperPort } from "../packages/connect/src/protocol";
+import { sameCode } from "../packages/connect/src/same-code";
 
 const root = process.cwd();
 const executablePath = [process.env.PUPPETEER_EXECUTABLE_PATH, "/usr/bin/chromium", "/usr/bin/google-chrome"].find((file) => file && existsSync(file));
@@ -54,7 +55,8 @@ function files() {
     assert.equal(killed(), null, "once is enough");
     copy.put(as({ "src/b.css": "idea B" }));
     app.write("src/b.css", "");
-    assert.deepEqual([killed(), app.read("src/b.css")], [{ back: ["src/b.css"], left: [] }, "b"], "killed halfway through a write");
+    assert.deepEqual([killed(), app.read("src/b.css"), app.read(".studio-os/before/src/b.css")], [{ back: [], left: [{ file: "src/b.css", saved: ".studio-os/before/src/b.css" }] }, "", "b"], "a file that somebody emptied stays empty, and what it held is kept");
+    app.write("src/b.css", "b");
 
     // Somebody edits a file while an idea is in it. That edit is theirs.
     const second = new WorkingCopy(app.at);
@@ -143,6 +145,249 @@ function files() {
     assert.doesNotMatch(app.git("status", "--short", "-uall"), /studio-os/, "an agent that writes on after the end leaves nothing for Git to pick up");
     assert.equal(app.read(saved), "a, not committed yet", "cleaning up keeps what the builder may still need");
   } finally {
+    app.remove();
+  }
+}
+
+/** While an idea is showing, whatever somebody saves stays. Only the exact bytes Studio wrote last in a file are its own to replace. */
+function saves() {
+  const original = "b { content: 'was' }\n";
+  const idea = '.b { content: "Save" }\n';
+  const tried = (save: string | null, { shown = [idea], file = "src/b.css", late = false }: { shown?: string[]; file?: string; late?: boolean } = {}) => {
+    const app = repo({ [file]: original, "src/other.css": "other", "src/blob.bin": "x" });
+    try {
+      const blob = Buffer.from([0, 255, 13, 10, 128, 13, 10]);
+      app.write("src/blob.bin", blob);
+      const copy = new WorkingCopy(app.at);
+      for (const text of shown) copy.put(new Map([[file, Buffer.from(text)], ["src/other.css", Buffer.from("Another")]]));
+      if (save !== null) app.write(file, save);
+      if (late) {
+        const then = new Date(Date.now() + 60_000);
+        utimesSync(path.join(app.at, file), then, then);
+      }
+      const left = copy.restore();
+      const again = copy.restore();
+      assert.deepEqual(readFileSync(path.join(app.at, "src/blob.bin")), blob);
+      assert.deepEqual(again, left, "looking twice changes nothing");
+      const kept = left.find((each) => each.file === file)?.saved;
+      if (left.length) assert.equal(app.read(kept!), original, "what it held before is kept");
+      return app.read(file);
+    } finally {
+      app.remove();
+    }
+  };
+  assert.equal(tried(null), original);
+  for (const save of ['.b { content: "SAVE" }\n', '.b { content: "S ave" }\n', '.b { content: "Order now" }\n', ".b { content: Save }\n", "", "Another", idea.replace(".b", ".B")]) {
+    assert.equal(tried(save), save, `saved right after the idea: ${JSON.stringify(save)}`);
+    assert.equal(tried(save, { late: true }), save, `saved later: ${JSON.stringify(save)}`);
+  }
+  assert.equal(tried(idea, { shown: [idea, "the next idea"] }), idea, "an idea that was there before is not Studio’s anymore");
+  // After Keep and Undo, an edit made in between is never a formatter's.
+  {
+    const app = repo({ "src/b.css": original });
+    try {
+      const copy = new WorkingCopy(app.at);
+      const files = new Map([["src/b.css", Buffer.from(idea)]]);
+      copy.put(files);
+      const before = copy.forget();
+      app.write("src/b.css", idea.replace(" {", "  {"));
+      copy.reopen(before, files);
+      assert.equal(copy.restore().length, 1);
+      assert.equal(app.read("src/b.css"), idea.replace(" {", "  {"));
+    } finally {
+      app.remove();
+    }
+  }
+  // A formatter is quick and says the same. The same change later is somebody’s own.
+  const formatted = ".b {\n  content: 'Save';\n}\n";
+  assert.equal(tried(formatted), original);
+  assert.equal(tried(formatted, { late: true }), formatted);
+  const button = "export const B = () => <button className='b'>Order  now</button>";
+  const pretty = 'export const B = () => (\n  <button className="b">Order  now</button>\n);\n';
+  assert.equal(tried(pretty, { shown: [button], file: "src/b.tsx" }), original);
+  assert.equal(tried(pretty.replace("  now", " now"), { shown: [button], file: "src/b.tsx" }), pretty.replace("  now", " now"));
+  assert.equal(tried("<b>x</b>\n", { shown: ["<b>x</b>"], file: "src/b.vue" }), "<b>x</b>\n", "in a language Studio can’t read, any difference counts");
+}
+
+/** What a formatter may change, and what it never does. */
+function layout() {
+  const css: Array<[string, string, boolean]> = [
+    [".a>.b,.c{margin:0 1px;color:red!important}", ".a > .b,\n.c {\n  margin: 0 1px;\n  color: red !important;\n}\n", true], [".a .b{}", ".a.b{}", false], ["a :hover{}", "a:hover{}", false],
+    ["a{b:calc(1px + 2px)}", "a{b:calc(1px +2px)}", false], ["a{b:url(http://x/A  b)}", "a{b:url(http://x/A b)}", false], ["/* it’s 'x */a{}", "/* it’s 'X */a{}", false], ["a{b:'it\\'s'}", "a{b:\"it's\"}", false], ["a{b:'x}", "a{ b:'x}", false],
+    ["a{b:hover{c:d}}", "a{b: hover{c:d}}", false], ["@media (width:1px){}", "@media (width: 1px) {\n}", true], ["@media (width>=1px){}", "@media (width> =1px){}", false], ["a{b:c\u00a0d}", "a{b:c d}", false], [".#{$x} .b{}", ".#{$x}.b{}", false],
+  ];
+  const tsx: Array<[string, string, boolean]> = [
+    ["const a = 'S ave', b = (1 + 2) * 3", 'const a = "S ave",\n  b = (1 + 2) * 3;\n', true], ["const a = 'S ave'", 'const a = "Save"', false], ["a = `x  y`", "a = `x y`", false], ["a = /x y/", "a = /x  y/", false], ["(a + b) * c", "a + b * c", false],
+    ["f(() => { return a })", "f(() => { return\n a })", false], ["a() // one", "a(); // two", false], ["a = 0x10", "a = 16", false], ["<p>Pay now <b>x</b></p>", "<p>\n  Pay now <b>x</b>\n</p>", true], ["<p>Pay now <b>x</b></p>", "<p>Pay now\n<b>x</b></p>", false], ["a ? b : c {", "a  ? b : c {", false],
+    ["// @ts-expect-error\na();\nb();", "a();\n// @ts-expect-error\nb();", false], ["// one\na()\nb()", "// one\na();\n\nb();\n", true], ["<p>a&#10;b</p>", "<p>a b</p>", false], ["f = () => {}", "(f) = () => {}", false],
+  ];
+  for (const [file, all] of [["a.css", css], ["a.tsx", tsx]] as const) for (const [one, other, same] of all) assert.equal(sameCode(file, Buffer.from(one), Buffer.from(other)), same, `${one} and ${other}`);
+  assert.equal(sameCode("a.scss", Buffer.from("// don't\na{b:c}"), Buffer.from("// don't\na {\n  b: c;\n}\n")), true);
+  assert.equal(sameCode("a.css", Buffer.from([255]), Buffer.from([254])), false, "text that isn’t UTF-8");
+}
+
+/** Somebody saves, or the program dies, in the middle of putting an idea in place. */
+function interrupted() {
+  const files = path.join(root, "packages/connect/src/idea-files.ts");
+  /** Runs in a program of its own, which ends as the system would end it. */
+  const run = (at: string, trap: string, ideas: Record<string, string>) => spawnSync(process.execPath, ["--import", "tsx", "-e", `
+    const fs = require("node:fs"), path = require("node:path");
+    const { WorkingCopy } = require(${JSON.stringify(files)});
+    const die = () => process.kill(process.pid, "SIGKILL");
+    const copy = new WorkingCopy(${JSON.stringify(at)});
+    ${trap}
+    require("node:module").syncBuiltinESMExports();
+    try { copy.put(new Map(Object.entries(${JSON.stringify(ideas)}).map(([file, text]) => [file, Buffer.from(text)]))); } catch (error) { console.log(error.constructor.name, error.files?.join()); }
+  `], { cwd: root, encoding: "utf8" });
+  const once = (test: string, work: string) => `const real = fs.${test}; fs.${test} = (...args) => { ${work} return real(...args); };`;
+  for (const [what, trap, ideas, after] of [
+    ["after the first file", once("ftruncateSync", "die();"), { "a.css": "an idea that is longer", "b.css": "an idea that is longer" }, "back"],
+    ["after the second file", "let n = 0;" + once("ftruncateSync", "if (++n === 2) die();"), { "a.css": "an idea that is longer", "b.css": "an idea that is longer" }, "back"],
+    ["before a new file is there", once("linkSync", "die();"), { "a.css": "an idea that is longer", "new/c.css": "new" }, "back"],
+    ["with half of a file written", once("ftruncateSync", "die();"), { "a.css": "x" }, "left"],
+  ] as Array<[string, string, Record<string, string>, "back" | "left"]>) {
+    const app = repo({ "a.css": "first", "b.css": "second" });
+    try {
+      app.write("a.css", "not committed\r\n");
+      assert.equal(run(app.at, trap, ideas).signal, "SIGKILL", what);
+      assert.notEqual(app.read("a.css"), "not committed\r\n", what);
+      const half = app.read("a.css");
+      const found = new WorkingCopy(app.at).recover()!;
+      if (after === "back") assert.deepEqual([found.left, app.read("a.css"), app.read("b.css"), app.read("new/c.css")], [[], "not committed\r\n", "second", null], what);
+      // Nobody can tell this from a save, so both versions stay.
+      else assert.deepEqual([found.left, app.read("a.css"), app.read(".studio-os/before/a.css")], [[{ file: "a.css", saved: ".studio-os/before/a.css" }], half, "not committed\r\n"], what);
+      assert.equal(new WorkingCopy(app.at).recover(), null, "once is enough");
+    } finally {
+      app.remove();
+    }
+  }
+  // It lands in another file while Studio writes the first one, going in and coming back, in place or as a new file put there.
+  for (const back of [false, true]) for (const save of ["fs.writeFileSync(b, 'my save')", "fs.writeFileSync(b + '~', 'my save'), fs.renameSync(b + '~', b)"]) {
+    const app = repo({ "a.css": "first", "b.css": "second" });
+    try {
+      const trap = `const b = path.join(${JSON.stringify(app.at)}, "b.css"); let n = 0; ${once("ftruncateSync", `if (++n === ${back ? 3 : 1}) { ${save}; }`)}
+        ${back ? `const put = copy.put.bind(copy); copy.put = (files) => { put(files); console.log("left", JSON.stringify(copy.restore())); };` : ""}`;
+      const { stdout } = run(app.at, trap, { "a.css": "an idea", "b.css": "an idea too" });
+      assert.match(stdout, back ? /left \[\{"file":"b\.css","saved":"\.studio-os\/before\/b\.css"\}\]/ : /Edited b\.css/);
+      assert.equal(app.read("b.css"), "my save", `${save} while Studio ${back ? "puts things back" : "puts an idea in"}`);
+    } finally {
+      app.remove();
+    }
+  }
+  // The disk is full halfway through, so what was there goes back.
+  {
+    const app = repo({ "a.css": "first" });
+    try {
+      assert.match(run(app.at, `const real = fs.writeSync; let n = 0; fs.writeSync = (at, bytes, from, size, to) => { if (n++ === 1) throw new Error("ENOSPC"); return real(at, bytes, from, n === 1 ? 3 : size, to); };`, { "a.css": "a longer idea" }).stdout, /Error/);
+      assert.equal(app.read("a.css"), "first");
+    } finally {
+      app.remove();
+    }
+  }
+  // The question is there before what Studio needs to ask it is gone.
+  for (const step of ["const at = String(args[0]); if (at.endsWith('open.json')) die();"]) {
+    const app = repo({ "a.css": "first" });
+    try {
+      const trap = `const put = copy.put.bind(copy); copy.put = (files) => { put(files); fs.writeFileSync(path.join(${JSON.stringify(app.at)}, "a.css"), "my save"); ${once("rmSync", step)} require("node:module").syncBuiltinESMExports(); new WorkingCopy(${JSON.stringify(app.at)}).recover(); };`;
+      assert.equal(run(app.at, trap, { "a.css": "idea" }).signal, "SIGKILL");
+      assert.deepEqual([app.read("a.css"), new WorkingCopy(app.at).undecided()], ["my save", [{ file: "a.css", saved: ".studio-os/before/a.css" }]]);
+    } finally {
+      app.remove();
+    }
+  }
+  // The save lands after Studio looked at the file and before it writes there.
+  for (const [file, ideas] of [["a.css", { "a.css": "idea" }], ["new.css", { "new.css": "idea" }]] as Array<[string, Record<string, string>]>) {
+    const app = repo({ "a.css": "first" });
+    try {
+      const save = once("renameSync", `if (String(args[1]).endsWith("open.json")) fs.writeFileSync(path.join(${JSON.stringify(app.at)}, ${JSON.stringify(file)}), "saved just now");`);
+      assert.match(run(app.at, save, ideas).stdout, new RegExp(`Edited ${file}`));
+      assert.equal(app.read(file), "saved just now");
+    } finally {
+      app.remove();
+    }
+  }
+}
+
+/** The builder decides which version stays. Whichever it is, the other one is still there. */
+function deciding() {
+  const app = repo({ "src/a.css": "a", "src/b.css": "b" });
+  const start = () => {
+    const copy = new WorkingCopy(app.at);
+    copy.put(new Map([["src/a.css", Buffer.from("idea")], ["src/new.css", Buffer.from("idea")]]));
+    app.write("src/a.css", "idea and my edit");
+    assert.match(putBack(app.at)!.builder, /src\/a\.css, src\/new\.css may still hold it/);
+    return new WorkingCopy(app.at);
+  };
+  try {
+    const first = start();
+    assert.deepEqual(first.undecided().map(({ file }) => file), ["src/a.css", "src/new.css"], "it is still a question after the program stopped");
+    assert.deepEqual(first.decide(false, first.undecided()), { saved: [], gone: [] });
+    assert.deepEqual([app.read("src/a.css"), first.undecided()], ["idea and my edit", []]);
+    app.write("src/a.css", "a");
+    rmSync(path.join(app.at, "src/new.css"));
+    const second = start();
+    app.write("src/a.css", "idea and my newer edit");
+    // Another round ends the same way before they answered. What counts is what was there before all of it.
+    const asked = second.undecided();
+    second.put(new Map([["src/a.css", Buffer.from("later idea")]]));
+    app.write("src/a.css", "idea and my newer edit");
+    assert.deepEqual(second.askAbout(second.restore()), asked);
+    const { saved, gone } = second.decide(true, asked);
+    assert.deepEqual(gone, []);
+    assert.deepEqual([app.read("src/a.css"), app.read("src/new.css"), saved.map(app.read)], ["a", null, ["idea and my newer edit", "idea"]]);
+    assert.deepEqual(second.undecided(), []);
+    // With the earlier version gone there is nothing to go back to, and nobody says that it worked.
+    app.write("src/a.css", "mine");
+    assert.deepEqual([second.decide(true, [{ file: "src/a.css", saved: ".studio-os/before/src/gone.css" }]), app.read("src/a.css")], [{ saved: [], gone: ["src/a.css"] }, "mine"]);
+    // A repo can bring this file too. It names nothing outside Studio's own copies.
+    app.write(".env", "secret");
+    for (const odd of ["{", '"x"', JSON.stringify([{ file: "src/a.css", saved: ".env" }]), JSON.stringify([{ file: "src/a.css", saved: ".studio-os/before/../../.env" }]), JSON.stringify([{ file: "../x", saved: ".studio-os/before/src/a.css" }])]) {
+      app.write(".studio-os/review.json", odd);
+      assert.deepEqual(new WorkingCopy(app.at).undecided(), [], odd);
+    }
+  } finally {
+    app.remove();
+  }
+}
+
+/** Two windows open the same folder. One of them tries ideas there, and the other changes nothing. */
+async function oneWindow() {
+  const app = repo({ "a.css": "a" });
+  const browser = await chromium.launch({ executablePath });
+  const key = "k".repeat(48);
+  const linked = `${app.at}-linked`;
+  symlinkSync(app.at, linked);
+  const open = (project: string) => serve({ project, studio: "http://localhost:3999", key }, () => browser.newContext());
+  const ask = async (project: string, at = app.at) => {
+    const response = await fetch(`http://127.0.0.1:${helperPort(project)}/ideas`, { method: "POST", headers: { "x-studio-helper": key }, body: JSON.stringify({ root: at, wait: 0 }) });
+    return { project, status: response.status, text: await response.text() };
+  };
+  const helpers: Array<Awaited<ReturnType<typeof serve>>> = [];
+  try {
+    for (let round = 0; round < 3; round++) {
+      const names = ["one", "two", "three"].map((name) => `${name}-${round}-${process.pid}`);
+      const mine = await Promise.all(names.map(open));
+      helpers.push(...mine);
+      const answers = await Promise.all(names.map((name, index) => ask(name, index ? app.at : linked)));
+      assert.deepEqual(answers.map(({ status }) => status).sort(), [200, 409, 409], JSON.stringify(answers));
+      const owner = answers.find(({ status }) => status === 200)!.project;
+      assert.ok(answers.filter(({ status }) => status === 409).every(({ text }) => /Another Studio window is trying ideas in this folder/.test(text)));
+      const intact = () => assert.deepEqual([app.read(".studio-os/ideas/project"), app.read(".studio-os/ideas/r1/a/idea.json"), app.read("a.css")], [owner, "{}", "a"]);
+      app.write(".studio-os/ideas/r1/a/idea.json", "{}");
+      assert.equal((await ask(names.find((name) => name !== owner)!)).status, 409);
+      assert.equal(await recoverFolder(app.at), null);
+      intact();
+      names.forEach((name, index) => { if (name !== owner) mine[index]!.stop(); });
+      intact();
+      // Its owner is gone, so the folder is free again. The next round takes it over.
+      if (round < 2) for (const each of browser.contexts()) await each.close();
+      if (round === 0) app.write(".studio-os/ideas/project", owner);
+      await Promise.all(round < 2 ? mine.map(({ closed }) => closed) : []);
+    }
+  } finally {
+    await browser.close();
+    await Promise.all(helpers.map(({ closed }) => closed));
+    rmSync(linked);
     app.remove();
   }
 }
@@ -930,8 +1175,340 @@ async function lettingGo() {
   }
 }
 
+/** The builder saves a file in their editor while an idea is in it, then presses the two buttons that change files. */
+async function savedMeanwhile() {
+  const { app, page, agent, middle, me, close } = await openApp(APP, `saved${process.pid}`);
+  const styles = `${APP["src/app.css"]}.button:after { content: "Save" }\n`;
+  const tries = async () => {
+    await me.click("button", /^Change something$/);
+    await me.hears(/Click anything/);
+    await page.mouse.click(...await middle(page.getByRole("button", { name: "Order now" })));
+    await me.find("dialog", /^Change Button$/);
+    await page.keyboard.type("Say save");
+    await page.keyboard.press("Enter");
+    let brief = "";
+    await within(async () => /Look at it first/.test(brief = await agent(2)), "the agent is asked");
+    const folder = /Look at it first: (\S+)\/now\.png/.exec(brief)![1]!;
+    app.write(`${folder}/a/src/app.css`, styles);
+    app.write(`${folder}/a/src/button.jsx`, `${APP["src/button.jsx"]}// idea\n`);
+    app.write(`${folder}/a/idea.json`, JSON.stringify({ title: "Says save" }));
+    await me.find("radio", /^A · Says save$/);
+    await me.click("radio", /^A · Says save$/);
+    await within(() => app.read("src/app.css") === styles, "the idea is in the app");
+    await me.find("button", /^Keep A$/);
+    app.write("src/app.css", styles.replace("Save", "SAVE"));
+  };
+  const both = () => [app.read("src/app.css"), app.read("src/button.jsx")];
+  const theirs = [styles.replace("Save", "SAVE"), `${APP["src/button.jsx"]}// idea\n`];
+  try {
+    await agent(1);
+    for (const button of [/^Put everything back$/, /^Keep A$/]) {
+      await tries();
+      await me.click("button", button);
+      await me.hears(/^app\.css changed while you were trying ideas\. Studio left it alone, so A · Says save is still in your code\./);
+      assert.equal(await me.has("button", /^Change something$/), false, "one question at a time");
+      await page.waitForTimeout(1400);
+      assert.deepEqual(both(), theirs, `${button} left the save alone, also a second later`);
+      // Emptying Studio's folder in the meantime doesn't free the app for another window.
+      rmSync(path.join(app.at, ".studio-os/ideas"), { recursive: true });
+      await within(() => app.read(".studio-os/ideas/project"), "the folder is still this window's");
+      assert.match(await agent(1), /src\/app\.css, src\/button\.jsx did not go back[\s\S]*Studio asks the builder/);
+      // The question is still there after the page loaded again.
+      await page.reload();
+      await me.find("button", /^Keep my version$/);
+      if (process.env.IDEAS_PICTURES) await page.screenshot({ path: path.join(process.env.IDEAS_PICTURES, "changed.png") });
+      if (String(button).includes("Keep")) {
+        await me.click("button", /^Keep my version$/);
+        await me.find("button", /^Change something$/);
+        assert.deepEqual(both(), theirs);
+        assert.match(await agent(1), /The builder keeps src\/app\.css, src\/button\.jsx as it is now/);
+      } else {
+        // Code that went back loads the app again, and a click in that moment reaches nobody.
+        const loaded = page.waitForEvent("load");
+        await me.click("button", /^Go back to before$/);
+        await loaded;
+        await me.hears(/^Back to before the ideas\. Your version is in \.studio-os\/before\/src\/app\.css/);
+        assert.deepEqual(both(), [APP["src/app.css"], APP["src/button.jsx"]]);
+        const saved = /What they had changed is in (\S+), /.exec(await agent(1))![1]!;
+        assert.equal(app.read(saved), theirs[0]);
+      }
+    }
+  } finally {
+    await close();
+  }
+}
+
+/** Things that answer in their own way: when clicked, as soon as they are pressed, and by being dragged. */
+const PRESSED = {
+  ...APP,
+  "src/app.jsx": `import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Card } from "./card";
+function App() {
+  const [orders, order] = useState(0);
+  const [open, toggle] = useState(false);
+  const [log, add] = useState("");
+  return <main><Card>
+    <button className="button" onClick={() => order(orders + 1)}>Order now</button>
+    <button className="button" aria-expanded={open} onPointerDown={() => toggle(!open)}>Menu</button>
+    <input type="range" aria-label="Cups" defaultValue="0" /> <input aria-label="Your name" onClick={() => add(log + "name ")} />
+    <span onPointerUp={() => add(log + "up ")} onMouseUp={() => add(log + "mouseup ")} onPointerCancel={() => add(log + "cancel ")}>Watch</span>
+  </Card><p id="count">{orders} ordered</p><p id="log">{log}</p><button className="outside" onClick={() => order(orders + 10)}>Order ten</button></main>;
+}
+createRoot(document.querySelector("#root")).render(<App />);
+`,
+  "src/card.jsx": `export function Card({ children }) {
+  return <section className="card">{children}</section>;
+}
+`,
+  "src/app.css": `${APP["src/app.css"]}.card { padding: 30px; background: #eee }
+`,
+};
+
+/** Asks for an idea of the thing at a place and shows it. */
+async function showIdea({ app, page, agent, me }: Awaited<ReturnType<typeof openApp>>, at: readonly [number, number], css: string, json: object = {}) {
+  await agent(1);
+  await me.click("button", /^Change something$/);
+  await me.hears(/Click anything/);
+  await page.mouse.click(...at);
+  await me.find("dialog", /^Change /);
+  await page.keyboard.type("Make it move");
+  await page.keyboard.press("Enter");
+  const folder = /Look at it first: (\S+)\/now\.png/.exec(await agent())![1]!;
+  const before = app.read("src/app.css");
+  for (const id of ["a", "b", "c"]) {
+    app.write(`${folder}/${id}/src/app.css`, `${before}${css}`);
+    app.write(`${folder}/${id}/idea.json`, JSON.stringify({ title: `Idea ${id}`, summary: "How it feels.", state: "pressed", controls: [depth], ...json }));
+  }
+  await me.find("radio", /^C · Idea c$/);
+  await within(() => existsSync(path.join(app.at, folder, "c.png")) && app.git("status", "--short") === "", "all three were tried");
+  await me.click("radio", /^B · Idea b$/);
+  await within(() => app.read("src/app.css") === before + css, "the idea is in the app");
+}
+
+/** Holding something to shape it is not using the app. A click still is. */
+async function claiming() {
+  const opened = await openApp(PRESSED, `claims${process.pid}`);
+  const { page, me, middle, close } = opened;
+  try {
+    const order = page.getByRole("button", { name: "Order now" });
+    const corner = async () => { const box = (await page.locator(".card").boundingBox())!; return [box.x + 8, box.y + 8] as const; };
+    await showIdea(opened, await corner(), ".card:active { translate: 0 var(--tune-depth, 2px) }\n");
+    await page.mouse.move(5, 5);
+    await within(async () => await page.locator(".card").evaluate((each) => getComputedStyle(each).translate) === "none", "its own press is over");
+    const orders = async () => { await page.waitForTimeout(220); return Number.parseInt(await page.locator("#count").innerText(), 10); };
+    const at = await middle(order);
+    const hold = async (moves: Array<readonly [number, number]>, wait = 600) => {
+      await page.mouse.move(...at);
+      await page.mouse.down();
+      await page.waitForTimeout(wait);
+      for (const [x, y] of moves) await page.mouse.move(x, y, { steps: 4 });
+      await page.mouse.up();
+    };
+    const depthNow = async () => (await me.find("slider", /^Depth$/)).value;
+
+    await hold([]);
+    assert.equal(await orders(), 0, "held without moving");
+    await hold([[at[0] + 6, at[1]]]);
+    assert.equal(await orders(), 0, "a hand that trembles");
+    assert.equal(await depthNow(), 2);
+    await page.mouse.click(...at);
+    assert.equal(await orders(), 1, "the next click is the app’s");
+    await hold([[at[0], at[1] + 60]], 0);
+    assert.equal(await orders(), 1, "a quick drag");
+    assert.notEqual(await depthNow(), 2);
+    await hold([[at[0], at[1] + 30], at]);
+    assert.equal(await orders(), 1, "dragged there and back");
+    await hold([await middle(page.getByRole("button", { name: "Order ten" }))]);
+    assert.equal(await orders(), 1, "let go over something else");
+    await hold([[-40, -40]]);
+    assert.equal(await orders(), 1, "let go outside the window");
+    await page.mouse.click(...at);
+    assert.equal(await orders(), 2, "and a click right after that");
+    await hold([]);
+    await order.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await orders(), 3, "a key right after holding it");
+    await page.keyboard.press("Space");
+    assert.equal(await orders(), 4);
+
+    // A finger, held still, and one that the system takes away.
+    const touch = await page.context().newCDPSession(page);
+    const finger = (type: "touchStart" | "touchEnd" | "touchCancel") => touch.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchStart" ? [{ x: at[0], y: at[1] }] : [] });
+    for (const end of ["touchEnd", "touchCancel"] as const) {
+      await finger("touchStart");
+      await page.waitForTimeout(600);
+      await finger(end);
+      assert.equal(await orders(), 4, end);
+    }
+    await page.mouse.click(...at);
+    assert.equal(await orders(), 5, "a click after a cancelled touch");
+
+    // A second mouse button, and a second finger.
+    for (const button of ["right", "middle"] as const) {
+      const now = await orders();
+      await page.mouse.move(...at);
+      await page.mouse.down();
+      await page.waitForTimeout(400);
+      await page.mouse.down({ button });
+      await page.mouse.up();
+      await page.mouse.up({ button });
+      assert.equal(await orders(), now, `held with the ${button} button`);
+    }
+    const heard = await order.evaluateHandle((element) => {
+      const all: string[] = [];
+      for (const type of ["pointerup", "touchend", "click"]) element.addEventListener(type, () => all.push(type));
+      return all;
+    });
+    const two = [{ x: at[0], y: at[1], id: 1 }, { x: 300, y: 500, id: 2 }];
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: two.slice(0, 1) });
+    await page.waitForTimeout(400);
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: two });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: two.slice(1) });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(200);
+    assert.deepEqual(await heard.jsonValue(), [], "a second finger");
+
+    // The app hears that the press ended, and not that it was let go of there.
+    const watched = await middle(page.getByText("Watch"));
+    await page.mouse.move(...watched);
+    await page.mouse.down();
+    await page.waitForTimeout(400);
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator("#log").innerText(), "cancel");
+
+    // What has a drag of its own keeps it.
+    const cups = (await page.getByLabel("Cups").boundingBox())!;
+    const shaped = await depthNow();
+    await page.mouse.move(cups.x + 8, cups.y + cups.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(300);
+    await page.mouse.move(cups.x + cups.width - 8, cups.y + cups.height / 2, { steps: 5 });
+    await page.mouse.up();
+    assert.ok(Number(await page.getByLabel("Cups").inputValue()) > 80);
+    const name = await middle(page.getByLabel("Your name"));
+    await page.mouse.move(...name);
+    await page.mouse.down();
+    await page.waitForTimeout(400);
+    await page.mouse.up();
+    await page.keyboard.type("Ada");
+    assert.equal(await page.getByLabel("Your name").inputValue(), "Ada");
+    await within(async () => /name/.test(await page.locator("#log").innerText()), "a field hears its click");
+    assert.equal(await depthNow(), shaped);
+
+    // Nobody can take back what the app did when it was pressed. Studio says so, and has a way to try it that does nothing.
+    const menu = page.getByRole("button", { name: "Menu" });
+    await me.has("button", /^Press it$/).then((has) => assert.ok(has));
+    assert.equal(await menu.getAttribute("aria-expanded"), "false");
+    await close();
+  } catch (error) {
+    await close();
+    throw error;
+  }
+
+  const second = await openApp(PRESSED, `quick${process.pid}`);
+  try {
+    const menu = second.page.getByRole("button", { name: "Menu" });
+    await showIdea(second, await second.middle(menu), ".button:active { translate: 0 var(--tune-depth, 2px) }\n");
+    const open = () => menu.getAttribute("aria-expanded");
+    const pressed = async () => await menu.evaluate((each) => getComputedStyle(each).translate) === "0px 2px";
+    await second.page.mouse.move(5, 5);
+    await within(async () => !(await pressed()), "its own press is over");
+    const was = await open();
+    const safe = await second.me.find("button", /^Press it$/);
+    await second.page.mouse.move(safe.x, safe.y);
+    await second.page.mouse.down();
+    await within(pressed, "it looks pressed");
+    await second.page.waitForTimeout(900);
+    assert.ok(await pressed(), "for as long as it is held");
+    await second.page.mouse.up();
+    await within(async () => !(await pressed()), "and is let go");
+    assert.equal(await open(), was, "and the app heard nothing");
+    await second.page.keyboard.press("Enter");
+    await within(pressed, "the keyboard can press it too");
+    assert.equal(await open(), was);
+    await second.page.mouse.move(...await second.middle(menu));
+    await second.page.mouse.down();
+    await second.page.waitForTimeout(600);
+    await second.page.mouse.up();
+    await second.me.hears(/^Your app answers as soon as you press this\. Use the sliders and Press it to try it safely\.$/);
+    assert.notEqual(await open(), was);
+  } finally {
+    await second.close();
+  }
+}
+
+/** Studio's strip never lies over the thing it is about, or over what is said above it, in windows of ordinary sizes. */
+async function inView() {
+  for (const [scheme, background] of [["light", "#fff"], ["dark", "#111"]] as const) for (const [width, height, size] of [[1366, 880, 620], [1280, 800, 560]] as const) {
+    const opened = await openApp({
+      ...APP,
+      "src/app.jsx": `import { createRoot } from "react-dom/client";
+createRoot(document.querySelector("#root")).render(<main><h1>Sunrise</h1><div className="bag">Bag</div><button className="button">Order now</button></main>);
+`,
+      "src/app.css": `body { margin: 40px; font: 16px sans-serif; background: ${background}; color: gray } h1 { margin: 0 0 20px } .bag { height: ${size}px; background: tan }
+.button { margin-top: 12px; height: 40px }
+`,
+    }, `view${process.pid}${width}${scheme}`);
+    const { page, me, close } = opened;
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      const bag = (await page.locator(".bag").boundingBox())!;
+      await showIdea(opened, [bag.x + 100, bag.y + 100], ".bag { box-shadow: 0 var(--tune-depth, 2px) 0 brown }\n", { state: undefined });
+      const strip = async () => {
+        const [first, last] = [await me.find("radio", /^Now$/), await me.find("button", /^Put everything back$/)];
+        return { top: Math.min(first.y, last.y) - 24, bottom: Math.max(first.y, last.y) + 24 };
+      };
+      const clear = async (what: string) => {
+        await page.waitForTimeout(300);
+        const { top, bottom } = await strip();
+        for (const each of ["h1", ".bag", ".button"]) {
+          const box = (await page.locator(each).boundingBox())!;
+          assert.ok(box.y >= bottom || box.y + box.height <= top, `${what}, ${width}×${height}, ${scheme}: ${each} is at ${box.y} to ${box.y + box.height}, the strip at ${top} to ${bottom}`);
+        }
+      };
+      await clear("B");
+      if (process.env.IDEAS_PICTURES) await page.screenshot({ path: path.join(process.env.IDEAS_PICTURES, `in-view-${width}-${scheme}.png`) });
+      for (const [role, name] of [["slider", /^Depth$/], ["button", /^Keep B$/], ["radio", /^Now$/], ["radio", /^A/], ["button", /^Put everything back$/], ["textbox", /Say what/]] as const) {
+        if (role !== "textbox") await me.find(role, name);
+      }
+      await me.click("radio", /^C/);
+      await me.find("button", /^Keep C$/);
+      await clear("C");
+      // The pictures are one click away, and stay for as long as somebody wants them.
+      await me.click("button", /^Show the pictures$/);
+      await me.find("button", /^Show less$/);
+      await me.click("radio", /^A · Idea a$/);
+      await me.find("button", /^Keep A$/);
+      await me.click("button", /^Show less$/);
+      await clear("A");
+      // On a phone's width, a thumb can hit each of them.
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height, deviceScaleFactor: 1, mobile: false });
+      await page.waitForTimeout(300);
+      for (const name of [/^Now$/, /^A/, /^B/, /^C/]) {
+        const { left, right } = await me.find("radio", name);
+        assert.ok(right - left >= 44 && left >= 0 && right <= 390, `${name} is ${right - left} wide at ${left} on a phone`);
+      }
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await page.waitForTimeout(300);
+      await me.click("button", /^Keep A$/);
+      await me.hears(/^Kept A · Idea a/);
+      await me.click("button", /^Undo$/);
+      await me.find("button", /^Keep A$/);
+    } finally {
+      await close();
+    }
+  }
+}
+
 async function main() {
   files();
+  saves();
+  layout();
+  interrupted();
+  deciding();
   trapped();
   settingsThatRunThings();
   reading();
@@ -943,6 +1520,10 @@ async function main() {
   }
   await Promise.all([inTheApp(), inAnAppAgainstIt()]);
   await lettingGo();
+  await oneWindow();
+  await savedMeanwhile();
+  await claiming();
+  await inView();
   console.log("Ideas proof passed. Pointed at, tried, shaped and kept in a running app, and nothing of the builder’s was lost.");
 }
 

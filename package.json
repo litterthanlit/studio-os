@@ -201,6 +201,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@babel/parser": "7.29.14",
     "@tailwindcss/postcss": "^4",
     "@types/jszip": "^3.4.0",
     "@types/node": "^20",

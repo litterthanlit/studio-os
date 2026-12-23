@@ -56,7 +56,6 @@ export function agentCommand(agent: AgentId, { command, project }: { command: st
   return [AGENTS.claude.program, message, "--allowedTools",
     // Each is one exact command. A * would let through an address for it to open, too.
     `Bash(${ideas})`,
-    `Bash(${ideas} --wait 600)`,
     `Bash(${ideas} --wait 3600)`,
     "Edit(/.studio-os/ideas/**)",
   ];

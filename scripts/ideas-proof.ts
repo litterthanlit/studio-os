@@ -9,7 +9,7 @@ import path from "node:path";
 import { buildSync } from "esbuild";
 import { chromium, type BrowserContext, type Locator, type Page } from "playwright";
 import { parseArgs } from "../packages/connect/src/args";
-import { clearFolder, Edited, openFolder, readIdea, settle, tidy, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
+import { clearFolder, Edited, gitIn, openFolder, readIdea, settle, tidy, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
 import { putBack } from "../packages/connect/src/ideas";
 import { ideas, serve } from "../packages/connect/src/look";
 import { helperPort } from "../packages/connect/src/protocol";
@@ -104,6 +104,16 @@ function files() {
     assert.deepEqual(killed(), { back: [], left: [{ file: "src/c.css", saved: ".studio-os/before/src/c.css" }] }, "after a crash, what the builder committed is theirs");
     app.write("src/c.css", "c");
 
+    // The same with line endings that Git changes on the way in.
+    app.write(".gitattributes", "*.css text eol=crlf\n");
+    app.write("src/b.css", "b {\r\n}\r\n");
+    app.git("add", "-A");
+    app.git("commit", "-qm", "Windows line endings");
+    const windows = new WorkingCopy(app.at);
+    windows.put(as({ "src/b.css": "idea {\r\n}\r\n" }));
+    app.git("commit", "-qam", "everything");
+    assert.deepEqual(killed(), { back: [], left: [{ file: "src/b.css", saved: ".studio-os/before/src/b.css.2" }] });
+
     // Kept, and taken out again.
     const third = new WorkingCopy(app.at);
     third.put(as({ "src/c.css": "kept" }));
@@ -131,6 +141,24 @@ function files() {
     app.write(".studio-os/ideas/late/b/idea.json", "{}");
     assert.doesNotMatch(app.git("status", "--short", "-uall"), /studio-os/, "an agent that writes on after the end leaves nothing for Git to pick up");
     assert.equal(app.read(saved), "a, not committed yet", "cleaning up keeps what the builder may still need");
+  } finally {
+    app.remove();
+  }
+}
+
+/** A folder's own Git settings can name programs. Looking for files and putting them back runs none of them. */
+function settingsThatRunThings() {
+  const app = repo({ "a.css": "a" });
+  try {
+    const ran = path.join(app.at, "ran");
+    for (const name of ["core.fsmonitor", "filter.x.smudge", "filter.x.clean", "filter.x.process"]) app.git("config", name, `touch ${ran}; cat`);
+    app.write(".gitattributes", "* filter=x\n");
+    app.write(".studio-os/ideas/original/a.css", "b");
+    app.write(".studio-os/ideas/open.json", JSON.stringify({ files: [{ file: "a.css", existed: true, held: true }], written: [] }));
+    putBack(app.at);
+    openFolder(app.at, "p1");
+    assert.deepEqual(gitIn(app.at, "ls-files", "-co", "--exclude-standard").toString().trim().split("\n"), [".gitattributes", "a.css"]);
+    assert.ok(!existsSync(ran), "the folder’s own settings ran a program");
   } finally {
     app.remove();
   }
@@ -723,6 +751,7 @@ async function inAnAppAgainstIt() {
 async function main() {
   files();
   trapped();
+  settingsThatRunThings();
   reading();
   commands();
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") {

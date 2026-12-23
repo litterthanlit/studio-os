@@ -54,6 +54,10 @@ function placeOf(root: string, file: string): string {
   return at;
 }
 
+/** Asks Git without running what a repo's own settings name. A folder can be opened before the builder said that its code may run. */
+export const gitIn = (root: string, ...args: string[]): Buffer =>
+  execFileSync("git", ["-c", "core.fsmonitor=false", ...args], { cwd: root, env: { ...process.env, GIT_NO_LAZY_FETCH: "1" }, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });
+
 const read = (at: string): Buffer | null => (existsSync(at) ? readFileSync(at) : null);
 
 /** Where a file of Studio's own is. A repo can bring links under these names, and through one of those Studio would change files anywhere. */
@@ -159,9 +163,13 @@ export class WorkingCopy {
     }).map(([file]) => file);
   }
 
+  /** Read without Git's filters, because the repo's own settings choose which programs those run. */
   private lastCommit(file: string): Buffer | null {
     try {
-      return execFileSync("git", ["cat-file", "--filters", `HEAD:./${file}`], { cwd: this.root, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 2 * MAX_FILE });
+      const last = gitIn(this.root, "cat-file", "blob", `HEAD:./${file}`);
+      const here = this.now(file) ?? this.before.get(file);
+      // Git can store other line endings than the file has.
+      return here?.includes("\r\n") && !last.includes("\r\n") ? Buffer.from(last.toString("latin1").replace(/\n/g, "\r\n"), "latin1") : last;
     } catch {
       return null;
     }

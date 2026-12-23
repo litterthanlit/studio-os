@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
@@ -8,8 +8,9 @@ import type { BrowserContext, Dialog, Page } from "playwright-core";
 import { appAddress } from "./args";
 import { openWindow } from "./browser";
 import { validSize } from "./capture";
-import { projectIn } from "./idea-files";
+import { gitIn, projectIn } from "./idea-files";
 import { Ideas, onThisComputer, putBack, Tabs, type AppPage, type AppWindow } from "./ideas";
+import { Ideas, putBack, Tabs } from "./ideas";
 import { Problem } from "./problem";
 import { helperPort, type PictureRequest } from "./protocol";
 import type { CaptureManifest, ConnectEnv, IdeasOptions, LookOptions } from "./types";
@@ -523,7 +524,7 @@ export function agentFiles(home: string, project: string) {
 function repoAt(env: Pick<ConnectEnv, "home" | "cwd">): string {
   let root = "";
   try {
-    root = path.resolve(execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: env.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
+    root = path.resolve(gitIn(env.cwd, "rev-parse", "--show-toplevel").toString().trim());
   } catch { /* Not a repo, or no Git. */ }
   if (!root || root === path.resolve(env.home)) throw new Problem("Run this in your app’s folder. It has to be a Git repo, so nothing of yours can get lost.");
   return root;

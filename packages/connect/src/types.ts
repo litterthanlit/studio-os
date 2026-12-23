@@ -64,6 +64,15 @@ export type CaptureOptions = {
   stateKey?: string;
 };
 
+export type IdeasOptions = {
+  /** Left out once the app is open. Then the command only waits. */
+  url?: string;
+  project: string;
+  studio: string;
+  /** How long to wait for the builder, in seconds. */
+  wait: number;
+};
+
 export type LookOptions = {
   /** The app's address. */
   url: string;

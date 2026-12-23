@@ -1,11 +1,12 @@
-import { CLIENT_IDS, type CaptureOptions, type ClientId, type LookOptions } from "./types";
+import { CLIENT_IDS, type CaptureOptions, type ClientId, type IdeasOptions, type LookOptions } from "./types";
 import { normalizeApiUrl } from "./verify-server";
 
-export type CommandName = "look" | "capture" | "connect" | "doctor" | "uninstall" | "help";
+export type CommandName = "look" | "ideas" | "capture" | "connect" | "doctor" | "uninstall" | "help";
 
 export type ParsedArgs = {
   command: CommandName;
   look?: LookOptions;
+  ideas?: IdeasOptions;
   capture?: CaptureOptions;
   apiUrl?: string;
   token?: string;
@@ -20,6 +21,7 @@ export type ParsedArgs = {
 
 const VALID_COMMANDS = new Set<CommandName>([
   "look",
+  "ideas",
   "connect",
   "capture",
   "doctor",
@@ -38,6 +40,7 @@ const VALUE_FLAGS = new Set<string>([
   "--client",
   "--project",
   "--home",
+  "--wait",
 ]);
 
 const BOOLEAN_FLAGS = new Set<string>([
@@ -67,6 +70,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
   let oauth = false;
   let skipVerify = false;
   let helpRequested = false;
+  let wait: number | undefined;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -102,6 +106,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
             throw new Error("Expected --state-key UUID.");
           }
           capture.stateKey = value;
+        } else if (arg === "--wait") {
+          wait = Number(value);
+          if (!Number.isInteger(wait) || wait < 1 || wait > 3600) throw new Error("Expected --wait SECONDS, up to 3600.");
         } else if (arg === "--resume") {
           capture.resume = value;
         } else if (arg === "--url") {
@@ -128,7 +135,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
         throw new Error("Unknown command. Run studio-os --help.");
       }
       command = arg as CommandName;
-    } else if (command === "look" && page === undefined) {
+    } else if ((command === "look" || command === "ideas") && page === undefined) {
       page = arg;
     } else {
       throw new Error("Unexpected argument. Run studio-os --help.");
@@ -151,14 +158,18 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   let look: LookOptions | undefined;
-  if (command === "look") {
+  let ideas: IdeasOptions | undefined;
+  if (wait !== undefined && command !== "ideas") throw new Error("Use --wait with ideas.");
+  if (command === "look" || command === "ideas") {
     if (token || clients || repo || tokenInEnv || oauth || skipVerify || capture.viewport || capture.resume || capture.stateKey) {
-      throw new Error("Look accepts only an address, --project and --url.");
+      throw new Error("This command accepts only an address, --project and --url.");
     }
     if (!projectDir || !/^[a-z0-9]{1,64}$/i.test(projectDir)) {
       throw new Error("Copy the whole command from Studio OS. It names the project after --project.");
     }
-    look = { url: appAddress(page), project: projectDir, studio: normalizeApiUrl(apiUrl) };
+    const open = { project: projectDir, studio: normalizeApiUrl(apiUrl) };
+    if (command === "look") look = { ...open, url: appAddress(page) };
+    else ideas = { ...open, ...(page === undefined ? {} : { url: appAddress(page) }), wait: wait ?? 100 };
   } else if (command === "capture") {
     if (apiUrl || token || clients || projectDir || repo || homeDir || tokenInEnv || oauth || skipVerify) {
       throw new Error("Capture accepts only --viewport, --state-key or --resume. Navigate inside the local browser.");
@@ -173,6 +184,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     command,
     ...(command === "capture" ? { capture } : {}),
     ...(look ? { look } : {}),
+    ...(ideas ? { ideas } : {}),
     apiUrl,
     token,
     clients,

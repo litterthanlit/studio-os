@@ -5,7 +5,7 @@ import path from "node:path";
 import { parseArgs } from "./args";
 import { TOKEN_ENV } from "./clients";
 import { capture, connect, doctor, uninstall } from "./commands";
-import { look } from "./look";
+import { ideas, look } from "./look";
 import type { ConnectEnv } from "./types";
 
 const HELP_TEXT = [
@@ -13,6 +13,7 @@ const HELP_TEXT = [
   "",
   "Commands:",
   "  studio-os look       Open your running app so Studio OS can take its picture <address> --project <id>",
+  "  studio-os ideas      Let the builder point at something in the running app and ask for ideas [address] --project <id> [--wait SECONDS]",
   "  studio-os connect    Verify token and write MCP configs for agent clients",
   "  studio-os capture    Review and export a local screen [--viewport WIDTHxHEIGHT] [--state-key UUID] or [--resume screen.json]",
   "  studio-os doctor     Verify saved configs, token validity, and MCP tools",
@@ -121,6 +122,11 @@ async function main(): Promise<void> {
 
   if (parsed.look) {
     process.exit(await look(env, parsed.look) ? 0 : 1);
+    return;
+  }
+
+  if (parsed.ideas) {
+    process.exit(await ideas(env, parsed.ideas) ? 0 : 1);
     return;
   }
 

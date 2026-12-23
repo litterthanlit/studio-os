@@ -39,6 +39,28 @@ The picture shows what is in the window, with the account, filters and dialogs y
 - **Who can ask for a picture.** The only website that can is the Studio address in the command, from a tab on the same computer. The helper listens on this computer only and stops when you close the window. Other programs on the computer can reach it while it is open, including from another person’s account. Don’t use it on a computer you share.
 - **Where sign-in is kept.** In `~/.studio-os/browser/<project ID>`, apart from your own browser. Delete that folder to forget it. Some sign-in providers refuse a window that a program opened. Sign in another way there, such as with a test account.
 
+### Try ideas in the running app
+
+Your agent runs one command in your app’s repo. Get it in Studio when you start a new thread, or let the agent read `tryIdeasCommand` from `get_workspace_context`. It opens the same window and waits for you.
+
+```bash
+npx --allow-remote=root -y https://<your Studio>/helper/<build>.tgz ideas "http://localhost:3000" --project <project ID> --url https://<your Studio>
+```
+
+1. Choose **Change something** in the window and click any part of your app. Say what you would like to see differently.
+2. The command prints what you asked for, the file it comes from and how to make three ideas. The agent writes each one in a folder of its own. It shows up in the window as soon as it is ready.
+3. Pick an idea to see it in your app. If it has something to shape, hold the part and drag, or use the sliders. Say what to change in words when a number is not enough.
+4. Choose **Keep** and the idea is in your code, with your numbers written in. Changed your mind? **Undo** takes you back to choosing. The agent hears what you kept and what you passed over once you choose **Done**. The cross puts everything back, and **Undo** is there for a few seconds after that too.
+
+The agent runs the command again without the address to hear what comes next. It waits 100 seconds unless you add `--wait` with up to 3600.
+
+- **Your code.** Studio changes the files of the app only while an idea is showing, and puts them back byte for byte. That also happens when you close the window. If the program is killed, it happens the next time the command runs. Work you have not committed is safe. If you edit a file while an idea is in it, Studio leaves your edit and that idea in place and saves what the files held before in `.studio-os/before/`. If you save work while the agent is still writing, an idea that would undo it is sent back to the agent. Commit after you have kept an idea or put it back. If a commit caught one you were only trying, Studio tells your agent to show you.
+- **Where ideas live.** In `.studio-os/ideas/` in your repo. Studio removes them when you are done. The `.studio-os` folder stays, and Git ignores it. One project at a time can try ideas in a folder.
+- **What it can’t change.** Files outside the repo, `.git`, `node_modules`, links, `package.json` and lockfiles. Ideas can’t add packages.
+- **Which apps.** Studio names the file and line for React apps in development, such as Next.js and Vite. In other apps it tells the agent what you pointed at and the agent finds the file. The dev server has to reload changes by itself.
+- **What leaves your computer.** Nothing goes to Studio. The agent gets what you wrote and pictures of the page as files on your computer, and it may send them to the company that runs its model.
+- **Who can ask.** Only a program that can read a private key in `~/.studio-os/browser/`. Websites can’t. Your app’s own scripts can’t either, and they don’t see what you type to Studio. They can still say untrue things about the page, so your agent gets names and texts from it as quotes.
+
 ### Save the picture as files
 
 Use this when the app runs on another computer, or when you want to check a picture before Studio sees it. Studio shows the full command under **Use files instead**.

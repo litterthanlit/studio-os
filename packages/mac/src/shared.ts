@@ -1,0 +1,78 @@
+/** What the main process and the interface say to each other. Both sides import this file. */
+
+export type AgentId = "claude" | "codex" | "cursor";
+export type PanelTab = "agent" | "app";
+
+export type Recent = { folder: string; name: string };
+
+/** The person's own app, from choosing a folder to seeing it. */
+export type AppStep =
+  | { step: "none"; recent: Recent[] }
+  /** Running a folder runs its code, so the first time the person says so. */
+  | { step: "ask"; name: string; folder: string; command: string }
+  | { step: "starting"; name: string; folder: string; command: string }
+  /** The app runs, or there is nothing to run, and Studio can't tell at which address. */
+  | { step: "address"; name: string; folder: string; wrong?: string }
+  | { step: "open"; name: string; folder: string; url: string }
+  | { step: "problem"; name: string; folder: string; title: string; detail: string };
+
+export type AgentStep =
+  | { step: "none" }
+  /** Someone asked for ideas and Studio doesn't know yet who makes them. */
+  | { step: "choose"; found: AgentId[]; looking: boolean }
+  /** Started, with nothing to do yet. */
+  | { step: "ready"; agent: AgentId }
+  | { step: "working"; agent: AgentId }
+  /** Quiet while there is work. It waits for an answer, a sign-in or a word. */
+  | { step: "needs-you"; agent: AgentId }
+  | { step: "stopped"; agent: AgentId; unfinished: boolean };
+
+/** Everything the interface shows. The main process owns it and sends the whole of it after each change. */
+export type Shown = {
+  place: "app" | "canvas";
+  app: AppStep;
+  agent: AgentStep;
+  panel: { open: boolean; tab: PanelTab; height: number };
+  /** One sentence under the bar, until the person closes it. */
+  notice: string | null;
+  /** Room for the Mac's window buttons, in pixels. */
+  inset: number;
+};
+
+/** The interface can't lay out the person's app, which is another view. Both sides use these heights. */
+export const BAR = 40;
+export const NOTICE = 40;
+export const PANEL = { min: 160, start: 300, /** The app keeps at least this much. */ rest: 200 };
+
+/** What the interface can ask for. Each one is checked again in the main process. */
+export type Asks = {
+  chooseFolder(): void;
+  openRecent(folder: string): void;
+  forgetRecent(folder: string): void;
+  run(): void;
+  useAddress(address: string): void;
+  tryAgain(): void;
+  closeApp(): void;
+  reload(): void;
+  goTo(place: Shown["place"]): void;
+  useAgent(agent: AgentId): void;
+  lookForAgents(): void;
+  startAgent(): void;
+  getAgent(agent: AgentId): void;
+  panel(change: Partial<Shown["panel"]>): void;
+  closeNotice(): void;
+  type(tab: PanelTab, text: string): void;
+  size(tab: PanelTab, columns: number, rows: number): void;
+};
+
+export type Bridge = {
+  ask: Asks;
+  /** Calls back at once with what is showing now. Returns how to stop. */
+  shown(listener: (shown: Shown) => void): () => void;
+  /** Starts with what the terminal already holds. `null` clears it. Returns how to stop. */
+  output(tab: PanelTab, listener: (text: string | null) => void): () => void;
+};
+
+declare global {
+  interface Window { studio: Bridge }
+}

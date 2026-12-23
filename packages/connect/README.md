@@ -41,7 +41,7 @@ The picture shows what is in the window, with the account, filters and dialogs y
 
 ### Try ideas in the running app
 
-Your agent runs one command in your app’s repo. Get it in Studio when you start a new thread, or let the agent read `tryIdeasCommand` from `get_workspace_context`. It opens the same window and waits for you.
+Your agent runs one command in your app’s repo. Get it in Studio when you start a new thread, or let the agent read `tryIdeasCommand` from `get_workspace_context`. It opens the same window and waits for you. [Studio OS for Mac](../mac/README.md) does this without a command.
 
 ```bash
 npx --allow-remote=root -y https://<your Studio>/helper/<build>.tgz ideas "http://localhost:3000" --project <project ID> --url https://<your Studio>

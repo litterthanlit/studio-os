@@ -12,7 +12,7 @@ Add `https://studio-os.io/api/mcp` as a remote MCP server in your agent app. Hos
 - **Start fresh.** Choose **New project** in the gallery or ask “Create a Studio OS project called Onboarding.” The agent can call `create_project` with a name and a unique request ID. Retrying the same request with the same ID avoids creating a duplicate.
 - **Resume work.** Ask the agent to open a linked repository with `open_canvas` and your `repo` and optional `rootPath`. If no project matches, choose one before editing.
 
-For Claude Code, Codex, Cursor, Gemini CLI and Antigravity setup options, see the [Connect CLI](packages/connect/README.md). Local stdio is available through `npm run mcp:server`.
+For Claude Code, Codex, Cursor, Gemini CLI and Antigravity setup options, see the [Connect CLI](packages/connect/README.md). To run Studio in its own window on a Mac, see [Studio OS for Mac](packages/mac/README.md). Local stdio is available through `npm run mcp:server`.
 
 ## Working on an existing app
 

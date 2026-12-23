@@ -30,7 +30,7 @@ Then your app fills the window. Choose **Change something**, point at a part of 
 
 Studio always shows the command before it runs a folder for the first time, because running a folder runs its code. It uses your `dev` or `start` script, and installs packages first if they are missing. If it can’t tell where your app is running, it asks for the address.
 
-To open another app, choose **File** > **Open**.
+To open another app, choose **File** > **Open App**.
 
 Read [how ideas work](../connect/README.md#try-ideas-in-the-running-app) for what happens to your code.
 

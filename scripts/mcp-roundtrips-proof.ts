@@ -1873,7 +1873,9 @@ async function main() {
       summary?: { artboards?: unknown[] };
       directions?: unknown[];
       brief?: { designTokens?: unknown };
+      tryIdeasCommand?: string;
     };
+    assert.match(wsPayload.tryIdeasCommand ?? "", new RegExp(`\\.tgz ideas "http://localhost:3000" --project ${alice.projectId}`));
     assert.equal(wsPayload.matched, true);
     assert.equal(wsPayload.projectId, alice.projectId);
     assert.ok(Array.isArray(wsPayload.summary?.artboards));

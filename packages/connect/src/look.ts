@@ -1,25 +1,26 @@
-import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { rmSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import type { BrowserContext, Dialog, Page } from "playwright-core";
 import { appAddress } from "./args";
 import { openWindow } from "./browser";
 import { validSize } from "./capture";
+import { projectIn } from "./idea-files";
+import { Ideas, putBack, Tabs } from "./ideas";
+import { Problem } from "./problem";
 import { helperPort, type PictureRequest } from "./protocol";
-import type { CaptureManifest, ConnectEnv, LookOptions } from "./types";
+import type { CaptureManifest, ConnectEnv, IdeasOptions, LookOptions } from "./types";
 import { normalizeApiUrl } from "./verify-server";
-
-/** A sentence for the person at the screen. Anything else that goes wrong stays out of what they read. */
-class Problem extends Error {}
 
 const NO_WINDOW = "Studio couldn’t open a browser window here. Run this on the computer where you use Studio, with Google Chrome installed.";
 const FROM_CLI = "x-studio-helper";
 const MAX_PNG = 8 * 1024 * 1024;
 
 // The text cursor blinks. Next.js draws its badge over every page it serves in development, and its error dialog stays visible.
-const HIDE = "* { caret-color: transparent !important } [data-next-badge-root], [data-nextjs-dev-tools-button] { visibility: hidden !important }";
+const HIDE = "* { caret-color: transparent !important } [data-next-badge-root], [data-nextjs-dev-tools-button], [data-studio-os] { visibility: hidden !important }";
 
 /** An alert stops a page from answering, and so does a page that hangs. Neither may hold up what comes next. */
 async function within<T>(ms: number, work: Promise<T>): Promise<T> {
@@ -209,12 +210,34 @@ else document.querySelector("p").textContent = "Studio uses this page to take pi
 </script></html>`;
 }
 
-export type Helper = { open: (url: string) => Promise<void>; closed: Promise<void> };
+/** `stop` puts the app's files back at once, for a program that is being closed. */
+export type Helper = { open: (url: string) => Promise<void>; closed: Promise<void>; stop: () => void };
+
+type ServeOptions = Omit<LookOptions, "url"> & {
+  /** Only a program that can read this may ask for work that changes files. */
+  key?: string;
+  /** Keeps the last thing the agent still has to hear. */
+  farewell?: (text: string) => void;
+};
+
+const isKey = (given: unknown, key: string) => typeof given === "string" && given.length === key.length && timingSafeEqual(Buffer.from(given), Buffer.from(key));
 
 /** Runs until the app's window closes. Listens on this computer only. */
-export async function serve(options: Omit<LookOptions, "url">, launch: () => Promise<BrowserContext>): Promise<Helper> {
+export async function serve(options: ServeOptions, launch: () => Promise<BrowserContext>): Promise<Helper> {
   const { project } = options;
-  const open = (url: string) => inTurn((context) => show(context, url));
+  const apps = new Set<string>();
+  const open = (url: string) => {
+    apps.add(new URL(url).hostname);
+    return inTurn((context) => show(context, url));
+  };
+  /** Someone signing in leaves the app for a moment. Studio adds nothing to other websites. */
+  const isApp = (address: string) => {
+    const { protocol, hostname } = URL.canParse(address) ? new URL(address) : { protocol: "", hostname: "" };
+    return /^https?:$/.test(protocol) && (apps.has(hostname) || (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname) || hostname.endsWith(".localhost")));
+  };
+  let tabs: Tabs | undefined;
+  let ideas: Promise<Ideas> | undefined;
+  let session: Ideas | undefined;
   const port = helperPort(project);
   const self = `http://127.0.0.1:${port}`;
   let studio = options.studio;
@@ -251,11 +274,21 @@ export async function serve(options: Omit<LookOptions, "url">, launch: () => Pro
       await open(url);
       return res.end();
     }
+    // Ideas change files, so this takes more than running on the same computer.
+    if (req.method === "POST" && req.url === "/ideas" && !req.headers.origin && options.key && isKey(req.headers[FROM_CLI], options.key)) {
+      const { root, wait } = await body(req) as { root: string; wait: number };
+      ideas ??= ready.then(() => Ideas.open(tabs!, { root, project, allowed: isApp }));
+      session = await ideas.catch((error) => { ideas = undefined; throw error; });
+      if (session.root !== root) throw new Problem("Your app is open for another folder. Run this in the folder it was opened from, or close its window first.");
+      const work = await session.next(Math.min(240, wait) * 1000, () => res.destroyed);
+      return res.end(JSON.stringify({ work, waiting: session.waiting() }));
+    }
     if (req.method === "POST" && req.url === "/picture" && req.headers.origin === self) {
       const request = pictureRequest(await body(req));
       if (request.project !== project) {
         throw new Problem("Another project’s app is open. Copy this project’s command from Studio and run it.");
       }
+      if (session?.open) throw new Problem("Your app is showing ideas. Keep one or put everything back there, then try again.");
       const { png, metadata } = await inTurn((context) => photograph(onlyPage(context), request));
       res.setHeader("Content-Type", "image/png");
       res.setHeader("X-Picture", JSON.stringify(metadata));
@@ -279,10 +312,12 @@ export async function serve(options: Omit<LookOptions, "url">, launch: () => Pro
   });
   try {
     const context = await launch();
-    const closed = new Promise<void>((resolve) => context.on("close", () => {
+    const closed = new Promise<void>((resolve) => context.on("close", () => void (async () => {
+      const last = await session?.close();
+      try { if (last) options.farewell?.(last); } catch { /* Nowhere to keep it. The window still closes. */ }
       server.close(() => resolve());
       server.closeAllConnections();
-    }));
+    })()));
     // Closing the last window on a Mac leaves the browser running.
     const watch = (page: Page) => page.on("close", () => {
       if (context.pages().length) return;
@@ -293,8 +328,9 @@ export async function serve(options: Omit<LookOptions, "url">, launch: () => Pro
     // Without a listener, alert() and confirm() are answered before the person sees them.
     context.on("dialog", () => undefined);
     context.on("page", watch);
+    if (options.key) tabs = await Tabs.open(context);
     opened(context);
-    return { open, closed };
+    return { open, closed, stop: () => { const last = session?.stop(); if (last) options.farewell?.(last); } };
   } catch (error) {
     failed(error);
     server.close();
@@ -308,12 +344,12 @@ const READY = [
   "Then go back to Studio and take the picture.",
 ];
 
-async function askRunning({ project, studio, url }: LookOptions, fetcher: typeof fetch): Promise<boolean> {
-  const at = `http://127.0.0.1:${helperPort(project)}`;
-  const headers = { [FROM_CLI]: "1" };
+const addressOf = (project: string) => `http://127.0.0.1:${helperPort(project)}`;
+
+async function isRunning(project: string, fetcher: typeof fetch): Promise<boolean> {
   let status: Response;
   try {
-    status = await fetcher(`${at}/status`, { headers, signal: AbortSignal.timeout(3000) });
+    status = await fetcher(`${addressOf(project)}/status`, { headers: { [FROM_CLI]: "1" }, signal: AbortSignal.timeout(3000) });
   } catch (error) {
     if ((error as { cause?: { code?: string } }).cause?.code === "ECONNREFUSED") return false;
     throw new Problem("Another program is using the connection Studio needs. Close it, then run this again.");
@@ -324,7 +360,12 @@ async function askRunning({ project, studio, url }: LookOptions, fetcher: typeof
       ? "Another project’s app is open. Close its window, then run this again."
       : "Another program is using the connection Studio needs. Close it, then run this again.");
   }
-  const response = await fetcher(`${at}/open`, { method: "POST", headers, body: JSON.stringify({ project, studio, url }) });
+  return true;
+}
+
+async function askRunning({ project, studio, url }: LookOptions, fetcher: typeof fetch): Promise<boolean> {
+  if (!await isRunning(project, fetcher)) return false;
+  const response = await fetcher(`${addressOf(project)}/open`, { method: "POST", headers: { [FROM_CLI]: "1" }, body: JSON.stringify({ project, studio, url }) });
   if (!response.ok) throw new Problem(await response.text());
   return true;
 }
@@ -350,6 +391,75 @@ export async function look(env: Pick<ConnectEnv, "home" | "log" | "fetch" | "get
   }
 }
 
+const browserFolder = (home: string) => path.join(home, ".studio-os", "browser");
+const keyFile = (home: string, project: string) => path.join(browserFolder(home), `${project}.key`);
+const lastFile = (home: string, project: string) => path.join(browserFolder(home), `${project}.last`);
+
+function repoAt(env: Pick<ConnectEnv, "home" | "cwd">): string {
+  let root = "";
+  try {
+    root = path.resolve(execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: env.cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
+  } catch { /* Not a repo, or no Git. */ }
+  if (!root || root === path.resolve(env.home)) throw new Problem("Run this in your app’s folder. It has to be a Git repo, so nothing of yours can get lost.");
+  return root;
+}
+
+const CLOSED = "The app’s window is closed. Stop here, unless the builder asks for more. Run this with the address to open it again.";
+
+/** Waits until the builder wants something in the running app, then tells the agent what. */
+export async function ideas(env: Pick<ConnectEnv, "home" | "cwd" | "log" | "fetch" | "getEnv">, { url, wait, ...options }: IdeasOptions): Promise<boolean> {
+  if (env.getEnv(CHILD) && url) {
+    await runInBackground(env.home, { ...options, url });
+    return true;
+  }
+  const { project } = options;
+  try {
+    const root = repoAt(env);
+    const other = projectIn(root);
+    if (other && other !== project && await isRunning(other, env.fetch).catch(() => false)) {
+      throw new Problem("Another Studio project is trying ideas in this folder. Close its window, then run this again.");
+    }
+    // Nobody may have been waiting when the window closed. If it was killed, an idea can still be in the app.
+    const owed = async (running: boolean) => {
+      const last = await readFile(lastFile(env.home, project), "utf8").catch(() => "");
+      const back = running ? "" : putBack(root);
+      await rm(lastFile(env.home, project), { force: true });
+      return [last, back].filter(Boolean).join("\n\n");
+    };
+    const running = await isRunning(project, env.fetch);
+    const last = await owed(running);
+    if (!running && !url) { env.log(last || CLOSED); return true; }
+    if (last) env.log(`${last}\n`);
+    if (!running) {
+      await startInBackground().catch(async (error) => { if (!await isRunning(project, env.fetch)) throw error; });
+      env.log("The app is open in its own window. The builder can choose Change something there and point at anything.\n");
+    }
+    const key = await readFile(keyFile(env.home, project), "utf8").catch(() => "");
+    let nothing = "";
+    for (const until = Date.now() + wait * 1000; ;) {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      const response = left > 0 ? await env.fetch(`${addressOf(project)}/ideas`, {
+        method: "POST", headers: { [FROM_CLI]: key }, body: JSON.stringify({ root, wait: left }),
+      }).catch(() => null) : undefined;
+      if (response === undefined) { env.log(nothing); return true; }
+      if (!response) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        if (await isRunning(project, env.fetch)) continue;
+        env.log(await owed(false) || CLOSED);
+        return true;
+      }
+      if (response.status === 404) throw new Problem("Your app’s window was opened by an older version of Studio. Close it, then run this again with the address.");
+      if (!response.ok) throw new Problem(await response.text());
+      const { work, waiting } = await response.json() as { work: string | null; waiting: string };
+      if (work) { env.log(work); return true; }
+      nothing = waiting;
+    }
+  } catch (error) {
+    env.log(error instanceof Problem ? error.message : NO_WINDOW);
+    return false;
+  }
+}
+
 function startInBackground(): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
@@ -368,10 +478,15 @@ function startInBackground(): Promise<void> {
 
 async function runInBackground(home: string, { url, ...options }: LookOptions) {
   const report = (problem?: string) => { if (process.connected) process.send!({ problem }); };
-  const profile = path.join(home, ".studio-os", "browser", options.project);
+  const profile = path.join(browserFolder(home), options.project);
+  const key = randomBytes(24).toString("hex");
+  const save = (file: string, text: string) => { rmSync(file, { force: true }); writeFileSync(file, text, { mode: 0o600 }); };
   try {
     await mkdir(profile, { recursive: true, mode: 0o700 });
-    const helper = await serve(options, () => openWindow(profile));
+    const helper = await serve({ ...options, key, farewell: (text) => save(lastFile(home, options.project), text) }, () => openWindow(profile));
+    save(keyFile(home, options.project), key);
+    process.on("exit", helper.stop);
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => process.exit(1));
     await helper.open(url).then(() => report(), (error) => report(error instanceof Problem ? error.message : NO_WINDOW));
     await helper.closed;
   } catch {

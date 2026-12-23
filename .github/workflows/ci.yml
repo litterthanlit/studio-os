@@ -155,6 +155,7 @@ jobs:
             proof:agent-render \
             proof:impl-review \
             proof:helper \
+            proof:ideas \
             proof:inspector-taste \
             proof:mcp-surgical-connect \
             proof:approval \

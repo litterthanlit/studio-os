@@ -10,7 +10,7 @@ import path from "node:path";
 import { buildSync } from "esbuild";
 import { chromium, type Dialog, type Page } from "playwright";
 import sharp from "sharp";
-import { openAppCommand, saveFilesCommand } from "../lib/verify/helper";
+import { openAppCommand, saveFilesCommand, tryIdeasCommand } from "../lib/verify/helper";
 import type { CaptureMetadata } from "../lib/verify/approval";
 import { parseArgs } from "../packages/connect/src/args";
 import { look, serve } from "../packages/connect/src/look";
@@ -28,6 +28,7 @@ async function commands(home: string) {
   assert.deepEqual(typed(openAppCommand("https://studio-os.io", project)).look,
     { url: "http://localhost:3000/", project, studio: "https://studio-os.io" });
   assert.equal(typed(openAppCommand("http://localhost:3400", project)).look!.studio, "http://localhost:3400");
+  assert.deepEqual(typed(tryIdeasCommand("https://studio-os.io", project)).ideas, { url: "http://localhost:3000/", project, studio: "https://studio-os.io", wait: 100 });
   assert.equal(typed(openAppCommand("https://studio-os.io", project, "https://ideas.test/b?v=2#top")).look!.url, "https://ideas.test/b?v=2#top");
   for (const address of ['https://a.test/"; id; "', "https://a.test/$(id)", "https://a.test/`id`", "https://a.test/a\\b", "https://a.test/!1", "javascript:alert(1)"]) {
     assert.equal(openAppCommand("https://studio-os.io", project, address), openAppCommand("https://studio-os.io", project), address);

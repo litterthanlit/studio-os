@@ -105,7 +105,7 @@ export function IdeaDemo({ children }: { children: ReactNode }) {
           <h2 id="agent-hears" className="mb-3 text-[13px] font-medium text-[#A1A1AA]">
             What your agent hears
           </h2>
-          <div aria-live="polite" className="space-y-2.5 font-mono text-[12.5px] leading-[1.65] [&_p]:font-mono [&_p]:text-[#E4E4E7]">
+          <div aria-live="polite" className="space-y-2.5 text-[12.5px] leading-[1.65] [&_p]:text-[#E4E4E7]">
             {kept ? (
               <>
                 <p>

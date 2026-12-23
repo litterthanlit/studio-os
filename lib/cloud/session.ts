@@ -195,6 +195,11 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     return result(extra.frame === null ? undefined : extra.frame);
   }
   if (req.action === "open") {
+    const requested = req.route;
+    function checkRoute(existing: string) {
+      if (requested && requested !== existing && [requested, existing].some(r => r.startsWith("/_studio/")))
+        stale("This task already opened a different preview. Inspect a new task before opening this route.");
+    }
     if (!saved) {
       try {
         return await save();
@@ -202,6 +207,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         // A duplicate invocation that raced this one must reuse the winner.
         const winner = (await store.read(key, true)).record;
         if (!winner || !sameLink(winner.link, link)) throw error;
+        checkRoute(winner.session.route);
         return {
           ...result(),
           session: winner.session,
@@ -213,6 +219,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         };
       }
     }
+    checkRoute(s.route);
     if (req.explicit && s.dismissed) {
       s.dismissed = false;
       return save();

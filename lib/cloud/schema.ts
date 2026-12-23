@@ -17,11 +17,13 @@ const control = z.strictObject({
   value: z.number(),
   unit: z.enum(["scale", "px", "ms", "%", "deg", "number"]),
 });
-const route = z
-  .string()
-  .max(256)
-  .regex(/^\/(?!\/)(?:[\w/.-])*$/)
-  .optional();
+// A standalone document is a Git path, never a URL passed to Chromium.
+// The runner also checks the resolved path inside the selected project.
+const route = z.union([
+  z.string().max(256).regex(/^\/(?!\/)[\w/.-]*$/),
+  z.string().max("/_studio/static/".length + 512)
+    .regex(/^\/_studio\/static\/[\w@()[\] .\/-]+\.html$/i),
+]).optional();
 const section = z.string().trim().min(1).max(60);
 const option = z.strictObject({
   id,

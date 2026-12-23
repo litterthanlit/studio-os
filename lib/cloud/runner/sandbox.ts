@@ -153,7 +153,7 @@ export async function runIsolated(input: RenderInput, create: Create): Promise<C
   const args = runtime.kind === "static" ? ["static.mjs"] : runtime.args;
   const generators = runtime.kind === "app" ? runtime.generators : [];
   const app = input.rootPath ? project + "/" + input.rootPath : project;
-  if (!/^\/(?!\/)[\w/.-]{0,255}$/.test(input.route)) throw new CloudError("Choose a local app route.");
+  if (!/^\/(?!\/)[\w/.-]{0,255}$/.test(route)) throw new CloudError("Choose a local app route.");
   const scrollY = input.scrollY ?? 0;
   if (!Number.isInteger(scrollY) || scrollY < 0 || scrollY > 40_000)
     throw new CloudError("Invalid scroll position.");

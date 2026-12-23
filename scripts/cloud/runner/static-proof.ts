@@ -16,6 +16,7 @@ import { preparePlan } from "../../../lib/cloud/runner/plan";
 import { runIsolated, sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
 import { staticEntry, staticPreview, staticSource } from "../../../lib/cloud/runner/static";
 import { cloudSession, type CloudServices } from "../../../lib/cloud/session";
+import { cloudRouteSchema } from "../../../lib/cloud/schema";
 import type { CloudFrame, CloudOption, CloudResponse, RenderInput } from "../../../lib/cloud/types";
 import type { Snapshot } from "../../../lib/cloud/store";
 import { launchBrowser } from "./browser";
@@ -31,6 +32,10 @@ const sample = Buffer.from(`<!doctype html><style>body{margin:0}</style>
 
 async function sourceProof() {
   const path = "art/examples/demo.html";
+  const nested = "series/".repeat(36) + "Poster v2.html";
+  assert.equal(staticEntry("art", cloudRouteSchema.parse(prefix + nested)!), "art/" + nested);
+  assert(!cloudRouteSchema.safeParse("/app/Poster v2.html").success);
+  assert(!cloudRouteSchema.safeParse("/" + "x".repeat(256)).success);
   assert.equal(staticEntry("art", prefix + "examples/demo.html"), path);
   assert.equal(staticEntry("", "/examples/demo.html"), undefined);
   for (const bad of [
@@ -232,6 +237,13 @@ async function sessionProof(
     route,
   })) as CloudResponse;
   const { sessionId } = opened.session;
+  const reopen = (nextRoute: string) => cloudSession(agent, {
+    action: "open", projectId, taskId: "static", intent: option.summary, visual: true, route: nextRoute,
+  }) as Promise<CloudResponse>;
+  assert.equal((await reopen(route)).session.sessionId, sessionId);
+  await assert.rejects(reopen("/_studio/scene/halo"), /different preview/);
+  await assert.rejects(reopen("/"), /different preview/);
+  assert.equal(snapshot.record?.session.revision, opened.session.revision);
   async function send(actor: CloudServices, action: string, fields: object = {}) {
     const revision = (await owner.store.read(sessionId)).record!.session.revision;
     return cloudSession(actor, {
@@ -348,6 +360,7 @@ async function main() {
     assert(before.image !== after.image);
     assert(after.motion && new Set(after.motion.map((s) => s.image)).size >= 3);
     await transport(path, tuned.content, after);
+    await transport("art/" + "series/".repeat(36) + "Poster v2.html", tuned.content, after);
     await sessionProof(option, html, tuned.content, before, after);
   } finally {
     await browser.close();

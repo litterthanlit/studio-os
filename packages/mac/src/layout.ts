@@ -1,0 +1,37 @@
+/** Where everything goes. No Electron here, so it can be checked without a window. */
+import { BAR, NOTICE, PANEL, type Shown } from "./shared";
+
+export type Box = { x: number; y: number; width: number; height: number };
+
+export const SMALLEST = { width: 800, height: 520 };
+
+const under = (notice: string | null) => BAR + (notice ? NOTICE : 0);
+
+/** The height the panel gets, which can be less than the person asked for. */
+export function panelHeight(windowHeight: number, notice: string | null, wanted: number): number {
+  return Math.round(Math.max(PANEL.min, Math.min(wanted, windowHeight - under(notice) - PANEL.rest)));
+}
+
+/** The interface fills the window. The person's app or the canvas lies over the middle of it. */
+export function layout(size: { width: number; height: number }, shown: Pick<Shown, "place" | "notice" | "panel"> & { app: { step: Shown["app"]["step"] } }) {
+  const top = under(shown.notice);
+  const bottom = shown.panel.open ? panelHeight(size.height, shown.notice, shown.panel.height) : 0;
+  const middle: Box = { x: 0, y: top, width: size.width, height: Math.max(0, size.height - top - bottom) };
+  return {
+    ui: { x: 0, y: 0, width: size.width, height: size.height } satisfies Box,
+    middle,
+    app: shown.place === "app" && shown.app.step === "open",
+    canvas: shown.place === "canvas",
+  };
+}
+
+/** A window kept from a screen that is gone keeps its size and lets the system place it. */
+export function onScreen(kept: Box | undefined, screens: Box[]): Partial<Box> & { width: number; height: number } {
+  if (!kept) return { width: 1280, height: 820 };
+  const width = Math.max(SMALLEST.width, kept.width);
+  const height = Math.max(SMALLEST.height, kept.height);
+  // Enough of the top bar has to be on a screen to take hold of.
+  const reachable = screens.some((screen) => Math.min(kept.x + width, screen.x + screen.width) - Math.max(kept.x, screen.x) >= 120 &&
+    kept.y >= screen.y - 10 && kept.y <= screen.y + screen.height - BAR);
+  return reachable ? { x: kept.x, y: kept.y, width, height } : { width, height };
+}

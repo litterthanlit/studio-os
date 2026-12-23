@@ -1,0 +1,512 @@
+/** One open folder: starts the app, serves the engine, starts the agent, and ends all three. */
+import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import { appAddress } from "../../connect/src/args";
+import type { AppWindow } from "../../connect/src/ideas";
+import type { agentFiles, Helper, serveWindow } from "../../connect/src/look";
+import { Problem } from "../../connect/src/problem";
+import type { agentCommand, AGENTS, agentStep, findAgents } from "./agents";
+import type { installCommand } from "./command";
+import type { answers, startApp } from "./dev-server";
+import type { Folder, readFolder } from "./folder";
+import type { AgentId, AgentStep, AppStep, Asks, PanelTab, Shown } from "./shared";
+import type { Store } from "./store";
+import type { Terminal } from "./terminal";
+
+export type Running = Pick<Terminal, "text" | "running" | "quietFor" | "onText" | "onEnd" | "write" | "resize" | "stop">;
+
+/** The view that holds the person's app. */
+export type Screen = {
+  engine: AppWindow & { end(): void };
+  ready(): Promise<void>;
+  /** Loads the app's own address, which also decides what its pages may do. Rejects when nothing loads. */
+  show(address: string): Promise<void>;
+  reload(): void;
+  closeWindows(): void;
+  listen(events: { unloaded(): void; crashed(): void }): void;
+  destroy(): void;
+};
+
+export type Ports = {
+  home: string;
+  studio: string;
+  /** The command's source, which is written to the home folder for the agent to run. */
+  cli: string;
+  store: Pick<Store, "kept" | "change">;
+  agents: typeof AGENTS;
+  readFolder: typeof readFolder;
+  startApp(folder: Folder): { terminal: Running; address: ReturnType<typeof startApp>["address"] };
+  answers: typeof answers;
+  createTerminal(options: ConstructorParameters<typeof Terminal>[0]): Running;
+  findAgents: typeof findAgents;
+  agentCommand: typeof agentCommand;
+  agentStep: typeof agentStep;
+  installCommand: typeof installCommand;
+  agentFiles: typeof agentFiles;
+  serveWindow: typeof serveWindow;
+  openScreen(project: string): Screen;
+  output(tab: PanelTab, text: string | null): void;
+  changed(): void;
+};
+
+/** How long each part of ending may take, together less than five seconds. */
+export const ENDING = { starting: 1500, files: 2000, terminals: 1400 };
+const LOOK_EVERY = 500;
+const NEEDS_GIT = "Ideas need this folder to be a Git repo, so nothing of yours can get lost.";
+const NOT_LOADED = "Check that your app is running, then try again.";
+
+async function within<T>(ms: number, work: Promise<T> | undefined): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); });
+  return Promise.race([work?.catch(() => undefined), late]).finally(() => clearTimeout(timer));
+}
+
+const lastLines = (output: string) =>
+  stripVTControlCharacters(output).split(/[\r\n]+/).map((line) => line.trimEnd()).filter(Boolean).slice(-8).join("\n").slice(-1000);
+
+class Opened {
+  closed = false;
+  url?: string;
+  /** Counts attempts to show the app, so a late one can't undo what happened since. */
+  attempt = 0;
+  screen?: Screen;
+  helper?: Helper;
+  serving?: Promise<Helper>;
+  terminals: Partial<Record<PanelTab, Running>> = {};
+  /** Every terminal there was. One that ended may have left something running. */
+  all: Running[] = [];
+  /** Who runs in the agent's terminal. */
+  agent: AgentId | null = null;
+  choosing = false;
+  owed: "nothing" | "asked" | "working" = "nothing";
+  timer?: ReturnType<typeof setInterval>;
+
+  constructor(readonly folder: Folder) {}
+
+  /** The app's files go back first. Only then does anything that could be writing them end. */
+  async close() {
+    this.closed = true;
+    clearInterval(this.timer);
+    const release = (helper: Helper) => {
+      helper.stop();
+      this.screen?.engine.end();
+    };
+    let { helper } = this;
+    if (helper) release(helper);
+    else {
+      helper = await within(ENDING.starting, this.serving);
+      // One that starts late releases itself.
+    }
+    await within(ENDING.files, helper?.closed);
+    await within(ENDING.terminals, Promise.all(this.all.map((terminal) => terminal.stop())));
+    this.screen?.destroy();
+  }
+}
+
+export class Session implements Omit<Asks, "chooseFolder" | "getAgent"> {
+  private place: Shown["place"] = "app";
+  private app: AppStep | { step: "none" } = { step: "none" };
+  private agent: AgentStep = { step: "none" };
+  private notice: string | null = null;
+  private open = false;
+  private tab: PanelTab = "agent";
+  /** Studio opened the panel, so Studio may close it again. */
+  private opened = false;
+  private current?: Opened;
+  private turn = 0;
+  private ending: Promise<unknown> = Promise.resolve();
+  private found?: AgentId[];
+  private finding?: Promise<AgentId[]>;
+  private sizes: Partial<Record<PanelTab, [number, number]>> = {};
+
+  constructor(private readonly ports: Ports) {}
+
+  shown(): Omit<Shown, "inset"> {
+    const app: AppStep = this.app.step === "none" ? { step: "none", recent: this.ports.store.kept.recent } : this.app;
+    const panel = { open: this.open, tab: this.tab, height: this.ports.store.kept.panel };
+    return { place: this.place, app, agent: this.agent, panel, notice: this.notice };
+  }
+
+  /** What the terminals hold, for an interface that has just loaded. */
+  held(): Array<{ tab: PanelTab; text: string }> {
+    return (["agent", "app"] as const).map((tab) => ({ tab, text: this.current?.terminals[tab]?.text ?? "" }));
+  }
+
+  private live(opened: Opened) {
+    return this.current === opened && !opened.closed;
+  }
+
+  private step(app: Session["app"]) {
+    this.app = app;
+    this.ports.changed();
+  }
+
+  private say(notice: string) {
+    this.notice = notice;
+    this.ports.changed();
+  }
+
+  private names({ name, path: folder }: Folder) {
+    return { name, folder };
+  }
+
+  private problem(named: { name: string; folder: string }, title: string, detail: string) {
+    this.step({ step: "problem", ...named, title, detail });
+  }
+
+  // ---- The folder -----------------------------------------------------------------------------------------------------------
+
+  async openFolder(folderPath: string) {
+    const turn = ++this.turn;
+    this.place = "app";
+    await this.end();
+    if (turn !== this.turn) return;
+    let folder: Folder;
+    try {
+      folder = this.ports.readFolder(folderPath);
+    } catch (error) {
+      const detail = error instanceof Problem ? error.message : "Check that the folder is still there, then try again.";
+      return this.problem({ name: path.basename(folderPath), folder: folderPath }, "Studio couldn’t open this folder", detail);
+    }
+    const { store } = this.ports;
+    const others = store.kept.recent.filter((each) => each.folder !== folder.path);
+    store.change({ recent: [{ folder: folder.path, name: folder.name }, ...others].slice(0, 10) });
+    const opened = this.current = new Opened(folder);
+    if (folder.run && !store.kept.trusted.includes(folder.path)) {
+      return this.step({ step: "ask", ...this.names(folder), command: folder.run.command });
+    }
+    await this.start(opened);
+  }
+
+  run() {
+    const opened = this.current;
+    if (!opened || this.app.step !== "ask") return;
+    const { store } = this.ports;
+    store.change({ trusted: [...store.kept.trusted, opened.folder.path] });
+    void this.start(opened);
+  }
+
+  private async start(opened: Opened) {
+    const { folder } = opened;
+    if (!folder.run) return this.findAddress(opened);
+    const attempt = ++opened.attempt;
+    this.step({ step: "starting", ...this.names(folder), command: folder.run.command });
+    const latest = () => this.live(opened) && opened.attempt === attempt;
+    let started: ReturnType<Ports["startApp"]>;
+    try {
+      started = this.ports.startApp(folder);
+    } catch (error) {
+      return this.problem(this.names(folder), "Your app didn’t start", error instanceof Problem ? error.message : "Try again.");
+    }
+    const { terminal, address } = started;
+    this.attach(opened, "app", terminal);
+    terminal.onEnd(() => { if (this.live(opened) && opened.terminals.app === terminal) this.died(opened); });
+    const url = await address.catch(() => null);
+    if (!latest()) return;
+    if (url) return this.show(opened, url);
+    if (!terminal.running) return this.died(opened);
+    await this.findAddress(opened);
+  }
+
+  private died(opened: Opened) {
+    opened.attempt++;
+    this.problem(this.names(opened.folder), "Your app stopped", lastLines(opened.terminals.app?.text ?? ""));
+  }
+
+  private async findAddress(opened: Opened) {
+    const attempt = ++opened.attempt;
+    const kept = this.ports.store.kept.addresses[opened.folder.path];
+    const answered = kept ? await this.ports.answers(kept) : false;
+    if (!this.live(opened) || opened.attempt !== attempt) return;
+    if (kept && answered) return this.show(opened, kept);
+    this.step({ step: "address", ...this.names(opened.folder) });
+  }
+
+  async useAddress(typed: string) {
+    const opened = this.current;
+    if (!opened || this.app.step !== "address") return;
+    const attempt = ++opened.attempt;
+    const wrong = (why: string) => this.step({ step: "address", ...this.names(opened.folder), wrong: why });
+    let url: string;
+    try {
+      url = appAddress(typed.trim());
+    } catch {
+      return wrong("That doesn’t look like an address. Try something like localhost:3000.");
+    }
+    const answered = await this.ports.answers(url);
+    if (!this.live(opened) || opened.attempt !== attempt) return;
+    if (!answered) return wrong("Nothing answered there. Is your app running?");
+    const { store } = this.ports;
+    store.change({ addresses: { ...store.kept.addresses, [opened.folder.path]: url } });
+    await this.show(opened, url);
+  }
+
+  /** The engine is served once per folder. After that only the page loads again. */
+  private serve(opened: Opened): Promise<Helper> {
+    opened.serving ??= (async () => {
+      const { folder } = opened;
+      const screen = opened.screen = this.ports.openScreen(folder.project);
+      screen.listen({ unloaded: () => this.unloaded(opened), crashed: () => this.crashed(opened) });
+      await screen.ready();
+      const files = this.ports.agentFiles(this.ports.home, folder.project);
+      const helper = await this.ports.serveWindow(
+        { project: folder.project, studio: this.ports.studio, key: files.key, farewell: files.farewell, ...(folder.root && { root: folder.root }) },
+        screen.engine,
+      );
+      if (opened.closed) {
+        helper.stop();
+        screen.engine.end();
+        return helper;
+      }
+      files.save();
+      opened.helper = helper;
+      // Without a repo there is nothing to try ideas in safely.
+      void helper.ideas.then((why) => {
+        const said = folder.root ? why : NEEDS_GIT;
+        if (said && this.live(opened)) this.say(said);
+      });
+      opened.timer = setInterval(() => this.look(opened), LOOK_EVERY);
+      return helper;
+    })().catch((error) => {
+      opened.serving = undefined;
+      opened.screen?.destroy();
+      opened.screen = undefined;
+      throw error;
+    });
+    return opened.serving;
+  }
+
+  private async show(opened: Opened, url: string) {
+    const attempt = ++opened.attempt;
+    const latest = () => this.live(opened) && opened.attempt === attempt;
+    const { folder } = opened;
+    opened.url = url;
+    if (this.app.step !== "starting") this.step({ step: "starting", ...this.names(folder), command: folder.run?.command ?? "" });
+    let helper: Helper;
+    try {
+      helper = await this.serve(opened);
+    } catch (error) {
+      if (latest()) this.problem(this.names(folder), "Studio couldn’t open your app", error instanceof Problem ? error.message : "Quit Studio OS, open it again and try once more.");
+      return;
+    }
+    if (!latest()) return;
+    const screen = opened.screen!;
+    screen.closeWindows();
+    helper.appAt(url);
+    try {
+      await screen.show(url);
+    } catch {
+      if (latest()) this.problem(this.names(folder), "That page didn’t load", NOT_LOADED);
+      return;
+    }
+    if (latest()) this.step({ step: "open", ...this.names(folder), url });
+  }
+
+  private unloaded(opened: Opened) {
+    if (this.live(opened) && this.app.step === "open") this.problem(this.names(opened.folder), "That page didn’t load", NOT_LOADED);
+  }
+
+  private crashed(opened: Opened) {
+    if (!this.live(opened)) return;
+    const { folder } = opened;
+    void this.end();
+    this.problem(this.names(folder), "Your app’s page stopped", "Try again to open it.");
+  }
+
+  tryAgain() {
+    const opened = this.current;
+    if (this.app.step !== "problem") return;
+    if (!opened) return void this.openFolder(this.app.folder);
+    const { terminals, url, screen, helper, folder } = opened;
+    if (folder.run && !terminals.app?.running) return void this.start(opened);
+    // A page that failed after it was open is still the page to load.
+    if (helper && screen && url && this.app.title === "That page didn’t load") {
+      this.step({ step: "open", ...this.names(folder), url });
+      return screen.reload();
+    }
+    void (url ? this.show(opened, url) : this.findAddress(opened));
+  }
+
+  reload() {
+    if (this.app.step === "open") this.current?.screen?.reload();
+  }
+
+  async closeApp() {
+    this.turn++;
+    this.place = "app";
+    this.app = { step: "none" };
+    await this.end();
+    this.ports.changed();
+  }
+
+  openRecent(folder: string) {
+    if (this.ports.store.kept.recent.some((each) => each.folder === folder)) void this.openFolder(folder);
+  }
+
+  forgetRecent(folder: string) {
+    const { store } = this.ports;
+    store.change({ recent: store.kept.recent.filter((each) => each.folder !== folder) });
+    this.ports.changed();
+  }
+
+  /** Puts files back before anything else happens, for a program that is being closed. */
+  stopNow() {
+    this.current?.helper?.stop();
+  }
+
+  end(): Promise<unknown> {
+    const opened = this.current;
+    this.current = undefined;
+    if (!opened) return this.ending;
+    this.app = { step: "none" };
+    this.agent = { step: "none" };
+    this.notice = null;
+    this.open = this.opened = false;
+    this.tab = "agent";
+    this.ports.output("agent", null);
+    this.ports.output("app", null);
+    this.ports.changed();
+    this.ending = Promise.all([this.ending, opened.close()]);
+    return this.ending;
+  }
+
+  // ---- The window -----------------------------------------------------------------------------------------------------------
+
+  goTo(place: Shown["place"]) {
+    this.place = place;
+    this.ports.changed();
+  }
+
+  panel(change: Partial<Shown["panel"]>) {
+    if (change.height !== undefined) this.ports.store.change({ panel: change.height });
+    this.open = change.open ?? this.open;
+    this.tab = change.tab ?? this.tab;
+    this.opened = false;
+    this.ports.changed();
+  }
+
+  closeNotice() {
+    this.notice = null;
+    this.ports.changed();
+  }
+
+  type(tab: PanelTab, text: string) {
+    const terminal = this.current?.terminals[tab];
+    if (terminal?.running) terminal.write(text);
+  }
+
+  size(tab: PanelTab, columns: number, rows: number) {
+    this.sizes[tab] = [columns, rows];
+    const terminal = this.current?.terminals[tab];
+    if (terminal?.running) terminal.resize(columns, rows);
+  }
+
+  private attach(opened: Opened, tab: PanelTab, terminal: Running) {
+    opened.terminals[tab] = terminal;
+    opened.all.push(terminal);
+    const size = this.sizes[tab];
+    if (size) terminal.resize(...size);
+    this.ports.output(tab, null);
+    if (terminal.text) this.ports.output(tab, terminal.text);
+    terminal.onText((text) => { if (this.live(opened) && opened.terminals[tab] === terminal) this.ports.output(tab, text); });
+  }
+
+  // ---- The agent ------------------------------------------------------------------------------------------------------------
+
+  private look(opened: Opened) {
+    const { helper } = opened;
+    if (!helper || !this.live(opened)) return;
+    const owed = helper.agent();
+    const before = opened.owed;
+    opened.owed = owed;
+    if (owed === "nothing" && before !== "nothing") opened.choosing = false;
+    if (owed === "asked" && before !== "asked" && !opened.terminals.agent?.running) void this.begin(opened);
+    this.tell(opened);
+  }
+
+  private tell(opened: Opened) {
+    if (!this.live(opened)) return;
+    const terminal = opened.terminals.agent;
+    const next: AgentStep = opened.choosing
+      ? { step: "choose", found: this.found ?? [], looking: !this.found }
+      : this.ports.agentStep({
+        agent: opened.agent ?? this.ports.store.kept.agent,
+        running: terminal?.running ?? false,
+        started: Boolean(terminal),
+        owed: opened.owed,
+        listening: opened.helper?.listening() ?? false,
+        quietFor: terminal?.quietFor ?? 0,
+      });
+    if (JSON.stringify(next) === JSON.stringify(this.agent)) return;
+    const became = next.step !== this.agent.step;
+    this.agent = next;
+    if (became && (next.step === "needs-you" || next.step === "choose")) {
+      if (!this.open) this.open = this.opened = true;
+      this.tab = "agent";
+    } else if (became && next.step === "working" && this.opened) {
+      this.open = this.opened = false;
+    }
+    this.ports.changed();
+  }
+
+  private find(): Promise<AgentId[]> {
+    this.finding ??= this.ports.findAgents().catch(() => []).then((found) => (this.found = found));
+    return this.finding;
+  }
+
+  /** Starts the chosen agent, or asks who it is to be. */
+  private async begin(opened: Opened) {
+    if (!this.ports.store.kept.agent) opened.choosing = true;
+    this.tell(opened);
+    const found = await this.find();
+    if (!this.live(opened) || opened.terminals.agent?.running) return;
+    const chosen = this.ports.store.kept.agent;
+    if (chosen && found.includes(chosen)) this.launch(opened, chosen);
+    else opened.choosing = true;
+    this.tell(opened);
+  }
+
+  private launch(opened: Opened, agent: AgentId) {
+    const { ports } = this;
+    opened.choosing = false;
+    try {
+      const command = ports.agentCommand(agent, { command: ports.installCommand(ports.home, ports.cli), project: opened.folder.project });
+      const size = this.sizes.agent;
+      const terminal = ports.createTerminal({ command, cwd: opened.folder.root ?? opened.folder.path, ...(size && { columns: size[0], rows: size[1] }) });
+      opened.agent = agent;
+      this.attach(opened, "agent", terminal);
+      terminal.onEnd(() => this.tell(opened));
+    } catch (error) {
+      this.say(error instanceof Problem ? error.message : `Studio couldn’t start ${ports.agents[agent].name}.`);
+    }
+  }
+
+  useAgent(agent: AgentId) {
+    this.ports.store.change({ agent });
+    const opened = this.current;
+    if (!opened?.helper) return this.ports.changed();
+    const running = opened.terminals.agent?.running;
+    if (running && opened.agent === agent) return this.tell(opened);
+    opened.agent = agent;
+    opened.choosing = false;
+    void Promise.resolve(running ? opened.terminals.agent?.stop() : undefined).then(async () => {
+      await this.find();
+      if (!this.live(opened) || opened.terminals.agent?.running || this.ports.store.kept.agent !== agent) return;
+      if (this.found?.includes(agent)) this.launch(opened, agent);
+      else opened.choosing = true;
+      this.tell(opened);
+    });
+  }
+
+  lookForAgents() {
+    this.found = this.finding = undefined;
+    const opened = this.current;
+    if (opened) this.tell(opened);
+    void this.find().then(() => { if (opened) this.tell(opened); });
+  }
+
+  startAgent() {
+    const opened = this.current;
+    if (opened?.helper && !opened.terminals.agent?.running) void this.begin(opened);
+  }
+}

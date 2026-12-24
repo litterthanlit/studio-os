@@ -71,7 +71,7 @@ cloud-eligible projects. Opening the link doesn't itself grant agent access.
 
 ## Try it offline
 
-Use Node 22.12 or newer, npm and Chromium. Run `npm ci` and `npm run test:cloud`. Set `CHROMIUM_PATH` to a system Chromium path when needed. For screenshots, set `STUDIO_CLOUD_EVIDENCE` and `STUDIO_VIEWER_OUT` to new local directories. The scripts use known fixtures, temporary folders and loopback traffic. Never point a local fixture runner at imported code.
+Use Node 22.15 or newer, npm and Chromium. Run `npm ci` and `npm run test:cloud`. Set `CHROMIUM_PATH` to a system Chromium path when needed. For screenshots, set `STUDIO_CLOUD_EVIDENCE` and `STUDIO_VIEWER_OUT` to new local directories. The scripts use known fixtures, temporary folders and loopback traffic. Never point a local fixture runner at imported code.
 
 - The browser journey uses the shipped editor and session service, Convex handlers in convex-test and a fresh React/Vite process for each frame. It drives a real control, closes the browser, resumes, submits a scripted refinement, keeps, undoes, keeps again and checks a frozen draft with a clean render. It denies agent approval and a stale branch. The approval is a dry run.
 - Separate runner tests cover another Next.js project, launch validation, egress and cleanup with an SDK double. See [runner instructions](../scripts/cloud/runner/README.md) for private fixture testing and limits.

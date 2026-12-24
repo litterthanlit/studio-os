@@ -9,7 +9,7 @@
  */
 
 import { useReferenceXray } from "../hooks/useReferenceXray";
-import { LiveScreenRow } from "./LiveScreens";
+import { LiveCanvasStart, LiveScreenRow } from "./LiveScreens";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { useCanvas } from "@/lib/canvas/canvas-context";
@@ -2274,36 +2274,38 @@ export function UnifiedCanvasView({
         !canvasFrameDraw.drawRect &&
         !canvasTextPlace.drawRect && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6">
-          <div className="pointer-events-auto flex max-w-[360px] flex-col items-center text-center">
-            <p className="text-[13px] font-medium text-[var(--text-primary)]">
-              {state.variables?.repoVariableIds ? "No screens on this canvas" : "Drop references or connect a coding agent"}
-            </p>
-            <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
-              {state.variables?.repoVariableIds ? (
-                "Studio needs a public deployment to capture pages. Re-sync a linked GitHub repo after deploying, or paste a screenshot of a local or signed-in page."
-              ) : (
-                <>Paste or drop images to anchor taste, press <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1 font-mono text-[10px]">K</kbd> for Direction, or connect via MCP.</>
-              )}
-            </p>
-            <div className="mt-3.5 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={openPromptDrawer}
-                className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
-              >
-                <IconPrompt size={12.5} strokeWidth={1.1} />
-                <span>Direction</span>
-              </button>
-              <button
-                type="button"
-                data-open-agent-connect="true"
-                onClick={handleOpenAgentMenu}
-                className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
-              >
-                <Plug size={13} strokeWidth={1.5} />
-                <span>Connect agent</span>
-              </button>
-            </div>
+          <div className="pointer-events-auto flex w-full max-w-[360px] flex-col items-center text-center">
+            <LiveCanvasStart>
+              <p className="text-[13px] font-medium text-[var(--text-primary)]">
+                {state.variables?.repoVariableIds ? "No screens on this canvas" : "Drop references or connect a coding agent"}
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                {state.variables?.repoVariableIds ? (
+                  "Studio needs a public deployment to capture pages. Re-sync a linked GitHub repo after deploying, or paste a screenshot of a local or signed-in page."
+                ) : (
+                  <>Paste or drop images to anchor taste, press <kbd className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-1 font-mono text-[10px]">K</kbd> for Direction, or connect via MCP.</>
+                )}
+              </p>
+              <div className="mt-3.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={openPromptDrawer}
+                  className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] bg-[var(--accent)] px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+                >
+                  <IconPrompt size={12.5} strokeWidth={1.1} />
+                  <span>Direction</span>
+                </button>
+                <button
+                  type="button"
+                  data-open-agent-connect="true"
+                  onClick={handleOpenAgentMenu}
+                  className="flex h-7 cursor-pointer items-center gap-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--card-bg)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D1E4FC]/40"
+                >
+                  <Plug size={13} strokeWidth={1.5} />
+                  <span>Connect agent</span>
+                </button>
+              </div>
+            </LiveCanvasStart>
           </div>
         </div>
       )}

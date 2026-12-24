@@ -3,7 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { useAuthToken } from "@convex-dev/auth/react";
-import { GripVertical, PanelsTopLeft, Redo2, Undo2 } from "lucide-react";
+import { ProjectWave } from "@/components/new-project/ProjectWave";
+import { Play, GripVertical, PanelsTopLeft, Redo2, Undo2 } from "lucide-react";
 import { useStudioProjects } from "@/hooks/use-studio-projects";
 import { useCanvas } from "@/lib/canvas/canvas-context";
 import { liveRoute, screenRoute, screenStrip, type LiveEntry } from "@/lib/cloud/canvas";
@@ -14,6 +15,8 @@ type Launch = { sessionId?: string; initialRoute?: string; initialIntent?: strin
 type Recent = { sessionId: string; intent: string };
 type ArrangeAction = { action: "arrange"; change: LayoutChange } | { action: "undo" | "redo" };
 type Bridge = {
+  name: string;
+  checking: boolean;
   route?: string;
   recent: Recent[];
   latest?: CloudResponse;
@@ -38,19 +41,20 @@ export function LiveScreens({ projectId, children }: { projectId: string; childr
   )
     return children;
   return (
-    <BridgeProvider key={project.convexProjectId} id={project.convexProjectId} token={token}>
+    <BridgeProvider key={project.convexProjectId} id={project.convexProjectId} name={project.name} token={token}>
       {children}
     </BridgeProvider>
   );
 }
 
-function BridgeProvider({ id, token, children }: { id: string; token: string; children: ReactNode }) {
+function BridgeProvider({ id, name, token, children }: { id: string; name: string; token: string; children: ReactNode }) {
   const { state, dispatch, flushLocalDraft, savedCanvasLoaded } = useCanvas();
   const [launch, setLaunch] = useState<Launch | undefined>(() => {
     if (typeof window === "undefined") return;
     const sessionId = new URLSearchParams(location.search).get("live");
     if (sessionId && /^[a-zA-Z0-9_-]{1,96}$/.test(sessionId)) return { sessionId };
   });
+  const [checking, setChecking] = useState(true);
   const [latest, setLatest] = useState<CloudResponse>();
   const [layoutBusy, setLayoutBusy] = useState(false);
   const [layoutError, setLayoutError] = useState("");
@@ -102,6 +106,8 @@ function BridgeProvider({ id, token, children }: { id: string; token: string; ch
         setRecent([]);
         setLatest(undefined);
       }
+    }).finally(() => {
+      if (!abort.signal.aborted) setChecking(false);
     });
     return () => abort.abort();
   }, [launch, id, request, canvasKey]);
@@ -194,6 +200,8 @@ function BridgeProvider({ id, token, children }: { id: string; token: string; ch
   return (
     <Context.Provider
       value={{
+        name,
+        checking,
         latest,
         arrange,
         layoutBusy,
@@ -210,6 +218,34 @@ function BridgeProvider({ id, token, children }: { id: string; token: string; ch
     >
       {children}
     </Context.Provider>
+  );
+}
+
+/** The existing cloud boundary decides eligibility. An empty local canvas
+ * can still have a saved live screen, which takes precedence over this cue. */
+export function LiveCanvasStart({ children }: { children: ReactNode }) {
+  const live = useContext(Context);
+  if (!live) return children;
+  if (live.checking) return <p role="status" className="text-[13px] text-text-muted">Checking for a saved preview…</p>;
+  if (live.latest && screenStrip(live.latest, [])) return null;
+  const session = live.latest?.session;
+  const resume = session && session.status !== "cancelled" && !session.dismissed;
+  return (
+    <div className="flex w-full flex-col items-center gap-3">
+      <div className="w-44"><ProjectWave identity={live.name} /></div>
+      <h2 className="max-w-full truncate text-[20px] font-medium text-text-primary">{live.name}</h2>
+      <p className="max-w-[280px] text-[13px] leading-relaxed text-text-secondary">
+        {resume ? "Continue where you left off." : "Preview your app in a private workspace. You’ll review the commands before it runs."}
+      </p>
+      <button
+        type="button"
+        data-testid="canvas-open-preview"
+        className="mt-1 flex min-h-11 items-center gap-2 rounded-[8px] bg-[var(--ed-ink)] px-4 text-[13px] font-medium text-[var(--ed-ink-text)] focus-visible:outline-2 focus-visible:outline-accent"
+        onClick={() => live.start(resume ? { sessionId: session.sessionId } : { initialRoute: "/", initialIntent: "Explore this app" })}
+      >
+        <Play size={14} aria-hidden="true" />{resume ? "Resume preview" : "Open live preview"}
+      </button>
+    </div>
   );
 }
 

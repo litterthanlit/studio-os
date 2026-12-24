@@ -2314,7 +2314,11 @@ function proveProgressView() {
   assert.match(viewSrc, /\{announcement\}/, "the live region carries one line per step, not the ticking seconds");
   assert.match(viewSrc, /motion-reduce:animate-none/, "the spinner stops under prefers-reduced-motion");
   assert.match(viewSrc, /No deployed site found|stepCount/, "capture row text comes from the reducers");
-  assert.match(viewSrc, /While you wait, connect Claude/);
+  assert.match(viewSrc, /Connect agent/, "the setup view offers agent connection without prescribing a host");
+  assert.doesNotMatch(viewSrc, /While you wait, connect Claude|Captured from/, "no provider ad or unconfirmed capture");
+  assert.match(viewSrc, /aria-expanded=\{expanded\}/);
+  assert.match(viewSrc, /hidden=\{!expanded\}/, "the technical breakdown starts collapsed");
+  assert.match(modalSrc, /appTitle\(selectedRoot \|\| setupLabel\)/, "use the selected app's name when the repo contains several");
   assert.match(viewSrc, /Which app\?|appRoots/);
   assert.ok(!existsSync(path.join(ROOT, "components/new-project/SetupStatus.tsx")), "SetupStatus is replaced by RepoSetupProgress");
   for (const file of ["components/new-project/RepoSetupProgress.tsx", "components/new-project/AnalysisPreview.tsx", "components/new-project-modal.tsx"]) {

@@ -92,7 +92,7 @@ async function proof() {
     "convex/react": "export const useConvexAuth=()=>({isLoading:false});",
     "@convex-dev/auth/react": 'export const useAuthToken=()=>"test-only";',
     "@/hooks/use-studio-projects":
-      'export const useStudioProjects=()=>({signedIn:true,projects:[{id:"brand",convexProjectId:"project",source:"convex",cloudEligible:!location.search.includes("disabled")}]});',
+      'export const useStudioProjects=()=>({signedIn:true,projects:[{id:"brand",name:"Test App",convexProjectId:"project",source:"convex",cloudEligible:!location.search.includes("disabled")}]});',
     "@/lib/canvas/canvas-context":
       "export const useCanvas=()=>({savedCanvasLoaded:true,dispatch:event=>window.lastAction=event,state:{viewport:{zoom:0.5},items:[" +
       JSON.stringify(item) +
@@ -104,9 +104,9 @@ async function proof() {
       loader: "tsx",
       contents: `
     import {createRoot} from "react-dom/client";
-    import {LiveScreens,LiveScreenRow,ScreenMenu,RedesignScreen} from "./app/canvas-v1/components/LiveScreens";
+    import {LiveScreens,LiveScreenRow,LiveCanvasStart,ScreenMenu,RedesignScreen} from "./app/canvas-v1/components/LiveScreens";
     createRoot(document.getElementById("root")).render(<LiveScreens projectId="brand"><div id="canvas">Saved canvas
-    <ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
+    <LiveCanvasStart>Local start</LiveCanvasStart><ScreenMenu/><RedesignScreen route="/work/shop"/><LiveScreenRow/></div></LiveScreens>);`,
     },
     define: { "process.env.NODE_ENV": '"production"' },
     external: ["/studio-os-mark.svg"],
@@ -139,6 +139,7 @@ async function proof() {
     const calls: CloudRequest[] = [];
     const errors: string[] = [];
     let arranging = false;
+    let landing: "first" | "resume" | "saved" = "saved";
     const options = ["Blue", "Green", "Gold"].map((id) => ({
       id,
       title: id,
@@ -192,6 +193,8 @@ async function proof() {
       const body = r.request().postDataJSON() as CloudRequest;
       assert.equal(body.projectId, "project");
       calls.push(body);
+      if (landing === "first" && body.action === "discover") return r.fulfill({ json: { recent: [] } });
+      if (landing === "resume" && body.action === "status") return r.fulfill({ json: { session: saved.session } });
       if (arranging && body.action !== "discover")
         return r.fulfill({ json: await cloudSession(owner, body) });
       return r.fulfill({
@@ -206,8 +209,11 @@ async function proof() {
     await page.locator("#canvas").waitFor();
     assert.equal(await page.getByTestId("canvas-live").count(), 0);
     assert.equal(calls.length, 0);
+    await page.getByText("Local start").waitFor();
+    assert.equal(await page.getByTestId("canvas-open-preview").count(), 0);
     await page.goto(origin);
     await page.getByTestId("canvas-screen-row").waitFor();
+    assert.equal(await page.getByTestId("canvas-open-preview").count(), 0, "a saved preview replaces the start cue");
     await page.getByTestId("redesign-selected-screen").click();
     // The opening notice also offers Back. Wait for the session and URL
     // before leaving or reloading, even on a slow client.
@@ -289,6 +295,22 @@ async function proof() {
     const artwork = calls.filter((b) => b.action === "open").at(-1)?.route;
     assert.equal(artwork, "/_studio/static/art/Poster v2.html");
     assert.equal(cloudRouteSchema.safeParse(artwork).success, true);
+    for (const mode of ["first", "resume"] as const) {
+      landing = mode;
+      const before: number = calls.length;
+      await page.goto(origin);
+      await page.getByText("Test App").waitFor();
+      const start = page.getByRole("button", { name: mode === "first" ? "Open live preview" : "Resume preview" });
+      await start.waitFor();
+      assert(calls.slice(before).every(b => b.action === "discover" || b.action === "status"));
+      await start.click();
+      await page.getByTestId("cloud-editor").waitFor();
+      const actions: CloudRequest[] = calls.slice(before).filter(b => b.action !== "discover" && b.action !== "status");
+      assert.equal(actions.length, 1, "no implicit consent or execution");
+      const action = actions[0]!;
+      if (mode === "first") assert(action.action === "open" && action.route === "/");
+      else assert(action.action === "resume" && action.sessionId === "session");
+    }
     assert.deepEqual(errors, []);
     console.log(
       "PASS canvas capture route → live screen → refresh → canvas ideas → same session. No implicit renders.",

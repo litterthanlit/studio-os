@@ -65,8 +65,10 @@ Skip the registration command if the correct host is already configured.
 Open the displayed Studio link in your own browser. Only continue for a
 request you initiated. Check the host, enter the eight characters shown by
 the terminal, pick one project and allow access. No remote desktop, inbound
-port, pasted callback or shared token is needed. The request expires after
-ten minutes. Wait for the CLI to confirm, then start a fresh MCP session if
+port, pasted callback or shared token is needed. Approve within four minutes.
+The terminal can time out before the server request expires. If the CLI
+has stopped, discard the link and start a fresh request. Wait for the CLI
+to confirm, then start a fresh MCP session if
 your host caches tools. Revoke the grant in Studio Settings.
 
 To open a project directly, use `/cloud?project=<project-slug>` on that

@@ -15,6 +15,28 @@ import { viewerHtml } from "./viewer/harness";
 async function proof() {
   const baseSha = "a".repeat(40);
   const { db, auth, projectId, project, otherId, installId, store } = await testStore(baseSha);
+  // One GitHub installation can be connected to two Studio accounts. Only
+  // the project owner's binding can authorize a browser or its paired agent.
+  const otherInstall = await db.run(async (ctx) => {
+    const row = await ctx.db.get(installId);
+    assert(row);
+    return ctx.db.insert("githubInstallations", {
+      userId: otherId, accountLogin: row.accountLogin, accountType: row.accountType,
+      installationId: row.installationId, ownAccount: true, repositorySelection: row.repositorySelection,
+      permissionsSnapshot: row.permissionsSnapshot, createdAt: 2, updatedAt: 2,
+    });
+  });
+  const readLink = (agent: boolean) => store(agent).read("shared-installation", true);
+  for (const agent of [false, true]) assert.equal((await readLink(agent)).link.baseSha, baseSha);
+  await assert.rejects(db.query(api.cloudSessions.recent, { ...project, actingUserId: otherId }), /FORBIDDEN/);
+  await db.run(ctx => ctx.db.patch(installId, { ownAccount: false }));
+  for (const agent of [false, true]) await assert.rejects(readLink(agent), /RECONNECT_REQUIRED/);
+  await db.run(async ctx => {
+    await ctx.db.patch(installId, { ownAccount: true });
+    await ctx.db.patch(otherInstall, { suspendedAt: 1 });
+  });
+  for (const agent of [false, true]) assert.deepEqual(await store(agent).recent!(), []);
+  console.log("PASS owner and paired agent resolve only their own GitHub installation");
   const fixture = await loadFixture("vite");
   const timing: number[] = [];
   let head = baseSha;

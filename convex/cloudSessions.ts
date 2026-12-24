@@ -57,12 +57,13 @@ async function authorize(
     !source.defaultBranch
   )
     fail("SYNC_REQUIRED");
-  const installation = await ctx.db
+  // The same installation can be linked independently by multiple Studio accounts.
+  const [installation, duplicate] = await ctx.db
     .query("githubInstallations")
-    .withIndex("by_installation", (q) => q.eq("installationId", source.installationId!))
-    .unique();
+    .withIndex("by_user_installation", (q) => q.eq("userId", ownerId).eq("installationId", source.installationId!))
+    .take(2);
   if (
-    !installation ||
+    !installation || duplicate ||
     installation.userId !== ownerId ||
     installationBlock(installation) ||
     source.fullName.split("/")[0].toLowerCase() !== installation.accountLogin.toLowerCase()

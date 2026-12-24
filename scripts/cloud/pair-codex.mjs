@@ -25,6 +25,7 @@ async function post(form) {
   const res = await fetch(server.origin + "/api/oauth/pair", {
     method: "POST", body: form, redirect: "error", signal: AbortSignal.timeout(15000),
   });
+  if (form.has("device") && (res.status === 429 || res.status >= 500)) return { pending: true };
   if (!res.ok) throw new Error("Pairing unavailable");
   return res.json();
 }
@@ -43,10 +44,16 @@ async function pair() {
     if (!/^[a-z0-9]{16,64}$/.test(requestId) || !/^[a-f0-9]{64}$/.test(device) ||
         !/^[A-F0-9]{8}$/.test(confirmation)) throw new Error("Invalid response");
     console.log("Review in your browser: " + server.origin + "/oauth/pair?request=" + requestId);
-    console.log("Enter " + confirmation + " in Studio within 10 minutes. Only allow the project you intended.");
+    // The CLI may close stdin after five minutes, before the server request expires.
+    console.log("Enter " + confirmation + " in Studio within 4 minutes. Only allow the project you intended.");
     for (let i = 0; i < 120 && login.exitCode === null; i++) {
       await sleep(5000);
-      const result = await post(new URLSearchParams({ device }));
+      if (login.exitCode !== null || login.signalCode) break;
+      const result = await post(new URLSearchParams({ device })).catch(error => {
+        if (error?.name === "TimeoutError" || error instanceof TypeError && error.cause?.code)
+          return { pending: true };
+        throw error;
+      });
       if (result.pending === true) continue;
       if (!/^sos_oac_[0-9a-f]{64}$/.test(result.code)) throw new Error("Invalid response");
       callback.searchParams.set("code", result.code);

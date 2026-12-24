@@ -190,7 +190,8 @@ export default defineSchema({
     updatedAt: timestamp,
   })
     .index("by_user", ["userId"])
-    .index("by_installation", ["installationId"]),
+    .index("by_installation", ["installationId"])
+    .index("by_user_installation", ["userId", "installationId"]),
 
   repoSnapshots: defineTable({
     ownerId: v.id("users"),

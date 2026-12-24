@@ -1,4 +1,4 @@
-import { HALF, PAINT, SPREAD, sway } from "./look.js";
+import { HALF, Lens, PAINT, SPREAD, sway } from "./look.js";
 import { rowsOf } from "./rows.js";
 import { fragment, vertex } from "./shaders.js";
 
@@ -10,6 +10,7 @@ class Art {
     this.canvas = canvas;
     this.gl = canvas.getContext("webgl2", { antialias: false });
     this.zoom = 0.9;
+    this.lens = new Lens(1.05);
     this.spring = { soft: 0.12 };
     this.lift = 0;
     this.time = 0;
@@ -25,7 +26,7 @@ class Art {
     }
     gl.linkProgram(this.program);
     gl.useProgram(this.program);
-    this.at = Object.fromEntries(["uTime", "uSpread", "uLift", "uInk"].map((name) => [name, gl.getUniformLocation(this.program, name)]));
+    this.at = Object.fromEntries(["uTime", "uSpread", "uLift", "uInk", "uScale"].map((name) => [name, gl.getUniformLocation(this.program, name)]));
     const corners = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, corners);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -55,7 +56,11 @@ class Art {
     this.last = performance.now();
     this.time += delta;
     this.lift += (sway.reach * Math.sin(this.time * sway.rate) - this.lift) * this.spring.soft;
-    if (canvas.width !== canvas.clientWidth) [canvas.width, canvas.height] = [canvas.clientWidth, canvas.clientHeight];
+    if (canvas.width !== canvas.clientWidth) {
+      [canvas.width, canvas.height] = [canvas.clientWidth, canvas.clientHeight];
+      this.lens.aspect = canvas.width / canvas.height;
+      this.lens.updateScale();
+    }
     gl.viewport(0, 0, canvas.width, canvas.height);
     const [paint] = PAINT;
     gl.clearColor(...rgb(paint.ground), 1);
@@ -63,6 +68,7 @@ class Art {
     gl.uniform1f(at.uTime, this.time);
     gl.uniform1f(at.uSpread, (SPREAD + HALF) * this.zoom);
     gl.uniform1f(at.uLift, this.lift);
+    gl.uniform2fv(at.uScale, this.lens.scale);
     gl.uniform3fv(at.uInk, rgb(paint.ink));
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.rows.length / 3);
     requestAnimationFrame(this.frame);

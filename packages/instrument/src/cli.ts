@@ -61,15 +61,16 @@ async function main() {
     const sheet = JSON.parse(readFileSync(join(root, SHEET), "utf8")) as Sheet;
     const whole = existsSync(join(root, FOUND)) ? bind(sheet.controls, sheet.title, JSON.parse(readFileSync(join(root, FOUND), "utf8")) as { findings: Finding[] }) : sheet;
     const result = await check(root, whole, shared);
-    if (result.sheet) save(join(root, ".studio-os/instrument-check.png"), result.sheet);
+    for (const { seconds, picture } of result.sheets) save(join(root, `.studio-os/instrument-check-${seconds}s.png`), picture);
     for (const c of result.controls) console.log(`${c.label.padEnd(16)} low ${(c.low * 100).toFixed(1)}%  high ${(c.high * 100).toFixed(1)}%  pushed ${(c.beyond * 100).toFixed(1)}%${c.motion ? "  motion" : ""}`);
+    if (result.notes.length) console.log(result.notes.map((n) => `· ${n}`).join("\n"));
     if (result.problems.length) {
       console.log(result.problems.map((p) => `✗ ${p}`).join("\n"));
       process.exitCode = 1;
       return;
     }
     save(join(root, SHEET), JSON.stringify(whole, null, 2));
-    console.log("Every control works. Look at .studio-os/instrument-check.png, then play.");
+    console.log(`Every control changes the picture at both ends. Only your eyes can say whether it is any good:\n${result.sheets.map((s) => `  .studio-os/instrument-check-${s.seconds}s.png`).join("\n")}`);
   } finally {
     await browser.close();
   }
@@ -85,16 +86,23 @@ function print({ plain, resting, playing }: Measured) {
 function report(title: string, moments: number[], findings: Finding[]) {
   const most = (f: Finding) => Math.max(...f.effect);
   const cell = (x: string) => x.replaceAll("|", "\\|");
-  const good = findings.filter((f) => f.binding.how !== "none").sort((a, b) => most(b) - most(a));
+  const playable = findings.filter((f) => f.binding.how !== "none").sort((a, b) => most(b) - most(a));
+  const table = (list: Finding[]) => `| Id | Now | Moved % | Safe | Reached by | Line | Code |
+| --- | --- | --- | --- | --- | --- | --- |
+${list.map((f) => `| \`${cell(f.cell.id)}\` | ${f.cell.text} | ${f.like ? "not on screen then" : f.motion ? "over time" : f.effect.map((e) => (e * 100).toFixed(1)).join(" / ")} | ${f.limits?.map((n) => Number(n.toPrecision(3))).join(" to ") ?? "not known"} | ${f.binding.how === "replay" ? `replay, ${(f.cost ?? 0).toFixed(1)} ms` : f.cell.clock ? "live, a speed" : "live"} | ${f.cell.line} | \`${cell(f.cell.code.replaceAll("`", "'"))}\` |`).join("\n")}`;
   const why = new Map<string, Finding[]>();
   for (const f of findings) if (f.binding.how === "none") why.set(f.binding.why, [...(why.get(f.binding.why) ?? []), f]);
   return `# What the numbers in ${title} do
 
-Each number was changed while the app ran. **Moved** is the share of the picture that changed at ${moments.join(", ")} seconds. **Safe** is how far it went and still drew a picture. Text in the tables comes from the app's code.
+Each number was changed by itself while the app ran. **Moved** is the share of the picture that changed at ${moments.join(", ")} seconds. It says how much changes, not how good it is. **Over time** means that it changes how things move, so one still shows nothing. **Safe** is how far it went and still drew a picture. Text in the tables comes from the app's code.
 
-| Id | Now | Moved % | Safe | Reached by | Code |
-| --- | --- | --- | --- | --- | --- |
-${good.map((f) => `| \`${cell(f.cell.id)}\` | ${f.cell.text} | ${f.like ? "not on screen then" : f.motion ? "over time" : f.effect.map((e) => (e * 100).toFixed(1)).join(" / ")} | ${f.limits?.map((n) => Number(n.toPrecision(3))).join(" to ") ?? ""} | ${f.binding.how === "replay" ? `replay, ${(f.cost ?? 0).toFixed(1)} ms` : f.cell.clock ? "live, keeps its place in time" : "live"} | \`${cell(f.cell.code.replaceAll("`", "'"))}\` |`).join("\n")}
+${table(playable.filter((f) => f.cell.lang !== "css"))}
+
+## Styles
+
+These belong to the page around the artwork.
+
+${table(playable.filter((f) => f.cell.lang === "css"))}
 
 ## Not playable
 

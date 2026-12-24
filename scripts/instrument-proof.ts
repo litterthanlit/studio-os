@@ -41,6 +41,8 @@ const controls: Sheet["controls"] = [
   { id: "spin", label: "Spin", parts: [{ cell: "src/shaders.js#vertex.turn", low: 0.05, high: 3 }] },
   { id: "hue", label: "Hue", parts: [{ color: "src/look.js#PAINT.ink", low: { turn: -120 }, high: { turn: 120 } }] },
   { id: "zoom", label: "Zoom", parts: [{ cell: "src/main.js#constructor.zoom", low: 0.4, high: 1.6 }] },
+  // The app works out a scale from this one and from the shape of the window, the way a camera does.
+  { id: "lens", label: "Lens", parts: [{ cell: "src/main.js#constructor.Lens", low: 0.5, high: 1.8 }] },
   { id: "words", label: "Words", parts: [{ cell: "src/style.css##count letter-spacing", low: 0, high: 12 }] },
 ];
 
@@ -259,10 +261,10 @@ declare const StudioWorkshop: typeof import("../packages/instrument/src/page/wor
 /* Keeping */
 
 const values = (app: ReturnType<typeof readApp>, sheet: Sheet, take: Take) => Object.fromEntries(valuesOf(sheet, take, app.cells));
-const take: Take = { spread: 0.7, dots: 0.5, hue: -0.8, zoom: -0.4, spin: 0.5, words: 0.5 };
+const take: Take = { spread: 0.7, dots: 0.5, hue: -0.8, zoom: -0.4, spin: 0.5, lens: 0.6, words: 0.5 };
 
 async function pictureOf(page: Page) {
-  return (await page.screenshot({ type: "png" })).toString("base64");
+  return (await page.screenshot({ type: "png", animations: "disabled" })).toString("base64");
 }
 
 async function keeping(browser: Browser, scripts: Scripts, sheet: Sheet) {
@@ -309,11 +311,11 @@ async function keeping(browser: Browser, scripts: Scripts, sheet: Sheet) {
   const written = readApp(copy());
   const kept = keep(app, values(written, sheet, take));
   assert.ok(kept.ok, JSON.stringify(kept));
-  assert.equal(kept.lines.length, 6);
+  assert.equal(kept.lines.length, 7);
   const after = sourceOf(folder);
   let changed = 0;
   for (const [file, code] of after) code.split("\n").forEach((text, i) => (changed += text === before.get(file)!.split("\n")[i] ? 0 : 1));
-  assert.equal(changed, 6, "Only the lines with those numbers change");
+  assert.equal(changed, 7, "Only the lines with those numbers change");
   assert.equal(await clean(), onScreen, "The code now draws what was on screen, to the pixel");
 
   // A speed changed halfway leaves the motion where it was, so it can only match from the start. Everything else matches from any moment.
@@ -326,7 +328,7 @@ async function keeping(browser: Browser, scripts: Scripts, sheet: Sheet) {
   const back = values(written, sheet, {});
   assert.ok(keep(app, back).ok);
   assert.deepEqual(sourceOf(folder), before, "Keeping the original puts every byte back");
-  console.log("ok keeping · 6 numbers in 5 files, the rebuilt app matches the screen to the pixel, and it goes back byte for byte");
+  console.log("ok keeping · 7 numbers in 5 files, the rebuilt app matches the screen to the pixel, and it goes back byte for byte");
 }
 
 /* What it refuses */
@@ -340,7 +342,7 @@ async function refusing(sheet: Sheet) {
 
   // Edits around a number are fine. Edits to it are not.
   writeFileSync(look, `// A note from the builder\n${original}`);
-  assert.equal(editsNow(app, kept).edits.length, 6);
+  assert.equal(editsNow(app, kept).edits.length, 7);
   writeFileSync(look, original.replace("0.62", "0.5"));
   const before = sourceOf(folder);
   const no = keep(app, kept);

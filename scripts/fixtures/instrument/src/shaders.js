@@ -4,6 +4,7 @@ const float FIXED = 1.0;
 in vec2 corner;
 in vec3 dot;
 uniform float uTime, uSpread, uLift;
+uniform vec2 uScale;
 out vec2 vAt;
 void main() {
   float turn = uTime * 0.35;
@@ -12,7 +13,7 @@ void main() {
   for (int i = 0; i < 2; i++) grow *= 1.0;
   vAt = corner;
   vec2 at = spin * dot.xy * uSpread + corner * dot.z * grow;
-  gl_Position = vec4(at.x, at.y + uLift, 0.0, FIXED);
+  gl_Position = vec4(at.x * uScale.x, at.y * uScale.y + uLift, 0.0, FIXED);
 }`;
 
 export const fragment = /* glsl */ `#version 300 es

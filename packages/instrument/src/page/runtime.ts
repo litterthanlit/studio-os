@@ -5,7 +5,7 @@ import { PROTOCOL, type Change, type FromPage, type Setup, type ToPage } from ".
 
 type Site = number[];
 type Made = Record<string, unknown>;
-type Kept = { slots: Site; make: () => Made };
+type Kept = { slots: Site; make: () => Made; whole: boolean };
 type Program = { gl: WebGL2RenderingContext; program: WebGLProgram; slots: Set<number>; places?: Map<number, WebGLUniformLocation> };
 
 export function start(setup: Setup) {
@@ -28,7 +28,7 @@ export function start(setup: Setup) {
   const busy = new WeakMap<Site, { frames: number; last: number; off: boolean }>();
   let frames = 0;
 
-  function keep(owner: object, slots: Site, make: () => Made) {
+  function keep(owner: object, slots: Site, make: () => Made, whole = false) {
     // What runs every frame picks up new numbers by itself. Following it would only cost time.
     const site = busy.get(slots) ?? { frames: 0, last: -1, off: false };
     busy.set(slots, site);
@@ -36,8 +36,8 @@ export function start(setup: Setup) {
     if (site.last !== frames) (site.last = frames), (site.frames += 1);
     if (site.frames > 4 && frames > 8) return void (site.off = true);
     const kept = keptBy.get(owner);
-    if (kept) kept.push({ slots, make });
-    else keptBy.set(owner, [{ slots, make }]);
+    if (kept) kept.push({ slots, make, whole });
+    else keptBy.set(owner, [{ slots, make, whole }]);
     const ref = new WeakRef(owner);
     for (const slot of slots) owners.set(slot, (owners.get(slot) ?? new Set()).add(ref));
   }
@@ -94,7 +94,7 @@ export function start(setup: Setup) {
     }
     for (const run of again) run();
     // A copy the app has changed since is the app's own state now, so it stays.
-    for (const { owner, kept, before } of moved) graft(owner, before, kept.make(), 0);
+    for (const { owner, kept, before } of moved) if (!graft(owner, before, kept.make(), 0) && kept.whole) rework(owner);
     for (const program of programs) upload(program, changed);
     const runs = new Set([...changed].filter((s) => replays.has(s)).map((s) => replays.get(s)!));
     replaying = true;
@@ -102,17 +102,30 @@ export function start(setup: Setup) {
     replaying = false;
   }
 
-  function graft(into: Made, before: Made, after: Made, depth: number) {
+  /** Says whether every part worked out from the number could be put in place. */
+  function graft(into: Made, before: Made, after: Made, depth: number): boolean {
+    let whole = true;
     for (const key of Object.keys(after)) {
       const [now, was, next] = [into[key], before[key], after[key]];
       if (Object.is(was, next)) continue;
       if (typeof next !== "object" || next === null) {
         if (Object.is(now, was)) into[key] = next;
+        else if (depth > 0) whole = false;
       } else if (ArrayBuffer.isView(next) && ArrayBuffer.isView(now) && now.byteLength === next.byteLength) {
         (now as Float32Array).set(next as Float32Array);
         resend(now);
-      } else if (depth < 4 && typeof now === "object" && now !== null && typeof was === "object" && was !== null) graft(now as Made, was as Made, next as Made, depth + 1);
+      } else if (depth < 4 && typeof now === "object" && now !== null && typeof was === "object" && was !== null) whole = graft(now as Made, was as Made, next as Made, depth + 1) && whole;
     }
+    return whole;
+  }
+
+  // A camera works its matrix out from its angle and from the shape of the window. The app has set the window since,
+  // so the matrix can't be copied from a new camera. Objects like that have a method
+  // that works it out again. A plain `update()` often moves the app one step on, so it is left alone.
+  function rework(owner: Made) {
+    const names = new Set<string>();
+    for (let at = Object.getPrototypeOf(owner) as object | null; at && at !== Object.prototype; at = Object.getPrototypeOf(at) as object | null) for (const name of Object.getOwnPropertyNames(at)) names.add(name);
+    for (const name of names) if (/^update[A-Z]/.test(name) && typeof owner[name] === "function" && (owner[name] as () => void).length === 0) attempt(() => (owner[name] as () => void)());
   }
 
   /* Shaders */
@@ -403,7 +416,7 @@ export function start(setup: Setup) {
       return owner;
     },
     made<T extends object>(owner: T, slots: Site, make: () => Made) {
-      keep(owner, slots, make);
+      keep(owner, slots, make, true);
       return owner;
     },
     put(owner: Made, key: string, value: unknown, slots: Site, make: () => Made) {

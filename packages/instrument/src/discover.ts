@@ -166,8 +166,8 @@ export async function advance(page: Page, seconds: number, step = STEP) {
   for (let done = 0; done < steps; done += 40) await page.evaluate(([n, each]) => (globalThis as unknown as { __still: { step(n: number, each: number): Promise<void> } }).__still.step(n, each), [Math.min(40, steps - done), step] as const);
 }
 
-// A whole number in a script often counts something, so it is tried as one and never as none.
-const counts = (cell: Cell) => cell.lang === "js" && /^\d+$/.test(cell.text);
+// A whole number above one in a script often counts something, so it is tried as one and never as none.
+const counts = (cell: Cell) => cell.lang === "js" && /^\d+$/.test(cell.text) && cell.value !== 1;
 const nudges = (cell: Cell) => around(cell, [0.4, -0.4], [1.4, 0.65]);
 const farther = (cell: Cell) => (cell.kind === "color" ? [] : around(cell, [-2, 2], counts(cell) ? [0.2, 3, 8] : [0, 0.2, 3, 8]));
 function around(cell: Cell, plus: number[], times: number[]) {
@@ -222,7 +222,7 @@ async function tryStyles(cells: Cell[], page: Page, browser: Browser) {
   const table = await browser.newPage();
   const see = async (changes: Change[]) => {
     await page.evaluate((c) => (StudioWorkshop.shop().set(c), StudioWorkshop.shop().redraw()), changes);
-    return (await page.screenshot({ type: "png" })).toString("base64");
+    return (await page.screenshot({ type: "png", animations: "disabled" })).toString("base64");
   };
   const out: [Cell, number][] = [];
   const base = await see([]);

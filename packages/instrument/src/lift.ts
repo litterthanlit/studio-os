@@ -250,7 +250,9 @@ function isValue(node: Node, parent: Node, path: Node[], color: boolean) {
   if (path.some((p, i) => p.type === "ForStatement" && path[i + 1] !== p.body)) return false;
   if (parent.type === "NewExpression" && /Array$|Buffer$|Attribute$/.test(calleeName(parent))) return false;
   if (parent.type === "BinaryExpression" && [parent.left, parent.right].some((side) => /^(?:PI|TAU)$/.test(String(((side as Node).property as Node | undefined)?.name ?? (side as Node).name ?? "")))) return false;
-  return Math.abs(Number(node.value)) >= 2;
+  // `strength: 1` and `1.0` are often a level at its middle. A bare 1 or 0 almost never is.
+  const named = parent.type === "ObjectProperty" || parent.type === "ClassProperty" || parent.type === "VariableDeclarator" || (parent.type === "AssignmentExpression" && parent.operator === "=");
+  return Math.abs(Number(node.value)) >= 2 || (node.value === 1 && (named || String((node.extra as { raw?: string } | undefined)?.raw).includes(".")));
 }
 
 function calleeName(call: Node) {

@@ -62,7 +62,8 @@ canvas.setAttribute("aria-label", "Shader • " + name);
 const engine = new GradientEngine(canvas, { preserveDrawingBuffer: true });
 engine.resize(640, 400);
 const state = resolveConfig(scene);
-engine.setElapsedTime(1);
+const clock = globalThis.__studioTimeMs;
+engine.setElapsedTime(Number.isInteger(clock) && clock >= 0 && clock <= 86400000 ? clock / 1000 : 1);
 function draw() {
   if (!engine.render(state)) return requestAnimationFrame(draw);
   canvas.addEventListener("studio:motion", () => engine.startLoop(() => state), { once: true });

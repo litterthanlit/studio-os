@@ -2,6 +2,10 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Sandbox } from "@vercel/sandbox";
 import { z } from "zod";
 
+// Provider teardown can take several seconds after the VM has stopped.
+// This only bounds the wait for acknowledgement. The VM deadline is fixed.
+export const sandboxStopMs = 15_000;
+
 // Stored only on the private server record, outside the session that a browser
 // or coding agent can see. Neither the VM nor project receives this ticket.
 const ticket = z.strictObject({
@@ -53,9 +57,8 @@ export function privatePool(owner: string, key: string, get: Get) {
   async function release(input: string) {
     const lease = read(input);
     if (!lease || lease.expiresAt <= Date.now()) return;
-    const signal = AbortSignal.timeout(6000);
-    const vm = await lookup(lease, signal);
-    await vm.currentSession().stop({ signal });
+    const vm = await lookup(lease, AbortSignal.timeout(6000));
+    await vm.currentSession().stop({ signal: AbortSignal.timeout(sandboxStopMs) });
   }
 
   return { seal, valid, lookup, release };

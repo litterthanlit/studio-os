@@ -5,6 +5,7 @@ import { assertServiceSecret, requireUnscopedUser } from "./authHelpers";
 import { installationBlock } from "../lib/repo/installation-access";
 import { recordApproval } from "./approvals";
 import { cloudTarget } from "../lib/cloud/approval-target";
+import { joinFrame, maxFrameParts, splitFrame } from "../lib/cloud/frame-parts";
 import { sha256Hex } from "../lib/verify/approval";
 import { pastChoices } from "../lib/verify/choice";
 import type { CloudFrame } from "../lib/cloud/types";
@@ -81,20 +82,35 @@ async function authorize(
 // Do the same access and installation checks as a full read, even for an
 // unchanged revision. Sessions created before this index fall back to read.
 export const unchanged = query({
-  args: { ...access, sessionId: v.string(), revision: v.number() },
+  args: { ...access, sessionId: v.string(), revision: v.number(), observedError: v.optional(v.boolean()) },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const { ownerId, pinned } = await authorize(ctx, args);
     const head = await ctx.db.query("cloudSessionHeads")
       .withIndex("by_project_and_session", q => q.eq("projectId", args.projectId).eq("sessionId", args.sessionId))
       .unique();
-    return !!head && ownerId === head.ownerId && sameLink(head, pinned)
-      && head.revision === args.revision && !head.failed && (!head.expiresAt || head.expiresAt > Date.now());
+    if (!head || ownerId !== head.ownerId || !sameLink(head, pinned) || head.revision !== args.revision)
+      return false;
+    // Expiration can become visible without a revision bump. Return the error
+    // once, then leave the already displayed, possibly multi-MB image in place.
+    const failed = head.failed || (head.expiresAt !== undefined && head.expiresAt <= Date.now());
+    return !failed || args.observedError === true;
   },
 });
 
+// An absent digest addresses only the current frame, including legacy rows.
+// Historical pixels are fetched only on explicit owner request, never in polls.
+async function frameRows(ctx: QueryCtx, projectId: Id<"projects">, sessionId: string, capture?: string) {
+  const rows = await ctx.db.query("cloudFrames")
+    .withIndex("by_frame", q => q.eq("projectId", projectId).eq("sessionId", sessionId).eq("capture", capture))
+    .take(maxFrameParts + 1);
+  if (rows.length > maxFrameParts) fail("SESSION_LIMIT");
+  return rows;
+}
+
 export const read = query({
-  args: { ...access, key: v.string(), byTask: v.boolean(), includeFrame: v.boolean(), includeChoices: v.optional(v.boolean()) },
+  args: { ...access, key: v.string(), byTask: v.boolean(), includeFrame: v.boolean(), includeChoices: v.optional(v.boolean()),
+    captureId: v.optional(v.string()) },
   returns: v.object({ link, preference, choices: v.optional(v.string()), state: v.optional(v.string()), frame: v.optional(v.string()) }),
   handler: async (ctx, args) => {
     const { ownerId, pinned } = await authorize(ctx, args);
@@ -113,15 +129,18 @@ export const read = query({
           .withIndex("by_project_and_session", (q) => q.eq("projectId", projectId).eq("sessionId", key))
           .unique();
     if (row && row.ownerId !== ownerId) fail("FORBIDDEN");
-    const artifact =
-      row && args.includeFrame
-        ? await ctx.db
-            .query("cloudFrames")
-            .withIndex("by_project_and_session", (q) =>
-              q.eq("projectId", projectId).eq("sessionId", row.sessionId),
-            )
-            .unique()
-        : null;
+    let capture: string | undefined;
+    if (args.captureId !== undefined) {
+      if (args.actingUserId || args.byTask || !args.includeFrame) fail("FORBIDDEN");
+      const saved = row && JSON.parse(row.state) as CloudRecord;
+      if (saved && !sameLink(saved.link, pinned)) fail("LINK_CHANGED");
+      const item = saved?.captures?.find(m => m.id === args.captureId);
+      if (!item?.fullSize || !item.capture || !saved?.session.consented ||
+          saved.session.dismissed || saved.session.status === "cancelled") fail("CAPTURE_UNAVAILABLE");
+      capture = item.capture;
+    }
+    const frame = row && args.includeFrame
+      ? joinFrame(await frameRows(ctx, projectId, row.sessionId, capture)) : undefined;
     const decisions = args.includeChoices ? await ctx.db.query("approvals")
       .withIndex("by_project_current", q => q.eq("projectId", projectId).eq("current", true))
       .order("desc").take(11) : undefined;
@@ -130,7 +149,7 @@ export const read = query({
       ...(decisions ? { choices: JSON.stringify(pastChoices(decisions) ?? null) } : {}),
       preference: prefs?.ownerId === ownerId ? prefs.preference : ("visual" as const),
       ...(row ? { state: row.state } : {}),
-      ...(artifact ? { frame: artifact.frame } : {}),
+      ...(frame !== undefined ? { frame } : {}),
     };
   },
 });
@@ -153,11 +172,8 @@ export const commit = mutation({
     const record = JSON.parse(state) as CloudRecord;
     const { sessionId, taskId, revision } = record.session;
     if (record.session.projectId !== projectId || !sameLink(record.link, pinned)) fail("LINK_CHANGED");
-    if (
-      new TextEncoder().encode(state).length > 750000 ||
-      new TextEncoder().encode(args.frame ?? "").length > 950000
-    )
-      fail("SESSION_LIMIT");
+    const parts = args.frame ? splitFrame(args.frame) : [];
+    if (!parts || new TextEncoder().encode(state).length > 750000) fail("SESSION_LIMIT");
     const prev = await ctx.db
       .query("cloudSessions")
       .withIndex("by_project_and_task", (q) => q.eq("projectId", projectId).eq("taskId", taskId))
@@ -168,9 +184,10 @@ export const commit = mutation({
       (prev && (prev.ownerId !== ownerId || prev.sessionId !== sessionId))
     )
       fail("REVISION_CONFLICT");
+    const saved = prev ? JSON.parse(prev.state) as CloudRecord : undefined;
     if (args.actingUserId) {
       // Only a user session can initiate execution or freeze a decision.
-      const prior = prev ? (JSON.parse(prev.state) as CloudRecord) : null;
+      const prior = saved;
       if (
         args.start ||
         args.frame !== undefined ||
@@ -178,11 +195,15 @@ export const commit = mutation({
         JSON.stringify(record.session.approval) !== JSON.stringify(prior?.session.approval) ||
         JSON.stringify(record.memory) !== JSON.stringify(prior?.memory) ||
         JSON.stringify(record.session.draft) !== JSON.stringify(prior?.session.draft) ||
+        JSON.stringify(record.captures) !== JSON.stringify(prior?.captures) ||
+        JSON.stringify(record.instrument) !== JSON.stringify(prior?.instrument) ||
+        record.renderDigest !== prior?.renderDigest ||
+        record.session.playPath !== prior?.session.playPath ||
+        JSON.stringify(record.session.runtime) !== JSON.stringify(prior?.session.runtime) ||
         record.session.consented !== (prior?.session.consented ?? false)
       )
         fail("FORBIDDEN");
     }
-    const saved = prev ? JSON.parse(prev.state) as CloudRecord : undefined;
     const decision = record.session.approval;
     if (decision && !saved?.session.approval) {
       // The submitted decision may supply a reason, never an invented pick.
@@ -195,7 +216,8 @@ export const commit = mutation({
           !kept.consented || !decision.verified || decision.digest !== draft.digest ||
           draft.capture !== saved.frameDigest || record.frameDigest !== saved.frameDigest ||
           !draft.capture || draft.optionId !== option.id || record.session.activeId !== option.id ||
-          JSON.stringify(record.session.draft) !== JSON.stringify(draft))
+          JSON.stringify(record.session.draft) !== JSON.stringify(draft) ||
+          JSON.stringify(record.session.runtime) !== JSON.stringify(kept.runtime))
         fail("INVALID_SELECTION");
       const frame = JSON.parse(args.frame) as CloudFrame;
       const digest = await sha256Hex(JSON.stringify([frame.image, frame.pressImage ?? null,
@@ -251,13 +273,35 @@ export const commit = mutation({
       if (old) await ctx.db.replace(old._id, values);
       else await ctx.db.insert("cloudPreferences", values);
     }
+    // Archive and remove pixels atomically with the recipe. A second named
+    // capture of the same pixels references the original copy. Deleting the
+    // last reference removes it. No archive ever enters the approval ledger.
+    const digests = (r?: CloudRecord) => new Set(r?.captures?.filter(m => m.fullSize).map(m => m.capture));
+    const before = digests(saved);
+    const after = digests(record);
+    const added = [...after].filter(key => !before.has(key));
+    const removed = [...before].filter(key => !after.has(key));
+    if (added.length + removed.length > 1 || (record.captures?.length ?? 0) > 12) fail("SESSION_LIMIT");
+    if (added.length) {
+      const capture = added[0];
+      if (args.actingUserId || !capture || capture !== record.frameDigest || !record.session.consented ||
+          args.frame === null || (args.frame === undefined && saved?.frameDigest !== capture)) fail("INVALID_SELECTION");
+      const archived = args.frame === undefined ? await frameRows(ctx, projectId, sessionId) : parts;
+      if (!archived.length) fail("INVALID_SELECTION");
+      for (const { frame, part, parts: count } of archived) {
+        await ctx.db.insert("cloudFrames", {
+          projectId, sessionId, capture, frame, ...(part !== undefined ? { part, parts: count } : {}),
+        });
+      }
+    } else if (removed.length) {
+      for (const row of await frameRows(ctx, projectId, sessionId, removed[0])) await ctx.db.delete(row._id);
+    }
     if (args.frame !== undefined) {
-      const old = await ctx.db
-        .query("cloudFrames")
-        .withIndex("by_project_and_session", (q) => q.eq("projectId", projectId).eq("sessionId", sessionId))
-        .unique();
-      if (old) await ctx.db.delete(old._id);
-      if (args.frame) await ctx.db.insert("cloudFrames", { projectId, sessionId, frame: args.frame });
+      // Readers see all parts from the same commit, including transitions
+      // between dense artwork and a single small frame. Polls use only heads.
+      const old = await frameRows(ctx, projectId, sessionId);
+      for (const row of old) await ctx.db.delete(row._id);
+      for (const part of parts) await ctx.db.insert("cloudFrames", { projectId, sessionId, ...part });
     }
     const head = await ctx.db.query("cloudSessionHeads")
       .withIndex("by_project_and_session", q => q.eq("projectId", projectId).eq("sessionId", sessionId))

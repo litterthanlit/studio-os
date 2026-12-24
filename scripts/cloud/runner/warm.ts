@@ -84,11 +84,16 @@ async function transport(input: RenderInput, frame: CloudFrame) {
   const responses: string[] = [];
   const updated: string[][] = [];
   let starts = 0, installs = 0, servers = 0, stops = 0, gets = 0;
+  let lookupSignal: AbortSignal | undefined;
   let warm = false;
   const session = {
     sessionId: "vm-123", status: "running", routes: [] as string[],
     networkPolicy: { allow: ["registry.npmjs.org"] } as unknown,
-    async stop() { stops++; },
+    async stop({ signal }: { signal: AbortSignal }) {
+      assert(signal && !signal.aborted);
+      assert.notEqual(signal, lookupSignal, "lookup time must not consume the shutdown budget");
+      stops++;
+    },
     async update() { this.networkPolicy = "deny-all"; },
     async writeFiles(files: Array<{path: string; content: Buffer}>) {
       for (const file of files) {
@@ -120,7 +125,8 @@ async function transport(input: RenderInput, frame: CloudFrame) {
   };
   const vm = { name: "test-vm", persistent: false, currentSession: () => session, stop: session.stop } as unknown as Sandbox;
   const create = async () => { starts++; return vm; };
-  const get = async ({name, resume}: {name: string; resume: boolean}) => {
+  const get = async ({name, resume, signal}: {name: string; resume: boolean; signal: AbortSignal}) => {
+    lookupSignal = signal;
     assert.equal(name, "test-vm");
     assert.equal(resume, false);
     gets++;

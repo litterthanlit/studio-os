@@ -1,11 +1,16 @@
-import type { CloudFrame, CloudPreference, CloudSession } from "./types";
+import type { CloudCapture, CloudFrame, CloudPreference, CloudSession } from "./types";
 import type { ApprovedChoice } from "../verify/choice";
 
 export type CloudLink = Pick<CloudSession, "repoKey" | "installationId" | "rootPath" | "baseSha"> & {
   branch: string;
   repoId: number;
 };
-export type Checkpoint = Pick<CloudSession, "activeId" | "draft" | "layout"> & { values?: number[] };
+export type Checkpoint = Pick<CloudSession, "activeId" | "draft" | "layout"> & {
+  values?: number[];
+  view?: Pick<CloudSession, "theme" | "reducedMotion" | "scrollY" | "runtime">;
+  // A restore into a different idea also changes that inactive idea's values.
+  other?: { optionId: string; values: number[] };
+};
 export type CloudRecord = {
   // Signed, short-lived locator. Only the server can reopen the sandbox.
   previewTicket?: string;
@@ -14,7 +19,11 @@ export type CloudRecord = {
   undo: Checkpoint[];
   redo: Checkpoint[];
   previews?: { optionId: string | null; image: string }[];
+  captures?: CloudCapture[];
+  instrument?: { optionId: string; digest: string };
   frameDigest?: string;
+  /** Private binding between this frame and the exact submitted render inputs. */
+  renderDigest?: string;
   siblings?: { theme: string; reducedMotion: boolean; digest: string };
   worker?: { id: string; token: string; expiresAt: number; baseRevision: number; claimRevision: number };
   job?: { id: string; expiresAt: number; kind: "render" | "approve" };
@@ -37,7 +46,7 @@ export type Write = {
 // A store is scoped to one authenticated principal and project. Check the link
 // and expected revision inside the transaction, including completion writes.
 export interface CloudStore {
-  read(key: string, byTask?: boolean, includeFrame?: boolean, includeChoices?: boolean): Promise<Snapshot>;
+  read(key: string, byTask?: boolean, includeFrame?: boolean, includeChoices?: boolean, captureId?: string): Promise<Snapshot>;
   recent?(): Promise<Array<Pick<CloudSession, "sessionId" | "revision" | "intent">>>;
   write(write: Write): Promise<void>;
 }

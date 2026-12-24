@@ -50,6 +50,11 @@ export const compositionSchema = option.partial({ edits: true, controls: true })
 });
 const coordinate = z.number().int().min(-100_000).max(100_000);
 const position = z.strictObject({ optionId: id.nullable(), x: coordinate, y: coordinate });
+const values = z.array(z.strictObject({ id, value: z.number().finite() })).max(8);
+const runtime = z.strictObject({
+  timeMs: z.number().int().min(0).max(86_400_000),
+  seed: z.number().int().min(0).max(0xffffffff).optional(),
+}).nullish();
 const schema = z.discriminatedUnion("action", [
   z.strictObject({
     ...base,
@@ -61,10 +66,12 @@ const schema = z.discriminatedUnion("action", [
     visual: z.boolean().optional(),
   }),
   z.strictObject({ ...base, action: z.literal("discover"), taskId: id, resume: z.boolean().optional() }),
+  z.strictObject({ ...base, action: z.literal("status"), observedError: z.boolean().optional() }),
   z.strictObject({
     ...base,
-    action: z.enum(["status", "resume", "plan", "render", "keep", "undo", "redo", "dismiss", "cancel"]),
+    action: z.enum(["resume", "plan", "render", "keep", "undo", "redo", "dismiss", "cancel"]),
   }),
+  z.strictObject({ ...base, action: z.literal("play"), confirmPath: path.optional() }),
   z.strictObject({ ...base, action: z.literal("note"), text }),
   z.strictObject({ ...base, action: z.literal("annotate"), mark, text: text.max(500), section: section.optional() }),
   z.strictObject({ ...base, action: z.literal("pin_status"), id, state: z.enum(["open", "resolved", "remove"]) }),
@@ -106,6 +113,14 @@ const schema = z.discriminatedUnion("action", [
   z.strictObject({ ...base, action: z.literal("mix"), optionId: id, section }),
   z.strictObject({ ...base, action: z.literal("switch"), optionId: id.nullable() }),
   z.strictObject({ ...base, action: z.literal("tune"), controlId: id, value: z.number() }),
+  z.strictObject({ ...base, action: z.literal("tune_many"), values, runtime }),
+  z.strictObject({
+    ...base, action: z.literal("capture"), name: z.string().trim().min(1).max(64).optional(),
+    values: values.optional(), runtime,
+  }),
+  z.strictObject({ ...base, action: z.literal("restore_capture"), id, fork: z.boolean().optional() }),
+  z.strictObject({ ...base, action: z.literal("capture_image"), id }),
+  z.strictObject({ ...base, action: z.literal("remove_capture"), id }),
   z.strictObject({
     ...base,
     action: z.literal("approve"),

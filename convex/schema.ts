@@ -163,7 +163,9 @@ export default defineSchema({
   }).index("by_project_and_session", ["projectId","sessionId"]),
   cloudFrames: defineTable({
     projectId: v.id("projects"), sessionId: v.string(), frame: v.string(),
-  }).index("by_project_and_session", ["projectId","sessionId"]),
+    part: v.optional(v.number()), parts: v.optional(v.number()), capture: v.optional(v.string()),
+  }).index("by_project_and_session", ["projectId","sessionId"])
+    .index("by_frame", ["projectId", "sessionId", "capture"]),
   cloudPreferences: defineTable({
     projectId: v.id("projects"), ownerId: v.id("users"),
     preference: v.union(v.literal("visual"),v.literal("always"),v.literal("manual")),

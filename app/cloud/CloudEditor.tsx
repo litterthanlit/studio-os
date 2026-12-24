@@ -9,9 +9,11 @@ import { MarkToolbar, PinList } from "./Marks";
 import { Compare, ideaLetter, MixSections } from "./Directions";
 import { orderedOptions } from "@/lib/cloud/layout";
 import { Confirm, DetailNote, Launch, Note, Outcome, Preferences, Review, ScreenPager, WaitingForAgent } from "./Panels";
+import { CaptureShelf, PlayButton } from "./Captures";
+import { LivePlay } from "./LivePlay";
 import { MotionPreview } from "./MotionPreview";
 import { Preview, Slider, displayValue, type Change } from "./Preview";
-import { useCloudSession, type EditorProps } from "./useCloudSession";
+import { mayUseDrawingCode, useCloudSession, type EditorProps } from "./useCloudSession";
 import "./editor.css";
 
 function Back({ onExit }: Pick<EditorProps, "onExit">) {
@@ -26,7 +28,7 @@ export function Notice({ children, onExit }: { children: ReactNode; onExit?: () 
 }
 
 export function CloudEditor(props: EditorProps) {
-  const { data, pending, busy, error, send, refresh, buildPreviews } = useCloudSession(props);
+  const { data, player, closePlayer, pending, busy, error, send, refresh, buildPreviews } = useCloudSession(props);
   const [picked, setPicked] = useState<{ target: CloudTarget; screen: boolean; revision: number; mark?: CloudMark }>();
   const [markMode, setMarkMode] = useState<CloudMark["kind"]>();
   const [focusedPin, focusPin] = useState<{ id: string }>();
@@ -35,6 +37,9 @@ export function CloudEditor(props: EditorProps) {
   const [zoom, setZoom] = useState(false);
   const [comparing, setComparing] = useState(props.initialCompare);
   const [route, setRoute] = useState<string>();
+  // Play temporarily replaces the inspector. Keep an unsent note in this
+  // editor mount only, scoped to the session that composed it.
+  const [note, setNote] = useState<{ sessionId: string; text: string }>();
 
   const tabs = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -51,6 +56,9 @@ export function CloudEditor(props: EditorProps) {
   if (session.dismissed) return <Notice onExit={props.onExit}>Studio is paused for this task.
     <button className="ce-primary" disabled={busy} onClick={() => send({ action: "resume" })}>Reopen</button>{error}</Notice>;
 
+  if (player) return <LivePlay {...player} data={data} busy={busy} send={send} error={error}
+    close={() => { closePlayer(); setComparing(false); setChange(undefined); }} />;
+
   const screen = session.scope === "screen" && !!session.selection;
   const selected = screen && (!picked || picked.mark) ? session.selection :
     frame?.targets.find(t => t.selector === (picked?.mark ? session.selection : picked?.target ?? session.selection)?.selector);
@@ -58,7 +66,7 @@ export function CloudEditor(props: EditorProps) {
   const depth = !screen ? active?.controls.find(c => c.unit === "scale") : undefined;
   const mismatch = depth && frame?.pressedScale !== undefined && Math.abs(frame.pressedScale - depth.value) > 0.003;
   const waiting = session.status === "rendering";
-  const canCancel = pending ? ["consent", "render", "switch", "tune", "mix", "view", "undo", "redo"].includes(pending) : waiting;
+  const canCancel = pending ? ["consent", "render", "switch", "tune", "mix", "view", "undo", "redo", "restore_capture", "play"].includes(pending) : waiting;
   const locked = busy || waiting;
   const blocked = locked || !!session.draft || !!session.approval || !!picked;
   const adjusting = change?.revision === session.revision && (!locked || pending === "tune") ? change : undefined;
@@ -78,6 +86,8 @@ export function CloudEditor(props: EditorProps) {
   const showFrame = frame && session.consented && session.status !== "cancelled";
   const scene = session.route.startsWith("/_studio/scene/");
   const standalone = session.route.startsWith("/_studio/static/");
+  const mountedArt = session.paths.some(path => /(?:^|\/)studio\.live\.js$/.test(path));
+  const direct = !session.selection && session.status === "ready" ? session.playPath : undefined;
   const title = scene || standalone ? session.route.split("/").at(-1) || "Gradient" : session.route;
   const hasPanel = showFrame && !compare && (picked || session.selection);
   const failure = error || session.error;
@@ -119,12 +129,14 @@ export function CloudEditor(props: EditorProps) {
         {session.approval ? <Outcome session={session} /> : session.draft ?
           <button className="ce-primary" data-testid="cloud-review" disabled={locked || !!mismatch || !selected}
             onClick={() => setReview(data)}>Review draft</button> :
-          !compare && <button className="ce-primary" data-testid="cloud-keep" disabled={blocked || !active || !!mismatch || !selected}
+          !compare && <button className="ce-primary" data-testid="cloud-keep" disabled={blocked || !active || !!mismatch || !selected || !!data.untouchedInstrument}
             onClick={() => send({ action: "keep" })}>Keep</button>}
       </div>}
     </header>
     {failure && <div className="ce-alert ce-panel ce-row" role="alert">
-      <span>{failure}</span><button disabled={busy} onClick={refresh}>Refresh</button>
+      <span>{failure}</span>{failure.includes("Startup plan changed")
+        ? <button disabled={busy} onClick={() => send({ action: "plan" })}>Review startup</button>
+        : <button disabled={busy} onClick={refresh}>Refresh</button>}
     </div>}
     <div className="ce-body">
       {showFrame ? <section className="ce-workspace" aria-label="Working preview">
@@ -182,13 +194,15 @@ export function CloudEditor(props: EditorProps) {
           </div>
           {marking ? <MarkToolbar mode={marking} set={setMarkMode} /> : !hasOptions && !picked && route === undefined ?
             <div className="ce-launch-screen ce-panel ce-row">
-              <button className="ce-primary" data-testid="cloud-screen" disabled={blocked}
+              {direct && <PlayButton key={session.revision} revision={session.revision} send={send}
+                busy={blocked} creative confirmPath={direct} />}
+              <button className={direct ? "ce-text-button" : "ce-primary"} data-testid="cloud-screen" disabled={blocked}
                 onClick={() => {
                   setZoom(false);
                   setPicked({ screen: true, revision: session.revision,
-                    target: { selector: ":screen", label: "Whole screen", path: scene ? frame.targets.find(t => t.selector === "#studio-shader")?.path : undefined, x: 0, y: 0, width: frame.width, height: frame.height } });
+                    target: { selector: ":screen", label: "Whole screen", path: direct ?? (scene ? frame.targets.find(t => t.selector === "#studio-shader")?.path : undefined), x: 0, y: 0, width: frame.width, height: frame.height } });
                 }}>
-                <PanelsTopLeft size={15} />{screen ? "Edit brief" : scene ? "Tune scene" : standalone ? "Redesign poster" : "Redesign screen"}
+                <PanelsTopLeft size={15} />{screen ? "Edit brief" : direct ? "Request ideas" : scene ? "Tune scene" : standalone ? "Redesign poster" : "Redesign screen"}
               </button>
               <span className="ce-row"><MousePointer2 size={14} />Or point at a detail</span>
             </div> :
@@ -201,7 +215,9 @@ export function CloudEditor(props: EditorProps) {
                 frame.targets.length ? <><MousePointer2 size={14} />Point at something to change it.</> : "Use Annotate to point anywhere on this screen."}
             </div>}
         </>}
-        {session.selection && <Note {...panel} hidden={!!picked || !!session.draft || compare} />}
+        {session.selection && <Note {...panel} hidden={!!picked || !!session.draft || compare}
+          text={note?.sessionId === session.sessionId ? note.text : ""}
+          setText={text => setNote(text ? { sessionId: session.sessionId, text } : undefined)} />}
       </section> : <Launch {...panel} />}
       {hasPanel && <aside className="ce-panel ce-inspector" aria-label="Selection">
         {picked && picked.revision !== session.revision ? <div className="ce-stack">
@@ -214,11 +230,15 @@ export function CloudEditor(props: EditorProps) {
             <div className="ce-row ce-heading">
               {screen ? <PanelsTopLeft size={18} /> : <Component size={18} />}
               <h1 className="ce-cut">{screen ? "Whole screen" : session.selection?.label}</h1>
+              {screen && !session.draft && (!!active?.controls.length || (!hasOptions && (scene || mountedArt))) &&
+                <PlayButton key={session.revision} revision={session.revision} busy={locked || !!adjusting || !!marking}
+                  send={send} creative={mayUseDrawingCode(session)} />}
               {!screen && <span>{session.scope === "component" ? "Shared" : "Instance"}</span>}
             </div>
             {active ? <>
               <div><h2>{active.title}</h2><p>{active.summary}</p></div>
               {active.controls.map((control) => <Slider key={control.id} control={control} {...shaping} />)}
+              {data.untouchedInstrument && <p>Change a setting to keep this idea.</p>}
               {screen && !session.draft && <MixSections active={active} options={session.options} disabled={locked} send={send} />}
               {depth && (mismatch ? <p role="alert">The app rendered a different press depth. Ask your agent to check it before keeping.</p> :
                 <div className="ce-row ce-measure" role="status">{frame.pressedScale === undefined ?
@@ -227,6 +247,9 @@ export function CloudEditor(props: EditorProps) {
             </> : screen && !hasOptions ? <WaitingForAgent session={session} /> :
               <p>{hasOptions ? "This is the original. Choose an idea to try it here." :
                 "Your selection is saved. Continue in your agent’s chat to see ideas here."}</p>}
+            {((active && !session.draft) || !!data.captures?.length) &&
+              <CaptureShelf data={data} send={send} token={props.token} busy={locked || !!adjusting || !!marking}
+                onRestore={() => { setZoom(false); setComparing(false); setChange(undefined); }} />}
             <PinList {...panel} focus={focusedPin} capture={data.capture} />
             {session.paths.length > 0 && <details>
               <summary>Source files</summary>

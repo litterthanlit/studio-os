@@ -1,0 +1,267 @@
+/** Exercise the real editor, cloud session and MCP client with a simulated
+ * authenticated Convex store and isolated browser fixture. No hosted calls. */
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { Browser } from "playwright";
+import { cloudSession, type CloudServices } from "../../lib/cloud/session";
+import { CloudError, exactEdits } from "../../lib/cloud/edits";
+import { capture } from "../../lib/cloud/runner/capture.mjs";
+import { preparePlan } from "../../lib/cloud/runner/plan";
+import { sanitizeFrame, type LayoutRequest } from "../../lib/cloud/runner/sandbox";
+import { playInSandbox } from "../../lib/cloud/runner/play";
+import type { LiveSurface } from "../../lib/cloud/live";
+import type { CloudAction, CloudOption, CloudResponse, RenderInput } from "../../lib/cloud/types";
+import { testStore } from "./test-store";
+import { viewerHtml } from "./viewer/harness";
+import { launchBrowser } from "./runner/browser";
+import { screenFixture } from "./runner/screen";
+import { screenHost } from "./hosts/screen";
+
+const title = "#title { font-size: 64px; }", space = "#post { gap: 18px; }";
+const poster = `<!doctype html><meta charset="utf-8"><style>
+* { box-sizing:border-box; margin:0 }
+body { font:18px Arial; color:#183127; background:#f6f7ed; padding:56px }
+header,footer { display:flex; justify-content:space-between; }
+header { padding-bottom:28px; border-bottom:1px solid; }
+section { display:grid; align-content:center; height:598px; position:relative }
+h1 { font-family:Georgia; font-weight:normal; line-height:1.04; letter-spacing:-.05em; max-width:540px }
+#series { display:flex; align-items:center; gap:12px; }
+#series span { background:#183127; border-radius:50%; width:12px; height:12px; }
+figure { position:absolute; top:54px; right:40px; width:490px; height:490px; }
+figure div { position:absolute; border:1.4px solid #34734a; border-radius:50%; }
+footer { border-top:1px solid; padding-top:28px; }
+${title}
+${space}
+</style><header><strong>Fieldwork</strong><span>Collection 04</span></header>
+<section id="post"><div id="series"><span></span>Form studies</div><h1 id="title">The geometry<br>of seeds</h1>
+<p>Botanical archive, 2026</p>
+<figure>${Array.from({ length: 60 }, (_, i) =>
+  '<div style="width:68%;height:100%;left:16%;transform:rotate(' + (i*3) + 'deg)"></div>').join("")}</figure>
+</section><footer><span>04 / 16</span><strong>Next study →</strong></footer>`;
+
+function sample(gallery: boolean) {
+  const path = gallery ? "gallery/src/gallery/pages/00-showcase.tsx" : "study.html";
+  const jsx = (find: string, value: string) => ({
+    path, find, replace: find.slice(0, -1) + " style={{ " + value + " }}>"
+  });
+  const option: CloudOption = {
+    title: gallery ? "Exhibition" : "Field notes", id: "first", summary: "Try a larger headline with lighter spacing.",
+    controls: [
+      { id: "size", label: "Headline size", min: 32, max: 96, step: 2, value: 64, unit: "px" },
+      { id: "gap", label: "Spacing", min: 8, max: 48, step: 2, value: 18, unit: "px" },
+    ],
+    edits: gallery ? [
+      jsx('<h1 id="page-showcase" tabIndex={-1} className="text-h1 text-balance text-fg outline-none">',
+        'fontFamily:"Georgia, serif",fontSize:{{size}},lineHeight:1'),
+      jsx('<section aria-labelledby="showcase-world-heading" className="@container grid gap-6">', "gap:{{gap}}"),
+      jsx('<article aria-labelledby="page-showcase" className="@container grid gap-10 pb-24">', "gap:{{gap}}"),
+    ] : [
+      { path, find: title, replace: "#title { font-size: {{size}}px; }" },
+      { path, find: space, replace: "#post { gap: {{gap}}px; }" },
+    ],
+  };
+  return { path, option };
+}
+
+async function renderPoster(browser: Browser, input: RenderInput, layout?: LayoutRequest) {
+  const server = createServer((_, res) => {
+    res.setHeader("Content-Type","text/html");
+    res.end(input.files["study.html"]);
+  });
+  const origin = await new Promise<string>((resolve, reject) => {
+    server.on("error", reject).listen(0, "127.0.0.1", () => {
+      const bound = server.address();
+      assert(bound && typeof bound !== "string");
+      resolve("http://127.0.0.1:" + bound.port);
+    });
+  });
+  try {
+    const frame = await capture(browser, origin, { ...input, route: "/", warm: true, live: layout?.option });
+    layout?.receive(frame.liveLayout);
+    return sanitizeFrame(frame, input);
+  } finally { server.close(); }
+}
+
+async function run() {
+  const checkout = process.argv[2];
+  const output = process.env.STUDIO_CLOUD_EVIDENCE;
+  if (output) await mkdir(output, { recursive: true, mode: 0o700 });
+  const { option, path } = sample(!!checkout);
+  const updated = structuredClone(option);
+  updated.controls[0].value = 96;
+  updated.controls[1].value = 48;
+  const altered = structuredClone(updated);
+  altered.controls[1].value = 8;
+  const sourceSha = checkout ? "4fdbcc358943a4b003deba6c25d24be96e7483a1" : "a".repeat(40);
+  const { store, projectId } = await testStore(sourceSha, checkout ? "litterthanlit/litt.md" : "studio/fieldwork", checkout ? "gallery" : "");
+  let callback: LayoutRequest | undefined;
+  const fixture = checkout ? await screenFixture(checkout, [option, updated, altered].map(exactEdits),
+    packet => callback?.receive(packet)) : undefined;
+  const files = fixture ? fixture.files : { [path]: Buffer.from(poster) };
+  const browser = await launchBrowser();
+  let renders = 0;
+  let live: LiveSurface | undefined;
+  const services: CloudServices = {
+    projectId, store: store(false), role: "owner", origin: "https://studio.test",
+    source: async () => files, head: async () => sourceSha, plan: preparePlan,
+    runner: { async render(input) {
+      renders++;
+      const draw = async (layout?: LayoutRequest) => {
+        callback = layout;
+        return fixture ? fixture.runner.render({ ...input, option: layout ? input.option : undefined })
+          : renderPoster(browser, input, layout);
+      };
+      return input.before ? playInSandbox(input, draw, surface => { live = surface; }) : draw();
+    } },
+  };
+  const host = await screenHost({ ...services, store: store(true) });
+  const route = checkout ? "/showcase" : "/_studio/static/study.html";
+  try {
+    const { data: opened } = await host.call("open_cloud_session", {
+      trigger: "explicit", intent: "Tune the type and spacing", taskId: "play-journey", route,
+    });
+    const { sessionId } = opened;
+    const owner = async (action: CloudAction) => cloudSession(services, {
+      projectId, sessionId, revision: (await services.store.read(sessionId)).record!.session.revision, ...action,
+    }) as Promise<CloudResponse>;
+    const plan = await owner({ action: "plan" });
+    await owner({ action: "consent", digest: plan.session.plan!.digest });
+    const selected = await owner({ action: "select", selector: ":screen", scope: "screen", paths: [path] });
+    await host.call("submit_cloud_options", { sessionId, revision: selected.session.revision, options: [option] });
+    const version = await owner({ action: "switch", optionId: option.id });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(45000);
+    const html = await viewerHtml(projectId, sessionId);
+    const errors: string[] = [];
+    const writes: string[] = [];
+    const traffic: string[] = [];
+    let offline = false;
+    page.on("pageerror", e => errors.push(e.message));
+    await page.route("**/*", async r => {
+      const url = new URL(r.request().url());
+      if (url.origin !== services.origin) { traffic.push(url.origin); return r.abort(); }
+      if (url.pathname === "/cloud") return r.fulfill({ contentType: "text/html", body: html });
+      if (url.pathname !== "/api/cloud") { traffic.push(url.pathname); return r.abort(); }
+      const body = r.request().postDataJSON();
+      if (offline && body.action === "status") {
+        return r.fulfill({ status: 503, json: { error: "Connection lost during Play" } });
+      }
+      try {
+        if (!["status", "resume", "capture_image"].includes(body.action)) writes.push(body.action);
+        const result = await cloudSession(services, body) as CloudResponse;
+        if (body.action === "status" && body.revision === result.session.revision) return r.fulfill({status: 204});
+        return r.fulfill({ json: body.action === "play" ? { ...result, live } : result });
+      } catch (e) {
+        console.error("API", body.action, (e as Error).message);
+        return r.fulfill({ status: e instanceof CloudError ? e.status : 500, json: { error: (e as Error).message } });
+      }
+    });
+    const shot = async (name: string) => {
+      if (output) await page.screenshot({path: output + "/" + name + ".png"});
+    };
+    const screen = (value: string) => page.getByTestId(value);
+    const stable = () => page.locator('[data-testid="cloud-editor"][aria-busy=false]').waitFor();
+    await page.goto(services.origin + "/cloud");
+    await stable();
+    const note = page.getByLabel("Note for your agent", { exact: true });
+    const unsent = "Hold this thought until I compare the spacing.";
+    await note.fill(unsent);
+    await screen("cloud-play").click();
+    if (!checkout) await screen("cloud-start-live").click();
+    await page.locator('[data-testid="live-player"][data-state="ready"]').waitFor();
+    const mirror = await (await page.locator('iframe[title="Live layout"]').elementHandle())!.contentFrame();
+    assert(mirror);
+    const heading = checkout ? "#page-showcase" : "#title";
+    const measured = () => mirror.locator(heading).evaluate(h => getComputedStyle(h).fontSize);
+    assert.equal(await measured(), "64px");
+    offline = true;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const interruption = page.getByRole("alert").filter({ hasText: "Connection lost during Play" });
+    await interruption.waitFor({ timeout: 8000 });
+    offline = false;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await interruption.waitFor({ state: "hidden", timeout: 8000 });
+    await shot("01-open");
+    assert.equal(renders, 3);
+    const size = screen("cloud-control-size");
+    const gap = screen("cloud-control-gap");
+    // Adjust both controls repeatedly with no renderer call between gestures.
+    for (let i = 0; i < 4; i++) {
+      await size.press("Home"); await size.press("End");
+      await gap.press("Home"); await gap.press("End");
+    }
+    await mirror.waitForFunction(sel => getComputedStyle(document.querySelector(sel)!).fontSize === "96px", heading);
+    await page.getByRole("button", { name: "Undo adjustment" }).click();
+    assert.equal(await gap.inputValue(), "8");
+    await page.getByRole("button", { name: "Redo adjustment" }).click();
+    assert.equal(await gap.inputValue(), "48");
+    assert.deepEqual(writes, ["play"]);
+    assert.equal(renders, 3);
+    await shot("02-tuned");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot("03-phone");
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByLabel("Moment name").fill("Room to breathe");
+    await screen("live-capture").click();
+    await gap.press("Home");
+    await screen("live-recall").waitFor();
+    assert.equal(await gap.inputValue(), "8", "a late save must not overwrite the next gesture");
+    await screen("live-recall").click();
+    assert.equal(await gap.inputValue(), "48");
+    assert.equal(renders, 4);
+    await shot("04-captured");
+    const receipt = (await host.call("inspect_cloud_session", { sessionId })).data;
+    assert.equal(receipt.captures[0].name, "Room to breathe");
+    assert.deepEqual(receipt.captures[0].values.map((p: { value:number }) => p.value), [96,48]);
+    assert.doesNotMatch(JSON.stringify(receipt), /base64|liveLayout|<html|"nodes":/);
+    const saved = await owner({ action: "resume" });
+    assert.notEqual(saved.capture, version.capture);
+    assert(!JSON.stringify(saved).includes("liveLayout"));
+    await gap.press("Home");
+    await screen("live-apply").click();
+    await stable();
+    assert.equal(await note.inputValue(), unsent, "Playing must preserve an unsent note");
+    assert.equal(writes.includes("note"), false, "Studio must not send a draft for me");
+    assert.equal((await owner({ action: "resume" })).session.options[0].controls[1].value, 8);
+    await page.reload();
+    await stable();
+    await screen("cloud-capture-item").click();
+    await shot("05-reopened");
+    await screen("cloud-fork").click();
+    await stable();
+    const copy = await owner({ action: "resume" });
+    assert.equal(copy.session.options.length, 2);
+    assert.equal(copy.capture, saved.capture);
+    assert.equal(copy.session.options[0].controls[1].value, 8);
+    assert.equal(copy.session.options[1].controls[1].value, 48);
+    assert.equal(copy.pastChoices, undefined);
+    await shot("06-forked");
+    await screen("cloud-undo").click();
+    await stable();
+    await screen("cloud-capture-item").click();
+    await screen("cloud-restore").click();
+    await stable();
+    const replay = await owner({ action: "resume" });
+    assert.equal(replay.session.activeId, option.id);
+    assert.equal(replay.capture, saved.capture);
+    assert.deepEqual(traffic, []);
+    assert.deepEqual(errors, []);
+    const stats = {
+      fixture: checkout ? "Pinned gallery" : "Fieldwork", controls: 2, gestures: 16,
+      rendersDuringGestures: 0, rendersDuringChangedCapture: 1, renders, writes,
+      sourceCommit: sourceSha, restoredDigest: replay.capture, copiedDigest: copy.capture,
+      draftPreserved: true, transientErrorCleared: true,
+      privateThumbnailsWithheld: true, prematureApprovals: 0,
+    };
+    console.log("PASS", stats);
+    if (output) await writeFile(output + "/play.json", JSON.stringify(stats, null, 2));
+  } finally {
+    await browser.close();
+    await host.close();
+    await fixture?.close();
+  }
+}
+
+void run().catch(error => { console.error(error); process.exitCode = 1; });

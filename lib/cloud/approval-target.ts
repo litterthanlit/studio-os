@@ -6,7 +6,10 @@ import type { CloudFrame } from "./types";
 export async function cloudTarget(sessionId: string, frame: CloudFrame) {
   const prefix = "data:image/png;base64,";
   if (!frame.image.startsWith(prefix)) throw new Error("Missing target PNG");
-  const png = Uint8Array.from(atob(frame.image.slice(prefix.length)), c => c.charCodeAt(0)).buffer;
+  const decoded = atob(frame.image.slice(prefix.length));
+  const bytes = new Uint8Array(decoded.length);
+  for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
+  const png = bytes.buffer;
   const metadata: CaptureMetadata = {
     version: 1, scope: "viewport", stateKey: sessionId, width: frame.width, height: frame.height,
     pixelWidth: frame.width, pixelHeight: frame.height, scrollX: 0, scrollY: frame.scrollY ?? 0,

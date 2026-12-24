@@ -1,10 +1,13 @@
 import { combineSections, rememberFrame } from "./screen";
+import { maxCloudFrameBytes } from "./frame-parts";
 import { composeOption } from "./composition";
 import { changeLayout } from "./layout";
 import { visibleSiblings } from "./scope";
 import { addPin, markedScreen, pinNotes, resolveSubmittedPins, withSharedPins } from "./annotations";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { CloudError, applyEdits, digest, editable, exactEdits, parseCloudRequest } from "./edits";
+import { captureLimit, capturedMoments, restoreMoment, saveMoment, setRuntime, setValues } from "./moments";
+import { cloudOptionSchema } from "./schema";
 import {
   sameLink,
   type Checkpoint,
@@ -25,6 +28,7 @@ export type CloudServices = {
   source: (link: CloudLink, route: string) => Promise<Files>;
   plan: (files: Files, rootPath: string, route: string) => NonNullable<CloudSession["plan"]> & { editablePaths?: string[] };
   runner: CloudRunner;
+  suggestInstrument?: (files: Files, session: CloudSession) => CloudOption | null | Promise<CloudOption | null>;
   head: (link: CloudLink) => Promise<string>;
   publish?: (link: CloudLink, draft: NonNullable<CloudSession["draft"]>, files: Files) => Promise<string>;
   signal?: AbortSignal;
@@ -36,8 +40,29 @@ function stale(message = "The design changed. Review the latest version and try 
 function active(s: CloudSession) {
   return s.options.find((o) => o.id === s.activeId);
 }
-function checkpoint(s: CloudSession): Checkpoint {
-  return { activeId: s.activeId, draft: s.draft, values: active(s)?.controls.map((c) => c.value) };
+
+// Only comparison thumbnails can be dropped to make room. Saved captures,
+// the kept draft and the full choice must fit together on the approval write.
+function prepareWrite(record: CloudRecord, revision: number) {
+  const { session } = record;
+  session.revision = revision;
+  session.canUndo = record.undo.length > 0;
+  session.canRedo = record.redo.length > 0;
+  while (record.previews?.length && Buffer.byteLength(JSON.stringify(record)) > 720000) {
+    record.previews.shift();
+  }
+  if (Buffer.byteLength(JSON.stringify(record)) > 730000)
+    throw new CloudError("Session full. Start another direction.", 413);
+}
+
+function checkpoint(s: CloudSession, otherId?: string | null): Checkpoint {
+  const { activeId, draft, theme, reducedMotion, scrollY, runtime } = s;
+  const other = otherId && otherId !== activeId && s.options.find(o => o.id === otherId);
+  return {
+    activeId, draft, values: active(s)?.controls.map(c => c.value),
+    view: { theme, reducedMotion, scrollY, runtime },
+    ...(other ? { other: { optionId: other.id, values: other.controls.map(c => c.value) } } : {}),
+  };
 }
 function captureDigest(frame: CloudFrame) {
   return digest([
@@ -50,14 +75,38 @@ function captureDigest(frame: CloudFrame) {
   ]);
 }
 
+// Bump whenever a warm runner or its last frame can no longer satisfy the
+// current capture contract. Expiring tickets still get their normal teardown.
+const captureVersion = "timed-canvas-v1";
+
+// Hash file bytes, not an option name, formatted selector or mutable control.
+// The first untouched starter and its original produce the same digest. Keep
+// the approved app, launch recipe, view and any saved time in this identity.
+function renderDigest(input: RenderInput, link: CloudLink, planDigest: string) {
+  const hash = createHash("sha256").update(JSON.stringify([
+    captureVersion, link, planDigest, input.rootPath, input.route, input.theme, input.reducedMotion,
+    input.scrollY ?? 0, input.runtime ?? null, input.pressSelector ?? null,
+  ]));
+  for (const path of Object.keys(input.files).sort()) {
+    const bytes = input.files[path];
+    hash.update(JSON.stringify([path, bytes.byteLength])).update(bytes);
+  }
+  return hash.digest("hex");
+}
+
+function fingerprint(edits: ReturnType<typeof exactEdits>) {
+  return digest(
+    edits
+      .map(({ path, find, replace }) => [path, find, replace])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+  );
+}
+function untouched(record: CloudRecord) {
+  const option = active(record.session);
+  return !!record.instrument && !!option && record.instrument.digest === fingerprint(exactEdits(option));
+}
 function validateOptions(session: CloudSession, options: CloudOption[], files: Files, refining = false) {
   const ids = new Set(session.options.map((o) => o.id));
-  const fingerprint = (edits: ReturnType<typeof exactEdits>) =>
-    digest(
-      edits
-        .map(({ path, find, replace }) => [path, find, replace])
-        .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
-    );
   // A refinement can add a slider or change its range without changing the
   // current pixels. A renamed copy of the same controls still counts as a duplicate.
   const identity = (option: CloudOption) => {
@@ -118,7 +167,8 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   const byTask = req.action === "open" || req.action === "discover";
   const key = byTask ? req.taskId : req.sessionId;
   if (!key) throw new CloudError("Session ID required.");
-  const snapshot = await store.read(key, byTask, !agent || req.action === "screen", ["open", "resume", "status"].includes(req.action));
+  const snapshot = await store.read(key, byTask, !agent || req.action === "screen",
+    ["open", "resume", "status"].includes(req.action), req.action === "capture_image" ? req.id : undefined);
   const { link, preference } = snapshot;
   const saved = snapshot.record;
   if (saved && (!sameLink(saved.link, link) || saved.session.projectId !== req.projectId))
@@ -180,14 +230,30 @@ export async function cloudSession(services: CloudServices, body: unknown) {
           status: "new",
         },
       };
-  const s = record.session;
+  let s = record.session;
   s.preference = preference;
   const sessionUrl = new URL("/cloud", services.origin);
   sessionUrl.searchParams.set("projectId", req.projectId);
   sessionUrl.searchParams.set("sessionId", s.sessionId);
+  if (req.action === "capture_image") {
+    const item = record.captures?.find(m => m.id === req.id);
+    const frame = snapshot.frame;
+    if (!item?.fullSize || !frame || !s.consented || s.dismissed || s.status === "cancelled" ||
+        item.capture !== captureDigest(frame))
+      throw new CloudError("Original image unavailable.", 404);
+    // This is a private read. A historical picture must never become the
+    // current editable or approvable frame, even if a later render drifted.
+    return {
+      session: s, sessionUrl: sessionUrl.href,
+      savedImage: { id: req.id, capture: item.capture, image: frame.image,
+        ...(frame.pressImage ? { pressImage: frame.pressImage } : {}) },
+    } as CloudResponse;
+  }
   const result = (frame = snapshot.frame): CloudResponse => ({
     session: agent ? withSharedPins(s) : s,
     capture: record.frameDigest,
+    ...(record.captures?.length ? { captures: capturedMoments(record, agent) } : {}),
+    ...(!agent && untouched(record) ? { untouchedInstrument: true } : {}),
     sessionUrl: sessionUrl.href,
     ...(snapshot.choices !== undefined ? {pastChoices: snapshot.choices ?? undefined}
       : record.memory ? { pastChoices: pastChoices([record.memory]) } : {}),
@@ -198,14 +264,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   });
   async function save(extra: Omit<Write, "expected" | "record"> = {}) {
     const expected = s.revision;
-    s.revision++;
-    s.canUndo = record.undo.length > 0;
-    s.canRedo = record.redo.length > 0;
-    while (record.previews?.length && Buffer.byteLength(JSON.stringify(record)) > 720000) {
-      record.previews.shift();
-    }
-    if (Buffer.byteLength(JSON.stringify(record)) > 730000)
-      throw new CloudError("Session full. Start another direction.", 413);
+    prepareWrite(record, expected + 1);
     await store.write({ expected, record, ...extra });
     return result(extra.frame === null ? undefined : extra.frame);
   }
@@ -369,6 +428,27 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     s.consented = true;
   }
   if (!s.consented) throw new CloudError("Approve the launch plan first.", 403);
+  const direct = req.action === "play" ? req.confirmPath : undefined;
+  if (direct && (agent || direct !== s.playPath || !s.availablePaths.includes(direct) ||
+      s.selection || s.paths.length || s.options.length || s.status !== "ready"))
+    stale("Review the artwork and its source file before playing.");
+  if (req.action === "play" || req.action === "capture" || req.action === "restore_capture" ||
+      req.action === "remove_capture" || req.action === "tune_many") {
+    if ((!direct && (!s.selection || !s.paths.length)) || s.dismissed || s.draft ||
+        (s.status !== "ready" && s.status !== "waiting_for_agent") ||
+        (record.worker && record.worker.expiresAt > Date.now()))
+      stale("Open a confirmed, editable idea first.");
+    if (req.action === "play" && !direct && s.scope !== "screen") stale("Select the whole screen to play.");
+    if (req.action === "remove_capture") {
+      if (!record.captures?.some(item => item.id === req.id)) stale("That capture is unavailable.");
+      record.captures = record.captures.filter(item => item.id !== req.id);
+      return save();
+    }
+    if (req.action === "capture" && (record.captures?.length ?? 0) >= captureLimit)
+      throw new CloudError("Remove a capture before saving another.", 413);
+    if (!snapshot.frame || !record.frameDigest || captureDigest(snapshot.frame) !== record.frameDigest)
+      stale("Refresh the screen before continuing.");
+  }
   function annotate(mark: import("./types").CloudMark, text: string, section?: string) {
     if (!snapshot.frame || !record.frameDigest || captureDigest(snapshot.frame) !== record.frameDigest)
       stale("Refresh the screen before marking it.");
@@ -486,7 +566,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       stale("Refresh the preview before keeping it.");
     if (s.draft) return result();
     const edits = exactEdits(option);
-    if (edits.every((e) => e.find === e.replace)) stale("No source change to keep.");
+    if (untouched(record) || edits.every((e) => e.find === e.replace)) stale("No source change to keep.");
     record.undo.push(checkpoint(s));
     record.undo = record.undo.slice(-20);
     record.redo = [];
@@ -505,6 +585,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         option.id,
         edits,
         record.frameDigest,
+        ...(s.runtime ? [s.runtime] : []),
         ...(s.annotations?.length ? [s.annotations] : []),
         s.publicationEnabled,
       ]),
@@ -515,13 +596,61 @@ export async function cloudSession(services: CloudServices, body: unknown) {
 
   const next = structuredClone(record);
   const candidate = next.session;
+  let preloaded: Files | undefined;
+  let restoredDigest: string | undefined;
   const isApproval = req.action === "approve";
   if (
     isApproval &&
     (!s.draft || req.digest !== s.draft.digest || s.publicationEnabled !== !!services.publish)
   )
     stale("Review the current draft and publishing mode.");
-  if (req.action === "switch" || req.action === "tune" || req.action === "mix") {
+  if (req.action === "play" && !s.activeId) {
+    if (s.options.length) stale("Choose an existing idea to play.");
+    if (!services.suggestInstrument) throw new CloudError("Live controls are unavailable for this screen.", 422);
+    // One explicit confirmation, one transaction. Never enqueue an agent job
+    // or share the selection if playback cannot start.
+    if (direct && snapshot.frame) {
+      candidate.scope = "screen";
+      candidate.paths = [direct];
+      candidate.selection = {
+        selector: ":screen", label: "Screen " + s.route, x: 0, y: 0,
+        width: snapshot.frame.width, height: snapshot.frame.height,
+      };
+      await rememberFrame(next, snapshot.frame);
+    }
+    preloaded = await services.source(link, s.route);
+    const suggested = cloudOptionSchema.safeParse(await services.suggestInstrument(preloaded, structuredClone(candidate)));
+    if (!suggested.success || !suggested.data.controls.length)
+      throw new CloudError("Ask your agent for an idea with controls for this screen.", 422);
+    const starter = suggested.data;
+    validateOptions(candidate, [starter], preloaded);
+    // A numeric literal can have a different spelling at exactly the same
+    // value. This baseline also covers renamed forks of an untouched starter.
+    next.instrument = { optionId: starter.id, digest: fingerprint(exactEdits(starter)) };
+    next.undo = [...record.undo, checkpoint(s)].slice(-20);
+    next.redo = [];
+    candidate.options.push(starter);
+    candidate.activeId = starter.id;
+  } else if (req.action === "capture" || req.action === "tune_many") {
+    const option = active(candidate);
+    if (!option) stale("Choose an idea before changing its controls.");
+    const changed = setValues(option, req.values ?? []);
+    const moved = setRuntime(candidate, req.runtime);
+    if (!changed && !moved) {
+      if (req.action === "tune_many") return result();
+      // Capture the exact saved pixels without spending a render or
+      // interrupting the warm runner. A changed recipe is rendered once below.
+      await saveMoment(record, snapshot.frame!, req.name, s.revision + 1);
+      return save();
+    }
+    next.undo = [...record.undo, checkpoint(s)].slice(-20);
+    next.redo = [];
+  } else if (req.action === "restore_capture") {
+    const item = restoreMoment(next, req.id, req.fork);
+    restoredDigest = item.capture;
+    next.undo = [...record.undo, checkpoint(s, candidate.activeId)].slice(-20);
+    next.redo = [];
+  } else if (req.action === "switch" || req.action === "tune" || req.action === "mix") {
     if (s.draft) stale("Undo Keep before continuing to edit.");
     next.undo.push(checkpoint(s));
     next.undo = next.undo.slice(-20);
@@ -534,9 +663,11 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       validateOptions(s, [mixed], await services.source(link, s.route));
       candidate.options.push(mixed);
       candidate.activeId = mixed.id;
+      delete candidate.runtime;
     } else if (req.action === "switch") {
       candidate.activeId = req.optionId;
       if (req.optionId !== null && !active(candidate)) stale("Unknown option.");
+      if (req.optionId !== s.activeId) delete candidate.runtime;
     } else {
       const control = active(candidate)?.controls.find((c) => c.id === req.controlId);
       if (!control) stale("Unknown control.");
@@ -546,11 +677,21 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   } else if (req.action === "undo" || req.action === "redo") {
     const prev = next[req.action].pop();
     if (!prev) stale("No history in that direction.");
-    next[req.action === "undo" ? "redo" : "undo"].push(checkpoint(s));
+    next[req.action === "undo" ? "redo" : "undo"].push(checkpoint(s, prev.activeId));
     candidate.activeId = prev.activeId;
     active(candidate)?.controls.forEach((c, i) => {
       c.value = prev.values![i];
     });
+    if (prev.other) {
+      const { optionId, values } = prev.other;
+      candidate.options.find(o => o.id === optionId)?.controls.forEach((c, i) => { c.value = values[i]; });
+    }
+    if (prev.view) {
+      candidate.theme = prev.view.theme;
+      candidate.reducedMotion = prev.view.reducedMotion;
+      candidate.scrollY = prev.view.scrollY;
+      setRuntime(candidate, prev.view.runtime ?? null);
+    }
     candidate.draft = prev.draft;
   } else if (req.action === "view") {
     if (s.draft) stale("Undo Keep before changing the view.");
@@ -558,7 +699,9 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       if (candidate.options.length || [req.route, candidate.route].some(r => r.startsWith("/_studio/")))
         stale("Start a new direction to switch routes.");
       candidate.route = req.route;
+      delete candidate.playPath;
       delete candidate.scrollY;
+      delete candidate.runtime;
       delete candidate.selection;
       candidate.paths = [];
     }
@@ -581,7 +724,55 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     }
   }
   const picked = active(candidate);
+  if (candidate.runtime && (!services.runner.supportsRuntime || !picked))
+    throw new CloudError("This artwork cannot replay a saved moment.", 422);
+  if (candidate.theme !== s.theme || candidate.reducedMotion !== s.reducedMotion ||
+      candidate.scrollY !== s.scrollY) delete next.previews;
   const edits = picked ? exactEdits(picked) : [];
+  const planDigest = s.plan.digest;
+  async function prepareRender(): Promise<RenderInput> {
+    const original = preloaded ?? await services.source(link, s.route);
+    const fresh = services.plan(original, s.rootPath, s.route);
+    if (fresh.digest !== planDigest) stale("Startup plan changed. Review it again.");
+    const files = applyEdits(original, candidate, edits);
+    if (services.plan(files, s.rootPath, s.route).digest !== planDigest)
+      stale("The edit changes the startup plan. Choose another change.");
+    const input: RenderInput = {
+      files,
+      ...(req.action === "play" ? { before: original } : {}),
+      route: candidate.route,
+      scrollY: candidate.scrollY,
+      rootPath: s.rootPath,
+      theme: candidate.theme,
+      reducedMotion: candidate.reducedMotion,
+      pressSelector: candidate.scope === "screen" ? undefined : candidate.selection?.selector,
+      ...(picked ? { option: picked } : {}),
+      ...(candidate.runtime ? { runtime: candidate.runtime } : {}),
+      signal: services.signal,
+    };
+    if (candidate.runtime && !services.runner.supportsRuntime?.(input, picked!))
+      throw new CloudError("This artwork cannot replay a saved moment.", 422);
+    return input;
+  }
+  // Reject unsupported playheads before reserving quota or releasing a warm
+  // runner. The same revision check still protects the actual launch below.
+  const reconnect = req.action === "play" && record.renderDigest && snapshot.frame &&
+    services.runner.attachArtwork && (candidate.route.startsWith("/_studio/") ||
+      candidate.paths.some(path => /(?:^|\/)studio\.live\.js$/.test(path)));
+  const prepared = candidate.runtime || reconnect ? await prepareRender() : undefined;
+  if (reconnect && prepared && snapshot.frame && record.renderDigest === renderDigest(prepared, link, planDigest) &&
+      services.runner.attachArtwork?.(prepared, snapshot.frame)) {
+    // The usual store commit still verifies link, owner and revision. If it
+    // loses that race no program is returned. Keep the warm ticket untouched.
+    candidate.status = "ready";
+    delete candidate.error;
+    await rememberFrame(next, snapshot.frame);
+    services.signal?.throwIfAborted();
+    delete record.previews;
+    Object.assign(record, next);
+    s = record.session;
+    return save();
+  }
   // A durable lease covers one bounded attempt. No polling path starts a job.
   const job = {
     id: randomUUID(),
@@ -592,7 +783,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   // Take it out of circulation before reattaching. Racing requests must win
   // the revision CAS below before they may even contact the sandbox.
   const warm = !isApproval && !candidate.draft && services.runner.canReuse;
-  const scope = digest([s.projectId, s.sessionId, link, s.plan.digest]);
+  const scope = digest([captureVersion, s.projectId, s.sessionId, link, s.plan.digest]);
   const previous = record.previewTicket;
   const ticket = previous && warm && warm(previous, scope) ? previous : undefined;
   delete record.previewTicket;
@@ -615,34 +806,33 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     services.signal?.throwIfAborted();
   }
   try {
-    const original = await services.source(link, s.route);
-    const fresh = services.plan(original, s.rootPath, s.route);
-    if (fresh.digest !== s.plan.digest) stale("Startup plan changed. Review it again.");
-    const files = applyEdits(original, candidate, edits);
-    if (services.plan(files, s.rootPath, s.route).digest !== s.plan.digest)
-      stale("The edit changes the startup plan. Choose another change.");
+    const input = prepared ?? await prepareRender();
     if (
       isApproval &&
       (digest(edits) !== digest(s.draft!.edits) || (await services.head(link)) !== link.baseSha)
     )
       stale("The branch or patch changed. Compare and reapprove.");
     await checkLease();
-    const frame = await services.runner.render({
-      files,
-      route: candidate.route,
-      scrollY: candidate.scrollY,
-      rootPath: s.rootPath,
-      theme: candidate.theme,
-      reducedMotion: candidate.reducedMotion,
-      pressSelector: candidate.scope === "screen" ? undefined : candidate.selection?.selector,
-      signal: services.signal,
-    }, warm ? {
+    const frame = await services.runner.render(input, warm ? {
       scope, ticket,
       paths: [...new Set(edits.map(e => e.path))],
       retain: value => { next.previewTicket = value; },
     } : undefined);
     await checkLease();
-    if (Buffer.byteLength(JSON.stringify(frame)) > 940000)
+    if (!candidate.selection && !candidate.options.length && !agent && services.suggestInstrument) {
+      delete candidate.playPath;
+      // Discovery reads only pinned, static declarations. A suggestion carries
+      // no code or controls, and is never itself authority to run the program.
+      if (!frame.scrollY && frame.targets.some(t => t.x === 0 && t.y === 0 &&
+          t.width === frame.width && t.height === frame.height)) {
+        const probe = { ...candidate, paths: candidate.availablePaths };
+        const suggestion = await services.suggestInstrument(input.files, probe);
+        const path = suggestion?.edits[0]?.path;
+        if (path && suggestion?.edits.every(edit => edit.path === path) && candidate.availablePaths.includes(path))
+          candidate.playPath = path;
+      }
+    }
+    if (Buffer.byteLength(JSON.stringify(frame)) > maxCloudFrameBytes)
       throw new CloudError("Preview is too large for this session.", 413);
     if (
       candidate.scope !== "screen" &&
@@ -669,6 +859,10 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       }
     }
     next.frameDigest = captureDigest(frame);
+    next.renderDigest = renderDigest(input, link, planDigest);
+    if (restoredDigest && next.frameDigest !== restoredDigest)
+      stale("The render no longer matches. Your capture and last preview are still saved.");
+    if (req.action === "capture") await saveMoment(next, frame, req.name, s.revision + 1);
     await rememberFrame(next, frame);
     candidate.status = candidate.draft ? "kept" : "ready";
     delete candidate.error;
@@ -680,22 +874,31 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       await checkLease();
       if ((await services.head(link)) !== link.baseSha) stale("The branch moved. Compare and reapprove.");
       const reason = req.reason?.trim();
-      const prUrl = await services.publish?.(link, s.draft!, files);
       candidate.approval = {
         digest: req.digest,
         ...(reason ? { reason } : {}),
         verified: true,
         dryRun: !services.publish,
-        ...(prUrl ? { prUrl } : {}),
       };
-      candidate.status = prUrl ? "published" : "verified";
+      candidate.status = services.publish ? "published" : "verified";
       next.memory = choice(candidate, picked!, reason);
+      if (services.publish) {
+        // Check the final write before GitHub can create a branch. The
+        // publisher validates this exact URL and a positive safe PR number.
+        const prUrl = "https://github.com/" + link.repoKey + "/pull/" + Number.MAX_SAFE_INTEGER;
+        const session = { ...candidate, approval: { ...candidate.approval, prUrl } };
+        prepareWrite({ ...next, session }, s.revision + 1);
+        candidate.approval.prUrl = await services.publish(link, s.draft!, input.files);
+      }
     }
+    const revision = s.revision;
     delete record.previews;
     Object.assign(record, next);
     delete record.job;
-    Object.assign(s, candidate, { revision: s.revision });
-    record.session = s;
+    // Replace the whole session so a cleared playhead or selection cannot
+    // survive through an optional property on the old object.
+    s = record.session;
+    s.revision = revision;
     return await save({ frame });
   } catch (error) {
     await release(next.previewTicket ?? ticket);

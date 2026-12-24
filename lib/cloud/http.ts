@@ -11,6 +11,9 @@ import { CloudError, parseCloudRequest } from "./edits";
 import { head, publisher, source } from "./github";
 import { preparePlan, sandboxRunner } from "./runner";
 import { cloudSession } from "./session";
+import { cloudResult } from "./response";
+import type { LiveSurface } from "./live";
+import { suggestInstrument } from "./instrument";
 import type { CloudStore } from "./store";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -56,6 +59,7 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
     if (role === "owner" && input.action === "status" && input.sessionId && input.revision !== undefined
         && await db.query(api.cloudSessions.unchanged, {
           ...creds, sessionId: input.sessionId, revision: input.revision,
+          ...(input.observedError ? { observedError: true } : {}),
         })) {
       return new NextResponse(null, { status: 204, headers });
     }
@@ -63,11 +67,11 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
       async recent() {
         return db.query(api.cloudSessions.recent, creds);
       },
-      async read(key, byTask = false, includeFrame = false, includeChoices = false) {
+      async read(key, byTask = false, includeFrame = false, includeChoices = false, captureId) {
         const { state, frame, choices, ...rest } = await db.query(api.cloudSessions.read, {
           ...creds,
           key,
-          byTask, includeChoices,
+          byTask, includeChoices, ...(captureId ? { captureId } : {}),
           includeFrame,
         });
         return {
@@ -96,6 +100,8 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
       role === "owner" && process.env.STUDIO_CLOUD_PUBLISH_ENABLED === "1"
         ? publisher((await store.read(input.sessionId ?? "")).link)
         : undefined;
+    const play = role === "owner" && input.action === "play";
+    let live: LiveSurface | undefined;
     const result = await cloudSession(
       {
         role,
@@ -105,7 +111,8 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
         head,
         publish,
         origin: canonicalOriginFromRequest(req),
-        runner: sandboxRunner(auth.userId, serviceSecret),
+        runner: sandboxRunner(auth.userId, serviceSecret, play ? surface => { live = surface; } : undefined),
+        ...(role === "owner" ? { suggestInstrument } : {}),
         plan: preparePlan,
         signal: req.signal,
       },
@@ -116,12 +123,15 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
       input.action === "status" &&
       "sessionUrl" in result &&
       result.session &&
-      !result.session.error &&
+      (!result.session.error || input.observedError) &&
       input.revision === result.session.revision
     ) {
       return new NextResponse(null, { status: 204, headers });
     }
-    return NextResponse.json(result, { headers });
+    if (play && live && "sessionUrl" in result && result.session?.activeId && !result.session.draft) {
+      return cloudResult({ ...result, live });
+    }
+    return cloudResult(result);
   } catch (error) {
     if (error instanceof CloudError) return fail(error.message, error.status);
     switch (getConvexErrorCode(error)) {
@@ -139,6 +149,8 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
         return fail("Hourly preview limit reached. Try again next hour.", 429);
       case "SESSION_LIMIT":
         return fail("Session too large. Start another direction.", 413);
+      case "CAPTURE_UNAVAILABLE":
+        return fail("Original image unavailable.", 404);
       default:
         return fail("Could not reach the workspace. Check the repository and service configuration.", 503);
     }

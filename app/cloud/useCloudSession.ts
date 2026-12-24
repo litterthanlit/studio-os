@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CloudAction, CloudRequest, CloudResponse } from "@/lib/cloud/types";
+import type { LiveSurface, PlayResponse } from "@/lib/cloud/live";
+import type { CloudAction, CloudRequest, CloudResponse, CloudSession } from "@/lib/cloud/types";
 
 export type EditorProps = {
   projectId: string;
@@ -13,11 +14,18 @@ export type EditorProps = {
 };
 export type Send = (action: CloudAction, revision?: number) => Promise<boolean>;
 
+/** Project drawing code always needs its own, revision-specific user gesture.
+ * The ordinary layout path must never be able to boot a project program. */
+export function mayUseDrawingCode(session: CloudSession) {
+  return /^\/_studio\/(scene|static)\//.test(session.route) ||
+    session.paths.some(path => /(?:^|\/)studio\.live\.js$/.test(path));
+}
+
 class RequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-async function request(body: CloudRequest, token: string | undefined, signal: AbortSignal, cached?: CloudResponse): Promise<CloudResponse> {
+async function request(body: CloudRequest, token: string | undefined, signal: AbortSignal, cached?: CloudResponse): Promise<PlayResponse> {
   const response = await fetch("/api/cloud", {
     method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal,
     headers: { "Content-Type": "application/json", ...(token && { Authorization: "Bearer " + token }) },
@@ -34,6 +42,16 @@ async function request(body: CloudRequest, token: string | undefined, signal: Ab
   return result;
 }
 
+// Never pass an archived frame through update(), which replaces the editor's
+// current revision. Opening a capture can finish after the next adjustment.
+export async function savedPicture(token: string | undefined, projectId: string, sessionId: string,
+  id: string, capture: string, signal: AbortSignal) {
+  const { savedImage } = await request({ action: "capture_image", projectId, sessionId, id }, token, signal);
+  if (savedImage?.id !== id || savedImage.capture !== capture || !savedImage.image.startsWith("data:image/png;base64,"))
+    throw new Error("Missing image");
+  return savedImage;
+}
+
 // Never replay a mutation on top of a newly read revision. A late poll can't
 // replace a response from an edit, even if the request completes out of order.
 export function useCloudSession({ projectId, sessionId, token, initialRoute, initialIntent, onExit, onSession }: EditorProps) {
@@ -44,8 +62,10 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
     embedded: Boolean(onExit),
   }));
   const [data, setData] = useState<CloudResponse>();
+  const [player, setPlayer] = useState<{ live: LiveSurface; initial: CloudSession }>();
   const [pending, setPending] = useState<CloudAction["action"] | undefined>("open");
   const [error, setError] = useState("");
+  const [pollError, setPollError] = useState("");
   const task = useRef("");
   const latest = useRef<CloudResponse | undefined>(undefined);
   const foreground = useRef<AbortController | null>(null);
@@ -66,6 +86,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       generation.current++;
       setPending(action?.action ?? "open");
       setError("");
+      setPollError("");
     }
     const turn = generation.current;
     const current = () => turn === generation.current;
@@ -76,7 +97,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       });
       const read = (command: CloudAction, key?: string, version?: number) =>
         request({ ...command, sessionId: key, projectId, revision: version }, token, controller.signal, poll ? cached : undefined);
-      let result: CloudResponse;
+      let result: PlayResponse;
       let conflict = "";
       try {
         if (firstAction.action === "cancel") {
@@ -92,7 +113,11 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
           result = await read(firstAction, id, version);
         }
       } catch (e) {
-        if (!id || !current() || !(e instanceof RequestError) || e.status !== 409 || poll) throw e;
+        // A failed render may have rolled the session forward by two revisions.
+        // Refresh its head once, never replay a capture or edit automatically.
+        if (!id || !current() || !(e instanceof RequestError) || poll || (e.status !== 409 &&
+            !(["capture", "play", "restore_capture", "tune_many"].includes(firstAction.action) &&
+              [422, 503].includes(e.status)))) throw e;
         result = await read({ action: "status" }, id);
         conflict = e.message;
       }
@@ -106,17 +131,38 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
         url.searchParams.set("sessionId", result.session.sessionId);
         history.replaceState(history.state, "", url);
       }
-      latest.current = result;
-      setData(result);
+      // A 204 also confirms the connection is back. Do not clear an explicit
+      // save error until the owner acts, even when the background read succeeds.
+      if (poll) setPollError("");
+      if (poll && result === cached) return true;
+      // Runtime bytes are ephemeral. Even owner canvas callbacks only see
+      // stored session fields. A failed or delayed request cannot open Play.
+      const { live, ...stored } = result;
+      if (firstAction.action === "play" && !conflict) {
+        const direct = firstAction.confirmPath && firstAction.confirmPath === before?.playPath &&
+          stored.session.paths.length === 1 && stored.session.paths[0] === firstAction.confirmPath;
+        if (live && before && (live.kind === "layout" || direct || mayUseDrawingCode(before)) &&
+            stored.session.activeId && stored.session.consented && !stored.session.draft)
+          setPlayer({ live, initial: stored.session });
+        else conflict = "Live controls are unavailable for this idea. Try the regular sliders.";
+      }
+      if (!stored.session.consented || stored.session.dismissed || stored.session.status === "cancelled")
+        setPlayer(undefined);
+      latest.current = stored;
+      setData(stored);
       if (conflict) setError(conflict);
       return !conflict;
     } catch (e) {
       if (!current()) return false;
-      if (e instanceof RequestError && [401, 403, 404].includes(e.status)) {
+      const lostSession = e instanceof RequestError && ([401, 403, 404].includes(e.status) ||
+        (poll && [409, 422].includes(e.status)));
+      if (lostSession) {
+        setPlayer(undefined);
         latest.current = undefined;
         setData(undefined);
       }
-      setError(e instanceof RequestError ? e.message : "The connection was interrupted. Check the saved version before trying again.");
+      const report = poll && !lostSession ? setPollError : setError;
+      report(e instanceof RequestError ? e.message : "The connection was interrupted. Check the saved version before trying again.");
       return false;
     } finally {
       if (!poll && current()) {
@@ -164,7 +210,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       clearTimeout(timer);
       polling = true;
       const before = latest.current;
-      if (before) await update({ action: "status" }, undefined, true);
+      if (before) await update({ action: "status", ...(before.session.error ? { observedError: true } : {}) }, undefined, true);
       polling = false;
       const after = latest.current;
       // Check promptly while waiting for the agent, back off on idle canvases.
@@ -189,5 +235,5 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
     };
   }, [update, invalidate]);
 
-  return { data, pending, busy: !!pending, error, buildPreviews, send: update, refresh: () => update(data ? { action: "status" } : undefined) };
+  return { data, player, closePlayer: () => setPlayer(undefined), pending, busy: !!pending, error: error || pollError, buildPreviews, send: update, refresh: () => update(data ? { action: "status" } : undefined) };
 }

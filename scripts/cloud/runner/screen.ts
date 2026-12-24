@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { applyEdits } from "../../../lib/cloud/edits";
+import { layoutOptionForSource } from "../../../lib/cloud/layout-live/validate";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
 import { installArgs, prepare } from "../../../lib/cloud/runner/plan";
 import { sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
@@ -71,7 +72,11 @@ function presentationOnly({ path, find, replace }: CloudEdit) {
   );
 }
 
-export async function screenFixture(dir: string, allowedEdits: CloudEdit[][] = []) {
+export async function screenFixture(
+  dir: string,
+  allowedEdits: CloudEdit[][] = [],
+  receiveLive?: (raw: unknown) => void,
+) {
   const original = await fixtureBytes(dir);
   const known = [
     original,
@@ -134,6 +139,7 @@ export async function screenFixture(dir: string, allowedEdits: CloudEdit[][] = [
             const frame = await capture(browser, "http://127.0.0.1:" + port, {
               ...input,
               pressSelector: input.pressSelector,
+              live: receiveLive && input.option ? layoutOptionForSource(input.files, input.option) : undefined,
             });
             const safe = sanitizeFrame(frame, input);
             assert(
@@ -142,6 +148,7 @@ export async function screenFixture(dir: string, allowedEdits: CloudEdit[][] = [
                 : safe.targets.some((t) => t.selector === "#page-showcase"),
               "Unexpected gallery view",
             );
+            if (receiveLive && input.option && "liveLayout" in frame) receiveLive(frame.liveLayout);
             return safe;
           } finally {
             await browser.close();

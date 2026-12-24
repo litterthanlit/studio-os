@@ -234,8 +234,9 @@ export function DetailNote({ session, target, mark, send, close, busy }: PanelPr
   </div>;
 }
 
-export function Note({ send, busy, session, hidden }: PanelProps & { hidden?: boolean }) {
-  const [text, setText] = useState("");
+export function Note({ send, busy, session, hidden, text, setText }: PanelProps & {
+  hidden?: boolean; text: string; setText: (text: string) => void;
+}) {
   return <div className="ce-compose" hidden={hidden}>
     {session.notes.length > 0 && <details>
       <summary className="ce-cut">Saved for your agent · {session.notes.length}</summary>

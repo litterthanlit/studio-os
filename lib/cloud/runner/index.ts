@@ -1,24 +1,35 @@
 import { Sandbox } from "@vercel/sandbox";
 import { CloudError } from "../edits";
+import { seekableInstrument } from "../instrument";
 import type { CloudRunner } from "../types";
 import { privatePool } from "./lease";
-import { runIsolated } from "./sandbox";
+import { runIsolated, type LayoutRequest } from "./sandbox";
+import type { LiveSurface } from "../live";
+import { attachArtwork, playInSandbox } from "./play";
 
 export { preparePlan, type LaunchPlan } from "./plan";
 
-export function sandboxRunner(owner: string, secret: string): CloudRunner {
+export function sandboxRunner(owner: string, secret: string, receive?: (surface: LiveSurface) => void): CloudRunner {
   const enabled = process.env.STUDIO_CLOUD_RUNNER === "vercel";
   const pool = enabled && process.env.STUDIO_CLOUD_WARM !== "0"
     ? privatePool(owner, secret, options => Sandbox.get(options))
     : undefined;
   return {
+    ...(receive && enabled ? {
+      attachArtwork: (input, frame) => attachArtwork(input, frame, receive),
+    } : {}),
     ...(pool ? {
       canReuse: (ticket: string, scope: string) => Boolean(pool.valid(ticket, scope)),
       release: pool.release,
     } : {}),
+    supportsRuntime(input) {
+      return !input.pressSelector && input.runtime?.seed === undefined && seekableInstrument(input);
+    },
     async render(input, edit) {
       if (!enabled) throw new CloudError("Private preview is not configured for this environment.", 503);
-      return runIsolated(input, options => Sandbox.create(options), pool && edit ? { pool, edit } : undefined);
+      const render = (layout?: LayoutRequest) => runIsolated(input, options => Sandbox.create(options),
+        pool && edit ? { pool, edit } : undefined, layout);
+      return receive ? playInSandbox(input, render, receive) : render();
     },
   };
 }

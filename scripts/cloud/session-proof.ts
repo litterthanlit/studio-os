@@ -208,12 +208,26 @@ async function proof() {
     const unchanged = (revision: number) => auth.query(api.cloudSessions.unchanged, { ...project, sessionId, revision });
     assert.equal(await unchanged(done.session.revision), true);
     assert.equal(await unchanged(old), false);
+    const afterError = (revision: number) => auth.query(api.cloudSessions.unchanged, {
+      ...project, sessionId, revision, observedError: true,
+    });
+    const marker = await db.run(ctx => ctx.db.query("cloudSessionHeads")
+      .withIndex("by_project_and_session", q => q.eq("projectId", projectId).eq("sessionId", sessionId)).unique());
+    assert(marker);
+    for (const state of [{ failed: true }, { failed: false, expiresAt: Date.now() - 1 }]) {
+      await db.run(ctx => ctx.db.patch(marker._id, state));
+      assert.equal(await unchanged(done.session.revision), false, "show a new failure, including expiry without a revision");
+      assert.equal(await afterError(done.session.revision), true, "never reload a known failed frame on every poll");
+      assert.equal(await afterError(old), false, "a known failure does not hide a changed revision");
+    }
+    await db.run(ctx => ctx.db.patch(marker._id, { failed: marker.failed, expiresAt: marker.expiresAt }));
     await auth.mutation(api.approvals.remove, { projectId, approvalId: rows[0].approvalId });
     assert.equal((await brief()).pastChoices?.choices.length ?? 0, 0);
     assert.equal((await read()).pastChoices?.choices.length ?? 0, 0);
     await page.context().close();
     await db.run(async (ctx) => ctx.db.patch(installId, { suspendedAt: 1 }));
     await assert.rejects(unchanged(done.session.revision), /RECONNECT_REQUIRED/);
+    await assert.rejects(afterError(done.session.revision), /RECONNECT_REQUIRED/);
     await assert.rejects(read(), /RECONNECT_REQUIRED/);
     if (folder) await writeFile(folder + "/timings.json", JSON.stringify(timing));
     console.log(

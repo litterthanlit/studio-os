@@ -1,11 +1,18 @@
+export type CloudValue = { id: string; value: number };
+// Deterministic playhead and optional uint32 seed for supporting renderers.
+export type CloudRuntime = { timeMs: number; seed?: number };
 export type RenderInput = {
   files: Record<string, Uint8Array>;
+  /** Transient pinned source for an explicit owner Play request only. */
+  before?: RenderInput["files"];
   rootPath: string;
   route: string;
   scrollY?: number;
   theme: "light" | "dark";
   reducedMotion: boolean;
   pressSelector?: string;
+  option?: CloudOption;
+  runtime?: CloudRuntime;
   signal?: AbortSignal;
 };
 export type CloudTarget = {
@@ -37,6 +44,8 @@ export type EditRun = {
 };
 export type CloudRunner = {
   render(input: RenderInput, edit?: EditRun): Promise<CloudFrame>;
+  attachArtwork?(input: RenderInput, frame: CloudFrame): boolean;
+  supportsRuntime?(input: RenderInput, option: CloudOption): boolean;
   canReuse?(ticket: string, scope: string): boolean;
   release?(ticket: string): Promise<void>;
 };
@@ -92,6 +101,25 @@ export type CloudAnnotation = CloudMark & {
   resolved?: { by: "owner" | "agent"; optionId: string | null };
 };
 export type ResolvePin = { id: string; optionId: string };
+/** A reversible experiment. Preview and original pixels are private to the owner. */
+export type CloudCapture = {
+  id: string;
+  name: string;
+  createdAt: number;
+  revision: number;
+  optionId: string;
+  values: CloudValue[];
+  baseSha: string;
+  route: string;
+  theme: "light" | "dark";
+  reducedMotion: boolean;
+  scrollY: number;
+  runtime?: CloudRuntime;
+  sourceDigest: string;
+  capture: string;
+  image?: string;
+  fullSize?: true;
+};
 export type CloudSession = {
   projectId: string;
   sessionId: string;
@@ -108,6 +136,7 @@ export type CloudSession = {
   scrollY?: number;
   theme: "light" | "dark";
   reducedMotion: boolean;
+  runtime?: CloudRuntime;
   selection?: CloudTarget;
   scope: "instance" | "component" | "screen";
   paths: string[];
@@ -121,6 +150,8 @@ export type CloudSession = {
   notes: string[];
   annotations?: CloudAnnotation[];
   availablePaths: string[];
+  /** Source suggestion only. The owner must confirm this path before Play. */
+  playPath?: string;
   publicationEnabled: boolean;
   status:
     | "new"
@@ -137,9 +168,13 @@ export type CloudSession = {
   error?: string;
 };
 export type CloudResponse = {
+  /** Only on a separate owner read. Never replaces the current frame. */
+  savedImage?: { id: string; capture: string; image: string; pressImage?: string };
   layoutUndo?: boolean;
   layoutRedo?: boolean;
+  untouchedInstrument?: boolean;
   capture?: string;
+  captures?: CloudCapture[];
   previews?: { optionId: string | null; image: string }[];
   pastChoices?: import("../verify/choice").PastChoices;
   session: CloudSession;
@@ -152,7 +187,9 @@ export type CloudAction =
   | { action: "note"; text: string }
   | { action: "annotate"; mark: CloudMark; text: string; section?: string }
   | { action: "pin_status"; id: string; state: "open" | "resolved" | "remove" }
-  | { action: "status" | "resume" | "plan" | "render" | "cancel" | "keep" | "undo" | "redo" | "dismiss" }
+  | { action: "status"; observedError?: boolean }
+  | { action: "resume" | "plan" | "render" | "cancel" | "keep" | "undo" | "redo" | "dismiss" }
+  | { action: "play"; confirmPath?: string }
   | { action: "consent"; digest: string }
   | {
       action: "select";
@@ -172,5 +209,10 @@ export type CloudAction =
   | { action: "source"; path: string; offset?: number }
   | { action: "switch"; optionId: string | null }
   | { action: "tune"; controlId: string; value: number }
+  | { action: "tune_many"; values: CloudValue[]; runtime?: CloudRuntime | null }
+  | { action: "capture"; name?: string; values?: CloudValue[]; runtime?: CloudRuntime | null }
+  | { action: "restore_capture"; id: string; fork?: boolean }
+  | { action: "capture_image"; id: string }
+  | { action: "remove_capture"; id: string }
   | { action: "approve"; digest: string; reason?: string };
 export type CloudRequest = CloudAction & { projectId: string; sessionId?: string; revision?: number };

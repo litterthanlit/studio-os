@@ -4,8 +4,10 @@ import { join } from "node:path";
 import type { Sandbox, Session } from "@vercel/sandbox";
 import { z } from "zod";
 import { CloudError, editable } from "../edits";
-import type { CloudFrame, EditRun, RenderInput } from "../types";
-import type { PrivatePool } from "./lease";
+import { maxCloudFrameBytes as maxFrame } from "../frame-parts";
+import { seekableCanvas } from "../instrument";
+import type { CloudFrame, CloudOption, EditRun, RenderInput } from "../types";
+import { sandboxStopMs, type PrivatePool } from "./lease";
 import { installArgs, port, previewRuntime, validPath } from "./plan";
 
 const home = "/vercel/sandbox";
@@ -13,7 +15,6 @@ const project = home + "/project";
 const tools = home + "/studio";
 const incoming = home + "/incoming";
 const registry = "registry.npmjs.org";
-const maxFrame = 3_900_000;
 const wallTime = 180_000;
 const vmOptions = (signal: AbortSignal) => ({
   image: "vercel/sandbox/node:24" as const,
@@ -86,17 +87,23 @@ export function sanitizeFrame(data: unknown, input: RenderInput): CloudFrame {
   return frame;
 }
 
-async function readFrame(session: Session, input: RenderInput, signal: AbortSignal, suffix: string) {
+// Scoped to a single owner response. Never part of CloudFrame, storage, or a lease.
+export type LayoutRequest = { option: CloudOption; receive: (raw: unknown) => void };
+async function readFrame(session: Session, input: RenderInput, signal: AbortSignal, suffix: string, layout?: LayoutRequest) {
   const file = await session.readFile({ path: tools + "/frame" + suffix + ".json" }, { signal });
   if (!file) throw new Error("Frame missing");
+  const limit = layout ? maxFrame + 2_500_000 : maxFrame;
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of file) {
     size += chunk.length;
-    if (!Buffer.isBuffer(chunk) || size > maxFrame) throw new Error("Frame too large");
+    if (!Buffer.isBuffer(chunk) || size > limit) throw new Error("Frame too large");
     chunks.push(chunk);
   }
-  return sanitizeFrame(JSON.parse(Buffer.concat(chunks).toString("utf8")), input);
+  const raw = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  const frame = sanitizeFrame(raw, input);
+  layout?.receive(raw.liveLayout);
+  return frame;
 }
 
 async function toolchain() {
@@ -144,9 +151,14 @@ export async function runIsolated(
   input: RenderInput,
   create: Create,
   editing?: { pool: PrivatePool; edit: EditRun },
+  layout?: LayoutRequest,
 ): Promise<CloudFrame> {
   const runtime = previewRuntime(input.files, input.rootPath, input.route);
   const { route } = runtime;
+  const timedCanvas = input.runtime ? seekableCanvas(input) : null;
+  if (input.runtime && (!timedCanvas || input.pressSelector || input.runtime.seed !== undefined ||
+      !Number.isInteger(input.runtime.timeMs) || input.runtime.timeMs < 0 || input.runtime.timeMs > 86_400_000))
+    throw new CloudError("This preview cannot restore the requested playhead.");
   const prefix = input.rootPath ? input.rootPath + "/" : "";
   const upload = (path: string, content: Buffer) => ({ path: incoming + "/" + path, content, mode: 0o644 });
   const files = runtime.kind === "static" ? [
@@ -284,6 +296,11 @@ export async function runIsolated(
       for (const script of generators) await asApp(["node", script]);
       await asApp(["node", ...args], true);
     }
+    // Load the extractor only for an explicit layout request.
+    if (layout) await session.writeFiles([{
+      path: home + "/layout-live/extract.mjs",
+      content: await readFile(join(process.cwd(), "lib/cloud/layout-live/extract.mjs")),
+    }], { signal });
     const { theme, reducedMotion, pressSelector } = input;
     await session.writeFiles(
       [
@@ -291,6 +308,8 @@ export async function runIsolated(
           path: tools + "/request" + suffix + ".json",
           content: Buffer.from(JSON.stringify({
             port, theme, route, reducedMotion, pressSelector, scrollY, scene: runtime.kind === "scene",
+            ...(input.runtime ? { runtime: input.runtime, timedCanvas } : {}),
+            ...(layout ? { live: layout.option } : {}),
             ...(runtime.plan.fixedFrame ? { frozenWebGL: true } : {}),
             ...(previous ? { warm: true } : {}),
           })),
@@ -298,10 +317,16 @@ export async function runIsolated(
       ],
       { signal },
     );
-    reason =
-      "The app did not render. Check the route and whether it requires login, environment variables or external services.";
+    reason = timedCanvas && runtime.kind === "app"
+      ? "Could not capture this playhead. After drawing, set data-studio-time-ms on the full-screen canvas to the requested time."
+      : "The app did not render. Check the route and whether it requires login, environment variables or external services.";
     await run("node", suffix ? ["launch.mjs", suffix] : ["launch.mjs"], tools);
-    const frame = await readFrame(session, input, signal, suffix);
+    const frame = await readFrame(session, input, signal, suffix, layout);
+    if (timedCanvas && (frame.scrollY || !frame.targets.some(t => t.selector === timedCanvas &&
+        t.x === 0 && t.y === 0 && t.width === frame.width && t.height === frame.height))) {
+      reason = "The timed artwork no longer fills the screen. Return to the regular preview.";
+      throw new Error();
+    }
     signal.throwIfAborted();
     if (editing && vm.name && session.sessionId) {
       const expiresAt = previous ? previous.expiresAt : started + wallTime;
@@ -320,7 +345,7 @@ export async function runIsolated(
   } finally {
     if (vm && !retain) {
       try {
-        const stop = { signal: AbortSignal.timeout(10_000) };
+        const stop = { signal: AbortSignal.timeout(sandboxStopMs) };
         if (previous) await vm.currentSession().stop(stop);
         else await vm.stop(stop);
       } catch {

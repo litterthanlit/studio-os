@@ -17,6 +17,10 @@ export function LiveEntry({ projectId, sessionId }: { projectId: string; session
       sessionId={sessionId}
       onSession={(data) => {
         const url = new URL(location.href);
+        if (url.searchParams.has("project")) {
+          url.searchParams.delete("project");
+          url.searchParams.set("projectId", projectId);
+        }
         url.searchParams.set("sessionId", data.session.sessionId);
         if (url.href !== location.href) history.replaceState(history.state, "", url);
       }}

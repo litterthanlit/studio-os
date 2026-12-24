@@ -1,3 +1,4 @@
+import { BySlug } from "./BySlug";
 import { notFound } from "next/navigation";
 import { isConvexConfigured } from "@/lib/convex/is-configured";
 import { LiveEntry } from "@/app/canvas-v1/components/LiveEntry";
@@ -10,7 +11,11 @@ export default async function CloudPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   if (process.env.STUDIO_CLOUD_ENABLED !== "1" || !isConvexConfigured()) notFound();
-  const { projectId, sessionId } = await searchParams;
+  const { projectId, sessionId, project } = await searchParams;
+  if (project !== undefined) {
+    if (projectId !== undefined || sessionId !== undefined || typeof project !== "string" || !/^[a-zA-Z0-9_-]{1,160}$/.test(project)) notFound();
+    return <BySlug slug={project} />;
+  }
   if (
     !projectId ||
     typeof projectId !== "string" ||

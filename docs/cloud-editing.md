@@ -50,3 +50,25 @@ Obtain explicit permission for a disposable staging project and provider spendin
 - To compare a consented staging session with a fresh agent read, provide only to the test process `STUDIO_TEST_AUTHORIZED=staging-only`, `STUDIO_TEST_ORIGIN`, `STUDIO_TEST_APPROVED_HOST`, `STUDIO_TEST_PROJECT_ID`, `STUDIO_TEST_SESSION_ID`, `STUDIO_TEST_BASE_SHA`, `STUDIO_TEST_OWNER_TOKEN` and `STUDIO_TEST_AGENT_TOKEN`. Run `npm run test:cloud:staging`. This is read-only unless `STUDIO_TEST_ALLOW_ONE_REBUILD=1` is also set. A rebuild can incur charges. It compares a new render to the saved preview. Neither mode approves or publishes.
 - To separately test publication, require explicit approval for that repository. Use a short-lived, separate fine-grained credential scoped to the one disposable repository with contents and pull requests write access. Configure server-only `STUDIO_CLOUD_PUBLISHER_TOKEN`, `STUDIO_CLOUD_PUBLISH_REPO` (lowercase owner/repo), `STUDIO_CLOUD_PUBLISH_REPO_ID`, `STUDIO_CLOUD_PUBLISH_INSTALLATION` (the read connection), and `STUDIO_CLOUD_PUBLISH_ENABLED=1`. Freeze a new draft in that mode. Confirm the branch, base, diff and one draft PR on retry. Do not merge. A separate staging test must exercise approval refusal and a changed base.
 - Remove the publisher gate and credential, disable the runner and feature flag, revoke grants, check for active VMs and review usage. Retain the isolated test artifacts only as long as needed. Shut down the staging backend after review. Local and existing canvas flows remain available.
+
+## Connect Codex from a remote terminal
+
+If a normal OAuth callback would open on a different computer, use the
+registered Studio OS server from the terminal that will run Codex.
+
+```sh
+codex mcp add studio-os --url https://YOUR-STUDIO-HOST/api/mcp
+node scripts/cloud/pair-codex.mjs studio-os
+```
+
+Skip the registration command if the correct host is already configured.
+Open the displayed Studio link in your own browser. Only continue for a
+request you initiated. Check the host, enter the eight characters shown by
+the terminal, pick one project and allow access. No remote desktop, inbound
+port, pasted callback or shared token is needed. The request expires after
+ten minutes. Wait for the CLI to confirm, then start a fresh MCP session if
+your host caches tools. Revoke the grant in Studio Settings.
+
+To open a project directly, use `/cloud?project=<project-slug>` on that
+same host. Studio resolves it against the signed-in owner's active,
+cloud-eligible projects. Opening the link doesn't itself grant agent access.

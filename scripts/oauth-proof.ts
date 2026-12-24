@@ -495,6 +495,64 @@ async function endpointCases(db: FakeConvex, oauth: any) {
   await db.run(oauth.revokeGrant, { grantId: listedGrant._id });
   db.as(null);
   assert.equal(await resolve(listedTokens.access_token), null, "revoked in Settings");
+  // Pairing from a cloud CLI must still go through owner consent + PKCE.
+  const pair = (await import("../app/api/oauth/pair/route")).POST;
+  const previous = process.env.STUDIO_CLOUD_ENABLED;
+  const start = (overrides = {}) => pair(formRequest("/api/oauth/pair", {
+    client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge,
+    code_challenge_method: "S256", response_type: "code", resource: RESOURCE, scope: "studio-os", ...overrides,
+  }));
+  const poll = (device: string) => pair(formRequest("/api/oauth/pair", { device }));
+  try {
+    process.env.STUDIO_CLOUD_ENABLED = "0";
+    assert.equal((await start()).status, 404);
+    process.env.STUDIO_CLOUD_ENABLED = "1";
+    assert.equal((await start({ resource: "https://other.invalid/api/mcp" })).status, 400);
+    assert.equal((await start({ redirect_uri: "https://other.invalid/callback" })).status, 400);
+    const first = await start();
+    assert.equal(first.status, 201);
+    const { requestId, device, confirmation } = await first.json();
+    assert.match(device, /^[a-f0-9]{64}$/);
+    assert.match(confirmation, /^[A-F0-9]{8}$/);
+    assert.ok(!JSON.stringify(db.rows("oauthPairings")).includes(device));
+    assert.deepEqual(await (await poll(device)).json(), { pending: true });
+    const consent = { requestId, resource: RESOURCE, decision: { projectId: alice.projectId, confirmation } };
+    assert.match(await db.fails(oauth.decidePair, consent), /UNAUTHENTICATED/);
+    db.as(bob.userId);
+    assert.match(await db.fails(oauth.decidePair, consent), /PROJECT_FORBIDDEN/);
+    db.as(alice.userId);
+    assert.equal(await db.run(oauth.decidePair, { ...consent, resource: "https://other.invalid/api/mcp" }), "expired");
+    const wrong = { ...consent, decision: { ...consent.decision, confirmation: "BAD" } };
+    assert.equal(await db.run(oauth.decidePair, wrong), "mismatch");
+    assert.equal(await db.run(oauth.decidePair, consent), "approved");
+    assert.equal(await db.run(oauth.decidePair, consent), "expired");
+    db.as(null);
+    const claimed = await (await poll(device)).json();
+    assert.equal((await poll(device)).status, 400);
+    const grant = await resolve((await (await exchange(claimed.code)).json()).access_token);
+    assert.equal(grant.projectId, alice.projectId);
+    assert.equal(grant.userId, alice.userId);
+    await expectError(await exchange(claimed.code), "invalid_grant", "no code replay");
+    for (const kind of ["expired", "denied", "locked", "pkce"]) {
+      const row = await (await start()).json();
+      db.as(alice.userId);
+      const decide = (decision: unknown) => db.run(oauth.decidePair, { requestId: row.requestId, resource: RESOURCE, decision });
+      if (kind === "expired") await db.ctx().db.patch(row.requestId, { expiresAt: Date.now() - 1 });
+      if (kind === "denied") assert.equal(await decide("deny"), "denied");
+      if (kind === "locked") for (let i = 0; i < 5; i++) assert.equal(await decide(wrong.decision), i === 4 ? "denied" : "mismatch");
+      assert.equal(await decide({ confirmation: row.confirmation, projectId: alice.projectId }), kind === "pkce" ? "approved" : "expired");
+      db.as(null);
+      const res = await poll(row.device);
+      if (kind === "pkce") await expectError(await exchange((await res.json()).code, { code_verifier: verifier + "x" }), "invalid_grant", "pairing requires PKCE");
+      else assert.equal(res.status, 400);
+    }
+    console.log("[proof:oauth] cloud pairing: explicit owner consent, project scope, expiry, retry cap, denial, PKCE and single use");
+  } finally {
+    db.as(null);
+    if (previous === undefined) delete process.env.STUDIO_CLOUD_ENABLED;
+    else process.env.STUDIO_CLOUD_ENABLED = previous;
+  }
+
 
   console.log(
     "[proof:oauth] endpoints: registration rules, single-use 60 s codes bound to client, redirect URI, verifier and resource; " +

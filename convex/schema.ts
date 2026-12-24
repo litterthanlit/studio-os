@@ -806,6 +806,12 @@ export default defineSchema({
     .index("by_created_at", ["createdAt"])
     .index("by_last_used_created_at", ["lastUsedAt", "createdAt"]),
 
+  oauthPairings: defineTable({
+    clientId: v.string(), redirectUri: v.string(), resource: v.string(), codeChallenge: v.string(),
+    deviceHash: v.string(), confirmationHash: v.string(), attempts: v.number(), expiresAt: timestamp,
+    userId: v.optional(v.id("users")), projectId: v.optional(v.id("projects")), denied: v.optional(v.boolean()),
+  }).index("by_device", ["deviceHash"]).index("by_expires_at", ["expiresAt"]),
+
   oauthCodes: defineTable({
     codeHash: v.string(),
     clientId: v.string(),

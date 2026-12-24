@@ -780,7 +780,10 @@ async function inTheApp() {
     assert.ok(!readFileSync(path.join(app.at, folder, "b.png")).equals(readFileSync(path.join(app.at, folder, "now.png"))), "and its picture still shows it pressed");
 
     // An idea can break after it was tried. It is the agent’s again until it works.
+    await page.evaluate(() => Object.assign(window, { old: true }));
     rmSync(path.join(app.at, "src/extra.js"));
+    // The dev server loads the page again, and a click while it does goes nowhere.
+    await within(() => page.evaluate(() => !("old" in window)).catch(() => false), "the page loads again after a file is gone");
     await me.click("radio", /^C · Idea c$/);
     await me.hears(/^Being fixed$/);
     assert.match(await agent(), /\/c: Idea c breaks the app/);

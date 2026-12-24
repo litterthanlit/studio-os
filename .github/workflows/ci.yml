@@ -141,6 +141,7 @@ jobs:
           fi
           # --strict fails the job when a check skips its browser part.
           npm run proof:all -- --strict \
+            proof:instrument \
             proof:canvas-provider \
             proof:cloud-gallery \
             proof:render-lockdown \
@@ -156,7 +157,6 @@ jobs:
             proof:impl-review \
             proof:helper \
             proof:ideas \
-            proof:instrument \
             proof:inspector-taste \
             proof:mcp-surgical-connect \
             proof:approval \

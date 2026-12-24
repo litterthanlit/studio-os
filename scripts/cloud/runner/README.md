@@ -1,12 +1,18 @@
 # Private app preview
 
-During editing, Studio can reuse a disposable VM and its private dev server for up to 180 seconds from startup. Final approval always rebuilds in a new VM. The browser sends the viewer a PNG, visible element bounds and source hints. Trying a selected press shows a second PNG cropped from Chromium with CSS `:active` forced on the element. The measured scale comes from its border in the browser’s layout engine. No pointer or click event is delivered to the app.
+During editing, Studio can reuse a disposable VM and its private dev server for up to 180 seconds from startup. Final approval always rebuilds in a new VM. The browser sends the viewer a PNG, visible element bounds and source hints. Trying a selected press shows a second PNG cropped from Chromium with CSS `:active` forced on the element. The measured scale comes from its border in the browser’s layout engine. The press check sends no pointer or click event to the app.
 
 ## Play and Capture
 
-Open a supported app, review its launch, choose **Whole screen** and confirm the files. Select an idea with bound numeric controls and press **Play**. A supported preset or an [opt-in drawing](../../../lib/cloud/instrument/README.md) can start from the original once its source file is confirmed. Drawing code needs a separate consent click. A default proposal alone cannot be kept as a code change.
+See [Play with the app](../../../docs/cloud-editing.md#play-with-the-app) for the controls and consent steps. A supported preset or an [opt-in drawing](../../../lib/cloud/instrument/README.md) can start from the original once the owner confirms the source file. A default proposal alone cannot be kept as a code change.
 
-Play opens one private runner preview. Supported controls then update in your browser without a request for each gesture. A layout view replays a restricted copy of the page with no app scripts. Fonts, external resources and dynamics can differ. Supported full-screen drawings run in an isolated offscreen worker with requests blocked. No program, layout mirror or live handle is saved or handed to the agent. Other ideas keep the normal preview, where releasing a slider requests a render and can take seconds.
+Play opens one private runner preview. Supported controls then update on the device without a request per gesture.
+
+- A layout view replays a restricted copy of the page with no app scripts. Fonts, external resources and dynamics can differ.
+- Supported self-contained drawings run in an isolated offscreen worker with requests blocked.
+- A supported Vite app can use [discovered controls](../../../lib/cloud/runner/adaptive-plan.ts) in an isolated frame. [Pan](../../../app/cloud/PreviewNavigation.tsx) changes the view locally. For compatible canvases, [Orbit](../../../app/cloud/adaptive-host.ts) translates movement into bounded synthetic gestures inside the frame. The camera and pan position are temporary. Keep the actual pointer, clicks and keyboard outside the app.
+
+No program, layout mirror or live handle is saved or handed to the agent. Outside Play, releasing a slider can request a render and take seconds.
 
 Press **Capture** or C to save a named moment. You can keep tuning while Studio checks it. An unchanged capture reuses the saved frame. Changed settings require one source render. Each of the 12 slots per session holds the source identity, settings, view, private thumbnail, original cloud PNG and frame digest. Seekable art also saves integer milliseconds. History-dependent simulations can restore settings only when the new render matches. The connected agent can inspect named settings in an active shared session. It cannot fetch archived pixels, capture for the owner, restore, remove or approve.
 

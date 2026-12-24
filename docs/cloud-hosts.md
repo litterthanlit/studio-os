@@ -1,10 +1,14 @@
 # Studio alongside a coding agent
 
+For a first session, [open the app and try Play](cloud-editing.md). For an agent test, ask “Can we try a calmer version of this screen?” Watch for the agent to find the right project, offer the current session and wait for permission to run or share anything new. Check the first point where the person has to explain the setup.
+
 ## What the connector can do
 
 In a deployment with `STUDIO_CLOUD_ENABLED=1`, Studio exposes five additional MCP tools. The default profile grows from 29 to 34 tools and the full profile from 42 to 47. Turning the flag off removes them and keeps the existing helper available. The feature needs a separately configured Studio backend and runner.
 
 The host chooses when to call tools. Studio advertises visual tasks in its instructions, tool descriptions and shipped extension skills. A host may require connector selection, confirmation or a click. A remote MCP server cannot read an unrelated conversation, wake an idle agent or force a new window. Project activation requires a host that actually sends a signal. No local helper is needed on the hosted path.
+
+The table tracks evidence for each host. An untested entry means this guide has no recorded end-to-end result. Repeat the checks with a real signed-in host before claiming support.
 
 | Client | First authorization step in an approved test environment | Automatic invocation | Inline card / browser link | Agent options / resume | Unattended execution |
 | --- | --- | --- | --- | --- | --- |
@@ -14,6 +18,8 @@ The host chooses when to call tools. Studio advertises visual tasks in its instr
 | Local SDK and Chromium fixture | Synthetic OAuth lookup, in-process Studio routes and three simulated clients | Test drives tools explicitly | Card and link dispatch exercised | Scripted options and fresh-client resume | No worker involved |
 
 Claude Code and Claude web have different integration surfaces. A connection in a local IDE does not establish access for a separate cloud worker. Point the test connector directly at the authorized staging origin’s `/api/mcp`. The shipped plugins target production. Keep tokens out of prompts and URLs.
+
+For a remote Codex terminal, use [project pairing](cloud-editing.md#connect-codex-from-a-remote-terminal) when the browser callback would land on another computer. Verify the grant by opening the intended project. Tool discovery by itself does not test the handoff.
 
 ## Conversation contract
 
@@ -40,6 +46,12 @@ Open the original or an idea on the canvas. Choose **Annotate**, then use **Pin*
 On the next turn, read `annotations` with `inspect_cloud_session`. Each note includes its option, route, viewport, render identity, points and bounds. A box has two opposite corners. A lasso closes its last point to its first. Coordinates are PNG pixels from the top left. Add `viewport.scrollY` to each y coordinate to locate the mark on a long page. A measured element and owner-selected section are optional. Use only `current: true` pins to locate pixels in the latest render. For a confirmed screen with open current pins, request `includeScreen: true` and `markup: true` at that same revision for a numbered overlay. Omit markup for a clean image.
 
 To address a pin, include `resolvePins: [{ id, optionId }]` in `submit_cloud_options` or `compose_cloud_option`. The ID must identify an open pin, and the option must be new in this submission. The owner can reopen the pin and still decides what to keep and approve. A refreshed inline card can relay summaries to a host that supports model context updates. A note alone cannot start an idle chat.
+
+## Vary a hand-tuned version
+
+When the designer says “keep this motion, try a softer glow,” inspect the current session again. Use saved values. A drag still in progress and a temporary camera position are private to the device.
+
+For an option marked `adaptive`, call `compose_cloud_option` with the latest revision. In `composition`, supply `baseId`, a new `id`, `title`, `summary` and `variation: { captureId, values: [{ id, value }] }`. Use the reported control IDs and ranges. Omit `captureId` to start from the current saved settings. This creates an alternative and leaves the owner's selection intact. Let the owner launch or approve it.
 
 ## Build on an idea
 

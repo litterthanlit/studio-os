@@ -359,6 +359,13 @@ async function checkSubset() {
     assert.ok(run.result.ok, `${fixture.name}: ok (${run.result.ok ? "" : run.result.reason})`);
     assert.equal(run.result.fidelity, "exact", `${fixture.name}: exact`);
     assert.equal(run.result.losses.length, 0, `${fixture.name}: no losses`);
+    if (fixture.name === "a-article") {
+      const families = new Set<string>();
+      walkTree(run.result.tree, (node) => {
+        if (node.style?.fontFamily) families.add(node.style.fontFamily);
+      });
+      assert.ok(families.has("Arial, sans-serif"), "preserve the generic fallback on hosts without Arial");
+    }
     assert.equal((await recheck(run)).differingAt4, 0, `${fixture.name}: 0 pixels over tolerance 4, recomputed`);
     log(`6. ${fixture.name}: exact, 0 losses, boxes ${run.result.check.boxAgreement}, 0 pixels over tolerance 4 (${run.ms} ms)`);
   }

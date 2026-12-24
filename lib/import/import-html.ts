@@ -12,7 +12,7 @@
 import type { HTTPRequest, Page } from "puppeteer-core";
 import type { DesignNode } from "@/lib/canvas/design-node";
 import { sanitizeTreeStyles, validateAndNormalizeDesignTree } from "@/lib/canvas/design-tree-validator";
-import { collectDesignFontFamilies } from "@/lib/canvas/font-links";
+import { collectDesignFontFamilies, primaryFontFamily } from "@/lib/canvas/font-links";
 import { launchRenderBrowser, lockDownPage } from "@/lib/render/browser";
 import { buildRenderDocument, withRenderCsp } from "@/lib/render/render";
 import type { AddressLookup } from "@/lib/security/public-address";
@@ -583,7 +583,9 @@ async function runImport(
   }
   const families = new Set<string>();
   walk(tree, (node) => {
-    if (typeof node.style?.fontFamily === "string" && node.style.fontFamily) families.add(node.style.fontFamily);
+    if (typeof node.style?.fontFamily !== "string") return;
+    const family = primaryFontFamily(node.style.fontFamily);
+    if (family) families.add(family);
   });
   for (const family of await page.evaluate(unloadedFontsInPage, [...families])) {
     losses.push({ kind: "blocked-resource", element: `font "${family.slice(0, 40)}"`, detail: `the font family "${family}" did not load`, box: null, rule: null });

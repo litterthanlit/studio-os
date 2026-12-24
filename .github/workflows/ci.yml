@@ -164,3 +164,6 @@ jobs:
           # This one holds real imports to the product's 15-second page-load limit, so nothing else
           # may compete for the machine while it runs.
           npm run proof:all -- --strict proof:html-import
+      # proof:all leaves the cloud suite out. This part holds consent, hand edits, captures and resume in Play.
+      - name: Cloud Play (real Chromium)
+        run: CHROMIUM_PATH="$PUPPETEER_EXECUTABLE_PATH" npm run test:cloud:adaptive

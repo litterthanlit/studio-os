@@ -26,7 +26,10 @@ export function withoutRecipes(session: CloudSession): CloudSession {
 }
 
 export function withSharedPins(session: CloudSession) {
-  return withoutRecipes(session.annotations ? { ...session, annotations: agentPins(session) } : session);
+  const shared = { ...session };
+  delete shared.suggestedDrawing;
+  if (session.annotations) shared.annotations = agentPins(session);
+  return withoutRecipes(shared);
 }
 
 export function addPin(

@@ -19,23 +19,24 @@ export function quickName(data: CloudResponse) {
   return "Moment " + n;
 }
 
-export function PlayButton({ busy, send, creative, revision, confirmPath, adaptive, paths, onConfirm }: Omit<Control, "data"> & {
+export function PlayButton({ busy, send, creative, revision, confirmPath, adaptive, paths, onConfirm, changeFile }: Omit<Control, "data"> & {
   creative: boolean; revision: number; confirmPath?: string; adaptive?: "discover" | "resume"; paths?: string[];
-  onConfirm?: () => Promise<void>;
+  onConfirm?: () => Promise<void>; changeFile?: () => void;
 }) {
   const discover = adaptive === "discover";
   const consent = useRef<HTMLDialogElement>(null);
   return <>
-    <button className={confirmPath || (discover && !onConfirm) ? "ce-primary" : "ce-play-start ce-text-button"}
-      data-testid={discover ? "cloud-discover" : confirmPath ? "cloud-play-original" : "cloud-play"} disabled={busy}
+    <button className={confirmPath || changeFile || (discover && !onConfirm) ? "ce-primary" : "ce-play-start ce-text-button"}
+      data-testid={changeFile ? "cloud-play-suggested" : discover ? "cloud-discover" : confirmPath ? "cloud-play-original" : "cloud-play"} disabled={busy}
       onClick={() => creative || adaptive ? consent.current?.showModal() : void send({ action: "play" }, revision)}>
-      <Play size={14} /> {discover ? "Discover controls" : "Play"}
+      <Play size={14} /> {discover && !changeFile ? "Discover controls" : "Play"}
     </button>
     {(creative || adaptive) && <dialog className="ce-dialog ce-panel ce-small-dialog" ref={consent} aria-label="Start live playback">
       <div className="ce-stack">
         <h2>{discover ? "Discover live controls?" : adaptive ? "Play this app?" : "Play this artwork?"}</h2>
-        {discover && <><p>Studio will look for controls in the files you chose.</p>
+        {discover && <><p>{changeFile ? "Studio suggests this file. Play will test which controls change the picture." : "Studio will look for controls in the files you chose."}</p>
           <pre>{paths?.join("\n")}</pre>
+          {changeFile && <button className="ce-text-button" onClick={() => { consent.current?.close(); changeFile(); }}>Choose another file</button>}
           {onConfirm && <p>Starting shares this screen and the selected files with your connected agent. You can play on your own.</p>}</>}
         {confirmPath && <>
           <strong className="ce-source-name">{confirmPath}</strong>

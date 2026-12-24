@@ -89,6 +89,8 @@ export function CloudEditor(props: EditorProps) {
   const standalone = session.route.startsWith("/_studio/static/");
   const mountedArt = session.paths.some(path => /(?:^|\/)studio\.live\.js$/.test(path));
   const direct = !session.selection && session.status === "ready" ? session.playPath : undefined;
+  const suggested = !direct && !session.selection && session.status === "ready" && supportsDiscovery(session)
+    ? session.suggestedDrawing : undefined;
   const adaptive = !!active && data.adaptiveOptions?.includes(active.id);
   const canDiscover = screen && !active && !data.adaptiveOptions?.length && session.paths.length > 0 &&
     supportsDiscovery(session) && session.selection?.selector === ":screen" && session.options.length < 24 &&
@@ -96,6 +98,15 @@ export function CloudEditor(props: EditorProps) {
   const title = scene || standalone ? session.route.split("/").at(-1) || "Gradient" : session.route;
   const hasPanel = showFrame && !compare && (picked || session.selection);
   const failure = error || session.error;
+
+  function chooseScreen() {
+    if (!frame) return;
+    setZoom(false);
+    setPicked({ screen: true, revision: session.revision, target: {
+      selector: ":screen", label: "Whole screen", x: 0, y: 0, width: frame.width, height: frame.height,
+      path: direct ?? suggested ?? (scene ? frame.targets.find(t => t.selector === "#studio-shader")?.path : undefined),
+    } });
+  }
 
   async function focus(optionId: string | null) {
     if (session.activeId === optionId || await send({ action: "switch", optionId })) {
@@ -201,13 +212,16 @@ export function CloudEditor(props: EditorProps) {
             <div className="ce-launch-screen ce-panel ce-row">
               {direct && <PlayButton key={session.revision} revision={session.revision} send={send}
                 busy={blocked} creative confirmPath={direct} />}
-              <button className={direct ? "ce-text-button" : "ce-primary"} data-testid="cloud-screen" disabled={blocked}
-                onClick={() => {
-                  setZoom(false);
-                  setPicked({ screen: true, revision: session.revision,
-                    target: { selector: ":screen", label: "Whole screen", path: direct ?? (scene ? frame.targets.find(t => t.selector === "#studio-shader")?.path : undefined), x: 0, y: 0, width: frame.width, height: frame.height } });
-                }}>
-                <PanelsTopLeft size={15} />{screen ? "Edit brief" : direct ? "Request ideas" : scene ? "Tune scene" : standalone ? "Redesign poster" :
+              {suggested && <PlayButton key={session.revision} revision={session.revision} send={send}
+                busy={blocked} creative adaptive="discover" paths={[suggested]} changeFile={chooseScreen}
+                onConfirm={async () => {
+                  if (await send({ action: "select", selector: ":screen", scope: "screen", paths: [suggested],
+                    intent: session.intent || "Explore the live controls on this screen" }, session.revision))
+                    await send({ action: "discover_controls" });
+                }} />}
+              <button className={direct || suggested ? "ce-text-button" : "ce-primary"} data-testid="cloud-screen"
+                disabled={blocked} onClick={chooseScreen}>
+                <PanelsTopLeft size={15} />{screen ? "Edit brief" : direct || suggested ? "Request ideas" : scene ? "Tune scene" : standalone ? "Redesign poster" :
                   supportsDiscovery(session) ? "Play or redesign" : "Redesign screen"}
               </button>
               <span className="ce-row"><MousePointer2 size={14} />Or point at a detail</span>

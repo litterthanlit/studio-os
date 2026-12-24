@@ -27,6 +27,18 @@ const radius = 72;
 const paint = "#3de9cc";
 const c = document.querySelector("canvas");
 const ctx = c.getContext("2d");
+// Model a WebGL camera using a deterministic 2D projection in this fixture.
+let cameraYaw = 0, cameraZ = 0, from;
+c.addEventListener("pointerdown", e => {
+  c.setPointerCapture(e.pointerId);
+  if (!e.isTrusted && c.hasPointerCapture(e.pointerId)) from = e.clientX;
+});
+c.addEventListener("pointermove", e => {
+  if (from != null) cameraYaw += (e.clientX - from) / 150;
+});
+c.addEventListener("pointerup", () => { from = undefined; });
+c.addEventListener("wheel", e => { cameraZ += e.deltaY; });
+c.addEventListener("click", () => { throw Error("Unexpected native click"); });
 async function run() {
   const config = await (await fetch(import.meta.env.BASE_URL+"data/field.json")).json();
   const radii = new Uint8Array(await (await fetch("/data/radii.bin")).arrayBuffer());
@@ -35,7 +47,7 @@ async function run() {
     ctx.fillRect(0,0,c.width,c.height);
     ctx.fillStyle = paint;
     ctx.beginPath();
-    ctx.arc(640-spread,config.height,radius,0,Math.PI*2);
+    ctx.arc(640-spread*Math.cos(cameraYaw),config.height,radius-cameraZ*.1,0,Math.PI*2);
     ctx.fill();
     ctx.beginPath();
     ctx.arc(640+spread,config.height,radii[1],0,Math.PI*2);

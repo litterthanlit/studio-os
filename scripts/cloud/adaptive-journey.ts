@@ -5,6 +5,7 @@ import type { Browser } from "playwright";
 import { api } from "../../convex/_generated/api";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import { CloudError } from "../../lib/cloud/edits";
+import { suggestDrawing } from "../../lib/cloud/adaptive/suggest";
 import { preparePlan } from "../../lib/cloud/runner/plan";
 import type { CloudAction, CloudResponse, RenderInput } from "../../lib/cloud/types";
 import { testStore } from "./test-store";
@@ -96,7 +97,44 @@ async function main() {
       }) as Promise<CloudResponse>;
     const plan = await send({ action: "plan" });
     await assert.rejects(send({ action: "discover_controls" }), CloudError);
-    await send({ action: "consent", digest: plan.session.plan!.digest });
+    const rendered = await send({ action: "consent", digest: plan.session.plan!.digest });
+    assert.equal(rendered.session.suggestedDrawing, "src/field.js");
+    assert.deepEqual(rendered.session.paths, []);
+    // Nested Vite roots, import indirection and an unrelated drawing module.
+    const demo = {
+      "art/index.html": Buffer.from('<script type="module" src="/src/boot.js"></script>'),
+      "art/src/boot.js": Buffer.from('import "./scene"; import "../../escape.js";'),
+      "art/src/scene.ts": Buffer.from('export * from "./dots";'),
+      "art/src/dots.ts": Buffer.from('const radius = 3; context.arc(0,0,radius);'),
+      "art/src/unused.js": Buffer.from('const density = 8; new ShaderMaterial({});'),
+      "escape.js": Buffer.from('new ShaderMaterial({});'),
+    };
+    const screenHint = { ...rendered.session, rootPath: "art", availablePaths: Object.keys(demo) };
+    assert.equal(suggestDrawing(demo, screenHint), "art/src/dots.ts");
+    assert.equal(suggestDrawing(demo, { ...screenHint, route: "/other" }), undefined);
+    assert.equal(suggestDrawing({ ...demo, "art/src/scene.ts": Buffer.from('import "./dots"; context.arc(0,0,radius)') }, screenHint), undefined);
+    assert.equal(suggestDrawing({ ...demo, "art/src/scene.ts": Buffer.from('import "./private"') }, screenHint), undefined);
+
+    assert.equal((await send({ action: "resume" }, agent)).session.suggestedDrawing, undefined);
+    // Inspect the recommended file before approving. Opening the dialog or
+    // switching to manual selection must not share any source with the agent.
+    const review = await browser.newPage();
+    const loaded = await viewerHtml(projectId, sessionId);
+    const reviewActions: string[] = [];
+    await review.route("**/*", r => {
+      if (new URL(r.request().url()).pathname === "/cloud") return r.fulfill({ contentType: "text/html", body: loaded });
+      if (new URL(r.request().url()).pathname !== "/api/cloud") return r.abort();
+      reviewActions.push(r.request().postDataJSON().action);
+      return r.fulfill({ json: rendered });
+    });
+    await review.goto(services.origin + "/cloud");
+    await review.getByTestId("cloud-play-suggested").click({ timeout: 5000 });
+    assert.match(await review.getByRole("dialog").innerText(), /src\/field.js/);
+    await review.getByRole("button", { name: "Choose another file" }).click();
+    assert.equal(await review.getByTestId("cloud-path").inputValue(), "src/field.js");
+    assert(reviewActions.every(a => ["resume", "status"].includes(a)));
+    await review.close();
+
     const selected = await send({
       action: "select",
       selector: ":screen",
@@ -204,6 +242,52 @@ async function main() {
     assert.deepEqual(writes, ["discover_controls"]);
     assert.equal(stills.length, 1);
     await shot("02-tuned");
+    const mode = (name: string) => page.getByRole("button", { name, exact: true });
+    const pause = async () => page.evaluate(async () => {
+      for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+    });
+    const drag = async () => {
+      const area = (await screen("live-navigation").boundingBox())!;
+      await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(area.x + area.width * .6, area.y + area.height * .55, { steps: 4 });
+      await page.mouse.up();
+      await pause();
+    };
+    await mode("Pan").click();
+    await drag();
+    const shifted = await pixels();
+    assert(!changed.equals(shifted), "pan must move the live stage");
+    await page.mouse.wheel(0, -180);
+    await pause();
+    assert(!shifted.equals(await pixels()), "wheel zoom must change the view");
+    await mode("Fit").click();
+    await pause();
+    assert(changed.equals(await pixels()), "Fit restores the tuned view");
+    await mode("Orbit").click();
+    await drag();
+    const rotated = await pixels();
+    assert(!changed.equals(rotated), "canvas must receive the orbit gesture");
+    await page.mouse.wheel(0, -90);
+    await pause();
+    assert(!rotated.equals(await pixels()), "camera receives wheel input");
+    const noClipping = () => page.locator(".ce-modes button, .ce-navigation button")
+      .evaluateAll(buttons => buttons.every(b => b.scrollWidth <= b.clientWidth + 1));
+    assert(await noClipping(), "mode labels must fit");
+    await shot("02-orbit");
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(await noClipping(), "mode labels must fit on a phone");
+    await shot("02-orbit-phone");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    assert.equal(await slider.inputValue(), "1");
+    assert.deepEqual(writes, ["discover_controls"]);
+    await mode("Restart view").click();
+    await ready();
+    await pause();
+    assert(changed.equals(await pixels()), "restart keeps current sliders");
+    await mode("Tune").click();
+    assert.deepEqual(writes, ["discover_controls"]);
+
     await page.setViewportSize({ width: 390, height: 844 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await shot("03-phone");

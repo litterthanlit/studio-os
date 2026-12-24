@@ -466,3 +466,26 @@
   .ce-adaptive .ce-slider { flex: 1 0 142px; }
   .ce-adaptive .ce-player-save { flex-shrink: 0; }
 }
+
+.ce-adaptive .ce-caption { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); gap: 8px; }
+.ce-adaptive .ce-source-caption { justify-self: end; max-width: 100%; }
+.ce-adaptive .ce-modes { padding: 3px; gap: 2px; }
+.ce-adaptive .ce-modes button { padding: 0 11px; gap: 6px; }
+.ce-adaptive .ce-modes button[aria-pressed=true] { background: var(--ed-group); color: var(--ed-text); }
+.ce-adaptive .ce-navigate { cursor: grab; }
+.ce-adaptive .ce-navigate:active { cursor: grabbing; }
+.ce-adaptive .ce-navigate:focus-visible { outline-offset: -3px; }
+.ce-adaptive .ce-navigation { display: flex; width: auto; }
+.ce-adaptive .ce-navigation p { padding: 0 10px; font-size: 12px; color: var(--ed-text-secondary); }
+.ce-adaptive .ce-navigation output { font-variant-numeric: tabular-nums; min-width: 5ch; text-align: center; }
+@media (max-width: 720px) {
+  .ce-adaptive .ce-caption { display: flex; flex-wrap: nowrap; }
+  .ce-adaptive .ce-source-caption, .ce-adaptive .ce-navigation p span { display: none; }
+  .ce-adaptive .ce-modes button { padding-inline: 8px; }
+  .ce-adaptive .ce-navigation button svg { display: block; }
+}
+@media (max-width: 420px) {
+  .ce-adaptive .ce-modes button svg, .ce-adaptive .ce-navigation button:last-child svg { display: none; }
+  .ce-adaptive .ce-navigation p { padding-inline: 4px; }
+  .ce-adaptive .ce-navigation button { padding-inline: 6px; }
+}

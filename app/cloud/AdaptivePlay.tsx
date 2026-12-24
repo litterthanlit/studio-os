@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeftRight, ArrowUpDown, Orbit, SplitSquareHorizontal } from "lucide-react";
 import type { CloudControl, CloudValue } from "@/lib/cloud/types";
-import { startAdaptive, type Adaptive } from "./adaptive-host";
+import { startAdaptive, type Adaptive, type CameraMove } from "./adaptive-host";
 
 type Tune = {
   values: CloudValue[];
@@ -14,7 +14,8 @@ const bounded = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 1000) /
 // Keep the rendered app at its checked viewport size, including on a phone.
 // The transparent layer handles every gesture. Nothing typed or pressed on
 // Studio's controls is passed into the app.
-export function AdaptiveViewport({ live, values, showOriginal, width, height, ready, failed }: {
+export function AdaptiveViewport({ live, values, showOriginal, width, height, ready, failed, cameraRef, transform }: {
+  cameraRef: RefObject<((move: CameraMove) => void) | null>; transform: string;
   live: Adaptive; values: CloudValue[]; showOriginal: boolean;
   width: number; height: number; ready: () => void; failed: () => void;
 }) {
@@ -29,21 +30,22 @@ export function AdaptiveViewport({ live, values, showOriginal, width, height, re
     frame.style.width = width + "px";
     frame.style.height = height + "px";
     frame.style.transformOrigin = "top left";
-    const scale = () => { frame.style.transform = "scale(" + host.getBoundingClientRect().width / width + ")"; };
+    const scale = () => { frame.style.transform = "scale(" + host.clientWidth / width + ")"; };
     const observer = new ResizeObserver(scale);
     observer.observe(host);
     try {
       api.current = startAdaptive(frame, live, initial,
         () => callbacks.current.ready(), () => callbacks.current.failed());
+      cameraRef.current = api.current.camera;
       host.appendChild(frame);
       scale();
     } catch { callbacks.current.failed(); }
-    return () => { observer.disconnect(); api.current?.stop(); api.current = null; frame.remove(); };
-  }, [live, width, height, initial]);
+    return () => { observer.disconnect(); cameraRef.current = null; api.current?.stop(); api.current = null; frame.remove(); };
+  }, [live, width, height, initial, cameraRef]);
   useLayoutEffect(() => {
     api.current?.update(showOriginal ? values.map(c => ({ ...c, value: 0 })) : values);
   }, [showOriginal, values]);
-  return <div ref={box} className="ce-instrument" />;
+  return <div ref={box} className="ce-instrument" style={{ transform }} />;
 }
 
 export function DragSurface({ disabled, values, preview, commit, x, y }: Tune & {

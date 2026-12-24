@@ -3,6 +3,7 @@ import { PROTOCOL, type Change } from "@/packages/instrument/src/protocol";
 import type { LiveSurface } from "@/lib/cloud/live";
 import type { CloudValue } from "@/lib/cloud/types";
 
+export type CameraMove = { kind: "drag"; x: number; y: number } | { kind: "zoom"; delta: number };
 export type Adaptive = Extract<LiveSurface, { kind: "adaptive" }>;
 
 // A trusted opaque frame owns a second opaque frame. Its policy also governs
@@ -25,6 +26,10 @@ addEventListener("message", function boot(event) {
     frame.remove();
   }
   host.onmessage = ({ data }) => {
+    if (started && data.studioCamera) {
+      frame.contentWindow.postMessage({ studioCamera: data.studioCamera }, "*");
+      return;
+    }
     latest = data.seq;
     app.postMessage(data);
   };
@@ -62,6 +67,54 @@ const guard = `<!DOCTYPE html><meta charset="utf-8"><meta name="referrer" conten
 for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection", "RTCDataChannel", "BroadcastChannel", "WebTransport", "WebSocket", "Worker", "SharedWorker", "EventSource"]) {
   Object.defineProperty(globalThis, name, { value: undefined, configurable: false, writable: false });
 }
+// Keep the actual pointer, clicks and keyboard outside both inert frames.
+// Each drag step begins at the center of the largest canvas. No client
+// coordinates, pointer IDs, key states or host events cross this boundary.
+addEventListener("message", event => {
+  const cmd = event.data?.studioCamera;
+  if (event.source !== parent || !cmd) return;
+  event.stopImmediatePropagation();
+  let canvas, area = 0;
+  for (const element of document.querySelectorAll("canvas")) {
+    const rect = element.getBoundingClientRect();
+    const visible = Math.max(0, Math.min(innerWidth, rect.right) - Math.max(0, rect.left)) *
+      Math.max(0, Math.min(innerHeight, rect.bottom) - Math.max(0, rect.top));
+    if (visible > area) { canvas = element; area = visible; }
+  }
+  if (!canvas) return;
+  const r = canvas.getBoundingClientRect();
+  const clientX = r.left + r.width / 2, clientY = r.top + r.height / 2;
+  const center = { clientX, clientY, bubbles: true, cancelable: true };
+  if (cmd.kind === "zoom" && Number.isFinite(cmd.delta) && Math.abs(cmd.delta) <= 500) {
+    canvas.dispatchEvent(new WheelEvent("wheel", { ...center, deltaY: cmd.delta }));
+  }
+  if (cmd.kind !== "drag" || !Number.isFinite(cmd.x) || !Number.isFinite(cmd.y) ||
+      Math.abs(cmd.x) > .5 || Math.abs(cmd.y) > .5 || !(cmd.x || cmd.y)) return;
+  const id = 1001;
+  const pointer = { ...center, pointerId: id, pointerType: "mouse", isPrimary: true, buttons: 1 };
+  // Synthetic pointers have no OS capture. Emulate it for just this step,
+  // including camera libraries which require capture before tracking a drag.
+  const saved = new Map();
+  let captured = false;
+  try {
+    for (const [name, value] of Object.entries({
+      setPointerCapture: () => { captured = true; }, hasPointerCapture: () => captured,
+      releasePointerCapture: () => { captured = false; }
+    })) {
+      saved.set(name, Object.getOwnPropertyDescriptor(canvas, name));
+      Object.defineProperty(canvas, name, { configurable: true, value });
+    }
+    const moved = { ...pointer, clientX: clientX + cmd.x * r.width, clientY: clientY + cmd.y * r.height };
+    canvas.dispatchEvent(new PointerEvent("pointerdown", pointer));
+    canvas.dispatchEvent(new PointerEvent("pointermove", moved));
+    canvas.dispatchEvent(new PointerEvent("pointerup", { ...moved, buttons: 0 }));
+  } finally {
+    for (const [name, previous] of saved) {
+      if (previous) Object.defineProperty(canvas, name, previous);
+      else delete canvas[name];
+    }
+  }
+});
 </script>`;
 
 export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial: CloudValue[],
@@ -131,5 +184,8 @@ export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial:
   frame.title = "Isolated app preview";
   frame.addEventListener("load", start, { once: true });
   frame.srcdoc = shell;
-  return { update, stop };
+  function camera(move: CameraMove) {
+    if (!closed && running && !first) host.postMessage({ studioCamera: move });
+  }
+  return { update, stop, camera };
 }

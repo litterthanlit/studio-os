@@ -5,6 +5,7 @@ import type { InstrumentProgram } from "@/lib/cloud/instrument/types";
 import type { LiveSurface } from "@/lib/cloud/live";
 import type { CloudCapture, CloudOption, CloudResponse, CloudSession, CloudValue } from "@/lib/cloud/types";
 import { MomentStrip, quickName } from "./Captures";
+import { ModePicker, NavigationBar, NavigationSurface, useNavigation } from "./PreviewNavigation";
 import { AdaptiveActions, AdaptiveViewport, DragSurface } from "./AdaptivePlay";
 import { startInstrument, type LiveTick } from "./instrument-host";
 import { Slider, type Change } from "./Preview";
@@ -96,6 +97,9 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
   const option = session.options.find(o => o.id === initial.activeId);
   const program = live.kind === "instrument" ? live.program : undefined;
   const adaptive = live.kind === "adaptive" ? live : undefined;
+  const nav = useNavigation();
+  const orbit = useMemo(() => !!adaptive && /canvas|webgl/i.test(adaptive.html) &&
+    ["pointerdown", "pointermove", "wheel"].every(event => adaptive.html.includes(event)), [adaptive]);
   const supported = live.kind === "instrument" ? live.program.controls :
     live.kind === "layout" ? live.layout.ids : live.sheet.controls.map(c => c.id);
   const seekable = !!program?.isSeekable;
@@ -279,24 +283,30 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
             {readyToPlay ? (adaptive ? showOriginal ? "Original" : "Live app" : program ? "Live artwork" : "Live layout") :
               status === "error" ? "Preview stopped" : "Starting…"}
           </span>
-          <span className="ce-cut">{session.repoKey} · {initial.baseSha.slice(0, 8)}</span>
+          {adaptive && <ModePicker nav={nav} orbit={orbit} disabled={blocked || !!shaping || !!gesture} />}
+          <span className="ce-cut ce-source-caption">{session.repoKey} · {initial.baseSha.slice(0, 8)}</span>
         </div>
         <div className="ce-viewport">
           <div className="ce-artboard ce-live-screen" data-testid="live-screen"
             style={adaptive ? { aspectRatio: size.width / size.height, width: "min(100%," + (100 * size.width / size.height) + "cqh)" } : undefined}>
             {live.kind === "adaptive" ?
-              <AdaptiveViewport key={attempt} live={live} showOriginal={showOriginal} values={values} {...size}
+              <AdaptiveViewport key={attempt} cameraRef={nav.camera} transform={nav.transform} live={live} showOriginal={showOriginal} values={values} {...size}
                 ready={() => ready("ready")} failed={stopped} />
               : live.kind === "layout" ? <LiveLayout key={attempt} layout={live.layout} values={values} onReady={ok => ready(ok ? "ready" : "error")} />
               : <Instrument key={attempt} program={live.program} tick={{ values, timeMs: clock }} playing={playing}
                   draw={draw} failed={stopped} />}
-            {adaptive && readyToPlay && !showOriginal && <DragSurface {...gestures} x={knobs[axes[0]]} y={knobs[axes[1]]} />}
+            {adaptive && readyToPlay && !showOriginal && (nav.mode === "Tune"
+              ? <DragSurface {...gestures} x={knobs[axes[0]]} y={knobs[axes[1]]} />
+              : !freeze && <NavigationSurface key={nav.mode} nav={nav} />)}
             {!readyToPlay && sameSurface && data.frame?.image.startsWith("data:image/png;base64,") &&
               // eslint-disable-next-line @next/next/no-img-element -- Last sealed runner still until live pixels are ready.
               <img alt="Last saved preview" src={data.frame.image} />}
           </div>
         </div>
-        {adaptive && <AdaptiveActions {...gestures} controls={knobs} axes={axes} setAxes={setAxes} compare={compare} />}
+        {adaptive && (nav.mode === "Tune"
+          ? <AdaptiveActions {...gestures} controls={knobs} axes={axes} setAxes={setAxes} compare={compare} />
+          : <NavigationBar nav={nav} disabled={!readyToPlay || freeze}
+              restart={() => { ready("opening"); restart(n => n + 1); }} />)}
         {program && <div className="ce-transport ce-panel ce-row">
           <button onClick={toggle} disabled={!readyToPlay || freeze} aria-label={playing ? "Pause artwork" : "Play artwork"}>
             {playing ? <Pause size={15} /> : <Play size={15} />}
@@ -341,7 +351,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
             {saving === "capture" ? (savingTime === undefined ? "Saving in the cloud. Keep playing."
               : <>Saving {seconds(savingTime)}. Keep playing.</>) : full ? "Return to ideas to clear a capture slot."
               : last ? <><Check size={14} /> Saved {last}</> : seekable ? "Save settings and the precise playhead."
-              : adaptive ? "Captures save your settings. Motion may restart."
+              : adaptive ? "Captures save settings. Camera and motion may reset."
               : program ? "Saves the settings. Motion resets on restore." : "Studio checks the layout in the cloud when you save."}
           </p>
         </div>

@@ -4,6 +4,7 @@ import { composeOption } from "./composition";
 import { changeLayout } from "./layout";
 import { visibleSiblings } from "./scope";
 import { addPin, markedScreen, pinNotes, resolveSubmittedPins, withSharedPins, withoutRecipes } from "./annotations";
+import { suggestDrawing } from "./adaptive/suggest";
 import { createAdaptiveOption } from "./adaptive";
 import type { LiveSurface } from "./live";
 import { createHash, randomUUID } from "node:crypto";
@@ -728,6 +729,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         stale("Start a new direction to switch routes.");
       candidate.route = req.route;
       delete candidate.playPath;
+      delete candidate.suggestedDrawing;
       delete candidate.scrollY;
       delete candidate.runtime;
       delete candidate.selection;
@@ -891,6 +893,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     await checkLease();
     if (!candidate.selection && !candidate.options.length && !agent && services.suggestInstrument) {
       delete candidate.playPath;
+      delete candidate.suggestedDrawing;
       // Discovery reads only pinned, static declarations. A suggestion carries
       // no code or controls, and is never itself authority to run the program.
       if (!frame.scrollY && frame.targets.some(t => t.x === 0 && t.y === 0 &&
@@ -901,6 +904,10 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         if (path && suggestion?.edits.every(edit => edit.path === path) && candidate.availablePaths.includes(path))
           candidate.playPath = path;
       }
+    }
+    if (!candidate.selection && !candidate.options.length && !agent && !candidate.playPath) {
+      const path = suggestDrawing(input.files, candidate);
+      if (path) candidate.suggestedDrawing = path;
     }
     if (Buffer.byteLength(JSON.stringify(frame)) > maxCloudFrameBytes)
       throw new CloudError("Preview is too large for this session.", 413);

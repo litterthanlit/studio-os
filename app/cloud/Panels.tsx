@@ -115,7 +115,7 @@ export function Confirm({ session, send, busy, target, screen, close, mark }: Pa
   const known = target.path && choices.includes(target.path) ? target.path : "";
   const [paths, setPaths] = useState(() => {
     if (screen && session.scope === "screen" && session.paths.length) return session.paths;
-    const page = screen && suggestPage(session.route, choices);
+    const page = screen && (session.suggestedDrawing || suggestPage(session.route, choices));
     return [known || page || (choices.length === 1 ? choices[0] : "")];
   });
   const [scope, setScope] = useState<CloudSession["scope"]>(screen ? "screen" : "instance");
@@ -151,7 +151,7 @@ export function Confirm({ session, send, busy, target, screen, close, mark }: Pa
     </label>}
     {screen ? <div>
         <h2>Files to share</h2>
-        <p>Check the page file and add its layout or styles. Suggestions use file names.</p>
+        <p>{canPlay ? "Choose where Studio should look for controls. You can also add styles or another drawing file." : "Check the page file and add its layout or styles."}</p>
     </div> : <p>{known ? "Check the source before sharing this selection with your agent." : "Check where this lives. Studio couldn’t confirm a source match."}</p>}
     <div className="ce-files">
       {choices.length > 20 && paths.includes("") && <label className="ce-row ce-filter">

@@ -157,6 +157,8 @@ export type CloudSession = {
   availablePaths: string[];
   /** Source suggestion only. The owner must confirm this path before Play. */
   playPath?: string;
+  /** Owner-only suggestion for discovery. Does not select or share a file. */
+  suggestedDrawing?: string;
   publicationEnabled: boolean;
   status:
     | "new"

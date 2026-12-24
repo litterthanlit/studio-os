@@ -637,17 +637,52 @@ function testInspectorCssAndTextBlockParity() {
   }
 }
 
+/** GitHub's own heading anchors, with -1, -2 for repeats. */
+function headingAnchors(markdown: string): Set<string> {
+  const seen = new Map<string, number>();
+  const anchors = new Set<string>();
+  for (const [, heading] of markdown.replace(/^```[\s\S]*?^```/gm, "").matchAll(/^#{1,6}\s+(.+?)\s*$/gm)) {
+    const slug = heading!.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
+    const count = seen.get(slug) ?? 0;
+    seen.set(slug, count + 1);
+    anchors.add(count ? `${slug}-${count}` : slug);
+  }
+  return anchors;
+}
+
+/** Local links, heading anchors and npm scripts in a guide that lead nowhere. */
+function brokenReferences(rel: string, content: string, scripts: Record<string, string>): string[] {
+  const broken: string[] = [];
+  for (const [, rawHref] of content.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+    const href = rawHref!.trim();
+    if (!href || /^[a-z][a-z\d+.-]*:/i.test(href)) continue;
+    const [file, anchor] = href.split("#") as [string, string?];
+    const target = path.resolve(ROOT, path.dirname(rel), file.split("?")[0]!);
+    if (file && !existsSync(target)) broken.push(`link ${href}`);
+    else if (anchor && (!file || target.endsWith(".md")) && !headingAnchors(file ? readFileSync(target, "utf8") : content).has(anchor)) {
+      broken.push(`anchor ${href}`);
+    }
+  }
+  for (const [, run, named] of content.matchAll(/npm run (?:-s )?([\w:-]+)|`((?:proof|test|smoke):[\w:-]+)`/g)) {
+    const script = (run ?? named)!;
+    if (!Object.hasOwn(scripts, script)) broken.push(`script ${script}`);
+  }
+  return broken;
+}
+
 function testDocumentationLinks() {
   // CLAUDE.md only imports AGENTS.md. Point contributors directly to the shared guide.
   const obsoleteEntryPoints = ["SESSION.md", "CLAUDE.md", "docs/VERIFY.md", ".claude/skills/", "plans/"];
+  const isMarkdown = (rel: string) => rel.endsWith(".md");
   const docFiles = [
-    ...walkFiles("extensions", (rel) => rel.endsWith(".md")),
-    ...walkFiles("packages", (rel) => rel.endsWith(".md")),
     "README.md",
     "AGENTS.md",
-  ].filter((rel) => existsSync(path.join(ROOT, rel)));
+    "DESIGN.md",
+    "VISION.md",
+    ...["docs", "extensions", "lib", "packages", "scripts"].flatMap((dir) => walkFiles(dir, isMarkdown)),
+  ];
+  const { scripts } = JSON.parse(readRel("package.json")) as { scripts: Record<string, string> };
 
-  assert.ok(docFiles.length > 0, "expected shipped markdown files to check");
   for (const rel of docFiles) {
     const content = readRel(rel);
     for (const staleRef of obsoleteEntryPoints) {
@@ -657,28 +692,17 @@ function testDocumentationLinks() {
         `${rel} references an obsolete contributor entry point "${staleRef}"`,
       );
     }
-
-    const docDir = path.dirname(path.join(ROOT, rel));
-    for (const match of content.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-      const rawHref = (match[1] ?? "").trim();
-      if (
-        !rawHref ||
-        rawHref.startsWith("http://") ||
-        rawHref.startsWith("https://") ||
-        rawHref.startsWith("mailto:") ||
-        rawHref.startsWith("#")
-      ) {
-        continue;
-      }
-      const cleanHref = rawHref.split("#")[0]?.split("?")[0]?.trim() ?? "";
-      if (!cleanHref) continue;
-      const target = path.resolve(docDir, cleanHref);
-      assert.ok(
-        existsSync(target),
-        `${rel} contains broken relative link "${rawHref}" (resolved to missing path ${path.relative(ROOT, target)})`,
-      );
-    }
+    assert.deepEqual(brokenReferences(rel, content, scripts), [], `${rel} has references that lead nowhere`);
   }
+
+  const example = [
+    "# Play, then keep", "## Twice", "## Twice", "```sh", "# Not a heading", "```",
+    "[ok](#play-then-keep) [ok](#twice-1) [ok](../README.md) [ok](https://example.com/#x)", "`npm run verify` and `proof:onboarding`.",
+    "[gone](moved.md) [gone](#not-a-heading) [gone](../README.md#moved)", "`npm run proof:moved`, then `test:moved`.",
+  ].join("\n");
+  assert.deepEqual(brokenReferences("docs/example.md", example, scripts), [
+    "link moved.md", "anchor #not-a-heading", "anchor ../README.md#moved", "script proof:moved", "script test:moved",
+  ]);
 }
 
 function testCursorPluginBundle() {

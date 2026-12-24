@@ -55,7 +55,8 @@ type Ready = { file: string; path: string; before: string; after: string };
 export type Pages = Map<string, string>;
 
 /** Writes a version into the app's own files, or changes nothing at all. */
-export function keep(folder: string, version: Version, pages: Pages = new Map()): Kept {
+export function keep(at: string, version: Version, pages: Pages = new Map()): Kept {
+  const folder = realpathSync(at);
   const { values } = version;
   let edits: Edit[];
   let lines: { file: string; line: number; was: string; now: string }[];

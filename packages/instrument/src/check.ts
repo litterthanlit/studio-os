@@ -9,6 +9,8 @@ import { studio } from "./vite";
 
 /** Less of the picture than this is nothing a person would notice. */
 const SEEN = 0.001;
+/** Two pictures closer than this are the same picture. */
+const SAME = 0.0005;
 
 export type Checked = {
   problems: string[];
@@ -52,31 +54,40 @@ export async function check(folder: string, sheet: Sheet, { browser, scripts, mo
   const maps: Maps = {};
   const table = await browser.newPage();
   try {
-    const pages = await Promise.all(moments.map(async (seconds) => {
+    const photo = async (page: Page) => (await page.screenshot({ type: "png", animations: "disabled" })).toString("base64");
+    const heldAt = async (seconds: number) => {
       const page = await it.open();
       page.on("pageerror", (error) => crashed.push(error.message));
       await advance(page, seconds);
-      return page;
-    }));
-    const holds = (await Promise.all(pages.map((page) => page.evaluate(() => StudioWorkshop.show([]))))).every(Boolean);
-    const photo = async (page: Page) => (await page.screenshot({ type: "png", animations: "disabled" })).toString("base64");
-    const written = await Promise.all(pages.map(photo));
-    const see = async (page: Page, take: Take) => {
+      const holds = await page.evaluate(() => StudioWorkshop.show([]));
+      return { page, holds, base: await photo(page) };
+    };
+    type Held = Awaited<ReturnType<typeof heldAt>>;
+    const held = await Promise.all(moments.map(heldAt));
+    const holds = held.every((h) => h.holds);
+    const see = async ({ page, base }: Held, take: Take) => {
       await page.evaluate((changes) => StudioWorkshop.show(changes), it.changes(take));
       const picture = await photo(page);
-      const base = written[pages.indexOf(page)];
       return { picture, moved: await table.evaluate(movedBetween, [base, picture] as const), burnt: (await table.evaluate(whiteIn, picture)) - (await table.evaluate(whiteIn, base)) };
     };
     for (const control of holds ? sheet.controls : []) {
-      const seen = await Promise.all(pages.map(async (page, at) => {
-        const under = await see(page, { [control.id]: -BEYOND });
-        const low = await see(page, { [control.id]: -1 });
-        const high = await see(page, { [control.id]: 1 });
-        const over = await see(page, { [control.id]: BEYOND });
-        const back = await see(page, {});
-        rows[at].push({ label: control.label, pictures: [under, low, back, high, over].map((x) => x.picture) });
-        return { low, high, beyond: Math.max(under.moved, over.moved), back };
+      const look = async (moment: Held) => {
+        const under = await see(moment, { [control.id]: -BEYOND });
+        const low = await see(moment, { [control.id]: -1 });
+        const high = await see(moment, { [control.id]: 1 });
+        const over = await see(moment, { [control.id]: BEYOND });
+        const back = await see(moment, {});
+        return { low, high, beyond: Math.max(under.moved, over.moved), back, pictures: [under, low, back, high, over].map((x) => x.picture) };
+      };
+      const seen = await Promise.all(moments.map(async (seconds, at) => {
+        const first = await look(held[at]);
+        if (first.back.moved <= SAME) return first;
+        // Some apps count the frames they draw, for example to pick a resolution. Only a change that also stays in a new page is the control's.
+        await held[at].page.close();
+        held[at] = await heldAt(seconds);
+        return look(held[at]);
       }));
+      for (const [at, { pictures }] of seen.entries()) rows[at].push({ label: control.label, pictures });
       maps[control.id] = await table.evaluate(mapOf, rows.map((r) => r.at(-1)!.pictures.slice(1, 4)));
       const most = (pick: (s: (typeof seen)[number]) => number) => Math.max(...seen.map(pick));
       for (const end of ["low", "high"] as const) if (most((s) => s[end].burnt) > 0.08) notes.push(`${control.label} burns out to white at its ${end} end. Lower a brightness together with it.`);
@@ -115,7 +126,7 @@ export async function check(folder: string, sheet: Sheet, { browser, scripts, mo
       if (c.low < SEEN) problems.push(`${c.label} shows nothing at its low end.`);
       if (c.high < SEEN) problems.push(`${c.label} shows nothing at its high end.`);
       for (const end of ["low", "high"] as const) if (c[end] >= SEEN && c[end] < 0.01 && !c.motion) notes.push(`${c.label} changes less than 1% of the picture at its ${end} end.`);
-      if (c.back > 0.0005) problems.push(`${c.label} doesn’t come back to the app as written.`);
+      if (c.back > SAME) problems.push(`${c.label} doesn’t come back to the app as written.`);
     }
     problems.push(...new Set(crashed));
     return { problems, notes, controls, maps, sheets: holds ? await Promise.all(moments.map(async (seconds, at) => ({ seconds, picture: await contactSheet(browser, rows[at]) }))) : [] };

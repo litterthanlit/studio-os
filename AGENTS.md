@@ -86,7 +86,8 @@ Run `npm run proof:ideas` with screenshots enabled for changes here, and try it 
 
 - Nothing in `packages/instrument` may know an app or an artwork. What it knows about an app is in that app’s `.studio-os/instrument.json`.
 - What is on screen has to be what the code would draw. Prove it by keeping a version and running the app again from its own files with none of Studio in it. The two pictures match to the pixel. This finds what looking can’t, such as a camera whose matrix was only half updated.
-- A number that can’t be reached while the app runs is reported with the reason. Never offer it, and never reload the page to fake it.
+- A number that can’t be reached while the app runs is reported with the reason. Never offer it, and never reload the page to fake it. `discover` and `check` both start the app again with the numbers already in its code, because some are read in every frame and once at the start too.
+- The builder edits the code while they play. Their edit shows, wins over the word it touches, and is never undone by **Keep**.
 - Changing a speed never makes the motion jump. No drag may cause a request, a reload or a write.
 - The local app and a cloud preview share [one contract](packages/instrument/CONTRACT.md). Change the contract, the code and the proof together.
 

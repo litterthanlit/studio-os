@@ -20,6 +20,8 @@ export type Deck = {
 
 const deck = (globalThis as unknown as { __deck: Deck }).__deck;
 const slots = new Map(deck.cells.map((c) => [c.id, c.slot]));
+/** Words whose numbers are all still in the code. The builder can take one out between two visits. */
+const playable = deck.sheet.controls.filter((c) => c.parts.flatMap(cellsOf).every((id) => slots.has(id)));
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { class?: string } = {}, ...inside: (Node | string)[]) => {
   const { class: name, ...rest } = props;
@@ -96,7 +98,7 @@ const rail = el("div", { class: "rail" }, tries, words, el("div", { class: "ends
 document.body.append(frame, note, rail);
 
 type Word = { control: Control; node: HTMLElement; dot: HTMLElement };
-const all: Word[] = deck.sheet.controls.map((control) => {
+const all: Word[] = playable.map((control) => {
   const dot = el("i");
   const node = el("div", { class: "word", tabIndex: 0, title: control.hint ?? "" }, el("span", { textContent: control.label }), el("b", {}, dot));
   node.setAttribute("role", "slider");
@@ -135,7 +137,7 @@ function meet(now: (readonly [string, number | string])[]) {
     const own = word.control.parts.flatMap(cellsOf);
     if (!own.some((id) => edited.has(id))) continue;
     for (const id of own) if (code.has(id) && cells.has(id)) cells.set(id, { ...cells.get(id)!, value: code.get(id)! });
-    word.control = roomy(deck.sheet.controls[i], cells, deck.sheet.limits);
+    word.control = roomy(playable[i], cells, deck.sheet.limits);
     delete next[word.control.id];
     delete still[word.control.id];
   }
@@ -545,5 +547,11 @@ meet(Object.entries(says));
 drawTries();
 drawEnds();
 show(shown, now());
+if (all.length < deck.sheet.controls.length) {
+  const gone = deck.sheet.controls.filter((c) => !playable.includes(c)).map((c) => c.label);
+  note.hidden = false;
+  note.replaceChildren(el("p", { textContent: `${gone.join(", ")} can’t be played now. The code ${gone.length === 1 ? "it moves" : "they move"} is gone.` }));
+  hush = window.setTimeout(() => (note.hidden = true), 12000);
+}
 // Read by the tests and the measuring script.
 Object.assign(globalThis, { studioDeck: { readings: page.readings, take: () => ({ ...shown }), history: () => history, maps } });

@@ -27,24 +27,23 @@ The app may sit in `<iframe sandbox="allow-scripts">` on an origin of its own. T
 
 1. The runtime posts `{ studio: "here", protocol: 1 }` to its parent window.
 2. The controls check that it came from their frame, then post `{ studio: "open", key }` with one end of a `MessageChannel`.
-3. The runtime checks the sender and the key, takes the port and answers `ready` with the numbers it knows. Files that load later add to that list and it says `ready` again.
+3. The runtime checks the sender and the key, takes the port and answers `ready` with the numbers it knows and what the code says for each. Files that load later add to that list and it says `ready` again.
 
-A page that reloads starts at step 1. The controls then send everything on screen again.
+A page that reloads starts at step 1. The controls then send everything on screen again. If the code now says something else than before, the builder edited it. Their number wins, and the word it belongs to starts from there.
 
 ## Messages
 
 | To the page | Meaning |
 | --- | --- |
 | `set { seq, changes: [slot, value][] }` | Show these from the next frame on. Later values replace earlier ones that were not drawn yet. |
-| `probe { seq, group }` | Draw once with these values and put them back, inside one frame, to learn where they matter. |
+| `kept { code: [slot, value][] }` | The code says this now. The page goes on without loading again. |
 | `picture { seq, width }` | A small picture of the artwork. |
-| `hand { on }` | While Alt is down, the pointer belongs to the controls and the app does not see it. |
+| `hand { on }` | While Alt is down, the pointer belongs to the controls. The app gets no move of the pointer, the mouse or a finger. |
 
 | From the page | Meaning |
 | --- | --- |
-| `ready { protocol, slots }` | The line is open and these numbers can change. |
+| `ready { protocol, code: [slot, value][] }` | The line is open. These numbers can change, and this is what the code says. |
 | `frame { seq, at }` | A frame with those values has been drawn. `at` is in milliseconds since 1970, on the page's clock. |
-| `probed { seq, width, map, ms }` | How much each spot moved, from 0 to 1. `map` is null when the same moment does not draw the same picture twice. |
 | `picture { seq, picture }` | An `ImageBitmap`, or null. |
 | `pointer`, `key` | Only the pointer's place, Alt and undo. Nothing typed is ever sent. |
 | `problem { message }` | The app threw. It keeps running. |
@@ -53,12 +52,14 @@ An unknown slot, a value of another type and a number that is not finite are ign
 
 ## Keep
 
-`POST` with the header `x-studio-key` and `{ "values": { "<cell id>": number | string } }`. The host:
+`POST` with the header `x-studio-key` and `{ "values": { "<cell id>": number | string }, "from": { … } }`. `from` is what the page read in the code for the same cells. The host:
 
-1. Reads the source again and finds each cell by its id. An id is the file, the function, the nearest name and a count, so edits elsewhere do not move it.
-2. Refuses if any of those numbers is not the one the page started from.
-3. Writes only the characters of the changed numbers, then reads the result back and checks that every cell says what was on screen.
+1. Reads the source again and finds each cell by its id. An id is the file, the function, the nearest name and a count. An edit elsewhere in the file leaves it alone. A new line just like it, above it, moves the count.
+2. Refuses if a number is not the one in `from`, or if the file is not the one the page runs. The second catches a moved count.
+3. Writes only the characters of the changed numbers, then reads the result back and checks that every cell in the file says what it should, the ones that were not kept included.
 4. Changes all the files or none.
+
+A host that serves files from its own copy already knows which file the page runs, because a cloud session is pinned to a commit.
 
 It answers `{ ok: true, lines: [{ file, line, was, now }] }` or `{ ok: false, why }`.
 

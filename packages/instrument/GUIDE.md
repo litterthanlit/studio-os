@@ -6,7 +6,7 @@ For the agent working in the app's repo. You choose which numbers a person plays
 2. Read the code around the strongest ones until you know what they mean for the picture. A number under "nothing changed on screen at these moments" can still be a good one. Try a moment when its part of the artwork shows.
 3. Write `.studio-os/instrument.json`. Then run `check <folder>` with the same moments. Look at every picture it writes, `.studio-os/instrument-check-20s.png` and so on. Change the reach until both ends are striking and still belong to this artwork.
 
-`check` proves that something changes. It can't tell whether it is good. A still can't show a speed either, so read the code for those and give them a wide reach.
+`check` proves that something changes, and that the app looks the same when it starts from those numbers. If it says a word doesn’t look the way the code would, take that number out. `check` can't tell whether a word is good. A still can't show a speed either, so read the code for those and give them a wide reach.
 
 ```json
 {

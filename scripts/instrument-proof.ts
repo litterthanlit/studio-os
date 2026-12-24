@@ -149,6 +149,13 @@ async function honest(browser: Browser, scripts: Scripts) {
   const step = `let last = performance.now(), at = 0;\nfunction draw(now) { const deltaTime = Math.max(0, now - last) / 1000; last = now; const d = 60.5 * deltaTime; at = (at + d) % 400; clear(); x.fillRect(at, 20, 60, 60); requestAnimationFrame(draw); }\nrequestAnimationFrame(draw);`;
   const rate = (await discover(small(step), options)).findings.find((f) => f.cell.id === "src/main.js#draw.d")!;
   assert.ok(rate.binding.how === "live" && rate.motion && !rate.cell.clock, JSON.stringify(rate));
+  // Some apps change their own look after enough drawings, such as a resolution. That is not the word's doing, and a mark that stays is.
+  const word = (id: string, name: string) => ({ id, label: id, parts: [{ cell: `src/main.js#${name}`, low: 10.5, high: 90.5 }] });
+  const words = (...names: string[]): Sheet => ({ version: 1, title: "", limits: {}, bindings: Object.fromEntries(names.map((n) => [`src/main.js#${n}`, { how: "live" as const }])), controls: names.map((n) => word(n.toLowerCase(), n)) });
+  const counting = `const WIDE = 40.5;\nconst TALL = 40.5;\nconst AWAY = 40.5;\nlet drawn = 0;\nfunction draw() { drawn += 1; clear(); x.fillRect(AWAY, 20, WIDE, TALL); if (drawn > 160) x.fillRect(300, 0, 60, 200); requestAnimationFrame(draw); }\nrequestAnimationFrame(draw);`;
+  assert.deepEqual((await check(small(counting), words("WIDE", "TALL", "AWAY"), options)).problems, []);
+  const sticky = `const SIZE = 40.5;\nlet most = 0;\nfunction draw() { most = Math.max(most, SIZE); clear(); x.fillRect(20, 20, most, most); requestAnimationFrame(draw); }\nrequestAnimationFrame(draw);`;
+  assert.match((await check(small(sticky), words("SIZE"), options)).problems.join(), /doesn’t come back/);
   console.log("ok honest · numbers the app also read once, and things that must not be made twice, are not offered");
 }
 

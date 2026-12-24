@@ -10,11 +10,18 @@ export type App = { folder: string; cells: Map<string, Cell>; calls: Map<string,
 
 const SKIP = /^(?:node_modules|dist|build|out|public|coverage|test|tests|__tests__|scripts|\..*)$/;
 const SCRIPT = /\.(?:[cm]?[jt]sx?)$/;
+/** Files with numbers in them that Studio can’t read. They are named, so nobody looks for them among the words. */
+const UNREAD = /\.(?:glsl|frag|vert|wgsl|vue|svelte|astro|scss|sass|less)$/;
 
-export function readApp(folder: string): App {
+/** Read again with `slot`, every number keeps its place in the page. */
+export function readApp(folder: string, slot = slots()): App {
   const constants: Constant[] = [];
-  const app: App = { folder: realpathSync(folder), cells: new Map(), calls: new Map(), skipped: [], slot: slots(), behind: () => [], usersOf: () => new Set() };
+  const app: App = { folder: realpathSync(folder), cells: new Map(), calls: new Map(), skipped: [], slot, behind: () => [], usersOf: () => new Set() };
   for (const file of filesIn(app.folder)) {
+    if (UNREAD.test(file)) {
+      app.skipped.push({ file, why: "Studio doesn’t read this kind of file yet." });
+      continue;
+    }
     try {
       const { cells, calls, constants: own } = lift(readFileSync(join(app.folder, file), "utf8"), file, { slot: app.slot });
       constants.push(...own);
@@ -81,6 +88,8 @@ export function setupFor(app: App, key: string, sheet?: Sheet): Setup {
   const cells = [...app.cells.values()].filter((c) => !sheet || planFor(app, sheet).cells!.has(c.id));
   return {
     key,
+    // An edit while the app runs can bring new numbers.
+    room: [...app.cells.values(), ...app.calls.values()].reduce((most, { slot }) => Math.max(most, slot), 0) + 4096,
     styles: cells.filter((c) => c.lang === "css").map((c) => [c.slot, c.unit ?? "", c.value]),
     clocks: cells.filter((c) => c.lang === "glsl" && c.clock).map((c) => [c.slot, c.clock!]),
     replays: sheet ? cells.flatMap((c) => (sheet.bindings[c.id]?.how === "replay" ? [[c.slot, app.slot("call", (sheet.bindings[c.id] as { call: string }).call)] as [number, number]] : [])) : [],
@@ -103,7 +112,7 @@ function filesIn(folder: string) {
     for (const entry of readdirSync(at, { withFileTypes: true })) {
       if (entry.isDirectory() && !SKIP.test(entry.name)) look(join(at, entry.name));
       else if (entry.isFile()) {
-        const file = ownFile(folder, join(at, entry.name));
+        const file = UNREAD.test(entry.name) ? relative(folder, join(at, entry.name)).split(sep).join("/") : ownFile(folder, join(at, entry.name));
         if (file) files.push(file);
       }
     }

@@ -1,12 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { pageScript, stillScript, workshopScript } from "./bundle";
 import { check } from "./check";
 import { discover, type Finding } from "./discover";
 import { measure, type Measured } from "./measure";
 import { play } from "./play";
-import { bind, draft, SHEET } from "./sheet";
+import { bind, draft, MAPS, SHEET } from "./sheet";
+import { save } from "./save";
 import type { Sheet } from "./types";
 
 const FOUND = ".studio-os/instrument-found.json";
@@ -27,11 +28,6 @@ const [command, folder, ...rest] = process.argv.slice(2);
 const option = (name: string) => rest[rest.indexOf(`--${name}`) + 1 || rest.length];
 const at = option("at")?.split(",").map(Number);
 const size = option("size")?.split("x").map(Number);
-const save = (path: string, content: string | Buffer) => {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, content);
-};
-
 async function main() {
   if (!folder || !["discover", "check", "play", "measure"].includes(command)) return void console.log(HELP);
   const root = resolve(folder);
@@ -53,9 +49,10 @@ async function main() {
     if (command === "discover") {
       const found = await discover(root, { ...shared, press: option("press")?.split(",") ?? [], log: (line) => console.log(line) });
       save(join(root, FOUND), JSON.stringify({ moments: found.moments, findings: found.findings }, null, 1));
-      save(join(root, FOUND.replace(".json", ".md")), report(title, found.moments, found.findings));
+      save(join(root, FOUND.replace(".json", ".md")), report(title, found.moments, found.findings, found.app.skipped));
       if (!existsSync(join(root, SHEET))) save(join(root, SHEET), JSON.stringify(draft(found, title), null, 2));
       console.log(`${found.findings.filter((f) => f.binding.how !== "none").length} of ${found.findings.length} numbers change the app while it runs. They are in ${FOUND.replace(".json", ".md")}.`);
+      if (found.app.skipped.length) console.log(`Not read:\n${found.app.skipped.map((s) => `  ${s.file}. ${s.why}`).join("\n")}`);
       return;
     }
     const sheet = JSON.parse(readFileSync(join(root, SHEET), "utf8")) as Sheet;
@@ -70,7 +67,8 @@ async function main() {
       return;
     }
     save(join(root, SHEET), JSON.stringify(whole, null, 2));
-    console.log(`Every control changes the picture at both ends. Only your eyes can say whether it is any good:\n${result.sheets.map((s) => `  .studio-os/instrument-check-${s.seconds}s.png`).join("\n")}`);
+    save(join(root, MAPS), JSON.stringify(result.maps));
+    console.log(`Every control changes the picture at both ends, and the app looks the same when it starts from those numbers. Only your eyes can say whether it is any good:\n${result.sheets.map((s) => `  .studio-os/instrument-check-${s.seconds}s.png`).join("\n")}`);
   } finally {
     await browser.close();
   }
@@ -80,10 +78,10 @@ function print({ plain, resting, playing }: Measured) {
   const row = (name: string, pace: Measured["plain"], rest = "") => console.log(`${name.padEnd(16)} ${pace.fps.toFixed(1).padStart(5)} fps  frame ${pace.frame.typical.toFixed(1)} ms, 1 in 20 over ${pace.frame.worst.toFixed(1)} ms${rest}`);
   row("The app alone", plain);
   row("With controls", resting);
-  for (const p of playing) row(p.label, p.pace, `  hand to frame ${p.delay.typical.toFixed(1)} ms, 1 in 20 over ${p.delay.worst.toFixed(1)} ms  reloads ${p.reloads}, requests ${p.requests}`);
+  for (const p of playing) row(p.label, p.pace, `  ${p.delay.many ? `hand to frame ${p.delay.typical.toFixed(1)} ms, 1 in 20 over ${p.delay.worst.toFixed(1)} ms` : "the hand never reached it, so nothing was measured"}  reloads ${p.reloads}, requests ${p.requests}`);
 }
 
-function report(title: string, moments: number[], findings: Finding[]) {
+function report(title: string, moments: number[], findings: Finding[], skipped: { file: string; why: string }[]) {
   const most = (f: Finding) => Math.max(...f.effect);
   const cell = (x: string) => x.replaceAll("|", "\\|");
   const playable = findings.filter((f) => f.binding.how !== "none").sort((a, b) => most(b) - most(a));
@@ -107,7 +105,7 @@ ${table(playable.filter((f) => f.cell.lang === "css"))}
 ## Not playable
 
 ${[...why].map(([reason, list]) => `**${reason}** ${list.length} numbers.\n\n${list.map((f) => `- \`${f.cell.id}\` ${f.cell.text}`).join("\n")}`).join("\n\n")}
-`;
+${skipped.length ? `\n## Files that were not read\n\n${skipped.map((s) => `- \`${s.file}\` ${s.why}`).join("\n")}\n` : ""}`;
 }
 
 main().catch((error: Error) => {

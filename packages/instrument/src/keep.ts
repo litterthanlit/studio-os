@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, realpathSync, writeSync } from "node:fs";
 import { join, sep } from "node:path";
-import { lift, ownFile, readApp, type App } from "./app";
+import { lift, ownFile, readApp } from "./app";
 import { written } from "./control";
 import { HEX } from "./lift";
 import type { Kept } from "./deck/main";
@@ -9,22 +9,25 @@ import type { Cell, Edit } from "./types";
 /** Says no in words the builder can act on. */
 export class Refused extends Error {}
 
+/** A version, and what the code said for each of its numbers when the page read it. */
+export type Version = { values: Record<string, number | string>; from: Record<string, number | string> };
+
 /** What has to change in the files as they are now, so that the code says `values`. */
-export function editsNow(app: App, values: Record<string, number | string>): { edits: Edit[]; cells: Map<string, Cell> } {
-  const now = readApp(app.folder);
+export function editsNow(folder: string, { values, from }: Version): { edits: Edit[]; cells: Map<string, Cell> } {
+  const { cells } = readApp(folder);
   const edits: Edit[] = [];
   for (const [id, value] of Object.entries(values)) {
-    const before = app.cells.get(id);
-    if (!before) throw new Refused("Studio doesn’t know one of these numbers. Reload the page.");
-    if (typeof value !== typeof before.value || (typeof value === "number" ? !Number.isFinite(value) : !HEX.test(value))) throw new Refused("One of these values isn’t a number the code can hold.");
-    const cell = now.cells.get(id);
-    // Someone wrote here since the page opened. Their number wins over what is on screen.
-    if (!cell || cell.text !== before.text) throw new Refused(`${before.file} changed since you opened it. Your version is still here. Reload to play with the new code.`);
-    const text = written(before, value);
+    const cell = cells.get(id);
+    // Someone wrote here since the page read it. Their number wins over what is on screen.
+    if (!cell || cell.value !== from[id]) throw new Refused(changed(cell?.file ?? id.split("#")[0]));
+    if (typeof value !== typeof cell.value || (typeof value === "number" ? !Number.isFinite(value) : !HEX.test(value))) throw new Refused("One of these values isn’t a number the code can hold.");
+    const text = written(cell, value);
     if (text !== cell.text) edits.push({ file: cell.file, start: cell.start, end: cell.end, was: cell.text, text });
   }
-  return { edits: edits.sort((a, b) => a.file.localeCompare(b.file) || a.start - b.start), cells: now.cells };
+  return { edits: edits.sort((a, b) => a.file.localeCompare(b.file) || a.start - b.start), cells };
 }
+
+const changed = (file: string) => `${file} changed since you opened it. Your version is still here. Reload to play with the new code.`;
 
 /** Every other byte of the file stays. Edits are found in, and written over, the same text. */
 export function applyEdits(source: string, edits: Edit[]) {
@@ -38,26 +41,42 @@ export function applyEdits(source: string, edits: Edit[]) {
   return out + source.slice(at);
 }
 
+function cellsIn(source: string, file: string) {
+  try {
+    return lift(source, file, { slot: () => 0 }).cells;
+  } catch {
+    return [];
+  }
+}
+
 type Ready = { file: string; path: string; before: string; after: string };
 
-/** Writes a version into the app's own files, or changes nothing at all. `ours` hears about each file first. */
-export function keep(app: App, values: Record<string, number | string>, ours: (path: string, content: string) => void = () => {}): Kept {
+/** What the page runs of a file, for a host that hands files out while they can still change. */
+export type Pages = Map<string, string>;
+
+/** Writes a version into the app's own files, or changes nothing at all. */
+export function keep(folder: string, version: Version, pages: Pages = new Map()): Kept {
+  const { values } = version;
   let edits: Edit[];
   let lines: { file: string; line: number; was: string; now: string }[];
   const files: Ready[] = [];
   try {
-    const now = editsNow(app, values);
+    const now = editsNow(folder, version);
     edits = now.edits;
     lines = edits.map((e) => ({ file: e.file, line: [...now.cells.values()].find((c) => c.file === e.file && c.start === e.start)!.line, was: e.was, now: e.text }));
-    for (const file of new Set(edits.map((e) => e.file))) {
-      const path = placeOf(app.folder, file);
+    for (const file of new Set(Object.keys(values).map((id) => now.cells.get(id)!.file))) {
+      const path = placeOf(folder, file);
       const bytes = readFileSync(path);
       const before = bytes.toString("utf8");
       if (!Buffer.from(before).equals(bytes)) throw new Refused(`${file} isn’t plain text, so Studio left it alone.`);
+      // The numbers can still agree when a line like theirs was added above. The page would then play another one.
+      if (pages.has(file) && pages.get(file) !== before) throw new Refused(changed(file));
+      if (!edits.some((e) => e.file === file)) continue;
       const after = applyEdits(before, edits.filter((e) => e.file === file));
       // The new file has to say exactly what was on screen, and nothing else may have moved.
-      const cells = new Map(lift(after, file, { slot: () => 0 }).cells.map((c) => [c.id, c]));
-      for (const [id, value] of Object.entries(values)) if (app.cells.get(id)!.file === file && cells.get(id)?.text !== written(app.cells.get(id)!, value)) throw new Refused(`Studio couldn’t write ${file} the way it looks here. Nothing changed.`);
+      const cells = new Map(cellsIn(after, file).map((c) => [c.id, c.value]));
+      const old = [...now.cells.values()].filter((c) => c.file === file);
+      if (cells.size !== old.length || old.some(({ id, value }) => cells.get(id) !== (values[id] ?? value))) throw new Refused(`Studio couldn’t write ${file} the way it looks here. Nothing changed.`);
       files.push({ file, path, before, after });
     }
   } catch (error) {
@@ -67,22 +86,18 @@ export function keep(app: App, values: Record<string, number | string>, ours: (p
   const done: Ready[] = [];
   try {
     for (const it of files) {
-      ours(it.path, it.after);
-      overwrite(it.path, it.before, it.after);
+      // Told first, because the dev server hears about the change before this line ends.
+      pages.set(it.file, it.after);
       done.push(it);
+      overwrite(it.path, it.before, it.after);
     }
   } catch (error) {
     for (const it of done) {
-      ours(it.path, it.before);
-      overwrite(it.path, it.after, it.before);
+      pages.set(it.file, it.before);
+      if (it !== done.at(-1)) overwrite(it.path, it.after, it.before);
     }
     if (error instanceof Refused) return { ok: false, why: error.message };
     return { ok: false, why: `Studio couldn’t write the files (${(error as Error).message}). Your code is as it was.` };
-  }
-  // From here on this is what the code says.
-  for (const [id, value] of Object.entries(values)) {
-    const cell = app.cells.get(id)!;
-    app.cells.set(id, { ...cell, text: written(cell, value), value });
   }
   return { ok: true, lines };
 }
@@ -94,15 +109,24 @@ function placeOf(folder: string, file: string) {
   return path;
 }
 
+function fill(file: number, text: string) {
+  const bytes = Buffer.from(text);
+  for (let at = 0; at < bytes.length; ) at += writeSync(file, bytes, at, bytes.length - at, at);
+  ftruncateSync(file, bytes.length);
+}
+
 // In place, because dev servers on Linux miss a file that was replaced.
 function overwrite(path: string, before: string, after: string) {
   const file = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW);
   try {
     const now = readFileSync(file);
     if (!fstatSync(file).isFile() || !now.equals(Buffer.from(before))) throw new Refused("A file changed while Studio was saving. Your code is as it was.");
-    const bytes = Buffer.from(after);
-    for (let at = 0; at < bytes.length; ) at += writeSync(file, bytes, at, bytes.length - at, at);
-    ftruncateSync(file, bytes.length);
+    try {
+      fill(file, after);
+    } catch (error) {
+      fill(file, before);
+      throw error;
+    }
   } finally {
     closeSync(file);
   }

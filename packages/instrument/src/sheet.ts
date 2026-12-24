@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { App } from "./app";
 import { cellsOf } from "./control";
 import type { Finding, Found } from "./discover";
-import type { Cell, Part, Sheet } from "./types";
+import type { Cell, Sheet } from "./types";
 
 export const SHEET = ".studio-os/instrument.json";
 /** More words than this stop being an instrument and become a settings panel. */
@@ -14,7 +14,21 @@ export function readSheet(app: App, path = join(app.folder, SHEET)): Sheet | und
   const sheet = JSON.parse(readFileSync(path, "utf8")) as Sheet;
   const wrong = problemsIn(sheet, app);
   if (wrong.length) throw new Error(`${path} doesn’t fit this app:\n${wrong.map((w) => `  ${w}`).join("\n")}`);
-  return roomy(sheet, app);
+  return sheet;
+}
+
+/** Where in the picture each control matters, a row after the other from 0 to 9. `check` draws them. */
+export type Maps = Record<string, { width: number; map: string }>;
+export const MAPS = ".studio-os/instrument-maps.json";
+
+export function readMaps(app: App): Maps {
+  try {
+    const maps = JSON.parse(readFileSync(join(app.folder, MAPS), "utf8")) as Maps;
+    return Object.fromEntries(Object.entries(maps).filter(([, m]) => m.width > 0 && /^\d+$/.test(m.map)));
+  } catch {
+    // Without them every word looks the same, and the first two answer to Alt.
+    return {};
+  }
 }
 
 export function problemsIn(sheet: Sheet, app: App): string[] {
@@ -43,20 +57,6 @@ export function problemsIn(sheet: Sheet, app: App): string[] {
       }
   }
   return wrong;
-}
-
-/** After a kept change the code can stand at, or past, one end. That end moves out so there is still room to play. */
-function roomy(sheet: Sheet, app: App): Sheet {
-  const room = (part: Part): Part => {
-    if (!("cell" in part)) return part;
-    const base = Number(app.cells.get(part.cell)!.value);
-    const span = Math.abs(part.high - part.low);
-    const up = Math.sign(part.high - part.low);
-    const [least, most] = sheet.limits[part.cell] ?? [-Infinity, Infinity];
-    const within = (x: number) => Math.min(most, Math.max(least, x));
-    return { ...part, low: (base - part.low) * up < span * 0.15 ? within(base - up * span * 0.4) : part.low, high: (part.high - base) * up < span * 0.15 ? within(base + up * span * 0.4) : part.high };
-  };
-  return { ...sheet, controls: sheet.controls.map((c) => ({ ...c, parts: c.parts.map(room) })) };
 }
 
 /** What every control needs besides its name and its reach. */

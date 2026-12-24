@@ -1,11 +1,11 @@
 /** A running app becomes an instrument. Its numbers are found, played by hand, compared and kept, and its code is never lost. */
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, get as httpGet, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { planFor, readApp } from "../packages/instrument/src/app";
 import { deckScript, pageScript, stillScript, workshopScript } from "../packages/instrument/src/bundle";
 import { check, openStill } from "../packages/instrument/src/check";
@@ -13,10 +13,11 @@ import { valuesOf } from "../packages/instrument/src/control";
 import { deckPage } from "../packages/instrument/src/deck/page";
 import type { Deck } from "../packages/instrument/src/deck/main";
 import { advance, discover } from "../packages/instrument/src/discover";
-import { editsNow, keep } from "../packages/instrument/src/keep";
+import { editsNow, keep, type Version } from "../packages/instrument/src/keep";
 import { lift } from "../packages/instrument/src/app";
 import { play } from "../packages/instrument/src/play";
 import { serve, viteOf } from "../packages/instrument/src/server";
+import { save } from "../packages/instrument/src/save";
 import { bind } from "../packages/instrument/src/sheet";
 import type { Sheet, Take } from "../packages/instrument/src/types";
 import { studio } from "../packages/instrument/src/vite";
@@ -30,9 +31,22 @@ function copy() {
   const at = realpathSync(mkdtempSync(path.join(tmpdir(), "studio-instrument-proof-")));
   temporary.push(at);
   cpSync(fixture, at, { recursive: true });
-  symlinkSync(path.join(root, "node_modules"), path.join(at, "node_modules"));
+  // The app's packages, and one more that keeps its own copies of numbers the way a 3D library does.
+  const packages = path.join(at, "node_modules");
+  mkdirSync(packages);
+  for (const name of readdirSync(path.join(root, "node_modules"))) if (!name.startsWith(".")) symlinkSync(path.join(root, "node_modules", name), path.join(packages, name));
+  renameSync(path.join(at, "little-lens"), path.join(packages, "little-lens"));
   return at;
 }
+/** An app of one script that draws on `x`. */
+function small(script: string) {
+  const at = copy();
+  for (const file of readdirSync(path.join(at, "src"))) rmSync(path.join(at, "src", file));
+  writeFileSync(path.join(at, "index.html"), `<!doctype html><style>body{margin:0}canvas{display:block}</style><canvas id="c" width="480" height="300"></canvas><script type="module" src="/src/main.js"></script>`);
+  writeFileSync(path.join(at, "src/main.js"), `const x = document.getElementById("c").getContext("2d");\nconst clear = () => { x.fillStyle = "#112233"; x.fillRect(0, 0, 480, 300); x.fillStyle = "#ffcc00"; };\n${script}\n`);
+  return at;
+}
+const squares = `const SIZE = 40.5;\nconst TOP = 20.5;\nfunction draw() { clear(); x.fillRect(20, TOP, SIZE, SIZE); globalThis.out = [SIZE, TOP]; requestAnimationFrame(draw); }\nrequestAnimationFrame(draw);`;
 const sourceOf = (folder: string) => new Map([...readdirSync(path.join(folder, "src")).map((f) => `src/${f}`), "index.html"].map((f) => [f, readFileSync(path.join(folder, f), "utf8")]));
 
 const controls: Sheet["controls"] = [
@@ -66,6 +80,76 @@ function reading() {
   }
   assert.deepEqual(sourceOf(folder), before);
   console.log(`ok reading · ${app.cells.size} numbers and colors in ${before.size - 1} files, each at its exact place`);
+}
+
+/** Code that is easy to break by writing into it. It has to run as before, and a kept number has to read back. */
+async function writing() {
+  const { transform } = await import("esbuild");
+  for (const code of [
+    "const _v = 1.5, _s1 = 2.5, _S = 3.5; export { _v, _s1, _S };",
+    "const o = {}; const w = 9; o.size = (w / 12.5);",
+    "export function f() { return[1.5, 2.5] }",
+    "export function f() { return'#ff8800' }",
+    "export default{ a: 2.5 }",
+    "for (const n of[1.5, 2.5]) console.log(n);",
+    "class A { set x(v) {} } class B extends A { constructor() { super(); super.x = 0.5; } }",
+    "#!/usr/bin/env node\nconst a = 0.5; console.log(a);",
+    "const SIZE = 2.5; export default SIZE;",
+  ]) {
+    const lifted = lift(code, "src/a.js", { slot: () => 0 });
+    assert.ok(lifted.cells.length > 0, code);
+    assert.equal(lifted.code.split("\n").length, code.split("\n").length, code);
+    await transform(lifted.code, { loader: "js", format: "esm" }).catch((error: Error) => assert.fail(`${code} no longer runs. ${error.message}`));
+  }
+  const folder = small("");
+  const file = path.join(folder, "src/a.js");
+  for (const [code, to, says] of [
+    ["export const chance = (h) => h() < 0.2;", 0, "h() < 0.0;"],
+    ["export function f(c) { c.arc(1.5, 0); }", 1, "c.arc(1.0, 0)"],
+    ["export function f(x) { return x-0.5 }", -0.3, "x-(-0.3)"],
+    ["export const LIFT = -0.5;", 0.2, "LIFT = 0.2;"],
+    ["export const s = `void main() { float lift = 0.0; gl_FragColor = vec4(lift); }`;", -0.3, "lift = -0.3;"],
+  ] as const) {
+    writeFileSync(file, code);
+    const app = readApp(folder);
+    const [id] = [...app.cells.keys()].filter((k) => k.startsWith("src/a.js#"));
+    const kept = keep(folder, version(app, { [id]: to }));
+    assert.ok(kept.ok, `${code} ${JSON.stringify(kept)}`);
+    assert.ok(readFileSync(file, "utf8").includes(says), readFileSync(file, "utf8"));
+    assert.equal(readApp(folder).cells.get(id)?.value, to, `${id} is not found again after it was kept`);
+    // And from there it can be kept once more.
+    assert.ok(keep(folder, version(readApp(folder), { [id]: 0.7 })).ok);
+  }
+  const shader = small("");
+  writeFileSync(path.join(shader, "src/a.frag"), "void main() { gl_FragColor = vec4(0.3); }");
+  assert.deepEqual(readApp(shader).skipped.map((s) => s.file), ["src/a.frag"], "What was not read has to be said");
+  mkdirSync(path.join(shader, ".studio-os"));
+  const elsewhere = path.join(copy(), "notes.md");
+  writeFileSync(elsewhere, "my own notes");
+  symlinkSync(elsewhere, path.join(shader, ".studio-os/instrument.json"));
+  assert.throws(() => save(path.join(shader, ".studio-os/instrument.json"), "{}"), /is a link/);
+  assert.equal(readFileSync(elsewhere, "utf8"), "my own notes");
+  console.log("ok writing · awkward code still runs, and zero, one and negative numbers read back");
+}
+
+/** A word is offered only when the screen shows what the code would. */
+async function honest(browser: Browser, scripts: Scripts) {
+  const options = { browser, scripts, moments: [1], size };
+  const how = async (script: string, id: string) => (await discover(small(script), options)).findings.find((f) => f.cell.id === `src/main.js#${id}`)!.binding;
+  // It is drawn in every frame, and the corner was worked out from it once.
+  const twice = `const SIZE = 40.5;\nlet corner = 240 - SIZE / 2;\nfunction draw() { clear(); x.fillRect(corner, 100, SIZE, SIZE); requestAnimationFrame(draw); }\nrequestAnimationFrame(draw);`;
+  assert.match(JSON.stringify(await how(twice, "SIZE")), /also reads it once/);
+  const folder = small(twice);
+  const claimed = await check(folder, { version: 1, title: "", limits: {}, bindings: { "src/main.js#SIZE": { how: "live" } }, controls: [{ id: "size", label: "Size", parts: [{ cell: "src/main.js#SIZE", low: 10.5, high: 90.5 }] }] }, options);
+  assert.match(claimed.problems.join(), /doesn’t look the way the code would/, "A sheet written by hand is held to the same");
+  // Making one of the app's own things again could do anything.
+  const busy = `const all = [];\nclass Sprite { constructor(size) { this.size = size; all.push(this); } }\nconst s = new Sprite(40.5);\nfunction draw() { clear(); x.fillRect(20, 20, s.size, s.size); requestAnimationFrame(draw); }\nrequestAnimationFrame(draw);`;
+  assert.equal((await how(busy, "s.Sprite")).how, "none");
+  // A step of time is not a clock, and two numbers tried together must not hide each other.
+  const step = `let last = performance.now(), at = 0;\nfunction draw(now) { const deltaTime = Math.max(0, now - last) / 1000; last = now; const d = 60.5 * deltaTime; at = (at + d) % 400; clear(); x.fillRect(at, 20, 60, 60); requestAnimationFrame(draw); }\nrequestAnimationFrame(draw);`;
+  const rate = (await discover(small(step), options)).findings.find((f) => f.cell.id === "src/main.js#draw.d")!;
+  assert.ok(rate.binding.how === "live" && rate.motion && !rate.cell.clock, JSON.stringify(rate));
+  console.log("ok honest · numbers the app also read once, and things that must not be made twice, are not offered");
 }
 
 /* Finding out what the numbers do */
@@ -111,17 +195,16 @@ async function finding(browser: Browser, scripts: Scripts): Promise<Sheet> {
 
 /* Playing */
 
-type DeckTest = { readings: { asked: number; drawn: number }[]; take(): Take; history(): { now: { tries: { take: Take }[]; at: number }; past: unknown[] }; look(on: boolean): void };
+type DeckTest = { readings: { asked: number; drawn: number }[]; take(): Take; history(): { now: { tries: { take: Take }[]; at: number }; past: unknown[] } };
 declare const studioDeck: DeckTest;
 
-async function openDeck(browser: Browser, url: string) {
+async function openDeck(browser: Browser | BrowserContext, url: string) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 640 } });
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(url);
   const app = () => page.frames().find((f) => f !== page.mainFrame())!;
   await page.waitForFunction(() => studioDeck.readings.length > 0);
-  await page.evaluate(() => studioDeck.look(false));
   return { page, app, errors };
 }
 const word = (page: Page, name: string) => page.getByRole("slider", { name, exact: true });
@@ -233,6 +316,87 @@ async function playing(browser: Browser, sheet: Sheet) {
   }
 }
 
+/* Playing while the code changes, in two windows, and with a quick hand */
+
+async function living(browser: Browser) {
+  const folder = small(squares);
+  const file = path.join(folder, "src/main.js");
+  const sheet: Sheet = { version: 1, title: "Squares", limits: {}, bindings: { "src/main.js#SIZE": { how: "live" }, "src/main.js#TOP": { how: "live" } }, controls: [{ id: "size", label: "Size", parts: [{ cell: "src/main.js#SIZE", low: 10.5, high: 90.5 }] }, { id: "top", label: "Top", parts: [{ cell: "src/main.js#TOP", low: 5.5, high: 90.5 }] }] };
+  const it = await play(folder, { sheet });
+  const context = await browser.newContext({ viewport: { width: 1000, height: 640 } });
+  const { page, app } = await openDeck(context, it.url);
+  const out = (at = app) => at().evaluate(() => (globalThis as unknown as { out: number[] }).out);
+  const shows = async (want: (now: number[]) => boolean, why: string) => {
+    for (let i = 0; i < 50; i += 1) {
+      const now = await out().catch(() => undefined);
+      if (now && want(now)) return;
+      await page.waitForTimeout(100);
+    }
+    assert.fail(`${why}. It shows ${await out()}`);
+  };
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const keepIt = async () => { await button("Keep").click(); await page.getByText("It’s in your code now").waitFor(); };
+  const count = () => page.evaluate(() => studioDeck.history().past.length);
+  try {
+    // The builder changes a number in their editor.
+    await drag(page, "Top", 100);
+    const top = (await out())[1];
+    writeFileSync(file, readFileSync(file, "utf8").replace("40.5", "60.5"));
+    await shows(([size, at]) => size === 60.5 && at === top, "An edit in the editor has to show, and the other word has to stay");
+    await keepIt();
+    assert.match(readFileSync(file, "utf8"), /SIZE = 60\.5/, "Keep must not undo the edit");
+    const kept = readFileSync(file, "utf8");
+    // Vite misses a second write to the same file within 50 ms, with or without Studio.
+    await page.waitForTimeout(150);
+    writeFileSync(file, kept.replace("[SIZE, TOP]", "[SIZE, TOP, 7]"));
+    await shows((now) => now[2] === 7, "An edit after Keep has to show");
+    writeFileSync(file, kept);
+    await shows((now) => now.length === 2, "Taking an edit back has to show as well");
+
+    // One step back while the hand still holds a word is the moment before it was taken.
+    const before = await taken(page);
+    const steps = await count();
+    await drag(page, "Size", 60, { release: false });
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.mouse.move(700, 300, { steps: 3 });
+    await page.mouse.up();
+    assert.deepEqual(await taken(page), before);
+    assert.equal(await count(), steps);
+    // A key right after a step back wins over the way there.
+    await drag(page, "Size", 200);
+    await word(page, "Size").focus();
+    await page.keyboard.press("ControlOrMeta+z");
+    await page.keyboard.press("ArrowRight");
+    await page.waitForTimeout(500);
+    assert.equal((await taken(page)).size, 0.05);
+
+    // What drifts belongs to the version it started in.
+    await button("Duplicate this version").click();
+    await word(page, "Size").focus();
+    await page.keyboard.press("Home");
+    const first = await page.evaluate(() => studioDeck.history().now.tries[0].take);
+    await button("Wander").focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(500);
+    await button("Version 1").click();
+    await page.waitForTimeout(500);
+    assert.deepEqual(await page.evaluate(() => studioDeck.history().now.tries[0].take), first, "Picking a version while everything drifts must not change it");
+
+    // Two windows would write over each other, so the older one steps aside and says so.
+    const second = await openDeck(context, it.url);
+    await page.getByText("another window").waitFor();
+    await drag(second.page, "Top", 60);
+    const theirs = await second.page.evaluate(() => JSON.stringify(studioDeck.history().now));
+    await page.reload();
+    await page.waitForFunction(() => studioDeck.readings.length > 0);
+    assert.equal(await page.evaluate(() => JSON.stringify(studioDeck.history().now)), theirs);
+    console.log("ok living · edits in the editor show at once, steps back are exact, and no version is lost");
+  } finally {
+    await context.close();
+    await it.close();
+  }
+}
+
 /* A speed can change without a jump */
 
 async function moving(browser: Browser, scripts: Scripts, sheet: Sheet) {
@@ -261,6 +425,8 @@ declare const StudioWorkshop: typeof import("../packages/instrument/src/page/wor
 /* Keeping */
 
 const values = (app: ReturnType<typeof readApp>, sheet: Sheet, take: Take) => Object.fromEntries(valuesOf(sheet, take, app.cells));
+/** What the page sends: the values, and what the code said for them when it was read. */
+const version = (app: ReturnType<typeof readApp>, given: Version["values"]): Version => ({ values: given, from: Object.fromEntries(Object.keys(given).map((id) => [id, app.cells.get(id)?.value ?? 0])) });
 const take: Take = { spread: 0.7, dots: 0.5, hue: -0.8, zoom: -0.4, spin: 0.5, lens: 0.6, words: 0.5 };
 
 async function pictureOf(page: Page) {
@@ -307,9 +473,9 @@ async function keeping(browser: Browser, scripts: Scripts, sheet: Sheet) {
   };
   assert.equal(await clean(), asWritten, "Being playable must not change how the app looks");
 
-  const app = readApp(folder);
-  const written = readApp(copy());
-  const kept = keep(app, values(written, sheet, take));
+  const written = readApp(folder);
+  const write = (given: Version["values"]) => keep(folder, version(readApp(folder), given));
+  const kept = write(values(written, sheet, take));
   assert.ok(kept.ok, JSON.stringify(kept));
   assert.equal(kept.lines.length, 7);
   const after = sourceOf(folder);
@@ -319,14 +485,14 @@ async function keeping(browser: Browser, scripts: Scripts, sheet: Sheet) {
   assert.equal(await clean(), onScreen, "The code now draws what was on screen, to the pixel");
 
   // A speed changed halfway leaves the motion where it was, so it can only match from the start. Everything else matches from any moment.
-  assert.ok(keep(app, values(written, sheet, unmoved)).ok);
+  assert.ok(write(values(written, sheet, unmoved)).ok);
   assert.equal(await clean(), changedLate, "What was changed after three seconds matches as well");
-  assert.ok(keep(app, values(written, sheet, take)).ok);
+  assert.ok(write(values(written, sheet, take)).ok);
 
-  const again = keep(app, values(written, sheet, take));
+  const again = write(values(written, sheet, take));
   assert.ok(again.ok && again.lines.length === 0, "Keeping twice changes nothing");
   const back = values(written, sheet, {});
-  assert.ok(keep(app, back).ok);
+  assert.ok(write(back).ok);
   assert.deepEqual(sourceOf(folder), before, "Keeping the original puts every byte back");
   console.log("ok keeping · 7 numbers in 5 files, the rebuilt app matches the screen to the pixel, and it goes back byte for byte");
 }
@@ -336,27 +502,27 @@ async function keeping(browser: Browser, scripts: Scripts, sheet: Sheet) {
 async function refusing(sheet: Sheet) {
   const folder = copy();
   const app = readApp(folder);
-  const kept = values(app, sheet, take);
+  const kept = version(app, values(app, sheet, take));
   const look = path.join(folder, "src/look.js");
   const original = readFileSync(look, "utf8");
 
   // Edits around a number are fine. Edits to it are not.
   writeFileSync(look, `// A note from the builder\n${original}`);
-  assert.equal(editsNow(app, kept).edits.length, 7);
+  assert.equal(editsNow(folder, kept).edits.length, 7);
   writeFileSync(look, original.replace("0.62", "0.5"));
   const before = sourceOf(folder);
-  const no = keep(app, kept);
+  const no = keep(folder, kept);
   assert.ok(!no.ok && /changed since you opened it/.test(no.why));
   assert.deepEqual(sourceOf(folder), before, "One file that cannot be written means none are");
   writeFileSync(look, original);
 
-  for (const bad of [{ "src/look.js#SPREAD": Number.NaN }, { "src/look.js#SPREAD": "1;alert(1)" }, { "src/look.js#PAINT.ink": '#fff"; alert(1); "' }, { "src/none.js#x": 1 }]) assert.equal(keep(app, bad as never).ok, false, JSON.stringify(bad));
+  for (const bad of [{ "src/look.js#SPREAD": Number.NaN }, { "src/look.js#SPREAD": "1;alert(1)" }, { "src/look.js#PAINT.ink": '#fff"; alert(1); "' }, { "src/none.js#x": 1 }]) assert.equal(keep(folder, version(app, bad as never)).ok, false, JSON.stringify(bad));
 
   const outside = path.join(copy(), "outside.js");
   writeFileSync(outside, original);
   rmSync(look);
   symlinkSync(outside, look);
-  assert.equal(keep(app, kept).ok, false);
+  assert.equal(keep(folder, kept).ok, false);
   assert.equal(readFileSync(outside, "utf8"), original, "A link must not lead out of the app");
   rmSync(look);
   writeFileSync(look, original);
@@ -364,12 +530,18 @@ async function refusing(sheet: Sheet) {
   const it = await play(folder, { sheet });
   try {
     const key = new URL(it.url).searchParams.get("key")!;
-    const post = (headers: Record<string, string>, body: unknown = { values: kept }) => fetch(new URL("/__studio/keep", it.url), { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }).then((r) => r.status);
+    const post = (headers: Record<string, string>, body: unknown = kept) => fetch(new URL("/__studio/keep", it.url), { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }).then((r) => r.status);
     assert.equal((await fetch(new URL("/__studio/", it.url))).status, 403);
     assert.equal(await post({}), 403);
     assert.equal(await post({ "x-studio-key": key, origin: "https://example.test" }), 403);
-    assert.equal(await post({ "x-studio-key": key }, { values: { "src/main.js#constructor.show": 3 } }), 400, "Only what the controls move can be kept");
+    assert.equal(await post({ "x-studio-key": key }, version(app, { "src/main.js#constructor.show": 3 })), 400, "Only what the controls move can be kept");
     assert.equal(readFileSync(look, "utf8"), original);
+    // Any page can make the browser ask for these. None may stop the app or be read by another page.
+    const raw = (path: string, headers: Record<string, string> = {}) => new Promise<IncomingMessage>((done, fail) => httpGet({ host: "127.0.0.1", port: new URL(it.url).port, path, headers }, (response) => done(response.resume())).on("error", fail));
+    for (const at of ["//", "/__studio//", "/__studio/%", "/__studio/keep?%"]) await raw(at);
+    assert.equal((await raw("/__studio/", { host: "evil.test" })).statusCode, 403);
+    for (const at of ["/", "/src/look.js"]) assert.equal((await raw(at, { origin: "http://localhost:9999" })).headers["access-control-allow-origin"], undefined, `${at} can be read by another page`);
+    for (const origin of ["null", "http://localhost:9999"]) assert.equal(await post({ "x-studio-key": key, origin }), 403);
     assert.equal(await post({ "x-studio-key": key }), 200);
     assert.notEqual(readFileSync(look, "utf8"), original);
   } finally {
@@ -410,11 +582,11 @@ async function elsewhere(browser: Browser, scripts: Scripts, sheet: Sheet) {
     await page.waitForTimeout(100);
     assert.ok((await frame().evaluate(() => (globalThis as unknown as { art: { zoom: number } }).art.zoom)) > 1.1);
     assert.deepEqual(asked, [], "The preview hears nothing while someone plays");
-    const given = await page.evaluate(() => new Promise<{ values: Record<string, number | string> }>((done) => {
+    const given = await page.evaluate(() => new Promise<Version>((done) => {
       addEventListener("studio-keep", (e) => done((e as CustomEvent).detail));
       ([...document.querySelectorAll("button")].find((b) => b.textContent === "Keep") as HTMLButtonElement).click();
     }));
-    const { edits } = editsNow(app, given.values);
+    const { edits } = editsNow(folder, given);
     assert.deepEqual(edits.map((e) => e.file), ["src/look.js", "src/main.js"]);
     assert.deepEqual(errors, []);
     console.log("ok elsewhere · built files in a sandbox on another origin, and the change comes back as exact edits");
@@ -430,6 +602,7 @@ type Scripts = { page: string; still: string; workshop: string };
 async function main() {
   mkdirSync(path.join(root, "node_modules/.cache"), { recursive: true });
   reading();
+  await writing();
   if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") return void console.log("skip the browser part (STUDIO_OS_DISABLE_SCREENSHOT is set)");
   const [page, still, workshop] = await Promise.all([pageScript(), stillScript(), workshopScript()]);
   const scripts = { page, still, workshop };
@@ -437,7 +610,9 @@ async function main() {
   const browser = await chromium.launch({ executablePath, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
   try {
     const sheet = await finding(browser, scripts);
+    await honest(browser, scripts);
     await playing(browser, sheet);
+    await living(browser);
     await moving(browser, scripts, sheet);
     await keeping(browser, scripts, sheet);
     await refusing(sheet);

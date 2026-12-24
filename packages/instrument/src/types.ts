@@ -13,6 +13,8 @@ export type Cell = {
   lang: "js" | "glsl" | "css";
   /** The CSS unit that follows the number. */
   unit?: string;
+  /** What stands beside it would run into a new sign, or into any number at all. Then it needs brackets. */
+  tight?: "minus" | "any";
   line: number;
   name: string;
   inside: string;

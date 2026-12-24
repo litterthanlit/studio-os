@@ -31,8 +31,6 @@ export async function measure(folder: string, { browser, seconds = 3, size = { w
     await page.goto(it.url, { waitUntil: "networkidle" });
     await page.waitForFunction(() => (globalThis as unknown as Deck).studioDeck.readings.length > 0);
     await page.waitForTimeout(1500);
-    // Looking for what matters under the pointer draws extra frames, and here only the hand is measured.
-    await page.evaluate(() => (globalThis as unknown as Deck).studioDeck.look(false));
     const app = page.frames().find((f) => f !== page.mainFrame())!;
     const resting = await pace(app, seconds);
     const playing: Measured["playing"] = [];
@@ -55,7 +53,7 @@ export async function measure(folder: string, { browser, seconds = 3, size = { w
     await it.close();
   }
 }
-type Deck = { studioDeck: { readings: { asked: number; drawn: number }[]; look(on: boolean): void } };
+type Deck = { studioDeck: { readings: { asked: number; drawn: number }[] } };
 
 async function sweep(page: Page, label: string, seconds: number) {
   const box = (await page.getByRole("slider", { name: label, exact: true }).boundingBox())!;

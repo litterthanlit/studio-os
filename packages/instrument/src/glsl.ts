@@ -2,14 +2,16 @@
 // meaning, and the page declares those names as uniforms once the whole shader is known.
 
 type Token = { at: number; end: number; text: string; type: "number" | "name" | "sign" };
-export type Found = { start: number; end: number; name: string; inside: string };
+/** `at` is where the digits start. A sign before them belongs to the number. */
+export type Found = { at: number; start: number; end: number; name: string; inside: string };
 /** Numbers that grow the product they share with `clock`, so `clock * number` is a phase. */
 export type Phase = { clock: string; numbers: number[] };
 
 const SHADER = /\bvoid\s+main\s*\(|\bgl_(?:Position|FragColor|FragCoord)\b|(?:^|\n)\s*(?:uniform|varying|attribute|precision)\s+\w|\b(?:float|vec[234]|mat[234])\s+\w+\s*\([^)]*\)\s*\{/;
 export const isShader = (text: string) => SHADER.test(text) && /;/.test(text);
 
-export const isClock = (name: string) => /time|clock|elapsed/i.test(name);
+// Whether it really runs like one is watched in the page.
+export const isClock = (name: string) => /time|clock|elapsed/i.test(name) && !/delta|diff|life|step|frame|scale|out|stamp|rate|speed/i.test(name);
 
 export function readShader(source: string): { found: Found[]; phases: Phase[] } {
   const tokens = tokensOf(source);
@@ -35,9 +37,14 @@ export function readShader(source: string): { found: Found[]; phases: Phase[] } 
     // A constant needs a value the compiler knows. Array sizes and layouts do too.
     if (head.includes("const") || head.includes("layout") || bracketed(tokens, i, statement)) continue;
     if (depth === 0 || i < loopEnd) continue;
-    found.push({ start: token.at, end: token.end, name: nameNear(tokens, i, statement), inside: fn });
+    const signed = tokens[i - 1]?.text === "-" && !["name", "number"].includes(tokens[i - 2]?.type) && ![")", "]"].includes(tokens[i - 2]?.text);
+    let [first, last] = [signed ? i - 1 : i, i];
+    const start = tokens[first].at;
+    // Brackets around a lone number are there for its sign, and must not change what it is called.
+    while (tokens[first - 1]?.text === "(" && tokens[last + 1]?.text === ")" && tokens[first - 2]?.type !== "name") (first -= 1), (last += 1);
+    found.push({ at: token.at, start, end: token.end, name: nameNear(tokens, first, last, statement), inside: fn });
   }
-  return { found, phases: phasesOf(tokens, new Set(found.map((f) => f.start))) };
+  return { found, phases: phasesOf(tokens, new Set(found.map((f) => f.at))) };
 }
 
 function tokensOf(source: string): Token[] {
@@ -85,9 +92,9 @@ function bracketed(tokens: Token[], at: number, from: number) {
 }
 
 // What the statement sets, or the name the number is used with.
-function nameNear(tokens: Token[], at: number, from: number) {
-  for (let i = from; i < at; i += 1) if (/^[-+*/]?=$/.test(tokens[i + 1]?.text ?? "") && tokens[i].type === "name") return tokens[i].text;
-  for (const step of [-2, 2, -1, 1]) if (tokens[at + step]?.type === "name") return tokens[at + step].text;
+function nameNear(tokens: Token[], first: number, last: number, from: number) {
+  for (let i = from; i < first; i += 1) if (/^[-+*/]?=$/.test(tokens[i + 1]?.text ?? "") && tokens[i].type === "name") return tokens[i].text;
+  for (const at of [first - 2, last + 2, first - 1, last + 1]) if (tokens[at]?.type === "name") return tokens[at].text;
   return "";
 }
 

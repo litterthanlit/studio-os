@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { lift, ownFile, planFor, setupFor, type App } from "./app";
+import { lift, ownFile, planFor, readApp, setupFor, type App } from "./app";
+import type { Pages } from "./keep";
 import type { Sheet } from "./types";
 
 type Tag = { tag: string; attrs?: Record<string, string>; children: string; injectTo: "head-prepend" };
@@ -13,8 +15,7 @@ export type VitePlugin = {
 };
 
 /** Makes the app playable on its way to the browser. The app's folder and its Vite config stay as they are. */
-export function studio({ app, sheet, key, page, before = "", workshop = false, ours }: { app: App; sheet?: Sheet; key: string; page: string; before?: string; workshop?: boolean; ours?: (file: string, code: string) => boolean }): VitePlugin {
-  const plan = planFor(app, sheet);
+export function studio({ app, sheet, key, page, before = "", workshop = false, pages = new Map() }: { app: App; sheet?: Sheet; key: string; page: string; before?: string; workshop?: boolean; pages?: Pages }): VitePlugin {
   return {
     name: "studio-instrument",
     enforce: "pre",
@@ -23,14 +24,18 @@ export function studio({ app, sheet, key, page, before = "", workshop = false, o
       const file = options?.ssr ? undefined : ownFile(app.folder, path);
       if (!file || /\b(?:raw|url|worker)\b/.test(query ?? "")) return;
       if (app.skipped.some((s) => s.file === file)) return;
-      const lifted = lift(code, file, plan);
+      pages.set(file, readFileSync(join(app.folder, file), "utf8"));
+      const lifted = lift(code, file, planFor(app, sheet));
       return lifted.code !== code ? { code: lifted.code, map: null } : undefined;
     },
     transformIndexHtml: () => [{ tag: "script", children: `${before}${page};StudioPage.start(${JSON.stringify({ ...setupFor(app, key, sheet), workshop: workshop || !sheet }).replace(/</g, "\\u003c")});`, injectTo: "head-prepend" }],
-    // The page already shows what Keep wrote, so it does not reload.
     async handleHotUpdate({ file, read }) {
       const own = ownFile(app.folder, file);
-      if (own && ours?.(join(app.folder, own), await read())) return [];
+      if (!own) return;
+      // The page already shows what Keep wrote, so it does not reload.
+      if (pages.get(own) === (await read())) return [];
+      // A file the builder is in the middle of can be broken for a moment. The next save reads it again.
+      Object.assign(app, readApp(app.folder, app.slot));
     },
   };
 }

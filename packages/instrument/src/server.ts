@@ -23,7 +23,11 @@ export async function viteOf(folder: string): Promise<Vite> {
 
 export async function serve(folder: string, plugins: (VitePlugin | { name: string; configureServer(server: ViteServer): void })[], { port = 0, cache = "plain" } = {}): Promise<Server> {
   const vite = await viteOf(folder);
-  const server = await vite.createServer({ root: resolve(folder), plugins, logLevel: "error", clearScreen: false, cacheDir: resolve(folder, "node_modules/.cache/studio-os", cache), server: { host: "127.0.0.1", port: port || undefined, strictPort: false, open: false } });
+  const server = await vite.createServer({
+    root: resolve(folder), plugins, logLevel: "error", clearScreen: false, cacheDir: resolve(folder, "node_modules/.cache/studio-os", cache),
+    // Vite lets any page on this computer read the app by default, and the app's page holds the key.
+    server: { host: "127.0.0.1", port: port || undefined, strictPort: false, open: false, cors: false },
+  });
   await server.listen();
   return { url: server.resolvedUrls!.local[0], close: () => server.close() };
 }

@@ -25,6 +25,7 @@ export type Found = { app: App; moments: number[]; findings: Finding[]; seconds:
 export type Options = { browser: Browser; scripts: { page: string; still: string; workshop: string }; moments?: number[]; size?: { width: number; height: number }; press?: string[]; log?: (line: string) => void };
 
 const STEP = 50;
+const APART = "The app also reads it once, while it starts, so the screen and the code would not agree.";
 const STUCK = "Some values stop the app from finishing a frame.";
 
 /** Tries every number and color in the app while it runs, and measures what each one does to the picture. */
@@ -123,6 +124,9 @@ export async function discover(folder: string, { browser, scripts, moments = [3,
       finding.motion = true;
       finding.binding = reach(cell);
     }
+    const playable = cells.filter((c) => findings.get(c.id)!.binding.how !== "none");
+    log(`Starting the app again with ${playable.length} numbers already in its code`);
+    for (const cell of await startsApart(playable, findings, app, browser, server.url, size, press, moments[0])) Object.assign(findings.get(cell.id)!, { binding: { how: "none", why: APART }, motion: undefined });
     // A palette has colors for other pictures than the ones that were on screen, and two limits in one line can hide each other.
     const family = ({ kind, file, inside, lang, name }: Cell) => (lang !== "js" ? undefined : inside === "" ? `${kind} ${file}#${name.split(".")[0]}` : `${file}#${inside}()`);
     const reached = new Map([...findings.values()].filter((f) => (f.cell.inside === "" ? f.binding.how !== "none" && !f.motion : f.binding.how === "replay")).map((f) => [family(f.cell), f]));
@@ -259,14 +263,60 @@ export function apart(one: string, other: string) {
   return moved / a.length;
 }
 
-// Two runs of the same seconds, one with the numbers changed. Many numbers share a run, and only groups that
-// changed something are split further.
+/** A page that starts with these numbers, as if they were in the code. */
+export const givenFrom = (page: Page, changes: Change[]) => page.addInitScript((c) => ((globalThis as { __studioGiven?: unknown }).__studioGiven = c), changes);
+
+// The app started with a number in its code, and the app given the same number right after it started. When they
+// differ, some copy did not follow, and what is on screen is not what Keep would write.
+async function startsApart(cells: Cell[], findings: Map<string, Finding>, app: App, browser: Browser, url: string, size: { width: number; height: number }, press: string[], start: number) {
+  const run = async (group: Cell[], early: boolean) => {
+    const changes = together(group);
+    const page = await browser.newPage({ viewport: size });
+    try {
+      if (early) await givenFrom(page, changes);
+      await page.goto(url, { waitUntil: "networkidle" });
+      const replays = group.flatMap((c) => { const b = findings.get(c.id)!.binding; return b.how === "replay" ? [[c.slot, app.slot("call", b.call)] as const] : []; });
+      if (!early) await page.evaluate(([c, calls]) => { const shop = StudioWorkshop.shop(); for (const [slot, call] of calls) shop.replays.set(slot, call); shop.set(c); }, [changes, replays] as const);
+      await advance(page, 0.2);
+      for (const key of press) await page.keyboard.press(key), await advance(page, 0.1);
+      await advance(page, start);
+      return await page.evaluate(() => StudioWorkshop.picture());
+    } finally {
+      await page.close();
+    }
+  };
+  return split(cells, async (group) => apart(...((await Promise.all([run(group, true), run(group, false)])) as [string, string])) > 0.001);
+}
+
+/** One value for each. Neighbours go opposite ways, because `speed` and the 1000 it is divided by would cancel out. */
+const together = (group: Cell[]) => group.map((c, i) => [c.slot, testsFor(c)[i % 2] ?? testsFor(c)[0]] as Change);
+
+/** Many numbers share a run, and only groups that showed something are split further. */
+async function split(cells: Cell[], shows: (group: Cell[]) => Promise<boolean>) {
+  const out: Cell[] = [];
+  let groups = Array.from({ length: Math.ceil(cells.length / 12) }, (_, i) => cells.slice(i * 12, i * 12 + 12));
+  while (groups.length > 0) {
+    const next: Cell[][] = [];
+    for (let i = 0; i < groups.length; i += 3)
+      await Promise.all(
+        groups.slice(i, i + 3).map(async (group) => {
+          if (!(await shows(group))) return;
+          if (group.length === 1) out.push(group[0]);
+          else next.push(group.slice(0, group.length >> 1), group.slice(group.length >> 1));
+        }),
+      );
+    groups = next;
+  }
+  return out;
+}
+
+// Two runs of the same seconds, one with the numbers changed.
 async function changesInMotion(cells: Cell[], open: () => Promise<Page>, start: number) {
   const run = async (group: Cell[]) => {
     const page = await open();
     try {
       await advance(page, start);
-      await page.evaluate((changes) => StudioWorkshop.shop().set(changes), group.map((c) => [c.slot, nudges(c)[0]] as Change));
+      await page.evaluate((changes) => StudioWorkshop.shop().set(changes), together(group));
       await advance(page, 3);
       return await page.evaluate(() => StudioWorkshop.picture());
     } finally {
@@ -276,19 +326,5 @@ async function changesInMotion(cells: Cell[], open: () => Promise<Page>, start: 
   if (cells.length === 0) return [];
   const [base, again] = await Promise.all([run([]), run([])]);
   const noise = apart(base, again);
-  const out: Cell[] = [];
-  let groups = Array.from({ length: Math.ceil(cells.length / 12) }, (_, i) => cells.slice(i * 12, i * 12 + 12));
-  while (groups.length > 0) {
-    const next: Cell[][] = [];
-    for (let i = 0; i < groups.length; i += 3)
-      await Promise.all(
-        groups.slice(i, i + 3).map(async (group) => {
-          if (apart(await run(group), base) <= noise + 0.001) return;
-          if (group.length === 1) out.push(group[0]);
-          else next.push(group.slice(0, group.length >> 1), group.slice(group.length >> 1));
-        }),
-      );
-    groups = next;
-  }
-  return out;
+  return split(cells, async (group) => apart(await run(group), base) > noise + 0.001);
 }

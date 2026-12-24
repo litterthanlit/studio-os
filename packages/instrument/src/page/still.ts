@@ -5,6 +5,7 @@ export function still() {
   let seed = 7;
   let ids = 0;
   let frames: { id: number; run: FrameRequestCallback }[] = [];
+  let batch: typeof frames = [];
   let timers: { id: number; at: number; every?: number; run: () => void }[] = [];
   const epoch = 1767225600000;
   const RealDate = Date;
@@ -19,7 +20,9 @@ export function still() {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   globalThis.requestAnimationFrame = (run) => (frames.push({ id: (ids += 1), run }), ids);
-  globalThis.cancelAnimationFrame = (id) => void (frames = frames.filter((f) => f.id !== id));
+  globalThis.cancelAnimationFrame = (id) => {
+    for (const list of [frames, batch]) list.splice(0, list.length, ...list.filter((f) => f.id !== id));
+  };
   const timer = (every: boolean) =>
     ((run: () => void, wait = 0, ...args: unknown[]) => {
       const at = Math.max(1, Number(wait) || 0);
@@ -63,9 +66,9 @@ export function still() {
           timers = due.every ? timers.map((t) => (t === due ? { ...t, at: now + due.every! } : t)) : timers.filter((t) => t !== due);
           due.run();
         }
-        const batch = frames;
+        batch = frames;
         frames = [];
-        for (const { run } of batch) run(now);
+        for (let next = batch.shift(); next; next = batch.shift()) next.run(now);
         await breath();
       }
     },

@@ -21,6 +21,11 @@ type Node = { type: string; start: number; end: number; [key: string]: unknown }
 type Swap = { start: number; end: number; text: string };
 type Wrap = { start: number; end: number; before: string; after: string };
 
+// Names in the lifted code that no app has. GLSL keeps two underscores in a row for itself, so there it is `studio_s1`.
+const [S, V, C, SITES] = ["__studioS", "__studioV", "__studioC", "__studioSites"];
+// A file can also run where the page's part of Studio is not, such as in a worker. There it reads what the code says.
+const ELSEWHERE = "((v, c) => ({ v, c, add(all) { for (const [s, x] of all) (typeof x === 'string' ? c : v)[s] = x; }, again() {}, last() {}, own: (o) => o, made: (o) => o, put: (o, k, x) => (o[k] = x), field: (o, x) => x, t: (s, x) => x }))({}, {})";
+
 export const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression", "ObjectMethod", "ClassMethod", "ClassPrivateMethod"]);
 // Numbers here count or address something. Moving them breaks the app instead of changing how it looks.
@@ -37,6 +42,7 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
   const slots = new Map<Node, number>();
   const clocks = new Map<Node, number[]>();
   const settled = moduleNames(tree.program);
+  const loose = new Set<string>();
 
   const add = (at: { start: number; end: number }, value: number | string, kind: Cell["kind"], lang: Cell["lang"], name: string, inside: string, clock?: string) => {
     const key = [inside, name].filter(Boolean).join(".") || "value";
@@ -45,7 +51,7 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
     const id = `${file}#${key}${nth > 1 ? `.${nth}` : ""}`;
     if (plan.cells && !plan.cells.has(id)) return;
     const slot = plan.slot("cell", id);
-    cells.push({ id, slot, file, ...at, text: source.slice(at.start, at.end), value, kind, lang, ...lineOf(source, at.start), name, inside, ...(clock ? { clock } : {}) });
+    cells.push({ id, slot, file, ...at, ...tight(source, at), text: source.slice(at.start, at.end), value, kind, lang, ...lineOf(source, at.start), name, inside, ...(clock ? { clock } : {}) });
     return slot;
   };
 
@@ -62,22 +68,25 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
       const inside = shaderName(path);
       for (const f of found) {
         const at = { start: node.start + f.start, end: node.start + f.end };
-        const clock = phases.find((p) => p.numbers.includes(f.start))?.clock;
+        const clock = phases.find((p) => p.numbers.includes(f.at))?.clock;
         const slot = add(at, Number.parseFloat(source.slice(at.start, at.end)), "number", "glsl", f.name, [inside, f.inside === "main" ? "" : f.inside].filter(Boolean).join("."), clock);
-        if (slot !== undefined) swaps.push({ ...at, text: `_s${slot}` });
+        if (slot !== undefined) swaps.push({ ...at, text: `studio_s${slot}` });
       }
       return false;
     }
+    // `-0.5` is one number, so a control can carry it through zero.
+    const minus = node.type === "UnaryExpression" && node.operator === "-" && (node.argument as Node).type === "NumericLiteral";
     const color = (node.type === "StringLiteral" && HEX.test(String(node.value))) || (node.type === "NumericLiteral" && /^0x[0-9a-f]{5,6}$/i.test(source.slice(node.start, node.end)));
-    if (!color && node.type !== "NumericLiteral") return;
-    if (!parent || !isValue(node, parent, path, color)) return;
+    if (!color && !minus && node.type !== "NumericLiteral") return;
+    if (!parent || !isValue(node, parent, path, color)) return minus ? false : undefined;
     const near = nameOf(node, path);
     const clock = color ? undefined : (clockOf(node, path) ?? turned(near.name));
-    const slot = add({ start: node.start, end: node.end }, node.value as number | string, color ? "color" : "number", "js", near.name, near.inside, clock && lastName(clock));
-    if (slot === undefined) return;
+    const slot = add({ start: node.start, end: node.end }, minus ? -Number((node.argument as Node).value) : (node.value as number | string), color ? "color" : "number", "js", near.name, near.inside, clock && lastName(clock));
+    if (slot === undefined) return minus ? false : undefined;
     if (clock) clocks.set(clock, [...(clocks.get(clock) ?? []), slot]);
     slots.set(node, slot);
-    swaps.push({ start: node.start, end: node.end, text: node.type === "StringLiteral" ? `_c[${slot}]` : `_v[${slot}]` });
+    swaps.push({ start: node.start, end: node.end, text: node.type === "StringLiteral" ? `${C}[${slot}]` : `${V}[${slot}]` });
+    if (minus) return false;
   });
 
   const heldIn = (node: Node) => {
@@ -98,13 +107,16 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
     const parent = path.at(-1);
     // `const DEEP = 0.34` is read once and then used everywhere, in this file and in files that import it.
     if (node.type === "VariableDeclaration" && node.kind === "const" && (parent?.type === "Program" || parent?.type === "ExportNamedDeclaration")) {
-      const again = (node.declarations as Node[]).filter((d) => (d.id as Node).type === "Identifier" && d.init && pure(d.init as Node, settled) && follows(d.init as Node, settled, slots));
+      const again = (node.declarations as Node[]).filter((d) => (d.id as Node).type === "Identifier" && d.init && pure(d.init as Node, settled) && heldIn(d.init as Node).length > 0);
       if (again.length === 0) return;
       const end = parent.type === "Program" ? node.end : parent.end;
       swaps.push({ start: node.start, end: node.start + 5, text: "let" });
-      wraps.push({ start: end, end, before: "", after: `;_S.again(() => { ${again.map((d) => `${(d.id as Node).name} = ${written(d.init as Node)};`).join(" ")} });` });
+      wraps.push({ start: end, end, before: "", after: `;${again.map((d) => `${S}.again([${heldIn(d.init as Node)}], () => { ${(d.id as Node).name} = ${written(d.init as Node)}; });`).join("")}` });
+      for (const d of again) loose.add(String((d.id as Node).name));
       return;
     }
+    // `export default NAME` hands out a copy. This says the same and stays connected.
+    if (node.type === "ExportDefaultDeclaration" && (node.declaration as Node).type === "Identifier" && loose.has(String((node.declaration as Node).name))) return void swaps.push({ start: node.start, end: node.end, text: `export { ${(node.declaration as Node).name} as default };` });
     // An object or list made from numbers keeps its own copies.
     if (node.type === "ObjectExpression" || node.type === "ArrayExpression") {
       const parts = node.type === "ObjectExpression"
@@ -112,25 +124,26 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
         : (node.elements as (Node | null)[]).map((e, i) => [String(i), e] as const);
       const kept = parts.filter((p): p is [string, Node] => Boolean(p[1]) && pure(p[1]!) && heldIn(p[1]!).length > 0);
       const at = kept.length ? site(kept.flatMap(([, value]) => heldIn(value))) : undefined;
-      if (at !== undefined) wraps.push({ start: node.start, end: node.end, before: "_S.own(", after: `, _sites[${at}], () => ({ ${kept.map(([key, value]) => `${key}: ${written(value)}`).join(", ")} }))` });
+      if (at !== undefined) wraps.push({ start: node.start, end: node.end, before: `${S}.own(`, after: `, ${SITES}[${at}], () => ({ ${kept.map(([key, value]) => `${key}: ${written(value)}`).join(", ")} }))` });
       return;
     }
     // The outermost one is followed, and what is inside it comes along.
     if ((node.type === "NewExpression" || node.type === "CallExpression") && fresh(node, makers) && !(parent && (fresh(parent, makers) || (parent.type === "MemberExpression" && fresh(path.at(-2)!, makers))))) {
       const held = heldIn(node);
       const at = held.length ? site(held) : undefined;
-      if (at !== undefined) wraps.push({ start: node.start, end: node.end, before: "_S.made(", after: `, _sites[${at}], () => ${written(node)})` });
+      if (at !== undefined) wraps.push({ start: node.start, end: node.end, before: `${S}.made(`, after: `, ${SITES}[${at}], () => ${written(node)})` });
       return;
     }
-    if (node.type === "AssignmentExpression" && node.operator === "=" && (node.left as Node).type === "MemberExpression" && !(node.left as Node).computed && ((node.left as Node).property as Node).type === "Identifier" && pure(node.right as Node)) {
+    if (node.type === "AssignmentExpression" && node.operator === "=" && (node.left as Node).type === "MemberExpression" && !(node.left as Node).computed && ((node.left as Node).object as Node).type !== "Super" && ((node.left as Node).property as Node).type === "Identifier" && pure(node.right as Node)) {
       const held = heldIn(node.right as Node);
       const at = held.length ? site(held) : undefined;
       if (at === undefined) return;
       const left = node.left as Node;
       const key = String((left.property as Node).name);
       const owner = left.object as Node;
-      swaps.push({ start: node.start, end: owner.start, text: "_S.put(" }, { start: owner.end, end: (node.right as Node).start, text: `, ${JSON.stringify(key)}, ` });
-      wraps.push({ start: node.end, end: node.end, before: "", after: `, _sites[${at}], () => ({ ${key}: ${written(node.right as Node)} }))` });
+      const equals = source.indexOf("=", left.end);
+      swaps.push({ start: node.start, end: owner.start, text: `${S}.put(` }, { start: owner.end, end: equals + 1, text: `, ${JSON.stringify(key)}, ${"\n".repeat(source.slice(owner.end, equals).split("\n").length - 1)}` });
+      wraps.push({ start: node.end, end: node.end, before: "", after: `, ${SITES}[${at}], () => ({ ${key}: ${written(node.right as Node)} }))` });
       return;
     }
     if (node.type === "ClassProperty" && node.value && !node.static && !node.computed && pure(node.value as Node)) {
@@ -138,7 +151,7 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
       const at = held.length ? site(held) : undefined;
       const value = node.value as Node;
       const key = source.slice((node.key as Node).start, (node.key as Node).end);
-      if (at !== undefined) wraps.push({ start: value.start, end: value.end, before: `_S.field(this, `, after: `, _sites[${at}], () => ({ ${key}: ${written(value)} }))` });
+      if (at !== undefined) wraps.push({ start: value.start, end: value.end, before: `${S}.field(this, `, after: `, ${SITES}[${at}], () => ({ ${key}: ${written(value)} }))` });
       return;
     }
     if (FUNCTIONS.has(node.type) && node.type !== "ArrowFunctionExpression") {
@@ -151,16 +164,18 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
       calls.push({ id, slot, name, file, calls: callsIn(node), uses: usedIn(node.body as Node, keys) });
       const start = (node.body as Node).start + 1;
       const again = node.type === "ClassMethod" ? (node.static ? undefined : `this.${name}(...arguments)`) : node.type === "ObjectMethod" ? `this.${name}(...arguments)` : `${name}.apply(this, arguments)`;
-      if (again) wraps.push({ start, end: start, before: "", after: `_S.last(${slot}, () => ${again});` });
+      if (again) wraps.push({ start, end: start, before: "", after: `${S}.last(${slot}, () => ${again});` });
     }
   });
 
-  for (const [node, held] of clocks) wraps.push({ start: node.start, end: node.end, before: `_S.t([${held}], `, after: ")" });
+  for (const [node, held] of clocks) wraps.push({ start: node.start, end: node.end, before: `${S}.t([${held}], `, after: ")" });
   const constants = constantsIn(tree.program).map((d) => ({ key: `${file}#${(d.id as Node).name}`, uses: usedIn(d.init as Node, keys) }));
   if (cells.length === 0 && calls.length === 0 && sites.length === 0) return { code: source, cells, calls, constants };
   // Imports run first wherever they are written, so this line comes before anything of the app's own.
-  const start = `const _S = globalThis.__studio, _v = _S.v, _c = _S.c, _sites = [${sites.join(",")}]; _S.add([${cells.map((c) => `[${c.slot},${JSON.stringify(c.value)}]`).join(",")}]);`;
-  return { code: start + apply(source, swaps, wraps), cells, calls, constants };
+  const start = `const ${S} = globalThis.__studio ?? ${ELSEWHERE}, ${V} = ${S}.v, ${C} = ${S}.c, ${SITES} = [${sites.join(",")}]; ${S}.add([${cells.map((c) => `[${c.slot},${JSON.stringify(c.value)}]`).join(",")}]);`;
+  const first = source.startsWith("#!") ? source.indexOf("\n") + 1 : 0;
+  wraps.push({ start: first, end: first, before: start, after: "" });
+  return { code: apply(source, swaps, wraps), cells, calls, constants };
 }
 
 export function liftStyle(source: string, file: string, plan: Plan): Lifted {
@@ -208,7 +223,9 @@ export function apply(source: string, swaps: Swap[], wraps: Wrap[]) {
   let at = 0;
   for (const mark of marks) {
     if (mark.at < at) throw new Error(`Two changes overlap at ${mark.at}`);
-    out += source.slice(at, mark.at) + mark.text;
+    out += source.slice(at, mark.at);
+    // `return[1.5]` needs no space, and what takes its place does.
+    out += (/[\w$]$/.test(out) && /^[\w$]/.test(mark.text) ? " " : "") + mark.text;
     at = mark.at + mark.skip;
   }
   return out + source.slice(at);
@@ -240,7 +257,9 @@ function isValue(node: Node, parent: Node, path: Node[], color: boolean) {
   if (parent.type.startsWith("TS") || parent.type === "ImportDeclaration" || parent.type === "JSXAttribute") return false;
   if ((parent.type === "ObjectProperty" || parent.type === "ClassProperty" || parent.type === "ObjectMethod" || parent.type === "ClassMethod") && parent.key === node) return false;
   if (color) return true;
-  const whole = Number.isInteger(node.value);
+  const number = Number((node.type === "UnaryExpression" ? (node.argument as Node) : node).value) * (node.type === "UnaryExpression" ? -1 : 1);
+  // `2.0` is written like an amount. Keep writes whole numbers that way, so they are still found afterwards.
+  const whole = Number.isInteger(number) && !rawOf(node).includes(".");
   if (parent.type === "MemberExpression" || parent.type === "SwitchCase") return false;
   // `line[i + 3]` addresses a value, however deep the 3 sits.
   if (whole && path.some((p, i) => p.type === "MemberExpression" && p.computed && path[i + 1] === p.property && !path.slice(i + 1).some((q) => q.type === "CallExpression"))) return false;
@@ -252,7 +271,14 @@ function isValue(node: Node, parent: Node, path: Node[], color: boolean) {
   if (parent.type === "BinaryExpression" && [parent.left, parent.right].some((side) => /^(?:PI|TAU)$/.test(String(((side as Node).property as Node | undefined)?.name ?? (side as Node).name ?? "")))) return false;
   // `strength: 1` and `1.0` are often a level at its middle. A bare 1 or 0 almost never is.
   const named = parent.type === "ObjectProperty" || parent.type === "ClassProperty" || parent.type === "VariableDeclarator" || (parent.type === "AssignmentExpression" && parent.operator === "=");
-  return Math.abs(Number(node.value)) >= 2 || (node.value === 1 && (named || String((node.extra as { raw?: string } | undefined)?.raw).includes(".")));
+  return Math.abs(number) >= 2 || (number === 1 && named);
+}
+
+const rawOf = (node: Node) => String(((node.type === "UnaryExpression" ? (node.argument as Node) : node).extra as { raw?: string } | undefined)?.raw ?? "");
+
+function tight(source: string, at: { start: number; end: number }): Pick<Cell, "tight"> {
+  if (/[\w$]/.test(source[at.start - 1] ?? "")) return { tight: "any" };
+  return source[at.start - 1] === "-" || /^\s*\*\*/.test(source.slice(at.end, at.end + 20)) ? { tight: "minus" } : {};
 }
 
 function calleeName(call: Node) {
@@ -353,7 +379,8 @@ function pure(node: Node, known?: Set<string>): boolean {
     case "ConditionalExpression":
       return [node.test, node.consequent, node.alternate].every((n) => pure(n as Node, known));
     case "MemberExpression":
-      return pureMath(node) || (pure(node.object as Node, known) && (!node.computed || pure(node.property as Node, known)));
+      // How long a list is changes while the app runs, and the code only ever read it once.
+      return pureMath(node) || ((node.computed || !known || lastName(node) !== "length") && pure(node.object as Node, known) && (!node.computed || pure(node.property as Node, known)));
     case "CallExpression":
       return pureMath(node.callee as Node) && (node.arguments as Node[]).every((a) => pure(a, known));
     default:
@@ -370,20 +397,35 @@ function made(node: Node): boolean {
   return pure(node);
 }
 
+/** Names a constructor can be called by again: value types of the browser, and what comes from a package. */
+type Makers = { arrows: Set<string>; packages: Set<string> };
+// Making one of these opens, loads or attaches something.
+const BUSY = /Renderer|Composer|Loader|Audio|Sound|Controls|Worker|Socket|Observer|Channel|GUI|Pane$|Pass$|Manager|Context|Player|Video|Image|Request|Source|Stats|Element/i;
+const PLAIN = /^(?:\w+Array|Map|Set|DOMPoint|DOMMatrix|Path2D)$/;
+
 /** Functions of one expression that hands back something new, such as `(hex) => new Color().setStyle(hex)`. */
-function makersIn(program: Node) {
-  const makers = new Set<string>();
-  for (const { id, init } of constantsIn(program) as unknown as { id: Node; init: Node }[]) if (init.type === "ArrowFunctionExpression" && fresh(init.body as Node, makers)) makers.add(String(id.name));
+function makersIn(program: Node): Makers {
+  const makers: Makers = { arrows: new Set(), packages: new Set() };
+  for (const statement of program.body as Node[]) if (statement.type === "ImportDeclaration" && /^(?:@[\w-]+\/)?[a-z][\w.-]*(?:\/|$)/i.test(String((statement.source as Node).value))) for (const s of statement.specifiers as Node[]) makers.packages.add(String((s.local as Node).name));
+  for (const { id, init } of constantsIn(program) as unknown as { id: Node; init: Node }[]) if (init.type === "ArrowFunctionExpression" && fresh(init.body as Node, makers)) makers.arrows.add(String(id.name));
   return makers;
 }
 
-/** Something new each time, made from plain values. Making it once more disturbs nothing. */
-function fresh(node: Node, makers: Set<string>): boolean {
+/**
+ * Something new each time, made from plain values. Making it once more disturbs nothing. The app's own classes can do
+ * anything when one is made, so they are left out.
+ */
+function fresh(node: Node, makers: Makers): boolean {
   const plain = (node.arguments as Node[] | undefined)?.every((a) => made(a) || fresh(a, makers));
-  if (node.type === "NewExpression") return plain! && pure(node.callee as Node);
-  if (node.type !== "CallExpression" || !plain) return false;
+  if (!plain) return false;
   const callee = node.callee as Node;
-  return callee.type === "Identifier" ? makers.has(String(callee.name)) : callee.type === "MemberExpression" && !callee.computed && fresh(callee.object as Node, makers);
+  if (node.type === "NewExpression") {
+    if (!pure(callee)) return false;
+    const root = callee.type === "MemberExpression" ? (callee.object as Node) : callee;
+    return callee.type === "Identifier" && PLAIN.test(String(callee.name)) ? true : makers.packages.has(String(root.name)) && !BUSY.test(lastName(callee));
+  }
+  if (node.type !== "CallExpression") return false;
+  return callee.type === "Identifier" ? makers.arrows.has(String(callee.name)) : callee.type === "MemberExpression" && !callee.computed && fresh(callee.object as Node, makers);
 }
 
 function constantsIn(program: Node) {
@@ -426,16 +468,6 @@ function moduleNames(program: Node) {
     if (real.type === "VariableDeclaration" && real.kind === "const") for (const d of real.declarations as Node[]) if ((d.id as Node).type === "Identifier") names.add(String((d.id as Node).name));
   }
   return names;
-}
-
-// A constant only needs working out again when a number in it, or a constant it is made from, can change.
-function follows(node: Node, known: Set<string>, slots: Map<Node, number>) {
-  if (node.type === "Identifier" || node.type === "StringLiteral") return slots.has(node);
-  let yes = false;
-  walk(node, [], (n, path) => {
-    if (slots.has(n) || (n.type === "Identifier" && known.has(String(n.name)) && path.length > 0)) yes = true;
-  });
-  return yes;
 }
 
 function callsIn(node: Node) {

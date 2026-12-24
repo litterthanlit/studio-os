@@ -121,14 +121,15 @@ const seen = (moved: number) => (moved <= noise ? 0 : moved);
 
 function share(a: ImageData, b: ImageData) {
   let moved = 0;
-  for (let i = 0; i < a.data.length; i += 4) if (Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]) > 12) moved += 1;
+  // Black on a canvas you can see through differs only in how solid it is.
+  for (let i = 0; i < a.data.length; i += 4) if (Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]) + Math.abs(a.data[i + 3] - b.data[i + 3]) > 12) moved += 1;
   return moved / (a.data.length / 4);
 }
 
 function flat(a: ImageData) {
-  let [least, most] = [765, 0];
+  let [least, most] = [1020, 0];
   for (let i = 0; i < a.data.length; i += 4) {
-    const sum = a.data[i] + a.data[i + 1] + a.data[i + 2];
+    const sum = a.data[i] + a.data[i + 1] + a.data[i + 2] + a.data[i + 3];
     least = Math.min(least, sum);
     most = Math.max(most, sum);
   }

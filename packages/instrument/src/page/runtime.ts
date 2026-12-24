@@ -6,52 +6,70 @@ import { PROTOCOL, type Change, type FromPage, type Setup, type ToPage } from ".
 type Site = number[];
 type Made = Record<string, unknown>;
 type Kept = { slots: Site; make: () => Made; whole: boolean };
+type Clock = { t: number; grew: number; at: number };
 type Program = { gl: WebGL2RenderingContext; program: WebGLProgram; slots: Set<number>; places?: Map<number, WebGLUniformLocation> };
 
 export function start(setup: Setup) {
-  const numbers = new Float64Array(16384);
+  const numbers = new Float64Array(setup.room);
   const words: string[] = [];
   const read = new Set<number>();
   const v = setup.discover ? watched(numbers, read) : numbers;
 
   const asked = new Map<number, number | string>();
+  /** For `check`: the app starts with these, as if they were in its code. */
+  const given = new Map((setup.workshop && (globalThis as { __studioGiven?: Change[] }).__studioGiven) || []);
   const known = new Set<number>();
+  /** What the code itself says, which an edit can change while the app runs. */
+  const code = new Map<number, number | string>();
   const units = new Map(setup.styles.map(([slot, unit]) => [slot, unit]));
   const replays = new Map(setup.replays);
   const shaderClocks = new Map(setup.clocks);
 
   /* Copies the app made of a number */
 
-  const again: (() => void)[] = [];
+  const again: { slots: Site; run: () => void }[] = [];
   const owners = new Map<number, Set<WeakRef<object>>>();
   const keptBy = new WeakMap<object, Kept[]>();
-  const busy = new WeakMap<Site, { frames: number; last: number; off: boolean }>();
+  const busy = new WeakMap<Site, { run: number; last: number; off: boolean }>();
   let frames = 0;
 
   function keep(owner: object, slots: Site, make: () => Made, whole = false) {
-    // What runs every frame picks up new numbers by itself. Following it would only cost time.
-    const site = busy.get(slots) ?? { frames: 0, last: -1, off: false };
+    // What is made in every frame picks up new numbers by itself. Following it would only cost time.
+    const site = busy.get(slots) ?? { run: 0, last: -1, off: false };
     busy.set(slots, site);
     if (site.off) return;
-    if (site.last !== frames) (site.last = frames), (site.frames += 1);
-    if (site.frames > 4 && frames > 8) return void (site.off = true);
+    if (site.last !== frames) (site.run = site.last === frames - 1 ? site.run + 1 : 1), (site.last = frames);
+    if (site.run > 30) return void (site.off = true);
     const kept = keptBy.get(owner);
     if (kept) kept.push({ slots, make, whole });
     else keptBy.set(owner, [{ slots, make, whole }]);
     const ref = new WeakRef(owner);
-    for (const slot of slots) owners.set(slot, (owners.get(slot) ?? new Set()).add(ref));
+    for (const slot of slots) {
+      const all = (owners.get(slot) ?? new Set()).add(ref);
+      owners.set(slot, all);
+      if (all.size % 4096 === 0) for (const old of all) if (!old.deref()) all.delete(old);
+    }
   }
 
   /* Clocks. A number that multiplies a running clock is a speed, and `a` keeps its motion where it was. */
 
-  const clocks = new Map<number, number>();
-  const uniformClocks = new Map<string, number>();
+  const clocks = new Map<number, Clock>();
+  const uniformClocks = new Map<string, Clock>();
   const phase = new Map<number, number>();
-  const clockAt = (slot: number) => clocks.get(slot) ?? uniformClocks.get(shaderClocks.get(slot) ?? "");
+  // A name such as `time` promises little. Only what has kept growing, and grew just now, is a clock.
+  const tick = (clock: Clock, t: number) => {
+    if (t < clock.t) clock.grew = 0;
+    else if (t > clock.t && clock.at !== frames) (clock.grew += 1), (clock.at = frames);
+    clock.t = t;
+  };
+  const clockAt = (slot: number) => {
+    const clock = clocks.get(slot) ?? uniformClocks.get(shaderClocks.get(slot) ?? "");
+    return clock && clock.grew > 12 && clock.at >= frames - 2 ? clock.t : undefined;
+  };
   const shown = (slot: number) => {
     const to = asked.get(slot) as number;
     const a = phase.get(slot);
-    const t = clockAt(slot);
+    const t = a ? (clocks.get(slot) ?? uniformClocks.get(shaderClocks.get(slot) ?? ""))?.t : undefined;
     return a && t ? to + a / t : to;
   };
 
@@ -67,6 +85,7 @@ export function start(setup: Setup) {
       if (Object.is(asked.get(slot), value)) continue;
       const t = typeof value === "number" ? clockAt(slot) : undefined;
       if (t) phase.set(slot, (numbers[slot] - (value as number)) * t);
+      else phase.delete(slot);
       asked.set(slot, value);
       changed.add(slot);
     }
@@ -92,7 +111,7 @@ export function start(setup: Setup) {
       else numbers[slot] = shown(slot);
       if (units.has(slot)) document.documentElement.style.setProperty(`--s${slot}`, `${value}${units.get(slot)}`);
     }
-    for (const run of again) run();
+    for (const { slots, run } of again) if (slots.some((slot) => changed.has(slot))) run();
     // A copy the app has changed since is the app's own state now, so it stays.
     for (const { owner, kept, before } of moved) if (!graft(owner, before, kept.make(), 0) && kept.whole) rework(owner);
     for (const program of programs) upload(program, changed);
@@ -135,6 +154,7 @@ export function start(setup: Setup) {
   const inProgram = new WeakMap<WebGLProgram, Program>();
   const current = new WeakMap<object, WebGLProgram | null>();
   const placeNames = new WeakMap<WebGLUniformLocation, string>();
+  const placeClocks = new WeakMap<WebGLUniformLocation, Clock>();
   const sent = new WeakMap<ArrayBufferView, { gl: WebGL2RenderingContext; buffer: WebGLBuffer }>();
   const use = new WeakMap<object, (program: WebGLProgram | null) => void>();
   const made = { count: 0 };
@@ -165,13 +185,11 @@ export function start(setup: Setup) {
     const gl = kind.prototype as WebGL2RenderingContext;
     const real = { shaderSource: gl.shaderSource, attachShader: gl.attachShader, linkProgram: gl.linkProgram, useProgram: gl.useProgram, deleteProgram: gl.deleteProgram, getUniformLocation: gl.getUniformLocation, uniform1f: gl.uniform1f, bufferData: gl.bufferData };
     gl.shaderSource = function (shader, source) {
-      const slots = new Set([...source.matchAll(/\b_s(\d+)\b/g)].map((m) => Number(m[1])));
+      const slots = new Set([...source.matchAll(/\bstudio_s(\d+)\b/g)].map((m) => Number(m[1])));
       if (slots.size === 0) return real.shaderSource.call(this, shader, source);
       inShader.set(shader, slots);
-      const head = [...source.matchAll(/^[ \t]*#[ \t]*(?:version|extension)[^\n]*\n/gm)].at(-1);
-      const at = head ? head.index + head[0].length : 0;
-      const names = [...slots].map((s) => `uniform highp float _s${s};`).join(" ");
-      // The names sit on a line of their own, and `#line` keeps the numbers in the browser's error messages right.
+      const at = afterHead(source);
+      const names = [...slots].map((s) => `uniform highp float studio_s${s};`).join(" ");
       real.shaderSource.call(this, shader, `${source.slice(0, at)}${names}\n${source.slice(at)}`);
     };
     gl.attachShader = function (program, shader) {
@@ -196,7 +214,7 @@ export function start(setup: Setup) {
       if (!it || it.places) return;
       it.places = new Map();
       for (const slot of it.slots) {
-        const place = real.getUniformLocation.call(this, program!, `_s${slot}`);
+        const place = real.getUniformLocation.call(this, program!, `studio_s${slot}`);
         if (place) it.places.set(slot, place);
       }
       upload(it);
@@ -215,7 +233,12 @@ export function start(setup: Setup) {
       };
       gl.uniform1f = function (place, x) {
         const name = place && placeNames.get(place);
-        if (name) uniformClocks.set(name, x);
+        if (name) {
+          const clock = placeClocks.get(place!) ?? { t: x, grew: 0, at: 0 };
+          tick(clock, x);
+          placeClocks.set(place!, clock);
+          uniformClocks.set(name, clock);
+        }
         real.uniform1f.call(this, place, x);
       };
     }
@@ -248,6 +271,7 @@ export function start(setup: Setup) {
   const realNow = performance.now.bind(performance);
   const realDate = Date.now;
   let queue: { id: number; run: FrameRequestCallback }[] = [];
+  let batch: typeof queue = [];
   let ids = 0;
   let booked = false;
   let held: number | undefined;
@@ -264,15 +288,18 @@ export function start(setup: Setup) {
     book();
     return ids;
   };
-  globalThis.cancelAnimationFrame = (id) => void (queue = queue.filter((q) => q.id !== id));
+  // One callback can cancel another that waits for the same frame.
+  globalThis.cancelAnimationFrame = (id) => {
+    for (const list of [queue, batch]) list.splice(0, list.length, ...list.filter((q) => q.id !== id));
+  };
 
   function runQueue(now: number) {
-    const batch = queue;
+    batch = queue;
     queue = [];
-    for (const one of batch) {
-      const fine = attempt(() => one.run(now));
+    for (let one = batch.shift(); one; one = batch.shift()) {
+      const fine = attempt(() => one!.run(now));
       // While numbers are being tried, one that breaks a frame must not end the app's loop.
-      if (!fine && setup.discover && !queue.some((q) => q.run === one.run)) queue.push(one);
+      if (!fine && setup.discover && !queue.some((q) => q.run === one!.run)) queue.push(one);
     }
   }
 
@@ -319,30 +346,6 @@ export function start(setup: Setup) {
     return small.getImageData(0, 0, width, height);
   }
 
-  function probe(seq: number, group: Change[]) {
-    const from = realNow();
-    held = from;
-    heldDate = realDate();
-    redraw();
-    const base = look(48);
-    redraw();
-    const same = look(48);
-    let map: number[] | null = null;
-    if (base && same && difference(base, same).every((d) => d < 0.004)) {
-      const before = group.map(([slot]) => [slot, asked.get(slot)!] as Change);
-      const kept = before.map(([slot]) => [slot, phase.get(slot) ?? 0] as const);
-      for (const [slot, value] of group) waiting.set(slot, value);
-      redraw();
-      map = difference(base, look(48)!);
-      for (const [slot, value] of before) waiting.set(slot, value);
-      attempt(flush);
-      for (const [slot, a] of kept) phase.set(slot, a);
-      redraw();
-    }
-    held = undefined;
-    say({ type: "probed", seq, width: 48, map, ms: realNow() - from });
-  }
-
   /* The other side */
 
   let port: MessagePort | undefined;
@@ -355,15 +358,15 @@ export function start(setup: Setup) {
       for (const [slot, value] of message.changes) if (known.has(slot) && typeof value === typeof asked.get(slot) && (typeof value === "string" || Number.isFinite(value))) waiting.set(slot, value);
       acknowledge = message.seq;
       book();
-    } else if (message.type === "probe") after.push(() => probe(message.seq, message.group)), book();
-    else if (message.type === "picture")
+    } else if (message.type === "picture")
       after.push(() => {
         const canvas = stage();
         if (!canvas?.width) return say({ type: "picture", seq: message.seq, picture: null });
         void createImageBitmap(canvas, { resizeWidth: message.width, resizeQuality: "medium" }).then((picture) => say({ type: "picture", seq: message.seq, picture }, [picture]), () => say({ type: "picture", seq: message.seq, picture: null }));
       }),
         book();
-    else if (message.type === "hand") hand = message.on;
+    else if (message.type === "kept") for (const [slot, value] of message.code) code.set(slot, value);
+    else hand = message.on;
   }
 
   const listen = globalThis.addEventListener.bind(globalThis);
@@ -374,7 +377,7 @@ export function start(setup: Setup) {
       port?.close();
       port = event.ports[0];
       port.onmessage = (e) => hear(e.data as ToPage);
-      say({ type: "ready", protocol: PROTOCOL, slots: [...known] });
+      say({ type: "ready", protocol: PROTOCOL, code: [...code] });
     });
     window.parent.postMessage({ studio: "here", protocol: PROTOCOL }, "*");
   }
@@ -385,6 +388,7 @@ export function start(setup: Setup) {
       // The hand is on a control now, so the app does not also turn or hover.
       if (hand && event.altKey) event.stopImmediatePropagation();
     }, { capture: true, passive: true });
+  for (const type of ["mousemove", "touchmove"] as const) listen(type, (event) => void (hand && event.isTrusted && event.altKey && event.stopImmediatePropagation()), { capture: true, passive: true });
   for (const type of ["keydown", "keyup"] as const)
     listen(type, (event) => {
       if (!event.isTrusted || !port) return;
@@ -394,7 +398,12 @@ export function start(setup: Setup) {
       if (type === "keydown" || event.key === "Alt") say({ type: "key", key: type === "keyup" ? "AltUp" : event.key, meta: event.metaKey || event.ctrlKey, shift: event.shiftKey });
     }, { capture: true });
 
-  for (const [slot, , value] of setup.styles) known.add(slot), asked.set(slot, value);
+  for (const [slot, unit, value] of setup.styles) {
+    known.add(slot);
+    code.set(slot, value);
+    asked.set(slot, given.get(slot) ?? value);
+    if (given.has(slot)) document.documentElement.style.setProperty(`--s${slot}`, `${given.get(slot)}${unit}`);
+  }
 
   const studio = {
     v,
@@ -402,15 +411,18 @@ export function start(setup: Setup) {
     add(cells: Change[]) {
       for (const [slot, value] of cells) {
         known.add(slot);
-        // After a reload the page starts from what was asked before it.
-        const from = asked.get(slot) ?? value;
+        // The same file can run again after an edit. A number the builder just wrote wins over what was asked.
+        const same = Object.is(code.get(slot) ?? value, value);
+        code.set(slot, value);
+        const from = (same ? asked.get(slot) : undefined) ?? given.get(slot) ?? value;
         asked.set(slot, from);
+        phase.delete(slot);
         if (typeof from === "string") words[slot] = from;
         else numbers[slot] = from;
       }
-      if (port) say({ type: "ready", protocol: PROTOCOL, slots: [...known] });
+      if (port) say({ type: "ready", protocol: PROTOCOL, code: [...code] });
     },
-    again: (run: () => void) => void again.push(run),
+    again: (slots: Site, run: () => void) => void again.push({ slots, run }),
     own<T extends object>(owner: T, slots: Site, make: () => Made) {
       keep(owner, slots, make);
       return owner;
@@ -432,7 +444,11 @@ export function start(setup: Setup) {
       if (!replaying) calls.set(slot, run);
     },
     t(slots: number[], value: number) {
-      for (const slot of slots) clocks.set(slot, value);
+      for (const slot of slots) {
+        const clock = clocks.get(slot);
+        if (clock) tick(clock, value);
+        else clocks.set(slot, { t: value, grew: 0, at: 0 });
+      }
       return value;
     },
     ...(setup.workshop ? { workshop: { set: (changes: Change[]) => changes.forEach(([s, x]) => waiting.set(s, x)), redraw, look, read, known: () => known, time: () => (globalThis as unknown as { __still: { time(): number } }).__still.time(), calls, replays, problems, made, owned: (slot: number) => [...(owners.get(slot) ?? [])].some((ref) => ref.deref()), hold: (on: boolean) => ((held = on ? realNow() : undefined), (heldDate = realDate())) } } : {}),
@@ -450,9 +466,14 @@ const watched = (numbers: Float64Array, read: Set<number>) =>
     },
   });
 
-/** How far each spot moved, from 0 to 1. */
-function difference(a: ImageData, b: ImageData) {
-  const out: number[] = [];
-  for (let i = 0; i < a.data.length; i += 4) out.push(Math.max(Math.abs(a.data[i] - b.data[i]), Math.abs(a.data[i + 1] - b.data[i + 1]), Math.abs(a.data[i + 2] - b.data[i + 2])) / 255);
-  return out;
+/** Past the lines that have to come first in a shader, and past the condition they may stand in. */
+function afterHead(source: string) {
+  let [at, depth, waiting] = [0, 0, false];
+  for (const { 0: line, 1: word, index } of source.matchAll(/^[ \t]*#[ \t]*(\w+)[^\n]*(?:\n|$)/gm)) {
+    if (/^if/.test(word)) depth += 1;
+    else if (word === "endif") depth -= 1;
+    else if (word === "version" || word === "extension") waiting = true;
+    if (waiting && depth === 0) (at = index + line.length), (waiting = false);
+  }
+  return at;
 }

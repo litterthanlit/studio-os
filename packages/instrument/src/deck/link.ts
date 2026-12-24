@@ -52,8 +52,8 @@ export function link(frame: HTMLIFrameElement, key: string, on: On) {
       sent.set(seq, at);
       say({ type: "set", seq, changes });
     },
+    kept: (code: Change[]) => say({ type: "kept", code }),
     hand: (on: boolean) => say({ type: "hand", on }),
-    probe: (group: Change[]) => ask<"probed">({ type: "probe", seq: (seq += 1), group }),
     picture: (width: number) => ask<"picture">({ type: "picture", seq: (seq += 1), width }),
   };
 }

@@ -4,8 +4,23 @@ import type { Cell, Control, Edit, Part, Sheet, Take } from "./types";
 /** How far past its ends a control can be pushed. */
 export const BEYOND = 1.6;
 
-type Known = Pick<Cell, "value" | "text" | "kind" | "lang">;
+export type Known = Pick<Cell, "value" | "text" | "kind" | "lang" | "tight">;
 type Cells = ReadonlyMap<string, Known>;
+
+/** The code can stand at, or past, one end after a kept change or an edit. That end moves out so there is room to play. */
+export function roomy(control: Control, cells: Cells, limits: Sheet["limits"]): Control {
+  const room = (part: Part): Part => {
+    const cell = "cell" in part && cells.get(part.cell);
+    if (!("cell" in part) || !cell) return part;
+    const base = Number(cell.value);
+    const span = Math.abs(part.high - part.low);
+    const up = Math.sign(part.high - part.low);
+    const [least, most] = limits[part.cell] ?? [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
+    const within = (x: number) => Math.min(most, Math.max(least, x));
+    return { ...part, low: (base - part.low) * up < span * 0.15 ? within(base - up * span * 0.4) : part.low, high: (part.high - base) * up < span * 0.15 ? within(base + up * span * 0.4) : part.high };
+  };
+  return { ...control, parts: control.parts.map(room) };
+}
 
 /** What every cell of a control says when the control stands at `t`. The numbers are already the ones Keep writes. */
 export function valuesAt(control: Control, t: number, cells: Cells, limits: Sheet["limits"] = {}): Map<string, number | string> {
@@ -42,7 +57,7 @@ function between(part: { low: number; high: number }, base: number, t: number) {
   return base + (end - base) * far;
 }
 
-const placesFor = (part: { low: number; high: number }) => Math.max(0, Math.min(6, Math.ceil(-Math.log10(Math.abs(part.high - part.low) / 800 || 1))));
+const placesFor = (part: { low: number; high: number }) => Math.max(0, Math.min(12, Math.ceil(-Math.log10(Math.abs(part.high - part.low) / 800 || 1))));
 
 export function valuesOf(sheet: Sheet, take: Take, cells: Cells) {
   const out = new Map<string, number | string>();
@@ -69,8 +84,10 @@ export function written(cell: Known, value: number | string) {
   if (typeof value === "string") return cell.lang === "css" ? value : cell.text[0] + value + cell.text.at(-1);
   if (cell.kind === "color") return `0x${value.toString(16).padStart(6, "0")}`;
   let text = plain(value);
-  if (cell.lang === "glsl" && !/[.e]/.test(text)) text += ".0";
-  return text;
+  if (cell.lang === "css") return text;
+  // A whole number where there was an amount stays an amount, so it is found again after it was kept.
+  if (!/[.e]/.test(text) && (cell.lang === "glsl" || /[.e]/i.test(cell.text) || value < 2)) text += ".0";
+  return cell.tight === "any" || (cell.tight && value < 0) ? `(${text})` : text;
 }
 
 function plain(value: number) {

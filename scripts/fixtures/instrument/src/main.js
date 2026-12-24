@@ -1,4 +1,5 @@
-import { HALF, Lens, PAINT, SPREAD, sway } from "./look.js";
+import { Lens } from "little-lens";
+import { HALF, PAINT, SPREAD, sway } from "./look.js";
 import { rowsOf } from "./rows.js";
 import { fragment, vertex } from "./shaders.js";
 

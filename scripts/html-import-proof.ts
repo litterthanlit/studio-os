@@ -37,6 +37,7 @@ import {
 import {
   MISMATCH_REASON,
   TAILWIND_CDN_REASON,
+  buildImportCheckDocument,
   mismatchReason,
   importHtml,
   validateImportedTree,
@@ -365,6 +366,13 @@ async function checkSubset() {
         if (node.style?.fontFamily) families.add(node.style.fontFamily);
       });
       assert.ok(families.has("Arial, sans-serif"), "preserve the generic fallback on hosts without Arial");
+      assert.doesNotMatch(buildImportCheckDocument(run.result.tree), /<link\b/i, "a system-font page needs no preconnect or stylesheet links");
+      const text: DesignNode = { id: "type", type: "text", name: "Type", style: {}, content: { text: "Sample" } };
+      assert.match(buildImportCheckDocument(text), /family=Geist:/, "a missing family still needs the base font");
+      for (const fontFamily of ["Geist", "Inter"]) {
+        const doc = buildImportCheckDocument({ ...text, style: { fontFamily } });
+        assert.ok(doc.includes("family=" + fontFamily + ":"), "honor a declared webfont");
+      }
     }
     assert.equal((await recheck(run)).differingAt4, 0, `${fixture.name}: 0 pixels over tolerance 4, recomputed`);
     log(`6. ${fixture.name}: exact, 0 losses, boxes ${run.result.check.boxAgreement}, 0 pixels over tolerance 4 (${run.ms} ms)`);

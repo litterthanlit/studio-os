@@ -105,7 +105,7 @@ export function designVariablesHash(variableStore?: DesignVariableStore | null):
 /** The page the renderer loads: design font links, base font, `data-node-id` on every node. */
 export function buildRenderDocument(
   tree: DesignNode,
-  options?: RenderDesignTreeOptions,
+  options?: RenderDesignTreeOptions & { includeBaseFont?: boolean },
 ): string {
   const variableStore = normalizeVariableStore(options?.variableStore);
   const fragment = designNodeToHTML(tree, {
@@ -123,7 +123,7 @@ export function buildRenderDocument(
 ${renderCspMetaTag("design")}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-${designFontLinkTags(tree, [BASE_FONT_FAMILY])}
+${designFontLinkTags(tree, options?.includeBaseFont === false ? [] : [BASE_FONT_FAMILY])}
 <style>
   html, body { margin: 0; padding: 0; background: #FAFAF8; }
   body { font-family: "${BASE_FONT_FAMILY}"${symbolStack}, system-ui, sans-serif; }${variableCss ? `\n${indentCssBlock(variableCss)}` : ""}

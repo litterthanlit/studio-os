@@ -257,6 +257,16 @@ async function playing(browser: Browser, sheet: Sheet) {
     await page.waitForTimeout(100);
     assert.ok(parseFloat(await app().evaluate(() => getComputedStyle(document.getElementById("count")!).letterSpacing)) > 2);
 
+    // A swipe plays a word, so nothing may need scrolling to.
+    const wide = page.viewportSize()!;
+    await page.setViewportSize({ width: 320, height: 640 });
+    const hidden = await page.evaluate(() => [...document.querySelectorAll(".word")].filter((node) => {
+      const box = node.getBoundingClientRect();
+      return !node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }).map((node) => node.textContent));
+    assert.deepEqual(hidden, [], "Every word has to be in reach on a phone");
+    await page.setViewportSize(wide);
+
     // Past the end the control gives way more slowly, and stops.
     await drag(page, "Hue", 2000);
     assert.equal((await taken(page)).hue, 1.6);

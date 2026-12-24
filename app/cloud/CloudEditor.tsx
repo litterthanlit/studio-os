@@ -13,7 +13,7 @@ import { CaptureShelf, PlayButton } from "./Captures";
 import { LivePlay } from "./LivePlay";
 import { MotionPreview } from "./MotionPreview";
 import { Preview, Slider, displayValue, type Change } from "./Preview";
-import { mayUseDrawingCode, useCloudSession, type EditorProps } from "./useCloudSession";
+import { mayUseDrawingCode, supportsDiscovery, useCloudSession, type EditorProps } from "./useCloudSession";
 import "./editor.css";
 
 function Back({ onExit }: Pick<EditorProps, "onExit">) {
@@ -66,7 +66,8 @@ export function CloudEditor(props: EditorProps) {
   const depth = !screen ? active?.controls.find(c => c.unit === "scale") : undefined;
   const mismatch = depth && frame?.pressedScale !== undefined && Math.abs(frame.pressedScale - depth.value) > 0.003;
   const waiting = session.status === "rendering";
-  const canCancel = pending ? ["consent", "render", "switch", "tune", "mix", "view", "undo", "redo", "restore_capture", "play"].includes(pending) : waiting;
+  const discovering = pending === "discover_controls";
+  const canCancel = pending ? ["consent", "render", "switch", "tune", "mix", "view", "undo", "redo", "restore_capture", "play", "discover_controls"].includes(pending) : waiting;
   const locked = busy || waiting;
   const blocked = locked || !!session.draft || !!session.approval || !!picked;
   const adjusting = change?.revision === session.revision && (!locked || pending === "tune") ? change : undefined;
@@ -88,6 +89,10 @@ export function CloudEditor(props: EditorProps) {
   const standalone = session.route.startsWith("/_studio/static/");
   const mountedArt = session.paths.some(path => /(?:^|\/)studio\.live\.js$/.test(path));
   const direct = !session.selection && session.status === "ready" ? session.playPath : undefined;
+  const adaptive = !!active && data.adaptiveOptions?.includes(active.id);
+  const canDiscover = screen && !active && !data.adaptiveOptions?.length && session.paths.length > 0 &&
+    supportsDiscovery(session) && session.selection?.selector === ":screen" && session.options.length < 24 &&
+    (session.status === "waiting_for_agent" || session.status === "ready");
   const title = scene || standalone ? session.route.split("/").at(-1) || "Gradient" : session.route;
   const hasPanel = showFrame && !compare && (picked || session.selection);
   const failure = error || session.error;
@@ -155,7 +160,7 @@ export function CloudEditor(props: EditorProps) {
           {!compare && (!session.selection || screen) && !session.draft && route === undefined &&
             <ScreenPager frame={frame} disabled={blocked} send={send} />}
           <div className="ce-row ce-view">
-            <span className="ce-update" role="status">{locked && <><LoaderCircle size={14} />Updating…</>}</span>
+            <span className="ce-update" role="status">{locked && <><LoaderCircle size={14} />{discovering ? "Finding controls…" : "Updating…"}</>}</span>
             {!compare && !session.draft && <button aria-pressed={!!marking} title="Annotate" aria-label="Annotate"
               data-testid="cloud-annotate" disabled={blocked || !!shaping.change || route !== undefined} onClick={() => setMarkMode(marking ? undefined : "pin")}>
               <MessageSquarePlus size={16} /><span className="ce-mark-label">Annotate</span>
@@ -202,7 +207,8 @@ export function CloudEditor(props: EditorProps) {
                   setPicked({ screen: true, revision: session.revision,
                     target: { selector: ":screen", label: "Whole screen", path: direct ?? (scene ? frame.targets.find(t => t.selector === "#studio-shader")?.path : undefined), x: 0, y: 0, width: frame.width, height: frame.height } });
                 }}>
-                <PanelsTopLeft size={15} />{screen ? "Edit brief" : direct ? "Request ideas" : scene ? "Tune scene" : standalone ? "Redesign poster" : "Redesign screen"}
+                <PanelsTopLeft size={15} />{screen ? "Edit brief" : direct ? "Request ideas" : scene ? "Tune scene" : standalone ? "Redesign poster" :
+                  supportsDiscovery(session) ? "Play or redesign" : "Redesign screen"}
               </button>
               <span className="ce-row"><MousePointer2 size={14} />Or point at a detail</span>
             </div> :
@@ -232,10 +238,13 @@ export function CloudEditor(props: EditorProps) {
               <h1 className="ce-cut">{screen ? "Whole screen" : session.selection?.label}</h1>
               {screen && !session.draft && (!!active?.controls.length || (!hasOptions && (scene || mountedArt))) &&
                 <PlayButton key={session.revision} revision={session.revision} busy={locked || !!adjusting || !!marking}
-                  send={send} creative={mayUseDrawingCode(session)} />}
+                  send={send} creative={mayUseDrawingCode(session)} adaptive={adaptive ? "resume" : undefined} />}
               {!screen && <span>{session.scope === "component" ? "Shared" : "Instance"}</span>}
             </div>
-            {active ? <>
+            {discovering ? <p role="status">Studio is checking which changes are visible on this screen. You can cancel and keep the original.</p> :
+              canDiscover && !session.draft && <PlayButton key={session.revision} revision={session.revision}
+                busy={locked || !!adjusting || !!marking} send={send} creative adaptive="discover" paths={session.paths} />}
+            {!discovering && (active ? <>
               <div><h2>{active.title}</h2><p>{active.summary}</p></div>
               {active.controls.map((control) => <Slider key={control.id} control={control} {...shaping} />)}
               {data.untouchedInstrument && <p>Change a setting to keep this idea.</p>}
@@ -246,7 +255,7 @@ export function CloudEditor(props: EditorProps) {
                   <><Check size={14} /> Measured press {displayValue(depth, frame.pressedScale)}</>}</div>)}
             </> : screen && !hasOptions ? <WaitingForAgent session={session} /> :
               <p>{hasOptions ? "This is the original. Choose an idea to try it here." :
-                "Your selection is saved. Continue in your agent’s chat to see ideas here."}</p>}
+                "Your selection is saved. Continue in your agent’s chat to see ideas here."}</p>)}
             {((active && !session.draft) || !!data.captures?.length) &&
               <CaptureShelf data={data} send={send} token={props.token} busy={locked || !!adjusting || !!marking}
                 onRestore={() => { setZoom(false); setComparing(false); setChange(undefined); }} />}

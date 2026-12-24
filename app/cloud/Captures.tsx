@@ -19,28 +19,39 @@ export function quickName(data: CloudResponse) {
   return "Moment " + n;
 }
 
-export function PlayButton({ busy, send, creative, revision, confirmPath }: Omit<Control, "data"> & {
-  creative: boolean; revision: number; confirmPath?: string;
+export function PlayButton({ busy, send, creative, revision, confirmPath, adaptive, paths, onConfirm }: Omit<Control, "data"> & {
+  creative: boolean; revision: number; confirmPath?: string; adaptive?: "discover" | "resume"; paths?: string[];
+  onConfirm?: () => Promise<void>;
 }) {
+  const discover = adaptive === "discover";
   const consent = useRef<HTMLDialogElement>(null);
   return <>
-    <button className={confirmPath ? "ce-primary" : "ce-play-start ce-text-button"}
-      data-testid={confirmPath ? "cloud-play-original" : "cloud-play"} disabled={busy}
-      onClick={() => creative ? consent.current?.showModal() : void send({ action: "play" }, revision)}>
-      <Play size={14} /> Play
+    <button className={confirmPath || (discover && !onConfirm) ? "ce-primary" : "ce-play-start ce-text-button"}
+      data-testid={discover ? "cloud-discover" : confirmPath ? "cloud-play-original" : "cloud-play"} disabled={busy}
+      onClick={() => creative || adaptive ? consent.current?.showModal() : void send({ action: "play" }, revision)}>
+      <Play size={14} /> {discover ? "Discover controls" : "Play"}
     </button>
-    {creative && <dialog className="ce-dialog ce-panel ce-small-dialog" ref={consent} aria-label="Start live playback">
+    {(creative || adaptive) && <dialog className="ce-dialog ce-panel ce-small-dialog" ref={consent} aria-label="Start live playback">
       <div className="ce-stack">
-        <h2>Play this artwork?</h2>
+        <h2>{discover ? "Discover live controls?" : adaptive ? "Play this app?" : "Play this artwork?"}</h2>
+        {discover && <><p>Studio will look for controls in the files you chose.</p>
+          <pre>{paths?.join("\n")}</pre>
+          {onConfirm && <p>Starting shares this screen and the selected files with your connected agent. You can play on your own.</p>}</>}
         {confirmPath && <>
           <strong className="ce-source-name">{confirmPath}</strong>
           <p>Start with this file. Your connected agent can read it and the screen. You can tune on your own.</p>
         </>}
-        <p>Studio will prepare the artwork in the cloud. Its drawing code can then run in an isolated browser worker on this device, with network access blocked. Start only if you trust this project and its changes.</p>
+        {adaptive
+          ? <p>Studio builds a private copy in the cloud. The app’s code will run in an isolated frame on this device. Only start if you trust the project. Playing leaves your repository untouched.</p>
+          : <p>Studio will prepare the artwork in the cloud. Its drawing code can then run in an isolated browser worker on this device, with network access blocked. Start only if you trust this project and its changes.</p>}
         <div className="ce-row">
           <button onClick={() => consent.current?.close()}>Cancel</button>
           <button className="ce-primary" data-testid="cloud-start-live" disabled={busy}
-            onClick={() => { consent.current?.close(); void send({ action: "play", confirmPath }, revision); }}>
+            onClick={() => {
+              consent.current?.close();
+              if (onConfirm) void onConfirm();
+              else void send(discover ? { action: "discover_controls" } : { action: "play", confirmPath }, revision);
+            }}>
             Start playing
           </button>
         </div>

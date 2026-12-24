@@ -14,7 +14,16 @@ export function composeOption(session: CloudSession, spec: CloudComposition): Cl
   if (!edits.length && !controls.length && !take.length)
     throw new CloudError("Change an edit, adjust a control or borrow a section.");
 
-  const merged = [...base.edits];
+  // An agent can build on the current control values. Its new option
+  // never inherits the private runtime or reinterprets
+  // template-like text from the source as an agent-authored control.
+  const merged: CloudOption["edits"] = base.adaptive
+    ? exactEdits(base).filter(edit => edit.find !== edit.replace).map(({ path, find, replace }) => {
+        if (/\{\{[A-Za-z0-9_-]+\}\}/.test(replace))
+          throw new CloudError("This source needs an explicit new idea.");
+        return { path, find, replace };
+      })
+    : [...base.edits];
   const touched = new Set<number>();
   for (const edit of edits) {
     let index = merged.findIndex((e) => e.path === edit.path && e.find === edit.find);
@@ -23,7 +32,7 @@ export function composeOption(session: CloudSession, spec: CloudComposition): Cl
     touched.add(index);
     merged[index] = { ...merged[index], ...edit };
   }
-  const definitions = new Map(base.controls.map((c) => [c.id, c]));
+  const definitions = new Map((base.adaptive ? [] : base.controls).map((c) => [c.id, c]));
   const changed = new Set<string>();
   for (const c of controls) {
     if (changed.has(c.id)) throw new CloudError("Use a unique control ID.");

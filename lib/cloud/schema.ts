@@ -46,6 +46,10 @@ const option = z.strictObject({
 });
 export const compositionSchema = option.partial({ edits: true, controls: true }).extend({
   baseId: id,
+  variation: z.strictObject({
+    captureId: id.optional(),
+    values: z.array(z.strictObject({ id, value: z.number().finite() })).min(1).max(8),
+  }).optional(),
   take: z.array(z.strictObject({ optionId: id, section })).min(1).max(8).optional(),
 });
 const coordinate = z.number().int().min(-100_000).max(100_000);
@@ -72,6 +76,7 @@ const schema = z.discriminatedUnion("action", [
     action: z.enum(["resume", "plan", "render", "keep", "undo", "redo", "dismiss", "cancel"]),
   }),
   z.strictObject({ ...base, action: z.literal("play"), confirmPath: path.optional() }),
+  z.strictObject({ ...base, action: z.literal("discover_controls") }),
   z.strictObject({ ...base, action: z.literal("note"), text }),
   z.strictObject({ ...base, action: z.literal("annotate"), mark, text: text.max(500), section: section.optional() }),
   z.strictObject({ ...base, action: z.literal("pin_status"), id, state: z.enum(["open", "resolved", "remove"]) }),

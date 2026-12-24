@@ -44,6 +44,8 @@ export type EditRun = {
 };
 export type CloudRunner = {
   render(input: RenderInput, edit?: EditRun): Promise<CloudFrame>;
+  /** One isolated build of the pinned, unmodified Vite app, never a generic render. */
+  adaptive?(input: RenderInput, paths: string[], recipe?: CloudOption["adaptive"]): Promise<import("./adaptive/types").AdaptiveBuild>;
   attachArtwork?(input: RenderInput, frame: CloudFrame): boolean;
   supportsRuntime?(input: RenderInput, option: CloudOption): boolean;
   canReuse?(ticket: string, scope: string): boolean;
@@ -58,9 +60,11 @@ export type CloudControl = {
   value: number;
   unit: "scale" | "px" | "ms" | "%" | "deg" | "number";
 };
-export type CloudEdit = { section?: string; path: string; find: string; replace: string };
+export type CloudEdit = { section?: string; path: string; find: string; replace: string; baseDigest?: string };
 /** Unique immutable option id. In replace, {{controlId}} binds a numeric value. */
 export type CloudOption = {
+  /** Private, server-derived. Never accepted on a submitted option. */
+  adaptive?: import("./adaptive/types").AdaptiveRecipe;
   id: string;
   title: string;
   summary: string;
@@ -69,6 +73,7 @@ export type CloudOption = {
 };
 export type CloudComposition = Pick<CloudOption, "id" | "title" | "summary"> & {
   baseId: string;
+  variation?: { captureId?: string; values: CloudValue[] };
   edits?: CloudEdit[];
   controls?: CloudControl[];
   take?: { optionId: string; section: string }[];
@@ -168,6 +173,7 @@ export type CloudSession = {
   error?: string;
 };
 export type CloudResponse = {
+  adaptiveOptions?: string[];
   /** Only on a separate owner read. Never replaces the current frame. */
   savedImage?: { id: string; capture: string; image: string; pressImage?: string };
   layoutUndo?: boolean;
@@ -190,6 +196,7 @@ export type CloudAction =
   | { action: "status"; observedError?: boolean }
   | { action: "resume" | "plan" | "render" | "cancel" | "keep" | "undo" | "redo" | "dismiss" }
   | { action: "play"; confirmPath?: string }
+  | { action: "discover_controls" }
   | { action: "consent"; digest: string }
   | {
       action: "select";

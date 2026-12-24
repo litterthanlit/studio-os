@@ -105,6 +105,11 @@ export function registerCloudTools(
       })),
       ...(saved.layout ? { layout: saved.layout } : {}),
       options: options.map(({ id, title, summary, controls, edits }) => {
+        if (response.adaptiveOptions?.includes(id)) {
+          // Source spans are private server metadata. Let the server map
+          // normalized controls back to the exact literals on the pinned base.
+          return { id, title, summary, controls, adaptive: true };
+        }
         // A requested option can be refined and resubmitted as-is with a new ID.
         if (optionIds?.includes(id)) return { id, title, summary, controls, edits };
         const sections = [...new Set(edits.flatMap((e) => e.section ? [e.section] : []))];
@@ -238,7 +243,7 @@ export function registerCloudTools(
   })));
 
   server.registerTool("compose_cloud_option", {
-    description: "Propose a new version of one option without replacing the original or starting a preview. Edits replace by exact path and find on the pinned source or add a new span. Existing control IDs keep their current values and units, including hand edits. Use new IDs for new bindings. For whole screens, take named sections from other saved options after editing the base. Use each section once. Cannot activate, approve or publish.",
+    description: "Propose a new version without activating it. For adaptive options use baseId, id, title, summary and variation: {captureId?, values: [{id, value}]}. Set only changed controls in range, using 0 for original. Omit edits, controls and take for variations. Edits replace by exact path and find on the pinned source or add a new span. Existing control IDs keep their current values and units, including hand edits. Use new IDs for new bindings. For whole screens, take named sections from other saved options after editing the base. Use each section once. Cannot activate, approve or publish.",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     inputSchema: z.object({ ...target, composition: compositionSchema,
       resolvePins: resolvePinsSchema.describe("Link each addressed pin to this new option ID."),

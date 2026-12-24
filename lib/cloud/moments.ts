@@ -59,6 +59,7 @@ function sourceDigest(s: CloudSession, option: CloudOption) {
     option.id,
     option.edits,
     option.controls,
+    ...(option.adaptive ? [option.adaptive] : []),
     exactEdits(option),
   ]);
 }

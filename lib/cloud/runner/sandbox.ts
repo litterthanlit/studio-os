@@ -8,6 +8,8 @@ import { maxCloudFrameBytes as maxFrame } from "../frame-parts";
 import { seekableCanvas } from "../instrument";
 import type { CloudFrame, CloudOption, EditRun, RenderInput } from "../types";
 import { sandboxStopMs, type PrivatePool } from "./lease";
+import { prepareAdaptive, type AdaptiveRequest } from "./adaptive-plan";
+export type { AdaptiveBuild, AdaptiveRequest } from "./adaptive-plan";
 import { installArgs, port, previewRuntime, validPath } from "./plan";
 
 const home = "/vercel/sandbox";
@@ -29,7 +31,8 @@ type Create = (
   options: ReturnType<typeof vmOptions>,
 ) => Promise<Pick<Sandbox, "persistent" | "currentSession" | "stop"> & { name?: string }>;
 
-// The browser and the page are both untrusted. Never return arbitrary script, paths or HTML.
+// Frames contain only validated geometry and pixels. A live bundle travels
+// separately to the owner’s opaque iframe on an explicit Play request.
 const png = z
   .string()
   .max(maxFrame)
@@ -89,10 +92,10 @@ export function sanitizeFrame(data: unknown, input: RenderInput): CloudFrame {
 
 // Scoped to a single owner response. Never part of CloudFrame, storage, or a lease.
 export type LayoutRequest = { option: CloudOption; receive: (raw: unknown) => void };
-async function readFrame(session: Session, input: RenderInput, signal: AbortSignal, suffix: string, layout?: LayoutRequest) {
+async function readResult(session: Session, signal: AbortSignal, suffix: string, layout?: LayoutRequest, adaptive?: ReturnType<typeof prepareAdaptive>) {
   const file = await session.readFile({ path: tools + "/frame" + suffix + ".json" }, { signal });
   if (!file) throw new Error("Frame missing");
-  const limit = layout ? maxFrame + 2_500_000 : maxFrame;
+  const limit = adaptive ? 6_100_000 : layout ? maxFrame + 2_500_000 : maxFrame;
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of file) {
@@ -100,10 +103,7 @@ async function readFrame(session: Session, input: RenderInput, signal: AbortSign
     if (!Buffer.isBuffer(chunk) || size > limit) throw new Error("Frame too large");
     chunks.push(chunk);
   }
-  const raw = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  const frame = sanitizeFrame(raw, input);
-  layout?.receive(raw.liveLayout);
-  return frame;
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
 async function toolchain() {
@@ -147,14 +147,22 @@ function sourceFiles(input: RenderInput, prefix: string, styles: string[]) {
  * transport. Editing may reuse its private VM. Approval always starts clean.
  * Only dependency metadata goes to npm. The app code runs as a separate user.
  */
+type Editing = { pool: PrivatePool; edit: EditRun };
+export function runIsolated(input: RenderInput, create: Create, editing?: Editing, layout?: LayoutRequest): Promise<CloudFrame>;
+export function runIsolated(input: RenderInput, create: Create, editing: undefined, layout: undefined, request: AdaptiveRequest): Promise<void>;
 export async function runIsolated(
   input: RenderInput,
   create: Create,
-  editing?: { pool: PrivatePool; edit: EditRun },
+  editing?: Editing,
   layout?: LayoutRequest,
-): Promise<CloudFrame> {
+  request?: AdaptiveRequest,
+): Promise<CloudFrame | void> {
   const runtime = previewRuntime(input.files, input.rootPath, input.route);
   const { route } = runtime;
+  if (request && (editing || layout || input.runtime || input.pressSelector ||
+      runtime.kind !== "app" || runtime.args[0] !== "node_modules/vite/bin/vite.js"))
+    throw new CloudError("Open a fresh Vite app to play its values.", 422);
+  const adaptive = request ? prepareAdaptive(input, request) : undefined;
   const timedCanvas = input.runtime ? seekableCanvas(input) : null;
   if (input.runtime && (!timedCanvas || input.pressSelector || input.runtime.seed !== undefined ||
       !Number.isInteger(input.runtime.timeMs) || input.runtime.timeMs < 0 || input.runtime.timeMs > 86_400_000))
@@ -294,7 +302,23 @@ export async function runIsolated(
       await asApp(["cp", "-R", incoming + "/.", "."], false, project);
       reason = "The app's asset preparation failed. Check the reviewed Node scripts.";
       for (const script of generators) await asApp(["node", script]);
-      await asApp(["node", ...args], true);
+      if (adaptive) {
+        // Only now, after verified deny-all. The app user can read the
+        // transforms but cannot change the probe, settings or browser tools.
+        reason = "The Vite app could not be built as a self-contained preview.";
+        const base = join(process.cwd(), "lib/cloud/runner/tools");
+        const page = join(process.cwd(), "packages/instrument/src/page");
+        await session.writeFiles([
+          { path: home + "/adaptive-build.mjs", content: await readFile(join(base, "adaptive-build.mjs")), mode: 0o644 },
+          { path: home + "/modules.json", content: Buffer.from(JSON.stringify(adaptive.modules)), mode: 0o644 },
+          { path: tools + "/adaptive-probe.mjs", content: await readFile(join(base, "adaptive-probe.mjs")) },
+          { path: tools + "/runtime.ts", content: await readFile(join(page, "runtime.ts")) },
+          { path: tools + "/still.ts", content: await readFile(join(page, "still.ts")) },
+        ], { signal });
+        await asApp(["node", home + "/adaptive-build.mjs", home + "/modules.json", project + "/.studio-page"]);
+      } else {
+        await asApp(["node", ...args], true);
+      }
     }
     // Load the extractor only for an explicit layout request.
     if (layout) await session.writeFiles([{
@@ -310,6 +334,7 @@ export async function runIsolated(
             port, theme, route, reducedMotion, pressSelector, scrollY, scene: runtime.kind === "scene",
             ...(input.runtime ? { runtime: input.runtime, timedCanvas } : {}),
             ...(layout ? { live: layout.option } : {}),
+            ...(adaptive ? { adaptive: adaptive.probe } : {}),
             ...(runtime.plan.fixedFrame ? { frozenWebGL: true } : {}),
             ...(previous ? { warm: true } : {}),
           })),
@@ -320,8 +345,17 @@ export async function runIsolated(
     reason = timedCanvas && runtime.kind === "app"
       ? "Could not capture this playhead. After drawing, set data-studio-time-ms on the full-screen canvas to the requested time."
       : "The app did not render. Check the route and whether it requires login, environment variables or external services.";
+    if (adaptive) reason = "The app did not render or its live controls could not be checked in time.";
     await run("node", suffix ? ["launch.mjs", suffix] : ["launch.mjs"], tools);
-    const frame = await readFrame(session, input, signal, suffix, layout);
+    const raw = await readResult(session, signal, suffix, layout, adaptive);
+    if (adaptive) {
+      // The pinned original already has a frame. Avoid a second dev server
+      // and WebGL capture while checking its self-contained build.
+      signal.throwIfAborted();
+      return adaptive.accept(raw);
+    }
+    const frame = sanitizeFrame(raw, input);
+    layout?.receive(raw.liveLayout);
     if (timedCanvas && (frame.scrollY || !frame.targets.some(t => t.selector === timedCanvas &&
         t.x === 0 && t.y === 0 && t.width === frame.width && t.height === frame.height))) {
       reason = "The timed artwork no longer fills the screen. Return to the regular preview.";
@@ -339,7 +373,8 @@ export async function runIsolated(
       }
     }
     return frame;
-  } catch {
+  } catch (error) {
+    if (error instanceof CloudError) throw error;
     // Provider errors can contain commands, source text or confidential metadata.
     throw new CloudError(signal.aborted ? "Private preview expired or was cancelled." : reason, 503);
   } finally {

@@ -14,6 +14,18 @@ export type EditorProps = {
 };
 export type Send = (action: CloudAction, revision?: number) => Promise<boolean>;
 
+export function supportsDiscovery(s: CloudSession) {
+  return !s.scrollY && !s.runtime && !s.route.startsWith("/_studio/") &&
+    /(?:^|\n)node node_modules\/vite\/bin\/vite\.js(?: |$)/.test(s.plan?.command ?? "");
+}
+
+function sameAdaptiveScreen(before: CloudSession, after: CloudSession) {
+  const identity = (s: CloudSession) => JSON.stringify([s.projectId, s.sessionId, s.repoKey, s.baseSha,
+    s.rootPath, s.installationId, s.plan?.digest, s.route, s.paths, s.selection?.selector, s.scope, s.theme, s.reducedMotion]);
+  return before.consented && before.scope === "screen" && before.selection?.selector === ":screen" &&
+    before.paths.length && supportsDiscovery(before) && supportsDiscovery(after) && identity(before) === identity(after);
+}
+
 /** Project drawing code always needs its own, revision-specific user gesture.
  * The ordinary layout path must never be able to boot a project program. */
 export function mayUseDrawingCode(session: CloudSession) {
@@ -116,7 +128,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
         // A failed render may have rolled the session forward by two revisions.
         // Refresh its head once, never replay a capture or edit automatically.
         if (!id || !current() || !(e instanceof RequestError) || poll || (e.status !== 409 &&
-            !(["capture", "play", "restore_capture", "tune_many"].includes(firstAction.action) &&
+            !(["capture", "play", "discover_controls", "restore_capture", "tune_many"].includes(firstAction.action) &&
               [422, 503].includes(e.status)))) throw e;
         result = await read({ action: "status" }, id);
         conflict = e.message;
@@ -138,13 +150,23 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
       // Runtime bytes are ephemeral. Even owner canvas callbacks only see
       // stored session fields. A failed or delayed request cannot open Play.
       const { live, ...stored } = result;
-      if (firstAction.action === "play" && !conflict) {
-        const direct = firstAction.confirmPath && firstAction.confirmPath === before?.playPath &&
+      if ((firstAction.action === "play" || firstAction.action === "discover_controls") && !conflict) {
+        const discover = firstAction.action === "discover_controls";
+        const direct = !discover && firstAction.confirmPath && firstAction.confirmPath === before?.playPath &&
           stored.session.paths.length === 1 && stored.session.paths[0] === firstAction.confirmPath;
-        if (live && before && (live.kind === "layout" || direct || mayUseDrawingCode(before)) &&
+        const adaptive = !!before?.activeId && cached?.adaptiveOptions?.includes(before.activeId);
+        const allowed = live?.kind === "adaptive"
+          ? before && sameAdaptiveScreen(before, stored.session) &&
+            (discover ? !before.activeId && !cached?.adaptiveOptions?.length : adaptive && stored.session.activeId === before.activeId) &&
+            !!stored.session.activeId && stored.adaptiveOptions?.includes(stored.session.activeId) &&
+            live.sheet.controls.length > 0 && stored.session.options.some(o => o.id === stored.session.activeId &&
+              o.controls.length === live.sheet.controls.length && o.controls.every((c, i) => c.id === live.sheet.controls[i].id))
+          : !discover && !adaptive && (live?.kind === "layout" || direct || (before && mayUseDrawingCode(before)));
+        if (live && before && allowed &&
             stored.session.activeId && stored.session.consented && !stored.session.draft)
           setPlayer({ live, initial: stored.session });
-        else conflict = "Live controls are unavailable for this idea. Try the regular sliders.";
+        else conflict = discover ? "Studio couldn’t find controls for these files. You can still ask your agent for ideas."
+          : "Live controls are unavailable for this idea. Try the regular sliders.";
       }
       if (!stored.session.consented || stored.session.dismissed || stored.session.status === "cancelled")
         setPlayer(undefined);

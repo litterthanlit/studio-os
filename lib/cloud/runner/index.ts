@@ -3,7 +3,7 @@ import { CloudError } from "../edits";
 import { seekableInstrument } from "../instrument";
 import type { CloudRunner } from "../types";
 import { privatePool } from "./lease";
-import { runIsolated, type LayoutRequest } from "./sandbox";
+import { runIsolated, type AdaptiveBuild, type LayoutRequest } from "./sandbox";
 import type { LiveSurface } from "../live";
 import { attachArtwork, playInSandbox } from "./play";
 
@@ -15,6 +15,19 @@ export function sandboxRunner(owner: string, secret: string, receive?: (surface:
     ? privatePool(owner, secret, options => Sandbox.get(options))
     : undefined;
   return {
+    async adaptive(input, paths, recipe) {
+      if (!enabled) throw new CloudError("Private preview is not configured for this environment.", 503);
+      let build: AdaptiveBuild | undefined;
+      // The application bundle must be built from pristine source in a fresh VM.
+      // The regular warm runner may already have another direction applied.
+      await runIsolated(input, options => Sandbox.create(options), undefined, undefined, {
+        paths,
+        ...(recipe ? { recipe: { sheet: recipe.sheet, cells: recipe.cells } } : {}),
+        receive: result => { build = result; },
+      });
+      if (!build) throw new CloudError("The app did not return playable controls.", 422);
+      return build;
+    },
     ...(receive && enabled ? {
       attachArtwork: (input, frame) => attachArtwork(input, frame, receive),
     } : {}),

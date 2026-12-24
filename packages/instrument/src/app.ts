@@ -15,15 +15,21 @@ const UNREAD = /\.(?:glsl|frag|vert|wgsl|vue|svelte|astro|scss|sass|less)$/;
 
 /** Read again with `slot`, every number keeps its place in the page. */
 export function readApp(folder: string, slot = slots()): App {
+  const root = realpathSync(folder);
+  return readAppEntries(root, filesIn(root), (file) => readFileSync(join(root, file), "utf8"), slot);
+}
+
+/** Lift the same sorted modules from either a checkout or a pinned in-memory snapshot. */
+export function readAppEntries(folder: string, files: string[], read: (file: string) => string, slot = slots()): App {
   const constants: Constant[] = [];
-  const app: App = { folder: realpathSync(folder), cells: new Map(), calls: new Map(), skipped: [], slot, behind: () => [], usersOf: () => new Set() };
-  for (const file of filesIn(app.folder)) {
+  const app: App = { folder, cells: new Map(), calls: new Map(), skipped: [], slot, behind: () => [], usersOf: () => new Set() };
+  for (const file of files) {
     if (UNREAD.test(file)) {
       app.skipped.push({ file, why: "Studio doesn’t read this kind of file yet." });
       continue;
     }
     try {
-      const { cells, calls, constants: own } = lift(readFileSync(join(app.folder, file), "utf8"), file, { slot: app.slot });
+      const { cells, calls, constants: own } = lift(read(file), file, { slot: app.slot });
       constants.push(...own);
       for (const cell of cells) app.cells.set(cell.id, cell);
       for (const call of calls) app.calls.set(call.id, call);

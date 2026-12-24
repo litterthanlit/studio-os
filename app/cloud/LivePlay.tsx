@@ -5,6 +5,7 @@ import type { InstrumentProgram } from "@/lib/cloud/instrument/types";
 import type { LiveSurface } from "@/lib/cloud/live";
 import type { CloudCapture, CloudOption, CloudResponse, CloudSession, CloudValue } from "@/lib/cloud/types";
 import { MomentStrip, quickName } from "./Captures";
+import { AdaptiveActions, AdaptiveViewport, DragSurface } from "./AdaptivePlay";
 import { startInstrument, type LiveTick } from "./instrument-host";
 import { Slider, type Change } from "./Preview";
 import type { Send } from "./useCloudSession";
@@ -94,7 +95,9 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
   const source = initial.options.find(o => o.id === initial.activeId)!;
   const option = session.options.find(o => o.id === initial.activeId);
   const program = live.kind === "instrument" ? live.program : undefined;
-  const supported = live.kind === "instrument" ? live.program.controls : live.layout.ids;
+  const adaptive = live.kind === "adaptive" ? live : undefined;
+  const supported = live.kind === "instrument" ? live.program.controls :
+    live.kind === "layout" ? live.layout.ids : live.sheet.controls.map(c => c.id);
   const seekable = !!program?.isSeekable;
   const [first] = useState<LiveTick>(() => ({
     values: controls(source), timeMs: initial.runtime?.timeMs ?? program?.timeMs ?? 0,
@@ -103,6 +106,11 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
   const [history, setHistory] = useState({ index: 0, items: [first] });
   const point = history.items[history.index];
   const [gesture, setGesture] = useState<Change>();
+  const [shaping, shape] = useState<CloudValue[]>();
+  const [showOriginal, compare] = useState(false);
+  const [axes, setAxes] = useState(() => supported.length > 1 ? [0, 1] : [0]);
+  // Keep the viewport pinned even if a different device switches the option.
+  const [size] = useState(() => ({ width: data.frame?.width ?? 1280, height: data.frame?.height ?? 800 }));
   const [playing, setPlaying] = useState(() => !!program && !initial.reducedMotion && !initial.runtime &&
     !matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [status, ready] = useState<"opening" | "ready" | "error">("opening");
@@ -116,7 +124,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
   const readout = useRef<HTMLOutputElement>(null);
   const playhead = useRef<HTMLInputElement>(null);
   const shown = useRef(first);
-  const values = gesture ? point.values.map(c => c.id === gesture.id ? { ...c, value: gesture.value } : c) : point.values;
+  const values = shaping ?? (gesture ? point.values.map(c => c.id === gesture.id ? { ...c, value: gesture.value } : c) : point.values);
   const clock = time ?? point.timeMs;
   const readyToPlay = status === "ready";
   const changed = !equal(committed.values, values) || (seekable && !playing && clock !== committed.timeMs);
@@ -124,11 +132,11 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
     surfaceKey(initial) === surfaceKey(session), [initial, session, option]);
   const conflict = !sameSurface || (!saving && option && (!equal(controls(option), committed.values) ||
     (session.runtime?.timeMs ?? program?.timeMs ?? 0) !== committed.timeMs));
-  const blocked = busy || !!saving || !!conflict || !readyToPlay || session.status === "rendering";
+  const blocked = busy || !!saving || !!conflict || !readyToPlay || showOriginal || session.status === "rendering";
   const full = (data.captures?.length ?? 0) >= 12;
   const freeze = saving === "apply";
   const knobs = source.controls.filter(c => supported.includes(c.id));
-  const canRecall = readyToPlay && !freeze && !conflict;
+  const canRecall = readyToPlay && !freeze && !conflict && !shaping && !showOriginal;
   const moments = data.captures?.filter(item => item.optionId === initial.activeId &&
     item.baseSha === initial.baseSha && item.route === initial.route && item.theme === initial.theme &&
     item.reducedMotion === initial.reducedMotion && item.scrollY === (data.frame?.scrollY ?? 0) &&
@@ -153,11 +161,14 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
   }
   function stopped() {
     if (playing && seekable) setTime(shown.current.timeMs);
+    shape(undefined);
+    compare(false);
     setPlaying(false);
     ready("error");
   }
 
   function record(tick: LiveTick) {
+    shape(undefined);
     setGesture(undefined);
     setTime(undefined);
     if (tick.timeMs === point.timeMs && equal(tick.values, point.values)) return;
@@ -165,7 +176,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
     setHistory({ items, index: items.length - 1 });
   }
   function change(index: number) {
-    if (freeze || index < 0 || index >= history.items.length) return;
+    if (freeze || shaping || showOriginal || index < 0 || index >= history.items.length) return;
     setGesture(undefined);
     setTime(undefined);
     setHistory({ ...history, index });
@@ -214,7 +225,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
   }
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || discard.current?.open || e.repeat || e.altKey ||
+      if (e.defaultPrevented || discard.current?.open || e.repeat || e.altKey || e.target instanceof HTMLSelectElement ||
           (e.target instanceof HTMLInputElement && e.target.type !== "range")) return;
       if (e.metaKey || e.ctrlKey) {
         if (e.key.toLowerCase() !== "z") return;
@@ -230,7 +241,10 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
     return () => window.removeEventListener("keydown", keys);
   });
 
-  return <main className="ce-root ce-player editor-shell" data-testid="live-player" data-state={status} data-revision={session.revision}
+  const gestures = { values, preview: shape, disabled: !readyToPlay || freeze || !!gesture,
+    commit: (next: CloudValue[]) => record({ values: next, timeMs: clock }) };
+  return <main className={"ce-root ce-player editor-shell" + (adaptive ? " ce-adaptive" : "")}
+    data-testid="live-player" data-state={status} data-revision={session.revision}
     data-editor-theme={session.theme}>
     <header className="ce-header">
       <div className="ce-panel ce-row ce-player-title">
@@ -238,11 +252,11 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
         <span className="ce-cut">{source.title}</span>
       </div>
       <div className="ce-panel ce-actions">
-        <button title="Undo adjustment" aria-label="Undo adjustment" disabled={freeze || history.index === 0}
+        <button title="Undo adjustment" aria-label="Undo adjustment" disabled={freeze || !!shaping || showOriginal || history.index === 0}
           onClick={() => change(history.index - 1)}><Undo2 size={16} /></button>
-        <button title="Redo adjustment" aria-label="Redo adjustment" disabled={freeze || history.index === history.items.length - 1}
+        <button title="Redo adjustment" aria-label="Redo adjustment" disabled={freeze || !!shaping || showOriginal || history.index === history.items.length - 1}
           onClick={() => change(history.index + 1)}><Redo2 size={16} /></button>
-        <button className="ce-primary" data-testid="live-apply" disabled={busy || (changed && blocked)}
+        <button className="ce-primary" data-testid="live-apply" disabled={busy || !!shaping || showOriginal || (changed && blocked)}
           onClick={() => changed ? void save(false) : close()}>
           {freeze ? "Applying…" : changed ? "Apply & exit" : "Done"}
         </button>
@@ -262,20 +276,27 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
       <section className="ce-workspace" aria-label="Play">
         <div className="ce-caption ce-row">
           <span className="ce-row ce-cut"><span className="ce-status-light" data-on={readyToPlay} />
-            {readyToPlay ? (program ? "Live artwork" : "Live layout") : status === "error" ? "Preview stopped" : "Starting…"}
+            {readyToPlay ? (adaptive ? showOriginal ? "Original" : "Live app" : program ? "Live artwork" : "Live layout") :
+              status === "error" ? "Preview stopped" : "Starting…"}
           </span>
           <span className="ce-cut">{session.repoKey} · {initial.baseSha.slice(0, 8)}</span>
         </div>
         <div className="ce-viewport">
-          <div className="ce-artboard ce-live-screen" data-testid="live-screen">
-            {live.kind === "layout" ? <LiveLayout key={attempt} layout={live.layout} values={values} onReady={ok => ready(ok ? "ready" : "error")} />
+          <div className="ce-artboard ce-live-screen" data-testid="live-screen"
+            style={adaptive ? { aspectRatio: size.width / size.height, width: "min(100%," + (100 * size.width / size.height) + "cqh)" } : undefined}>
+            {live.kind === "adaptive" ?
+              <AdaptiveViewport key={attempt} live={live} showOriginal={showOriginal} values={values} {...size}
+                ready={() => ready("ready")} failed={stopped} />
+              : live.kind === "layout" ? <LiveLayout key={attempt} layout={live.layout} values={values} onReady={ok => ready(ok ? "ready" : "error")} />
               : <Instrument key={attempt} program={live.program} tick={{ values, timeMs: clock }} playing={playing}
                   draw={draw} failed={stopped} />}
+            {adaptive && readyToPlay && !showOriginal && <DragSurface {...gestures} x={knobs[axes[0]]} y={knobs[axes[1]]} />}
             {!readyToPlay && sameSurface && data.frame?.image.startsWith("data:image/png;base64,") &&
               // eslint-disable-next-line @next/next/no-img-element -- Last sealed runner still until live pixels are ready.
               <img alt="Last saved preview" src={data.frame.image} />}
           </div>
         </div>
+        {adaptive && <AdaptiveActions {...gestures} controls={knobs} axes={axes} setAxes={setAxes} compare={compare} />}
         {program && <div className="ce-transport ce-panel ce-row">
           <button onClick={toggle} disabled={!readyToPlay || freeze} aria-label={playing ? "Pause artwork" : "Play artwork"}>
             {playing ? <Pause size={15} /> : <Play size={15} />}
@@ -296,13 +317,14 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
         <div className="ce-heading ce-row">
           <h1>Tune</h1>
           <button title="Reset to opening values" aria-label="Reset to opening values"
-            onClick={() => { record(first); if (seekable) setPlaying(false); }} disabled={!readyToPlay || freeze}><RotateCcw size={15} /></button>
+            onClick={() => { record(first); if (seekable) setPlaying(false); }}
+            disabled={!readyToPlay || freeze || !!shaping || showOriginal}><RotateCcw size={15} /></button>
         </div>
         <div className="ce-knobs">
           {knobs.map(control => <Slider key={control.id}
-            control={{ ...control, value: point.values.find(c => c.id === control.id)!.value }}
+            control={{ ...control, value: showOriginal ? 0 : (shaping ?? point.values).find(c => c.id === control.id)!.value }}
             revision={initial.revision} preview={setGesture} change={gesture}
-            disabled={!readyToPlay || freeze}
+            disabled={!readyToPlay || freeze || !!shaping || showOriginal}
             commit={c => record({ values: point.values.map(v => v.id === c.id ? { id: c.id, value: c.value } : v),
               timeMs: seekable && playing ? shown.current.timeMs : clock })} />)}
         </div>
@@ -319,6 +341,7 @@ export function LivePlay({ data, initial, live, error, busy, send, close }: Prop
             {saving === "capture" ? (savingTime === undefined ? "Saving in the cloud. Keep playing."
               : <>Saving {seconds(savingTime)}. Keep playing.</>) : full ? "Return to ideas to clear a capture slot."
               : last ? <><Check size={14} /> Saved {last}</> : seekable ? "Save settings and the precise playhead."
+              : adaptive ? "Captures save your settings. Motion may restart."
               : program ? "Saves the settings. Motion resets on restore." : "Studio checks the layout in the cloud when you save."}
           </p>
         </div>

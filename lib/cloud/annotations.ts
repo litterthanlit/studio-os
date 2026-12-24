@@ -13,8 +13,20 @@ export function agentPins(session: CloudSession) {
   return session.annotations?.filter(pin => pin.context === key) ?? [];
 }
 
+/** Source binding tables belong to the runner. Only Play gets its validated
+ * client-side controls. Summaries, agent jobs and ordinary reads omit them. */
+export function withoutRecipes(session: CloudSession): CloudSession {
+  if (!session.options.some(o => o.adaptive)) return session;
+  return { ...session, options: session.options.map(option => {
+    if (!option.adaptive) return option;
+    const copy = { ...option };
+    delete copy.adaptive;
+    return copy;
+  }) };
+}
+
 export function withSharedPins(session: CloudSession) {
-  return session.annotations ? { ...session, annotations: agentPins(session) } : session;
+  return withoutRecipes(session.annotations ? { ...session, annotations: agentPins(session) } : session);
 }
 
 export function addPin(

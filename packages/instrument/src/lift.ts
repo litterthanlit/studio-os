@@ -32,6 +32,7 @@ const FUNCTIONS = new Set(["FunctionDeclaration", "FunctionExpression", "ArrowFu
 const COUNTED = /^(?:toFixed|toPrecision|toString|padStart|padEnd|slice|splice|charCodeAt|charAt|at|substring|setTimeout|setInterval|parseInt|pow|setAttribute|setPixelRatio)$/;
 
 export function liftScript(source: string, file: string, plan: Plan): Lifted {
+  const atLine = lineReader(source);
   const tree = parse(source, { sourceType: "module", plugins: syntaxOf(file), errorRecovery: false }) as unknown as { program: Node };
   const cells: Cell[] = [];
   const calls: Call[] = [];
@@ -51,7 +52,7 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
     const id = `${file}#${key}${nth > 1 ? `.${nth}` : ""}`;
     if (plan.cells && !plan.cells.has(id)) return;
     const slot = plan.slot("cell", id);
-    cells.push({ id, slot, file, ...at, ...tight(source, at), text: source.slice(at.start, at.end), value, kind, lang, ...lineOf(source, at.start), name, inside, ...(clock ? { clock } : {}) });
+    cells.push({ id, slot, file, ...at, ...tight(source, at), text: source.slice(at.start, at.end), value, kind, lang, ...atLine(at.start), name, inside, ...(clock ? { clock } : {}) });
     return slot;
   };
 
@@ -179,6 +180,7 @@ export function liftScript(source: string, file: string, plan: Plan): Lifted {
 }
 
 export function liftStyle(source: string, file: string, plan: Plan): Lifted {
+  const atLine = lineReader(source);
   const cells: Cell[] = [];
   const swaps: Swap[] = [];
   const seen = new Map<string, number>();
@@ -202,7 +204,7 @@ export function liftStyle(source: string, file: string, plan: Plan): Lifted {
         const id = `${file}#${where}${nth > 1 ? `.${nth}` : ""}`;
         if (plan.cells && !plan.cells.has(id)) continue;
         const slot = plan.slot("cell", id);
-        cells.push({ id, slot, file, start, end: start + number.length, text: number, value: hit[1] ?? Number(hit[2]), kind: hit[1] ? "color" : "number", lang: "css", ...(hit[3] ? { unit: hit[3] } : {}), ...lineOf(source, start), name: match[3], inside: inside.at(-1)! });
+        cells.push({ id, slot, file, start, end: start + number.length, text: number, value: hit[1] ?? Number(hit[2]), kind: hit[1] ? "color" : "number", lang: "css", ...(hit[3] ? { unit: hit[3] } : {}), ...atLine(start), name: match[3], inside: inside.at(-1)! });
         swaps.push({ start, end: start + hit[0].length, text: `var(--s${slot}, ${hit[0]})` });
       }
     }
@@ -247,10 +249,21 @@ function syntaxOf(file: string): ParserPlugin[] {
   return /\.[cm]?tsx?$/.test(file) ? (file.endsWith("x") ? ["typescript", "jsx"] : ["typescript"]) : ["jsx"];
 }
 
-function lineOf(source: string, at: number) {
-  const start = source.lastIndexOf("\n", at - 1) + 1;
-  const end = source.indexOf("\n", at);
-  return { line: source.slice(0, at).split("\n").length, code: source.slice(start, end < 0 ? undefined : end).trim().slice(0, 160) };
+// Index line starts once per module. The syntax visitor can reach literals
+// out of order, so don't assume each value follows the previous one.
+function lineReader(source: string) {
+  const starts = [0];
+  for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1)) starts.push(i + 1);
+  return (at: number) => {
+    let lo = 0, hi = starts.length;
+    while (lo + 1 < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (starts[mid] <= at) lo = mid;
+      else hi = mid;
+    }
+    const end = hi < starts.length ? starts[hi] - 1 : source.length;
+    return { line: lo + 1, code: source.slice(starts[lo], end).trim().slice(0, 160) };
+  };
 }
 
 function isValue(node: Node, parent: Node, path: Node[], color: boolean) {

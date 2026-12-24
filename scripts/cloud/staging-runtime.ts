@@ -1,5 +1,5 @@
-/** Opt-in preview check. Three disposable VMs, no GitHub connection or stored project.
- * Both fixtures are checked in. Never accept a repository path, URL or untrusted
+/** Opt-in preview check. Disposable VMs, no GitHub connection or stored project.
+ * The fixtures are checked in. Never accept a repository path, URL or untrusted
  * command here. Don't print any provider details or the private lease. */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -12,6 +12,8 @@ import { preparePlan, sandboxRunner } from "../../lib/cloud/runner";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import { testStore } from "./test-store";
 import { screenHost } from "./hosts/screen";
+import { adaptiveFixture } from "./runner/adaptive-fixture";
+import { createAdaptiveOption } from "../../lib/cloud/adaptive";
 import type { CloudAction, CloudOption, CloudResponse, RenderInput } from "../../lib/cloud/types";
 
 let step = "check environment";
@@ -162,6 +164,16 @@ async function main() {
       process.env.STUDIO_CLOUD_PUBLISH_ENABLED === "1" || process.env.STUDIO_CLOUD_RUNNER !== "vercel") {
     throw Error("Requires specifically authorized isolated preview.");
   }
+  step = "discover-vite";
+  const field = await adaptiveFixture();
+  const paths = ["src/field.js", "src/style.css"];
+  const runner = sandboxRunner("isolated-session", randomBytes(32).toString("hex"));
+  const start = Date.now();
+  const { sheet, cells, html } = await runner.adaptive!(field, paths);
+  const idea = createAdaptiveOption({ files: field.files, rootPath: "", paths, id: "field", sheet, cells });
+  assert(idea.controls.some(c => c.label === "Spread"));
+  assert(exactEdits(idea).every(e => e.find === e.replace));
+  trace({ elapsedMs: Date.now() - start, controls: sheet.controls.length, bytes: Buffer.byteLength(html) });
   const data = (file: string) => readFile("scripts/cloud/" + file);
   const path = "study.html";
   const title = "#title { font-size: 64px; }";

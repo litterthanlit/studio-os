@@ -33,9 +33,17 @@ The owner can replay a short sequence of 3–12 JPEG frames when Chromium detect
 
 When project code references instanced WebGL drawing, the startup plan discloses a reduced-motion default. With reduced motion on, Studio advances a paused animation clock to a fixed sample to keep software rendering bounded. A motion-enabled rebuild can still be slow.
 
+## Finding controls in Vite apps
+
+Play can also inspect approved source files in a Vite app without a drawing adapter. It scans pinned files for numbers and colors, then checks up to twelve candidates in a fresh sandbox. Vite builds the app as the unprivileged project user after network isolation. The browser freezes time and random input and compares screenshots at both ends of each control, after reset and after restarting at the high value. Studio offers up to five controls that pass. This shortlist can miss useful controls or reject apps with unstable rendering.
+
+The app needs a single HTML entry and a self-contained client build. The preview includes bundled scripts, styles and inline assets. String GET requests for local JSON and binary files under `public/data/` read pinned bytes (up to 100 files and 2 MB combined). Remote services and external assets are unavailable. Keep server secrets and private files out of the public directory. The ephemeral app bundle goes only to the owner's isolated browser frame. Reopening uses the saved control definitions and builds a new bundle from the same revision. Verification still renders the source edits separately.
+
 ## Offline proof
 
 From the repository root, install locked dependencies and run `node_modules/.bin/tsx scripts/cloud/runner/proof.ts`. Set `CHROMIUM_PATH` for a custom browser. Otherwise the proof uses system Chromium or Playwright’s installed Chromium. The proof uses the checked-in React/Vite and Next.js examples with installed dependencies. It reconstructs a small allowed set of fixture variants from trusted inputs. Only the SDK boundary is simulated in the sandbox tests. Source patches and host requests in the demo are deterministic test data.
+
+Run `node_modules/.bin/tsx scripts/cloud/runner/adaptive-proof.ts` to build a reviewed synthetic Vite canvas, check the controls in Chromium, validate the saved recipe and simulate isolation at the sandbox SDK boundary. The local adapter refuses other app bytes.
 
 With an authorized copy of the exact three-file private fixture, run `node_modules/.bin/tsx scripts/cloud/runner/matte-proof.ts FIXTURE_DIR`. The proof checks pinned digests before touching the compiler. It works in temporary directories, tests an instance-level change in two color schemes, reloads from serialized edits, and verifies a sibling button. No fixture files are changed or included in the repository.
 

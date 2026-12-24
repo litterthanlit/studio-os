@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronDown, Cloud, Component, Copy, GitPullRequestDraft, PanelsTopLeft, Plus, Search, Sparkles, X } from "lucide-react";
 import type { CloudFrame, CloudMark, CloudPreference, CloudResponse, CloudSession, CloudTarget } from "@/lib/cloud/types";
-import type { Send } from "./useCloudSession";
+import { supportsDiscovery, type Send } from "./useCloudSession";
+import { PlayButton } from "./Captures";
 
 type PanelProps = { session: CloudSession; send: Send; busy: boolean };
 
@@ -124,6 +125,7 @@ export function Confirm({ session, send, busy, target, screen, close, mark }: Pa
     ? choices.filter(file => file.toLowerCase().includes(filter.trim().toLowerCase()))
     : choices;
   const limit = screen ? 8 : 4;
+  const canPlay = screen && !mark && supportsDiscovery(session);
   if (session.options.length) {
     return <div className="ce-stack">
       <strong>{target.label}</strong>
@@ -135,10 +137,10 @@ export function Confirm({ session, send, busy, target, screen, close, mark }: Pa
   return <div className="ce-stack">
     <div className="ce-row">
       {screen ? <PanelsTopLeft size={17} /> : <Component size={16} />}
-      <strong className="ce-cut">{mark ? "Mark this area" : screen ? "Redesign this screen" : target.label}</strong>
+      <strong className="ce-cut">{mark ? "Mark this area" : canPlay ? "Explore this screen" : screen ? "Redesign this screen" : target.label}</strong>
       <button disabled={busy} aria-label="Cancel selection" onClick={close}><X size={16} /></button>
     </div>
-    {screen ? <label>What should change?
+    {screen ? <label>{canPlay ? "Brief for your agent (optional for Play)" : "What should change?"}
       <textarea data-testid="cloud-brief" rows={4} maxLength={mark ? 500 : 2048} value={brief} disabled={busy}
         placeholder={mark ? "What should your agent add or change here?" : "Try three layouts with a calmer header and more space for the gallery."}
         onChange={(e) => setBrief(e.target.value)} />
@@ -176,6 +178,13 @@ export function Confirm({ session, send, busy, target, screen, close, mark }: Pa
       {!choices.length && <p>No editable source files were found for this app.</p>}
     </div>
     {screen && <p>Your connected agent can read this screen and the files you select. Changes to shared files may affect other screens.</p>}
+    {canPlay && <PlayButton adaptive="discover" creative send={send} paths={paths} busy={busy || paths.includes("")}
+      revision={session.revision} onConfirm={async () => {
+        if (!await send({ action: "select", selector: target.selector, paths, scope: "screen",
+          intent: brief.trim() || "Explore the live controls on this screen" }, session.revision)) return;
+        close();
+        await send({ action: "discover_controls" });
+      }} />}
     <button className="ce-primary" data-testid="cloud-confirm" disabled={busy || paths.includes("") || (screen && !brief.trim())}
       onClick={async () => {
         if (await send({ action: "select", selector: target.selector, paths, scope, mark, ...(screen && { intent: brief.trim() }) })) close();

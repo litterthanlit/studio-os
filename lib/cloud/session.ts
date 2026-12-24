@@ -3,7 +3,9 @@ import { maxCloudFrameBytes } from "./frame-parts";
 import { composeOption } from "./composition";
 import { changeLayout } from "./layout";
 import { visibleSiblings } from "./scope";
-import { addPin, markedScreen, pinNotes, resolveSubmittedPins, withSharedPins } from "./annotations";
+import { addPin, markedScreen, pinNotes, resolveSubmittedPins, withSharedPins, withoutRecipes } from "./annotations";
+import { createAdaptiveOption } from "./adaptive";
+import type { LiveSurface } from "./live";
 import { createHash, randomUUID } from "node:crypto";
 import { CloudError, applyEdits, digest, editable, exactEdits, parseCloudRequest } from "./edits";
 import { captureLimit, capturedMoments, restoreMoment, saveMoment, setRuntime, setValues } from "./moments";
@@ -244,13 +246,14 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     // This is a private read. A historical picture must never become the
     // current editable or approvable frame, even if a later render drifted.
     return {
-      session: s, sessionUrl: sessionUrl.href,
+      session: withoutRecipes(s), sessionUrl: sessionUrl.href,
       savedImage: { id: req.id, capture: item.capture, image: frame.image,
         ...(frame.pressImage ? { pressImage: frame.pressImage } : {}) },
     } as CloudResponse;
   }
   const result = (frame = snapshot.frame): CloudResponse => ({
-    session: agent ? withSharedPins(s) : s,
+    session: agent ? withSharedPins(s) : withoutRecipes(s),
+    ...(s.options.some(o => o.adaptive) ? { adaptiveOptions: s.options.filter(o => o.adaptive).map(o => o.id) } : {}),
     capture: record.frameDigest,
     ...(record.captures?.length ? { captures: capturedMoments(record, agent) } : {}),
     ...(!agent && untouched(record) ? { untouchedInstrument: true } : {}),
@@ -284,7 +287,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         checkRoute(winner.session.route);
         return {
           ...result(),
-          session: agent ? withSharedPins(winner.session) : winner.session,
+          session: agent ? withSharedPins(winner.session) : withoutRecipes(winner.session),
           capture: winner.frameDigest,
           sessionUrl: new URL(
             "/cloud?" +
@@ -432,13 +435,23 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   if (direct && (agent || direct !== s.playPath || !s.availablePaths.includes(direct) ||
       s.selection || s.paths.length || s.options.length || s.status !== "ready"))
     stale("Review the artwork and its source file before playing.");
-  if (req.action === "play" || req.action === "capture" || req.action === "restore_capture" ||
+  const discovering = req.action === "discover_controls";
+  const adaptivePlay = discovering || (req.action === "play" && !!active(s)?.adaptive);
+  if (discovering || req.action === "play" || req.action === "capture" || req.action === "restore_capture" ||
       req.action === "remove_capture" || req.action === "tune_many") {
     if ((!direct && (!s.selection || !s.paths.length)) || s.dismissed || s.draft ||
         (s.status !== "ready" && s.status !== "waiting_for_agent") ||
         (record.worker && record.worker.expiresAt > Date.now()))
       stale("Open a confirmed, editable idea first.");
     if (req.action === "play" && !direct && s.scope !== "screen") stale("Select the whole screen to play.");
+    if (adaptivePlay) {
+      if (s.scope !== "screen" || s.selection?.selector !== ":screen" || s.scrollY || s.runtime ||
+          !/(?:^|\n)node node_modules\/vite\/bin\/vite\.js(?: |$)/.test(s.plan.command) ||
+          s.route.startsWith("/_studio/") || !services.runner.adaptive)
+        throw new CloudError("Start at the top of a Vite screen and confirm its source files first.", 422);
+      if (discovering && (s.activeId || s.options.some(o => o.adaptive) || s.options.length >= 24))
+        stale("Play the existing controls or return to Original to discover new ones.");
+    }
     if (req.action === "remove_capture") {
       if (!record.captures?.some(item => item.id === req.id)) stale("That capture is unavailable.");
       record.captures = record.captures.filter(item => item.id !== req.id);
@@ -522,7 +535,22 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     if (s.draft) stale("The owner kept this direction.");
     if (!s.selection || !s.paths.length || s.dismissed || s.status === "cancelled")
       stale("Wait for the owner to confirm the selection.");
-    const options = req.action === "compose" ? [composeOption(s, req.composition)] : req.options;
+    const compose = (spec: import("./types").CloudComposition) => {
+      if (!spec.variation) return composeOption(s, spec);
+      if (spec.edits || spec.controls || spec.take)
+        throw new CloudError("Adjust the existing controls separately from source edits.");
+      // Revalidate the capture against the pinned source on a private copy.
+      // Changing an agent's starting point must never switch the owner's view.
+      const copy = structuredClone(record);
+      const { captureId, values } = spec.variation;
+      if (captureId && restoreMoment(copy, captureId).optionId !== spec.baseId)
+        stale("Choose a capture of this option.");
+      const base = copy.session.options.find(o => o.id === spec.baseId);
+      if (!base?.adaptive) throw new CloudError("Choose an option with discovered controls.");
+      if (!setValues(base, values)) throw new CloudError("Change a control for the variation.");
+      return { ...base, id: spec.id, title: spec.title, summary: spec.summary };
+    };
+    const options = req.action === "compose" ? [compose(req.composition)] : req.options;
     const files = await services.source(link, s.route);
     validateOptions(s, options, files, req.action === "compose");
     resolveSubmittedPins(s, req.resolvePins, options);
@@ -739,7 +767,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       stale("The edit changes the startup plan. Choose another change.");
     const input: RenderInput = {
       files,
-      ...(req.action === "play" ? { before: original } : {}),
+      ...(req.action === "play" || discovering ? { before: original } : {}),
       route: candidate.route,
       scrollY: candidate.scrollY,
       rootPath: s.rootPath,
@@ -756,7 +784,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   }
   // Reject unsupported playheads before reserving quota or releasing a warm
   // runner. The same revision check still protects the actual launch below.
-  const reconnect = req.action === "play" && record.renderDigest && snapshot.frame &&
+  const reconnect = !adaptivePlay && req.action === "play" && record.renderDigest && snapshot.frame &&
     services.runner.attachArtwork && (candidate.route.startsWith("/_studio/") ||
       candidate.paths.some(path => /(?:^|\/)studio\.live\.js$/.test(path)));
   const prepared = candidate.runtime || reconnect ? await prepareRender() : undefined;
@@ -782,7 +810,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   // The ticket stays server-side, bound to this exact app and consent.
   // Take it out of circulation before reattaching. Racing requests must win
   // the revision CAS below before they may even contact the sandbox.
-  const warm = !isApproval && !candidate.draft && services.runner.canReuse;
+  const warm = !adaptivePlay && !isApproval && !candidate.draft && services.runner.canReuse;
   const scope = digest([captureVersion, s.projectId, s.sessionId, link, s.plan.digest]);
   const previous = record.previewTicket;
   const ticket = previous && warm && warm(previous, scope) ? previous : undefined;
@@ -813,6 +841,48 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     )
       stale("The branch or patch changed. Compare and reapprove.");
     await checkLease();
+    if (adaptivePlay) {
+      // Rebuild the *original* instrumented page. The client applies the
+      // selected values once. Rewriting the tuned files again would compound
+      // the edit and lose the meaning of the original position on each drag.
+      if (!input.before || !snapshot.frame || !services.runner.adaptive ||
+          record.renderDigest !== renderDigest(input, link, planDigest))
+        stale("Refresh this preview from the pinned source before playing.");
+      const { before, option, ...base } = input;
+      const build = await services.runner.adaptive({ ...base, files: before }, candidate.paths, option?.adaptive);
+      await checkLease();
+      const id = option?.id ?? randomUUID();
+      const starter = createAdaptiveOption({
+        id, files: before, rootPath: candidate.rootPath, paths: candidate.paths,
+        sheet: build.sheet, cells: build.cells,
+      });
+      if (!starter.adaptive || exactEdits(starter).some(change => change.find !== change.replace))
+        stale("These controls would change the starting artwork.");
+      if (discovering) {
+        validateOptions(candidate, [starter], before);
+        next.undo = [...record.undo, checkpoint(s)].slice(-20);
+        next.redo = [];
+        candidate.options.push(starter);
+        candidate.activeId = starter.id;
+        await rememberFrame(next, snapshot.frame);
+      } else if (digest(starter.adaptive) !== digest(option?.adaptive)) {
+        stale("The saved controls no longer match the source. Your capture is still saved.");
+      }
+      const live: LiveSurface = {
+        kind: "adaptive", html: build.html, key: build.key,
+        sheet: starter.adaptive.sheet, cells: starter.adaptive.cells,
+      };
+      candidate.status = "ready";
+      delete candidate.error;
+      candidate.revision = s.revision;
+      delete record.previews;
+      Object.assign(record, next);
+      delete record.job;
+      s = record.session;
+      // No frame write. Opening a live player cannot replace a saved source
+      // image with pixels from the discovery build, even on a fresh resume.
+      return { ...await save(), live };
+    }
     const frame = await services.runner.render(input, warm ? {
       scope, ticket,
       paths: [...new Set(edits.map(e => e.path))],

@@ -2,7 +2,7 @@
 
 **Turn the app someone is building into an instrument they can play.** A designer should be able to point at something, try three ideas from their coding agent in place, shape one by hand and keep it in code. They should also be able to start by playing, before they know what to ask for.
 
-This is the product direction and work order for contributors. Update it here when a decision changes. [README](README.md) explains what someone can use today. [Design](DESIGN.md) covers interaction and appearance. [Regression checks](docs/regression-checks.md) protect existing workflows.
+[VISION.md](VISION.md) describes the experience we’re building toward. Keep the current work order here. [README](README.md) explains what someone can use today. [Design](DESIGN.md) covers interaction and appearance. [Regression checks](docs/regression-checks.md) protect existing workflows.
 
 ## What to build next
 

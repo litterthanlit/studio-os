@@ -158,6 +158,10 @@ const pull = (t: number) => (Math.abs(t) <= 1 ? t : Math.sign(t) * (1 + (Math.ab
 // The middle is the code as written. A small detent makes it easy to find again.
 const catchZero = (t: number) => (Math.abs(t) < 0.02 ? 0 : t);
 
+// The browser holds `pointermove` back until it starts a frame, and by then the app's page can only make the next one.
+// The raw event comes at once.
+const MOVES = ["pointerrawupdate", "pointermove"];
+
 for (const word of all) {
   const { node, control } = word;
   node.addEventListener("pointerdown", (event) => {
@@ -172,6 +176,7 @@ for (const word of all) {
     const before = history;
     const at = event.clientX;
     const move = (e: PointerEvent) => {
+      if (e.clientX === x) return;
       if (!moved && Math.abs(e.clientX - at) < 3) return;
       if (!moved) {
         moved = true;
@@ -190,7 +195,7 @@ for (const word of all) {
       show(current(history), stamp(e));
     };
     const end = (e: PointerEvent) => {
-      node.removeEventListener("pointermove", move);
+      for (const type of MOVES) node.removeEventListener(type, move as EventListener);
       node.removeEventListener("pointerup", end);
       node.removeEventListener("pointercancel", end);
       rail.classList.remove("playing");
@@ -200,7 +205,7 @@ for (const word of all) {
       change(history, 0);
       void photograph();
     };
-    node.addEventListener("pointermove", move);
+    for (const type of MOVES) node.addEventListener(type, move as EventListener);
     node.addEventListener("pointerup", end);
     node.addEventListener("pointercancel", end);
   });
@@ -442,7 +447,8 @@ function tell(answer: Kept) {
     const files = new Set(answer.lines.map((l) => l.file)).size;
     note.replaceChildren(
       el("p", { textContent: answer.lines.length ? `It’s in your code now. ${answer.lines.length} ${answer.lines.length === 1 ? "number" : "numbers"} in ${files} ${files === 1 ? "file" : "files"}.` : "Your code already says this." }),
-      ...(answer.lines.length ? [el("ul", {}, ...answer.lines.map((l) => el("li", {}, el("span", { textContent: `${l.file.split("/").at(-1)}:${l.line}` }), el("span", { textContent: `${l.was} → ${l.now}` }))))] : []),
+      ...(answer.lines.length ? [el("ul", {}, ...answer.lines.slice(0, 5).map((l) => el("li", {}, el("span", { textContent: `${l.file.split("/").at(-1)}:${l.line}` }), el("span", { textContent: `${l.was} → ${l.now}` }))))] : []),
+      ...(answer.lines.length > 5 ? [el("p", { class: "more", textContent: `and ${answer.lines.length - 5} more` })] : []),
     );
   } else note.replaceChildren(el("p", { textContent: answer.why }));
   hush = window.setTimeout(() => (note.hidden = true), answer.ok ? 7000 : 12000);
@@ -451,6 +457,10 @@ note.addEventListener("pointerenter", () => clearTimeout(hush));
 note.addEventListener("pointerleave", () => (hush = window.setTimeout(() => (note.hidden = true), 1500)));
 
 /* Keys */
+
+// The ring shows where the keyboard is. A hand on the mouse already knows.
+addEventListener("pointerdown", () => rail.classList.add("hand"), { capture: true });
+addEventListener("keydown", () => rail.classList.remove("hand"), { capture: true });
 
 back.addEventListener("click", () => change(undo(history)));
 function onKey(key: string, meta: boolean, shift: boolean) {

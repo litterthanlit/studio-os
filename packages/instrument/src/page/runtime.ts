@@ -378,9 +378,9 @@ export function start(setup: Setup) {
     });
     window.parent.postMessage({ studio: "here", protocol: PROTOCOL }, "*");
   }
-  for (const type of ["pointermove", "pointerdown", "pointerup"] as const)
+  for (const type of ["pointermove", "pointerdown", "pointerup", "pointerrawupdate"] as "pointermove"[])
     listen(type, (event) => {
-      if (!event.isTrusted || !port) return;
+      if (!event.isTrusted || !port || (event.type === "pointerrawupdate" && !event.altKey)) return;
       say({ type: "pointer", x: event.clientX / innerWidth, y: event.clientY / innerHeight, alt: event.altKey, down: event.buttons > 0 });
       // The hand is on a control now, so the app does not also turn or hover.
       if (hand && event.altKey) event.stopImmediatePropagation();

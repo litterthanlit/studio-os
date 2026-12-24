@@ -5,15 +5,15 @@ Turns an app you already have into something you play. The app runs as it always
 It works with apps built with Vite. It finds numbers and colors in scripts, GLSL and styles, and it knows nothing about any one app.
 
 ```bash
-npx tsx packages/instrument/src/cli.ts discover ../my-app
+npm run instrument -- discover ../my-app
 ```
 
 ```bash
-npx tsx packages/instrument/src/cli.ts check ../my-app
+npm run instrument -- check ../my-app
 ```
 
 ```bash
-npx tsx packages/instrument/src/cli.ts play ../my-app
+npm run instrument -- play ../my-app
 ```
 
 `discover` tries every number and writes what each one does into the app's `.studio-os` folder. It also drafts a first set of words. An agent makes a better one with [GUIDE.md](GUIDE.md). `check` proves that each word does something at both ends. `play` opens the app.
@@ -54,6 +54,8 @@ A number reaches the running app in one of three ways. `live` means that the cod
 - Code outside the app's folder is left alone, because other apps may use it.
 - Counts that decide how much memory is set aside, such as the number of particles, usually need a restart, so they are not offered.
 - An app that moves a fixed step with every frame can't be held still. Its numbers are judged by longer runs, and functions are not run again in it.
+- An object that worked something out from a number, such as a camera's matrix, follows through its own `update…()` methods. One without such a method can show a part that is out of date.
+- After **Keep** the middle of every word is the new code. Reload the page and the versions from before are gone, because they were measured from the old middle.
 - Sound and anything that happens only after a click is not tried, unless `--press` reaches it.
 
 `measure` prints the frame rate and the time from hand to frame. Run it on the computer you play on.

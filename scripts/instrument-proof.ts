@@ -430,6 +430,7 @@ type Scripts = { page: string; still: string; workshop: string };
 async function main() {
   mkdirSync(path.join(root, "node_modules/.cache"), { recursive: true });
   reading();
+  if (process.env.STUDIO_OS_DISABLE_SCREENSHOT === "true") return void console.log("skip the browser part (STUDIO_OS_DISABLE_SCREENSHOT is set)");
   const [page, still, workshop] = await Promise.all([pageScript(), stillScript(), workshopScript()]);
   const scripts = { page, still, workshop };
   const executablePath = [process.env.PUPPETEER_EXECUTABLE_PATH, "/usr/bin/chromium", "/usr/bin/google-chrome"].find((file) => file && existsSync(file));

@@ -71,19 +71,11 @@ async function sweep(page: Page, label: string, seconds: number) {
 }
 
 async function pace(frame: Frame, seconds: number): Promise<Pace> {
-  const gaps = await frame.evaluate(
-    (ms) =>
-      new Promise<number[]>((done) => {
-        const at: number[] = [];
-        const step = (now: number) => {
-          at.push(now);
-          if (now - at[0] < ms) requestAnimationFrame(step);
-          else done(at.slice(1).map((t, i) => t - at[i]));
-        };
-        requestAnimationFrame(step);
-      }),
-    seconds * 1000,
-  );
+  const gaps = await frame.evaluate(async (ms) => {
+    const at = [await new Promise<number>(requestAnimationFrame)];
+    while (at.at(-1)! - at[0] < ms) at.push(await new Promise<number>(requestAnimationFrame));
+    return at.slice(1).map((t, i) => t - at[i]);
+  }, seconds * 1000);
   return { fps: (gaps.length * 1000) / gaps.reduce((a, b) => a + b, 0), frame: spread(gaps) };
 }
 

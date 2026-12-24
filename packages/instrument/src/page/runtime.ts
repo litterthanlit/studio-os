@@ -1,0 +1,445 @@
+import { PROTOCOL, type Change, type FromPage, type Setup, type ToPage } from "../protocol";
+
+// Runs in the app's page before the app does. The app's source reads its numbers from here, so a new number is
+// in the next frame. Nothing here knows which app it is.
+
+type Site = number[];
+type Made = Record<string, unknown>;
+type Kept = { slots: Site; make: () => Made };
+type Program = { gl: WebGL2RenderingContext; program: WebGLProgram; slots: Set<number>; places?: Map<number, WebGLUniformLocation> };
+
+export function start(setup: Setup) {
+  const numbers = new Float64Array(16384);
+  const words: string[] = [];
+  const read = new Set<number>();
+  const v = setup.discover ? watched(numbers, read) : numbers;
+
+  const asked = new Map<number, number | string>();
+  const known = new Set<number>();
+  const units = new Map(setup.styles.map(([slot, unit]) => [slot, unit]));
+  const replays = new Map(setup.replays);
+  const shaderClocks = new Map(setup.clocks);
+
+  /* Copies the app made of a number */
+
+  const again: (() => void)[] = [];
+  const owners = new Map<number, Set<WeakRef<object>>>();
+  const keptBy = new WeakMap<object, Kept[]>();
+  const busy = new WeakMap<Site, { frames: number; last: number; off: boolean }>();
+  let frames = 0;
+
+  function keep(owner: object, slots: Site, make: () => Made) {
+    // What runs every frame picks up new numbers by itself. Following it would only cost time.
+    const site = busy.get(slots) ?? { frames: 0, last: -1, off: false };
+    busy.set(slots, site);
+    if (site.off) return;
+    if (site.last !== frames) (site.last = frames), (site.frames += 1);
+    if (site.frames > 4 && frames > 8) return void (site.off = true);
+    const kept = keptBy.get(owner);
+    if (kept) kept.push({ slots, make });
+    else keptBy.set(owner, [{ slots, make }]);
+    const ref = new WeakRef(owner);
+    for (const slot of slots) owners.set(slot, (owners.get(slot) ?? new Set()).add(ref));
+  }
+
+  /* Clocks. A number that multiplies a running clock is a speed, and `a` keeps its motion where it was. */
+
+  const clocks = new Map<number, number>();
+  const uniformClocks = new Map<string, number>();
+  const phase = new Map<number, number>();
+  const clockAt = (slot: number) => clocks.get(slot) ?? uniformClocks.get(shaderClocks.get(slot) ?? "");
+  const shown = (slot: number) => {
+    const to = asked.get(slot) as number;
+    const a = phase.get(slot);
+    const t = clockAt(slot);
+    return a && t ? to + a / t : to;
+  };
+
+  /* Setting values */
+
+  let waiting = new Map<number, number | string>();
+  const calls = new Map<number, () => void>();
+  let replaying = false;
+
+  function flush() {
+    const changed = new Set<number>();
+    for (const [slot, value] of waiting) {
+      if (Object.is(asked.get(slot), value)) continue;
+      const t = typeof value === "number" ? clockAt(slot) : undefined;
+      if (t) phase.set(slot, (numbers[slot] - (value as number)) * t);
+      asked.set(slot, value);
+      changed.add(slot);
+    }
+    waiting = new Map();
+    for (const [slot, a] of phase) if (a) changed.add(slot);
+    if (changed.size === 0) return;
+
+    const moved: { owner: Record<string, unknown>; kept: Kept; before: Made }[] = [];
+    const looked = new Set<object>();
+    for (const slot of changed) {
+      for (const ref of owners.get(slot) ?? []) {
+        const owner = ref.deref();
+        if (!owner) owners.get(slot)!.delete(ref);
+        else if (!looked.has(owner)) {
+          looked.add(owner);
+          for (const kept of keptBy.get(owner)!) if (kept.slots.some((s) => changed.has(s))) moved.push({ owner: owner as Made, kept, before: kept.make() });
+        }
+      }
+    }
+    for (const slot of changed) {
+      const value = asked.get(slot)!;
+      if (typeof value === "string") words[slot] = value;
+      else numbers[slot] = shown(slot);
+      if (units.has(slot)) document.documentElement.style.setProperty(`--s${slot}`, `${value}${units.get(slot)}`);
+    }
+    for (const run of again) run();
+    // A copy the app has changed since is the app's own state now, so it stays.
+    for (const { owner, kept, before } of moved) graft(owner, before, kept.make(), 0);
+    for (const program of programs) upload(program, changed);
+    const runs = new Set([...changed].filter((s) => replays.has(s)).map((s) => replays.get(s)!));
+    replaying = true;
+    for (const run of runs) attempt(() => calls.get(run)?.());
+    replaying = false;
+  }
+
+  function graft(into: Made, before: Made, after: Made, depth: number) {
+    for (const key of Object.keys(after)) {
+      const [now, was, next] = [into[key], before[key], after[key]];
+      if (Object.is(was, next)) continue;
+      if (typeof next !== "object" || next === null) {
+        if (Object.is(now, was)) into[key] = next;
+      } else if (ArrayBuffer.isView(next) && ArrayBuffer.isView(now) && now.byteLength === next.byteLength) {
+        (now as Float32Array).set(next as Float32Array);
+        resend(now);
+      } else if (depth < 4 && typeof now === "object" && now !== null && typeof was === "object" && was !== null) graft(now as Made, was as Made, next as Made, depth + 1);
+    }
+  }
+
+  /* Shaders */
+
+  const programs = new Set<Program>();
+  const inShader = new WeakMap<WebGLShader, Set<number>>();
+  const inProgram = new WeakMap<WebGLProgram, Program>();
+  const current = new WeakMap<object, WebGLProgram | null>();
+  const placeNames = new WeakMap<WebGLUniformLocation, string>();
+  const sent = new WeakMap<ArrayBufferView, { gl: WebGL2RenderingContext; buffer: WebGLBuffer }>();
+  const use = new WeakMap<object, (program: WebGLProgram | null) => void>();
+  const made = { count: 0 };
+
+  function upload(it: Program, only?: Set<number>) {
+    if (!it.places) return;
+    const { gl } = it;
+    const before = current.get(gl) ?? null;
+    const slots = only ? [...only].filter((s) => it.places!.has(s)) : [...it.places.keys()];
+    if (slots.length === 0) return;
+    const set = use.get(gl)!;
+    if (before !== it.program) set(it.program);
+    for (const slot of slots) gl.uniform1f(it.places.get(slot)!, numbers[slot]);
+    if (before !== it.program) set(before);
+  }
+
+  function resend(data: ArrayBufferView) {
+    const at = sent.get(data);
+    if (!at) return;
+    const bound = at.gl.getParameter(at.gl.ARRAY_BUFFER_BINDING) as WebGLBuffer | null;
+    at.gl.bindBuffer(at.gl.ARRAY_BUFFER, at.buffer);
+    at.gl.bufferSubData(at.gl.ARRAY_BUFFER, 0, data);
+    at.gl.bindBuffer(at.gl.ARRAY_BUFFER, bound);
+  }
+
+  for (const kind of [globalThis.WebGLRenderingContext, globalThis.WebGL2RenderingContext]) {
+    if (!kind) continue;
+    const gl = kind.prototype as WebGL2RenderingContext;
+    const real = { shaderSource: gl.shaderSource, attachShader: gl.attachShader, linkProgram: gl.linkProgram, useProgram: gl.useProgram, deleteProgram: gl.deleteProgram, getUniformLocation: gl.getUniformLocation, uniform1f: gl.uniform1f, bufferData: gl.bufferData };
+    gl.shaderSource = function (shader, source) {
+      const slots = new Set([...source.matchAll(/\b_s(\d+)\b/g)].map((m) => Number(m[1])));
+      if (slots.size === 0) return real.shaderSource.call(this, shader, source);
+      inShader.set(shader, slots);
+      const head = [...source.matchAll(/^[ \t]*#[ \t]*(?:version|extension)[^\n]*\n/gm)].at(-1);
+      const at = head ? head.index + head[0].length : 0;
+      const names = [...slots].map((s) => `uniform highp float _s${s};`).join(" ");
+      // The names sit on a line of their own, and `#line` keeps the numbers in the browser's error messages right.
+      real.shaderSource.call(this, shader, `${source.slice(0, at)}${names}\n${source.slice(at)}`);
+    };
+    gl.attachShader = function (program, shader) {
+      const slots = inShader.get(shader);
+      if (slots) {
+        const it = inProgram.get(program) ?? { gl: this, program, slots: new Set<number>() };
+        for (const slot of slots) it.slots.add(slot);
+        inProgram.set(program, it);
+      }
+      real.attachShader.call(this, program, shader);
+    };
+    gl.linkProgram = function (program) {
+      const it = inProgram.get(program);
+      if (it) (it.places = undefined), programs.add(it);
+      real.linkProgram.call(this, program);
+    };
+    gl.useProgram = function (program) {
+      use.set(this, (p) => real.useProgram.call(this, p));
+      real.useProgram.call(this, program);
+      current.set(this, program);
+      const it = program && inProgram.get(program);
+      if (!it || it.places) return;
+      it.places = new Map();
+      for (const slot of it.slots) {
+        const place = real.getUniformLocation.call(this, program!, `_s${slot}`);
+        if (place) it.places.set(slot, place);
+      }
+      upload(it);
+    };
+    gl.deleteProgram = function (program) {
+      const it = program && inProgram.get(program);
+      if (it) programs.delete(it);
+      real.deleteProgram.call(this, program);
+    };
+    if (shaderClocks.size > 0 || setup.discover) {
+      const watchedNames = new Set(shaderClocks.values());
+      gl.getUniformLocation = function (program, name) {
+        const place = real.getUniformLocation.call(this, program, name);
+        if (place && watchedNames.has(name)) placeNames.set(place, name);
+        return place;
+      };
+      gl.uniform1f = function (place, x) {
+        const name = place && placeNames.get(place);
+        if (name) uniformClocks.set(name, x);
+        real.uniform1f.call(this, place, x);
+      };
+    }
+    gl.bufferData = function (this: WebGL2RenderingContext, target: number, data: unknown, ...rest: unknown[]) {
+      if (target === this.ARRAY_BUFFER && ArrayBuffer.isView(data)) {
+        const buffer = this.getParameter(this.ARRAY_BUFFER_BINDING) as WebGLBuffer | null;
+        if (buffer) sent.set(data, { gl: this, buffer });
+      }
+      (real.bufferData as (...args: unknown[]) => void).call(this, target, data, ...rest);
+    } as typeof gl.bufferData;
+    if (setup.discover)
+      for (const name of ["createBuffer", "createTexture", "createFramebuffer", "createProgram"] as const) {
+        const create = gl[name] as () => unknown;
+        (gl as unknown as Record<string, unknown>)[name] = function (this: unknown) {
+          made.count += 1;
+          return create.call(this);
+        };
+        const gone = name.replace("create", "delete") as "deleteBuffer";
+        const remove = gl[gone] as (it: unknown) => void;
+        (gl as unknown as Record<string, unknown>)[gone] = function (this: unknown, it: unknown) {
+          if (it) made.count -= 1;
+          remove.call(this, it);
+        };
+      }
+  }
+
+  /* Frames */
+
+  const realFrame = globalThis.requestAnimationFrame.bind(globalThis);
+  const realNow = performance.now.bind(performance);
+  const realDate = Date.now;
+  let queue: { id: number; run: FrameRequestCallback }[] = [];
+  let ids = 0;
+  let booked = false;
+  let held: number | undefined;
+  let heldDate = 0;
+  const after: (() => void)[] = [];
+
+  performance.now = () => held ?? realNow();
+  Date.now = () => (held === undefined ? realDate() : heldDate);
+  const book = () => {
+    if (!booked) (booked = true), realFrame(frame);
+  };
+  globalThis.requestAnimationFrame = (run) => {
+    queue.push({ id: (ids += 1), run });
+    book();
+    return ids;
+  };
+  globalThis.cancelAnimationFrame = (id) => void (queue = queue.filter((q) => q.id !== id));
+
+  function runQueue(now: number) {
+    const batch = queue;
+    queue = [];
+    for (const one of batch) {
+      const fine = attempt(() => one.run(now));
+      // While numbers are being tried, one that breaks a frame must not end the app's loop.
+      if (!fine && setup.discover && !queue.some((q) => q.run === one.run)) queue.push(one);
+    }
+  }
+
+  function frame(now: number) {
+    booked = false;
+    frames += 1;
+    if (setup.discover) read.clear();
+    attempt(flush);
+    runQueue(now);
+    if (acknowledge) say({ type: "frame", seq: acknowledge, at: performance.timeOrigin + realNow() }), (acknowledge = 0);
+    for (const run of after.splice(0)) attempt(run);
+  }
+
+  /** Draws the same moment again. Only the last drawing of a frame reaches the screen. */
+  function redraw() {
+    attempt(flush);
+    runQueue(held ?? realNow());
+  }
+
+  function attempt(run: () => void) {
+    try {
+      run();
+      return true;
+    } catch (error) {
+      problems.push(String((error as Error)?.stack ?? error).slice(0, 400));
+      say({ type: "problem", message: String((error as Error)?.message ?? error).slice(0, 300) });
+      if (!replaying && !setup.discover) globalThis.reportError?.(error);
+      return false;
+    }
+  }
+  const problems: string[] = [];
+
+  /* Pictures */
+
+  const stage = () => [...document.querySelectorAll("canvas")].sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  const small = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+  function look(width: number) {
+    const canvas = stage();
+    if (!canvas?.width) return;
+    const height = Math.max(1, Math.round((width * canvas.height) / canvas.width));
+    if (small.canvas.width !== width || small.canvas.height !== height) (small.canvas.width = width), (small.canvas.height = height);
+    small.globalCompositeOperation = "copy";
+    small.drawImage(canvas, 0, 0, width, height);
+    return small.getImageData(0, 0, width, height);
+  }
+
+  function probe(seq: number, group: Change[]) {
+    const from = realNow();
+    held = from;
+    heldDate = realDate();
+    redraw();
+    const base = look(48);
+    redraw();
+    const same = look(48);
+    let map: number[] | null = null;
+    if (base && same && difference(base, same).every((d) => d < 0.004)) {
+      const before = group.map(([slot]) => [slot, asked.get(slot)!] as Change);
+      const kept = before.map(([slot]) => [slot, phase.get(slot) ?? 0] as const);
+      for (const [slot, value] of group) waiting.set(slot, value);
+      redraw();
+      map = difference(base, look(48)!);
+      for (const [slot, value] of before) waiting.set(slot, value);
+      attempt(flush);
+      for (const [slot, a] of kept) phase.set(slot, a);
+      redraw();
+    }
+    held = undefined;
+    say({ type: "probed", seq, width: 48, map, ms: realNow() - from });
+  }
+
+  /* The other side */
+
+  let port: MessagePort | undefined;
+  let acknowledge = 0;
+  let hand = false;
+  const say = (message: FromPage, transfer: Transferable[] = []) => port?.postMessage(message, transfer);
+
+  function hear(message: ToPage) {
+    if (message.type === "set") {
+      for (const [slot, value] of message.changes) if (known.has(slot) && typeof value === typeof asked.get(slot) && (typeof value === "string" || Number.isFinite(value))) waiting.set(slot, value);
+      acknowledge = message.seq;
+      book();
+    } else if (message.type === "probe") after.push(() => probe(message.seq, message.group)), book();
+    else if (message.type === "picture")
+      after.push(() => {
+        const canvas = stage();
+        if (!canvas?.width) return say({ type: "picture", seq: message.seq, picture: null });
+        void createImageBitmap(canvas, { resizeWidth: message.width, resizeQuality: "medium" }).then((picture) => say({ type: "picture", seq: message.seq, picture }, [picture]), () => say({ type: "picture", seq: message.seq, picture: null }));
+      }),
+        book();
+    else if (message.type === "hand") hand = message.on;
+  }
+
+  const listen = globalThis.addEventListener.bind(globalThis);
+  if (window.parent !== window) {
+    listen("message", (event) => {
+      if (event.source !== window.parent || event.data?.studio !== "open" || event.data.key !== setup.key || !event.ports[0]) return;
+      event.stopImmediatePropagation();
+      port?.close();
+      port = event.ports[0];
+      port.onmessage = (e) => hear(e.data as ToPage);
+      say({ type: "ready", protocol: PROTOCOL, slots: [...known] });
+    });
+    window.parent.postMessage({ studio: "here", protocol: PROTOCOL }, "*");
+  }
+  for (const type of ["pointermove", "pointerdown", "pointerup"] as const)
+    listen(type, (event) => {
+      if (!event.isTrusted || !port) return;
+      say({ type: "pointer", x: event.clientX / innerWidth, y: event.clientY / innerHeight, alt: event.altKey, down: event.buttons > 0 });
+      // The hand is on a control now, so the app does not also turn or hover.
+      if (hand && event.altKey) event.stopImmediatePropagation();
+    }, { capture: true, passive: true });
+  for (const type of ["keydown", "keyup"] as const)
+    listen(type, (event) => {
+      if (!event.isTrusted || !port) return;
+      const undo = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z";
+      if (!undo && event.key !== "Alt") return;
+      if (undo) event.preventDefault(), event.stopImmediatePropagation();
+      if (type === "keydown" || event.key === "Alt") say({ type: "key", key: type === "keyup" ? "AltUp" : event.key, meta: event.metaKey || event.ctrlKey, shift: event.shiftKey });
+    }, { capture: true });
+
+  for (const [slot, , value] of setup.styles) known.add(slot), asked.set(slot, value);
+
+  const studio = {
+    v,
+    c: words,
+    add(cells: Change[]) {
+      for (const [slot, value] of cells) {
+        known.add(slot);
+        // After a reload the page starts from what was asked before it.
+        const from = asked.get(slot) ?? value;
+        asked.set(slot, from);
+        if (typeof from === "string") words[slot] = from;
+        else numbers[slot] = from;
+      }
+      if (port) say({ type: "ready", protocol: PROTOCOL, slots: [...known] });
+    },
+    again: (run: () => void) => void again.push(run),
+    own<T extends object>(owner: T, slots: Site, make: () => Made) {
+      keep(owner, slots, make);
+      return owner;
+    },
+    made<T extends object>(owner: T, slots: Site, make: () => Made) {
+      keep(owner, slots, make);
+      return owner;
+    },
+    put(owner: Made, key: string, value: unknown, slots: Site, make: () => Made) {
+      owner[key] = value;
+      if (owner && typeof owner === "object") keep(owner, slots, make);
+      return value;
+    },
+    field(owner: object, value: unknown, slots: Site, make: () => Made) {
+      keep(owner, slots, make);
+      return value;
+    },
+    last(slot: number, run: () => void) {
+      if (!replaying) calls.set(slot, run);
+    },
+    t(slots: number[], value: number) {
+      for (const slot of slots) clocks.set(slot, value);
+      return value;
+    },
+    ...(setup.workshop ? { workshop: { set: (changes: Change[]) => changes.forEach(([s, x]) => waiting.set(s, x)), redraw, look, read, known: () => known, time: () => (globalThis as unknown as { __still: { time(): number } }).__still.time(), calls, replays, problems, made, owned: (slot: number) => [...(owners.get(slot) ?? [])].some((ref) => ref.deref()), hold: (on: boolean) => ((held = on ? realNow() : undefined), (heldDate = realDate())) } } : {}),
+  };
+  (globalThis as Record<string, unknown>).__studio = studio;
+  if ("workshop" in studio) (globalThis as Record<string, unknown>).workshop = () => studio.workshop;
+}
+
+const watched = (numbers: Float64Array, read: Set<number>) =>
+  new Proxy(numbers, {
+    get(target, key) {
+      const slot = Number(key);
+      read.add(slot);
+      return target[slot];
+    },
+  });
+
+/** How far each spot moved, from 0 to 1. */
+function difference(a: ImageData, b: ImageData) {
+  const out: number[] = [];
+  for (let i = 0; i < a.data.length; i += 4) out.push(Math.max(Math.abs(a.data[i] - b.data[i]), Math.abs(a.data[i + 1] - b.data[i + 1]), Math.abs(a.data[i + 2] - b.data[i + 2])) / 255);
+  return out;
+}

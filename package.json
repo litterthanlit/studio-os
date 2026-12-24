@@ -119,6 +119,7 @@
     "proof:studio-connect": "npx tsx scripts/studio-connect-proof.ts",
     "proof:helper": "npx tsx scripts/helper-proof.ts",
     "proof:ideas": "npx tsx scripts/ideas-proof.ts",
+    "proof:instrument": "npx tsx scripts/instrument-proof.ts",
     "proof:running-screen": "npx tsx scripts/running-screen-proof.ts && npx tsx scripts/running-screen-import-proof.ts && npx tsx scripts/approval-diff-proof.ts",
     "proof:canvas-interaction-fixes": "npx tsx scripts/canvas-interaction-fixes-proof.ts",
     "proof:canvas-gestures-lifecycle": "npx tsx scripts/canvas-gestures-lifecycle-proof.ts",
@@ -208,7 +209,8 @@
     "playwright": "1.63.0",
     "tailwindcss": "^4",
     "tsx": "^4.21.0",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vite": "8.4.1"
   },
   "overrides": {
     "convex": {

@@ -43,6 +43,18 @@ async function exercise(scenario: "oversized" | "slow" | "expired" | "retry" | "
     projectId, action: "open", taskId: "size", intent: "Explore a lighter background", explicit: true,
   }) as CloudResponse;
   const { sessionId } = result.session;
+  if (scenario === "oversized") {
+    let reads = 0;
+    const status = await cloudSession({ ...owner, publish: undefined,
+      store: { ...owner.store, read: (...args) => { reads++; return owner.store.read(...args); } },
+      publisherFor: link => {
+        assert.equal(link.baseSha, sha);
+        return owner.publish;
+      },
+    }, { projectId, sessionId, action: "status" }) as CloudResponse;
+    assert.equal(status.session.sessionId, sessionId);
+    assert.equal(reads, 1, "publishing must use the existing authorized session read");
+  }
   async function send(action: CloudAction, actor = owner) {
     result = await cloudSession(actor, { ...action, sessionId, projectId, revision: result.session.revision }) as CloudResponse;
     return result;

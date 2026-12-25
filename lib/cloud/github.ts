@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
@@ -168,6 +169,28 @@ async function archiveSource(link: CloudLink, token: string) {
   return unpack(Readable.fromWeb(archive.body as import("node:stream/web").ReadableStream), link.rootPath);
 }
 
+// On a moved base, even creating a comparison tree would be a GitHub write.
+// Compare the complete trees locally. Only edited blobs and their ancestor
+// tree IDs can change. Truncated results cannot establish an exact match.
+type GitEntry = { path: string; type: string; mode: string; sha: string };
+function matchesPatch(before: GitEntry[], after: GitEntry[], edits: { path: string; content: string }[]) {
+  const expected = new Map(before.map(entry => [entry.path, entry]));
+  if (before.length !== expected.size || after.length !== expected.size) return false;
+  const folders = new Set<string>();
+  for (const { path, content } of edits) {
+    if (expected.get(path)?.type !== "blob") return false;
+    for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) folders.add(path.slice(0, i));
+    const sha = createHash("sha1").update("blob " + Buffer.byteLength(content) + "\0").update(content).digest("hex");
+    expected.set(path, { path, type: "blob", mode: "100644", sha });
+  }
+  return after.every(({ path, type, mode, sha }) => {
+    const entry = expected.get(path);
+    expected.delete(path);
+    return entry && entry.type === type && entry.mode === mode &&
+      (entry.sha === sha || (type === "tree" && folders.has(path)));
+  });
+}
+
 // An operator must explicitly provision a separate single-repository publisher.
 // The normal importer and all preview sandboxes remain read only.
 export function publisher(target: CloudLink): CloudServices["publish"] {
@@ -197,7 +220,8 @@ export function publisher(target: CloudLink): CloudServices["publish"] {
       if ((await branch(link, token)) !== link.baseSha)
         throw new CloudError("Branch has changed. Re-sync before approving.", 409);
     };
-    await ensureFresh();
+    const base = await branch(link, token);
+    const recovering = base !== link.baseSha;
     const ref = "studio/" + draft.digest;
     const owner = link.repoKey.split("/")[0];
     const parent = await checked("/git/commits/" + link.baseSha);
@@ -207,12 +231,13 @@ export function publisher(target: CloudLink): CloudServices["publish"] {
       mode: "100644",
       content: Buffer.from(files[path]).toString("utf8"),
     }));
-    const tree = await checked("/git/trees", { base_tree: parent.tree.sha, tree: entries });
+    const tree = recovering ? undefined : await checked("/git/trees", { base_tree: parent.tree.sha, tree: entries });
     // Verify a previously created branch as well as a fresh one. An ambiguous
     // timeout can never cause a force-push or a second pull request.
     const refPath = "/git/ref/heads/" + ref;
     const existing = await request(link, refPath, token);
     if (existing.status === 404) {
+      if (recovering) throw new CloudError("Branch has changed. Re-sync before approving.", 409);
       const commit = await checked("/git/commits", {
         tree: tree.sha,
         parents: [link.baseSha],
@@ -223,12 +248,24 @@ export function publisher(target: CloudLink): CloudServices["publish"] {
     } else if (!existing.ok) throw new CloudError("Cannot confirm draft branch.", 502);
     const current = await checked(refPath);
     const commit = await checked("/git/commits/" + current.object.sha);
-    if (commit.tree.sha !== tree.sha || commit.parents.length !== 1 || commit.parents[0].sha !== link.baseSha)
+    if (commit.sha !== current.object.sha || commit.parents.length !== 1 || commit.parents[0].sha !== link.baseSha ||
+        (!recovering && commit.tree.sha !== tree.sha))
       throw new CloudError("Draft branch differs from the reviewed patch.", 409);
     const query = new URLSearchParams({ head: owner + ":" + ref, base: link.branch, state: "all" });
     const prior = await checked("/pulls?" + query);
-    await ensureFresh();
     if (!Array.isArray(prior) || prior.length > 1) throw new CloudError("Ambiguous draft history.", 409);
+    if (recovering) {
+      if (!prior[0] || !/^[a-f0-9]{40}$/.test(base))
+        throw new CloudError("Branch has changed. Re-sync before approving.", 409);
+      async function completeTree(sha: string): Promise<GitEntry[]> {
+        const result = await checked("/git/trees/" + sha + "?recursive=1");
+        if (result.sha !== sha || result.truncated !== false || !Array.isArray(result.tree))
+          throw new CloudError("Cannot confirm the full draft tree.", 409);
+        return result.tree;
+      }
+      if (!matchesPatch(await completeTree(parent.tree.sha), await completeTree(commit.tree.sha), entries))
+        throw new CloudError("Draft branch differs from the reviewed patch.", 409);
+    } else await ensureFresh();
     const pr =
       prior[0] ??
       (await checked("/pulls", {
@@ -249,7 +286,7 @@ export function publisher(target: CloudLink): CloudServices["publish"] {
       pr.base.ref !== link.branch ||
       !pr.draft ||
       pr.head.sha !== commit.sha ||
-      pr.base.sha !== link.baseSha ||
+      pr.base.sha !== base ||
       pr.state !== "open"
     )
       throw new CloudError("Review the existing pull request before continuing.", 409);

@@ -39,6 +39,7 @@ export type CloudServices = {
   suggestInstrument?: (files: Files, session: CloudSession) => CloudOption | null | Promise<CloudOption | null>;
   head: (link: CloudLink) => Promise<string>;
   publish?: (link: CloudLink, draft: NonNullable<CloudSession["draft"]>, files: Files) => Promise<string>;
+  publisherFor?: (link: CloudLink) => CloudServices["publish"];
   signal?: AbortSignal;
 };
 
@@ -182,6 +183,8 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   const saved = snapshot.record;
   if (saved && (!sameLink(saved.link, link) || saved.session.projectId !== req.projectId))
     stale("The connected repo changed. Compare with the new revision before continuing.");
+  // Resolve the operator's publishing policy on this same authorized snapshot.
+  const publish = agent ? undefined : services.publisherFor ? services.publisherFor(link) : services.publish;
   if (req.action === "discover" && req.pointed) {
     // A reference to a mark can cross hosts. Search this owner's small recent
     // list only on that signal. Never fetch pixels or return notes in search.
@@ -255,7 +258,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
           canRedo: false,
           notes: [],
           availablePaths: [],
-          publicationEnabled: !!services.publish,
+          publicationEnabled: !!publish,
           status: "new",
         },
       };
@@ -372,7 +375,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     delete record.job;
     try {
       services.signal?.throwIfAborted();
-      const url = await services.publish!(link, s.draft!, files);
+      const url = await publish!(link, s.draft!, files);
       s.approval!.prUrl = url;
       s.status = "published";
     } catch (error) {
@@ -388,7 +391,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   }
   if (req.action === "approve" && s.approval?.digest === req.digest && s.approval.verified) {
     if (s.approval.dryRun || s.approval.prUrl) return result();
-    if (req.revision !== s.revision || !s.publicationEnabled || !services.publish ||
+    if (req.revision !== s.revision || !s.publicationEnabled || !publish ||
         !s.draft || s.draft.digest !== req.digest || !s.plan)
       stale("Refresh to check the approved draft and publishing mode.");
     if (record.job && record.job.expiresAt > Date.now()) stale("The draft PR is already being opened.");
@@ -690,7 +693,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     record.undo.push(checkpoint(s));
     record.undo = record.undo.slice(-20);
     record.redo = [];
-    s.publicationEnabled = !!services.publish;
+    s.publicationEnabled = !!publish;
     s.draft = {
       optionId: option.id,
       edits,
@@ -721,7 +724,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   const isApproval = req.action === "approve";
   if (
     isApproval &&
-    (!s.draft || req.digest !== s.draft.digest || s.publicationEnabled !== !!services.publish)
+    (!s.draft || req.digest !== s.draft.digest || s.publicationEnabled !== !!publish)
   )
     stale("Review the current draft and publishing mode.");
   if (req.action === "play" && !s.activeId) {
@@ -1079,11 +1082,11 @@ export async function cloudSession(services: CloudServices, body: unknown) {
         digest: req.digest,
         ...(reason ? { reason } : {}),
         verified: true,
-        dryRun: !services.publish,
+        dryRun: !publish,
       };
       candidate.status = "verified";
       next.memory = choice(candidate, picked!, reason);
-      if (services.publish) {
+      if (publish) {
         // Check the final write before GitHub can create a branch. The
         // publisher validates this exact URL and a positive safe PR number.
         const prUrl = "https://github.com/" + link.repoKey + "/pull/" + Number.MAX_SAFE_INTEGER;
@@ -1099,7 +1102,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
     // survive through an optional property on the old object.
     s = record.session;
     s.revision = revision;
-    if (!isApproval || !services.publish) return await save({ frame });
+    if (!isApproval || !publish) return await save({ frame });
     record.job = publicationJob();
     // The target, frozen decision and publication reservation commit together.
     await save({ frame });

@@ -96,10 +96,6 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
         });
       },
     };
-    const publish =
-      role === "owner" && process.env.STUDIO_CLOUD_PUBLISH_ENABLED === "1"
-        ? publisher((await store.read(input.sessionId ?? "")).link)
-        : undefined;
     const play = role === "owner" && input.action === "play";
     let live: LiveSurface | undefined;
     const result = await cloudSession(
@@ -109,7 +105,7 @@ export async function cloudRoute(req: NextRequest, role: "owner" | "agent") {
         store,
         source,
         head,
-        publish,
+        publisherFor: role === "owner" ? publisher : undefined,
         origin: canonicalOriginFromRequest(req),
         runner: sandboxRunner(auth.userId, serviceSecret, play ? surface => { live = surface; } : undefined),
         ...(role === "owner" ? { suggestInstrument } : {}),

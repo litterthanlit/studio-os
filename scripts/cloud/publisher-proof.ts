@@ -69,6 +69,7 @@ function fakeGitHub() {
   const state = {
     writes: [] as string[], createdRef: false, createdPr: false, stale: false,
     wrongTree: false, wrongParent: false, wrongRef: false, wrongRepo: false, duplicate: false,
+    truncated: false, extraChange: false, executable: false, ready: false, wrongBase: false,
     ambiguous: "" as "" | "branch" | "pull", close: false, invalidLink: false,
   };
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -86,9 +87,9 @@ function fakeGitHub() {
     const branch = { ref: "refs/heads/" + ref, object: { sha: commit, type: "commit" } };
     const repo = { id: link.repoId, full_name: link.repoKey };
     const pr = {
-      number: 1, draft: true, state: state.close ? "closed" : "open",
+      number: 1, draft: !state.ready, state: state.close ? "closed" : "open",
       head: { sha: commit, ref: state.wrongRef ? "different" : ref, repo: state.wrongRepo ? { ...repo, id: 789 } : repo },
-      base: { sha: link.baseSha, ref: link.branch, repo },
+      base: { sha: state.wrongBase ? commit : state.stale ? "5".repeat(40) : link.baseSha, ref: link.branch, repo },
       html_url: state.invalidLink ? "https://invalid.example/link" : expectedUrl,
     };
     switch (method + " " + endpoint) {
@@ -96,6 +97,21 @@ function fakeGitHub() {
         return Response.json({ sha: state.stale ? "5".repeat(40) : link.baseSha });
       case "GET /git/commits/" + link.baseSha:
         return Response.json({ sha: link.baseSha, tree: { sha: baseTree } });
+      case "GET /git/trees/" + baseTree:
+      case "GET /git/trees/" + tree: {
+        assert.equal(url.searchParams.get("recursive"), "1");
+        const changed = endpoint.endsWith(tree);
+        return Response.json({
+          sha: changed ? tree : baseTree, truncated: state.truncated, tree: [
+            { path: "app", mode: "040000", type: "tree", sha: (changed ? "8" : "7").repeat(40) },
+            { path: file, mode: changed && state.executable ? "100755" : "100644", type: "blob",
+              // git hash-object on the exact approved CSS bytes above
+              sha: changed ? "f44367e7c28ab4824da310a246aa47fd5752b60a" : "6".repeat(40) },
+            { path: "app/unrelated.tsx", mode: "100644", type: "blob",
+              sha: (changed && state.extraChange ? "a" : "9").repeat(40) },
+          ],
+        });
+      }
       case "POST /git/trees":
         assert.deepEqual(data, { base_tree: baseTree, tree: [
           { path: file, type: "blob", mode: "100644", content: files[file].toString() },
@@ -165,6 +181,22 @@ async function exercisePublisher() {
       assert.deepEqual(state.writes.filter(p => p !== "/git/trees"), ["/git/commits", "/git/refs", "/pulls"]);
     }
     console.log("PASS · approved content only, one draft, branch and PR timeouts with safe retries");
+    const lost = fakeGitHub();
+    lost.ambiguous = "pull";
+    await assert.rejects(send, /response lost/i);
+    lost.stale = true;
+    const originalWrites = lost.writes.slice();
+    assert.equal(await send(), expectedUrl);
+    assert.deepEqual(lost.writes, originalWrites);
+    for (const field of ["wrongTree", "wrongParent", "close", "wrongRef", "wrongRepo", "invalidLink", "duplicate",
+      "truncated", "extraChange", "executable", "ready", "wrongBase", "missing"] as const) {
+      const state = fakeGitHub();
+      state.stale = state.createdRef = true;
+      if (field !== "missing") state.createdPr = state[field] = true;
+      await assert.rejects(send, /branch|pull request|publication|draft/i, field);
+      assert.deepEqual(state.writes, [], field);
+    }
+    console.log("PASS · moved base recovers only the exact existing draft, without any GitHub write");
     const stale = fakeGitHub();
     stale.stale = true;
     await assert.rejects(send, /branch|sync/i);

@@ -34,7 +34,7 @@ For Claude Code, Codex, Cursor, Gemini CLI and Antigravity setup options, see th
 
 ## Quick Start
 
-To develop Studio OS itself, use Node 22.12 or newer and npm.
+To develop Studio OS itself, use Node 22.23 or newer and npm.
 
 ```bash
 npm ci

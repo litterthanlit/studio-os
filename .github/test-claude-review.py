@@ -177,6 +177,38 @@ esac
         self.assertEqual(payload["comments"], [])
         self.assertEqual(payload["body"].count("Finding "), 30)
         self.assertLess(len(payload["body"]), 65536)
+        self.assertEqual(payload["body"].count("…"), 30)
+        self.assertNotIn("\\…", payload["body"])
+
+    def test_general_findings_do_not_block_inline_comments(self):
+        findings = [*report["findings"]]
+        general = {"priority": "Should fix", "detail": "General issue @team", "anchor": ""}
+        findings.extend([dict(general, path=""), dict(general, path=" \t "), dict(general, anchor="A1R1")])
+        self.step(publish["steps"][0], RESULT=json.dumps({**report, "findings": findings}))
+        payload = json.loads((self.root / "requests").read_text())
+        self.assertEqual(payload["body"].count("- General — **Should fix** — General issue ＠team"), 3)
+        self.assertIn(report["summary"], payload["body"])
+        self.assertEqual(len(payload["comments"]), 1)
+        self.assertEqual(payload["comments"][0]["path"], "screen.js")
+
+    def test_long_inline_detail_survives_until_summary_fallback(self):
+        detail = "x" * 1400 + " Keep this *fix* for @team"
+        findings = [dict(report["findings"][0], detail=detail)]
+        self.step(publish["steps"][0], REJECT_INLINE="yes", RESULT=json.dumps({**report, "findings": findings}))
+        data = (self.root / "requests").read_text()
+        inline, end = json.JSONDecoder().raw_decode(data)
+        self.assertEqual(inline["comments"][0]["body"], "**Must fix** — " + "x" * 1400 + r" Keep this \*fix\* for ＠team")
+        fallback = json.loads(data[end:])
+        self.assertIn("screen.js L1", fallback["body"])
+        self.assertTrue(fallback["body"].endswith("…"))
+        self.assertNotIn("Keep this", fallback["body"])
+
+    def test_inline_size_limit_preserves_markdown_escapes(self):
+        findings = [dict(report["findings"][0], detail="x" + "*" * 33000)]
+        self.step(publish["steps"][0], RESULT=json.dumps({**report, "findings": findings}))
+        comment = json.loads((self.root / "requests").read_text())["comments"][0]["body"]
+        self.assertIn(len(comment), (65535, 65536))
+        self.assertTrue(comment.endswith(r"\*…"))
 
     def test_invalid_line_preserves_findings(self):
         self.step(publish["steps"][0], REJECT_INLINE="yes")

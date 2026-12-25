@@ -32,8 +32,13 @@ export async function verifyHttp(link: CloudLink, confirmed: { record: CloudReco
     }
     if (name === "providerSecurity:consumeServerRoute") return { allowed: true, retryAfterMs: 0 };
     assert.equal(args.actingUserId, "owner");
+    if (name === "projects:listMineForUserAgent") return [
+      { _id: "shop", name: "Shop", linkedRepo: link },
+      { _id: "other", name: "Other", linkedRepo: { ...link, rootPath: "apps/other" } },
+    ];
     assert.equal(args.projectId, "shop");
     if (name === "projects:assertProjectAccessForUserAgent") return { slug: "example" };
+    if (name === "cloudSessions:recent") return [{ sessionId, revision, intent: confirmed.record.session.intent }];
     if (name === "cloudSessions:read") {
       if (args.key === sessionId) {
         assert.equal(args.byTask, false);
@@ -76,6 +81,13 @@ export async function verifyHttp(link: CloudLink, confirmed: { record: CloudReco
     assert.equal((await inspect({})).status, 401);
     assert.equal(calls.filter(n => n === "cloudSessions:read").length, 1);
     expired = false;
+    const resume = { trigger: "explicit", resume: true, projectName: "Shop", appName: "Store", route: "/catalog" };
+    const outside = (await (await inspect({ ...resume, appName: "other" })).json()).result;
+    assert.equal(JSON.parse(outside.content[0].text).reason, "no_match");
+    assert.ok(!calls.includes("cloudSessions:recent"));
+    const found = (await (await inspect(resume)).json()).result;
+    assert.deepEqual(JSON.parse(found.content[0].text).resumeArgs, { projectId: "shop", sessionId, trigger: "explicit" });
+    assert.doesNotMatch(JSON.stringify(found), /base64|installationId|feed.css/);
     const current = (await (await inspect({ sessionId })).json()).result;
     assert.equal(JSON.parse(current.content[0].text).scope, "screen");
     assert.equal(current.content.length, 1);
@@ -90,6 +102,8 @@ export async function verifyHttp(link: CloudLink, confirmed: { record: CloudReco
     assert.doesNotMatch(JSON.stringify(stale), /base64/);
     expired = true;
     assert.equal((await inspect(screenRead)).status, 401);
+    assert.equal((await inspect(resume)).status, 401);
+    assert.equal(calls.filter(n => n === "cloudSessions:recent").length, 1);
     assert.ok(!calls.includes("cloudSessions:commit"));
   } finally {
     Object.assign(ConvexHttpClient.prototype, { query, mutation });

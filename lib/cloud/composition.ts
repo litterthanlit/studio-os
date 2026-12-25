@@ -3,6 +3,25 @@ import { cloudOptionSchema } from "./schema";
 import { combineSections } from "./screen";
 import type { CloudComposition, CloudOption, CloudSession } from "./types";
 
+/** The agent can curate a new variation of a measured instrument. Leave the
+ * verified sheet, slot identity, step, source and the owner's option alone. */
+export function guideVariation(copy: CloudOption, guides: NonNullable<CloudComposition["variation"]>["guides"]) {
+  if (!guides) return;
+  const remaining = new Map(copy.controls.map(c => [c.id, c]));
+  for (const guide of guides) {
+    const c = remaining.get(guide.id);
+    if (!c || !copy.adaptive) throw new CloudError("Guide each discovered control at most once.");
+    remaining.delete(guide.id);
+    const min = guide.min ?? c.min, max = guide.max ?? c.max;
+    if (min < c.min || max > c.max || min > c.value || max < c.value)
+      throw new CloudError("Keep the proposed value in range and stay inside the measured limits.");
+    Object.assign(c, { label: guide.label, min, max });
+  }
+  if (new Set(copy.controls.map(c => c.label.toLowerCase())).size !== copy.controls.length)
+    throw new CloudError("Give each control a distinct label.");
+  exactEdits(copy);
+}
+
 /** Revisions always branch. Reconcile against current slider values on the
  * server so an agent's copy of an earlier proposal cannot silently reset them. */
 export function composeOption(session: CloudSession, spec: CloudComposition): CloudOption {

@@ -1,0 +1,10 @@
+:global(.ce-adaptive) .modes[role="group"] button[aria-pressed="true"] {
+  background: var(--ed-ink);
+  color: var(--ed-ink-text);
+}
+
+@media (min-width: 901px) and (min-height: 571px) {
+  .axes label select[aria-label] {
+    max-width: min(22vw, 220px);
+  }
+}

@@ -12,6 +12,7 @@ import { testStore } from "./test-store";
 import { viewerHtml } from "./viewer/harness";
 import { launchBrowser } from "./runner/browser";
 import { adaptiveFixture, localAdaptive } from "./runner/adaptive-fixture";
+import { proveAdaptiveRuntime } from "./adaptive-runtime-proof";
 import { screenHost } from "./hosts/screen";
 
 // Independent cold still of this test's known canvas, without live instrumentation.
@@ -114,6 +115,18 @@ async function main() {
     assert.equal(suggestDrawing(demo, { ...screenHint, route: "/other" }), undefined);
     assert.equal(suggestDrawing({ ...demo, "art/src/scene.ts": Buffer.from('import "./dots"; context.arc(0,0,radius)') }, screenHint), undefined);
     assert.equal(suggestDrawing({ ...demo, "art/src/scene.ts": Buffer.from('import "./private"') }, screenHint), undefined);
+    const styled = {
+      ...demo, "art/src/scene.ts": Buffer.from('import "./theme.css"'),
+      "art/src/theme.css": Buffer.from(".hero { padding: 2rem }"),
+      "art/src/base.css": Buffer.from("body { font-size: 15px }"),
+    };
+    const home = { ...screenHint, availablePaths: Object.keys(styled) };
+    assert.equal(suggestDrawing(styled, home), "art/src/theme.css");
+    assert.equal(suggestDrawing(styled, { ...home, route: "/other" }), undefined);
+    const scene = (code: string) => ({ ...styled, "art/src/scene.ts": Buffer.from('import "./theme.css"; ' + code) });
+    assert.equal(suggestDrawing(scene('import "./base.css"'), home), undefined);
+    assert.equal(suggestDrawing(scene('import "./dots"'), home), "art/src/dots.ts");
+    assert.equal(suggestDrawing(scene('import "./dots"; context.arc(0,0,radius)'), home), undefined);
 
     assert.equal((await send({ action: "resume" }, agent)).session.suggestedDrawing, undefined);
     // Inspect the recommended file before approving. Opening the dialog or
@@ -209,9 +222,17 @@ async function main() {
     assert(!opened.session.options[0].adaptive);
     const control = opened.session.options[0].controls.find((c) => c.label === "Spread")!;
     const slider = screen("cloud-control-" + control.id);
+    await proveAdaptiveRuntime(page);
     // Measure what the designer sees through both opaque frames. The test
     // must not depend on access to the private drawing's DOM or canvas.
-    const pixels = () => screen("live-screen").screenshot({ animations: "disabled" });
+    const pixels = async () => {
+      // Fractional edges include a row of the changing toolbar's shadow.
+      // Compare only pixels wholly inside the preview.
+      const rect = (await screen("live-screen").boundingBox())!;
+      const x = Math.ceil(rect.x), y = Math.ceil(rect.y);
+      return page.screenshot({ animations: "disabled", clip: { x, y,
+        width: Math.floor(rect.x + rect.width) - x, height: Math.floor(rect.y + rect.height) - y } });
+    };
     const original = await pixels();
     await shot("01-field");
     for (let i = 0; i < 5; i++) {
@@ -292,9 +313,24 @@ async function main() {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await shot("03-phone");
     await page.setViewportSize({ width: 1440, height: 900 });
+    const transform = () => screen("live-screen").locator(".ce-instrument").evaluate(el => el.style.transform);
+    const fit = await transform();
+    await mode("Pan").click();
+    await drag();
+    await mode("Zoom in").click();
+    await pause();
+    const framing = await transform();
+    assert.notEqual(framing, fit);
     await page.getByLabel("Moment name").fill("Wider");
     await screen("live-capture").click();
     await screen("live-recall").waitFor();
+    await mode("Fit").click();
+    assert.equal(await transform(), fit);
+    await screen("live-recall").click();
+    assert.equal(await transform(), framing);
+    await screen("live-my-edits").click();
+    assert.equal(await transform(), fit);
+    assert.deepEqual(writes, ["discover_controls", "capture"]);
     assert.equal(stills.length, 2);
     assert.notEqual(stills[1], stills[0]);
     const receipt = (await host.call("inspect_cloud_session", { sessionId })).data;
@@ -302,12 +338,15 @@ async function main() {
     assert.doesNotMatch(JSON.stringify(receipt), /base64|<html|"cells":|"spans":/);
     const saved = await send({ action: "resume" });
     assert.notEqual(saved.capture, selected.capture);
+    assert(saved.session.playView && saved.session.playView.x > 0 && saved.session.playView.scale > 1);
+    assert.deepEqual(saved.captures?.[0].view, saved.session.playView);
     await page.reload();
     await stable();
     await screen("cloud-play").click();
     if (await screen("cloud-start-live").isVisible()) await screen("cloud-start-live").click();
     await ready();
     assert.equal(await slider.inputValue(), "1");
+    assert.equal(await transform(), framing);
     assert.equal(builds, 2);
     await shot("04-resume");
     await page.close();
@@ -321,7 +360,11 @@ async function main() {
         baseId: receipt.activeId,
         title: "Quieter",
         summary: "Try a tighter spacing",
-        variation: { captureId: receipt.captures[0].id, values: [{ id: control.id, value: -0.5 }] },
+        variation: {
+          captureId: receipt.captures[0].id,
+          values: [{ id: control.id, value: -0.5 }],
+          guides: [{ id: control.id, label: "Field spacing", min: -0.6, max: 0.8 }],
+        },
       },
     };
     await host.call(
@@ -346,9 +389,20 @@ async function main() {
       },
       true,
     );
+    const guide = variation.composition.variation.guides[0];
+    for (const guides of [
+      [guide, guide], [{ ...guide, id: "missing" }], [{ ...guide, min: -0.2 }],
+      [{ ...guide, max: 1.1 }], [{ ...guide, max: 0.7777 }], [{ ...guide, label: "Bad\nname" }],
+    ]) await host.call("compose_cloud_option", {
+      ...variation,
+      composition: { ...variation.composition, variation: { ...variation.composition.variation, guides } },
+    }, true);
     await host.call("compose_cloud_option", variation);
     const varied = await send({ action: "resume" });
     assert.equal(varied.session.activeId, receipt.activeId);
+    assert.deepEqual(varied.session.options[0], saved.session.options[0]);
+    const guided = varied.session.options[1].controls.find((c) => c.id === control.id)!;
+    assert.deepEqual([guided.label, guided.min, guided.max], ["Field spacing", -0.6, 0.8]);
     assert.equal(varied.session.options[1].controls.find((c) => c.id === control.id)?.value, -0.5);
     assert.equal(varied.capture, saved.capture);
     assert.deepEqual(varied.captures, saved.captures);

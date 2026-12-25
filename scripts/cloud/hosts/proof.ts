@@ -19,7 +19,6 @@ const link: CloudLink = {
   branch: "main", baseSha: "1".repeat(40), repoId: 12,
 };
 const projectId = "shop";
-const taskId = "checkout-session";
 const intent = "The checkout feels a bit heavy. Can we make it calmer?";
 const file = "apps/store/cart.css";
 const inputCss = "transform: scale(1)";
@@ -36,7 +35,8 @@ const services: CloudServices = {
       const match = key === (byTask ? record?.session.taskId : record?.session.sessionId);
       return { link, preference, ...(match ? { record, frame } : {}) };
     },
-    recent: async () => record ? [{ sessionId: record.session.sessionId, revision: record.session.revision, intent }] : [],
+    recent: async () => record && !record.session.dismissed
+      ? [{ sessionId: record.session.sessionId, revision: record.session.revision, intent }] : [],
     write: async (update) => {
       assert.equal(update.expected, record?.session.revision ?? 0);
       record = structuredClone(update.record);
@@ -76,7 +76,7 @@ async function startHost(name: string, bound = true) {
       assert.equal(init.headers.Authorization, "Bearer mock-host");
       if (revoked) return Response.json({ error: "Revoked" }, { status: 401 });
       if (route === "/api/agent/projects") return Response.json({ matchedProjectId: "other", projects: [
-        { id: projectId, name: "Store", linkedRepo: link },
+        { id: projectId, name: "Store", slug: "shop-front", linkedRepo: link },
         { id: "other", name: "Store", linkedRepo: { ...link, rootPath: "apps/admin" }, updatedAt: 999 },
       ] });
       assert.equal(route, "/api/agent/cloud");
@@ -192,10 +192,21 @@ async function main() {
     const ambiguous = await first.call(inspect, { repo, trigger });
     assert.equal(ambiguous.data.reason, "choose_project");
     assert.equal(ambiguous.data.projects.length, 2);
+    assert.deepEqual(ambiguous.data.projects.map((p: { rootPath: string }) => p.rootPath), ["apps/store", "apps/admin"]);
+    assert.equal(ambiguous.data.projects[0].repo, link.repoKey);
     assert.equal((await first.call(inspect, { repo, rootPath: "apps" })).data.reason, "no_match");
+    const named = { projectName: "SHOP", appName: "Store", trigger };
+    assert.equal((await first.call(inspect, { projectName: "Store", trigger })).data.reason, "choose_project");
+    assert.equal((await first.call(inspect, { ...named, appName: "Sto" })).data.reason, "no_match");
+    assert.equal((await first.call(inspect, { ...named, repo: "elsewhere/shop" })).data.reason, "no_match");
+    assert.equal((await first.call(inspect, { ...named, rootPath: "apps/admin" })).data.reason, "no_match");
+    assert.equal((await first.call(inspect, { projectName: "Shop Front" })).data.projectId, projectId);
+    assert.equal((await second.call(inspect, { ...named, appName: "admin" })).data.reason, "no_match");
     assert.equal((await second.call(inspect, { trigger: "project" })).data.shouldOpen, false);
     await second.call(inspect, { projectId: "other" }, true);
-    const discovery = (await first.call(inspect, { repo, rootPath: link.rootPath, taskId, trigger })).data;
+    const discovery = (await first.call(inspect, named)).data;
+    const { taskId } = discovery;
+    assert.ok(taskId);
     assert.equal(discovery.shouldOpen, true);
     assert.equal(discovery.projectId, projectId);
     assert.equal(writes + launches, 0);
@@ -205,6 +216,9 @@ async function main() {
     assert.equal(writes, 1);
     assert.equal(launches, 0);
     const { sessionId } = current();
+    const retry = (await first.call(inspect, { repo, rootPath: link.rootPath, taskId, trigger })).data;
+    assert.equal(retry.sessionId, sessionId);
+    assert.equal(retry.recent, undefined);
     await owner("preference", { preference: "manual" });
     assert.equal((await second.call(inspect, { trigger, taskId })).data.shouldOpen, false);
     assert.equal((await second.call(open, launch)).data.skipped, true);
@@ -213,6 +227,10 @@ async function main() {
     await owner("dismiss");
     assert.equal((await second.call(inspect, { trigger, taskId })).data.shouldOpen, false);
     assert.equal((await second.call(open, launch)).data.skipped, true);
+    const explicit = { trigger: "explicit", resume: true };
+    assert.equal((await second.call(inspect, explicit)).data.reason, "no_recent_match");
+    assert.deepEqual((await second.call(open, { sessionId, trigger: "explicit" })).data,
+      { skipped: true, reason: "dismissed" });
     await second.call(open, { ...launch, trigger: "explicit" });
     assert.equal(current().dismissed, false);
     await owner("plan");
@@ -234,9 +252,13 @@ async function main() {
     await appProof(second, opened.raw);
     await owner("note", { text: "Keep this press, but try the spacing from C." });
     await third.call(inspect, { trigger, resume: true }, true);
-    const history = (await third.call(inspect, { trigger: "explicit", resume: true })).data;
+    await third.call(inspect, { ...explicit, sessionId }, true);
+    await third.call(inspect, { captureName: "Calm", trigger }, true);
+    const history = (await third.call(inspect, explicit)).data;
+    assert.equal(history.shouldOpen, true);
+    assert.equal(history.recentOnly, true);
     assert.deepEqual(history.recent, [{ sessionId, revision: current().revision, intent }]);
-    const result = await third.call(open, { trigger: "explicit", sessionId: history.recent[0].sessionId });
+    const result = await third.call(open, history.resumeArgs);
     assert.equal(result.data.sessionId, sessionId);
     assert.equal(result.data.notes[0], "Keep this press, but try the spacing from C.");
     assert.equal(result.data.annotations[0].text, "Lighten this edge.");

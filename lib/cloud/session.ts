@@ -1,10 +1,11 @@
 import { combineSections, rememberFrame } from "./screen";
 import { maxCloudFrameBytes } from "./frame-parts";
-import { composeOption } from "./composition";
+import { composeOption, guideVariation } from "./composition";
 import { changeLayout } from "./layout";
 import { visibleSiblings } from "./scope";
 import { addPin, markedScreen, pinNotes, resolveSubmittedPins, withSharedPins, withoutRecipes } from "./annotations";
 import { suggestDrawing } from "./adaptive/suggest";
+import { staticEntry } from "./runner/static";
 import { createAdaptiveOption } from "./adaptive";
 import type { LiveSurface } from "./live";
 import { createHash, randomUUID } from "node:crypto";
@@ -59,11 +60,11 @@ function prepareWrite(record: CloudRecord, revision: number) {
 }
 
 function checkpoint(s: CloudSession, otherId?: string | null): Checkpoint {
-  const { activeId, draft, theme, reducedMotion, scrollY, runtime } = s;
+  const { activeId, draft, theme, reducedMotion, scrollY, runtime, playView } = s;
   const other = otherId && otherId !== activeId && s.options.find(o => o.id === otherId);
   return {
     activeId, draft, values: active(s)?.controls.map(c => c.value),
-    view: { theme, reducedMotion, scrollY, runtime },
+    view: { theme, reducedMotion, scrollY, runtime, playView },
     ...(other ? { other: { optionId: other.id, values: other.controls.map(c => c.value) } } : {}),
   };
 }
@@ -446,10 +447,13 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       stale("Open a confirmed, editable idea first.");
     if (req.action === "play" && !direct && s.scope !== "screen") stale("Select the whole screen to play.");
     if (adaptivePlay) {
+      const standalone = staticEntry(s.rootPath, s.route);
+      const supported = standalone
+        ? s.paths.length === 1 && s.paths[0] === standalone && s.plan.command.startsWith("node static.mjs\n")
+        : !s.route.startsWith("/_studio/") && /(?:^|\n)node node_modules\/vite\/bin\/vite\.js(?: |$)/.test(s.plan.command);
       if (s.scope !== "screen" || s.selection?.selector !== ":screen" || s.scrollY || s.runtime ||
-          !/(?:^|\n)node node_modules\/vite\/bin\/vite\.js(?: |$)/.test(s.plan.command) ||
-          s.route.startsWith("/_studio/") || !services.runner.adaptive)
-        throw new CloudError("Start at the top of a Vite screen and confirm its source files first.", 422);
+          !supported || !services.runner.adaptive)
+        throw new CloudError("Start at the top of a drawing or Vite screen and confirm its source first.", 422);
       if (discovering && (s.activeId || s.options.some(o => o.adaptive) || s.options.length >= 24))
         stale("Play the existing controls or return to Original to discover new ones.");
     }
@@ -549,6 +553,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       const base = copy.session.options.find(o => o.id === spec.baseId);
       if (!base?.adaptive) throw new CloudError("Choose an option with discovered controls.");
       if (!setValues(base, values)) throw new CloudError("Change a control for the variation.");
+      guideVariation(base, spec.variation.guides);
       return { ...base, id: spec.id, title: spec.title, summary: spec.summary };
     };
     const options = req.action === "compose" ? [compose(req.composition)] : req.options;
@@ -663,13 +668,16 @@ export async function cloudSession(services: CloudServices, body: unknown) {
   } else if (req.action === "capture" || req.action === "tune_many") {
     const option = active(candidate);
     if (!option) stale("Choose an idea before changing its controls.");
+    if (req.view && !option.adaptive) stale("This idea cannot restore a Play view.");
+    if (req.view) candidate.playView = req.view;
     const changed = setValues(option, req.values ?? []);
     const moved = setRuntime(candidate, req.runtime);
     if (!changed && !moved) {
-      if (req.action === "tune_many") return result();
-      // Capture the exact saved pixels without spending a render or
-      // interrupting the warm runner. A changed recipe is rendered once below.
-      await saveMoment(record, snapshot.frame!, req.name, s.revision + 1);
+      // Framing alone never needs a render or an adjustment checkpoint.
+      // A capture with the same controls can reuse the exact saved pixels.
+      if (req.action === "tune_many" && (!req.view || digest(req.view) === digest(s.playView ?? null))) return result();
+      s.playView = candidate.playView;
+      if (req.action === "capture") await saveMoment(record, snapshot.frame!, req.name, s.revision + 1);
       return save();
     }
     next.undo = [...record.undo, checkpoint(s)].slice(-20);
@@ -693,10 +701,14 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       candidate.options.push(mixed);
       candidate.activeId = mixed.id;
       delete candidate.runtime;
+      delete candidate.playView;
     } else if (req.action === "switch") {
       candidate.activeId = req.optionId;
       if (req.optionId !== null && !active(candidate)) stale("Unknown option.");
-      if (req.optionId !== s.activeId) delete candidate.runtime;
+      if (req.optionId !== s.activeId) {
+        delete candidate.runtime;
+        delete candidate.playView;
+      }
     } else {
       const control = active(candidate)?.controls.find((c) => c.id === req.controlId);
       if (!control) stale("Unknown control.");
@@ -719,6 +731,7 @@ export async function cloudSession(services: CloudServices, body: unknown) {
       candidate.theme = prev.view.theme;
       candidate.reducedMotion = prev.view.reducedMotion;
       candidate.scrollY = prev.view.scrollY;
+      candidate.playView = prev.view.playView;
       setRuntime(candidate, prev.view.runtime ?? null);
     }
     candidate.draft = prev.draft;

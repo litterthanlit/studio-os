@@ -1,4 +1,4 @@
-import { valuesOf } from "@/packages/instrument/src/control";
+import { valuesAt } from "@/packages/instrument/src/control";
 import { PROTOCOL, type Change } from "@/packages/instrument/src/protocol";
 import type { LiveSurface } from "@/lib/cloud/live";
 import type { CloudValue } from "@/lib/cloud/types";
@@ -123,13 +123,19 @@ export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial:
   const channel = new MessageChannel();
   const host = channel.port1;
   let values = initial;
+  const sent = new Map<string, number>();
+  const slots = new Map<number, string | number>();
+  let queuedAt: number | undefined, pendingAt: number | undefined;
   let queued = false;
   let running = false, closed = false, first = true, seq = 0, pending = 0;
+  let cameraFrame: number | null = null;
+  let dx = 0, dy = 0, zoom = 0;
   let timer = window.setTimeout(fail, 15000);
 
   function stop() {
     closed = true;
     window.clearTimeout(timer);
+    if (cameraFrame !== null) cancelAnimationFrame(cameraFrame);
     host.close();
     frame.removeEventListener("load", start);
     frame.remove();
@@ -145,22 +151,33 @@ export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial:
       html: guard + live.html, key: live.key, protocol: PROTOCOL,
     }, "*", [channel.port2]);
   }
-  function update(next: CloudValue[]) {
+  function update(next: CloudValue[], inputTime?: number) {
     values = next;
     if (!running || closed) return;
     // At most one frame in flight. Slower GPUs can skip superseded values
     // without starving the acknowledgement timeout during a continuous drag.
-    if (pending) { queued = true; return; }
-    const take = Object.fromEntries(next.map(v => [v.id, v.value]));
+    if (pending) { queued = true; queuedAt = inputTime; return; }
     const changes: Change[] = [];
-    for (const [id, value] of valuesOf(live.sheet, take, cells)) {
-      const cell = cells.get(id);
-      if (!cell) return fail();
-      changes.push([cell.slot, value]);
+    // Validated controls own disjoint cells. Avoid recomputing colors and
+    // replaying setup when a different axis changed or a drag hit its limit.
+    for (const control of live.sheet.controls) {
+      const position = next.find(v => v.id === control.id)?.value ?? 0;
+      if (!Number.isFinite(position) || Math.abs(position) > 1) return fail();
+      if (sent.get(control.id) === position) continue;
+      sent.set(control.id, position);
+      for (const [id, value] of valuesAt(control, position, cells, live.sheet.limits)) {
+        const cell = cells.get(id);
+        if (!cell) return fail();
+        if (slots.get(cell.slot) === value) continue;
+        slots.set(cell.slot, value);
+        changes.push([cell.slot, value]);
+      }
     }
+    if (!first && !changes.length) return;
     window.clearTimeout(timer);
     timer = window.setTimeout(fail, 8000);
     pending = ++seq;
+    pendingAt = inputTime;
     host.postMessage({ type: "set", seq, changes });
   }
   host.onmessage = ({ data }) => {
@@ -172,8 +189,14 @@ export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial:
     } else if (pending && data === pending) {
       pending = 0;
       window.clearTimeout(timer);
+      // Local User Timing only. The acknowledgement follows the app's draw
+      // callbacks. It can't tell us when the compositor presented the pixels.
+      if (pendingAt !== undefined && pendingAt >= 0 && pendingAt <= performance.now()) {
+        performance.clearMeasures("studio:adaptive-drag-frame");
+        performance.measure("studio:adaptive-drag-frame", { start: pendingAt });
+      }
       if (first) { first = false; ready(); }
-      if (queued) { queued = false; update(values); }
+      if (queued) { queued = false; update(values, queuedAt); }
     }
   };
   host.onmessageerror = fail;
@@ -184,8 +207,25 @@ export function startAdaptive(frame: HTMLIFrameElement, live: Adaptive, initial:
   frame.title = "Isolated app preview";
   frame.addEventListener("load", start, { once: true });
   frame.srcdoc = shell;
+  // Never send the caller's object or a stream of raw pointer samples. The
+  // canvas sees at most one bounded relative drag and wheel step per frame.
+  const clamp = (n: number, limit: number) => Math.max(-limit, Math.min(limit, n));
+  function flushCamera() {
+    cameraFrame = null;
+    if (closed) return;
+    if (dx || dy) host.postMessage({ studioCamera: { kind: "drag", x: dx, y: dy } });
+    if (zoom) host.postMessage({ studioCamera: { kind: "zoom", delta: zoom } });
+    dx = dy = zoom = 0;
+  }
   function camera(move: CameraMove) {
-    if (!closed && running && !first) host.postMessage({ studioCamera: move });
+    if (closed || !running || first) return;
+    if (move.kind === "drag" && Number.isFinite(move.x) && Number.isFinite(move.y)) {
+      dx = clamp(dx + move.x, .5);
+      dy = clamp(dy + move.y, .5);
+    } else if (move.kind === "zoom" && Number.isFinite(move.delta)) {
+      zoom = clamp(zoom + move.delta, 500);
+    } else return;
+    if (cameraFrame === null) cameraFrame = requestAnimationFrame(flushCamera);
   }
   return { update, stop, camera };
 }

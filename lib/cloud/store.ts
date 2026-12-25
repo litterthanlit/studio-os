@@ -7,7 +7,7 @@ export type CloudLink = Pick<CloudSession, "repoKey" | "installationId" | "rootP
 };
 export type Checkpoint = Pick<CloudSession, "activeId" | "draft" | "layout"> & {
   values?: number[];
-  view?: Pick<CloudSession, "theme" | "reducedMotion" | "scrollY" | "runtime">;
+  view?: Pick<CloudSession, "theme" | "reducedMotion" | "scrollY" | "runtime" | "playView">;
   // A restore into a different idea also changes that inactive idea's values.
   other?: { optionId: string; values: number[] };
 };

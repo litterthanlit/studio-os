@@ -246,13 +246,64 @@ async function run() {
     const replay = await owner({ action: "resume" });
     assert.equal(replay.session.activeId, option.id);
     assert.equal(replay.capture, saved.capture);
+    // A proposal can arrive while a different, unsaved hand edit is visible.
+    // Trying a moment and returning to that edit must still be local.
+    await screen("cloud-play").click();
+    if (!checkout) await screen("cloud-start-live").click();
+    await page.locator('[data-testid="live-player"][data-state="ready"]').waitFor();
+    const activeFrame = await page.locator('iframe[title="Live layout"]').elementHandle();
+    await gap.press("Home");
+    const before = await owner({ action: "resume" });
+    await host.call("submit_cloud_options", { sessionId, revision: before.session.revision,
+      options: [{ ...altered, id: "closer", title: "Closer" }] });
+    const proposed = await owner({ action: "resume" });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.locator('[data-testid="live-player"][data-revision="' + proposed.session.revision + '"]').waitFor();
+    assert.equal(await gap.inputValue(), "8");
+    await gap.press("ArrowRight");
+    await page.getByRole("button", { name: "Undo adjustment" }).click();
+    const count = renders;
+    await screen("live-recall").click();
+    assert.equal(await gap.inputValue(), "48");
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await shot("07-phone-compare");
+    await screen("live-apply").click();
+    assert.match(await page.getByRole("dialog").innerText(), /earlier edits/);
+    await page.getByRole("button", { name: "Keep playing" }).click();
+    await screen("live-my-edits").click();
+    assert.equal(await gap.inputValue(), "8");
+    await page.getByRole("button", { name: "Redo adjustment" }).click();
+    assert.equal(await gap.inputValue(), "10", "Comparing a moment must preserve redo");
+    await page.getByRole("button", { name: "Undo adjustment" }).click();
+    await screen("live-recall").click();
+    assert.equal(renders, count);
+    assert.equal(writes.at(-1), "play");
+    await screen("live-branch").click();
+    await screen("live-branch").waitFor({ state: "hidden" });
+    await screen("live-my-edits").click();
+    assert(await activeFrame?.evaluate(frame => frame.isConnected), "A branch must keep the player warm");
+    assert.equal(await gap.inputValue(), "8");
+    assert.equal(renders, count + 1);
+    const branch = await owner({ action: "resume" });
+    assert.equal(branch.capture, saved.capture);
+    assert.equal(branch.session.activeId, branch.session.options.at(-1)?.id);
+    assert.equal(branch.session.options.length, proposed.session.options.length + 1);
+    await screen("live-apply").click();
+    await stable();
+    const edited = await owner({ action: "resume" });
+    assert.deepEqual(edited.session.options.slice(0, -1), proposed.session.options);
+    assert.deepEqual(edited.captures, saved.captures);
+    assert.equal(edited.session.options.at(-1)?.controls[1].value, 8);
+    assert.equal(edited.session.approval, undefined);
+    assert.equal(edited.session.draft, undefined);
     assert.deepEqual(traffic, []);
     assert.deepEqual(errors, []);
     const stats = {
       fixture: checkout ? "Pinned gallery" : "Fieldwork", controls: 2, gestures: 16,
       rendersDuringGestures: 0, rendersDuringChangedCapture: 1, renders, writes,
       sourceCommit: sourceSha, restoredDigest: replay.capture, copiedDigest: copy.capture,
-      draftPreserved: true, transientErrorCleared: true,
+      draftPreserved: true, transientErrorCleared: true, liveBranchPreservedEdits: true,
       privateThumbnailsWithheld: true, prematureApprovals: 0,
     };
     console.log("PASS", stats);

@@ -14,6 +14,9 @@ import { applyEdits, exactEdits } from "../../../lib/cloud/edits";
 import { capture } from "../../../lib/cloud/runner/capture.mjs";
 import { preparePlan } from "../../../lib/cloud/runner/plan";
 import { runIsolated, sanitizeFrame } from "../../../lib/cloud/runner/sandbox";
+import { prepareAdaptive } from "../../../lib/cloud/runner/adaptive-plan";
+import { inlineDrawing } from "../../../lib/cloud/adaptive/inline";
+import { createAdaptiveOption } from "../../../lib/cloud/adaptive";
 import { staticEntry, staticPreview, staticSource } from "../../../lib/cloud/runner/static";
 import { cloudSession, type CloudServices } from "../../../lib/cloud/session";
 import { cloudRouteSchema } from "../../../lib/cloud/schema";
@@ -91,6 +94,61 @@ async function sourceProof() {
     staticPreview({ [path]: sample }, path).plan.digest,
     staticPreview({ [poster]: sample }, poster).plan.digest,
   );
+}
+
+async function inlineTransport() {
+  const path = "art/examples/panel.html";
+  const html = '<head><style>.panel {padding: 20px}</style></head><body>✨<canvas></canvas>' +
+    '<script>const fonts = [];</script><script type="module">const pen = document.querySelector("canvas").getContext("2d");' +
+    'pen.fillStyle = "#adc441";pen.fillRect(0,0,50,50)</script></body>';
+  assert.equal(inlineDrawing(html + '<script>b.getContext("2d")</script>'), undefined);
+  assert.equal(inlineDrawing(html.replace('type="module"', 'src="remote"')), undefined);
+  const input: RenderInput = {
+    rootPath: "art", route: prefix + "examples/panel.html", theme: "light", reducedMotion: false,
+    files: { [path]: Buffer.from(html), "art/other.html": sample, "art/public/data/x.json": Buffer.from("private") },
+  };
+  const paths = [path];
+  const receive = () => assert.fail("Unconfirmed page");
+  assert.throws(() => prepareAdaptive(input, { paths: ["art/other.html"], receive }), /Confirm/);
+  assert.throws(() => prepareAdaptive(input, { paths: [...paths, "art/other.html"], receive }), /Confirm/);
+  const prepared = prepareAdaptive(input, { paths, receive });
+  assert.equal(prepared.modules.length, 1);
+  assert.deepEqual(prepared.probe.assets, []);
+  const ids = prepared.probe.tests.map(t => t.id);
+  let uploaded = false, delivered = false, stopped = false;
+  const vm = {
+    networkPolicy: { allow: ["registry.npmjs.org"] } as unknown, routes: [],
+    async update(policy: { networkPolicy: string }) { this.networkPolicy = policy.networkPolicy; },
+    async writeFiles(files: { path: string; content: Buffer }[]) {
+      for (const f of files) {
+        assert(!f.path.endsWith("modules.json"));
+        if (!f.path.includes("/incoming/")) continue;
+        assert.equal(this.networkPolicy, "deny-all");
+        assert.equal(f.path, "/vercel/sandbox/incoming/.studio-page");
+        assert.equal(f.content.toString(), prepared.modules[0].code);
+        uploaded = true;
+      }
+    },
+    async runCommand({ cmd, args }: { cmd: string; args: string[] }) {
+      if (cmd === "runuser") assert(!args.includes("node") && !args.includes("npm"));
+      return { wait: async () => ({ exitCode: 0 }) };
+    },
+    async readFile() {
+      return Readable.from([Buffer.from(JSON.stringify({ html: "<canvas>", ids }))]);
+    },
+  };
+  await runIsolated(input, async () => ({
+    persistent: false, currentSession: () => vm, stop: async () => { stopped = true; },
+  }) as unknown as Sandbox, undefined, undefined, { paths, receive(build) {
+    const option = createAdaptiveOption({ ...input, ...build, id: "inline", paths });
+    const padding = option.controls.find(c => /padding/i.test(c.label))!;
+    assert(padding);
+    padding.value = 1;
+    const edited = applyEdits(input.files, { rootPath: input.rootPath, paths }, exactEdits(option));
+    assert.equal(Buffer.from(edited[path]).toString(), html.replace("20px", "29px"));
+    delivered = true;
+  } });
+  assert(uploaded && delivered && stopped);
 }
 
 async function transport(path: string, page: Buffer, frame: CloudFrame) {
@@ -271,7 +329,10 @@ async function sessionProof(
   }
   const { session } = await send(owner, "plan");
   assert.deepEqual(session.availablePaths, [path]);
-  await send(owner, "consent", { digest: session.plan!.digest });
+  const ready = await send(owner, "consent", { digest: session.plan!.digest });
+  assert.equal(ready.session.suggestedDrawing, path);
+  assert.equal((await send(agent, "status")).session.suggestedDrawing, undefined);
+  await assert.rejects(send(agent, "discover_controls"), /Owner access/);
   await assert.rejects(send(owner, "view", { route: prefix + "other.html" }), /switch routes/);
   await assert.rejects(send(agent, "source", { path }), /confirmed/);
   await send(owner, "select", { scope: "screen", selector: ":screen", paths: [path] });
@@ -294,6 +355,7 @@ async function sessionProof(
 }
 
 async function main() {
+  await inlineTransport();
   await sourceProof();
   const file = process.argv[2];
   const path = file ? poster : "art/demo.html";

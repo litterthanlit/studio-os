@@ -1,26 +1,39 @@
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type PointerEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeftRight, ArrowUpDown, Orbit, SplitSquareHorizontal } from "lucide-react";
 import type { CloudControl, CloudValue } from "@/lib/cloud/types";
 import { startAdaptive, type Adaptive, type CameraMove } from "./adaptive-host";
+import styles from "./adaptive.module.css";
 
 type Tune = {
   values: CloudValue[];
   disabled: boolean;
+  shaping: boolean;
   preview: (values?: CloudValue[]) => void;
   commit: (values: CloudValue[]) => void;
 };
-const bounded = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 1000) / 1000;
+const span = (control: CloudControl) => (control.max - control.min) / 2;
+function bounded(control: CloudControl, v: number) {
+  const { min, max, step } = control;
+  const snapped = min + Math.round((v - min) / step) * step;
+  return Number(Math.max(min, Math.min(max, snapped)).toFixed(6));
+}
+
+// A timestamped sample takes over rendering while dragging. The final,
+// untimed values release it back to sliders, comparison and undo.
+type TuneRef = RefObject<((values: CloudValue[], at?: number) => void) | null>;
 
 // Keep the rendered app at its checked viewport size, including on a phone.
 // The transparent layer handles every gesture. Nothing typed or pressed on
 // Studio's controls is passed into the app.
-export function AdaptiveViewport({ live, values, showOriginal, width, height, ready, failed, cameraRef, transform }: {
+export function AdaptiveViewport({ live, values, showOriginal, width, height, ready, failed, cameraRef, tuneRef, transform }: {
   cameraRef: RefObject<((move: CameraMove) => void) | null>; transform: string;
+  tuneRef: TuneRef;
   live: Adaptive; values: CloudValue[]; showOriginal: boolean;
   width: number; height: number; ready: () => void; failed: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const api = useRef<ReturnType<typeof startAdaptive> | null>(null);
+  const dragging = useRef(false);
   const callbacks = useRef({ ready, failed });
   const [initial] = useState(values);
   useLayoutEffect(() => { callbacks.current = { ready, failed }; });
@@ -37,50 +50,100 @@ export function AdaptiveViewport({ live, values, showOriginal, width, height, re
       api.current = startAdaptive(frame, live, initial,
         () => callbacks.current.ready(), () => callbacks.current.failed());
       cameraRef.current = api.current.camera;
+      tuneRef.current = (next, at) => {
+        dragging.current = at !== undefined;
+        api.current?.update(next, at);
+      };
       host.appendChild(frame);
       scale();
     } catch { callbacks.current.failed(); }
-    return () => { observer.disconnect(); cameraRef.current = null; api.current?.stop(); api.current = null; frame.remove(); };
-  }, [live, width, height, initial, cameraRef]);
+    return () => {
+      observer.disconnect();
+      cameraRef.current = null;
+      tuneRef.current = null;
+      api.current?.stop();
+      api.current = null;
+      frame.remove();
+    };
+  }, [live, width, height, initial, cameraRef, tuneRef]);
   useLayoutEffect(() => {
-    api.current?.update(showOriginal ? values.map(c => ({ ...c, value: 0 })) : values);
+    if (showOriginal) api.current?.update(values.map(c => ({ ...c, value: 0 })));
+    else if (!dragging.current) api.current?.update(values);
   }, [showOriginal, values]);
   return <div ref={box} className="ce-instrument" style={{ transform }} />;
 }
 
-export function DragSurface({ disabled, values, preview, commit, x, y }: Tune & {
-  x: CloudControl; y?: CloudControl;
+type Sample = Pick<PointerEvent, "clientX" | "clientY" | "timeStamp">;
+type Drag = {
+  pointer: number; start: CloudValue[]; x: number; y: number; distance: number;
+  frame?: number; pending?: Sample;
+};
+
+export function DragSurface({ disabled, shaping, values, preview, commit, x, y, tuneRef }: Tune & {
+  x: CloudControl; y?: CloudControl; tuneRef: TuneRef;
 }) {
-  const drag = useRef<{
-    pointer: number; start: CloudValue[]; now: CloudValue[]; x: number; y: number; span: number;
-  } | null>(null);
-  function finish(id: number, save: boolean) {
-    const d = drag.current;
-    if (!d || d.pointer !== id) return;
-    drag.current = null;
-    preview();
-    if (save && !disabled) commit(d.now);
+  const drag = useRef<Drag | null>(null);
+  function tune(d: Drag, sample: Sample) {
+    return d.start.map(c => {
+      const axis = c.id === x.id ? x : c.id === y?.id ? y : undefined;
+      if (!axis) return c;
+      const pixels = axis === x ? sample.clientX - d.x : d.y - sample.clientY;
+      return { ...c, value: bounded(axis, c.value + span(axis) * pixels / d.distance) };
+    });
   }
+  const end = useCallback((d: Drag, final: CloudValue[]) => {
+    if (d.frame !== undefined) cancelAnimationFrame(d.frame);
+    drag.current = null;
+    tuneRef.current?.(final);
+    preview();
+  }, [preview, tuneRef]);
+  function finish(e: PointerEvent, save: boolean) {
+    const d = drag.current;
+    if (!d || d.pointer !== e.pointerId) return;
+    if (!save || disabled) return end(d, d.start);
+    const next = tune(d, e);
+    end(d, next);
+    commit(next);
+  }
+  useLayoutEffect(() => {
+    if (disabled) return;
+    const cancel = () => { if (drag.current) end(drag.current, drag.current.start); };
+    window.addEventListener("blur", cancel);
+    return () => { window.removeEventListener("blur", cancel); cancel(); };
+  }, [disabled, end]);
   return <div className="ce-gesture" data-testid="live-surface-drag" aria-hidden
     onPointerDown={(e) => {
-      if (disabled || e.button !== 0 || drag.current) return;
-      e.currentTarget.setPointerCapture(e.pointerId);
+      if (disabled || shaping || e.button !== 0 || drag.current) return;
       const rect = e.currentTarget.getBoundingClientRect();
-      drag.current = { pointer: e.pointerId, start: values, now: values,
-        x: e.clientX, y: e.clientY, span: Math.min(340, rect.width / 2, rect.height / 1.5) };
+      if (!rect.width || !rect.height) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      drag.current = { pointer: e.pointerId, start: values,
+        x: e.clientX, y: e.clientY, distance: Math.min(340, rect.width / 2, rect.height / 1.5) };
+      // Claim the axes before a second finger can switch them or start Wander.
+      preview(values);
     }}
     onPointerMove={(e) => {
       const d = drag.current;
       if (!d || d.pointer !== e.pointerId || disabled) return;
-      d.now = d.start.map(c => {
-        const delta = c.id === x.id ? e.clientX - d.x : c.id === y?.id ? d.y - e.clientY : 0;
-        return delta ? { ...c, value: bounded(c.value + delta / d.span) } : c;
-      });
-      preview(d.now);
+      d.pending = { clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp };
+      if (d.frame !== undefined) return;
+      // Respond to the first move immediately. Until the next paint only
+      // keep the newest sample. Pointerup always commits its own position.
+      function flush() {
+        if (!d || drag.current !== d) return;
+        if (!d.pending) { d.frame = undefined; return; }
+        const next = tune(d, d.pending);
+        // The sandbox can draw without waiting for React to render the knobs.
+        tuneRef.current?.(next, d.pending.timeStamp);
+        preview(next);
+        d.pending = undefined;
+        d.frame = requestAnimationFrame(flush);
+      }
+      flush();
     }}
-    onPointerUp={e => finish(e.pointerId, true)}
-    onPointerCancel={e => finish(e.pointerId, false)}
-    onLostPointerCapture={e => finish(e.pointerId, false)} />;
+    onPointerUp={e => finish(e, true)}
+    onPointerCancel={e => finish(e, false)}
+    onLostPointerCapture={e => finish(e, false)} />;
 }
 
 // Mouse, touch and keyboard use the same momentary controls. Losing the
@@ -133,24 +196,30 @@ function Hold({ kind, disabled, begin, end }: {
   </button>;
 }
 
-export function AdaptiveActions({ controls, axes, setAxes, disabled, values, preview, commit, compare }: Tune & {
+export function AdaptiveActions({ controls, axes, setAxes, disabled, shaping, values, preview, commit, compare }: Tune & {
   controls: CloudControl[]; axes: number[]; setAxes: (next: number[]) => void; compare: (on: boolean) => void;
 }) {
   const drift = useRef<CloudValue[] | undefined>(undefined);
   const animation = useRef(0);
   useEffect(() => () => cancelAnimationFrame(animation.current), []);
   const [holding, hold] = useState<"original" | "wander">();
+  const dragging = shaping && !holding;
   function wander() {
     hold("wander");
+    preview(values);
     const start = performance.now();
     const phase = Math.random() * Math.PI * 2;
     const step = (now: number) => {
       const t = Math.max(0, now - start) / 1000;
       const amount = Math.min(1, t / 1.3);
-      drift.current = values.map(({ id, value }, i) => {
+      drift.current = values.map((entry, i) => {
+        const { id, value } = entry;
+        const control = controls.find(c => c.id === id);
+        if (!control) return entry;
         const angle = phase + i * 2.4 + t * (0.65 + 0.3 * Math.sin(i));
-        const goal = 0.75 * Math.sin(angle) + 0.25 * Math.sin(angle * 2.3);
-        return { id, value: bounded(value + (goal - value) * amount) };
+        const wave = 0.75 * Math.sin(angle) + 0.25 * Math.sin(angle * 2.3);
+        const goal = control.min + span(control) * (1 + wave);
+        return { id, value: bounded(control, value + (goal - value) * amount) };
       });
       preview(drift.current);
       animation.current = requestAnimationFrame(step);
@@ -164,12 +233,12 @@ export function AdaptiveActions({ controls, axes, setAxes, disabled, values, pre
     if (drift.current && !disabled) commit(drift.current);
     drift.current = undefined;
   }
-  return <div className="ce-axes ce-row ce-panel">
+  return <div className={"ce-axes ce-row ce-panel " + styles.axes}>
     <span>Drag</span>
     {axes.map((index, i) => <label key={i} className="ce-row">
       {i ? <ArrowUpDown size={14} /> : <ArrowLeftRight size={14} />}
-      <select aria-label={(i ? "Vertical" : "Horizontal") + " drag control"} value={index}
-        disabled={disabled || !!holding || axes.length === 1}
+      <select aria-label={(i ? "Vertical" : "Horizontal") + " drag control"} value={index} title={controls[index].label}
+        disabled={disabled || shaping || !!holding || axes.length === 1}
         onChange={e => {
           const choice = Number(e.target.value);
           setAxes(axes.map((a, n) => n === i ? choice : a === choice ? index : a));
@@ -178,8 +247,8 @@ export function AdaptiveActions({ controls, axes, setAxes, disabled, values, pre
       </select>
     </label>)}
     <span>Hold</span>
-    <Hold kind="original" disabled={disabled || holding === "wander"}
+    <Hold kind="original" disabled={disabled || dragging || holding === "wander"}
       begin={() => { hold("original"); compare(true); }} end={() => { hold(undefined); compare(false); }} />
-    <Hold kind="wander" disabled={disabled || holding === "original"} begin={wander} end={finish} />
+    <Hold kind="wander" disabled={disabled || dragging || holding === "original"} begin={wander} end={finish} />
   </div>;
 }

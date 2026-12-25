@@ -23,15 +23,27 @@ export async function verifyScreen(link: CloudLink) {
   const image = (await sharp({ create: { width: 10, height: 7, channels: 3, background: "blue" } })
     .png().toBuffer()).toString("base64");
   let record: CloudRecord | undefined;
+  const otherSessions: CloudRecord[] = [];
+  let statusReads = 0;
   let frame: CloudFrame | undefined;
   let renders = 0;
   const current = () => { assert.ok(record); return record.session; };
   const services: CloudServices = {
     projectId, role: "owner", origin: "https://studio.invalid",
     store: {
-      async read(key, byTask) {
+      async read(key, byTask, includeFrame) {
+        if (!byTask && !includeFrame) statusReads++;
+        const other = otherSessions.find(r => key === (byTask ? r.session.taskId : r.session.sessionId));
+        if (other) return { link, preference: "visual", record: other };
         const found = key === (byTask ? record?.session.taskId : record?.session.sessionId);
-        return { link, preference: "visual", ...(found ? { record, frame } : {}) };
+        return { link, preference: "visual", ...(found ? { record, frame: includeFrame ? frame : undefined } : {}) };
+      },
+      async recent() {
+        return [...otherSessions, record].flatMap(item => {
+          if (!item || item.session.dismissed) return [];
+          const { sessionId, revision, intent } = item.session;
+          return [{ sessionId, revision, intent }];
+        });
       },
       async write(change) {
         assert.equal(change.expected, record?.session.revision ?? 0);
@@ -110,10 +122,40 @@ export async function verifyScreen(link: CloudLink) {
     await owner({ action: "switch", optionId: "Gallery" });
     await owner({ action: "tune", controlId: "gap", value: 28 });
     await owner({ action: "mix", optionId: "Index", section: "Hero" });
+    await owner({ action: "capture", name: "Quiet catalog" });
     await owner({ action: "note", text: "Keep my spacing and try a quieter title." });
+    // Two newer sessions, one on the same route. Recency cannot break either tie.
+    for (const [id, path] of [["checkout", "/checkout"], ["alternate", route]]) {
+      const another = structuredClone(confirmed.record);
+      Object.assign(another.session, { sessionId: id, taskId: id, route: path, intent: "Another " + id });
+      otherSessions.push(another);
+    }
     const nextHost = await screenHost(services);
     try {
-      const { data } = await nextHost.call("open_cloud_session", { sessionId, trigger: "explicit" });
+      const resume = { trigger: "explicit", resume: true };
+      const lastRead = statusReads;
+      const latest = pin();
+      const choices = (await nextHost.call(inspect, resume)).data;
+      assert.equal(choices.reason, "choose_session");
+      assert.equal(choices.shouldOpen, false);
+      assert.equal(choices.resumeArgs, undefined);
+      assert.equal(statusReads, lastRead);
+      const screenMatches = (await nextHost.call(inspect, { ...resume, route })).data;
+      assert.equal(screenMatches.reason, "choose_session");
+      assert.equal(screenMatches.recent.length, 2);
+      assert.equal(statusReads, lastRead + 3);
+      const byCapture = { ...resume, captureName: "quiet catalog" };
+      const elsewhere = (await nextHost.call(inspect, { ...byCapture, route: "/checkout" })).data;
+      assert.equal(elsewhere.reason, "no_recent_match");
+      assert.equal(elsewhere.shouldOpen, false);
+      const matched = (await nextHost.call(inspect, byCapture)).data;
+      assert.equal(matched.shouldOpen, true);
+      assert.equal(matched.recent[0].route, route);
+      assert.doesNotMatch(JSON.stringify(matched), /base64|<h1>|Quiet catalog|Keep my spacing|feed.css/);
+      const { data } = await nextHost.call("open_cloud_session", matched.resumeArgs);
+      assert.equal(data.captures[0].name, "Quiet catalog");
+      assert.equal(data.sessionId, sessionId);
+      assert.deepEqual(pin(), latest);
       assert.equal(data.route, route);
       assert.equal(data.notes.length, 1);
       assert.equal(data.options[3].edits, undefined);

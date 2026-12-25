@@ -70,7 +70,9 @@ function adaptiveEdits(option: CloudOption, values: Map<string, number>): CloudE
   const invalid = (): never => { throw new CloudError("These controls no longer match their source.", 409); };
   if (sheet.controls.length !== values.size || spans.length !== option.edits.length ||
       option.controls.some((c, i) => c.id !== sheet.controls[i].id ||
-        c.min !== -1 || c.max !== 1 || c.step !== 0.001 || c.unit !== "number")) invalid();
+        !(c.min >= -1 && c.min < 0 && c.max > 0 && c.max <= 1) ||
+        !Number.isInteger(c.min * 1000) || !Number.isInteger(c.max * 1000) ||
+        c.step !== 0.001 || c.unit !== "number")) invalid();
   const mapped = valuesOf(sheet, Object.fromEntries(values), new Map(cells.map(cell => [cell.id, cell])));
   if (mapped.size !== cells.length) invalid();
   let index = 0;

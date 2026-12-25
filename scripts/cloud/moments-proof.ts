@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { api } from "../../convex/_generated/api";
-import { CloudError, digest } from "../../lib/cloud/edits";
+import { CloudError, digest, parseCloudRequest } from "../../lib/cloud/edits";
 import { cloudSession, type CloudServices } from "../../lib/cloud/session";
 import type { CloudOption, CloudResponse, RenderInput } from "../../lib/cloud/types";
 import { testStore } from "./test-store";
@@ -171,6 +171,11 @@ async function proof() {
   const save = { action: "capture", name: "  Half moon  ", values: incoming, runtime };
   const tune = { action: "tune_many", values: [{ id: "gap", value: 20 }], runtime: null };
   const fork = { action: "restore_capture", id: baseline.id, fork: true };
+  const view = { x: -.2, y: .5, scale: 2 };
+  const withView = { ...request, ...capture, view };
+  assert.deepEqual(parseCloudRequest(withView), withView);
+  for (const invalid of [{ ...view, scale: 7 }, { ...view, x: -1.01 }, { ...view, gestures: [] }, { ...view, y: NaN }])
+    assert.throws(() => parseCloudRequest({ ...withView, view: invalid }), CloudError);
   for (const action of [save, tune, fork, { action: "remove_capture", id: baseline.id }])
     await assert.rejects(send(action, agent), /Owner/);
   for (const bad of [
@@ -180,6 +185,7 @@ async function proof() {
     { ...save, runtime: { timeMs: -1 } },
     { ...save, runtime: { timeMs: 1.5 } },
     { ...save, runtime: { timeMs: 1, seed: 2 ** 32 } },
+    { ...save, view }, // This renderer has no adaptive stage.
     { ...save, name: " ".repeat(3) },
     { ...save, revision: 0 },
     { ...tune, values: [{ id: "gap", value: 17 }] },

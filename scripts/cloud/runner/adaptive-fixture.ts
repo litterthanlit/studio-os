@@ -1,4 +1,4 @@
-// Test-only adapter for the fixed, reviewed fixture below. Never execute
+// Test-only adapter for the fixed, reviewed fixtures below. Never execute
 // caller-supplied app code, Vite plugins, configs or packages on this machine.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -67,6 +67,33 @@ export async function localAdaptive(input: RenderInput, paths: string[], recipe?
   assert.equal(input.route, "/");
   assert.deepEqual(Object.keys(input.files).sort(), Object.keys(reviewed.files).sort());
   for (const [file, bytes] of Object.entries(reviewed.files)) assert(Buffer.from(bytes).equals(input.files[file]));
+  return inspectFixture(reviewed, paths, recipe);
+}
+
+export async function paintedPoster() {
+  const file = "poster.html";
+  const poster = `<!doctype html><canvas width="840" height="480"></canvas><script>
+function draw(ctx) {
+  const core = {radius: 60};
+  const halo = {radius: 140};
+  const hidden = {radius: 42};
+  ctx.clearRect(0,0,840,480);
+  ctx.fillStyle = "#4955ef";
+  ctx.beginPath();
+  ctx.arc(420,240,halo.radius,0,Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle = "#eb8721";
+  ctx.beginPath();
+  ctx.arc(420,240,core.radius,0,Math.PI*2);
+  ctx.fill();
+}
+draw(document.querySelector("canvas").getContext("2d"));
+</script>`;
+  const input = { ...await adaptiveFixture(), route: "/_studio/static/" + file, files: { [file]: Buffer.from(poster) } };
+  return { input, file, live: await inspectFixture(input, [file]) } as const;
+}
+
+async function inspectFixture(reviewed: RenderInput, paths: string[], recipe?: CloudOption["adaptive"]) {
   let result: AdaptiveBuild | undefined;
   const planned = prepareAdaptive(reviewed, { paths, recipe, receive: build => { result = build; } });
   const dir = await mkdtemp(join(tmpdir(), "studio-adaptive-"));
@@ -82,16 +109,18 @@ export async function localAdaptive(input: RenderInput, paths: string[], recipe?
     await symlink(resolve("node_modules"), join(app, "node_modules"), "dir");
     for (const name of ["runtime.ts", "still.ts"]) await copyFile(join(page, name), join(dir, name));
     await copyFile(join(tools, "adaptive-probe.mjs"), join(dir, "adaptive-probe.mjs"));
-    await writeFile(join(dir, "modules.json"), JSON.stringify(planned.modules));
     const file = join(app, ".studio-page");
-    await promisify(execFile)(process.execPath, [join(tools, "adaptive-build.mjs"), join(dir, "modules.json"), file], {
-      cwd: app, timeout: 45_000, env: { NODE_ENV: "production", HOME: dir, PATH: process.env.PATH },
-    });
+    if (reviewed.route === "/") {
+      await writeFile(join(dir, "modules.json"), JSON.stringify(planned.modules));
+      await promisify(execFile)(process.execPath, [join(tools, "adaptive-build.mjs"), join(dir, "modules.json"), file], {
+        cwd: app, timeout: 45_000, env: { NODE_ENV: "production", HOME: dir, PATH: process.env.PATH },
+      });
+    } else await writeFile(file, planned.modules[0].code);
     const probe = await import(pathToFileURL(join(dir, "adaptive-probe.mjs")).href);
     const browser = await launchBrowser();
     try {
       planned.accept(await probe.inspectAdaptive(browser, {
-        adaptive: planned.probe, route: "/", theme: reviewed.theme, reducedMotion: false,
+        adaptive: planned.probe, route: reviewed.route, theme: reviewed.theme, reducedMotion: false,
       }, file));
     } finally { await browser.close(); }
     assert(result);

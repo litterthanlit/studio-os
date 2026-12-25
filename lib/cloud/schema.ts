@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isPreviewView } from "./preview-view";
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/);
 const hex = z.string().regex(/^[a-f0-9]{64}$/);
 const text = z.string().trim().min(1).max(2048);
@@ -49,12 +50,21 @@ export const compositionSchema = option.partial({ edits: true, controls: true })
   variation: z.strictObject({
     captureId: id.optional(),
     values: z.array(z.strictObject({ id, value: z.number().finite() })).min(1).max(8),
+    guides: z.array(z.strictObject({
+      id,
+      label: z.string().trim().min(1).max(40).regex(/^[\p{L}\p{N}][\p{L}\p{N}\p{M} '&·+./()-]*$/u),
+      min: z.number().min(-1).lt(0).optional(),
+      max: z.number().gt(0).max(1).optional(),
+    })).min(1).max(8).optional().describe(
+      "On this variation only, name verified controls for their visible effects. Optionally narrow their current range in steps of 0.001 around zero and the proposed value.",
+    ),
   }).optional(),
   take: z.array(z.strictObject({ optionId: id, section })).min(1).max(8).optional(),
 });
 const coordinate = z.number().int().min(-100_000).max(100_000);
 const position = z.strictObject({ optionId: id.nullable(), x: coordinate, y: coordinate });
 const values = z.array(z.strictObject({ id, value: z.number().finite() })).max(8);
+const view = z.strictObject({ x: z.number(), y: z.number(), scale: z.number() }).refine(isPreviewView).optional();
 const runtime = z.strictObject({
   timeMs: z.number().int().min(0).max(86_400_000),
   seed: z.number().int().min(0).max(0xffffffff).optional(),
@@ -118,10 +128,10 @@ const schema = z.discriminatedUnion("action", [
   z.strictObject({ ...base, action: z.literal("mix"), optionId: id, section }),
   z.strictObject({ ...base, action: z.literal("switch"), optionId: id.nullable() }),
   z.strictObject({ ...base, action: z.literal("tune"), controlId: id, value: z.number() }),
-  z.strictObject({ ...base, action: z.literal("tune_many"), values, runtime }),
+  z.strictObject({ ...base, action: z.literal("tune_many"), values, runtime, view }),
   z.strictObject({
     ...base, action: z.literal("capture"), name: z.string().trim().min(1).max(64).optional(),
-    values: values.optional(), runtime,
+    values: values.optional(), runtime, view,
   }),
   z.strictObject({ ...base, action: z.literal("restore_capture"), id, fork: z.boolean().optional() }),
   z.strictObject({ ...base, action: z.literal("capture_image"), id }),

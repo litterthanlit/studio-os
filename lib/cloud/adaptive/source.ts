@@ -1,6 +1,7 @@
 import { ownFile, readAppEntries, type App } from "../../../packages/instrument/src/app";
 import { CloudError, editable } from "../edits";
 import type { RenderInput } from "../types";
+import { inlineParts } from "./inline";
 
 /** Read only owner-confirmed UTF-8 modules. App paths and cell IDs are relative
  * to package.json. Cloud edit paths are relative to the repository. No checkout,
@@ -9,6 +10,7 @@ export function readAppFromFiles(files: RenderInput["files"], rootPath: string, 
   if (!paths.length || paths.length > 8 || new Set(paths).size !== paths.length)
     throw new CloudError("Select one to eight distinct source files to play.", 422);
   const sources = new Map<string, string>();
+  const embedded = new Map<string, { file: string; start: number }>();
   let size = 0;
   for (const path of paths) {
     if (!editable(path, rootPath) || !Object.hasOwn(files, path))
@@ -16,12 +18,20 @@ export function readAppFromFiles(files: RenderInput["files"], rootPath: string, 
     size += files[path].byteLength;
     if (size > 2_000_000) throw new CloudError("Select less than 2 MB of code for discovery.", 413);
     const file = rootPath ? path.slice(rootPath.length + 1) : path;
-    if (ownFile("/", "/" + file) !== file) continue;
+    const standalone = paths.length === 1 && /\.html$/i.test(file);
+    if (!standalone && ownFile("/", "/" + file) !== file) continue;
     const bytes = Buffer.from(files[path]);
     const source = bytes.toString("utf8");
     if (source.includes("\0") || !Buffer.from(source).equals(bytes))
       throw new CloudError("Expected UTF-8 source.", 422);
-    sources.set(file, source);
+    if (standalone) {
+      const parts = inlineParts(source, file);
+      if (!parts.length) throw new CloudError("Choose a standalone page with one inline drawing.", 422);
+      for (const part of parts) {
+        sources.set(part.file, part.source);
+        embedded.set(part.file, { file, start: part.start });
+      }
+    } else sources.set(file, source);
   }
 
   // readAppEntries normally reports parser failures as skipped modules. A
@@ -48,5 +58,12 @@ export function readAppFromFiles(files: RenderInput["files"], rootPath: string, 
   reading = false;
   if (tooLarge) throw new CloudError("Too many values to inspect. Choose fewer files.", 413);
   if (ambiguous) throw new CloudError("Multiple values share a control identity. Choose different files.", 422);
+  // Source edits bind to the complete document, not the extracted fragment.
+  if (embedded.size) for (const cell of app.cells.values()) {
+    const part = embedded.get(cell.file)!;
+    cell.file = part.file;
+    cell.start += part.start;
+    cell.end += part.start;
+  }
   return app;
 }

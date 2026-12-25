@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Camera, Check, ChevronDown, CopyPlus, Download, History, LoaderCircle, Play, RotateCcw, Trash2, X } from "lucide-react";
+import { ArrowUpRight, Camera, Check, ChevronDown, CopyPlus, Download, GitBranch, History, LoaderCircle, Play, RotateCcw, Trash2, Undo2, X } from "lucide-react";
 import type { CloudCapture, CloudResponse } from "@/lib/cloud/types";
 import { savedPicture, type Send } from "./useCloudSession";
 import { displayValue } from "./Preview";
+import styles from "./moments.module.css";
 
 type Control = { data: CloudResponse; send: Send; busy: boolean };
 
@@ -80,7 +81,7 @@ function SavedPicture({ item, token, projectId, sessionId }: {
   const file = item.name.replace(/[^\p{L}\p{N} _-]+/gu, "").trim() || "Moment";
   const settings = { name: item.name, optionId: item.optionId, baseSha: item.baseSha, sourceDigest: item.sourceDigest,
     theme: item.theme, reducedMotion: item.reducedMotion, scrollY: item.scrollY, runtime: item.runtime,
-    values: item.values, capture };
+    route: item.route, view: item.view, values: item.values, capture };
   return <div className="ce-archive">
     {picture ?
       // eslint-disable-next-line @next/next/no-img-element -- Private, owner-requested PNG.
@@ -168,6 +169,8 @@ export function CaptureShelf({ data, send, busy, token, onRestore }: Control & {
           <div><strong>{option.title}</strong>
             <p>{item.baseSha.slice(0, 8)} · {item.theme}{item.runtime && " · " + (item.runtime.timeMs / 1000).toFixed(3) + " s"}</p>
             <p>{item.route}{item.scrollY > 0 && " · " + item.scrollY + " px down"}</p>
+            {item.view && <p>Play restores pan and {Math.round(item.view.scale * 100)}% zoom.
+              The PNG shows the full frame. Motion and orbit aren’t recorded.</p>}
           </div>
           <dl>{item.values.map(value => {
             const c = option.controls.find(control => control.id === value.id);
@@ -184,7 +187,8 @@ export function CaptureShelf({ data, send, busy, token, onRestore }: Control & {
                 review.current?.close();
               }}>Remove capture</button>
             </div></> : <>
-            <p>Studio checks the new render against this image before restoring or making a copy.</p>
+            <p>Restore updates this idea in Studio. Make a copy keeps both versions.
+              Studio checks the new render against the saved image. Code stays unchanged.</p>
             <div className="ce-row ce-recall">
               <button aria-label="Remove capture" disabled={busy} onClick={() => remove(true)}><Trash2 size={15} /></button>
               <button className="ce-text-button" data-testid="cloud-fork" disabled={busy || session.options.length >= 24}
@@ -200,16 +204,28 @@ export function CaptureShelf({ data, send, busy, token, onRestore }: Control & {
   </section>;
 }
 
-export function MomentStrip({ items, disabled, recall }: {
-  items: CloudCapture[]; disabled: boolean; recall: (item: CloudCapture) => void;
+export function MomentStrip({ items, disabled, recall, comparing, selected, branch, branching, blocked, limit }: {
+  items: CloudCapture[]; disabled: boolean; recall: (item?: CloudCapture) => void;
+  comparing: boolean; selected?: CloudCapture; branch: () => void; branching: boolean; blocked: boolean; limit: boolean;
 }) {
-  if (!items.length) return <p>Press C to save a moment. You can keep tuning while Studio saves.</p>;
-  return <div className="ce-moment-strip" role="group" aria-label="Try captured settings">
-    {items.map(item => <button key={item.id} title={"Try " + item.name} disabled={disabled}
-      data-testid="live-recall" onClick={() => recall(item)}>
-      <Thumbnail item={item} />
-      <span className="ce-cut">{item.name}{item.runtime && <small>{(item.runtime.timeMs / 1000).toFixed(3)} s</small>}</span>
-      <ArrowUpRight size={13} />
-    </button>)}
+  if (!items.length && !comparing) return <p>Press C to save a moment in Studio. Your code stays unchanged.</p>;
+  return <div className={styles.timeline} role="group" aria-label="Compare moments">
+    {comparing && <div className={styles.actions}>
+      <button className="ce-text-button" data-testid="live-my-edits" disabled={disabled}
+        title="Return to the adjustments you were making" onClick={() => recall()}><Undo2 size={14} />My edits</button>
+      {selected && <button className="ce-text-button" data-testid="live-branch" disabled={disabled || blocked || limit}
+        title={limit ? "All 24 ideas are in use" : "Make a separate idea from " + selected.name}
+        onClick={branch}>
+        {branching ? <LoaderCircle size={14} /> : <GitBranch size={14} />}Branch
+      </button>}
+    </div>}
+    {!!items.length && <div className="ce-moment-strip" role="group" aria-label="Try captured settings">
+      {items.map(item => <button key={item.id} title={"Try " + item.name} disabled={disabled}
+        aria-pressed={selected === item} data-testid="live-recall" onClick={() => recall(item === selected ? undefined : item)}>
+        <Thumbnail item={item} />
+        <span className="ce-cut">{item.name}{item.runtime && <small>{(item.runtime.timeMs / 1000).toFixed(3)} s</small>}</span>
+        {selected === item ? <Check size={14} /> : <ArrowUpRight size={13} />}
+      </button>)}
+    </div>}
   </div>;
 }

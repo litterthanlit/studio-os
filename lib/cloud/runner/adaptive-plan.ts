@@ -1,10 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { lift, planFor, setupFor, type App } from "../../../packages/instrument/src/app";
+import { lift, planFor, setupFor } from "../../../packages/instrument/src/app";
 import { cellsOf, valuesAt } from "../../../packages/instrument/src/control";
 import { PROTOCOL } from "../../../packages/instrument/src/protocol";
-import type { Cell, Control, Sheet } from "../../../packages/instrument/src/types";
+import type { Control } from "../../../packages/instrument/src/types";
+import { candidates } from "./adaptive-controls";
 import { readAppFromFiles } from "../adaptive/source";
+import { inlineParts } from "../adaptive/inline";
+import { staticEntry } from "./static";
 import { isBlockedSecretPath } from "../../repo/repo-file-filter";
 import { CloudError } from "../edits";
 import type { RenderInput } from "../types";
@@ -22,60 +25,19 @@ const unsupported = () => new CloudError(
   "No live controls survived the visual check. Try a drawing or style file with adjustable numbers or colors.", 422,
 );
 
-function label(cell: Cell) {
-  const name = cell.name.split(".").at(-1)!.replace(/^--?/, "").replace(/^[u_]+(?=[A-Z])/, "");
-  const words = name === name.toUpperCase() ? name : name.replace(/([a-z])([A-Z])/g, "$1 $2");
-  const plain = words.replace(/[-_]+/g, " ").toLowerCase().trim().slice(0, 40);
-  return plain ? plain[0].toUpperCase() + plain.slice(1) : "Value";
-}
-
-// A full local discover can take minutes. Probe a bounded shortlist and show
-// only candidates whose effect, reset and restart were measured in Chromium.
-function candidates(app: App): Sheet {
-  function rank(cell: Cell) {
-    if (/(?:radius|spread|amplitude|scale|zoom|weight|speed|density|distance|strength|angle|depth|gravity|drift|glow|gap)$/i.test(cell.name)) return 5;
-    if (cell.kind === "color") return 4;
-    if (cell.lang === "css" || cell.clock) return 3;
-    if (!cell.inside && cell.name !== "value" && cell.value !== 0) return 2;
-    return cell.lang === "glsl" || typeof cell.value === "number" && cell.value % 1 !== 0 ? 1 : 0;
-  }
-  const eligible = [...app.cells.values()].filter(cell => cell.id.length <= 420 &&
-    (cell.kind === "color" || Number.isFinite(cell.value) && Math.abs(Number(cell.value)) <= 4096 &&
-      !/(?:count|length|rows|columns|steps|resolution|segments|iterations|index|capacity|seed)$/i.test(cell.name)));
-  // Interleave modules so a long stylesheet can't crowd the entire sketch
-  // out of the probe budget. Preserve order within equally ranked choices.
-  const rounds = new Map<string, number>();
-  const ordered = eligible.sort((a, b) => rank(b) - rank(a)).map(cell => {
-    const round = rounds.get(cell.file) ?? 0;
-    rounds.set(cell.file, round + 1);
-    return { cell, round };
-  }).sort((a, b) => a.round - b.round);
-  const controls: Control[] = [];
-  const labels = new Map<string, number>();
-  const bindings: Sheet["bindings"] = {};
-  for (const { cell } of ordered) {
-    const title = cell.kind === "color" ? label(cell) + " hue" : label(cell);
-    const nth = (labels.get(title) ?? 0) + 1;
-    if (nth > 2 || title === "Value" && nth > 1) continue;
-    labels.set(title, nth);
-    const base = Number(cell.value);
-    const reach = base === 0 ? 0.4 : Math.abs(base) * 0.45;
-    controls.push({
-      id: "c" + cell.slot,
-      label: title + (nth > 1 ? " " + nth : ""),
-      parts: [cell.kind === "color"
-        ? { color: cell.id, low: { turn: -100 }, high: { turn: 100 } }
-        : { cell: cell.id, low: base - reach, high: base + reach }],
-    });
-    bindings[cell.id] = { how: cell.lang === "js" ? "owner" : "live" };
-    if (controls.length === 12) break;
-  }
-  return { version: 1, title: "Play", controls, bindings, limits: {} };
-}
-
 export function prepareAdaptive(input: RenderInput, request: AdaptiveRequest) {
+  const standalone = staticEntry(input.rootPath, input.route);
+  if (standalone ? request.paths.length !== 1 || request.paths[0] !== standalone
+      : request.paths.some(p => /\.html$/i.test(p)))
+    throw new CloudError("Confirm the source of the open page before playing.", 422);
   const app = readAppFromFiles(input.files, input.rootPath, request.paths);
-  const sheet = request.recipe?.sheet ?? candidates(app);
+  const prefix = input.rootPath ? input.rootPath + "/" : "";
+  const sources = new Map<string, string>();
+  function sourceOf(file: string) {
+    if (!sources.has(file)) sources.set(file, Buffer.from(input.files[prefix + file]).toString("utf8"));
+    return sources.get(file)!;
+  }
+  const sheet = request.recipe?.sheet ?? candidates(app, sourceOf);
   if (!sheet.controls.length) throw unsupported();
   const cellsFor = (controls: Control[]) => controls.flatMap(c => c.parts.flatMap(cellsOf)).map(id => {
     const cell = app.cells.get(id);
@@ -88,16 +50,26 @@ export function prepareAdaptive(input: RenderInput, request: AdaptiveRequest) {
     throw new CloudError("The controls changed. Reopen this version.", 409);
   const plan = planFor(app, sheet);
   const key = randomBytes(24).toString("hex");
-  const prefix = input.rootPath ? input.rootPath + "/" : "";
   const modules = Array.from(new Set(selected.map(c => c.file)), file => {
-    const original = Buffer.from(input.files[prefix + file]).toString("utf8");
-    return { file, code: lift(original, file, plan).code };
+    const source = sourceOf(file);
+    if (!standalone) return { file, code: lift(source, file, plan).code };
+    const parts = inlineParts(source, file);
+    if (!parts.length) throw unsupported();
+    let code = source;
+    // Work backwards to preserve the offsets into the original document.
+    for (const part of parts.sort((a, b) => b.start - a.start)) {
+      if (!selected.some(c => (c.lang === "css") === part.file.endsWith(".css"))) continue;
+      const changed = lift(part.source, part.file, plan).code;
+      if (/<\/(?:script|style)/i.test(changed)) throw unsupported();
+      code = code.slice(0, part.start) + changed + code.slice(part.end);
+    }
+    return { file, code };
   });
   // Only an explicit local asset namespace can back fetch(). Files come
   // from the pinned input, never a URL or a path suggested by app code.
   const assets: [string, string][] = [];
   let size = 0;
-  for (const [path, bytes] of Object.entries(input.files)) {
+  for (const [path, bytes] of Object.entries(standalone ? {} : input.files)) {
     if (!path.startsWith(prefix + "public/data/") || isBlockedSecretPath(path)) continue;
     const name = path.slice(prefix.length + "public/".length);
     if (!/^data\/(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:bin|json)$/.test(name)) continue;

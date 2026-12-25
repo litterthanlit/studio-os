@@ -160,8 +160,8 @@ export async function runIsolated(
   const runtime = previewRuntime(input.files, input.rootPath, input.route);
   const { route } = runtime;
   if (request && (editing || layout || input.runtime || input.pressSelector ||
-      runtime.kind !== "app" || runtime.args[0] !== "node_modules/vite/bin/vite.js"))
-    throw new CloudError("Open a fresh Vite app to play its values.", 422);
+      !(runtime.kind === "static" || runtime.kind === "app" && runtime.args[0] === "node_modules/vite/bin/vite.js")))
+    throw new CloudError("Open a fresh drawing or Vite screen to play its values.", 422);
   const adaptive = request ? prepareAdaptive(input, request) : undefined;
   const timedCanvas = input.runtime ? seekableCanvas(input) : null;
   if (input.runtime && (!timedCanvas || input.pressSelector || input.runtime.seed !== undefined ||
@@ -169,7 +169,11 @@ export async function runIsolated(
     throw new CloudError("This preview cannot restore the requested playhead.");
   const prefix = input.rootPath ? input.rootPath + "/" : "";
   const upload = (path: string, content: Buffer) => ({ path: incoming + "/" + path, content, mode: 0o644 });
-  const files = runtime.kind === "static" ? [
+  const files = runtime.kind === "static" && adaptive ? [
+    // Nothing to install or execute. The sole confirmed page goes to the same
+    // offline browser probe as a bundled app, only after network isolation.
+    upload(".studio-page", Buffer.from(adaptive.modules[0].code)),
+  ] : runtime.kind === "static" ? [
     upload(prefix + "index.html", runtime.content),
     upload(prefix + "static.mjs", await readFile(join(process.cwd(), "lib/cloud/runner/tools/static.mjs"))),
   ] : runtime.kind === "scene" ? [
@@ -305,17 +309,20 @@ export async function runIsolated(
       if (adaptive) {
         // Only now, after verified deny-all. The app user can read the
         // transforms but cannot change the probe, settings or browser tools.
-        reason = "The Vite app could not be built as a self-contained preview.";
+        reason = "The app could not be prepared as a self-contained preview.";
         const base = join(process.cwd(), "lib/cloud/runner/tools");
         const page = join(process.cwd(), "packages/instrument/src/page");
         await session.writeFiles([
-          { path: home + "/adaptive-build.mjs", content: await readFile(join(base, "adaptive-build.mjs")), mode: 0o644 },
-          { path: home + "/modules.json", content: Buffer.from(JSON.stringify(adaptive.modules)), mode: 0o644 },
+          ...runtime.kind === "static" ? [] : [
+            { path: home + "/adaptive-build.mjs", content: await readFile(join(base, "adaptive-build.mjs")), mode: 0o644 },
+            { path: home + "/modules.json", content: Buffer.from(JSON.stringify(adaptive.modules)), mode: 0o644 },
+          ],
           { path: tools + "/adaptive-probe.mjs", content: await readFile(join(base, "adaptive-probe.mjs")) },
           { path: tools + "/runtime.ts", content: await readFile(join(page, "runtime.ts")) },
           { path: tools + "/still.ts", content: await readFile(join(page, "still.ts")) },
         ], { signal });
-        await asApp(["node", home + "/adaptive-build.mjs", home + "/modules.json", project + "/.studio-page"]);
+        if (runtime.kind !== "static")
+          await asApp(["node", home + "/adaptive-build.mjs", home + "/modules.json", project + "/.studio-page"]);
       } else {
         await asApp(["node", ...args], true);
       }

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CloudError, digest, exactEdits } from "./edits";
+import { isPreviewView } from "./preview-view";
 import { thumbnail } from "./screen";
 import type { CloudRecord } from "./store";
 import type { CloudCapture, CloudFrame, CloudOption, CloudRuntime, CloudSession, CloudValue } from "./types";
@@ -90,6 +91,7 @@ export async function saveMoment(
     reducedMotion: s.reducedMotion,
     scrollY: frame.scrollY ?? s.scrollY ?? 0,
     ...(s.runtime ? { runtime: { ...s.runtime } } : {}),
+    ...(option.adaptive && isPreviewView(s.playView) ? { view: { ...s.playView } } : {}),
     sourceDigest: sourceDigest(s, option),
     capture: record.frameDigest,
     fullSize: true,
@@ -109,6 +111,7 @@ export function restoreMoment(record: CloudRecord, id: string, fork = false) {
     !option ||
     item.baseSha !== s.baseSha ||
     item.route !== s.route ||
+    (item.view !== undefined && (!option.adaptive || !isPreviewView(item.view))) ||
     item.values.length !== option.controls.length
   )
     throw new CloudError("That capture is unavailable in this session.", 409);
@@ -126,6 +129,7 @@ export function restoreMoment(record: CloudRecord, id: string, fork = false) {
   s.theme = item.theme;
   s.reducedMotion = item.reducedMotion;
   s.scrollY = item.scrollY;
+  s.playView = item.view;
   setRuntime(s, item.runtime ?? null);
   return item;
 }

@@ -73,7 +73,11 @@ export type CloudOption = {
 };
 export type CloudComposition = Pick<CloudOption, "id" | "title" | "summary"> & {
   baseId: string;
-  variation?: { captureId?: string; values: CloudValue[] };
+  variation?: {
+    captureId?: string;
+    values: CloudValue[];
+    guides?: { id: string; label: string; min?: number; max?: number }[];
+  };
   edits?: CloudEdit[];
   controls?: CloudControl[];
   take?: { optionId: string; section: string }[];
@@ -120,6 +124,8 @@ export type CloudCapture = {
   reducedMotion: boolean;
   scrollY: number;
   runtime?: CloudRuntime;
+  /** Framing in Play only. The runner always captures the full viewport. */
+  view?: import("./preview-view").PreviewView;
   sourceDigest: string;
   capture: string;
   image?: string;
@@ -142,6 +148,8 @@ export type CloudSession = {
   theme: "light" | "dark";
   reducedMotion: boolean;
   runtime?: CloudRuntime;
+  /** Pan and zoom of the active adaptive idea. Never a render input. */
+  playView?: import("./preview-view").PreviewView;
   selection?: CloudTarget;
   scope: "instance" | "component" | "screen";
   paths: string[];
@@ -218,8 +226,8 @@ export type CloudAction =
   | { action: "source"; path: string; offset?: number }
   | { action: "switch"; optionId: string | null }
   | { action: "tune"; controlId: string; value: number }
-  | { action: "tune_many"; values: CloudValue[]; runtime?: CloudRuntime | null }
-  | { action: "capture"; name?: string; values?: CloudValue[]; runtime?: CloudRuntime | null }
+  | { action: "tune_many"; values: CloudValue[]; runtime?: CloudRuntime | null; view?: CloudCapture["view"] }
+  | { action: "capture"; name?: string; values?: CloudValue[]; runtime?: CloudRuntime | null; view?: CloudCapture["view"] }
   | { action: "restore_capture"; id: string; fork?: boolean }
   | { action: "capture_image"; id: string }
   | { action: "remove_capture"; id: string }

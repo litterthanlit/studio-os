@@ -15,6 +15,8 @@ export type EditorProps = {
 export type Send = (action: CloudAction, revision?: number) => Promise<boolean>;
 
 export function supportsDiscovery(s: CloudSession) {
+  if (s.route.startsWith("/_studio/static/"))
+    return !s.scrollY && !s.runtime && !!s.suggestedDrawing && !!s.plan?.command.startsWith("node static.mjs\n");
   return !s.scrollY && !s.runtime && !s.route.startsWith("/_studio/") &&
     /(?:^|\n)node node_modules\/vite\/bin\/vite\.js(?: |$)/.test(s.plan?.command ?? "");
 }
@@ -74,7 +76,7 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
     embedded: Boolean(onExit),
   }));
   const [data, setData] = useState<CloudResponse>();
-  const [player, setPlayer] = useState<{ live: LiveSurface; initial: CloudSession }>();
+  const [player, setPlayer] = useState<{ live: LiveSurface; initial: CloudSession; branchId?: string }>();
   const [pending, setPending] = useState<CloudAction["action"] | undefined>("open");
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState("");
@@ -167,6 +169,12 @@ export function useCloudSession({ projectId, sessionId, token, initialRoute, ini
           setPlayer({ live, initial: stored.session });
         else conflict = discover ? "Studio couldn’t find controls for these files. You can still ask your agent for ideas."
           : "Live controls are unavailable for this idea. Try the regular sliders.";
+      }
+      // Only our successful fork can move the running player to a different
+      // option. A status refresh (including a failed fork) never retargets it.
+      if (!conflict && firstAction.action === "restore_capture" && firstAction.fork) {
+        const branchId = stored.session.activeId;
+        if (branchId) setPlayer(p => p && { ...p, branchId });
       }
       if (!stored.session.consented || stored.session.dismissed || stored.session.status === "cancelled")
         setPlayer(undefined);

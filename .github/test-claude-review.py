@@ -3,6 +3,8 @@
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -16,7 +18,7 @@ review = workflow["jobs"]["review"]
 publish = workflow["jobs"]["publish"]
 repo = "example/studio"
 report = {"verdict": "Merge after fixes", "summary": "Check the change", "findings": [
-    {"path": "screen.js", "line": 1, "priority": "Must fix", "detail": "Protect edits"}
+    {"path": "screen.js", "anchor": "A1R1", "priority": "Must fix", "detail": "Protect edits"}
 ]}
 
 
@@ -50,7 +52,7 @@ esac
             env={"PATH": str(self.root) + os.pathsep + os.defpath, "HOME": str(self.root),
                  "GITHUB_REPOSITORY": repo, "PR": "42", "STATE": json.dumps(self.state),
                  "GITHUB_OUTPUT": "outputs", "EVENT_HEAD": "", "HEAD_SHA": "b"*40, "BASE_SHA": "a"*40,
-                 "RESULT": json.dumps(report), **env})
+                 "ANCHORS": '[["screen.js",1,1]]', "RESULT": json.dumps(report), **env})
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
 
     def test_permissions(self):
@@ -72,12 +74,16 @@ esac
         for bad in ("", "{}", "null", '{"summary":"  "}'):
             self.step(review["steps"][-1], False, RESULT=bad)
 
-    def test_snapshot(self):
+    def init_repo(self):
         def git(*args):
             return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
         git("init", "-q")
         git("config", "user.email", "test@example.invalid")
         git("config", "user.name", "Test")
+        return git
+
+    def test_snapshot(self):
+        git = self.init_repo()
         git("commit", "--allow-empty", "-qm", "base")
         self.state["base"]["sha"] = git("rev-parse", "HEAD")
         (self.root / ".claude").mkdir()
@@ -111,12 +117,66 @@ esac
         self.assertFalse((self.root / "requests").exists())
 
     def test_advisory_only(self):
+        claude = next(s for s in review["steps"] if s.get("id") == "claude")
+        flags = shlex.split(claude["with"]["claude_args"])
+        schema = json.loads(flags[flags.index("--json-schema") + 1])
+        self.assertIn("anchor", schema["properties"]["findings"]["items"]["required"])
+        self.assertEqual(publish["steps"][0]["env"]["ANCHORS"], "${{ needs.review.outputs.anchors }}")
+        self.assertEqual(review["outputs"]["anchors"], "${{ steps.snapshot.outputs.anchors }}")
         self.step(publish["steps"][0], RESULT=json.dumps({**report, "summary": "Review @team"}))
         payload = json.loads((self.root / "requests").read_text())
         self.assertEqual(payload["event"], "COMMENT")
         self.assertEqual(payload["commit_id"], self.state["head"]["sha"])
         self.assertEqual(payload["comments"][0]["path"], "screen.js")
+        self.assertEqual(payload["comments"][0]["line"], 1)
         self.assertNotIn("@team", payload["body"])
+
+    def test_diff_rows_are_not_file_lines(self):
+        git = self.init_repo()
+        file = self.root / "screen view.js"
+        lines = [f"source {i}\n" for i in range(1, 41)]
+        file.write_text("".join(lines))
+        git("add", file.name)
+        git("commit", "-qm", "base")
+        self.state["base"]["sha"] = git("rev-parse", "HEAD")
+        (self.root / "a.js").write_text("padding\n" * 300)
+        file.write_text("".join(lines[:1] + ["replacement\n"] + lines[3:34]
+                                + ["++ b/pretend.js\n", "last addition"]))
+        git("add", file.name, "a.js")
+        git("commit", "-qm", "changed")
+        self.state["head"]["sha"] = git("rev-parse", "HEAD")
+        self.step(next(s for s in review["steps"] if s.get("id") == "snapshot"))
+        outputs = dict(row.split("=", 1) for row in (self.root / "outputs").read_text().splitlines())
+        diff = (self.root / "review.diff").read_text()
+        findings = []
+        for value in ("replacement", "++ b/pretend.js", "last addition"):
+            marker = re.search(r"^\[(A\d+R\d+)\] \+" + re.escape(value) + "$", diff, re.M)
+            self.assertIsNotNone(marker)
+            findings.append({**report["findings"][0], "anchor": marker[1], "path": file.name})
+        self.step(publish["steps"][0], HEAD_SHA=outputs["head"], BASE_SHA=outputs["base"],
+                  ANCHORS=outputs["anchors"], RESULT=json.dumps({**report, "findings": findings}))
+        payload = json.loads((self.root / "requests").read_text())
+        self.assertEqual([c["line"] for c in payload["comments"]], [2, 34, 35])
+        self.assertTrue(all(c["path"] == file.name and c["side"] == "RIGHT" for c in payload["comments"]))
+
+    def test_unmatched_findings_stay_in_summary_without_guessing(self):
+        findings = [*report["findings"]]
+        for anchor in ("", "377", "A1R321", "A0R1", "A2R1"):
+            findings.append({**findings[0], "anchor": anchor, "detail": "Unplaced", "line": 377})
+        self.step(publish["steps"][0], ANCHORS='[["screen.js",1,1],["other.js",1,1]]',
+                  RESULT=json.dumps({**report, "findings": findings}))
+        payload = json.loads((self.root / "requests").read_text())
+        self.assertEqual(len(payload["comments"]), 1)
+        self.assertEqual(payload["body"].count("Unplaced"), 5)
+        self.assertNotRegex(payload["body"], "321|377")
+
+    def test_missing_map_keeps_all_findings_within_review_limit(self):
+        findings = [{**report["findings"][0], "detail": f"Finding {i} " + "*"*1300} for i in range(30)]
+        self.step(publish["steps"][0], ANCHORS="", RESULT=json.dumps({**report, "findings": findings}))
+        payload = json.loads((self.root / "requests").read_text())
+        self.assertEqual(payload["comments"], [])
+        self.assertEqual(payload["body"].count("Finding "), 30)
+        self.assertLess(len(payload["body"]), 65536)
 
     def test_invalid_line_preserves_findings(self):
         self.step(publish["steps"][0], REJECT_INLINE="yes")

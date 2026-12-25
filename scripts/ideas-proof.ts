@@ -1,6 +1,7 @@
 /** Someone points at a part of their running app, tries ideas in it, shapes one by hand and keeps it. Their own code is never lost. */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -9,7 +10,7 @@ import path from "node:path";
 import { buildSync } from "esbuild";
 import { chromium, type BrowserContext, type Locator, type Page } from "playwright";
 import { parseArgs } from "../packages/connect/src/args";
-import { clearFolder, Edited, gitIn, holdsWork, openFolder, readIdea, rememberFiles, settle, tidy, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
+import { clearFolder, Edited, gitIn, holdsWork, openFolder, readIdea, rememberFiles, settle, tidy, whyLeft, WorkingCopy, type Control } from "../packages/connect/src/idea-files";
 import { putBack } from "../packages/connect/src/ideas";
 import { ideas, recoverFolder, serve } from "../packages/connect/src/look";
 import { helperPort } from "../packages/connect/src/protocol";
@@ -18,6 +19,8 @@ import { sameCode } from "../packages/connect/src/same-code";
 const root = process.cwd();
 const executablePath = [process.env.PUPPETEER_EXECUTABLE_PATH, "/usr/bin/chromium", "/usr/bin/google-chrome"].find((file) => file && existsSync(file));
 const depth: Control = { id: "depth", name: "Depth", unit: "px", min: 1, max: 11, step: 0.5, start: 2, more: "deeper", less: "shallower" };
+
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
 function repo(files: Record<string, string>) {
   // The system's own temporary folder can be a link.
@@ -55,7 +58,7 @@ function files() {
     assert.equal(killed(), null, "once is enough");
     copy.put(as({ "src/b.css": "idea B" }));
     app.write("src/b.css", "");
-    assert.deepEqual([killed(), app.read("src/b.css"), app.read(".studio-os/before/src/b.css")], [{ back: [], left: [{ file: "src/b.css", saved: ".studio-os/before/src/b.css" }] }, "", "b"], "a file that somebody emptied stays empty, and what it held is kept");
+    assert.deepEqual([killed(), app.read("src/b.css"), app.read(".studio-os/before/src/b.css")], [{ back: [], left: [{ file: "src/b.css", saved: ".studio-os/before/src/b.css", edited: true }] }, "", "b"], "a file that somebody emptied stays empty, and what it held is kept");
     app.write("src/b.css", "b");
 
     // Somebody edits a file while an idea is in it. That edit is theirs.
@@ -64,7 +67,7 @@ function files() {
     app.write("src/a.css", "idea A and an edit");
     assert.throws(() => second.put(new Map()), Edited);
     const saved = ".studio-os/before/src/a.css";
-    assert.deepEqual(second.restore(), [{ file: "src/a.css", saved }, { file: "src/b.css", saved: ".studio-os/before/src/b.css" }, { file: "src/new/d.css" }]);
+    assert.deepEqual(second.restore(), [{ file: "src/a.css", saved, edited: true }, { file: "src/b.css", saved: ".studio-os/before/src/b.css", idea: hash("idea A") }, { file: "src/new/d.css", idea: hash("idea A") }]);
     assert.deepEqual(now(), ["idea A and an edit", "idea A", "c", "idea A"], "half an idea would break the app");
     assert.equal(app.read(saved), "a, not committed yet", "what it held before is still there");
     second.forget();
@@ -75,7 +78,7 @@ function files() {
     second.put(as({ "src/a.css": "idea B", "src/b.css": "idea B" }));
     second.put(as({ "src/b.css": "idea C", "src/new/d.css": "idea C" }));
     app.write("src/a.css", "their own new edit");
-    assert.deepEqual(second.restore(), [{ file: "src/a.css", saved: `${saved}.2` }], "the idea is not in the file they edited, so it goes");
+    assert.deepEqual(second.restore(), [{ file: "src/a.css", saved: `${saved}.2`, edited: true }], "the idea is not in the file they edited, so it goes");
     assert.deepEqual([now(), app.read(saved), app.read(`${saved}.2`)], [["their own new edit", "b", "c", null], "a, not committed yet", "idea A and an edit"]);
     assert.equal(existsSync(path.join(app.at, "src/new")), false, "no empty folder stays behind");
     second.forget();
@@ -272,7 +275,7 @@ function interrupted() {
       const trap = `const b = path.join(${JSON.stringify(app.at)}, "b.css"); let n = 0; ${once("ftruncateSync", `if (++n === ${back ? 3 : 1}) { ${save}; }`)}
         ${back ? `const put = copy.put.bind(copy); copy.put = (files) => { put(files); console.log("left", JSON.stringify(copy.restore())); };` : ""}`;
       const { stdout } = run(app.at, trap, { "a.css": "an idea", "b.css": "an idea too" });
-      assert.match(stdout, back ? /left \[\{"file":"b\.css","saved":"\.studio-os\/before\/b\.css"\}\]/ : /Edited b\.css/);
+      assert.match(stdout, back ? /left \[\{"file":"b\.css","saved":"\.studio-os\/before\/b\.css","edited":true\}\]/ : /Edited b\.css/);
       assert.equal(app.read("b.css"), "my save", `${save} while Studio ${back ? "puts things back" : "puts an idea in"}`);
     } finally {
       app.remove();
@@ -294,7 +297,7 @@ function interrupted() {
     try {
       const trap = `const put = copy.put.bind(copy); copy.put = (files) => { put(files); fs.writeFileSync(path.join(${JSON.stringify(app.at)}, "a.css"), "my save"); ${once("rmSync", step)} require("node:module").syncBuiltinESMExports(); new WorkingCopy(${JSON.stringify(app.at)}).recover(); };`;
       assert.equal(run(app.at, trap, { "a.css": "idea" }).signal, "SIGKILL");
-      assert.deepEqual([app.read("a.css"), new WorkingCopy(app.at).undecided()], ["my save", [{ file: "a.css", saved: ".studio-os/before/a.css" }]]);
+      assert.deepEqual([app.read("a.css"), new WorkingCopy(app.at).undecided()], ["my save", [{ file: "a.css", saved: ".studio-os/before/a.css", edited: true }]]);
     } finally {
       app.remove();
     }
@@ -349,6 +352,72 @@ function deciding() {
       app.write(".studio-os/review.json", odd);
       assert.deepEqual(new WorkingCopy(app.at).undecided(), [], odd);
     }
+  } finally {
+    app.remove();
+  }
+}
+
+/** Studio stopped with an idea in the app. The next start says which files someone edited, and changes none of theirs. */
+function sayingWhich() {
+  const idea = { "src/a.css": "idea a", "src/b.css": "idea b", "src/new.css": "idea new" };
+  const start = { "src/a.css": "a", "src/b.css": "b" };
+  const theRest = (files: string) => `Nobody edited ${files}. The rest of the idea is there`;
+  type Case = { edits: Record<string, string | null>; after: Record<string, string | null>; says: string[]; why: ReturnType<typeof whyLeft>; older?: boolean; commit?: boolean };
+  const cases: Record<string, Case> = {
+    "one edited file": { edits: { "src/a.css": "idea a, my edit" }, after: { ...idea, "src/a.css": "idea a, my edit" },
+      says: ["Someone edited src/a.css while an idea was in the app.", theRest("src/b.css, src/new.css")], why: { edited: ["src/a.css"], idea: ["src/b.css", "src/new.css"], unclear: [] } },
+    "several edited files, one of them new": { edits: { "src/a.css": "", "src/new.css": "mine" }, after: { ...idea, "src/a.css": "", "src/new.css": "mine" },
+      says: ["Someone edited src/a.css, src/new.css while an idea was in the app.", theRest("src/b.css")], why: { edited: ["src/a.css", "src/new.css"], idea: ["src/b.css"], unclear: [] } },
+    "every file edited": { edits: { "src/a.css": "1", "src/b.css": "2", "src/new.css": "3" }, after: { "src/a.css": "1", "src/b.css": "2", "src/new.css": "3" },
+      says: ["Someone edited src/a.css, src/b.css, src/new.css while an idea was in the app."], why: { edited: ["src/a.css", "src/b.css", "src/new.css"], idea: [], unclear: [] } },
+    "one deleted": { edits: { "src/b.css": null }, after: { ...idea, "src/b.css": null },
+      says: ["Someone edited src/b.css while an idea was in the app.", theRest("src/a.css, src/new.css")], why: { edited: ["src/b.css"], idea: ["src/a.css", "src/new.css"], unclear: [] } },
+    "none edited": { edits: {}, after: { ...start, "src/new.css": null }, says: [], why: { edited: [], idea: [], unclear: [] } },
+    // It holds exactly what Studio wrote, so nobody edited it.
+    "one committed as it was": { edits: {}, commit: true, after: idea,
+      says: ["Someone changed src/b.css, or Studio couldn’t write it.", theRest("src/a.css, src/new.css")], why: { edited: [], idea: ["src/a.css", "src/new.css"], unclear: ["src/b.css"] } },
+    // These notes don't say what Studio wrote last. They still protect the files, and nobody is said to have edited one.
+    "notes from an older Studio": { older: true, edits: { "src/a.css": "idea a, my edit" }, after: { ...idea, "src/a.css": "idea a, my edit" },
+      says: ["Someone changed src/a.css, src/b.css, src/new.css, or Studio couldn’t write it."], why: { edited: [], idea: [], unclear: ["src/a.css", "src/b.css", "src/new.css"] } },
+  };
+  for (const [what, { edits, after, says, why, older, commit }] of Object.entries(cases)) for (const side of ["agent", "builder"] as const) {
+    const app = repo(start);
+    try {
+      new WorkingCopy(app.at).put(new Map(Object.entries(idea).map(([file, text]) => [file, Buffer.from(text)])));
+      for (const [file, text] of Object.entries(edits)) if (text === null) rmSync(path.join(app.at, file)); else app.write(file, text);
+      if (commit) app.git("commit", "-qm", "mine", "src/b.css");
+      if (older) {
+        const notes = JSON.parse(app.read(".studio-os/ideas/open.json")!);
+        app.write(".studio-os/ideas/open.json", JSON.stringify({ ...notes, files: notes.files.map(({ file, existed, held }: Record<string, unknown>) => ({ file, existed, held })) }));
+      }
+      const said = putBack(app.at)![side];
+      for (const each of says) assert.ok(said.includes(each), `${what}, to the ${side}: ${said}`);
+      for (const [word, group] of [["Someone edited", why.edited], ["Nobody edited", why.idea], ["Someone changed", why.unclear]] as const) assert.equal(said.includes(word), group.length > 0, `${what}, to the ${side}: ${said}`);
+      assert.deepEqual(Object.fromEntries(Object.keys(after).map((file) => [file, app.read(file)])), after, `${what}: nothing of theirs changed`);
+      const copy = new WorkingCopy(app.at);
+      const asked = copy.undecided();
+      assert.deepEqual(whyLeft(asked), why, `${what}: the window gets the same answer`);
+      if (!asked.length) continue;
+      // Both versions are there, whichever they choose.
+      for (const { file, saved } of asked) assert.equal(saved ? app.read(saved) : null, start[file as keyof typeof start] ?? null, `${what}: ${file} as it was`);
+      const { gone, saved } = copy.decide(true, asked);
+      assert.deepEqual([gone, app.read("src/a.css"), app.read("src/b.css"), app.read("src/new.css")], [[], "a", "b", null], what);
+      assert.deepEqual(saved.map(app.read).sort(), Object.values(after).filter((text) => text !== null).sort(), `${what}: what they had is kept`);
+    } finally {
+      app.remove();
+    }
+  }
+  const app = repo(start);
+  try {
+    new WorkingCopy(app.at).put(new Map(Object.entries(idea).map(([file, text]) => [file, Buffer.from(text)])));
+    app.write("src/a.css", "my edit");
+    putBack(app.at);
+    // They edit another one before they open the window.
+    app.write("src/b.css", "idea b, my edit");
+    assert.deepEqual(whyLeft(new WorkingCopy(app.at).undecided()), { edited: ["src/a.css", "src/b.css"], idea: ["src/new.css"], unclear: [] });
+    // A question that an older Studio saved is still asked.
+    app.write(".studio-os/review.json", JSON.stringify([{ file: "src/a.css", saved: ".studio-os/before/src/a.css" }, { file: "src/new.css" }]));
+    assert.deepEqual(whyLeft(new WorkingCopy(app.at).undecided()), { edited: [], idea: [], unclear: ["src/a.css", "src/new.css"] });
   } finally {
     app.remove();
   }
@@ -1268,6 +1337,67 @@ async function savedMeanwhile() {
   }
 }
 
+/** Studio is killed with an idea in the app. The window that opens next names what was edited, and both answers work. */
+async function restarted() {
+  const files = { ...APP, "src/one/page.css": "one", "src/two/page.css": "two" };
+  const idea = { "src/app.css": `${APP["src/app.css"]}.button { color: red }\n`, "src/button.jsx": `${APP["src/button.jsx"]}// idea\n`, "src/one/page.css": "idea one", "src/two/page.css": "idea two" };
+  const crash = (at: string) => {
+    openFolder(at, "killed");
+    const run = spawnSync(process.execPath, ["--import", "tsx", "-e", `
+      const { WorkingCopy } = require(${JSON.stringify(path.join(root, "packages/connect/src/idea-files.ts"))});
+      new WorkingCopy(${JSON.stringify(at)}).put(new Map(Object.entries(${JSON.stringify(idea)}).map(([file, text]) => [file, Buffer.from(text)])));
+      process.kill(process.pid, "SIGKILL");
+    `], { cwd: root, encoding: "utf8" });
+    assert.equal(run.signal, "SIGKILL", run.stderr);
+  };
+  const cases = [
+    { what: "one", edits: ["src/app.css"], title: /^Someone edited app\.css while an idea was in your app\. Studio left it alone\.$/, rest: /^ ?The rest of the idea is still in button\.jsx, src\/one\/page\.css and src\/two\/page\.css, which nobody edited\. Either way/, back: true },
+    { what: "several", edits: ["src/button.jsx", "src/two/page.css"], title: /^Someone edited button\.jsx and src\/two\/page\.css while an idea was in your app\. Studio left it alone\.$/, rest: /^ ?The rest of the idea is still in app\.css and src\/one\/page\.css, which nobody edited\. Either way/, back: false },
+    { what: "none", edits: [], title: null, rest: null, back: false },
+  ];
+  await Promise.all(cases.map(async ({ what, edits, title, rest, back }) => {
+    const { app, page, agent, me, close } = await openApp(files, `restart-${what}-${process.pid}`);
+    const all = () => Object.fromEntries(Object.keys(files).map((file) => [file, app.read(file)]));
+    try {
+      crash(app.at);
+      for (const file of edits) app.write(file, `${app.read(file)}/* mine */\n`);
+      const theirs = all();
+      const heard = await agent(1);
+      if (!title) {
+        assert.match(heard, /Studio put .* back as it was/);
+        assert.doesNotMatch(heard, /edited/);
+        await me.find("button", /^Change something$/);
+        assert.equal(await me.has("button", /^Keep my version$/), false);
+        assert.deepEqual(all(), files);
+        return;
+      }
+      assert.ok(heard.includes(`Someone edited ${edits.join(", ")} while an idea was in the app.`) && heard.includes(`Nobody edited ${Object.keys(idea).filter((file) => !edits.includes(file)).join(", ")}.`), heard);
+      await me.hears(title);
+      await me.hears(rest!);
+      assert.deepEqual(all(), theirs, "nothing changes before they answer");
+      await page.reload();
+      await me.hears(title);
+      if (process.env.IDEAS_PICTURES) {
+        await page.screenshot({ path: path.join(process.env.IDEAS_PICTURES, `restart-${what}.png`) });
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 2, mobile: false });
+        await page.screenshot({ path: path.join(process.env.IDEAS_PICTURES, `restart-${what}-phone.png`) });
+        await cdp.send("Emulation.clearDeviceMetricsOverride");
+      }
+      await me.click("button", back ? /^Go back to before$/ : /^Keep my version$/);
+      await me.find("button", /^Change something$/);
+      assert.deepEqual(all(), back ? files : theirs);
+      assert.match(await agent(1), back ? /went back to .* as it was before the ideas\. What they had changed is in \.studio-os\/before\/src\/app\.css\.2, / : /The builder keeps .* as it is now/);
+      for (const file of Object.keys(idea) as Array<keyof typeof idea>) {
+        assert.equal(app.read(`.studio-os/before/${file}`), files[file], `${file} as it was is kept`);
+        if (back) assert.equal(app.read(`.studio-os/before/${file}.2`), theirs[file], `and so is what they had in ${file}`);
+      }
+    } finally {
+      await close();
+    }
+  }));
+}
+
 /** Things that answer in their own way: when clicked, as soon as they are pressed, and by being dragged. */
 const PRESSED = {
   ...APP,
@@ -1547,6 +1677,7 @@ async function main() {
   layout();
   interrupted();
   deciding();
+  sayingWhich();
   trapped();
   notesFromSomeoneElse();
   newerWork();
@@ -1561,6 +1692,7 @@ async function main() {
   await lettingGo();
   await oneWindow();
   await savedMeanwhile();
+  await restarted();
   await claiming();
   await inView();
   console.log("Ideas proof passed. Pointed at, tried, shaped and kept in a running app, and nothing of the builder’s was lost.");
